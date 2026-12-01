@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""K226: close() removes the process's fcntl() record locks on the file (POSIX, fcntl(2) "Advisory record locking").
+
+The product text of src/client/efs_fuse/plock_init.c (the lock table, F_SETLK/F_SETLKW and the release at FLUSH) and
+of ll_flush_run (ll_run.c) is compiled against a model of the server's records: a grant replaces the owner's
+overlapping records, a release removes the owner's record of that exact range or, for the whole file, all of them
+(src/meta/lock.c), and a release is answered BUSY while a blocking request of the same owner and an overlapping range
+is in flight (open.c, open_wait_barrier). The kernel sends FLUSH with the closing process's lock owner for every
+close(), exit and kill; the harness calls ll_flush_run as it does.
+
+  test_k226_record_lock_release.py            the cases
+  test_k226_record_lock_release.py --mutants  each mutant of the product text must fail them
+EFS_FUSE_SOURCE-style overrides: EFS_K226_PLOCK and EFS_K226_LL_RUN name replacement source files."""
+import os, shlex, subprocess, sys, tempfile
+from pathlib import Path
+from sanitize_env import cflags, wrap, timeout
+
+root = Path(__file__).resolve().parents[1]
+
+
+def sources():
+    p = Path(os.environ.get('EFS_K226_PLOCK', root / 'src/client/efs_fuse/plock_init.c')).read_text()
+    r = Path(os.environ.get('EFS_K226_LL_RUN', root / 'src/client/efs_fuse/ll_run.c')).read_text()
+    a = p.index('struct efs_plock {')
+    plock = p[a:p.index('int efs_fuse_flock_ino(')]
+    a = r.index('void ll_flush_run(')
+    return plock, r[a:r.index('\n}\n', a) + 3]
+
+
+HEAD = r'''
+#include "efs/protocol.h"
+#include "efs/lock.h"
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <time.h>
+#include <unistd.h>
+#ifndef OFF_MAX
+#define OFF_MAX ((off_t)(((unsigned long long)1 << (sizeof(off_t) * 8 - 1)) - 1))
+#endif
+typedef uint64_t fuse_ino_t;
+typedef void *fuse_req_t;
+struct fuse_file_info {uint64_t fh,lock_owner;};
+static struct {unsigned export_id;uint64_t flock_token;} g_client={1,1234};
+static efs_ino_t efs_file_ino(const struct fuse_file_info*f,efs_ino_t fallback){return f?f->fh:fallback;}
+static uint64_t append_end_offset(efs_ino_t i){(void)i;return 0;}
+static int efs_rc_to_errno(int rc){return rc==EFS_OK?0:rc==EFS_ERR_AGAIN?-EAGAIN:rc==EFS_ERR_NOLCK?-ENOLCK:-EIO;}
+
+/* The model of the server and of open.c's barrier. */
+#define NREC 64
+static struct {efs_ino_t ino;uint64_t owner,start,end;int ex,used;} rec[NREC];
+static struct {efs_ino_t ino;uint64_t owner,start,end;int used;} flight[NREC];
+static pthread_mutex_t srv=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t srv_cv=PTHREAD_COND_INITIALIZER;
+static unsigned releases,whole_releases,grants;
+static int fail_rc,fail_count;           /* the next releases answer this, and remove nothing */
+static uint64_t last_owner,last_start,last_end;
+static void (*after_part)(void);         /* runs once, after the next release of one range was applied */
+static __thread uint64_t deadline;
+static uint64_t clock_ms=1000,deadline_seen;
+static int overlap(uint64_t a,uint64_t b,uint64_t c,uint64_t d){return a<d && c<b;}
+static unsigned held(efs_ino_t ino,uint64_t owner){unsigned n=0;pthread_mutex_lock(&srv);
+ for(int i=0;i<NREC;i++)n+=rec[i].used && rec[i].ino==ino && rec[i].owner==(g_client.flock_token^owner);
+ pthread_mutex_unlock(&srv);return n;}
+static int efs_open_lock_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t start,uint64_t end,
+                              struct efs_msg_inode_reply *out)
+{
+ (void)out;assert(ex==1 && (op&EFS_FLOCK_FCNTL)); /* K226 sends nothing in the flock() domain */
+ if(!start && !end)end=UINT64_MAX;
+ pthread_mutex_lock(&srv);
+ if(op&EFS_FLOCK_UN) {
+  releases++;whole_releases+=!start && end==UINT64_MAX;last_owner=owner;last_start=start;last_end=end;deadline_seen=deadline;
+  for(int i=0;i<NREC;i++)if(flight[i].used && flight[i].ino==ino && flight[i].owner==owner &&
+     overlap(start,end,flight[i].start,flight[i].end)){pthread_mutex_unlock(&srv);return EFS_ERR_BUSY;}
+  if(fail_count){fail_count--;int rc=fail_rc;pthread_mutex_unlock(&srv);return rc;}
+  for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner &&
+     ((!start && end==UINT64_MAX) || (rec[i].start==start && rec[i].end==end)))rec[i].used=0;
+  pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);
+  if(after_part && (start || end!=UINT64_MAX)){void (*h)(void)=after_part;after_part=NULL;h();}
+  return EFS_OK;
+ }
+ int ex_lock=!!(op&EFS_FLOCK_EX),slot=-1;
+ if(op&EFS_FLOCK_WAIT)for(int i=0;i<NREC;i++)if(!flight[i].used){slot=i;flight[i].used=1;flight[i].ino=ino;
+   flight[i].owner=owner;flight[i].start=start;flight[i].end=end;break;}
+ for(;;) {
+  int blocked=0;
+  for(int i=0;i<NREC;i++)blocked|=rec[i].used && rec[i].ino==ino && rec[i].owner!=owner && (ex_lock||rec[i].ex) &&
+    overlap(start,end,rec[i].start,rec[i].end);
+  if(!blocked)break;
+  if(slot<0){pthread_mutex_unlock(&srv);return EFS_ERR_AGAIN;}
+  pthread_cond_wait(&srv_cv,&srv);
+ }
+ for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner &&
+    overlap(start,end,rec[i].start,rec[i].end))rec[i].used=0;
+ for(int i=0;;i++){assert(i<NREC);if(!rec[i].used){rec[i].used=1;rec[i].ino=ino;rec[i].owner=owner;rec[i].start=start;
+   rec[i].end=end;rec[i].ex=ex_lock;break;}}
+ if(slot>=0)flight[slot].used=0;
+ grants++;pthread_mutex_unlock(&srv);return EFS_OK;
+}
+static int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t s,uint64_t e,
+                                      struct efs_msg_inode_reply *out){(void)ex;(void)ino;(void)op;(void)owner;(void)s;(void)e;(void)out;return EFS_OK;}
+static uint64_t stats_now_ms(void){return __atomic_load_n(&clock_ms,__ATOMIC_RELAXED);}
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static int efs_client_rpc_past_deadline(void){return deadline && stats_now_ms()>=deadline;}
+static uint64_t efs_client_opid_sig(void){return 0;}
+static unsigned waits;
+static void efs_client_opid_wait_changed(uint64_t s,unsigned ms){(void)s;assert(ms);waits++;
+ __atomic_add_fetch(&clock_ms,ms>1000?1000:ms,__ATOMIC_RELAXED);}
+
+/* ll_flush_run's surroundings. */
+static __thread fuse_req_t t_req;
+static int data_rc,flushed,replied,reply_rc;
+static unsigned releases_at_flush,releases_at_reply;
+static void lookup_memo_mutation_begin(void){}
+static void lookup_memo_mutation_end(void){}
+static int efs_fuse_flush_ino(fuse_ino_t i,struct fuse_file_info*f){(void)i;(void)f;flushed++;releases_at_flush=releases;return data_rc;}
+static void fuse_reply_err(fuse_req_t r,int e){(void)r;__atomic_add_fetch(&replied,1,__ATOMIC_RELAXED);reply_rc=e;releases_at_reply=releases;}
+void efs_fuse_plock_flush(fuse_ino_t ino,struct fuse_file_info*fi); /* absent in the unfixed tree: never called there */
+'''
+
+CASES = r'''
+#define A 7001u
+#define B 7002u
+#define C 7003u
+static int setlk(efs_ino_t ino,uint64_t owner,int type,off_t start,off_t len,int sleep){
+ struct fuse_file_info f={.fh=ino,.lock_owner=owner};
+ struct flock l={.l_type=type,.l_whence=SEEK_SET,.l_start=start,.l_len=len};
+ return efs_fuse_setlk_ino(ino,&f,&l,sleep);}
+static void flush_of(efs_ino_t ino,uint64_t owner){struct fuse_file_info f={.fh=ino,.lock_owner=owner};
+ ll_flush_run(NULL,ino,&f);}
+static void foreign(efs_ino_t ino,uint64_t s,uint64_t e){pthread_mutex_lock(&srv);assert(!rec[NREC-1].used);
+ rec[NREC-1].used=1;rec[NREC-1].ino=ino;rec[NREC-1].owner=999999;rec[NREC-1].start=s;rec[NREC-1].end=e;rec[NREC-1].ex=1;
+ pthread_mutex_unlock(&srv);}
+static void foreign_end(void){pthread_mutex_lock(&srv);rec[NREC-1].used=0;pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);}
+static int in_flight(void){int n=0;pthread_mutex_lock(&srv);for(int i=0;i<NREC;i++)n+=flight[i].used;pthread_mutex_unlock(&srv);return n;}
+static void reset(void){memset(rec,0,sizeof(rec));releases=whole_releases=waits=0;fail_count=0;data_rc=0;}
+struct waiter {efs_ino_t ino;uint64_t owner;off_t start,len;int rc,done;};
+static void *wait_run(void *p){struct waiter *w=p;w->rc=setlk(w->ino,w->owner,F_WRLCK,w->start,w->len,1);
+ __atomic_store_n(&w->done,1,__ATOMIC_RELEASE);return NULL;}
+static void settle(void){struct timespec t={0,20000000};nanosleep(&t,NULL);}
+static struct waiter *parked;
+static void settle(void);
+static void grant_now(void){foreign_end();for(int i=0;i<500 && !__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE);i++){settle();}
+ assert(__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE));}
+static void finish(struct waiter *w,pthread_t t){for(int i=0;i<500 && !__atomic_load_n(&w->done,__ATOMIC_ACQUIRE);i++){settle();}
+ assert(__atomic_load_n(&w->done,__ATOMIC_ACQUIRE) && "the blocked F_SETLKW was never granted");
+ pthread_join(t,NULL);assert(w->rc==0);}
+
+int main(void){
+ efs_ino_t f=4097;
+ /* A file this mount never locked: close() sends nothing. */
+ flush_of(f,A);assert(releases==0 && flushed==1 && replied==1 && reply_rc==0);
+ /* close() removes the owner's locks, whole file, FCNTL domain, after the data flush and before the reply. */
+ assert(!setlk(f,A,F_WRLCK,0,100,0));assert(!setlk(f,A,F_RDLCK,200,0,0));assert(held(f,A)==2);
+ flush_of(f,A);
+ assert(held(f,A)==0 && "close() left the record locks held");
+ assert(releases==1 && whole_releases==1 && last_owner==(1234^A));
+ assert(releases_at_flush==0 && releases_at_reply==1 && reply_rc==0);
+ assert(!efs_client_ino_has_plock(f));
+ flush_of(f,A);assert(releases==1); /* nothing left: no RPC */
+ /* Another file and another owner (a forked child's descriptors) release nothing. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));
+ flush_of(f,C);flush_of(f+1,A);assert(releases==0 && held(f,A)==1);
+ assert(setlk(f,B,F_WRLCK,0,0,0)==-EAGAIN);
+ flush_of(f,A);assert(held(f,A)==0 && !setlk(f,B,F_WRLCK,0,0,0));
+ flush_of(f,B);assert(held(f,B)==0);
+ /* A partial F_UNLCK leaves the server's record (it removes exact ranges only): close() still removes it. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));assert(!setlk(f,A,F_UNLCK,0,50,0));
+ assert(!efs_client_ino_has_plock(f) && held(f,A)==1);
+ flush_of(f,A);assert(held(f,A)==0 && "a record no row names stayed after close()");
+ /* A whole-file F_UNLCK that succeeded leaves nothing to do at close(). */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));assert(!setlk(f,A,F_UNLCK,0,0,0));assert(releases==1);
+ flush_of(f,A);assert(releases==1);
+ /* One that failed leaves the mark. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;fail_count=1;assert(setlk(f,A,F_UNLCK,0,0,0)==-EIO);
+ flush_of(f,A);assert(held(f,A)==0 && releases==2);
+ /* The data flush fails: the locks go all the same and close() reports the data error. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));data_rc=-EIO;flush_of(f,A);assert(reply_rc==EIO && held(f,A)==0);
+ /* A waiter of the same mount, asleep in the mount's table, is granted by the other owner's close(). */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));
+ {struct waiter w={f,B,0,0,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));settle();
+  assert(!__atomic_load_n(&w.done,__ATOMIC_ACQUIRE));flush_of(f,A);finish(&w,t);}
+ assert(held(f,B)==1);flush_of(f,B);assert(held(f,B)==0);
+ /* One thread of A waits in F_SETLKW (another mount holds the range) while another closes: A's held locks go, the
+  * wait goes on, and the lock it is granted later goes at the next close(). */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));foreign(f,500,600);
+ {struct waiter w={f,A,500,100,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));
+  for(int i=0;i<500 && !in_flight();i++){settle();}assert(in_flight());
+  flush_of(f,A);assert(held(f,A)==0 && "close() beside a blocked F_SETLKW released nothing");assert(waits==0);
+  assert(!__atomic_load_n(&w.done,__ATOMIC_ACQUIRE));
+  foreign_end();finish(&w,t);}
+ assert(held(f,A)==1);flush_of(f,A);assert(held(f,A)==0);
+ /* The same, with the wait granted before that close() has finished: the mark stays for the next one. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));foreign(f,500,600);
+ {struct waiter w={f,A,500,100,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));
+  for(int i=0;i<500 && !in_flight();i++){settle();}assert(in_flight());
+  parked=&w;after_part=grant_now;flush_of(f,A);finish(&w,t);}
+ assert(held(f,A)==1);flush_of(f,A);assert(held(f,A)==0 && "a lock granted during a close() was never removed");
+ /* No answer: close() returns the data result, the table forgets the locks (the server decides for later requests),
+  * and the next close() of the owner asks again. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_NET;fail_count=1;
+ flush_of(f,A);assert(reply_rc==0 && releases==1 && held(f,A)==1 && !efs_client_ino_has_plock(f));
+ assert(setlk(f,B,F_WRLCK,0,0,0)==-EAGAIN);flush_of(f,B);
+ flush_of(f,A);assert(held(f,A)==0);
+ {unsigned n=releases;flush_of(f,A);assert(releases==n);}
+ /* The release carries a deadline of its own and gives the caller's back. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));flush_of(f,A);
+ assert(deadline_seen==stats_now_ms()+EFS_IO_TIMEOUT_MS && efs_client_rpc_deadline_ms()==0);
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));efs_client_rpc_set_deadline_ms(stats_now_ms()+5);flush_of(f,A);
+ assert(deadline_seen==stats_now_ms()+5);efs_client_rpc_set_deadline_ms(0);
+ /* A full identity window refuses (BUSY): asked again until admitted, and not for ever. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_BUSY;fail_count=3;
+ flush_of(f,A);assert(held(f,A)==0 && releases==4 && waits==3);
+ reset();assert(!setlk(f,A,F_WRLCK,0,0,0));fail_rc=EFS_ERR_BUSY;fail_count=1000000;
+ flush_of(f,A);assert(held(f,A)==1 && reply_rc==0 && waits>=30 && waits<=31);fail_count=0;
+ flush_of(f,A);assert(held(f,A)==0);
+ /* Threads of different owners locking and closing at once (ThreadSanitizer's case). */
+ reset();
+ {struct waiter w[4];pthread_t t[4];
+  assert(!setlk(f,C,F_WRLCK,0,0,0));
+  for(int i=0;i<4;i++){w[i]=(struct waiter){f+10+i,A+i,0,0,-1,0};assert(!pthread_create(&t[i],NULL,wait_run,&w[i]));}
+  for(int i=0;i<200;i++){assert(!setlk(f,C,F_WRLCK,0,0,0));flush_of(f,C);}
+  for(int i=0;i<4;i++){finish(&w[i],t[i]);flush_of(f+10+i,A+i);assert(held(f+10+i,A+i)==0);}}
+ puts("K226 record locks at close: PASS");
+ return 0;
+}
+'''
+
+
+def run(plock, ll, d, quiet=False):
+    src = d / 'k226.c'
+    src.write_text(HEAD + plock + ll + CASES)
+    exe = d / 'k226'
+    cc = shlex.split(os.environ.get('CC', 'cc')) + ['-std=c11', '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra',
+          '-Werror', '-Wno-unused-function', '-pthread', '-I' + str(root / 'include')] + \
+        shlex.split(os.environ.get('EFS_TEST_CFLAGS', '')) + cflags()
+    r = subprocess.run(cc + [str(src), '-o', str(exe)], capture_output=True, text=True, timeout=timeout(60))
+    if r.returncode:
+        return 'build', r.stderr
+    try:
+        r = subprocess.run(wrap() + [str(exe)], capture_output=True, text=True, timeout=timeout(20))
+    except subprocess.TimeoutExpired:
+        return 'run', 'no end in time'
+    if not quiet:
+        print(r.stdout, end='')
+    return ('ok' if r.returncode == 0 else 'run'), r.stdout + r.stderr
+
+
+FLUSH_CALL = '    efs_fuse_plock_flush(ino, fi); /* K226: after the data, whatever its result */\n'
+UN = '    const uint32_t op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;\n'
+# name -> (file: 0 plock_init.c, 1 ll_run.c; old text; new text)
+MUTANTS = {
+    'no release at FLUSH': (1, FLUSH_CALL, ''),
+    'release before the data flush': (1, '    rc = efs_fuse_flush_ino(ino, fi);\n' + FLUSH_CALL,
+                                      FLUSH_CALL + '    rc = efs_fuse_flush_ino(ino, fi);\n'),
+    'release only when a row names a lock': (0, '    pthread_mutex_unlock(&g_plock_mu);\n\n    uint64_t previous',
+                                             '    pthread_mutex_unlock(&g_plock_mu);\n    if (!n) return;\n\n'
+                                             '    uint64_t previous'),
+    'release for every owner': (0, '    if (!m) {\n        pthread_mutex_unlock(&g_plock_mu);\n        return;\n    }\n'
+                                   '    asked = m->asked;', '    asked = m ? m->asked : 0;'),
+    'flock domain': (0, UN, '    const uint32_t op = EFS_FLOCK_UN;\n'),
+    'wrong owner': (0, 'rc = efs_open_lock_call(g_client.export_id, inum, op, plock_rpc_owner(fi), 0, ~(uint64_t)0, NULL);',
+                    'rc = efs_open_lock_call(g_client.export_id, inum, op, owner, 0, ~(uint64_t)0, NULL);'),
+    'BUSY not asked again': (0, '        if (rc != EFS_ERR_BUSY)\n            break;\n', '        break;\n'),
+    'a waiting thread waited out': (0, '        parts = plock_owner_asking(inum, owner);\n', ''),
+    'no release beside a waiting thread': (0, '    if (parts) {\n', '    if (0) {\n'),
+    'rows kept': (0, '    plock_rows_drop(inum, owner, 0, OFF_MAX);\n', ''),
+    'no wake-up': (0, '    pthread_cond_broadcast(&g_plock_cv); /* after the server release, as for F_UNLCK */\n', ''),
+    'mark dropped after a failure': (0, '    if (rc == EFS_OK && !parts)\n', '    if (!parts)\n'),
+    'mark dropped beside a waiting thread': (0, '    if (rc == EFS_OK && !parts)\n', '    if (rc == EFS_OK)\n'),
+    'mark never dropped': (0, '        plock_mark_drop(inum, owner, asked);\n    pthread_cond',
+                           '        (void)asked;\n    pthread_cond'),
+    'partial F_UNLCK drops the mark': (0, 'if (rc == EFS_OK && !rs && re == ~(uint64_t)0)', 'if (rc == EFS_OK)'),
+    'failed F_UNLCK drops the mark': (0, 'if (rc == EFS_OK && !rs && re == ~(uint64_t)0)',
+                                      'if (!rs && re == ~(uint64_t)0)'),
+    'request never counted done': (0, '    m->busy--; /* a busy mark is never freed */\n', ''),
+    'no deadline': (0, '    efs_client_rpc_set_deadline_ms(deadline);\n', ''),
+    'deadline kept': (0, '    efs_client_rpc_set_deadline_ms(previous);\n', ''),
+    'caller deadline extended': (0, '    if (previous && previous < deadline)\n        deadline = previous;\n', ''),
+}
+
+
+def main():
+    plock, ll = sources()
+    with tempfile.TemporaryDirectory(prefix='efs-k226-', dir=os.environ.get('TMPDIR')) as d:
+        if sys.argv[1:] != ['--mutants']:
+            got, text = run(plock, ll, Path(d))
+            assert got == 'ok', f'{got}:\n{text[-3000:]}'
+            return
+        lived = []
+        for name, (which, old, new) in MUTANTS.items():
+            src = [plock, ll]
+            assert src[which].count(old) == 1, f'{name}: the text to change is there {src[which].count(old)} times'
+            src[which] = src[which].replace(old, new)
+            got, text = run(*src, Path(d), quiet=True)
+            assert got != 'build', f'{name}: does not compile\n{text[-2000:]}'
+            print(f'{name}: {"killed" if got == "run" else "LIVED"}', flush=True)
+            lived += [name] if got == 'ok' else []
+        assert not lived, f'mutants that lived: {lived}'
+        print(f'K226 mutants: {len(MUTANTS)} of {len(MUTANTS)} killed')
+
+
+if __name__ == '__main__':
+    main()

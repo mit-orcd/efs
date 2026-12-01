@@ -71,7 +71,7 @@ static int shut[16],shuts,parked;
 static int was_shut(int fd){for(int i=0;i<shuts;i++)if(shut[i]==fd)return 1;return 0;}
 static int test_shutdown(int fd,int how){assert(how==SHUT_RDWR);pthread_mutex_lock(&shut_mu);assert(shuts<16);
  shut[shuts++]=fd;pthread_cond_broadcast(&shut_cv);pthread_mutex_unlock(&shut_mu);return 0;}
-int efs_conn_declare(struct efs_conn *c){declares++;if(cut_in_declare)test_cut=1;
+int efs_conn_declare_server(struct efs_conn *c){declares++;if(cut_in_declare)test_cut=1;
  if(stop_in_declare){server_peer_pool_stop();return 0;} /* the reply arrived just before the stop */
  if(!park_declare)return declare_rc;
  pthread_mutex_lock(&shut_mu);parked++;pthread_cond_broadcast(&shut_cv);
@@ -112,7 +112,8 @@ static void stop_ends_peer_waits(struct peer_slot *p){
  /* A hello answered while the stop runs: the connection is not handed out into a slot the stop already passed. */
  stop_in_declare=1;int gone=destroys;
  assert(!server_peer_conn_get("127.0.0.1",17432) && destroys==gone+1 && !p->busy[0] && !p->conn[0] && !g_dials);
- /* A stop that begins during connect(): the handshake does not start. */
+ /* A stop that lands inside connect(): peer_dial_begin refuses the handshake. This passes without the check before
+  * connect() (connects==n above is that check's red assertion); it is the only case that reaches the refusal. */
  server_peer_pool_shutdown();server_peer_pool_init();stop_in_declare=0;stop_in_connect=1;d=declares;
  assert(!server_peer_conn_new("127.0.0.1",17432) && declares==d && !g_dials);stop_in_connect=0;
  /* Three callers wait for a slot of one busy class: the stop wakes each of them, none waits out its bound. */

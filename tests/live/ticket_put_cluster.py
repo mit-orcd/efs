@@ -24,7 +24,7 @@ ap.add_argument('--port', type=int, default=18900)
 a = ap.parse_args()
 work = a.work.resolve(); work.mkdir(parents=True, exist_ok=True)
 assert 1024 < a.port and a.port + 3 < 65536 and not 17000 <= a.port < 18000, 'never bind 17xxx (deployed clusters)'
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',9,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 9 (EISDIR/ENOTDIR replies)
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',10,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 10
 
 def exact(sock, n):
     b = b''
@@ -34,7 +34,7 @@ def exact(sock, n):
 
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,9),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,10),('declaration refused',reply)
 
 cluster = ticket_put.Cluster(a.source, work, members=4, base=a.port, extra=['--quota', '1G'], env=os.environ)
 
