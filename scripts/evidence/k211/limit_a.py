@@ -12,7 +12,7 @@ MODE  none    the appender alone (control)
 PAUSE seconds mount B waits between two appends (0: back to back; off: no appender, the publishers' control).
       Each append is a 64-byte write() + fsync().
 Three servers on loopback. A's k-th block (from 1) is at 256 KiB + k * 4 * its length, so appends never overlap one.
-Prints one RESULT line. Exit 0 unless the run itself broke or bytes whose fsync() returned 0 are wrong.
+Prints one RESULT line (on a build patched by report_ids_hooks.py with the "aborted" answers per REPORT). Exit 0 unless the run itself broke or bytes whose fsync() returned 0 are wrong.
 """
 import collections, itertools, os, re, sys, tempfile, threading, time, traceback
 from pathlib import Path
@@ -160,6 +160,12 @@ try:
 
     aborted = [x for i in (1, 2, 3) for x in re.findall(r'report-receipt (\S+) ino=\d+ .* rc=-35 ', c.log(i))]
 
+    per_report = 'not logged (build without report_ids_hooks.py)'
+    if b'k211-report-ids' in (Path.cwd() / 'efs-fuse').read_bytes():
+        seen_n = [[int(x) for x in re.findall(r'k211-report-ids n=(\d+)', m.text())] for m in mounts[:3]]
+        per_report = (f'A/B/C REPORTs with one or more {[n.count(1) for n in seen_n]}, answers '
+                      f'{[len(n) for n in seen_n]}, most in one REPORT {[max(n, default=0) for n in seen_n]}')
+
     def calls(counter):
         return ' '.join(f'{"ok" if not e else "errno " + str(e)}:{n}' for e, n in sorted(counter.items())) or 'none'
     print(f'RESULT {mode} pause={pause} {secs} s | B write() {calls(app["write"])}, p50/p99/max {spread(app["wlat"])}; '
@@ -167,7 +173,7 @@ try:
           f'{app["gap"]:.1f} s | publisher pwrite() {calls(pub["pwrite"])}; fsync() {calls(pub["fsync"])}, '
           f'{spread(pub["lat"])} | records durable {len(app["good"])}, missing or doubled {len(lost)} {lost[:5]}; blocks durable '
           f'{len(pub["good"])}, wrong {wrong} | mount flush-failure lines A/B/C {fails} | aborted ids '
-          f'{len(set(aborted))}', flush=True)
+          f'{len(set(aborted))} | aborted per REPORT: {per_report}', flush=True)
     assert not lost and not wrong
 except BaseException:
     traceback.print_exc()
