@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness_build import build_harness  # noqa: E402
 from sanitize_env import cflags, timeout, wrap  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
@@ -296,12 +297,15 @@ int main(int argc,char **argv) {
 names = sys.argv[1:] or SCENARIOS
 with tempfile.TemporaryDirectory(prefix='efs-put-window-callers-') as directory:
     path = Path(directory) / 'test.c'
-    path.write_text(source)
-    cmd = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-O1', '-g',
-        '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation', '-pthread',
-        '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
-    cmd += cflags() + shlex.split(os.environ.get('WRITER_TEST_CFLAGS', ''))
-    subprocess.run(cmd + [str(path), str(root / 'src/client/put_window.c'),
-                          str(root / 'src/client/progress.c'), '-o', str(path.with_suffix(''))], check=True)
+    compiler = shlex.split(os.environ.get('CC', 'cc'))
+    flags = ['-std=gnu11', '-D_GNU_SOURCE', '-O1', '-g',
+             '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation', '-pthread',
+             '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
+    flags += cflags() + shlex.split(os.environ.get('WRITER_TEST_CFLAGS', ''))
+    # Overrides can select arbitrary toolchain options or mutation inputs.
+    exe = build_harness(path, source, compiler, flags,
+                        [str(root / 'src/client/put_window.c'), str(root / 'src/client/progress.c')],
+                        reuse=not any(k in os.environ for k in
+                                      ('WRITER_TEST_SOURCE', 'WRITER_TEST_CFLAGS')))
     for n in names:
-        subprocess.run(wrap() + [str(path.with_suffix('')), n], check=True, timeout=timeout(5))
+        subprocess.run(wrap() + [exe, n], check=True, timeout=timeout(5))

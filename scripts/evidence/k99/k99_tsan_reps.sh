@@ -10,10 +10,10 @@ set -u
 TREE=$1 OUT=$2 REPS=$3
 mkdir -p "$OUT" || exit 2
 cd "$TREE" || exit 2
-count() { cat "$1"/*.tsan.* 2>/dev/null | grep -c "$2"; }
+count() { cat "$1"/entries-*/*.tsan.* 2>/dev/null | grep -c "$2"; }
 # Reports are separated by WARNING lines; count reports naming the frame.
 reports_with() {
-    cat "$1"/*.tsan.* 2>/dev/null |
+    cat "$1"/entries-*/*.tsan.* 2>/dev/null |
         awk -v pat="$2" '/^WARNING: ThreadSanitizer:/{if(hit)n++; hit=0} $0~pat{hit=1} END{if(hit)n++; print n+0}'
 }
 if [ ! -x "$OUT/build0/build/efsd" ]; then
