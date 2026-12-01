@@ -59,7 +59,8 @@ static uint64_t now, deadline;
 static int hint, kick_rc=1, cand_calls, one_cand, chain, credit, available, flushes, selected, waits, depth, result, owned;
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
-static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+/* K171: the drain narrows no deadline; unused unless a mutant does. */
+static __attribute__((unused)) void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_session_fenced(void){return 0;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int efs_buf_pressure_wait(uint64_t d){now=d;waits++;return EFS_ERR_BUSY;}
