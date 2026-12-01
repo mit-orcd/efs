@@ -1137,6 +1137,16 @@ void efs_fuse_flush_behind(int slot)
     pthread_mutex_unlock(&g_behind_mu);
 }
 
+int efs_fuse_flush_behind_ino(efs_ino_t ino)
+{
+    int behind = 0;
+    pthread_mutex_lock(&g_behind_mu);
+    for (int i = 0; i < FUSE_FLUSH_BEHIND_MAX; i++)
+        behind |= g_behind[i].ino == ino;
+    pthread_mutex_unlock(&g_behind_mu);
+    return behind;
+}
+
 int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)
 {
     /* W2: last close is durable+visible. Kick-only left size/chunk-map
