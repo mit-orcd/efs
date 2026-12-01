@@ -379,6 +379,8 @@ static uint64_t g_unit_raised; /* gates raised so far, under g_unit_mu */
 /* 0, or this thread's write() waits at a gate: only the gates raised before it
  * first waited hold it, so a stream of fsync()s cannot keep it out. */
 static __thread uint64_t t_gate_seen;
+/* K224: set while this thread holds idx_mu through report_snapshot_lock (a per-file REPORT). */
+static __thread int t_report_idx;
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
@@ -2981,6 +2983,7 @@ static void report_pubid_mint(struct efs_report_pubid *id)
  * under these guards. Whole-set snapshots retain their original coverage. */
 static void report_snapshot_lock(efs_ino_t ino)
 {
+    t_report_idx = ino != 0;
     if (!ino) { efs_client_table_lock(); return; }
     pthread_mutex_lock(&g_client.lock);
     efs_client_lock_dir(ino);
@@ -2989,6 +2992,7 @@ static void report_snapshot_lock(efs_ino_t ino)
 
 static void report_snapshot_unlock(efs_ino_t ino)
 {
+    t_report_idx = 0;
     if (!ino) { efs_client_table_unlock(); return; }
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(ino);
@@ -7401,6 +7405,17 @@ static int dcache_pending_of(efs_ino_t ino, uint32_t ci)
     return pending;
 }
 
+/* K224: the count is on a table row, and finding and changing it needs idx_mu. A per-file REPORT that gives a chunk
+ * up under report_snapshot_lock already holds it; a whole-set REPORT holds every stripe only and takes it here. */
+static void dcache_uncount_extra(efs_ino_t ino)
+{
+    if (!t_report_idx)
+        pthread_mutex_lock(&g_client.idx_mu);
+    efs_export_present_add(&g_client.export, ino, 1, -1);
+    if (!t_report_idx)
+        pthread_mutex_unlock(&g_client.idx_mu);
+}
+
 static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
 {
     uint32_t s = dcache_slot(ino, ci);
@@ -7446,7 +7461,7 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
         }
         pthread_mutex_unlock(mu);
         if (extra)
-            efs_export_present_add(&g_client.export, ino, 1, -1);
+            dcache_uncount_extra(ino);
         return;
     }
     struct dcache_ent *prev = head;
@@ -7477,7 +7492,7 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
     }
     pthread_mutex_unlock(mu);
     if (extra)
-        efs_export_present_add(&g_client.export, ino, 1, -1);
+        dcache_uncount_extra(ino);
 }
 
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci)
@@ -8051,21 +8066,20 @@ static void dcache_account_extra(efs_ino_t ino, uint32_t ci)
     pthread_mutex_t *mu = dcache_mu(s);
     struct dcache_ent *e;
 
+    /* K224: idx_mu is held until the row is counted; the lookup walks the table. */
     efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
     in_table = (efs_export_get_chunk(&g_client.export, ino, ci, NULL) == 0);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(ino);
-
     pthread_mutex_lock(mu);
     e = dcache_find(s, ino, ci);
-    if (!e || e->present_extra || !e->dirty || in_table) {
-        pthread_mutex_unlock(mu);
-        return;
-    }
-    e->present_extra = 1;
+    int count = e && !e->present_extra && e->dirty && !in_table;
+    if (count)
+        e->present_extra = 1;
     pthread_mutex_unlock(mu);
-    efs_export_present_add(&g_client.export, ino, 1, 1);
+    if (count)
+        efs_export_present_add(&g_client.export, ino, 1, 1);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    efs_client_unlock_dir(ino);
 }
 
 /* The chunk is about to be inserted in the table. Drop the extra count

@@ -63,6 +63,7 @@ int efs_client_publication_id(uint64_t seq,struct efs_opid *out) {
 #define DCACHE_SLOTS 65536
 #define DCACHE_SHARDS 64
 #define DTRACE(...) ((void)0)
+static __thread int t_report_idx; /* K224 */
 '''+block(w, 'struct dcache_ent {')+r'''
 static struct { struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS]; uint64_t pressure_slots[DCACHE_SHARDS][16], chain_slots[DCACHE_SHARDS][16]; } g_dcache;
 static uint64_t dirty_bytes;
@@ -91,7 +92,7 @@ source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
 source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
-for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
+for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_uncount_extra','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
 source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''

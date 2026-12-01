@@ -57,7 +57,7 @@ static void overlay_local_size(struct efs_inode *row, int more) {
 '''
 if re.search(r'^static int lookup_access_ok\(', text, re.M):
     source += function('lookup_access_ok') + '\n'
-for name in ('walk_batch_ancestors', 'lookup_walk', 'efs_client_lookup'):
+for name in ('efs_client_stat_local', 'walk_batch_ancestors', 'lookup_walk', 'efs_client_lookup'):
     source += function(name) + '\n'
 source += r'''
 static void walk(unsigned depth,int mode) {
@@ -73,6 +73,7 @@ static void walk(unsigned depth,int mode) {
 }
 int main(void) {
     g_client.export_id=7;
+    pthread_mutex_init(&g_client.idx_mu,NULL);
     struct efs_inode row;
     assert(efs_client_lookup(NULL,&row)==EFS_ERR_INVAL);
     assert(efs_client_lookup("relative",&row)==EFS_ERR_INVAL);

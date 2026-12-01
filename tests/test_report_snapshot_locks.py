@@ -23,6 +23,17 @@ if 'static void report_snapshot_lock(' in s:
 else:
     # The old production caller used these whole-table guards for every inode.
     guards = 'static void report_snapshot_lock(efs_ino_t ino){(void)ino;efs_client_table_lock();}\nstatic void report_snapshot_unlock(efs_ino_t ino){(void)ino;efs_client_table_unlock();}'
+count = count_run = ''
+if 'static void dcache_uncount_extra(' in s:
+    # K224: a dirty chunk's count is dropped under idx_mu, inside the REPORT guards (either kind) or outside them.
+    count = r'''
+static int counted;
+static void efs_export_present_add(int *ex,efs_ino_t ino,int which,int delta){(void)ex;(void)ino;(void)which;assert(delta==-1);
+ assert(pthread_mutex_trylock(&g_client.idx_mu)==EBUSY);counted++;}
+''' + function('dcache_uncount_extra') + '\n'
+    count_run = ('dcache_uncount_extra(ino);report_snapshot_lock(ino);dcache_uncount_extra(ino);report_snapshot_unlock(ino);'
+                 'report_snapshot_lock(0);dcache_uncount_extra(ino);report_snapshot_unlock(0);dcache_uncount_extra(ino);'
+                 'assert(counted==4);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);')
 code = r'''
 #include "efs/common.h"
 #include <assert.h>
@@ -30,12 +41,13 @@ code = r'''
 #include <errno.h>
 #include <time.h>
 #include <stdio.h>
-static struct {pthread_mutex_t lock,idx_mu,dir[64];} g_client;
+static struct {pthread_mutex_t lock,idx_mu,dir[64];int export;} g_client;
 void efs_client_lock_dir(efs_ino_t ino){pthread_mutex_lock(&g_client.dir[efs_ino_lock_slot(ino,64)]);}
 void efs_client_unlock_dir(efs_ino_t ino){pthread_mutex_unlock(&g_client.dir[efs_ino_lock_slot(ino,64)]);}
 static void efs_client_table_lock(void){pthread_mutex_lock(&g_client.lock);for(unsigned i=0;i<64;i++)pthread_mutex_lock(&g_client.dir[i]);}
 static void efs_client_table_unlock(void){for(unsigned i=64;i-->0;)pthread_mutex_unlock(&g_client.dir[i]);pthread_mutex_unlock(&g_client.lock);}
-''' + guards + r'''
+static __thread int t_report_idx __attribute__((unused)); /* K224 */
+''' + guards + '\n' + count + r'''
 static pthread_mutex_t progress=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int ready,entered;
@@ -62,6 +74,7 @@ int main(void){pthread_mutex_init(&g_client.lock,NULL);pthread_mutex_init(&g_cli
  exercise(ino,&g_client.dir[efs_ino_lock_slot(ino,64)],0); /* same-file writer */
  exercise(ino,&g_client.idx_mu,0); /* table/slab mutation */
  exercise(0,&g_client.dir[efs_ino_lock_slot(other,64)],0); /* whole-set snapshot */
+ ''' + count_run + r'''
  puts("REPORT snapshots: unrelated-file progress, same-file/index exclusion, whole-set coverage and complete unlock PASS");
 }
 '''
