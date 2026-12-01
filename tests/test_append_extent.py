@@ -30,6 +30,8 @@ static int host_append_session_admit_covered(struct efs_raft_host *h,efs_ino_t i
 int efs_meta_append_result(struct efs_kv *kv,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *off){(void)kv;(void)ino;(void)len;(void)q;(void)off;return EFS_ERR_NOT_FOUND;}
 int efs_meta_apply_append_state(struct efs_kv *kv,efs_ino_t ino,uint64_t *wm,uint64_t *frontier,uint32_t *open){(void)kv;(void)ino;(void)frontier;*wm=closed;*open=0;return EFS_OK;}
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;(void)t;}
+static int txid_rc;
+static int host_txid_on(struct efs_raft_host *h,const struct efs_txn_parts *p,uint32_t shard,struct efs_txid *t){(void)h;(void)p;(void)t;assert(shard==efs_kv_inode_shard(1));return txid_rc;}
 int efs_meta_retire_append_barriers(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid *id,const struct efs_txid *tx,const struct efs_meta_append_ops *ops,void *ctx){(void)kv;(void)ino;(void)id;(void)tx;(void)ops;(void)ctx;assert(closed);return retire_rc;}
 int efs_meta_append_prune_due(struct efs_kv *kv,efs_ino_t ino){(void)kv;(void)ino;return prune_rc!=0;}
 static int host_append_prune_batched(struct efs_raft_host *h,efs_ino_t ino,const struct efs_txid *tx,int *hint,unsigned *removed){(void)h;(void)ino;(void)tx;(void)hint;(void)removed;assert(prune_rc);return prune_rc;}
@@ -64,6 +66,9 @@ int main(void){
  closed=1;retire_rc=EFS_ERR_STALE;
  assert(host_append_transaction(&h,1,4,&q,&off,&hint)==EFS_ERR_BUSY&&executions==2);
  closed=0;prune_rc=EFS_ERR_STALE;
+ assert(host_append_transaction(&h,1,4,&q,&off,&hint)==EFS_ERR_BUSY&&executions==2);
+ /* K205: no txid on the inode's shard is BUSY and nothing is executed */
+ prune_rc=0;txid_rc=EFS_ERR_BUSY;
  assert(host_append_transaction(&h,1,4,&q,&off,&hint)==EFS_ERR_BUSY&&executions==2);
  printf("append owner extent: geometry boundary and overflow refused before atomic/batched reservation; export pin released %d times PASS\n",puts);
 }

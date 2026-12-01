@@ -28,6 +28,8 @@ code = r'''
 #define EFS_ERR_INVAL -1
 #define EFS_TXN_EXCL_VALUE 7
 #define EFS_TXN_GUARD_VALUE 13
+#define EFS_TXN_EXCL_VALUE_ONCE 14
+#define EFS_TXN_GUARD_VALUE_ONCE 15
 #define EFS_TXN_PUT 0
 #define EFS_TXN_DEL 1
 #define EFS_TXN_ABSENT UINT32_MAX
@@ -44,16 +46,21 @@ int main(void){
  struct efs_meta_append_image im={.klen=31,.op=EFS_TXN_PUT,.expected_len=16,.new_len=16};
  im.key[2]=EFS_KV_KIND_SESS_LOCAL;
  for(int i=0;i<16;i++)im.expected[i]=im.value[i]=(uint8_t)(i+1);
- assert(host_append_image_payload(&im,pay,sizeof(pay),&pn,&kind)==EFS_OK);
+ assert(host_append_image_payload(&im,0,pay,sizeof(pay),&pn,&kind)==EFS_OK);
  assert(kind==EFS_TXN_GUARD_VALUE && pn==20 && pay[3]==16 && !memcmp(pay+4,im.expected,16) && !enc_calls); /* owner image: guard */
  im.value[5]^=1;kind=0;
- assert(host_append_image_payload(&im,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==1); /* a changing session row stays exclusive */
+ assert(host_append_image_payload(&im,0,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==1); /* a changing session row stays exclusive */
  im.value[5]^=1;im.key[2]=EFS_KV_KIND_INODE;kind=0;
- assert(host_append_image_payload(&im,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==2); /* other rows: exclusive */
+ assert(host_append_image_payload(&im,0,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==2); /* other rows: exclusive */
  im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.op=EFS_TXN_DEL;kind=0;
- assert(host_append_image_payload(&im,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==3); /* delete: exclusive */
+ assert(host_append_image_payload(&im,0,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==3); /* delete: exclusive */
  im.op=EFS_TXN_PUT;im.expected_len=EFS_TXN_ABSENT;kind=0;
- assert(host_append_image_payload(&im,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==4); /* absent expectation: exclusive */
+ assert(host_append_image_payload(&im,0,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE && enc_calls==4); /* absent expectation: exclusive */
+  /* K205: the reservation's "once" forms follow the same routing. */
+ im.expected_len=16;kind=0;
+ assert(host_append_image_payload(&im,1,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_GUARD_VALUE_ONCE && pn==20);
+ im.key[2]=EFS_KV_KIND_INODE;kind=0;
+ assert(host_append_image_payload(&im,1,pay,sizeof(pay),&pn,&kind)==EFS_OK && kind==EFS_TXN_EXCL_VALUE_ONCE && enc_calls==5);
  return 0;}
 '''
 # K128: utimens prepares through the batched host_mtime_prepare (struct host_mtime_ctx, buffered in a TXN_BATCH);

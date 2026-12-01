@@ -128,7 +128,7 @@ int main(void)
     CHECK(!efs_meta_apply_get_inode(kv,file,&r),"file row");
     r.base_size=4096;r.active_lanes=1ULL<<1;row_put(kv,&r);
     /* Encoded committed lane: logical sparse EOF, not allocated payload. */
-    uint8_t key[EFS_KV_KEY_MAX],lane[64]={0};uint32_t kl;
+    uint8_t key[EFS_KV_KEY_MAX],lane[EFS_META_LANE_BYTES]={0};uint32_t kl;
     be64(lane,8192);be64(lane+8,200);be64(lane+16,210);be64(lane+24,1);be64(lane+56,1);
     CHECK(!efs_kv_key_lane(efs_kv_lane_shard(file,1),file,1,1,key,&kl),"lane key");
     CHECK(!efs_kv_put(kv,key,kl,lane,sizeof(lane)),"committed sparse EOF");

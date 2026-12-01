@@ -39,7 +39,7 @@ static int get(void *ctx,const uint8_t *k,uint32_t n,uint8_t *v,uint32_t *vn)
     if(n==o->kl && !memcmp(k,o->lane,n) && ++o->lane_reads==2 && o->action && !o->fired){
         o->fired=1;
         if(o->action==1){
-            uint8_t image[64]={0};be64(image,257);be64(image+8,1001);
+            uint8_t image[EFS_META_LANE_BYTES]={0};be64(image,257);be64(image+8,1001);
             be64(image+16,1001);be64(image+24,2);be64(image+56,1);
             assert(!efs_kv_put(o->inner,k,n,image,sizeof(image)));
         }else{
@@ -69,7 +69,7 @@ static void seed(struct observed *o,unsigned lanes)
     assert(!efs_meta_apply_get_inode(o->inner,o->ino,&row));
     row.active_lanes=(1ull<<lanes)-1;put_row(o->inner,&row);
     for(unsigned i=0;i<lanes;i++){
-        uint8_t k[EFS_KV_KEY_MAX],v[64]={0};uint32_t n=0;
+        uint8_t k[EFS_KV_KEY_MAX],v[EFS_META_LANE_BYTES]={0};uint32_t n=0;
         assert(!efs_kv_key_lane(efs_kv_lane_shard(o->ino,i),o->ino,row.generation,i,k,&n));
         be64(v,128);be64(v+8,1000);be64(v+16,1000);be64(v+24,1);be64(v+56,1);
         assert(!efs_kv_put(o->inner,k,n,v,sizeof(v)));

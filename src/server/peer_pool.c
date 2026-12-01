@@ -69,6 +69,65 @@ static pthread_mutex_t g_peers_mu = PTHREAD_MUTEX_INITIALIZER;
  * under it: atomic (TSan, F1 gate). */
 static int g_peers_inited;
 
+/* K223: what the daemon's stop ends. A member that accepts and answers nothing (stopped, hung) keeps a hello or a
+ * reply waiting out the socket's receive bound, and the stop joins the thread that waits. */
+struct peer_dial {
+    int fd;
+    struct peer_dial *next;
+};
+static pthread_mutex_t g_dials_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct peer_dial *g_dials; /* sockets whose handshake runs, under g_dials_mu; listed means open */
+static int g_stopping;            /* atomic: no handshake or checkout starts; server_peer_pool_init clears it */
+
+/* Nonzero: the daemon is stopping and the handshake must not start. */
+static int peer_dial_begin(struct peer_dial *d)
+{
+    pthread_mutex_lock(&g_dials_mu);
+    int stop = __atomic_load_n(&g_stopping, __ATOMIC_ACQUIRE);
+    if (!stop) {
+        d->next = g_dials;
+        g_dials = d;
+    }
+    pthread_mutex_unlock(&g_dials_mu);
+    return stop;
+}
+
+/* Unlists the dial, then disarms its caller's watch: before the socket is closed or the connection handed back. */
+static void peer_dial_end(struct peer_dial *d, const struct server_peer_arm *ar)
+{
+    pthread_mutex_lock(&g_dials_mu);
+    struct peer_dial **p = &g_dials;
+    while (*p != d)
+        p = &(*p)->next;
+    *p = d->next;
+    pthread_mutex_unlock(&g_dials_mu);
+    if (ar)
+        ar->disarm(ar->ctx);
+}
+
+/* The daemon is stopping: shut every socket in a handshake and every checked-out pooled connection, so their waits
+ * end now, and refuse what would start afterwards. The owners drop the connections as after any network error. */
+void server_peer_pool_stop(void)
+{
+    pthread_mutex_lock(&g_dials_mu);
+    __atomic_store_n(&g_stopping, 1, __ATOMIC_RELEASE);
+    for (struct peer_dial *d = g_dials; d; d = d->next)
+        shutdown(d->fd, SHUT_RDWR);
+    pthread_mutex_unlock(&g_dials_mu);
+    pthread_mutex_lock(&g_peers_mu);
+    for (uint32_t i = 0; i < EFS_MAX_NODES && __atomic_load_n(&g_peers_inited, __ATOMIC_ACQUIRE); i++) {
+        struct peer_slot *p = &g_peers[i];
+        pthread_mutex_lock(&p->lock);
+        for (int s = 0; s < EFS_PEER_CONNS_PER_NODE; s++) {
+            /* fd_matches, as efs_conn_destroy: never shut a number that is no longer this connection's socket. */
+            if (p->busy[s] && p->conn[s] && efs_conn_fd_matches(p->conn[s]))
+                shutdown(p->conn[s]->fd, SHUT_RDWR);
+        }
+        pthread_mutex_unlock(&p->lock);
+    }
+    pthread_mutex_unlock(&g_peers_mu);
+}
+
 void server_peer_pool_init(void)
 {
     pthread_mutex_lock(&g_peers_mu);
@@ -82,6 +141,7 @@ void server_peer_pool_init(void)
         for (int k = 0; k < PEER_CLASSES; k++)
             pthread_cond_init(&g_peers[i].cv[k], NULL);
     }
+    __atomic_store_n(&g_stopping, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_peers_inited, 1, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_peers_mu);
 }
@@ -224,7 +284,13 @@ static struct efs_conn *peer_connect(const char *host, uint16_t port, const stru
     int fd = efs_connect_tcp(host, port);
     if (fd < 0)
         return NULL;
+    struct peer_dial d = {.fd = fd};
+    if (peer_dial_begin(&d)) {
+        close(fd);
+        return NULL;
+    }
     if (ar && ar->arm(fd, ar->ctx)) {
+        peer_dial_end(&d, NULL);
         close(fd);
         return NULL;
     }
@@ -232,8 +298,7 @@ static struct efs_conn *peer_connect(const char *host, uint16_t port, const stru
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
     struct efs_conn *nc = efs_conn_wrap_tcp(fd, 0);
     if (!nc) {
-        if (ar)
-            ar->disarm(ar->ctx);
+        peer_dial_end(&d, ar);
         close(fd);
         return NULL;
     }
@@ -241,16 +306,14 @@ static struct efs_conn *peer_connect(const char *host, uint16_t port, const stru
      * forwards, segments) declares the protocol like any client, before
      * the RDMA upgrade; the peer's HELLO/build-id gate follows. */
     if (efs_conn_declare(nc) != EFS_OK) {
-        if (ar)
-            ar->disarm(ar->ctx);
+        peer_dial_end(&d, ar);
         efs_conn_destroy(nc);
         return NULL;
     }
     int urc;
     if (efs_rdma_available() && (urc = efs_rdma_client_upgrade(nc)) != 0) {
         if (urc == EFS_RDMA_UPGRADE_BROKEN || efs_rdma_transport() == EFS_TRANSPORT_RDMA) {
-            if (ar)
-                ar->disarm(ar->ctx);
+            peer_dial_end(&d, ar);
             efs_conn_destroy(nc);
             return NULL;
         }
@@ -260,8 +323,7 @@ static struct efs_conn *peer_connect(const char *host, uint16_t port, const stru
             efs_telemetry_log(0, "efsd: transport auto: RDMA upgrade to %s:%u failed; "
                     "this peer connection uses tcp\n", host, port);
     }
-    if (ar)
-        ar->disarm(ar->ctx);
+    peer_dial_end(&d, ar);
     return nc;
 }
 
@@ -309,7 +371,7 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
     }
     peer_reap_idle_locked(p, now);
     for (;;) {
-        if(!efs_net_remaining_ms(1)) {
+        if(__atomic_load_n(&g_stopping, __ATOMIC_ACQUIRE) || !efs_net_remaining_ms(1)) {
             pthread_mutex_unlock(&p->lock);return NULL;
         }
         int free_s = -1;
@@ -372,6 +434,13 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
             }
 
             pthread_mutex_lock(&p->lock);
+            if (__atomic_load_n(&g_stopping, __ATOMIC_ACQUIRE)) { /* the stop passed this slot while it was empty */
+                p->busy[free_s] = 0;
+                pthread_cond_signal(cv);
+                pthread_mutex_unlock(&p->lock);
+                efs_conn_destroy(nc);
+                return NULL;
+            }
             if (p->conn[free_s]) {
                 efs_conn_destroy(nc);
                 nc = p->conn[free_s];
