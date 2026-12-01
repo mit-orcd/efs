@@ -27,7 +27,8 @@ code=r'''
 uint64_t efs_dcache_puts_done(void){return 0;}
 #undef efs_buf_pressure_wait
 #undef efs_buf_pressure_overdue
-static int efs_buf_pressure_overdue(void){return 0;}
+static int overdue,overdue_after_drain; /* the writer's own wait is over; becomes so in the next drain */
+static int efs_buf_pressure_overdue(void){return overdue;}
 #define FUSE_PRESSURE_CONTENDED 1
 #define HELD_BYTES (32u << 20)
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
@@ -55,6 +56,7 @@ static void release_body(void){
 }
 static int pressure_flush_locked(efs_ino_t ino){
  assert(ino==42 && t_drain==1);flushes++;
+ if(overdue_after_drain)overdue=1;
  if(unknown_once){unknown_once=0;inflight=1;return EFS_ERR_IO;} /* another call publishes it in the next wait */
  if(!storage_rc)release_body();
  return storage_rc;
@@ -115,6 +117,10 @@ int main(void){
   assert(fuse_write_admit(262144,0)==expected[i]);
   assert(now==901 && flushes==1 && owned && deadline==30001);cleanup(0);
  }
+ /* K171: a drain's exchange that ran out of the writer's own wait is no storage error: O_NONBLOCK keeps EAGAIN. */
+ reset(30001,901,0);efs_qlock_unlock(&stripe);locked=0;storage_rc=EFS_ERR_NET;overdue_after_drain=1;
+ assert(fuse_write_admit(262144,0)==-EAGAIN);
+ assert(flushes==1 && !waits && owned);cleanup(0);overdue=overdue_after_drain=0;
  /* K171: a drain with no known outcome is not the write()'s error: it waits and is admitted when another call's
   * publication makes room. */
  reset(30001,901,0);unknown_once=1;

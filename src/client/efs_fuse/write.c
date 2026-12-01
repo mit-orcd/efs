@@ -220,6 +220,9 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 if (!first_held) first_held = ino;
                 continue;
             }
+            /* K171: an exchange cut because this writer's own wait is over is that wait's refusal. */
+            if (rc == EFS_ERR_NET && !efs_client_rpc_past_deadline() && efs_buf_pressure_overdue())
+                goto pressure_exhausted;
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
