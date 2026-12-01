@@ -129,8 +129,8 @@ two. `tomb`: as `patch`, on chunks that each carried a span before. MiB/s as med
 | `tomb` | 111.3 (99.5 to 137.9) | 91.4 (80.7 to 108.6) | 0.82; 0.76 to 0.87, 6 of 6 below 1 | 0 / 15 to 18 | 0 / 219 to 337 |
 
 - `patch` and `rewrite` refuse no round on either build. `patch` is 4 percent lower by median with 5 of 6 pairs below 1;
-  the lowest-to-highest spans of the two builds overlap, and an earlier six-run series of a scratch form of the chain against an earlier
-  devel went the other way (119.0 against 104.8). No cost is established there, and none is excluded below about that
+  the lowest-to-highest spans of the two builds overlap, and an earlier six-run series of a scratch form of the chain against devel
+  `2a36b7ac9` went the other way (119.0 against 104.8). No cost is established there, and none is excluded below about that
   size.
 - `tomb` is the price of the conditional store on chunks with span history, accepted by the lead for this change: stored
   bytes come first, and [K130](../k/K130.md) already costs a refused round on such chunks.
@@ -154,8 +154,8 @@ Product code `e5bdb42f0` (devel merged at `230166f89`; `src` and `include` there
 fcstor004: 24 cpus, 250 GB, gcc 11, Python 3.9.25, FUSE 3 built from source, three members and two mounts on one host,
 TCP loopback, stores on local disk, release daemons plus the fault builds. SHA-256 prefixes of `efsd`, `efs-fuse`,
 `tests/faults/efsd`, `tests/faults/fullwait-client` for the head's mounted, rate and `ftruncate()` runs: `26b2f8a6913a`
-`9a7dc7370d41` `c16687c9e683` `f2eeaa5b1e1b` (read from the tree after `make test`, which left other binaries than the
-first build with `EFS_GIT_ID` set; the source did not change). Red runs: devel `2a36b7ac9` plus the two hold phases
+`9a7dc7370d41` `c16687c9e683` `f2eeaa5b1e1b` (`make test` had rebuilt them from the same source without `EFS_GIT_ID`,
+so with build id `unknown`; the build logs show the same compiler flags for them and for the "before" build). Red runs: devel `2a36b7ac9` plus the two hold phases
 (`d63902729fda` `4bfe05432cb5` `d367ff4c0589` `fa0cf4295703`); the `ftruncate()` and rate "before": devel `14e68cbd0`
 (`541f6998c17d` `e92849c6fa09` `61465ac96b74` `0ec3af223bd9`).
 
@@ -168,7 +168,7 @@ make test
 ```
 
 - Mounted test on the head: 12 of 12 cases in 5 of 5 runs, 4.5 to 5.1 s wall. New `test-long` row 8.25 s (1.5 times the
-  slowest of ten runs of this code, 5.34 s).
+  slowest of ten runs, 5.34 s; five of the ten are on this code, five before its devel merge and last guard).
 - `ftruncate()` table: run again on the head, 18 result lines identical to the run before the last guard (a span's
   answer does not move the chain).
 - `make test`: exit 0, 735 s. `py_compile` under Python 3.9 of the changed Python files: ok.
@@ -179,6 +179,9 @@ make test
 - Mutants of the changed lines: 37 of 37 caught (Mac). The new unit cases fail against the first form of this branch
   (`39f2704ca`); against devel they do not compile (new fields), so devel is shown red by the mounted runs.
 - [rewrite_patch.py](../../../scripts/evidence/k225/rewrite_patch.py) is the first reproducer.
+- Raw logs, outside Git: `/Users/mike/efs-artifacts/k176-20261128/k225/` on the Mac; `fcstor004-k225-logs.tar.gz`
+  SHA-256 `bfb1b8a92ef8facc64c52648485148de40a6e46fdddd928130c2fb40bc152b6a`, `mac-k225-scratch.tar.gz`
+  `566c6d30635c1f316ef9a8e1e900a18ed3210c37f2f29c1ca4089c9c3855bf46`.
 
 ## Not closed
 
