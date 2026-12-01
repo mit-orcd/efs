@@ -595,7 +595,8 @@ own. `write()`s that share a chunk and are not yet published count as one.
 | wholly at or below the published size | none of it: the old bytes | unchanged | -1 `EIO` **until unmount**, as devel; a truncate succeeds and does not end it |
 
 The last row holds for the writer's mount only since [K217](k217-dropped-read-20261130.md) (Nov 30): before it that
-mount kept returning the given-up bytes, since the chunk kept its cached body.
+mount kept returning the given-up bytes, since the chunk kept its cached body. One case is left open there (an earlier
+`PUT` of the chunk still in flight at the give-up).
 
 | Call | Condition | devel (by reading) | This build | Stored data |
 |---|---|---|---|---|

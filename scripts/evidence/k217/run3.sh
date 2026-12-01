@@ -16,8 +16,22 @@ one() { # tree label ports script [args]
 }
 T=$R/tip; mkdir -p $T && (cd $T && tar xzf $HOME/efs-base-6ede10a1e.tar.gz && gzip -dc $R/fix3.diff.gz | git apply --binary -p1 --whitespace=nowarn) || { echo TREE-FAIL; echo K217-END5; exit 1; }
 build tip 3ca5ae088 || { echo K217-END5; exit 1; }
-for t in get_integrity read_cache_reuse fence_read get_pool_budget rdcache_steal fold_observation append_prepared client_memory pressure_signals pressure_admission write_privileges make_test_recipe create_retry_ack k114_read_sites k150_collector k32_entry_count meta_flush_batch node_waiter_cut report_orphan report_span_base k201_ordered_size k38_stale_span_replay k185_read; do
+for t in get_integrity read_cache_reuse fence_read get_pool_budget rdcache_steal fold_observation append_prepared client_memory pressure_signals pressure_admission write_privileges make_test_recipe create_retry_ack k150_collector k32_entry_count meta_flush_batch report_orphan report_span_base k201_ordered_size k38_stale_span_replay k185_read; do
   (cd $T && TMPDIR=$R/gtmp timeout 900 python3 tests/test_$t.py > $L/u-$t.log 2>&1); echo "UNIT $t rc=$?"; done
 for t in k217_dropped_read read_own_bytes k185_read_truncate k187_held_read_grow k195_read_unflushed_truncate k188_flush_after_truncate; do one tip $t 19600-19699 tests/test_$t.py; tail -n 1 $L/$t.log | cut -c1-200; done
 for n in 1 2; do one tip two-mount-$n 19600-19699 scripts/evidence/k212/two_mount.py; grep -hE '^FAIL|POSIX 2-client' $L/two-mount-$n.log | cut -c1-200; done
+# The two blocks below ran as separate commands after the script above, on the same tree.
+# The 31 cases of two harnesses that take a case name:
+cd $T; n=0; bad=0
+for c in $(sed -n -E 's/^\tpython3 (tests\/test_(k114_read_sites|node_waiter_cut)\.py) ([a-z_]+)$/\1:\3/p' Makefile); do
+  n=$((n+1)); TMPDIR=$R/gtmp timeout 300 python3 ${c%:*} ${c#*:} > $L/u-$(basename ${c%:*} .py)-${c#*:}.log 2>&1 || { bad=$((bad+1)); echo "FAIL $c: $(tail -n 2 $L/u-$(basename ${c%:*} .py)-${c#*:}.log | cut -c1-200)"; }
+done; echo "cases=$n failed=$bad"
+# K38 and K185 under both sanitizer sets, through a compiler wrapper whose use is counted:
+for s in thread address,undefined; do
+  n=${s%%,*}; B=$R/san5-$n; mkdir -p $B; : > $B/used
+  printf '#!/bin/sh\necho "$*" >> %s\nexec /usr/bin/cc -fsanitize=%s -fno-sanitize-recover=all -g "$@"\n' $B/used $s > $B/cc; chmod +x $B/cc
+  for t in k38_stale_span_replay k185_read; do
+    : > $B/used; PATH=$B:$PATH CC=$B/cc TMPDIR=$R/gtmp timeout 900 python3 tests/test_$t.py > $L/$n-$t.log 2>&1; rc=$?
+    echo "SAN $n $t rc=$rc compiles-through-wrapper=$(grep -c . $B/used) reports=$(grep -cE 'WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:|ERROR: LeakSanitizer' $L/$n-$t.log)"; done
+done
 echo K217-END5

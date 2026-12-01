@@ -66,6 +66,8 @@ has a known current reproducer, and neither is excluded.
 - A fetch racing the drop could store an image with the bytes laid over it after the invalidation. A discard counter,
   read before the overlay in `chunk_get_worker` and re-read after the put, invalidates the key if it moved.
   `report_drop_chunk` (K201) had the same window and now moves the counter too.
+- After the drop the file no longer counts as having unpublished data because of that entry, which the size logic of
+  `read()` and `stat()` consults; the only evidence is the mounted test's size check after the give-up.
 - Differences from the ruled wording: everything runs at the end of `dcache_identity_abandon` (no list handled after
   the report's snapshot lock, since the test hook also gives up inside `report_claim_sizes`; the report loop is not
   edited); "no lost byte" is this call's result, so a lost byte higher up in the file does not block the drop.
@@ -103,8 +105,8 @@ digits of SHA-256:
 | harnesses `k201_ordered_size`, `k38_stale_span_replay`, `k185_read`, `k38_report_bound`, `pub_units`, `k122_report_loop`, `k171_unit_gate` | `1bb3b5acc` | PASS |
 | `k201_ordered_size`, `k38_stale_span_replay`, `k185_read` under ThreadSanitizer, and under AddressSanitizer with UndefinedBehaviorSanitizer | `1bb3b5acc` | PASS, no report |
 
-Last run on `c434334b1` with the budget-row commit on top (same sources as `1bb3b5acc`; build id `3ca5ae088`:
-`f3f164fe9ad8` `de67a8200c86` `f7b3af6ad371` in the table's order), PASS: the new test once; `read_own_bytes`, `k185_read_truncate`, `k187`, `k195`,
+Last run on `c434334b1` with the budget-row commit on top (same sources as `1bb3b5acc`; build id `3ca5ae088`, a commit no
+longer on the branch since the commits were re-ordered: `f3f164fe9ad8` `de67a8200c86` `f7b3af6ad371` in the table's order), PASS: the new test once; `read_own_bytes`, `k185_read_truncate`, `k187`, `k195`,
 `k188`; `two_mount` 72 of 72 twice; the harnesses `get_integrity`, `read_cache_reuse`, `fence_read`, `get_pool_budget`,
 `rdcache_steal`, `fold_observation`, `append_prepared`, `client_memory`, `pressure_signals`, `pressure_admission`,
 `write_privileges`, `create_retry_ack`, `k150_collector`, `k32_entry_count`, `meta_flush_batch`, `report_orphan`,
@@ -130,7 +132,7 @@ Linux host with FUSE; prerequisites and cleanup in each script's header:
 ```
 bash scripts/evidence/k217/run.sh     # base and 6bb662d3f
 bash scripts/evidence/k217/run2.sh    # 1bb3b5acc
-bash scripts/evidence/k217/run3.sh    # with the budget row
+bash scripts/evidence/k217/run3.sh    # with the budget row; its last two blocks ran as separate commands after it
 bash scripts/evidence/k217/images.sh  # cache images
 python3 scripts/evidence/k217/mutants.py
 ```
