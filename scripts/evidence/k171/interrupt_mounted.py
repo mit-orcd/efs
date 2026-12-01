@@ -18,6 +18,8 @@ another process opens the writer's own file, writes more (appends, for `append`)
 writer's calls that returned had written must be there. A failure of either is printed with the mount's lines, not
 asserted, and tried again 2 s later (5 tries in all).
 Works under $TMPDIR (deleted at the end); needs /dev/fuse, fusermount3 and built efsd, efs-mgmt, efs-fuse.
+With EFS_MOUNT_PRELOAD and EFS_READS_LOG (sigpnd_reads_shim.c) each op also prints how often the mount read a
+status file for it and what the reads cost.
 """
 import ctypes
 import os
@@ -100,7 +102,9 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1, extra_env={'EFS_FAULT_DEST_FILE': str(faults[i])})
         voters()
-        m = k.Mount(c, 1, 'mnt', env=c.env)
+        # EFS_MOUNT_PRELOAD: a shared object for the mount alone (sigpnd_reads_shim.c).
+        shim = os.environ.get('EFS_MOUNT_PRELOAD')
+        m = k.Mount(c, 1, 'mnt', env=dict(c.env, LD_PRELOAD=shim) if shim else c.env)
         for n, op in enumerate(ops):
             p = subprocess.Popen([sys.executable, __file__, 'writer', str(m.path / f'{op}{n}'), op],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -125,6 +129,8 @@ def main():
                     for i in (1, 2, 3):
                         c.procs[i].send_signal(signal.SIGCONT)
 
+            reads_log = Path(os.environ.get('EFS_READS_LOG', os.devnull))
+            reads_before = len(reads_log.read_text().splitlines()) if reads_log.is_file() else 0
             seen = len(m.text())
             p.stdin.write('go\n')
             p.stdin.flush()
@@ -166,6 +172,13 @@ def main():
                 # What the mount said about the call, until it was reaped.
                 for line in [x for x in said.splitlines() if 'retry-stop' in x or 'write-admission-fail' in x][:8]:
                     print(f'    {line[:230]}', flush=True)
+            if shim:
+                us = sorted(float(x.rsplit('=', 1)[1]) for x in
+                            (reads_log.read_text().splitlines() if reads_log.is_file() else [])[reads_before:]
+                            if f'tid={tid} ' in x)
+                print(f'{mode} {op}: status reads of the calling thread {len(us)}' +
+                      (f', {us[0]:.1f} / {us[len(us) // 2]:.1f} / {us[-1]:.1f} us (min / median / max)' if us else ''),
+                      flush=True)
             voters()
             data, step = os.urandom(LEN), ['']
 
