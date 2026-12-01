@@ -85,7 +85,7 @@ def main():
                     break
                 finally:
                     longest = max(longest, time.monotonic() - began)
-            results.append((done, err, longest))
+            results.append((done, err, longest, time.monotonic()))
 
         def mount_proc():  # threads and resident MiB of the first mount's efs-fuse
             f = dict(l.split(':', 1) for l in Path(f'/proc/{m.p.pid}/status').read_text().splitlines() if ':' in l)
@@ -120,6 +120,18 @@ def main():
             print(f'{writers} writers, {window:g} s window: no probe finished', flush=True)
         print(f'efs-fuse of the first mount: threads {proc0[0]} before, {proc1[0]} at the end of the window; '
               f'VmRSS {proc0[1]:.0f} MiB before, {proc1[1]:.0f} MiB at the end', flush=True)
+        step = 20
+        rows = []
+        for lo in range(0, int(window) + step, step):
+            part = [x for x in samples if lo <= x[0] - t0 < lo + step]
+            if part:
+                rows.append(f'{lo}-{lo + step} s: {len(part)} probes, longest stat {max(x[1] for x in part):.2f} s, '
+                            f'open+read {max(x[2] for x in part):.2f} s')
+        print('prober over time (probe start, from the first write): ' + '; '.join(rows), flush=True)
+        fails = sorted((r[3] - t0, r[1]) for r in results if r[1])
+        if fails:
+            print(f'writers that failed: {len(fails)}; first at {fails[0][0]:.1f} s ({fails[0][1]}), '
+                  f'last at {fails[-1][0]:.1f} s ({fails[-1][1]})', flush=True)
         ok = [r for r in results if r[1] is None]
         errs = sorted({r[1] for r in results if r[1]})
         print(f'writers: {len(ok)} of {writers} wrote all {PIECES} pieces; errno {errs or "none"}; longest write() '

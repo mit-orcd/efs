@@ -145,7 +145,7 @@ def writes(fd, at, limit):
         for i in range(limit):
             at['since'] = time.monotonic()
             try:
-                assert os.pwrite(fd, bytes(PIECE), i * PIECE) == PIECE
+                assert os.pwrite(fd, bytes([i % 250 + 1]) * PIECE, i * PIECE) == PIECE  # piece i is marked i
             finally:
                 took = time.monotonic() - at['since']
                 at['longest'] = max(at['longest'], took)
@@ -172,6 +172,7 @@ def said(mode, name, at):
 def stopped(c, m, faults):
     aside = k.Mount(c, 1, 'aside', env=c.env)  # the default cache: no drain of another call is in its way
     alone = {n: new(aside.path / f'{n}-alone') for n in ('close', 'fsync')}
+    append = new(aside.path / 'append-alone', os.O_APPEND)
     behind = new(m.path / 'close-behind')  # on the small cache, made first: the pressure drain takes it first
     full = new(m.path / 'full')
     nonblock = new(m.path / 'nonblock', os.O_NONBLOCK)
@@ -198,6 +199,7 @@ def stopped(c, m, faults):
         blocked(legs[1], at['blocking write'])
         legs += [Leg('fsync alone', lambda: os.fsync(alone['fsync'])),
                  Leg('close alone', lambda: os.close(alone['close'])),
+                 Leg('append write', lambda: os.write(append, os.urandom(LEN))),
                  Leg('close behind a drain', lambda: os.close(behind))]
         victim.stdin.write(b'go\n')
         victim.stdin.flush()
@@ -210,10 +212,31 @@ def stopped(c, m, faults):
         report('stopped', legs + [gone])
         for name, a in at.items():
             said('stopped', name, a)
-        assert [leg.got for leg in legs] == ['EAGAIN', 'EIO', 'EIO', 'EIO', 'EIO'], 'errno on a silent cluster'
+        assert [leg.got for leg in legs] == ['EAGAIN', 'EIO', 'EIO', 'EIO', 'EIO', 'EIO'], 'errno on a silent cluster'
+        # D64: each call fails one no-progress budget after the cluster's last answer (the members were stopped
+        # moments before every call began), not two: write(), O_APPEND write(), fsync() and close().
+        late = [(leg.name_, round(leg.seconds, 1)) for leg in legs if not 28 <= leg.seconds <= 34]
+        assert not late, f'a call did not fail about {CAP_S:.0f} s after the last progress: {late}'
     finally:
         for i in (1, 2, 3):
             c.procs[i].send_signal(signal.SIGCONT)
+    # D53: a write() that failed has no effect, later either. The cluster is back: publish what the mount holds,
+    # and the second mount must not see the call that failed (piece `done` of the blocking writer) or any byte
+    # that is neither a hole nor its own piece.
+    for _ in range(2):
+        try:
+            os.fsync(full)
+            break
+        except OSError:
+            pass
+    other = k.Mount(c, 2, 'other', env=c.env)
+    seen = (other.path / 'full').read_bytes()
+    done = at['blocking write']['done']
+    assert len(seen) <= done * PIECE, f'the write() that failed was stored: {len(seen)} bytes, {done} calls returned'
+    wrong = [i for i in range(len(seen) // PIECE) if set(seen[i * PIECE:(i + 1) * PIECE]) - {0, i % 250 + 1}]
+    assert not wrong, f'pieces with bytes of no write(): {wrong[:4]}'
+    print(f'K171 cap removed [stopped]: {done} calls returned, the second mount reads {len(seen)} bytes, none of the failed call',
+          flush=True)
 
 
 def slowroom(c, m, faults):
