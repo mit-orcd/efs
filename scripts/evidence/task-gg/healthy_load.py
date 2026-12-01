@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K106 rounds 5 and 7: a healthy 3-member loopback cluster, one mount, THREADS writers (create, 256 KiB write, fsync, close) for DUR s
-right after mount, all members up. Prints ops/s, errors, the client log's down marks (node-waiter-cut) and degraded
+right after mount, all members up. Prints ops/s, errors, the client log's down marks (node-waiter-cut, node-dial-silent) and degraded
 stripes. K106_PULSE=1 also stops node 3 for 400 ms every 2 s (SIGSTOP/SIGCONT): a member that is slow but alive (no fault variable
 delays a declaration). Run on a Linux host with FUSE from the repository root:
   TMPDIR=<dir> [K106_THREADS=16] [K106_DUR=60] [K106_PULSE=1] python3 scripts/evidence/task-gg/healthy_load.py   (about 70 s). Output stays outside Git."""
@@ -50,7 +50,7 @@ try:
     deg = (len(re.findall(r'degraded acknowledgement, fragment', log)) +
            sum(int(x) for x in re.findall(r'(\d+) more degraded acknowledgements', log)))
     print(f'threads={THREADS} pulse={int(PULSE)} ops={ops[0]} ops/s={ops[0] / DUR:.1f} errors={len(errs)} {errs[:5]} '
-          f'waiter-cut={log.count("node-waiter-cut")} degraded={deg}', flush=True)
+          f'waiter-cut={log.count("node-waiter-cut")} dial-silent={log.count("node-dial-silent")} degraded={deg}', flush=True)
 finally:
     c.stop_all()
     subprocess.run(['rm', '-rf', str(work)])

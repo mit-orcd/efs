@@ -139,7 +139,7 @@ int main(void){
  /* Shutdown cuts a declaration the probe is blocked in, rounds into its loop, and waits for the probe before the locks go. */
  peer_is(MUTE,2,BLOCK);down();probe_now();
  for(int i=0;i<5000&&DECLARES<3;i++)usleep(1000);
- assert(DECLARES==3&&!unheld);mark=g_client.node_down_until_ms[0];
+ pthread_mutex_lock(&g_client.conn_lock[0]);assert(DECLARES==3&&!unheld);mark=g_client.node_down_until_ms[0];pthread_mutex_unlock(&g_client.conn_lock[0]);
  @STOP@
  assert(!g_client.node_probe_inflight[0]&&g_client.node_probe_fd[0]==-1);
  assert(g_client.node_down_until_ms[0]==mark&&g_client.node_fail_streak[0]==4); /* a cancelled probe is no verdict */
