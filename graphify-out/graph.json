@@ -16,7 +16,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "a3a19e4421530d3ae6b83587a0cf3fad96e2458f"
+      "source_commit": "64f4657f6d5173c1642d476b6777d75d85abd7d6"
     }
   },
   "links": [
@@ -43226,8 +43226,8 @@
       "relation": "contains",
       "source": "efs:file:docs/using/power-user.md",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L102",
-      "target": "efs:section:docs/using/power-user.md:102"
+      "source_location": "L105",
+      "target": "efs:section:docs/using/power-user.md:105"
     },
     {
       "confidence": "EXTRACTED",
@@ -43235,8 +43235,8 @@
       "relation": "contains",
       "source": "efs:file:docs/using/power-user.md",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L114",
-      "target": "efs:section:docs/using/power-user.md:114"
+      "source_location": "L117",
+      "target": "efs:section:docs/using/power-user.md:117"
     },
     {
       "confidence": "EXTRACTED",
@@ -43244,8 +43244,8 @@
       "relation": "contains",
       "source": "efs:file:docs/using/power-user.md",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L124",
-      "target": "efs:section:docs/using/power-user.md:124"
+      "source_location": "L127",
+      "target": "efs:section:docs/using/power-user.md:127"
     },
     {
       "confidence": "EXTRACTED",
@@ -43262,8 +43262,8 @@
       "relation": "contains",
       "source": "efs:file:docs/using/power-user.md",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L59",
-      "target": "efs:section:docs/using/power-user.md:59"
+      "source_location": "L62",
+      "target": "efs:section:docs/using/power-user.md:62"
     },
     {
       "confidence": "EXTRACTED",
@@ -43271,8 +43271,8 @@
       "relation": "contains",
       "source": "efs:file:docs/using/power-user.md",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L92",
-      "target": "efs:section:docs/using/power-user.md:92"
+      "source_location": "L95",
+      "target": "efs:section:docs/using/power-user.md:95"
     },
     {
       "confidence": "EXTRACTED",
@@ -336318,36 +336318,36 @@
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:102",
+      "source": "efs:section:docs/using/power-user.md:105",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L107",
+      "source_location": "L110",
       "target": "src_client_put_phase_add"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:102",
+      "source": "efs:section:docs/using/power-user.md:105",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L108",
+      "source_location": "L111",
       "target": "src_client_put_phase_add"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:124",
+      "source": "efs:section:docs/using/power-user.md:127",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L147",
+      "source_location": "L150",
       "target": "src_client_commands_command_run"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:124",
+      "source": "efs:section:docs/using/power-user.md:127",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L143",
+      "source_location": "L146",
       "target": "src_client_put_phase_set"
     },
     {
@@ -336358,6 +336358,15 @@
       "source_file": "docs/using/power-user.md",
       "source_location": "L30",
       "target": "src_client_commands_command_run"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/using/power-user.md:14",
+      "source_file": "docs/using/power-user.md",
+      "source_location": "L40",
+      "target": "src_client_put_phase_get"
     },
     {
       "confidence": "EXTRACTED",
@@ -336383,7 +336392,16 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/using/power-user.md:14",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L54",
+      "source_location": "L41",
+      "target": "src_client_put_phase_set"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "mentions_symbol",
+      "source": "efs:section:docs/using/power-user.md:14",
+      "source_file": "docs/using/power-user.md",
+      "source_location": "L57",
       "target": "src_common_metrics_release"
     },
     {
@@ -336401,7 +336419,7 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/using/power-user.md:14",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L56",
+      "source_location": "L59",
       "target": "src_kv_kv_key_start"
     },
     {
@@ -336410,52 +336428,52 @@
       "relation": "mentions_symbol",
       "source": "efs:section:docs/using/power-user.md:14",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L43",
+      "source_location": "L46",
       "target": "src_kv_kv_lsm_lookup"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:59",
+      "source": "efs:section:docs/using/power-user.md:62",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L69",
+      "source_location": "L72",
       "target": "src_client_put_phase_set"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:59",
+      "source": "efs:section:docs/using/power-user.md:62",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L88",
+      "source_location": "L91",
       "target": "src_client_put_phase_set"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:59",
+      "source": "efs:section:docs/using/power-user.md:62",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L69",
+      "source_location": "L72",
       "target": "src_common_pack_ledger_member"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:59",
+      "source": "efs:section:docs/using/power-user.md:62",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L72",
+      "source_location": "L75",
       "target": "src_common_telemetry_report"
     },
     {
       "confidence": "EXTRACTED",
       "evidence_method": "literal",
       "relation": "mentions_symbol",
-      "source": "efs:section:docs/using/power-user.md:92",
+      "source": "efs:section:docs/using/power-user.md:95",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L95",
+      "source_location": "L98",
       "target": "src_common_pack_ledger_member"
     },
     {
@@ -417894,7 +417912,7 @@
       "source": "scripts_evidence_enomem_admission_test_workload",
       "source_file": "scripts/evidence/enomem-admission/test_workload.py",
       "source_location": "L3",
-      "target": "efs:import-boundary:ambiguous_python_import_49945d28f38f",
+      "target": "efs:import-boundary:ambiguous_python_import_a95c964f55db",
       "weight": 1.0
     },
     {
@@ -945909,7 +945927,7 @@
       "source": "tests_live_orcd_raft_kv_runner",
       "source_file": "tests/live/orcd_raft_kv/runner.py",
       "source_location": "L14",
-      "target": "efs:import-boundary:ambiguous_python_import_d50b1949b686",
+      "target": "efs:import-boundary:ambiguous_python_import_cb6906ef26f1",
       "weight": 1.0
     },
     {
@@ -1381000,9 +1381018,9 @@
       "community": 1,
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Sanitize env",
-      "id": "efs:import-boundary:ambiguous_python_import_49945d28f38f",
+      "id": "efs:import-boundary:ambiguous_python_import_a95c964f55db",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_49945d28f38f",
+      "label": "ambiguous_python_import_a95c964f55db",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
@@ -1381010,9 +1381028,9 @@
       "community": 380,
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Runner",
-      "id": "efs:import-boundary:ambiguous_python_import_d50b1949b686",
+      "id": "efs:import-boundary:ambiguous_python_import_cb6906ef26f1",
       "kind": "unresolved_import_boundary",
-      "label": "ambiguous_python_import_d50b1949b686",
+      "label": "ambiguous_python_import_cb6906ef26f1",
       "resolution": "May be external or unresolved project-local; no implementation claim",
       "source_file": ""
     },
@@ -1390560,11 +1390578,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/using/power-user.md:102",
+      "id": "efs:section:docs/using/power-user.md:105",
       "kind": "document_section",
       "label": "efs-mgmt",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L102"
+      "source_location": "L105"
     },
     {
       "_origin": "semantic",
@@ -1390572,11 +1390590,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/using/power-user.md:114",
+      "id": "efs:section:docs/using/power-user.md:117",
       "kind": "document_section",
       "label": "`df` / `du` semantics",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L114"
+      "source_location": "L117"
     },
     {
       "_origin": "semantic",
@@ -1390584,11 +1390602,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/using/power-user.md:124",
+      "id": "efs:section:docs/using/power-user.md:127",
       "kind": "document_section",
       "label": "Server query-cache capacity",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L124"
+      "source_location": "L127"
     },
     {
       "_origin": "semantic",
@@ -1390608,11 +1390626,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/using/power-user.md:59",
+      "id": "efs:section:docs/using/power-user.md:62",
       "kind": "document_section",
       "label": "Environment variables (client, unless noted)",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L59"
+      "source_location": "L62"
     },
     {
       "_origin": "semantic",
@@ -1390620,11 +1390638,11 @@
       "community_label_version": 1,
       "community_name": "Documentation \u00b7 Work items",
       "extraction": "deterministic-source-index",
-      "id": "efs:section:docs/using/power-user.md:92",
+      "id": "efs:section:docs/using/power-user.md:95",
       "kind": "document_section",
       "label": "Quotas and capacity",
       "source_file": "docs/using/power-user.md",
-      "source_location": "L92"
+      "source_location": "L95"
     },
     {
       "_origin": "semantic",
