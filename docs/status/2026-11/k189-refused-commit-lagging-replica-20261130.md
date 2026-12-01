@@ -4,7 +4,7 @@ Verdict: **PASS for `rename()` over a file on one host (TCP, three members): whe
 refused and its copy of the metadata is behind, devel returns `EIO` in 10 of 10 runs and the fixed tree in 0 of 20
 (0 returned 20 of 20); with the held [K148](../k/K148.md) change on top, 0 returned 20 of 20 after a stall under 2 s.
 NOTRUN: mounted runs of `link`, `unlink`, `mkdir`, `rmdir`, `create`, `symlink` and `utimens()` (unit and source checks
-only), full gate, RDMA, separate hosts, six members.** [K189](../k/K189.md)
+only), a failed ReadIndex in a mounted run (unit only), full gate, RDMA, separate hosts, six members.** [K189](../k/K189.md)
 
 ## What an application saw
 
@@ -40,13 +40,13 @@ The append path (K219) used the same two steps inline and now calls it. After a 
 | record behind the ReadIndex | name calls | append, truncate plans | `utimens()` |
 |---|---|---|---|
 | `ABORT`, or reclaimed | busy (resent) | run again under a new id | intents dropped, run again |
-| the ReadIndex fails | busy (resent) | that error, retried (as before) | busy, nothing resolved here (the 5 s scan does) |
+| the ReadIndex fails | busy (resent) | that error, retried (as before) | busy, nothing resolved here (the sweeper, the 5 s scan, does) |
 | `COMMIT`, none, or unreadable | `PROTO` (`EIO`) | `PROTO` | `PROTO` |
 
-A recorded `COMMIT` answers a second `COMMIT` with success, so a `PROTO` answer to the `DECIDE` never hides an applied
-transaction. `host_txn_commit_ex` can also return the verdict of the `RESOLVE` that follows a successful `DECIDE`; if
-that were `PROTO` (a damaged record) and the ReadIndex failed, the caller would be told busy, as it already is when that
-step answers busy or not-leader.
+A recorded `COMMIT` answers a second `COMMIT` with success, so a `PROTO` answer to the `DECIDE` itself never hides an
+applied transaction. `host_txn_commit_ex` can also return the verdict of the `RESOLVE` that follows a successful
+`DECIDE`; whether that step can answer `PROTO` for a name call was not established. The `COMMIT` record then reads as
+`PROTO` as before; only if the ReadIndex also failed would such a caller be told busy and send the call again.
 
 Name calls and the code they share: `rename`, `link`, `unlink`, `rmdir` and `mkdir` each commit in their own function;
 `create`, `mknod` and `symlink` are one create call and commit in `host_hashed_create_txn`. All six call
