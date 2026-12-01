@@ -39,7 +39,7 @@ static struct put_id g_put[128];
 static struct dcache_ent g_ent[128];
 static int g_has_ent[128];
 static struct put_id *putid_find(efs_ino_t ino, uint32_t ci)
-{ return ino == 7 && ci < 128 && g_put[ci].gen ? &g_put[ci] : NULL; }
+{ return (ino == 7 || ino >= 100) && ci < 128 && g_put[ci].gen ? &g_put[ci] : NULL; }
 static void dcache_ensure(void) {}
 static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; return ci; }
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &g_dmu; }
@@ -164,6 +164,37 @@ int main(void)
     assert(BEGIN(5, CS + 5, CS) == EFS_OK && u->n == 2);
     for (uint32_t k = 0; k < u->n; k++) assert(!u->span[k].dead && u->span[k].lo != 0);
     END(5, CS + 5, CS);
+    /* K190 piece C: a REPORT carries the units of at most 256 files, each file whole, in inode order; the other files'
+     * records are held, and the next shape carries them. */
+    {
+        enum { FILES = 300 };
+        static struct efs_chunk_rec many[2 * FILES + 4]; static uint64_t manyseq[2 * FILES + 4];
+        struct efs_unit_writer w;
+        landed(0, 0xA); landed(1, 0xB); landed(10, 0xC); landed(11, 0xD);
+        for (uint32_t f = 0; f < FILES; f++) {
+            assert(efs_client_unit_begin(100 + f, 0, 2 * CS, &w) == EFS_OK);
+            efs_client_unit_end(100 + f, 0, 2 * CS, &w);
+            many[2 * f] = rec(100 + f, 0, 0xA); many[2 * f + 1] = rec(100 + f, 1, 0xB);
+        }
+        /* The first and the 256th file have a second unit: a file counts once, and goes whole. */
+        uint32_t nrec = 2 * FILES;
+        for (uint32_t f = 0; f < FILES; f += 255) {
+            assert(efs_client_unit_begin(100 + f, 10 * (uint64_t)CS, 2 * CS, &w) == EFS_OK);
+            efs_client_unit_end(100 + f, 10 * (uint64_t)CS, 2 * CS, &w);
+            many[nrec++] = rec(100 + f, 10, 0xC); many[nrec++] = rec(100 + f, 11, 0xD);
+        }
+        free(sent); sent = NULL; ns = 0; nh = 0;
+        n = shape(many, manyseq, nrec, &sent, &ns, &held, &nh);
+        assert(ns == 256 + 2 && n == 512 + 4 && nh == 2 * (FILES - 256));
+        assert(sent[257].ino == 100 + 255 && held[0].ino == 100 + 256 && held[nh - 1].ino == 100 + FILES - 1);
+        assert((many[0].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && !(many[1].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && many[515].chunk_index == 11);
+        report_units_published(sent, ns);
+        free(sent); sent = NULL; ns = 0; free(held); held = NULL; nh = 0;
+        for (uint32_t f = 256; f < FILES; f++) { many[2 * (f - 256)] = rec(100 + f, 0, 0xA); many[2 * (f - 256) + 1] = rec(100 + f, 1, 0xB); }
+        n = shape(many, manyseq, 2 * (FILES - 256), &sent, &ns, &held, &nh);
+        assert(ns == FILES - 256 && n == 2 * (FILES - 256) && nh == 0);
+        free(sent); sent = NULL; ns = 0;
+    }
     free(sent);
     puts("publication units: merge, cap, hold, whole-unit framing, retirement and dead units PASS");
     return 0;

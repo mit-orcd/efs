@@ -10081,11 +10081,16 @@ static int64_t unit_rec_find(const struct efs_chunk_rec *crecs, const uint32_t *
  * whole (appended to *held, for the caller to re-mark) and a later REPORT
  * carries it. Records outside units keep their order. *sent lists the
  * units carried. NOMEM leaves the REPORT untouched and fails it. */
+/* K190 piece C (K230): a REPORT carries the units of at most this many files, each file whole; the rest are held for the
+ * next one. A unit's sets are decided within 5 s of the REPORT's mint (K219), and the send budget is 8 s: unbounded, a
+ * drain of 1,024 or 1,300 files took 8 to 20 s in one REPORT on intel2. */
+
 static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                               struct unit_sent **sent, uint32_t *nsent,
                               struct report_held **held, uint32_t *nheld)
 {
-    uint32_t cn = *pcn, *ord, *tag, nunits = 0, out = 0, i;
+    enum { REPORT_UNIT_FILES_MAX = 256 };
+    uint32_t cn = *pcn, *ord, *tag, nunits = 0, out = 0, i, nfiles = 0;
     struct efs_chunk_rec *rec_out = NULL;
     uint64_t *seq_out = NULL;
     int rc = EFS_OK;
@@ -10132,6 +10137,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
         struct unit_ino *u = unit_find(ino, 0);
         for (b = a + 1; b < cn && crecs[ord[b]].ino == ino; b++)
             ;
+        int counted = 0; /* this file's units are among the REPORT's */
         for (uint32_t k = 0; u && k < u->n && rc == EFS_OK; ) {
             struct unit_span *sp = &u->span[k];
             int whole = sp->writers == 0 && !sp->dead, any = 0;
@@ -10152,9 +10158,13 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
                 k++;
                 continue;
             }
+            if (whole && !counted && nfiles >= REPORT_UNIT_FILES_MAX)
+                whole = 0;
             if (!whole && !sp->dead && t_unit_gate && ino == t_unit_gate->ino)
                 gate_held = 1;
             if (whole) {
+                nfiles += !counted;
+                counted = 1;
                 struct unit_sent *ns = realloc(*sent, (*nsent + 1) * sizeof(*ns));
                 if (!ns) {
                     rc = EFS_ERR_NOMEM;
