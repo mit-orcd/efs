@@ -233,25 +233,37 @@ def lost(name, a, b, hold):
 
 def partial(name, a, b, hold):
     """One REPORT stores chunk 0 and is answered STALE for chunk 1; the second mount writes chunk 0 before the first
-    mount reads the chunk map again. No answer is lost."""
-    fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
-    assert os.pwrite(fd, b'A' * 2 * CS, 0) == 2 * CS
-    os.fsync(fd)
-    mark, done = len(a.text()), []
-    ino = os.fstat(fd).st_ino
-    (work / 'refuse').write_text(f'{ino} 1 once\n')
-    reply = arm(hold, name + '-reply', 'reply')
-    assert os.pwrite(fd, b'C' * CS, 0) == CS
-    assert os.pwrite(fd, b'F' * CS, CS) == CS
-    syncs = [syncer(fd, done)]
-    reached(a, reply)
-    assert (b.path / name).read_bytes()[:CS] == b'C' * CS, (name, 'chunk 0 is not the stored whole write')
-    assert not (work / 'refuse').exists(), (name, 'chunk 1 was not refused')
-    other(name, b, 0, CS)
-    release(reply)
-    answered(name, a, mark, 0, 0)
-    assert any(f'host-fault: report record ino={ino} ci=1 refused' in c.log(i) for i in (1, 2, 3)), (name, 'no refusal')
-    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS + b'F' * CS)], [reply])
+    mount reads the chunk map again. No answer is lost. A landed chunk is reported at once, so the two may leave in two
+    REPORTs: such an attempt shows nothing and is repeated on a new file."""
+    for attempt in range(8):
+        f = f'{name}-{attempt}'
+        fd = os.open(a.path / f, os.O_RDWR | os.O_CREAT, 0o644)
+        assert os.pwrite(fd, b'A' * 2 * CS, 0) == 2 * CS
+        os.fsync(fd)
+        mark, done = len(a.text()), []
+        ino = os.fstat(fd).st_ino
+        (work / 'refuse').write_text(f'{ino} 1 once\n')
+        reply = arm(hold, f + '-reply', 'reply')
+        assert os.pwrite(fd, b'C' * CS, 0) == CS
+        assert os.pwrite(fd, b'F' * CS, CS) == CS
+        syncs = [syncer(fd, done)]
+        reached(a, reply)
+        forced = not (work / 'refuse').exists() and (b.path / f).read_bytes()[:CS] == b'C' * CS
+        if forced:
+            other(f, b, 0, CS)
+        release(reply)
+        answered(name, a, mark, 0, 0)
+        syncs[0].join(30)
+        if forced and re.search(r'report-stale: chunks=2 ', a.text()[mark:]):
+            print(f'K225 {name}: the shape was set up at attempt {attempt + 1}', flush=True)
+            assert any(f'host-fault: report record ino={ino} ci=1 refused' in c.log(i) for i in (1, 2, 3)), (name, 'no refusal')
+            finish(f, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS + b'F' * CS)], [reply])
+            return
+        assert not syncs[0].is_alive(), (name, 'fsync() did not return')
+        os.close(fd)
+        os.close(reply[1])
+        (work / 'refuse').unlink(missing_ok=True)
+    raise AssertionError((name, 'one REPORT never carried both chunks'))
 
 
 def unreported(name, a, b, hold):

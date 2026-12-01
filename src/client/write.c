@@ -3467,8 +3467,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             rc = report_send_records(crecs, cn, irecs, in, sync, &pubid);
 #if EFS_FAULTS
             /* test-only (K225): the answer is here and not yet acted on; released with L it is lost */
-            if (cn && u1_fault_hold("reply", crecs[0].ino, crecs[0].chunk_index) == EFS_ERR_IO)
-                rc = EFS_ERR_IO;
+            for (uint32_t k = 0; k < cn; k++)
+                if (u1_fault_hold("reply", crecs[k].ino, crecs[k].chunk_index) == EFS_ERR_IO)
+                    rc = EFS_ERR_IO;
 #endif
             if (!sync && !outer)
                 efs_client_rpc_set_deadline_ms(0);
@@ -11110,21 +11111,24 @@ static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t 
                           int answered, uint64_t built_on, uint64_t taken, uint64_t before, uint64_t mutation,
                           int *stored, int *left)
 {
-    int v = efs_client_put_verdict(ino, ci, object, put_seq, !answered);
+    int v, rc;
+    BASE_STEP(v, efs_client_put_verdict(ino, ci, object, put_seq, !answered));
     if (v < 0)
         return v;
     if (v == EFS_PUT_VERDICT_RETIRED) {
-        /* Rejected here, unless it was published after it read as admitted: then the row has moved.
-         * shortcut: a failed read here leaves no verdict, and the file's REPORTs end in EIO until the chunk is
-         * written whole again; keep `built_on` in the entry if that is ever seen. */
+        /* Rejected here, unless it was published after it read as admitted: then the row has moved, and names it
+         * unless something replaced it since.
+         * shortcut: a failed read here, or a row that moved on, leaves no verdict, and the file's REPORTs end in EIO
+         * until the chunk is written whole again; keep `built_on` in the entry if that is ever seen. */
         struct efs_chunk_entry now;
         uint8_t absent = 0;
-        int rc = efs_client_pull_chunks_range_absent(ino, ci, ci + 1, &absent);
+        BASE_STEP(rc, efs_client_pull_chunks_range_absent(ino, ci, ci + 1, &absent));
         if (rc != EFS_OK)
             return rc;
-        if ((!(absent & 1u) && export_chunk_copy(ino, ci, &now) == 0 ? now.generation : 0) != built_on)
+        uint64_t row = !(absent & 1u) && export_chunk_copy(ino, ci, &now) == 0 ? now.generation : 0;
+        if (row != object && row != built_on)
             return EFS_ERR_IO;
-        v = 0;
+        v = row == object;
     }
     *stored = v;
     uint32_t s = dcache_slot(ino, ci);

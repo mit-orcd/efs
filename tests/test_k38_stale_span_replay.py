@@ -194,12 +194,13 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('dcache_unpublished') + fn('dcache_object_of') + fn('report_fill_owned') + \
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
-    fn('dcache_note_answered') + fn('replay_unheard') + \
+    fn('dcache_note_answered', True) + fn('replay_unheard', True) + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
     fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + \
-    block('int efs_client_put_referenced(', '\n}') + '\n' + block('int efs_client_put_held(', '\n}') + '\n' + \
+    block('int efs_client_put_referenced(', '\n}') + '\n' + (block('int efs_client_put_held(', '\n}') if 'int efs_client_put_held(' in src else
+     'int efs_client_put_held(efs_ino_t i,uint32_t c,uint64_t o){(void)i;(void)c;(void)o;return 0;}') + '\n' + \
     fn('dcache_add_range') + fn('dcache_patch_full') + fn('dcache_patch') + fn('dcache_cycle_sent', True) + \
     re.sub(r'if \(e->writer && e->writer->has_publication\)\s*\(void\)efs_writer_state_report\([^;]*;', '',
            fn('dcache_note_committed').replace('efs_buf_pressure_progress();', '(void)0;')).replace(  # no waiter here
@@ -457,7 +458,23 @@ int main(void)
   assert(!efs_client_put_held(INO,CI,first));
   free(slot.data);
  }
- /* the unheard image ends with an accepted one that rests on it, and with a new whole write() */
+ /* An image whose own REPORT was answered STALE and that reads admitted was refused: nothing is rejected, and the
+  * whole write() replays. */
+ {
+  struct efs_chunk_rec r;(void)whole_written();uint64_t seq=send(&r);
+  assert(stale(&r,seq)==EFS_OK&&nput==1&&!rejects&&put_bg==NEW_BASE);
+  for(uint32_t i=0;i<LEN;i++)assert(put_img[i]=='C');
+  free(slot.data);
+ }
+ /* retired, and the row now names the image itself: it was stored after all */
+ {
+  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
+  assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);(void)put_image();
+  uint64_t seq=send(&r);retire=1;raced=first;
+  assert(stale(&r,seq)==EFS_OK&&nput==1&&put_img[0]=='P'&&put_img[200]=='D');
+  free(slot.data);
+ }
+''' + (r''' /* the unheard image ends with an accepted one that rests on it, and with a new whole write() */
  for(int how=0;how<2;how++){
   struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
   assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
@@ -467,7 +484,7 @@ int main(void)
   assert(!slot.unheard&&!efs_client_put_held(INO,CI,first));
   free(slot.data);
  }
- /* transient: the committed image fetch is BUSY. Retain, no verdict. */
+''' if 'unheard' in src else '') + r''' /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;
  built=round_after_stale(&rc,&rec);
  assert(rc==EFS_ERR_BUSY&&!nput&&!wb_errors&&built&&rec.chunk_generation==SPAN_A);
