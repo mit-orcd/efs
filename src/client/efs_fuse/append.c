@@ -182,24 +182,21 @@ out:
 }
 
 /* The flush a write(), fsync(), close(), fallocate(), utimens() or truncate runs
- * before it goes on; caller names it in the trace. One deadline begins before queued writes
- * and append serialization and covers every pass; worker RPCs inherit it;
- * accepted jobs retain their completion ownership.
+ * before it goes on; caller names it in the trace. K171: it has no total of its own: a
+ * caller's deadline (truncate's) covers queued writes, append serialization and every
+ * pass, and without one each wait ends for lack of progress. Worker RPCs inherit the
+ * scope; accepted jobs retain their completion ownership.
  * K170: a buffer the cache budget refuses the flush is room that other drains
  * still hold, not this call's verdict: wait for it, with no append stripe held
  * and no drain copy of its own, and publish again. The caller keeps its
- * reservations, so the wait ends at the deadline at the latest, as
+ * reservations, so the wait ends at the caller's deadline, or for lack of releases, as
  * EFS_ERR_AGAIN, or as EFS_ERR_QUOTA where the store refuses as full (K176).
  * A real allocation failure stays EFS_ERR_NOMEM. */
 int efs_append_flush_report(const char *caller, efs_ino_t ino)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
     struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
-    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_scope_enter(&scope, previous);
     struct efs_buf_pressure_waiter waiter = { 0 };
     uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
     int rc;
@@ -207,7 +204,6 @@ int efs_append_flush_report(const char *caller, efs_ino_t ino)
     rc = append_flush_room_run(caller, ino, previous, &waiter);
     pthread_cleanup_pop(1);
     efs_wait_scope_leave(&scope);
-    efs_client_rpc_set_deadline_ms(previous);
     /* K176: no room came because nothing can be stored (fuse_write_admit's rule). */
     if (rc == EFS_ERR_AGAIN && !efs_client_session_fenced() &&
         (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
@@ -236,12 +232,8 @@ static int pressure_flush_locked(efs_ino_t ino)
 int fuse_pressure_flush(efs_ino_t ino)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
     struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
-    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_scope_enter(&scope, previous);
     struct efs_qlock *amu = append_mu(ino);
     /* Reclaim may choose another inode. Never spend the write's entire
      * budget waiting behind a close/append (or another pressure drainer).
@@ -259,7 +251,6 @@ int fuse_pressure_flush(efs_ino_t ino)
         }
     }
     efs_wait_scope_leave(&scope);
-    efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
 
@@ -852,11 +843,21 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     /* Foreign uuid is BUSY until their close REPORT. 2 ms × 15000 was
      * 500 reserve RPCs/s that stalled the live appender (B's 45 s SSH
      * timeout while A was still writing). Back off; 400 attempts, about
-     * 26 s, then EIO. */
+     * 26 s, then EIO.
+     * K171: the 400 count refusals, and one can take B. The loop also ends B after
+     * the write() last moved (its flush or a publication it waited for, an identity
+     * turn, an owed abandon settled; a refusal is none), or at the caller's end.
+     * Nothing of it is sent or waited for past that end.
+     * shortcut: an identity or owed-abandon wait counts as moving even when it ends
+     * without a turn; their own ends bound them, so at worst about 2 B. */
+    struct efs_wait moving __attribute__((cleanup(efs_wait_done)));
+    efs_wait_begin(&moving);
+    const uint64_t own_end = efs_client_rpc_deadline_ms();
     {
         int delay_us = 2000;
         for (int attempt = 0; attempt < 400; attempt++) {
-            if(efs_client_rpc_past_deadline()||efs_wait_cancelled()){rc=EFS_ERR_BUSY;break;}
+            uint64_t end = efs_wait_until(&moving, efs_wait_record()); /* 0: none */
+            if(efs_client_rpc_past_deadline()||efs_wait_cancelled()||(end&&stats_now_ms()>=end)){rc=EFS_ERR_BUSY;break;}
             rc=append_publication_wait(ino,&held,&id);
             if(rc!=EFS_OK)break;
             if (must_probe) {
@@ -865,9 +866,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * costs no Raft entry, and the identity is held for this one
                  * request only. */
                 slot = append_identity_take(ino, &q, NULL, &id_until, &turn, &held);
-                if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                efs_client_rpc_set_deadline_ms(end);
                 int pr = efs_client_rpc_append_probe(g_client.export_id, ino, len, &q);
+                efs_client_rpc_set_deadline_ms(own_end);
                 efs_client_append_end(slot); slot = -1;
                 if (pr == EFS_ERR_FOREIGN_OPEN) {
                     foreign = 1;
@@ -908,8 +911,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
              * cut short it is abandoned, and an applied one becomes a hole in
              * the file. A re-send too: a BUSY does not say whether an earlier
              * copy applied, and the abandon claims one that did not. */
-            uint64_t left;
-            if (efs_client_rpc_too_late(&left)) {
+            end = efs_wait_until(&moving, efs_wait_record()); /* the waits above may have moved it */
+            uint64_t at = stats_now_ms(), left = end > at ? end - at : 0;
+            if (end && left < EFS_RPC_ANSWER_MS) {
                 fprintf(stderr, "append-late ino=%llu len=%llu left_ms=%llu sent=%d: no reservation sent, too little time left to wait for its answer\n",
                         (unsigned long long)ino, (unsigned long long)len, (unsigned long long)left, sent);
                 fflush(stderr);
@@ -924,7 +928,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 if (stage) efs_client_append_stage_leave(stage);
                 efs_buf_pressure_unlock(append_mu(ino)); held = 0;
                 rc = append_abandon_owed_wait(ino);
-                if (rc == EFS_OK) rc = append_lock(ino, "append");
+                if (rc == EFS_OK) { efs_wait_moved(&moving, stats_now_ms()); rc = append_lock(ino, "append"); }
                 if (rc != EFS_OK) break;
                 held = 1;
                 attempt--;
@@ -932,14 +936,16 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
             }
             if (slot < 0) { /* else: the sent identity, replayed */
                 slot = append_identity_take(ino, &q, stage, &id_until, &turn, &held);
-                if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+                if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
             if (!file) file = append_hold(ino, len, &q, slot);
             foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */
             sent = 1;
+            efs_client_rpc_set_deadline_ms(end); /* an RPC ends where the loop does */
             rc = efs_client_rpc_append_reserve(g_client.export_id, ino, len, &q,
                                                &ns, &start, &epoch);
+            efs_client_rpc_set_deadline_ms(own_end);
             if (rc == EFS_OK && ns >= len)
                 break;
             if (stage) efs_client_append_stage_leave(stage);
@@ -954,7 +960,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                  * finds a copy already applied keeps it (2): the identity is
                  * replayed like a BUSY and learns that offset, no hole. */
                 if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
+                efs_client_rpc_set_deadline_ms(efs_wait_until(&moving, efs_wait_record()));
                 int fenced = append_abandon_identity(ino, len, &q, 1);
+                efs_client_rpc_set_deadline_ms(own_end);
                 if (append_lock(ino, "append") != EFS_OK) { rc = EFS_ERR_BUSY; break; }
                 held = 1;
                 if (fenced == 1) {
@@ -998,7 +1006,12 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         append_owe(o);
         file = NULL; slot = -1;
         if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
-        append_owed_settle(o, append_abandon_identity(ino, len, &q, 0));
+        /* K171: past the loop's end nothing is sent here; the worker owes it. */
+        struct efs_wait_scope cut;
+        efs_wait_scope_enter(&cut, efs_wait_until(&moving, efs_wait_record()));
+        int answered = append_abandon_identity(ino, len, &q, 0);
+        efs_wait_scope_leave(&cut);
+        append_owed_settle(o, answered);
     }
     /* K171: before the holder query. Granted, or a fenced session: nothing to abandon. */
     if (file) { append_owed_settle(file, 1); file = NULL; slot = -1; }

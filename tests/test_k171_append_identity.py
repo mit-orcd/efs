@@ -111,6 +111,7 @@ static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static int efs_client_rpc_past_deadline(void) {return deadline && stats_now_ms()>=deadline;}
 static __attribute__((unused)) int efs_wait_cancelled(void) {return 0;} /* test_append_reserve_budget.py */
+static __attribute__((unused)) void *efs_wait_record(void) {return NULL;} /* no scope here */
 
 /* One appending thread: which file, what it holds, what it saw. */
 struct appender {

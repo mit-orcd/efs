@@ -14,8 +14,8 @@ writers are stubs.
 
 Paths: the four write() calls that publish first: unit (a unit past 64 chunks), burst (O_APPEND
 periodic publication), reserve (O_APPEND finding unpublished data), sync (O_SYNC and O_DSYNC); and
-fsync, close, fallocate, utimens, truncate, which get no deadline from their caller (30 s of their
-own; truncate 8 s).
+fsync, close, fallocate, utimens, truncate, which get no deadline from their caller (K171: none of
+their own either, so their waits end for lack of progress; truncate 8 s).
 Modes, with every drain copy slot held by "other drains":
   <path>:release   a held copy comes back once the writer waits: the write succeeds.
   <path>:deadline  nothing comes back: EAGAIN at the deadline (EIO for sync, fsync and close, whose
@@ -390,8 +390,8 @@ int main(int argc,char **argv){
   int sync=!strcmp(path,"sync")||!strcmp(path,"dsync");
   int eio=sync||!strcmp(path,"fsync")||!strcmp(path,"close"); /* accepted bytes: a failed sync */
   int entry=!strcmp(path,"fsync")||!strcmp(path,"close")||!strcmp(path,"utimens")||!strcmp(path,"fallocate")||!strcmp(path,"truncate");
-  /* the deadline the entry gives itself when its caller has none */
-  uint64_t own=!strcmp(path,"truncate")?8000:30000;
+  /* the deadline the entry gives itself when its caller has none: K171, only truncate's */
+  uint64_t own=!strcmp(path,"truncate")?8000:0;
   if(!strcmp(mode,"release")){
    hold_all();pthread_t t;assert(!pthread_create(&t,NULL,releaser,NULL));
    /* a writer that never waits (the base) must not leave the releaser asleep */
@@ -400,8 +400,8 @@ int main(int argc,char **argv){
    printf("%s rc=%d took_ms=%llu passes=%u cond_waits=%u\n",argv[1],rc,(unsigned long long)took,passes[3],cond_waits);fflush(stdout);
    assert(rc==0&&took<5000&&!dirty[3]);
    assert(!pthread_join(t,NULL));assert(passes[3]<=4);
-   /* one deadline for all passes, 30 s from the call when the caller has none */
-   assert(ndl>=2&&pass_dl[0]>t0&&(!entry||(pass_dl[0]>=t0+own&&pass_dl[0]<t0+own+LATE_MS)));
+   /* one deadline for all passes; K171: none where the caller has none, but truncate's own */
+   assert(ndl>=2&&(!entry?pass_dl[0]>t0:own?pass_dl[0]>=t0+own&&pass_dl[0]<t0+own+LATE_MS:!pass_dl[0]));
    assert(truncates==!strcmp(path,"truncate"));
    for(unsigned i=1;i<ndl;i++)assert(pass_dl[i]==pass_dl[0]);
   }else if(!strcmp(mode,"deadline")){

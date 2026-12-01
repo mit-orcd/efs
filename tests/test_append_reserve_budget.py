@@ -81,6 +81,18 @@ static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_wait,unit_rc;static unsigned pub_waits,unit_waits;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static unsigned rpc_takes; /* how long a reservation's answer takes */
+/* K171: the reservation loop's wait on this clock (in a scope B after its latest move, clipped by the thread deadline;
+ * the expiry rules are test_k171_progress.py's), and what it hands to the reservation's RPC and to the last abandon. */
+static uint64_t rsv_deadline,cut_end;
+#undef efs_wait_begin
+#undef efs_wait_moved
+#undef efs_wait_until
+#undef efs_wait_scope_enter
+#define efs_wait_begin(w) ((w)->unused=(int)now)
+#define efs_wait_moved(w,at) ((void)fake_moves++,(w)->unused=(int)(at)>(w)->unused?(int)(at):(w)->unused)
+static uint64_t fake_until(const struct efs_wait *w){uint64_t u=fake_scope?(uint64_t)w->unused+EFS_WAIT_B_MS:0;return deadline&&(!u||deadline<u)?deadline:u;}
+#define efs_wait_until(w,source) ((void)(source),fake_until(w))
+#define efs_wait_scope_enter(s,end) ((void)(s),cut_end=(end))
 static unsigned owed_now,pub_after,owed_waits,owes,owed_kept,owe_held,holds;static int owed_wait_rc,file_held,settling;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
 /* other_held: the writer this harness plays holds it, so the code under test does not. */
@@ -186,7 +198,7 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
  if(cancel_in_rpc)cancelled=1;
  if(calls==pub_after){open_ref.append_pub=&other_pub;clear_publish_on_wait=1;}
  if(rpc_expires)now=deadline;
- now+=rpc_takes;last_foreign=0;
+ rsv_deadline=deadline;now+=rpc_takes;last_foreign=0;
  if(foreign_calls&&calls<=(unsigned)foreign_calls){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  if(rpc_fail)return rpc_fail;
  if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;*epoch=9;return EFS_OK;}
@@ -317,6 +329,11 @@ int main(void) {
  /* K171 step 3: no caller deadline. A reservation answered BUSY only after B is waited for once: what ends the
   * write() is the lack of progress, not the count of 400 rounds; the sent reservation is abandoned. */
  reset();fake_scope=1;deadline=0;rpc_takes=EFS_WAIT_B_MS;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && !inflight);free_stripe();
+ /* The reservation and the abandon after it both end where the loop does, and the thread deadline is restored. */
+ assert(rsv_deadline==1000+EFS_WAIT_B_MS && cut_end==1000+EFS_WAIT_B_MS && !deadline);
+ /* No reservation goes out with less than one answer time left before that end. */
+ reset();fake_scope=1;deadline=0;rpc_takes=EFS_WAIT_B_MS-EFS_RPC_ANSWER_MS+1;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && !inflight);free_stripe();
  reset();accept_after=1;extent_failure=1;
  granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
