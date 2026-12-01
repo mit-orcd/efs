@@ -5,6 +5,7 @@
 which makes the mount dial. After K106_WARM (10) s member 3 stops accepting for K106_WINDOW (60) s, then accepts
 again and the degraded count is polled to 0. K106_LEAD (1) is the member leading both metadata groups. K106_MEMBERS (3) is the cluster size; with 6, groups 0 and 2
 vote on 1,2,3 and 2,3,4, the starved member is 3 and the mount goes through member 1.
+K106_IDLE (0): the steady writers pause that many s from the start of the window (the daemons' pooled connections idle out after 30 s) and then all resume at once.
 
 K106_MODE=shim (default): an LD_PRELOAD accept() answers EMFILE while a flag file exists; nothing else changes, on
 any build. K106_MODE=prlimit: the real thing, member 3's descriptor limit lowered to what it has open, so its opens
@@ -27,6 +28,8 @@ THREADS, BURST, EVERY = num('K106_THREADS', 16), num('K106_BURST', 0), num('K106
 WARM, WINDOW, LEAD = num('K106_WARM', 10), num('K106_WINDOW', 60), num('K106_LEAD', 1)
 MODE = os.environ.get('K106_MODE', 'shim')
 IDS = tuple(range(1, num('K106_MEMBERS', 3) + 1))
+IDLE = num('K106_IDLE', 0)  # the steady writers stop for this many s from the start of the window, then all resume at once
+gate = threading.Event(); gate.set()
 SIZE = 256 * 1024
 SHIM = r'''#define _GNU_SOURCE
 #include <dlfcn.h>
@@ -127,6 +130,7 @@ try:
     def run(t, until):
         d = root / f't{t}'; d.mkdir(exist_ok=True); n = 0
         while not stopping.is_set() and time.monotonic() < until():
+            gate.wait()
             n += 1
             try:
                 one(d / f'f{time.monotonic_ns()}-{n}')
@@ -154,6 +158,9 @@ try:
         resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
         print(f'  prlimit: member 3 had {len(used)} descriptors, soft limit {old[0]} -> {low}')
     begin, wall = time.monotonic(), time.time()
+    idle_left = bool(IDLE)
+    if IDLE:
+        gate.clear()
     rows = []  # (s into the window, mount connections to member 3, listen queue)
 
     def sample():
@@ -164,6 +171,8 @@ try:
     sampler = threading.Thread(target=sample); sampler.start()
     extra_threads, queue, full, next_burst, burst_no = [], [], None, begin + 1, 0
     while (now := time.monotonic()) < begin + WINDOW:
+        if idle_left and now >= begin + IDLE:
+            gate.set(); idle_left = False
         if BURST and now >= next_burst:
             until = now + 2
             ts = [threading.Thread(target=run, args=(1000 + i, lambda u=until: u)) for i in range(BURST)]
@@ -184,7 +193,7 @@ try:
     starved = time.monotonic() - begin
     assert starved < WINDOW + 5, f'member 3 was starved for {starved:.0f} s, not {WINDOW}'
     sampler.join(30)
-    stopping.set()
+    stopping.set(); gate.set()
     [t.join(120) for t in steady + extra_threads]
     hung = sum(t.is_alive() for t in steady + extra_threads)
     drained, t0 = None, time.monotonic()
