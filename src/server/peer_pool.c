@@ -282,7 +282,7 @@ static void peer_reap_idle_locked(struct peer_slot *p, uint64_t now)
  * handshake, and disarm() before the socket is closed or the connection is
  * handed back, so the caller can wake a handshake that waits on a stalled
  * peer. A nonzero arm() abandons the connection. */
-static struct efs_conn *peer_connect(const char *host, uint16_t port, const struct server_peer_arm *ar)
+static struct efs_conn *peer_setup(const char *host, uint16_t port, const struct server_peer_arm *ar)
 {
     /* No connect() once the stop began: an unreachable host holds it for its whole bound. */
     if (__atomic_load_n(&g_stopping, __ATOMIC_ACQUIRE))
@@ -330,6 +330,18 @@ static struct efs_conn *peer_connect(const char *host, uint16_t port, const stru
                     "this peer connection uses tcp\n", host, port);
     }
     peer_dial_end(&d, ar);
+    return nc;
+}
+
+/* K106: a hello is part of connecting, not a request in progress. A dial whose caller set no deadline ends its
+ * whole setup at the connect bound; a member out of descriptors completes TCP and never answers the hello. */
+static struct efs_conn *peer_connect(const char *host, uint16_t port, const struct server_peer_arm *ar)
+{
+    uint64_t caller_dl = efs_net_deadline_ms();
+    if (!caller_dl)
+        efs_net_set_deadline_ms(peer_now_ms() + EFS_CONNECT_TIMEOUT_SEC * 1000);
+    struct efs_conn *nc = peer_setup(host, port, ar);
+    efs_net_set_deadline_ms(caller_dl);
     return nc;
 }
 

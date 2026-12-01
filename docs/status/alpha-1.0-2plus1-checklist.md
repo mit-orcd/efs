@@ -347,7 +347,7 @@ Historical October 22 legend (retained):
 | K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | OPEN | yes | [K221](k/K221.md) |
 | K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFY | no | [K223](k/K223.md) |
-| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | OPEN | yes | [K224](k/K224.md) |
+| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFY | yes | [K224](k/K224.md) |
 | K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | OPEN | yes | [K225](k/K225.md) |
 | K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | OPEN | yes | [K226](k/K226.md) |
 | K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | OPEN | yes | [K227](k/K227.md) |
@@ -358,7 +358,7 @@ Historical October 22 legend (retained):
 | K232 | On a mount made within about 1 s of a new cluster's formation the first fsync() of a new file takes 0.8 or 1.6 s: the client paces its retries while one metadata group has no leader, and pauses before following a leader hint | client, session commands: paced retries on "not the leader" (time; no errno) | OPEN | no | [K232](k/K232.md) |
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | OPEN | no | [K233](k/K233.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 27 OPEN (233 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 96 VERIFY / 5 CLOSED / 6 DECIDED / 26 OPEN (233 rows).
 <!-- K-REGISTER:END -->
 
 

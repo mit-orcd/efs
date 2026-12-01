@@ -64,6 +64,7 @@ int efs_client_publication_id(uint64_t seq,struct efs_opid *out) {
 #define DCACHE_SHARDS 64
 #define DTRACE(...) ((void)0)
 static __thread int t_report_idx; /* K224 */
+#define idx_mu_not_mine() ((void)0) /* K224 */
 '''+block(w, 'struct dcache_ent {')+r'''
 static struct { struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS]; uint64_t pressure_slots[DCACHE_SHARDS][16], chain_slots[DCACHE_SHARDS][16]; } g_dcache;
 static uint64_t dirty_bytes;
