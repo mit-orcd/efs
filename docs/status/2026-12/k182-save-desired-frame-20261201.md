@@ -3,8 +3,9 @@
 [K182](../k/K182.md). Earlier measurement: [Nov 29 page](../2026-11/k182-stack-frames-20261129.md).
 
 **Verdict: PASS for the frame test with gcc 11.5.0 and 14.3.1 and for `make test` with gcc 15.2.1 (K182's owed gcc 15
-run); gate hosts and `make test-all` NOTRUN.** Tested commit `36127c50e` (devel `ad78727f5` plus the fix); the branch
-was then rebased onto `59783a5de`, which changes documents only.
+run); gate hosts and `make test-all` NOTRUN.** Commit to reproduce from: `7fdf7c68a` (the fix on devel `59783a5de`). The
+runs used the same fix before the branch was rebased, `36127c50e` (on devel `ad78727f5`, off the branch since); the two
+do not differ in `src`, `include`, `tests`, `Makefile` or `scripts`.
 
 ## What failed
 
@@ -18,7 +19,7 @@ The function runs for an operator's membership command (`efs-mgmt raft-change`):
 
 ## Change
 
-`36127c50e`: one of its two 4,096-byte path buffers is allocated instead (`path` stays on the stack). No limit is
+`7fdf7c68a`: one of its two 4,096-byte path buffers is allocated instead (`path` stays on the stack). No limit is
 changed. Same files written in the same order. One new outcome: if that allocation of about 4 KB fails, the command is
 answered `EFS_ERR_NOMEM` and nothing on disk is changed. The `.tmp` name is no longer cut at 4,095 bytes; a path that
 long now fails in `open()` and the command returns `EFS_ERR_IO` (by reading).
@@ -50,7 +51,8 @@ mutants are refused: no `unlink()` after a failed write or rename (assertion), n
 
 ## Reproduce
 
-Linux with gcc, from a tree of `36127c50e` (for devel, the same tree with `ad78727f5`'s `src/server/raft_host.c`):
+Linux with gcc, from a tree of `7fdf7c68a` (for devel, the same tree with `59783a5de`'s `src/server/raft_host.c`; the
+check script comes with the next commit):
 
 ```sh
 make test    # gcc 15.2.1, with TMPDIR on a disk with room
@@ -60,7 +62,7 @@ python3 scripts/evidence/k182/save_desired_check.py
 ```
 
 On `fcstor006` the flags need `EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse`, and the tree was `6ede10a1e` unpacked with the
-binary diff to `36127c50e` (without `graphify-out`) applied. Raw logs outside Git,
+binary diff to the tested tree `36127c50e` (without `graphify-out`) applied. Raw logs outside Git,
 `/Users/mike/efs-artifacts/k205-20261129/k182/`, SHA-256:
 
 * `efs1-gcc15-maketest.tar.gz` `8b6dfcc4ef0e1e79dcc3b9a912ede8c58b05df1081af0355c27a5e735e1ff234`
