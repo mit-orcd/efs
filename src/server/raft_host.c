@@ -5584,10 +5584,27 @@ void server_fault_hold_prepare(const char *env, const uint8_t *txid)
 }
 #endif
 
+/* K205: a size report may be sent again: every record is ticketed, and a second apply of a ticketed record writes
+ * nothing, whichever copy came first (tests/test_k122_late_report.c report_copy). Not one that settles a deleted
+ * file's ticket: its second apply answers STALE where the first answered OK. */
+static int host_report_resendable(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen <= HOST_REPORT_PREFIX_LEN || (clen - HOST_REPORT_PREFIX_LEN) % HOST_REPORT_REC_LEN)
+        return 0;
+    for (uint32_t off = HOST_REPORT_PREFIX_LEN; off < clen; off += HOST_REPORT_REC_LEN) {
+        uint8_t flags = cmd[off + HOST_PUBLISH_LEN - 1];
+        if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))
+            return 0;
+    }
+    return 1;
+}
+
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
+    if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH)
+        return host_report_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_PREPARE)
         return host_prepare_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
@@ -28096,6 +28113,34 @@ static int host_pub_batch_finish(struct efs_raft_host *h, struct host_pub_batch 
     return host_pub_batch_propose(h, b, hint);
 }
 
+/* Proposes a report's batches; returns the first refusal. K205: a forwarded batch waits for its commit, and when the
+ * leadership has meanwhile come to this member, that commit needs this member's log, which the report's hold keeps
+ * unwritten: the wait then ends only at its bound. So the batches this member leads go in first, under the hold (*held),
+ * then the hold is released (*held 0, *log_rc the write's verdict; nothing more is proposed behind a failed write),
+ * then the forwarded ones. */
+static int host_report_submit(struct efs_raft_host *h, struct host_pub_batch *bat, int *held, int *hint, int *log_rc)
+{
+    unsigned away = 0; /* bit per batch: forwarded while this member holds its log */
+    int rc = EFS_OK;
+
+    for (int bi = 0; *held && bi < HOST_NGROUPS; bi++)
+        away |= (unsigned)(bat[bi].len && host_local_leader(h, bat[bi].group) != h->raft_id) << bi;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        if (pass && away) {
+            *held = 0;
+            *log_rc = host_report_release(h, 1);
+        }
+        for (int bi = 0; *log_rc == EFS_OK && bi < HOST_NGROUPS; bi++) {
+            if (((away >> bi) & 1u) != pass)
+                continue;
+            int frc = host_pub_batch_finish(h, &bat[bi], hint);
+            if (rc == EFS_OK)
+                rc = frc;
+        }
+    }
+    return rc;
+}
+
 /* Wait for the LAST proposed entry (indices in one group are monotonic, so
  * every earlier one is applied too), then read EVERY entry's verdict. A
  * ring miss (entry evicted from the HOST_APPLY_RC_RING before we looked,
@@ -29444,18 +29489,15 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             }
         }
         t_fin0 = now_us_();
-        for (bi = 0; bi < HOST_NGROUPS; bi++) {
-            int frc = host_pub_batch_finish(h, &bat[bi], &hint);
-
-            if (rc == EFS_OK && frc != EFS_OK) {
-                fail_phase = "finish";
-                fail_rc = frc;
-            }
-            if (rc == EFS_OK)
-                rc = frc;
+        int sync_rc = EFS_OK;
+        int frc = host_report_submit(h, bat, &held, &hint, &sync_rc);
+        if (rc == EFS_OK && frc != EFS_OK) {
+            fail_phase = "finish";
+            fail_rc = frc;
+            rc = frc;
         }
         t_submitted = now_us_();
-        int sync_rc = host_report_release(h, held);
+        if (sync_rc == EFS_OK) sync_rc = host_report_release(h, held);
         t_synced = now_us_();
         if (sync_rc != EFS_OK) {
             rc = sync_rc;
