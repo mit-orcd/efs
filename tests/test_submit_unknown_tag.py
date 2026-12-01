@@ -192,6 +192,25 @@ int main(void){
     rb[36]=28;assert(host_tag_refused(0,rb,rn-1));
     rb[36]=30;assert(host_tag_refused(0,rb,rn+1));rb[36]=29;
     assert(!host_tag_refused(0,rb,rn));
+    /* K205: a PREPARE of a kind the apply does not know would halt the group too: refused alike, alone or as any
+     * command of a batch, and one too short to name a kind. Every known kind passes. */
+    uint8_t prep[2]={EFS_MD_CMD_PREPARE,0};
+    uint64_t last=last_index(st),none=91;
+    for(int kind=0;kind<256;kind++){
+        prep[1]=(uint8_t)kind;
+        assert(host_tag_refused(0,prep,sizeof prep)==!(kind>=1 && kind<=15));
+        if(kind<1 || kind>15) assert(propose(r,prep,sizeof prep,&none)==EFS_ERR_PROTO);
+    }
+    assert(propose(r,prep,1,&none)==EFS_ERR_PROTO && none==91 && last_index(st)==last);
+    /* two well-formed PREPAREs: tag, kind, txid, one part, a two-byte key */
+    uint8_t pb[4+2*(2+27)]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2};
+    for(unsigned i=0;i<2;i++){uint8_t *c=pb+4+i*29;c[1]=27;c[2]=EFS_MD_CMD_PREPARE;c[3]=EFS_TXN_EXCL_VALUE_ONCE;c[20]=1;c[26]=2;}
+    assert(!host_tag_refused(0,pb,sizeof pb));
+    pb[7]=16;assert(host_tag_refused(0,pb,sizeof pb));pb[7]=EFS_TXN_EXCL;
+    pb[36]=0;assert(host_tag_refused(0,pb,sizeof pb) && propose(r,pb,sizeof pb,&none)==EFS_ERR_PROTO);
+    assert(none==91 && last_index(st)==last);
+    uint8_t one[4+2*(2+1)]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2,0,1,EFS_MD_CMD_PREPARE,0,1,EFS_MD_CMD_PREPARE};
+    assert(host_tag_refused(0,one,sizeof one));
     efs_raft_free(r);efs_raft_mem_free(st);
     puts("submit unknown tag: refused with PROTO before the log, log and applied unchanged, next CREATE commits, TXN_BATCH frame gated PASS");
     return 0;

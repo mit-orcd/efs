@@ -6860,12 +6860,12 @@ int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
  * already in dst or superseded by a peer. The old code memcpy'd every
  * have_base image over the fetch, so a real GET still returned the base
  * peers had long since overwritten. */
-void efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
+int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
 {
-    int spans = 0;
+    int spans = 0, copied = 0;
 
     if (!dst || !len)
-        return;
+        return 0;
     {
         struct efs_chunk_entry ce;
 
@@ -6885,12 +6885,12 @@ void efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
     struct dcache_ent *e = dcache_find(s, ino, ci);
     if (!e || e->writer || !e->data) {
         pthread_mutex_unlock(mu);
-        return;
+        return 0;
     }
     if (!spans && dcache_image_current(e, tg) && len <= e->len) {
         memcpy(dst, e->data, len);
         pthread_mutex_unlock(mu);
-        return;
+        return 1;
     }
     if (dcache_unpublished(e)) {
         for (uint8_t i = 0; i < e->nrange; i++) {
@@ -6902,9 +6902,11 @@ void efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
             if (a + n > e->len)
                 n = e->len - a;
             memcpy(dst + a, e->data + a, n);
+            copied = 1;
         }
     }
     pthread_mutex_unlock(mu);
+    return copied;
 }
 
 /* A typed overlay requires fresh FileID, lane authority and a matching decoded

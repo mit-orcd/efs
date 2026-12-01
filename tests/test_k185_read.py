@@ -116,7 +116,7 @@ static void maybe_prefetch(int pf,efs_ino_t n,uint64_t off,uint64_t end){(void)p
 ''' + job + r'''
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
 static uint64_t put_key;static int puts_taken;
-static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed){(void)i;(void)c;(void)s;(void)n;assert(owned);put_key=observed;puts_taken++;return 1;}
+static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;assert(owned&&!published);put_key=observed;puts_taken++;return 1;}
 ''' + put + body + r'''
 static unsigned char buf[4*CS];static size_t got;
 /* Four chunks of old bytes 10..13 at epoch e, cached and fresh. */
@@ -216,4 +216,51 @@ with tempfile.TemporaryDirectory(prefix='efs-k185-read-') as d:
                     '-Wno-unused-function', '-Werror', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(p), str(root / 'src/common/metrics.c'), '-o', str(p.with_suffix(''))], check=True)
     subprocess.run([str(p.with_suffix(''))], check=True, timeout=30)
-print('K185 read rounds: seen epoch, its sweep, every exit judged, retry outcomes, pull failure, owned put PASS')
+# K212, the production worker's two decisions: a hit skips the repaint of a published image of this key only; a fetch
+# stores its image as published only when none of this client's bytes went into it.
+worker_code = r'''
+#include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+typedef uint64_t efs_ino_t;
+enum { EFS_OK = 0, EFS_ERR_STALE = -1 };
+struct efs_chunk_entry { uint64_t key; };
+struct get_batch;
+static struct { pthread_mutex_t idx_mu; int export; } g_client = { PTHREAD_MUTEX_INITIALIZER, 0 };
+''' + job + r'''
+static int acq, own, repaints, puts_seen, put_published;
+static uint64_t hit_published;
+static uint32_t data_chunk_size(void){return 8;}
+static int efs_dcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*b,uint32_t n){(void)i;(void)c;(void)o;(void)b;(void)n;return 1;}
+static int efs_export_get_chunk(int*x,efs_ino_t i,uint32_t c,struct efs_chunk_entry*o){(void)x;(void)i;(void)c;if(o)o->key=7;return EFS_OK;}
+static uint64_t efs_chunk_read_key(const struct efs_chunk_entry*e){return e->key;}
+static int rdcache_acquire(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,uint64_t*p){(void)i;(void)c;(void)d;(void)n;if(!acq)*p=hit_published;return acq;}
+static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 7;}
+static int overlay_chunk_deltas_ce(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,const struct efs_chunk_entry*e){(void)i;(void)c;(void)b;(void)n;(void)e;repaints++;return EFS_OK;}
+static int efs_dcache_overlay(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n){(void)i;(void)c;(void)b;(void)n;return own;}
+static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+static void rdcache_cancel(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+static int efs_client_fetch_published_chunk_obs(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*have){(void)i;(void)c;(void)b;(void)n;o->key=7;*have=1;return EFS_OK;}
+static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;(void)owned;assert(observed==7);puts_seen++;put_published=published;return 0;}
+''' + fn(read, 'static void *chunk_get_worker(void *arg)\n{') + r'''
+int main(void){
+ uint8_t chunk[8];
+ const uint64_t flags[]={7,0,6}; /* published image of this key; none; of an older key */
+ for(int k=0;k<3;k++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.chunk=chunk};
+  acq=0;hit_published=flags[k];repaints=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&repaints==(flags[k]!=7));}
+ for(own=0;own<2;own++)for(int owned=0;owned<2;owned++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.owned=owned,.chunk=chunk};
+  acq=1;puts_seen=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&put_published==!own);}
+ return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k212-worker-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(worker_code)
+    subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall', '-Wextra', '-Werror', str(p), '-o',
+                    str(p.with_suffix(''))], check=True)
+    subprocess.run([str(p.with_suffix(''))], check=True, timeout=30)
+print('K185 read rounds: seen epoch, its sweep, every exit judged, retry outcomes, pull failure, owned put; '
+      'K212 hit and store decisions PASS')

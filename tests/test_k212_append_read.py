@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""K212 gate: a cached chunk that holds a file's appends is read again without fetching them, and changes are still seen.
+
+Three members on loopback (tests/k33_daemons.py). Mount A (node 1) writes; every chunk it makes holds published partial
+writes ("spans"), checked with efs-mgmt raft-getchunks. Mounts on node 2 read.
+
+Count: a mount reads a 64-chunk file with 4 spans a chunk in 4 KiB steps, three times, the third through a new open().
+The members' fragment GET count (efs-mgmt io-stats) must rise by less than one per read() in the second and third pass.
+Before the change every read() fetched the chunk's spans again: 8 GETs each.
+
+Visibility: mounts Z (a pulled mapping is trusted 0 ms: past its age at every read) and H (600 s: only open() ends
+it), both tests/faults/mapttl-client, read a file twice, then A changes it (a further span, a flush of two ranges that
+folds the chunk, an append, a truncate and regrow, a truncate and rewrite). Z reads the new bytes on the descriptor it
+holds. H reads old or new bytes there, in each 4 KiB, and the new ones after open().
+
+Own bytes: Z holds an unflushed pwrite() in a cached chunk while A writes elsewhere in the chunk (own-span: K203, and
+K188's bytes: Z's flush must not store its cached image over A's write) or truncates the file (own-cut: K195, and K188's
+size: Z's flush must not bring the old size back). Z reads both; after fsync() every mount reads the same.
+
+Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
+"""
+import hashlib, os, re, shutil, signal, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons  # noqa: E402
+from k33_daemons import Cluster, Mount, EFSD, MGMT, fuse_ok, mgmt  # noqa: E402
+
+TTL_CLIENT = Path(__file__).resolve().parents[1] / 'tests/faults/mapttl-client'
+for binary in (EFSD, MGMT, TTL_CLIENT):
+    if not binary.exists():
+        sys.exit(f'{binary} missing: build it with make')
+if not fuse_ok():
+    print('K212 read of an appended file: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
+    sys.exit(0)
+
+PAGE, BLK = 4096, 1 << 17
+env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_') and k != 'EFS_IO_STATS'}
+env['EFS_TRANSPORT'] = 'tcp'
+
+
+def content(seed, n):
+    """n bytes, none zero, so a zero in a read is never file content."""
+    return hashlib.shake_256(seed.encode()).digest(n).translate(bytes([1] + list(range(1, 256))))
+
+
+def laid(base, data, at):
+    """base with data written at offset at, as a local file system lays it."""
+    base = base + bytes(max(0, at - len(base)))
+    return base[:at] + data + base[at + len(data):]
+
+
+def spanned(c, A, name, chunks, spans):
+    """A writes the file, then `spans` times 4 KiB into every chunk, each fsync()ed. Returns its bytes."""
+    view = content(name, chunks * BLK)
+    fd = os.open(A.path / name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+    assert os.pwrite(fd, view, 0) == len(view), f'SETUP {name}: write'
+    os.fsync(fd)
+    for n in range(spans):
+        for ci in range(chunks):
+            at, data = ci * BLK + (4 * n + 2) * PAGE, content(f'{name} {ci} {n}', PAGE)
+            assert os.pwrite(fd, data, at) == PAGE, f'SETUP {name}: span write'
+            view = laid(view, data, at)
+            os.fsync(fd)
+    os.close(fd)
+    rows = spans_of(c, A.path / name)
+    assert rows == [spans] * chunks, f'SETUP {name}: wanted {spans} spans in {chunks} chunks, got {rows}'
+    return view
+
+
+def spans_of(c, path):
+    """The number of live spans in each of the file's chunk rows, as member 1 holds them. A fold leaves the old
+    entries listed with len=0."""
+    out = mgmt(dict(env, EFS_MGMT_CHUNKS='64'), 'raft-getchunks', c.ep(1), str(os.stat(path).st_ino))[1]
+    return [len(re.findall(r'span off=\d+ len=[1-9]', row)) for row in re.split(r'\n(?= +ci=)', out)[1:]]
+
+
+def pages(fd, n):
+    """The first n bytes of the file, 4 KiB a read()."""
+    return b''.join(os.pread(fd, PAGE, at) for at in range(0, n, PAGE))
+
+
+def differ(got, want):
+    bad = [i for i, (x, y) in enumerate(zip(got, want)) if x != y]
+    where = f', {len(bad)} bytes differ in [{bad[0]}, {bad[-1]}]' if bad else ''
+    return f'{len(got)} bytes, want {len(want)}{where}'
+
+
+def same(name, fd, want):
+    """Every read shape against want: 4 KiB steps, then the whole file in one read."""
+    for how, got in (('4 KiB reads', pages(fd, len(want) + PAGE)), ('one read', os.pread(fd, len(want) + PAGE, 0))):
+        assert got == want, f'{name}: {how}: {differ(got, want)}'
+
+
+def opened(name, path, want):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        same(name, fd, want)
+    finally:
+        os.close(fd)
+
+
+def gets(c):
+    """Fragment GET requests the members have counted. A serving thread may hold back up to 63."""
+    total = 0
+    for i in (1, 2, 3):
+        out = mgmt(env, 'io-stats', c.ep(i))[1]
+        found = re.search(r'\bget_chunk +ops=(\d+) ', out)
+        assert found, f'SETUP: io-stats of node {i}: {out}'
+        total += int(found.group(1))
+    return total
+
+
+def count(c, A, B):
+    chunks = 64
+    view = spanned(c, A, 'count', chunks, 4)
+    reads = len(view) // PAGE
+    fd = os.open(B.path / 'count', os.O_RDONLY)
+    assert pages(fd, len(view)) == view, 'count: first pass'
+    rose = []
+    for how in ('same descriptor', 'new open()'):
+        if how == 'new open()':
+            os.close(fd)
+            fd = os.open(B.path / 'count', os.O_RDONLY)
+        before = gets(c)
+        got = pages(fd, len(view))
+        rose.append((how, gets(c) - before))
+        assert got == view, f'count, {how}: {differ(got, view)}'
+    os.close(fd)
+    print(f'count: {reads} read()s a pass, fragment GETs ' + ', '.join(f'{n} ({how})' for how, n in rose), flush=True)
+    assert all(n < reads for _, n in rose), f'count: a cached pass fetched again: {rose}'
+
+
+def changes(name, A, old):
+    """A changes the file as `name` says and close()s it. Returns the new bytes."""
+    data = content(name + ' new', PAGE)
+    fd = os.open(A.path / name, os.O_WRONLY)
+    if name == 'span':  # beside the two spans of chunk 1: a third one
+        os.pwrite(fd, data, BLK + 20 * PAGE)
+        new = laid(old, data, BLK + 20 * PAGE)
+    elif name == 'fold':  # two separate ranges in one flush: the chunk gets a new base and no span
+        os.pwrite(fd, data, BLK + 2 * PAGE)
+        os.pwrite(fd, data, BLK + 20 * PAGE)
+        new = laid(laid(old, data, BLK + 2 * PAGE), data, BLK + 20 * PAGE)
+    elif name == 'append':
+        os.pwrite(fd, data, len(old))
+        new = old + data
+    elif name == 'regrow':
+        os.ftruncate(fd, BLK + 6000)
+        os.ftruncate(fd, len(old))
+        new = old[:BLK + 6000] + bytes(len(old) - BLK - 6000)
+    else:  # rewrite
+        os.ftruncate(fd, 0)
+        new = content(name + ' shorter', BLK + 3 * PAGE)
+        assert os.pwrite(fd, new, 0) == len(new)
+    os.fsync(fd)
+    os.close(fd)
+    return new
+
+
+def seen(c, A, Z, H, name):
+    old = spanned(c, A, name, 3, 2)
+    z, h = os.open(Z.path / name, os.O_RDONLY), os.open(H.path / name, os.O_RDONLY)
+    for fd, who in ((z, 'Z'), (h, 'H')):
+        for _ in range(2):
+            same(f'SETUP {name}: {who} before the change', fd, old)
+    new = changes(name, A, old)
+    if name in ('span', 'fold'):  # the change is what its name says
+        rows = spans_of(c, A.path / name)
+        assert rows == [2, 3 if name == 'span' else 0, 2], f'SETUP {name}: spans after the change: {rows}'
+    same(f'{name}: Z, held descriptor', z, new)
+    for at in range(0, max(len(old), len(new)), PAGE):
+        got = os.pread(h, PAGE, at)
+        assert got in (old[at:at + PAGE], new[at:at + PAGE]), f'{name}: H, held descriptor, at {at}: neither old nor new'
+    opened(f'{name}: H, after open()', H.path / name, new)
+    opened(f'{name}: Z, after open()', Z.path / name, new)
+    same(f'{name}: H, held descriptor after its open()', h, new)
+    os.close(z)
+    os.close(h)
+    print(f'{name}: PASS', flush=True)
+
+
+def own(c, A, Z, H, name):
+    old = spanned(c, A, name, 3, 2)
+    z = os.open(Z.path / name, os.O_RDWR)
+    for _ in range(2):
+        same(f'SETUP {name}: Z before its write', z, old)
+    mine, peer = content(name + ' mine', PAGE), content(name + ' peer', PAGE)
+    at = BLK + 100
+    assert os.pwrite(z, mine, at) == PAGE
+    same(f'{name}: Z after its own pwrite()', z, laid(old, mine, at))
+    w = os.open(A.path / name, os.O_WRONLY)
+    Z.p.send_signal(signal.SIGSTOP)  # A's change lands before Z can publish
+    try:
+        if name == 'own-span':
+            os.pwrite(w, peer, BLK + 20 * PAGE)
+            view = laid(laid(old, peer, BLK + 20 * PAGE), mine, at)
+        else:  # own-cut: Z's bytes lie below the cut
+            os.ftruncate(w, BLK + 3 * PAGE)
+            view = laid(old[:BLK + 3 * PAGE], mine, at)
+        os.close(w)
+    finally:
+        Z.p.send_signal(signal.SIGCONT)
+    for _ in range(2):
+        same(f'{name}: Z beside the change of A', z, view)
+    os.fsync(z)
+    same(f'{name}: Z after its fsync()', z, view)
+    os.close(z)
+    for who, m in (('A', A), ('H', H), ('Z', Z)):
+        opened(f'{name}: {who} at the end', m.path / name, view)
+    print(f'{name}: PASS', flush=True)
+
+
+work = Path(tempfile.mkdtemp(prefix='efs-k212-', dir=os.environ.get('TMPDIR')))
+c = Cluster(work, 'k212', [1, 2, 3], env)
+bad = []
+try:
+    c.start(1)
+    for i in (2, 3):
+        c.start(i, join=1)
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: formed: 3 members')
+    A, B = Mount(c, 1, 'a'), Mount(c, 2, 'b')
+    k33_daemons.FUSE, normal = TTL_CLIENT, k33_daemons.FUSE
+    try:
+        Z = Mount(c, 2, 'z', env=dict(env, EFS_FAULT_MAP_TTL_MS='0'))
+        H = Mount(c, 2, 'h', env=dict(env, EFS_FAULT_MAP_TTL_MS='600000'))
+    finally:
+        k33_daemons.FUSE = normal
+    cases = [lambda: count(c, A, B)]
+    cases += [lambda n=n: seen(c, A, Z, H, n) for n in ('span', 'fold', 'append', 'regrow', 'rewrite')]
+    cases += [lambda n=n: own(c, A, Z, H, n) for n in ('own-span', 'own-cut')]
+    for case in cases:
+        try:
+            case()
+        except AssertionError as e:
+            if str(e).startswith('SETUP'):
+                raise
+            bad.append(str(e))
+            print(bad[-1], flush=True)
+    for m in (H, Z, B, A):
+        m.close()
+finally:
+    c.stop_all()
+    shutil.rmtree(work, ignore_errors=True)
+assert not bad, f'K212 FAIL, {len(bad)} of 8 cases:\n' + '\n'.join(bad)
+print('K212 read of an appended file: PASS (8 cases)')
