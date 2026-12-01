@@ -2,7 +2,7 @@
 """K219: the other transactions that decide after their PREPAREs, each held past the 5 s transaction scan.
 
 From the root of a built tree (tests/faults/efsd, efs-fuse):
-    python3 scripts/evidence/k219/others.py truncate|unlink|reserve|reserve-unaligned|batch|lane [runs] [first] [control]
+    python3 scripts/evidence/k219/others.py truncate|unlink|reserve|reserve-unaligned|batch [runs] [first] [control]
 Each run: a fresh three-member cluster on loopback TCP, member 1 leads both groups; every member has the hold hook (a
 FIFO, armed after the setup; control: never armed). The call under test runs on mount A:
   truncate  ftruncate() of a 16 MiB file to 4,096 bytes; held after its marks, before the TRUNCATE entry.
@@ -13,8 +13,6 @@ FIFO, armed after the setup; control: never armed). The call under test runs on 
   reserve-unaligned  one write() of 1 MiB from an ordinary buffer after the four writers' appends, then fsync(): the
             kernel sends two requests; the same hold.
   batch     as reserve without the 1 MiB write; held before the DECIDE of a batched append transaction (a pruning step).
-  lane      pwrite() of 1 MiB at 128 KiB of a 4,096-byte file, then fsync(); held after a new lane's bootstrap
-            PREPAREs, before its DECIDE.
 The hold ends when a member has logged a recovery ABORT, or after 13 s. Printed per run: whether the hold was reached,
 each call's result (0, an errno or a short count) and time, what a fresh mount then reads, the recoveries, member 1's refusal lines and mount A's error
 lines; after an errno the program makes the same calls once more and the file is read again. Exit 0 when every run
@@ -33,13 +31,11 @@ first = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 control = len(sys.argv) > 4 and sys.argv[4] == 'control'
 HOOK = {'truncate': 'EFS_FAULT_TRUNC_HOLD_PROPOSE_FILE', 'unlink': 'EFS_FAULT_UNLINK_HOLD_PROPOSE_FILE',
         'reserve': 'EFS_FAULT_RESERVE_HOLD_DECIDE_FILE',
-        'reserve-unaligned': 'EFS_FAULT_RESERVE_HOLD_DECIDE_FILE', 'batch': 'EFS_FAULT_BATCH_HOLD_DECIDE_FILE',
-        'lane': 'EFS_FAULT_LANE_HOLD_DECIDE_FILE'}[kind]
+        'reserve-unaligned': 'EFS_FAULT_RESERVE_HOLD_DECIDE_FILE', 'batch': 'EFS_FAULT_BATCH_HOLD_DECIDE_FILE'}[kind]
 assert fuse_ok()
 REC = 4096
 BIG = 16 << 20
-FAR = 128 << 10  # chunk 1: the call's 1 MiB covers lanes the file has not used
-LEN = 1 << 20 if kind in ('reserve-unaligned', 'lane') else REC  # one 4 KiB append reserves on one shard, in one entry
+LEN = 1 << 20 if kind == 'reserve-unaligned' else REC  # one 4 KiB append reserves on one shard, in one entry
 APPEND = kind.startswith('reserve') or kind == 'batch'
 
 
@@ -64,14 +60,13 @@ def one(n):
         path = a.path / 'f.dat'
         body = (bytes(range(256)) * 4096) * (BIG >> 20)
         rec = b'a' * LEN
-        first_rec = b'f' * REC
         head = b''
         if kind in ('truncate', 'unlink'):
             with open(path, 'wb') as f:
                 f.write(body)
                 f.flush()
                 os.fsync(f.fileno())
-        elif APPEND:
+        else:
             path.write_bytes(b'')
 
             def seed(i):  # as tests/test_k148_dead_coordinator.py
@@ -85,8 +80,6 @@ def one(n):
             [t.join(timeout=120) for t in seeds]
             head = path.read_bytes()
             assert len(head) == 32 * REC, 'seed writers: size %d' % len(head)
-        else:
-            path.write_bytes(first_rec)
         fd = None
         if kind != 'unlink':
             fd = os.open(path, os.O_WRONLY | (os.O_APPEND if APPEND else 0))
@@ -101,7 +94,7 @@ def one(n):
         src = rec if kind == 'reserve-unaligned' else aligned
 
         def wr():
-            return os.write(fd, src) if APPEND else os.pwrite(fd, src, FAR)
+            return os.write(fd, src)
         calls = {'truncate': [('ftruncate()', lambda: os.ftruncate(fd, REC))],
                  'unlink': [('unlink()', lambda: os.unlink(path))]}.get(
                      kind, [('write()', wr), ('fsync()', lambda: os.fsync(fd))])
@@ -135,14 +128,10 @@ def one(n):
                 what = 'the first 4096 exact' if data[:REC] == body[:REC] else 'the first 4096 DIFFER'
             elif kind == 'unlink':
                 what = 'bytes exact' if data == body else 'bytes DIFFER'
-            elif APPEND:
+            else:
                 tail = data[len(head):]
                 what = '%d bytes after the earlier records (%d of them the record\'s byte), earlier records %s' % (
                     len(tail), tail.count(b'a'), 'exact' if data[:len(head)] == head else 'DIFFER')
-            else:
-                what = 'first record %s, record at 128 KiB %s' % (
-                    'exact' if data[:REC] == first_rec else 'DIFFERS',
-                    'exact' if data[FAR:FAR + LEN] == rec else 'absent')
             return 'size %d, %s' % (len(data), what)
 
         def said(out):
