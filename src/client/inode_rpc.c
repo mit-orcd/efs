@@ -5189,7 +5189,10 @@ int efs_client_session_end(void)
     /* K42: a cleanup stop names its shard and the server's reason. */
     char stop[96]="";
     if (rc!=EFS_OK && !strcmp(res.phase,"cleanup"))
-        snprintf(stop,sizeof(stop)," shard=%u reason=%s",res.shard,res.reason);
+        snprintf(stop,sizeof(stop)," shard=%u reason=%s refused=%u",res.shard,res.reason,res.refused);
+    for (uint32_t sh=0;rc!=EFS_OK && sh<EFS_SESSION_BITS;sh++)
+        if (res.left[sh/64]>>(sh%64)&1)
+            fprintf(stderr,"efs: session cleanup refused: epoch=%u shard=%u\n",res.old_epoch,sh);
     fprintf(stderr,"efs: session revoked at unmount: epoch=%u touched=%u rc=%d "
             "ms=%llu fence_ms=%llu cleanup_ms=%llu cleaned=%u probe_failed=%u%s%s%s\n",
             id.session_epoch,res.ntouch,rc,(unsigned long long)res.total_ms,
