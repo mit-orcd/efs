@@ -28,6 +28,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Commit 5, pieces B and A, with the review fixes and the second drain of a failed file ([results](#results-of-the-second-drain-aedf50cf9)), `aedf50cf9` on devel `d6f4aee8e`: PASS on `xorinox` for units, TSan, ASan/UBSan, mounted and lost-write runs; one lost reply no longer costs a waiting `write()` 30 s and `EIO`. The full-store test time: no stable difference from devel, devel itself 104 s once against the 100 s row. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Commit 5, pieces B and A before that review ([section 44](#pieces-b-and-a-on-devel-003062e13-the-final-head)), `0e1473122` on devel `003062e13`, and again at `b62dc2229` with devel `21bcc61cf` ([wave 170](#with-devel-21bcc61cf-wave-170-tooling-merged)): PASS on `xorinox` for every row of its criterion (units, mutants, TSan, ASan/UBSan, mounted over loopback TCP). The 30 s cap of a call is not lifted (piece C, not built). NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Piece C, step 3 ([section 48](#48-piece-c-step-3-as-built-dec-1)), `e79404e9d` on `xorinox`: PASS for what ran: with every `PUT` answered after 8 or 20 s, `write()`, `fsync()` and `close()` that need more than 30 s succeed (devel fails them at 30 s). On a silent cluster a `close()` that waits behind another thread's drain now takes 56.5 s (devel 30 s), open for a ruling. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts. One unit test fails on this host on devel too (`test_txn_stack_frames.py`).**
+- **Piece C, step 3 after the rulings and the review ([section 49](#49-piece-c-step-3-after-the-rulings-and-the-review-dec-1)), `b43c11b26` on `xorinox`: PASS for what ran. On a silent cluster `write()`, `fsync()` and `close()`, also behind other work, fail after about 30 s; a killed `write()` blocked on the set-ID attribute read ends after 4 s (devel 28 s). Not built: a killed process still waits in its exit's `close()`. Longer than devel: a non-root `write()` whose mode change gets no answer (by reading), and an `O_APPEND` `write()` that keeps publishing. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -4486,7 +4487,7 @@ Each mounted script removes its work directory when it passes (`K171_KEEP=1` kee
 
 ## 49. Piece C step 3 after the rulings and the review (Dec 1)
 
-Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `claude/k171-step3`. Runs and the verdict: [Runs of section 49](#runs-of-section-49). Where this section differs from section 48, this one holds.
+Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `claude/k171-step3`, tested head `b43c11b26` (devel `4002430fe`, wave 206, merged). Verdict: **PASS for what ran** on `xorinox`; the killed process's exit `close()` is not built; two limits are longer than devel; NOTRUN: `make test-all` as one run, gcc 11, RDMA, a cluster across hosts. [Runs of section 49](#runs-of-section-49). Where this section differs from section 48, this one holds.
 
 ### What changed
 
@@ -4518,4 +4519,30 @@ The review asks that a process whose blocked call its pending `SIGKILL` ended do
 
 ### Runs of section 49
 
-PENDING.
+`xorinox`: Rocky 10.2, gcc 14.3.1, Python 3.12.15, 16 CPUs, three members and the mounts on one host, TCP over loopback, buffered; source copied with `git archive`. Two trees: A = `fc7d06077` plus the test and script edits later committed as `5b9274d09` and `86101bc62` (product source of `4aebc428b`); B = `b43c11b26`, which adds devel's one server change (`raft_host.c`). Devel for comparison: `09c8e12f6`.
+
+| What | Tree | Result |
+|---|---|---|
+| `test_k171_cap_removed.py slow`, `slowroom`, `stopped`, `onedown` | A | PASS. `slow`: the calls that need two 20 s uploads in turn succeed after 40.0 s. `slowroom`: longest of 232 `write()`s 38.1 s |
+| `slow`, `stopped` | B | PASS. Silent cluster: `O_NONBLOCK` `write()` `EAGAIN` 30.0 s; blocking `write()` `EIO` 30.8 s; `fsync()`, `close()`, `close()` behind a drain `EIO` 30.1 to 30.3 s; killed writer gone after 28.3 s |
+| `interrupt_mounted.py silent setid` (non-root writer, set-user-ID file, all members stopped, `SIGKILL` 2 s into the `write()`) | A, devel | Gone after **4.1 s**; devel **28.0 s** |
+| `interrupt_mounted.py signal setid`; `silent-usr1 setid fsync osync append` | A | A handled signal: the `write()` returns 1,048,576 once the members resume. Killed: call left 4.1 to 9.1 s, process gone 4.1 s (`setid`), 34.4 to 39.6 s (the other three) |
+| Mounted append tests: `test_k129_dead_appender` (`EIO` after 30.0 s; 34.3 s of 40), `k129_idle_appender` (20.5 of 30), `k137_foreign_hold` (23.2 of 35; one abandon per waiter, then probes only), `k137_shared_append`, `k188_held_append` (3 rows), `k191_late_reserve`, `k191_failed_append`, `k171_halted_leader_abandon`, `k42_peer_stop_open` | A | PASS, each within its row |
+| `make test` through `scripts/make_test_summary.sh`, 8 jobs | A, then B | First on A: 3 FAIL, two of them this branch's (`test_wb_runtime.py` lacked a stub, `test_stage3_h_correlation.py` named the old write-entry parameter; fixed in `86101bc62`). Then on A and on B: 768 commands, 1 FAIL (`test_txn_stack_frames.py`, devel's too), 11 NOTRUN (RDMA, cluster scripts), `test_snap_import_pump` 5.8 s of 5 |
+| The 52 Python harnesses that name a function this follow-up touches | A | PASS |
+| The 45 `test-long` rows whose components are the client's write path, 8 slots | A | 41 PASS in the pool; `test_b6_unavailable.py` full and three of `test_k122_same_chunk.py` (1 s latency bound) FAIL in the pool, all PASS alone. Alone over their rows: `test_k131_rename_open.py` 154 s of 30 (devel 152 s), `test_stop_progress.py` 53 s of 20 (devel 54 s). Over their rows in the pool and not rerun alone: `test_k192_mknod_burst.py`, `test_k142_ordered_wait.py`, `test_k122_same_chunk.py` `multi2` and `multi8`, `test_k201_mounted.py dropped`. One pass cut at the 300 s limit left two dead mounts, unmounted by hand |
+| TSan 37 and ASan/UBSan 42 client entries (`EFS_SAN_ONLY`) | A | PASS |
+| `test_k171_buffer_admission.py`: TSan 20 runs, ASan/UBSan | B | PASS (the harness holds devel's race fix and this branch's cases) |
+| `pool_mutants.py "identity:" "REPORT:"`, then `"step 3:" "entry:"`, then the `admission:` ones changed here | A | 58 of 58, 44 of 44 and 6 of 6 killed (the sets overlap) |
+| Mac: `make docs-check`; code graph rebuild and `test_code_graph.py`; changed Python files under 3.9.6 | B | PASS |
+
+Gate time: `tests/test_make_test_recipe.py` 1,690 of 1,750 s, 60 s free. Logs: `/Users/mike/efs-artifacts/k171-step3-20261201/rulings/` (`SHA256SUMS` `dc52c296f756491f`). Six patterns of `pool_mutants.py` and one of `held_unit_mutants.py` do not match their sources on devel either (not run).
+
+Reproduce, in a built tree (`make -j16`, `make tests/faults/efsd tests/faults/symlink-replay-client efs-mgmt`), the last mounted row as a non-root user:
+
+```
+python3 tests/test_k171_cap_removed.py stopped         # also slow, slowroom, onedown
+python3 scripts/evidence/k171/interrupt_mounted.py $PWD silent setid
+python3 scripts/evidence/k171/pool_mutants.py "step 3:" "entry:"
+EFS_TEST_TARGET=test EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh
+```
