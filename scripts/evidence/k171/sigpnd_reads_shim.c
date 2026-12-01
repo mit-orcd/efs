@@ -44,7 +44,7 @@ int fclose(FILE *f)
     static int (*real)(FILE *);
     if (!real)
         real = (int (*)(FILE *))dlsym(RTLD_NEXT, "fclose");
-    int mine = f && f == open_read;
+    int mine = open_read && f == open_read;
     int rc = real(f);
     if (mine) {
         double done = now();
