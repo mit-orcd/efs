@@ -20,8 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'two-restart'))
 import cases as cs
 import window as w
 
-KEEP, DOOMED, SMALL = 100, 600, 200
-SIZE, SMALL_SIZE = 1 << 20, 4 << 10
+# 1 MiB files only: kept 4 KiB files are packed about a minute later, which moves the final counts of the slower cells
+KEEP, DOOMED, SIZE = 100, 600, 1 << 20
 HOLD_AFTER, QUOTA = 100, '8G'
 KINDS = {0: 'inode', 1: 'segment', 2: 'superseded'}
 
@@ -127,7 +127,7 @@ def write(path, data, flags=os.O_CREAT | os.O_EXCL):
 
 
 def content(seed, name, version=0):
-    return K.payload('%s %s %d' % (seed, name, version), SMALL_SIZE if name[0] == 's' else SIZE)
+    return K.payload('%s %s %d' % (seed, name, version), SIZE)
 
 
 def read_all(mnt, expect):
@@ -137,7 +137,7 @@ def read_all(mnt, expect):
         try:
             data = (mnt / name).read_bytes()
             size = (mnt / name).stat().st_size
-            if size != len(content('x', name)) or hashlib.sha256(data).hexdigest() != digest:
+            if size != SIZE or hashlib.sha256(data).hexdigest() != digest:
                 bad[name] = 'size %d, %d bytes read, digest differs or size wrong' % (size, len(data))
         except OSError as e:
             bad[name] = errno.errorcode.get(e.errno, str(e.errno))
@@ -146,8 +146,8 @@ def read_all(mnt, expect):
 
 def one(c, mnt, cell, victims, res):
     seed = res['seed']
-    keep = ['k%04d' % n for n in range(KEEP)] + ['s-keep%04d' % n for n in range(SMALL // 4)]
-    doomed = ['d%04d' % n for n in range(DOOMED)] + ['s-dead%04d' % n for n in range(SMALL)]
+    keep = ['k%04d' % n for n in range(KEEP)]
+    doomed = ['d%04d' % n for n in range(DOOMED)]
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(lambda n: write(mnt / n, content(seed, n)), keep + doomed))
     expect = {n: hashlib.sha256(content(seed, n)).hexdigest() for n in keep}
