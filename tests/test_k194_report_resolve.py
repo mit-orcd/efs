@@ -6,7 +6,10 @@ append cursors and completion verdicts. In a round answered STALE a file with an
 record of it in the request is published (its ticket says so); a file whose appends only await barrier retirement is
 resolved without that read; any step that fails answers BUSY, so that STALE says the pass ran and the identical resend
 runs it again. In an OK round every file is resolved and a failure answers itself. A size record without a chunk record
-resolves nothing, and there is no limit on the number of files. The source mutants at the end must each fail.
+resolves nothing, and there is no limit on the number of files.
+K211: host_pub_pack over the same scripted tickets: the apply that publishes a record (mapping and PUBLISHED ticket in
+one batch, a unit's RESOLVE under a resend) may land between its two reads; the record is then held, not PROTO (which
+the mount reports as fsync() EIO). The source mutants at the end must each fail.
 Usage: test_k194_report_resolve.py (a few seconds)."""
 import os, re, shlex, subprocess, tempfile
 from pathlib import Path
@@ -37,17 +40,38 @@ static const char *host_resolve_why;
 /* per inode: the append cursor, one ticket state per chunk, and what completion answers */
 static struct file { int state_rc; uint64_t watermark; uint32_t open; int ticket_rc[4], published[4], done_rc, done; } f[FILES];
 static int held_reads;
+/* K211: what host_pub_pack_inner finds: the length it packs (0: the mapping already names the object) and what the
+ * ticket reads from then on (late_state 0: unchanged) */
+static struct { uint32_t len, late_state; int late_rc, calls; } inner;
+static int read_rc; static uint32_t read_state;
 static int host_report_ticket(const struct efs_chunk_rec *r, const struct efs_opid *s, struct efs_meta_pub *t)
 { assert(s && s->session_epoch == 3); memset(t, 0, sizeof(*t)); t->ino = r->ino; t->chunk_index = r->chunk_index; return f[r->ino].ticket_rc[r->chunk_index]; }
 int efs_put_ticket_from_pub(const struct efs_meta_pub *p, struct efs_put_ticket *t)
 { memset(t, 0, sizeof(*t)); t->ino = p->ino; t->ci = p->chunk_index; return EFS_OK; }
 int efs_put_ticket_state(struct efs_kv *kv, const struct efs_put_ticket *t, uint32_t *state)
-{ (void)kv; held_reads++; *state = f[t->ino].published[t->ci] ? EFS_PUT_TICKET_PUBLISHED : EFS_PUT_TICKET_ADMITTED; return EFS_OK; }
+{ (void)kv; held_reads++; *state = read_state ? read_state : f[t->ino].published[t->ci] ? EFS_PUT_TICKET_PUBLISHED : EFS_PUT_TICKET_ADMITTED; return read_rc; }
 int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *wm, uint64_t *frontier, uint32_t *open)
 { (void)kv; assert(ino < FILES && !frontier); *wm = f[ino].watermark; *open = f[ino].open; return f[ino].state_rc; }
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size, const struct efs_opid *s, int *hint)
 { (void)h; (void)hint; assert(s && s->session_epoch == 3); f[size->ino].done++; return f[size->ino].done_rc; }
-''' + cut('host_size_claim') + cut('host_report_file_held') + cut('host_report_resolve') + r'''
+#define efs_raft_shard_group(shard) 0
+#define efs_kv_lane_shard(ino, lane) ((void)(lane), 0u)
+#define host_hosts(h, group) 1
+#define host_read_index(h, group, hint) EFS_OK
+#define host_pub_stale_note(why, rec, a, b) ((void)(state))
+#define HOST_PUB_F_REJECT_GONE 1u
+static int pack_report_rec(uint8_t *cmd, uint32_t *clen, const struct efs_meta_pub *t, uint32_t flags)
+{ (void)cmd; (void)t; (void)flags; *clen = 1; return EFS_OK; }
+static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
+                               const struct efs_ino_size_rec *size, int *hint, int skip_ri,
+                               struct efs_meta_row *cached, const struct efs_opid *session, int activate,
+                               const struct efs_meta_pub *t, uint8_t *cmd, uint32_t *clen, uint8_t *lg_out)
+{
+    (void)h; (void)rec; (void)size; (void)hint; (void)skip_ri; (void)cached; (void)session; (void)activate; (void)t; (void)cmd; (void)lg_out;
+    inner.calls++; *clen = inner.len; read_state = inner.late_state; read_rc = inner.late_rc;
+    return EFS_OK;
+}
+''' + cut('host_pub_pack') + cut('host_size_claim') + cut('host_report_file_held') + cut('host_report_resolve') + r'''
 static struct efs_raft_host h;
 static struct efs_opid me = {.session_epoch = 3};
 static struct efs_chunk_rec recs[FILES];
@@ -57,9 +81,30 @@ static void reset(void) { memset(f, 0, sizeof(f)); nr = ni = 0; held_reads = 0; 
 static void file(efs_ino_t ino, uint32_t open) { f[ino].open = open; f[ino].watermark = 4096; irecs[ni++] = (struct efs_ino_size_rec){.ino = ino, .size = 8192}; }
 static void rec(efs_ino_t ino, uint32_t ci, int published)
 { f[ino].published[ci] = published; recs[nr++] = (struct efs_chunk_rec){.ino = ino, .chunk_index = ci}; }
+static int pack(uint32_t len, uint32_t late_state, int late_rc, uint32_t *clen)
+{
+    struct efs_chunk_rec r = {.ino = 1};
+    uint8_t cmd[8];
+    int hint = -1;
+    memset(&inner, 0, sizeof(inner)); inner.len = len; inner.late_state = late_state; inner.late_rc = late_rc;
+    read_state = 0; read_rc = EFS_OK; held_reads = 0;
+    return host_pub_pack(&h, &r, NULL, &hint, 0, NULL, &me, 0, cmd, clen, NULL);
+}
 static int run(int verdict) { int hint = -1; return host_report_resolve(&h, recs, nr, irecs, ni, &me, verdict, &hint); }
 int main(void)
 {
+    uint32_t n = 9;
+    /* K211: the apply lands between the ticket read and the mapping read: held. */
+    reset(); assert(pack(0, EFS_PUT_TICKET_PUBLISHED, EFS_OK, &n) == EFS_OK && !n && inner.calls == 1);
+    /* ... and the published ticket's floor passed meanwhile: a loser, not an error. */
+    assert(pack(0, EFS_PUT_TICKET_RETIRED, EFS_OK, &n) == EFS_ERR_STALE && !n);
+    /* Still ADMITTED (or gone) beside a mapping that names the object: refused as before. A failed read is itself. */
+    assert(pack(0, 0, EFS_OK, &n) == EFS_ERR_PROTO && !n && held_reads == 2);
+    assert(pack(0, 0, EFS_ERR_NOT_FOUND, &n) == EFS_ERR_PROTO);
+    assert(pack(0, 0, EFS_ERR_IO, &n) == EFS_ERR_IO);
+    /* A record to propose, and one already published, read the ticket once. */
+    assert(pack(5, 0, EFS_OK, &n) == EFS_OK && n == 5 && held_reads == 1);
+    reset(); f[1].published[0] = 1; assert(pack(5, 0, EFS_OK, &n) == EFS_OK && !n && !inner.calls);
     /* File 1 holds all it sent, file 2 lost one of two: 1 completes, 2 waits, the answer stays STALE. */
     reset(); file(1, 1); file(2, 1); rec(1, 0, 1); rec(2, 0, 1); rec(2, 1, 0);
     assert(run(EFS_ERR_STALE) == EFS_ERR_STALE && f[1].done == 1 && !f[2].done);
@@ -124,6 +169,13 @@ MUTANTS = {
     'first-32-files': ('k < ino_count; k++) {\n        efs_ino_t', 'k < ino_count && k < 32; k++) {\n        efs_ino_t'),
     'size-alone-resolves': ('if (i == count)\n            continue;', 'if (0)\n            continue;'),
     'owed-any-epoch': ('s->owed_epoch == epoch && s->owed_end', 's->owed_end'),
+    'k211-one-read': ('if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;\n        if', 'if'),
+    'k211-any-state-held': ('if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;\n',
+                            'if (rc == EFS_OK) return EFS_OK;\n'),
+    'k211-settled-proto': ('if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {\n            host_pub_stale_note',
+                           'if (0) {\n            host_pub_stale_note'),
+    'k211-read-error-proto': ('if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) return rc;\n        /* A mapping',
+                              '/* A mapping'),
 }
 cc = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include')]
 with tempfile.TemporaryDirectory(prefix='efs-k194-') as d:

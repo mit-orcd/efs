@@ -20800,6 +20800,50 @@ static int host_pub_fault(struct efs_raft_host *h, const char *stage)
     unlink(ready);
     return 0;
 }
+
+/* Test-only (K211, tests/test_k211_pack_apply_race.py): while EFS_FAULT_PUB_APPLY_RACE_FILE names an existing file,
+ * the member's next committed publication unit proposes no RESOLVE and answers BUSY (the file is removed then). The
+ * next REPORT pack that finds a ticket ADMITTED hands those RESOLVEs to the finisher and waits, at most 10 s, for
+ * that ticket to move: the apply lands between the pack's two reads. */
+static struct { pthread_mutex_t mu; int held; struct efs_txid t; struct efs_txn_parts parts; uint32_t coord; }
+    host_pub_race = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static int host_fault_pub_race_hold(const struct efs_txid *t, const struct efs_txn_parts *parts, uint32_t coord)
+{
+    const char *gate = getenv("EFS_FAULT_PUB_APPLY_RACE_FILE");
+    if (!host_pub_unit_active || !gate)
+        return 0;
+    pthread_mutex_lock(&host_pub_race.mu);
+    int hold = !host_pub_race.held && unlink(gate) == 0;
+    if (hold) {
+        host_pub_race.held = 1;
+        host_pub_race.t = *t;
+        host_pub_race.parts = *parts;
+        host_pub_race.coord = coord;
+    }
+    pthread_mutex_unlock(&host_pub_race.mu);
+    if (hold) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: K211 fault: unit committed, RESOLVE held\n");
+    return hold;
+}
+static void host_fault_pub_race_release(struct efs_raft_host *h, const struct efs_put_ticket *ticket)
+{
+    pthread_mutex_lock(&host_pub_race.mu);
+    if (host_pub_race.held) {
+        uint32_t state = EFS_PUT_TICKET_ADMITTED;
+        host_pub_race.held = 0;
+        host_fin_add(h, &host_pub_race.t, &host_pub_race.parts, host_pub_race.coord, 0);
+        /* sync: test-only fault or debug hook */
+        for (int k = 0; k < 10000 && state == EFS_PUT_TICKET_ADMITTED; k++) {
+            usleep(1000);
+            if (efs_put_ticket_state(h->kv, ticket, &state) != EFS_OK)
+                break;
+        }
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: K211 fault: pack met the apply ino=%llu ci=%u state=%u\n",
+                (unsigned long long)ticket->ino, ticket->ci, state);
+    }
+    pthread_mutex_unlock(&host_pub_race.mu);
+}
 #endif
 
 /* K29: a transaction's PREPAREs (or RESOLVEs) for one Raft group share one
@@ -21101,6 +21145,8 @@ static int host_txn_commit_ex(struct efs_raft_host *h, const struct efs_txid *t,
 #if EFS_FAULTS
     host_txn_fault_barrier(h, parts, "commit");
     (void)host_pub_fault(h, "commit");
+    if (host_fault_pub_race_hold(t, parts, coord))
+        return EFS_ERR_BUSY;
     if (host_fault_resolve_defer(h, t, parts, coord))
         return EFS_OK;
 #endif
@@ -27861,12 +27907,22 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
 #if EFS_FAULTS
     rc = activate ? EFS_OK : host_fault_report_refuse(rec); /* the activation pre-pass loses no record */
     if (rc != EFS_OK) return rc;
+    if (!activate) host_fault_pub_race_release(h, &ticket);
 #endif
     rc = host_pub_pack_inner(h, rec, size, hint, skip_ri, cached, session, activate,
                              &t, cmd, clen, lg_out);
     if (rc == EFS_OK && !*clen) {
+        /* The mapping names this object. The apply writes it and the PUBLISHED ticket in one batch and may have landed
+         * since the read above (a unit's RESOLVE under a resend, K211): read the ticket again. */
+        rc = efs_put_ticket_state(h->kv, &ticket, &state);
+        if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;
+        if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {
+            host_pub_stale_note("ticket-settled", rec, state, 0);
+            return EFS_ERR_STALE;
+        }
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) return rc;
         /* A mapping that already names this object while its ticket is
-         * ADMITTED is impossible by construction; never settle it. */
+         * ADMITTED (or gone) is impossible by construction; never settle it. */
         efs_telemetry_log(0, "raft-host: pub-reject reason=admitted-held ino=%llu ci=%u seq=%llu\n",
                 (unsigned long long)rec->ino, rec->chunk_index, (unsigned long long)rec->put_seq);
         return EFS_ERR_PROTO;
