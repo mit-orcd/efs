@@ -445,7 +445,7 @@ static void report_path(void)
         assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_ERR_INVAL);
     }
     /* Revocation: the fenced owner can neither publish nor settle. */
-    struct efs_meta_pub z = report_pub(ino, gen, 8, 0, 0, q.candidate_gen);
+    struct efs_meta_pub z = report_pub(ino, gen, 8, 0, 0, r5.candidate_gen);
     struct efs_put_ticket zt;
     report_admit(kv, &z, &zt);
     revoke_session(kv, &z);
