@@ -475,6 +475,53 @@ static void test_leader_wait_heartbeat_mark(void)
     free_views(gv);
 }
 
+/* K204: a read forwarded to a member that then says nothing ends at that member's first failed probe, not at its
+ * third (the mark, 10 s later); a wait that did not ask for it, and a verdict that stood at begin, end nothing. */
+static void test_leader_wait_missed_probe(void)
+{
+    struct group_views *gv = new_views();
+    struct host_leader_wait rd, plain, stale;
+    int r[2], p[2], t[2];
+
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, r) && !socketpair(AF_UNIX, SOCK_STREAM, 0, p) &&
+           !socketpair(AF_UNIX, SOCK_STREAM, 0, t));
+    host_leader_wait_begin(&rd, gv, HOST_WAIT_NO_GROUP);
+    host_leader_wait_begin(&plain, gv, HOST_WAIT_NO_GROUP);
+    rd.target = plain.target = 3;
+    rd.on_missed = 1;
+    assert(!host_leader_wait_arm(r[0], &rd) && !host_leader_wait_arm(p[0], &plain));
+    host_peers_heard(gv, 1u << 2, 0); /* another member's failed probe */
+    assert(!rd.cut && !plain.cut && open_socket(r[1]));
+    host_peers_heard(gv, 1u << 3, 0);
+    assert(rd.cut == HOST_CUT_MISS && !open_socket(r[1]) && !plain.cut && open_socket(p[1]));
+    host_peers_heard(gv, 1u << 3, 1u << 3); /* the mark follows: the first cause stays, a plain wait ends at it */
+    assert(rd.cut == HOST_CUT_MISS && plain.cut == HOST_CUT_MARK);
+    host_leader_wait_disarm(&rd);
+    host_leader_wait_disarm(&plain);
+    /* a failed probe that stood at begin ends nothing; answered and failed again, it does */
+    host_leader_wait_begin(&stale, gv, HOST_WAIT_NO_GROUP);
+    stale.target = 3;
+    stale.on_missed = 1;
+    assert(!host_leader_wait_arm(t[0], &stale));
+    host_peers_heard(gv, 1u << 3, 1u << 3);
+    assert(!stale.cut && open_socket(t[1]));
+    host_peers_heard(gv, 0, 0);
+    host_peers_heard(gv, 1u << 3, 0);
+    assert(stale.cut == HOST_CUT_MISS && !open_socket(t[1]));
+    host_leader_wait_disarm(&stale);
+    /* a failed probe between begin and arm is refused at arm, and the socket never linked */
+    close(t[0]); close(t[1]);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, t));
+    host_peers_heard(gv, 0, 0);
+    host_leader_wait_begin(&stale, gv, HOST_WAIT_NO_GROUP);
+    stale.target = 3;
+    stale.on_missed = 1;
+    host_peers_heard(gv, 1u << 3, 0);
+    assert(host_leader_wait_arm(t[0], &stale) && stale.cut == HOST_CUT_MISS);
+    close(r[0]); close(r[1]); close(p[0]); close(p[1]); close(t[0]); close(t[1]);
+    free_views(gv);
+}
+
 static void test_leader_wait_arm_refuses_and_disarm_releases(void)
 {
     struct group_views *gv = new_views();
@@ -570,6 +617,7 @@ int main(int argc, char **argv)
     RUN(test_blocked_sleeper_is_counted_and_woken);
     RUN(test_leader_wait_cuts_on_another_leader_only);
     RUN(test_leader_wait_heartbeat_mark);
+    RUN(test_leader_wait_missed_probe);
     RUN(test_leader_wait_arm_refuses_and_disarm_releases);
     if (g_list)
         return 0;
