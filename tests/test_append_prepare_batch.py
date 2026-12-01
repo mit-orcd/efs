@@ -132,11 +132,11 @@ static int host_resize_resolve(void *user,const struct efs_txid *t,const struct 
 /* K219: the coordinator's verdict as this replica holds it. lagging: a follower that forwarded the DECIDE holds it only
  * after a ReadIndex. */
 static unsigned reads;
-static int read_error,verdict,lagging;
+static int read_error,verdict,lagging,reclaimed;
 static uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *p){assert(t->id==19&&p->n==2);return 9;}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){assert(h&&g==2&&hint);reads++;return read_error;}
 static int efs_txn_decision_get(void *kv,uint32_t coord,const struct efs_txid *t,int *d){
- (void)kv;assert(coord==9&&t->id==19);if(!verdict||(lagging&&!reads))return -1;*d=verdict;return EFS_OK;
+ (void)kv;assert(coord==9&&t->id==19);if(reclaimed)return EFS_ERR_STALE;if(!verdict||(lagging&&!reads))return -1;*d=verdict;return EFS_OK;
 }
 
 static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t group){return &h->r[group];}
@@ -145,7 +145,7 @@ static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+staged+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+function('host_aborted_busy')+'\n'+helpers+r'''
+'''+cohort+'\n'+builder+'\n'+staged+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+helpers+r'''
 
 static struct efs_raft_disk disk;
 static struct efs_raft_host host={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&disk,.r={{.role=EFS_RAFT_LEADER,.voters=7},{0},{.role=EFS_RAFT_LEADER,.voters=7}}};
@@ -155,7 +155,7 @@ static void reset(struct host_append_reserve_ctx *c,int leading) {
  memset(c,0,sizeof(*c));c->base=(struct host_resize_ctx){&host,&hint};c->leading=leading;
  syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
  guard_error=encode_error=proposal_error=wait_error=decide_error=resolve_error=0;
- reads=0;read_error=verdict=lagging=0;
+ reads=0;read_error=verdict=lagging=reclaimed=0;
  memset(applied_error,0,sizeof(applied_error));memset(waited,0,sizeof(waited));
  memset(per_group,0,sizeof(per_group));memset(seen,0,sizeof(seen));
 }
@@ -226,6 +226,12 @@ int main(void) {
   reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;lagging=lag;
   assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
  }
+ /* the recorded verdict was reclaimed before the read: it can no longer become COMMIT, so the same */
+ reset(&c,0);decide_error=EFS_ERR_PROTO;reclaimed=1;
+ assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&reads==1&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+ /* a recorded COMMIT stays PROTO */
+ reset(&c,0);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_COMMIT;
+ assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&reads==1&&!resolutions);
  /* PROTO with no ABORT recorded stays PROTO and resolves nothing */
  reset(&c,0);decide_error=EFS_ERR_PROTO;
  assert(host_retire_ops.decide(&c.base,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&reads==1&&!resolutions);

@@ -21673,7 +21673,8 @@ static const struct efs_meta_append_ops host_append_ops={
 /* K219: the decide of an append barrier retirement. A COMMIT answered PROTO with ABORT recorded: a 5 s scan (this
  * member's own or a new leader's) or the finisher decided first. Nothing applied and nothing will: drop the intents and
  * answer STALE, which the REPORT and the reservation turn into BUSY and run again under a new id. The DECIDE may have
- * been forwarded, so the verdict is read behind a ReadIndex; when that fails, its answer (retried) stands. */
+ * been forwarded, so the verdict is read behind a ReadIndex; when that fails, its answer (retried) stands. The record
+ * may be reclaimed by then (the read answers STALE): the id can never be decided again, so that is run again too. */
 static int host_retire_decide(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)
 {
@@ -21683,7 +21684,9 @@ static int host_retire_decide(void *user,const struct efs_txid *t,
     uint32_t coord=efs_txn_coordinator(t,parts);
     int seen=host_read_index(ctx->host,efs_raft_shard_group(coord),ctx->hint);
     if(seen!=EFS_OK)return seen;
-    if(host_aborted_busy(ctx->host,t,coord,rc)!=EFS_ERR_BUSY)return rc;
+    int verdict=EFS_TXN_UNDECIDED;
+    seen=efs_txn_decision_get(ctx->host->kv,coord,t,&verdict);
+    if(seen!=EFS_ERR_STALE && (seen!=EFS_OK || verdict!=EFS_TXN_ABORT))return rc;
     seen=host_resize_resolve(ctx,t,parts,EFS_TXN_ABORT);
     return seen!=EFS_OK?seen:EFS_ERR_STALE;
 }
