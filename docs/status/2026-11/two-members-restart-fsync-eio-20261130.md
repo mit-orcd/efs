@@ -42,9 +42,23 @@ Every failed call was `fsync()` with `EIO`, and every failed call returned befor
 
 - Two killed: the mount still holds the marks it set during the outage (also when no application used it). A `PUT`
   that finds one of three members unmarked logs `only 1/3 peers live`, clears the marks and succeeds on the retry. That
-  line, seen in the sighting, is not the failure: at every unproven stripe all marks were clear.
-- One killed (control): the stale mark is also there at t0. In 8, 15 and 14 runs (idle, busy, ended) a new file's
-  stripes were stored on the two others, marked degraded, and `fsync()` returned 0. No call failed.
+  line, seen in the sighting, is not the failure: in all 14 failing runs every down mark had been cleared before the first
+  refused COMMIT, and at none of the 184 unproven stripes was a member marked down.
+
+### The one-member control
+
+No call failed. Stripes of new files ended degraded for two separate reasons:
+
+| What happened after t0 | idle | busy | ended |
+|---|---|---|---|
+| **Stale down mark:** runs where a first `PUT` left the returned member out, within 10 ms of t0 (chunk `PUT`s); stored on two, published degraded (`degraded acknowledgement`) | 10 of 20 (52) | 12 of 20 (76) | 11 of 20 (60) |
+| **Recovery fence:** runs where the returned member refused a COMMIT and `fsync()` marked the stripes degraded and returned 0 | 8 of 20 | 15 of 20 | 14 of 20 |
+| Runs with both | 0 | 8 | 5 |
+
+In the idle cell, where no run had both, the stripes of the second row had been stored on all three. The stale mark (the
+first row here, the re-probe above with two killed) is the only thing seen that touches the K34 / K39 subject, a returned
+member still marked down. With one killed it cost one copy of the chunks concerned until rebuild, and no error. The
+rebuild was not checked.
 
 ## Cause
 
@@ -74,7 +88,7 @@ With one member refusing, the two others prove the stripe.
 The wait is `RV_RETRY_MS`, 500 ms (`src/server/recovery.c:74`); in the log of one run the `waiting` line and the next
 `group 2 replica applied` line are 500 ms apart. Of the 23 two-member runs whose last fence cleared more than 0.5 s after
 t0, 12 had a failed file; of the other 37, 2. In the 11 late-fence runs without one, the first two files' `fsync()`
-returned only after the fence had cleared (0.97 to 1.9 s after t0); what they waited for was not examined.
+returned only after the fence had cleared (0.97 to 1.65 s after t0); what they waited for was not examined.
 
 These stores held a handful of fragments. Recovery reads every local fragment whole
 ([K36 page](../2026-10/k36-verified-recovery-20261024.md)), so on a store with data the window is longer; not measured.

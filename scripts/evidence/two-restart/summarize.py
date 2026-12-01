@@ -41,7 +41,8 @@ def one(d):
                                 'good', 'reach', 'at_t0', 'put', 'old_stripe', 'old_put')}
     last, fence, verified, last_restart, cleared_at, put_at = [], [], [], [], [], []
     split = {k: [0, 0] for k in ('over 0.5 s', 'at most 0.5 s')}
-    old_back = []
+    old_back, late_ok, skip_runs, refused_runs = [], [], set(), set()
+    skip_lines = marks_first = refused_failed = 0
     waited = at_t0 = down_after = put_runs = degraded_runs = early_refusal = late_refusal = other_commit = 0
     bad_runs = files = bad = late_return = late_start = no_fence = 0
     for r in done:
@@ -79,6 +80,8 @@ def one(d):
             k[1] += 1
         if isinstance(r.get('old_fsync'), list):
             old_back.append(r['old_fsync'][2][1])
+        if clear is not None and clear > 0.5 and not got:
+            late_ok += [x[3][1] for f in r['files'][:2] for x in f['calls'] if x[0] == 'fsync']
         if got:
             bad_runs += 1
             last.append(max(got))
@@ -96,6 +99,7 @@ def one(d):
         old = {m.group(1) for x in log if stamp(x) < t0 and ('km-trace: put ' in x or 'fragments=' in x)
                for m in [re.search(r'ino=(\d+)', x)] if m}
         marks, puts, degraded = None, 0, 0
+        ups, refusals = [], []
         for x in log:
             at = stamp(x) - t0
             if at < -0.001:
@@ -104,6 +108,7 @@ def one(d):
             if m:
                 down_after += m.group(1) == 'down'
                 cleared_at += [at] if m.group(1) == 'up' else []
+                ups += [at] if m.group(1) == 'up' else []
             m = re.search(r'ino=(\d+)', x)
             was_old = bool(m) and m.group(1) in old and ('km-trace: put ' in x or 'km-trace: marks' in x or
                                                          'fragments=' in x)
@@ -113,6 +118,9 @@ def one(d):
                     c['old_stripe']['%s %s of 3; %s' % (''.join(sorted(f.group(1))), f.group(2), f.group(3))] += 1
                 c['old_put'][1] += 'km-trace: put ' in x
                 continue
+            if 'degraded acknowledgement' in x:
+                skip_lines += 1
+                skip_runs.add(r['n'])
             if 'km-trace: put ' in x:
                 puts += 1
                 put_at.append(at)
@@ -130,6 +138,7 @@ def one(d):
             if m:
                 node = int(m.group(1))
                 c['commit']['rc=%s' % m.group(2)] += 1
+                refusals.append(at)
                 if node in r['kill'] and len(cleared) == len(r['kill']):
                     # the client logs the refusal after the member sent it: judged by the line's own time
                     gone = cleared[r['kill'].index(node)]
@@ -141,6 +150,11 @@ def one(d):
                 c['reach']['cannot reach' if 'cannot reach' in x else 're-probed'] += 1
         put_runs += bool(puts)
         degraded_runs += bool(degraded)
+        if degraded:
+            refused_runs.add(r['n'])
+        if got and refusals:
+            refused_failed += 1
+            marks_first += not marked(log, t0 + min(refusals)) and all(u <= min(refusals) for u in ups)
     print('## %s: %d of %d runs completed; down %s s' % (d.name, len(done), len(runs),
                                                           span([r['down_s'] for r in done])))
     for r in runs:
@@ -167,6 +181,13 @@ def one(d):
     print('runs with a PUT attempt after t0 that missed a member: %d; those attempts at s after t0: %s' %
           (put_runs, span(put_at)))
     print('runs with a stripe made durable with 2 of 3 and marked degraded after t0: %d' % degraded_runs)
+    print('runs with a `degraded acknowledgement` of a new file after t0 (a PUT left a member out): %d (%d lines); '
+          'of them also in the 2-of-3-at-fsync runs: %d' % (len(skip_runs), skip_lines, len(skip_runs & refused_runs)))
+    if refused_failed:
+        print('failing runs: %d; every down mark already cleared at the first refused COMMIT in: %d' %
+              (refused_failed, marks_first))
+    if late_ok:
+        print('late fence and no failed file: first two files\' fsync() returned at s after t0:', span(late_ok))
     print('failed COMMITs of a restarted member logged before its fence line: %d, after: %d; of another member: %d' %
           (early_refusal, late_refusal, other_commit))
     for k, title in (('at_t0', 'members marked down at t0, runs'), ('put', 'those PUT attempts'),
