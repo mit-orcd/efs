@@ -37,7 +37,7 @@
 
 /* U1 deterministic mounted schedule. Fault builds only; no wait under a
  * cache/table mutex. A one-shot file names "phase ci fifo". The controller
- * writes one byte to release; poll shares the caller's existing deadline. */
+ * writes one byte to release (L: EFS_ERR_IO, the others EFS_OK); poll shares the caller's existing deadline. */
 #if EFS_FAULTS
 static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
 {
@@ -86,7 +86,7 @@ static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
             break;
         char byte;
         if (read(fd, &byte, 1) == 1) {
-            rc = EFS_OK;
+            rc = byte == 'L' ? EFS_ERR_IO : EFS_OK;
             break;
         }
     }
@@ -288,6 +288,7 @@ static void wb_error_record_resolve(efs_ino_t ino)
 }
 
 static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq);
+static void dcache_note_answered(efs_ino_t ino, uint32_t ci, uint64_t object);
 static int dcache_cycle_verdict(efs_ino_t ino, uint32_t ci,
                                 const struct efs_chunk_entry *ce,
                                 uint64_t object_seq);
@@ -2433,6 +2434,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
                 passed |= sx[at].ino == judged && sent[sx[at].idx].publish_epoch < newest &&
                           (sent[sx[at].idx].publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH);
         }
+        dcache_note_answered(pp[i].ino, pp[i].ci, obj.chunk_generation);
         int owned_retry = passed || obj.publish_epoch < newest ? 0 :
                           stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
@@ -3464,8 +3466,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                                EFS_IO_TIMEOUT_MS + cn / 2);
             rc = report_send_records(crecs, cn, irecs, in, sync, &pubid);
 #if EFS_FAULTS
-            if (cn) /* test-only (K225): the answer is here and not yet acted on */
-                (void)u1_fault_hold("reply", crecs[0].ino, crecs[0].chunk_index);
+            /* test-only (K225): the answer is here and not yet acted on; released with L it is lost */
+            if (cn && u1_fault_hold("reply", crecs[0].ino, crecs[0].chunk_index) == EFS_ERR_IO)
+                rc = EFS_ERR_IO;
 #endif
             if (!sync && !outer)
                 efs_client_rpc_set_deadline_ms(0);
@@ -5901,6 +5904,11 @@ struct dcache_ent {
      * that includes it. Until then every byte of the chunk is this client's, also after a patch. */
     uint64_t whole_seq;
     uint64_t sent_whole; /* K225: this client's object that the next whole image rests on; 0: it goes UNCOND */
+    /* K225: the oldest such image sent in a REPORT with no accepted answer since (object, snapshot, PUT sequence;
+     * object 0: none). Its ticket is not settled until a replay has read its verdict; every later one rests on it.
+     * `answered`: the last REPORT that carried it came back STALE, so no copy of it is still on its way. */
+    uint64_t unheard, unheard_seq, unheard_put;
+    uint8_t unheard_answered;
     uint64_t snap_seq;
     uint32_t snapshots; /* detached copies keep the order watermark alive through ACK */
     uint64_t object_seq;
@@ -7603,7 +7611,7 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     e->image_epoch = efs_client_epoch_get(ino);
     e->img_seq = dcache_seq_now();
     e->whole_seq = e->img_seq + 1;
-    e->sent_whole = 0;
+    e->sent_whole = e->unheard = 0;
     pthread_mutex_unlock(mu);
     efs_rdcache_invalidate(ino, ci);
     return 0;
@@ -8035,7 +8043,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     e->have_base = 1;
     e->nrange = 0;
     e->whole_seq = 0;
-    e->sent_whole = 0;
+    e->sent_whole = e->unheard = 0;
     e->object_gen = 0;
     e->stored_end = 0;
     e->object_delta_off = 0;
@@ -8114,7 +8122,7 @@ static void dcache_apply_init(struct dcache_ent *e,
         e->base_gen = EFS_CHUNK_BASE_UNCOND;
         e->image_epoch = efs_client_epoch_get(e->ino);
         e->whole_seq = dcache_seq_now() + 1;
-        e->sent_whole = 0;
+        e->sent_whole = e->unheard = 0;
         return;
     }
     e->have_base = in->have_base;
@@ -9643,9 +9651,32 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object)
     uint32_t sl = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(sl));
     struct dcache_ent *e = dcache_find_meta(sl, ino, ci);
-    hit = e && e->object_gen == object;
+    hit = e && (e->object_gen == object || e->unheard == object);
     pthread_mutex_unlock(dcache_mu(sl));
     return hit;
+}
+
+/* K225: 1 while the chunk still waits for object's verdict: its ticket is not settled, even once given up. */
+int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object)
+{
+    dcache_ensure();
+    uint32_t sl = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(sl));
+    struct dcache_ent *e = dcache_find_meta(sl, ino, ci);
+    int held = object && e && e->unheard == object;
+    pthread_mutex_unlock(dcache_mu(sl));
+    return held;
+}
+
+/* K225: a STALE answer came for a REPORT that carried object. */
+static void dcache_note_answered(efs_ino_t ino, uint32_t ci, uint64_t object)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (e && e->unheard == object)
+        e->unheard_answered = 1;
+    pthread_mutex_unlock(dcache_mu(s));
 }
 
 /* ---- W77 · atomic publication units (client_internal.h) -------------------
@@ -10542,6 +10573,10 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
             e->committed_object = object_gen;
             e->committed_seq = object_seq;
         }
+        /* K225: an accepted image at or after the unheard one rests on it, so it needs no verdict of its own. */
+        if (e->unheard && (object_gen == e->unheard ||
+                           (gen && gen == object_gen && object_seq >= e->unheard_seq)))
+            e->unheard = 0;
         /* K225: the whole write() is stored; what waits after it owns only its own ranges. */
         int whole_ended = e->whole_seq && object_seq >= e->whole_seq;
         if (whole_ended)
@@ -10609,6 +10644,10 @@ static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
         e->pending_sent = 1;
     if (e && seq && !r->delta_len && e->base_gen == EFS_CHUNK_BASE_UNCOND &&
         (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
+        if (!e->unheard)
+            e->unheard = r->chunk_generation, e->unheard_seq = seq, e->unheard_put = r->put_seq;
+        if (e->unheard == r->chunk_generation)
+            e->unheard_answered = 0;
         uint64_t on = e->object_gen == r->chunk_generation ? e->object_span_base_gen : EFS_CHUNK_BASE_UNCOND;
         if (on == EFS_CHUNK_BASE_UNCOND && e->sent_whole && e->sent_whole != r->chunk_generation) {
             r->base_gen = e->sent_whole;
@@ -11062,6 +11101,52 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
     return rc;
 }
 
+/* K225: the verdict of the entry's unheard image, read after the base a replay is about to be built on (`built_on`,
+ * 0 = no row) was observed. *stored 1: it was published, and is noted as committed; *left: the entry still lists
+ * ranges after that. *stored 0: it never will be, or not before that base changes. Any error is no verdict: the
+ * caller stores nothing and the REPORT returns it. The caller's snapshot (`taken`, over `before`, of `mutation`) is
+ * undone for the commit when nothing was written since: it would else keep the committed bytes as this client's. */
+static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, uint64_t put_seq,
+                          int answered, uint64_t built_on, uint64_t taken, uint64_t before, uint64_t mutation,
+                          int *stored, int *left)
+{
+    int v = efs_client_put_verdict(ino, ci, object, put_seq, !answered);
+    if (v < 0)
+        return v;
+    if (v == EFS_PUT_VERDICT_RETIRED) {
+        /* Rejected here, unless it was published after it read as admitted: then the row has moved.
+         * shortcut: a failed read here leaves no verdict, and the file's REPORTs end in EIO until the chunk is
+         * written whole again; keep `built_on` in the entry if that is ever seen. */
+        struct efs_chunk_entry now;
+        uint8_t absent = 0;
+        int rc = efs_client_pull_chunks_range_absent(ino, ci, ci + 1, &absent);
+        if (rc != EFS_OK)
+            return rc;
+        if ((!(absent & 1u) && export_chunk_copy(ino, ci, &now) == 0 ? now.generation : 0) != built_on)
+            return EFS_ERR_IO;
+        v = 0;
+    }
+    *stored = v;
+    uint32_t s = dcache_slot(ino, ci);
+    struct dcache_ent *e;
+    if (v) {
+        pthread_mutex_lock(dcache_mu(s));
+        e = dcache_find_meta(s, ino, ci);
+        if (e && e->snap_seq == taken && e->mutation == mutation)
+            e->snap_seq = before;
+        pthread_mutex_unlock(dcache_mu(s));
+        (void)dcache_note_committed(ino, ci, object, object, seq);
+        putid_drop_snapshot(ino, ci, object, seq);
+    }
+    pthread_mutex_lock(dcache_mu(s));
+    e = dcache_find_meta(s, ino, ci);
+    *left = e && e->nrange;
+    if (!v && e && e->unheard == object)
+        e->unheard = 0; /* the replayed image is the next to be waited for */
+    pthread_mutex_unlock(dcache_mu(s));
+    return EFS_OK;
+}
+
 /* absent=1: the STALE classifier's repull found no row on the host. The
  * committed image is then empty, whatever the table holds (our own PUT,
  * see stale_repull_replay). The slot's whole buffer is this client's
@@ -11109,6 +11194,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     nrange = e->nrange;
     have_base = e->have_base;
     int whole = e->whole_seq != 0;
+    uint64_t unheard = e->unheard, unheard_seq = e->unheard_seq, unheard_put = e->unheard_put;
+    int answered = e->unheard_answered;
     object_gen = e->object_gen;
     span_off = e->object_delta_off;
     span_len = e->object_delta_len;
@@ -11125,6 +11212,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     }
     memcpy(copy, e->data, len);
     mutation = e->mutation;
+    uint64_t before = e->snap_seq;
     seq = dcache_seq_next(e);
     uint32_t end = e->wend;
     DTRACE(e, "snap-replay");
@@ -11178,6 +11266,20 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         efs_buf_free(copy, len);
         pthread_mutex_unlock(io);
         return rc;
+    }
+    if (unheard) {
+        /* K225: a whole body is stored only once the image sent before it is known not to have been. */
+        int stored = 0, left = 0;
+        rc = replay_unheard(ino, ci, unheard, unheard_seq, unheard_put, answered, committed, seq, before, mutation,
+                            &stored, &left);
+        if (rc != EFS_OK || (stored && (!nrange || !left))) { /* no verdict, or nothing of ours is left to store */
+            efs_buf_free(base, len);
+            efs_buf_free(copy, len);
+            pthread_mutex_unlock(io);
+            return rc;
+        }
+        if (stored)
+            whole = 0;
     }
     /* K208: read before the PUT, so a truncate a reply first shows during it counts as movement after the rebase. */
     uint64_t rebased_at = dcache_cycle_epoch(ino, obs.read_view.fence_epoch);

@@ -783,6 +783,35 @@ static int settle_stream_cmp(const void *x, const void *y)
     return a->shard < b->shard ? -1 : a->shard > b->shard;
 }
 
+/* K225: the final verdict of an object a REPORT carried without an accepted answer, once-given-up ones included.
+ * 1: published. 0: not published; with `reject`, an admitted ticket is also rejected, so it never will be.
+ * EFS_PUT_VERDICT_RETIRED: read as admitted, then settled and retired before its verdict could be read: the caller
+ * proves it was not published in between. Else the error: no verdict. */
+int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, int reject)
+{
+    struct efs_put_ticket t;
+    pthread_mutex_lock(&g_ledger.mu);
+    const struct ledger_entry *e = ledger_find(seq);
+    int owned = e && !e->putting && e->ticket.ino == ino && e->ticket.ci == ci && e->ticket.object == object;
+    if (owned) t = e->ticket;
+    pthread_mutex_unlock(&g_ledger.mu);
+    if (!owned) return EFS_ERR_IO; /* never infer a verdict from absence */
+    uint32_t state = 0, retired = 0;
+    int rc = efs_client_rpc_put_ticket(&t, 1, &state);
+    if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED && reject) {
+        efs_client_put_done(ino, ci, object);
+        rc = efs_client_rpc_put_ticket_settle(&t, 1, &retired);
+        if (rc == EFS_OK && retired == 1) {
+            (void)settle_forget(&t, 1, 1, 1);
+            return EFS_PUT_VERDICT_RETIRED;
+        }
+        /* An earlier ticket of the stream keeps it from retiring; the reject is durable and reads back. */
+        if (rc == EFS_OK) rc = efs_client_rpc_put_ticket(&t, 1, &state);
+        if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) rc = EFS_ERR_BUSY;
+    }
+    return rc != EFS_OK ? rc : state == EFS_PUT_TICKET_PUBLISHED;
+}
+
 /* One stream, one SETTLE (*state = leading retired count). */
 static int settle_stream(const struct settle_batch *sb, int *progress)
 {
@@ -844,6 +873,8 @@ static int settle_pass(int *progress)
             g_pass[nb].shard = shard; g_pass[nb].n = 0; g_pass[nb].closed = 0; nb++;
         }
         if (g_pass[k].closed || g_pass[k].n == EFS_PUT_TICKET_SETTLE_MAX) continue;
+        /* K225: a chunk still waits to read this ticket's verdict. */
+        if (done && !putting && efs_client_put_held(t.ino, t.ci, t.object)) { g_pass[k].closed = 1; continue; }
         /* A ticket no table names any more will never be reported again.
          * Checked without the ledger lock: the tables take their own locks
          * and call efs_client_put_done under them. A landed object is in

@@ -515,6 +515,7 @@ int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *t, uint32_t n, 
   *mask = (uint32_t)((1ull << n) - 1); return EFS_OK; }
 void efs_client_stripe_closed(const struct efs_put_ticket *t){assert(t && t->object);}
 int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object) { (void)ino; (void)ci; (void)object; return 0; }
+int efs_client_put_held(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;(void)object;return 0;}
 #include "OWNER"
 static const efs_node_id_t nodes[3] = {1, 2, 3};
 static uint8_t cks[3][EFS_HASH_SIZE];

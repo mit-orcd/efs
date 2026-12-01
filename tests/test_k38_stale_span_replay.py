@@ -142,8 +142,22 @@ static uint64_t shown,shown_by_put; /* an epoch a reply first shows while the PU
 int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e){(void)ino;*e=shown;return EFS_OK;}
 int efs_client_pull_chunks_range_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,uint8_t *bits)
 {(void)ino;(void)lo;(void)hi;bits[0]=0;return EFS_OK;}
+static int real_commit; /* 1: the classifier's commits go through the production function */
+static int real_note_committed(efs_ino_t ino,uint32_t ci,uint64_t g,uint64_t o,uint64_t s);
 static int dcache_note_committed(efs_ino_t ino,uint32_t ci,uint64_t g,uint64_t o,uint64_t s)
-{(void)ino;(void)ci;(void)g;(void)o;(void)s;commits++;return 1;}
+{commits++;return real_commit?real_note_committed(ino,ci,g,o,s):1;}
+/* the PUT tickets: `stored` is the one object that reads PUBLISHED, every other one ADMITTED. ticket_rc: no verdict.
+ * retire: an admitted one that is rejected also retires; raced: another image is published between the two reads. */
+static uint64_t stored,raced;
+static int ticket_rc,retire,rejects;
+int efs_client_put_verdict(efs_ino_t ino,uint32_t ci,uint64_t o,uint64_t seq,int reject)
+{
+ (void)ino;(void)ci;(void)seq;
+ if(ticket_rc||o==stored)return ticket_rc?ticket_rc:1;
+ rejects+=reject;
+ if(reject&&retire){if(raced)row.generation=raced;return EFS_PUT_VERDICT_RETIRED;}
+ return 0;
+}
 static int dcache_cycle_verdict(efs_ino_t ino,uint32_t ci,const struct efs_chunk_entry *ce,uint64_t s)
 {(void)ino;(void)ci;(void)ce;(void)s;return 0;}
 static uint64_t dcache_base_gen_of(efs_ino_t ino,uint32_t ci,uint64_t fb)
@@ -180,10 +194,12 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('dcache_unpublished') + fn('dcache_object_of') + fn('report_fill_owned') + \
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
+    fn('dcache_note_answered') + fn('replay_unheard') + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
     fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + \
+    block('int efs_client_put_referenced(', '\n}') + '\n' + block('int efs_client_put_held(', '\n}') + '\n' + \
     fn('dcache_add_range') + fn('dcache_patch_full') + fn('dcache_patch') + fn('dcache_cycle_sent', True) + \
     re.sub(r'if \(e->writer && e->writer->has_publication\)\s*\(void\)efs_writer_state_report\([^;]*;', '',
            fn('dcache_note_committed').replace('efs_buf_pressure_progress();', '(void)0;')).replace(  # no waiter here
@@ -195,6 +211,7 @@ static void reset(void)
  memset(&slot,0,sizeof(slot));memset(&row,0,sizeof(row));
  row.generation=NEW_BASE;memcpy(row.fragment_nodes,nodes,sizeof(nodes));
  settled=fetches=overlays=nput=wb_errors=commits=0;fetch_rc=overlay_rc=0;put_bg=put_seq=0;
+ real_commit=ticket_rc=retire=rejects=0;stored=raced=0;
 }
 /* Span A's PUT (snapshot 5) on base c289 lands. */
 static void land_span_a(void)
@@ -213,6 +230,33 @@ static int round_after_stale(int *replay_rc,struct efs_chunk_rec *rec)
  *replay_rc=''' + ('stale_repull_replay(&ds,INO,&sent,&sent_seq,1)' if SENT else 'stale_repull_replay(&ds,INO)') + r''';
  memset(rec,0,sizeof(*rec));rec->ino=INO;rec->chunk_index=CI;rec->base_gen=dcache_base_gen_of(INO,CI,0);
  return report_fill_owned(INO,CI,rec,&seq,nodes);
+}
+/* K225 follow-up: a whole write() 'C' and its first PUT; the object's name. */
+static uint8_t whole_c[LEN];
+static uint64_t put_image(void)
+{
+ uint64_t s=dcache_seq_next(&slot);slot.dirty=0; /* the snapshot owns the body's bytes */
+ assert(dcache_put_now(INO,CI,whole_c,LEN,EFS_CHUNK_BASE_UNCOND,s,LEN,0,0,NULL)==EFS_OK);
+ return slot.object_gen;
+}
+static uint64_t whole_written(void)
+{
+ reset();real_commit=1;slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
+ memset(whole_c,'C',LEN);assert(dcache_patch_full(INO,CI,whole_c,LEN)==0);
+ return put_image();
+}
+/* A REPORT's record of the slot's object, as it leaves. */
+static uint64_t send(struct efs_chunk_rec *r)
+{
+ uint64_t seq=0;
+ memset(r,0,sizeof(*r));r->ino=INO;r->chunk_index=CI;r->base_gen=slot.base_gen;
+ assert(report_fill_owned(INO,CI,r,&seq,nodes));dcache_cycle_sent(r,seq);return seq;
+}
+static int stale(const struct efs_chunk_rec *r,uint64_t seq)
+{
+ efs_ino_t inos[1]={INO};uint32_t cis[1]={CI};struct dirty_snap ds={1,inos,cis};
+ nput=0;
+ return stale_repull_replay(&ds,INO,r,&seq,1);
 }
 static void no_stale_resend(int built,const struct efs_chunk_rec *rec,const char *what)
 {
@@ -369,6 +413,58 @@ int main(void)
   }
   assert(put_bg==(absent?0:NEW_BASE));
   assert(slot.sent_whole==(step<3?0u:0xc0u)); /* until its own record is sent, the next rests there */
+  free(slot.data);
+ }
+ /* K225 follow-up, path 2: a REPORT answered STALE for another chunk stored this record; another mount's image
+  * replaced it before the repull. Its ticket reads PUBLISHED: nothing is stored again. 0: the whole write()'s own
+  * image, 1: the patched image that rests on it. */
+ for(int patched=0;patched<2;patched++){
+  struct efs_chunk_rec r;uint64_t object=whole_written();
+  if(patched){
+   uint64_t s0=send(&r);assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
+   assert(dcache_note_committed(INO,CI,object,object,s0)==1);object=put_image();
+  }
+  uint64_t seq=send(&r);stored=object;if(patched){assert(r.base_gen!=EFS_CHUNK_BASE_UNCOND);}
+  assert(stale(&r,seq)==EFS_OK);
+  assert(!rejects); /* its REPORT was answered: nothing to reject */
+  if(nput){fprintf(stderr,"K225 stored record patched=%d: stored again over the newer image (byte 0 '%c')\n",patched,put_img[0]);exit(1);}
+  assert(!slot.whole_seq&&slot.committed_object==object);
+  { struct efs_chunk_rec x={.ino=INO};uint64_t xs=0;assert(!putid_fill(INO,CI,&x,&xs)); }
+  free(slot.data);
+ }
+ /* Path 1: the first image's answer is lost, the patched image replaces its object, the one sent next is refused.
+  * 0: the first was stored: only the patch goes onto what is published. 1: it was not: it is rejected and the whole
+  * write() replays. 2: its ticket cannot be read: nothing is stored, the error is the REPORT's. 3: rejected and
+  * retired, the row unmoved: as 1. 4: retired with the row moved, so it may have been stored: nothing is stored. */
+ for(int how=0;how<5;how++){
+  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
+  assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
+  (void)put_image();
+  /* the ticket is kept although the patched image replaced the object */
+  if(!efs_client_put_held(INO,CI,first)||!efs_client_put_referenced(INO,CI,first)){
+   fprintf(stderr,"K225 lost answer: the unanswered object's ticket was given up with its verdict unread\n");exit(1);}
+  uint64_t seq=send(&r);assert(r.base_gen==first);
+  stored=how?0:first;ticket_rc=how==2?EFS_ERR_NET:0;retire=how>=3;raced=how==4?0x77:0;
+  int rc=stale(&r,seq);
+  if(how==2||how==4){
+   assert(rc==(how==2?EFS_ERR_NET:EFS_ERR_IO)&&!nput&&efs_client_put_held(INO,CI,first));free(slot.data);continue;}
+  assert(rc==EFS_OK&&nput==1&&put_bg==NEW_BASE);
+  assert(rejects==(how?1:0)); /* the unanswered one is rejected before anything replaces it */
+  for(uint32_t i=0;i<LEN;i++){
+   int want=i>=200&&i<204?'D':how?'C':'P';
+   if(put_img[i]!=want){fprintf(stderr,"K225 lost answer how=%d: byte %u stored %d, want %d\n",how,i,put_img[i],want);exit(1);}
+  }
+  assert(!efs_client_put_held(INO,CI,first));
+  free(slot.data);
+ }
+ /* the unheard image ends with an accepted one that rests on it, and with a new whole write() */
+ for(int how=0;how<2;how++){
+  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
+  assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
+  uint64_t second=put_image(),seq=send(&r);assert(slot.unheard==first);
+  if(how){assert(dcache_patch_full(INO,CI,whole_c,LEN)==0);}
+  else{assert(dcache_note_committed(INO,CI,second,second,seq)==1);}
+  assert(!slot.unheard&&!efs_client_put_held(INO,CI,first));
   free(slot.data);
  }
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */

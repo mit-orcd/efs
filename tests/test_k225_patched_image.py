@@ -37,12 +37,12 @@ PLAIN = {
     'synced': ([(0, 'A', 0, CS, 1), (0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 1), (0, 'D', AT, SMALL, 1)], False),
     'nospan': ([(0, 'A', 0, CS, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], False),
 }
-HELD = ['after-small', 'after-full', 'before-small', 'before-full', 'unlearned', 'unreported']
+HELD = ['after-small', 'after-full', 'before-small', 'before-full', 'unlearned', 'unreported', 'lost', 'partial']
 CASES = sys.argv[1:] or list(PLAIN) + HELD
 assert set(CASES) <= set(PLAIN) | set(HELD), CASES
 work = Path(tempfile.mkdtemp(prefix='efs-k225-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
-c = Cluster(work, 'k225', [1, 2, 3], env)
+c = Cluster(work, 'k225', [1, 2, 3], dict(env, EFS_FAULT_REPORT_REFUSE_FILE=str(work / 'refuse')))
 
 
 def runs(v):
@@ -115,8 +115,12 @@ def reached(a, held_at):
     until(a, f'{held_at[0].name}: the hold was not reached', Path(f'{held_at[0]}.ready').exists)
 
 
-def release(held_at):
-    os.write(held_at[1], b'R')
+def release(held_at, how=b'R'):
+    os.write(held_at[1], how)
+
+
+def puts(a, mark, ci):
+    return len(re.findall(rf' ci={ci} .*put-record', a.text()[mark:]))
 
 
 def other(name, b, off, n):
@@ -162,8 +166,8 @@ def finish(name, a, b, fd, mark, done, syncs, wants, holds):
         t.join(30)
         assert not t.is_alive(), (name, 'fsync() did not return')
     got = done + [call(os.close, fd)]
+    check(name, (a, b), wants, f', {replays(a, mark)} replayed REPORT round(s), fsync/close {"/".join(got)}')
     assert set(got) == {'OK'}, (name, 'errors', got)
-    check(name, (a, b), wants, f', {replays(a, mark)} replayed REPORT round(s)')
     for h in holds:
         os.close(h[1])
 
@@ -190,6 +194,64 @@ def unlearned(name, a, b, hold):
     image = bytearray(b'E' * CS)
     put(image, 'D', AT, SMALL)
     finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+
+
+def answered(name, a, mark, ci, rc):
+    """The held answer was let go as meant (rc 0: acted on; -1: lost), not by the hold's own deadline."""
+    line = rf'u1-released phase=reply ino=\d+ ci={ci} rc={rc}\n'
+    until(a, f'{name}: the answer held for chunk {ci} did not end with rc={rc}', lambda: re.search(line, a.text()[mark:]))
+    print(f'K225 {name}: held answer for chunk {ci} ended rc={rc}', flush=True)
+
+
+def lost(name, a, b, hold):
+    """The whole write is stored, a background REPORT's answer is lost after the patched image replaced its object."""
+    fd, mark, done = start(name, a)
+    first = arm(hold, name + '-1')
+    assert os.pwrite(fd, b'C' * CS, 0) == CS
+    reached(a, first)
+    assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
+    reply = arm(hold, name + '-reply', 'reply')
+    release(first)
+    stop = threading.Event()
+    syncs = [reporter(a, stop)]
+    reached(a, reply)
+    assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
+    second = arm(hold, name + '-2')
+    syncs.append(syncer(fd, done))
+    reached(a, second)
+    before = puts(a, mark, 0)
+    release(second)
+    until(a, 'the patched image was not PUT', lambda: puts(a, mark, 0) > before)
+    other(name, b, 0, CS)  # B writes after it has read A's whole write
+    stop.set()
+    release(reply, b'L')
+    answered(name, a, mark, 0, -1)
+    image = bytearray(b'E' * CS)
+    put(image, 'D', AT, SMALL)
+    finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+
+
+def partial(name, a, b, hold):
+    """One REPORT stores chunk 0 and is answered STALE for chunk 1; the second mount writes chunk 0 before the first
+    mount reads the chunk map again. No answer is lost."""
+    fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+    assert os.pwrite(fd, b'A' * 2 * CS, 0) == 2 * CS
+    os.fsync(fd)
+    mark, done = len(a.text()), []
+    ino = os.fstat(fd).st_ino
+    (work / 'refuse').write_text(f'{ino} 1 once\n')
+    reply = arm(hold, name + '-reply', 'reply')
+    assert os.pwrite(fd, b'C' * CS, 0) == CS
+    assert os.pwrite(fd, b'F' * CS, CS) == CS
+    syncs = [syncer(fd, done)]
+    reached(a, reply)
+    assert (b.path / name).read_bytes()[:CS] == b'C' * CS, (name, 'chunk 0 is not the stored whole write')
+    assert not (work / 'refuse').exists(), (name, 'chunk 1 was not refused')
+    other(name, b, 0, CS)
+    release(reply)
+    answered(name, a, mark, 0, 0)
+    assert any(f'host-fault: report record ino={ino} ci=1 refused' in c.log(i) for i in (1, 2, 3)), (name, 'no refusal')
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS + b'F' * CS)], [reply])
 
 
 def unreported(name, a, b, hold):
@@ -275,7 +337,7 @@ try:
         k33_daemons.FUSE = normal
         (a.path / 'g').write_bytes(b'g')
         for name in [x for x in CASES if x in HELD]:
-            {'unlearned': unlearned, 'unreported': unreported}.get(name, held)(name, a, b, hold)
+            {'unlearned': unlearned, 'unreported': unreported, 'lost': lost, 'partial': partial}.get(name, held)(name, a, b, hold)
     assert not bad, bad
     print(f'K225 patched whole image, {len(CASES)} cases: PASS ({time.time() - t0:.1f} s)')
 finally:
