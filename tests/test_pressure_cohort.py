@@ -98,10 +98,10 @@ int main(void){
 reset();assert(!fuse_pressure_flush(42));assert(stolen==32&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
 assert(!scope_now&&wait_ends==1); /* its REPORT ran in the scope, which is left */
 assert(scope_end==200&&run_deadline==200);
-/* A drain with no deadline (the background worker) ends 30 s from its start, as it holds the file's append
- * stripe; a later one of the caller's does not extend it. */
-reset();deadline=0;assert(!fuse_pressure_flush(42)&&reports==1&&scope_end==30010&&run_deadline==30010&&!deadline&&!scope_now);
-reset();deadline=99999;assert(!fuse_pressure_flush(42)&&scope_end==30010&&run_deadline==30010&&deadline==99999);
+/* K171, D64: a drain has no total of its own, though it holds the file's append stripe: the background worker's
+ * has no end, a caller's keeps the caller's. */
+reset();deadline=0;assert(!fuse_pressure_flush(42)&&reports==1&&!scope_end&&!run_deadline&&!deadline&&!scope_now);
+reset();deadline=99999;assert(!fuse_pressure_flush(42)&&scope_end==99999&&run_deadline==99999&&deadline==99999);
 reset();assert(!dcache_flush_ino_pass(42,0)&&stolen==100&&drained==1);
 reset();fail_at=7;assert(fuse_pressure_flush(42)==EFS_ERR_IO&&stolen==7&&drained==1&&!reports&&deadline==200);
 assert(!pthread_mutex_trylock(&mu.m));pthread_mutex_unlock(&mu.m);
