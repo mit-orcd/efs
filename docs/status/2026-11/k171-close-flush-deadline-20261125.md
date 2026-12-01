@@ -4266,7 +4266,7 @@ Purpose: K171/K172, D64. Verdict: **NOTRUN** (no production code, no mounted run
 | blocking `write()` | count, or `-1 EAGAIN` / `EIO` when 30 s have passed | count, however long, while its data advances; `-1 EIO` `B` after the last progress (a short count first if a prefix was accepted, the error on the next call); `ENOSPC` as K176; never `EAGAIN` |
 | `write()` with `O_NONBLOCK` | as above | `EAGAIN` where it was `EAGAIN` |
 | `close()`, `fsync()`, `fdatasync()`, `O_SYNC` `write()` | `-1 EIO` when the flush has run 30 s | 0 once stored and published; `-1 EIO` `B` after the last progress |
-| `fallocate()`, `utimensat()` | their flush ends at 30 s (`EAGAIN` when that was a wait for cache room) | the flush follows progress; `EIO` in place of that `EAGAIN` |
+| `fallocate()`, `utimensat()` | their flush ends at 30 s (`EAGAIN` when that was a wait for cache room) | the flush follows progress; `EIO` in place of that `EAGAIN` (a flush that ends `BUSY` answers `EBUSY`, as today) |
 | `ftruncate()`, `truncate()`, `open(O_TRUNC)`, `read()` | 8 s | unchanged |
 
 ### One row per total removed
@@ -4341,18 +4341,43 @@ A queued or one-chunk write-back job is still started after a cancel: the worker
 | Members stopped: blocked `write()`, `fsync()`, `close()`; `kill -9` of the blocked writer | `-1 EIO` `B` after the last progress; the process ends | gate row |
 | All members answer probes and finish nothing, after a good flush | `fsync()` `-1 EIO` in about 90 s (accepted if measured) | evidence script only |
 
-Unit cases add no gate command. The two rows, estimated at 60 s and 2 slots each (the halted-leader row: 45 s measured for one 30 s wait), raise the budget model of `test_make_test_recipe.py` from 1,721 to **1,751 of 1,750 s**; at 1 slot each, 1,736. Keeping 30 s free therefore needs **31 s** more room (16 s at 1 slot). This replaces the earlier "about 33 s". Estimates: no row was measured, nor was the effect of the change on existing rows.
+The `O_NONBLOCK` unit case sets the flag by hand: one mounted row also has to check that a real `O_NONBLOCK` descriptor's `write()` reaches the entry with it in `fi->flags` under this mount's options (not checked).
+
+**Gate time.** Unit cases add no gate command. Method: placeholder rows appended to a copy of `Makefile` and `tests/budgets.tsv`, then `tests/test_make_test_recipe.py` (head and devel `928afd40d`: 1,721 of 1,750 s). A row's budget is not its added gate time: a pooled row adds about budget x slots / 8.
+
+| Rows (budget s : slots) | Model | Holds if |
+|---|---|---|
+| 45:1, 45:1 | 1,732 | |
+| 60:1, 60:1 | 1,736 | as the next, and measured load allows 1 slot |
+| 60:2, 60:2 (the estimate) | 1,751 | each row's blocked calls run side by side (one wait of about `B`, not three in series), and the members are stopped (`SIGSTOP`: waits end within 30 s) |
+| 60:2, 95:2 | 1,759 | the silent case uses members that answer probes and finish nothing (30 to 60 s) |
+| 95:2, 95:2 | 1,768 | both cases need that long |
+| 60:2, 60:2, 130:2 | 1,783 | the 90 s all-hung `fsync()` is a gate row too |
+
+The estimate's rows add **30 s** to the model; keeping 30 s of the 1,750 free needs **31 s** more room, because today's 29 s are already 1 s short. At 1 slot the need is 16 s. The 60 s comes from the halted-leader row (45 s measured for one 30 s wait); no new row was measured, nor was the change's effect on existing rows. Taking the all-hung `fsync()` as an evidence script is this session's reading of "accepted if the mounted case measures it". This replaces the earlier "about 33 s".
+
+### Owed with the code, with no case yet
+
+Items 3 (the fan's renewal), 4 (the worker's overlap wait) and 7 (the pressure thread at unmount); the privilege removal inside the wait; the section 46 leftovers; `EIO` from `fallocate()` and `utimensat()`.
 
 ### Unit cases and runs
 
-The red cases are a separate commit on this branch; **it must not reach devel before the code** (it fails `make test`). Mac (Apple clang), `PYTHONDONTWRITEBYTECODE=1 python3 tests/<name>.py`. Not run: Linux, sanitizers.
+The red cases are commit `d3700accc` of this branch; **it must not reach devel before the code** (four commands fail `make test`; the `k122_report_loop` entry of both sanitizer lists fails with it). Commands: `PYTHONDONTWRITEBYTECODE=1 python3 tests/<name>.py` on the Mac (Apple clang) and on `xorinox` (Rocky 10.2, gcc 14.3.1, Python 3.12.15), the same results and failing assertions on both. To reproduce the last column:
 
-| Test | On `448c7ee80` | With a throwaway patch (not committed) |
+```
+mkdir <copy> && git archive d3700accc src include tests | tar -x -C <copy>
+python3 scripts/evidence/k171/step3_cases_can_pass.py <copy> totals
+python3 scripts/evidence/k171/step3_cases_can_pass.py <copy> rest
+```
+
+| Test | On `448c7ee80`'s sources | With the throwaway patch of that script |
 |---|---|---|
-| `test_write_budget.py` | fails: an entry sets 30 s; with only that removed, fails: blocking `write()` answers `EAGAIN` | passes |
+| `test_write_budget.py` | fails: an entry sets 30 s; after `totals`, fails: blocking `write()` answers `EAGAIN` | passes |
 | `test_pressure_cohort.py` | fails: the drain has a 30 s end | passes |
 | `test_k122_report_loop.py` | fails: no `REPORT` after a replay round longer than `B` | passes (the proposed rule of item 2) |
 | `test_append_reserve_budget.py` | fails: the loop goes on after a reservation that took `B` | passes |
-| `test_replay_fan_budget.py`, two new cases | pass; each fails with a source mutant (a far deadline holds the claims; an unscoped fan ends at `B`) | not needed |
+| `test_replay_fan_budget.py`, two new cases | pass | not needed |
 
-The throwaway patch only shows that the cases can pass; it is not the design (`k171-step3-scratch.patch` in the session notes, `sha256` first 16 digits `7cfc2c0d2ce3fd2f`).
+The patch only shows that the cases can pass; it is not the design.
+
+The two passing cases, at `1ddb828d3` on `xorinox`: the test passes, and `EFS_SAN_ONLY=replay_fan_budget bash tests/sanitizer_check.sh tsan` and `asan` pass. Each fails with one source mutant, made on a copy that held the patch (Mac): `own_wait_expired` returning the thread deadline when there is one (a far deadline holds the claims), and `progress.c`'s `look()` ending a wait outside a scope at start + `B`. Not run: the other tests under sanitizers, any mounted test. Logs: `/Users/mike/efs-artifacts/k171-piece-c-step3-20261130/` (`SHA256SUMS` `9dce1738443a8971`); the tree on `xorinox` was deleted.
