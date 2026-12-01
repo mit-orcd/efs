@@ -2,7 +2,7 @@
 """K218 mutants: python3 scripts/evidence/k218/mutants.py [name ...], from the root of a throwaway copy of the tree
 on Linux. Each mutant edits one product file, runs the test that must catch it and restores the file (the build is
 left mutated). KILLED = the test failed; BUILD = it did not compile (not counted)."""
-import os, subprocess, sys
+import os, re, subprocess, sys
 from pathlib import Path
 only = sys.argv[1:]
 def c_test(name):
@@ -16,7 +16,8 @@ def c_test(name):
 def py_test(name):
     def run():
         r = subprocess.run([sys.executable, f'tests/{name}.py'], capture_output=True, text=True, timeout=300)
-        return r.returncode, r.stdout + r.stderr
+        out = r.stdout + r.stderr  # these tests compile a harness: a compile error is not a kill
+        return None if r.returncode and re.search(r'\.[ch]:\d+:\d+: error:', out) else r.returncode, out
     return run
 PLAN, TXN, HOST, H = 'src/meta/append_plan.c', 'src/meta/txn.c', 'src/server/raft_host.c', 'include/efs/txn.h'
 BUSY = '        if(rc==EFS_OK)rc=efs_txn_opid_busy(kv,c.receipt.key,c.receipt.klen,q->id.seq);\n        if(rc!=EFS_OK)return rc;\n'
@@ -29,7 +30,7 @@ M = {
  'receipt-exclusive': (PLAN, [('c.receipt.reduce=1;c.record=1;', 'c.record=1;')], c_test('test_mtime_barrier')),
  'host-no-reduce-branch': (HOST, [('    if (image->reduce) {\n        /* K218', '    if (0) {\n        /* K218')], py_test('test_append_owner_guard')),
  'host-no-reduce-branch-batch': (HOST, [('    if (image->reduce) {\n        /* K218', '    if (0) {\n        /* K218')], py_test('test_mtime_prepare_batch')),
- 'host-no-replay': (HOST, [('int known=host_opid_replay(h,efs_kv_inode_shard(ino),q,&receipt);', 'int known=0;')], py_test('test_u4_utimens_receipt')),
+ 'host-no-replay': (HOST, [('        else if(known) {\n            if(receipt.rc!=EFS_OK)', '        else if(known && 0) {\n            if(receipt.rc!=EFS_OK)')], py_test('test_u4_utimens_receipt')),
  'host-not-resendable': (HOST, [(' || cmd[1] == EFS_TXN_REDUCE_OPID_ONCE)', ')')], py_test('test_txn_batch_apply')),
  'kind-unknown': (H, [('kind <= EFS_TXN_REDUCE_OPID_ONCE;', 'kind <= EFS_TXN_GUARD_VALUE_ONCE;')], c_test('test_txn')),
 }
