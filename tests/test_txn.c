@@ -1301,7 +1301,7 @@ static void test_guard_value_prepare(void)
 }
 
 /* K205: a PREPARE that may be sent twice. In the coordinator's group a verdict refuses a later copy; the other group
- * takes only a lane row whose sequence rises, so a copy after COMMIT no longer matches. */
+ * takes only a lane row whose sequence or append-bar counter rises, so a copy after COMMIT no longer matches. */
 static void test_once_value_prepare(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -1353,6 +1353,27 @@ static void test_once_value_prepare(void)
     CHECK(ONCE(&b, absent, al, zero, zn) == EFS_ERR_PROTO, "once: other group, new row with sequence 0");
     CHECK(ONCE(&b, ino, il, up, un) == EFS_ERR_PROTO, "once: other group, not a lane row");
     CHECK(HOLD(&b, far, fl) == EFS_ERR_PROTO, "once guard: other group");
+    {
+        /* seq ends at byte 31, the append-bar counter at byte 95. Neither may fall; one of them must rise. */
+        static const struct { uint8_t seq, bar; uint32_t len; int want; const char *what; } c2[] = {
+            {6, 4, EFS_META_LANE_BYTES, EFS_ERR_PROTO, "once: sequence rises, bar counter falls"},
+            {4, 6, EFS_META_LANE_BYTES, EFS_ERR_PROTO, "once: bar counter rises, sequence falls"},
+            {5, 6, 88, EFS_ERR_PROTO, "once: an 88-byte captured lane row"},
+            {5, 6, EFS_META_LANE_BYTES, EFS_OK, "once: only the bar counter rises"},
+        };
+        uint8_t barred[EFS_KV_KEY_MAX], old[EFS_META_LANE_BYTES] = {0}, new[EFS_META_LANE_BYTES] = {0};
+        uint8_t pay[9 + 2 * EFS_META_LANE_BYTES];
+        uint32_t bl = 0, pn = 0;
+        old[31] = 5; old[95] = 5;
+        CHECK(efs_kv_key_lane(other, 6161, 1, 4, barred, &bl) == EFS_OK &&
+                  efs_kv_put(kv, barred, bl, old, sizeof(old)) == EFS_OK, "once: barred lane row");
+        for (unsigned i = 0; i < sizeof(c2) / sizeof(c2[0]); i++) {
+            new[31] = c2[i].seq; new[95] = c2[i].bar;
+            CHECK(efs_txn_encode_excl_value(pay, sizeof(pay), &pn, old, c2[i].len, EFS_TXN_PUT, new, sizeof(new)) ==
+                      EFS_OK && ONCE(&b, barred, bl, pay, pn) == c2[i].want, c2[i].what);
+        }
+        CHECK(efs_txn_resolve(kv, &b, other, EFS_TXN_ABORT) == EFS_OK, "once: drop the bar-counter intent");
+    }
     CHECK(efs_txn_decide(kv, coord, &a, EFS_TXN_ABORT) == EFS_OK &&
               efs_txn_resolve(kv, &a, coord, EFS_TXN_ABORT) == EFS_OK &&
               efs_txn_resolve(kv, &a, other, EFS_TXN_ABORT) == EFS_OK, "once: abort");

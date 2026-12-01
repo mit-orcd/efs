@@ -1193,6 +1193,50 @@ static void lagging_lanes(void)
  assert(efs_meta_get_lane_epoch(kv,ino,gen,1,&lane_epoch)==EFS_OK && lane_epoch==1);
  free(a);efs_kv_mem_free(kv);
 }
+/* K205: every lane image of a reservation raises the row's append-bar counter, so the "once" PREPARE takes it in
+ * either group, and a lane whose bar was set and cleared never returns to the captured bytes. */
+static void k205_lane_counter(void)
+{
+ struct efs_kv *kv=efs_kv_mem_create();assert(kv);efs_ino_t ino;uint64_t gen;
+ fixture(kv,&ino,&gen);
+ struct efs_meta_append_plan *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b));assert(a&&b);
+ struct efs_opid_req q=identity(1,0);
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,a)==EFS_OK && a->count>4);
+ for(unsigned i=4;i<a->count;i++) {
+  struct efs_meta_append_image *m=&a->images[i];
+  assert(m->expected_len==EFS_META_LANE_BYTES); /* the fixture's publications made both rows */
+  assert(efs_meta_lane_value_raises(m->key,m->klen,m->expected,m->expected_len,m->value,m->new_len)==1);
+ }
+ /* The apply check refuses a counter that would wrap. */
+ struct efs_txid t={{232}};
+ *b=*a;memset(b->images[4].expected+88,0xff,8);memset(b->images[4].value+88,0,8);
+ assert(efs_meta_execute_append(b,&t,&ops,kv)==EFS_ERR_INVAL);
+ assert(efs_meta_execute_append(a,&t,&ops,kv)==EFS_OK);
+ t.bytes[1]=1;assert(efs_meta_finish_append(kv,ino,200,EFS_META_APPEND_COMPLETED,&t,&ops,kv)==EFS_OK);
+ for(unsigned i=4;i<a->count;i++) {
+  struct efs_meta_append_image *m=&a->images[i];
+  uint8_t now[EFS_META_LANE_BYTES];uint32_t n=sizeof(now);
+  assert(!efs_kv_get(kv,m->key,m->klen,now,&n) && n==EFS_META_LANE_BYTES);
+  assert(!memcmp(now,m->expected,88) && memcmp(now+88,m->expected+88,8)); /* only the counter moved */
+  struct efs_txid late={{233}};late.bytes[1]=(uint8_t)i;
+  assert(efs_txn_prepare_excl_value(kv,&late,&a->parts,m->key,m->klen,m->expected,m->expected_len,
+                                    m->op,m->value,m->new_len)==EFS_ERR_STALE);
+ }
+ /* Capture refuses at the counter's end, and refuses a row of the old length. */
+ struct efs_meta_append_image *m=&a->images[4];
+ uint8_t now[EFS_META_LANE_BYTES];uint32_t n=sizeof(now);
+ assert(!efs_kv_get(kv,m->key,m->klen,now,&n));
+ q=identity(2,1);
+ uint8_t full[EFS_META_LANE_BYTES];memcpy(full,now,sizeof(full));memset(full+88,0xff,8);
+ assert(!efs_kv_put(kv,m->key,m->klen,full,sizeof(full)));
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_OVERFLOW);
+ assert(!efs_kv_put(kv,m->key,m->klen,now,88));
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_ERR_PROTO);
+ assert(!efs_kv_put(kv,m->key,m->klen,now,n));
+ assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,b)==EFS_OK);
+ free(a);free(b);efs_kv_mem_free(kv);
+ puts("append transaction: K205 lane bar counter PASS");
+}
 /* K114 fix 1: an APPEND (reserve or abandon) sent twice under one identity has
  * one effect, in every order a false cut can produce. The client maps the
  * repeat's EFS_OK to the first start offset (efs_client_rpc_append_reserve). */
@@ -1327,4 +1371,4 @@ static void k137_foreign_open_fence(void)
  free(a);free(b);efs_kv_mem_free(kv);
 }
 int main(int argc,char **argv)
-{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();k137_foreign_open_fence();k137_probe_and_copies();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}
+{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();k137_foreign_open_fence();k137_probe_and_copies();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();k205_lane_counter();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}

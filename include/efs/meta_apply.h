@@ -25,7 +25,7 @@
 #define EFS_META_INO_BYTES   128
 #define EFS_META_DENT_BYTES  20
 #define EFS_META_ALLOC_BYTES 8
-#define EFS_META_LANE_BYTES  88 /* + D25 sweep_target, sweep_next_ci, swept_epoch */
+#define EFS_META_LANE_BYTES  96 /* + D25 sweep_target, sweep_next_ci, swept_epoch; K205 bar_gen */
 
 /* History sidecars keep the established inode/lane encodings unchanged.
  * Authority 64 is the inode; 0..63 are its publication lanes. The FileID
@@ -1187,8 +1187,8 @@ int efs_meta_pub_claimed_past(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, ui
  * reservation's bound the publication could never be applied. */
 int efs_meta_apply_append_new_check(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
                                     const uint8_t *value, uint32_t vlen);
-/* K205: 1 when this is a lane row whose new value raises `seq` over `expected` (EFS_TXN_ABSENT: no row), so once it
- * applied no later copy of the image matches. */
+/* K205: 1 when this is a lane row whose new value raises `seq` or the append bar's counter over `expected`
+ * (EFS_TXN_ABSENT: no row) and lowers neither, so once it applied no later copy of the image matches. */
 int efs_meta_lane_value_raises(const uint8_t *key, uint32_t klen, const uint8_t *expected, uint32_t en,
                                const uint8_t *value, uint32_t vn);
 /* Read validation of one chunk's stored mapping: OK when it is the visible
