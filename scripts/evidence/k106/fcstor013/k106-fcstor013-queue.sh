@@ -13,6 +13,8 @@ controls) printf '%s\n' "1 $L K106_BURST=0 K106_LEAD=1" "1 $L K106_BURST=12 K106
 live) stage live bash $H/k106-fcstor013-live.sh $R/new live units false-cut final-halt k34k35 final-load inflight sites ;;
 forced) stage forced bash $H/k106-fcstor013-forced.sh $R/new forced ;;
 m13) stage m13 bash $H/k106-fcstor013-m13.sh $R/new ;;
+forced-after) stage forced-after bash $H/k106-fcstor013-forced.sh $R/after forced ;;
+m13-after) stage m13-after bash $H/k106-fcstor013-m13.sh $R/after ;;
 *) echo "unknown stage $s"; exit 2 ;;
 esac; done
 echo ALL-QUEUE-DONE
