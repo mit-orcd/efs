@@ -5,6 +5,8 @@
 ## Recent evidence and remaining acceptance
 
 - [Documents merge 189](ledger/20261201-019-docs-189.md): **merged into devel Dec 1**
+- [Wave 211 merge](ledger/20261201-018-wave-211.md): **merged into devel Dec 1 (gate `af8290320`)**
+- [Wave 210 merge](ledger/20261201-017-wave-210.md): **merged into devel Dec 1 together with wave 211, on that wave's gate (`af8290320`; its tree contains this one)**
 - [Wave 209 merge](ledger/20261201-016-wave-209.md): **merged into devel Dec 1 (gate `d0337ac69`)**
 - [Wave 208 merge](ledger/20261201-015-wave-208.md): **merged into devel Dec 1 (gate `3f8ee80fe`)**
 - [Restart cases with data on the stores; K36 does not block alpha](ledger/20261201-014-recovery-cases.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**
