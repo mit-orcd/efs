@@ -1594,7 +1594,7 @@
     "tests/harness_build.py": 12,
     "tests/k120_flock_resend.c": 4,
     "tests/k171_wait_stubs.h": 3,
-    "tests/k33_daemons.py": 77,
+    "tests/k33_daemons.py": 79,
     "tests/k37_events.py": 3,
     "tests/leak_check.sh": 4,
     "tests/linehooks.py": 1,
@@ -2046,7 +2046,7 @@
     "tests/test_fin_abort_handoff.py": 2,
     "tests/test_find_res_interface.c": 33,
     "tests/test_five_permissions.py": 3,
-    "tests/test_fixture_interrupt.py": 4,
+    "tests/test_fixture_interrupt.py": 11,
     "tests/test_flock_description_release.py": 3,
     "tests/test_fold_observation.py": 2,
     "tests/test_follower_bound.c": 25,
@@ -4472,7 +4472,7 @@
     "tests/harness_build.py": "c05b7c0f97ca767d3709e179f8270e961c049b41a4b0cd82bf492852836e96f8",
     "tests/k120_flock_resend.c": "5433698a67d8edba2f5fd34aec3158cc7ded0d3940591652df929844b3251737",
     "tests/k171_wait_stubs.h": "f6b6db2222ea33a01f99102487e40ce36cde93d6ee6940d4c398fb61f7dc6eec",
-    "tests/k33_daemons.py": "f5d76975a0af8f41950e4801a0b9f8f37a67b430c18ea8df2991f6e3cc4a4391",
+    "tests/k33_daemons.py": "f0d4236bfb367f9d8bbc18bf7f7eb3661af922ad34bfdb5d5819260345e36084",
     "tests/k37_events.py": "6be9379f663470bc08d060bf5489130fc118549464ae9e18501cae4973eee119",
     "tests/leak_check.sh": "f6f34c2db655d5a8ccea505281615f800090c4a8437aa85c47e16b7a33646add",
     "tests/linehooks.py": "6911dcb1ba546dc4862b8cf09adc233b9e7c76db6b20b69d15870c0031797a4f",
@@ -4924,7 +4924,7 @@
     "tests/test_fin_abort_handoff.py": "cdee62cdd804c301e38eab5b22f3fd84bfa5ef82c86689a7aecfe73b37521f7c",
     "tests/test_find_res_interface.c": "dff3e5b2d3f3c9bf78dde59c4da476915e3ea8f239e755472fabdf071490c724",
     "tests/test_five_permissions.py": "5324e7f97046cc013ca71d2c64066cba02a543663f07890c29b07b72d26f2210",
-    "tests/test_fixture_interrupt.py": "51e08758c7fc48956f4b42ca215d08ff3907dada6f27176382731312a6801ba3",
+    "tests/test_fixture_interrupt.py": "50a5d976bb7275870267f720afc9b5cf9b061f2d388798a4a49d433fad3742eb",
     "tests/test_flock_description_release.py": "c195cb750fb741e96671b76c6dd01f852b33d8382b78ae6a1921487cd6c2a0ab",
     "tests/test_fold_observation.py": "6a3b9139082949cfaea795af0476ba931b47ab07beccd94d9a9e24be21e69433",
     "tests/test_follower_bound.c": "5099c587809b7946fe1197e4a23ab727e1be792da587406fd5b2b40b687a6a94",
@@ -5693,11 +5693,11 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4544,
+    "calls": 4545,
     "rationale_for": 1
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "cecc58c26e6466d1ed9b31882e1720f1608b3d0a"
+  "source_commit": "8e31fc39dd014801dc7f7373a97c30b1f614f9cd"
 }
