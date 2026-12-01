@@ -37,5 +37,7 @@ int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi);
 #define FUSE_FLUSH_JOINED (-2)
 int efs_fuse_flush_early(fuse_ino_t ino, struct fuse_file_info *fi, int tid);
 void efs_fuse_flush_behind(int slot);
+/* The mount's worker limit, before the session loop: below 4 every FLUSH waits. */
+void efs_fuse_flush_workers(unsigned workers);
 
 #endif

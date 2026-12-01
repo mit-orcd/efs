@@ -1071,15 +1071,20 @@ static int caller_killed_exiting(int tid)
 
 /* A flush behind a reply keeps its FUSE worker, and the kernel sends a dying
  * process's FLUSHes back to back once they are answered: one flush per inode,
- * and past this many a FLUSH waits as before.
- * shortcut: a fixed part of the 32 default workers; derive it from max_threads
- * if mounts run with few of them. */
+ * and at most a quarter of the mount's workers, this many at most (8 of the
+ * default 32). Past that a FLUSH waits as before. */
 #define FUSE_FLUSH_BEHIND_MAX 8
 static pthread_mutex_t g_behind_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     efs_ino_t ino; /* 0 free */
     int again;     /* another exit FLUSH arrived: one more pass */
 } g_behind[FUSE_FLUSH_BEHIND_MAX]; /* g_behind_mu */
+static int g_behind_slots = FUSE_FLUSH_BEHIND_MAX; /* set before the session loop */
+
+void efs_fuse_flush_workers(unsigned workers)
+{
+    g_behind_slots = workers / 4 < FUSE_FLUSH_BEHIND_MAX ? (int)(workers / 4) : FUSE_FLUSH_BEHIND_MAX;
+}
 
 int efs_fuse_flush_early(fuse_ino_t ino, struct fuse_file_info *fi, int tid)
 {
@@ -1094,7 +1099,7 @@ int efs_fuse_flush_early(fuse_ino_t ino, struct fuse_file_info *fi, int tid)
             slot = FUSE_FLUSH_JOINED;
             break;
         }
-        if (slot == FUSE_FLUSH_WAITS && !g_behind[i].ino)
+        if (slot == FUSE_FLUSH_WAITS && i < g_behind_slots && !g_behind[i].ino)
             slot = i;
     }
     if (slot >= 0) {

@@ -992,6 +992,9 @@ MUTANTS.update({
     _X + 'the name ends at its first parenthesis': (_XF, "char *at = strrchr(line, ')')", "char *at = strchr(line, ')')", _XT),
     _X + 'a virtual file counts': (_XF, 'virt_kind(file) || !caller_killed_exiting', '!caller_killed_exiting', _XT),
     _X + 'a joined FLUSH asks for no pass': (_XF, '            g_behind[i].again = 1;', '', _XT),
+    _X + 'every worker may run one': (_XF, 'workers / 4 < FUSE_FLUSH_BEHIND_MAX ? (int)(workers / 4)',
+        'workers < FUSE_FLUSH_BEHIND_MAX ? (int)workers', _XT),
+    _X + 'the cap ignores the setting': (_XF, 'i < g_behind_slots && ', 'i < FUSE_FLUSH_BEHIND_MAX && ', _XT),
     _X + 'one inode takes two slots': (_XF, 'if (g_behind[i].ino == file) {', 'if (0) {', _XT),
     _X + 'a slot is never freed': (_XF, '    g_behind[slot].ino = 0;\n', '', _XT),
     _X + 'the reply waits for the flush': (

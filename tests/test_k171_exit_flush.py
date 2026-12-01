@@ -165,7 +165,22 @@ static void table(void)
     }
     for (int i = 0; i < FUSE_FLUSH_BEHIND_MAX; i++)
         assert(!g_behind[i].ino);
-    puts("K171 exit flush: one flush per inode, a later FLUSH gets one more pass, past eight it waits PASS");
+    /* A quarter of the mount's workers, eight at most; below four, none. */
+    unsigned workers[] = { 1, 3, 4, 8, 31, 32, 1000 };
+    int want[] = { 0, 0, 1, 2, 7, 8, 8 };
+    for (unsigned w = 0; w < 7; w++) {
+        efs_fuse_flush_workers(workers[w]);
+        int n = 0, got[FUSE_FLUSH_BEHIND_MAX + 1];
+        while (n <= FUSE_FLUSH_BEHIND_MAX && (got[n] = efs_fuse_flush_early(20 + n, &nofi, 7)) >= 0)
+            n++;
+        assert(n == want[w]);
+        if (n)
+            assert(efs_fuse_flush_early(20, &nofi, 7) == FUSE_FLUSH_JOINED);
+        while (n--)
+            efs_fuse_flush_behind(got[n]);
+    }
+    efs_fuse_flush_workers(32);
+    puts("K171 exit flush: one flush per inode, a later FLUSH gets one more pass, past a quarter of the workers it waits PASS");
 }
 /* ---- ll_flush_run: reply, then RELEASE, then the flush ---- */
 static int replies, reply_err, flushes_at_reply, flushes, memo, flush_rc;

@@ -9,6 +9,7 @@
 #include "release.h"
 #include "plock_init.h"
 #include "ll_run.h"
+#include "write.h"
 #include "lookup.h"
 #include "../stop_control.h"
 #include "../put_phase.h"
@@ -483,6 +484,7 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
         idle_threads = max_threads;
     fuse_loop_cfg_set_clone_fd(config, opts->clone_fd);
     fuse_loop_cfg_set_max_threads(config, max_threads);
+    efs_fuse_flush_workers(max_threads);
     fuse_loop_cfg_set_idle_threads(config, idle_threads);
     fprintf(stderr, "efs-fuse: workers max=%u idle=%u\n",
             max_threads, idle_threads);

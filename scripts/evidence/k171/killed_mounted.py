@@ -8,13 +8,16 @@ files while the cluster answers, writes in calls that return, and then ends. `go
 the order to exit) until the process can be waited for. `reach` is the time from the same moment until the second
 mount reads exactly the bytes written; it is looked for only while the cluster answers. Cases:
 
-  silent5, silent45  every member SIGSTOPped, then SIGKILL; members resume after 5 or 45 s
+  silent5, silent45  every member SIGSTOPped, then SIGKILL; members resume after 5 or 45 s. Bytes that did not reach
+                     the second mount by themselves are asked for with fsync() on the first
+  silent45u          as silent45, but the first mount is unmounted instead (give it last)
   kill, term, abrt, exit   every fragment PUT answered after 20 s; the writer is signalled, or exits normally
   close              20 s PUTs; the writer is in an explicit close() and gets SIGKILL 2 s into it
   dup                20 s PUTs; the writer holds three descriptors of the file and a forked child a fourth; both killed
   append             20 s PUTs; O_APPEND writer, SIGKILL
-  unlinked           20 s PUTs; the file is unlinked before the writes, SIGKILL
-  many               40 files, all members SIGSTOPped, SIGKILL; stat() on the mount at 2 and 20 s; resume after 100 s
+  unlinked           20 s PUTs; the file is unlinked before the writes (24 MiB), SIGKILL; bytes under the members'
+                     directories before the writes and 45 s after the kill
+  many               40 files, all members SIGSTOPped, SIGKILL; stat() on the mount at 2 and 20 s; resume after 70 s
 
 Prints figures; asserts nothing about them. The exit status of each efs-fuse at unmount is printed. Works under
 $TMPDIR (deleted at the end); needs /dev/fuse, fusermount3 and built efsd, efs-mgmt, efs-fuse. One invocation must
@@ -46,7 +49,8 @@ def writer(kind, *paths):
         os.unlink(paths[0])
     for i, fd in enumerate(fds):
         data = content(i, PIECE)[:PIECE]
-        assert os.write(fd, data) == len(data)
+        for _ in range(256 if kind == 'unlinked' else 1):
+            assert os.write(fd, data) == len(data)
     if kind == 'dup':
         os.dup(fds[0])
         os.dup(fds[0])
@@ -89,6 +93,11 @@ def main():
             else:
                 f.unlink(missing_ok=True)
 
+    def stored():
+        out = subprocess.run(['du', '-sk', '--exclude=mnt', '--exclude=other', '--exclude=*.log', str(c.dir)],
+                             capture_output=True, text=True, check=True, timeout=30).stdout
+        return int(out.split()[0]) // 1024
+
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1, extra_env={'EFS_FAULT_DEST_FILE': str(faults[i])})
@@ -109,6 +118,7 @@ def main():
             else:
                 slow(True)
             seen = len(m.text())
+            held = stored() if kind == 'unlinked' else 0
             p.stdin.write('go\n')
             p.stdin.flush()
             assert p.stdout.readline().strip() == 'written'
@@ -125,7 +135,7 @@ def main():
                 os.killpg(p.pid, signal.SIGKILL)
             else:
                 p.send_signal({'term': signal.SIGTERM, 'abrt': signal.SIGABRT}.get(case, signal.SIGKILL))
-            resume_at = {'silent5': 5, 'silent45': 45, 'many': 100}.get(case)
+            resume_at = {'silent5': 5, 'silent45': 45, 'silent45u': 45, 'many': 70}.get(case)
             probes = [2, 20] if case == 'many' else []
             gone = None
             while gone is None or resume_at is not None:
@@ -156,9 +166,12 @@ def main():
                 time.sleep(0.01)
             if kind == 'unlinked':
                 time.sleep(max(0.0, 45 - (time.monotonic() - start)))
+                print(f'{case}: under the members\' directories {held} MiB before the writes, {stored()} MiB '
+                      f'45 s after the kill', flush=True)
             else:
                 left = dict(enumerate(names))
-                while left and time.monotonic() - start < REACH_S + (100 if quiet else 0):
+                limit = {'silent45u': 70, 'many': 130}.get(case, REACH_S + (100 if quiet else 0))
+                while left and time.monotonic() - start < limit:
                     for i, name in list(left.items()):
                         try:
                             if (other.path / name).read_bytes() == content(i, PIECE)[:PIECE]:
@@ -169,7 +182,7 @@ def main():
                 if left:
                     print(f'{case}: {len(left)} of {count} files not on the second mount after '
                           f'{time.monotonic() - start:.1f} s', flush=True)
-                    for i, name in list(left.items()):
+                    for i, name in list(left.items())[:0 if case == 'silent45u' else 4]:
                         try:
                             fd = os.open(m.path / name, os.O_WRONLY)
                             try:
@@ -188,12 +201,24 @@ def main():
                       flush=True)
             slow(False)
             lines = [x for x in m.text()[seen:].splitlines()
-                     if any(w in x for w in ('flush-meta', 'sync-fail', 'report-sync', 'flush-behind', 'AddressSanitizer'))]
+                     if any(w in x for w in ('flush-meta', 'sync-fail', 'report-sync', 'flush-behind', 'dcache-inode-gone',
+                                             'force-discard', 'AddressSanitizer'))]
             for x in lines[:4]:
                 print(f'    {x[:200]}', flush=True)
             if len(lines) > 4:
                 print(f'    ({len(lines)} such lines)', flush=True)
             c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+            if case == 'silent45u':
+                began, seen = time.monotonic(), len(m.text())
+                m.close()
+                print(f'{case}: unmount of the first mount: efs-fuse exit {m.p.returncode} after '
+                      f'{time.monotonic() - began:.2f} s', flush=True)
+                got = (other.path / names[0]).read_bytes()
+                print(f'{case}: the second mount then reads '
+                      f'{"the bytes" if got == content(0, PIECE)[:PIECE] else f"{len(got)} other bytes"}', flush=True)
+                for x in [x for x in m.logp.read_text(errors="replace")[seen:].splitlines() if 'force-discard' in x][:3]:
+                    print(f'    {x[:200]}', flush=True)
+                return
         new = m.path / 'after'
         with open(new, 'wb') as f:
             f.write(b'after' * 1000)
