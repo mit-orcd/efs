@@ -5,6 +5,7 @@
 #include "efs/opid.h"
 #include "efs/protocol.h"
 #include "efs/session.h"
+#include <stdio.h>
 
 /* Coordinator of the I23 revocation barrier for one session (10.5c-35c):
  * BEGIN freezes touched[], every storage member seals its certificate,
@@ -105,10 +106,13 @@ struct efs_session_revoke_result {
     uint64_t fence_ms, cleanup_ms, total_ms; /* wall time of the stages */
     uint32_t cleaned;      /* shards the cleanup probe left to per-shard cleanup */
     uint32_t probe_failed; /* probes that failed (their whole word was cleaned) */
-    const char *reason;    /* cleanup stop: efs_session_cleanup_reason, or "" */
+    const char *reason;    /* cleanup stop: efs_session_cleanup_reason, "outcome-unknown", or "" */
+    const char *waited;    /* with outcome-unknown after a certified wait: that wait's reason, else "" */
     uint32_t refused;      /* cleanup shards that stayed refused; shard is the first of
                             * them, or where another failure stopped the stage */
     uint64_t left[EFS_SESSION_BITS / 64]; /* those shards: bit sh % 64 of word sh / 64 */
+    uint32_t unfinished;    /* touched shards a stopped cleanup stage left without a finished step (not shard, not refused) */
+    uint64_t todo[EFS_SESSION_BITS / 64]; /* those shards, same layout */
 };
 /* The whole barrier. OK only when the owner reads ACTIVE at the new epoch
  * after FINISH and every cleanup phase (it never reports a partial one as
@@ -130,4 +134,8 @@ int efs_session_collect_sweep(const struct efs_session_rpc *, const uint8_t uuid
                               struct efs_session_collect_result *res);
 int efs_session_revoke(const struct efs_session_rpc *, const uint8_t uuid[EFS_OPID_UUID_LEN],
                        struct efs_session_revoke_result *);
+/* A failed revoke's shards, one line each for the refused and one for the unfinished, prefixed with pfx; uuid names the
+ * session. Not the shard res->shard when it is already the refused one the stop line names. */
+void efs_session_revoke_report(FILE *f, const char *pfx, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                               const struct efs_session_revoke_result *res);
 #endif

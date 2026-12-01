@@ -1,0 +1,43 @@
+--- a/src/server/peer_pool.c
++++ b/src/server/peer_pool.c
+@@ -7,6 +7,7 @@
+ #include <unistd.h>
+ #include <errno.h>
+ #include <time.h>
++#include <execinfo.h>
+ #include <arpa/inet.h>
+ #include "efs/telemetry.h"
+ 
+@@ -335,13 +336,21 @@
+ 
+ /* K106: a hello is part of connecting, not a request in progress. A dial whose caller set no deadline ends its
+  * whole setup at the connect bound; a member out of descriptors completes TCP and never answers the hello. */
+-static struct efs_conn *peer_connect(const char *host, uint16_t port, const struct server_peer_arm *ar)
++static void k106_trace(const char *ev, const char *host, uint16_t port, int cls, uint64_t ms)
+ {
+-    uint64_t caller_dl = efs_net_deadline_ms();
++    void *bt[8]; int n = backtrace(bt, 8);
++    fprintf(stderr, "K106TRACE %llu %s %s:%u cls=%d ms=%llu tid=%ld bt=", (unsigned long long)peer_now_ms(), ev, host, port, cls, (unsigned long long)ms, (long)pthread_self());
++    for (int i = 1; i < n; i++) fprintf(stderr, "%p ", bt[i]);
++    fprintf(stderr, "\n");
++}
++static struct efs_conn *peer_connect(const char *host, uint16_t port, const struct server_peer_arm *ar)
++{
++    uint64_t caller_dl = efs_net_deadline_ms(), t0 = peer_now_ms();
+     if (!caller_dl)
+-        efs_net_set_deadline_ms(peer_now_ms() + EFS_CONNECT_TIMEOUT_SEC * 1000);
++        efs_net_set_deadline_ms(t0 + EFS_CONNECT_TIMEOUT_SEC * 1000);
+     struct efs_conn *nc = peer_setup(host, port, ar);
+     efs_net_set_deadline_ms(caller_dl);
++    k106_trace(nc ? "DIAL-OK" : "DIAL-FAIL", host, port, ar ? 1 : 0, peer_now_ms() - t0);
+     return nc;
+ }
+ 
+@@ -385,6 +394,7 @@
+      * repeatedly; the caller treats NULL as "peer down" and skips it fast. */
+     if (p->down_until_ms > now) {
+         pthread_mutex_unlock(&p->lock);
++        k106_trace("REFUSED", host, port, cls, 0);
+         return NULL;
+     }
+     peer_reap_idle_locked(p, now);

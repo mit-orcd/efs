@@ -97,7 +97,7 @@ def load(root, end, ops, lock):
 def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k106-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = os.environ.get('K106_TRANSPORT', 'tcp')  # rdma: the dial-bound RDMA run (K106_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0)
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     ok = False
     ops, lock = [], threading.Lock()
