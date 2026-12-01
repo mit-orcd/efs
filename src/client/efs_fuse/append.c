@@ -857,12 +857,12 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
 
     /* Foreign uuid is BUSY until their close REPORT. 2 ms × 15000 was
      * 500 reserve RPCs/s that stalled the live appender (B's 45 s SSH
-     * timeout while A was still writing). Back off; 400 attempts, about
-     * 26 s, then EIO.
-     * K171: the 400 count refusals, and one can take B. The loop also ends B after
-     * the write() last moved (its flush or a publication it waited for, an identity
-     * turn, an owed abandon settled; a refusal is none), or at the caller's end.
-     * Nothing of it is sent or waited for past that end.
+     * timeout while A was still writing). Back off between refusals.
+     * K171: in a wait scope (every write()) no count of rounds: the loop ends B
+     * after the write() last moved (its flush or a publication it waited for, an
+     * identity turn, an owed abandon settled; a refusal is none), or at the
+     * caller's end, and nothing of it is sent or waited for past that end.
+     * Without a scope: 400 attempts, about 26 s, then EIO.
      * shortcut: an identity or owed-abandon wait counts as moving even when it ends
      * without a turn; their own ends bound them, so at worst about 2 B. */
     struct efs_wait moving __attribute__((cleanup(efs_wait_done)));
@@ -870,7 +870,7 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
     const uint64_t own_end = efs_client_rpc_deadline_ms();
     {
         int delay_us = 2000;
-        for (int attempt = 0; attempt < 400; attempt++) {
+        for (int attempt = 0; attempt < 400 || efs_wait_current(); attempt++) {
             uint64_t end = efs_wait_until(&moving, efs_wait_record()); /* 0: none */
             if(efs_client_rpc_past_deadline()||efs_wait_cancelled()||(end&&stats_now_ms()>=end)){rc=EFS_ERR_BUSY;break;}
             rc=append_publication_wait(ino,&held,&id);

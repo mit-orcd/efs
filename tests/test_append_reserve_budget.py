@@ -381,6 +381,9 @@ int main(void) {
   * moved: here after one B of them, not after 400. */
  reset();fake_scope=1;deadline=0;foreign_calls=1;probe_foreign=100000;probe_takes=1000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && probes>=20 && probes<=31 && begins==ends && !inflight);free_stripe();
+ /* Quick probes: past 400 rounds, and B after it last moved. */
+ reset();fake_scope=1;deadline=0;foreign_calls=1;probe_foreign=100000;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && probes>400 && probes<=700 && now>=1000+EFS_WAIT_B_MS-EFS_RPC_ANSWER_MS && begins==ends && !inflight);free_stripe();
  /* The budget ends while probing: no final abandon, nothing left to end. */
  reset();deadline=2050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && abandons==1 && begins==ends && !inflight && holder_asks==1);free_stripe();

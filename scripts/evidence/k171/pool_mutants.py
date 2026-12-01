@@ -637,6 +637,10 @@ MUTANTS.update({
         'if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */\n                if (slot < 0) { rc = EFS_ERR_BUSY; break; }\n            }', RESERVE),
     'step 3: the reservation loop has no end of its own': (
         APPEND, '||(end&&stats_now_ms()>=end)){', '){', RESERVE),
+    'step 3: a scoped reservation keeps the count of 400': (
+        APPEND, 'attempt < 400 || efs_wait_current(); attempt++', 'attempt < 400; attempt++', RESERVE),
+    'step 3: a reservation without a scope has no count': (
+        APPEND, 'attempt < 400 || efs_wait_current(); attempt++', ';attempt++', RESERVE),
     'step 3: a long replay round buys one more REPORT': (
         PUT, '(applied ? own_wait_expired(applied)', '(applied ? !(rounds == 1 && t_replay_ms >= 1000) && own_wait_expired(applied)', LOOP),
     'step 3: a recovery run gets a REPORT after its wait': (
