@@ -594,6 +594,9 @@ own. `write()`s that share a chunk and are not yet published count as one.
 | across the published size | none of it: chunks below keep their old bytes, chunks past are absent | unchanged | -1 `EIO` until a truncate to or below the published size |
 | wholly at or below the published size | none of it: the old bytes | unchanged | -1 `EIO` **until unmount**, as devel; a truncate succeeds and does not end it |
 
+The last row holds for the writer's mount only since [K217](k217-dropped-read-20261130.md) (Nov 30): before it that
+mount kept returning the given-up bytes, since the chunk kept its cached body.
+
 | Call | Condition | devel (by reading) | This build | Stored data |
 |---|---|---|---|---|
 | `write()` | any offset of the file, any descriptor, after the give-up | -1 `EIO` until unmount | -1 `EIO`, until the truncate above where there is one | nothing accepted |
@@ -867,6 +870,8 @@ The unit shows the same:
   that, an object given up wholly below the published size (by reading: `report-span-lost` on a rebuild) would keep its
   entry pinned and be marked again at every `REPORT`, with nothing to end it (unit case `pinned-below`). The assertion in
   `test_report_orphan` that such a pin keeps the mark is changed.
+  **Reversed by [K217](k217-dropped-read-20261130.md) (Nov 30):** such an entry is now dropped at the give-up, with its
+  cached image and row; `pinned-below` asserts that.
 - **Known limit, outside K201 (coordinator, Nov 29, after the fifth review; by reading, not run).**
   - *Calls and condition:* a `write()` returned its count and its stored object is then given up, so `fsync()` and
     `close()` return `EIO`, while the same chunk also holds newer bytes: a later `write()` into it returned success
