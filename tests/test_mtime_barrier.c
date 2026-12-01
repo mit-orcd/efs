@@ -180,6 +180,115 @@ static void identified(void)
     two_copies(kv,f[0],28);two_copies(kv,dir,31);
     efs_kv_mem_free(kv);
 }
+/* K218: a result that RESOLVE folds late never takes the slot of a call the mount has no answer to. Every stored id is
+ * above the highest acknowledgement the window has folded (`acked`) and at most 16 past it. */
+static void window_invariant(const uint8_t *win,uint32_t n,uint64_t acked)
+{
+    struct efs_opid_window w;assert(efs_opid_window_unpack(&w,win,n)==EFS_OK);
+    for(int i=0;i<w.ncache;i++)assert(w.cache[i].seq>acked && w.cache[i].seq<=acked+EFS_OPID_REPLY_CACHE);
+}
+static void finish_acked(struct held *h,uint64_t ack,uint64_t *acked)
+{
+    uint8_t uuid[EFS_OPID_UUID_LEN]={1},key[EFS_KV_KEY_MAX],win[EFS_OPID_VAL_MAX];uint32_t kn=0,wn=sizeof(win);
+    finish(h,&h->t,&h->parts);if(ack>*acked)*acked=ack;
+    assert(efs_kv_key_opid(1,uuid,1,key,&kn)==EFS_OK && efs_kv_get(h->kv,key,kn,win,&wn)==EFS_OK);
+    window_invariant(win,wn,*acked);
+}
+static uint64_t mtime_of(struct efs_kv *kv,efs_ino_t ino)
+{ struct efs_meta_stat st;assert(efs_meta_apply_getattr(kv,ino,decision,kv,&st)==EFS_OK);return st.mtime; }
+/* Seq 11..26 are pending (ack 10). Seq 11 commits, so the mount has its answer and what it sends next acknowledges
+ * 11; its RESOLVE is late. ONE_BY_ONE: a 17th call is sent. BOTH_CHECK: calls 26 and 27 both run their checks before
+ * either PREPARE. LOG_WRITER: a receipt written by the log path (a create refusal) takes the 17th place. */
+enum { ONE_BY_ONE, BOTH_CHECK, LOG_WRITER };
+static void late_fold(int shape)
+{
+    struct efs_kv *kv=efs_kv_mem_create();assert(kv);struct efs_meta_attrs a={1000,1000,100};
+    efs_ino_t f[17];uint8_t uuid[EFS_OPID_UUID_LEN]={1};
+    assert(efs_meta_apply_init(kv,1)==EFS_OK);
+    for(unsigned i=0;i<17;i++) {
+        char name[8];snprintf(name,sizeof(name),"r%u",i);
+        assert(efs_meta_apply_create_file(kv,&a,EFS_ROOT_INO,S_IFREG|0644,name,&f[i])==EFS_OK);
+        assert(efs_kv_inode_shard(f[i])==1);
+    }
+    assert(efs_session_establish(kv,1,uuid,1)==EFS_OK);
+    struct held h[17];memset(h,0,sizeof(h));for(unsigned i=0;i<17;i++)h[i].kv=kv;
+    for(unsigned i=0;i<(shape==BOTH_CHECK?15:16);i++)assert(utimens_as(&h[i],kv,f[i],11+i,10,HOLD_UNDECIDED)==EFS_ERR_IO);
+    assert(decide(kv,&h[0].t,&h[0].parts,EFS_TXN_COMMIT)==EFS_OK);
+    if(shape==ONE_BY_ONE)assert(utimens_as(&h[16],kv,f[16],27,11,HOLD_UNDECIDED)==EFS_ERR_IO); /* fits */
+    if(shape==BOTH_CHECK) {
+        struct copy c={.a={.kv=kv},.ino=f[15],.seq=26,.ack=10,.hold=HOLD_UNDECIDED};
+        h[16].inside=other_copy;h[16].peer=&c;
+        assert(utimens_as(&h[16],kv,f[16],27,11,HOLD_UNDECIDED)==EFS_ERR_IO && c.rc==EFS_ERR_IO);h[15]=c.a;
+    }
+    struct efs_opid_req logged=identity(27,11);uint64_t acked=0;
+    if(shape==LOG_WRITER) {
+        assert(efs_meta_apply_create_refusal(kv,1,&logged,EFS_ERR_EXIST)==EFS_ERR_EXIST);acked=11;
+    } else finish_acked(&h[16],11,&acked);
+    finish_acked(&h[0],10,&acked); /* the late one */
+    for(unsigned i=1;i<16;i++)finish_acked(&h[i],10,&acked);
+    for(uint64_t seq=12;seq<=26;seq++)assert(recorded(kv,seq));
+    struct efs_opid_reply r={0};
+    if(shape==LOG_WRITER)assert(efs_meta_apply_opid_probe(kv,1,&logged.id,&r)==1 && r.rc==EFS_ERR_EXIST);
+    else assert(recorded(kv,27));
+    /* The reply to 26 is lost, a newer call sets other times, the mount sends 26 again: the newer times stand. */
+    struct held next={.kv=kv},again={.kv=kv};
+    assert(utimens_as(&next,kv,f[15],28,25,RUN)==EFS_OK && mtime_of(kv,f[15])==1028);
+    assert(utimens_as(&again,kv,f[15],26,10,RUN)==EFS_OK && !again.prepared && mtime_of(kv,f[15])==1028);
+    /* A late copy of the acknowledged 11, whose result was not stored: acknowledged, nothing runs. */
+    assert(utimens_as(&next,kv,f[0],29,28,RUN)==EFS_OK);
+    assert(utimens_as(&again,kv,f[0],11,10,RUN)==EFS_OK && !again.prepared && mtime_of(kv,f[0])==1029);
+    efs_kv_mem_free(kv);
+}
+/* The log path: a create whose id a later request acknowledged is answered as acknowledged and does not run (it would
+ * answer EXIST if it did). */
+static void acknowledged_create(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();assert(kv);struct efs_meta_attrs a={1000,1000,100};
+    uint8_t uuid[EFS_OPID_UUID_LEN]={1};
+    assert(efs_meta_apply_init(kv,1)==EFS_OK && efs_session_establish(kv,1,uuid,1)==EFS_OK);
+    struct efs_opid_req first=identity(40,39),later=identity(41,40);efs_ino_t ino=0,other=0,again=7;
+    assert(efs_meta_apply_create_file_log_op(kv,&a,EFS_ROOT_INO,S_IFREG|0644,"a",0,EFS_META_LAYOUT_LOCAL,&first,&ino)==EFS_OK && ino);
+    assert(efs_meta_apply_create_file_log_op(kv,&a,EFS_ROOT_INO,S_IFREG|0644,"b",0,EFS_META_LAYOUT_LOCAL,&later,&other)==EFS_OK);
+    assert(efs_meta_apply_create_file_log_op(kv,&a,EFS_ROOT_INO,S_IFREG|0644,"a",0,EFS_META_LAYOUT_LOCAL,&first,&again)==EFS_OK && !again);
+    efs_kv_mem_free(kv);
+}
+/* Random histories of one mount, the same on every run: it sends an id at most 15 past its oldest unanswered one,
+ * with everything below that one acknowledged; replies and folds come in any order. No fold finds the window full and
+ * no unanswered call is without its stored result. */
+static uint32_t rnd(uint64_t *s,uint32_t n)
+{ *s^=*s<<13;*s^=*s>>7;*s^=*s<<17;return (uint32_t)(*s%n); }
+static void window_histories(void)
+{
+    enum { HISTORIES=30000, N=200 };
+    uint64_t state=0x218218218218ull;unsigned long late=0;
+    for(unsigned h=0;h<HISTORIES;h++) {
+        uint8_t uuid[EFS_OPID_UUID_LEN]={1},win[EFS_OPID_VAL_MAX],out[EFS_OPID_VAL_MAX];uint32_t wn=0;
+        uint64_t ack_of[N+1],next=1,low=1,acked=0;char answered[N+1]={0},folded[N+1]={0};
+        uint32_t bias=1+rnd(&state,8);
+        for(unsigned step=0;step<2000 && low<=N;step++) {
+            while(low<next && answered[low])low++;
+            uint32_t what=rnd(&state,10);
+            if(what<bias && next<=N && next-low<EFS_OPID_REPLY_CACHE) {ack_of[next]=low-1;next++;continue;}
+            if(next==1)continue;
+            uint64_t s=next-1-rnd(&state,next>40?40:(uint32_t)(next-1));
+            if(what&1) {if(!rnd(&state,3))answered[s]=1;continue;}
+            if(folded[s])continue;
+            folded[s]=1;
+            struct efs_opid_req q=identity(s,ack_of[s]);struct efs_opid_reply r={.seq=s,.ino=s};uint32_t on=sizeof(out);
+            assert(efs_opid_fold(win,wn,uuid,1,&q,&r,out,&on)==EFS_OK);
+            memcpy(win,out,on);wn=on;
+            if(q.ack>acked)acked=q.ack;
+            late+=s<=acked;
+            window_invariant(win,wn,acked);
+            struct efs_opid_window w;assert(efs_opid_window_unpack(&w,win,wn)==EFS_OK);
+            for(uint64_t t=low;t<next;t++)if(folded[t] && !answered[t]) {
+                int i=0;while(i<w.ncache && w.cache[i].seq!=t)i++;
+                assert(i<w.ncache);
+            }
+        }
+    }
+    assert(late>1000); /* the histories do fold results an acknowledgement already covers */
+}
 static void bootstrap(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,unsigned id)
 {
     struct efs_meta_lane_bootstrap q; struct efs_txid t={{0}};t.bytes[0]=id;
@@ -326,4 +435,4 @@ static void lagging_lane(void)
     uint64_t le=0;assert(efs_meta_get_lane_epoch(kv,ino,gen,17,&le)==EFS_OK && le==1);
     free(plan);efs_kv_mem_free(kv);
 }
-int main(void){lagging_lane();unit();identified();recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}
+int main(void){lagging_lane();unit();identified();for(int i=ONE_BY_ONE;i<=LOG_WRITER;i++)late_fold(i);acknowledged_create();window_histories();recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}
