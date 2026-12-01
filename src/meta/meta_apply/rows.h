@@ -66,6 +66,9 @@ struct lane_rec {
     uint64_t sweep_target;
     uint64_t sweep_next_ci;
     uint64_t swept_epoch;
+    /* K205: counts the changes of append_bar and never falls, so a row whose bar was set and cleared again is not
+     * the row captured before. Only the "once" PREPARE check reads it (efs_meta_lane_value_raises). */
+    uint64_t bar_gen;
 };
 
 int meta_write_check(struct efs_kv *kv, const uint8_t *key, uint32_t kl);

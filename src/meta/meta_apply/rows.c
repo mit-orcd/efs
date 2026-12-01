@@ -130,14 +130,16 @@ void pack_lane(uint8_t *p, const struct lane_rec *l)
     be64(p + 64, l->sweep_target);
     be64(p + 72, l->sweep_next_ci);
     be64(p + 80, l->swept_epoch);
+    be64(p + 88, l->bar_gen);
 }
 
-/* Tolerates a record carrying only the reduce triple: a lane whose only
- * writes so far arrived as reductions has no owner-written tail. */
+/* A record is the full row, or at most the 48 bytes a reduction writes (fold_reduce): a lane whose only writes so
+ * far arrived as reductions has no owner-written tail. Any other length, the row without bar_gen included, is
+ * refused. */
 int unpack_lane(const uint8_t *p, uint32_t n, struct lane_rec *l)
 {
     memset(l, 0, sizeof(*l));
-    if (n < 24)
+    if (n != LANE_VAL && (n < 24 || n > 48))
         return EFS_ERR_PROTO;
     l->max_end = rd64(p + 0);
     l->max_mtime = rd64(p + 8);
@@ -148,14 +150,13 @@ int unpack_lane(const uint8_t *p, uint32_t n, struct lane_rec *l)
         l->fenced_epoch = rd64(p + 32);
     if (n >= 48)
         l->mtime_gen = rd64(p + 40);
-    if (n >= 56)
+    if (n == LANE_VAL) {
         l->append_bar = rd64(p + 48);
-    if (n >= 64)
         l->present = rd64(p + 56);
-    if (n >= 88) {
         l->sweep_target = rd64(p + 64);
         l->sweep_next_ci = rd64(p + 72);
         l->swept_epoch = rd64(p + 80);
+        l->bar_gen = rd64(p + 88);
     }
     return EFS_OK;
 }
