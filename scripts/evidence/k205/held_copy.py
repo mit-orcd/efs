@@ -16,7 +16,8 @@ if out['case'].startswith('after-abort'):
     print('second copy released', released, 'tx', tx)
 else:
     n3 = logs['n3']
-    at = next(i for i, x in enumerate(n3) if 'HOLD_REQUEST_FILE dispatched' in x)
+    # from `released`: the copy's answer can be logged before the `dispatched` line
+    at = next(i for i, x in enumerate(n3) if 'HOLD_REQUEST_FILE released' in x)
     released = n3[at][11:23]
     print('held copy released', released)
     about = [x for x in n3[at:] if 'forwarded PREPARE refused' in x or 'k205-late answer' in x]
