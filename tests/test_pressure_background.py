@@ -18,6 +18,15 @@ static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int skip_first=1,skipped;
 static int pressure=1,calls,completed,release_call,result,owned=1,entered,active,peak;
+/* The drain's wait scope: its record, and the cancel a stop sends it (progress.c's own rules are
+ * test_k171_progress.py's). */
+struct efs_progress {int cancelled;};
+struct efs_wait_scope {struct efs_progress rec;};
+static __thread struct efs_progress *scoped;
+static void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end) {assert(!end&&!scoped);s->rec.cancelled=0;scoped=&s->rec;}
+static void efs_wait_scope_leave(struct efs_wait_scope *s) {assert(scoped==&s->rec);scoped=NULL;}
+static struct efs_progress *efs_wait_record(void) {return scoped;}
+static void efs_wait_cancel(struct efs_progress *r) {pthread_mutex_lock(&mu);r->cancelled=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);}
 static int efs_buf_should_drain(void) {pthread_mutex_lock(&mu);int p=pressure;pthread_mutex_unlock(&mu);return p;}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after) {return after<42?42:skip_first&&after<43?43:0;}
 static void efs_buf_drain_enter(void) {entered++;}
@@ -28,8 +37,9 @@ static int fuse_pressure_flush(efs_ino_t ino) {
 assert(entered==1);if(skip_first && ino==42){skipped++;return FUSE_PRESSURE_CONTENDED;}
 assert(ino==(skip_first?43:42));pthread_mutex_lock(&mu);
 calls++;active++;if(active>peak)peak=active;pthread_cond_broadcast(&cv);
-while(release_call<calls)pthread_cond_wait(&cv,&mu);
-int rc=result;if(!rc)owned=0;active--;completed++;pthread_cond_broadcast(&cv);
+assert(scoped);
+while(release_call<calls&&!scoped->cancelled)pthread_cond_wait(&cv,&mu);
+int rc=scoped->cancelled?-13:result;if(!rc)owned=0;active--;completed++;pthread_cond_broadcast(&cv);
 pthread_mutex_unlock(&mu);return rc;
 }
 '''+s[a:b]+r'''
@@ -45,6 +55,11 @@ assert(fuse_pressure_kick());wait_calls(2);complete(2,0);
  * queued identity can access freed client state. New kicks must be refused. */
 fuse_pressure_stop();assert(!fuse_pressure_kick());
 assert(!entered && !owned && completed==2 && peak==1 && skipped);
+/* K171: a stop during a drain that nothing ends: it cancels the drain's waits and joins. */
+pthread_mutex_lock(&g_pressure.mu);g_pressure.stop=g_pressure.pending=0;pthread_mutex_unlock(&g_pressure.mu);
+pthread_mutex_lock(&mu);pressure=1;owned=1;pthread_mutex_unlock(&mu);
+assert(fuse_pressure_kick());wait_calls(3);
+fuse_pressure_stop();assert(!entered && owned && completed==3 && peak==1 && !g_pressure.drain);
 puts("background pressure: bounded wakeup, no concurrent drains, failure retention/retry, shutdown join PASS");
 }
 '''

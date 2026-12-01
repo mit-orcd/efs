@@ -257,12 +257,13 @@ int fuse_pressure_flush(efs_ino_t ino)
 /* One coalesced pressure wakeup, no payload/entry ownership in the queue.
  * The existing snapshot/PUT/REPORT path owns each cohort. Successful admission
  * keeps its reservation; only real budget refusal takes the foreground path.
- * Shutdown joins this worker before writeback or client state is destroyed. */
+ * Shutdown cancels a running drain's waits and joins this worker before writeback or client state is destroyed. */
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     pthread_t thread;
     int started, pending, stop;
+    struct efs_progress *drain; /* the running drain's record, which a stop cancels */
 } g_pressure = { .mu = PTHREAD_MUTEX_INITIALIZER,
                  .cv = PTHREAD_COND_INITIALIZER };
 
@@ -294,7 +295,19 @@ static void *fuse_pressure_main(void *unused)
                 break;
             after = ino;
             efs_buf_drain_enter();
+            /* K171: a drain has no total, so a stop cancels it; it retains what it had not finished. */
+            struct efs_wait_scope scope;
+            efs_wait_scope_enter(&scope, 0);
+            pthread_mutex_lock(&g_pressure.mu);
+            g_pressure.drain = efs_wait_record();
+            if (g_pressure.stop)
+                efs_wait_cancel(g_pressure.drain);
+            pthread_mutex_unlock(&g_pressure.mu);
             int rc = fuse_pressure_flush(ino);
+            pthread_mutex_lock(&g_pressure.mu);
+            g_pressure.drain = NULL;
+            pthread_mutex_unlock(&g_pressure.mu);
+            efs_wait_scope_leave(&scope);
             efs_buf_drain_leave();
             if (rc == FUSE_PRESSURE_CONTENDED)
                 continue;
@@ -336,6 +349,8 @@ void fuse_pressure_stop(void)
     pthread_mutex_lock(&g_pressure.mu);
     g_pressure.stop = 1;
     pthread_cond_broadcast(&g_pressure.cv);
+    if (g_pressure.drain)
+        efs_wait_cancel(g_pressure.drain);
     int started = g_pressure.started;
     pthread_mutex_unlock(&g_pressure.mu);
     if (started)
