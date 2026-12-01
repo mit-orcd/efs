@@ -5584,10 +5584,27 @@ void server_fault_hold_prepare(const char *env, const uint8_t *txid)
 }
 #endif
 
+/* K205: a size report may be sent again: every record is ticketed, and a second apply of a ticketed record writes
+ * nothing, whichever copy came first (tests/test_k122_late_report.c report_copy). Not one that settles a deleted
+ * file's ticket: its second apply answers STALE where the first answered OK. */
+static int host_report_resendable(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen <= HOST_REPORT_PREFIX_LEN || (clen - HOST_REPORT_PREFIX_LEN) % HOST_REPORT_REC_LEN)
+        return 0;
+    for (uint32_t off = HOST_REPORT_PREFIX_LEN; off < clen; off += HOST_REPORT_REC_LEN) {
+        uint8_t flags = cmd[off + HOST_PUBLISH_LEN - 1];
+        if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))
+            return 0;
+    }
+    return 1;
+}
+
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
+    if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH)
+        return host_report_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_PREPARE)
         return host_prepare_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
@@ -29425,6 +29442,22 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 fail_rc = rc;
             }
         }
+        /* K205: a batch this member forwards must not wait under its own log hold. The hold keeps this member's log
+         * from being written, and the leader it forwards to, or becomes, may need exactly this member to commit. */
+        for (bi = 0; held && bi < HOST_NGROUPS; bi++)
+            if (bat[bi].len && host_local_leader(h, bat[bi].group) != h->raft_id) {
+                held = 0;
+                int early_rc = host_report_release(h, 1);
+                if (early_rc != EFS_OK) { /* nothing is proposed behind a failed log write */
+                    for (bi = 0; bi < HOST_NGROUPS; bi++)
+                        host_pub_batch_reset(&bat[bi]);
+                    if (rc == EFS_OK) {
+                        rc = early_rc;
+                        fail_phase = "log-sync";
+                        fail_rc = rc;
+                    }
+                }
+            }
         t_fin0 = now_us_();
         for (bi = 0; bi < HOST_NGROUPS; bi++) {
             int frc = host_pub_batch_finish(h, &bat[bi], &hint);

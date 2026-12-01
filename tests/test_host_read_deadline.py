@@ -32,7 +32,7 @@ static unsigned resends;
 static int host_remote_cmd_resend(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
 {(void)h;(void)r;assert(g==2 && rid==3 && n && cmd);resends++;return status;}
 #define clock_gettime controlled_clock
-'''+function('host_submit_read_only')+function('host_prepare_resendable')+function('host_cmd_resendable')+function('host_remote_cmd')+r'''
+'''+function('host_submit_read_only')+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd')+r'''
 #undef clock_gettime
 int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8_t cmd=1;
  assert(!host_remote_cmd(&h,2,NULL,0,&reply,3) && observed==10400 && !deadline);

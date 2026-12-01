@@ -7,7 +7,7 @@ a=s.index('static int host_remote_cmd_impl(');b=s.index('\nstatic int host_wait_
 # K205: its mutation is not resendable; the re-sending path itself is in test_host_read_deadline.py.
 def one(name):
     i=s.index('static int '+name+'(');return s[i:s.index('\n}',i)+2]
-body=(one('host_remote_cmd_impl')+'\n'+one('host_prepare_resendable')+'\n'+one('host_cmd_resendable')+'\n'
+body=(one('host_remote_cmd_impl')+'\n'+one('host_prepare_resendable')+'\n'+csrc.report_resend_rule(s)+one('host_cmd_resendable')+'\n'
       'static int host_remote_cmd_resend(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,'
       'struct efs_msg_raft_mkfs_reply *r,int rid){(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}\n'
       +one('host_remote_cmd'))

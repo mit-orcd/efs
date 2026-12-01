@@ -92,6 +92,21 @@ MODULES = {
 }
 
 
+def report_resend_rule(s):
+    """host_report_resendable and the frame lengths it reads, cut from raft_host.c for a slice test."""
+    names = ('HOST_PUBLISH_LEN', 'HOST_REPORT_PREFIX_LEN', 'HOST_PUB_F_TICKETED', 'HOST_PUB_F_REJECT_GONE',
+             'HOST_REPORT_TICKET_LEN', 'HOST_REPORT_REC_LEN')
+    out = '\n'  # the slice before may end at a closing brace
+    for name in names:
+        a = s.index('#define ' + name + ' ')
+        b = s.index('\n', a)
+        while s[b - 1] == '\\':
+            b = s.index('\n', b + 1)
+        out += '#ifndef ' + name + '\n' + s[a:b] + '\n#endif\n'
+    a = s.index('static int host_report_resendable(')
+    return out + s[a:s.index('\n}', a) + 2] + '\n'
+
+
 def module(name, env=None):
     var, files = MODULES[name]
     override = os.environ.get(env or var)

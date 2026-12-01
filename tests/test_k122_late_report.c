@@ -10,6 +10,8 @@
  * X2 stands. Further: pipelined (a rewrite admitted before its predecessor published still publishes; the late
  * copy is refused), stamps (image_owner/image_stamp/admit_stamp values and that a span keeps the image's stamp),
  * admitted_after (a ticket admitted at or after the image's stamp publishes), layout (a chunk row or ticket value of another layout is refused, never misread).
+ * K205, report_copy: the same record applied again writes nothing after each first verdict, and an old copy never
+ * wins; every case of cases[] applies its late and its current record once more with the same check.
  *
  * Usage: test_k122_late_report [case name]  (no argument: all) */
 #include "efs/kv_key.h"
@@ -96,6 +98,49 @@ static int admit(struct fx *f, const struct efs_meta_pub *p)
     return admit_ordered(f, p, 0);
 }
 
+/* Every row of the store, for "this apply changed nothing". */
+struct image { uint8_t *b; size_t n, cap; };
+
+static int image_row(void *user, const uint8_t *key, uint32_t klen, const uint8_t *val, uint32_t vlen)
+{
+    struct image *m = user;
+    size_t need = m->n + 8 + klen + vlen;
+    if (need > m->cap) {
+        m->cap = 2 * need;
+        m->b = realloc(m->b, m->cap);
+        if (!m->b)
+            abort();
+    }
+    memcpy(m->b + m->n, &klen, 4);
+    memcpy(m->b + m->n + 4, &vlen, 4);
+    memcpy(m->b + m->n + 8, key, klen);
+    memcpy(m->b + m->n + 8 + klen, val, vlen);
+    m->n = need;
+    return 0;
+}
+
+static struct image image_of(struct efs_kv *kv)
+{
+    struct image m = {0};
+    if (efs_kv_scan(kv, image_row, &m) != EFS_OK || !m.n)
+        abort();
+    return m;
+}
+
+/* K205: the command goes in again (a resent copy, or the late first one): verdict `want`, every row as it was. */
+static int again(struct fx *f, const struct efs_meta_pub *p, int want, const char *what)
+{
+    struct image before = image_of(f->kv);
+    int rc = efs_meta_apply_publish(f->kv, p);
+    struct image after = image_of(f->kv);
+    int same = before.n == after.n && !memcmp(before.b, after.b, before.n);
+    free(before.b);
+    free(after.b);
+    CHECK(rc == want, "%s: second apply rc %d, want %d", what, rc, want);
+    CHECK(same, "%s: the second apply changed a row", what);
+    return 0;
+}
+
 /* X1 (T1, client A) and X2 (T2, client A or B) admitted; X2 published; then the late X1. settle_first: settle T1 before
  * the late copy. x1d/x2d: the record is a span, not a chunk image. uncond: whole-chunk image (base not compared). */
 static int run(const char *name, int two, int uncond, int x1d, int x2d, int settle_first)
@@ -128,7 +173,117 @@ static int run(const char *name, int two, int uncond, int x1d, int x2d, int sett
         CHECK(efs_put_ticket_get(f.kv, &t1, &st) == EFS_OK && st == EFS_PUT_TICKET_REJECTED,
               "T1 is REJECTED after the refusal, state %u", st);
     }
+    if (again(&f, &x1, EFS_ERR_STALE, name) || again(&f, &x2, EFS_OK, name))
+        return 1;
     efs_kv_mem_free(f.kv);
+    return 0;
+}
+
+/* K205: REPORT_PUBLISH may be sent twice, so the same record applies again, in either order with whatever its owner
+ * did meanwhile. After each first verdict a second apply writes nothing; after a lost compare the old copy never wins,
+ * before or after the owner's retry of the same object on the newer base; a record for a chunk that has no row cannot
+ * publish below a truncate. */
+static int report_copy(void)
+{
+    for (int kind = 0; kind < 3; kind++) { /* published: compared image, unconditional image, span */
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x = rec(&f, 93, 1, kind == 1, 0, kind == 2);
+        if (admit(&f, &x))
+            return 1;
+        CHECK(efs_meta_apply_publish(f.kv, &x) == EFS_OK, "published (kind %d)", kind);
+        if (again(&f, &x, EFS_OK, "published"))
+            return 1;
+        struct efs_put_ticket t;
+        CHECK(efs_put_ticket_from_pub(&x, &t) == EFS_OK && efs_put_ticket_settle(f.kv, &t) == EFS_OK, "settle");
+        if (again(&f, &x, EFS_ERR_STALE, "published, ticket settled"))
+            return 1;
+        efs_kv_mem_free(f.kv);
+    }
+    { /* a lost compare leaves the ticket ADMITTED: x1 was built on an empty chunk that x0 had filled already */
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x0 = rec(&f, 93, 1, 0, 0, 0), x1 = rec(&f, 93, 2, 0, 0, 0), retry = x1;
+        retry.expected_gen = x0.candidate_gen;
+        struct efs_put_ticket t1;
+        struct efs_meta_chunk ch;
+        uint32_t st = 0;
+        if (admit(&f, &x0))
+            return 1;
+        CHECK(efs_meta_apply_publish(f.kv, &x0) == EFS_OK, "X0");
+        if (admit(&f, &x1))
+            return 1;
+        if (again(&f, &x1, EFS_ERR_STALE, "lost compare, first apply") ||
+            again(&f, &x1, EFS_ERR_STALE, "lost compare, second apply"))
+            return 1;
+        CHECK(efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_BASE_CAS, "the compare, why %d",
+              efs_meta_apply_publish_stale_why());
+        CHECK(efs_put_ticket_from_pub(&x1, &t1) == EFS_OK && efs_put_ticket_get(f.kv, &t1, &st) == EFS_OK &&
+              st == EFS_PUT_TICKET_ADMITTED, "T1 stays ADMITTED, state %u", st);
+        CHECK(efs_meta_apply_publish(f.kv, &retry) == EFS_OK, "the owner's retry on the newer base");
+        CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_OK && ch.generation == x1.candidate_gen, "chunk");
+        if (again(&f, &x1, EFS_OK, "the old copy after the retry"))
+            return 1;
+        efs_kv_mem_free(f.kv);
+    }
+    { /* a late image: the first apply rejects the ticket */
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x1 = rec(&f, 93, 1, 1, 0, 0), x2 = rec(&f, 94, 1, 1, 0, 0);
+        if (admit(&f, &x1) || admit(&f, &x2))
+            return 1;
+        CHECK(efs_meta_apply_publish(f.kv, &x2) == EFS_OK, "X2");
+        CHECK(efs_meta_apply_publish(f.kv, &x1) == EFS_ERR_STALE &&
+              efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_LATE_IMAGE, "X1 is late");
+        if (again(&f, &x1, EFS_ERR_STALE, "late image"))
+            return 1;
+        efs_kv_mem_free(f.kv);
+    }
+    { /* BUSY: a lane of the other group before its first stamp */
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x = rec(&f, 93, 1, 1, 0, 0);
+        x.lane_local = 1;
+        if (admit(&f, &x))
+            return 1;
+        if (again(&f, &x, EFS_ERR_BUSY, "busy, first apply") || again(&f, &x, EFS_ERR_BUSY, "busy, second apply"))
+            return 1;
+        efs_kv_mem_free(f.kv);
+    }
+    { /* a first write (base 0, no chunk row) that meets a truncate: only the lane's fence refuses it */
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x = rec(&f, 93, 1, 0, 0, 0);
+        struct efs_meta_chunk ch;
+        if (admit(&f, &x))
+            return 1;
+        CHECK(efs_meta_apply_content_fence(f.kv, f.ino, f.igen, 0, f.epoch, f.epoch + 1, 0, 2) == EFS_OK, "fence lane 0");
+        CHECK(efs_meta_apply_get_chunk(f.kv, f.ino, 0, &ch) == EFS_ERR_NOT_FOUND, "no chunk row");
+        if (again(&f, &x, EFS_ERR_STALE, "below a truncate, first apply") ||
+            again(&f, &x, EFS_ERR_STALE, "below a truncate, second apply"))
+            return 1;
+        CHECK(efs_meta_apply_publish_stale_why() == EFS_PUB_STALE_LANE_EPOCH, "refused by the lane epoch, why %d",
+              efs_meta_apply_publish_stale_why());
+        efs_kv_mem_free(f.kv);
+    }
+    { /* a deleted file: the first copy settles the ticket and answers OK, a second answers STALE. The forwarder
+       * therefore never sends such a command twice (host_report_resendable). */
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub x = rec(&f, 93, 1, 1, 0, 0);
+        if (admit(&f, &x))
+            return 1;
+        CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_OK, "first reject");
+        CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_ERR_STALE, "second reject");
+        efs_kv_mem_free(f.kv);
+    }
+    puts("report_copy: a second apply of a REPORT record writes nothing; a lost compare's old copy never wins");
     return 0;
 }
 
@@ -316,6 +471,8 @@ int main(int argc, char **argv)
         rc |= layout();
     if (!*which || !strcmp(which, "snapshot_order"))
         rc |= snapshot_order();
+    if (!*which || !strcmp(which, "report_copy"))
+        rc |= report_copy();
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
         if (!*which || !strcmp(which, cases[i].name))
             rc |= run(cases[i].name, cases[i].two, cases[i].uncond, cases[i].x1d, cases[i].x2d, cases[i].settle);
