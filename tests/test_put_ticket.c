@@ -393,9 +393,23 @@ static void report_path(void)
     assert(efs_put_ticket_orphan(kv, &rt) == EFS_OK);
     assert(efs_meta_apply_publish(kv, &r) == EFS_ERR_STALE);
     assert(efs_meta_apply_get_chunk(kv, ino, 0, &ch) == EFS_OK && ch.generation == q.candidate_gen);
+    /* A lost admission: settle records it REJECTED, a late admit is refused. */
+    struct efs_meta_pub lost = report_pub(ino, gen, 4, 0, 0, q.candidate_gen);
+    struct efs_meta_pub later = report_pub(ino, gen, 5, 0, 0, q.candidate_gen);
+    struct efs_put_ticket lt, lat;
+    assert(efs_put_ticket_from_pub(&lost, &lt) == EFS_OK);
+    report_admit(kv, &later, &lat);
+    assert(efs_put_ticket_settle(kv, &lt) == EFS_OK);
+    assert(efs_put_ticket_admit(kv, &lt) == EFS_ERR_STALE);
+    assert(efs_put_ticket_orphan(kv, &lt) == EFS_OK);
+    /* Deleted file at pack time: GONE settles the ticket as REJECTED. */
+    assert(efs_meta_apply_publish_reject(kv, &later, EFS_OK) == EFS_OK);
+    assert(efs_put_ticket_get(kv, &lat, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
+    assert(efs_meta_apply_publish(kv, &later) == EFS_ERR_STALE);
+    assert(efs_put_ticket_settle(kv, &lat) == EFS_OK && efs_put_ticket_orphan(kv, &lat) == EFS_OK);
     /* K225: a reject that retires nothing leaves the verdict readable: REJECTED stays REJECTED, a published one is
      * not touched, and the record applied after the reject is refused. */
-    struct efs_meta_pub r4 = report_pub(ino, gen, 4, 0, 0, q.candidate_gen);
+    struct efs_meta_pub r4 = report_pub(ino, gen, 6, 0, 0, q.candidate_gen);
     struct efs_put_ticket rt4;
     report_admit(kv, &r4, &rt4);
     assert(efs_put_ticket_reject_only(kv, &rt4) == EFS_OK);
@@ -405,7 +419,7 @@ static void report_path(void)
     assert(efs_put_ticket_get(kv, &rt4, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
     assert(efs_put_ticket_settle(kv, &rt4) == EFS_OK); /* the settle retires it afterwards */
     /* the same after a publication that came first: the reject changes nothing and the verdict reads PUBLISHED */
-    struct efs_meta_pub r5 = report_pub(ino, gen, 5, 0, 0, q.candidate_gen);
+    struct efs_meta_pub r5 = report_pub(ino, gen, 7, 0, 0, ch.generation);
     struct efs_put_ticket rt5;
     report_admit(kv, &r5, &rt5);
     assert(efs_meta_apply_publish(kv, &r5) == EFS_OK);
@@ -430,22 +444,8 @@ static void report_path(void)
         cmd[1] = 2; cmd[2] = 1;
         assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_ERR_INVAL);
     }
-    /* A lost admission: settle records it REJECTED, a late admit is refused. */
-    struct efs_meta_pub lost = report_pub(ino, gen, 4, 0, 0, q.candidate_gen);
-    struct efs_meta_pub later = report_pub(ino, gen, 5, 0, 0, q.candidate_gen);
-    struct efs_put_ticket lt, lat;
-    assert(efs_put_ticket_from_pub(&lost, &lt) == EFS_OK);
-    report_admit(kv, &later, &lat);
-    assert(efs_put_ticket_settle(kv, &lt) == EFS_OK);
-    assert(efs_put_ticket_admit(kv, &lt) == EFS_ERR_STALE);
-    assert(efs_put_ticket_orphan(kv, &lt) == EFS_OK);
-    /* Deleted file at pack time: GONE settles the ticket as REJECTED. */
-    assert(efs_meta_apply_publish_reject(kv, &later, EFS_OK) == EFS_OK);
-    assert(efs_put_ticket_get(kv, &lat, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
-    assert(efs_meta_apply_publish(kv, &later) == EFS_ERR_STALE);
-    assert(efs_put_ticket_settle(kv, &lat) == EFS_OK && efs_put_ticket_orphan(kv, &lat) == EFS_OK);
     /* Revocation: the fenced owner can neither publish nor settle. */
-    struct efs_meta_pub z = report_pub(ino, gen, 6, 0, 0, q.candidate_gen);
+    struct efs_meta_pub z = report_pub(ino, gen, 8, 0, 0, q.candidate_gen);
     struct efs_put_ticket zt;
     report_admit(kv, &z, &zt);
     revoke_session(kv, &z);
