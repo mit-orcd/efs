@@ -982,28 +982,6 @@ MUTANTS.update({
 })
 
 
-# A SIGKILLed process's exit FLUSH (step 3, outcome 2).
-_X, _XF, _XL, _XT = ('K171: step 3: exit: ', 'src/client/efs_fuse/write.c', 'src/client/efs_fuse/ll_run.c',
-                     'test_k171_exit_flush')
-MUTANTS.update({
-    _X + 'any exit code counts': (_XF, '!strcmp(word, "9");', 'strcmp(word, "0");', _XT),
-    _X + 'a task that is not exiting counts': (_XF, '(flags & FUSE_PF_EXITING) && !strcmp', '(flags | 1) && !strcmp', _XT),
-    _X + 'the name ends at its first parenthesis': (_XF, "char *at = strrchr(line, ')')", "char *at = strchr(line, ')')", _XT),
-    _X + 'a virtual file counts': (_XF, 'virt_kind(file) || !caller_killed_exiting', '!caller_killed_exiting', _XT),
-    _X + 'a joined FLUSH asks for no pass': (_XF, '            g_behind[i].again = 1;', '', _XT),
-    _X + 'every worker may run one': (_XF, 'workers / 4 < FUSE_FLUSH_BEHIND_MAX ? (int)(workers / 4)',
-        'workers < FUSE_FLUSH_BEHIND_MAX ? (int)workers', _XT),
-    _X + 'the cap ignores the setting': (_XF, 'i < g_behind_slots && ', 'i < FUSE_FLUSH_BEHIND_MAX && ', _XT),
-    _X + 'one inode takes two slots': (_XF, 'if (g_behind[i].ino == file) {', 'if (0) {', _XT),
-    _X + 'a slot is never freed': (_XF, '    g_behind[slot].ino = 0;\n', '', _XT),
-    _X + 'the reply waits for the flush': (
-        _XL, '        fuse_reply_err(req, 0);\n        efs_fuse_flush_behind(early);',
-        '        efs_fuse_flush_behind(early);\n        fuse_reply_err(req, 0);', _XT),
-    _X + 'the request stays the thread\'s after its reply': (
-        _XL, '        t_req = NULL;\n        fuse_reply_err(req, 0);\n        efs_fuse_flush_behind',
-        '        fuse_reply_err(req, 0);\n        efs_fuse_flush_behind', _XT),
-})
-
 def run(test, path=None, text=None):
     """(exit status or None for a hang, stderr)"""
     with tempfile.TemporaryDirectory(prefix='efs-k171-pool-mut-') as d:

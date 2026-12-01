@@ -173,7 +173,6 @@ k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
-k171_exit_flush|tests/test_k171_exit_flush.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -313,7 +312,6 @@ k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
-k171_exit_flush|tests/test_k171_exit_flush.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py

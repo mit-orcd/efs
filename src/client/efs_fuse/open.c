@@ -8,7 +8,6 @@
 #include "namespace.h"
 #include "release.h"
 #include "append.h"
-#include "write.h"
 #include "efs/lock.h"
 #include "../commands/source.h"
 #include "../progress.h"
@@ -20,7 +19,6 @@ struct efs_open_wait {
                   * thread writes only complete/result/attempted/slot/q.ack, which nobody else reads until busy is clear */
     uint64_t sequence; /* published under g_open_mu, never read busy request state */
     int held,release_after,pending,scheduled;
-    int gate_behind; /* K171: closed while a flush behind of the file ran: the release waits until it ends */
     struct efs_open_wait *next;
 };
 
@@ -276,7 +274,7 @@ static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
             return rc;
         }
     }
-    w->request=next;w->pending=1;w->busy=busy;w->gate_behind=0;
+    w->request=next;w->pending=1;w->busy=busy;
     pthread_mutex_lock(&g_open_mu);
     w->sequence=next.q.id.seq;
     if(fresh){w->next=r->waits;r->waits=w;r->wait_count++;}
@@ -327,10 +325,6 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
                 efs_client_opid_notify();
             }
             if(w->release_after && w->held) {
-                if(w->gate_behind) {
-                    if(efs_fuse_flush_behind_ino(r->ino))return EFS_ERR_BUSY; /* the worker comes back */
-                    w->gate_behind=0;
-                }
                 uint64_t generation=q->generation,who=q->owner;
                 efs_export_id_t ex=q->export_id;
                 int rc=open_wait_start(r,&w,ex,generation,EFS_FLOCK_UN,who,0,UINT64_MAX,0);
@@ -353,18 +347,12 @@ int efs_open_flock_release_locked(efs_ino_t ino,uint64_t owner)
     pthread_mutex_unlock(&g_open_mu);
     if(!r)return EFS_OK;
     int fresh=0;
-    /* K171: the closed description's process was killed and its bytes are still being published (the early reply
-     * to its FLUSH): another mount takes this flock only after they are. Owed and scheduled as any release that
-     * has not gone through; the retry worker sends it when the flush ends. */
-    int behind=efs_fuse_flush_behind_ino(ino);
     for(struct efs_open_wait *w=r->waits;w;w=w->next)
         if(!(w->request.op&EFS_FLOCK_FCNTL) && w->request.owner==owner) {
             fresh|=open_release_owed(r,w);open_wait_schedule(r,w,1);
-            if(behind)w->gate_behind=1;
         }
     int rc=open_wait_barrier(r,owner,0,0,UINT64_MAX,0);
     if(fresh && rc!=EFS_OK)open_release_arm(r);
-    if(behind && rc==EFS_ERR_BUSY)rc=EFS_OK; /* held back on purpose, not a failed release */
     return rc;
 }
 
@@ -580,9 +568,6 @@ static int efs_open_release_pending_run(efs_ino_t ino)
      * answered; the row keeps its lease until then. */
     if (owner->leased && append_abandon_owed(ino))
         return EFS_ERR_BUSY;
-    /* K171: a flush behind an early reply is still publishing this file's bytes; the lease ends after them. */
-    if (owner->leased && owner->close_pending && efs_fuse_flush_behind_ino(ino))
-        return EFS_ERR_BUSY;
     if (!request->active && owner->leased && owner->lease_generation) {
         rc = efs_client_lease_begin(request, ino, owner->lease_generation,
                                      EFS_LEASE_EDGE_CLOSE, 0);
@@ -627,8 +612,7 @@ int efs_open_close_unadmitted(efs_ino_t ino)
     struct efs_open_ref *r = open_ref_find(ino);
     int waiting = r && !r->n && r->close_pending && r->leased && !r->edge.active;
     pthread_mutex_unlock(&g_open_mu);
-    return waiting && !append_abandon_owed(ino) && /* K191: that wait is not for a position */
-           !efs_fuse_flush_behind_ino(ino);        /* K171: nor is this one */
+    return waiting && !append_abandon_owed(ino); /* K191: that wait is not for a position */
 }
 
 int wb_lock_budget(pthread_mutex_t *mu)

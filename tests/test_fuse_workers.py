@@ -20,17 +20,15 @@ static struct fuse_loop_config *fuse_loop_cfg_create(void) {
 static void fuse_loop_cfg_set_max_threads(struct fuse_loop_config *c,unsigned n) {c->max=n;}
 static void fuse_loop_cfg_set_idle_threads(struct fuse_loop_config *c,unsigned n) {c->idle=n;}
 static void fuse_loop_cfg_set_clone_fd(struct fuse_loop_config *c,unsigned n) {c->clone=n;}
-static unsigned flush_workers;
-static void efs_fuse_flush_workers(unsigned n) {flush_workers=n;}
 '''+f+r'''
 int main(void) {
     struct fuse_cmdline_opts o={0};
     struct fuse_loop_config *c=efs_fuse_worker_config(&o);
-    assert(c&&c->max==32&&c->idle==8&&!c->clone&&flush_workers==32);free(c);
+    assert(c&&c->max==128&&c->idle==8&&!c->clone);free(c);
     o=(struct fuse_cmdline_opts){4,64,1};c=efs_fuse_worker_config(&o);
-    assert(c&&c->max==4&&c->idle==4&&c->clone&&flush_workers==4);free(c);
+    assert(c&&c->max==4&&c->idle==4&&c->clone);free(c);
     o=(struct fuse_cmdline_opts){128,16,0};c=efs_fuse_worker_config(&o);
-    assert(c&&c->max==128&&c->idle==16&&flush_workers==128);free(c);
+    assert(c&&c->max==128&&c->idle==16);free(c);
     fail=1;assert(!efs_fuse_worker_config(&o));
     puts("FUSE workers: active bound, option handling, idle clamp and allocation failure PASS");
 }

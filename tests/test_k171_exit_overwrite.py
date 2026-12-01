@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""K171 step 3: a killed holder's flock is not released before its bytes are published.
+"""K171 step 3: a killed process is gone only after its bytes are published, so a later writer's bytes win.
 
 Three loopback daemons and two efs-fuse mounts; every fragment PUT is answered after 20 s while the holders are killed.
-EFS_K171_OVERWRITE_FILES (8, the mount's flushes behind: a quarter of 32 workers) holder processes on the first mount
-each open a file, take flock(LOCK_EX), write 98,304 bytes `A` they do not sync and get SIGKILL. A writer on the second
-mount then takes the flock of each file (LOCK_NB, polled), writes 98,304 bytes `B` over the same range, and 1 s after
-the kill (the holders' PUTs are at the members by then) the PUT delay is switched off and the writers close. A's
-write() returned before B's, so both mounts must read B's bytes in every file after A's flush has ended (30 s after
-the kill). Without the hold of the release (efs_fuse_flush_behind_ino in open.c) the second mount has the flock at
-once, closes at once, and A's older bytes land over B's 20 s later. EFS_K171_OVERWRITE_ROUNDS (1) repeats it.
-The same case without the flock (B only opens the file) is scripts/evidence/k171/killed_overwrite.py `open`: a limit.
+EFS_K171_OVERWRITE_FILES (8) holder processes on the first mount each open a file (the even ones take flock(LOCK_EX),
+the odd ones take no lock), write 98,304 bytes `A` they do not sync and get SIGKILL. A writer on the second mount, started
+the moment the kernel reports the holder gone, takes the flock (even files, LOCK_NB polled) or just opens (odd files),
+writes 98,304 bytes `B` over the same range and closes. A's write() returned before B's, so both mounts must read B's
+bytes in every file. The exiting task waits for the reply to its FLUSH (devel's order, Dec 1 section 53); an early
+reply let the second mount in before A's flush and A's older bytes landed over B's 20 s later (0 of 98,304 read as B).
+EFS_K171_OVERWRITE_ROUNDS (1) repeats it.
 
   test_k171_exit_overwrite.py        (make test-long)
 """
@@ -20,7 +19,7 @@ N = 98304
 HOLDER = '''
 import fcntl, os, sys, time
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o644)
-fcntl.flock(fd, fcntl.LOCK_EX)
+if sys.argv[2] == 'flock': fcntl.flock(fd, fcntl.LOCK_EX)
 print('open', flush=True); sys.stdin.readline()
 os.write(fd, b'A' * %d); print('written', flush=True); time.sleep(600)
 ''' % N
@@ -62,7 +61,7 @@ def main():
                 names = [f'r{rnd}-{i}' for i in range(files)]
                 procs.clear()
                 for n in names:
-                    p = subprocess.Popen([sys.executable, '-c', HOLDER, str(a.path / n)], stdin=subprocess.PIPE,
+                    p = subprocess.Popen([sys.executable, '-c', HOLDER, str(a.path / n), 'flock' if len(procs) % 2 == 0 else 'open'], stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, text=True)
                     procs.append(p)
                     assert p.stdout.readline().strip() == 'open'
@@ -82,14 +81,15 @@ def main():
                 def writer(n):
                     try:
                         fd = os.open(b.path / n, os.O_RDWR)
-                        while time.monotonic() - t0 < 90 * k.SLOW:
+                        while n in flocked and time.monotonic() - t0 < 90 * k.SLOW:
                             try:
                                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                                 break
                             except OSError:
                                 time.sleep(0.02)
                         else:
-                            raise AssertionError(f'{n}: no flock in 90 s')
+                            if n in flocked:
+                                raise AssertionError(f'{n}: no flock in 90 s')
                         locked[n] = time.monotonic() - t0
                         assert os.pwrite(fd, b'B' * N, 0) == N
                         fast.wait()
@@ -99,6 +99,7 @@ def main():
                     except Exception as e:  # reported below
                         errors.append(f'{n}: {e!r}')
 
+                flocked = {n for i, n in enumerate(names) if i % 2 == 0}
                 threads = [threading.Thread(target=writer, args=(n,)) for n in names]
                 for t in threads:
                     t.start()

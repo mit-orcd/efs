@@ -120,12 +120,6 @@ static int data_rc,flushed,replied,reply_rc;
 static unsigned releases_at_flush,releases_at_reply;
 static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
-#define FUSE_FLUSH_WAITS (-1)
-static int early_answer=FUSE_FLUSH_WAITS,behinds; /* K171: a SIGKILLed exit's FLUSH is answered first */
-struct ctx_stub{int pid;};
-static struct ctx_stub*fuse_req_ctx(fuse_req_t r){static struct ctx_stub c;(void)r;return &c;}
-static int efs_fuse_flush_early(fuse_ino_t i,struct fuse_file_info*f,int tid){(void)i;(void)f;(void)tid;return early_answer;}
-static void efs_fuse_flush_behind(int s){(void)s;behinds++;}
 static int efs_fuse_flush_ino(fuse_ino_t i,struct fuse_file_info*f){(void)i;(void)f;flushed++;releases_at_flush=releases;return data_rc;}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;__atomic_add_fetch(&replied,1,__ATOMIC_RELAXED);reply_rc=e;releases_at_reply=releases;}
 void efs_fuse_plock_flush(fuse_ino_t ino,struct fuse_file_info*fi); /* absent in the unfixed tree: never called there */
@@ -171,10 +165,6 @@ int main(void){
  assert(releases_at_flush==0 && releases_at_reply==1 && reply_rc==0);
  assert(!efs_client_ino_has_plock(f));
  flush_of(f,A);assert(releases==1); /* nothing left: no RPC */
- /* A SIGKILLed process's exit FLUSH is answered before its data flush: the locks go before that answer. */
- reset();assert(!setlk(f,A,F_WRLCK,0,0,0));flushed=replied=0;early_answer=0;flush_of(f,A);early_answer=FUSE_FLUSH_WAITS;
- assert(held(f,A)==0 && "a killed exit's early reply left the record locks held");
- assert(releases==1 && releases_at_reply==1 && replied==1 && reply_rc==0 && flushed==0 && behinds==1);
  /* Another file and another owner (a forked child's descriptors) release nothing. */
  reset();assert(!setlk(f,A,F_WRLCK,0,0,0));
  flush_of(f,C);flush_of(f+1,A);assert(releases==0 && held(f,A)==1);
@@ -264,12 +254,10 @@ def run(plock, ll, d, quiet=False):
 
 
 FLUSH_CALL = '    efs_fuse_plock_flush(ino, fi); /* K226: after the data, whatever its result */\n'
-EARLY_CALL = '        efs_fuse_plock_flush(ino, fi); /* K226: a killed process\'s locks go before the reply */\n'
 UN = '    const uint32_t op = EFS_FLOCK_UN | EFS_FLOCK_FCNTL;\n'
 # name -> (file: 0 plock_init.c, 1 ll_run.c; old text; new text)
 MUTANTS = {
     'no release at FLUSH': (1, FLUSH_CALL, ''),
-    'no release before an early reply': (1, EARLY_CALL, ''),
     'release before the data flush': (1, '    rc = efs_fuse_flush_ino(ino, fi);\n' + FLUSH_CALL,
                                       FLUSH_CALL + '    rc = efs_fuse_flush_ino(ino, fi);\n'),
     'release only when a row names a lock': (0, '    pthread_mutex_unlock(&g_plock_mu);\n\n    uint64_t previous',
