@@ -32,7 +32,7 @@ static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&
 '''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1
 #define RDCACHE_WAYS 2
-struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint8_t*data;uint64_t gen,tick;uint32_t len;};
+struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;};
 static struct {struct rdcache_ent e[1][2];pthread_mutex_t mu;pthread_cond_t cv[1];uint64_t tick;} g_rdcache={.mu=PTHREAD_MUTEX_INITIALIZER,.cv={PTHREAD_COND_INITIALIZER}};
 static uint64_t rdcache_map_gen(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 1;}
 static uint32_t rdcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
@@ -64,18 +64,24 @@ static void scenario(unsigned which){
  }
  if(which==5){
   g_rdcache.e[0][0].ino=42;g_rdcache.e[0][0].ci=3;g_rdcache.e[0][0].pending=1;
-  uint8_t dst[8];uint64_t start=now_ms();deadline=start+10;
-  assert(rdcache_acquire(42,3,dst,sizeof(dst))==EFS_ERR_BUSY&&now_ms()-start<200);
+  uint8_t dst[8];uint64_t start=now_ms(),published=0;deadline=start+10;
+  assert(rdcache_acquire(42,3,dst,sizeof(dst),&published)==EFS_ERR_BUSY&&now_ms()-start<200);
   assert(g_rdcache.e[0][0].pending&&g_rdcache.e[0][0].ino==42);
   assert(!pthread_mutex_trylock(&g_rdcache.mu));pthread_mutex_unlock(&g_rdcache.mu);return;
+ }
+ if(which==7){ /* K212: a hit says whether its bytes are the published image of the key */
+  static uint8_t body[8];uint8_t dst[8];
+  g_rdcache.e[0][0]=(struct rdcache_ent){.ino=42,.ci=3,.data=body,.gen=1,.len=8,.published=1};
+  uint64_t published=0;assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&published==1);
+  g_rdcache.e[0][0].published=0;assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
  }
  uint64_t start=now_ms();deadline=start+10;assert(read_retry_pause(100000)==EFS_ERR_BUSY&&now_ms()-start<200);
  assert(read_retry_pause(50000)==EFS_ERR_BUSY);deadline=0;assert(read_retry_pause(1000)==EFS_OK);
 }
-int main(void){for(unsigned i=0;i<7;i++){pid_t p=fork();assert(p>=0);if(!p){scenario(i);_exit(0);}int st;assert(waitpid(p,&st,0)==p&&WIFEXITED(st)&&!WEXITSTATUS(st));}return 0;}
+int main(void){for(unsigned i=0;i<8;i++){pid_t p=fork();assert(p>=0);if(!p){scenario(i);_exit(0);}int st;assert(waitpid(p,&st,0)==p&&WIFEXITED(st)&&!WEXITSTATUS(st));}return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-get-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
-print('GET pool: expired inline, queue timeout, shutdown, immediate wakeup, prefetch cleanup, pending cache ownership and capped retry sleeps PASS')
+print('GET pool: expired inline, queue timeout, shutdown, immediate wakeup, prefetch cleanup, pending cache ownership, published hits and capped retry sleeps PASS')

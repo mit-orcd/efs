@@ -3692,8 +3692,8 @@ static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
  * the remaining commands, as consecutive entries would not. */
 /* The TXN_BATCH frame check, shared by the apply and the W140 proposal gate
  * (host_tag_refused): EFS_ERR_UNSUPPORTED for a frame the apply halts on
- * (an inner tag other than PREPARE/RESOLVE/DROP/TXN_RETIRE, a bad count, length or shard),
- * else EFS_OK with *foreign set when a command names another group's shard. */
+ * (an inner tag other than PREPARE/RESOLVE/DROP/TXN_RETIRE, a PREPARE of an unknown kind, a
+ * bad count, length or shard), else EFS_OK with *foreign set when a command names another group's shard. */
 static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t group,
                                  int *foreign)
 {
@@ -3712,7 +3712,8 @@ static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t grou
             return EFS_ERR_UNSUPPORTED;
         len = ((uint32_t)cmd[at] << 8) | cmd[at + 1];
         at += 2;
-        if (!len || len > clen - at || cmd[at] != cmd[1])
+        if (!len || len > clen - at || cmd[at] != cmd[1] ||
+            (cmd[1] == EFS_MD_CMD_PREPARE && (len < 2 || !efs_txn_kind_known(cmd[at + 1]))))
             return EFS_ERR_UNSUPPORTED;
         shard = txn_batch_shard(cmd + at, len);
         if (shard > EFS_KV_SHARD_MASK)
@@ -6064,7 +6065,8 @@ static int host_mark_durable_covered(struct efs_raft_host *h, uint8_t group,
  * group at apply (W127), so every proposal path passes here: the submit
  * RPC, the inode RPC handlers, background reclaim and the packer
  * (host_bg_propose / server_raft_host_pack_propose). A forwarded command
- * meets the same gate on the leader. A TXN_BATCH carries the tags of its
+ * meets the same gate on the leader. A PREPARE of a kind the apply does not
+ * know (efs_txn_kind_known) is refused alike. A TXN_BATCH carries the tags of its
  * commands inside the frame: one the apply would halt on (inner tag other
  * than PREPARE/RESOLVE/DROP/TXN_RETIRE, malformed frame) is refused the same way; a foreign
  * shard is a verdict at apply, not a halt, and passes. Logged at most once
@@ -6075,6 +6077,7 @@ static int host_tag_bad(uint8_t group, const uint8_t *cmd, uint32_t clen)
     int foreign;
 
     return clen && (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen) ||
+                    (cmd[0] == EFS_MD_CMD_PREPARE && (clen < 2 || !efs_txn_kind_known(cmd[1]))) ||
                     (cmd[0] == EFS_MD_CMD_TXN_BATCH &&
                      txn_batch_frame_check(cmd, clen, group, &foreign) != EFS_OK));
 }

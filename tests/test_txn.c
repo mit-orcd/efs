@@ -4,6 +4,7 @@
 #include "efs/kv.h"
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
+#include "efs/raft.h"
 #include "efs/common.h"
 #include <stdio.h>
 #include <sys/stat.h>
@@ -669,6 +670,14 @@ static void test_apply_prepare_wire(void)
     CHECK(efs_txn_apply_prepare(kv, 99, &a, &p, key, klen, pay, sizeof(pay)) ==
               EFS_ERR_UNSUPPORTED,
           "an unknown kind stops the group, it is not a verdict");
+    /* The proposal gate's predicate and the apply's cases name the same kinds (ALLOC_INODE answers UNSUPPORTED for a
+     * payload or a key of its own accord, so only the predicate is checked for it). */
+    CHECK(efs_txn_kind_known(EFS_TXN_ALLOC_INODE), "alloc is a known kind");
+    for (int kind = 0; kind < 256; kind++)
+        if (kind != EFS_TXN_ALLOC_INODE)
+            CHECK((efs_txn_apply_prepare(kv, kind, &a, &p, key, klen, pay, 0) != EFS_ERR_UNSUPPORTED) ==
+                      efs_txn_kind_known(kind),
+                  "efs_txn_kind_known matches the apply switch");
     CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_COMMIT) ==
               EFS_OK,
           "decide");
@@ -1296,8 +1305,10 @@ static void test_guard_value_prepare(void)
 static void test_once_value_prepare(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
-    struct efs_txid a, b;
+    struct efs_txid a, b, c;
     struct efs_txn_parts p = two(1, 2);
+    uint8_t receipt[EFS_KV_KEY_MAX], owner[EFS_KV_KEY_MAX], uuid[EFS_OPID_UUID_LEN] = {7};
+    uint32_t cl = 0, ol = 0;
     uint8_t mine[EFS_KV_KEY_MAX], held[EFS_KV_KEY_MAX], far[EFS_KV_KEY_MAX], absent[EFS_KV_KEY_MAX], ino[EFS_KV_KEY_MAX];
     uint8_t row[EFS_META_LANE_BYTES] = {0}, next[EFS_META_LANE_BYTES] = {0}, none[EFS_META_LANE_BYTES] = {0};
     uint8_t up[9 + 2 * EFS_META_LANE_BYTES], same[sizeof(up)], fresh[sizeof(up)], zero[sizeof(up)];
@@ -1319,6 +1330,9 @@ static void test_once_value_prepare(void)
     CHECK(efs_kv_put(kv, mine, ml, row, sizeof(row)) == EFS_OK && efs_kv_put(kv, held, hl, row, sizeof(row)) == EFS_OK &&
               efs_kv_put(kv, far, fl, row, sizeof(row)) == EFS_OK && efs_kv_put(kv, ino, il, row, sizeof(row)) == EFS_OK,
           "once rows");
+    CHECK(efs_kv_key_opid(coord, uuid, 1, receipt, &cl) == EFS_OK &&
+              efs_kv_key_sess_local(coord, uuid, owner, &ol) == EFS_OK &&
+              efs_kv_put(kv, owner, ol, row, sizeof(row)) == EFS_OK, "once receipt and owner keys");
     CHECK(efs_txn_encode_excl_value(up, sizeof(up), &un, row, sizeof(row), EFS_TXN_PUT, next, sizeof(next)) == EFS_OK &&
               efs_txn_encode_excl_value(same, sizeof(same), &sn, row, sizeof(row), EFS_TXN_PUT, row, sizeof(row)) == EFS_OK &&
               efs_txn_encode_excl_value(fresh, sizeof(fresh), &rn, NULL, EFS_TXN_ABSENT, EFS_TXN_PUT, next, sizeof(next)) == EFS_OK &&
@@ -1332,6 +1346,9 @@ static void test_once_value_prepare(void)
     CHECK(HOLD(&a, held, hl) == EFS_OK && HOLD(&a, held, hl) == EFS_OK, "once guard: both copies");
     CHECK(ONCE(&a, far, fl, up, un) == EFS_OK && ONCE(&a, far, fl, up, un) == EFS_OK, "once: other group's lane");
     CHECK(ONCE(&a, absent, al, fresh, rn) == EFS_OK, "once: other group's lane with no row yet");
+    /* utimens()'s other two rows on the coordinator's shard: the op-id receipt (absent before) and the session owner
+     * row (guarded). After ABORT their images still match, so only the verdict refuses a late copy. */
+    CHECK(ONCE(&a, receipt, cl, fresh, rn) == EFS_OK && HOLD(&a, owner, ol) == EFS_OK, "once: receipt and owner row");
     CHECK(ONCE(&b, far, fl, same, sn) == EFS_ERR_PROTO, "once: other group, sequence does not rise");
     CHECK(ONCE(&b, absent, al, zero, zn) == EFS_ERR_PROTO, "once: other group, new row with sequence 0");
     CHECK(ONCE(&b, ino, il, up, un) == EFS_ERR_PROTO, "once: other group, not a lane row");
@@ -1341,8 +1358,16 @@ static void test_once_value_prepare(void)
               efs_txn_resolve(kv, &a, other, EFS_TXN_ABORT) == EFS_OK, "once: abort");
     CHECK(ONCE(&a, mine, ml, up, un) == EFS_ERR_STALE && HOLD(&a, held, hl) == EFS_ERR_STALE,
           "once: a late copy after ABORT is refused");
-    CHECK(efs_txn_key_busy(kv, mine, ml) == EFS_OK && efs_txn_key_busy(kv, held, hl) == EFS_OK,
+    CHECK(ONCE(&a, receipt, cl, fresh, rn) == EFS_ERR_STALE && HOLD(&a, owner, ol) == EFS_ERR_STALE,
+          "once: late receipt and owner-row copies after ABORT are refused");
+    CHECK(efs_txn_key_busy(kv, mine, ml) == EFS_OK && efs_txn_key_busy(kv, held, hl) == EFS_OK &&
+              efs_txn_key_busy(kv, receipt, cl) == EFS_OK,
           "once: the refused copy leaves no intent");
+    tid(&c, 250);
+    CHECK(efs_txn_prepare_excl_value(kv, &c, &p, owner, ol, row, sizeof(row), EFS_TXN_PUT, next, sizeof(next)) ==
+              EFS_OK && efs_txn_decide(kv, efs_txn_coordinator(&c, &p), &c, EFS_TXN_ABORT) == EFS_OK &&
+              efs_txn_resolve(kv, &c, coord, EFS_TXN_ABORT) == EFS_OK,
+          "once: the refused guard leaves the owner row free for a writer");
     /* The other group cannot read the verdict: this copy writes an intent that its coordinator or recovery drops. */
     CHECK(ONCE(&a, far, fl, up, un) == EFS_OK && efs_txn_resolve(kv, &a, other, EFS_TXN_ABORT) == EFS_OK,
           "once: late copy in the other group");
@@ -1353,8 +1378,33 @@ static void test_once_value_prepare(void)
     CHECK(ONCE(&b, mine, ml, up, un) == EFS_ERR_STALE && ONCE(&b, far, fl, up, un) == EFS_ERR_STALE &&
               efs_txn_key_busy(kv, mine, ml) == EFS_OK && efs_txn_key_busy(kv, far, fl) == EFS_OK,
           "once: a late copy after COMMIT is refused in both groups");
+    /* Both rows still hold the bytes a copy captured, so after COMMIT too only the verdict refuses it. */
+    CHECK(ONCE(&b, receipt, cl, fresh, rn) == EFS_ERR_STALE && HOLD(&b, owner, ol) == EFS_ERR_STALE &&
+              efs_txn_key_busy(kv, receipt, cl) == EFS_OK,
+          "once: late receipt and owner-row copies after COMMIT are refused");
 #undef ONCE
 #undef HOLD
+    /* "The coordinator's group" is the Raft group, not the coordinator's shard: shard 3 is in shard 1's. A row there
+     * takes any "once" image, and a guard, until the verdict, and refuses both after it. */
+    struct efs_txn_parts q = {.n = 3, .shard = {1, 2, 3}};
+    uint8_t near[EFS_KV_KEY_MAX];
+    uint32_t nl = 0;
+    for (n = 100, tid(&c, (uint8_t)n); n < 249 && efs_txn_coordinator(&c, &q) != 1; )
+        tid(&c, (uint8_t)++n);
+    CHECK(efs_txn_coordinator(&c, &q) == 1 && efs_raft_shard_group(1) == efs_raft_shard_group(3) &&
+              efs_kv_key_inode(3, 6162, near, &nl) == EFS_OK && efs_kv_put(kv, near, nl, row, sizeof(row)) == EFS_OK,
+          "once: a second shard of the coordinator's group");
+    for (int after = 0; after < 2; after++) {
+        int want = after ? EFS_ERR_STALE : EFS_OK;
+        CHECK(efs_txn_apply_prepare(kv, EFS_TXN_GUARD_VALUE_ONCE, &c, &q, near, nl, guard, sizeof(guard)) == want,
+              "once guard: the group's other shard, before and after the verdict");
+        CHECK(efs_txn_resolve(kv, &c, 3, EFS_TXN_ABORT) == EFS_OK, "once: drop the guard");
+        CHECK(efs_txn_apply_prepare(kv, EFS_TXN_EXCL_VALUE_ONCE, &c, &q, near, nl, up, un) == want,
+              "once: the group's other shard, before and after the verdict");
+        CHECK(efs_txn_decide(kv, 1, &c, EFS_TXN_ABORT) == EFS_OK &&
+                  efs_txn_resolve(kv, &c, 3, EFS_TXN_ABORT) == EFS_OK &&
+                  efs_txn_key_busy(kv, near, nl) == EFS_OK, "once: aborted, no intent");
+    }
     efs_kv_mem_free(kv);
 }
 
