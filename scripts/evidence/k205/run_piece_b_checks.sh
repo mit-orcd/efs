@@ -1,5 +1,5 @@
 #!/bin/bash
-# K205 piece B (docs/status/2026-12/k205-append-once-20261201.md): the live append and K205 tests of test-long, and
+# K205 piece B (docs/status/2026-11/k205-append-once-20261201.md): the live append and K205 tests of test-long, and
 # both sanitizers over every unit and harness the change edits. Usage: run_piece_b_checks.sh <tree> <out>, both
 # absolute; <tree> holds `git archive <commit>`. Ports 18700 to 18799. Linux, FUSE, Python 3.9 or newer. Remove
 # <tree> and <out> afterwards.
