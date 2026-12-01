@@ -55,7 +55,7 @@ finally:
 P
 # the sampler runs beside the gate, outside its namespaces
 date +%s.%N > "$G/start"
-unshare -rnmpf --mount-proc bash -c '
+setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child bash -c '
     for d in /tmp/efs /tmp/efs-mount; do [ -d $d ] && mount --bind "$0/hidden" $d; done
     ip link set lo up || exit 2
     cd "$1" && TMPDIR="$0/gtmp" EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh > "$0/gate/gate.log" 2>&1' "$W" "$T"
