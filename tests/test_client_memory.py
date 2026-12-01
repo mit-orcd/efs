@@ -329,6 +329,17 @@ int main(void) {
         /* no chain: an unconditional entry with no whole write() is sent as before */
         e->sent_whole=0;WHOLE(24,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
         SENT(24,77,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
+        /* K225: the oldest image sent with no accepted answer is the one waited for */
+        e->unheard=0;e->sent_whole=0;e->whole_seq=36;
+        WHOLE(50,36);assert(e->unheard==50&&e->unheard_seq==36);
+        WHOLE(51,37);assert(e->unheard==50);
+        e->unheard_answered=1;WHOLE(51,37);assert(e->unheard_answered);      /* another image's send */
+        WHOLE(50,36);assert(!e->unheard_answered);                           /* it is on its way again */
+        (void)dcache_note_committed(1,0,49,49,35);assert(e->unheard==50);    /* an older image */
+        (void)dcache_note_committed(1,0,77,52,38);assert(e->unheard==50);    /* a span's answer names its base */
+        (void)dcache_note_committed(1,0,51,51,37);assert(!e->unheard);       /* a later image rests on it */
+        e->whole_seq=36;e->sent_whole=0;WHOLE(53,39);assert(e->unheard==53);
+        dcache_apply_init(e,&full);assert(!e->unheard);                      /* a new whole write() */
         /* a new whole write() starts again, and its replay's object counts while it is pending */
         e->sent_whole=5;dcache_apply_init(e,&full);assert(!e->sent_whole&&e->whole_seq);e->whole_seq=36;
         SENT(27,77,36);IS(77,1);assert(e->sent_whole==27);
@@ -403,7 +414,7 @@ int main(void) {
     /* K201: a slot taken for another chunk keeps no end of the one it held. */
     owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;owned->whole_seq=owned->sent_whole=3;
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
-    assert(dcache_take(owned,1,0,p,EFS_CHUNK_SIZE)==EFS_OK);
+    owned->unheard=9;assert(dcache_take(owned,1,0,p,EFS_CHUNK_SIZE)==EFS_OK&&!owned->unheard);
     assert(!owned->wend && !owned->stored_end && !owned->whole_seq && !owned->sent_whole);
     owned->dirty=0;owned->on_dirty=0;dcache_pin_release(owned);dcache_note_dirty_bytes(-(int64_t)EFS_CHUNK_SIZE);
     efs_buf_free(owned->data,EFS_CHUNK_SIZE);owned->data=NULL;owned->len=0;owned->have_base=0;
