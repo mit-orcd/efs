@@ -32,6 +32,8 @@ M = {
  'host-no-reduce-branch-batch': (HOST, [('    if (image->reduce) {\n        /* K218', '    if (0) {\n        /* K218')], py_test('test_mtime_prepare_batch')),
  'host-no-replay': (HOST, [('        else if(known) {\n            if(receipt.rc!=EFS_OK)', '        else if(known && 0) {\n            if(receipt.rc!=EFS_OK)')], py_test('test_u4_utimens_receipt')),
  'host-not-resendable': (HOST, [(' || cmd[1] == EFS_TXN_REDUCE_OPID_ONCE)', ')')], py_test('test_txn_batch_apply')),
+ 'no-covered-skip': ('src/sim/opid.c', [('if (id->seq <= w->highest_contiguous_seq && !cache_find(w, id->seq, NULL))', 'if (0)')], c_test('test_mtime_barrier')),
+ 'skip-below-only': ('src/sim/opid.c', [('if (id->seq <= w->highest_contiguous_seq && !cache_find', 'if (id->seq < w->highest_contiguous_seq && !cache_find')], c_test('test_mtime_barrier')),
  'kind-unknown': (H, [('kind <= EFS_TXN_REDUCE_OPID_ONCE;', 'kind <= EFS_TXN_GUARD_VALUE_ONCE;')], c_test('test_txn')),
 }
 bad = 0
