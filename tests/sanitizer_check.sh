@@ -376,6 +376,8 @@ k36_segment_recovery|tests/test_k36_segment_recovery.py
 k110_barrier_history|tests/test_k110_barrier_history.py
 k37_segment_rebuild|tests/test_k37_segment_rebuild.py
 d4_progress|EFS_D4_LOAD_S=60 EFS_D4_THREADS=4 tests/test_d4_progress.py
+# K190: rule 1's cut over the real batch and unit lists.
+k190_cut|tests/test_k190_cut.py
 # AB/AE: pump diagnostics through the reporter, blocked sink, role events, unmount.
 pump_logging|tests/test_pump_logging.py
 # K109: a clean unmount past a stalled member (detached fence workers in a live daemon).

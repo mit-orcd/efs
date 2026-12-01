@@ -607,7 +607,7 @@ static void rec_ticket(struct efs_chunk_rec *rec, uint64_t put_seq, uint64_t fil
     rec->file_generation = file_generation;
     rec->put_fragment_len = fragment_len;
     rec->put_member_mask = member_mask;
-    rec->put_pad = 0;
+    rec->written_len = 0; /* report_claim_sizes sets it */
 }
 
 static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
@@ -2779,12 +2779,15 @@ static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, 
         for (uint32_t c = 0; c < *pcn; c++) {
             efs_ino_t ino = crecs[c].ino;
             size_t at = report_size_hash(ino) & (slots - 1);
+            crecs[c].written_len = 0;
             while (index[at].used && index[at].ino != ino)
                 at = (at + 1) & (slots - 1);
             if (!index[at].used)
                 continue;
             index[at].carried = 1;
             uint64_t end = dcache_written_end(ino, crecs[c].chunk_index);
+            if (end) /* K190 */
+                crecs[c].written_len = (uint32_t)(end - (uint64_t)crecs[c].chunk_index * data_chunk_size());
             if (end > index[at].end)
                 index[at].end = end;
         }

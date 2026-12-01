@@ -27679,7 +27679,7 @@ static int host_report_ticket(const struct efs_chunk_rec *rec, const struct efs_
                               struct efs_meta_pub *t)
 {
     memset(t, 0, sizeof(*t));
-    if (!rec || !session || !rec->put_seq || !rec->file_generation || rec->put_pad ||
+    if (!rec || !session || !rec->put_seq || !rec->file_generation || rec->written_len > EFS_MAX_CHUNK_SIZE ||
         !(rec->publish_flags & EFS_CHUNK_REC_F_FRESH_OBJECT) ||
         !efs_chunk_size_valid(rec->put_fragment_len * 2u))
         return EFS_ERR_INVAL;
@@ -27706,6 +27706,85 @@ static int host_report_ticket(const struct efs_chunk_rec *rec, const struct efs_
     if (rc == EFS_OK) rc = efs_put_ticket_encode(&ticket, wire);
     return rc;
 }
+
+#if EFS_FAULTS
+/* Test-only (K190), the "every" fault's memory: 1 when this member has not met the record, with its number in *nth. A
+ * full table meets nothing new. */
+static int host_fault_report_new(const struct efs_chunk_rec *rec, unsigned *nth)
+{
+    static struct { uint64_t gen,seq; uint32_t ci; } met[8192];
+    static unsigned nmet;
+    static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    unsigned at=0;
+    while(at<nmet && (met[at].ci!=rec->chunk_index || met[at].gen!=rec->chunk_generation || met[at].seq!=rec->put_seq))
+        at++;
+    int fresh=at==nmet && nmet<sizeof(met)/sizeof(met[0]);
+    if(fresh) {
+        met[nmet].gen=rec->chunk_generation;
+        met[nmet].seq=rec->put_seq;
+        met[nmet++].ci=rec->chunk_index;
+        *nth=nmet;
+    }
+    pthread_mutex_unlock(&mu);
+    return fresh;
+}
+
+/* Test-only (K190): while EFS_FAULT_REPORT_REFUSE_FILE names "<inode> <chunk>", that record is refused STALE at pack,
+ * as a record whose base moved is: nothing is proposed for it. "<inode> <chunk> once" refuses it one time.
+ * "<inode> every <k> <n>" refuses every k-th record of the inode that this member packs for the first time, n times in
+ * all: a resend is never refused, since a real refusal moves the host's state or the client's record, and the same
+ * records refused twice against one state end the client's REPORT. Returns the verdict, EFS_OK for none. */
+static int host_fault_report_refuse(const struct efs_chunk_rec *rec)
+{
+    const char *gate=getenv("EFS_FAULT_REPORT_REFUSE_FILE");
+    unsigned long long ino=0;
+    char what[16]="",arg[16]="";
+    unsigned times=0;
+    /* sync: test-only fault or debug hook */
+    FILE *f=gate?fopen(gate,"r"):NULL;
+    if(!f)return 0;
+    int n=fscanf(f,"%llu %15s %15s %u",&ino,what,arg,&times);
+    fclose(f);
+    if(n<2 || rec->ino!=(efs_ino_t)ino)return 0;
+    unsigned ci=rec->chunk_index;
+    if(!strcmp(what,"every")) {
+        static unsigned done;
+        unsigned long k=strtoul(arg,NULL,10);
+        unsigned nth=0;
+        if(n<4 || !k || !host_fault_report_new(rec,&nth) || nth%k ||
+           __atomic_add_fetch(&done,1,__ATOMIC_RELAXED)>times)return 0;
+    } else {
+        if(strtoul(what,NULL,10)!=ci)return 0;
+        if(!strcmp(arg,"once"))(void)unlink(gate);
+    }
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr,"host-fault: report record ino=%llu ci=%u refused\n",ino,ci);
+    return EFS_ERR_STALE;
+}
+
+/* Test-only (K190): while EFS_FAULT_REPORT_PAUSE_FILE names the inode of a file that lost a record, the REPORT waits,
+ * after its pack and cut and before it proposes, at most 60 s. */
+static int host_fault_report_paused(efs_ino_t ino)
+{
+    const char *gate=getenv("EFS_FAULT_REPORT_PAUSE_FILE");
+    unsigned long long named=0;
+    /* sync: test-only fault or debug hook */
+    FILE *f=gate?fopen(gate,"r"):NULL;
+    if(!f)return 0;
+    int n=fscanf(f,"%llu",&named);
+    fclose(f);
+    return n==1 && named==(unsigned long long)ino;
+}
+
+static void host_fault_report_pause(efs_ino_t ino)
+{
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr,"host-fault: report paused ino=%llu\n",(unsigned long long)ino);
+    /* sync: test-only fault or debug hook */
+    for(int k=0;k<6000 && host_fault_report_paused(ino);k++)usleep(10000);
+}
+#endif
 
 /* K13: every REPORT record names an admitted ticket. Its durable state, not
  * the evictable span trailer, decides replay: PUBLISHED is an exact no-op,
@@ -27751,6 +27830,10 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
         host_pub_stale_note("ticket-settled", rec, state, 0);
         return EFS_ERR_STALE;
     }
+#if EFS_FAULTS
+    rc = activate ? EFS_OK : host_fault_report_refuse(rec); /* the activation pre-pass loses no record */
+    if (rc != EFS_OK) return rc;
+#endif
     rc = host_pub_pack_inner(h, rec, size, hint, skip_ri, cached, session, activate,
                              &t, cmd, clen, lg_out);
     if (rc == EFS_OK && !*clen) {
@@ -27771,8 +27854,8 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
 }
 
 /* One REPORT's publications for one Raft group. A report larger than
- * HOST_PUB_BATCH_N pubs is proposed as SEVERAL log entries (push proposes
- * when the buffer fills, finish proposes the tail). Every entry's apply
+ * HOST_PUB_BATCH_N pubs is proposed as SEVERAL log entries (finish splits
+ * the buffer; push only buffers). Every entry's apply
  * verdict matters: a pub that loses its N-1 CAS at apply time (a peer's
  * publish landed between our pack and our apply) is STALE on the ring for
  * ITS entry only. Checking just the last entry — what this did until Sep 20
@@ -27785,7 +27868,7 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
 struct host_pub_batch {
     uint8_t group;
     const struct efs_opid *session;
-    uint32_t len;
+    uint32_t len, cap; /* bytes of records buffered, and room for them */
     uint8_t *buf;
     uint64_t last_idx;
     uint64_t t0; /* us, set when the last entry of this batch was proposed */
@@ -27803,7 +27886,7 @@ static void host_pub_batch_reset(struct host_pub_batch *b)
     b->buf = NULL;
     b->idxs = NULL;
     b->terms = NULL;
-    b->len = 0;
+    b->len = b->cap = 0;
     b->last_idx = 0;
     b->nidx = b->cidx = 0;
     b->overflow = 0;
@@ -27812,76 +27895,81 @@ static void host_pub_batch_reset(struct host_pub_batch *b)
 static int host_pub_batch_propose(struct efs_raft_host *h, struct host_pub_batch *b,
                                   int *hint)
 {
-    uint64_t idx = 0, term = 0;
-    int rc;
+    uint32_t prefix = b->session ? HOST_REPORT_PREFIX_LEN : 0u, at, n;
 
-    if (!b->buf || !b->len)
-        return EFS_OK;
     /* L0 being full alone is not an admission verdict: the bounded
      * memtable/WAL tail can still accept work. In particular this may be
      * a follower coordinating a publication on a healthy remote leader.
      * host_propose's leader-only KV/unapplied watermarks remain authoritative;
      * apply_room keeps the committed tail bounded without blocking Raft. */
-    b->t0 = now_us_();
-    uint32_t prefix = b->session ? HOST_REPORT_PREFIX_LEN : 0u;
-    if (prefix) {
-        b->buf[0] = EFS_MD_CMD_REPORT_PUBLISH;
-        efs_report_session_pack(b->buf + 1, b->session);
-    }
-    rc = host_propose(h, b->group, b->buf, b->len + prefix, &idx, &term, hint);
-    b->len = 0;
-    if (rc != EFS_OK)
-        return rc;
-    b->last_idx = idx;
-    if (b->nidx == b->cidx) {
-        uint32_t nc = b->cidx ? b->cidx * 2 : 8;
-        uint64_t *ni = realloc(b->idxs, (size_t)nc * sizeof(*ni));
-        uint64_t *nt;
+    for (at = 0; b->buf && at < b->len; at += n) {
+        uint64_t idx = 0, term = 0;
+        /* An entry's prefix goes right before its first record, over the tail of the entry before, which
+         * host_propose has copied. */
+        uint8_t *entry = b->buf + at;
+        int rc;
 
-        if (!ni) {
-            b->overflow = 1;
-            return EFS_OK;
+        n = b->len - at;
+        if (n > HOST_REPORT_REC_LEN * HOST_PUB_BATCH_N)
+            n = HOST_REPORT_REC_LEN * HOST_PUB_BATCH_N;
+        b->t0 = now_us_();
+        if (prefix) {
+            entry[0] = EFS_MD_CMD_REPORT_PUBLISH;
+            efs_report_session_pack(entry + 1, b->session);
         }
-        b->idxs = ni;
-        nt = realloc(b->terms, (size_t)nc * sizeof(*nt));
-        if (!nt) {
-            b->overflow = 1;
-            return EFS_OK;
+        rc = host_propose(h, b->group, entry, n + prefix, &idx, &term, hint);
+        if (rc != EFS_OK) {
+            b->len = 0;
+            return rc;
         }
-        b->terms = nt;
-        b->cidx = nc;
+        b->last_idx = idx;
+        if (b->nidx == b->cidx) {
+            uint32_t nc = b->cidx ? b->cidx * 2 : 8;
+            uint64_t *ni = realloc(b->idxs, (size_t)nc * sizeof(*ni));
+            uint64_t *nt;
+
+            if (!ni) {
+                b->overflow = 1;
+                continue;
+            }
+            b->idxs = ni;
+            nt = realloc(b->terms, (size_t)nc * sizeof(*nt));
+            if (!nt) {
+                b->overflow = 1;
+                continue;
+            }
+            b->terms = nt;
+            b->cidx = nc;
+        }
+        b->idxs[b->nidx] = idx;
+        b->terms[b->nidx] = term;
+        b->nidx++;
     }
-    b->idxs[b->nidx] = idx;
-    b->terms[b->nidx] = term;
-    b->nidx++;
+    b->len = 0;
     return EFS_OK;
 }
 
-static int host_pub_batch_push(struct efs_raft_host *h, struct host_pub_batch *b,
-                               uint8_t group, const uint8_t *cmd, uint32_t clen,
-                               int *hint)
+/* Buffers one command; nothing is proposed before host_pub_batch_finish, so every verdict of the pack is known and
+ * the size claims can still be cut (K190). */
+static int host_pub_batch_push(struct host_pub_batch *b, uint8_t group, const uint8_t *cmd, uint32_t clen)
 {
-    int rc;
+    uint32_t prefix = b->session ? HOST_REPORT_PREFIX_LEN : 0u;
 
     if (clen == 0)
         return EFS_OK;
-    if (!b->buf) {
-        b->buf = malloc(HOST_REPORT_PREFIX_LEN + (size_t)HOST_REPORT_REC_LEN * HOST_PUB_BATCH_N);
-        if (!b->buf)
-            return EFS_ERR_NOMEM;
-        b->len = 0;
-        b->group = group;
-        b->last_idx = 0;
-    }
     if (b->len && b->group != group)
         return EFS_ERR_INVAL;
-    if (b->len + clen > HOST_REPORT_REC_LEN * HOST_PUB_BATCH_N) {
-        rc = host_pub_batch_propose(h, b, hint);
-        if (rc != EFS_OK)
-            return rc;
+    if (b->len + clen > b->cap) {
+        uint32_t cap = b->cap ? b->cap * 2u : HOST_REPORT_REC_LEN * 64u;
+        uint8_t *buf = realloc(b->buf, (size_t)prefix + cap);
+
+        if (!buf)
+            return EFS_ERR_NOMEM;
+        b->buf = buf;
+        b->cap = cap;
     }
     b->group = group;
-    memcpy(b->buf + (b->session ? HOST_REPORT_PREFIX_LEN : 0u) + b->len, cmd, clen);
+    memcpy(b->buf + prefix + b->len, cmd, clen);
     b->len += clen;
     return EFS_OK;
 }
@@ -28008,8 +28096,9 @@ struct host_pub_unit {
     struct host_pub_unit *next;
     efs_ino_t ino;
     uint32_t ci0, n;
-    uint8_t cmd[EFS_PUB_UNIT_MAX][HOST_REPORT_REC_LEN];
+    uint64_t far; /* K190: its furthest record, chunk << 32 | the bytes of it the writer wrote (UINT32_MAX: unknown) */
     uint8_t group[EFS_PUB_UNIT_MAX];
+    uint8_t cmd[][HOST_REPORT_REC_LEN]; /* room for the unit's records: one for a plain record (K190) */
 };
 
 /* K32: how many units from u on publish as one set (at least one). */
@@ -28074,8 +28163,12 @@ static int host_pub_units_valid(const struct efs_chunk_rec *recs, uint32_t count
 
 /* Deterministic in (session, publication id, FileID, first chunk; for a
  * K32 set of nunits > 1 also the unit count and the last unit's first
- * chunk), so a re-sent REPORT joins the same decision on any host. The
- * set's units are a function of the REPORT's records. The participant
+ * chunk) and every member's command but its host time, so a re-sent REPORT
+ * with the same records and claims joins the same decision on any host.
+ * K190: a commit's claim and members depend on what was refused, and a
+ * RESOLVE applies every stage under its id, so one id must never name two
+ * sets: one attempt's stages would commit under the other's DECIDE. The
+ * participant
  * order puts the inode shard where efs_txn_coordinator lands, so the pin's
  * shard decides and RETIREs. A client clock that disagrees with this host
  * by more than half the decision retention gets host time instead: that
@@ -28115,6 +28208,14 @@ static int host_pub_unit_txn(const struct host_pub_unit *u, uint32_t nunits,
         hsh ^= seed[i];
         hsh *= 1099511628211ull;
     }
+    for (x = u, m = 0; x && m < nunits; x = x->next, m++)
+        for (i = 0; i < x->n; i++)
+            for (j = 0; j < HOST_REPORT_REC_LEN; j++) {
+                if (j >= 21 && j < 29)
+                    continue; /* the host time, as in pub_record_same */
+                hsh ^= x->cmd[i][j];
+                hsh *= 1099511628211ull;
+            }
     memset(t, 0, sizeof(*t));
     memcpy(t->bytes, &mint, 8); /* host order: efs_txid_ns */
     hsh &= ~(1ull << 63); /* a content hash names no issuing node (HOST_TXID_NODE) */
@@ -28544,6 +28645,261 @@ static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_r
     return verdict;
 }
 
+/* ---- K190: a REPORT raises no file's size past a record of that file the leader refused ----------------------------
+ *
+ * Every record carries the file's size claim, applying any of them raises the size to it, and an extend shows every
+ * row that was published above the size. So nothing of a file is proposed from the first chunk of the unit holding its
+ * first record refused at pack, and the claims left are lowered to where the kept records' written bytes end (at most
+ * that chunk's start). A refused record whose written end the file's size already covers cuts nothing: a reader sees the
+ * old bytes there, and no claim is needed to show them. A file with an open append
+ * reservation keeps its claim: the apply guards (watermark, append bar, efs_meta_pub_staged_past) read the claim as
+ * how far the publication reaches. A record lost after the pack (apply, unit commit, proposal) is not covered. */
+#define HOST_PUB_EPOCH_AT (HOST_PUBLISH_LEN - 29u)     /* content_epoch in a command (pack_publish_cmd) */
+#define HOST_PUB_INODE_GEN_AT (HOST_PUBLISH_LEN - 17u) /* inode_gen */
+struct host_pub_lost {
+    efs_ino_t ino;
+    uint32_t chunk; /* a chunk of the file this REPORT does not publish */
+    uint64_t far;   /* host_pub_far of what is lost with it */
+};
+struct host_pub_cut {
+    struct host_pub_lost *v;
+    uint32_t n, cap;
+    int rc; /* sticky: the claims could not be lowered, so nothing may be proposed */
+};
+
+/* u holds r's command. An owed append end (K194) is not in the record's written end: the whole chunk counts. */
+static void host_pub_unit_reach(struct host_pub_unit *u, const struct efs_chunk_rec *r,
+                                const struct efs_ino_size_rec *size)
+{
+    uint32_t len = r->written_len && size && !size->owed_end ? r->written_len : UINT32_MAX;
+    uint64_t far = (uint64_t)r->chunk_index << 32 | len;
+
+    if (far > u->far)
+        u->far = far;
+}
+
+/* How far the n records at r of one file reach, packed or not, as host_pub_unit.far; UINT64_MAX when no size covers
+ * them: an owed append end (K194) is in no record's written end. */
+static uint64_t host_pub_far(const struct efs_chunk_rec *r, uint32_t n, const struct efs_ino_size_rec *size)
+{
+    uint64_t far = 0;
+
+    if (size && size->owed_end)
+        return UINT64_MAX;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t len = r[i].written_len && size ? r[i].written_len : UINT32_MAX;
+        uint64_t one = (uint64_t)r[i].chunk_index << 32 | len;
+
+        if (one > far)
+            far = one;
+    }
+    return far;
+}
+
+/* The file offset far stands for; cs: the export's chunk size. */
+static uint64_t host_pub_far_end(uint64_t far, uint32_t cs)
+{
+    uint32_t len = (uint32_t)far;
+
+    return far == UINT64_MAX ? UINT64_MAX : (far >> 32) * cs + (len < cs ? len : cs);
+}
+
+/* This REPORT does not publish chunk of ino; far: how far what is lost with it reaches, UINT64_MAX to cut whatever
+ * the file's size. */
+static void host_pub_cut_lose(struct host_pub_cut *c, efs_ino_t ino, uint32_t chunk, uint64_t far)
+{
+    if (c->n == c->cap) {
+        uint32_t cap = c->cap ? c->cap * 2u : 8u;
+        struct host_pub_lost *v = realloc(c->v, (size_t)cap * sizeof(*v));
+
+        if (!v) {
+            c->rc = EFS_ERR_NOMEM;
+            return;
+        }
+        c->v = v;
+        c->cap = cap;
+    }
+    c->v[c->n++] = (struct host_pub_lost){ino, chunk, far};
+}
+
+static int host_pub_lost_cmp(const void *a, const void *b)
+{
+    const struct host_pub_lost *x = a, *y = b;
+
+    if (x->ino != y->ino)
+        return x->ino < y->ino ? -1 : 1;
+    return x->chunk < y->chunk ? -1 : x->chunk > y->chunk;
+}
+
+/* Whether the losses v[0..n) of one file, in chunk order, cut it, and from which chunk: the first one that reaches past
+ * the file's size, read now, with every record packed. Nothing holds that size still. A shrink moves the content epoch
+ * and a command of an older epoch no longer raises the size, so the first loss cuts when the size cannot be read or a
+ * command of the file names another epoch or FileID than the ones read. */
+static int host_pub_cut_from(struct efs_raft_host *h, const struct host_pub_lost *v, uint32_t n,
+                             const struct host_pub_unit *units, uint32_t cs, uint32_t *from)
+{
+    uint64_t lanes = 0, gen = 0, epoch = 0, size = 0;
+    const struct host_pub_unit *u;
+    uint32_t i;
+
+    *from = v[0].chunk;
+    for (i = 0; i < n; i++)
+        lanes |= 1ull << (v[i].chunk % EFS_META_LANES);
+    for (u = units; u; u = u->next)
+        for (i = 0; u->ino == v->ino && i < u->n; i++)
+            lanes |= 1ull << (rd32be(u->cmd[i] + 9) % EFS_META_LANES);
+    if (efs_meta_apply_size_floor(h->kv, v->ino, lanes, &gen, &epoch, &size) != EFS_OK)
+        return 1;
+    for (u = units; u; u = u->next)
+        for (i = 0; u->ino == v->ino && i < u->n; i++)
+            if (rd64be(u->cmd[i] + HOST_PUB_EPOCH_AT) != epoch || rd64be(u->cmd[i] + HOST_PUB_INODE_GEN_AT) != gen)
+                return 1;
+    for (i = 0; i < n; i++)
+        if (host_pub_far_end(v[i].far, cs) > size) {
+            *from = v[i].chunk;
+            return 1;
+        }
+    return 0;
+}
+
+/* The first and last chunk a unit's commands name. */
+static void host_pub_unit_range(const struct host_pub_unit *u, uint32_t *lo, uint32_t *hi)
+{
+    *lo = *hi = rd32be(u->cmd[0] + 9);
+    for (uint32_t i = 1; i < u->n; i++) {
+        uint32_t c = rd32be(u->cmd[i] + 9);
+
+        if (c < *lo)
+            *lo = c;
+        if (c > *hi)
+            *hi = c;
+    }
+}
+
+/* Lowers to end every claim past it among the commands of the n units from u on; never raises one. */
+static void host_pub_cut_units(struct host_pub_unit *u, uint32_t n, uint64_t end)
+{
+    for (; u && n; u = u->next, n--)
+        for (uint32_t i = 0; i < u->n; i++)
+            if (rd64be(u->cmd[i] + 13) > end)
+                wr64be(u->cmd[i] + 13, end);
+}
+
+/* Rule 1 for the files that lost a record; cs: the export's chunk size. A unit goes whole, so dropping one can move
+ * the file's first unpublished chunk down, onto an earlier unit. */
+static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, struct host_pub_unit **units,
+                               uint32_t cs)
+{
+    qsort(c->v, c->n, sizeof(*c->v), host_pub_lost_cmp);
+    for (uint32_t f = 0, next; f < c->n && c->rc == EFS_OK; f = next) {
+        efs_ino_t ino = c->v[f].ino;
+        uint32_t from, open = 0, dropped = 0, moved;
+        uint64_t claim = 0;
+        struct host_pub_unit *u;
+
+        for (next = f + 1; next < c->n && c->v[next].ino == ino; next++)
+            ;
+        for (u = *units; u && u->ino != ino; u = u->next)
+            ;
+        if (!u)
+            continue;
+        int rc = efs_meta_apply_append_state(h->kv, ino, NULL, NULL, &open);
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) {
+            c->rc = rc;
+            break;
+        }
+        if (open)
+            continue;
+        if (!host_pub_cut_from(h, c->v + f, next - f, *units, cs, &from)) {
+            efs_telemetry_log(0, "raft-host: pub-excused ino=%llu ci=%u lost=%u\n", (unsigned long long)ino,
+                              c->v[f].chunk, next - f);
+            continue;
+        }
+        for (; u; u = u->next)
+            for (uint32_t i = 0; u->ino == ino && i < u->n; i++)
+                if (rd64be(u->cmd[i] + 13) > claim)
+                    claim = rd64be(u->cmd[i] + 13);
+        do {
+            struct host_pub_unit **pu = units;
+
+            moved = 0;
+            while ((u = *pu) != NULL) {
+                uint32_t lo, hi;
+
+                if (u->ino == ino) {
+                    host_pub_unit_range(u, &lo, &hi);
+                    if (hi >= from) {
+                        if (lo < from) {
+                            from = lo;
+                            moved = 1;
+                        }
+                        dropped += u->n;
+                        *pu = u->next;
+                        free(u);
+                        continue;
+                    }
+                }
+                pu = &u->next;
+            }
+        } while (moved);
+        /* The claim left ends where the kept records' written bytes end: a hole below the cut stays unclaimed. */
+        uint64_t end = (uint64_t)from * cs, far = 0;
+        for (u = *units; u; u = u->next)
+            if (u->ino == ino && u->far > far)
+                far = u->far;
+        if (far) {
+            uint64_t reach = host_pub_far_end(far, cs);
+
+            if (reach < end)
+                end = reach;
+        }
+        for (u = *units; u; u = u->next)
+            if (u->ino == ino)
+                host_pub_cut_units(u, 1, end);
+        if (dropped || claim > end)
+            efs_telemetry_log(0, "raft-host: pub-cut ino=%llu claim=%llu to=%llu from ci=%u dropped=%u\n",
+                              (unsigned long long)ino, (unsigned long long)claim, (unsigned long long)end, from,
+                              dropped);
+    }
+}
+
+/* Moves the one-record units into their group's batch, in the REPORT's order; the others stay on *units. On an error
+ * the caller proposes nothing. */
+static int host_pub_place(struct host_pub_unit **units, struct host_pub_batch *bat)
+{
+    struct host_pub_unit *u;
+
+    while ((u = *units) != NULL) {
+        int bi = 0, rc;
+
+        if (u->n != 1) {
+            units = &u->next;
+            continue;
+        }
+        while (bi < HOST_NGROUPS && bat[bi].buf && bat[bi].group != u->group[0])
+            bi++;
+        rc = bi == HOST_NGROUPS ? EFS_ERR_INVAL :
+             host_pub_batch_push(&bat[bi], u->group[0], u->cmd[0], HOST_REPORT_REC_LEN);
+        if (rc != EFS_OK)
+            return rc;
+        *units = u->next;
+        free(u);
+    }
+    return EFS_OK;
+}
+
+/* The default export's chunk size (a cold member has no export object yet: the default geometry). */
+static uint32_t host_report_chunk_size(struct efs_raft_host *h)
+{
+    pthread_mutex_lock(&h->s->lock);
+    struct efs_export *ex = server_export_acquire_locked(h->s, 1);
+    uint32_t cs = server_data_chunk_size(ex);
+    pthread_mutex_unlock(&h->s->lock);
+    if (ex)
+        server_export_put(h->s, ex);
+    return cs;
+}
+
 static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -28663,8 +29019,9 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         uint32_t nic = 0;
         uint64_t t_pack = 0, t_push = 0, t0, t_fin0, t_fin1;
         uint64_t t_submitted, t_synced, t_waited;
-        uint32_t n_skip = 0, n_stale = 0, n_inval = 0;
+        uint32_t n_skip = 0, n_stale = 0, n_inval = 0, handled = 0;
         struct host_pub_unit *units = NULL, **units_tail = &units;
+        struct host_pub_cut cut = {0};
         int held = 0;
         int had_stale = 0;
         const char *fail_phase = "-";
@@ -28775,6 +29132,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             if (rc != EFS_OK) { fail_phase = "log-hold"; fail_rc = rc; }
         }
         for (i = 0; i < count && rc == EFS_OK; i++) {
+            handled = i; /* every record before this one is packed, skipped or lost */
             struct efs_meta_row *cached = NULL;
             const struct efs_ino_size_rec *size = NULL;
 
@@ -28823,11 +29181,12 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 /* W77: pack the whole unit. A STALE member loses the unit;
                  * two or more mapping changes publish after the batch as one
                  * transaction, a single one rides the batch below. */
-                struct host_pub_unit *u = calloc(1, sizeof(*u));
                 uint32_t e = i;
 
                 while (recs[e].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT)
                     e++;
+                struct host_pub_unit *u = calloc(1, sizeof(*u) + (size_t)(e - i + 1) * HOST_REPORT_REC_LEN);
+
                 if (!u)
                     rc = EFS_ERR_NOMEM;
                 t0 = now_us_();
@@ -28835,8 +29194,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     clen = 0;
                     rc = host_pub_pack(h, &recs[j], size, &hint, 1, cached, session, 0,
                                        u->cmd[u->n], &clen, &u->group[u->n]);
-                    if (rc == EFS_OK && clen)
+                    if (rc == EFS_OK && clen) {
+                        host_pub_unit_reach(u, &recs[j], size);
                         u->n++;
+                    }
                     else if (rc == EFS_OK)
                         n_skip++;
                 }
@@ -28849,6 +29210,14 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     had_stale = 1;
                     n_stale++;
                     rc = EFS_OK;
+#if EFS_FAULTS
+                    for (uint32_t m = i; m <= e; m++) /* mates the lost unit never packed are resends too */
+                        (void)host_fault_report_new(&recs[m], &(unsigned){0});
+#endif
+                    uint64_t far = host_pub_far(&recs[i], e - i + 1, size);
+
+                    for (j = i; j <= e; j++) /* the whole unit is lost */
+                        host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index, far);
                     free(u);
                     u = NULL;
                 } else if (rc != EFS_OK) {
@@ -28858,22 +29227,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     fail_rc = rc;
                     free(u);
                     u = NULL;
-                } else if (u->n >= 2) {
+                } else if (rc == EFS_OK && u->n) {
                     *units_tail = u;
                     units_tail = &u->next;
                     u = NULL;
-                }
-                if (rc == EFS_OK && u && u->n == 1) {
-                    for (bi = 0; bi < HOST_NGROUPS; bi++)
-                        if (!bat[bi].buf || bat[bi].group == u->group[0])
-                            break;
-                    rc = bi == HOST_NGROUPS ? EFS_ERR_INVAL :
-                         host_pub_batch_push(h, &bat[bi], u->group[0], u->cmd[0],
-                                             HOST_REPORT_REC_LEN, &hint);
-                    if (rc != EFS_OK) {
-                        fail_phase = "unit-push";
-                        fail_rc = rc;
-                    }
                 }
                 free(u);
                 i = e;
@@ -28901,16 +29258,17 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 break;
             }
             /* STALE is different again: a losing CAS on ONE rec must not
-             * abort the whole batch. The prefix-before-the-first-STALE
-             * already committed (the batch finish/wait below runs on any
-             * rc), so aborting here threw away nothing but forced the
+             * abort the whole batch. The batch finish/wait below runs on
+             * any rc, so aborting here saved nothing but forced the
              * client to resend everything after the loser too — and at
              * 36 ranks on one shared file the multi-minute batch window
              * made a fresh conflict per round near-certain (livelock:
              * 2h18m without a clean pass). Skip the loser, publish the
              * rest, and return STALE at the end so the client retries
              * only the residual (its re-pull now replays just the moved
-             * chunks). */
+             * chunks). K190: the loser's own file is cut from its chunk
+             * on (below), so that file's residual includes everything
+             * above the loser; other files keep all their records. */
             if (rc == EFS_ERR_STALE) {
                 if (raft_dbg_on())
                     efs_telemetry_log(0,
@@ -28920,22 +29278,29 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 had_stale = 1;
                 n_stale++;
                 rc = EFS_OK;
+                host_pub_cut_lose(&cut, recs[i].ino, recs[i].chunk_index, host_pub_far(&recs[i], 1, size));
                 continue;
             }
             if (rc == EFS_OK && clen == 0)
                 n_skip++; /* pack: already committed, nothing proposed */
             if (rc == EFS_OK && clen > 0) {
-                for (bi = 0; bi < HOST_NGROUPS; bi++) {
-                    if (!bat[bi].buf || bat[bi].group == lg)
-                        break;
-                }
-                if (bi == HOST_NGROUPS) {
-                    rc = EFS_ERR_INVAL;
+                struct host_pub_unit *u;
+
+                t0 = now_us_();
+                u = calloc(1, sizeof(*u) + HOST_REPORT_REC_LEN);
+                if (!u) {
+                    rc = EFS_ERR_NOMEM;
                 } else {
-                    t0 = now_us_();
-                    rc = host_pub_batch_push(h, &bat[bi], lg, cmd, clen, &hint);
-                    t_push += now_us_() - t0;
+                    u->ino = recs[i].ino;
+                    u->ci0 = recs[i].chunk_index;
+                    u->n = 1;
+                    u->group[0] = lg;
+                    memcpy(u->cmd[0], cmd, HOST_REPORT_REC_LEN);
+                    host_pub_unit_reach(u, &recs[i], size);
+                    *units_tail = u;
+                    units_tail = &u->next;
                 }
+                t_push += now_us_() - t0;
             }
             if (rc != EFS_OK) {
                 fail_phase = clen ? "push" : "pack";
@@ -28945,6 +29310,34 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                             "raft-host: report FAIL ino=%llu ci=%u rc=%d (phase=%s)\n",
                             (unsigned long long)recs[i].ino, recs[i].chunk_index, rc,
                             "pub");
+            }
+        }
+        /* K190: nothing is proposed yet, and every verdict of the pack is known. After an error the records not yet
+         * packed stay unpublished, and so do all the units: those losses cut whatever the file's size. */
+        for (j = handled; rc != EFS_OK && j < count; j++)
+            host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index, UINT64_MAX);
+        for (struct host_pub_unit *u = units; rc != EFS_OK && u; u = u->next)
+            for (j = 0; u->n > 1 && j < u->n; j++)
+                host_pub_cut_lose(&cut, u->ino, rd32be(u->cmd[j] + 9), UINT64_MAX);
+        if (cut.n && units)
+            host_pub_cut_apply(h, &cut, &units, host_report_chunk_size(h));
+#if EFS_FAULTS
+        efs_ino_t paused = cut.n && host_fault_report_paused(cut.v[0].ino) ? cut.v[0].ino : 0;
+        if (paused) {
+            (void)host_report_release(h, held); /* the wait must not hold this member's log back */
+            held = 0;
+            host_fault_report_pause(paused);
+        }
+#endif
+        int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;
+        free(cut.v);
+        if (prc != EFS_OK) { /* an unlowered claim is never proposed */
+            for (bi = 0; bi < HOST_NGROUPS; bi++)
+                host_pub_batch_reset(&bat[bi]);
+            if (rc == EFS_OK) {
+                rc = prc;
+                fail_phase = cut.rc != EFS_OK ? "size-cut" : "place";
+                fail_rc = rc;
             }
         }
         t_fin0 = now_us_();
@@ -28999,6 +29392,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             }
         }
         t_fin1 = now_us_();
+#if EFS_FAULTS
+        if (paused) /* sync: test-only fault or debug hook */
+            fprintf(stderr, "host-fault: report done ino=%llu applied rc=%d\n", (unsigned long long)paused, rc);
+#endif
         /* Committed everything committable; tell the client to retry the
          * skipped losers (its residual report re-pulls and replays just
          * those). */
