@@ -42,9 +42,10 @@ static uint64_t now_us_(void) { return clock_us; }
 static int race, race_blocked, race_group, race_waits, race_last_group, race_views;
 static uint64_t race_applied[2];
 static int n_once, n_wait, wait_fail_at = -1, unblock_after = 0, unblock2 = 0, blocked_ino = 0, waits_group[64], tick_us = 0;
-static int kind = 2, recover_finds, recover_ends, ended, n_rec, next_ino; static uint32_t rec_shard, rec_first, dead_shard;
+static int kind = 2, recover_finds, recover_ends, recover_us, ended, n_rec, next_ino; static uint32_t rec_shard, rec_first, dead_shard;
 static int host_recover_dead_issuers(struct efs_raft_host *h, uint32_t sh, uint64_t end) { (void)h; assert(end == 1000 + (uint64_t)HOST_READ_TRIES * HOST_TICK_US);
     if (!n_rec++) rec_first = sh;
+    clock_us += (uint64_t)recover_us; /* a drive that does not return at once */
     rec_shard = sh;
     if (dead_shard) { if (sh != dead_shard) return 0; race_blocked = 0; ended = 1; return 1; }
     if (recover_ends) { if (next_ino) { blocked_ino = next_ino; next_ino = 0; } else ended = 1; }
@@ -89,7 +90,7 @@ static void host_report_once(const struct efs_chunk_rec *r, uint32_t c, const st
 { (void)r; (void)c; (void)ir; (void)ic; (void)f; (void)se; (void)pu; n_once++; if (n_once <= busy_runs) { out->status = EFS_INODE_RPC_BUSY; host_report_note.phase = "wait"; } else { out->status = EFS_INODE_RPC_OK; host_report_note.phase = NULL; } }
 '''
 MAIN = r'''
-static void reset(void) { kind = 2; recover_finds = recover_ends = ended = n_rec = next_ino = 0; rec_shard = rec_first = dead_shard = 0; race = race_blocked = race_waits = race_views = 0; race_last_group = -1; race_group = 2; race_applied[0] = race_applied[1] = 10; n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
+static void reset(void) { kind = 2; recover_finds = recover_ends = recover_us = ended = n_rec = next_ino = 0; rec_shard = rec_first = dead_shard = 0; race = race_blocked = race_waits = race_views = 0; race_last_group = -1; race_group = 2; race_applied[0] = race_applied[1] = 10; n_once = n_wait = 0; wait_fail_at = -1; unblock_after = 0; unblock2 = 0; blocked_ino = 0; clock_us = 1000; tick_us = 1000; busy_runs = 1; host_report_note.phase = NULL; }
 int main(void)
 {
     struct efs_chunk_rec recs[3]; struct efs_msg_inode_reply out;
@@ -125,6 +126,12 @@ int main(void)
     reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 1000; recover_finds = 1; tick_us = 150000;   /* a drive that ends nothing: not asked again, the bound ends it */
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
     assert(out.status == EFS_INODE_RPC_BUSY && n_rec == 1 && n_wait >= 1 && n_wait <= 4);
+    reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 1000; recover_finds = 1; recover_us = 30000000;   /* a drive that runs past the bound is not cut; if it ends nothing the BUSY goes out when it returns */
+    server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
+    assert(out.status == EFS_INODE_RPC_BUSY && n_once == 1 && n_wait == 0 && n_rec == 1 && clock_us == 30001000);
+    reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; unblock_after = 1000; recover_finds = recover_ends = 1; recover_us = 30000000;   /* ... and if it ends the intent the request runs again and is answered, past the bound */
+    server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);
+    assert(out.status == EFS_INODE_RPC_OK && n_once == 2 && n_wait == 0 && n_rec == 1 && clock_us == 30001000);
     reset(); memset(&out, 0, sizeof(out)); blocked_ino = 11; next_ino = 10; unblock_after = 1000; recover_finds = recover_ends = 1;   /* a second shard after the first is done: recovered too, no wait */
     recs[0].chunk_index = 0;
     server_raft_host_report(recs, 3, NULL, 0, 0, NULL, NULL, &out);

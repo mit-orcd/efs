@@ -91,6 +91,16 @@ static __thread int host_verdict_read;
 static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
                            uint32_t clen, int verdict);
 static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd, uint32_t clen);
+/* K148: what a recovery leaves to the finisher. */
+static unsigned handed;
+static struct { struct efs_txid t; struct efs_txn_parts p; uint32_t coord; int mode; } hand;
+static __attribute__((unused)) void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t,
+                                                 const struct efs_txn_parts *p, uint32_t coord, int mode)
+{
+    (void)h;
+    handed++;
+    hand.t = *t; hand.p = *p; hand.coord = coord; hand.mode = mode;
+}
 ''' + function('static void pack_retire(') + function('static void pack_resolve(') + \
     function('static void host_retire_send(') + \
     function('static void host_txn_retire(') + function('static uint64_t txid_ns(') + \
@@ -397,19 +407,48 @@ int main(int argc, char **argv)
             assert(script[24].sent == 1 && script[26].sent == (k[i].unsent ? 0u : 1u));
             assert(script[23].sent == 1 && script[25].sent == 1 && !retires);
             assert(h->rec_fail == failed + 1 && h->rec_resolved == done);
+            /* K148: with a shard unanswered, a record the scan will not look at yet goes to the finisher, which
+             * follows the new leader; a refusal does not, nor does a record the scan retries itself, nor one
+             * found on a shard it does not name (the finisher would retire with that shard unresolved). */
+            for (int old = 0; old < 2; old++) {
+                uint64_t born = clock_ns - HOST_REC_AGE_NS + (old ? 0 : 1);
+                memcpy(rec.t.bytes, &born, 8); /* txid_ns reads host order */
+                handed = 0;
+                host_txn_recover_one(h, 23, &rec);
+                assert(handed == (unsigned)(k[i].unsent && !old));
+                if (handed)
+                    assert(!memcmp(&hand.t, &rec.t, sizeof(rec.t)) && hand.mode == 0 &&
+                           hand.coord == efs_txn_coordinator(&rec.t, &p) && hand.p.n == p.n &&
+                           !memcmp(hand.p.shard, p.shard, p.n * sizeof(p.shard[0])));
+                handed = 0;
+                host_txn_recover_one(h, 22, &rec);
+                assert(!handed);
+            }
             /* A shrink's pin finish stops at the first failure: nothing behind it is sent (ids[0] is COMMIT). */
             for (int sh = 23; sh <= 26; sh++) script[sh].sent = 0;
             pin_t[0] = ids[0]; pin_p[0] = p; pin_n = 1; row_rc = pin_rc = EFS_OK;
             host_pins_finish(h, 5);
             assert(script[24].sent == 1 && !script[26].sent && !script[23].sent && !script[25].sent && !retires);
         }
+        /* K148: no verdict from the coordinator: nothing to hand over. */
+        {
+            struct efs_txn_pending_rec rec = {.t = ids[0], .parts = p};
+            memcpy(rec.t.bytes, &clock_ns, 8);
+            decide_rc = EFS_ERR_NOT_PRIMARY;
+            handed = 0;
+            host_txn_recover_one(h, 23, &rec);
+            assert(!handed);
+            decide_rc = EFS_ERR_PROTO;
+        }
         /* Every shard answers: the recovery scan retires. */
         {
             struct efs_txn_pending_rec rec = {.t = ids[NBLOCK], .parts = {.n = 2, .shard = {COORD, OKSH}}};
             memset(script, 0, sizeof(script));
             retires = 0;
+            handed = 0;
             uint64_t done = h->rec_resolved;
             host_txn_recover_one(h, OKSH, &rec);
+            assert(!handed);
             assert(script[COORD].sent == 1 && script[OKSH].sent == 1);
             assert(retires == 1 && h->rec_resolved == done + 1);
         }
@@ -452,7 +491,9 @@ int main(int argc, char **argv)
         assert(efs_txn_scan_pending(mem, 24, rec, 2, &n) == EFS_OK && n == 1 && !memcmp(&rec[0].t, &t, sizeof(t)));
         assert(efs_txn_key_busy(mem, key, kl) == EFS_ERR_BUSY);
         real_apply = 1;
+        handed = 0;
         host_txn_recover_one(m, 24, &rec[0]);
+        assert(!handed);
         real_apply = 0;
         assert(m->rec_fail == 0 && m->rec_unknown == (state == 2) && m->rec_resolved == (state != 2));
         assert(efs_txn_key_busy(mem, key, kl) == EFS_OK);
