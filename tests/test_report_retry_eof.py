@@ -37,6 +37,8 @@ static int present,rpc_error;
 static uint64_t server_eof,own_end;
 static struct efs_inode staged;
 int efs_export_get_inode(struct efs_export *ex,efs_ino_t ino,struct efs_inode *out){(void)ex;(void)ino;if(!present)return -1;*out=staged;return 0;}
+/* K224: write.c's locked table read; the locking is test_report_snapshot_locks.py's. */
+static __attribute__((unused)) int report_get_inode(efs_ino_t only,efs_ino_t ino,struct efs_inode *out){(void)only;return efs_export_get_inode(&g_client.export,ino,out);}
 int efs_client_rpc_getattr(efs_export_id_t ex,efs_ino_t ino,struct efs_inode *out){(void)ex;if(rpc_error)return rpc_error;*out=(struct efs_inode){.ino=ino,.size=server_eof};return EFS_OK;}
 /* Match stat_ino's real adopt-on-miss side effect. */
 static int __attribute__((unused)) efs_client_stat_ino(efs_ino_t ino,struct efs_inode *out){int rc=efs_client_rpc_getattr(0,ino,out);if(!rc){staged=*out;present=1;}return rc;}

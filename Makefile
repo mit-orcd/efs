@@ -310,6 +310,10 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_first
 	python3 tests/test_node_waiter_cut.py dial_answered
 	python3 tests/test_node_waiter_cut.py dial_answered_silent
+	python3 tests/test_node_waiter_cut.py dial_cuts_waits
+	python3 tests/test_node_waiter_cut.py answers_dial
+	python3 tests/test_node_waiter_cut.py answers_exchange
+	python3 tests/test_node_waiter_cut.py answers_probe
 	python3 tests/test_node_waiter_cut.py rdma
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_k190_cut.py
@@ -1123,6 +1127,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_files_vanish.py
 	python3 tests/test_rename_budget.py
 	python3 tests/test_k206_namespace_size.py
+	python3 tests/test_k224_table_race.py
 	./tests/test_namespace_session
 	./tests/test_session
 	./tests/test_erasure
