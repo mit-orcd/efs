@@ -20766,6 +20766,7 @@ static int host_decide_lost_fault(struct efs_raft_host *h, const struct efs_txid
  * removed (at most 15 s); "abort" decides ABORT after the PREPAREs. While
  * parked, <file>.ready exists. Only the unit commit path sets the flag. */
 static __thread int host_pub_unit_active;
+static __thread efs_ino_t host_pub_unit_ino; /* K211: the file of the unit being committed */
 static int host_pub_fault(struct efs_raft_host *h, const char *stage)
 {
     const char *path = getenv("EFS_FAULT_PUB_BARRIER");
@@ -20803,9 +20804,10 @@ static int host_pub_fault(struct efs_raft_host *h, const char *stage)
 
 /* Test-only (K211, tests/test_k211_pack_apply_race.py): while EFS_FAULT_PUB_APPLY_RACE_FILE names an existing file,
  * the member's next committed publication unit proposes no RESOLVE and answers BUSY (the file is removed then). The
- * next REPORT pack that finds a ticket ADMITTED hands those RESOLVEs to the finisher and waits, at most 10 s, for
- * that ticket to move: the apply lands between the pack's two reads. */
-static struct { pthread_mutex_t mu; int held; struct efs_txid t; struct efs_txn_parts parts; uint32_t coord; }
+ * next REPORT pack that finds a ticket of that unit's file ADMITTED hands those RESOLVEs to the finisher and waits,
+ * at most 10 s and holding no mutex, for that ticket to move: the apply lands between the pack's two reads. Packs of
+ * other files pass at once. */
+static struct { pthread_mutex_t mu; int held; efs_ino_t ino; struct efs_txid t; struct efs_txn_parts parts; uint32_t coord; }
     host_pub_race = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int host_fault_pub_race_hold(const struct efs_txid *t, const struct efs_txn_parts *parts, uint32_t coord)
 {
@@ -20815,7 +20817,8 @@ static int host_fault_pub_race_hold(const struct efs_txid *t, const struct efs_t
     pthread_mutex_lock(&host_pub_race.mu);
     int hold = !host_pub_race.held && unlink(gate) == 0;
     if (hold) {
-        host_pub_race.held = 1;
+        __atomic_store_n(&host_pub_race.held, 1, __ATOMIC_RELEASE);
+        host_pub_race.ino = host_pub_unit_ino;
         host_pub_race.t = *t;
         host_pub_race.parts = *parts;
         host_pub_race.coord = coord;
@@ -20827,22 +20830,32 @@ static int host_fault_pub_race_hold(const struct efs_txid *t, const struct efs_t
 }
 static void host_fault_pub_race_release(struct efs_raft_host *h, const struct efs_put_ticket *ticket)
 {
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    uint32_t coord, state = EFS_PUT_TICKET_ADMITTED;
+
+    if (!__atomic_load_n(&host_pub_race.held, __ATOMIC_ACQUIRE))
+        return;
     pthread_mutex_lock(&host_pub_race.mu);
-    if (host_pub_race.held) {
-        uint32_t state = EFS_PUT_TICKET_ADMITTED;
-        host_pub_race.held = 0;
-        host_fin_add(h, &host_pub_race.t, &host_pub_race.parts, host_pub_race.coord, 0);
-        /* sync: test-only fault or debug hook */
-        for (int k = 0; k < 10000 && state == EFS_PUT_TICKET_ADMITTED; k++) {
-            usleep(1000);
-            if (efs_put_ticket_state(h->kv, ticket, &state) != EFS_OK)
-                break;
-        }
-        /* sync: test-only fault or debug hook */
-        fprintf(stderr, "raft-host: K211 fault: pack met the apply ino=%llu ci=%u state=%u\n",
-                (unsigned long long)ticket->ino, ticket->ci, state);
+    if (!host_pub_race.held || host_pub_race.ino != ticket->ino) {
+        pthread_mutex_unlock(&host_pub_race.mu);
+        return;
     }
+    t = host_pub_race.t;
+    parts = host_pub_race.parts;
+    coord = host_pub_race.coord;
+    __atomic_store_n(&host_pub_race.held, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&host_pub_race.mu);
+    host_fin_add(h, &t, &parts, coord, 0);
+    /* sync: test-only fault or debug hook */
+    for (int k = 0; k < 10000 && state == EFS_PUT_TICKET_ADMITTED; k++) {
+        usleep(1000);
+        if (efs_put_ticket_state(h->kv, ticket, &state) != EFS_OK)
+            break;
+    }
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "raft-host: K211 fault: pack met the apply ino=%llu ci=%u state=%u\n",
+            (unsigned long long)ticket->ino, ticket->ci, state);
 }
 #endif
 
@@ -28488,6 +28501,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     }
 #if EFS_FAULTS
     host_pub_unit_active = 1;
+    host_pub_unit_ino = u->ino;
     if (rc == EFS_OK && verdict == EFS_OK && host_pub_fault(h, "prepare"))
         verdict = EFS_ERR_BUSY;
 #endif

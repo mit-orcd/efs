@@ -1146,6 +1146,31 @@ NOTRUN: `make test` and `make test-long` as wholes, sanitizers, RDMA, more than 
 
 Reproduce: [`eio.sh`](../../../scripts/evidence/k211/eio.sh) `build`, then `race` and `related` (its header names the trees it expects). Logs, outside Git: `~/efs-artifacts/k211-eio-20261201/` on the coordinating Mac, `SHA256SUMS` sha256 `19b6b3d52686ce26e6c6d7bf9f78f0ac097e5be05bcf117f9cff390e7e6a86a4`.
 
+### Review follow-ups (December 1)
+
+**Verdict: PASS on `cbb089a48` (devel `f6776ed5b` + one commit), not merged.** Tests and one test-only hook; a build without `EFS_FAULTS` is not changed (the lines in `raft_host.c`, one of them in `host_pub_unit_commit`, are inside `#if EFS_FAULTS`).
+
+- **A rejected ticket.** At the resend's first read it answers STALE, nothing packed. By reading: the mount's STALE round asks for the ticket (`stale_retry_owned`), finds it not ADMITTED, replays the bytes as a new PUT under a new publication, and `fsync()` returns 0 once that publishes. [`test_k122_same_chunk.py`](../../../tests/test_k122_same_chunk.py) requires 0 from every `fsync()` under the contention that rejects late images (exit 0 here); it does not show that a rejection happened in a run. The errno when every replacement is refused to the end of the REPORT's bounds was not traced.
+- **A rejected ticket at the second read** (the mapping already names the object) answers STALE in the unit case. By reading, nothing reaches it: the mapping and the PUBLISHED ticket are one batch and `efs_put_ticket_reject` refuses a PUBLISHED ticket. Were it reached, the mount's STALE round compares the chunk row only and would count the record committed (`fsync()` 0) while a rejected ticket's body is left to the orphan collection.
+- **Same operation id, other content.** `test_put_ticket.c` refused it before (`integrity_probe`, `metadata`, the forged publication in `report_path`: `EFS_ERR_PROTO`); with the stored-body compares removed from `efs_put_ticket_get` it fails at the first of these, and with that probe skipped at the next. Added: the same refusal from `efs_put_ticket_state`, the pack's own call, ADMITTED and PUBLISHED; these two asserts were not reached by either broken copy.
+- **The race hook** held its mutex while polling up to 10 s, and every non-activating pack took it. Now: with nothing held a pack takes no lock; only a pack of the held unit's file releases; the poll holds no mutex. The unit case drives the sliced hook and fails on the old text (mutex held during the poll). Limit: a pack of that file whose ticket is not in the held unit would poll 10 s and fail the race test; not seen.
+
+| Check on `cbb089a48` | Result |
+|---|---|
+| `make test`, 4 at a time in a private network namespace, then its 14 failures and 4 NOTRUN again alone on the host network | 768 commands: 765 PASS, 3 NOTRUN (no cluster scripts, no `valgrind/memcheck.h`, no RDMA hardware) |
+| [`test_k211_pack_apply_race.py`](../../../tests/test_k211_pack_apply_race.py) `20`, three times | 20 of 20 each, 5.6, 6.1, 6.5 s |
+| the same, `10`, daemons and mounts built with ThreadSanitizer | 10 of 10, no report |
+| `test_k194_report_resolve.py` (20 source mutants fail), also compiled with ASan/UBSan and with TSan | exit 0, no report |
+| `EFS_SAN_ONLY=put_ticket tests/sanitizer_check.sh asan` | PASS |
+| `test_k122_same_chunk.py whole`, `test_k209_late_prepare.py`, `test_k211_append_beside.py` | exit 0 |
+| Mac: the other tests that slice the touched functions, `gen_settings --check`, `make docs-check`, `test_make_test_recipe`, `test_sanitizer_run`, `test_code_graph` | exit 0 (`k32_entry_count` needs `libefs.a`: host only) |
+
+fcstor005: Linux 5.14.0-687.39.1.el9_8, 24 CPUs, gcc 11.5.0, Python 3.9.25; 3 members on one host over TCP loopback, ports 19500 to 19599. First 16 hex digits of sha256, `tests/faults/efsd` / `efsd` / `efs-fuse`: `61f1dbd243d02b6b` / `834d1842d2cf85da` / `21a8d763d6c6dad2`.
+
+NOTRUN: the rest of `test-long`, full sanitizer lists, RDMA, more than one host.
+
+Reproduce, in a tree of that commit on a host with FUSE: `make -j16 test-bins tests/faults/efsd efsd efs-fuse efs-mgmt libefs.a`, then the commands above; for ThreadSanitizer, `make clean` and `make -j16 EXTRA_DEFS=-fsanitize=thread LDFLAGS="-lpthread -lm -ldl -libverbs -fsanitize=thread" tests/faults/efsd efsd efs-fuse efs-mgmt` with `TSAN_OPTIONS="log_path=... detect_deadlocks=0"`. Tests remove their own clusters. Logs and the host scripts, outside Git: `~/efs-artifacts/k211-eiof-20261201/` on the coordinating Mac, `SHA256SUMS` sha256 `96dafdce22bff42f9093b7349595fc977b26e7bf7ea62ea36c815c5c64f6a3fc`.
+
 ## Several `write()` calls per `fsync()`, and which member admits
 
 **Verdict: FAIL on devel `a502ddd8b`: with split leaders, a writer past the size of a file another mount appends to waits longer than 5 s in `fsync()` in 8 of 9 runs, up to 23.0 s; no errno.** Measured for the design of piece 3; nothing of it is built. Source: `a502ddd8b` with `unit_refusal_hooks.py` and `bar_window.py patch` ([`bar_window.py`](../../../scripts/evidence/k211/bar_window.py)), [`append_beside.py`](../../../scripts/evidence/k190/append_beside.py) with `K211_B_WRITES=N` (the appender's `write()` calls per `fsync()`; it never pauses), leaders `K204_LEADERS=1,3`, 3 runs of 60 s per cell on intel2 (a run ends at the first call of 15 s or more); `efsd` `1321169970957557`. Tabulated by [`writes_table.py`](../../../scripts/evidence/k211/writes_table.py) and [`refusal_split.py`](../../../scripts/evidence/k211/refusal_split.py).
@@ -1192,3 +1217,61 @@ python3 scripts/evidence/k211/refusals.py /tmp/t             # a below or past r
 A run lasts at most 285 s and removes its own cluster and mounts. Needs FUSE; `trace_hooks.py` and `hooks.py` stop on a tree whose anchor lines moved.
 
 Captures (outside Git): `~/efs-artifacts/k211-442-20261130/` on the coordinating Mac: both hosts' logs, the host run scripts and the script bundle as run. `SHA256SUMS` sha256 `47b995ec2c91e38bd25db4bfffb2eb42fa2d86f6f8853d538f70d9089e354434`.
+
+## Option A, piece 1: wire only (December 1)
+
+**PASS for the wire change; it changes no behaviour and does not address the fairness defect.** Tested commit `91c0e31fd`
+(`claude/k211-wire`: devel `14e68cbd0` plus `9b8e225d6` and `91c0e31fd`).
+
+- The reservation request grows from 24 to 32 bytes: `remaining_ms` and `flags`. The client's RPC loop writes both on its
+  own copy before every send, after the connection is acquired: the time left of the call's deadline (0 = none stated or
+  none left, never to be parked), and `EFS_APPEND_F_HINTED` once the call has followed a `NOT_PRIMARY` hint. A new call,
+  a replay after `BUSY` too, starts clear. So does the second pass after an `UNREGISTERED` answer
+  (`rpc_send_recv_admitted` runs the loop again on the caller's request).
+- A daemon declares itself with `EFS_HELLO_F_SERVER` (`efs_conn_declare_server`, `peer_pool.c` only); the gate records it.
+- Protocol version 9 to 10, 33 declaration sites. A fresh cluster is required.
+
+**Why nothing behaves differently** (by reading): of the request struct the handler passes `server_raft_host_append` the
+inode and the length only, nothing in `src/server` reads the two new fields, and nothing reads the gate's record. Every builder zeroes them:
+`efs_client_rpc_append_reserve`, `append_flagged`, `host_fwd_append` and `efs-mgmt raft-append` zero the whole request;
+`tests/live/close_step.c` and `append_replay_race.c` use initializers that zero the unnamed members. The added cost is
+8 bytes and one `clock_gettime` per send.
+
+Host `fcstor005`: 24 CPUs, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9, private libfuse, `mlx5` devices; mounted
+tests ran with their own fixtures and the default transport (which one carried the traffic was not recorded). First 16 of
+sha256: `efsd` `43be08696a40e80e`, `efs-fuse` `9b668ee1f7b9e68e`, `efs-mgmt` `981588a53f8dda89` (a later relink of
+`efs-fuse` from the byte-identical source has another hash; not examined).
+
+| Check | Result |
+|---|---|
+| `make test` | 768 commands: **765 PASS, 3 NOTRUN** (no cluster scripts, no valgrind headers, no RDMA hardware run in `test_qualify_rdma_live`). 750 passed in a private network namespace; 14 that failed there (no FUSE mount, no RDMA) and one NOTRUN there (direct I/O) passed alone on the host network |
+| Wire round trip, declaration gate, stamping | `test_wire`, `test_declaration_gate` (the daemon bit over TCP; a refused declaration records nothing), `test_create_retry_identity` (send loss, reply loss, a hint, a hint then a lost reply, a refusal without a hint, no deadline, a passed one; the caller's request unwritten): PASS |
+| Broken copies of the client loop, unit case | 6 of 6 fail: stamp before the connection; first send only; flag never set; set on every send; dropped on the second send after the hint; set after a refusal without a hint. Clearing the loop's local mark after setting the bit passes and is equivalent: the copy keeps the bit |
+| Mounted, 16 commands | PASS: `k212_append_read`, `k188_held_append` (3), `k191_late_reserve`, `k191_failed_append`, `k129_idle_appender`, `k129_dead_appender`, `k137_shared_append`, `k137_foreign_hold`, `k142_ordered_wait`, `k114_false_cut append`, `k205_forward_cut`, `k205_prepare_stopped`, `k211_append_beside`, `k211_pack_apply_race 20` (20 of 20) |
+| TSan | 24 of 24 entries PASS (every list entry whose harness reads `inode_rpc.c`, and `storage_fence_members`); `test_wire` and `test_declaration_gate` from the same build, no report |
+| ASan/UBSan | 9 of 9 entries PASS (the same rule on the ASan list, `wire`); `test_wire`, `test_declaration_gate`, and ad hoc `test_create_retry_identity` and `test_peer_pool_deadline` (no list entry), no report |
+
+Not run: the rest of `test-long`, the full sanitizer lists, a broken copy of the gate. Not observed: the value a mounted
+`write()` sends; by reading it is non-zero, from the 30 s deadline `ll_write_run` sets.
+
+Reproduce from a tree of that commit on a Linux host with FUSE (`EFS_FUSE_PREFIX` for a private libfuse). Tests remove
+their own clusters and mounts; delete the tree afterwards.
+
+```sh
+make -j16 test-bins tests/faults/efsd efs-fuse efs-mgmt
+EFS_TEST_TARGET=test EFS_TEST_JOBS=4 unshare -rn sh -c 'ip link set lo up && exec bash scripts/make_test_summary.sh'
+export EFS_EVIDENCE_PORTS=19500-19599 EFS_EVIDENCE_REUSE=1
+awk -F'\t' '$1 ~ /^[0-9]+$/ || $1=="NOTRUN" {print $3}' summary.txt | while read -r c; do bash -c "$c" < /dev/null || echo "FAIL $c"; done
+for t in k212_append_read "k188_held_append rewrite" "k188_held_append cut" "k188_held_append open closed stale-cut lost relen held" \
+  k191_late_reserve k191_failed_append k129_idle_appender k129_dead_appender k137_shared_append k137_foreign_hold \
+  k142_ordered_wait "k114_false_cut append" k205_forward_cut k205_prepare_stopped k211_append_beside "k211_pack_apply_race 20"; do
+  set -- $t; n=$1; shift; python3 tests/test_$n.py "$@" || echo "FAIL $t"; done
+C="k122_report_loop k170_open_flush k171_append_identity k191_owed_abandon k191_one_file storage_fence_members"
+W=$(for n in halted slow two noreply deadline race gating ticket_halted ticket_slow ticket_src rdma; do printf 'waiter_cut_%s ' $n; done)
+R=$(for n in getchunks query pinned report mkdir bounded; do printf 'read_sites_%s ' $n; done)
+EFS_SAN_ONLY="session_latch $C $W $R" bash tests/sanitizer_check.sh tsan
+EFS_SAN_ONLY="$C identified_resolve report_resolve wire" bash tests/sanitizer_check.sh asan
+```
+
+Captures (outside Git): `~/efs-artifacts/k211-wire-20261201/` on the coordinating Mac (host logs, summaries, the scripts as
+run); `SHA256SUMS` sha256 `a68aecb81dad065af9b4d69ebddecb356ee534b27d1085e6041883465cb2d248`.
