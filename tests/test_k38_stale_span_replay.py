@@ -100,7 +100,6 @@ static void dcache_pin_add(struct dcache_ent *e){e->pin_held=1;}
 void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 static int dcache_body_to_rdcache(struct dcache_ent *e,uint8_t **img,uint32_t *len){(void)e;*img=NULL;*len=0;return 0;}
 static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len){(void)ino;(void)ci;(void)img;(void)len;}
-void efs_buf_pressure_progress(void){}
 static uint64_t loss_at,loss_end;
 static void wb_error_given_up(efs_ino_t ino){(void)ino;}
 static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -187,7 +186,8 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + \
     fn('dcache_add_range') + fn('dcache_patch_full') + fn('dcache_patch') + \
     re.sub(r'if \(e->writer && e->writer->has_publication\)\s*\(void\)efs_writer_state_report\([^;]*;', '',
-           fn('dcache_note_committed')).replace('dcache_note_committed(', 'real_note_committed(') + r'''
+           fn('dcache_note_committed').replace('efs_buf_pressure_progress();', ';')).replace(  # no waiter here
+               'dcache_note_committed(', 'real_note_committed(') + r'''
 static void reset(void)
 {
  for(uint64_t i=0;g_putid&&i<=g_putid_mask;i++)g_putid[i].ino=0;
