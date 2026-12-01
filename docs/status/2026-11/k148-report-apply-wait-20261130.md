@@ -28,9 +28,10 @@ at B's size report to the applied one.
   `rename("D/s", "D/G")` returned `ENOENT` in 40 of 40: the call applied once.
 * Where it returned `EBUSY` (at the mount's 8 s deadline; 9 runs, `stop` and `kill`), both names were left and F held B's
   bytes; the same call again returned 0 at once.
-* The merged tree's three `kill` `EBUSY` runs each logged the recovery's resolve of D's shard unanswered ("retry next
-  pass"); three runs that returned 0 logged it too. What the resent `rename()` met until its deadline was not traced.
-  Devel's came with the 5 s scan's abort at 7.4 to 7.6 s of age.
+* In 6 of the 20 merged `kill` runs the early recovery logged its resolve of D's shard unanswered ("retry next pass"),
+  and in exactly those 6 `rename()` still waited: 0 after 7.66 to 7.81 s in 3, -1 `EBUSY` at 8.00 s in 3. In the other 14
+  it returned 0 after 1.06 to 2.83 s. The size report was not held (all 20 within 2.04 s). What the resent `rename()` met
+  while it waited was not traced. Devel's three `EBUSY` came with the 5 s scan's abort at 7.4 to 7.6 s of age.
 * The refused commit happened in every merged `brief` and `stop` run (X logs `decide rc=-7` in 40 of 40) and in devel
   `stop` (20 of 20); none reached an application as an error.
 

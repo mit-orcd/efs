@@ -37,8 +37,9 @@ if the member's own copy showed the `ABORT`. The commit had been forwarded to th
 the executing member had not applied the record yet.
 
 `host_commit_aborted` does a ReadIndex of the coordinator's group and then reads the record. On a follower that read is
-not one 400 ms bound but the request to the group's leader and then this member's own 400 ms apply wait, about 0.8 to
-1.2 s (by reading; not measured).
+not one 400 ms bound but the request to the group's leader and then this member's own 400 ms apply wait, typically about
+0.8 to 1.2 s. That figure is an estimate from review, not measured and not a bound: the request to the leader has its own
+transport limit, which was not looked up.
 The append path (K219) used the same two steps inline and now calls it. After a `PROTO` commit:
 
 | record behind the ReadIndex | name calls | append, truncate plans | `utimens()` |
