@@ -43,12 +43,14 @@ ending the error, hard links and sentence 2: by reading (`efs_fuse_write`, `efs_
   shows both writes and the next store publishes both (K201's known limit). If the newer one is given up too, the table
   applies.
 - **An earlier `PUT` of the chunk still in flight at the give-up** (second piece): until that `PUT` ends, `read()` on
-  the writer's mount can return the given-up bytes; when the last `PUT` of the chunk ends, successful or not, the
+  the writer's mount can return the given-up bytes; when the last `PUT` of the chunk ends, successful, or failed
+  after its fragments were sent (the client counts that failure as superseded by the given-up object: by reading), the
   table applies. Before the second piece the cached copy stayed for as long as the mount lived. Unit cases only: no
   mounted case holds a `PUT` open across a give-up.
 - **That earlier `PUT` failing before its fragments are sent** (no memory, or the fetch of its merge base fails): the
   chunk is marked to be stored again from the cached copy, which holds the given-up bytes, so nothing is dropped,
-  `read()` keeps showing them and the next store can publish them (the newer-bytes rule above; by reading, not run).
+  `read()` keeps showing them and the next store can publish them (the newer-bytes rule above; by reading, not run:
+  every such path marks the chunk before it releases its `PUT`, and the inline one skips the drop).
 - **Left open: a chunk that belongs to a multi-chunk `write()` with a given-up member** is discarded by K201 when a
   report of the file succeeds, not at the give-up: until then `read()` can return the given-up bytes, for as long as
   every `REPORT` of the file fails (no quorum, host unreachable) or none runs. Ruled a known open case. By reading;
@@ -145,7 +147,9 @@ last `PUT`), `flying-redirtied`, `-owned`, `-newer-object`, `-taken` (kept), `fl
 with both mutexes free; not called after a failed `PUT`). With the new helper left out of the sliced list, the K201
 harness on `60e36e554` and on devel `448c7ee80` fails 5 checks (`flying-ends`, `flying-ends-stalled`, `flying-two`).
 `scripts/evidence/k217/mutants.py`: 21 broken builds, 22 runs, all caught. On the Mac, 192 harnesses ran; 14 fail, the
-same 14 as on devel `448c7ee80` (Linux only or case arguments).
+same 14 as on devel `448c7ee80` (Linux only or case arguments). The harnesses run sanitized below take their compiler
+from `CC`. Logs, in `~/efs-artifacts/k176-20261128/k217-flight/` with `SHA256SUMS`: `red-60e36e554.log`,
+`red-448c7ee80.log`, `mutants.log`, `mac-sweeps.tar.gz`.
 
 Host: fcstor004 as above, loopback TCP, ports 19600 to 19699. Build id `2b541483d`; 11 compiler warnings, none in
 `write.c`. First 12 hex digits of SHA-256: `efs-fuse` `8864b506c383`, fault `efsd` `223426bd2d2b`, `fullwait-client`
@@ -183,6 +187,7 @@ python3 scripts/evidence/k217/mutants.py
 ## Limits and remaining gates
 
 One host, loopback TCP. Not run: the full gate on the second piece, RDMA, multi-host, sanitized mounted clients, and
-the two product give-up paths. No mounted case has a `PUT` in flight at the give-up. The mounted test has no `tests/budgets.tsv` row yet:
+the two product give-up paths. No mounted case has a `PUT` in flight at the give-up, and no unit case runs a failing
+earlier `PUT` through the real superseded check and the drop together. The mounted test has no `tests/budgets.tsv` row yet:
 the row (10 s, 1 slot) raises the modeled gate from 1,720 to 1,721 of 1,750 s, under the 30 s that must stay free,
 so it waits for room (same figures on a trial merge with devel `eadae2e3b`; nothing was run on a merged tree).

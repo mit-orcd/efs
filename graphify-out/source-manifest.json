@@ -810,6 +810,8 @@
     "scripts/evidence/k217/run.sh": 7,
     "scripts/evidence/k217/run2.sh": 7,
     "scripts/evidence/k217/run3.sh": 7,
+    "scripts/evidence/k217/run4.sh": 7,
+    "scripts/evidence/k217/run4b.sh": 5,
     "scripts/evidence/k218/analyze.py": 3,
     "scripts/evidence/k218/ops.py": 1,
     "scripts/evidence/k218/run_cell.sh": 1,
@@ -3644,6 +3646,8 @@
     "scripts/evidence/k217/run.sh": "ab7e96261b2df7c0be7772257fe412dcb95eee3a1928d24a2f7248f351144c8b",
     "scripts/evidence/k217/run2.sh": "a0aa71ed3da7c7a23038b7bdeccb5227ce4219c9cda8655ea5d444c8b9f5b5d7",
     "scripts/evidence/k217/run3.sh": "d3a0ceee8e2b9203a69d569da0f3743bbfe1ae246a4f8e0dd3272fe90ceda0c7",
+    "scripts/evidence/k217/run4.sh": "33442f58623d34554eda615d9eba2641c5bf5fb88db5deded08c2983ffa07bb7",
+    "scripts/evidence/k217/run4b.sh": "f6fdb72d1e0a1c219adfef2c467872c80288088f74731e14d1b6309372d6c989",
     "scripts/evidence/k218/analyze.py": "c3a18d9caf60a245b5798e45d13222ed3b4f36f940c607d5809b68f083cfb600",
     "scripts/evidence/k218/ops.py": "35178355fd7c700a368c1de6bd34553927d76b37544ea1cfdb521731fc2f3e61",
     "scripts/evidence/k218/run_cell.sh": "585cc2608284190a99a0d3b6472efdbd037273ae1ee1792763c5869148bda46b",
@@ -5641,5 +5645,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2b541483d6a0843cde186950348d1f16062fafb2"
+  "source_commit": "e11eb73ae135ee6b5d938443c614ae8da8ef5c31"
 }
