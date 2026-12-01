@@ -64,4 +64,5 @@ try:
           f'down-marks={log.count("node-waiter-cut")} dial-silent={log.count("node-dial-silent")} degraded={degraded(log)}', flush=True)
 finally:
     c.stop_all()
-    subprocess.run(['rm', '-rf', str(work)])
+    if not os.environ.get('K106_KEEP'):  # set by k205b/live_over.py, which reads the logs and removes the tree
+        subprocess.run(['rm', '-rf', str(work)])
