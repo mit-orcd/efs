@@ -51,6 +51,7 @@ struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;if(fd<0)retur
  struct efs_conn *c=fd==1001?&second_conn:&live_conn;c->fd=fd;return c;}
 void efs_conn_destroy(struct efs_conn *conn){(void)conn;__atomic_add_fetch(&destroys,1,__ATOMIC_SEQ_CST);} /* two dials end at once */
 int efs_conn_peer_closed(const struct efs_conn *conn){(void)conn;return 0;}
+int efs_conn_fd_matches(const struct efs_conn *conn){return conn->fd!=2003;} /* 2003: the number was reused */
 int efs_rdma_available(void){return rdma_on;}
 int efs_rdma_client_upgrade(struct efs_conn *conn){(void)conn;return upgrade_rc;}
 static int test_cut,cut_in_declare,declare_rc,declares,park_declare,stop_in_declare;
@@ -79,14 +80,14 @@ static void stop_ends_peer_waits(struct peer_slot *p){
  p->fail_streak=0;p->down_until_ms=0;remaining=-1;rdma_on=0;declare_rc=0;cut_in_declare=0;arm_refuses=0;
  /* A pooled and a private dial wait in the hello of a member that answers nothing; slot 5 is in an exchange and
   * slot 6 idle. The stop shuts the two handshakes and the exchange, not the idle connection. */
- static struct efs_conn exchange,idle;exchange.fd=2001;idle.fd=2002;
- p->conn[5]=&exchange;p->busy[5]=1;p->conn[6]=&idle;
+ static struct efs_conn exchange,idle,stale;exchange.fd=2001;idle.fd=2002;stale.fd=2003;
+ p->conn[5]=&exchange;p->busy[5]=1;p->conn[6]=&idle;p->conn[7]=&stale;p->busy[7]=1;
  pthread_t a,b;void *ra=&live_conn,*rb=&live_conn;park_declare=1;
  live_fd=1000;assert(!pthread_create(&a,NULL,pooled_dial,NULL));wait_parked(1);
  live_fd=1001;assert(!pthread_create(&b,NULL,private_dial,NULL));wait_parked(2);
  server_peer_pool_stop();
  assert(!pthread_join(a,&ra) && !pthread_join(b,&rb) && !ra && !rb);
- assert(shuts==3 && was_shut(1000) && was_shut(1001) && was_shut(2001) && !was_shut(2002));
+ assert(shuts==3 && was_shut(1000) && was_shut(1001) && was_shut(2001) && !was_shut(2002) && !was_shut(2003));
  assert(!g_dials && !p->busy[0] && !p->conn[0]);
  /* Afterwards no handshake and no checkout starts, an idle connection included. */
  park_declare=0;live_fd=1000;p->fail_streak=0;p->down_until_ms=0;
@@ -95,7 +96,7 @@ static void stop_ends_peer_waits(struct peer_slot *p){
  assert(declares==d && connects==n+2 && arms==w && !g_dials);
  assert(!server_peer_conn_get("127.0.0.1",17432) && connects==n+2 && !p->busy[6]);
  /* A new pool (server_peer_pool_init) dials again. */
- p->conn[5]=NULL;p->conn[6]=NULL;server_peer_pool_shutdown();server_peer_pool_init();
+ p->conn[5]=NULL;p->conn[6]=NULL;p->conn[7]=NULL;server_peer_pool_shutdown();server_peer_pool_init();
  p=peer_slot_for("127.0.0.1",17432);assert(p && server_peer_conn_get("127.0.0.1",17432)==&live_conn && declares==d+1);
  server_peer_conn_drop("127.0.0.1",17432,&live_conn);
  /* A hello answered while the stop runs: the connection is not handed out into a slot the stop already passed. */

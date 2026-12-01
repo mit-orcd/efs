@@ -119,7 +119,8 @@ void server_peer_pool_stop(void)
         struct peer_slot *p = &g_peers[i];
         pthread_mutex_lock(&p->lock);
         for (int s = 0; s < EFS_PEER_CONNS_PER_NODE; s++) {
-            if (p->busy[s] && p->conn[s])
+            /* fd_matches, as efs_conn_destroy: never shut a number that is no longer this connection's socket. */
+            if (p->busy[s] && p->conn[s] && efs_conn_fd_matches(p->conn[s]))
                 shutdown(p->conn[s]->fd, SHUT_RDWR);
         }
         pthread_mutex_unlock(&p->lock);

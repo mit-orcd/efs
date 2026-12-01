@@ -22,7 +22,8 @@ for t in redtree head; do
   echo "$t peer_pool_deadline rc=$rc s=$(echo "$(date +%s.%N) - $s" | bc) $(grep -m1 -E 'AssertionError|K223' $R/out/pool-$t.log | cut -c1-200)" >> $O
 done
 cd $R/head || exit 1
-for f in $(grep -lE "efs_recv_all|efs_conn_declare|efs_recv_msg|peer_connect|sd_raft" tests/*.py); do
+# test_node_waiter_cut.py takes a case argument; make test below runs all its cases.
+for f in $(grep -lE "efs_recv_all|efs_conn_declare|efs_recv_msg|peer_connect|sd_raft" tests/*.py | grep -v node_waiter_cut); do
   timeout -k 10 300 python3 $f > $R/out/slice-$(basename $f .py).log 2>&1; echo "slice $f rc=$?" >> $O
 done
 for i in 1 2 3; do for t in devel head; do
