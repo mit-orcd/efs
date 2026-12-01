@@ -26,8 +26,9 @@ returned 0), wait until members 2 and 3 have deleted and only member 1's journal
 - **kill** (3 runs): the same with SIGKILL.
 
 Every run then: 120 s of looks, an ordinary restart of member 1, a SIGKILL restart (K36 recovery), reads of all living
-files with member 2 and then member 3 down, 8 new files, a second damaged journal on member 1 rebuilt with all members up,
-and the unlink of every file in the mount.
+files with member 2 and then member 3 down, 8 new files, a second damage on member 1 (one byte of the state record
+`.efs-reclaim-state`; the first flips a segment header) rebuilt with all members up, and the unlink of every file in the
+mount.
 
 ## Results
 
@@ -65,8 +66,10 @@ returned an error. No `read()` returned wrong bytes.
    stores a fragment only under a ticket that is admitted at that moment (`src/server/put_upload.c`; admission does not
    look at the file's row, `efs_put_ticket_admit`). A read asks for (inode, chunk, generation) named by a chunk row of a
    living file; a publication for a deleted file attaches nothing a name leads to (`src/meta/meta_apply/publish.c`), and a
-   leftover fragment's generation is in no living row. Measured only: 8 new files in each of 9 runs got none of the
-   earlier files' inode numbers and read back right. A late store request through a running daemon: NOTRUN.
+   leftover fragment's generation is in no living row. This rests on the inode number never being handed out again (a new
+   row's generation is always 1, `src/meta/meta_apply/create.c`); see "Can the number come back" below. Measured only:
+   8 new files in each of 9 runs got none of the earlier files' inode numbers and read back right. A late store request
+   through a running daemon: NOTRUN.
 2. **Are living files' fragments touched? No.** In every look of 9 runs, member 1's 48 fragment files of living data were
    present with the same SHA-256, until the files were unlinked. All living files read back right after the first start,
    with member 2 down and with member 3 down (6 of 6 files each time, so member 1's fragments served), and after the second
@@ -84,21 +87,33 @@ the transaction path (`src/meta/txn.c`). Plain create and unlink go through the 
 the answer for a plainly deleted file is "not proven", the same as for a file that never existed, and the rebuild keeps
 it. The renamed and linked files had gone through the transaction path and were fenced (8 of 8 in every completed rebuild).
 `tests/test_reclaim.c` and `tests/test_store_gc.c` replace the function with a stub; no test found that runs the real
-answer on a plainly unlinked file. Same assumption elsewhere, not examined further: `alloc_inode_unused` treats such a
-number as never used, and the [design](../../backlog/fast-delete-reclaim.md) names it as one reason a reaped number is not
-reallocated (whether the allocator can ever reach back to one: not examined).
+answer on a plainly unlinked file.
 
 The stop cells show the effect the row describes: the next start finds the new, empty journal, logs `records=0 replayed`
 and does not scan again, so even the files the rebuild would have recognised stay.
+
+## Can the number come back (by reading)
+
+**No path read hands a deleted number out again, but only the allocator's watermark prevents it.** The second guard,
+`alloc_inode_unused` (`src/meta/meta_apply/init.c`, named by the [design](../../backlog/fast-delete-reclaim.md) too),
+asks for the same transaction version, so it treats a plainly deleted number as never used. The writers of a shard's
+watermark all move it forward: mkfs writes it only when there is no root; log-path create and mkdir (`create.c`) store a
+value above the number they took, which `alloc_next_free` finds searching upward from the watermark and
+`alloc_hint_or_next` accepts from a proposer's hint only at or above it; the transaction path stores such a value under
+an exclusive intent (`efs_meta_apply_alloc_prepare`; the log path answers `BUSY` meanwhile, `alloc_key_claim`), and the
+hashed create in `raft_host.c` compares and sets against the value read before it chose. The comment on
+`alloc_next_free` speaks of a rewind after an unlink; no current writer that does that was found. Moving a shard between
+groups, rebuilding a member's metadata and a run that forces a low watermark: not examined.
 
 ## Member 1 left alone until its rebuild ends
 
 **The rebuild did not end in the time given: no result on what it leaves.** In 1 run with 10 inode directories (an
 earlier fixture, plain deleted files only), member 1, started alone from the damaged journal, logged no
 `recovery complete` in 3,600 s, the run's deadline. A second series with 18 directories was stopped by hand after about
-38 min, also without the line. By reading, each inode directory the member holds (living files' too) is tried 600 times,
-each try a linearizable read with a bounded wait of up to about 0.4 s and a 0.1 s pause; one still not judged is skipped,
-and the scan then logs `recovery complete` and admits writes with that directory left. That end: NOTRUN.
+36 min, also without the line. By reading (`recover_walk`, `src/server/reclaim.c`), each inode directory the member
+holds (living files' too) is tried up to 600 times with a 0.1 s pause; one still not judged is skipped, and the scan
+then logs `recovery complete` and admits writes with that directory left. That end: NOTRUN. Why 3,600 s were not enough
+for it: cause not established (the scan logs nothing between the failed verification and its end).
 
 ## Proposed text (the coordinator owns rows and README)
 
@@ -143,7 +158,8 @@ and `kill`, and one `complete` run with the final fixture, agree: every plain fi
 ## Limits
 
 One member damaged, three members, one host, TCP; packed segments, a second storage root, more than 1,024 deleted files
-in one rebuild, a damaged state record on the first damage, a stop in the middle of a scan that had already fenced some
+in one rebuild, files under a hashed or cross-group parent (the plain files were created and unlinked in the root, on the
+log path), a damaged state record on the first damage, a stop in the middle of a scan that had already fenced some
 files, load during the rebuild: NOTRUN. In the measured history the deletions were never checkpointed (the deleters were
 held); a checkpointed death still refuses stores by reading. Looks are 10 s apart. A late store through a daemon: NOTRUN.
 
