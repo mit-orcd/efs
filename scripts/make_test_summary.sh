@@ -23,7 +23,8 @@
 # (a fifth column `host limit` for a known host limit).
 # EFS_TEST_CMD_TIMEOUT (seconds, default 900) bounds each command.
 # EFS_TEST_HARNESS_CACHE names a fresh run-private build directory. The
-# runner creates and removes one by default. Set it empty to disable reuse.
+# serial runner creates and removes one by default. Set it explicitly to
+# enable reuse in a parallel run, or leave it empty to disable reuse.
 # EFS_TEST_TARGET picks the make target (default test-all, the full code gate;
 # test is the fast unit subset, test-long the slow one).
 # EFS_TEST_JOBS (default 1) runs that many test commands at once, each with
@@ -77,7 +78,7 @@ if [ -e build.failed ] || [ -e enum.failed ] || [ ! -s cmds.txt ]; then
 fi
 # All scenario commands share one scratch build directory, even when they
 # have separate TMPDIRs. An explicit empty setting disables build reuse.
-if [ -z "${EFS_TEST_HARNESS_CACHE+x}" ]; then
+if [ -z "${EFS_TEST_HARNESS_CACHE+x}" ] && [ "${EFS_TEST_JOBS:-1}" = 1 ]; then
     EFS_TEST_HARNESS_CACHE=$(mktemp -d "$TMPDIR/efs-harness.XXXXXX") || exit 2
     export EFS_TEST_HARNESS_CACHE
     trap 'rm -rf -- "$EFS_TEST_HARNESS_CACHE"' EXIT

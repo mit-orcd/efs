@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -33,10 +34,47 @@ def compiler_probe(command, stream):
     return getattr(result, stream)
 
 
+def link_inputs(command, collect_args):
+    """Resolve the native GCC driver's implicit libraries with its linker."""
+    linker = shutil.which(compiler_probe([command[0], '-print-prog-name=ld'],
+                                         'stdout').strip())
+    if not linker:
+        raise ValueError('compiler linker is unavailable')
+
+    # GCC's dry-run assembler outputs do not exist. None of these fixed
+    # harness commands uses LTO; the plugin's scratch files also do not exist.
+    inputs = []
+    args = iter(collect_args)
+    for arg in args:
+        if arg in {'-plugin', '-o'}:
+            if next(args, None) is None:
+                raise ValueError('incomplete linker argument')
+        elif arg.startswith('-plugin-opt='):
+            continue
+        elif re.fullmatch(r'cc[A-Za-z0-9]+\.o', Path(arg).name) and not Path(arg).exists():
+            continue
+        else:
+            inputs.append(arg)
+    with tempfile.TemporaryDirectory(prefix='efs-harness-link-') as scratch:
+        trace = compiler_probe([linker, '--trace', '--unresolved-symbols=ignore-all',
+                                *inputs, '-o', str(Path(scratch) / 'probe')], 'stdout')
+    paths = [Path(line) for line in trace.splitlines()]
+    if not paths or any(not p.is_absolute() or not p.is_file() for p in paths):
+        raise ValueError('unrecognized linker trace')
+    # A thin archive refers to members outside the archive. The harnesses'
+    # system link inputs use regular archives; decline reuse otherwise.
+    for path in paths:
+        with path.open('rb') as f:
+            if f.read(8) == b'!<thin>\n':
+                raise ValueError('thin archive link input')
+    return [linker, *paths]
+
+
 def compiler_tools(command):
-    """Identify the driver and the tools and explicit link inputs it selects."""
+    """Identify the GNU driver, compiler, assembler, linker and link inputs."""
     trace = compiler_probe(command + ['-###'], 'stderr')
     paths = {shutil.which(command[0])}
+    collect_args = None
     for line in trace.splitlines():
         if not line.startswith((' ', '\t')):
             continue
@@ -47,14 +85,12 @@ def compiler_tools(command):
         if tool:
             paths.add(tool)
         if Path(args[0]).name == 'collect2':
-            # GCC's collect2 dispatches the linker rather than printing it.
-            linker = shutil.which('ld')
-            if linker:
-                paths.add(linker)
+            collect_args = args[1:]
         paths.update(arg for arg in args[1:] if arg.startswith('/') and
                      Path(arg).is_file())
-    if len(paths) == 1:
-        raise ValueError('unrecognized compiler trace')
+    if not collect_args:
+        raise ValueError('unsupported linker selection')
+    paths.update(str(p) for p in link_inputs(command, collect_args))
     return [tool_identity(p) for p in sorted(paths)]
 
 
@@ -66,7 +102,14 @@ def dependency_key(command, sources):
         target, sep, inputs = rule.partition(':')
         if target != 'efs-build' or not sep:
             raise ValueError('unrecognized compiler dependencies')
-        files.update(path.replace('$$', '$') for path in shlex.split(inputs))
+        # Quotes are literal in a make filename. Decode only GCC/Clang's
+        # ordinary filename escapes and decline ambiguous backslash forms.
+        for word in re.split(r'(?<!\\)[ \t]+', inputs.strip()):
+            path = re.sub(r'\\([ \t#])', r'\1', word)
+            if '\\' in path:
+                raise ValueError('unsupported escaping in compiler dependencies')
+            if path:
+                files.add(path.replace('$$', '$'))
     if not deps:
         raise ValueError('compiler produced no dependencies')
     signatures = []
@@ -79,14 +122,18 @@ def dependency_key(command, sources):
 
 
 def cached_build(cache, path, source, command, linked):
-    # Support direct compiler drivers. Shell wrappers or multiword commands
-    # can select another compiler or change input flags arbitrarily.
+    # Only the direct Linux GNU toolchain and fixed harness compile flags
+    # are eligible. Arbitrary linker/search flags keep the ordinary build.
+    if not sys.platform.startswith('linux') or any(os.environ.get(k) for k in (
+            'GCC_EXEC_PREFIX', 'COMPILER_PATH', 'LIBRARY_PATH', 'GNUTARGET',
+            'LDEMULATION', 'LD_RUN_PATH', 'LD_PRELOAD', 'LD_AUDIT')):
+        raise ValueError('unsupported toolchain environment')
     cc = shutil.which(command[0])
-    if cc is None:
-        raise ValueError('compiler unavailable')
+    if cc is None or not re.fullmatch(r'(?:.+-)?(?:gcc|cc)(?:-[0-9.]+)?',
+                                      Path(cc).resolve().name):
+        raise ValueError('unsupported compiler driver')
     with open(cc, 'rb') as driver:
-        if driver.read(4) not in (b'\x7fELF', b'\xcf\xfa\xed\xfe',
-                                  b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'):
+        if driver.read(4) != b'\x7fELF':
             raise ValueError('unsupported compiler driver')
     # These runtime variables differ per scenario and are irrelevant to the
     # supported direct compiler command. Include all other environment input.
@@ -139,7 +186,14 @@ def cached_build(cache, path, source, command, linked):
 def build_harness(path, source, compiler, flags, linked=(), *, reuse=True):
     command = compiler + flags
     cache = os.environ.get('EFS_TEST_HARNESS_CACHE')
-    if cache and reuse and len(compiler) == 1:
+    supported = ('-std=', '-D', '-U', '-O', '-g', '-Wall', '-Wextra', '-Werror',
+                 '-Wno-', '-pthread', '-I', '-fsanitize=', '-fno-omit-frame-pointer')
+    # Paths consumed by -include are data, not flags. All remaining options
+    # must be the harness compiler options above; no user link options.
+    options = iter(flags)
+    eligible = all(next(options, '').startswith('/') if arg == '-include'
+                   else arg.startswith(supported) for arg in options)
+    if cache and reuse and eligible and len(compiler) == 1:
         try:
             return cached_build(Path(cache), path, source.encode(), command, linked)
         except (OSError, ValueError):

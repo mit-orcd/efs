@@ -4,14 +4,17 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 from unittest.mock import patch
 
 import harness_build
 from harness_build import build_harness
 
-CC = ['cc']  # The reuse fixture needs a direct system compiler.
+GNU = sys.platform.startswith('linux') and shutil.which('gcc')
+CC = ['gcc' if GNU else 'cc']  # Independent of a wrapped suite compiler.
 SOURCE = '''#include "outer.h"
 #include <stdio.h>
 int linked(void);
@@ -53,7 +56,8 @@ def check_cache(root):
         first = results[0][0]
         assert [p for p, _ in results] == [first] * 3, results
         assert [out for _, out in results] == ['a:1:3:2', 'b:1:3:2', 'c:1:3:2']
-        assert sum('-o' in call.args[0] for call in calls.call_args_list) == 1
+        assert sum(cmd[:1] == CC and '-o' in cmd
+                   for cmd, *_ in (call.args for call in calls.call_args_list)) == 1
 
         header.write_text('#define VALUE 4\n')
         new, out = build('header')
@@ -95,7 +99,44 @@ def check_cache(root):
         assert build('incomplete') == (first, 'incomplete:4:3:5')
 
 
+def check_link_and_make_syntax(root):
+    cache = root / 'cache'
+    cache.mkdir()
+
+    def run(source, flags, expected):
+        with tempfile.TemporaryDirectory(dir=root) as scratch:
+            exe = build_harness(Path(scratch) / 'test.c', source, CC, flags)
+            assert subprocess.run([exe]).returncode == expected
+            return Path(exe)
+
+    with patch.dict(os.environ, EFS_TEST_HARNESS_CACHE=str(cache)):
+        # A custom -L/-l resolution cannot silently reuse an old archive.
+        impl = root / 'impl.c'
+        obj = root / 'impl.o'
+        archive = root / 'libfixture.a'
+        source = 'int impl(void); int main(void) { return impl(); }'
+        flags = ['-L' + str(root), '-lfixture']
+        for expected in (1, 2):
+            impl.write_text(f'int impl(void) {{ return {expected}; }}\n')
+            subprocess.run(CC + ['-c', str(impl), '-o', str(obj)], check=True)
+            subprocess.run(['ar', 'rcs', str(archive), str(obj)], check=True)
+            exe = run(source, flags, expected)
+            assert cache not in exe.parents
+
+        # -M does not quote these Make filenames as shell words. A decoy
+        # without the literal double quotes must not stand in for the input.
+        header = root / 'inner"quoted".h'
+        (root / 'innerquoted.h').write_text('#define CHOSEN 99\n')
+        source = '#include <inner"quoted".h>\nint main(void) { return CHOSEN; }'
+        for expected in (3, 4):
+            header.write_text(f'#define CHOSEN {expected}\n')
+            run(source, ['-I' + str(root)], expected)
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='efs-harness-regression-') as tmp:
-        check_cache(Path(tmp).resolve())
-    print('generated harness build: exact reuse, separate processes, invalidation and repair PASS')
+        root = Path(tmp).resolve()
+        if GNU:
+            check_cache(root)
+        check_link_and_make_syntax(root)
+    print('generated harness build: separate processes, invalidation, syntax and repair PASS')
