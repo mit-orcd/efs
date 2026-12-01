@@ -822,6 +822,7 @@
     "scripts/evidence/k218/run_cell.sh": 1,
     "scripts/evidence/k218/sanrerun.sh": 4,
     "scripts/evidence/k218/trace_patch.py": 2,
+    "scripts/evidence/k218/trial.sh": 7,
     "scripts/evidence/k219/build.sh": 1,
     "scripts/evidence/k219/forced.py": 8,
     "scripts/evidence/k219/gate.sh": 4,
@@ -3680,6 +3681,7 @@
     "scripts/evidence/k218/run_cell.sh": "585cc2608284190a99a0d3b6472efdbd037273ae1ee1792763c5869148bda46b",
     "scripts/evidence/k218/sanrerun.sh": "9597a38422f4727af3213128cdbfa54d20ef0401a3f6d2aac9837458f9a135c4",
     "scripts/evidence/k218/trace_patch.py": "d684dbc3c863a5fd8eb488eea35d4d621441d20b29de2238fdb599eeb06208e7",
+    "scripts/evidence/k218/trial.sh": "dccc2592b0c03f7e17b2061bf1ea746ef2266986c1b7213c83e63689a12d1bdb",
     "scripts/evidence/k219/build.sh": "0ca8dbf8f23086217de8ff71f24f8c763a8730861f30772225999ffb799acf18",
     "scripts/evidence/k219/forced.py": "8ae28d0fc6d156763f17353c7980917ee2efead920c155e7f1d9de2999961dd0",
     "scripts/evidence/k219/gate.sh": "66b1a85e1a685bd9f15058100474a8b4e26b757d4f33c952534a12c69e8b665e",
@@ -5689,5 +5691,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a387eeeff339a3434c24a0fec332b6fa8a5fbe97"
+  "source_commit": "0f91757d8c0c666b67e229e58d4fd7857716f773"
 }
