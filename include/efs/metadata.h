@@ -313,7 +313,13 @@ struct efs_export {
 #define EFS_INO_SLAB_ROWS      (EFS_META_PAGE_SIZE / EFS_INODE_ROW_SIZE)
 
 /* K224: sanitizer and fault builds on Linux abort when a thread reads or writes the watched table without its lock. */
-#if defined(__linux__) && (EFS_FAULTS || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__))
+/* gcc defines __SANITIZE_*; clang (checked: Apple clang 21) does not, it answers __has_feature. */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define EFS_SANITIZED 1
+#endif
+#endif
+#if defined(__linux__) && (EFS_FAULTS || EFS_SANITIZED || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__))
 #define EFS_TABLE_CHECK 1
 /* held() says whether the calling thread holds the lock of `ex` and its shard tabs. efs_export_free(ex) ends it. */
 void efs_export_watch(const struct efs_export *ex, int (*held)(void));

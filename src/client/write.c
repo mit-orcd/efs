@@ -6501,7 +6501,10 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             return room;
         }
     }
-    if (efs_export_needs_chunk_grow(&g_client.export))
+    pthread_mutex_lock(&g_client.idx_mu); /* K224: the test reads the chunk count, capacity and index of the table */
+    int grow = efs_export_needs_chunk_grow(&g_client.export);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    if (grow)
         export_reserve_chunks_locked(4096);
     uint32_t obs_n = 0;
     uint64_t obs_seq = 0;
@@ -7437,11 +7440,28 @@ static int dcache_pending_of(efs_ino_t ino, uint32_t ci)
 }
 
 /* K224: the count is on a table row, and finding and changing it needs idx_mu. A per-file REPORT that gives a chunk up
- * under report_snapshot_lock already holds it. */
+ * under report_snapshot_lock already holds it (t_report_idx). Any other caller must not hold it: the lock below would
+ * wait for itself, so a check build aborts there instead of hanging. */
+#ifdef EFS_TABLE_CHECK
+#include <sys/syscall.h>
+/* shortcut: reads glibc's mutex owner, as efs_fuse/main.c does; a musl build does not compile with the check on. */
+static void idx_mu_not_mine(void)
+{
+    if (__atomic_load_n(&g_client.idx_mu.__data.__owner, __ATOMIC_RELAXED) == (int)syscall(SYS_gettid)) {
+        fprintf(stderr, "efs: dcache_uncount_extra called under idx_mu held outside report_snapshot_lock\n");
+        abort();
+    }
+}
+#else
+#define idx_mu_not_mine() ((void)0)
+#endif
+
 static void dcache_uncount_extra(efs_ino_t ino)
 {
-    if (!t_report_idx)
+    if (!t_report_idx) {
+        idx_mu_not_mine();
         pthread_mutex_lock(&g_client.idx_mu);
+    }
     efs_export_present_add(&g_client.export, ino, 1, -1);
     if (!t_report_idx)
         pthread_mutex_unlock(&g_client.idx_mu);

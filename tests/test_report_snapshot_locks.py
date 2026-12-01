@@ -70,6 +70,7 @@ void efs_client_unlock_dir(efs_ino_t ino){pthread_mutex_unlock(&g_client.dir[efs
 static void efs_client_table_lock(void){pthread_mutex_lock(&g_client.lock);for(unsigned i=0;i<64;i++)pthread_mutex_lock(&g_client.dir[i]);}
 static void efs_client_table_unlock(void){for(unsigned i=64;i-->0;)pthread_mutex_unlock(&g_client.dir[i]);pthread_mutex_unlock(&g_client.lock);}
 static __thread int t_report_idx __attribute__((unused)); /* K224 */
+#define idx_mu_not_mine() ((void)0) /* K224 */
 ''' + guards + '\n' + count + reads + r'''
 static pthread_mutex_t progress=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
