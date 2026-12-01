@@ -5584,10 +5584,27 @@ void server_fault_hold_prepare(const char *env, const uint8_t *txid)
 }
 #endif
 
+/* K205: a size report may be sent again: every record is ticketed, and a second apply of a ticketed record writes
+ * nothing, whichever copy came first (tests/test_k122_late_report.c report_copy). Not one that settles a deleted
+ * file's ticket: its second apply answers STALE where the first answered OK. */
+static int host_report_resendable(const uint8_t *cmd, uint32_t clen)
+{
+    if (clen <= HOST_REPORT_PREFIX_LEN || (clen - HOST_REPORT_PREFIX_LEN) % HOST_REPORT_REC_LEN)
+        return 0;
+    for (uint32_t off = HOST_REPORT_PREFIX_LEN; off < clen; off += HOST_REPORT_REC_LEN) {
+        uint8_t flags = cmd[off + HOST_PUBLISH_LEN - 1];
+        if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))
+            return 0;
+    }
+    return 1;
+}
+
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (!clen)
         return 0;
+    if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH)
+        return host_report_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_PREPARE)
         return host_prepare_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
@@ -21910,7 +21927,7 @@ static int host_append_authority(struct efs_raft_host *h,int *hint)
     return host_read_index_pair(h,groups[0],groups[1],hint);
 }
 #if EFS_FAULTS
-static int host_fault_append_hold(efs_ino_t ino);
+static int host_fault_append_hold(efs_ino_t ino,uint32_t shard);
 #endif
 static int host_session_append_step(struct efs_raft_host *h,const uint8_t *cmd,
     uint32_t clen,uint8_t group,int *hint,uint64_t *empty)
@@ -21918,7 +21935,7 @@ static int host_session_append_step(struct efs_raft_host *h,const uint8_t *cmd,
     *empty=0;
     if(clen!=25)return EFS_ERR_INVAL;
 #if EFS_FAULTS
-    if(host_fault_append_hold(0)) {
+    if(host_fault_append_hold(0,rd32be(cmd+21))) {
         *empty=EFS_MD_SESSION_APPEND_WAIT_OPEN;return EFS_ERR_BUSY;
     }
 #endif
@@ -27229,8 +27246,9 @@ static __thread const char *host_resolve_why;
  * reservations: another session's revoke cleanup then meets a standing
  * foreign OPEN, as an append in flight on a loaded cluster leaves it
  * (ino 0: none). While it reads "cleanup", every revoke append cleanup step
- * answers that wait instead (a foreign OPEN outlasting the budget). */
-static int host_fault_append_hold(efs_ino_t ino)
+ * answers that wait instead (a foreign OPEN outlasting the budget);
+ * "cleanup <shard>" holds the step of that shard alone. */
+static int host_fault_append_hold(efs_ino_t ino,uint32_t shard)
 {
     const char *gate=getenv("EFS_FAULT_APPEND_HOLD_FILE");
     if(!gate || !*gate)return 0;
@@ -27241,6 +27259,9 @@ static int host_fault_append_hold(efs_ino_t ino)
     fclose(f);
     if(!strncmp(word,"cleanup",7)) {
         static int noted;
+        char *end;
+        unsigned long only=strtoul(word+7,&end,10);
+        if(end!=word+7 && only!=shard)return 0;
         if(!ino && !__atomic_exchange_n(&noted,1,__ATOMIC_RELAXED))
             /* sync: test-only fault or debug hook */
             fprintf(stderr,"raft-host: EFS_FAULT_APPEND_HOLD_FILE holds append cleanup\n");
@@ -27347,7 +27368,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     efs_ino_t ino=size->ino;
     uint64_t watermark=0;uint32_t open=0;
 #if EFS_FAULTS
-    if(host_fault_append_hold(ino)){host_resolve_why="fault-hold";return EFS_ERR_BUSY;}
+    if(host_fault_append_hold(ino,0)){host_resolve_why="fault-hold";return EFS_ERR_BUSY;}
 #endif
     host_resolve_why="state";
     int rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
@@ -28090,6 +28111,34 @@ static int host_pub_batch_finish(struct efs_raft_host *h, struct host_pub_batch 
                                  int *hint)
 {
     return host_pub_batch_propose(h, b, hint);
+}
+
+/* Proposes a report's batches; returns the first refusal. K205: a forwarded batch waits for its commit, and when the
+ * leadership has meanwhile come to this member, that commit needs this member's log, which the report's hold keeps
+ * unwritten: the wait then ends only at its bound. So the batches this member leads go in first, under the hold (*held),
+ * then the hold is released (*held 0, *log_rc the write's verdict; nothing more is proposed behind a failed write),
+ * then the forwarded ones. */
+static int host_report_submit(struct efs_raft_host *h, struct host_pub_batch *bat, int *held, int *hint, int *log_rc)
+{
+    unsigned away = 0; /* bit per batch: forwarded while this member holds its log */
+    int rc = EFS_OK;
+
+    for (int bi = 0; *held && bi < HOST_NGROUPS; bi++)
+        away |= (unsigned)(bat[bi].len && host_local_leader(h, bat[bi].group) != h->raft_id) << bi;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        if (pass && away) {
+            *held = 0;
+            *log_rc = host_report_release(h, 1);
+        }
+        for (int bi = 0; *log_rc == EFS_OK && bi < HOST_NGROUPS; bi++) {
+            if (((away >> bi) & 1u) != pass)
+                continue;
+            int frc = host_pub_batch_finish(h, &bat[bi], hint);
+            if (rc == EFS_OK)
+                rc = frc;
+        }
+    }
+    return rc;
 }
 
 /* Wait for the LAST proposed entry (indices in one group are monotonic, so
@@ -29522,18 +29571,15 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             }
         }
         t_fin0 = now_us_();
-        for (bi = 0; bi < HOST_NGROUPS; bi++) {
-            int frc = host_pub_batch_finish(h, &bat[bi], &hint);
-
-            if (rc == EFS_OK && frc != EFS_OK) {
-                fail_phase = "finish";
-                fail_rc = frc;
-            }
-            if (rc == EFS_OK)
-                rc = frc;
+        int sync_rc = EFS_OK;
+        int frc = host_report_submit(h, bat, &held, &hint, &sync_rc);
+        if (rc == EFS_OK && frc != EFS_OK) {
+            fail_phase = "finish";
+            fail_rc = frc;
+            rc = frc;
         }
         t_submitted = now_us_();
-        int sync_rc = host_report_release(h, held);
+        if (sync_rc == EFS_OK) sync_rc = host_report_release(h, held);
         t_synced = now_us_();
         if (sync_rc != EFS_OK) {
             rc = sync_rc;
