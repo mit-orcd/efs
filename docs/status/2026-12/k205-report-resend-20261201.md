@@ -171,8 +171,9 @@ On the merged head `965db23f9`, `intel1`:
   was negative and the mount resolved no report. Held copies: `NOT_PRIMARY` 5, `BUSY` 1, `STALE` 6. `efsd`
   `c30eedd30793b331…`, `efs-fuse` `ef1a33aa2fcd058d…`, `efs-mgmt` `d3b6e38bc2cf0eda…`.
 
-The line that shows a run took the resend is `raft-host: forward-cut cmd=41`: only `host_remote_cmd_resend` prints
-it, just before it sends again. Each forced run counted on the merged and combined trees has one.
+The line that shows a run took the resend is `raft-host: forward-cut cmd=41` (member 2's log): only
+`host_remote_cmd_resend` prints it, just before it sends again. In the archived logs of the series above, every run of a
+tree with the resend has one such line and every devel run has none.
 
 Combined with `claude/k205-cleanup-starve` `af0395855`, which also changes `raft_host.c` (tree `8398c8f2e`), `intel1`:
 build; 33 unit runs, the stack-frame test among them; `gen_settings --check`; TSan 5 and ASan+UBSan 7 entries; the
@@ -204,7 +205,10 @@ On `c97326bd7` only, not repeated on the head:
 * A failed log write at the early release is covered by the slice test, not by a run.
 * A batch led by this member when the order is chosen that loses its leadership before it is proposed is forwarded
   under the hold, as before.
-* Lane-bootstrap `PREPARE` and `APPEND_CATCHUP` are still not sent again.
+* Lane-bootstrap `PREPARE` and `APPEND_CATCHUP` are still not sent again. `APPEND_CATCHUP` is proposed in one place,
+  `host_resolve_caught_up`, while a member resolves the report of a file with open append reservations of that writer.
+  It is not in `host_cmd_resendable`: when that member forwards it and the receiver stops answering, a change of leader
+  does not end the wait for the one copy (30 s transport bound). By reading, `fsync()` can then still fail; not forced.
 
 ## Reproduce
 
@@ -225,6 +229,10 @@ On RDMA the same commands take `rdma` and your port range (here
 `... run_report_copy.sh "$PWD" /tmp/k205-report 18400-18499 rdma 3`). On `fcstor006` the tree was the unpacked
 `efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit>`, built with `EFS_FUSE_PREFIX` set to the
 host's libfuse; the devel tree there took `forced_prepare.py` and `run_report_copy.sh` from `c97326bd7`.
+
+The stacks of the waiting `fsync()`: start one run (`ORDERS=at-once CASE=stopped-append`, 1 run, out directory
+`<out>`), and 1.5 s and again 3 s after `join first` appears in its `steps.log` run
+`for p in $(pgrep -f "efs-fuse .*<out>"); do pstack "$p"; done` (`gdb`, and permission to attach).
 
 Unit checks: `make tests/test_k122_late_report && ./tests/test_k122_late_report`, `python3
 tests/test_txn_batch_apply.py`, `python3 tests/test_report_log_coverage.py`, and in a disposable built tree `python3
