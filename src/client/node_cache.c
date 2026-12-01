@@ -787,7 +787,6 @@ int efs_client_node_reprobe(efs_node_id_t node_id)
 
 struct node_probe {
     int idx;
-    int64_t from; /* when it was started: a reply since then answers for the member */
     char host[64];
     uint16_t port;
 };
@@ -804,22 +803,15 @@ static void *node_probe_run(void *arg)
             g_client.node_down_until_ms[p->idx] = 0;
             g_client.node_fail_streak[p->idx] = 0;
         } else if (verdict == NODE_EX_SILENT && !__atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST) &&
-                   (g_client.node_down_until_ms[p->idx] > 0 ||
-                    (g_client.node_noaccept[p->idx] && !NODE_ANSWERED_SINCE(p->idx, p->from)))) {
+                   g_client.node_down_until_ms[p->idx] > 0) {
             /* Accepts TCP, answers nothing for the whole bound (SIGSTOP, a hung
              * host): still down, and asked again at once, so the mark cannot run
              * out while the member stays silent (K106). A silent verdict took a
              * whole connect or exchange bound, which paces this loop. Any other
              * failure (refused, a local one) is no evidence of silence and leaves
              * the mark to expire; a reply that cleared the mark ends the loop. */
-            /* K106: a member that took no new connection and now sends nothing either is marked here. */
-            int newly = !g_client.node_down_until_ms[p->idx];
-            efs_node_id_t id = g_client.nodes[p->idx].id;
             g_client.node_down_until_ms[p->idx] = monotonic_ms() + EFS_NODE_DOWN_MS;
             pthread_mutex_unlock(&g_client.conn_lock[p->idx]);
-            if (newly)
-                fprintf(stderr, "node-dial-silent: node=%u marked down, other dials ended=0 waits ended=0\n",
-                        (unsigned)id);
             continue;
         }
         break; /* conn_lock held */
@@ -858,7 +850,6 @@ static void node_probe_maybe_start(int idx, int64_t now)
     if (!p)
         return;
     p->idx = idx;
-    p->from = now;
     p->port = g_client.nodes[idx].port;
     strncpy(p->host, g_client.nodes[idx].addr, sizeof(p->host) - 1);
     g_client.node_probe_after_ms[idx] = now + EFS_NODE_PROBE_MS;

@@ -51,8 +51,8 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
           count; checkouts then take or queue for the conns held and open none; with none held they dial, and an answered
           dial ends the state; a reply older than the dial does not count, the member is marked (K106, no new connections);
  answers_exchange  the same for a waiter's exchange: no mark and no cut; the next exchange, with no reply since it began, marks;
- answers_probe  in that state a checkout starts the probe: silent with a reply since it began changes nothing, answered ends
-          the state, silent with no reply marks the member. Mutants: scripts/evidence/k106/mutants_hello.py;
+ answers_probe  in that state a checkout starts the probe: silent changes nothing (it asks nothing of the held conns, and a
+          quiet mount would otherwise mark a serving member), answered ends the state. Mutants: scripts/evidence/k106/mutants_hello.py;
  rdma           a conn with an RDMA channel (stub: completion fd, control socket), the same wait (K205). In turn: a reply that lands
           between the arm and the poll ends it at once by the completion fd; a socket shut there ends it by the control socket; with a
           credit repost owed it looks again after efs_rdma_message_poll_ms; a live member's late reply is not cut; a completion wake
@@ -199,7 +199,7 @@ int efs_rdma_available(void){return 0;}
 int efs_rdma_client_upgrade(struct efs_conn *c){(void)c;return 0;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){char x;if(recv(c->fd,&x,1,0)!=1)return -1;*t=0;*p=NULL;*n=0;return 0;}
-static int probe_dials,reply_in_declare; /* probe connects that succeed; a reply on another conn lands during the declaration */
+static int probe_dials,reply_in_declare; /* probe connects that succeed; a reply on another conn lands during a declaration */
 int efs_connect_tcp(const char *h,uint16_t p){if(!mine){sem_post(&probed);if(probe_dials<=0){errno=ECONNREFUSED;return -1;} /* a probe here only has to be seen starting */
  probe_dials--;assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));return peer[0];}
  if(refuse){errno=ECONNREFUSED;return -1;}assert(!strcmp(h,"10.0.0.2")&&p==1234);assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));
@@ -438,17 +438,12 @@ int main(int argc,char **argv){
   finish(&w[0],0);
  }else if(!strcmp(which,"answers_probe")){
   struct efs_conn *held=calloc(1,sizeof(*held)),*g;g_client.conn[0][0]=held;
-  #define PROBED(m,r) do{mode=(m);reply_in_declare=(r);probe_dials=1;g_client.node_probe_after_ms[0]=0;\
+  #define PROBED(m) do{mode=(m);probe_dials=1;g_client.node_probe_after_ms[0]=0;\
    g=efs_client_conn_get(3);assert(g==held);probe_ended();g_client.conn_busy[0][0]=0;assert(!probe_dials);}while(0)
   g_client.node_noaccept[0]=1;
-  PROBED(SILENT,1);assert(g_client.node_noaccept[0]&&!g_client.node_down_until_ms[0]);
-  PROBED(ANSWER,0);assert(!g_client.node_noaccept[0]&&!g_client.node_down_until_ms[0]);
-  reset();g_client.node_noaccept[0]=1;g_client.node_reply_ms[0]=monotonic_ms()-1000;
-  PROBED(SILENT,0);
-  assert(DECLARES==1&&g_client.node_mute[0]&&g_client.node_down_until_ms[0]>monotonic_ms());
-  assert(!efs_client_conn_get(3));
-  efs_client_node_note_reply(3);assert(g_client.node_down_until_ms[0]>0);     /* a stamp alone clears no mark */
-  probe_ended();free(held);
+  PROBED(SILENT);assert(DECLARES==1&&g_client.node_noaccept[0]&&!g_client.node_down_until_ms[0]);  /* nothing was asked of it */
+  PROBED(ANSWER);assert(!g_client.node_noaccept[0]&&!g_client.node_down_until_ms[0]);
+  free(held);
  }else if(!strcmp(which,"ticket_halted")){
   /* The ticket exchange against a halted leader: the request is sent, no reply ever comes and the declaration is
    * not answered. The wait ends at the verdict with a transport error, so the caller's loop re-picks another voter. */
@@ -530,5 +525,5 @@ assert case!='dial_answered_silent' or 'did not answer the protocol' not in err,
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl
 # one line per mark a dial made, with the dials it ended
 marked=[l for l in err.splitlines() if l.startswith('node-dial-silent:')]
-ended={'dial_marks':[(0,0)],'dial_all_threads':[(0,0)],'dial_first':[(1,0)],'dial_cuts_waits':[(0,1)],'answers_dial':[(0,0)],'answers_probe':[(0,0)]}.get(case,[])
+ended={'dial_marks':[(0,0)],'dial_all_threads':[(0,0)],'dial_first':[(1,0)],'dial_cuts_waits':[(0,1)],'answers_dial':[(0,0)]}.get(case,[])
 assert marked==['node-dial-silent: node=3 marked down, other dials ended=%d waits ended=%d'%n for n in ended],marked
