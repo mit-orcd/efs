@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K148 stopped-member trace, K106 member out of descriptors](ledger/20261201-012-k148-stop-k106-emfile.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**
 - [Wave 206 merge](ledger/20261201-011-wave-206.md): **merged into devel Dec 1 (gate `fbf413a16`)**
 - [Wave 203 merge](ledger/20261201-010-wave-203.md): **merged into devel Dec 1 (gate `2b2142dde`)**
 - [Wave 202 merge](ledger/20261201-009-wave-202.md): **merged into devel Dec 1 (gate `6ef7f5d6a`)**
