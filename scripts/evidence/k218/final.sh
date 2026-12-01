@@ -2,9 +2,10 @@
 # K218 hand-over checks, as run on fcstor008. Prerequisites: R=/tmp/efs-k218-fixa holds, for final/ (the branch head)
 # and dev/ (devel), patch.gz (git diff --binary 6ede10a1e <commit>, without graphify-out) and tree.list (git ls-tree -r
 # <commit> -- src include tests scripts docs Makefile, columns blob and path); ~/efs-base-6ede10a1e.tar.gz; R/nonet
-# built from scripts/evidence/k171/nonet.c. Sockets are open only to the cluster runs; unit lists run under nonet.
-#   bash final.sh <head> <devel>
-R=/tmp/efs-k218-fixa; F=$R/final/tree; D=$R/dev/tree; O=$R/final/out; HEAD_=$1 DEV=$2
+# built from scripts/evidence/k171/nonet.c if absent. Sockets are open only to the cluster runs; unit lists run under
+# nonet. R sets another run directory (default the fa9d72839 one).
+#   [R=dir] bash final.sh <head> <devel>
+R=${R:-/tmp/efs-k218-fixa}; F=$R/final/tree; D=$R/dev/tree; O=$R/final/out; HEAD_=$1 DEV=$2
 mkdir -p $O $R/tmp
 export EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse LD_LIBRARY_PATH=$HOME/efs-deps/libfuse/lib64
 export EFS_K205_PORTS=19800-19899 EFS_EVIDENCE_PORTS=19800-19899 EFS_TRANSPORT=tcp EFS_RUN_RM="$HOME/bin/edelete --force --delete"
@@ -23,6 +24,7 @@ for t in final dev; do
   sha256sum $T/efsd $T/efs-fuse $T/efs-mgmt
 done
 cp -a $F $R/final/late; cp -a $D $R/dev/late; cp -a $F $R/final/mut
+[ -x $R/nonet ] || cc -O2 -o $R/nonet $F/scripts/evidence/k171/nonet.c || { echo CHAIN-STOP nonet-build; exit 1; }
 nn python3 -c 'import socket; socket.socket(socket.AF_INET)' 2>/dev/null && { echo CHAIN-STOP nonet-open; exit 1; }
 cd $F
 for t in mkdir_alloc_claim_gate test_alloc_value_guard test_append_owner_guard test_host_read_deadline test_k138_replay \
@@ -34,7 +36,7 @@ for t in mkdir_alloc_claim_gate test_alloc_value_guard test_append_owner_guard t
   echo "UNIT $t rc=$? $(tail -1 $O/unit-$t.log | cut -c1-120)"
 done
 for t in test_append_cleanup test_k211_pin_claim test_lane_bootstrap_recovery test_meta_apply test_mtime_barrier \
-         test_namespace_session test_pub_stage test_session_fence_guard test_session_owned_capture test_txn test_txn_retire; do
+         test_namespace_session test_pub_stage test_session test_sim test_session_fence_guard test_session_owned_capture test_txn test_txn_retire; do
   make -s EFS_GIT_ID=$HEAD_ tests/$t > $O/unit-$t.log 2>&1 && TMPDIR=$R/tmp timeout -k 10 900 $R/nonet ./tests/$t >> $O/unit-$t.log 2>&1
   echo "UNIT $t rc=$? $(tail -1 $O/unit-$t.log | cut -c1-120)"
 done
@@ -61,7 +63,7 @@ cell() { # tree-name cell round
   TMPDIR=$R/tmp sh $T/scripts/evidence/k218/run_cell.sh $T $T/scripts/evidence/k218/ops.py $d 1 $2 | sed "s/^/CELL $2 $1 round=$3 /"
   echo "  admission-busy=$(cat $d/1/mnt*.log 2>/dev/null | grep -c 'opid-admission: BUSY') load=$(cut -d' ' -f1 /proc/loadavg) $1 $2 $3"
 }
-for r in 1 2 3 4 5; do cell dev mix-utimens-append:8 $r; cell final mix-utimens-append:8 $r; cell dev utimens:8 $r; cell final utimens:8 $r; done
+for r in 1 2 3 4 5; do cell dev mix-utimens-append:8 $r; cell final mix-utimens-append:8 $r; cell dev utimens:8 $r; cell final utimens:8 $r; cell dev utimens:1 $r; cell final utimens:1 $r; done
 state; echo CELLS-DONE
 cd $F
 (make -j16 EFS_GIT_ID=$HEAD_ all > $O/make-all.log 2>&1); echo "MAKEALL rc=$?"

@@ -2,7 +2,7 @@
 # K218: the two checks fixed after the unit run, then each sanitizer entry the no-socket wrapper refused, again in a
 # private user, network and mount namespace (loopback only, slave propagation).
 # Run after final.sh, same run directory.
-R=/tmp/efs-k218-fixa; F=$R/final/tree; O=$R/final/out
+R=${R:-/tmp/efs-k218-fixa}; F=$R/final/tree; O=$R/final/out
 export EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse LD_LIBRARY_PATH=$HOME/efs-deps/libfuse/lib64 EFS_TRANSPORT=tcp
 cd $F || exit 1
 for t in tests/test_k150_reader_guard.py scripts/reviews/k05_mtime_fence_capture.py; do
