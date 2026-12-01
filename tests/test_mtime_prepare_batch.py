@@ -20,8 +20,11 @@ must fail the owner-guard case; EFS_MTIME_STALE_UNMAPPED=1 (the STALE-to-BUSY re
 host_regular_mtime case, which calls the real function with a stubbed executor that returns STALE.
 
 K205: a regular-file utimens prepares "once" images (kinds 14 and 15), its txid is drawn until the coordinator is the
-inode shard (BUSY after 4096 tries), and a COMMIT answered PROTO with ABORT recorded drops the intents and answers
-STALE. Any other answer, no record, or a transaction that is not "once" resolves nothing."""
+inode shard (BUSY after 4096 tries), and a COMMIT answered PROTO with ABORT recorded or the record reclaimed (read
+behind a ReadIndex) drops the intents and answers STALE; a failed ReadIndex answers BUSY. Any other answer, no record,
+or a transaction that is not "once" resolves nothing.
+
+K189: a call whose COMMIT met the ABORT is run again after a later call committed: it applies after that call."""
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
@@ -64,22 +67,34 @@ rstubs=r'''typedef uint64_t efs_ino_t;
 struct efs_opid_req {int x;};
 struct efs_kv {int x;};
 struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
-struct efs_meta_mtime_plan {struct efs_txn_parts parts;};
+struct efs_meta_mtime_plan {struct efs_txn_parts parts;uint64_t mtime,saw;};
+/* K189 model of one file for the rerun case: the time on it and what each attempt's capture saw. */
+static int model;static uint64_t file_mtime,saw_mtime[2];
 typedef int (*efs_txn_coord_fn)(void);
 static int host_txn_coord(void){return 0;}
 static int exec_rc,exec_calls,capture_rc,read_rc;
 static uint64_t now_ns(void){return 1;}
 static void host_need_both(uint8_t *g){g[0]=0;g[1]=2;}
-static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)g;(void)hint;return read_rc;}
+static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;assert(g==0||g==2);return read_rc;}
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset(t,0,sizeof(*t));t->id=19;}
 static uint32_t efs_kv_inode_shard(efs_ino_t ino){(void)ino;return INODE_SHARD;}
 static int once_seen,txid_tries;
 static void note_once(void *ctx);
 static int efs_meta_capture_mtime(struct efs_kv *kv,efs_ino_t ino,uint64_t now,uint32_t mask,uint64_t mtime,uint64_t atime,efs_txn_coord_fn coord,void *ctx,struct efs_meta_mtime_plan *out){
- (void)kv;(void)ino;(void)now;(void)mask;(void)mtime;(void)atime;(void)coord;(void)ctx;(void)out;return capture_rc;}
+ (void)kv;(void)ino;(void)now;(void)mask;(void)atime;(void)coord;(void)ctx;out->mtime=mtime;out->saw=file_mtime;out->parts.n=2;return capture_rc;}
 static int efs_meta_execute_mtime_identified(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,const struct efs_opid_req *id,const struct efs_txid *t,const struct efs_meta_mtime_ops *ops,void *ctx){
- (void)kv;(void)id;(void)ops;exec_calls++;note_once(ctx);
- assert(efs_txn_coordinator(t,&plan->parts)==INODE_SHARD);txid_tries=t->bytes[8]|t->bytes[9]<<8;return exec_rc;}
+ (void)kv;(void)id;exec_calls++;note_once(ctx);
+ assert(efs_txn_coordinator(t,&plan->parts)==INODE_SHARD);txid_tries=t->bytes[8]|t->bytes[9]<<8;
+ if(model){ /* the real host ops: the first COMMIT meets a recorded ABORT, and call 2 commits 222 before the rerun */
+  struct efs_meta_mtime_image im={.klen=4,.expected_len=1,.new_len=1};im.key[2]=1;
+  assert(exec_calls<=2&&!ops->prepare(ctx,t,&plan->parts,&im));saw_mtime[exec_calls-1]=plan->saw;
+  decide_error=exec_calls==1?EFS_ERR_PROTO:0;
+  int rc=ops->decide(ctx,t,&plan->parts,EFS_TXN_COMMIT);
+  if(exec_calls==1)file_mtime=222;
+  if(!rc)file_mtime=plan->mtime;
+  return rc;
+ }
+ return exec_rc;}
 '''
 code=r'''
 #include <stdint.h>
@@ -110,6 +125,8 @@ code=r'''
 #define EFS_TXN_GUARD_VALUE_ONCE 15
 #define EFS_TXN_REDUCE_OPID_ONCE 16
 #define EFS_ERR_PROTO -7
+#define EFS_ERR_NOT_FOUND -3
+#define EFS_ERR_NOT_PRIMARY -15
 #define INODE_SHARD 5u
 #define EFS_TXN_ABSENT UINT32_MAX
 #define EFS_KV_KIND_SESS_LOCAL 200
@@ -192,7 +209,7 @@ static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+staged+function('host_aborted_busy')+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
+'''+cohort+'\n'+builder+'\n'+staged+'static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint);\n'+function('host_commit_aborted')+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
 static void note_once(void *ctx){once_seen=((struct host_mtime_ctx *)ctx)->once;}
 
 static struct efs_raft_disk disk;
@@ -308,7 +325,8 @@ int main(void) {
  static const struct {int once,decide,rec_rc,rec,want;unsigned resolved;} cells[]={
   {1,EFS_ERR_PROTO,EFS_OK,EFS_TXN_ABORT,EFS_ERR_STALE,1},
   {1,EFS_ERR_BUSY,EFS_OK,EFS_TXN_ABORT,EFS_ERR_BUSY,0},     /* an ambiguous COMMIT resolves nothing */
-  {1,EFS_ERR_PROTO,EFS_ERR_STALE,EFS_TXN_ABORT,EFS_ERR_PROTO,0},
+  {1,EFS_ERR_PROTO,EFS_ERR_STALE,EFS_TXN_ABORT,EFS_ERR_STALE,1},  /* reclaimed: never decided again */
+  {1,EFS_ERR_PROTO,EFS_ERR_NOT_FOUND,EFS_TXN_ABORT,EFS_ERR_PROTO,0},
   {1,EFS_ERR_PROTO,EFS_OK,EFS_TXN_COMMIT,EFS_ERR_PROTO,0},
   {0,EFS_ERR_PROTO,EFS_OK,EFS_TXN_ABORT,EFS_ERR_PROTO,0}};
  for(unsigned i=0;i<sizeof(cells)/sizeof(cells[0]);i++){
@@ -317,6 +335,9 @@ int main(void) {
   assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==cells[i].want&&resolutions==cells[i].resolved);
   assert(!resolutions||last_resolve==EFS_TXN_ABORT);
  }
+ /* a verdict that cannot be read behind a ReadIndex: BUSY, resolve nothing */
+ prepare_n(&c,2,0);c.once=1;decide_error=EFS_ERR_PROTO;read_rc=EFS_ERR_NOT_PRIMARY;
+ assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_BUSY&&!resolutions);read_rc=0;
  /* the RESOLVE of that ABORT failing is the answer */
  prepare_n(&c,2,0);c.once=1;decide_error=EFS_ERR_PROTO;resolve_error=EFS_ERR_IO;
  assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_IO&&resolutions==1);
@@ -334,6 +355,16 @@ int main(void) {
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK&&exec_calls==1&&once_seen==1&&txid_tries==300);
   coord_at=4096;exec_calls=0;
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&!exec_calls);
+  /* K189: call 1 (mtime 111) loses to recovery's ABORT, call 2 commits 222, the server runs call 1 again: it had not
+   * returned, so it applies after call 2 and its time stands. Verdict recorded, then reclaimed. */
+  for(int gone=0;gone<2;gone++){
+   reset(&c);coord_at=0;read_rc=capture_rc=0;recorded_rc=gone?EFS_ERR_STALE:EFS_OK;
+   model=1;exec_calls=0;file_mtime=500;u.mtime=111;
+   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK&&exec_calls==2);
+   assert(saw_mtime[0]==500&&saw_mtime[1]==222&&file_mtime==111);
+   assert(decisions==2&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+  }
+  model=0;
  }
  puts("utimens PREPARE batch: same commands as one-per-image, one entry and one wait per group, owner row is a guard inside the batch, STALE in a batch ends in a durable ABORT, ABORT proposes nothing PASS");
  return 0;

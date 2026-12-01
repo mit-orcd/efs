@@ -174,6 +174,7 @@ struct finish_capture {
     uint32_t count, capacity, mutations;
     efs_ino_t close_ino,release_ino; /* release_ino: a reservation of it is taken back (K191) */
     uint64_t release_gen,release_epoch,release_off;
+    int release_bounded; /* a lower reservation stays OPEN, so pins are checked again (K211) */
     int refused; /* finish_execute: the refused PREPARE's rc (COMMIT never proposed) */
 };
 static int finish_data_key(const uint8_t *key,uint32_t n)
@@ -348,8 +349,8 @@ static int finish_execute(struct finish_capture *capture,const struct efs_txid *
          * it and leaves a hole. */
         if(rc==EFS_OK && i+1==c.count && c.release_ino) {
             rc=efs_meta_pub_staged_past(c.base,c.release_ino,c.release_gen,c.release_off);
-            if(rc==EFS_OK)rc=efs_meta_pub_claimed_past(c.base,c.release_ino,c.release_gen,c.release_epoch,
-                                                      c.release_off);
+            if(rc==EFS_OK && c.release_bounded)
+                rc=efs_meta_pub_claimed_past(c.base,c.release_ino,c.release_gen,c.release_epoch,c.release_off);
         }
         if(rc!=EFS_OK) {
             capture->refused=rc;
@@ -573,6 +574,7 @@ int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gener
                                       EFS_META_APPEND_FENCED_HOLE,finish_batch,&c,&released);
     if(released) {
         c.release_ino=ino;c.release_gen=generation;c.release_epoch=row.content_epoch;c.release_off=offset;
+        c.release_bounded=released>1;
     }
     if(rc==EFS_OK && c.mutations)rc=finish_refusal(&c,finish_execute(&c,t,ops,ctx),wait);
     finish_free(&c);return rc;
@@ -1237,6 +1239,7 @@ static int abandon_inner(struct efs_kv *kv,efs_ino_t ino,uint64_t len,
                 if(released) {
                     c.release_ino=ino;c.release_gen=row.generation;
                     c.release_epoch=row.content_epoch;c.release_off=offset;
+                    c.release_bounded=released>1;
                 }
                 if(rc==EFS_OK)*retired=1;
             }

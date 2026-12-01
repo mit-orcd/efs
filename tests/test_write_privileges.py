@@ -97,6 +97,13 @@ int main(void){
   reset(06755);hold(S_IFREG|06755);refresh_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==-EIO && asks==1 && !writes);
   /* set-group-ID without group execute is held as a bit: asked, kept. */
   reset(02644);hold(S_IFREG|02644);go(vector,3,0,&f);assert(reply==3 && asks==1 && !chmods && (row.mode&07777)==02644);
+  /* A stale held bit (the member's row has none): every write() asks, nothing is written back. */
+  reset(0755);hold(S_IFREG|04755);go(vector,3,0,&f);go(vector,3,0,&f);assert(reply==3 && asks==2 && !chmods && writes==2);
+  /* After the clear the held row has no bit (that half: test_client_metadata_authority): the next write() skips. */
+  reset(06755);hold(S_IFREG|06755);go(vector,3,0,&f);assert(asks==1 && chmods==1);
+  hold(row.mode);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1 && writes==2);
+  /* uid 0 with a held bit: no attribute read, no chmod, the bit stays. */
+  reset(06755);hold(S_IFREG|06755);ctx.uid=0;go(vector,3,0,&f);assert(reply==3 && writes==1 && !asks && !chmods && (row.mode&07777)==06755);
   /* Unknown: no row, or a row without a mode. */
   reset(06755);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1);
   reset(06755);hold(0);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1);

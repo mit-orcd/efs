@@ -5874,6 +5874,10 @@ static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
  * 400 ms grant renewed while the member applies, 2 s cap). own=0: a
  * ReadIndex served behind a follower's apply, where a BUSY lets the
  * client ask the leader instead; that keeps the one fixed budget. */
+/* K211: counts, per thread, the proposals answered OK that this member did not apply itself, because it does not
+ * serve the replica (host_propose_wait_idx_impl forwards; host_wait_applied_mode finds no replica). */
+static __thread unsigned host_ok_unapplied;
+
 static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
                                   uint64_t idx, int *leader_hint, int own)
 {
@@ -5905,6 +5909,7 @@ static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
         }
         if (!v.has) {
             /* No local replica: the leader already waited in submit. */
+            host_ok_unapplied++;
             return EFS_OK;
         }
         if (leader_hint)
@@ -6567,6 +6572,7 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
             return EFS_ERR_NOT_PRIMARY;
         rc = host_remote_cmd(h, group, cmd, clen, &rep, -1);
         if (hint) *hint = rep.leader_hint;
+        if (rc == EFS_OK) host_ok_unapplied++;
         if (rc == EFS_OK && idx_out) *idx_out = rep.index;
         return rc;
     }
@@ -8047,6 +8053,8 @@ static uint8_t rc_to_inode_status(int rc)
         return EFS_INODE_RPC_UNREGISTERED;
     if (rc == EFS_ERR_FOREIGN_OPEN)
         return EFS_INODE_RPC_FOREIGN_OPEN;
+    if (rc == EFS_ERR_REPORT_ABORTED)
+        return EFS_INODE_RPC_REPORT_ABORTED;
     return EFS_INODE_RPC_ERROR;
 }
 
@@ -21105,16 +21113,37 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
 }
 
-/* K189: a namespace COMMIT answered PROTO with ABORT recorded: recovery (a transaction HOST_REC_AGE_NS old) or the
- * finisher decided first. Nothing of it applied and nothing will, so answer BUSY, which the client resends. The DECIDE
- * answered after applying here, so the record is local; any other PROTO, or no record here, stays PROTO. */
+/* After a COMMIT answered PROTO: is the transaction decided against it? The DECIDE may have been forwarded and this
+ * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned.
+ * *aborted: 1 = ABORT is recorded; 2 = the record is reclaimed (STALE: the id can never be decided again); else 0.
+ * Reclaimed means "verdict unknown" (dec_lookup, txn.c). A DECIDE answers PROTO only over another recorded verdict, so
+ * the callers that take 2 as aborted need this only for a PROTO from the RESOLVE after it: a COMMIT is not reclaimed
+ * within one call, because RETIRE follows every participant's OK RESOLVE and reclaim needs
+ * EFS_TXN_DECISION_RETAIN_NS (60 s, past any call deadline) after the RETIRE. A shorter retention, a RETIRE before all
+ * RESOLVEs, or member clocks apart by about the retention (a RETIRE entry carries its proposer's clock) breaks that.
+ * A caller that must not repeat a write on an unknown verdict takes 1 only. */
+static int host_commit_aborted(struct efs_raft_host *h, const struct efs_txid *t, uint32_t coord, int *hint,
+                               int *aborted)
+{
+    int decision = EFS_TXN_UNDECIDED;
+    int rc = host_read_index(h, efs_raft_shard_group(coord), hint);
+
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_txn_decision_get(h->kv, coord, t, &decision);
+    *aborted = rc == EFS_ERR_STALE ? 2 : rc == EFS_OK && decision == EFS_TXN_ABORT;
+    return EFS_OK;
+}
+
+/* K189: a namespace COMMIT answered PROTO because recovery (a transaction HOST_REC_AGE_NS old, or a silent member's)
+ * or the finisher decided ABORT first: nothing of it applied and nothing will, so answer BUSY, which the client
+ * resends. A verdict that cannot be read is BUSY too (never EIO); any other PROTO, read and not aborted, stays. */
 __attribute__((noinline))
 static int host_aborted_busy(struct efs_raft_host *h, const struct efs_txid *t, uint32_t coord, int rc)
 {
-    int decision = EFS_TXN_UNDECIDED;
+    int aborted = 0, hint = -1;
 
-    if (rc == EFS_ERR_PROTO && efs_txn_decision_get(h->kv, coord, t, &decision) == EFS_OK &&
-        decision == EFS_TXN_ABORT)
+    if (rc == EFS_ERR_PROTO && (host_commit_aborted(h, t, coord, &hint, &aborted) != EFS_OK || aborted))
         rc = EFS_ERR_BUSY;
     return rc;
 }
@@ -21646,11 +21675,16 @@ static int host_append_prepare_pack(const struct efs_txid *t,
     *group=efs_raft_shard_group(((uint32_t)im->key[0]<<8)|im->key[1]);
     return host_prep_raw_pack(cmd,n,kind,t,parts,im->key,im->klen,pay,pn);
 }
+/* An append transaction reads this member's store after its PREPAREs: the re-check of a release (K191, K211) and the
+ * lease check of a close step. A PREPARE answered OK that this member did not apply cannot support that read, so it
+ * is EBUSY here: the transaction aborts and its caller runs it again (K211). */
 static int host_append_prepare(void *user,const struct efs_txid *t,
                                 const struct efs_txn_parts *parts,
                                 const struct efs_meta_append_image *im)
 {
-    return host_append_prepare_ref(user,t,parts,im,NULL);
+    unsigned unapplied=host_ok_unapplied;
+    int rc=host_append_prepare_ref(user,t,parts,im,NULL);
+    return rc==EFS_OK && host_ok_unapplied!=unapplied?EFS_ERR_BUSY:rc;
 }
 static const struct efs_meta_append_ops host_append_ops={
     host_append_prepare,host_resize_decide,host_resize_resolve};
@@ -21658,21 +21692,18 @@ static const struct efs_meta_append_ops host_append_ops={
  * cleanup and batched close (the fenced, session-cleanup and abandon/fence ones keep host_append_ops). A COMMIT
  * answered PROTO with ABORT recorded: a 5 s scan (this member's own or a new leader's) or the finisher decided first.
  * Nothing applied and nothing will: drop the intents and answer STALE, which the REPORT and the append turn into BUSY
- * (the close pass tries again) and run again under a new id. The DECIDE may have been forwarded, so the verdict is read
- * behind a ReadIndex; when that fails, its answer (retried) stands. The record may be reclaimed by then (the read
- * answers STALE): the id can never be decided again, so that is run again too. */
+ * (the close pass tries again) and run again under a new id. The verdict: host_commit_aborted; when its ReadIndex
+ * fails, that answer (retried) stands. */
 static int host_append_rerun_decide(void *user,const struct efs_txid *t,
     const struct efs_txn_parts *parts,int decision)
 {
     struct host_resize_ctx *ctx=user;
     int rc=host_resize_decide(ctx,t,parts,decision);
     if(decision!=EFS_TXN_COMMIT || rc!=EFS_ERR_PROTO)return rc;
-    uint32_t coord=efs_txn_coordinator(t,parts);
-    int seen=host_read_index(ctx->host,efs_raft_shard_group(coord),ctx->hint);
+    int aborted=0;
+    int seen=host_commit_aborted(ctx->host,t,efs_txn_coordinator(t,parts),ctx->hint,&aborted);
     if(seen!=EFS_OK)return seen;
-    int verdict=EFS_TXN_UNDECIDED;
-    seen=efs_txn_decision_get(ctx->host->kv,coord,t,&verdict);
-    if(seen!=EFS_ERR_STALE && (seen!=EFS_OK || verdict!=EFS_TXN_ABORT))return rc;
+    if(!aborted)return rc;
     seen=host_resize_resolve(ctx,t,parts,EFS_TXN_ABORT);
     return seen!=EFS_OK?seen:EFS_ERR_STALE;
 }
@@ -22339,8 +22370,11 @@ static int host_mtime_decide(void *user, const struct efs_txid *t,
     int rc = host_resize_decide(&ctx->base, t, parts, decision);
     /* K205: a resent PREPARE of the other group writes its intent even after recovery recorded ABORT, so this COMMIT
      * meets that verdict. Nothing applied and nothing will: drop the intents and answer STALE (capture again). */
-    if (ctx->once && decision == EFS_TXN_COMMIT && rc == EFS_ERR_PROTO &&
-        host_aborted_busy(ctx->base.host, t, efs_txn_coordinator(t, parts), rc) == EFS_ERR_BUSY) {
+    if (ctx->once && decision == EFS_TXN_COMMIT && rc == EFS_ERR_PROTO) {
+        int aborted = 0;
+        int seen = host_commit_aborted(ctx->base.host, t, efs_txn_coordinator(t, parts), ctx->base.hint, &aborted);
+        if (seen != EFS_OK) return EFS_ERR_BUSY; /* unread: resolve nothing, the sweeper does */
+        if (!aborted) return rc;
         rc = host_resize_resolve(&ctx->base, t, parts, EFS_TXN_ABORT);
         return rc != EFS_OK ? rc : EFS_ERR_STALE;
     }
@@ -28118,7 +28152,8 @@ static int host_wait_refs_each(struct efs_raft_host *h, struct host_idx_ref *ref
     return EFS_OK;
 }
 
-static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *t,
+/* EFS_OK: the ABORT is recorded. Any other: not known recorded (the finisher goes on with it). */
+static int host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *t,
                                 const struct efs_txn_parts *parts, uint32_t coord,
                                 int *hint)
 {
@@ -28131,11 +28166,11 @@ static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *
     if (rc == EFS_ERR_PROTO) {
         /* A twin attempt of this publication id committed it: finish that. */
         host_fin_add(h, t, parts, coord, 0);
-        return;
+        return rc;
     }
     if (rc != EFS_OK) {
         host_fin_add(h, t, parts, coord, HOST_FIN_ABORT);
-        return;
+        return rc;
     }
     host_command_cohort_begin(&cohort, h);
     for (i = 0; i < parts->n && rc == EFS_OK; i++) {
@@ -28151,16 +28186,19 @@ static void host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *
     /* ABORT is decided: RETIRE (and with it the pin) once resolved; else the
      * finisher re-drives the RESOLVEs from the decision. */
     host_fin_add(h, t, parts, coord, rc == EFS_OK);
+    return EFS_OK;
 }
 
 /* PREPARE entries of one set: (HOST_PUB_SET_MAX + 1) commands in
  * EFS_MD_TXN_BATCH_MAX-command entries, per group, plus a cap split. */
 #define HOST_PUB_SET_REFS 16
 
-/* nunits units from u on (host_pub_set_len) as one transaction. */
+/* nunits units from u on (host_pub_set_len) as one transaction. again (K211): the caller may be answered
+ * EFS_ERR_REPORT_ABORTED, in place of BUSY for a refused PREPARE or of STALE for a DECIDE that finds ABORT, when the
+ * ABORT is recorded; nothing of this transaction applied or will. */
 static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_unit *u,
                                 uint32_t nunits, const struct efs_opid *session,
-                                const struct efs_report_pubid *pubid, int *hint)
+                                const struct efs_report_pubid *pubid, int again, int *hint)
 {
     struct efs_txid t;
     struct efs_txn_parts parts;
@@ -28277,8 +28315,8 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
 #if EFS_FAULTS
         /* K209 gate (tests/test_k209_late_prepare.py): while EFS_FAULT_PUB_REPREPARE_FILE names an existing file, the
          * first record's PREPARE is proposed once more after the commit, as an older attempt's late one. One-shot. */
-        const char *again = getenv("EFS_FAULT_PUB_REPREPARE_FILE");
-        if (rc == EFS_OK && u->n && again && unlink(again) == 0) {
+        const char *redo = getenv("EFS_FAULT_PUB_REPREPARE_FILE");
+        if (rc == EFS_OK && u->n && redo && unlink(redo) == 0) {
             struct efs_meta_pub p;
 
             unpack_publication(u->cmd[0], &p, 0, 0, u->group[0]);
@@ -28306,9 +28344,14 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         /* Decided ABORT before this attempt (recovery of an earlier attempt
          * of this publication id) or unknown: settle what this attempt
          * re-staged, and let the client rebuild a new publication. */
+        /* K189: a new id only for an ABORT read behind a ReadIndex (the one wait this adds; no lock or log hold is
+         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice. */
+        int aborted = 0, at = -1;
+        again = again && rc == EFS_ERR_PROTO &&
+                host_commit_aborted(h, &t, ish, &at, &aborted) == EFS_OK && aborted == 1;
         __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
-        host_pub_unit_abort(h, &t, &parts, ish, hint);
-        return EFS_ERR_STALE;
+        (void)host_pub_unit_abort(h, &t, &parts, ish, hint);
+        return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;
     }
 #if EFS_FAULTS
     host_pub_unit_active = 0;
@@ -28325,11 +28368,14 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
      * publication of the inode (a new id after STALE) was BUSY all that
      * time: EIO at its 8 s budget under the D4 plateau load (F1 follow-up,
      * tests/test_pub_unit_forward_abort.py). */
-    if (k || batch.submitted)
-        host_pub_unit_abort(h, &t, &parts, ish, hint);
+    int recorded = (k || batch.submitted) && host_pub_unit_abort(h, &t, &parts, ish, hint) == EFS_OK;
     if (raft_dbg_on() || (rc != EFS_OK && rc != EFS_ERR_BUSY))
         efs_telemetry_log(0, "raft-host: publication unit ino=%llu ci=%u n=%u units=%u rc=%d verdict=%d\n",
                 (unsigned long long)u->ino, u->ci0, stages, nunits, rc, verdict);
+    /* A PREPARE refused by this member's apply is in verdict; one forwarded to the other group's leader comes back as
+     * rc (K211: answered BUSY there, the same id went again and each send that prepared met its own ABORT). */
+    if (again && recorded && (rc != EFS_OK ? rc : verdict) == EFS_ERR_BUSY)
+        return EFS_ERR_REPORT_ABORTED;
     return rc != EFS_OK ? rc : verdict;
 }
 
@@ -28338,23 +28384,32 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
  * weakens progress). *lost counts STALE units; any other error stops the
  * rest. Nothing is published unless go; the list is freed either way. */
 static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit *units,
-                                  int go, const struct efs_opid *session,
+                                  int go, uint32_t count, const struct efs_opid *session,
                                   const struct efs_report_pubid *pubid, uint32_t *lost,
                                   int *hint)
 {
     int rc = EFS_OK;
+    uint32_t staged = 0;
+
+    for (const struct host_pub_unit *w = units; w; w = w->next)
+        staged += w->n;
+    /* K211: a new id for the whole REPORT is safe to ask for only when every one of its `count` records is in a set
+     * (none skipped as published, lost at packing, or published on its own before the sets), and only by the first set. */
+    int again = staged == count;
 
     while (units) {
         struct host_pub_unit *u = units, *x;
         uint32_t nset = host_pub_set_len(u), m;
-        int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, hint)
+        int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, again, hint)
                                      : EFS_OK;
+
+        again = 0;
 
         if (go && rc == EFS_OK && urc == EFS_ERR_STALE && nset > 1) {
             __atomic_fetch_add(&h->obs_pub_set_splits, 1, __ATOMIC_RELAXED);
             urc = EFS_OK;
             for (x = u, m = 0; m < nset && urc == EFS_OK; x = x->next, m++) {
-                int one = host_pub_unit_commit(h, x, 1, session, pubid, hint);
+                int one = host_pub_unit_commit(h, x, 1, session, pubid, 0, hint);
                 if (one == EFS_ERR_STALE)
                     ++*lost;
                 else
@@ -28927,7 +28982,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * cover. A STALE unit is retried by the client like a loser. */
         {
             uint32_t lost = 0;
-            int urc = host_pub_units_publish(h, units, rc == EFS_OK, session, pubid, &lost,
+            int urc = host_pub_units_publish(h, units, rc == EFS_OK, count, session, pubid, &lost,
                                              &hint);
             units = NULL;
             if (lost) {
@@ -29130,6 +29185,7 @@ static int host_report_status_rc(uint8_t status)
     case EFS_INODE_RPC_STALE: return EFS_ERR_STALE;
     case EFS_INODE_RPC_FENCED: return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
+    case EFS_INODE_RPC_REPORT_ABORTED: return EFS_ERR_REPORT_ABORTED;
     default: return EFS_ERR_IO;
     }
 }

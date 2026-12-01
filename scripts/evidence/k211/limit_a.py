@@ -9,16 +9,17 @@ MODE  none    the appender alone (control)
       stream  mount A: 512 KiB pwrite()s past the end back to back, no fsync() until the end (writeback flushes)
       two     mounts A and C each as `sync`, on one file
       four    the same with two such writer threads on each of A and C
+K204_LEADERS=M0,M2 places the leaders of metadata groups 0 and 2 before the mounts.
 PAUSE seconds mount B waits between two appends (0: back to back; off: no appender, the publishers' control).
       Each append is a 64-byte write() + fsync().
 Three servers on loopback. A's k-th block (from 1) is at 256 KiB + k * 4 * its length, so appends never overlap one.
-Prints one RESULT line. Exit 0 unless the run itself broke or bytes whose fsync() returned 0 are wrong.
+Prints one RESULT line (on a build patched by report_ids_hooks.py with the "aborted" answers per REPORT). Exit 0 unless the run itself broke or bytes whose fsync() returned 0 are wrong.
 """
 import collections, itertools, os, re, sys, tempfile, threading, time, traceback
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons  # noqa: E402
-from k33_daemons import Cluster, Mount, SLOW  # noqa: E402
+from k33_daemons import Cluster, Mount, SLOW, place_leaders  # noqa: E402
 k33_daemons.EFSD = Path.cwd() / 'efsd'  # the normal build, not the fault build
 
 KIB = 1024
@@ -68,6 +69,9 @@ try:
         c.start(i, join=None if i == 1 else 1, quota='20G')
     for i in (1, 2, 3):
         c.wait_log(i, r'formed: 3 members', timeout=60)
+    if os.environ.get('K204_LEADERS'):  # "M0,M2": member M0 leads metadata group 0, M2 group 2
+        for g, to in zip((0, 2), map(int, os.environ['K204_LEADERS'].split(','))):
+            place_leaders(c, to, groups=(g,))
     a, b, other = mounts = [Mount(c, i, f'mnt{i}', env=env) for i in (1, 2, 3)]
     (a.path / 'f').write_bytes(b'o' * BASE)
     stop = threading.Event()
@@ -158,13 +162,22 @@ try:
     wrong = sum(data[BASE + k * 4 * size:BASE + k * 4 * size + size] != block(k) for k in pub['good'])
     fails = [len(re.findall(r'report-no-progress|report-sync-fail', m.text())) for m in mounts[:3]]
 
+    aborted = [x for i in (1, 2, 3) for x in re.findall(r'report-receipt (\S+) ino=\d+ .* rc=-35 ', c.log(i))]
+
+    per_report = 'not logged (build without report_ids_hooks.py)'
+    if b'k211-report-ids' in (Path.cwd() / 'efs-fuse').read_bytes():
+        seen_n = [[int(x) for x in re.findall(r'k211-report-ids n=(\d+)', m.text())] for m in mounts[:3]]
+        per_report = (f'A/B/C REPORTs with one or more {[n.count(1) for n in seen_n]}, answers '
+                      f'{[len(n) for n in seen_n]}, most in one REPORT {[max(n, default=0) for n in seen_n]}')
+
     def calls(counter):
         return ' '.join(f'{"ok" if not e else "errno " + str(e)}:{n}' for e, n in sorted(counter.items())) or 'none'
     print(f'RESULT {mode} pause={pause} {secs} s | B write() {calls(app["write"])}, p50/p99/max {spread(app["wlat"])}; '
           f'B fsync() {calls(app["fsync"])}, {spread(app["slat"])}; longest B span without a durable append '
           f'{app["gap"]:.1f} s | publisher pwrite() {calls(pub["pwrite"])}; fsync() {calls(pub["fsync"])}, '
           f'{spread(pub["lat"])} | records durable {len(app["good"])}, missing or doubled {len(lost)} {lost[:5]}; blocks durable '
-          f'{len(pub["good"])}, wrong {wrong} | mount flush-failure lines A/B/C {fails}', flush=True)
+          f'{len(pub["good"])}, wrong {wrong} | mount flush-failure lines A/B/C {fails} | aborted ids '
+          f'{len(set(aborted))} | aborted per REPORT: {per_report}', flush=True)
     assert not lost and not wrong
 except BaseException:
     traceback.print_exc()
