@@ -2,7 +2,7 @@
 # one diagnostic line where dcache_cut_at_lost acts, to count whether it ever acts there.
 R=/tmp/efs-k217; L=$R/logs; D=$HOME/efs-deps/libfuse
 export EFS_FUSE_PREFIX=$D PKG_CONFIG_PATH=$D/lib64/pkgconfig LD_LIBRARY_PATH=$D/lib64
-rm -rf $R/head-i; cp -a $R/head $R/head-i
+cp -a $R/head $R/head-i
 python3 - $R/head-i/src/client/write.c <<'PY'
 import sys
 p=sys.argv[1]; s=open(p).read()
