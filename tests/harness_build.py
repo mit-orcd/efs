@@ -98,16 +98,20 @@ def cached_build(cache, path, source, command, linked):
                                             digest(source), command, linked, env))
     directory.mkdir(exist_ok=True)
     generated = directory / path.name
-    with (directory / 'lock').open('a') as lock:
+    with (directory / 'source.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not generated.exists() or generated.read_bytes() != source:
             with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
                 out.write(source)
             os.replace(out.name, generated)
-        sources = [str(generated), *linked]
-        tools = compiler_tools(command + sources)
-        dependencies = dependency_key(command, sources)
-        key = identity((tools, dependencies))
+    sources = [str(generated), *linked]
+    # Discovery reads the immutable generated source and can overlap across
+    # callers. Serialize only build/publication of the same exact artifact.
+    tools = compiler_tools(command + sources)
+    dependencies = dependency_key(command, sources)
+    key = identity((tools, dependencies))
+    with (directory / (key + '.lock')).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         artifact = directory / key
         exe = artifact / path.stem
         checksum = artifact / 'sha256'
