@@ -4113,7 +4113,7 @@ Tree by `git archive` or a diff applied to it with checksums compared; `make -j1
 | C | 82 of the 222 `test-long` commands (mounted; the two lists are with the logs), 4 at a time, binds confined to ports 19000 to 19199 by a preload | the commands as in the `Makefile` | 82 of 82 pass; two only in a second run, one at a time: `test_k168_hint_down.py` found no consecutive free ports at the end of the range, `test_shutdown_stuck_worker.py` had a daemon's port in use |
 | D | Build, units | `make -j16` in a fresh tree; the commands of `make -n test` | no warning in `src/client`; all 806 commands exit 0 (the same 776 tests; 134 s) |
 | D | `test_w155_report_resolve.py`, on the Mac, plain and `EFS_SANITIZE=1`; its negative control `W155_RESOLVE_MS=0` | | PASS, PASS; the control fails. Four mutants of the line killed |
-| D | The 67 Mac harnesses that read `inode_rpc.c` | | 60 pass, 1 mounted not run there, 6 fail with and without the line (no built library on the Mac) |
+| D | The 67 Mac harnesses that read `inode_rpc.c` | | 60 pass, 1 mounted not run there, 6 fail with and without the line (the two looked at need the library, not built on the Mac) |
 | D | Mounted | `test_k122_late_report.py` (plain, `two`), `test_k188_held_append.py` (`rewrite`, `cut`, the six modes), `test_k38_shared_chunk_pressure.py`, `test_k152_double_stale.py` | 7 of 7 pass |
 | D | Mounted kill and control | `interrupt_mounted.py` `down fsync osync`, `signal fsync osync` | kill: 0.36 / 30.36 and 28.00 / 28.01; control calls return in full (`fsync()` 6.83 s once, see below) |
 
