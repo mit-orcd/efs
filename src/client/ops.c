@@ -2157,6 +2157,15 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
     }
     efs_client_lock_dirs2(ino, new_parent);
     pthread_mutex_lock(&g_client.idx_mu);
+    /* K231: a renamed-over file leaves a ghost row for descriptors still open on it; one that nobody has open is
+     * reclaimed below, an open one at its last close. */
+    efs_ino_t victim = 0;
+    {
+        struct efs_inode vi;
+        if (efs_export_lookup(&g_client.export, new_parent, new_name, &vi) == 0 && vi.ino != ino &&
+            !efs_mode_is_dir(vi.mode))
+            victim = vi.ino;
+    }
     if (efs_export_rename_at(&g_client.export, old_parent, old_name,
                              new_parent, new_name) != EFS_OK &&
         efs_export_rename(&g_client.export, ino, new_parent, new_name) != EFS_OK &&
@@ -2175,6 +2184,8 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
      * mtime over another mount's change. Existing marks stay. */
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dirs2(ino, new_parent);
+    if (victim)
+        efs_client_stage_evict_ino(victim);
     /* Both parent times changed on the server. Refresh their cached attrs
      * before the directory LOOKUP shortcut can return the pre-rename row.
      * Failure cannot undo the committed rename or turn it into a failure. */

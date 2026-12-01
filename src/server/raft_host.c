@@ -16941,7 +16941,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS) {
             struct host_view authority;host_view_get(&h->gv,group,&authority);
             if(!host_hosts(h,group) || !authority.has || authority.role!=EFS_RAFT_LEADER) {
-                hint=authority.has && authority.leader!=h->raft_id?authority.leader:-1;
+                /* K204: a retired replica's leader is frozen at formation; a preferred member skips host_pick_peer's heartbeat check. */
+                hint=authority.has && !host_group_retired(h,group) && authority.leader!=h->raft_id?authority.leader:-1;
                 if(host_serving_forward) {
                     out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=hint;return;
                 }
