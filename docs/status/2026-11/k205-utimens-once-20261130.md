@@ -366,14 +366,17 @@ reaches it, so no row is proposed.
   to the image (`kv_snap.c:765` deletes the others). The comment at `init.c:50-53` (from `42501c7fe`) also names a
   rewind after `unlink()`; no `unlink()` path writes that row now. Left: a damaged row, a raw request (L22), or a
   member whose stored shard already differs from the others (not proved impossible).
-* **If it happened.** Only the cross-group `mkdir()` would put it in the log (`raft_host.c:21291`). The apply writes
+* **If it happened.** The cross-group `mkdir()` reaches the apply without a lookup first (`raft_host.c:21291`); the
+  other creates only if the leader's number does not hold at apply (below). The apply writes
   nothing and does not move the applied index (`raft_host.c:3974`, `raft.c:643-647`). It does **not** mark the group
   incompatible (`raft_host.c:4013` lists `UNSUPPORTED`, `TXN_FULL`, `TXN_VALUE`); the entry is retried on later Raft
   traffic and fails the same way on every member holding the same rows. The call's wait for the apply ends `BUSY` within
   2 s (`raft_host.c:107`), as would any wait for a later index of that group; `mkdir()` does not get `ENOSPC`. No log
   line was found on this path, and the errno the mount reports after its retries was not traced.
-* The other creates look the number up on the leader first (`raft_host.c:20000`, `:22982`, `:23343`) and fail before
-  the log. The mount maps `NOMEM` to `ENOMEM` (`efs_fuse/namespace.c:422`); whether the reply carries `NOMEM` that far
+* The other creates look the number up on the leader first (`raft_host.c:20000`, `:22982`, `:23343`) and, when the
+  leader's own rows give none, fail before the log. A file `create()` or one-group `mkdir()` entry carries that number;
+  on a member where it is below the stored next number or in use, the apply searches again (`create.c:219`, `:636`,
+  `init.c:135`) and can answer `NOMEM` on that member alone. The mount maps `NOMEM` to `ENOMEM` (`efs_fuse/namespace.c:422`); whether the reply carries `NOMEM` that far
   was not traced.
 
 ### Checks
