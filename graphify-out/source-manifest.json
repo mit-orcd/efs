@@ -882,7 +882,9 @@
     "scripts/evidence/k220/run_leader.sh": 1,
     "scripts/evidence/k220/summarize_leader.py": 2,
     "scripts/evidence/k223/chain.sh": 2,
-    "scripts/evidence/k223/mutants.py": 1,
+    "scripts/evidence/k223/followups.sh": 2,
+    "scripts/evidence/k223/mutants.py": 2,
+    "scripts/evidence/k223/rdma-stop.sh": 2,
     "scripts/evidence/k29/k29_append_entry_count.py": 1,
     "scripts/evidence/k32/k32_load_check.sh": 1,
     "scripts/evidence/k33/addition_under_load.py": 5,
@@ -3802,7 +3804,9 @@
     "scripts/evidence/k220/run_leader.sh": "ea7f7bb30ef4f3f2fb8ef5cc6b7b1197f486a9a04c298e0cd0835b22ab953b77",
     "scripts/evidence/k220/summarize_leader.py": "ea274de583902e0b185d1c3dfebd39dcce6b4a34e580b61b7833fecf6280805a",
     "scripts/evidence/k223/chain.sh": "08d7ab8564d533bc51a2876df0baea8e2f43709117e13f87b6c7c6035248f3cc",
-    "scripts/evidence/k223/mutants.py": "619166e1af79dd094f472562eb94b8350cad85eb1970c12accc26d8dc82145d2",
+    "scripts/evidence/k223/followups.sh": "09751dc267e46d8f3db27489976d3c0e549cbf01d5f1f199786206c34095998e",
+    "scripts/evidence/k223/mutants.py": "3e0e4ba6d6c59276058068b87a64a38ea84bc3f9e32cb78f3d5c9bd6b6ae1067",
+    "scripts/evidence/k223/rdma-stop.sh": "c1fcaac1615d0ba19f3975a7520bd04cc00c7ec026094ef0d290f3a0b506df73",
     "scripts/evidence/k29/k29_append_entry_count.py": "e29d0affb0892593ae8075c4aaeaad627ae0b132f2684ca6e9890564eee06387",
     "scripts/evidence/k32/k32_load_check.sh": "54401b9c66bfacba88ab6ce16fa37456428783b3b8c56a74752fd798c5092cd5",
     "scripts/evidence/k33/addition_under_load.py": "af0b1dcf6890ea1fae8393e8bcee2a7a083af46cc969fd86b3d67a8316f19342",
@@ -4520,7 +4524,7 @@
     "src/server/member_store.h": "5c9a44e68077fdd62e599aa0330969796c42abef86b866e1463a0d5632b8a0e1",
     "src/server/not_running_reply.h": "d8f642c96d9a0aac14f57206a9ada00c50b2e0562e647d3b8b0785029da49e8a",
     "src/server/packer.c": "19c90bc398053bb1078c718826ee6ab546f47e5277df8bbb62a9a9e5e0dac140",
-    "src/server/peer_pool.c": "30745760e7ae1cff7d6ddd22acac6a4942724962a70bf2015a7c2704ef0ddbbd",
+    "src/server/peer_pool.c": "efe52a933e2c9a008f085175efa8b450fda5020bacbfc3fbf492bb0d567fffa5",
     "src/server/publication_session_fast.h": "a6d6c630919f888157eaf96725e1852297bd67aec2574cdf024687b3e9687fd8",
     "src/server/put_fence.c": "619e47d33624dc06f61cc10f1d926f7b38a25686af3f73468cccd610d3bcc488",
     "src/server/put_orphan.c": "1ddf13e74f5d8123f2738aa94cfbcc6f7bb3c33afae688b5f8909ca7e55120ab",
@@ -5416,7 +5420,7 @@
     "tests/test_packed_segment.c": "a82fb09e0e41a783b721180e480c30bd6459b2a98741086516f9814afa9c921a",
     "tests/test_partial_uncond.py": "351f69cda78426ba4568ab6fa03addd424c86b1671256c9ac8c81c477a090d78",
     "tests/test_partition_fence_verdict.py": "3a263fff2294f57ae3fbb6684dc8e04b458be01a9fe7aec045accfa6bd16b074",
-    "tests/test_peer_pool_deadline.py": "ca0f02f270f806d5df06ffbfa20eb45fc7934fb19ec603482a535d8899d37b65",
+    "tests/test_peer_pool_deadline.py": "768c42bd22f0b9f13a36a1d4d5cdb6358f377f79736986fef6983783e005538b",
     "tests/test_pending_create_cleanup.py": "82ba86ab89fdad21401d4c2aa1019e0747ac6983a29afe4c658d594a08b17b37",
     "tests/test_pending_create_command.py": "7f5b60fc4a926f5170420f64f912b5a2bc1771b22709d755fcadb1e6b7970848",
     "tests/test_permission_groups.py": "8e742dda5109ea3c2f4087e8d10a61dfbb474199c9c9e5cf33f2c597f4261126",
@@ -5807,11 +5811,11 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4641,
+    "calls": 4642,
     "rationale_for": 1
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "7519dbdbad1f2b415c2ddde331ac51624df516df"
+  "source_commit": "225c10fd878131f24cf7633405afe39ba28eb7c1"
 }
