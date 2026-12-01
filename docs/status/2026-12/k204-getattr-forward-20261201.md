@@ -3,9 +3,9 @@
 Row: [K204](../k/K204.md). Facts page of the case recorded in
 [section 2 of the Nov 30 halted-member page](../2026-11/k106-k202-k205-halted-member-calls-20261130.md). Release gate:
 NOTRUN (no change under `src/`).
-**Verdict: reproduced on devel, 1 of 20; not reproduced on the tree with the 2 s dial bound, 0 of 20, which is not
-evidence that the bound ends it (the wait is not a dial). `ftruncate()` returned -1 `EBUSY` after 8.00 s; POSIX has no
-`EBUSY` for it, the file was not changed by that call. The wait is a forward to the stopped member that ends at the
+**Verdict: FAIL, still open after the dial bound. `ftruncate()` returned -1 `EBUSY` after 8.00 s in 1 of 20 runs on
+devel `9305a129f` and in 2 of 100 on devel `8b6744d0a`, which carries K106's 2 s dial bound. POSIX has no `EBUSY` for
+`ftruncate()`; the file was not changed by those calls. The wait is a forward to the stopped member that ends at the
 forwarding member's heartbeat mark, 1.2 s after the mount's budget.**
 
 ## In operator terms
@@ -43,15 +43,26 @@ The second call, 20 s after the stop, is in the result files and was not tabulat
 the same time on disjoint ports. `7f5906392` and K106's later head `5a9a0caf2` have the same `src/` (the commits between
 are documents and scripts).
 
-## What this says about the dial bound
+## The dial bound does not end it (devel `8b6744d0a`, 100 runs)
 
-The wait above is a forward on an existing connection to a member that does not answer. It ends at the heartbeat mark,
-not at a connect bound, so the 2 s dial bound does not touch it; 0 of 20 on that tree is chance at a rate of 1 in 20 (the
-two counts do not differ). It is the same detection wait as the `fsync()` page, here against the mount's 8 s: for
-`ftruncate()` the mark (about 10.2 s after the stop) is later than the budget (9 s after the stop), so the mount gives
-up first and the application sees `EBUSY`. A fix would not shorten detection: it would make the forwarding member answer
-the mount inside the mount's remaining budget (a retriable refusal by the budget instead of waiting for the mark), which
-changes the forward path owned by K205; not built here.
+Run 53, the 6:O2 cell only, 100 runs, devel `8b6744d0a` (K106's bound landed in it; efsd
+`679a5c9122fb723460360611bab42cf478d6d7457e81655e94b3480a2ae5e2b4`, efs-fuse
+`5c04ec45a68b17baacf2f67ec5ccee038a5b5da5dd265e0cfd46526c8aa630d2`): min 6.05, median 6.06, 9th decile 6.06, max 8.00 s;
+`EBUSY` after 7.9999 and 8.0009 s in `tcp-6-O2-47` and `tcp-6-O2-52`, the same trace as above in both: the mount's
+`GETATTR` (type 47) to running member 1, `retry-stop reason=deadline elapsed_ms=8000`, and member 1's log
+`forward-any rpc=47 ms=9199 rc=-1` and `forward-cut rpc=47 why=mark` at +10.2 s (9.196 s and the same in the other). So
+the earlier 0 of 20 on the bound tree was chance; the wait is a receive on an open connection, which no connect bound
+touches.
+
+## What is left to fix
+
+`ftruncate()` must return 0 (POSIX), not `EBUSY`. The forwarding member's wait (`host_inode_forward`, the receive in
+`src/server/raft_host.c`) is cut only by its own heartbeat mark of the peer, about 10.2 s after the stop; the mount
+stops at 9 s after the stop (1 s + 8 s). The mount's own cut for a silent peer is 1 s of silence plus a 5 s exchange
+bound (the 6.05 s of the other runs), but it cannot apply it to member 1, which is alive and has answered nothing yet.
+Next piece, K205's forward path (not built here, not mine): cut the forwarded wait by the same silence and exchange bounds
+the mount uses, or carry the request's remaining budget, so member 1 answers a retriable refusal before the mount's 8 s
+and the mount repeats on a running member; then 100 runs of this cell as the acceptance (today 2 of 100).
 
 ## Method
 
@@ -64,9 +75,9 @@ Binaries: base efsd `6a2ccf3dd1698a6ae57a4a2fa79746fb316f8d14e11c607d6158be98009
 `29aa326181ad29d8ad33db985f45a391969be8e5407689c21ead749f2b405df0`. Per tree:
 `EFS_PUT_TICKET_DBG=1 EFS_K205_ALL_FORWARD=1 sh scripts/evidence/halted-member/run_halted.sh TREE OUT 20 "tcp:6:O2 tcp:6:I2 tcp:6:N2" ftruncate`,
 then `python3 scripts/evidence/halted-member/ftruncate_dist.py OUT`. Raw logs outside Git: fcstor011
-`~/efs-artifacts/k204-f2b-20261201/` (`SHA256SUMS` sha256 `bf993aa414c070743f97b9e24f1e1d120830b08dcd146d03438a04f512f347fc`); run tree deleted.
+`~/efs-artifacts/k204-f2b-20261201/` (run 53: `~/efs-artifacts/k204-f2c-20261201/`, `SHA256SUMS` sha256 `f09fb17a64e7667967d3f1c6f91b5c0bc9900fcc9f0c6ed550d9124d96958f06`) (`SHA256SUMS` sha256 `bf993aa414c070743f97b9e24f1e1d120830b08dcd146d03438a04f512f347fc`); run tree deleted.
 
 ## Limits
 
-TCP, one host, six members, `SIGSTOP`. 20 runs per cell: the 1 in 20 is a rate with wide bounds; whether the bound
-changes it is not shown. Only the first call after the stop was timed against the 8 s. RDMA not run.
+TCP, one host, six members, `SIGSTOP`. 20 runs per cell in the first table (1 in 20); 100 runs of one cell for the rate with
+the bound (2 in 100). Only the first call after the stop was timed against the 8 s. RDMA not run.
