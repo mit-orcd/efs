@@ -19,9 +19,11 @@ it is resumed after the call has returned. Both calls are one process on one mou
 POSIX allows `fsync()` to fail when the data cannot be made durable. Here two of the group's three members were up the
 whole time and a new leader was elected in under a second.
 
-`fsync()` still takes 6.6 to 7.3 s (TCP; 6.63 to 6.87 s on RDMA) while the member stays stopped. That is the data
-path: the fragment `PUT` to the stopped member is waited for before the chunk is marked degraded (`fsync-split
-flush_ms` is the whole call, then `2 of 3 durable; marked degraded`). Not changed here.
+`fsync()` still takes 6.6 to 7.3 s (TCP; 6.63 to 6.87 s on RDMA) while the member stays stopped. It waits for that
+member's reply to the data `COMMIT` before it marks the chunk degraded: `commit_group_wait`
+(`src/client/data_commit.c`, under `stripe_prove`) waits for every `COMMIT`, ended here by `node-waiter-cut` (then
+`2 of 3 durable; marked degraded`). Seen with `pstack` of `efs-fuse` 1.5 and 3 s into the call, one run of the combined
+tree below. An earlier version of this page named the fragment `PUT`; that was wrong. Not changed here.
 
 ## What changed
 
@@ -169,6 +171,16 @@ On the merged head `965db23f9`, `intel1`:
   was negative and the mount resolved no report. Held copies: `NOT_PRIMARY` 5, `BUSY` 1, `STALE` 6. `efsd`
   `c30eedd30793b331…`, `efs-fuse` `ef1a33aa2fcd058d…`, `efs-mgmt` `d3b6e38bc2cf0eda…`.
 
+The line that shows a run took the resend is `raft-host: forward-cut cmd=41`: only `host_remote_cmd_resend` prints
+it, just before it sends again. Each forced run counted on the merged and combined trees has one.
+
+Combined with `claude/k205-cleanup-starve` `af0395855`, which also changes `raft_host.c` (tree `8398c8f2e`), `intel1`:
+build; 33 unit runs, the stack-frame test among them; `gen_settings --check`; TSan 5 and ASan+UBSan 7 entries; the
+forced report series 12 of 12 `fsync()` 0 in 6.63 to 7.17 s (the resend came to the forwarder in 4); the cleanup
+branch's forced order once (`cleanup_starve.py`: first fence exit 1 after 20.1 s, the other mount's `O_APPEND`
+`write()` on the second file 4096 at once). This branch merged with wave 215's tree `d250979af` builds and passes the
+stack-frame test and three more unit scripts.
+
 On the Mac, on the merged head: `make docs-check`, `gen_settings --check`, `test_sanitizer_run.py`,
 `test_code_graph.py` (15) PASS.
 
@@ -219,4 +231,5 @@ tests/test_txn_batch_apply.py`, `python3 tests/test_report_log_coverage.py`, and
 scripts/evidence/k205/mutants_report.py`.
 
 Raw logs are outside Git under `/Users/mike/efs-artifacts/k205-20261129/report/` with `SHA256SUMS` (the merged
-head: `forced-merged-head-965db23f9.tar.gz`).
+head: `forced-merged-head-965db23f9.tar.gz`; the combined tree: `combined-8398c8f2e.tar.gz`; the stacks:
+`fsync-wait-stacks-8398c8f2e.tar.gz`).
