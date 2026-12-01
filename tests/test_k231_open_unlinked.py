@@ -4,16 +4,16 @@ last close(): write() returns its count (past the old end too), fsync(fd) 0, fst
 read back is exact, close() 0, and the mount's other files are not held up by it (the member refused every REPORT that
 carried the file's chunk records without a size record: EIO at close() of its descriptors and at the next create).
 
-Usage: test_k231_open_unlinked.py [rename|unlink|driver|hardlink|hardlink-other|hardlink-driver]
-  rename / unlink   one mount, three loopback members: open f, write 4 KiB, another thread renames a file over f (or
-                    unlink()s it), then through the old descriptor write 4 KiB at offset 6000 (past the old end, inside
-                    the next chunk of 4 KiB blocks), fsync, fstat, read back, close; the mount's log must name no
-                    refused REPORT (`efs_rc=-5`)
-  hardlink          the victim has two links a and b: with a descriptor open on the name a file is renamed over (a, then b)
-                    or, for hardlink-other, on the other link (b while a is renamed over, then a while b is): the other
-                    link keeps the data, fstat(fd).st_nlink is 1, a write past the end through the descriptor, fsync() 0
-                    and a read of the other name give the exact bytes, close() 0; hardlink-other also unlink()s one of two
-                    links and expects st_nlink 1 on the other
+Usage: test_k231_open_unlinked.py [cases|driver|hardlink-driver]
+  cases             one cluster start and one mount, four cases in turn (each failure names its case):
+                    rename / unlink: open f, write 4 KiB, another thread renames a file over f (or unlink()s it), then
+                    through the old descriptor write 4 KiB at offset 6000 (past the old end, inside the next chunk of 4 KiB
+                    blocks), fsync, fstat, read back, close; the mount's log must name no refused REPORT (`efs_rc=-5`).
+                    hardlink: the victim has two links a and b; a descriptor is open on the name a file is renamed over
+                    (a, then b); hardlink-other: on the other link (b while a is renamed over, then a while b is). The
+                    other link keeps the data, fstat(fd).st_nlink is 1, 64 KiB written past the old end through the
+                    descriptor, fsync() 0 and a read of the other name give the exact bytes, close() 0; hardlink-other
+                    also unlink()s one of two links and expects st_nlink 1 on the other
   hardlink-driver   scripts/evidence/k231/rename_open.py link one, 1 round: A writes 64 KiB through the other link while B
                     renames over the first name 100 times; no failed call, st_size 65536, exact read-back
   driver            scripts/evidence/k126/rename_open.py same with writes (100 renames, rdonly,wronly,trunc,creat): exit 0,
@@ -26,7 +26,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-mode = sys.argv[1] if len(sys.argv) > 1 else 'rename'
+mode = sys.argv[1] if len(sys.argv) > 1 else 'cases'
 
 
 def driver():
@@ -45,7 +45,67 @@ def driver():
     print('K231 driver: PASS')
 
 
-def direct():
+def case_rename_unlink(d, kind):
+    for rnd in range(int(os.environ.get('K231_ROUNDS', '10'))):
+        f, other = d / 'f', d / 'other'
+        f.write_bytes(b'o' * 100)
+        fd = os.open(f, os.O_RDWR)
+        first, second = bytes([65 + rnd % 26]) * 4096, bytes([97 + rnd % 26]) * 4096
+        assert os.pwrite(fd, first, 0) == 4096
+        if kind == 'rename':
+            other.write_bytes(b'n' * 10)
+            t = threading.Thread(target=os.rename, args=(other, f))
+        else:
+            t = threading.Thread(target=os.unlink, args=(f,))
+        t.start()
+        t.join()
+        assert os.pwrite(fd, second, 6000) == 4096  # past the old end of what was written
+        os.fsync(fd)
+        assert os.fstat(fd).st_size == 6000 + 4096
+        got = os.pread(fd, 6000 + 4096, 0)
+        assert got == first + b'\0' * (6000 - 4096) + second, 'read back differs'
+        os.close(fd)  # close() 0
+        (d / 'g').write_bytes(b'x' * 64)  # an unrelated create beside it must not fail
+        os.unlink(d / 'g')
+        if kind == 'rename':
+            os.unlink(f)
+
+
+def case_hardlink(d, other_held):
+    # (the name the descriptor holds, the name renamed over)
+    for held, victim in ((('b', 'a'), ('a', 'b')) if other_held else (('a', 'a'), ('b', 'b'))):
+        for p in ('a', 'b', 'o'):
+            (d / p).unlink(missing_ok=True)
+        (d / 'a').write_bytes(b'x' * 4096)
+        os.link(d / 'a', d / 'b')
+        fd = os.open(d / held, os.O_RDWR)
+        blk = [('%04d' % j).encode() * 256 for j in range(64)]  # 64 blocks of 1 KiB: the first four inside the old size
+        for j in range(8):
+            assert os.pwrite(fd, blk[j], j * 1024) == 1024
+        (d / 'o').write_bytes(b'n' * 10)
+        os.rename(d / 'o', d / victim)  # the victim keeps its other link
+        assert os.fstat(fd).st_nlink == 1, os.fstat(fd).st_nlink
+        for j in range(8, 64):  # past the old end
+            assert os.pwrite(fd, blk[j], j * 1024) == 1024
+        os.fsync(fd)
+        assert os.fstat(fd).st_size == 65536, os.fstat(fd).st_size
+        want = b''.join(blk)
+        assert os.pread(fd, 65536, 0) == want
+        os.close(fd)
+        other = 'b' if victim == 'a' else 'a'  # the surviving name of the old file
+        assert (d / other).read_bytes() == want, 'the other link lost the data'
+        assert os.stat(d / other).st_nlink == 1
+        assert (d / victim).read_bytes() == b'n' * 10
+    if other_held:  # unlink() of one of two links leaves the other with st_nlink 1 (no double decrement)
+        for p in ('a', 'b'):
+            (d / p).unlink(missing_ok=True)
+        (d / 'a').write_bytes(b'u' * 10)
+        os.link(d / 'a', d / 'b')
+        os.unlink(d / 'a')
+        assert os.stat(d / 'b').st_nlink == 1, os.stat(d / 'b').st_nlink
+
+
+def cases():
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE')
         return
@@ -59,34 +119,18 @@ def direct():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 3, groups=(0, 2), timeout=30)
         a = k.Mount(c, 1, 'mntA')
-        d = a.path / 'd'
-        d.mkdir()
-        for rnd in range(int(os.environ.get('K231_ROUNDS', '10'))):
-            f, other = d / 'f', d / 'other'
-            f.write_bytes(b'o' * 100)
-            fd = os.open(f, os.O_RDWR)
-            first, second = bytes([65 + rnd % 26]) * 4096, bytes([97 + rnd % 26]) * 4096
-            assert os.pwrite(fd, first, 0) == 4096
-            if mode == 'rename':
-                other.write_bytes(b'n' * 10)
-                t = threading.Thread(target=os.rename, args=(other, f))
-            else:
-                t = threading.Thread(target=os.unlink, args=(f,))
-            t.start()
-            t.join()
-            assert os.pwrite(fd, second, 6000) == 4096  # past the old end of what was written
-            os.fsync(fd)
-            assert os.fstat(fd).st_size == 6000 + 4096
-            got = os.pread(fd, 6000 + 4096, 0)
-            assert got == first + b'\0' * (6000 - 4096) + second, 'read back differs'
-            os.close(fd)  # close() 0
-            (d / 'g').write_bytes(b'x' * 64)  # an unrelated create beside it must not fail
-            os.unlink(d / 'g')
-            if mode == 'rename':
-                os.unlink(f)
-        bad = [x for x in a.logp.read_text(errors='replace').splitlines() if 'efs_rc=-5' in x or 'report-sync-fail' in x]
-        assert not bad, bad[:3]
-        print('K231 %s: PASS' % mode)
+        for name, fn, arg in (('rename', case_rename_unlink, 'rename'), ('unlink', case_rename_unlink, 'unlink'),
+                              ('hardlink', case_hardlink, False), ('hardlink-other', case_hardlink, True)):
+            d = a.path / name
+            d.mkdir()
+            try:
+                fn(d, arg)
+                bad = [x for x in a.logp.read_text(errors='replace').splitlines()
+                       if 'efs_rc=-5' in x or 'report-sync-fail' in x]
+                assert not bad, bad[:3]
+            except (AssertionError, OSError) as e:
+                raise AssertionError('K231 case %s: %r' % (name, e)) from e
+            print('K231 case %s: PASS' % name)
     finally:
         c.stop_all()
         subprocess.run(['rm', '-rf', str(work)])
@@ -109,60 +153,4 @@ def hardlink_driver():
     print('K231 hardlink-driver: PASS')
 
 
-def hardlink():
-    other_held = mode == 'hardlink-other'
-    if not k.fuse_ok():
-        print('NOTRUN: needs FUSE')
-        return
-    work = Path(tempfile.mkdtemp(prefix='efs-k231h-', dir=os.environ.get('TMPDIR')))
-    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env.update(EFS_TRANSPORT='tcp')
-    c = k.Cluster(work, 'c', (1, 2, 3), env)
-    try:
-        for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1)
-        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        k.place_leaders(c, 3, groups=(0, 2), timeout=30)
-        a = k.Mount(c, 1, 'mntA')
-        d = a.path / 'd'
-        d.mkdir()
-        # (the name the descriptor holds, the name renamed over)
-        for held, victim in ((('b', 'a'), ('a', 'b')) if other_held else (('a', 'a'), ('b', 'b'))):
-            for p in ('a', 'b', 'o'):
-                (d / p).unlink(missing_ok=True)
-            (d / 'a').write_bytes(b'x' * 4096)
-            os.link(d / 'a', d / 'b')
-            fd = os.open(d / held, os.O_RDWR)
-            blk = [('%04d' % j).encode() * 256 for j in range(64)]  # 64 blocks of 1 KiB: the first four inside the old size
-            for j in range(8):
-                assert os.pwrite(fd, blk[j], j * 1024) == 1024
-            (d / 'o').write_bytes(b'n' * 10)
-            os.rename(d / 'o', d / victim)  # the victim keeps its other link
-            assert os.fstat(fd).st_nlink == 1, os.fstat(fd).st_nlink
-            for j in range(8, 64):  # past the old end
-                assert os.pwrite(fd, blk[j], j * 1024) == 1024
-            os.fsync(fd)
-            assert os.fstat(fd).st_size == 65536, os.fstat(fd).st_size
-            want = b''.join(blk)
-            assert os.pread(fd, 65536, 0) == want
-            os.close(fd)
-            other = 'b' if victim == 'a' else 'a'  # the surviving name of the old file
-            assert (d / other).read_bytes() == want, 'the other link lost the data'
-            assert os.stat(d / other).st_nlink == 1
-            assert (d / victim).read_bytes() == b'n' * 10
-        if other_held:  # unlink() of one of two links leaves the other with st_nlink 1 (no double decrement)
-            for p in ('a', 'b'):
-                (d / p).unlink(missing_ok=True)
-            (d / 'a').write_bytes(b'u' * 10)
-            os.link(d / 'a', d / 'b')
-            os.unlink(d / 'a')
-            assert os.stat(d / 'b').st_nlink == 1, os.stat(d / 'b').st_nlink
-        bad = [x for x in a.logp.read_text(errors='replace').splitlines() if 'efs_rc=-5' in x or 'report-sync-fail' in x]
-        assert not bad, bad[:3]
-        print('K231 %s: PASS' % mode)
-    finally:
-        c.stop_all()
-        subprocess.run(['rm', '-rf', str(work)])
-
-
-{'driver': driver, 'rename': direct, 'unlink': direct, 'hardlink': hardlink, 'hardlink-other': hardlink, 'hardlink-driver': hardlink_driver}[mode]()
+{'driver': driver, 'cases': cases, 'hardlink-driver': hardlink_driver}[mode]()
