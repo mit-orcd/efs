@@ -9,12 +9,17 @@ short table for it):
   K224_CREATE (8) threads on A create K224_NEW (800) empty files and K224_LOOK (8) threads on B open each as soon as it
   exists and keep it open, which takes the directory past rows 257 and 513 during the truncates (two reallocations of
   the list per round, as the measurement build prints them).
+K224_DIRTY=N (default 0, off): B also keeps N small files of its own open and written but not synced (a new directory
+per round), and one thread on B keeps writing 16 bytes to each in turn, so that the client's whole-set REPORT snapshot,
+which the flush thread runs after every 4,096 metadata changes, has dirty files to read beside the truncates.
 After a round every descriptor is closed. A round is DIED when B's log has `fatal SIG` or its process has ended; B is then
 mounted again. K224_CPUS=0,1 confines mount B's process to those CPUs (more preemption inside the client).
 EFS_EVIDENCE_PORTS=lo-hi is required; stores are deleted with EFS_RUN_RM. Linux, FUSE. result.json and logs in <out>.
 
 python3 witness.py patch <copy of a tree>: for a measurement build only, one stderr line each time a mount reallocates a
 directory's slab list (the free that K224 is about); rounds then report how often B did, and how often the list moved.
+python3 witness.py patch-report <copy of a tree>: for a measurement build only, one stderr line (`k224-wholeset inos=
+chunks=`) each time a mount takes a whole-set REPORT snapshot; rounds then report how many, and the largest.
 """
 import errno, json, os, queue, re, sys, threading, time
 from pathlib import Path
@@ -25,7 +30,8 @@ import window as w  # noqa: E402  cluster() and finish()
 OLD, NEW = int(os.environ.get('K224_OLD', '200')), int(os.environ.get('K224_NEW', '800'))
 TRUNC, LOOK, CREATE = (int(os.environ.get(n, d)) for n, d in
                        (('K224_TRUNC', '16'), ('K224_LOOK', '8'), ('K224_CREATE', '8')))
-FATAL = re.compile(r'fatal SIG|AddressSanitizer')
+DIRTY = int(os.environ.get('K224_DIRTY', '0'))
+FATAL = re.compile(r'fatal SIG|AddressSanitizer|table used without its lock')
 
 
 def errname(e):
@@ -52,6 +58,14 @@ def patch(tree):
     assert s.count(old) == 1
     p.write_text(s.replace(old, '        if (ex->ino_slab_n)\n            fprintf(stderr, "k224-grow tab=%p slabs=%u->%u moved=%d\\n", (void *)ex,\n'
                                 '                    ex->ino_slab_n, want, n != ex->ino_slabs);\n' + old))
+
+
+def patch_report(tree):
+    p = tree / 'src/client/write.c'
+    s, old = p.read_text(), '    dirty_snap_save_locked(&ds, only_ino);\n'
+    assert s.count(old) == 1
+    p.write_text(s.replace(old, old + '    if (!only_ino)\n        fprintf(stderr, "k224-wholeset inos=%llu chunks=%llu\\n", (unsigned long long)ds.ino_count,\n'
+                                '                (unsigned long long)ds.chunk_count);\n'))
 
 
 def mount_b(k, c, n):
@@ -140,15 +154,38 @@ def one_round(a, b, n, res):
                 if e.errno == errno.ENOTCONN:
                     return
 
+    dfds = []
+    if DIRTY:
+        (b.path / name / 'dirty').mkdir()
+        for i in range(DIRTY):
+            fd = os.open(b.path / name / 'dirty' / ('d%04d' % i), os.O_RDWR | os.O_CREAT, 0o644)
+            os.pwrite(fd, b'd' * 16, 0)
+            dfds.append(fd)
+        counts['dirty_files'] = len(dfds)
+
+    def dirtier(i):
+        j = 0
+        while not stop.is_set():
+            try:
+                os.pwrite(dfds[j % len(dfds)], b'x' * 16, (j // len(dfds) % 8) * 16)
+                count('dirtied')
+            except OSError as e:
+                count('dirtied', e)
+                if e.errno == errno.ENOTCONN:
+                    return
+            j += 1
+
+    counts['dirtied'] = 0
     truncators = parallel(TRUNC, truncate)
+    dirtiers = parallel(1 if DIRTY else 0, dirtier)
     creators = parallel(CREATE, create)
     lookers = parallel(LOOK, look)
     end = time.monotonic() + 180
     while any(t.is_alive() for t in lookers) and time.monotonic() < end and b.p.poll() is None:
         time.sleep(0.02)
     stop.set()
-    stuck = join(truncators + creators + lookers, 120)
-    for fd in held:
+    stuck = join(truncators + creators + lookers + dirtiers, 120)
+    for fd in held + dfds:
         try:
             os.close(fd)
         except OSError as e:
@@ -159,6 +196,8 @@ def one_round(a, b, n, res):
 def main():
     if sys.argv[1] == 'patch':
         return patch(Path(sys.argv[2]).resolve())
+    if sys.argv[1] == 'patch-report':
+        return patch_report(Path(sys.argv[2]).resolve())
     tree, out, rounds = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), int(sys.argv[3])
     assert 'EFS_EVIDENCE_PORTS' in os.environ
     sys.path.insert(0, str(tree / 'tests'))
@@ -168,7 +207,7 @@ def main():
     out.mkdir(parents=True)
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
-    result = {'old': OLD, 'new': NEW, 'threads': [TRUNC, LOOK, CREATE], 'cpus': os.environ.get('K224_CPUS'), 'rounds': []}
+    result = {'old': OLD, 'new': NEW, 'threads': [TRUNC, LOOK, CREATE], 'dirty': DIRTY, 'cpus': os.environ.get('K224_CPUS'), 'rounds': []}
     work, c = w.cluster(k, tree, env, '16G')
     began = time.monotonic()
     try:
@@ -188,14 +227,19 @@ def main():
             grows = re.findall(r'k224-grow .*moved=(\d)', text[seen:])
             if grows:
                 res.update(grows=len(grows), moved=grows.count('1'))
+            wholes = re.findall(r'k224-wholeset inos=(\d+) chunks=(\d+)', text[seen:])
+            if wholes:
+                res.update(wholeset=len(wholes), wholeset_max_inos=max(int(x) for x, _ in wholes),
+                           wholeset_max_chunks=max(int(y) for _, y in wholes))
             res['died'] = bool(fatal) or b.p.poll() is not None
             if res['died']:
                 res.update(exit=b.p.poll(), log=b.logp.name,
                            fatal=[x for x in b.logp.read_text(errors='replace').splitlines() if FATAL.search(x)][:5])
             (out / 'result.json').write_text(json.dumps(result, indent=1))
-            print('round %d %s %.1f s truncates %d new files opened %d errors %s stuck %d grows %s moved %s' %
+            print('round %d %s %.1f s truncates %d new files opened %d errors %s stuck %d grows %s moved %s dirtied %s wholeset %s (max %s inos, %s chunks)' %
                   (n, 'DIED' if res['died'] else 'ok', res['seconds'], res['truncate'], res['opened'], res['errors'],
-                   res['stuck'], res.get('grows'), res.get('moved')), flush=True)
+                   res['stuck'], res.get('grows'), res.get('moved'), res.get('dirtied'), res.get('wholeset'),
+                   res.get('wholeset_max_inos'), res.get('wholeset_max_chunks')), flush=True)
             if res['stuck']:
                 break  # calls still hang: the state is unknown; keep the logs
             if res['died']:
