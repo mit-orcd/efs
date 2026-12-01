@@ -554,6 +554,8 @@ static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
  * -EAGAIN: K176's ENOSPC and quota mappings read it. */
 static int fuse_write_errno(int rc, const struct fuse_file_info *fi)
 {
+    if (rc == -EBUSY) /* write() has no EBUSY: the refusal of a wait is "not now" */
+        rc = -EAGAIN;
     return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;
 }
 
@@ -776,47 +778,6 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                 efs_buf_free(chunk, cs);
                 pos += n;
                 left -= n;
-                if (left) {
-                    size_t cap = 0;
-                    char *copy = bounce_alloc(left, &cap);
-                    struct fuse_bufvec rest = FUSE_BUFVEC_INIT(left);
-
-                    if (!copy) {
-                        failed = 1;
-                        rc = -ENOMEM;
-                        break;
-                    }
-                    rest.buf[0].mem = copy;
-                    if (fuse_buf_copy(&rest, buf, FUSE_BUF_NO_SPLICE) < 0) {
-                        bounce_release(copy, cap);
-                        failed = 1;
-                        rc = -EIO;
-                        break;
-                    }
-                    patch_rc = (append ? efs_dcache_try_patch_sparse
-                                : efs_dcache_try_patch)(ino, pos, (uint32_t)left,
-                                                       (const uint8_t *)copy);
-                    if (!append && patch_rc == -EAGAIN) {
-                        bounce_release(copy, cap);
-                        failed = gate_refused = 1;
-                        rc = -EAGAIN;
-                        break;
-                    }
-                    if (patch_rc == 0) {
-                        bounce_release(copy, cap);
-                    } else {
-                        rc = efs_wb_enqueue_owned(ino, pos, left, copy, NULL,
-                                                  cap);
-                        if (rc != 0) {
-                            failed = 1;
-                            if (rc == EFS_ERR_QUOTA)
-                                rc = -ENOSPC;
-                            else
-                                rc = fuse_stat_errno(rc);
-                        }
-                    }
-                    left = 0;
-                }
                 continue;
             }
 
@@ -867,9 +828,10 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                 efs_client_stage_unpin(ino);
                 efs_buf_pressure_unlock(append_mu(ino));
             }
-            /* Nonappend only: earlier pieces are already accepted. Refusal accepted
-             * none of this piece: acknowledge only the exact prior prefix. */
-            if (gate_refused && left < size)
+            /* D53: a write() that returns an error has no effect, later either. The pieces before the
+             * failing one are in the cache and will be stored, so they are reported: the exact prefix
+             * (every piece is one chunk at most, so a refused piece accepted none of its bytes). */
+            if (left < size)
                 return (int)(size - left);
             /* rc here is a negative POSIX errno, not an EFS verdict. */
             fprintf(stderr, "efs-fuse write_buf: %s (errno=%d) "

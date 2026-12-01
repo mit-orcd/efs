@@ -159,7 +159,7 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
  ('caller deadline dropped',body.replace('efs_wait_scope_enter(&scope, previous);','efs_wait_scope_enter(&scope, 0);')),
  ('removal before the interrupt watch',body.replace('    fuse_interrupt_watch();\n','    (void)fuse_write_remove_privileges(ino, fi, 3, offset);\n    fuse_interrupt_watch();\n')),
  ('refused removal accepts bytes',body.replace('    if (rc == 0)\n        rc = efs_fuse_write_run(','    rc = efs_fuse_write_run(')),
- ('EBUSY reaches the caller',body.replace('return rc == -EBUSY ? -EAGAIN : rc;','return rc;')),
+ ('EBUSY reaches the caller',body.replace('return rc == -EBUSY ? -EAGAIN : rc;','return rc;').replace('    if (rc == -EBUSY) /* write() has no EBUSY: the refusal of a wait is "not now" */\n        rc = -EAGAIN;\n','')),
  ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
