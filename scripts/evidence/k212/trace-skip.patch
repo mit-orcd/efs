@@ -1,0 +1,204 @@
+--- a/src/client/read.c
++++ b/src/client/read.c
+@@ -19,7 +19,49 @@
+ #include <time.h>
+ #include <poll.h>
+ #include <errno.h>
++#include <fcntl.h>
++#include <sys/mman.h>
+ 
++/* K212 evidence only, never merged: counters in the file EFS_K212_TRACE names (scripts/evidence/k212/read_cost.py
++ * holds the same list in the same order). */
++enum { K_READS, K_READ_NS, K_REFS, K_PULLS, K_PULL_NS, K_JOBS, K_JOB_NS, K_JOB_CPU_NS, K_HITS, K_REPAINT_NS,
++       K_REPAINT_CPU_NS, K_MISSES, K_FETCH_NS, K_BASE, K_BASE_NS, K_SPANS, K_SPAN_BYTES, K_SPAN_NS, K_GETS,
++       K_GET_BYTES, K_GET_NS, K_DECODE_NS, K_PUT_OWNED, K_PUT_OWNED_SPANS, K_NODE, K_NODE_NS = K_NODE + 8,
++       K_NDELTA = K_NODE_NS + 8, K_HIT_CHANGED = K_NDELTA + 9, K_HIT_FAILED, K_N };
++static uint64_t *k_c;
++__attribute__((constructor)) static void k_open(void)
++{
++    const char *path = getenv("EFS_K212_TRACE");
++    if (!path)
++        return;
++    int fd = open(path, O_RDWR | O_CREAT, 0600);
++    if (fd < 0 || ftruncate(fd, K_N * 8) != 0)
++        return;
++    void *m = mmap(NULL, K_N * 8, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    if (m != MAP_FAILED)
++        k_c = m;
++    close(fd);
++}
++static void k_add(int i, uint64_t v)
++{
++    if (k_c)
++        __atomic_add_fetch(&k_c[i], v, __ATOMIC_RELAXED);
++}
++static uint64_t k_ns(clockid_t id)
++{
++    struct timespec t;
++    clock_gettime(id, &t);
++    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
++}
++static int k_pull(efs_ino_t ino, uint32_t c0, uint32_t c1)
++{
++    uint64_t t = k_ns(CLOCK_MONOTONIC);
++    int rc = efs_client_pull_chunks_range(ino, c0, c1);
++    k_add(K_PULLS, 1);
++    k_add(K_PULL_NS, k_ns(CLOCK_MONOTONIC) - t);
++    return rc;
++}
++
+ 
+ /* Named test seams delegate to the shared client geometry rules. */
+ static uint32_t data_chunk_size(void)
+@@ -890,8 +932,11 @@
+         (ce.read_view.count && ce.read_view.parts[0].len == 0))
+         memset(buf, 0, len);
+     else {
++        uint64_t kt = k_ns(CLOCK_MONOTONIC);
+         int rc = efs_client_decode_placed_chunk_attempts(ino, ci, buf, cs,
+                                                          frag_len, 2, 0, &ce);
++        k_add(K_BASE, 1);
++        k_add(K_BASE_NS, k_ns(CLOCK_MONOTONIC) - kt);
+         if (rc != EFS_OK)
+             return rc;
+     }
+@@ -1263,8 +1308,15 @@
+     for (i = 0; i < EFS_NUM_FRAGMENTS && ngood < 2; i++) {
+         uint32_t got = 0;
+         uint8_t sum[EFS_HASH_SIZE];
++        uint64_t kt = k_ns(CLOCK_MONOTONIC);
+         int grc = efs_client_get_fragment(d->nodes[i], ino, ci, i, frag_len,
+                                           frags[i], &got, sum, d->generation);
++        kt = k_ns(CLOCK_MONOTONIC) - kt;
++        k_add(K_GETS, 1);
++        k_add(K_GET_BYTES, got);
++        k_add(K_GET_NS, kt);
++        k_add(K_NODE + d->nodes[i] % 8, 1);
++        k_add(K_NODE_NS + d->nodes[i] % 8, kt);
+ 
+         if (grc == EFS_OK && got == frag_len &&
+             memcmp(sum, d->checksums[i], EFS_HASH_SIZE) == 0) {
+@@ -1296,6 +1348,7 @@
+             b = (int)i;
+         }
+     }
++    uint64_t kd = k_ns(CLOCK_MONOTONIC);
+     if (a < 0 || b < 0 || missing < 0 ||
+         efs_decode_chunk(frags, chunk_len, a, b, missing, decoded,
+                          chunk_len) != 0) {
+@@ -1303,7 +1356,10 @@
+         free(fbuf);
+         return integrity ? EFS_ERR_CHECKSUM : EFS_ERR_DECODE;
+     }
++    k_add(K_DECODE_NS, k_ns(CLOCK_MONOTONIC) - kd);
+     memcpy(buf + d->off, decoded + d->off, d->len);
++    k_add(K_SPANS, 1);
++    k_add(K_SPAN_BYTES, d->len);
+     free(decoded);
+     free(fbuf);
+     return EFS_OK;
+@@ -1355,7 +1411,9 @@
+             if (!d.len)
+                 continue;
+         }
++        uint64_t kt = k_ns(CLOCK_MONOTONIC);
+         rc = overlay_one_delta(ino, ci, buf, chunk_len, &d);
++        k_add(K_SPAN_NS, k_ns(CLOCK_MONOTONIC) - kt);
+     }
+     return rc;
+ }
+@@ -1670,6 +1728,7 @@
+                                                job->ci, &cached_view) == EFS_OK;
+     pthread_mutex_unlock(&g_client.idx_mu);
+     uint64_t cached_key = have_cached_view ? efs_chunk_read_key(&cached_view) : 0;
++    k_add(K_NDELTA + (cached_view.ndelta > 8 ? 8 : cached_view.ndelta), 1);
+     uint64_t published = 0;
+     acq = rdcache_acquire(job->ino, job->ci, job->chunk, chunk_size, &published);
+     if (acq < 0) {
+@@ -1682,6 +1741,7 @@
+          * peer (peer_overlap_pwrite_chunk_straddle). K212: a published
+          * image of this key holds them all; fetching them again cost a
+          * 4 KiB read() 9 requests. */
++        k_add(K_HITS, 1);
+         if (!cached_key || cached_key != rdcache_map_gen(job->ino, job->ci))
+             job->rc = EFS_ERR_STALE;
+         else if (published == cached_key)
+@@ -1742,8 +1802,11 @@
+      * row: its nodes are zero. */
+     struct efs_chunk_entry observed;
+     int have_observed = 0;
++    uint64_t kf = k_ns(CLOCK_MONOTONIC);
+     job->rc = efs_client_fetch_published_chunk_obs(
+         job->ino, job->ci, job->chunk, chunk_size, &observed, &have_observed);
++    k_add(K_MISSES, 1);
++    k_add(K_FETCH_NS, k_ns(CLOCK_MONOTONIC) - kf);
+     uint64_t observed_key = have_observed ? efs_chunk_read_key(&observed) : 0;
+     if (job->rc == EFS_OK) {
+         int whole = !efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size) && observed_key;
+@@ -1774,10 +1837,14 @@
+     if (previous && previous < deadline)
+         deadline = previous;
+     efs_client_rpc_set_deadline_ms(deadline);
++    uint64_t kt = k_ns(CLOCK_MONOTONIC), kc = k_ns(CLOCK_THREAD_CPUTIME_ID);
+     if (efs_client_rpc_past_deadline())
+         job->rc = EFS_ERR_BUSY;
+     else
+         chunk_get_worker(job);
++    k_add(K_JOBS, 1);
++    k_add(K_JOB_NS, k_ns(CLOCK_MONOTONIC) - kt);
++    k_add(K_JOB_CPU_NS, k_ns(CLOCK_THREAD_CPUTIME_ID) - kc);
+     efs_client_rpc_set_deadline_ms(previous);
+     return NULL;
+ }
+@@ -2340,7 +2407,7 @@
+     uint32_t rci0 = (uint32_t)(offset / cs), rci1 = (uint32_t)((offset + size - 1) / cs) + 1;
+     int sequential = size >= cs || (t_seq_ino == ino && offset == t_seq_next);
+     if (!efs_client_map_fresh(ino, rci0, rci1) &&
+-        efs_client_pull_chunks_range(ino, rci0,
++        k_pull(ino, rci0,
+             refresh_end(rci0, rci1, sequential, inode.size)) != EFS_OK)
+         return 0;
+     int window_rc = efs_dcache_put_win_wait(ino);
+@@ -2391,6 +2458,7 @@
+     t_seq_next = offset + size;
+     maybe_prefetch((t_seq_run >= 2) || (size >= cs), ino, offset + size,
+                    inode.size);
++    k_add(K_REFS, 1);
+     return got;
+ }
+ 
+@@ -2510,7 +2578,7 @@
+          * path paints spans onto a decoded-cache hit; this 2 KiB path
+          * must not return that hit raw (peer_overlap_pwrite_chunk_straddle). */
+         int prc = efs_client_map_fresh(ino, ci, ci + 1) ? EFS_OK
+-                : efs_client_pull_chunks_range(ino, ci, ci + 1);
++                : k_pull(ino, ci, ci + 1);
+         if (prc != EFS_OK && prc != EFS_ERR_NOT_FOUND)
+             return prc;
+         if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
+@@ -2628,7 +2696,7 @@
+                 }
+             }
+             if (miss0 != UINT32_MAX) {
+-                int prc = efs_client_pull_chunks_range(ino, miss0,
++                int prc = k_pull(ino, miss0,
+                     refresh_end(miss0, miss1 + 1, want_pf, file_size));
+                 pthread_mutex_lock(&g_client.idx_mu);
+                 if (prc != EFS_OK) {
+@@ -2720,6 +2788,7 @@
+ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len)
+ {
+     EFS_METRIC_SCOPE(EM_READ);
++    uint64_t kt = k_ns(CLOCK_MONOTONIC);
+     int asked = 0;
+     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
+         int moved = 0;
+@@ -2742,6 +2811,8 @@
+                 continue;
+             }
+         }
++        k_add(K_READS, 1);
++        k_add(K_READ_NS, k_ns(CLOCK_MONOTONIC) - kt);
+         return EFS_OK;
+     }
+     /* Never a splice of two states: the reader retries. */

@@ -9,6 +9,7 @@ C = ['sh', '-c', 'make -s tests/test_txn >/dev/null 2>&1 && ./tests/test_txn']
 R = ['sh', '-c', 'make -s tests/test_txn_retire >/dev/null 2>&1 && ./tests/test_txn_retire']
 def py(name):
     return ['python3', f'tests/{name}.py']
+S = py('test_submit_unknown_tag'); I = 'include/efs/txn.h'
 MUTANTS = [
     ('verdict-ignored', T, 'return rc == EFS_OK ? EFS_ERR_STALE : rc;', 'return rc == EFS_OK ? EFS_OK : rc;', C),
     ('floor-accepted', T, 'if (rc == EFS_ERR_NOT_FOUND)\n        return EFS_OK;\n    return rc == EFS_OK',
@@ -34,6 +35,16 @@ MUTANTS = [
     ('coordinator-any', H, 'if (efs_txn_coordinator(&t, &plan->parts) == ish)\n                break;',
      'if (efs_txn_coordinator(&t, &plan->parts) == ish || 1)\n                break;', py('test_mtime_prepare_batch')),
     ('once-unset', H, '        ctx.once = 1;\n', '', py('test_mtime_prepare_batch')),
+    ('group-is-shard', T, 'if (efs_raft_shard_group(coord) != efs_raft_shard_group(key_shard(key)))',
+     'if (coord != key_shard(key))', C),
+    ('gate-any-kind', H, '(cmd[0] == EFS_MD_CMD_PREPARE && (clen < 2 || !efs_txn_kind_known(cmd[1]))) ||', '', S),
+    ('gate-short-passes', H, '(clen < 2 || !efs_txn_kind_known(cmd[1]))', '(clen > 1 && !efs_txn_kind_known(cmd[1]))', S),
+    ('batch-any-kind', H, ' ||\n            (cmd[1] == EFS_MD_CMD_PREPARE && (len < 2 || !efs_txn_kind_known(cmd[at + 1]))))', ')', S),
+    ('kind-range-high', I, 'kind <= EFS_TXN_GUARD_VALUE_ONCE;', 'kind <= EFS_TXN_GUARD_VALUE_ONCE + 1;', S),
+    ('kind-range-low', I, 'return kind >= EFS_TXN_EXCL &&', 'return kind >= 0 &&', S),
+    # not a new branch: shows that the late-intent case reaches the recovery's DROP
+    ('recover-no-drop', H, 'rc = host_bg_propose(h, efs_raft_shard_group(shard), drop, 21, 1);', 'rc = EFS_OK;',
+     py('test_txn_decision_sweep')),
 ]
 bad = []
 for name, rel, old, new, cmd in MUTANTS:
@@ -52,7 +63,8 @@ for name, rel, old, new, cmd in MUTANTS:
     finally:
         path.write_text(text)
 # the restored tree must pass again, and rebuild the objects the mutants left behind
-for cmd in (C, R, py('test_txn_batch_apply'), py('test_append_owner_guard'), py('test_mtime_prepare_batch')):
+for cmd in (C, R, S, py('test_txn_decision_sweep'), py('test_txn_batch_apply'), py('test_append_owner_guard'),
+            py('test_mtime_prepare_batch')):
     p = subprocess.run(cmd, cwd=tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
     print(f'restored {cmd[-1]} rc={p.returncode}')
     if p.returncode:
