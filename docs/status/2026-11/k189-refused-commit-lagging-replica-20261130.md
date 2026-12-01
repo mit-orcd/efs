@@ -148,10 +148,11 @@ reclaimed rows). `fcstor011`, gcc 11.5.0: test PASS in 0.03 s, no warning in the
 Unit, publication (`tests/test_k32_entry_count.py`, on the merged tree with devel wave 195): recorded `ABORT`:
 "aborted", one ReadIndex; failed ReadIndex and reclaimed record: not "aborted"; a REPORT with a record outside the sets:
 no ReadIndex. Red on the merged tree without the change (`raft_host.c` of `2d19c0a92`): the failed ReadIndex case fails,
-and, run alone, the reclaimed case fails; both pass with it. `scripts/evidence/k189/report_mutants.py`, three
-edits, all killed: taking a reclaimed record fails the reclaimed case; never asking for a new id fails K211's
-recorded-`ABORT` case; asking for one unless the record is reclaimed fails the existing no-record case first, so the
-failed-ReadIndex case is shown only by the red run. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
+and, run alone, the reclaimed case fails; both pass with it. `scripts/evidence/k189/report_mutants.py`, four
+edits, all killed (the fourth, which makes the helper read the record after a failed ReadIndex, was added with the
+[K148 hand-over](k148-report-apply-wait-20261130.md#merged-with-the-refused-commit-fix-dec-1) and is killed by the
+failed-ReadIndex case): taking a reclaimed record fails the reclaimed case; never asking for a new id fails K211's
+recorded-`ABORT` case; asking for one unless the record is reclaimed fails the existing no-record case. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
 (`test_mtime_prepare_batch.py`): call 1 meets a recorded or reclaimed `ABORT`, call 2 commits other times, the rerun
 applies call 1 after call 2.
 

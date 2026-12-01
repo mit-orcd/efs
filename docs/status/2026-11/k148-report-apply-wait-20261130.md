@@ -1,12 +1,73 @@
 # K148: a size report blocked by a dead member's transaction finishes it before waiting (Nov 30)
 
 Row: [K148](../k/K148.md), first gap (K125 group, run 4). Release gate: NOTRUN (the lead gates the landing).
-**Verdict: FAIL, held. In a split-leader mounted case on the merged tree `32d5be84d` the early recovery fires and the
-size report finishes within the 3 s bound in 30 of 30 runs of the series, but `rename()` on the member whose transaction was recovered
-returned -1 `EIO` in 20 of 20 short stalls over two series (devel, same driver: 0 of 10).** The tests of the change itself pass; the
-first measured delay (4.83 s) is not reproduced.
+**Verdict: PASS for the split-leader mounted case on `b89d8ab9c` (the change merged with wave 199, which holds the
+[K189](../k/K189.md) refused-commit fix): no `rename()` returned -1 `EIO` in 60 runs, and every size report finished
+within 2.04 s (devel: 3.55 to 8.65 s). One limit: with the other member killed, `rename()` returned -1 `EBUSY` in 3 of 20
+runs, as often as on devel.** Before that fix the change was held: [the same case](#split-leader-mounted-case-nov-30-the-early-recovery-fires-and-rename-can-then-return-eio)
+returned `EIO` in 20 of 20 short stalls. The first measured delay (4.83 s) is not reproduced.
+
+## Merged with the refused-commit fix (Dec 1)
+
+POSIX terms as in the section below: mount A calls `rename("D/s", "D/F")`, mount B `pwrite()`s 4 KiB to F and
+`fsync()`s, and the member that executes the rename (X) is stopped for under 2 s (`brief`), stopped until B's `fsync()`
+has returned (`stop`) or killed (`kill`). Twenty runs a cell. "Report" is the other leader's time from its first attempt
+at B's size report to the applied one.
+
+| Case | Tree | `rename()` on A | Report, range (median) | Recovery under 5 s |
+|---|---|---|---|---|
+| `brief`, X stopped 0.59 to 1.22 s | merged | **0, 20 of 20** | 1.00 to 1.74 s (1.36) | 20 |
+| `brief`, X stopped 2.35 to 2.74 s | devel | 0, 20 | 3.55 to 3.94 s (3.84) | 0 |
+| `stop`, X stopped 6.6 to 7.4 s | merged | **0, 20** | 1.05 to 1.93 s (1.45) | 20 |
+| `stop`, X stopped 16.9 to 18.2 s | devel | 0 17, -1 `EBUSY` 3 | 7.37 to 8.65 s (7.63) | 0 |
+| `kill` | merged | 0 17, -1 `EBUSY` 3 | 1.04 to 2.04 s (1.34) | 14 |
+| `kill` | devel | 0 17, -1 `EBUSY` 3 | 6.36 to 8.45 s (7.64) | 0 |
+
+* B's `pwrite()` was full and its `fsync()` returned 0 in all 120 runs, and its bytes read back.
+* Where `rename()` returned 0, a fresh mount lists only `D/F` with the source's byte. In `brief` a third mount's later
+  `rename("D/s", "D/G")` returned `ENOENT` in 40 of 40: the call applied once.
+* Where it returned `EBUSY` (at the mount's 8 s deadline; 9 runs, `stop` and `kill`), both names were left and F held B's
+  bytes; the same call again returned 0 at once.
+* The merged tree's three `kill` `EBUSY` runs each logged the recovery's resolve of D's shard unanswered ("retry next
+  pass"); three runs that returned 0 logged it too. What the resent `rename()` met until its deadline was not traced.
+  Devel's came with the 5 s scan's abort at 7.4 to 7.6 s of age.
+* The refused commit happened in every merged `brief` and `stop` run (X logs `decide rc=-7` in 40 of 40) and in devel
+  `stop` (20 of 20); none reached an application as an error.
+
+Tree: `b89d8ab9c` is devel `22c71de69` plus this change, two unit edits and a comment ([K189](k189-refused-commit-lagging-replica-20261130.md)'s
+follow-ups). `fcstor011`, three members and their mounts on one host, loopback TCP in a private network and mount
+namespace without IB devices, ports 19200 to 19299, stores under `/tmp` (1 GiB quota each), daemon defaults, gcc 11.5.0,
+Python 3.9.25. Fault builds (SHA-256, first 16 hex digits):
+
+| tree | `tests/faults/efsd` | `efs-fuse` | `raft_host.c` | build warnings |
+|---|---|---|---|---|
+| devel `22c71de69` | `40230e7fc58c5926` | `950fa42c1864f287` | `edfe021357276c77` | 10 |
+| merged `b89d8ab9c` | `fdae23cab3bc1b88` | `0de1294adc4df157` | `8dd89d5b7c799c79` | 10 |
+
+Host checks on the merged tree: `make -k -j16 test` exit 0 (479 s), `test_txn_stack_frames.py` PASS,
+`k165_report_wait` ThreadSanitizer and ASan 1 of 1 each, `append_cohort` ASan 1 of 1 (no TSan entry), the K219, K205 and
+four publication mutants all killed; the new `failed-read-reads-record` mutant is killed by the failed-ReadIndex case.
+Fault hooks 126, sanitizer list ASan 113, TSan 100. NOTRUN: the full gate, the 90 mounted commands, other sanitizer
+entries, RDMA, separate hosts, six members.
+
+Reproduce, on a build host, `RUNDIR/in` holding `build.sh` (from `scripts/evidence/k219`), `split.py` and `split.sh`
+(from `scripts/evidence/k189`), `checks.sh` (from `scripts/evidence/k148`) and, for `devel` and `head`, `TREE.patch.gz` =
+`git diff --binary 6ede10a1e <commit> -- . ':!graphify-out' | gzip -9`; delete `RUNDIR` afterwards:
+
+```bash
+sh $RUNDIR/in/build.sh $RUNDIR "devel head"
+sh $RUNDIR/in/split.sh $RUNDIR head 20 brief stop kill
+sh $RUNDIR/in/split.sh $RUNDIR devel 20 brief stop kill
+sh $RUNDIR/in/checks.sh $RUNDIR    # scripts/evidence/k148/checks.sh
+```
+
+Logs: `fcstor011` `~/efs-artifacts/k148-merged-20261201/` (`out.tar.gz`), `SHA256SUMS` sha256
+`0f0e9294871a94a71e0d7739021e4b5c6869bf83bee6deee9534ec123692d18d`. The run directory is deleted.
 
 ## Split-leader mounted case (Nov 30): the early recovery fires, and rename() can then return EIO
+
+Before the refused-commit fix of wave 199; [the section above](#merged-with-the-refused-commit-fix-dec-1) is the same
+case with it.
 
 In POSIX terms. Three members run; mount A calls `rename("D/s", "D/F")` over an existing file F. The directory D and
 the file F belong to the two metadata groups, led by different members: member 2 (X) leads D's, member 1 (Y) leads
@@ -53,10 +114,10 @@ the decision, take a ReadIndex of the coordinator's group, read it again. In the
 replica had **no record before (`NOT_FOUND`) and `ABORT` after**; X answered busy, mount A sent the call again and
 `rename()` returned 0. With that edit `rename()` returned 0 in `brief` 20 of 20 and in `stop` 10 of 10. The coordinator
 here is F's shard, a group X does not lead, so X's record is only what X has applied, and X decides the moment it
-resumes. No fix is part of this branch (it changes the name calls, outside this change; the ruling is the lead's). One of
+resumes. No fix was part of this branch then, as it changes the name calls; it landed in wave 199 (K189). One of
 this shape would also have to take a reclaimed record (answered `STALE`), as `host_append_rerun_decide` does.
 
-Found in the register: [K189](../k/K189.md)'s family C fix ([page](k189-family-c-20261127.md)) turns exactly this
+Found in the register at the time: [K189](../k/K189.md)'s family C fix ([page](k189-family-c-20261127.md)) turns exactly this
 refusal into a busy answer, but only when the decision record the answering member reads says `ABORT`; that page keeps
 `EIO` where the record cannot be read there and names only a coordinator shard the member does not host (by reading).
 Here the shard is hosted and the replica is behind. K219's invariant (no member ends another live member's transaction in a way its
@@ -143,8 +204,9 @@ the same to any transaction 5 s old.
 * **Append steps:** the barrier retirement, the reservation and the cleanup of earlier appends now run the step again
   when their commit is refused this way ([K219](../k/K219.md), waves 188 and 190). By reading, session cleanup, the
   revoked-tail release and append abandon and fence still answer `PROTO`.
-* **Name calls** (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create): busy only when the answering member's
-  own replica shows the abort; the other case is the `EIO` forced above.
+* **Name calls** (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create): before wave 199, busy only when the
+  answering member's own replica showed the abort, and the other case was the `EIO` forced above. Since wave 199 the
+  verdict is read behind a ReadIndex ([K189](k189-refused-commit-lagging-replica-20261130.md)).
 
 ## Tests
 
