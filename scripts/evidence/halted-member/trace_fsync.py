@@ -9,6 +9,8 @@ EFS_K205_ALL_FORWARD=1 for the member-to-member exchanges. Lines (ms = the step'
           k204 commit nid= rc= ms=               one member's DATA_COMMIT of 50 ms or more
   member: k204 submit group= cmd= sub= rc= hint= ms=   a submitted command: sessions, PUT tickets, or 500 ms or more
           k204 put-upload fi= rc= ms=            one fragment upload
+          k204 pick group= missed= marked= remembered= skip= best=   one choice of a member to forward to (raft ids)
+          k204 hb-miss node= streak=             a heartbeat round that this member's probe of `node` failed
           k204 dial port= ok= ms= caller_dl= armed=   a pooled peer dial (connect and hello) that failed or took 50 ms or
                                                   more; caller_dl=1: the caller had a deadline, armed=1: a mark can cut it
 """
@@ -94,6 +96,21 @@ edit('src/server/peer_pool.c', '            struct efs_conn *nc = peer_connect(h
      '            if (!nc || peer_now_ms() - k204_t >= 50)\n'
      '                efs_telemetry_log(0, "k204 dial port=%u ok=%d ms=%llu caller_dl=%d armed=%d\\n", pt, nc != NULL,\n'
      '                                  (unsigned long long)(peer_now_ms() - k204_t), caller_dl != 0, ar != NULL);\n')
+PICK = ('static int {0}(struct efs_raft_host *h, const uint8_t *groups, int ng,\n'
+        '                          int skip)\n{{\n')
+edit(H, PICK.format('host_pick_peer'), PICK.format('k204_pick'))
+edit(H, '    return best;\n}\n\n/* K168: what this member knows',
+     '    return best;\n}\n\n' + PICK.format('host_pick_peer') +
+     '    uint32_t mi, ma;\n'
+     '    host_peers_get(&h->gv, &mi, &ma);\n'
+     '    int old = __atomic_load_n(&g_fwd_leader[groups[0] >> 1], __ATOMIC_RELAXED);\n'
+     '    int r = k204_pick(h, groups, ng, skip);\n'
+     '    efs_telemetry_log(0, "k204 pick group=%u missed=%x marked=%x remembered=%d skip=%d best=%d\\n", groups[0], mi,\n'
+     '                      ma, old, skip, r);\n'
+     '    return r;\n}\n\n/* K168: what this member knows')
+edit('src/server/cluster.c', '            if (hp->streak < 1000)\n                hp->streak++;\n',
+     '            if (hp->streak < 1000)\n                hp->streak++;\n'
+     '            efs_telemetry_log(0, "k204 hb-miss node=%u streak=%u\\n", probe[k].id, hp->streak);\n')
 P = 'src/server/put_upload.c'
 edit(P, '    int rc=put_upload(s,body,bytes,path_used);\n',
      '    struct timespec k204_a,k204_b;clock_gettime(CLOCK_MONOTONIC,&k204_a);\n'
