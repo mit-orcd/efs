@@ -62,7 +62,8 @@ static int efs_rc_to_errno(int rc){return rc==EFS_OK?0:rc==EFS_ERR_AGAIN?-EAGAIN
 
 /* The model of the server and of open.c's barrier. */
 #define NREC 64
-static struct {efs_ino_t ino;uint64_t owner,start,end;int ex,used;} rec[NREC];
+struct rec_s {efs_ino_t ino;uint64_t owner,start,end;int ex,used;};
+static struct rec_s rec[NREC];
 static struct {efs_ino_t ino;uint64_t owner,start,end;int used;} flight[NREC];
 static pthread_mutex_t srv=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t srv_cv=PTHREAD_COND_INITIALIZER;
@@ -87,8 +88,12 @@ static int efs_open_lock_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint6
   for(int i=0;i<NREC;i++)if(flight[i].used && flight[i].ino==ino && flight[i].owner==owner &&
      overlap(start,end,flight[i].start,flight[i].end)){pthread_mutex_unlock(&srv);return EFS_ERR_BUSY;}
   if(fail_count){fail_count--;int rc=fail_rc;pthread_mutex_unlock(&srv);return rc;}
-  for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner &&
-     ((!start && end==UINT64_MAX) || (rec[i].start==start && rec[i].end==end)))rec[i].used=0;
+  /* K227: the member cuts the range out of each record it overlaps; the parts outside stay */
+  for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner && overlap(start,end,rec[i].start,rec[i].end)){
+    uint64_t rs=rec[i].start,re=rec[i].end;int ex=rec[i].ex;rec[i].used=0;
+    for(int part=0;part<2;part++){
+      uint64_t ps=part?end:rs,pe=part?re:start;if(part?end>=re:rs>=start)continue;
+      for(int j=0;j<NREC;j++)if(!rec[j].used){rec[j]=(struct rec_s){.used=1,.ino=ino,.owner=owner,.start=ps,.end=pe,.ex=ex};break;}}}
   pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);
   if(after_part && (start || end!=UINT64_MAX)){void (*h)(void)=after_part;after_part=NULL;h();}
   return EFS_OK;
@@ -179,10 +184,10 @@ int main(void){
  assert(setlk(f,B,F_WRLCK,0,0,0)==-EAGAIN);
  flush_of(f,A);assert(held(f,A)==0 && !setlk(f,B,F_WRLCK,0,0,0));
  flush_of(f,B);assert(held(f,B)==0);
- /* A partial F_UNLCK leaves the server's record (it removes exact ranges only): close() still removes it. */
+ /* A partial F_UNLCK leaves the rest of the range, in the row and in the member's record: close() removes it. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));assert(!setlk(f,A,F_UNLCK,0,50,0));
- assert(!efs_client_ino_has_plock(f) && held(f,A)==1);
- flush_of(f,A);assert(held(f,A)==0 && "a record no row names stayed after close()");
+ assert(efs_client_ino_has_plock(f) && held(f,A)==1);
+ flush_of(f,A);assert(held(f,A)==0 && !efs_client_ino_has_plock(f) && "a part of a range stayed after close()");
  /* A whole-file F_UNLCK that succeeded leaves nothing to do at close(). */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));assert(!setlk(f,A,F_UNLCK,0,0,0));assert(releases==1);
  flush_of(f,A);assert(releases==1);

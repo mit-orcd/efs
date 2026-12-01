@@ -23,8 +23,8 @@ static pthread_cond_t g_plock_cv = PTHREAD_COND_INITIALIZER;
 static struct efs_plock *g_plocks;
 
 /* K226: one mark per (inode, lock owner) that asked for a record lock since its locks on the file were last removed
- * whole. A FLUSH removes only for a marked owner. The rows above cannot say that: the server drops a record only
- * for its exact range or for the whole file, so after a partial F_UNLCK it holds one that no row names. */
+ * whole. A FLUSH removes only for a marked owner. The rows above cannot say that: a request that failed or was
+ * answered after the rows were cut may leave a record at the member that no row names. */
 struct efs_plock_mark {
     efs_ino_t ino;
     uint64_t owner;
@@ -58,7 +58,9 @@ static void plock_mark_drop(efs_ino_t ino, uint64_t owner, uint64_t asked)
     __atomic_store_n(&g_plock_nmarks, g_plock_nmarks - 1, __ATOMIC_RELEASE);
 }
 
-/* Forget the owner's rows that overlap [start, end). g_plock_mu. */
+/* Forget the owner's bytes [start, end) in the rows: a row that reaches outside keeps the parts outside (K227; the
+ * member's record is cut the same way). A part that cannot be allocated is not kept: the member still holds it and
+ * answers a conflicting request, and the next whole release removes it. g_plock_mu. */
 static void plock_rows_drop(efs_ino_t ino, uint64_t owner, off_t start, off_t end)
 {
     struct efs_plock **pp = &g_plocks;
@@ -67,6 +69,19 @@ static void plock_rows_drop(efs_ino_t ino, uint64_t owner, off_t start, off_t en
         struct efs_plock *p = *pp;
         if (p->ino == ino && p->owner == owner &&
             p->start < end && start < p->end) {
+            off_t pend = p->end;
+            struct efs_plock *tail = NULL;
+            if (end < pend && (tail = calloc(1, sizeof(*tail)))) {
+                *tail = *p;
+                tail->start = end;
+                tail->next = p->next;
+                p->next = tail;
+            }
+            if (p->start < start) {
+                p->end = start;
+                pp = &(*pp)->next;
+                continue;
+            }
             *pp = p->next;
             free(p);
             continue;
@@ -268,6 +283,7 @@ static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
                                              NULL);
             return -ENOMEM;
         }
+        plock_rows_drop(inum, owner, start, end); /* the request replaces the owner's rows over its range */
         n->ino = inum;
         n->owner = owner;
         n->start = start;
