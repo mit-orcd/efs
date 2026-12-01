@@ -2360,7 +2360,7 @@
     "tests/test_mount_identity_rpc.py": 2,
     "tests/test_mount_idle.py": 1,
     "tests/test_mount_silent_member.py": 11,
-    "tests/test_mtime_barrier.c": 12,
+    "tests/test_mtime_barrier.c": 19,
     "tests/test_mtime_prepare_batch.py": 2,
     "tests/test_name_index.c": 4,
     "tests/test_namespace_admission_rounds.py": 1,
@@ -3582,7 +3582,7 @@
     "scripts/evidence/k205/mistaken_mark.py": "1af93f7d2de0c5fc550cc4f6897cee711d7fe970a7bd2125113eed2c81c51573",
     "scripts/evidence/k205/mistaken_summary.py": "e3a47066d133dd368723f93051ed00c3c1ef4be0673dcf91b202fbe8c3692180",
     "scripts/evidence/k205/mutants.py": "1a6bc900fd0ed2fa52304c8164bc8e2f9170d532c250a3105868bd204687a44f",
-    "scripts/evidence/k205/mutants_utimens.py": "2f5d84351e6c25c7ebea88f7d658d9a9cb7f15e7858e816c00ebab13012926a6",
+    "scripts/evidence/k205/mutants_utimens.py": "fc8c59f22e49fbb15087add25826aa2efbce65846593b12eac996f297cef04d9",
     "scripts/evidence/k205/mute_heartbeat.py": "fa763a66a6360e8699902add47ff5491046172194270971029a212ec141a428f",
     "scripts/evidence/k205/parked_publisher.py": "ef7cf244ee49e8af0bbc9b18ebf62b7359a275a53364536d74a0a9e6469b7189",
     "scripts/evidence/k205/prepare_kinds.py": "b1425a0a8cf77d2282c78a7f4dc7dc31b0b0426d9d762245340148acd3a30b3f",
@@ -5228,7 +5228,7 @@
     "tests/test_mount_identity_rpc.py": "d427c82559181bcf363740c75ac5bb72b5149d61c979368c9c0f8bfda8ce2960",
     "tests/test_mount_idle.py": "a02a6d81f05998744dc4858b91dd818a03a1d2c11dac853aca553dd69a61f779",
     "tests/test_mount_silent_member.py": "eab5d1f1c9d955bc8e57c0606b6fcbd122838fb758b8b8051cc9f2ec43791c5f",
-    "tests/test_mtime_barrier.c": "035465817900e26aafbfaa76d6be486a31b79dfed461f60e04953f3108a018a5",
+    "tests/test_mtime_barrier.c": "5604eed1f8e0369e75e7e2345c825ea536c4d9c2a2e41ff3581f76ccd3d6e20f",
     "tests/test_mtime_prepare_batch.py": "c2caf75f80b0ad80d1757689236633513fdeac3def9bdb211f7adf92f9a3bb5f",
     "tests/test_name_index.c": "f9ea9bcd60882646a2bc30d114af62714aa00782b8ff9fdec967894c6719ccb5",
     "tests/test_namespace_admission_rounds.py": "126d4528af71128d2bfdb7962334e3084bca5893fdc175bcabaeca7cffe1fcac",
@@ -5679,5 +5679,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "a443e4695b99d1eea99fe34b34454b69c065d0b8"
+  "source_commit": "8759968b3e98437892b3d3c0392845215d33dbf2"
 }
