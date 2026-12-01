@@ -11,6 +11,7 @@ tests/k33_daemons.py; TCP); works under $TMPDIR (deleted at the end). Prints fig
                                        once more after A has opened and closed the file again. The second mount keeps
                                        the file open meanwhile; "alone": it does not, so A's close() is the last open
                                        of the file anywhere (the server drops every lock of a file then)
+    probe.py <built tree> down [alone] the same with every member killed (nothing receives the request) and restarted
     probe.py <built tree> open         a thread of one process on A's mount waits in F_SETLKW (the second mount holds
                                        the range); another process then calls open() on the file, on A's mount and on
                                        the second one: what it returns and after how long
@@ -155,7 +156,7 @@ def main():
                     got = line(pairs[0][2], 60)
                     print(f'second mount: B {got or "still in F_SETLKW"} {time.monotonic() - t:.2f} s after the unmount '
                           f'began', flush=True)
-            elif mode == 'silent':
+            elif mode in ('silent', 'down'):
                 h = child('holder', a.path / 'f')
                 procs.append(h)
                 assert line(h, 30) == 'locked'
@@ -163,11 +164,17 @@ def main():
                 print(f'second mount {"keeps no" if keep is None else "keeps an"} open descriptor of the file', flush=True)
                 print(f'second mount before: {take(b.path / "f")}', flush=True)
                 for i in (1, 2, 3):
-                    c.procs[i].send_signal(signal.SIGSTOP)
+                    if mode == 'down':
+                        c.stop(i, signal.SIGKILL)
+                    else:
+                        c.procs[i].send_signal(signal.SIGSTOP)
                 h.stdin.write('close\n')
                 print(line(h, 120) or 'close() not back after 120 s', flush=True)
                 for i in (1, 2, 3):
-                    c.procs[i].send_signal(signal.SIGCONT)
+                    if mode == 'down':
+                        c.start(i)
+                    else:
+                        c.procs[i].send_signal(signal.SIGCONT)
                 back = time.monotonic()
                 c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
                 for after in (5, 45):
