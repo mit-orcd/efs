@@ -50,7 +50,7 @@ Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|tick
           dial ends the state; a reply older than the dial does not count, the member is marked (K106, no new connections);
  answers_exchange  the same for a waiter's exchange: no mark and no cut; the next exchange, with no reply since it began, marks;
  answers_probe  in that state a checkout starts the probe: silent with a reply since it began changes nothing, answered ends
-          the state, silent with no reply marks the member. Mutants: scripts/evidence/k106/mutants_emfile.py;
+          the state, silent with no reply marks the member. Mutants: scripts/evidence/k106/mutants_hello.py;
  rdma           a conn with an RDMA channel (stub: completion fd, control socket), the same wait (K205). In turn: a reply that lands
           between the arm and the poll ends it at once by the completion fd; a socket shut there ends it by the control socket; with a
           credit repost owed it looks again after efs_rdma_message_poll_ms; a live member's late reply is not cut; a completion wake
