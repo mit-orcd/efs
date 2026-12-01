@@ -158,6 +158,21 @@ In the command's series (no earlier sample) a dial still open 42 s after the SIG
 which would have ended by 30 s: by timing, a sender starts a dial after the stop was asked. A fix has to refuse new
 dials as well as cut the one in flight.
 
+Why a dial could begin after the SIGTERM (join order read on devel `b781e3508`; the mechanism is by reading and timing,
+no run instruments `tx_running`): `server_raft_host_stop` joins the member thread and the GC thread before
+`host_stop_senders`, which is what clears `tx_running`. While one of those joins waits out its own 30 s dial to the
+frozen member, a `host_sender` whose dial times out dials again, and the stop passes 50 s. All 19 forced stops of the
+first two series show such a second wait. Second series: at the 10 s sample a thread other than a sender is in
+`efs_conn_declare` in all 6, the GC thread in a segment-rebuild probe in 5 and the member thread in the membership
+notice pump in 2 (one run both). First series: its 42 s sample shows no such thread (that wait had ended) and each of the
+13 logs a `gc-pass` of 30,114 to 30,486 ms (its orderly runs keep no node log, so there is nothing to compare them
+with). Second series: 5 of the 6 forced stops log a pass of 40,282 to 40,477 ms; the longest pass in the node logs of
+its 106 orderly stops, as sampled at 10 and 42 s, is 5,508 ms.
+
+Since wave 207 (`f12ce47fc`, [K223 page](k223-stop-peer-waits-20261201.md)) `sd_raft` calls `server_peer_pool_stop`
+before these joins: it shuts every socket in a hello and the socket of every pooled connection in use, and no
+handshake or checkout starts afterwards.
+
 The gates' own runs of `tests/test_k109_stalled_member_unmount.py`, waves 183 to 202 (`timings.tsv`, `tsan.log`,
 `asan.log` under ORCD `~/efs-artifacts/merge-wave*`):
 
