@@ -12,7 +12,7 @@ chunk S lies in, so both extend the file over the same chunks at once (a record 
 reader opens, reads the whole file and closes, in a loop. The exposure counts apply_row_epoch, apply_lane_epoch and
 prepare_stale need epoch_refusal_log.py applied to the tree before its build.
 
---forced (this branch's daemon only): around each shrink the pause file of EFS_FAULT_REPORT_PAUSE_FILE names the file,
+--forced (this branch's daemon, or one given the pause by stall_probe.py): around each shrink the pause file of EFS_FAULT_REPORT_PAUSE_FILE names the file,
 so a REPORT that lost a record waits between its pack, cut included, and its proposal while the ftruncate(S) runs. The
 file goes away when the call returns, or after 1 s (held_truncates counts those).
 

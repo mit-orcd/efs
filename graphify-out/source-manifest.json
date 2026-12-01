@@ -3539,11 +3539,11 @@
     "scripts/evidence/k190/rule3_run.sh": "4bd8845b8e83e06edca23e2ddaa2251346a42fb6d0e6f43e6f9e4da3f77527bf",
     "scripts/evidence/k190/shared_series.py": "b369525e33cc6e3d69bc7b4175b81828ca68a03626d2905d16483fb40c41f9ff",
     "scripts/evidence/k190/small_read.py": "b389eee17ae5dc42464999a98297acc10e81c17b25a4557de9f4d9829086dde1",
-    "scripts/evidence/k190/stall_probe.py": "a78a0e5c7954e2bc07add102b49d797c3f68ed479b711248bf0a78a43efb96bc",
+    "scripts/evidence/k190/stall_probe.py": "906bc40053f3d7ece2d9fb63357d9c6e09dc7fe5c3ef09a12b629e7e50fc70f9",
     "scripts/evidence/k190/stuck_stage.py": "eb7d46c46d94391b8ba7d4f6c92779692fa7c4e29975c5b8fe744035cab21684",
     "scripts/evidence/k190/trace_hooks.py": "ea132104087369ce417d83e2257becd056b5c699348aa2a09eee1a00455927d9",
     "scripts/evidence/k190/truncate_attribute.py": "22e8605c96993d2a477a2054b5a049eae292bba3f4c583ebb1d1ac3324aec14c",
-    "scripts/evidence/k190/truncate_series.py": "53d422a4a1847c47ec7c0100335489ea4d23582a45787e529673d9772b1c95ff",
+    "scripts/evidence/k190/truncate_series.py": "d7b13a408ad327ab45f50b2a1c59519b8bcb3b4e0f52c0c6d2be2cb1c63e5be6",
     "scripts/evidence/k191/fence_smoke.sh": "83d0d5a22e2b3ffc4dee46d63d957ba26ec3e7d69ce162148f43129fa07a7101",
     "scripts/evidence/k192/intel2.sh": "d485694eb0592b0a13c6771bb410cd81ed081d508124868e37b6aaab8755f424",
     "scripts/evidence/k192/refusal.py": "dfba4a2c710b0ab7a152a810f5302092eea6c522744385943f4e88883a86e1fb",
@@ -5689,5 +5689,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "d03b5c4eaa9eb7c3589c5f073864968368744e94"
+  "source_commit": "06d92890a6ae1e3d76ca092d4ceace31e3435751"
 }

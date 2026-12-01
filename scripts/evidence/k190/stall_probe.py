@@ -4,9 +4,9 @@
 stall_probe.py TREE    edits TREE/src/client/inode_rpc.c and, on a tree without it, TREE/src/server/raft_host.c
 
 Client (any build): "evidence: writer-view busy to the last attempt" when efs_client_rpc_writer_view gives up on
-BUSY answers. Server (EFS_FAULTS only, devel): the report pause of truncate_series.py --forced. Devel has no cut, so
-the trigger differs from this branch: here a REPORT pauses when its pack lost any record (had_stale); this branch
-pauses one that cut. A devel run without the stall therefore does not show that the branch causes it.
+BUSY answers. Server (EFS_FAULTS only, devel): the report pause of truncate_series.py --forced. Both trees pause a
+REPORT whose pack lost a record (devel: had_stale; this branch: cut.n, excused losses included). They still differ:
+this branch has proposed nothing at the pause, devel has already added single records to its batch.
 """
 import sys
 from pathlib import Path
