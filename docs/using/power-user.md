@@ -35,7 +35,10 @@ does. The normative text is the linked section, never this page.
   `/usr/local/bin`) and does not pass your environment variables on.
   Known limit: EFS mounts are `nosuid`; a remount that removes `nosuid` is
   unsupported: set-ID bits set by another client may then stay on a file this
-  mount writes.
+  mount writes. A bind mount of the EFS mount remounted with `suid` shows the
+  same files and is unsupported too. The bind and the remount need root; a
+  non-root user cannot get a `suid` EFS mount, except inside a user namespace
+  of their own, where set-ID reaches only the ids that namespace maps.
 - FUSE splice reads are off and the switch is gone (`EFS_FUSE_SPLICE_READ`
   was removed, D42; efs-fuse refuses it), so no `fs.pipe-max-size` tuning
   is needed.
