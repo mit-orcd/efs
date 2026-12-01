@@ -1,8 +1,64 @@
 # K148: a size report blocked by a dead member's transaction finishes it before waiting (Nov 30)
 
 Row: [K148](../k/K148.md), first gap (K125 group, run 4). Release gate: NOTRUN (the lead gates the landing).
-**Verdict: PASS for the change's tests at `bf37d2d99`; the review follow-up `ce3e0f378` (the recovery's bound) has run on
-the Mac only, its host gate is NOTRUN. The measured delay is not reproduced or re-measured: no mounted case forces it.**
+**Verdict: FAIL, held. In a split-leader mounted case on the merged tree `32d5be84d` the early recovery fires and the
+size report finishes within the 3 s bound in 30 of 30 runs of the series, but `rename()` on the member whose transaction was recovered
+returned -1 `EIO` in 20 of 20 short stalls over two series (devel, same driver: 0 of 10).** The tests of the change itself pass; the
+first measured delay (4.83 s) is not reproduced.
+
+## Split-leader mounted case (Nov 30): the early recovery fires, and rename() can then return EIO
+
+In POSIX terms. Three members run; mount A calls `rename("D/s", "D/F")` over an existing file F. The directory D and
+the file F belong to the two metadata groups, led by different members: member 2 (X) leads D's, member 1 (Y) leads
+F's. X stalls between preparing and committing the rename (test hold). Mount B, which has F open, `pwrite()`s 4 KiB and
+`fsync()`s; its size report cannot be applied while F is under the rename. Once Y has refused one report, X is stopped
+(`SIGSTOP`) or killed (`SIGKILL`). With the change, Y finishes X's silent transaction (aborts it) about half a second
+into the stall and applies B's report. When X resumes **within the time mount A is still waiting for it**, X asks to
+commit, is answered "decided otherwise", and A's `rename()` returns -1 `EIO`. POSIX expects the rename to succeed, or
+an error only when it cannot be done. On disk nothing of the rename applied: `D/s` still exists, `D/F` is still the old
+file (with B's bytes), and the same `rename()` made again succeeds (10 of 10).
+
+Measured, fcstor011, TCP, three members on one host, ten runs a cell. "Report" is Y's time from its first attempt to
+the applied one. No `pwrite()` or `fsync()` of B returned an error in any run (60 of 60), and B's bytes read back.
+
+| X | Tree | `rename()` on A | Size report | Recovery under 5 s |
+|---|---|---|---|---|
+| stopped 0.55 to 1.55 s (`brief`) | merged | **-1 `EIO` 10 of 10** (10 of 10 again in a second series) | 1.05 to 2.04 s | 10 of 10 |
+| stopped 2.35 to 2.75 s (`brief`) | devel | 0, 10 of 10 | 3.64 to 4.04 s | 0 of 10 |
+| stopped about 6.6 to 7.0 s (`stop`) | merged | 0, 10 of 10 | 1.04 to 1.59 s | 10 of 10 |
+| stopped about 16 to 18 s (`stop`) | devel | 0 8, -1 `EBUSY` 2 | 6.44 to 8.45 s | 0 of 10 |
+| killed (`kill`) | merged | 0 8, -1 `EBUSY` 2 | 1.16 to 1.84 s | 10 of 10 (8 a logged `ABORT`, 2 a resolve left unanswered) |
+| killed (`kill`) | devel | 0 8, -1 `EBUSY` 2 | 7.36 to 8.45 s | 0 of 10 |
+
+* **The `EIO` needs the early recovery.** Devel ran the same layout and driver 30 times with no `EIO`, with longer
+  stalls in `brief` (the driver resumes X once Y has applied the report or refused four more, and on devel nothing
+  applies it before X resumes). By reading, devel can still meet it through the 5 s scan if X resumes after the scan's
+  abort and before mount A gives the member up (about 5.4 to 5.6 s into a stall in these runs); not seen, not forced.
+* `stop` is not clean either: on the merged tree X logs the same refused commit there (`decide rc=-7`); `rename()`
+  returns 0 only because mount A had stopped waiting for X and sent the call to the new leader.
+* The `fsync()` time in `stop` (6.6 to 7.0 s merged) is not the report: the same call also proves the data durable on
+  all three members and waits out the silent one before marking the stripe degraded.
+* `kill` on the merged tree: the two `EBUSY` runs logged the abort's resolve of D's shard as unanswered ("retry next
+  pass"). Devel shows the same count by a different path; no cause is claimed for either.
+* Second series (merged tree, `brief`): `rename()` was in the call 1.04 to 1.95 s and returned -1 `EIO`; X had been
+  stopped 0.55 to 1.45 s. The same call made again returned 0 at once, and a fresh mount then listed only `D/F`, holding
+  the source's bytes: 10 of 10.
+
+### Cause
+
+Measured with a throwaway edit ([`probe.py`](../../../scripts/evidence/k148/probe.py)): in `host_aborted_busy`, read
+the decision, take a ReadIndex of the coordinator's group, read it again. In the 10 runs that kept member logs, X's
+replica had **no record before (`NOT_FOUND`) and `ABORT` after**; X answered busy, mount A sent the call again and
+`rename()` returned 0. With that edit `rename()` returned 0 in `brief` 20 of 20 and in `stop` 10 of 10. The coordinator
+here is F's shard, a group X does not lead, so X's record is only what X has applied, and X decides the moment it
+resumes. No fix is part of this branch (it changes the name calls, outside this change; the ruling is the lead's). One of
+this shape would also have to take a reclaimed record (answered `STALE`), as `host_append_rerun_decide` does.
+
+Found in the register: [K189](../k/K189.md)'s family C fix ([page](k189-family-c-20261127.md)) turns exactly this
+refusal into a busy answer, but only when the answering member's own replica already shows the abort; that page marks
+the other case "by reading, not run". K219's invariant (no member ends another live member's transaction in a way its
+caller cannot repeat) is the one broken. K34, K39, K184 and K211 are other paths (stopping member, put ticket, create
+answered `STALE`, append beside `pwrite()`).
 
 ## In POSIX terms
 
@@ -56,56 +112,36 @@ does. So the report would be answered after one or two attempts instead of 4.83 
 * The first attempts after a leader change are still refused by design (a leader younger than one election timeout
   cannot call a peer silent).
 
-## Cost, not measured
+## Cost
 
 The report that finds such a transaction pays its recovery, one record after the other on the report's thread, at most
 32 records. No record's drive starts at or after the report's own bound (one read grant, 400 ms from the request;
-`src/server/raft_host.c:27095`); a drive already started is not cut. Worst case: the bound plus one record's drive.
+in `host_recover_dead_issuers`); a drive already started is not cut. Worst case: the bound plus one record's drive.
 With [K209's recovery change](k209-recovery-past-refusal-20261130.md) (in the tested tree) one drive costs at most one
 unanswered wait per group: 400 ms to 2 s where this member leads, and where it does not, the forward's transport bound
 (30 s) plus a 400 ms routing window. A stopped (not killed) leader of the other group is the case that could reach it.
 The other caller, the append-barrier retirement (wave 109), has no such deadline at hand and is unchanged: up to 32
-drives. **Neither the forced delay nor this cost was measured (NOTRUN)**; the forced case is not built.
+drives. In the 30 forced runs above the report took at most 2.04 s, the other group's leader stopped or killed
+included; the 30 s forward wait was not met.
 
-## A stalled issuer that is alive (by reading, `ce3e0f378`; the `fsync()` case is not forced or run)
+## A stalled issuer that is alive
 
 The predicate does not prove death. It takes a pending transaction a member issued, at least 500 ms old, whose issuer
 has answered no `AppendEntries` for one election timeout in every group the calling member leads and the issuer votes in
-(`src/server/raft_host.c:27036` to `:27062` and `:27088`). A member stopped, swapping or stuck on its disk that long
-meets it. The recovery scans the whole shard and filters on issuer, age and silence only, not on the file that blocked
-the caller. The same test already ran from the append-barrier retirement (`c99ba89c5`). What the report wait adds: a
-report blocked on any file of that shard, on another member, now aborts the stalled issuer's transactions there. The
-age-gated scan does the same to any transaction 5 s old.
+(`host_peer_silent`, `host_recover_dead_issuers`). A member stopped, swapping or stuck on its disk that long meets it.
+The recovery scans the whole shard and filters on issuer, age and silence only, not on the file that blocked the caller.
+The same test already ran from the append-barrier retirement (wave 109). What the report wait adds: a report blocked on
+any file of that shard, on another member, now aborts the stalled issuer's transactions there. The age-gated scan does
+the same to any transaction 5 s old.
 
-* **The publication `fsync()` waits for is never taken by the early recovery.** Its transaction id is a content hash
-  with the issuer bit cleared (`:27974`) and the filter requires that bit (`:27088`). Only the 5 s scan can abort it, as
-  before: the refused `DECIDE` ends the unit as `ESTALE` between member and mount, and the mount builds a new
-  publication.
-* **`fsync()` can return -1 with `EIO` through the other transaction on its path.** For a file written with `O_APPEND`
-  the size report also removes the file's reservation barriers in a member-issued transaction (`:27165` to `:27168`),
-  which the early recovery does take. Condition: it is aborted after its last `PREPARE` applied and before its
-  `DECIDE COMMIT` applies, and the commit meets the abort row while that row is still kept.
-  * Kept row, live or already retired: the commit is answered "decided otherwise" (`EFS_ERR_PROTO`). Nothing converts it
-    (`:21477`; `:27173` converts only `STALE`; `:28371`), the reply is the generic error status (`:8050`), the mount maps
-    that to `EIO` (`src/client/inode_rpc.c:268`), does not send the report again (`src/client/write.c:3581`; one call,
-    `src/client/efs_fuse/append.c:118`), marks the records dirty again (`write.c:3712`) and answers the syscall `-EIO`
-    (`src/client/efs_fuse/write.c:917`). `close()` and an `O_SYNC`/`O_DSYNC` `write()` take the same path.
-    **That is an errno to an application on a cluster with no member down**, with one member stalled about half a second
-    or more.
-  * Row reclaimed (kept at least 60 s after retirement, `EFS_TXN_DECISION_RETAIN_NS`): the commit is answered `STALE`,
-    which becomes busy; the mount sends the report again and `fsync()` can return 0.
-  * The two answers were checked in the library on the Mac (a throwaway program on a memory store: abort, late commit
-    -7, retire, late commit -7, reclaim past the retention, late commit -14).
-* **No acknowledged write is lost.** The data and size were published by their own transaction before this step; the
-  aborted one only deletes barriers, which stay for a later report. The coordinator shard's decision row is the only
-  arbiter: both sides cannot win.
-* Other member-issued transactions: a name-level call search of `raft_host.c` from the report's entry points (the
-  forward dispatcher left out) finds only this one minted by a report itself. **Not traced:** the lane bootstrap a mount
-  asks for when a writer finds no lane view (`inode_rpc.c:3389`; whether a flush behind `fsync()` meets it, and the
-  errno), the append reservation behind an `O_APPEND` `write()` (`:22045` converts only `STALE`), close and mtime
-  steps. The namespace calls (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create) turn this refusal into a busy
-  answer that the mount sends again, when the answering member's own replica shows the abort (`host_aborted_busy`,
-  `:21049`, K189).
+* **The publication `fsync()` waits for is never taken by the early recovery** (by reading): its transaction id is a
+  content hash with the issuer bit cleared, and the filter requires that bit.
+* **No acknowledged write is lost** (by reading): the coordinator shard's decision row is the only arbiter.
+* **Append steps:** the barrier retirement, the reservation and the cleanup of earlier appends now run the step again
+  when their commit is refused this way ([K219](../k/K219.md), waves 188 and 190). By reading, session cleanup, the
+  revoked-tail release and append abandon and fence still answer `PROTO`.
+* **Name calls** (`mkdir`, `rmdir`, `unlink`, `link`, `rename`, hashed create): busy only when the answering member's
+  own replica shows the abort; the other case is the `EIO` forced above.
 
 ## Tests
 
@@ -150,11 +186,38 @@ scripts (no `~/git/cluster` on the host).
 
 The Mac negative control: `EFS_RAFT_HOST_SOURCE=<devel's raft_host.c> python3 tests/test_k165_report_wait.py`.
 
-NOTRUN also: the mounted forced case (a decided transaction of a killed member under a report), RDMA, 6 or more
-members, separate hosts.
+NOTRUN also: a mounted case with a killed member's transaction already decided but not resolved (the split case forces
+an undecided one), RDMA, 6 or more members, separate hosts, the 90 mounted commands on `32d5be84d`.
+
+## Split case and merged-tree checks: method
+
+Host, build and namespaces as above. Trees: devel `97a764cc1` and the merge `32d5be84d` (devel into this branch), each
+`efs-base-6ede10a1e.tar.gz` plus `git diff --binary 6ede10a1e <commit> -- . ':!graphify-out'`, built with
+[`build.sh`](../../../scripts/evidence/k219/build.sh) `RUNDIR 'devel head'`. Sha256 prefixes: `tests/faults/efsd`
+devel `f7a4046366e9ee24`, merged `91a949f80b81ecc3`; `efs-fuse` `011e9458d2038e02`, `d16681ffc149bae6`;
+`src/server/raft_host.c` `e1899b6ccbcc66cd`, `881e0493d877337b`. Hold: `EFS_FAULT_NAME_HOLD_PREPARED_FILE`.
+Series: [`split.sh`](../../../scripts/evidence/k148/split.sh) `RUNDIR TREE 10`, which runs
+[`split.py`](../../../scripts/evidence/k148/split.py) `brief|stop|kill`. The second `rename()` and the call's length
+were added to the driver after the series and measured by ten more `brief` runs on the merged tree. Merged-tree checks
+and the probe: [`checks.sh`](../../../scripts/evidence/k148/checks.sh) `RUNDIR`, with
+[`probe.py`](../../../scripts/evidence/k148/probe.py) (a throwaway edit, not part of the change) as `RUNDIR/in/probe.py`.
+Clean up by deleting `RUNDIR`.
+
+| Run on `32d5be84d` (merged) | Result |
+|---|---|
+| `make -k -j16 test` | exit 0, 470 s (NOTRUN: RDMA paths, RDMA Memcheck gate, cluster stop/remount scripts) |
+| `test_txn_stack_frames.py` | PASS |
+| `EFS_SAN_ONLY=k165_report_wait`, `tsan` and `asan` | PASS, 2 of 2 |
+| the earlier head's `apply_ring` and five-harness sanitizer runs | NOTRUN |
+| Mac: 31 harnesses that name the touched functions | 29 PASS; stack frames NOTRUN (clang); decision sweep does not link on the Mac and passes in `make test` on the host |
 
 ## Evidence
 
-Logs (not in Git): fcstor011 `~/efs-artifacts/k148-report-recovery-20261130/` (the final run in `final-bf37d2d99/`,
+Split case and merged-tree checks: fcstor011 `~/efs-artifacts/k148-split-20261130/` (20 files: the series logs
+`devel-*.log`, `head-*.log`, `retry-brief.log`, `probe-*`, the host checks), `SHA256SUMS` sha256
+`d7753270cd33cb4751ef29ab18b6518fa7fafdb8f91ad304ea9d2c161abf3033`. Member and mount logs were not kept; the lines
+quoted here are printed by the driver.
+
+Earlier logs (not in Git): fcstor011 `~/efs-artifacts/k148-report-recovery-20261130/` (the final run in `final-bf37d2d99/`,
 three earlier runs beside it), `SHA256SUMS` sha256
 `3298aa0cf5f8306f20e6e908c9662cd21a567fbc1b50324148161a13b08bd469`. Runtime stores and build trees were not kept: the commit and the method rebuild them.
