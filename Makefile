@@ -1629,6 +1629,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
+	python3 tests/test_k218_utimens_concurrent.py
 	python3 tests/test_k217_dropped_read.py
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
@@ -1725,6 +1726,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py report
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py reportrewrite
 	python3 tests/test_k130_rewrite_after_span.py
+	python3 tests/test_k225_patched_image.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
 	python3 tests/test_k42_reap_owed.py

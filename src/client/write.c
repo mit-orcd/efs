@@ -287,7 +287,7 @@ static void wb_error_record_resolve(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
-static void dcache_cycle_sent(const struct efs_chunk_rec *r, uint64_t seq);
+static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq);
 static int dcache_cycle_verdict(efs_ino_t ino, uint32_t ci,
                                 const struct efs_chunk_entry *ce,
                                 uint64_t object_seq);
@@ -3463,6 +3463,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 efs_client_rpc_set_deadline_ms(report_clock_ms() +
                                                EFS_IO_TIMEOUT_MS + cn / 2);
             rc = report_send_records(crecs, cn, irecs, in, sync, &pubid);
+#if EFS_FAULTS
+            if (cn) /* test-only (K225): the answer is here and not yet acted on */
+                (void)u1_fault_hold("reply", crecs[0].ino, crecs[0].chunk_index);
+#endif
             if (!sync && !outer)
                 efs_client_rpc_set_deadline_ms(0);
             report_sent |= efs_client_rpc_last_sent();
@@ -5893,6 +5897,10 @@ struct dcache_ent {
     uint64_t object_gen;
     uint64_t committed_object;
     uint64_t committed_seq; /* local PUT snapshot whose REPORT was accepted */
+    /* K225: nonzero while the body holds a whole write() that no accepted REPORT covers: the first snapshot sequence
+     * that includes it. Until then every byte of the chunk is this client's, also after a patch. */
+    uint64_t whole_seq;
+    uint64_t sent_whole; /* K225: this client's object that the next whole image rests on; 0: it goes UNCOND */
     uint64_t snap_seq;
     uint32_t snapshots; /* detached copies keep the order watermark alive through ACK */
     uint64_t object_seq;
@@ -7594,6 +7602,8 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     e->base_gen = EFS_CHUNK_BASE_UNCOND;
     e->image_epoch = efs_client_epoch_get(ino);
     e->img_seq = dcache_seq_now();
+    e->whole_seq = e->img_seq + 1;
+    e->sent_whole = 0;
     pthread_mutex_unlock(mu);
     efs_rdcache_invalidate(ino, ci);
     return 0;
@@ -8024,6 +8034,8 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     dcache_set_dirty(e, dcache_slot(ino, ci));
     e->have_base = 1;
     e->nrange = 0;
+    e->whole_seq = 0;
+    e->sent_whole = 0;
     e->object_gen = 0;
     e->stored_end = 0;
     e->object_delta_off = 0;
@@ -8101,6 +8113,8 @@ static void dcache_apply_init(struct dcache_ent *e,
         e->nrange = 0;
         e->base_gen = EFS_CHUNK_BASE_UNCOND;
         e->image_epoch = efs_client_epoch_get(e->ino);
+        e->whole_seq = dcache_seq_now() + 1;
+        e->sent_whole = 0;
         return;
     }
     e->have_base = in->have_base;
@@ -8508,6 +8522,9 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         *dlen = 0;
     if (have_obs_out)
         *have_obs_out = 0;
+#if EFS_FAULTS
+    (void)u1_fault_hold("take", ino, ci); /* test-only (K225): the body is not yet copied */
+#endif
     pthread_mutex_lock(io);
     pthread_mutex_lock(mu);
     for (e = &g_dcache.e[s]; e; e = e->next) {
@@ -9082,6 +9099,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 cur->have_base = 1;
                 cur->nrange = 0;
                 cur->base_gen = EFS_CHUNK_BASE_UNCOND;
+                cur->whole_seq = dcache_seq_now() + 1;
                 dcache_pin_add(cur);
                 dcache_note_dirty_bytes((int64_t)len);
                 copy = NULL;
@@ -9104,6 +9122,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     back->have_base = 1;
                     back->nrange = 0;
                     back->base_gen = EFS_CHUNK_BASE_UNCOND;
+                    back->whole_seq = dcache_seq_now() + 1;
                     dcache_pin_add(back);
                     dcache_note_dirty_bytes((int64_t)len);
                     copy = NULL;
@@ -10523,6 +10542,10 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
             e->committed_object = object_gen;
             e->committed_seq = object_seq;
         }
+        /* K225: the whole write() is stored; what waits after it owns only its own ranges. */
+        int whole_ended = e->whole_seq && object_seq >= e->whole_seq;
+        if (whole_ended)
+            e->whole_seq = 0;
         /* This object's ranges are committed. A later pwrite must record
          * only its own bytes: keeping the previous span made a STALE
          * replay paint the old image over a peer's exclusive range
@@ -10534,6 +10557,14 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
          * that newer snapshot's own publication has a verdict. */
         int owns_body = hit && e->snap_seq <= object_seq && !e->dirty &&
                         !efs_writer_state_owned(e->writer);
+        /* K225: a later image of what still waits rests on the newest object known stored; with nothing waiting the
+         * chain ends. */
+        if ((whole_ended || e->sent_whole) && !e->whole_seq) {
+            if (owns_body)
+                e->sent_whole = 0;
+            else if (gen && gen == object_gen) /* a span's answer names its base, maybe another mount's */
+                e->sent_whole = gen;
+        }
         if (owns_body) {
             e->nrange = 0;
             e->wend = e->stored_end = 0;
@@ -10564,13 +10595,29 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     return hit;
 }
 
-static void dcache_cycle_sent(const struct efs_chunk_rec *r, uint64_t seq)
+/* The record as it is about to be sent, its base still the entry's. K225: of an UNCOND entry only the first object of a
+ * whole write() goes UNCOND. A later image is a compare-and-swap on an object of this client, learned of or not, and
+ * claims no span: if that object was never stored, or another mount stored anything since, the STALE answer replays. A
+ * replay's object goes on the base it was built on, with the spans it read. One REPORT of a file at a time: an answer,
+ * if one came, was handled before this send. */
+static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
 {
     uint32_t s = dcache_slot(r->ino, r->chunk_index);
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, r->ino, r->chunk_index);
     if (e && seq && e->pending_seq == seq && e->object_seq == seq)
         e->pending_sent = 1;
+    if (e && seq && !r->delta_len && e->base_gen == EFS_CHUNK_BASE_UNCOND &&
+        (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
+        uint64_t on = e->object_gen == r->chunk_generation ? e->object_span_base_gen : EFS_CHUNK_BASE_UNCOND;
+        if (on == EFS_CHUNK_BASE_UNCOND && e->sent_whole && e->sent_whole != r->chunk_generation) {
+            r->base_gen = e->sent_whole;
+            r->delta_base_n = 0, r->delta_base_seq = 0;
+        } else {
+            r->base_gen = on;
+            e->sent_whole = r->chunk_generation;
+        }
+    }
     pthread_mutex_unlock(dcache_mu(s));
 }
 
@@ -11061,6 +11108,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     len = e->len;
     nrange = e->nrange;
     have_base = e->have_base;
+    int whole = e->whole_seq != 0;
     object_gen = e->object_gen;
     span_off = e->object_delta_off;
     span_len = e->object_delta_len;
@@ -11139,9 +11187,15 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
      * With no live spans the local buffer still contains every byte this
      * client wrote, including ranges cleared after commit. A different
      * base generation is the peer's image (peer_shared_pwrite). */
-    if (absent) {
+    if (whole) {
+        /* K225: no committed image holds this whole write(), so every byte of the chunk is its own, whatever a later
+         * patch or an older span object lists. A STALE fold may reveal an older span on a different base, or no row:
+         * that is the authority for the next CAS (0 on an empty row), not replacement data for this write. */
+        memcpy(base, copy, len);
+        bg = committed;
+    } else if (absent) {
         /* Nothing published: every byte we hold is ours to publish —
-         * the ranges of a partial write, the span, or the whole image.
+         * the ranges of a partial write or the span.
          * CAS on the empty row (not UNCOND): a peer span that lands
          * first STALEs us into a normal round instead of being erased. */
         if (nrange) {
@@ -11156,13 +11210,6 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             memcpy(base, copy, len);
         }
         bg = 0;
-    } else if (bg == EFS_CHUNK_BASE_UNCOND && have_base && !nrange && !span_len) {
-        /* This accepted full overwrite owns every byte. A STALE fold may
-         * reveal an older span on a different base; that is authority for
-         * the next CAS, not replacement data for this write. Retain the
-         * immutable snapshot and bind its retry to the fresh observation. */
-        memcpy(base, copy, len);
-        bg = committed;
     } else if (have_base && object_gen && committed == object_gen &&
                !chunk_obs_has_live_spans(&obs) && !chunk_obs_masked(&obs)) {
         memcpy(base, copy, len);

@@ -354,8 +354,9 @@ Historical October 22 legend (retained):
 | K228 | open() returns EBUSY after 30 s on a mount where another thread waits in fcntl(F_SETLKW) on the same file | client, advisory record locks: a waiting lock request holds up an open of the same file on that mount | OPEN | yes | [K228](k/K228.md) |
 | K229 | A stop or crash while a member rebuilds a damaged reclaim journal leaves the rebuild undone: space is never given back and a store for a deleted file is accepted | server, store: reclaim journal rebuild not resumed at the next start (space; found by a store-level harness) | OPEN | no | [K229](k/K229.md) |
 | K230 | Flushing many small multi-chunk files in one report exceeds the 8 s send budget; at 1,300 files a report fails inside the unmount drain and unmount takes 16 to 27 s | client and server, publication of many files in one report (time; no errno reached an application in the runs) | OPEN | no | [K230](k/K230.md) |
+| K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | OPEN | yes | [K231](k/K231.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 24 OPEN (230 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 25 OPEN (231 rows).
 <!-- K-REGISTER:END -->
 
 
