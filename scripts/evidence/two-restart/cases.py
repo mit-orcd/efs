@@ -11,6 +11,7 @@ the restart, unless named otherwise.
   kill3-idle             SIGKILL all three members; start all three
   idle: a new 128 KiB file every EFS_EVERY (0.5) s from t0. busy: from 3 s before the first stop on, so calls run into the stop and
   the outage. Either series ends 20 s after t0 at the earliest and 5 s after the last fence of a recovery that started.
+  stop1-load             as stop2-load for member 2 alone (the control: inside the one-member-down promise)
   stop2-load stop3-load  as idle, with LOADERS (8) processes writing, fsync()ing and removing 256 MiB files from 5 s
                          before the first stop until the series ends
   stop-recovering        SIGKILL one member, start it, SIGTERM it 10 s into its fragment pass, start it again
@@ -30,7 +31,8 @@ import window as w
 
 RESTART_CELLS = {'stop2-idle': ([2, 3], signal.SIGTERM), 'stop2-busy': ([2, 3], signal.SIGTERM),
                  'stop3-idle': ([3, 2, 1], signal.SIGTERM), 'stop3-busy': ([3, 2, 1], signal.SIGTERM),
-                 'stop2-load': ([2, 3], signal.SIGTERM), 'stop3-load': ([3, 2, 1], signal.SIGTERM),
+                 'stop1-load': ([2], signal.SIGTERM), 'stop2-load': ([2, 3], signal.SIGTERM),
+                 'stop3-load': ([3, 2, 1], signal.SIGTERM),
                  'kill3-idle': ([1, 2, 3], signal.SIGKILL)}
 BLOCK, LOADERS, LOAD_FILE = 4 << 20, 8, 256 << 20
 
