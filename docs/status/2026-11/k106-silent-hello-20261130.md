@@ -132,6 +132,8 @@ selected entries" on that head; run it as `EFS_SAN_ONLY=member_view bash tests/s
 
 ### The live tests the ruling names
 
+Branch `d639cfa26` (the head handed over, `d1b57d6af`, has its own table [above](#the-head-handed-over)).
+
 | Test | Transport | Result | `node-dial-silent` | Degraded |
 |---|---|---|---|---|
 | `test_k114_false_cut.py`, 7 kinds | TCP, RDMA | 14 of 14 pass, each call 6.06 s, effect once | 0 | n/a |
@@ -149,7 +151,7 @@ transport at 16 writers and none at 4.
 ### One stop just under and just over 5 s, under load
 
 [`healthy_load.py`](../../../scripts/evidence/task-gg/healthy_load.py), 16 writers, TCP, three members, the leader
-stopped once for the given time; 3 runs per cell and tree. "Second mount" also mounts a second client as the stop
+stopped once for the given time; 3 runs per cell and tree (branch `d639cfa26`, devel `af2ca471a`). "Second mount" also mounts a second client as the stop
 begins. No call failed in any run.
 
 | Stop | Second mount | Marks, branch | Marks, devel | Degraded stripes, branch / devel | Longest call |
@@ -171,7 +173,8 @@ begins. No call failed in any run.
 ### Forced runs of the reproduction
 
 Drivers of [`scripts/evidence/halted-member/`](../../../scripts/evidence/halted-member/), six members,
-summarised by [`forced_summary.py`](../../../scripts/evidence/k106/forced_summary.py). All 62 runs exit 0; no wrong
+summarised by [`forced_summary.py`](../../../scripts/evidence/k106/forced_summary.py). Branch `d639cfa26`; "before" is devel
+`d60ecf587`. All 62 runs exit 0; no wrong
 byte, name or errno. The pass criterion is that no call pays a second 5 s for the same stopped member.
 
 | Group (runs per transport) | Second call starts | Parts per transport | At 4.5 s or more | Longest, TCP / RDMA |
@@ -202,7 +205,7 @@ metadata groups stopped for 600 s; every mount runs one round a second (create, 
 `stat()`, then `open()` and `read()` of another mount's file). Connection attempts are counted from `ss` samples of the
 sockets towards the stopped member's port (5 a second).
 
-| | Branch | Devel `af2ca471a` |
+| | Branch `d639cfa26` | Devel `af2ca471a` |
 |---|---|---|
 | Member's listen backlog (512) full after | 161 s | 162 s |
 | `efs-fuse` connects to it, all 13 mounts, before full | 2.5 to 2.6 /s | 2.5 to 2.6 /s |
