@@ -76,17 +76,22 @@ def select(lines, only, expected):
     return selected
 
 
-def entry_command(cmd, mode, prefix, scratch, lsan):
+def entry_command(cmd, mode, prefix, scratch, lsan, fixture):
     env = dict(os.environ)
     words = iter(cmd.split())
+    assignments = {}
     for word in words:
         if not ASSIGNMENT.match(word):
             break
         key, value = word.split('=', 1)
-        env[key] = value
+        assignments[key] = value
     else:
         raise ValueError('entry has no command')
-    env['TMPDIR'] = str(scratch)
+    env.update(assignments)
+    # A custom serial fixture can deliberately name its own scratch root.
+    # It owns this override and gate cleanup never visits it.
+    if not fixture or 'TMPDIR' not in assignments:
+        env['TMPDIR'] = str(scratch)
     # Imports can read a shared bytecode cache without generating one.
     env.setdefault('PYTHONDONTWRITEBYTECODE', '1')
     if mode == 'tsan':
@@ -116,14 +121,14 @@ def kill_group(pid, signum):
 
 
 class Entry:
-    def __init__(self, name, cmd, mode, logs, scratch, lsan, wrapper):
+    def __init__(self, name, cmd, mode, logs, scratch, lsan, wrapper, fixture):
         self.name = name
         self.prefix = logs / name
         self.out = logs / (name + '.out')
         self.mode = mode
         self.start = time.monotonic()
         scratch.mkdir()
-        command, env = entry_command(cmd, mode, self.prefix, scratch, lsan)
+        command, env = entry_command(cmd, mode, self.prefix, scratch, lsan, fixture)
         with self.out.open('xb') as out:
             # Run timeout itself as leader. It and its descendants stay in the
             # group's scope, including when timeout owns a running command.
@@ -183,7 +188,7 @@ class Entry:
         return False
 
 
-def supervise(selected, audited, jobs, mode, logs, scratch, lsan, wrapper, timeout):
+def supervise(selected, audited, jobs, mode, logs, scratch, lsan, wrapper, timeout, fixture):
     running = []
     done = set()
     failed = 0
@@ -208,7 +213,7 @@ def supervise(selected, audited, jobs, mode, logs, scratch, lsan, wrapper, timeo
                     name, cmd = item
                     prefix = scratch / str(len(done) + len(running))
                     try:
-                        running.append(Entry(name, cmd, mode, logs, prefix, lsan, wrapper))
+                        running.append(Entry(name, cmd, mode, logs, prefix, lsan, wrapper, fixture))
                     except (OSError, ValueError) as err:
                         print(f'FAIL {name}: cannot start entry: {err}', flush=True)
                         done.add(name)
@@ -246,10 +251,33 @@ def supervise(selected, audited, jobs, mode, logs, scratch, lsan, wrapper, timeo
     return done, failed, interrupted
 
 
+def nested_mount(root, mountinfo=Path('/proc/self/mountinfo')):
+    """Check bind mounts as well as device boundaries on Linux."""
+    root = root.resolve()
+    if sys.platform.startswith('linux'):
+        for line in mountinfo.read_text().splitlines():
+            encoded = line.split()[4]
+            decoded = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), encoded)
+            mounted = Path(decoded)
+            if mounted == root or root in mounted.parents:
+                return mounted
+    else:
+        if root.is_mount():
+            return root
+        for directory, children, _ in os.walk(root, followlinks=False):
+            for child in children:
+                path = Path(directory) / child
+                if path.is_mount():
+                    return path
+    return None
+
+
 def main():
     mode, logdir, owned, timeout, lsan, *wrapper = sys.argv[1:]
     started = time.monotonic()
     fixture = bool(os.getenv('EFS_SAN_LIST'))
+    scratch = None
+    logs = logdir
     try:
         jobs = os.getenv('EFS_SAN_RUN_JOBS', '2')
         if jobs not in ('1', '2'):
@@ -259,31 +287,41 @@ def main():
         logs = Path(tempfile.mkdtemp(prefix='entries-', dir=logdir))
         # Use a short, separate scratch root so live Unix socket path limits
         # are not coupled to the length of a user-supplied EFS_SAN_LOGDIR.
-        with tempfile.TemporaryDirectory(prefix='es.') as tmp:
-            if not fixture and 'EFS_TEST_HARNESS_CACHE' not in os.environ:
-                cache = Path(tmp) / 'harness-cache'
-                cache.mkdir()
-                os.environ['EFS_TEST_HARNESS_CACHE'] = str(cache)
-            audited = frozenset() if fixture else AUDITED
-            done, failed, interrupted = supervise(selected, audited, int(jobs), mode, logs,
-                                                  Path(tmp), lsan, wrapper, timeout)
+        scratch = Path(tempfile.mkdtemp(prefix='es.'))
+        if not fixture and 'EFS_TEST_HARNESS_CACHE' not in os.environ:
+            cache = scratch / 'harness-cache'
+            cache.mkdir()
+            os.environ['EFS_TEST_HARNESS_CACHE'] = str(cache)
+        audited = frozenset() if fixture else AUDITED
+        done, failed, interrupted = supervise(selected, audited, int(jobs), mode, logs,
+                                              scratch, lsan, wrapper, timeout, fixture)
     except (OSError, ValueError) as err:
-        print(f'VERDICT: FAIL ({err}; logs in {logdir})' if str(err) != 'no entries selected'
-              else 'VERDICT: FAIL (no entries selected)')
+        if str(err) == 'no entries selected':
+            print('VERDICT: FAIL (no entries selected)')
+        else:
+            retained = f'; scratch in {scratch}' if scratch is not None else ''
+            print(f'VERDICT: FAIL ({err}; logs in {logs}{retained})')
         return 1
     elapsed = int(time.monotonic() - started)
     if interrupted or done != {name for name, _ in selected}:
-        print(f'VERDICT: FAIL (uncompleted entries, {len(done)}/{len(selected)} run; logs in {logs})')
+        print(f'VERDICT: FAIL (uncompleted entries, {len(done)}/{len(selected)} run; '
+              f'logs in {logs}; scratch in {scratch})')
         return 128 + interrupted if interrupted else 1
     if failed:
-        print(f'VERDICT: FAIL ({len(done)} run, {failed} failed, {elapsed}s; logs in {logs})')
+        print(f'VERDICT: FAIL ({len(done)} run, {failed} failed, {elapsed}s; '
+              f'logs in {logs}; scratch in {scratch})')
         return 1
-    if owned == '1':
-        try:
-            shutil.rmtree(logdir)
-        except OSError as err:
-            print(f'VERDICT: FAIL (cannot clean logs: {err})')
-            return 1
+    cleanup = [scratch, Path(logdir)] if owned == '1' else [scratch]
+    try:
+        for directory in cleanup:
+            mounted = nested_mount(directory)
+            if mounted is not None:
+                raise OSError(f'owned directory contains a mount at {mounted}')
+        for directory in cleanup:
+            shutil.rmtree(directory)
+    except OSError as err:
+        print(f'VERDICT: FAIL (cleanup: {err}; logs in {logs}; scratch in {scratch})')
+        return 1
     print(f'VERDICT: PASS ({len(done)} run, 0 failed, {elapsed}s)')
     return 0
 

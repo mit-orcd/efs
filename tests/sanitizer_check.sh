@@ -30,6 +30,7 @@
 #   EFS_SAN_LOGDIR    where reports and the build go (default: fresh under
 #                     $TMPDIR, deleted on PASS, kept on FAIL), with entry
 #                     output and report files under entries-* per run
+#   TMPDIR            parent of isolated entry scratch (retained on failure)
 #   EFS_SAN_JOBS      build parallelism (default nproc)
 #   EFS_SAN_RUN_JOBS  audited entry parallelism: 2 (default) or 1 (serial)
 #   EFS_TEST_HARNESS_CACHE  cache directory override (empty disables reuse)
