@@ -13,6 +13,18 @@
 #include "../stop_control.h"
 #include "../put_phase.h"
 
+#ifdef EFS_TABLE_CHECK
+#include <sys/syscall.h>
+/* K224: does this thread hold idx_mu? glibc keeps the owner's thread id in the mutex. */
+static int idx_mu_held(void)
+{
+    static __thread int tid;
+    if (!tid)
+        tid = (int)syscall(SYS_gettid);
+    return __atomic_load_n(&g_client.idx_mu.__data.__owner, __ATOMIC_RELAXED) == tid;
+}
+#endif
+
 /* Canonical absolute mountpoint, set once in main and logged at startup. */
 static char g_mountpoint[EFS_MAX_PATH] = "/";
 
@@ -1011,6 +1023,10 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         ret = 1;
         goto out;
     }
+#ifdef EFS_TABLE_CHECK
+    /* K224: other threads run from here on, so whoever reads or writes the table holds idx_mu. */
+    efs_export_watch(&g_client.export, idx_mu_held);
+#endif
     /* K5/I23: one session per mount, committed on its owner shard before
      * the first mutation. Without it every mutation would be refused, so
      * fail the mount instead of serving a read-only surprise. K31: here,
