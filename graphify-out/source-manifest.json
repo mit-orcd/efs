@@ -884,6 +884,7 @@
     "scripts/evidence/k48/k48_attribution_loop.sh": 2,
     "scripts/evidence/k48/k48_store_scan.c": 3,
     "scripts/evidence/k88/bench_chunk_hints.py": 2,
+    "scripts/evidence/k96/k96-ab.sh": 4,
     "scripts/evidence/k96/k96-build.sh": 4,
     "scripts/evidence/k96/k96-fast.sh": 1,
     "scripts/evidence/k96/k96-final.sh": 1,
@@ -1038,6 +1039,7 @@
     "scripts/evidence/rejoin-wait/k109-rep.sh": 3,
     "scripts/evidence/rejoin-wait/load.sh": 5,
     "scripts/evidence/rejoin-wait/run.sh": 6,
+    "scripts/evidence/rejoin-wait/stop-latency.sh": 1,
     "scripts/evidence/rename-unlink/force.py": 8,
     "scripts/evidence/rename-unlink/race.py": 9,
     "scripts/evidence/rename-unlink/suite.py": 3,
@@ -3794,6 +3796,7 @@
     "scripts/evidence/k48/k48_attribution_loop.sh": "460c884f2c57ca9f837c9a1f8934f141502ca5c2383fd60cc5ed367a19165034",
     "scripts/evidence/k48/k48_store_scan.c": "201dbabc28d66b2929db93f5665a3dae92c5e0f66ab827d40552f4797db8af8d",
     "scripts/evidence/k88/bench_chunk_hints.py": "4d104a2d3a4e8ccb6a131b88553ef257c1f968e94868978c7a5d890fcdcebb44",
+    "scripts/evidence/k96/k96-ab.sh": "c3b159aa15923def53e7a5afbb1211cc028759e689db6c5f86325edb003710e7",
     "scripts/evidence/k96/k96-build.sh": "6b7689b7a99fee86b97e403e65c597451f32a57459d17891a0026af04e11d64c",
     "scripts/evidence/k96/k96-fast.sh": "a6300990f181af0dda2420b04c438b880cff1d34b42a6d8e9728da9967ecd567",
     "scripts/evidence/k96/k96-final.sh": "367fcebe3cbd1e9b49e504a120ed8f3ba228d39db7e8388a73ca6f4febee390c",
@@ -3948,6 +3951,7 @@
     "scripts/evidence/rejoin-wait/k109-rep.sh": "a264bf2f662d53eaad9b38c2708cda54750e6844b6ba43d06143bd5ee81d24aa",
     "scripts/evidence/rejoin-wait/load.sh": "735022c24bb8ddfd1a206a57d6a1ad9ffc8c4d154a426bc18e2bd238c3a5ab21",
     "scripts/evidence/rejoin-wait/run.sh": "5f6a539ca53f9c87fbfca1cc0e24bfee70151b98d45350606372674b628039c6",
+    "scripts/evidence/rejoin-wait/stop-latency.sh": "c7b429706c2ebee39a11e9b65b115a74ff994197546e4b3b5d17d20d7b07d1ea",
     "scripts/evidence/rename-unlink/force.py": "3d8f97a61e59d10fc5a783f760eedacc39d17e867a626bf5c0c68c9d8c5018ff",
     "scripts/evidence/rename-unlink/race.py": "84bfbff412c235ca999e177d856806ad24890c17748f1ffd51d22fdaa7ed07bb",
     "scripts/evidence/rename-unlink/suite.py": "140c34f329671e2af51670011c826caad291b6f5a4ff452247dd7a1643eb1889",
@@ -5264,7 +5268,7 @@
     "tests/test_k88_chunk_hints.c": "ea84624309d7beec0760f27f3584b97e419cd81703a63a80f55ed926ad96945e",
     "tests/test_k88_chunk_hints_live.py": "7f835588b0d61f39063771257ba66d94c13a66c22f6855134160a9e76ab2ca1f",
     "tests/test_k90_unmount_enospc.py": "a29a11f5e9b88255f3be39fa4400d03b17d9ec8116c503631725fd07a49bd67b",
-    "tests/test_k96_status_slots_live.py": "374d17990e0638599fa08dcd64821a05abe0c7a73b6c50ec0905bd508b39ec8e",
+    "tests/test_k96_status_slots_live.py": "796dcede22a8532ad33e0e960fcb9c67b2a51d7170319b88892bd092192bf168",
     "tests/test_k_register.py": "da674b22450f59b222ec5f30472b281985bd5058af1d9823455403591cc14d3f",
     "tests/test_kv.c": "369579ffc98da87b3cfd1657bcfd5ebd51d38f33e866f4e17bbfb46daf2a577d",
     "tests/test_kv_block_hash.c": "a1bf30fd1f615815b4a2e9293a0b9d4232a7521a8859dd1d17877812da18cb80",
@@ -5793,5 +5797,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "2b2142dde533ded8caadc74a5e230622c1ddab35"
+  "source_commit": "09c8e12f69b8e40f6cd52935bb2f2e0b8d6b6008"
 }
