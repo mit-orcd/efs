@@ -1,7 +1,7 @@
 # Test harness efficiency and qualification — 2026-11-30
 
 DRAFT — F2 runtime gates passed; current devel advanced with product changes.
-The combined F3 candidate requires fresh correctness qualification.
+Fresh F3 correctness qualification and a targeted upstream-script follow-up are running.
 Do not interpret this draft as a merge or release PASS.
 
 ## Scope and source identities
@@ -10,8 +10,9 @@ This work improves three test-harness paths: a two-entry sanitizer lane,
 current-generation daemon-log reads, and run-local reuse of identical generated
 harness binaries. Our changes leave product source equal to their upstream.
 F2 used `042fdb6050e9efaf77697919118bc4f7b0d4f16e` (wave 186). The final integration
-now takes `ec9a8ef78b93f29e1b2cbd361f6e42622266f76a` (wave 188 and later
-documentation/scripts). Append retirement, PREPARE validation and existing tests
+takes `ec9a8ef78b93f29e1b2cbd361f6e42622266f76a` (wave 188 and later
+documentation/scripts), then `eadae2e3bb26910f74e1e20d593544c22ddbbef8`
+(documentation and K205 reproduction scripts). Append retirement, PREPARE validation and existing tests
 changed upstream; F2 timing is not a measurement of the resulting F3 build.
 
 | Role | Exact source | Disposition |
@@ -21,7 +22,9 @@ changed upstream; F2 timing is not a measurement of the resulting F3 build.
 | F1 | `daa1a225241121f7a0bb719aab2c3be54b98930a` | Native FAIL: constructed Cluster lacked `_log_starts`; original evidence retained |
 | Corrected F2 | `e59b5da0b3d6cf6618a4d57b50372cfe6a21a1bf` | All scoped runtime gates passed; timing controls recorded separately |
 | Latest upstream | `ec9a8ef78b93f29e1b2cbd361f6e42622266f76a` | Product/test changes require combined-candidate rerun |
-| Combined F3 | Pending freeze | Fresh correctness gates pending |
+| F3 sanitizer builds | `60fbfb22eebb2deeb37cefffb6f49de31692e874` | Full sanitizer gates running; exact source IDs retained |
+| F3a native/hardware/live | `811111600f1a20d976731bf1620b19ed74cd7937` | Same runtime inputs as F3, two generated architecture documents corrected; gates pending |
+| Latest integration upstream | `eadae2e3bb26910f74e1e20d593544c22ddbbef8` | No product or test edits; two native callers of the changed reproduction helper require targeted reruns |
 
 F2 tree is `29b02612829bf6542a4e144049a5ff0c3edec2a4`.
 The frozen qualification drivers record all tracked file digests, source/tree
@@ -105,7 +108,12 @@ The F2 ASan pair completed 113/113 in both arms: 618 test seconds by default
 versus 632 seconds serial/no-cache (14 seconds, 2.2% shorter). Neither arm had a
 sampled external same-user workload, a skip or a sanitizer finding. Together with
 the F1 counterexample, this supports a modest observed difference, not a
-repeatable whole-suite gain. Native and TSan comparisons remain PENDING. Sanitizer serial/no-cache controls use the
+repeatable whole-suite gain. The F2 native control completed 987 original commands in 1034.822444 seconds;
+F2 completed 990, including three new regressions, in 1036.649369 seconds. The
+observed difference is +1.826925 seconds (+0.1765%); no native wall-time benefit
+is established. Both had zero failures/overruns and no sampled external workload.
+F2 TSan completed 100/100 in both arms: default 991 versus serial 989 test seconds.
+The default arm had three external workload sightings; this pair is inconclusive. Sanitizer serial/no-cache controls use the
 same instrumented builds and unchanged lists. They isolate scheduling and compile
 reuse; both arms retain the corrected log reader and the new supervisor. They are
 not an end-to-end timing comparison against the prior shell implementation.
@@ -125,7 +133,16 @@ correctness result with a contaminated timing, not a clean performance baseline.
 
 ## Qualification
 
-Final F3 gates are PENDING on the combined source. F2 results below remain
+Final F3 gates are PENDING on the combined source. Sanitizer runs retain source
+60fbfb22e; native/hardware/live use 811111600. The sole difference is two generated
+architecture documents. All 2,888 copied Makefile/include/src/deps/tests/scripts
+objects are identical (manifest SHA-256
+`867a01e8acedbbf24235c22f2de51b1d2a0a4c26a9d30a64536e88aafb634c68`).
+Build IDs and binaries are never relabelled. Upstream eada subsequently adds
+optional EFS_K205_LATE/EFS_K205_AFTER branches to forced_prepare.py, with both
+unset in the standard gate. The two existing native callers will be rerun on the
+integrated source under their original 20-second and 15-second ceilings; no
+sanitizer entry calls this helper. F2 results below remain
 source-specific evidence. Upstream wave 188 also removed an unlogged Stage 2 OR
 peer-stop command; that upstream change is separate from our catalogue-preserving
 work and does not close the outstanding rehearsal gates.
@@ -156,7 +173,8 @@ runtime qualification gates have passed; final evidence review remains.
 F2 ASan serial/no-cache also passed 113/113 in 632 test seconds using exactly
 the same instrumented binaries and copied tracked inputs.
 
-PENDING: the TSan serial control and updated upstream native performance comparison.
+Both F2 controls are complete with unchanged counts, zero failures and no budget
+relaxation. They remain historical measurements on their explicitly recorded sources.
 
 F2's graph rebuild passed eight known-owner checks at 29,492 nodes and 119,919
 edges. All 15 graph tests and docs-check passed. Existing graph limitations remain:
@@ -203,6 +221,17 @@ Graph relationships are navigation, not runtime evidence.
   observer detected another session's `/tmp/efs-k217` job on fcstor004. The live
   rerun uses a fresh private root on fcstor008 after its RDMA run completes. Preserve the refusal and later clean launch
   as distinct startup attempts.
+- F3's initial local docs-check found stale generated architecture documents
+  inherited from upstream. Regenerating those two files fixed the gate as 811111600;
+  original failure and corrected PASS are retained. The already-running F3
+  sanitizers keep their exact 60fbfb22e identity with the input-equivalence proof.
+- F3a hardware launches on fcstor008 and fcstor010 refused before any build/test
+  because other sessions' K218 and K34 workloads arrived. Both clean source
+  reconstructions and refusal logs are retained; no foreign process was touched.
+- The original text collector omitted cmds.raw even though the native phase
+  checksum listed it. All four historical originals were fetched and verified
+  against their original SHA256SUMS as separate supplements. Later collection
+  includes that file. No recorded gate result was changed.
 - F1 TSan passed all 100 entries but six observations included external SSH
   namespace probes, whose ancestry was traced independently. Its timing is
   contaminated. F1 remains distinct from the final corrected F2 runs.
