@@ -20,7 +20,8 @@ K190_READERS=N (stop cases): a mount on another member is up before the SIGTERM 
 of the files, loop open(), fstat(), pread() to the end, fstat(), close() until the writer's efs-fuse has gone, then
 once more. A second line per case counts the reads by what they showed (see judge), the errnos and the longest time per
 call, and how far apart the files were first seen whole. With EFS_RAFT_OBS=1 it also prints the members' last
-publication-unit counters. The reader samples: a state shorter than one of its passes can be missed.
+publication-unit counters. The reader samples: a state shorter than one of its passes can be missed. K190_LOGS=DIR keeps
+the members' logs and the writer mount's log of each case there.
 
 One line per case: write phase and sync step wall seconds, per-call times, errno counts, read-back counts, the writer
 mount's report lines, and from the members' logs of the case: REPORTs of 256 records or more ("report-split nrec="),
@@ -258,6 +259,12 @@ def case(c, env, run, mode, files):
           f'member_reports>=8s={sum(x >= 8000 for x in total)} '
           f'largest_nrec/total_ms/units_ms=[{big}]', flush=True)
     count = lambda pattern: len(re.findall(pattern, logs))  # noqa: E731
+    if os.environ.get('K190_LOGS'):
+        keep = Path(os.environ['K190_LOGS'])
+        keep.mkdir(parents=True, exist_ok=True)
+        (keep / f'{name}.writer.log').write_text(client)
+        for i in (1, 2, 3):
+            (keep / f'{name}.n{i}.log').write_text(c.log(i)[marks[i - 1]:])
     obs = []
     for i in (1, 2, 3):
         got = re.findall(r'raft-obs-w77: (.*)', c.log(i))
