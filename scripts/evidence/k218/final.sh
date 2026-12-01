@@ -23,7 +23,7 @@ for t in final dev; do
   echo "BUILD $t rc=$rc warnings=$(grep -c 'warning:' $O/build-$t.log)"; [ $rc = 0 ] || { echo CHAIN-STOP build; exit 1; }
   sha256sum $T/efsd $T/efs-fuse $T/efs-mgmt
 done
-cp -a $F $R/final/late; cp -a $D $R/dev/late; cp -a $F $R/final/mut
+cp -a $F $R/final/late; cp -a $D $R/dev/late; cp -a $F $R/final/mut; cp -a $D $R/dev/red
 [ -x $R/nonet ] || cc -O2 -o $R/nonet $F/scripts/evidence/k171/nonet.c || { echo CHAIN-STOP nonet-build; exit 1; }
 nn python3 -c 'import socket; socket.socket(socket.AF_INET)' 2>/dev/null && { echo CHAIN-STOP nonet-open; exit 1; }
 cd $F
@@ -31,15 +31,29 @@ for t in mkdir_alloc_claim_gate test_alloc_value_guard test_append_owner_guard t
          test_k161_retained_create_parent test_mtime_prepare_batch test_namespace_receipt_pending test_put_drain \
          test_read_retry_budget test_retained_create_authority test_submit_unknown_tag test_truncate_read_reuse \
          test_txn_batch_apply test_txn_decision_sweep test_txn_stack_frames test_u4_setattr_receipt \
-         test_u4_utimens_receipt test_u4_xattr_receipt test_u4_hold_receipt; do
+         test_u4_utimens_receipt test_u4_xattr_receipt test_u4_hold_receipt test_k136_parent_lifetime \
+         test_k150_reader_guard test_k136_digest_kinds test_kv_kind_unique test_pending_create_command \
+         test_txn_parts_bounds; do
   TMPDIR=$R/tmp timeout -k 10 600 $R/nonet python3 tests/$t.py > $O/unit-$t.log 2>&1
   echo "UNIT $t rc=$? $(tail -1 $O/unit-$t.log | cut -c1-120)"
 done
 for t in test_append_cleanup test_k211_pin_claim test_lane_bootstrap_recovery test_meta_apply test_mtime_barrier \
-         test_namespace_session test_pub_stage test_session test_sim test_session_fence_guard test_session_owned_capture test_txn test_txn_retire; do
+         test_namespace_session test_pub_stage test_session test_sim test_session_fence_guard test_session_owned_capture test_txn test_txn_retire \
+         test_txn_resolve_faults test_membership test_kv_snap_import; do
   make -s EFS_GIT_ID=$HEAD_ tests/$t > $O/unit-$t.log 2>&1 && TMPDIR=$R/tmp timeout -k 10 900 $R/nonet ./tests/$t >> $O/unit-$t.log 2>&1
   echo "UNIT $t rc=$? $(tail -1 $O/unit-$t.log | cut -c1-120)"
 done
+# Piece B's cases against devel's product code: the RED ones must fail there, the SAME ones (the refusal) pass.
+cp $F/tests/test_txn.c $F/tests/test_membership.c $R/dev/red/tests/
+if make -C $R/dev/red -s -j20 EFS_GIT_ID=red tests/test_txn tests/test_membership > $O/red-build.log 2>&1; then
+  for c in test_k218_row_with_record test_k218_record_without_entry test_k218_one_scope test_k218_resolved_walk \
+           test_k218_member_change test_k218_dropped_receipt_logged test_opid_pending_bounds test_opid_reduce \
+           test_committed_pending_receipt; do
+    k=RED; case $c in test_opid_reduce|test_committed_pending_receipt) k=SAME;; esac
+    (cd $R/dev/red && TMPDIR=$R/tmp timeout -k 10 600 $R/nonet ./tests/test_txn $c > $O/red-$c.log 2>&1); echo "$k $c rc=$? fails=$(grep -c '^FAIL' $O/red-$c.log) $(grep -m1 'walked\|^FAIL' $O/red-$c.log | cut -c1-150)"
+  done
+  (cd $R/dev/red && TMPDIR=$R/tmp timeout -k 10 600 $R/nonet ./tests/test_membership > $O/red-membership.log 2>&1); echo "RED test_membership rc=$? $(grep -m1 FAIL $O/red-membership.log | cut -c1-150)"
+else echo "RED build failed"; fi
 (cd $R/final/mut && TMPDIR=$R/tmp timeout -k 30 1800 $R/nonet python3 scripts/evidence/k218/mutants.py > $O/mutants.log 2>&1); echo "MUTANTS rc=$?"; cut -c1-200 $O/mutants.log
 python3 tests/test_make_test_recipe.py > $O/recipe.log 2>&1; echo "RECIPE rc=$? $(tail -1 $O/recipe.log)"
 python3 scripts/gen_settings.py --check > $O/settings.log 2>&1; echo "SETTINGS rc=$? $(tail -1 $O/settings.log)"
@@ -49,7 +63,6 @@ mounted() { # dir label
   TMPDIR=$R/tmp timeout -k 30 400 python3 -u $1/tests/test_k218_utimens_concurrent.py < /dev/null > $O/mounted-$2.log 2>&1; rc=$?
   echo "MOUNTED $2 rc=$rc wall_ms=$(( ($(date +%s%N) - s) / 1000000 )) $(grep -h '^K218\|Error' $O/mounted-$2.log | cut -c1-220 | tr '\n' ' ')"
 }
-mkdir -p $D/tests && cp $F/tests/test_k218_utimens_concurrent.py $D/tests/
 for r in 1 2 3 4 5; do mounted $F final-$r; done
 for r in 1 2; do mounted $D dev-$r; done
 for t in final dev; do
