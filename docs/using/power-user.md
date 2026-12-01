@@ -33,6 +33,9 @@ does. The normative text is the linked section, never this page.
   line `<addr:port> <mountpoint> fuse.efs-fuse nosuid,nodev 0 0`. The helper looks
   for `efs-fuse` with its own short `PATH` (install it in `/usr/bin` or
   `/usr/local/bin`) and does not pass your environment variables on.
+  Known limit: EFS mounts are `nosuid`; a remount that removes `nosuid` is
+  unsupported: set-ID bits set by another client may then stay on a file this
+  mount writes.
 - FUSE splice reads are off and the switch is gone (`EFS_FUSE_SPLICE_READ`
   was removed, D42; efs-fuse refuses it), so no `fs.pipe-max-size` tuning
   is needed.
