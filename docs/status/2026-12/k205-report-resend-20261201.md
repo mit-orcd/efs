@@ -71,8 +71,10 @@ The two conditions set for this change:
    `STALE` or a failed resend, and the one mounted order in which a resend meets its own committed copy was not forced.
 
 What the `STALE` replay does to an `O_APPEND` `write()`, by reading `stale_repull_replay`: a record the pulled chunk
-row shows as applied leaves the report; any other is rebuilt for the same chunk and range. No new append reservation
-is taken there, so the bytes cannot land at a second offset. Not exercised by these runs.
+row shows as applied leaves the report; any other is handed to the replay of that chunk. By search, the reservation
+request has one caller, `append_reserve_offset` in `efs_fuse/append.c` on the `write()` path, and `write.c`, which holds
+the replay, does not call it; so no second offset is expected. The per-chunk replay worker and the later claim of a
+reservation's end (K188) were not traced, and these runs did not exercise a replay.
 
 ## Results
 
@@ -150,9 +152,9 @@ RDMA devel 73b759e8a
 
 ### Checks
 
-The runs above used `c97326bd7`. Devel `878f6c814` (waves 212 and 213) is merged on it as `965db23f9`; of the source
-files it changes `inode_rpc.c` (K211 wire), `protocol.c`, `peer_pool.c` and the mount's record-lock code (K226), not
-`raft_host.c` or `write.c`.
+The runs above used `c97326bd7`. Devel `878f6c814` (waves 212 and 213) is merged on it as `965db23f9`. Of `src` and
+`include` it changes `protocol.h`, `protocol.c`, `inode_rpc.c`, `peer_pool.c`, `ll_run.c`, `plock_init.c`,
+`plock_init.h` and two README files, not `raft_host.c` or `write.c`.
 
 On the merged head `965db23f9`, `intel1`:
 
