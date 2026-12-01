@@ -104,6 +104,8 @@ static void setid(void){struct efs_inode out;
  plain(04755,0755);assert(!efs_client_chmod(42,0755));assert(staged.mode==(S_IFREG|0755));
  plain(0755,0755);in_flight=S_ISUID;assert(!efs_client_chmod(42,0700));assert(staged.mode==(S_IFREG|04700));
  plain(0755,0755);assert(!efs_client_chmod(42,04711));assert(staged.mode==(S_IFREG|04711));
+ /* the same inode number answered for another file (new FileID): its bit goes in like any other */
+ plain(0755,04755);reply.generation=staged.generation+1;efs_client_adopt_lookup(&reply,&out);assert(staged.mode==(S_IFREG|04755));
  puts("K220 held set-ID bits: taken from any reply, removed only by this mount's chmod PASS");
 }
 int main(int argc,char **argv){struct efs_inode out;assert(argc==2);
