@@ -59,7 +59,7 @@ disc = node[node.index('int efs_client_discover_nodes('):]
 disc = disc[:disc.index('\n}\n')]
 assert disc.index('efs_fd_declare(fd)') < disc.index('EFS_MSG_LIST_NODES'), 'discovery declares before LIST_NODES'
 peer = (root/'src/server/peer_pool.c').read_text()
-pc = peer[peer.index('static struct efs_conn *peer_connect('):]
+pc = peer[peer.index('static struct efs_conn *peer_setup('):]
 pc = pc[:pc.index('\n}\n')]
 assert pc.index('efs_conn_declare_server(nc)') < pc.index('efs_rdma_client_upgrade(nc)'), 'peers declare as daemons before the RDMA upgrade'
 fuse = csrc.module('efs_fuse')

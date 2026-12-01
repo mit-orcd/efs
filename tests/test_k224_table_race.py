@@ -20,7 +20,9 @@ row 258 (the inode index is freed and rebuilt):
 The wrapped realloc() / free() park the reader between two calls, free the old block, then wait (at most 2 ms) for two
 more calls to finish before the writer stores the new pointer, so a reader that is not kept out uses freed memory in
 every iteration. K224_ITERS (default 100) iterations per cell; arguments name cells.
-OPS_SOURCE, WRITE_SOURCE, META_SOURCE and MAIN_SOURCE name mutated copies."""
+OPS_SOURCE, WRITE_SOURCE, META_SOURCE and MAIN_SOURCE name mutated copies.
+On a tree without the fix the harness ends with an error (a cell cannot build or crash), it does not report a red cell:
+the mutated copies above are what show a cell failing."""
 from pathlib import Path
 import os, shlex, shutil, subprocess, sys, tempfile
 

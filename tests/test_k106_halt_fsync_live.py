@@ -97,7 +97,7 @@ def load(root, end, ops, lock):
 def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k106-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
-    env['EFS_TRANSPORT'] = 'tcp'
+    env['EFS_TRANSPORT'] = os.environ.get('K106_TRANSPORT', 'tcp')  # rdma: the dial-bound RDMA run (K106_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0)
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     ok = False
     ops, lock = [], threading.Lock()
@@ -134,9 +134,9 @@ def main():
         rep = log.count('report-slot-timeout') + log.count('report-sync-fail')
         print(f'  client log: put-window failures {pw}, report-slot-timeout/report-sync-fail lines {rep}', flush=True)
         if NOSTOP:
-            cuts = [l for l in log.splitlines() if 'node-waiter-cut:' in l]
+            cuts = [l for l in log.splitlines() if 'node-waiter-cut:' in l or 'node-dial-silent:' in l]
             ms = [int(x) for i in (1, 2, 3) for x in re.findall(r'report-receipt [^\n]* ms=(\d+)', c.last_run(i))]
-            print(f'  no member stopped: node-waiter-cut lines {len(cuts)}, REPORT receipt lines (1 s or longer, or an error) {len(ms)}, longest {max(ms, default=0)} ms', flush=True)
+            print(f'  no member stopped: node-waiter-cut or node-dial-silent lines {len(cuts)}, REPORT receipt lines (1 s or longer, or an error) {len(ms)}, longest {max(ms, default=0)} ms', flush=True)
             assert not cuts, cuts[:3]
         assert slow[3] <= HOLD + VERDICT, f'longest operation {slow[1]} took {slow[3]} s, more than the hold {HOLD} s + the verdict {VERDICT} s'
         assert not pw, f'{pw} PUT window waits ended in EBUSY (stage=put-window)'

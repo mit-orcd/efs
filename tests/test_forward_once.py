@@ -150,15 +150,16 @@ code = r'''
 #include <stdint.h>
 #include <stdio.h>
 struct group_views { int has, role, leader; }; /* the owner is stubbed: a settable answer */
-struct efs_raft_host { int raft_id, hosted; struct group_views gv; };
+struct efs_raft_host { int raft_id, hosted, retired; struct group_views gv; };
 struct host_view { int has, role, leader; };
-static int host_serving_forward, remote_calls, local_calls, remote_rc;
+static int host_serving_forward, remote_calls, local_calls, remote_rc, last_hint;
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)group;return h->hosted;}
+__attribute__((unused)) static int host_group_retired(struct efs_raft_host *h,uint8_t group){(void)group;return h->retired;}
 static void host_view_get(struct group_views *gv,uint8_t group,struct host_view *v)
 {(void)group;*v=(struct host_view){gv->has,gv->role,gv->leader};}
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,
                           uint32_t clen,struct efs_msg_raft_mkfs_reply *out,int hint)
-{(void)h;(void)out;(void)hint;assert(group==0 && clen==1 && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS);remote_calls++;return remote_rc;}
+{(void)h;(void)out;last_hint=hint;assert(group==0 && clen==1 && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS);remote_calls++;return remote_rc;}
 static void run(struct efs_raft_host *h,struct efs_msg_raft_mkfs_reply *out)
 {
     uint8_t body=EFS_MD_REQ_PUT_TICKET_STATUS,group=0;
@@ -166,7 +167,7 @@ static void run(struct efs_raft_host *h,struct efs_msg_raft_mkfs_reply *out)
 ''' + route + r'''
     local_calls++;
 }
-static void reset(void){remote_calls=local_calls=remote_rc=0;}
+static void reset(void){remote_calls=local_calls=remote_rc=0;last_hint=-9;}
 int main(void)
 {
     struct efs_raft_host h={.raft_id=0,.hosted=1,.gv={.has=1,.role=EFS_RAFT_FOLLOWER,.leader=1}};
@@ -179,7 +180,14 @@ int main(void)
     reset();host_serving_forward=0;run(&h,&out);assert(remote_calls==1 && !local_calls);
     reset();remote_rc=EFS_ERR_STALE;run(&h,&out);assert(remote_calls==1 && out.rc==EFS_ERR_STALE);
     reset();h.hosted=h.gv.has=1;h.gv.role=EFS_RAFT_LEADER;host_serving_forward=1;run(&h,&out);assert(!remote_calls && local_calls==1);
-    puts("STATUS route: hosted/unhosted one-hop refusal, unknown/self hints, complete delegation and semantic refusal PASS");
+    /* K204: a retired replica's leader is frozen at the one it heard when it formed; it must not steer the forward
+     * (host_pick_peer, which avoids a member whose heartbeat missed, is asked instead) nor be handed on as a hint. */
+    h.hosted=1;h.gv=(struct group_views){.has=1,.role=EFS_RAFT_FOLLOWER,.leader=1};h.retired=0;
+    reset();host_serving_forward=0;run(&h,&out);assert(remote_calls==1 && last_hint==1);
+    h.retired=1;
+    reset();host_serving_forward=0;run(&h,&out);assert(remote_calls==1 && last_hint==-1);
+    reset();host_serving_forward=1;run(&h,&out);assert(!remote_calls && out.rc==EFS_ERR_NOT_PRIMARY && out.leader_hint==-1);
+    puts("STATUS route: hosted/unhosted one-hop refusal, unknown/self/retired hints, complete delegation and semantic refusal PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-status-forward-') as d:
