@@ -52,6 +52,8 @@ once = fn('static void host_report_once(')
 last = 'host_pub_cut_lose(&cut, u->ino, rd32be(u->cmd[j] + 9), UINT64_MAX);\n'
 a = once.index(last) + len(last)
 before_propose = once[a:once.index('#if EFS_FAULTS\n        efs_ino_t paused', a)]
+b = once.index('int prc = cut.rc', a)
+propose_gate = once[b:once.index('t_fin0 = now_us_();', b)]
 has_row = 'const struct efs_meta_row *row;' in unit
 
 code = r'''
@@ -128,14 +130,18 @@ int efs_meta_apply_row_floor(struct efs_kv *kv, efs_ino_t ino, const struct efs_
     floor_reads++;
     floor_row = row;
     floor_lanes = lanes;
-    *size = floor_size;
+    *size = row->base_size > floor_size ? row->base_size : floor_size;
     return floor_rc;
 }
 ''' + batch + unit + r'''
 #define CS (128u * 1024u)
 #define HAS_ROW ''' + ('1' if has_row else '0') + '\n' + ('#define SET_ROW(u, r) ((u)->row = (r))' if has_row else
                                          '#define SET_ROW(u, r) ((void)(u), (void)(r))') + r'''
+static int fail_malloc;
+static void *test_malloc(size_t n) { return fail_malloc ? NULL : malloc(n); }
+#define malloc test_malloc
 ''' + cut + r'''
+#undef malloc
 static struct efs_raft_host host;
 static struct efs_opid session = {.client_uuid = {1}, .session_epoch = 7, .seq = 1};
 static struct host_pub_batch bat[HOST_NGROUPS];
@@ -238,6 +244,19 @@ static void narrow(void)
     struct efs_raft_host *h = &host;
 ''' + before_propose + r'''}
 #undef cut
+/* host_report_once's statements from the cut's verdict to the proposals */
+static int gate_rc, gate_fail_rc;
+static const char *gate_phase;
+#define cut c
+static void gate(void)
+{
+    int rc = EFS_OK, fail_rc = EFS_OK, bi;
+    const char *fail_phase = "";
+    ''' + propose_gate + r'''
+    gate_rc = rc; gate_phase = fail_phase; gate_fail_rc = fail_rc;
+    c.v = NULL; /* freed above */
+}
+#undef cut
 /* the size the file shows once its old size was had and, of the packed records, all but those of chunk lost apply
  * (only: those of that chunk alone) */
 static uint64_t shown(uint64_t had, uint32_t chunk, int only)
@@ -259,6 +278,7 @@ static void covers(void)
 static struct efs_meta_row cached_row;
 static void cached(efs_ino_t ino)
 {
+    memset(&cached_row, 0, sizeof(cached_row));
     cached_row.generation = 9; cached_row.content_epoch = 3;
     for (struct host_pub_unit *u = units; u; u = u->next)
         if (u->ino == ino)
@@ -496,8 +516,14 @@ int main(void)
     is(60, 0, 1, floor_size); is(60, 3, 4, floor_size); is(60, 69, 70, 100ull * CS); is(61, 7, 8, 100ull * CS);
     assert(floor_reads == 1 && floor_lanes == (1ull << 0 | 1ull << 3 | 1ull << 5));
     assert(append_reads == 1 && (!HAS_ROW || (!row_reads && floor_row == &cached_row)));
-    /* a file the REPORT caches no row of is read once; a cached row of another epoch or FileID than the command's
-     * leaves the claims */
+    /* the floor starts from the size of the row the REPORT cached, not of one read again */
+    reset();
+    single(60, 0, full); single(60, 5, full); cached(60); cached_row.base_size = 4ull * CS;
+    narrow();
+    is(60, 0, 1, 4ull * CS); is(60, 5, 6, full);
+    /* a file the REPORT caches no row of is read once. A cached row of another epoch or FileID than the command's
+     * leaves the claims: a guard, since the pack checks each record against this row and the apply is what refuses a
+     * record whose file changed since */
     reset();
     single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS;
     narrow();
@@ -586,6 +612,23 @@ int main(void)
         narrow();
         is(60, 0, 1, why == 8 ? floor_size : full); is(60, 5, 6, full);
     }
+    /* no memory for the by-file list: the call answers ENOMEM before it reads or lowers anything, and the REPORT
+     * batches nothing */
+    reset();
+    single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS;
+    fail_malloc = 1;
+    narrow();
+    fail_malloc = 0;
+    assert(c.rc == EFS_ERR_NOMEM && !floor_reads);
+    is(60, 0, 1, full); is(60, 5, 6, full);
+    gate();
+    assert(gate_rc == EFS_ERR_NOMEM && gate_fail_rc == EFS_ERR_NOMEM && !strcmp(gate_phase, "size-cut"));
+    assert(!batched()[0] && !entries);
+    reset();
+    single(60, 0, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    gate();
+    assert(gate_rc == EFS_OK && strstr(batched(), "60:0 ") && strstr(batched(), "60:5 "));
     reset();
     puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement, narrowed claim PASS");
     return 0;

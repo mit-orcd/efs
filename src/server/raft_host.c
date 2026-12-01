@@ -28964,7 +28964,9 @@ static int host_pub_unit_by_ino(const void *a, const void *b)
  * is by then. A file's units need not be adjacent (the client sends its plain records ahead of all units). The size
  * read is a floor over the lanes of the REPORT's own records: too low only leaves a claim as it was, and a claim
  * lowered to it still covers its record. Claims also stay for a file with one unit, an owed append end, an open append
- * reservation or no unit past the floor. EFS_ERR_NOMEM: nothing may be proposed. */
+ * reservation or no unit past the floor. The epoch and FileID test is against the row the pack already checked the
+ * record with, so it does not guard a truncate or replacement since: the apply refuses that record, claim and all
+ * (publish.c). EFS_ERR_NOMEM: nothing may be proposed. */
 static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit *units, uint32_t cs)
 {
     struct host_pub_unit **v, *u;
