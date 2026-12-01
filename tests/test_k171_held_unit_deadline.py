@@ -106,6 +106,9 @@ int main(void){
  assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_BUSY && runs==1 && now==9000 && deadline==0);
  reset(0);plan[0]=HELD;plan[1]=DONE;flush_takes=100;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && seen_deadline[1]==9000 && seen_end[1]==17000);
+ /* K190 piece C: a whole-mount REPORT with no deadline (the unmount drain) gets 8 s for each REPORT. */
+ reset(0);plan[0]=HELD;plan[1]=HELD;plan[2]=DONE;flush_takes=7000;
+ assert(report_dirty_ino_complete(0,1,1)==EFS_OK && runs==3 && seen_deadline[1]==16020 && seen_deadline[2]==23040);
  /* K38/K45: recovery of a PARTIAL receipt renews nothing, also after a held round. */
  reset(31000);plan[0]=HELD;plan[1]=PARTIAL(9000);plan[2]=DONE;flush_takes=11000;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && flushes==1);

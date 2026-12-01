@@ -3820,7 +3820,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
      * K171: a held unit follows a REPORT that applied. Waiting for it and
      * flushing it is the caller's own work, under the caller's deadline, and
      * the REPORT after it is a new publication with a new 8 s and allowance,
-     * both inside that deadline. A caller without one has only the first 8 s.
+     * both inside that deadline. A caller without one has only the first 8 s, except a whole-mount
+     * REPORT, which gets 8 s for each (K190 piece C).
      * In a wait scope the new publication has a new wait, and a recovery
      * shares the old one: it renews only by records its replay found applied. */
     for (unsigned round = 0; sync &&
@@ -3854,12 +3855,14 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             if (rc == EFS_OK && applied) {
                 efs_wait_end(applied, NULL);
                 applied->since_ms = 0; /* the next run begins its own */
-            } else if (rc == EFS_OK && outer) {
+            } else if (rc == EFS_OK && (outer || !only_ino)) {
+                /* K190 piece C: a whole-mount REPORT without a deadline (the unmount drain) gets 8 s for each REPORT
+                 * too; its first deadline otherwise ends the later REPORTs of a drain the 256-file cap splits. */
                 uint64_t deadline = report_clock_ms() + 8000;
                 completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
-                if (outer < completion_deadline)
+                if (outer && outer < completion_deadline)
                     completion_deadline = outer;
-                efs_client_rpc_set_deadline_ms(deadline < outer ? deadline : outer);
+                efs_client_rpc_set_deadline_ms(outer && outer < deadline ? outer : deadline);
             }
         } else {
             rc = EFS_OK;
