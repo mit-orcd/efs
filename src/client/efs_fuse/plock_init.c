@@ -4,6 +4,7 @@
 #include "support.h"
 #include "open.h"
 #include "append.h"
+#include "efs/lock.h"
 
 /* In-memory POSIX byte-range locks. Overlapping exclusive ranges conflict
  * even for the same lock-owner: that matches the suite (two fds, one
