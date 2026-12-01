@@ -9,10 +9,12 @@ import subprocess, sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-MUTANTS = {  # name: (old, new, the test that must fail)
+MUTANTS = {  # name: (old, new, the test that must fail[, the file if not raft_host.c])
     'keep-claims': ('                host_pub_cut_units(u, 1, end);\n', '                (void)0;\n', 'tests/test_k190_cut.py'),
     'claim-at-boundary': ('                end = reach;\n', '                (void)0;\n', 'tests/test_k190_cut.py'),
     'owed-end-ignored': (' && size && !size->owed_end ?', ' && size ?', 'tests/test_k190_cut.py'),
+    'no-written-end': ('crecs[c].written_len = (uint32_t)', 'crecs[c].written_len = 0 * (uint32_t)',
+                       'tests/test_k190_size_past_refused.py killed-sparse', 'src/client/write.c'),
     'no-move-down': ('                            from = lo;\n', '', 'tests/test_k190_cut.py'),
     'id-without-claims': ('                hsh ^= x->cmd[i][j];\n', '                hsh ^= 0;\n',
                           'tests/test_k32_entry_count.py'),
@@ -24,8 +26,8 @@ MUTANTS = {  # name: (old, new, the test that must fail)
 
 
 def apply(tree, name):
-    path = Path(tree) / 'src/server/raft_host.c'
-    old, new, _ = MUTANTS[name]
+    old, new, _, *file = MUTANTS[name]
+    path = Path(tree) / (file[0] if file else 'src/server/raft_host.c')
     text = path.read_text()
     assert text.count(old) == 1, (name, text.count(old))
     path.write_text(text.replace(old, new))
@@ -54,7 +56,7 @@ def unit():
     path = root / 'src/server/raft_host.c'
     clean = path.read_bytes()
     alive = []
-    for name, (_, _, test) in MUTANTS.items():
+    for name, (_, _, test, *_) in MUTANTS.items():
         if 'size_past' in test:
             continue
         try:

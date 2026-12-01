@@ -3438,7 +3438,7 @@
     "scripts/evidence/k190/append_beside.py": "fdde1ff5b9d21815c3e7baef8bd40fa9b1d90e149083c9e95d970d1be81d587f",
     "scripts/evidence/k190/extend_reader.py": "58c679d52ba66377d96fe59381b41eeef406bb2dbb1419a39f2c1f32a9b79185",
     "scripts/evidence/k190/late_loss_hooks.py": "3fdb94f8055f3818d03881faade03ef5f5efd812930240f0cb3b380aa0cad928",
-    "scripts/evidence/k190/piece1_mutants.py": "608829546f0c904373bb8aa35b77745844023e14f22476ae9a9c1c0d5821a8b7",
+    "scripts/evidence/k190/piece1_mutants.py": "1249e965698645ceefb93fd751f456668ff17fad2c103f8cfec940d0468ad899",
     "scripts/evidence/k190/reader_mutants.py": "5c35e83c2740bbada0ef4b12d2a5fbf288440f1d42ae508f2074b4b6942f4691",
     "scripts/evidence/k190/small_read.py": "b389eee17ae5dc42464999a98297acc10e81c17b25a4557de9f4d9829086dde1",
     "scripts/evidence/k190/stuck_stage.py": "eb7d46c46d94391b8ba7d4f6c92779692fa7c4e29975c5b8fe744035cab21684",
@@ -5513,10 +5513,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4384
+    "calls": 4383
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "5451704ce4998941cd47df02f72a65641b54d9a2"
+  "source_commit": "4ec15c3532478f682d3ea5eaff68b968dd0a31aa"
 }
