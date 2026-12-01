@@ -10870,18 +10870,21 @@ writes share an inode.
   deleted, the watermark returns to its offset, the size does not grow, and the
   next reservation gets that offset. Only the reservation that ends at the
   watermark is released, with nothing published past its offset (the inode row
-  and every active lane row are images of the transaction), no staged
-  publication of anyone reaching past it, and no publication pin claiming past
-  it (K211; also when it is the only OPEN reservation; not a pin of another
-  content epoch, or of a transaction decided ABORT, retired or reclaimed).
-  Stages and pins are scanned for the plan and again once every row is
-  prepared; one found only then answers BUSY, and the next attempt writes a
-  hole. Revoked rows are finished from the
-  highest down, so each is the tail in turn. Any other OPEN row becomes one of
-  the holes above. The last-close step does the
-  same for a revoked owner, answers BUSY while the revoke runs, and writes a
-  hole for a live one: a mount whose flush failed still holds those bytes and
-  may publish them.
+  and every active lane row are images of the transaction) and no staged
+  publication of anyone reaching past it. While a lower reservation stays OPEN,
+  a publication pin claiming past the offset keeps the range too (K211; not a
+  pin of another content epoch, or of a transaction decided ABORT, retired or
+  reclaimed): the watermark would end below that claim and its commit could
+  never apply. With no other OPEN reservation nothing bounds the publication,
+  and the range is released. Stages and pins are scanned for the plan and again
+  once every row is prepared; one found only then answers BUSY, and the next
+  attempt writes a hole. The second scan reads this member's store, so a PREPARE
+  answered OK that this member did not apply itself (it does not serve that
+  replica) is BUSY too (K211). Revoked rows are finished from the highest down, so
+  each is the tail in turn. Any other OPEN row becomes one of the holes above.
+  The last-close step does the same for a revoked owner, answers BUSY while the
+  revoke runs, and writes a hole for a live one: a mount whose flush failed
+  still holds those bytes and may publish them.
 
   **Retirement after a lost reply is decided once (K15/W64).** A reserve
   whose reply never arrives leaves a committed OPEN reservation that its
@@ -12174,6 +12177,23 @@ as "not applied": the same publication id is sent again, which the REPORT
 path already makes idempotent (a committed record skips, a W77 unit joins
 its deterministic transaction). A duplicate that reaches a host while the
 first attempt still runs there joins it instead of running beside it.
+
+**A publication id that was aborted (K211).** In a REPORT whose records all
+publish in staged sets, the first set can be refused (another mount's
+transaction on a row of the set, whether this member or the other group's leader
+refused the PREPARE), or found decided ABORT (the finisher or recovery). Once
+that ABORT is recorded, no resend of the id can succeed and nothing of the set
+applied or will, so the REPORT answers "aborted"
+(`EFS_INODE_RPC_REPORT_ABORTED`) instead of BUSY or STALE. The mount sends the
+same records under a new id, inside the flush budget, after a pause that grows
+while the answers repeat. For a waiting caller it starts again after a STALE
+round's replay: records that waited the longest pause are mostly STALE when
+sent. A background pass stops at its third such answer, and the loop yields to a
+caller waiting for the inode; a flush that ends this way ends as EBUSY. A
+record that an earlier send did publish is not applied twice: its PUT ticket
+is keyed by the PUT identity, not the publication id. A set that stands behind
+other units, and a REPORT split into single units, never answer this. The
+resolution above maps an "aborted" answer to its resend to STALE (replay).
 
 Only an outcome still unknown when the window ends is an error (EIO for a
 flush or close), and the client line says so with the request identity

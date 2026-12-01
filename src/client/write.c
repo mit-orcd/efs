@@ -1,3 +1,4 @@
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
@@ -332,6 +333,7 @@ static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                     uint64_t seq);
+static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
 /* A unit the REPORT carries whole. */
@@ -3397,7 +3399,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t t_rpc_ms = 0, t_replay_ms = 0, t_sleep_ms = 0;
     struct report_streak *streaks = NULL; /* K38 */
     uint64_t prev_sig = 0;                /* K122 no-progress exit */
-    uint32_t nstreaks = 0, nstuck = 0;
+    uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: aborted answers, for a sync caller since the last replay */
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
@@ -3414,7 +3416,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
      * STALE rounds is not a bound. The bounds are the 8 s budget of a sync
      * caller, or in a wait scope its wait for applied records (at that end
      * it gets EIO, report-loop below), the async cut at attempt 2 and the
-     * attempt 7 cut of every non-STALE error. */
+     * attempt 7 cut of every non-STALE error. Rounds under a new id after an
+     * aborted one (K211) end at the same budget and count towards neither cut. */
     for (int attempt = 0; ; attempt++) {
         if (sync) {
             struct timespec ts;
@@ -3468,6 +3471,29 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             nbusy++;
         if (rc == EFS_OK)
             break;
+        if (rc == EFS_ERR_REPORT_ABORTED) {
+            /* K211: that id is decided ABORT and applied nothing: no resend of it can succeed, the same records go
+             * again under a new one, at the BUSY pace. What the caller gets if none gets through is BUSY. These
+             * rounds do not count towards the cuts on attempt; a background pass stops at the third. */
+            rc = EFS_ERR_BUSY;
+            naborted++;
+            report_pubid_mint(&pubid);
+            report_sent = 0; /* nothing of the new id is sent, and the old one applied nothing: nothing to resolve */
+            if ((!sync && naborted >= 3) || report_yields(sync, pub, only_ino, rounds, cn, rc))
+                break;
+            uint64_t sleep0 = report_clock_ms();
+            int pause_rc = report_retry_pause(EFS_BUSY_PACE_MS(naborted - 1) * 1000u);
+            t_sleep_ms += report_clock_ms() - sleep0;
+            if (pause_rc != EFS_OK) {
+                hit_budget = 1;
+                break;
+            }
+            if (report_yields(sync, pub, only_ino, rounds, cn, rc))
+                break;
+            prev_sig = 0; /* not two STALE rounds in a row */
+            attempt--;
+            continue;
+        }
         if (rc == EFS_ERR_STALE) {
             /* Inode records are immutable in this detached snapshot. With
              * no chunk to repull/replay, another send cannot change a
@@ -3512,6 +3538,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     rc = replay_rc;
                     break;
                 }
+                /* K211: a caller's pace starts again after a replay, or at its top pace every resend after the pause
+                 * is STALE. A background pass keeps the count: it stops at the third. */
+                if (sync)
+                    naborted = 0;
                 t_replay_ms += report_mono_ms() - t0;
             }
             report_snapshot_lock(only_ino);
@@ -3659,6 +3689,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
+        /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
+        if (rc == EFS_ERR_REPORT_ABORTED)
+            rc = EFS_ERR_STALE;
         *resolved_stale = 0;
         if (sent_rc != EFS_ERR_STALE && rc == EFS_ERR_STALE) {
             /* PARTIAL is definite, never an acknowledgement. Reconcile the
@@ -5890,6 +5923,7 @@ struct dcache_ent {
     int pending_sent;
     uint32_t recovery_cycles;
     uint8_t stalled;
+    uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
@@ -6120,24 +6154,35 @@ out:
 }
 
 /* Caller holds the cache mutex. A newer ACK may already have freed its body,
- * but its sequence cannot be evicted while an older copy can still land. */
-static void dcache_snapshot_done_locked(struct dcache_ent *e)
+ * but its sequence cannot be evicted while an older copy can still land.
+ * 1: that was the last copy and the entry still names the given-up object: the caller runs dcache_given_up_drop, which
+ * looks for newer bytes, once it holds no cache lock. */
+static int dcache_snapshot_done_locked(struct dcache_ent *e)
 {
     if (!e || !e->snapshots)
-        return;
+        return 0;
     --e->snapshots;
     if (!e->dirty && e->object_gen &&
         e->committed_object == e->object_gen &&
         e->committed_seq == e->object_seq)
         dcache_pin_release(e);
+    if (e->snapshots)
+        return 0;
+    uint64_t seq = e->given_up_seq;
+    e->given_up_seq = 0;
+    return seq && seq == e->object_seq && e->object_gen;
 }
 
 static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci)
 {
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
-    dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    int drop = dcache_snapshot_done_locked(e);
+    uint64_t gen = drop ? e->object_gen : 0, seq = drop ? e->object_seq : 0;
     pthread_mutex_unlock(dcache_mu(s));
+    if (drop)
+        dcache_given_up_drop(ino, ci, gen, seq);
 }
 
 /* May be called with the export/table lock held (the report path already
@@ -8902,7 +8947,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
                 if (retired) { /* K102: nothing left to re-dirty; walk on from the head */
-                    dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+                    (void)dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci)); /* the entry went with the inode */
                     put_win_close(ino);
                     e = &g_dcache.e[s];
                     continue;
@@ -8947,7 +8992,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * next snapshot reads; either way the window is closed once we
          * hold the locks again. A failed PUT re-dirties under these
          * locks before any snapshot can run. */
-        dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+        struct dcache_ent *held = dcache_find_meta(s, ino, ci);
+        /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
+        int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
+        uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         put_win_close(ino);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
@@ -8955,6 +9003,16 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             meta_flush_queue(ino, 10);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
+            e = &g_dcache.e[s];
+            continue;
+        }
+        if (drop) { /* K217: it takes the slot's mutex itself, and the entry may go: walk on from the head */
+            pthread_mutex_unlock(mu);
+            pthread_mutex_unlock(io);
+            efs_buf_free(copy, len);
+            dcache_given_up_drop(ino, ci, drop_gen, drop_seq);
+            pthread_mutex_lock(io);
+            pthread_mutex_lock(mu);
             e = &g_dcache.e[s];
             continue;
         }
@@ -10563,6 +10621,36 @@ static void dcache_forget_images(efs_ino_t ino, uint32_t ci)
     efs_rdcache_invalidate(ino, ci);
 }
 
+/* K217: a chunk given up with no lost byte for K201 to discard from loses its cached copies here, or read() on this
+ * mount keeps showing bytes nobody publishes: the body, the read cache's image and the row naming the given-up object.
+ * Nothing happens once newer bytes wait. With a PUT of the chunk in flight the entry is marked, and the PUT's end comes
+ * back. Caller holds no cache lock. */
+static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (e) {
+        int newer = e->object_gen != gen || e->object_seq != seq || e->dirty || efs_writer_state_owned(e->writer);
+        if (!newer && e->snapshots)
+            e->given_up_seq = seq;
+        if (newer || e->snapshots) {
+            pthread_mutex_unlock(dcache_mu(s));
+            return;
+        }
+        if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
+            e->stalled = 0;
+            wb_error_record_resolve(ino);
+        }
+        dcache_pin_release(e);
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    putid_drop_snapshot(ino, ci, gen, seq); /* first: a pull keeps a row an identity still owns */
+    dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
+    dcache_forget_images(ino, ci);
+    efs_client_map_opened(ino);             /* the next read() asks for the row again */
+}
+
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
@@ -10572,12 +10660,11 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
     struct dcache_ent *e;
-    int noted = 0, settled;
+    int noted = 0, dead = 0;
 
     pthread_mutex_lock(&g_unit_mu);
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
-    settled = !e; /* K217: nothing newer of the chunk is left to publish */
     if (!e) /* nothing says how far its bytes reached: the whole chunk */
         end = base + data_chunk_size();
     if (e && e->object_gen == gen && e->object_seq == seq) {
@@ -10588,39 +10675,17 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         e->committed_seq = seq;
         if (!e->dirty && !e->data && e->pin_held)
             dcache_pin_release(e);
-        /* shortcut: with an older PUT of the chunk in flight the cached copy stays; drop it when that PUT ends. */
-        settled = !e->dirty && !e->snapshots && !efs_writer_state_owned(e->writer);
     }
     if (end)
         noted = efs_client_lost_note(ino, base, end);
-    int drop = settled && !noted;
     pthread_mutex_unlock(dcache_mu(s));
-    if (end && unit_kill(ino, ci, &at, &end)) { /* and a unit goes from its first byte */
+    if (end && (dead = unit_kill(ino, ci, &at, &end))) /* and a unit goes from its first byte */
         noted |= efs_client_lost_note(ino, at, end);
-        drop = 0; /* K201 discards a dead unit whole, at the next claim */
-    }
     pthread_mutex_unlock(&g_unit_mu);
     if (noted)
         wb_error_given_up(ino);
-    /* K217: no lost byte for K201 to discard from, so the cached copies go here, or read() on this mount keeps showing
-     * bytes nobody publishes: the body, the read cache's image and the row naming the given-up object. */
-    if (drop) {
-        pthread_mutex_lock(dcache_mu(s));
-        e = dcache_find_meta(s, ino, ci);
-        if (e && e->object_gen == gen && e->object_seq == seq && !e->dirty && !e->snapshots &&
-            !efs_writer_state_owned(e->writer)) { /* still nothing newer */
-            if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
-                e->stalled = 0;
-                wb_error_record_resolve(ino);
-            }
-            dcache_pin_release(e);
-        }
-        pthread_mutex_unlock(dcache_mu(s));
-        putid_drop_snapshot(ino, ci, gen, seq); /* first: a pull keeps a row an identity still owns */
-        dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
-        dcache_forget_images(ino, ci);
-        efs_client_map_opened(ino);             /* the next read() asks for the row again */
-    }
+    if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
+        dcache_given_up_drop(ino, ci, gen, seq);
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.
