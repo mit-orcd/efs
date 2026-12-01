@@ -10,8 +10,10 @@ member answer a fragment PUT only after 20 s (EFS_FAULT_DEST_FILE). 2 s later th
 from that signal: `call_ended`, when the writing thread left the kernel's wait for the reply (its memory is
 released, seen as VmSize gone from its status file), and `reaped`, which also holds the exit's close().
 With `-usr1` the thread in the call first gets a handled SIGUSR1, 1 s after the call began (its request is
-interrupted then, once, and not again); the SIGKILL follows at 2 s. Asserted for these: the call has ended 30 s
-and the process is reaped 60 s after the SIGKILL (each of the two calls ends by its own 30 s cap).
+interrupted then, once, and not again); the SIGKILL follows at 2 s. Asserted for these on a cluster that cannot
+answer (`down`, `silent`): the call has ended 30 s and the process is reaped 60 s after the SIGKILL (each of the two
+calls ends B without progress). With `slow` nothing is asserted but the 220 s limit of every case: the exit's close()
+has no total (step 3) and runs while uploads progress.
 `signal` instead sends SIGUSR1 (handled) at 1 s to a thread in the call, resumes the members at 5 s and wants
 the call to succeed. After each case the members are brought back, a new file is written, synced and read, and then
 another process opens the writer's own file, writes more (appends, for `append`), calls fsync() and reads: what the
@@ -33,7 +35,7 @@ import time
 from pathlib import Path
 
 LEN = 1 << 20
-LIMIT_S = 100
+LIMIT_S = 220
 TRIES = 5
 WHY = ('peers live', 'durable; need', 'sync-fail', 'sync-error', 'flush-meta', 'I/O error', 'report-resolve',
        'dcache-flush-fail')
@@ -167,7 +169,7 @@ def main():
                 ended = reaped if ended is None else ended
                 print(f'{mode}{"-usr1" if handled else ""} {op}: call_ended={ended:.2f} reaped={reaped:.2f} '
                       f'exit {p.returncode} said {p.stdout.read().strip()!r}', flush=True)
-                assert not handled or ended <= 30 and reaped <= 60, 'not reaped in the stated time'
+                assert not handled or mode == 'slow' or ended <= 30 and reaped <= 60, 'not reaped in the stated time'
                 resume()
                 # What the mount said about the call, until it was reaped.
                 for line in [x for x in said.splitlines() if 'retry-stop' in x or 'write-admission-fail' in x][:8]:

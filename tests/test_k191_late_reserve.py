@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""K191 live: a write() that fails because its append reservation could only go out at the end of its deadline leaves
-the file as it was.
+"""K191 live: a write() whose append reservation has no answer fails EIO and leaves the file as it was.
 
 One healthy cluster. Mount A write()s one chunk with O_APPEND while the member cannot complete that file's appends
 (EFS_FAULT_APPEND_HOLD_FILE): its publications are answered BUSY and sent again. A second write() on the same descriptor
-a second later publishes the first before it reserves, so it waits. The test removes the hold LEFT_S before that
-write()'s 30 s deadline, which is the forced condition: the appender reaches its reservation with too little time left
-for an answer. The second reservation reply A gets is dropped (EFS_FAULT_APPEND_LOSE_EVERY=2, at most 1), so if that
-reservation is sent it has no answer and is abandoned. Wanted: the second write() fails EAGAIN, A sends no reservation
-for it, and another mount reads the first chunk and nothing else. With the reservation sent (the build before K191): EIO,
-the server resolves it as a hole, and the file grows by NULs.
+publishes the first before it reserves, so it waits; the test removes the hold HELD_S later. The second reservation reply
+A gets is dropped (EFS_FAULT_APPEND_LOSE_EVERY=2, at most 1). Wanted: the second write() fails EIO after one sent
+reservation, which A abandons, and another mount reads the first chunk and no NUL bytes.
 
-The one wait on a clock is the forced condition itself. A "SETUP:" failure means that state was not made and says
-nothing about the product. Needs `make tests/faults/symlink-replay-client tests/faults/efsd efs-mgmt`; skipped (NOTRUN,
-exit 0) without them, /dev/fuse or fusermount3.
+K191's rule itself, that a call with under 1 s of its own time left sends no reservation, has no mounted way since K171:
+a write() has no total. test_append_reserve_budget.py holds it with a caller's deadline.
+
+A "SETUP:" failure means the forced state was not made and says nothing about the product. Needs
+`make tests/faults/symlink-replay-client tests/faults/efsd efs-mgmt`; skipped (NOTRUN, exit 0) without them, /dev/fuse
+or fusermount3.
 """
 import errno, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
@@ -30,10 +29,7 @@ if not fuse_ok():
     print('K191 late reserve: NOTRUN (needs /dev/fuse, fusermount3 and tests/faults/symlink-replay-client)')
     sys.exit(0)
 
-# The held publication is re-sent every 0.8 s (the RPC layer's longest BUSY pause) and the appender reaches its gate
-# 0.1 s after the answer (the publication handoff): removing the hold 1.05 s early leaves 0.15 to 0.95 s at the gate in
-# every phase of that schedule.
-HEAD, BODY, WRITE_S, LEFT_S = 128 * 1024, 64 * 1024, 30.0, 1.05
+HEAD, BODY, HELD_S = 128 * 1024, 64 * 1024, 5.0
 work = Path(tempfile.mkdtemp(prefix='efs-k191-', dir=os.environ.get('TMPDIR')))
 hold = work / 'hold'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
@@ -59,9 +55,8 @@ def late_append(c):
         except OSError as e:
             answer.append((errno.errorcode.get(e.errno, str(e.errno)), time.monotonic() - t))
     th = threading.Thread(target=append, daemon=True)
-    began = time.monotonic()
     th.start()
-    time.sleep(max(0, began + WRITE_S - LEFT_S - time.monotonic()))
+    time.sleep(HELD_S)
     assert not answer, f'SETUP: the second write() answered before the release: {answer}'
     hold.unlink()
     th.join(30)
@@ -69,10 +64,8 @@ def late_append(c):
     got, seconds = answer[0]
     bad = []
     print(f'write() answered {got} after {seconds:.2f} s', flush=True)
-    if got != 'EAGAIN':
-        bad.append(f'write() answered {got} after {seconds:.2f} s, want EAGAIN')
-    late = re.findall(r'append-late ino=\d+ len=\d+ left_ms=(\d+) sent=(\d)', A.text())
-    print(f'append-late (left_ms, sent): {late}', flush=True)
+    if got != 'EIO':
+        bad.append(f'write() answered {got} after {seconds:.2f} s, want EIO')
     try:
         os.close(a)
     except OSError as e:
@@ -85,11 +78,8 @@ def late_append(c):
         bad.append(f'after the failed write() the file is {len(data)} bytes with NUL runs {zeros}, want {HEAD} bytes')
     sent = len(re.findall(r'append-reserve fault ', A.text()))
     holes = len(re.findall(r'append-abandon .*retired=1', A.text()))
-    if sent or holes:
-        bad.append(f'A sent {sent} reservation(s) and the server made {holes} hole(s), want none')
-    # Not vacuous: the write() reached its reservation with time left and refused it for that reason.
-    if not any(int(ms) > 0 and flag == '0' for ms, flag in late):
-        bad.append(('' if bad else 'SETUP: ') + f'no "append-late ... sent=0" line with time left (lines: {late})')
+    if sent != 1 or holes != 1:
+        bad.append(('' if sent else 'SETUP: ') + f'A lost {sent} reservation replies and abandoned {holes}, want 1 and 1')
     B.close()
     A.close()
     return bad
