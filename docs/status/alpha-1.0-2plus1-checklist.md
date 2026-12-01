@@ -159,7 +159,7 @@ Historical October 22 legend (retained):
 | K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFY | unstated | [K033](k/K033.md) |
 | K34 | Acknowledged files unreadable (EIO) while one member stops in order | single-loss availability, alpha blocker | VERIFY | unstated | [K034](k/K034.md) |
 | K35 | fsync returns EIO while any storage member is down (F22) | availability / durability contract, alpha blocker | VERIFY | unstated | [K035](k/K035.md) |
-| K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFY | unstated | [K036](k/K036.md) |
+| K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFY | no | [K036](k/K036.md) |
 | K37 | Packed segment with a missing fragment is never re-protected | durability, alpha blocker | VERIFY | unstated | [K037](k/K037.md) |
 | K38 | ior hard shared-file write returns EIO after a STALE REPORT (W161) | data correctness / error resolution, alpha blocker | VERIFY | yes | [K038](k/K038.md) |
 | K39 | write and fsync return EIO with one member down on a 4-member cluster | data path / availability with one member down, alpha blocker | VERIFY | unstated | [K039](k/K039.md) |
@@ -348,8 +348,10 @@ Historical October 22 legend (retained):
 | K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFY | no | [K223](k/K223.md) |
 | K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | OPEN | yes | [K224](k/K224.md) |
+| K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | OPEN | yes | [K225](k/K225.md) |
+| K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | OPEN | yes | [K226](k/K226.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 18 OPEN (224 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 20 OPEN (226 rows).
 <!-- K-REGISTER:END -->
 
 

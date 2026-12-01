@@ -4,6 +4,8 @@ Item [K205](../k/K205.md), the part left open after the `PREPARE` resend. A meas
 source; nothing is fixed here.
 
 The `utimens()` part is fixed on a later branch: [`utimens()` with a stopped member](k205-utimens-once-20261130.md).
+The first forwarded `PREPARE` of the `O_APPEND` reservation is sent again on a later branch:
+[`O_APPEND` with a stopped member](../2026-12/k205-append-once-20261201.md).
 
 **Verdict: FAIL on devel `e0d74a62a`.** With the member that holds a forwarded change stopped:
 

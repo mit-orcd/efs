@@ -4,6 +4,15 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Test and documents merge 190](ledger/20261201-022-docs-190.md): **merged into devel Dec 1**
+- [Stage 2 rehearsal on `af2ca471a`](ledger/20261201-021-stage2-rehearsal.md): **finished Dec 1; not qualification, no row moves on it.**
+- [Wave 212 merge](ledger/20261201-020-wave-212.md): **merged into devel Dec 1 (gate `cb68e8289`)**
+- [Documents merge 189](ledger/20261201-019-docs-189.md): **merged into devel Dec 1**
+- [Wave 211 merge](ledger/20261201-018-wave-211.md): **merged into devel Dec 1 (gate `af8290320`)**
+- [Wave 210 merge](ledger/20261201-017-wave-210.md): **merged into devel Dec 1 together with wave 211, on that wave's gate (`af8290320`; its tree contains this one)**
+- [Wave 209 merge](ledger/20261201-016-wave-209.md): **merged into devel Dec 1 (gate `d0337ac69`)**
+- [Wave 208 merge](ledger/20261201-015-wave-208.md): **merged into devel Dec 1 (gate `3f8ee80fe`)**
+- [Restart cases with data on the stores; K36 does not block alpha](ledger/20261201-014-recovery-cases.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**
 - [Wave 207 merge](ledger/20261201-013-wave-207.md): **merged into devel Dec 1 (gate `244e1dc48`)**
 - [K148 stopped-member trace, K106 member out of descriptors](ledger/20261201-012-k148-stop-k106-emfile.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**
 - [Wave 206 merge](ledger/20261201-011-wave-206.md): **merged into devel Dec 1 (gate `fbf413a16`)**

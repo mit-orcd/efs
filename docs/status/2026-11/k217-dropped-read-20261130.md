@@ -51,15 +51,9 @@ ending the error, hard links and sentence 2: by reading (`efs_fuse_write`, `efs_
   chunk is marked to be stored again from the cached copy, which holds the given-up bytes, so nothing is dropped,
   `read()` keeps showing them and the next store can publish them (the newer-bytes rule above; by reading, not run:
   every such path marks the chunk before it releases its `PUT`, and the inline one skips the drop).
-  - **Also past the published size: a defect against [D71](../decisions.md), not a limit** (Dec 1, by reading, not run;
-    on devel before this item too, and not changed by it). Where the published size ends inside the chunk and the
-    given-up `write()` lies in that one chunk, across or past the size, the next store publishes the chunk with the
-    failed bytes: `report_cut_files` holds only the chunks wholly past the lost byte, so this record is carried, and it
-    claims no size past that byte. `stat()` and `read()` show the old size. After a later `ftruncate()` upward or
-    `pwrite()` further along, every mount reads the failed bytes between the old size and the end of that `write()`,
-    where POSIX gives zeros: only a shrinking truncate hides stored bytes (`truncate_lazy_inner`), and a truncate to the
-    current size or above is not one. A chunk wholly past the size is held and discarded; a `write()` over several
-    chunks is discarded whole.
+  - **Past the published size this was a defect against [D71](../decisions.md)**, fixed Dec 1: the next `PUT` stored
+    the failed bytes above the size, where every mount read them after a later extend. It now carries nothing at or past
+    the first lost byte ([K217 tail page](k217-tail-20261201.md)).
 - **Left open: a chunk that belongs to a multi-chunk `write()` with a given-up member** is discarded by K201 when a
   report of the file succeeds, not at the give-up: until then `read()` can return the given-up bytes, for as long as
   every `REPORT` of the file fails (no quorum, host unreachable) or none runs. Ruled a known open case. By reading;

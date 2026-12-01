@@ -22,9 +22,13 @@ scripts/evidence/k220/net_members.py runs on another host (group 0 led by member
 EFS_TRANSPORT is then required, every mount log must name it, no member counter is read, and each cell records the bytes
 this host's EFS_WR_NETDEV and EFS_RDMA_DEV port sent and received. EFS_WR_CELLS=4k:1,1m:8 picks cells.
 
+EFS_WR_PERF=stat writes <out.json>.<size>-<procs>.stat (task-clock and context switches of the mount's process while
+the write()s ran); =record writes .perf.data (cpu-clock at 4999 Hz and every 5th context switch, with call chains),
+read by scripts/evidence/k220/perf_write.py. Rates of such a run are not compared.
+
 EFS_EVIDENCE_PORTS=lo-hi is required. Linux, FUSE. Build first: make all. The store tree (`work`) is left to delete.
 """
-import errno, json, mmap, multiprocessing, os, re, socket, struct, sys, tempfile, time
+import errno, json, mmap, multiprocessing, os, re, select, signal, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 tree, OUT, MODE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
@@ -36,6 +40,9 @@ k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hoo
 assert MODE in ('rate', 'count') and 'EFS_EVIDENCE_PORTS' in os.environ
 assert fuse_ok(), 'FUSE unavailable'
 REMOTE = os.environ.get('EFS_WR_REMOTE')
+PERF = os.environ.get('EFS_WR_PERF')  # stat or record: perf on the mount during each write() phase, files by <out.json>
+assert PERF in (None, '', 'stat', 'record')
+SWITCH_PERIOD = 5
 # name, bytes per write(), processes, writes per process, buffer offset from a page boundary
 CELLS = [('4k', 4096, 1, 25000, 0), ('4k', 4096, 8, 5000, 0), ('1m', 1 << 20, 1, 1024, 0),
          ('1m', 1 << 20, 8, 192, 0), ('1mu', 1 << 20, 1, 1024, 16)]
@@ -149,6 +156,36 @@ def probe(m, c, tag):
     return got
 
 
+def perf(pid, out):
+    """perf on the mount's process, enabled only between this call and the returned stop()."""
+    rctl, wctl = os.pipe()
+    rack, wack = os.pipe()
+    if PERF == 'stat':
+        what = ['stat', '-x,', '-o', out + '.stat', '-e', 'task-clock,context-switches']
+    else:
+        what = ['record', '-q', '-o', out + '.perf.data', '--call-graph=dwarf,8192', '-e', 'cpu-clock/freq=4999/',
+                '-e', 'context-switches/period=%d/' % SWITCH_PERIOD]
+    p = subprocess.Popen(['perf', *what, '-D', '-1', '--control=fd:%d,%d' % (rctl, wack), '-p', str(pid)],
+                         pass_fds=(rctl, wack), stdout=open(out + '.perf.log', 'w'), stderr=subprocess.STDOUT)
+    os.close(rctl)
+    os.close(wack)
+
+    def tell(word):
+        os.write(wctl, word)
+        assert select.select([rack], [], [], 60)[0] and os.read(rack, 64).startswith(b'ack'), (word, p.poll())
+
+    tell(b'enable\n')
+
+    def stop():
+        tell(b'disable\n')
+        p.send_signal(signal.SIGINT)
+        p.wait(120)
+        os.close(wctl)
+        os.close(rack)
+        assert os.path.getsize(out + ('.stat' if PERF == 'stat' else '.perf.data')) > 0, p.returncode
+    return stop
+
+
 def cell(c, name, size, procs, count, off):
     r = {'cell': '%s:%d' % (name, procs), 'size': size, 'procs': procs, 'per_proc': count, 'buffer_offset': off}
     m = Mount(c, 1, 'm-%s-%d' % (name, procs),
@@ -168,8 +205,11 @@ def cell(c, name, size, procs, count, off):
             gates[0].wait()
             a = probe(m, c, 'a') if MODE == 'count' else None
             sent = wire()
+            stop = perf(m.p.pid, '%s.%s-%d' % (OUT, name, procs)) if PERF else None
             gates[1].wait()
             gates[2].wait()
+            if stop:
+                stop()
             if MODE == 'count':
                 b = probe(m, c, 'b')
                 idle = probe(m, c, 'c')

@@ -24,7 +24,8 @@ from pathlib import Path
 
 import restart as r
 
-EVERY, SMALL, WRITERS = 0.5, 128 << 10, 8
+SMALL, WRITERS = 128 << 10, 8
+EVERY = float(os.environ.get('EFS_EVERY', '0.5'))  # seconds between two files of a series
 VOTERS = lambda i, v: v == {0: (1, 7), 2: (1, 7)}
 
 
@@ -248,6 +249,22 @@ def finish(c, work, out):
                           stdout=subprocess.DEVNULL).returncode == 0
 
 
+def fill_cluster(mnt, gib):
+    """Twice <gib> of random data in files of at most 1 GiB, WRITERS at a time."""
+    left, n, running = (2 * gib) << 30, 0, []
+    while left or running:
+        while left and len(running) < WRITERS:
+            size = min(1 << 30, left)
+            left -= size
+            running.append(subprocess.Popen([sys.executable, __file__, 'fill', str(mnt / ('fill%04d' % n)),
+                                             str(size)]))
+            n += 1
+        running[0].wait()
+        for p in [p for p in running if p.poll() is not None]:
+            assert p.returncode == 0, 'a fill writer failed'
+            running.remove(p)
+
+
 def data(k, tree, out, env, gib, two, one):
     quota = '%dG' % (2 * gib + 8)
     down_s = float(os.environ.get('EFS_DOWN_S', '10'))
@@ -256,18 +273,8 @@ def data(k, tree, out, env, gib, two, one):
     work, c = cluster(k, tree, env, quota)
     try:
         a = k.Mount(c, 1, 'mnta')
-        start, left, n, running = time.monotonic(), (2 * gib) << 30, 0, []
-        while left or running:
-            while left and len(running) < WRITERS:
-                size = min(1 << 30, left)
-                left -= size
-                running.append(subprocess.Popen([sys.executable, __file__, 'fill', str(a.path / ('fill%04d' % n)),
-                                                 str(size)]))
-                n += 1
-            running[0].wait()
-            for p in [p for p in running if p.poll() is not None]:
-                assert p.returncode == 0, 'a fill writer failed'
-                running.remove(p)
+        start = time.monotonic()
+        fill_cluster(a.path, gib)
         result.update(fill_s=round(time.monotonic() - start, 1), logical_bytes=(2 * gib) << 30,
                       stores={i: store_size(c.dir / ('n%d' % i)) for i in (1, 2, 3)})
         print('filled', result['fill_s'], 's', result['stores'], flush=True)

@@ -884,9 +884,10 @@ The unit shows the same:
     into the same chunk was published. POSIX leaves the data unspecified after a failed `fsync()`. The bytes are stored,
     the size covers only stored bytes and no chunk row lies above the size, so D70 and D71 of
     [the decisions](../decisions.md) hold.
-    **Corrected Dec 1 (by reading):** not so for D71 where the published size ends inside that chunk and the given-up
-    bytes lie past it with a lost byte noted: the carried record stores them above the size, and a later extend shows
-    them ([K217 page](k217-dropped-read-20261130.md)).
+    **Corrected Dec 1:** not so for D71 where the published size ends inside that chunk and the given-up bytes lie past
+    it with a lost byte noted: the carried record stored them above the size, and a later extend showed them. Fixed the
+    same day: every `PUT` of a cached body cuts it at the lost byte first, so the limit now covers only given-up bytes
+    below the published size, and the cases with no lost byte noted ([K217 tail page](k217-tail-20261201.md)).
   - *Why no small change closes it:* counting the given-up bytes as lost while newer ones exist would discard
     `write()`s that returned success. Avoiding that needs the cached image of the chunk rolled back to what it held
     before the given-up `write()`, which the cache does not keep. A check of the recorded error before a running

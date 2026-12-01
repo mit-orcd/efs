@@ -9,6 +9,7 @@ Added lines, with no other change:
                                   every PREPARE this member applied; for rc BUSY, `why` is the file:line of the last
                                   EFS_ERR_BUSY the apply evaluated and `holder` the transaction whose intent it met
                                   (zero: the check that refused names no intent)
+  k211 turn ino open              an append reservation that met a file's running turn (piece 3); open=0: answered BUSY
 """
 import re
 import sys
@@ -96,5 +97,11 @@ sub('    rc = host_pub_unit_txn(u, nunits, session, pubid, &t, &parts);\n    if 
     '            hi = hi << 8 | t.bytes[b], lo = lo << 8 | t.bytes[8 + b];\n'
     '        efs_telemetry_log(0, "k211 unit-start ino=%llu seq=%llu t=%016llx%016llx\\n", (unsigned long long)u->ino,\n'
     '                          (unsigned long long)(pubid ? pubid->seq : 0), hi, lo);\n    }\n')
+# piece 3: each reservation that met a running turn, and whether the mount's own OPEN reservation let it through
+if 'efs_aq_held(&host_writer_turn' in text:
+    sub('rc=efs_aq_held(&host_writer_turn,ino) && !host_append_holds_open(h,ino,len,&q) ?\n',
+        'int k211_held=efs_aq_held(&host_writer_turn,ino),k211_open=k211_held&&host_append_holds_open(h,ino,len,&q);\n'
+        '        if(k211_held)efs_telemetry_log(0,"k211 turn ino=%llu open=%d\\n",(unsigned long long)ino,k211_open);\n'
+        '        rc=k211_held&&!k211_open ?\n')
 path.write_text(text)
 print('patched', tree)
