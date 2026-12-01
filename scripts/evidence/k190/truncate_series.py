@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """K190: two writers rewrite one file while a third mount shrinks and re-extends it and a fourth reads it.
 
-truncate_series.py SECONDS OUT.json    run from a built tree (it uses that tree's binaries and test harness)
+truncate_series.py SECONDS OUT.json [--forced]    run from a built tree (it uses that tree's binaries and harness)
 truncate_series.py --self-check        the rules below on hand-made histories, no cluster
 
 Three members on one host. 16 chunks of 128 KiB; writer 0 owns the lower half of every chunk, writer 1 the upper
 half. A writer writes its halves in ascending chunk order, pass after pass, fsync() after every 8; every 4 KiB block
 says writer, pass and chunk and is never zero. The truncator: ftruncate(S), S a random 4 KiB multiple, a short hold in
-which only the writers extend the file, ftruncate(2 MiB). The reader opens, reads the whole file and closes, in a loop.
+which only the writers extend the file, ftruncate(2 MiB). After a shrink returns, each writer starts a new pass at the
+chunk S lies in, so both extend the file over the same chunks at once (a record refused past the size needs that). The
+reader opens, reads the whole file and closes, in a loop. The exposure counts apply_row_epoch, apply_lane_epoch and
+prepare_stale need epoch_refusal_log.py applied to the tree before its build.
+
+--forced (this branch's daemon only): around each shrink the pause file of EFS_FAULT_REPORT_PAUSE_FILE names the file,
+so a REPORT that lost a record waits between its pack, cut included, and its proposal while the ftruncate(S) runs. The
+file goes away when the call returns, or after 1 s (held_truncates counts those).
 
 Judged (everything else a read shows is allowed):
   stale        bytes at or past S, from a pass whose fsync() returned before that ftruncate(S) was called, in a read
@@ -18,6 +25,7 @@ Judged (everything else a read shows is allowed):
                higher chunk, and zeros at or past S in its own half of a lower chunk that pass p had written after the
                ftruncate(S) returned: the writer's size claim over its own bytes that are not there (D70, D72).
                own_zeros_synced: that pwrite()'s fsync() had returned over FRESH_S before the read.
+               Not judged where the read shows the other writer's bytes higher up: a hole below them (D72).
   wrong_place  a block that holds another writer's or another chunk's bytes.
 Allowed and only counted: unsynced_over_shrink (a pass not yet fsync()ed when ftruncate(S) was called, seen past S:
 K188, as on NFS). Not judged: zeros after a re-extension (D71), zeros below the other writer's bytes (D72).
@@ -61,11 +69,13 @@ def check(shrinks, writes, reads):
         i = bisect.bisect_right(returned, r0) - 1
         window = shrinks[i] if i >= 0 and shrinks[i]['ok'] and r1 <= shrinks[i]['g'] else None
         inside += window is not None
-        top = {}  # (writer, pass) -> highest chunk this read shows
+        top, high_of = {}, [-1, -1]  # (writer, pass) -> highest chunk shown; per writer the highest block shown
         for n, v in enumerate(words):
             if v:
                 key = ((v >> 56) - 1, v >> 16 & 0xffffffffff)
                 top[key] = max(top.get(key, 0), v & 0xffff)
+                if key[0] in (0, 1):
+                    high_of[key[0]] = n
         for n, v in enumerate(words):
             x = n * BLOCK
             c, w = x // CS, x % CS // HALF
@@ -99,7 +109,7 @@ def check(shrinks, writes, reads):
                     j += 1
                 if not (j < len(shrinks) and shrinks[j]['a'] <= r1):
                     found('lost', r0, x, writer=w, pas=ep, shows=p, synced=have[e][3])
-            if v == 0 and window and x >= window['s']:
+            if v == 0 and window and x >= window['s'] and high_of[1 - w] < n:
                 for (tw, tp), high in top.items():
                     rec = passes.get((w, c), {}).get(tp)
                     if tw == w and high > c and rec and rec[1] >= window['b']:
@@ -169,6 +179,9 @@ def self_check():
     other[CS // BLOCK:(CS + HALF) // BLOCK] = [word(0, 1, 1)] * (HALF // BLOCK)
     other[:HALF // BLOCK] = [word(0, 1, 0)] * (HALF // BLOCK)
     assert nothing(check([shrink], w, [(13.0, 13.1, other)])[0])
+    both = list(seen)
+    both[(CS + HALF) // BLOCK] = word(1, 0, 1)  # the other writer's bytes higher up
+    assert check([shrink], w, [(13.0, 13.1, both)])[0]['own_zeros'] == 0
     assert check([], writes(), [(1.0, 1.1, image(b0=word(1, 0, 0)))])[0]['wrong_place'] == 1
     print('self-check PASS')
 
@@ -176,13 +189,24 @@ def self_check():
 def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
     from k33_daemons import Cluster, Mount, fuse_ok
-    seconds, out = float(sys.argv[1]), Path(sys.argv[2])
-    assert fuse_ok()
+    seconds, out, forced = float(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:] == ['--forced']
+    assert fuse_ok() and sys.argv[3:] in ([], ['--forced'])
     work = Path(tempfile.mkdtemp(prefix='efs-k190-trunc-', dir=os.environ.get('TMPDIR'))).resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
+    pause = work / 'pause'
+    if forced:
+        env['EFS_FAULT_REPORT_PAUSE_FILE'] = str(pause)
+    held = []
+
+    def unpause():
+        try:
+            pause.unlink()
+        except FileNotFoundError:
+            pass
     c = Cluster(work, 'k190t', [1, 2, 3], env)
     mounts, shrinks, writes, reads, errors, syncs = {}, [], {}, [], [], []
+    frontier = [(0, 0)]  # (shrinks returned, the chunk the last one cut in)
     mono = time.monotonic
 
     def block(w, p, ch):
@@ -209,9 +233,16 @@ def main():
                         rec[3] = mono()
                 syncs.append(round(mono() - t, 4))
                 pending.clear()
+            seen = 0
             while not stop.is_set():
                 p += 1
-                for ch in range(CHUNKS):
+                turn, first = frontier[0]
+                if turn == seen:
+                    first = 0
+                seen = turn
+                for ch in range(first, CHUNKS):
+                    if frontier[0][0] != seen:
+                        break
                     rec = [p, mono(), INF, INF]
                     writes[(w, ch)].append(rec)
                     if os.pwrite(fd, block(w, p, ch), ch * CS + w * HALF) != HALF:
@@ -231,13 +262,26 @@ def main():
         rng = random.Random(os.urandom(8))
         try:
             fd = os.open(mounts['t'].path / 'shared', os.O_WRONLY)
+            ino = os.fstat(fd).st_ino
             while not stop.is_set():
                 time.sleep(rng.uniform(0.05, 0.2))
                 s = rng.randrange(0, (SIZE - CS) // BLOCK) * BLOCK
+                if forced:
+                    pause.with_suffix('.new').write_text(str(ino))
+                    pause.with_suffix('.new').rename(pause)
+                    release = threading.Timer(1.0, unpause)
+                    release.start()
+                    time.sleep(0.03)  # REPORTs that lost a record arrive at the gate
                 k = dict(s=s, a=mono(), b=INF, g=INF, ok=False)
                 k['ok'] = attempt(f'ftruncate({s})', lambda: os.ftruncate(fd, s))
                 k['b'] = mono()
+                if forced:
+                    release.cancel()
+                    if not pause.exists():
+                        held.append(s)
+                    unpause()
                 shrinks.append(k)
+                frontier[0] = (len(shrinks), s // CS)
                 time.sleep(rng.uniform(0.05, 0.3))
                 k['g'] = mono()
                 attempt(f'ftruncate({SIZE})', lambda: os.ftruncate(fd, SIZE))
@@ -315,6 +359,11 @@ def main():
         count, examples, inside = check(shrinks, writes, reads)
         text = ''.join(m.text() for m in mounts.values())
         logs = ''.join(c.log(i) for i in (1, 2, 3))
+        one = c.log(1).splitlines()  # every member applies every entry: one member's lines count each refusal once
+
+        def refused(why):
+            return sum(f' why={why} ' in x for x in one
+                       if 'evidence: report-apply refused' in x or 'raft-host: apply publish rc=-14' in x)
         syncs.sort()
         summary = dict(
             count, truncates=sum(k['ok'] for k in shrinks), reads=len(reads), reads_shrunk=inside,
@@ -322,8 +371,11 @@ def main():
             fsync_p99=syncs[int(.99 * len(syncs))] if syncs else -1, fsync_max=syncs[-1] if syncs else -1,
             errors=len(errors), hung=hung, wrong_end=len(wrong_end),
             pub_cut=logs.count('raft-host: pub-cut '), pub_excused=logs.count('raft-host: pub-excused '),
-            apply_row_epoch=sum(' why=1 ' in x for x in logs.splitlines() if 'raft-host: apply publish rc=' in x),
-            apply_lane_epoch=sum(' why=3 ' in x for x in logs.splitlines() if 'raft-host: apply publish rc=' in x),
+            apply_row_epoch=refused(1), apply_lane_epoch=refused(3), apply_other=refused(2),
+            prepare_stale=sum('evidence: prepare refused' in x for x in one),
+            paused=logs.count('host-fault: report paused'),
+            paused_refused=sum('host-fault: report done' in x and not x.endswith('rc=0') for x in logs.splitlines()),
+            held_truncates=len(held),
             report_stale=text.count('report-stale: chunks='), report_stuck=text.count('report-stuck '),
             no_progress=text.count('report-no-progress'))
         out.write_text(json.dumps({'summary': summary, 'errors': errors[:200], 'wrong_end': wrong_end,
