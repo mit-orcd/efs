@@ -20,6 +20,7 @@ struct host_resize_ctx {struct efs_raft_host *h;int *hint;};
 static struct efs_meta_append_ops host_retire_ops;
 static uint32_t chunk_size=EFS_CHUNK_SIZE;static int available=1,atomic_path=1,executions,puts;
 static uint64_t captured;
+static int exec_rc,retire_rc,closed,prune_rc;
 static struct efs_export *server_export_acquire_locked(struct server *s,unsigned id){assert(s&&id==1);return available?(struct efs_export*)1:NULL;}
 static uint32_t server_data_chunk_size(struct efs_export *e){return e?chunk_size:EFS_DEFAULT_CHUNK_SIZE;}
 static void server_export_put(struct server *s,struct efs_export *e){assert(s&&e);puts++;}
@@ -27,15 +28,15 @@ static int host_append_authority(struct efs_raft_host *h,int *hint){(void)h;(voi
 static void host_need_both(uint8_t groups[2]){groups[0]=0;groups[1]=2;}
 static int host_append_session_admit_covered(struct efs_raft_host *h,efs_ino_t ino,const struct efs_opid_req *q,int *hint,uint8_t covered){(void)h;(void)ino;(void)q;(void)hint;assert(covered==5);return EFS_OK;}
 int efs_meta_append_result(struct efs_kv *kv,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,uint64_t *off){(void)kv;(void)ino;(void)len;(void)q;(void)off;return EFS_ERR_NOT_FOUND;}
-int efs_meta_apply_append_state(struct efs_kv *kv,efs_ino_t ino,uint64_t *wm,uint64_t *frontier,uint32_t *open){(void)kv;(void)ino;(void)frontier;*wm=0;*open=0;return EFS_OK;}
+int efs_meta_apply_append_state(struct efs_kv *kv,efs_ino_t ino,uint64_t *wm,uint64_t *frontier,uint32_t *open){(void)kv;(void)ino;(void)frontier;*wm=closed;*open=0;return EFS_OK;}
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;(void)t;}
-int efs_meta_retire_append_barriers(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid *id,const struct efs_txid *tx,const struct efs_meta_append_ops *ops,void *ctx){(void)kv;(void)ino;(void)id;(void)tx;(void)ops;(void)ctx;abort();}
-int efs_meta_append_prune_due(struct efs_kv *kv,efs_ino_t ino){(void)kv;(void)ino;return EFS_OK;}
-static int host_append_prune_batched(struct efs_raft_host *h,efs_ino_t ino,const struct efs_txid *tx,int *hint,unsigned *removed){(void)h;(void)ino;(void)tx;(void)hint;(void)removed;abort();}
+int efs_meta_retire_append_barriers(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid *id,const struct efs_txid *tx,const struct efs_meta_append_ops *ops,void *ctx){(void)kv;(void)ino;(void)id;(void)tx;(void)ops;(void)ctx;assert(closed);return retire_rc;}
+int efs_meta_append_prune_due(struct efs_kv *kv,efs_ino_t ino){(void)kv;(void)ino;return prune_rc!=0;}
+static int host_append_prune_batched(struct efs_raft_host *h,efs_ino_t ino,const struct efs_txid *tx,int *hint,unsigned *removed){(void)h;(void)ino;(void)tx;(void)hint;(void)removed;assert(prune_rc);return prune_rc;}
 static int host_txn_coord(void *ctx,const struct efs_txid *tx,uint32_t shard,int *decision){(void)ctx;(void)tx;(void)shard;(void)decision;return EFS_OK;}
 int efs_meta_capture_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,efs_txn_coord_fn coord,void *ctx,struct efs_meta_append_plan *p){(void)kv;(void)ino;(void)len;(void)q;(void)coord;(void)ctx;p->offset=captured;return EFS_OK;}
 static int host_append_atomic_eligible(struct efs_raft_host *h,const struct efs_meta_append_plan *p){(void)h;(void)p;return atomic_path;}
-static int host_append_execute_atomic(struct efs_raft_host *h,const struct efs_meta_append_plan *p,const struct efs_opid_req *q,int *hint){(void)h;(void)p;(void)q;(void)hint;executions++;return EFS_OK;}
+static int host_append_execute_atomic(struct efs_raft_host *h,const struct efs_meta_append_plan *p,const struct efs_opid_req *q,int *hint){(void)h;(void)p;(void)q;(void)hint;executions++;return exec_rc;}
 static int host_append_execute_batched(struct efs_raft_host *h,const struct efs_meta_append_plan *p,const struct efs_opid_req *q,const struct efs_txid *t,int *hint){(void)t;return host_append_execute_atomic(h,p,q,hint);}
 '''+fn('host_append_extent')+fn('host_append_transaction')+r'''
 int main(void){
@@ -54,6 +55,16 @@ int main(void){
  assert(!host_append_transaction(&h,1,8,&q,&off,&hint)&&executions==1&&off==100);
  captured=(uint64_t)UINT32_MAX*EFS_DEFAULT_CHUNK_SIZE-4;executions=0;
  assert(host_append_transaction(&h,1,8,&q,&off,&hint)==EFS_ERR_INVAL&&!executions);
+ /* K219: STALE (a 5 s scan aborted the step's transaction) is BUSY to the client from each step, and the same
+  * identity run again captures, executes and answers the captured offset. */
+ available=1;atomic_path=0;chunk_size=EFS_CHUNK_SIZE;captured=200;executions=0;exec_rc=EFS_ERR_STALE;
+ assert(host_append_transaction(&h,1,4,&q,&off,&hint)==EFS_ERR_BUSY&&executions==1);
+ exec_rc=EFS_OK;off=0;
+ assert(!host_append_transaction(&h,1,4,&q,&off,&hint)&&executions==2&&off==200);
+ closed=1;retire_rc=EFS_ERR_STALE;
+ assert(host_append_transaction(&h,1,4,&q,&off,&hint)==EFS_ERR_BUSY&&executions==2);
+ closed=0;prune_rc=EFS_ERR_STALE;
+ assert(host_append_transaction(&h,1,4,&q,&off,&hint)==EFS_ERR_BUSY&&executions==2);
  printf("append owner extent: geometry boundary and overflow refused before atomic/batched reservation; export pin released %d times PASS\n",puts);
 }
 '''

@@ -355,12 +355,21 @@ static void *efs_wb_thread(void *arg)
         pthread_mutex_lock(&g_wb.mu);
         efs_line_idle(&g_wb.room, (unsigned)wid);
         efs_watch_drop(&g_wb.running[wid]); /* before its submitter can leave */
+        /* K171: BUSY of a cancelled call is that call's answer alone, never an
+         * error for another call's fsync() to take. Read while job.rec lives. */
+        int cut = rc == EFS_ERR_BUSY && efs_progress_cancelled(job.rec);
         if (job.done) {
             *job.done_rc = rc;
             *job.done = 1;
             pthread_cond_signal(job.done_cv);
         }
-        if (rc != EFS_OK) {
+        if (cut) {
+            fprintf(stderr, "efs-fuse writeback: cancelled ino=%llu off=%llu "
+                    "len=%zu: its call was killed, no sticky error\n",
+                    (unsigned long long)job.ino,
+                    (unsigned long long)job.offset, job.size);
+            fflush(stderr);
+        } else if (rc != EFS_OK) {
             if (g_wb.err == EFS_OK) {
                 g_wb.err = rc;
                 g_wb.err_ino = job.ino;
@@ -486,8 +495,9 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
                 (unsigned long long)g_wb.admission_timeouts);
     }
     int rc = efs_line_wait(&g_wb.room, &g_wb.mu, wb_has_room, NULL, wait_end);
+    /* efs_line_wait answers OK without looking when there is room. */
     if (rc == EFS_OK && ((wait_end && stats_now_ms() >= wait_end) ||
-                         (outer && stats_now_ms() >= outer)))
+                         (outer && stats_now_ms() >= outer) || efs_wait_cancelled()))
         rc = EFS_ERR_BUSY;
     /* !ready: a stop ran to its end while this caller was in line. */
     if (g_wb.shutdown || !g_wb.ready)

@@ -298,7 +298,10 @@ int efs_client_truncate(efs_ino_t i,uint64_t s){(void)i;(void)s;truncates++;retu
 int efs_fuse_fsync_ino(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi);
 int append_publish_burst(efs_ino_t ino);
 ''' + ('static int fuse_fsync_run(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi,const char *caller);\n'
-       if 'fuse_fsync_run' in f else '') + admission + product + r'''
+       if 'fuse_fsync_run' in f else '') + ('''/* No FUSE request here (test_write_budget.py has the interrupt cases). */
+static __attribute__((unused)) void fuse_interrupt_watch(void){}
+static __attribute__((unused)) int fuse_interrupt_end(int rc){return rc;}
+''' if 'fuse_interrupt_watch' in f else '') + admission + product + r'''
 /* Every copy slot a drain may take, held by "other drains". */
 static void *held[4096];static int nheld;
 static void hold_all(void){efs_buf_drain_enter();while((held[nheld]=efs_buf_alloc(EFS_CHUNK_SIZE)))assert(++nheld<4096);efs_buf_drain_leave();assert(nheld>0);}

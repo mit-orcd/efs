@@ -4008,3 +4008,249 @@ Logs: `finding1/drain-total/` (`SHA256SUMS` `97212d02bafc8c6f`). The tree on `xo
 - Step 2: with no end, a cancel makes `commit_group_wait` (`data_commit.c:383`) return before every `COMMIT` has ended; the proof could then mark degraded a fragment whose `COMMIT` is still running. Handle it there.
 
 **Not run:** `make test-all` and the other `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client.
+
+## 46. Piece C step 2: a pending SIGKILL ends the waits of `write()` and `fsync()` (Nov 30)
+
+Purpose: K171/K172, D64, step 2 of piece C: the interrupt, **with the 30 s cap still on**. Ruling: an interrupt acts only on a pending `SIGKILL`; an ordinary signal must not turn a write into an error. Branch `claude/k171-step2`.
+
+**Verdict** (`xorinox` only): head C's build, units, TSan, ASan/UBSan, source mutants and 82 mounted `test-long` commands PASS; head D (C and the lookup line) build, units, 7 mounted commands and its mounted kill and control runs PASS, its sanitizers and mutants of other files not repeated; head E (D and the write-back fix the review asked for) build, units, the new case under TSan and ASan/UBSan, its mutants, the mounted two-writer case (fails before 3 of 3, passes 3 of 3) and the mounted kill and control runs PASS; head F (E with devel `eadae2e3b` merged) build, units, the two-writer case and a `down` kill run PASS; `make test-all` and the release gate NOTRUN.
+
+### What the kernel tells the mount (probe)
+
+`python3 scripts/evidence/k171/interrupt_probe.py <empty directory>`, which builds `scripts/evidence/k171/interrupt_probe.c` (a one-file filesystem that holds `write()` and logs interrupts). `xorinox`, Linux 6.12.0-211.67.1.el10_2, libfuse 3.16.2. Log `interrupt-probe-xorinox.log` in the evidence directory below.
+
+| Signal to a process blocked in `write()` | Interrupt for the request | `SigPnd` of the writing thread then |
+|---|---|---|
+| `SIGKILL` | at once | has `SIGKILL` |
+| `SIGTERM`, default action | at once | has `SIGKILL` (the kernel sets it for a fatal signal; `ShdPnd` has `SIGTERM`) |
+| handled signal to the writing thread | at once | that signal only |
+| the same, then `SIGKILL` 2 s later | only the first one | as above |
+| handled signal to the process (another thread takes it), then `SIGKILL` | only at the `SIGKILL` | has `SIGKILL` |
+| `SIGKILL` while the server's only thread holds the request | none | |
+
+The writing thread stays in uninterruptible sleep until the reply. The `flush` at exit is interrupted too, but its thread then shows `SIGKILL` in `ShdPnd` only.
+
+### What an application sees now
+
+| Situation | Before | Now |
+|---|---|---|
+| A thread with a pending `SIGKILL` (which signals give one: below) blocked in `write()` (with its `O_SYNC` proof) or `fsync()` | the call runs to its own end, up to its 30 s caps | the operation's waits end at the next look: no further request, retry round or `PUT` pool job starts, and the call answers `EINTR` to a thread that is exiting (no program receives it) |
+| `SIGKILL` where the kernel sends one `write()` as more than one request (measured: a 1 MiB `O_APPEND` `write()` from a buffer that begins inside a page, sent as 1,048,528 and 48 bytes) | the second request, waiting in the mount when the `SIGKILL` came, went on, returned its count about 18 s later, and the exit's `close()` published it: the file got all 1,048,576 bytes | the waiting request ends as `EINTR` and none of it is written: the file ends after the first request, with 1,048,528 of the 1,048,576 bytes (size measured; the middle of the file was not read back). The dead process was given no byte count |
+| Any other signal | the call goes on | unchanged: nothing is cancelled and the call returns as before |
+| Process B's `fsync()` or `close()` of a file whose other writer, A, is killed in a `write()` that went through the write-back pool, with uploads of that write not yet started | B could get `-1 EIO` for A's kill (`fsync()` in 3 of 3 mounted rounds on step 2 without the fix; devel by reading, after a `write()` that ran out of its 30 s) | B's call returns 0 ([below](#another-processs-fsync-after-a-kill-added-after-the-review-nov-30)) |
+| A handled signal, then `SIGKILL` | the call runs to its own end | the kill is read at the operation's next look (below); how long that takes depends on what wakes the call |
+
+**Which kills this covers.** The mount reads one bit: `SIGKILL` (bit 9 of `SigPnd`) in `/proc/<tid>/status`, the blocked thread's own pending set (`status_sigkill_pending`, `sigkill_pending`, `efs_fuse/write.c`). It is there after `SIGKILL` itself, and after a fatal signal the kernel turns into `SIGKILL` for each thread (probed: `SIGTERM` with its default action). A signal whose default action dumps core (`SIGQUIT`, `SIGABRT`), and any fatal signal other than `SIGKILL` to a traced process, is not turned into `SIGKILL` (the review's reading of the kernel, not probed): such a call runs to its cap, as on devel.
+
+How much sooner the process goes depends on where the call waits (figures below), with or without a handled signal before the kill. Against devel's 28 s: `fsync()` ended 0.36 to 0.71 s after the kill with two members down and about 4 to 14 s with all three silent; an `O_SYNC` `write()` behind fragment `PUT`s answered after 20 s ended 18.02 to 18.78 s after it (one earlier devel run, with an older script and an older devel, ended at 18.85 s); `fsync()` behind the same slow `PUT`s ended at 18.1 s in 3 of 9 runs and at 28.0 s in 6; a `write()` against unreachable metadata gained nothing, because it sits before the interrupt is registered (limits).
+
+What is left behind: no new kind of state (by reading). The one difference from devel the runs showed after a kill is the shorter append in the table above (accepted, lead: a `write()` ended by a fatal signal may be partial, and this call never returned to a program). The bytes of a killed call are as after a call that ran out of time: not acknowledged, possibly published later by the mount, whole or in part. A cancelled proof marks no fragment degraded and closes nothing, so the stripes stay owed. An `O_APPEND` reservation that cannot be abandoned within the cancelled call goes to the background worker.
+
+### How
+
+`efs_fuse/write.c`: `efs_fuse_write`, `efs_fuse_write_buf` and `efs_fuse_fsync_ino` register a libfuse interrupt callback inside their wait scope. It reads `/proc/<tid>/status` and cancels the operation's record only if `SigPnd` holds `SIGKILL`; an unreadable file leaves the call alone. It is unregistered before the scope is left (libfuse then waits out a running callback). `fsync()` now has one scope around its flush and its proof, ending at the thread's own deadline (the one the proof's scope already took), so one cancel ends both; the flush and the proof keep their inner scopes. A new record starts uncancelled.
+
+**A `SIGKILL` after a handled signal** (ruling, Nov 30). The kernel interrupts a request once, so no second callback announces the kill. The callback therefore leaves the read on the operation's record (`efs_wait_cancel_ask`) and looks once itself; while the record is not cancelled, every `efs_progress_cancelled` (each look at a wait, and each loop's own check, on whichever thread) opens `/proc/<tid>/status` again and cancels on a pending `SIGKILL` (the probe: the second read shows `SigPnd` `0x300`, both signals). No timer, no sleep and no extra wake: a sleeping wait reads at its next wake, at latest at the expiry it went to sleep with, `B` after what it had then seen (the cap ends it first today). A request never interrupted reads nothing and costs one atomic load per check. The read runs with whatever mutex the looking thread holds, never under `progress.c`'s own lock.
+
+`progress.c`: a cancelled operation's look answers "over". Every wait site of `inode_rpc.c` is a loop head before a send, or a log, so no exchange in flight is cut and no reply that arrived is dropped; `efs_client_rpc_too_late` is unchanged. Loops that do not look there check `efs_wait_cancelled()` themselves: the retry pause of the `REPORT` and `PUT` loops (`report_retry_pause`), the `PUT` pool (inline, enqueue, and a queued job when a worker takes it), the replay fan, the write-back enqueue, the `O_APPEND` reservation loop, the ticket owner's retry.
+
+The step 1 item about `commit_group_wait` (`data_commit.c`): with a cancel it returns before every `COMMIT` has ended. `stripe_prove` then joins the threads it started (each `COMMIT` runs to its own end), frees its state and returns `BUSY` before any result is folded, so nothing is marked degraded or closed on a `COMMIT` that is still running.
+
+**The report-receipt lookup** (added after the hand-over, lead's ruling, Nov 30; commit `19e73ff17`): `efs_client_rpc_report_resolve` (`inode_rpc.c`) computed its end once, so it asked, re-sent and paused until then, up to 30 s after a kill. With the operation cancelled it now takes the path it takes past its end: a query still unanswered is looked at without waiting (an answer that has arrived counts), nothing new is asked or re-sent, and the outcome stays unknown. So **a lookup entered after the kill asks no member**, where before it could still find the `REPORT` applied. The records stay marked dirty, as after any lookup that ends unknown, and are published again by the exit's `close()` or the mount (by reading). Its log line reads `outcome unknown after the bound` for a kill too; `ms=` shows the time.
+
+Not changed: `read.c`, `ll_run.c`, `namespace.c`, every server file, and `inode_rpc.c` apart from that line. No new constant.
+
+### Another process's `fsync()` after a kill (added after the review, Nov 30)
+
+In POSIX terms: A and B hold one file open. A is killed in `write()`. B, which was not signalled, calls `fsync()`: it returned `-1 EIO`, where POSIX allows `EIO` only for an I/O error of the file's data, and none had happened. B's own bytes were intact (read back on another mount).
+
+Cause: a `write()` the cache refuses goes to the write-back pool. Its worker joins A's record, the upload threads end A's jobs not yet started as `BUSY` after the cancel, and the worker recorded that as the sticky write-back error of the inode (`g_wb.err`), which the next `fsync()` or `close()` of the inode takes. A's exit `close()` usually takes it, but B's `fsync()` already waiting for the job is woken first. The finding is the review's; devel records the same error after a `write()` that ran out of its 30 s (K122's owed "sticky `g_wb.err` still reaches unrelated syncs"), and the cancel made it reachable with `kill -9`.
+
+Fix (`efs_wb_thread`, commit `d7860695a`): a job that ends `BUSY` with its own record cancelled (asked with `efs_progress_cancelled(job.rec)`, so an unread pending `SIGKILL` counts) answers its call and sets no sticky error; the mount logs `writeback: cancelled ino=... its call was killed, no sticky error`. `BUSY` without a cancel, and any other result of a cancelled job, stay sticky.
+
+What happens to A's bytes: an upload the pool ended before it started never reached the cache, so **those bytes are not written** (they go with the job's buffer; A's call never returned to a program). An upload that had started runs to its end; if it fails its chunk is dirty again and the next flush sends it and reports its own failure. If a job has both, and the lower chunk is the cut one, the job answers `BUSY` and the failure is reported by that later flush, not at once. A cache refusal inside a job is recorded per inode as before (D27). By reading, a kill cannot itself cause that record: on a write-back job's way only the upload threads' job check asks the job's record (the other such reader, the replay fan, is on the report path, which a job does not take, and ends as `BUSY`, which records nothing); every other check reads the calling thread's own record, and a thread that has joined a job has none. **One consequence, by reading and not measured:** where no other call was waiting, the killed process's own exit `close()` took this error and ended at once; now it goes on to flush and report the inode, up to its own 30 s when members are slow. That is within the accepted limit of the exit's `close()` (limits), and the mounted rounds do not show it, because B took the error there.
+
+**The related gap** (a one-chunk batch on a write-back worker's thread does not see the cancel, because `efs_wait_cancelled()` reads only the calling thread's own record): it does not matter for this fix. The worker asks the job's record, and an upload run inline cannot end `BUSY` because of the cancel; it ends with its real result. The cost is that such a job is still started and runs after a kill (limits).
+
+### Limits: what a kill does not cut
+
+| Wait | How long it can still run |
+|---|---|
+| The privilege removal before a non-root `write()` (`ll_write_run` calls it before `efs_fuse_write`, outside the scope and the callback): its `GETATTR` | its 30 s. This is what holds `write()` when metadata cannot be reached. Step 3 moves the scope around it and must move the callback with it |
+| The exit's `close()` (accepted as designed, lead, Nov 30) | up to its own 30 s; it is not registered, and `SigPnd` does not show the kill there (`ShdPnd` does). Probe: with the exit's flush held 3 s, a killed process was reaped 3 s after its `write()` was answered (8.54 s, `write()` at 5.50 s) |
+| The report-receipt lookup: the pass it is in when the kill arrives (from `19e73ff17`) | each query not yet sent or just sent keeps its turn of up to 2 s per member, and a re-send in flight runs to its own end (by reading) |
+| A `PUT` job a worker has started | to its own deadline |
+| A write-back job still queued, or of one chunk: it is started after the cancel (the worker's threads do not see it). Only the uploads of a larger job that no upload thread has taken end at once. Ending the others no longer needs the sticky error: step 3 | to its own deadline |
+| A request already sent, `COMMIT`s already running, the identity wait, the untimed ticket batch wait, short sleeps | their own ends |
+| Reads for a read-modify-write (`read.c`, K176) | their own ends |
+
+- After a handled signal, a `SIGKILL` is seen only at a look (above). A request already sent, and a sleep nothing wakes, hold the process until they end (figures below).
+- **For step 3:** with the cap gone a killed process is reaped when the flush of its exit ends, which is bounded by `B` without progress (D64), not by a total.
+- A signal to the process that another thread takes gives no interrupt (probe); the `SIGKILL` after it does.
+- With every server thread held no interrupt is read.
+- Where `/proc/<tid>/status` cannot be read (`hidepid`) the interrupt is ignored.
+- A killed call can log `retry-stop ... reason=no-progress`.
+- Read by the review, nothing changed in step 2: the `/proc` read runs under `g_wb.mu`, an upload shard's mutex, the replay fan's mutex, per-inode locks and libfuse's request lock; after any handled signal every later look of that request repeats it. Two waits never look: `wb_wait_idle_budget` (`writeback.c`) and the join of `COMMIT`s after a cancel (`data_commit.c`).
+
+**For step 3: pid namespaces.** The kernel numbers the caller (`fuse_req_ctx(req)->pid`) in the pid namespace of the mount (the mounter's; the review's reading), and the mount opens `/proc/<that number>/status`. If the `/proc` it sees belongs to another pid namespace (a daemon started in a new pid namespace without a new `/proc`, or given another's `/proc`), the number can name an unrelated task, and if that task has a pending `SIGKILL` **a live call gets `EINTR`**. Step 2 does not check this. By reading of proc(5), not built and not tested:
+
+- The `NSpid:` line of `/proc/self/status` lists the daemon's number in each namespace from the one that `/proc` belongs to down to its own. Exactly one number means `/proc` is of the daemon's own namespace. A `/proc` in which the daemon is not visible has no `/proc/self`.
+- The daemon cannot ask which namespace the mount numbers callers in. It is the daemon's own when the daemon, or the `fusermount3` it starts, made the mount. For a mount made by another process and handed over as a descriptor, the daemon could send itself one request on the mount and compare the number the kernel gives with its `gettid()`.
+- Requirement to set: `efs-fuse`, the mounter and the `/proc` the daemon reads are of one pid namespace; where a start check cannot show that, the mount registers no interrupt callback and logs it, so calls behave as before step 2.
+
+### Cases
+
+Cases that failed on `b9bf322b7` (step 1's head) and pass: `test_write_budget.py` (the status parser, the callback, the three entries), `test_report_retry_budget.py`, `test_put_pool_budget.py` (cancelled inline and queued submit; a queued job after the cancel, added with `02f51f333`), `test_write_queue.py`, `test_append_reserve_budget.py`, `test_put_ticket_owner.py`, `test_replay_fan_budget.py`, `test_k171_progress.py`, `test_data_commit.c` (the cancelled proof, built by `test_k171_commit_wait.py`). 22 of 22 source mutants killed on `02f51f333`. Added afterwards: a scope entered after a cancelled one, in the same storage, is not cancelled. It guards behaviour that holds by construction (the record is cleared at entry), so it passes on the earlier source too; a mutant that keeps the flag fails it. Stubs added to `test_k170_open_flush.py` and `test_k171_append_identity.py`.
+
+The `SIGKILL` after a handled signal: `test_k171_progress.py` (`cancel_ask`, on the stepped clock: registering asks nothing; each look asks; a sleep on the operation's own record that an event does not wake learns at the expiry it went to sleep with; a broadcast of its condition makes it learn there; a job's check cancels and wakes the owner; nothing is asked after the cancel or in the next operation) and `test_write_budget.py` (at the three entries: the ordinary signal alone changes nothing; the same followed by `SIGKILL` with no second interrupt ends the waits and answers `EINTR`). Both fail on `388975263`'s source; 10 of 10 mutants of the change are killed.
+
+The lookup: `test_w155_report_resolve.py` cases O (cancelled 5 s into a lookup that nobody answers: ends unknown between 5 and 6 s; before, 30 s) and Q (cancelled before it begins: ends at once, no member asked; before, member 1 was asked and the `REPORT` found applied). Both fail on the earlier line; mutants that drop the cancel, require both, ask past the end, or break only on the time bound are killed.
+
+The write-back job (`test_wb_worker_budget.py`, fails on `4c6a1e56d`'s `writeback.c`): a job cancelled during its work, and one with a pending kill not yet read, leave no sticky error; `BUSY` without a cancel and an I/O error of a cancelled job stay sticky. 4 of 4 mutants killed (never suppress; suppress any failure of a cancelled job; suppress any `BUSY`; ask the worker thread's record).
+
+The race found in a new case: the queued-job case cancelled before the first job had passed the worker's own check and hung under TSan; `e376a7d39` waits for that job to be in its work (60 of 60 TSan runs pass).
+
+### Reproduce the mounted figures
+
+`python3 scripts/evidence/k171/interrupt_mounted.py <built tree> <down|silent|slow>[-usr1]|signal <op>...` (`op`: `osync`, `fsync`, `append`; `-usr1`: a handled `SIGUSR1` at 1 s, then the `SIGKILL` at 2 s), in a tree built with `make` and `make tests/faults/efsd`. Three loopback daemons and one mount; each invocation under 300 s.
+
+`python3 scripts/evidence/k171/two_writers_mounted.py <tree> 3`: two writers of one file, one killed in a `write()` forced into the write-back pool, in a tree built with `make EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd` (about 20 s a round; the script's text says how the uploads are queued). It is an evidence script, not a `make` test: no budget row.
+
+### Runs (`xorinox`, Rocky 10.2, gcc 14.3.1, Python 3.12, 16 CPUs, loopback TCP, buffered)
+
+| Head | Source | `efs-fuse`, `tests/faults/efsd` (sha256, first 16) |
+|---|---|---|
+| A | `388975263`: step 2 without the re-read, devel `59788ec39` (wave 185) merged; the later commits up to `f783005e8` change only the evidence script and this page | `daa5b3e8eb265f4c`, `5a8bf087fb3e88ca` |
+| B | `56073eae9`: the re-read (`05d3538c4`), devel `d60ecf587` (documents and scripts) merged | `486f1a75fe3e5132`, `3a4e7c177f512a80` |
+| C | `75e7028e5`: devel `042fdb605` (wave 186: `read.c`, `write.c`, `raft_host.c`) merged; documents only up to `f9590b27a` | `66a8f23bc8751a08`, `470dbecfad89c725` |
+| D | `19e73ff17`: C and the line in the report-receipt lookup with its cases; the later commits change only this page | `b09ba7c2c8bdd906`, `5f592ebabcc72361` |
+| E | `821fe19bf`: D, the write-back fix (`d7860695a`) and the two-writer script; the later commits change only this page | `075fed666196998a`, `7e25a9d1d3c469af`; `EFS_FAULTS=1` trees: E `1bc240ce9be2257e`, `a8aa995d55bf29de`, and `4c6a1e56d` (without the fix) `1c38b6e2ac36883b`, `852600b3b9788b92` |
+| F | `b05e1bfb9`: E and devel `eadae2e3b` (wave 188: server, `txn.h`, tests; nothing under `src/client`); the later commits change only this page | `c69efb8ca335228f`, `3d4ba105e70fd19d`; `EFS_FAULTS=1`: `dfd6309e60fced39`, `444c35b7ac345ade` |
+| devel | `59788ec39`, the baseline of every mounted figure | `9574f602e5cdff8e`, `c1c7bd1de65c82b2` |
+
+Tree by `git archive` or a diff applied to it with checksums compared; `make -j16` and `make tests/faults/efsd`.
+
+| Head | What | Command | Result |
+|---|---|---|---|
+| A | Build, units | `make -j16`; the commands of `make -n test`, 8 at a time | no warning in `src/client`; every command exit 0 (1000 results with the build lines, 187 s) |
+| B | Build, units | the same after `make clean` | no warning in `src/client`; all 805 commands of `make -n test` exit 0 (776 tests, the rest build lines) |
+| A, B | TSan, then ASan/UBSan | `tests/sanitizer_check.sh` for `k171_progress`, `k171_commit_wait`, `replay_fan_budget`; the same script with a list for `put_pool_budget`, `put_ticket_owner`, `write_queue` | 6 of 6 pass in each on both heads, no report |
+| C | Build, units | the same as B | no warning in `src/client`; all 805 commands exit 0 (134 s) |
+| C | TSan, then ASan/UBSan | the same six entries | 6 of 6 pass in each, no report |
+| C | Source mutants, on the Mac (scripts with the logs) | one changed line each, the named harness | step 2: 22 of 22 killed; the re-read: 10 of 10 killed |
+| C | 82 of the 222 `test-long` commands (mounted; the two lists are with the logs), 4 at a time, binds confined to ports 19000 to 19199 by a preload | the commands as in the `Makefile` | 82 of 82 pass; two only in a second run, one at a time: `test_k168_hint_down.py` found no consecutive free ports at the end of the range, `test_shutdown_stuck_worker.py` had a daemon's port in use |
+| D | Build, units | `make -j16` in a fresh tree; the commands of `make -n test` | no warning in `src/client`; all 806 commands exit 0 (the same 776 tests; 134 s) |
+| D | `test_w155_report_resolve.py`, on the Mac, plain and `EFS_SANITIZE=1`; its negative control `W155_RESOLVE_MS=0` | | PASS, PASS; the control fails. Four mutants of the line killed |
+| D | The 67 Mac harnesses that read `inode_rpc.c` | | 60 pass, 1 mounted not run there, 6 fail with and without the line (the two looked at need the library, not built on the Mac) |
+| D | Mounted | `test_k122_late_report.py` (plain, `two`), `test_k188_held_append.py` (`rewrite`, `cut`, the six modes), `test_k38_shared_chunk_pressure.py`, `test_k152_double_stale.py` | 7 of 7 pass |
+| D | Mounted kill and control | `interrupt_mounted.py` `down fsync osync`, `signal fsync osync` | kill: 0.36 / 30.36 and 28.00 / 28.01; control calls return in full (`fsync()` 6.83 s once, see below) |
+
+| E | Build, units | `make -j16`; the commands of `make -n test` | no warning in `src/client`; all 806 commands exit 0 (136 s) |
+| E | `test_wb_worker_budget.py` under TSan and ASan/UBSan (a `cc` wrapper that adds the flag, seen to be called) | 3 runs each and one wrapped check | pass, no report |
+| E | Source mutants of the fix, on the Mac | | 4 of 4 killed |
+| `4c6a1e56d`, E | Mounted, two writers of one file (`EFS_FAULTS=1` trees) | `two_writers_mounted.py <tree> 3` | **without the fix 3 of 3 rounds fail**: B's `fsync()` `-1 EIO` 18.5 to 19.3 s after it began, with the mount's `writeback: resource busy ... ino=<file>` and `flush-prepare-fail ... stage=writeback`. **E 3 of 3 pass**: B's `fsync()`, next `pwrite()`, `fsync()` and `close()` succeed, its bytes read back on another mount, one `writeback: cancelled` line a round. B's `fsync()` took 18.6 s (it waits for A's job), A was reaped 17.6 s after the kill |
+| E | Mounted kill and control | `interrupt_mounted.py` `down fsync osync`, `slow osync fsync`, `signal fsync osync` | kill: `down` 0.36 / 30.36 and 28.01 / 28.01; `slow` 18.02 / 48.03 and 18.08 / 48.07; control calls return in full (5.29, 5.25 s) |
+| F | Build, units, mounted | `make -j16`; the commands of `make -n test`; `two_writers_mounted.py <tree> 3`; `interrupt_mounted.py <tree> down fsync osync` | no warning in `src/client`; all 806 commands exit 0 (135 s); 3 of 3 rounds pass (B's `fsync()` 18.5 to 18.6 s); kill 0.36 / 30.36 and 28.01 / 28.01 |
+
+The one slow control (`fsync()` 6.83 s; 5.2 to 5.3 s on earlier heads) did not follow the line: five more runs took 5.21 to 5.98 s, and ten each of D and of D without the line, one after the other, 5.17 to 5.30 and 5.21 to 5.38 s. **No mounted run is known to have had a kill arrive during the lookup**: that rests on cases O and Q.
+
+#### Mounted kill (`scripts/evidence/k171/interrupt_mounted.py`)
+
+Seconds from the `SIGKILL`, sent 2 s into the call: `call ended` (the writing thread left the kernel's wait) / `reaped` (which also holds the exit's `close()`). The two builds ran side by side, ports apart. `down`: members 2 and 3 killed; `silent`: all three stopped; `slow`: every fragment `PUT` answered after 20 s.
+
+**Kill alone.** Heads A and B pooled: with no signal before the kill both cancel from the interrupt callback (by reading).
+
+| Mode, call | Step 2 | Devel | Runs, step 2 / devel |
+|---|---|---|---|
+| `down`, `O_SYNC` `write()` | 28.00 / 28.00 to 28.01 | 28.00 / 28.00 to 28.01 | 2 / 2 |
+| `down`, `fsync()` | **0.36 to 0.71** / 30.36 to 30.72 | 28.00 to 28.01 / 58.01 | 6 / 6 |
+| `down`, `O_APPEND` `write()` | 28.00 to 28.01 / 58.01 | 28.01 / 58.00 to 58.01 | 2 / 2 |
+| `silent`, `O_SYNC` `write()` | 28.01 / 28.01 | 28.01 / 28.01 | 1 / 1 |
+| `silent`, `fsync()` | **4.05 to 14.11** (4.05, 4.06, 4.06, 9.07, 9.11, 14.11) / 34.06 to 44.11 | 28.00 to 28.01 / 58.00 to 58.01 | 6 / 6 |
+| `silent`, `O_APPEND` `write()` | 28.00 / 58.01 | 28.01 / 58.01 | 1 / 1 |
+| `slow`, `O_SYNC` `write()` | **18.02 to 18.78** / 18.08, 48.03, 48.06, 48.11 | 28.00 to 28.01 / 48.05 to 48.06 | 4 / 4 |
+| `slow`, `fsync()` | **18.09** once, 28.00 to 28.01 five times / 48.09 once, 58.01 | 28.00 to 28.01 / 48.15, 48.20, 58.01 to 58.02 | 6 / 6 |
+| `slow`, `O_APPEND` `write()` | 18.02 to 18.07 / **18.09 to 18.15** | 18.12 to 18.18 / 38.23 to 38.29 | 4 / 4 |
+
+**A handled `SIGUSR1` at 1 s, then the kill at 2 s** (head B). `Reads` is how often the mount read the writing thread's status for the call.
+
+| Mode, call | Step 2 | Devel | Runs each | Reads |
+|---|---|---|---|---|
+| `down`, `O_SYNC` `write()` | 28.01 / 28.01 | 28.00 / 28.01 | 1 | 0 |
+| `down`, `fsync()` | **0.36** / 30.36 | 28.00 to 28.01 / 58.01 | 3 | 3 |
+| `down`, `O_APPEND` `write()` | 28.01 / 58.00 | 28.01 / 58.01 | 1 | 0 |
+| `silent`, `O_SYNC` `write()` | 28.00 / 28.00 | 28.00 / 28.00 | 1 | 0 |
+| `silent`, `fsync()` | **4.05 to 4.06** / 34.06 | 28.01 / 58.00 to 58.01 | 3 | 2 |
+| `silent`, `O_APPEND` `write()` | 28.01 / 58.00 | 28.01 / 58.01 | 1 | 0 |
+| `slow`, `O_SYNC` `write()` | **18.02** / 48.02 | 28.01 / 58.00 | 1 | 2 |
+| `slow`, `fsync()` | **18.07** twice, 28.00 once / 48.07, 48.08, 58.01 | 28.00 to 28.01 / 58.00 to 58.01 | 3 | 2 |
+| `slow`, `O_APPEND` `write()` | 18.07 / 18.15 | 18.16 / 38.22 | 1 | 2 |
+
+- The longest in these runs: the call ended 28.01 s and the process was reaped 58.01 s after the kill. The script asserts 30 and 60 s (the call and the exit's `close()` each end by their own cap).
+- The non-root `write()` rows against unreachable metadata (`down`, `silent`) show no gain in either table: the mount log has the privilege removal's `GETATTR` (`retry-stop type=47 ... elapsed_ms=30000`), and the status is not read because the interrupt is not registered yet.
+- **When nothing wakes the wait.** A sleeping wait reads at its next wake: a broadcast of its condition, or the expiry it went to sleep with, `B` = 30 s after what it had then seen. A progress event alone need not wake it (stepped clock, `cancel_ask`: an event at `B`/2 did not, and the read was at `B`). Today the call's own cap comes first, so that is the bound on a mounted client. No mounted run isolated a registered wait that slept to its expiry unwoken: the registered calls that reached 28 s after a handled signal (slow `fsync()`, 1 of 3) did so without one too (5 of 6 kill-only runs).
+- **Cost of a read.** 13.7 us each for 100,000 reads of a sleeping thread's status (`scripts/evidence/k171/sigpnd_read_cost.c`, five rounds, 13.64 to 13.69). Inside the mount (`scripts/evidence/k171/sigpnd_reads_shim.c`, `fopen` to `fclose`): the three calls of the control below each stayed interrupted about 4 s and made 32, 40 and 38 reads, median 34 to 41 us, longest 336 us; the one to three reads of a killed call took 42 to 221 us. A request never interrupted makes none. Whatever mutex the looking thread holds stays held for that long.
+- **Control** (`signal`: `SIGUSR1` at 1 s, members resumed at 5 s, no kill): on both builds the `O_SYNC` `write()` returned 1048576 (5.16 s after it began; devel 5.32), `fsync()` returned 0 (5.31; 5.34) and the `O_APPEND` `write()` returned 1048576 (5.40; 5.30), and its file held the whole write.
+- In the `down` and `silent` rows, `reaped` is about 30 s after `call ended` wherever the exit's `close()` has data it cannot publish.
+- Not examined: why the `silent` `fsync()` ends in steps about 5 s apart, and why the `slow` `fsync()` ends at 18 s in some runs and at 28 s in others; a request already sent and a `PUT` job already started are not cut.
+- The shorter append: 5 of 5 `slow` `O_APPEND` kills on step 2 left 1,048,533 bytes (5 of them written before the killed call) and 5 of 5 on devel 1,048,581; a trace under libfuse `-d` (head A, two rounds) shows the second request already waiting when the interrupt arrives, answered `-4` on step 2 and with its count on devel.
+- **No mounted case of a `write()` cut by the interrupt while it waits for cache room or in a line** (not run).
+
+**Head C**, one run each beside devel. The baseline is still `59788ec39`, from before wave 186, so a difference here would not be step 2's alone. Same shapes as above:
+
+| Mode, call | Step 2 | Devel |
+|---|---|---|
+| `SIGUSR1` and kill, `down` `fsync()` | 0.36 / 30.36 | 28.01 / 58.00 |
+| kill, `silent` `fsync()` | 14.12 / 44.12 | 28.01 / 58.00 |
+| kill, `slow` `O_SYNC` `write()` | 18.02 / 48.02 | 28.01 / 58.00 |
+| kill, `slow` `O_APPEND` `write()`; its file | 18.09 / 18.18; 1,052,629 | 18.19 / 38.26; 1,052,677 |
+| `SIGUSR1` and kill, `slow` `O_APPEND` `write()`; its file | 18.08 / 18.17; 1,052,629 | 18.17 / 38.23; 1,052,677 |
+| control: `O_SYNC` `write()`, `fsync()`, `O_APPEND` `write()` returned after | 5.19, 5.22, 5.45 s, full counts | 5.56, 5.32, 5.34 s, full counts |
+
+Step 2's control calls made 31, 36 and 38 reads (medians 35 to 42 us, longest 131); each killed call 1 to 3 (44 to 146 us). The counts under the next heading are of heads A and B.
+
+#### After each kill, the members back
+
+Another process then wrote, synced and read a new file, and did the same on the killed writer's own file (what its returned calls had written must read back). In the `slow` `fsync()` cases such a check took 10 to 20 s in 4 of 9 on step 2 and 2 of 9 on devel (by reading, a `PUT` still held by a delaying member). Two kinds of `fsync()` `-1 EIO` appeared, on both builds, only after members had been killed and restarted (`down`). Counted over the `down` `fsync()` cases:
+
+| | New file | The writer's own file (runs with 5 tries) |
+|---|---|---|
+| Mount's reason | `only 1/3 peers live`, `1 of 3 durable; need 2` | `a member of another incarnation lost a fragment` |
+| Rule | none: all three members run. Candidate recurrence of K34 / K39 | fail closed: data not proven durable when two members died (K110, K125) |
+| Step 2 | first try failed in 2 of 9; the second passed | 7: passed on try 1 in three, 2 in three, 3 in one |
+| Devel | first try failed in 1 of 9; the second passed | 7: passed on try 1 in one, 2 in three, **not within 5 tries** (8 s) in three |
+
+On step 2 the killed `fsync()` is reaped 28 s sooner, so the members are restarted 28 s sooner too; whether that makes the second column differ was not examined.
+
+**Both `EIO`s as seen** (lines the script printed from the mount's log; `P` stored, `D`, `L`, `M` not):
+
+New file, step 2 (head B), 0.75 s after the check began; the next try passed:
+
+```
+fsync ino=8193 chunk=4 gen=86535a55f47bf6db nodes=2,3,1 fragments=PPD: 1 of 3 durable; need 2 (rc=-1)
+fsync ino=8193 chunk=0 gen=901d3d51855375f5 nodes=1,2,3 fragments=DPP: 1 of 3 durable; need 2 (rc=-1)
+```
+
+New file, devel; the one saved run whose printed lines reach back to the `PUT` (the script prints only the last few matching lines):
+
+```
+put_fragments ino=8193 chunk=3: only 1/3 peers live, clearing down-marks and re-probing
+fsync ino=8193 chunk=1 gen=d9786c0777bb4cca nodes=2,3,1 fragments=PPD: 1 of 3 durable; need 2 (rc=-1)
+```
+
+The writer's own file, step 2 (head B):
+
+```
+fsync ino=12289 chunk=4 gen=d415654b1f5c7eba nodes=2,3,1 fragments=MLD: 1 of 3 durable; need 2 (a member of another incarnation lost a fragment) (rc=-1)
+efs-fuse fsync: I/O error (efs_rc=-1) ino=12289 off=0 len=0
+```
+
+The first goes to a separate session to reproduce and time before K34 or K39 is reopened (lead); the second is the rule of K110 and K125 and needs nothing.
+
+On the Mac at head C the changed tests pass, run through their eleven Python harnesses (`test_k171_commit_wait.py` builds `test_data_commit.c`), and the changed Python compiles under 3.9.6. Five tests that read the changed sources fail on the Mac with and without the re-read (`create_retry_ack`, `k114_read_sites`, `k150_collector`, `k32_entry_count`, `node_waiter_cut`) and pass on `xorinox` with the units.
+
+**Earlier heads** (same host, before devel `59788ec39` was merged): three `silent` `fsync()` kills ended at 4.04 to 4.06 s, with `efs-fuse` `de18c3c7b824bfe7` and a `tests/faults/efsd` `a09c888b57a463a1` (rebuilt later as `9c3b6a5addc832ed`, which served only diagnostic `O_SYNC` runs); they are not in the table. Units 996 of 996 on `57f106dec` and `02f51f333`; TSan and ASan/UBSan of the six entries on `57f106dec`; 20 plain repeats of those six. On the Mac, the tests that slice the changed sources (380, on `c3f338b28`) failed only where `b9bf322b7` also fails, after the two stub fixes.
+
+**Not run:** `make test-all`, the other 140 `test-long` commands, gcc 11, RDMA, a cluster across hosts, any ORCD host, TSan on a mounted client, a mounted case of a `write()` cut while it waits for cache room or in a line. No budget row was written.
+
+Logs: `/Users/mike/efs-artifacts/k171-piece-c-step2-20261130/` (`xorinox/` the earlier heads, `xorinox-merged/` heads A to C, A's in `old-3889/`; `SHA256SUMS` sha256 `04c453ee10dc842e`; `mac/` holds the mutant scripts and their output). Head D: its subdirectory `xorinox-line/`, with its own `SHA256SUMS`, sha256 `af1133a4610c8807`. Head E: `xorinox-wbcut/` (sha256 of its `SHA256SUMS` `3aa7604d177be38d`) and `mac-wbcut/`, the mutants and the case failing without the fix (`0ec5af55082d28f7`). Head F: `xorinox-merged-b05e/` (`96147d91558f88bc`).

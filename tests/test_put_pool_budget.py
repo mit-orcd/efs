@@ -200,7 +200,32 @@ static void *submit_bounded(void *p) {
  assert(!put_pool_run(u->jobs,u->n)&&!deadline);
  efs_wait_scope_leave(&s);return NULL;
 }
+/* A submitter that shows its record, so that the test can cancel it. */
+static struct efs_progress *killed_rec;
+static void *submit_killed(void *p) {
+ struct sub *u=p;struct efs_wait_scope s;efs_wait_scope_enter(&s,0);
+ __atomic_store_n(&killed_rec,efs_wait_record(),__ATOMIC_RELEASE);
+ assert(!put_pool_run(u->jobs,u->n));
+ efs_wait_scope_leave(&s);return NULL;
+}
 static void scenario(unsigned which) {
+ if(which==12){ /* a job still queued when its operation is cancelled is not started; the one in the worker ends */
+  static struct sub u;u.n=2;u.jobs[0].ci=100;u.jobs[1].ci=1;
+  assert(!put_pool_ensure());int actual=g_put_pool.nworkers;g_put_pool.nworkers=1;
+  assert(!pthread_create(&u.t,NULL,submit_killed,&u));
+  UNTIL(({pthread_mutex_lock(&g_put_sh[0].mu);
+   int there=g_put_sh[0].count==1&&g_put_sh[0].q[g_put_sh[0].head]->ci==1;
+   pthread_mutex_unlock(&g_put_sh[0].mu);there;}));
+  tell(1); /* the first job is past the worker's own check, in its work */
+  efs_wait_cancel(__atomic_load_n(&killed_rec,__ATOMIC_ACQUIRE));
+  tell(3);
+  assert(!pthread_join(u.t,NULL));
+  assert(!u.jobs[0].rc&&u.jobs[1].rc==EFS_ERR_BUSY&&writes==1);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);g_put_pool.nworkers=actual;
+  for(int i=0;i<actual;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+  for(int i=0;i<actual;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+  return;
+ }
  if(which==10){ /* every job, queued or inline, runs under the submitter's end */
   static struct sub u,one;u.n=3;one.n=1;
   expect_absolute=efs_wait_now_ms()+100000;
@@ -208,6 +233,19 @@ static void scenario(unsigned which) {
   assert(!pthread_create(&u.t,NULL,submit_bounded,&u)&&!pthread_join(u.t,NULL));
   assert(!pthread_create(&one.t,NULL,submit_bounded,&one)&&!pthread_join(one.t,NULL));
   assert(saw_absolute==4&&!u.jobs[0].rc&&!u.jobs[1].rc&&!u.jobs[2].rc&&!one.jobs[0].rc);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+  return;
+ }
+ if(which==11){ /* a cancelled operation hands out nothing more: not inline, not to a queue with room */
+  static struct chunk_put_job k[4];
+  assert(!put_pool_ensure());
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);efs_wait_cancel(efs_wait_record());
+  assert(!put_pool_run(k,1)&&k[0].rc==EFS_ERR_BUSY&&!writes);
+  memset(k,0,sizeof(k));assert(!put_pool_run(k,4)&&!writes);
+  for(int i=0;i<4;i++)assert(k[i].rc==EFS_ERR_BUSY&&!k[i].bp);
+  efs_wait_scope_leave(&s);
   __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
   for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
   for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
@@ -266,7 +304,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<11;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<13;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''

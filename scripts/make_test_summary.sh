@@ -22,6 +22,9 @@
 # output; then `NOTRUN index command first-mark` lines
 # (a fifth column `host limit` for a known host limit).
 # EFS_TEST_CMD_TIMEOUT (seconds, default 900) bounds each command.
+# EFS_TEST_HARNESS_CACHE names a fresh run-private build directory. The
+# serial runner creates and removes one by default. Set it explicitly to
+# enable reuse in a parallel run, or leave it empty to disable reuse.
 # EFS_TEST_TARGET picks the make target (default test-all, the full code gate;
 # test is the fast unit subset, test-long the slow one).
 # EFS_TEST_JOBS (default 1) runs that many test commands at once, each with
@@ -72,6 +75,13 @@ grep -v "^make\|^echo\|^#" cmds.raw > cmds.txt
 if [ -e build.failed ] || [ -e enum.failed ] || [ ! -s cmds.txt ]; then
     echo "TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (build or command enumeration failed, or no test commands; see build.log, enum.log)" > summary.txt
     exit 1
+fi
+# All scenario commands share one scratch build directory, even when they
+# have separate TMPDIRs. An explicit empty setting disables build reuse.
+if [ -z "${EFS_TEST_HARNESS_CACHE+x}" ] && [ "${EFS_TEST_JOBS:-1}" = 1 ]; then
+    EFS_TEST_HARNESS_CACHE=$(mktemp -d "$TMPDIR/efs-harness.XXXXXX") || exit 2
+    export EFS_TEST_HARNESS_CACHE
+    trap 'rm -rf -- "$EFS_TEST_HARNESS_CACHE"' EXIT
 fi
 python3 - <<"EOP"
 # Reads cmds.txt in the current directory; writes summary.txt, progress.txt,

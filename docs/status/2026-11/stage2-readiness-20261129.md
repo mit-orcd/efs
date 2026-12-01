@@ -49,6 +49,13 @@ private groups file that adds **only port options**, skips every other group, an
 together. Each group stays under its ceiling in `candidate_groups.tsv`. Cleanup: `~/bin/edelete --force --delete` on each
 `/tmp/efs-stage2-*` directory, one per call. Build: [`build.sh`](../../../scripts/evidence/s2r/build.sh).
 
+For a set that spans hosts (Nov 30): in the same work directory,
+`SHA=<sha9> bash chain-save.sh <tag> GROUP...` ([`chain-save.sh`](../../../scripts/evidence/s2r/chain-save.sh)) runs one
+group per `run_groups.sh` call and then [`save.sh`](../../../scripts/evidence/s2r/save.sh) copies its logs and result
+files, without runtime stores, to `joined-<sha9>/` on the shared home.
+[`read-group.py`](../../../scripts/evidence/s2r/read-group.py) `RUNDIR GROUP` prints one saved attempt's verdict,
+labels and transport lines. Every host of a set needs the same tree and the same rewritten groups file.
+
 ## Static results
 
 `--list` 166 row lines and 34 groups, rc 0; `--dry` tcp and rdma rc 0; `test_candidate_run.py` 54 of 54;
