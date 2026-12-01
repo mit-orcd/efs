@@ -6,7 +6,8 @@ LD_PRELOAD shim, as scripts/evidence/k106/emfile.py). A refused connection raise
 (efsd.c); the Raft pump then hands each group it leads to a follower that answered the last round and is caught up
 (efs_raft_transfer), else keeps leading and says so once.
  followers_down  members 1 and 2 stopped (SIGSTOP): member 3 stays leader of both groups, one `no follower can take over`
-                 line per group, no hand-over; members resumed, the flag cleared: still the leader;
+                 line per group, no hand-over; members resumed, the flag cleared: it never handed over (the resumed members' own
+                 election timers may move leadership; that is not a step-down of ours);
  handover        a refused connection: both groups move to member 1 or 2 within 20 s (the election time), nobody is dialing it (the status port is refused too, so low_capacity=2 shows only in the log lines); the flag file removed: it clears by itself
                  (the listener's poll probe finds a descriptor), low_capacity returns to 0, and an operator transfer back to
                  member 3 succeeds, so it campaigns and leads again with no restart;
@@ -86,7 +87,10 @@ def wait(cond, what, timeout=20):
 
 
 def leaders():
-    return c.leader_placement(1, timeout=10)
+    """{group: leader node id} as member 1 or 2 sees it (`efs-mgmt status` needs every member to answer, member 3 may refuse)."""
+    rc, out = k.mgmt(c.env, 'raft-status', c.ep(1))
+    assert rc == 0, out
+    return {int(g): int(n) for g, n in re.findall(r' group(\d+)=node(\d+)', out) if int(n)}
 
 
 try:
@@ -102,26 +106,31 @@ try:
         if s == 'followers_down':
             for i in (1, 2):
                 c.procs[i].send_signal(signal.SIGSTOP)
+            handed0, nofol0 = log3(r'leadership handed'), log3(r'no follower can take over')
+            time.sleep(6)  # longer than the 2 heartbeat intervals a transfer target must have answered within
             try:
                 flag.touch()
                 poke(3, 0.2)
-                wait(lambda: log3(r'accept-starved: no follower can take over') >= 2, 'the no-follower lines')
+                wait(lambda: log3(r'accept-starved: no follower can take over') - nofol0 >= 2, 'the no-follower lines')
                 time.sleep(2)
-                assert log3(r'leadership handed') == 0, 'it stepped down with no follower able to take over'
-                assert log3(r'no follower can take over') == 2, 'said once per group'
+                assert log3(r'leadership handed') == handed0, 'it stepped down with no follower able to take over'
+                assert log3(r'no follower can take over') - nofol0 == 2, 'said once per group'
             finally:
                 flag.unlink(missing_ok=True)
-                for i in (1, 2):
-                    c.procs[i].send_signal(signal.SIGCONT)
-            wait(lambda: log3(r'accept-starved: cleared') >= 1, 'the flag clearing')
-            assert set(leaders().values()) == {nid3}, leaders()
+                try:  # cleared first: resumed followers answer at once and would take a hand-over of a still-starved leader
+                    wait(lambda: log3(r'accept-starved: cleared') >= 1, 'the flag clearing', timeout=10)
+                finally:
+                    for i in (1, 2):
+                        c.procs[i].send_signal(signal.SIGCONT)
+            assert log3(r'leadership handed') == handed0 and len(leaders()) == 2, leaders()  # resumed members may re-elect: not ours
         elif s == 'handover':
+            h0 = log3(r'leadership handed to member')
             t0 = time.time()
             flag.touch()
             poke(3, 0.3)
             wait(lambda: nid3 not in leaders().values(), 'the hand-over')
             took = time.time() - t0
-            assert log3(r'leadership handed to member') == 2, 'one hand-over per group'
+            assert log3(r'leadership handed to member') - h0 == 2, 'one hand-over per group'
             flag.unlink()  # nobody dials member 3 from here on
             wait(lambda: log3(r'accept-starved: cleared') >= 1, 'the flag clearing without traffic', timeout=5)
             wait(lambda: {v[2] for v in raft_status(3).values()} == {0}, 'low_capacity back to 0', timeout=5)
@@ -134,6 +143,7 @@ try:
             print(f'K106 accept starved: handed over in {took:.1f} s, cleared without traffic, led again PASS', flush=True)
         elif s == 'toggle':
             before = {g: v[1] for g, v in raft_status(1).items()}
+            handed0 = log3(r'leadership handed to member')
             stop = threading.Event()
 
             def dial():
@@ -154,8 +164,9 @@ try:
             [t.join() for t in ts]
             flag.unlink(missing_ok=True)
             wait(lambda: len(leaders()) == 2, 'both groups with a leader')
+            nid3 = c.node_id(3)
             after = {g: v[1] for g, v in raft_status(1).items()}
-            handed = log3(r'leadership handed to member')
+            handed = log3(r'leadership handed to member') - handed0
             assert handed <= 2, f'{handed} hand-overs for 2 groups'
             for g in before:
                 assert after[g] - before[g] <= 2, ('term churn', before, after)
