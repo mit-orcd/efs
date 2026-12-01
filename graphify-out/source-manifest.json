@@ -401,8 +401,10 @@
     "scripts/evidence/k105/d4_loop.sh": 1,
     "scripts/evidence/k105/load_loop.sh": 1,
     "scripts/evidence/k106/alternate.sh": 1,
+    "scripts/evidence/k106/emfile.py": 11,
     "scripts/evidence/k106/fcstor013/k106-fcstor013-all.sh": 2,
     "scripts/evidence/k106/fcstor013/k106-fcstor013-b.sh": 3,
+    "scripts/evidence/k106/fcstor013/k106-fcstor013-emfile.sh": 4,
     "scripts/evidence/k106/fcstor013/k106-fcstor013-forced.sh": 6,
     "scripts/evidence/k106/fcstor013/k106-fcstor013-live.sh": 9,
     "scripts/evidence/k106/fcstor013/k106-fcstor013-m13.sh": 1,
@@ -416,6 +418,7 @@
     "scripts/evidence/k106/mounts13.py": 5,
     "scripts/evidence/k106/mutants_hello.py": 2,
     "scripts/evidence/k106/ports.py": 2,
+    "scripts/evidence/k106/queue_unit_layout.py": 1,
     "scripts/evidence/k106/rebuild_after_stall.py": 5,
     "scripts/evidence/k106/run_live.sh": 3,
     "scripts/evidence/k106/trace_extra.py": 2,
@@ -3283,8 +3286,10 @@
     "scripts/evidence/k105/d4_loop.sh": "d2e16fb7485506fa27d85170ec458945f61cdd5f8d80779c8b1f9e16ad113bb8",
     "scripts/evidence/k105/load_loop.sh": "0d1c8c8f8d1945f805da320a4d5bce9073075756d572ced7a0bdadf8d3def937",
     "scripts/evidence/k106/alternate.sh": "1969b3b22c714a5ef9f77f5b67677b59ea5a5e26f25616ee207917a3711777bf",
+    "scripts/evidence/k106/emfile.py": "18c2127b916ee931b39c2677a1e805b54a85de3ed352cb9ca1be1a73c2fb79e8",
     "scripts/evidence/k106/fcstor013/k106-fcstor013-all.sh": "e093a3aadab28bb4e81c3be5b973086917198752a8daeca43b46a10b48e14b8d",
     "scripts/evidence/k106/fcstor013/k106-fcstor013-b.sh": "13955d317a68101a2e1997fa98fa40d39ad38cb94f082656c10fdcae29de1bda",
+    "scripts/evidence/k106/fcstor013/k106-fcstor013-emfile.sh": "3077e02b94728dba1345fefbd84b0deb35a65316927010cdb4bb17ecd8745fd2",
     "scripts/evidence/k106/fcstor013/k106-fcstor013-forced.sh": "4a709ab0a50f4f58fbc25a2b017d78ac922948f84b7df120580e83415331f3f6",
     "scripts/evidence/k106/fcstor013/k106-fcstor013-live.sh": "cb70e4d934f8cd4d21794ff7c57bdd097b62bfd0237bcdb897bb140af99df2cb",
     "scripts/evidence/k106/fcstor013/k106-fcstor013-m13.sh": "8c37be04ca49df31d4b62f49cd287304aef8c60376b8956cc203215da7efe196",
@@ -3298,6 +3303,7 @@
     "scripts/evidence/k106/mounts13.py": "96a92c4eeaddde9203d7cb1a189778725662f0d267701bef3842bffe126f9627",
     "scripts/evidence/k106/mutants_hello.py": "dea5fdb6fc6297f5b4eb1f6c0cd0b220a24081e1adee54c790a40ce1e831411d",
     "scripts/evidence/k106/ports.py": "f3a27dc9562534a9bdb05fdfccf3fb44b4e6a13d546f6c7892c562ec038f1c96",
+    "scripts/evidence/k106/queue_unit_layout.py": "334cf20a8834681f9ba6e5ded8127450bc510008fb684b9dfe3c1f1c7f799927",
     "scripts/evidence/k106/rebuild_after_stall.py": "eafc81ef3c225b77258e5f9a0615375b041d93b9d43251e148967fd12d55206e",
     "scripts/evidence/k106/run_live.sh": "401f50701cca851d6aade24c23b64561d46991b0e9407278c8fd7ad432d41709",
     "scripts/evidence/k106/trace_extra.py": "6c12ce44adafc2e74e6c98839b2d11ed3ece4527e6cf0921649fb875e821bdeb",
@@ -5731,11 +5737,11 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4581,
+    "calls": 4585,
     "rationale_for": 1
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "fc7f027b8fd05b1b14050abffe5392330bd271df"
+  "source_commit": "9367c8104d7adccecb1c729b1217192819632fdd"
 }
