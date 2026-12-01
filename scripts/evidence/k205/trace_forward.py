@@ -137,14 +137,14 @@ replace_once('''static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uin
 
 static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
                                uint32_t mtime_nsec,''')
-replace_once('''    for (i = 0; i < n && h->gc_running && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
+DEC_LOOP = '''    for (i = 0; i < n && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
         uint64_t born = txid_ns(&recs[i].t);
-        uint32_t coord''', '''    if (!pg.complete)
+        uint32_t coord'''
+replace_once(DEC_LOOP, '''    if (!pg.complete)
         efs_telemetry_log(0, "raft-host: dec-page shard=%u visited=%u live=%u from_start=%d complete=%d\\n",
                 shard, pg.visited, pg.live, pg.from_start, pg.complete);
-    for (i = 0; i < n && h->gc_running && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE); i++) {
-        uint64_t born = txid_ns(&recs[i].t);
-        uint32_t coord''')
+''' + DEC_LOOP)
 replace_once('''static int host_remote_cmd_impl(''', '''static __thread unsigned k205_asks, k205_refused;
 static const char *k205_kinds(const uint8_t *cmd, uint32_t clen, char *out, size_t max)
 {
