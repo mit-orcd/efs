@@ -648,7 +648,32 @@ static int node_cut_slot_locked(int idx, int s, int fd)
     return 1;
 }
 
+/* K106, conn_lock[idx] held: TCP accepted and the declaration unanswered for the whole local bound (a waiter's
+ * exchange or a dial). The member is down at once, the dials still inside their declaration end (a new one would be
+ * refused; *dials counts them), and a probe holds the mark while the member stays silent. Returns 1 when the member
+ * was not marked before. */
+static int node_mark_silent_locked(int idx, int64_t now, int *dials)
+{
+    int newly = g_client.node_down_until_ms[idx] <= now;
+    g_client.node_fail_streak[idx] = EFS_NODE_DOWN_FAILS;
+    g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
+    int n = pool_size();
+    for (int s = 0; s < n; s++)
+        if (g_client.conn_dial_fd[idx][s])
+            *dials += node_cut_slot_locked(idx, s, g_client.conn_dial_fd[idx][s] - 1);
+    node_probe_maybe_start(idx, now);
+    return newly;
+}
+
 enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
+
+/* K106: a reply already readable at the bound means the member answered and this client was late to read it (a
+ * client stalled past its own bound), not that the member is silent. */
+static int node_reply_queued(int fd)
+{
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    return poll(&p, 1, 0) > 0 && (p.revents & POLLIN);
+}
 
 /* One real exchange with a peer: connect and have the protocol declaration
  * answered, the proof a checkout needs. A stopped process's kernel accepts
@@ -658,7 +683,10 @@ enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };
  * NODE_EX_ANSWERED; NODE_EX_SILENT when TCP was accepted and the declaration
  * stayed unanswered for the whole local bound (the only verdict that marks the
  * peer mute: the caller's own deadline, a reset, a refusal or a local failure
- * say nothing about the peer's silence); NODE_EX_FAILED otherwise. */
+ * say nothing about the peer's silence); NODE_EX_FAILED otherwise.
+ * A member already marked mute stays silent also when the connect runs out its
+ * own bound: a stopped process's listen backlog fills and its kernel drops the
+ * SYN. */
 static int node_exchange(const char *host, uint16_t port, int idx, int bg)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -667,8 +695,12 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     if (!local_bound)
         end = previous;
     efs_client_rpc_set_deadline_ms(end);
-    int ok = 0, silent = 0;
+    int ok = 0, silent = 0, unconnected = 0;
+    int64_t from = monotonic_ms();
     int fd = efs_connect_tcp(host, port);
+    if (fd < 0)
+        unconnected = local_bound && errno == ETIMEDOUT &&
+                      monotonic_ms() - from >= EFS_CONNECT_TIMEOUT_SEC * 1000;
     if (fd >= 0) {
         efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
         efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
@@ -686,7 +718,7 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
             }
             if (!stopped) {
                 ok = efs_conn_declare(nc) == EFS_OK;
-                silent = !ok && local_bound && efs_net_remaining_ms(INT_MAX) == 0;
+                silent = !ok && local_bound && efs_net_remaining_ms(INT_MAX) == 0 && !node_reply_queued(fd);
             }
             if (bg) {
                 pthread_mutex_lock(&g_client.conn_lock[idx]);
@@ -698,6 +730,8 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     }
     efs_client_rpc_set_deadline_ms(previous);
     pthread_mutex_lock(&g_client.conn_lock[idx]);
+    if (unconnected && g_client.node_mute[idx] && g_client.node_down_until_ms[idx] > 0)
+        silent = 1;
     if (ok)
         g_client.node_mute[idx] = 0;
     else if (silent)
@@ -748,21 +782,27 @@ struct node_probe {
 static void *node_probe_run(void *arg)
 {
     struct node_probe *p = arg;
-    int verdict = node_exchange(p->host, p->port, p->idx, 1);
-    pthread_mutex_lock(&g_client.conn_lock[p->idx]);
-    if (verdict == NODE_EX_ANSWERED && g_client.node_down_until_ms[p->idx] > 0) {
-        /* The declaration was answered: let the next checkout make a real
-         * connection. */
-        g_client.node_down_until_ms[p->idx] = 0;
-        g_client.node_fail_streak[p->idx] = 0;
-    } else if (verdict == NODE_EX_SILENT && !__atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST) &&
-               g_client.node_down_until_ms[p->idx] > 0) {
-        /* Accepts TCP, answers nothing for the whole bound (SIGSTOP, a hung
-         * host): still down. Without this the mark expires and the next four
-         * checkouts each wait out the declaration again. Any other failure
-         * (refused, a local one) is no evidence of silence and leaves the
-         * mark to expire. */
-        g_client.node_down_until_ms[p->idx] = monotonic_ms() + EFS_NODE_DOWN_MS;
+    for (;;) {
+        int verdict = node_exchange(p->host, p->port, p->idx, 1);
+        pthread_mutex_lock(&g_client.conn_lock[p->idx]);
+        if (verdict == NODE_EX_ANSWERED && g_client.node_down_until_ms[p->idx] > 0) {
+            /* The declaration was answered: let the next checkout make a real
+             * connection. */
+            g_client.node_down_until_ms[p->idx] = 0;
+            g_client.node_fail_streak[p->idx] = 0;
+        } else if (verdict == NODE_EX_SILENT && !__atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST) &&
+                   g_client.node_down_until_ms[p->idx] > 0) {
+            /* Accepts TCP, answers nothing for the whole bound (SIGSTOP, a hung
+             * host): still down, and asked again at once, so the mark cannot run
+             * out while the member stays silent (K106). A silent verdict took a
+             * whole connect or exchange bound, which paces this loop. Any other
+             * failure (refused, a local one) is no evidence of silence and leaves
+             * the mark to expire; a reply that cleared the mark ends the loop. */
+            g_client.node_down_until_ms[p->idx] = monotonic_ms() + EFS_NODE_DOWN_MS;
+            pthread_mutex_unlock(&g_client.conn_lock[p->idx]);
+            continue;
+        }
+        break; /* conn_lock held */
     }
     g_client.node_probe_inflight[p->idx] = 0;
     pthread_cond_broadcast(&g_client.conn_cv[p->idx]);
@@ -828,6 +868,8 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
     if (caller_bound)
         admission_end = (int64_t)outer;
     int silent = 0; /* TCP accepted, declaration unanswered for the whole local bound */
+    int whole = 0;  /* ... and this dial had that bound to itself: it marks the member */
+    int waited = 0; /* this checkout queued for a pool slot, which spends the bound */
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     int64_t now = monotonic_ms();
     if (g_client.node_down_until_ms[idx] > now) {
@@ -856,6 +898,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             }
         }
         if (free_slot < 0) {
+            waited = 1;
             /* Bounded wait: never hang a FUSE thread forever when the pool is
              * exhausted. After the deadline return a transient net error so the
              * caller backs off/retries instead of deadlocking the mount. */
@@ -945,7 +988,9 @@ dial: ;
                     if (drc != EFS_OK || cut) {
                         /* a verdict, or the local bound ran out (not the caller's); an answer is never silence */
                         redial = drc == EFS_OK;
-                        silent = !redial && (cut || (!caller_bound && efs_net_remaining_ms(INT_MAX) == 0));
+                        silent = !redial && (cut || (!caller_bound && efs_net_remaining_ms(INT_MAX) == 0 &&
+                                                     !node_reply_queued(fd)));
+                        whole = silent && !cut && !waited;
                         static int warned;
                         if (!cut && __sync_fetch_and_add(&warned, 1) < 5)
                             fprintf(stderr, "efs-fuse: node %u refused or did not answer the "
@@ -990,9 +1035,12 @@ dial: ;
                  * its kernel accepts) - that expiry is the peer's. */
                 if (silent) {
                     g_client.node_mute[idx] = 1;
-                    efs_client_op_silent_mark(node_id); /* K106: this operation only */
+                    efs_client_op_silent_mark(node_id); /* K106: the rest of this PUT, even if the marks are cleared */
                 }
-                if (!local_failure && !redial && (now < admission_end || silent)) {
+                int newly = 0, dials = 0;
+                if (whole) {
+                    newly = node_mark_silent_locked(idx, now, &dials); /* K106: one is enough, as for a waiter */
+                } else if (!local_failure && !redial && (now < admission_end || silent)) {
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;
                     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS &&
@@ -1007,6 +1055,9 @@ dial: ;
                 }
                 pthread_cond_signal(&g_client.conn_cv[idx]);
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                if (newly)
+                    fprintf(stderr, "node-dial-silent: node=%u marked down, other dials ended=%d\n",
+                            (unsigned)node_id, dials);
                 return NULL;
             }
 
@@ -1196,20 +1247,11 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
                 g_client.node_exch_busy[idx] = 0;
                 g_client.node_exch_end_ms[idx] = now;
                 if (verdict == NODE_EX_SILENT) {
-                    g_client.node_fail_streak[idx] = EFS_NODE_DOWN_FAILS;
-                    g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
+                    (void)node_mark_silent_locked(idx, now, &dials);
                     int n = pool_size();
-                    for (int s = 0; s < n; s++) {
-                        int dial = g_client.conn_dial_fd[idx][s] - 1;
-                        int fd = dial >= 0 ? dial :
-                                 g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s] ? g_client.conn[idx][s]->fd : -1;
-                        if (fd < 0 || !node_cut_slot_locked(idx, s, fd))
-                            continue;
-                        if (dial >= 0)
-                            dials++;
-                        else
-                            cut++;
-                    }
+                    for (int s = 0; s < n; s++)
+                        if (g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s])
+                            cut += node_cut_slot_locked(idx, s, g_client.conn[idx][s]->fd);
                 }
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
                 if (cut || dials)

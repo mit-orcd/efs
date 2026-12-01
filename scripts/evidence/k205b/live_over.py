@@ -47,18 +47,19 @@ except SystemExit as e:
     rc = e.code or 0
 finally:
     logs = glob.glob(work + '/**/*.log', recursive=True)
-    said, cuts, mounts_up = set(), [], []
+    said, cuts, silent, mounts_up = set(), [], [], []
     for log in logs:
         text = Path(log).read_text(errors='replace')
         said |= set(re.findall(r'(?:efsd|efs-fuse): transport [^\n]*', text))
         cuts += re.findall(r'node-waiter-cut: [^\n]*', text)
+        silent += re.findall(r'node-dial-silent: [^\n]*', text)
         if 'efs-fuse: transport' in text:
             mounts_up.append('RDMA transport up' in text)
     for line in sorted(said):
         print(line)
     print(f'live_over {name} {" ".join(args)} transport={transport} rc={rc} node-waiter-cut={len(cuts)} '
-          f'mounts={len(mounts_up)} mounts-with-rdma={sum(mounts_up)}')
-    for line in cuts[:4]:
+          f'node-dial-silent={len(silent)} mounts={len(mounts_up)} mounts-with-rdma={sum(mounts_up)}')
+    for line in cuts[:4] + silent[:4]:
         print('  ' + line)
     if transport == 'rdma' and rc == 0 and not (mounts_up and all(mounts_up)):
         rc = 1

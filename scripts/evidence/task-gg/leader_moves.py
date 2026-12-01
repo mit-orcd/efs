@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """K106 round 2, step 3: throughput and errors of 4 writers (create, 256 KiB write, fsync, close) for 60 s on a healthy
 3-member loopback cluster while the leadership of both lane groups moves 10 times (raft-step-down, as place_leaders does).
-Prints ops/s, errors, and the client log's put-early-exit count. Run on a Linux host with FUSE from the repository root:
+Prints ops/s, errors, and the client log's put-early-exit, down-mark and degraded counts (the
+mount's lines and the leaders' counters, degraded.py). K106_PULSE=1 also stops node 3
+for 400 ms every 2 s (SIGSTOP/SIGCONT), as healthy_load.py does. Run on a Linux host with FUSE from the repository root:
   TMPDIR=<dir> python3 scripts/evidence/task-gg/leader_moves.py   (about 80 s). Output stays outside Git."""
-import os, subprocess, sys, tempfile, threading, time
+import os, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
-
-def degraded(log):
-    import re
-    return (len(re.findall(r'degraded acknowledgement, fragment', log)) +
-            sum(int(x) for x in re.findall(r'(\d+) more degraded acknowledgements', log)))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import degraded  # noqa: E402
 
 
 DUR, MOVES, THREADS, SIZE = 60, 10, 4, 256 * 1024
@@ -40,7 +39,17 @@ try:
                 with lock: ops[0] += 1
             except OSError as e:
                 with lock: errs.append((t, n, e.errno))
+
+    pulses = [0]
+
+    def pulse():
+        while time.time() < end - 2:
+            time.sleep(1.6)
+            os.kill(c.procs[3].pid, signal.SIGSTOP); time.sleep(0.4); os.kill(c.procs[3].pid, signal.SIGCONT)
+            pulses[0] += 1
     ts = [threading.Thread(target=run, args=(i,)) for i in range(THREADS)]
+    if os.environ.get('K106_PULSE') == '1':
+        ts.append(threading.Thread(target=pulse))
     [t.start() for t in ts]
     moved = 0
     for j in range(MOVES):
@@ -51,9 +60,11 @@ try:
             print('move', j, 'failed:', str(e)[:100])
     [t.join() for t in ts]
     log = m.text()
-    print(f'moves={moved} ops={ops[0]} ops/s={ops[0] / DUR:.1f} errors={len(errs)} {errs[:5]} '
+    print(f'pulse={os.environ.get("K106_PULSE", "0")} moves={moved} ops={ops[0]} ops/s={ops[0] / DUR:.1f} errors={len(errs)} {errs[:5]} '
           f'early_exits={log.count("put-early-exit")} put-window={log.count("stage=put-window")} '
-          f'down-marks={log.count("node-waiter-cut")} degraded={degraded(log)}', flush=True)
+          f'down-marks={log.count("node-waiter-cut")} dial-silent={log.count("node-dial-silent")} degraded={degraded.client(log)} '
+          f'pulses={pulses[0]} leaders-count={degraded.total(k, env, c)}', flush=True)
 finally:
     c.stop_all()
-    subprocess.run(['rm', '-rf', str(work)])
+    if not os.environ.get('K106_KEEP'):  # set by k205b/live_over.py, which reads the logs and removes the tree
+        subprocess.run(['rm', '-rf', str(work)])
