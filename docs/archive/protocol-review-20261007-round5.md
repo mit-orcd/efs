@@ -28,7 +28,7 @@ The [stale-read patch](round5-stale-read-repro.patch) transforms the existing
 `tests/test_raft.c` harness into a focused core fixture. Isolate node 0 in both
 message directions after it commits A; elect a new majority leader and commit
 B; tick the old leader 40 times. The old leader still reports completed
-coverage. [Output](round5-stale-read-output.txt) records the failing assertion;
+coverage. Output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round5-stale-read-output.txt`) records the failing assertion;
 the run was repeated with the same result.
 
 Apply the patch to a temporary copy of `tests/test_raft.c`, not the production
@@ -47,7 +47,7 @@ must not be described as production host/RPC acceptance.
 The [PUT-hint fixture](round5-path-hint-repro.c) retains the inspected helper
 and uses colliding inode keys 1 and 4097. After first sending A, sending B
 evicts A's history; retrying A after a lost reply returns NEW instead of safe
-probe 0. [Output](round5-path-hint-output.txt) records the result.
+probe 0. Output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round5-path-hint-output.txt`) records the result.
 
 ```sh
 cc -std=gnu11 -Wall -Wextra -Werror -Iinclude docs/archive/round5-path-hint-repro.c -o /tmp/path-hint-repro

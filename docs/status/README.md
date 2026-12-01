@@ -3,6 +3,8 @@
 Use this landing page for routes. Exact source, build identity, failures and
 owed gates belong to the linked owner; dated checkpoints are not live inventories.
 
+Repository artifact policy: [December cleanup audit](../../results/raw-artifact-cleanup-20261201.md) records removed raw captures and historical recovery paths; existing verdicts are unchanged.
+
 ## Start here
 
 | Need | Read |

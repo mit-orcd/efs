@@ -140,3 +140,14 @@ tests/test_crc32
 tests/test_k88_chunk_hints
 tests/test_kv_seg_stdio
 tests/test_kv_compact_manifest_view
+
+# Graphify outputs and query caches are local, reproducible artifacts.
+graphify-out/
+
+# Historical raw captures; regenerate under artifacts/ instead.
+/docs/archive/round5-path-hint-output.txt
+/docs/archive/round5-stale-read-output.txt
+/docs/archive/round6-span-replay-output.txt
+/scripts/evidence/v3/inventory_before_D.txt
+/scripts/evidence/v3/inventory_after_D.txt
+/scripts/evidence/v4/inventory_A_before.txt
