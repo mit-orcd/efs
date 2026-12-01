@@ -207,8 +207,8 @@ On `c97326bd7` only, not repeated on the head:
   under the hold, as before.
 * Lane-bootstrap `PREPARE` and `APPEND_CATCHUP` are still not sent again. `APPEND_CATCHUP` is proposed in one place,
   `host_resolve_caught_up`, while a member resolves the report of a file with open append reservations of that writer.
-  It is not in `host_cmd_resendable`: when that member forwards it and the receiver stops answering, a change of leader
-  does not end the wait for the one copy (30 s transport bound). By reading, `fsync()` can then still fail; not forced.
+  It is not in `host_cmd_resendable`: when that member forwards it, no leader change is watched, and it keeps the one
+  copy and the full transport wait (`EFS_IO_TIMEOUT_MS`, 30 s). By reading; the effect on `fsync()` was not traced.
 
 ## Reproduce
 
