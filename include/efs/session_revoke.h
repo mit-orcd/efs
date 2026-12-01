@@ -4,6 +4,7 @@
 #include "efs/meta_cmd.h"
 #include "efs/opid.h"
 #include "efs/protocol.h"
+#include "efs/session.h"
 
 /* Coordinator of the I23 revocation barrier for one session (10.5c-35c):
  * BEGIN freezes touched[], every storage member seals its certificate,
@@ -86,13 +87,14 @@ int efs_session_storage_barrier(const struct efs_session_rpc *, const uint8_t *p
                                 uint32_t plen, struct efs_msg_raft_mkfs_reply *out);
 /* Exact lease/lock (appends=0) or append (appends=1) cleanup of one shard
  * for old_epoch, eight keys per RPC, within EFS_SESSION_CLEANUP_BUDGET_MS.
- * OK once the phase is empty; a certified BUSY is repeated every 50 ms.
+ * OK once the phase is empty; a certified BUSY is repeated every 50 ms, or
+ * with once is the answer (BUSY and its reason; NOT_PRIMARY still repeats).
  * At deadline after a certified wait, returns terminal BUSY even if the last
  * transport call timed out. reply retains that call's actual error and is
  * never a retry certificate. Optional last_wait_reason is diagnostic only. */
 int efs_session_cleanup_bounded(const struct efs_session_rpc *,
                                 const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t old_epoch,
-                                uint32_t shard, int appends,
+                                uint32_t shard, int appends, int once,
                                 struct efs_msg_raft_mkfs_reply *reply,
                                 uint64_t *last_wait_reason);
 struct efs_session_revoke_result {
@@ -104,10 +106,15 @@ struct efs_session_revoke_result {
     uint32_t cleaned;      /* shards the cleanup probe left to per-shard cleanup */
     uint32_t probe_failed; /* probes that failed (their whole word was cleaned) */
     const char *reason;    /* cleanup stop: efs_session_cleanup_reason, or "" */
+    uint32_t refused;      /* cleanup shards that stayed refused; shard is the first of
+                            * them, or where another failure stopped the stage */
+    uint64_t left[EFS_SESSION_BITS / 64]; /* those shards: bit sh % 64 of word sh / 64 */
 };
 /* The whole barrier. OK only when the owner reads ACTIVE at the new epoch
- * after FINISH and every cleanup phase; any other result leaves the barrier
- * resumable by a later fence (it never reports a partial one as done). */
+ * after FINISH and every cleanup phase (it never reports a partial one as
+ * done). A stop before FINISH is resumed by a later fence. A stop in cleanup
+ * is not: a later fence cleans its own old epoch only, and the rows left are
+ * resumed per shard (cleanup-leases, cleanup-appends) with old_epoch. */
 /* K150: raise the acknowledgement floor of every shard the session touched to the client's contiguous
  * acks and delete the receipt windows below it. One GET per bitmap word, one COLLECT per (word, group).
  * *skipped counts shards the server left alone (a reply above the ack, or a transaction on the session's
