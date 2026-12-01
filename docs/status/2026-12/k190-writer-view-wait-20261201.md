@@ -3,6 +3,7 @@
 **Verdict: PASS for the trace. The wait is the writing mount's own retry schedule for one question it asks the member
 (eight asks, pauses 50, 100, 200, 400, 800, 800, 800 ms = 3,150 ms); nothing ends it but running out of asks. Every ask
 of the slow calls was refused for one reason: the asked metadata lane had not yet taken the file's content epoch.
+It is the same wait when the shrink is `open(O_TRUNC)` ([second series](#openo_trunc-the-same-wait)).
 No product change.** Row: [K190](../k/K190.md). [K208](../k/K208.md) owes rounds of the same length after a
 finisher abort under load (that case was not traced here). First seen for K190 on the [piece 1 page](../2026-11/k190-piece1-cut-20261130.md#a-315-s-fsync-in-the-forced-runs).
 
@@ -30,10 +31,9 @@ time, 20 runs. Counted by [`view_trace_sum.py`](../../../scripts/evidence/k190/v
 slow call is a mount's flush round with `pull_ms` of 3,000 or more; calls of one run ending within 0.1 s are one
 episode.
 
-`--forced` shrinks with `ftruncate()` and cannot be combined with `--otrunc`. By reading, both calls reach
-`efs_client_truncate()`: the mount declines `FUSE_CAP_ATOMIC_O_TRUNC` ([K207](../k/K207.md), `plock_init.c`), so
-`open(O_TRUNC)` arrives as a size change like `ftruncate()`. The one unforced 3.22 s call under `--otrunc` on the
-piece 1 page was **not** traced.
+This first series shrinks with `ftruncate()`. `open(O_TRUNC)` was forced and traced in the
+[second series](#openo_trunc-the-same-wait). The one unforced 3.22 s call under `--otrunc` on the piece 1 page was
+**not** caught with these log lines.
 
 ## Results
 
@@ -68,6 +68,35 @@ the other 15.
 - 103,968 report sends: 0 answered `BUSY`, no publication id sent twice. The runs had 344 `pub-cut` log lines
   against 6 episodes.
 
+## `open(O_TRUNC)`: the same wait
+
+Devel `09c8e12f6` with the same three log patches; `truncate_series.py 60 OUT --forced --otrunc` (the script now takes
+both flags: the shrink is `open(O_WRONLY|O_TRUNC)` and `close()` by the third mount, the writers' publication that lost
+a record paused until both returned). 10 runs, one at a time: 1,758 shrinks, 148,426 reads, 31,105 `fsync()` calls, all
+0; no thread hung, every end state exact; `stale`, `lost`, `own_zeros_synced`, `wrong_place` none (`own_zeros` 2,768
+blocks). 13 episodes in 6 runs, both writers each: 26 slow flush rounds, `pull_ms` 3,151 to 3,154; the longest
+`fsync()` 3.23 to 3.27 s in those runs, at most 0.15 s in the other 4. A smoke run of the same build before the series
+had 3 more episodes of the same shape (archived, not counted).
+
+- **All 26:** every refusal "lane epoch"; both writers asked the same chunk (2, 6, 10, 12 or 14); since the last shrink
+  (11 to 29 ms before) that chunk had a publication refused at apply (`why=1`), none at pack, and a cut at or below it.
+- **24 of them (12 episodes):** 8 asks, all `BUSY`; no change of the lane between the first and the eighth; no sweep
+  proposal; the file's epoch ahead of the lane by 1 at the first ask and up to 12 later; the next change a publication
+  6 to 32 ms after the eighth ask.
+- **The other 2 (one episode, run 5)** began 0.65 s before the series' last `open()`. With no further shrink the sweep
+  saw one target for 2 s, moved the lane 3.09 s after the first ask, and the **eighth** ask was answered `OK`. So the
+  wait can also end by the sweep, when the shrinking stops; it took 3.15 s all the same.
+- The other 168 view calls: 34 answered at the first ask, 134 at the second after a publication of the other writer
+  moved the lane (134 of them with a cut at or below the chunk, 38 with both marks). 51,200 report sends, none `BUSY`,
+  no publication id twice; 231 `pub-cut` lines.
+
+Binaries (`efs-fuse` / `efs-mgmt` / `tests/faults/efsd`): `6c8a617e16b7f2bc` / `52adb608c7377da5` /
+`7520f8422065502a`; same host, compiler and topology as under Limits; 5,254 source files compared with the commit, 0
+differ, before the overlay of this branch's evidence scripts and the log patches. Archive:
+`~/efs-artifacts/k190-20261130/otrunc-forced/` in the ORCD home, `SHA256SUMS` sha256
+`54be14a044e734fe30c1466ebc2d1e45b2cacc944e4e6004d62ea0f2a8ab7171` (setup and run scripts, every log, summary output,
+source diff against `6ede10a1e`, manifest). The run tree was deleted.
+
 ## The tie to piece 1's cut
 
 Consistent with it, not proven record by record. Since the shrink the only refusal logged for the asked chunk is that
@@ -92,7 +121,8 @@ chunks 0, 2, 4 and 6, then two `pub-cut` lines, then both writers' 3.15 s rounds
   had shown equalled the record's, so [K208](../k/K208.md)'s rule (skip the question when a reply showed a newer epoch)
   had nothing to act on. The sweep waits until it has seen one target for 2 s (`TRUNC_SWEEP_MIN_AGE_NS`) and each
   shrink is a new target; the shrinks went on during the wait.
-- **What ends it.** The eighth refusal. The mount then replays and the writers publish again; the lane takes the
+- **What ends it.** In the first series, the eighth refusal (the second series has one episode the sweep ended, after
+  the shrinking stopped). The mount then replays and the writers publish again; the lane takes the
   file's epoch with that publication, 6 to 24 ms after the eighth ask.
 - **The event to wait on.** The only event that changes the answer is the asked lane taking the file's epoch, and in
   this state no one else delivers it. So the pace is waiting for something only the waiter would do. Two directions,
@@ -107,7 +137,8 @@ members on one host, TCP, default member I/O. Binaries (sha256, first 16): `efs-
 `918e9cf52501a090`, `tests/faults/efsd` `6aa91cbaba93bfce`; sources compared with the commit by blob hash (5,230 files,
 0 differ) before the log patches; build 3 compiler warnings, none in the added lines. The logging itself may change how
 often the state occurs (6 episodes in 20 runs here; the piece 1 runs without this logging: 12 in 14 forced runs). Forced by a pause that only the
-test build has; how often a user meets it is not measured. NOTRUN: `--otrunc`, RDMA, separate hosts, six members.
+test build has; how often a user meets it is not measured. NOTRUN: an unforced `--otrunc` run with these lines, RDMA,
+separate hosts, six members.
 
 ## Reproduce
 
