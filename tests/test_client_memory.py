@@ -117,8 +117,9 @@ static int dcache_store_owned(efs_ino_t ino, uint32_t ci, uint8_t *p, uint32_t l
     if (!rc) dcache_account_extra(ino,ci);
     return rc;
 }
-static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len) { (void)ino;(void)ci;efs_buf_free(img,len); }
-'''+function(w,'dcache_note_committed')+'\n'+function(w,'efs_dcache_pressure_ino')
+static unsigned rd_images; /* bodies handed to the read cache */
+static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len) { (void)ino;(void)ci;rd_images+=img!=NULL;efs_buf_free(img,len); }
+'''+function(w,'dcache_note_committed')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'efs_dcache_pressure_ino')
 source += r'''
 static uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
@@ -285,6 +286,41 @@ int main(void) {
     assert(efs_writer_state_free(e->writer)==EFS_OK);e->writer=NULL;
     assert(dcache_note_committed(1,0,12,12,20));
     assert(!e->data&&!g_live&&!e->wend);
+    /* K225: only the first object of a whole write() is UNCOND; later ones rest on it, learned of or not. */
+    {
+        p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
+        assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
+        e=entry(0);e->whole_seq=30;
+        struct efs_chunk_rec r={.ino=1,.chunk_index=0};
+#define SENT(object,made_on,seq) (e->object_gen=(object),e->object_seq=(seq),e->object_span_base_gen=(made_on), \
+        r.chunk_generation=(object),r.base_gen=e->base_gen,r.delta_len=0,r.delta_base_n=1,r.delta_base_seq=9, \
+        dcache_cycle_sent(&r,(seq)))
+#define IS(base,n) assert(r.base_gen==(base)&&r.delta_base_n==(n)&&r.delta_base_seq==((n)?9u:0u))
+        SENT(20,EFS_CHUNK_BASE_UNCOND,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* before the write() */
+        r.delta_len=4;r.base_gen=EFS_CHUNK_BASE_UNCOND;r.chunk_generation=19;dcache_cycle_sent(&r,31);
+        assert(!e->sent_whole&&r.base_gen==EFS_CHUNK_BASE_UNCOND); /* a span is no image of it */
+        SENT(21,EFS_CHUNK_BASE_UNCOND,30);IS(EFS_CHUNK_BASE_UNCOND,1);assert(e->sent_whole==21);
+        SENT(21,EFS_CHUNK_BASE_UNCOND,30);IS(EFS_CHUNK_BASE_UNCOND,1); /* the same one again */
+        SENT(22,EFS_CHUNK_BASE_UNCOND,31);IS(21,0);
+        SENT(22,EFS_CHUNK_BASE_UNCOND,31);IS(21,0);assert(e->sent_whole==21);
+        /* the first one's verdict while the patch waits: the entry rests on it */
+        e->nrange=1;e->roff[0]=4;e->rlen[0]=4;e->snap_seq=31;
+        assert(!dcache_note_committed(1,0,21,21,30));
+        assert(!e->whole_seq&&!e->sent_whole&&e->base_gen==21&&e->nrange==1&&e->data);
+        SENT(22,EFS_CHUNK_BASE_UNCOND,31);IS(21,0); /* a copy taken before the verdict */
+        SENT(23,21,32);IS(21,1);                    /* one made on a base keeps its view */
+        e->object_gen=22;e->object_span_base_gen=EFS_CHUNK_BASE_UNCOND;r.chunk_generation=99;r.base_gen=21;
+        r.delta_base_n=1;r.delta_base_seq=9;dcache_cycle_sent(&r,31);IS(21,1); /* not the entry's object */
+        /* a new whole write() starts again */
+        e->sent_whole=21;dcache_apply_init(e,&full);assert(!e->sent_whole&&e->whole_seq);
+        /* a stored whole image with nothing waiting still leaves for the read cache or goes */
+        e->whole_seq=40;e->sent_whole=25;e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;e->nrange=0;
+        e->object_gen=25;e->object_seq=40;e->snap_seq=40;
+        unsigned kept=rd_images;
+        assert(dcache_note_committed(1,0,25,25,40));assert(!e->data&&!g_live&&rd_images==kept);
+#undef SENT
+#undef IS
+    }
     /* Failed PUT re-dirties the retained body; caller frees its snapshot. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE); assert(p); p[0]=44;
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));
@@ -337,10 +373,10 @@ int main(void) {
     uint32_t owned_slot=dcache_slot(1,0);
     struct dcache_ent *owned=&g_dcache.e[owned_slot];
     /* K201: a slot taken for another chunk keeps no end of the one it held. */
-    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;owned->whole_seq=3;
+    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;owned->whole_seq=owned->sent_whole=3;
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
     assert(dcache_take(owned,1,0,p,EFS_CHUNK_SIZE)==EFS_OK);
-    assert(!owned->wend && !owned->stored_end && !owned->whole_seq);
+    assert(!owned->wend && !owned->stored_end && !owned->whole_seq && !owned->sent_whole);
     owned->dirty=0;owned->on_dirty=0;dcache_pin_release(owned);dcache_note_dirty_bytes(-(int64_t)EFS_CHUNK_SIZE);
     efs_buf_free(owned->data,EFS_CHUNK_SIZE);owned->data=NULL;owned->len=0;owned->have_base=0;
     owned->ino=1;owned->ci=0;

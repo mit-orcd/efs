@@ -67,6 +67,8 @@ struct dirty_snap {uint64_t chunk_count;efs_ino_t *chunk_inos;uint32_t *chunk_id
 #define NEW_BASE 0x244b546dfa67ace7ull
 #define SPAN_A 0xa5ull
 ''' + ('#define OWN_WHOLE() (slot.whole_seq=1)' if 'whole_seq' in src else '#define OWN_WHOLE() ((void)0)') + r'''
+''' + ('#define SENT_SET() (slot.sent_whole=77)\n#define SENT_GONE() assert(!slot.sent_whole)' if 'sent_whole' in src else
+       '#define SENT_SET() ((void)0)\n#define SENT_GONE() ((void)0)') + r'''
 int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
 {(void)ino;(void)gen;(void)ci;(void)out;return EFS_ERR_BUSY;}
 static struct dcache_ent slot;
@@ -186,7 +188,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + \
     fn('dcache_add_range') + fn('dcache_patch_full') + fn('dcache_patch') + \
     re.sub(r'if \(e->writer && e->writer->has_publication\)\s*\(void\)efs_writer_state_report\([^;]*;', '',
-           fn('dcache_note_committed').replace('efs_buf_pressure_progress();', ';')).replace(  # no waiter here
+           fn('dcache_note_committed').replace('efs_buf_pressure_progress();', '(void)0;')).replace(  # no waiter here
                'dcache_note_committed(', 'real_note_committed(') + r'''
 static void reset(void)
 {
@@ -347,13 +349,13 @@ int main(void)
   uint64_t s1=dcache_seq_next(&slot);
   slot.object_gen=SPAN_A;slot.object_seq=s1;slot.object_delta_len=4;slot.object_span_base_gen=OLD_BASE;
   uint8_t c[LEN],d[50];memset(c,'C',LEN);memset(d,'D',sizeof(d));
-  assert(dcache_patch_full(INO,CI,c,LEN)==0);
+  SENT_SET();assert(dcache_patch_full(INO,CI,c,LEN)==0);SENT_GONE();
   if(step==3){uint64_t s2=dcache_seq_next(&slot);slot.object_gen=0xc0;slot.object_seq=s2;slot.object_delta_len=0;}
   if(step!=2){assert(dcache_patch(INO,CI,200,d,sizeof(d))==0);}
   if(step==1){assert(!real_note_committed(INO,CI,0,SPAN_A,s1)||slot.committed_seq==s1);}
   if(step==3){(void)real_note_committed(INO,CI,0xc0,0xc0,slot.object_seq);}
-  assert(slot.data);
-  assert(dcache_replay_stale_ex_budgeted(INO,CI,absent)==EFS_OK&&nput==1);
+  assert(slot.data);SENT_SET(); /* a replayed image no longer rests on the one that was refused */
+  assert(dcache_replay_stale_ex_budgeted(INO,CI,absent)==EFS_OK&&nput==1);SENT_GONE();
   for(uint32_t i=0;i<LEN;i++){
    int patched=step!=2&&i>=200&&i<250,want=patched?'D':step!=3?'C':absent?0:'P';
    if(put_img[i]!=want){fprintf(stderr,"K225 absent=%d step=%d: byte %u stored %d, want %d\n",absent,step,i,put_img[i],want);exit(1);}

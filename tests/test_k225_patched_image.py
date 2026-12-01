@@ -13,6 +13,10 @@ Mount A's PUT held (tests/faults/fullwait-client), mount B writes 4 KiB ('small'
   after-*   A's whole write is stored while its patch waits, then B writes and fsync()s, then A fsync()s: B's bytes stay
             (a 'full' B may or may not lie under A's patch; none of A's whole write may come back)
   before-*  B writes while A's whole write is not yet stored: A's fsync() is the later store and its bytes win
+  unlearned A's patch is written and its image copied while the answer to the whole write's REPORT is held; B then
+            writes the whole chunk: B's bytes stay, with or without A's patch over them
+Mount A's small write held in its PUT, B writes the whole chunk, A writes the whole chunk (held too):
+  unreported the small write's REPORT is refused while only the cache holds A's whole write: all of it is stored
 Cases by name in argv, all without one. Skipped (NOTRUN) without FUSE.
 """
 import errno, itertools, os, re, sys, tempfile, threading, time
@@ -33,7 +37,7 @@ PLAIN = {
     'synced': ([(0, 'A', 0, CS, 1), (0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 1), (0, 'D', AT, SMALL, 1)], False),
     'nospan': ([(0, 'A', 0, CS, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], False),
 }
-HELD = ['after-small', 'after-full', 'before-small', 'before-full']
+HELD = ['after-small', 'after-full', 'before-small', 'before-full', 'unlearned', 'unreported']
 CASES = sys.argv[1:] or list(PLAIN) + HELD
 assert set(CASES) <= set(PLAIN) | set(HELD), CASES
 work = Path(tempfile.mkdtemp(prefix='efs-k225-', dir=os.environ.get('TMPDIR')))
@@ -92,42 +96,114 @@ def plain(name, a, b):
     assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
 
 
+def arm(hold, tag, phase='detached'):
+    fifo = work / f'{tag}.release'
+    os.mkfifo(fifo)
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    hold.write_text(f'{phase} 0 {fifo}\n')
+    return fifo, fd
+
+
+def reached(a, held_at):
+    end = time.monotonic() + 5
+    while not Path(f'{held_at[0]}.ready').exists():
+        assert time.monotonic() < end, (held_at[0].name, 'the hold was not reached', a.text()[-3000:])
+        time.sleep(0.01)
+
+
+def release(held_at):
+    os.write(held_at[1], b'R')
+
+
+def other(name, b, off, n):
+    fd = os.open(b.path / name, os.O_RDWR)
+    got = [call(os.pwrite, fd, b'E' * n, off), call(os.fsync, fd), call(os.close, fd)]
+    assert got == ['OK'] * 3, (name, 'the second mount', got)
+
+
+def start(name, a):
+    fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+    assert os.pwrite(fd, b'A' * CS, 0) == CS
+    os.fsync(fd)
+    return fd, len(a.text()), []
+
+
+def syncer(fd, done):
+    t = threading.Thread(target=lambda: done.append(call(os.fsync, fd)))
+    t.start()
+    return t
+
+
+def finish(name, a, b, fd, mark, done, syncs, wants, holds):
+    for t in syncs:
+        t.join(30)
+        assert not t.is_alive(), (name, 'fsync() did not return')
+    got = done + [call(os.close, fd)]
+    assert set(got) == {'OK'}, (name, 'errors', got)
+    check(name, (a, b), wants, f', {replays(a, mark)} replayed REPORT round(s)')
+    for h in holds:
+        os.close(h[1])
+
+
+def unlearned(name, a, b, hold):
+    fd, mark, done = start(name, a)
+    first = arm(hold, name + '-1')
+    assert os.pwrite(fd, b'C' * CS, 0) == CS
+    reached(a, first)
+    reply = arm(hold, name + '-reply', 'reply')
+    syncs = [syncer(fd, done)]
+    release(first)
+    reached(a, reply)  # the whole write is stored; A has not acted on the answer
+    assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
+    second = arm(hold, name + '-2')
+    assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
+    syncs.append(syncer(fd, done))
+    reached(a, second)  # the patched image is copied, before the answer is acted on
+    other(name, b, 0, CS)
+    release(second)
+    release(reply)
+    image = bytearray(b'E' * CS)
+    put(image, 'D', AT, SMALL)
+    finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+
+
+def unreported(name, a, b, hold):
+    fd, mark, done = start(name, a)
+    first = arm(hold, name + '-1')
+    assert os.pwrite(fd, b'B' * SMALL, 0) == SMALL
+    syncs = [syncer(fd, done)]
+    reached(a, first)
+    other(name, b, 0, CS)  # the small write's record will be refused
+    second = arm(hold, name + '-2')
+    assert os.pwrite(fd, b'C' * CS, 0) == CS
+    reached(a, second)  # the whole write is copied and not stored
+    release(first)
+    end = time.monotonic() + 5
+    while not replays(a, mark):
+        assert time.monotonic() < end, (name, 'no REPORT was replayed', a.text()[-3000:])
+        time.sleep(0.01)
+    release(second)
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'C' * CS)], [first, second])
+
+
 def held(name, a, b, hold):
     when, kind = name.split('-')
     off, n = (FAR, SMALL) if kind == 'small' else (0, CS)
-
-    def arm(tag):
-        fifo = work / f'{name}-{tag}.release'
-        os.mkfifo(fifo)
-        fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-        hold.write_text(f'detached 0 {fifo}\n')
-        return fifo, fd
-
-    def reached(fifo):
-        end = time.monotonic() + 5
-        while not Path(f'{fifo}.ready').exists():
-            assert time.monotonic() < end, (name, 'no PUT reached the hold', a.text()[-3000:])
-            time.sleep(0.01)
-
-    def other():
-        fd = os.open(b.path / name, os.O_RDWR)
-        got = [call(os.pwrite, fd, b'E' * n, off), call(os.fsync, fd), call(os.close, fd)]
-        assert got == ['OK'] * 3, (name, 'the second mount', got)
 
     fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
     assert os.pwrite(fd, b'A' * CS, 0) == CS
     os.fsync(fd)
     mark = len(a.text())
-    first = arm(1)
+    first = arm(hold, name + '-1')
     assert os.pwrite(fd, b'C' * CS, 0) == CS  # a whole chunk: write-behind stores it with no further call
-    reached(first[0])
+    reached(a, first)
     assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
     image = bytearray(b'C' * CS)
     done = []
     sync = threading.Thread(target=lambda: done.append(call(os.fsync, fd)))
     if when == 'after':
-        second = arm(2)  # whatever next stores the chunk waits here
-        os.write(first[1], b'R')
+        second = arm(hold, name + '-2')  # whatever next stores the chunk waits here
+        release(first)
         end = time.monotonic() + 5
         k = 0
         while (b.path / name).read_bytes() != bytes(image):  # until the whole write is the stored one
@@ -135,19 +211,19 @@ def held(name, a, b, hold):
             for _ in range(512):  # every 4096th close() of an unchanged file REPORTs every file, waiting for no PUT
                 os.close(os.open(a.path / 'g', os.O_RDONLY))
                 k += 1
-        other()
+        other(name, b, off, n)
         sync.start()
-        reached(second[0])
-        os.write(second[1], b'R')
+        reached(a, second)
+        release(second)
         put(image, 'E', off, n)
         put(image, 'D', AT, SMALL)
         wants = [image]
         if kind == 'full':
             wants.append(bytearray(b'E' * CS))
     else:
-        other()
+        other(name, b, off, n)
         sync.start()
-        os.write(first[1], b'R')
+        release(first)
         put(image, 'D', AT, SMALL)
         wants = [image]
     sync.join(30)
@@ -180,7 +256,7 @@ try:
         k33_daemons.FUSE = normal
         (a.path / 'g').write_bytes(b'g')
         for name in [x for x in CASES if x in HELD]:
-            held(name, a, b, hold)
+            {'unlearned': unlearned, 'unreported': unreported}.get(name, held)(name, a, b, hold)
     assert not bad, bad
     print(f'K225 patched whole image, {len(CASES)} cases: PASS ({time.time() - t0:.1f} s)')
 finally:
