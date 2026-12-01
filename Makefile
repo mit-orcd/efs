@@ -1725,6 +1725,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k231_open_unlinked.py unlink
 	python3 tests/test_k231_open_unlinked.py driver
 	python3 tests/test_k231_open_unlinked.py hardlink
+	python3 tests/test_k231_open_unlinked.py hardlink-other
 	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_renamed_truncate_live.py
