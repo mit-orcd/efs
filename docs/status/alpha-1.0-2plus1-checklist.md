@@ -159,7 +159,7 @@ Historical October 22 legend (retained):
 | K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFY | unstated | [K033](k/K033.md) |
 | K34 | Acknowledged files unreadable (EIO) while one member stops in order | single-loss availability, alpha blocker | VERIFY | unstated | [K034](k/K034.md) |
 | K35 | fsync returns EIO while any storage member is down (F22) | availability / durability contract, alpha blocker | VERIFY | unstated | [K035](k/K035.md) |
-| K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFY | unstated | [K036](k/K036.md) |
+| K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFY | no | [K036](k/K036.md) |
 | K37 | Packed segment with a missing fragment is never re-protected | durability, alpha blocker | VERIFY | unstated | [K037](k/K037.md) |
 | K38 | ior hard shared-file write returns EIO after a STALE REPORT (W161) | data correctness / error resolution, alpha blocker | VERIFY | yes | [K038](k/K038.md) |
 | K39 | write and fsync return EIO with one member down on a 4-member cluster | data path / availability with one member down, alpha blocker | VERIFY | unstated | [K039](k/K039.md) |
