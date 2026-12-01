@@ -1,8 +1,8 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: PASS on `claude/k211-2b` at `eb64b6fb9` ([checks of piece 2](#checks-of-piece-2)), not merged; FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open.** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: PASS with one limit on `claude/k211-2b` at `20095c86e` ([on the merged head](#on-the-merged-head-20095c86e)), not merged: `below` and `past` 5 of 5 and `beside` with no failed call, but in ten further `past` runs one `fsync()` returned 0 only after 16.1 s (those ten ran with the metadata groups led apart; an earlier head took 18.1 s in a limit run with one member leading both). FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open.** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
-NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs; for piece 2: sanitizers, fairness, `make test` and `test-long` as wholes, the [shrink case's](#beside-another-mounts-shrinks-k208) `EIO`, and devel after `b471fcad3`.
+NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs; for piece 2: sanitizers, fairness, `make test` and `test-long` as wholes, the [shrink case's](#beside-another-mounts-shrinks-k208) `EIO`, and devel after `eadae2e3b`.
 
 ## Edges
 
@@ -696,7 +696,8 @@ A new publication id cannot apply a record twice or over newer bytes: the reason
 
 **`below` and `past` 5 of 5 with `fsync()` and `close()` 0 on both mounts and the file content compared, `beside` 0 of 5
 with a failed or slow call, the K129 cell unchanged, no errno in limit (a): on `42b00a54a` (devel `c87f9eeff`) and again
-on `eb64b6fb9` (devel `b471fcad3`, waves 183 to 185, merged).** intel2, 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1,
+on `eb64b6fb9` (devel `b471fcad3`, waves 183 to 185, merged). Later heads:
+[the other group's leader](#a-refusal-from-the-other-groups-leader) and [the merged head](#on-the-merged-head-20095c86e).** intel2, 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1,
 Python 3.12.15, 3 servers and the mounts on one host, TCP loopback, xfs, normal builds.
 
 | Tree | `efsd` | `efs-fuse` | `efs-mgmt` | `tests/faults/efsd` |
@@ -774,8 +775,9 @@ On `eb64b6fb9`:
 
 **Piece 2 as first built answered a refusal that came from the other metadata group's leader with plain `EBUSY`, so the
 mount sent the dead id again and again; one `past` run's `fsync()` returned 0 only after 17.1 s, and with the leaders
-placed apart another's after 28.4 s, 1.6 s short of the 30 s at which such a call fails. Fixed in `72c649287`; after
-it, no resend met its own abort in any run below, and no call took 15 s.** In POSIX terms: mount A's `fsync()` of a
+placed apart another's after 28.4 s, 1.6 s short of the 30 s at which such a call fails. Fixed in `72c649287`; in the
+before and after runs below, no resend on it met its own abort and no call took 15 s. A later call on the
+[merged head](#on-the-merged-head-20095c86e) took 16.1 s.** In POSIX terms: mount A's `fsync()` of a
 `pwrite()` past the end, beside mount B's `O_APPEND` `write()`s, every member up, members 1 and 3 each leading one
 metadata group.
 
@@ -828,8 +830,65 @@ lines of [`unit_answer_hooks.py`](../../../scripts/evidence/k211/unit_answer_hoo
 - A writer's `fsync()` beside an appender that never pauses still takes seconds (11.7 s here): every send must find the
   row free. That is contention, not this defect, and no bound is claimed.
 - **Aborted answers in one `REPORT`** (limit (a), writers' mounts): at most 25, on `5bc774a06` in a `sync` run whose one
-  leader led both groups, in an `fsync()` of 18.1 s; at most 17 on `72c649287`. The pause tops at 800 ms, so the 30 s
-  end is reached near 40 refusals in a row.
+  leader led both groups, in an `fsync()` of 18.1 s; at most 17 on `72c649287` and 11 on `20095c86e`; the split `past` call of 16.1 s on that head had 25 in a row. The pause tops at
+  800 ms, so the 30 s end is reached near 40 refusals in a row.
+
+### On the merged head `20095c86e`
+
+**The head for hand-over: `72c649287` with devel `eadae2e3b` (waves 186 and 188) merged. No call returned an errno;
+`below`, `past` and `beside` with leaders as elected had no call of 15 s; with member 1 leading group 0 and member 3
+group 2, one `past` `fsync()` in five runs returned 0 after 16.1 s.** intel2 as above; `efsd` `ab771f58c3476b0a`,
+`efs-fuse` `ab225acee6eb50ae`, `efs-mgmt` `8fa74d36c1ac66cb`, `tests/faults/efsd` `68c2c7e5c48031ec`; the four control shapes, limit (a) and the
+K129 cell ran on a copy with the log line of `report_ids_hooks.py` (`efsd` `e52649f6d164d20b`, `efs-fuse` `93f3ccfeb3217909`).
+
+Units: 265 steps, 245 exit 0, the other 20 the mounted ones that `nonet` refuses; seven more harnesses that devel changed
+and the list lacks, all exit 0. Mounted 27 of 27 (`report_stepdown` 65 s, its budget). Build warnings: the six lines of
+`5bc774a06`. No kernel error in any run.
+
+| Shape | Failed or slow call | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|---|
+| `below`, 5 runs | none | 256, 264, 288, 280, 264 | 392, 354, 357, 300, 399 | 123 (10), 106 (8), 94 (6), 59 (7), 129 (13) |
+| `past`, 5 runs | none | 104, 72, 88, 136, 104 | 625, 670, 741, 634, 809 | 157 (22), 152 (26), 167 (35), 182 (21), 132 (14) |
+| `beside`, 5 runs | none | 56, 56, 64, 56, 56 | 877, 798, 884, 755, 752 | 231 (54), 250 (56), 225 (40), 235 (48), 230 (39) |
+| `past`, leaders 1 and 3, 5 runs | run 3: writer `fsync()` 0 after 16.1 s | 96, 80, 48, 96, 104 | 691, 661, 422, 793, 716 | 159 (23), 148 (25), 93 (26), 168 (28), 155 (32) |
+| `one`, `idle`, `closed`, `below-idle`, 1 run each | none | 160, 1016, 1024, 744 | 1438, 127, 128, 93 | 0 |
+
+`below` and `past` compared the content of every finished file; run 3 of the split `past` set stops at the slow call, 5
+of its 6 files compared. `beside`'s "aborted" answers rose from 0 to 23 a run on `5bc774a06` to 225 to 250, while the writer's
+`fsync()` count stayed alike (56 to 72 there, 56 to 64 here); the forwarded refusal's new answer and the merged waves
+were not separated.
+
+Limit (a), 11 runs: no `write()` or `fsync()` errno, no appended record missing or doubled, no wrong block, no
+flush-failure line. Triples are runs 1, 2, 3.
+
+| Mode, PAUSE | Writers' `fsync()` | Longest writer `fsync()` ms | "aborted" ids a run | Appender's `write()`; longest ms | Most "aborted" in one `REPORT` |
+|---|---|---|---|---|---|
+| `sync`, 0 | 149, 115, 103 | 5762, 5845, 5859 | 188, 173, 166 | 898, 837, 831; 229, 315, 241 | 10, 10, 10 |
+| `two`, 0 | 333, 393, 308 | 4201, 4231, 4258 | 404, 475, 422 | 680, 715, 656; 990, 556, 666 | 8, 8, 8 |
+| `four`, 0 | 405, 609, 515 | 5047, 6938, 4289 | 346, 401, 395 | 639, 587, 620; 819, 2027, 933 | 9, 11, 8 |
+| `sync`, 0.2 | 1348 | 220 | 171 | 173; 317 | 1 |
+| `two`, 0.2 | 2076 | 459 | 426 | 146; 2421 | 3 |
+
+The appender made 6463 appends in the nine PAUSE 0 runs (6714 on `eb64b6fb9`); the writers 2930 `fsync()`s (2530).
+
+**K129 cell**, unchanged: `just` 3 of 3, B's `fsync()` and `close()` -1 `EIO` after 30.0 s; `append` 3 of 3, `write()`
+-1 `EIO` after 26.03 to 26.05 s, `fsync()` and `close()` 0; A's synced records present, final size 1048576.
+
+**The 16.1 s call.** The `fsync()` of `f5` sent 25 new publication ids in a row that were each answered "aborted" at the
+unit, the last 17 about 840 ms apart (an 800 ms pause and the send); no `finisher abort` line; the next id was answered
+busy once, then applied, and the call returned 0. About 40 in a row reach the 30 s at which such a call fails (`fsync()`
+-1 `EIO`). That run logs a `REPORT` only when it is refused, retried or takes a second, so it does not show the appender
+during the call; the run's 422 appends came at 10.6 a second against 10.9 to 11.7 in the other four, which does not
+suggest a stall of that length.
+
+Five more split `past` runs with every `REPORT` logged (`EFS_RECEIPT_TRACE=1`): no failed or slow call; writer
+`fsync()` 88, 104, 96, 88, 88; appender 694, 722, 688, 754, 756; "aborted" (most on one file) 168 (26), 184 (23),
+174 (27), 176 (31), 185 (28); no `finisher abort` line. In the three longest "aborted" streaks of each run (7 to 14 in a
+row, 2.5 to 8.6 s; [`report_streaks.py`](../../../scripts/evidence/k211/report_streaks.py)) **the appender's `REPORT`s on the same file kept applying**, 28 to 99 of them in a streak, 10.8 to
+18.2 a second, never more than 0.25 s apart, none refused (the runs average 11.2 to 11.7 a second). So the writer is
+refused while the appender proceeds: nothing queues the two, and a new id gets through only when it finds the file's
+rows free. Which record refused each send is not logged, and a streak as long as the 16.1 s call's did not recur.
+
 
 ### Beside another mount's shrinks (K208)
 
@@ -897,6 +956,24 @@ One shrink run, in a built tree:
 K204_LEADERS=1,1 K208_GAP_S=0.3 K209_KEEP=1 EFS_EVIDENCE_PORTS=19500-19549 timeout -k 20 280 \
   python3 scripts/evidence/k185/gate_ports.py "$PWD/scripts/evidence/k209/stress.py" 120 16
 ```
+
+`~/efs-artifacts/k211-3-20261130/` holds the two later sections' logs: `p5-logs.tar.gz` (`5bc774a06`), `f-logs.tar.gz`
+(before and after `72c649287`), `g-logs.tar.gz` (`20095c86e`, with the traces of its split `past` runs),
+`h-logs.tar.gz` (the five runs with every `REPORT` logged), the run scripts; `SHA256SUMS` sha256 `68e61d9bd8f1ca2738d92210696d5ef44cd4fb97be42019cc9d880739b26fc49`. To reproduce
+`20095c86e`, in a directory holding that tree as `p7` and a second copy as `p7h`:
+
+```
+bash piece2_tests.sh p7 units
+bash piece2_tests.sh p7 mounted
+(cd p7 && K204_LEADERS=1,3 EFS_EVIDENCE_PORTS=19500-19599 python3 scripts/evidence/k190/append_beside.py 60 past)
+(cd p7h && python3 scripts/evidence/k211/report_ids_hooks.py .)
+bash piece2_tests.sh p7h units
+bash piece2_limits.sh p7h
+```
+
+The split `past` runs were built from `p7`; add `EFS_RECEIPT_TRACE=1 K190_KEEP=1 K190_TRACE=DIR` for the logged ones.
+Before and after: `K204_LEADERS=1,3 bash piece2_shrink.sh 4 BEFORE AFTER`, and `limit_a.py` or `append_beside.py` with
+`K204_LEADERS=1,3`, both trees patched with the two hook scripts.
 
 ## A resend under one transaction id (pin claim)
 
