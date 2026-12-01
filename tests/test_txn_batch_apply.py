@@ -171,6 +171,14 @@ int main(void){
     bad=b;bad.cmd[4]=0xff;assert(apply_txn_batch_cmd(&hb,bad.cmd,bad.len,0)==EFS_ERR_UNSUPPORTED);
     assert(apply_txn_batch_cmd(&hb,b.cmd,3,0)==EFS_ERR_UNSUPPORTED);
     assert(snapshot(many)==before);
+    /* A single PREPARE the decoder refuses stops the group too, and writes nothing: cut anywhere before its payload,
+     * no participant, an unknown kind. */
+    len=prepare(cmd,&w,&parts,parts.shard[0],60,NULL,EFS_TXN_ABSENT,9);
+    struct efs_txn_prepare_cmd dec;assert(efs_txn_prepare_decode(cmd,len,&dec)==EFS_OK && dec.plen);
+    for(uint32_t cut=1;cut<len-dec.plen;cut++)assert(apply_txn_cmd(&hb,cmd,cut)==EFS_ERR_UNSUPPORTED);
+    cmd[18]=0;assert(apply_txn_cmd(&hb,cmd,len)==EFS_ERR_UNSUPPORTED);cmd[18]=3;
+    cmd[1]=200;assert(apply_txn_cmd(&hb,cmd,len)==EFS_ERR_UNSUPPORTED);
+    assert(snapshot(many)==before);
     /* A command for another group's shard: refused, nothing applied. */
     struct efs_txn_parts mixed={0};mixed.n=2;mixed.shard[0]=1;mixed.shard[1]=2;
     batch_begin(&b,EFS_MD_CMD_PREPARE);
