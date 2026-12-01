@@ -16,7 +16,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "55ecd7f310309d15c04ed78f74c47c41b182a90e"
+      "source_commit": "a216a74cfe5cabf68ae2a9325e1d6f1f21c2e627"
     }
   },
   "links": [
@@ -505877,7 +505877,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L14",
+      "source_location": "L15",
       "target": "efs:import-boundary:k33_daemons",
       "weight": 1.0
     },
@@ -505889,7 +505889,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:os",
       "weight": 1.0
     },
@@ -505901,7 +505901,7 @@
       "relation": "imports_from",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L9",
+      "source_location": "L10",
       "target": "efs:import-boundary:pathlib",
       "weight": 1.0
     },
@@ -505913,7 +505913,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:shutil",
       "weight": 1.0
     },
@@ -505925,7 +505925,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:signal",
       "weight": 1.0
     },
@@ -505937,7 +505937,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:statistics",
       "weight": 1.0
     },
@@ -505949,7 +505949,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:sys",
       "weight": 1.0
     },
@@ -505961,7 +505961,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:tempfile",
       "weight": 1.0
     },
@@ -505973,7 +505973,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:threading",
       "weight": 1.0
     },
@@ -505985,7 +505985,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:time",
       "weight": 1.0
     },
@@ -505997,7 +505997,7 @@
       "relation": "imports",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "efs:import-boundary:types",
       "weight": 1.0
     },
@@ -506008,7 +506008,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L25",
+      "source_location": "L26",
       "target": "scripts_evidence_k96_k96_setup_probe_mgmt",
       "weight": 1.0
     },
@@ -506021,7 +506021,7 @@
       "relation": "indirect_call",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L39",
+      "source_location": "L40",
       "target": "scripts_evidence_k96_k96_setup_probe_mgmt",
       "weight": 1.0
     },
@@ -506032,7 +506032,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L89",
+      "source_location": "L90",
       "target": "scripts_evidence_k96_k96_setup_probe_signal_all",
       "weight": 1.0
     },
@@ -506043,7 +506043,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L71",
+      "source_location": "L72",
       "target": "scripts_evidence_k96_k96_setup_probe_step",
       "weight": 1.0
     },
@@ -506054,7 +506054,7 @@
       "relation": "contains",
       "source": "scripts_evidence_k96_k96_setup_probe",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L49",
+      "source_location": "L50",
       "target": "scripts_evidence_k96_k96_setup_probe_tail",
       "weight": 1.0
     },
@@ -506120,7 +506120,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k96_k96_stop_series",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L7",
+      "source_location": "L8",
       "target": "scripts_evidence_k96_k96_stop_series_efs_fuse_prefix",
       "weight": 1.0
     },
@@ -506131,7 +506131,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k96_k96_stop_series",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L6",
+      "source_location": "L7",
       "target": "scripts_evidence_k96_k96_stop_series_k96_w",
       "weight": 1.0
     },
@@ -506142,7 +506142,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k96_k96_stop_series",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L8",
+      "source_location": "L9",
       "target": "scripts_evidence_k96_k96_stop_series_ns",
       "weight": 1.0
     },
@@ -506153,7 +506153,7 @@
       "relation": "defines",
       "source": "scripts_evidence_k96_k96_stop_series",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L22",
+      "source_location": "L23",
       "target": "scripts_evidence_k96_k96_stop_series_pairs",
       "weight": 1.0
     },
@@ -506176,7 +506176,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k96_k96_stop_series_pairs",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L24",
+      "source_location": "L25",
       "target": "scripts_evidence_k96_k96_stop_series_ns",
       "weight": 1.0
     },
@@ -506188,7 +506188,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k96_k96_stop_series_sh__entry",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L9",
+      "source_location": "L10",
       "target": "scripts_evidence_k96_k96_build_sh__entry",
       "weight": 1.0
     },
@@ -506200,7 +506200,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k96_k96_stop_series_sh__entry",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L35",
+      "source_location": "L36",
       "target": "scripts_evidence_k96_k96_stop_series_ns",
       "weight": 1.0
     },
@@ -506212,7 +506212,7 @@
       "relation": "calls",
       "source": "scripts_evidence_k96_k96_stop_series_sh__entry",
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L38",
+      "source_location": "L39",
       "target": "scripts_evidence_k96_k96_stop_series_pairs",
       "weight": 1.0
     },
@@ -1472552,7 +1472552,7 @@
       "id": "scripts_evidence_k96_k96_setup_probe_mgmt",
       "label": "mgmt()",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L25"
+      "source_location": "L26"
     },
     {
       "_origin": "ast",
@@ -1472575,7 +1472575,7 @@
       "id": "scripts_evidence_k96_k96_setup_probe_signal_all",
       "label": "signal_all()",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L89"
+      "source_location": "L90"
     },
     {
       "_callable": true,
@@ -1472587,7 +1472587,7 @@
       "id": "scripts_evidence_k96_k96_setup_probe_step",
       "label": "step()",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L71"
+      "source_location": "L72"
     },
     {
       "_callable": true,
@@ -1472599,7 +1472599,7 @@
       "id": "scripts_evidence_k96_k96_setup_probe_tail",
       "label": "tail()",
       "source_file": "scripts/evidence/k96/k96-setup-probe.py",
-      "source_location": "L49"
+      "source_location": "L50"
     },
     {
       "_origin": "ast",
@@ -1472704,7 +1472704,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L7"
+      "source_location": "L8"
     },
     {
       "_origin": "ast",
@@ -1472719,7 +1472719,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L6"
+      "source_location": "L7"
     },
     {
       "_origin": "ast",
@@ -1472734,7 +1472734,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L8"
+      "source_location": "L9"
     },
     {
       "_origin": "ast",
@@ -1472749,7 +1472749,7 @@
         "language": "bash"
       },
       "source_file": "scripts/evidence/k96/k96-stop-series.sh",
-      "source_location": "L22"
+      "source_location": "L23"
     },
     {
       "_origin": "ast",

@@ -1,8 +1,9 @@
 #!/bin/bash
-# k96-stop-series.sh: test_k96_status_slots_live with its members stopped one after another (old) and all at once
-# (new), alternated. Not for a gate host. In $K96_W: k96-build.sh, k96h.gz (the base tarball to the commit measured,
-# old test), k96_new.py (the new test) and k96-setup-probe.py. Parts: stop-only probe, head and unfixed builds on the
-# idle host, then the head beside one whole gate (with the new test) of the same host.
+# k96-stop-series.sh: two versions of test_k96_status_slots_live, alternated: "old" is the tree's own test, "new" is
+# k96_new.py (first used for the members' stop, then for the setup polling). Not for a gate host. In $K96_W:
+# k96-build.sh, k96h.gz (the base tarball to the commit measured, old test), k96_new.py and k96-setup-probe.py. Parts:
+# stop-only probe, head (K96_PAIRS pairs, default 20) and unfixed (5 pairs) builds on the idle host, then the head
+# beside one whole gate (with the new test) of the same host.
 export K96_W=${K96_W:-/tmp/efs-gate-k96s}; cd $K96_W || exit 2
 export EFS_FUSE_PREFIX=${EFS_FUSE_PREFIX:-$HOME/efs-deps/libfuse}
 ns() { setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child sh -c 'ip link set lo up && exec "$@"' sh "$@"; }

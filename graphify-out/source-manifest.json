@@ -3729,9 +3729,9 @@
     "scripts/evidence/k96/k96-run2.sh": "e676dc09398fae774ea65389e7a4e0841901b87fea70f8e8fcfcce41642a7c46",
     "scripts/evidence/k96/k96-run3.sh": "40ed2fe2edbaea6211048ab8f9453b61709828924799d7189178c1f2323cf8b5",
     "scripts/evidence/k96/k96-sample.py": "dce816203d553544d4357c32093aace7efe64e1ab42abe8e95be132bea18044b",
-    "scripts/evidence/k96/k96-setup-probe.py": "3b2c831965610d81f18f310630827c361fdd27d33bdbfb27a8824d1cc13635e4",
+    "scripts/evidence/k96/k96-setup-probe.py": "f14324c0f543d4c191b67ca248824e6d2d4623b562baf9edce814c9f6ec3a63f",
     "scripts/evidence/k96/k96-stop-san.sh": "4797ed4945242aa41fb5eb843c08c57cfec6f220c95449a1671c5da73b45e281",
-    "scripts/evidence/k96/k96-stop-series.sh": "940e5738fc202f49b426fe920387f5ccc7ecfedbe024e8e3c36e5809fe24fab2",
+    "scripts/evidence/k96/k96-stop-series.sh": "0aa239dd427d6b8165aa7f2e7d2c82bf86c981cb8ace5a8ff937463024a60857",
     "scripts/evidence/k96/k96-strace-sum.py": "7eefee597167cddde32846f4736278da9773e205a16fbe58f30fedca4279eb33",
     "scripts/evidence/k96/k96-windows.py": "40e67c50345d9481307dfe88548f8a2dfcdf6df506c6fbfaef7f65ef829450ac",
     "scripts/evidence/k99/k99_tsan_reps.sh": "b1c1bf3ddf6b1e906c45f5b7ee4b7fb6e6a0cc69f656449ce822bb6ffe4ffd8b",
@@ -5699,5 +5699,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "55ecd7f310309d15c04ed78f74c47c41b182a90e"
+  "source_commit": "a216a74cfe5cabf68ae2a9325e1d6f1f21c2e627"
 }

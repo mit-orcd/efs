@@ -2,7 +2,8 @@
 """k96-setup-probe.py TREE RUNS [fastpoll] [all] [together]: where test_k96_status_slots_live spends its time before and after the
 writers. Runs the test's own setup and stop (no writers) on TREE's harness and binaries, times every step and every
 efs-mgmt call, and timestamps each member log line as it appears (5 ms tail). `fastpoll` caps the harness's own
-sleeps at 20 ms: what is left is not the harness's polling. `all` prints every run's member log lines, efs-mgmt
+sleeps at 20 ms; the total of a run without writers can hide what that saves, because a joiner's stop waits until
+2 s after its admission. `all` prints every run's member log lines, efs-mgmt
 results and step ends (default: run 0, without the calls). `together` signals all three members to stop before
 waiting for any, as the test does since this change. Needs loopback only (run in a network namespace)."""
 import os, shutil, signal, statistics, sys, tempfile, threading, time, types
