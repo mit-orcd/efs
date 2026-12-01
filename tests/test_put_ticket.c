@@ -440,6 +440,14 @@ static void report_path(void)
         assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_OK && cnt == 1 &&
                efs_put_ticket_settle_reject_only(cmd));
         cmd[2] = 2;
+        {
+            struct efs_put_ticket second = rt5;
+            second.id.seq++;
+            assert(efs_put_ticket_encode(&second, cmd + 3 + EFS_PUT_TICKET_WIRE_LEN) == EFS_OK);
+            cmd[1] = 0;
+            assert(efs_put_ticket_settle_decode(cmd, 3 + 2 * EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_OK && cnt == 2);
+            cmd[1] = 1;
+        }
         assert(efs_put_ticket_settle_decode(cmd, 3 + 2 * EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_ERR_INVAL);
         cmd[1] = 2; cmd[2] = 1;
         assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_ERR_INVAL);
