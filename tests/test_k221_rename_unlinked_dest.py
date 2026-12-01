@@ -103,9 +103,15 @@ def main():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 3, groups=(0, 2), timeout=15)
         ma, mb = k.Mount(c, 1, 'mnta'), k.Mount(c, 2, 'mntb')
+        failed = []
         for hook in HOOKS:
             for kind in KINDS:
-                scenario(c, ma, mb, gates, hook, kind, 0)
+                try:
+                    scenario(c, ma, mb, gates, hook, kind, 0)
+                except AssertionError as e:   # every case is reported; the hold was released before the checks
+                    print('FAIL', e, flush=True)
+                    failed.append(str(e))
+        assert not failed, '%d of %d cases failed' % (len(failed), len(HOOKS) * len(KINDS))
         # A destination directory with an entry is still refused, with no effect.
         (ma.path / 'ne').mkdir()
         (ma.path / 'ne' / 'a').mkdir()

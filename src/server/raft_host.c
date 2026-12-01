@@ -26818,6 +26818,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             else
                 dd.d_nlink--;
         }
+        /* K221: an empty-directory destination removed (rmdir) since the dentry read: its
+         * readdir, lease or lane reads answer not found; same as above. */
+        if (rc == EFS_ERR_NOT_FOUND)
+            rc = EFS_ERR_STALE;
     }
     /* Every row this rename touches is a commutative delta (§7.2): the
      * two parents (pd / dd), the moved inode (id: parent SET, ctime,
