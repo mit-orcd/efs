@@ -46,6 +46,8 @@ static int host_unpack_settle(const uint8_t *cmd, uint32_t clen,
     *n = count;
     return EFS_OK;
 }
+int efs_put_ticket_settle_reject_only(const uint8_t *cmd){(void)cmd;return 0;}
+int efs_put_ticket_reject_only(struct efs_kv *kv, const struct efs_put_ticket *t){(void)kv;(void)t;return EFS_OK;}
 int efs_put_ticket_settle(struct efs_kv *kv, const struct efs_put_ticket *t)
 {
     assert(kv == (struct efs_kv *)command);

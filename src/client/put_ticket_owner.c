@@ -802,9 +802,9 @@ static int settle_stream_cmp(const void *x, const void *y)
 }
 
 /* K225: the final verdict of an object a REPORT carried without an accepted answer, once-given-up ones included.
- * 1: published. 0: not published, and an admitted ticket is rejected on the host, so it never will be.
- * EFS_PUT_VERDICT_RETIRED: read as admitted, then settled and retired before its verdict could be read: the caller
- * proves it was not published in between. Else the error: no verdict. */
+ * 1: published. 0: not published, and an admitted ticket is rejected on the host, so it never will be. Else the
+ * error: no verdict. The reject retires nothing, so the verdict reads back as REJECTED or PUBLISHED: whichever was
+ * applied first on the host. */
 int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
 {
     struct efs_put_ticket t;
@@ -814,19 +814,14 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
     if (owned) t = e->ticket;
     pthread_mutex_unlock(&g_ledger.mu);
     if (!owned) return EFS_ERR_IO; /* never infer a verdict from absence */
-    uint32_t state = 0, retired = 0;
+    uint32_t state = 0;
     int rc = efs_client_rpc_put_ticket(&t, 1, &state);
     /* The host refuses to reject a ticket while a staged multi-chunk publication of the chunk may still publish
-     * it (BUSY inside SETTLE, so it reads ADMITTED again): that is another record in flight, not a verdict. Ask
+     * it (BUSY inside the apply, so it reads ADMITTED again): that is another record in flight, not a verdict. Ask
      * again, one consensus round per ask, until it resolves or the call's own deadline ends the wait. */
     while (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
         efs_client_put_done(ino, ci, object);
-        rc = efs_client_rpc_put_ticket_settle(&t, 1, &retired);
-        if (rc == EFS_OK && retired == 1) {
-            (void)settle_forget(&t, 1, 1, 1);
-            return EFS_PUT_VERDICT_RETIRED;
-        }
-        /* An earlier ticket of the stream keeps it from retiring; the reject is durable and reads back. */
+        rc = efs_client_rpc_put_ticket_reject(&t);
         if (rc == EFS_OK) rc = efs_client_rpc_put_ticket(&t, 1, &state);
         if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED &&
             (efs_client_rpc_past_deadline() || efs_wait_cancelled()))

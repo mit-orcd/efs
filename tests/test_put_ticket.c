@@ -393,6 +393,17 @@ static void report_path(void)
     assert(efs_put_ticket_orphan(kv, &rt) == EFS_OK);
     assert(efs_meta_apply_publish(kv, &r) == EFS_ERR_STALE);
     assert(efs_meta_apply_get_chunk(kv, ino, 0, &ch) == EFS_OK && ch.generation == q.candidate_gen);
+    /* K225: a reject that retires nothing leaves the verdict readable: REJECTED stays REJECTED, a published one is
+     * not touched, and the record applied after the reject is refused. */
+    struct efs_meta_pub r4 = report_pub(ino, gen, 4, 0, 0, q.candidate_gen);
+    struct efs_put_ticket rt4;
+    report_admit(kv, &r4, &rt4);
+    assert(efs_put_ticket_reject_only(kv, &rt4) == EFS_OK);
+    assert(efs_put_ticket_get(kv, &rt4, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
+    assert(efs_put_ticket_reject_only(kv, &rt4) == EFS_OK);
+    assert(efs_meta_apply_publish(kv, &r4) == EFS_ERR_STALE);
+    assert(efs_put_ticket_get(kv, &rt4, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
+    assert(efs_put_ticket_settle(kv, &rt4) == EFS_OK); /* the settle retires it afterwards */
     /* A lost admission: settle records it REJECTED, a late admit is refused. */
     struct efs_meta_pub lost = report_pub(ino, gen, 4, 0, 0, q.candidate_gen);
     struct efs_meta_pub later = report_pub(ino, gen, 5, 0, 0, q.candidate_gen);

@@ -334,8 +334,6 @@ int main(void) {
         e->unheard=0;e->sent_whole=0;e->whole_seq=36;
         WHOLE(50,36);assert(e->unheard==50&&e->unheard_seq==36);
         WHOLE(51,37);assert(e->unheard==50);
-        e->unheard_answered=1;WHOLE(51,37);assert(e->unheard_answered);      /* another image's send */
-        WHOLE(50,36);assert(!e->unheard_answered);                           /* it is on its way again */
         (void)dcache_note_committed(1,0,49,49,35);assert(e->unheard==50);    /* an older image */
         (void)dcache_note_committed(1,0,77,52,38);assert(e->unheard==50);    /* a span's answer names its base */
         (void)dcache_note_committed(1,0,51,51,37);assert(!e->unheard);       /* a later image rests on it */

@@ -493,7 +493,6 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object);
 /* 1: exact owned ticket is freshly ADMITTED; 0: no longer reusable;
  * negative: authority unavailable, keep the body rather than abandon it. */
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq);
-#define EFS_PUT_VERDICT_RETIRED 2
 int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
 int efs_client_put_published(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
 int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object);
@@ -506,6 +505,7 @@ void efs_client_put_settle_stop(void);
 uint32_t efs_client_put_outstanding(void);
 /* STATUS does not establish a session; state is not a PUT permit. */
 int efs_client_rpc_put_ticket(const struct efs_put_ticket *,int probe_only,uint32_t *state);
+int efs_client_rpc_put_ticket_reject(const struct efs_put_ticket *ticket);
 int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *,uint32_t n,uint32_t *retired);
 /* K32: ADMIT_BATCH (settle 0) or SETTLE_BATCH (settle 1) of 2..
  * EFS_PUT_TICKET_BATCH_MAX tickets on one Raft group; *mask bit i set when

@@ -147,15 +147,14 @@ static int real_note_committed(efs_ino_t ino,uint32_t ci,uint64_t g,uint64_t o,u
 static int dcache_note_committed(efs_ino_t ino,uint32_t ci,uint64_t g,uint64_t o,uint64_t s)
 {commits++;return real_commit?real_note_committed(ino,ci,g,o,s):1;}
 /* the PUT tickets: `stored` is the one object that reads PUBLISHED, every other one ADMITTED. ticket_rc: no verdict.
- * retire: an admitted one that is rejected also retires; raced: another image is published between the two reads. */
-static uint64_t stored,raced,pub_obj;
-static int ticket_rc,retire,rejects,pub_rc;
+ * (an admitted one is rejected, and reads back as rejected). */
+static uint64_t stored,pub_obj;
+static int ticket_rc,rejects,pub_rc;
 int efs_client_put_verdict(efs_ino_t ino,uint32_t ci,uint64_t o,uint64_t seq)
 {
  (void)ino;(void)ci;(void)seq;
  if(ticket_rc||o==stored)return ticket_rc?ticket_rc:1;
  rejects++;
- if(retire){if(raced)row.generation=raced;return EFS_PUT_VERDICT_RETIRED;}
  return 0;
 }
 /* the classifier's own read: `pub_obj` reads PUBLISHED, pub_rc: no verdict */
@@ -197,7 +196,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('dcache_unpublished') + fn('dcache_object_of') + fn('report_fill_owned') + \
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
-    fn('dcache_note_answered', True) + fn('replay_unheard', True) + \
+    fn('replay_unheard', True) + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
     fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
@@ -215,7 +214,7 @@ static void reset(void)
  memset(&slot,0,sizeof(slot));memset(&row,0,sizeof(row));
  row.generation=NEW_BASE;memcpy(row.fragment_nodes,nodes,sizeof(nodes));
  settled=fetches=overlays=nput=wb_errors=commits=0;fetch_rc=overlay_rc=0;put_bg=put_seq=0;
- real_commit=ticket_rc=retire=rejects=pub_rc=0;stored=raced=pub_obj=0;
+ real_commit=ticket_rc=rejects=pub_rc=0;stored=pub_obj=0;
 }
 /* Span A's PUT (snapshot 5) on base c289 lands. */
 static void land_span_a(void)
@@ -443,9 +442,8 @@ int main(void)
  pub_obj=0;
  /* Path 1: the first image's answer is lost, the patched image replaces its object, the one sent next is refused.
   * 0: the first was stored: only the patch goes onto what is published. 1: it was not: it is rejected and the whole
-  * write() replays. 2: its ticket cannot be read: nothing is stored, the error is the REPORT's. 3: rejected and
-  * retired, the row unmoved: as 1. 4: retired with the row moved, so it may have been stored: nothing is stored. */
- for(int how=0;how<5;how++){
+  * write() replays. 2: its ticket cannot be read: nothing is stored, the error is the REPORT's. */
+ for(int how=0;how<3;how++){
   struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
   assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
   (void)put_image();
@@ -453,10 +451,10 @@ int main(void)
   if(!efs_client_put_held(INO,CI,first)||!efs_client_put_referenced(INO,CI,first)){
    fprintf(stderr,"K225 lost answer: the unanswered object's ticket was given up with its verdict unread\n");exit(1);}
   uint64_t seq=send(&r);assert(r.base_gen==first);
-  stored=how?0:first;ticket_rc=how==2?EFS_ERR_NET:0;retire=how>=3;raced=how==4?0x77:0;
+  stored=how?0:first;ticket_rc=how==2?EFS_ERR_NET:0;
   int rc=stale(&r,seq);
-  if(how==2||how==4){
-   assert(rc==(how==2?EFS_ERR_NET:EFS_ERR_IO)&&!nput&&efs_client_put_held(INO,CI,first));free(slot.data);continue;}
+  if(how==2){
+   assert(rc==EFS_ERR_NET&&!nput&&efs_client_put_held(INO,CI,first));free(slot.data);continue;}
   assert(rc==EFS_OK&&nput==1&&put_bg==NEW_BASE);
   assert(rejects==(how?1:0)); /* the unanswered one is rejected before anything replaces it */
   for(uint32_t i=0;i<LEN;i++){
@@ -472,19 +470,6 @@ int main(void)
   struct efs_chunk_rec r;(void)whole_written();uint64_t seq=send(&r);
   assert(stale(&r,seq)==EFS_OK&&nput==1&&rejects==1&&put_bg==NEW_BASE);
   for(uint32_t i=0;i<LEN;i++)assert(put_img[i]=='C');
-  free(slot.data);
-  /* rejected and retired, and the row moved on: an answered image is taken as refused, not an error */
-  (void)whole_written();seq=send(&r);retire=1;raced=0x77;
-  assert(stale(&r,seq)==EFS_OK&&nput==1&&rejects==1);
-  for(uint32_t i=0;i<LEN;i++)assert(put_img[i]=='C');
-  free(slot.data);retire=0;raced=0;
- }
- /* retired, and the row now names the image itself: it was stored after all */
- {
-  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
-  assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);(void)put_image();
-  uint64_t seq=send(&r);retire=1;raced=first;
-  assert(stale(&r,seq)==EFS_OK&&nput==1&&put_img[0]=='P'&&put_img[200]=='D');
   free(slot.data);
  }
 ''' + (r''' /* the unheard image ends with an accepted one that rests on it, and with a new whole write() */

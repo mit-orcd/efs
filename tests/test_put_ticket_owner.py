@@ -65,6 +65,15 @@ int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t 
  *state=EFS_PUT_TICKET_ADMITTED;return EFS_OK;
 }
 int efs_client_session_admit(uint32_t shard,const struct efs_opid *id){(void)shard;assert(id->seq);__atomic_fetch_add(&sessions,1,__ATOMIC_RELAXED);return session_rc;}
+/* K225: rejects one ticket and retires nothing; settle_leaves is the state it leaves, resolves_in the Nth reject at which a staged publication lets it through */
+int efs_client_rpc_put_ticket_reject(const struct efs_put_ticket *t)
+{
+ (void)t;pthread_mutex_lock(&mock_mu);settles++;
+ if(settle_rc){int rc=settle_rc;pthread_mutex_unlock(&mock_mu);return rc;}
+ if(settle_leaves)probe_state=settle_leaves;
+ if(resolves_in&&!--resolves_in)probe_state=EFS_PUT_TICKET_REJECTED;
+ pthread_mutex_unlock(&mock_mu);return EFS_OK;
+}
 int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,uint32_t *retired)
 {
  pthread_mutex_lock(&settle_gate_mu);
@@ -75,7 +84,6 @@ int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,u
  pthread_mutex_unlock(&settle_gate_mu);
  pthread_mutex_lock(&mock_mu);
  settles++;*retired=0;if(settle_leaves)probe_state=settle_leaves;
- if(resolves_in&&!--resolves_in)probe_state=EFS_PUT_TICKET_REJECTED;
  uint32_t shard=efs_kv_lane_shard(t[0].ino,t[0].ci%EFS_META_LANES);
  for(uint32_t i=0;i<n;i++){
   assert(efs_kv_lane_shard(t[i].ino,t[i].ci%EFS_META_LANES)==shard);
@@ -351,8 +359,7 @@ int main(void){
  probe_rc=0;assert(settles==settles_before); /* only an admitted one is rejected */
  /* a done ticket whose verdict is awaited is not settled by a pass */
  held_object=retained.object;assert(!efs_client_put_settle()&&settles==settles_before&&efs_client_put_outstanding()==1);
- /* rejected behind an earlier ticket of its stream: it reads back; a failed or refused settle is no verdict */
- settle_cap=0;
+ /* rejected: it reads back as rejected or, if the record was applied first, published; a failed reject is no verdict */
  settle_leaves=EFS_PUT_TICKET_REJECTED;assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq));
  settle_leaves=EFS_PUT_TICKET_PUBLISHED;probe_state=EFS_PUT_TICKET_ADMITTED;
  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==1);
@@ -364,11 +371,9 @@ int main(void){
  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY); /* the deadline ends it, not a guess */
  deadline_after=0;
  settle_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
- settle_rc=0;settle_cap=EFS_PUT_TICKET_SETTLE_MAX;assert(efs_client_put_outstanding()==1);
- /* rejected and retired before it reads back: said so, and forgotten */
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_PUT_VERDICT_RETIRED);
- assert(!efs_client_put_outstanding());held_object=0;probe_before=probes;
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_IO&&probes==probe_before); /* forgotten */
+ /* the ticket stays on the ledger, unretired: a later ask reads the same verdict */
+ settle_rc=0;probe_state=EFS_PUT_TICKET_REJECTED;assert(efs_client_put_outstanding()==1&&!efs_client_put_verdict(4097,48,retained.object,retained.id.seq));
+ held_object=0;probe_state=EFS_PUT_TICKET_ADMITTED;settle_leaves=0;
  assert(!efs_client_put_settle());
  puts("owned retry: exact ADMITTED ticket, no putting/done/wrong tuple reuse, unknown status retains, concurrent done rechecked PASS");
  settle_races_new_landed_put(0);settle_races_new_landed_put(1);

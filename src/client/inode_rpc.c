@@ -2994,7 +2994,9 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
 {
     if(!state)return EFS_ERR_INVAL;
     *state=0;
-    if(probe_only<0 || probe_only>4 || !n ||
+    int reject_only=probe_only==5; /* K225: SETTLE that retires nothing */
+    if(reject_only)probe_only=2;
+    if(probe_only<0 || probe_only>4 || (reject_only && n!=1) || !n ||
        n>(probe_only==2?EFS_PUT_TICKET_SETTLE_MAX:probe_only>2?EFS_PUT_TICKET_BATCH_MAX:1u) ||
        (probe_only>2 && n<2))
         return EFS_ERR_INVAL;
@@ -3007,7 +3009,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
                     EFS_PUT_TICKET_SETTLE_MAX:EFS_PUT_TICKET_BATCH_MAX)*EFS_PUT_TICKET_WIRE_LEN];
     uint32_t len;
     uint8_t *at=body+2;
-    if(probe_only>=2){body[2]=(uint8_t)(n>>8);body[3]=(uint8_t)n;at=body+4;}
+    if(probe_only>=2){body[2]=reject_only?1:(uint8_t)(n>>8);body[3]=(uint8_t)n;at=body+4;}
     for(uint32_t i=0;i<n;i++){
         int rc=efs_put_ticket_encode(&ticket[i],at+i*EFS_PUT_TICKET_WIRE_LEN);if(rc!=EFS_OK)return rc;
         vic_mut(ticket[i].ino); /* K126: a ticket moves the lane before its reply */
@@ -3102,6 +3104,13 @@ int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *tickets,uint32
                                      uint32_t *retired)
 {
     return rpc_put_ticket(tickets,n,2,retired);
+}
+
+/* K225: rejects one ADMITTED ticket without retiring it; the state reads back with efs_client_rpc_put_ticket. */
+int efs_client_rpc_put_ticket_reject(const struct efs_put_ticket *ticket)
+{
+    uint32_t retired=0;
+    return rpc_put_ticket(ticket,1,5,&retired);
 }
 
 int efs_client_rpc_put_ticket_batch(const struct efs_put_ticket *tickets,uint32_t n,
