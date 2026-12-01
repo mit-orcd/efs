@@ -4856,7 +4856,7 @@ Reproduce: `scripts/evidence/k171/killed_mounted.py <tree> many | kill close dup
 
 ## 55. Step 3 review round: `write()` errno and D53, fail times, 192 waiting writers (Dec 1)
 
-**Verdict: PASS for what ran (`xorinox` mounted cases; the `intel2` gate result is in the hand-over note).** Source `c2905c544` and its commits `c4d3005b1`, `5aaff851b` on devel `05aab9b0c`. Logs (text, outside Git): `/Users/mike/efs-artifacts/k171-change1-20261127/step3-review3/` (`SHA256SUMS` sha256 prefix `99c617cd8a649d46`); the host tree is removed.
+**Verdict: PASS for what ran (`xorinox` mounted cases, `intel2` gate).** Source `c2905c544` and its commits `c4d3005b1`, `5aaff851b` on devel `05aab9b0c`. Logs (text, outside Git): `/Users/mike/efs-artifacts/k171-change1-20261127/step3-review3/` (`SHA256SUMS`, prefix below); the host trees are removed.
 
 ### 1. `write()` and `EBUSY`; the call's bytes
 `write()` has no `EBUSY`. Three sources, and whether the call's bytes are in the cache when the error is returned:
@@ -4892,4 +4892,4 @@ None is near 60 s; the test now asserts 28 to 34 s for every call but the kill. 
 The store was not silent: every fragment `PUT` was answered after 8 s, so uploads and room kept coming (no writer of the head left at 30 s; in the `stopped` case, on a silent cluster, the same kind of writer leaves at 30 s). Past the limit the head is no worse than devel and its writers complete; the limit is: waiting writers beyond the workers hold them all, other calls on the mount wait as long as the writers wait. The next piece is "a waiting write does not hold a worker" (parking the request; design not written). The renewal on a body's first acknowledged `PUT` (`efs_buf_pressure_renew`) is the review's candidate only for a silent store; it is not what held these writers (it needs an acknowledgement). Tying the renewal to room freed was not changed.
 
 ### Reproduce
-`python3 tests/test_k171_cap_removed.py stopped`; `python3 tests/test_write_gate_refusal.py`; `scripts/evidence/k171/parked_workers.py <tree> 192 100` on a head and on a devel tree. `make test`, TSan and ASan on the final head: see the hand-over note.
+`python3 tests/test_k171_cap_removed.py stopped`; `python3 tests/test_write_gate_refusal.py`; `scripts/evidence/k171/parked_workers.py <tree> 192 100` on a head and on a devel tree. `make test`, TSan and ASan on `c2905c544` (`intel2`, 8 jobs): `make test` 1005 commands, FAIL 1 (1157 s): `test_u4_wait_queue.py` with the run's `TMPDIR` (PASS alone, default `TMPDIR`; the same as in section 54), NOTRUN 11 (RDMA and valgrind, host limits); TSan PASS (103 run, 0 failed, 777 s); ASan/UBSan PASS (117 run, 0 failed, 605 s). `SHA256SUMS` prefix is `76c5247d0446e8dd` (the sums file covers the `intel2` outputs too).
