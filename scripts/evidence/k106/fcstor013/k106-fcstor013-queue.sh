@@ -3,18 +3,19 @@
 # new (the branch), after (devel), before (devel with node_cache.c of 676afdb54), each built with k106-fcstor013-b.sh;
 # new and after-or-before carry scripts/evidence/k106/emfile.py of the branch. Stage logs: <root>/q-<stage>.log.
 # Trees later: fix (the branch head) and dev (devel); TREES names the trees of an EMFILE stage; check and outside run
-# k106-fcstor013-check.sh and -outside.sh on fix.
+# k106-fcstor013-check.sh and -outside.sh on fix. NEW names the tree of live, forced and m13 (default new) and
+# suffixes the stage logs.
 R=$1 H=$HOME; shift
 L="K106_WINDOW=120 K106_THREADS=4 K106_LOGS=$R/logs"
 emfile() { bash $H/k106-fcstor013-emfile.sh $R $1 ${TREES:-before after new}; }
-stage() { local n=$1; shift; echo "STAGE $n start $(date -u +%T)"; "$@" > $R/q-$n.log 2>&1; echo "STAGE $n rc=$? $(date -u +%T)"; }
+stage() { local n=$1; shift; echo "STAGE $n start $(date -u +%T)"; "$@" > $R/q-$n${NEW:+-$NEW}.log 2>&1; echo "STAGE $n rc=$? $(date -u +%T)"; }
 for s in "$@"; do case $s in
 follower) echo "3 $L K106_BURST=12 K106_LEAD=1" | stage follower emfile follower.log ;;
 leader) echo "2 $L K106_BURST=12 K106_LEAD=3" | stage leader emfile leader.log ;;
 controls) printf '%s\n' "1 $L K106_BURST=0 K106_LEAD=1" "1 $L K106_BURST=12 K106_LEAD=1 K106_MODE=prlimit" | stage controls emfile controls.log ;;
-live) stage live bash $H/k106-fcstor013-live.sh $R/new live units false-cut final-halt k34k35 final-load inflight sites ;;
-forced) stage forced bash $H/k106-fcstor013-forced.sh $R/new forced ;;
-m13) stage m13 bash $H/k106-fcstor013-m13.sh $R/new ;;
+live) stage live bash $H/k106-fcstor013-live.sh $R/${NEW:-new} live units false-cut final-halt k34k35 final-load inflight sites ;;
+forced) stage forced bash $H/k106-fcstor013-forced.sh $R/${NEW:-new} forced ;;
+m13) stage m13 bash $H/k106-fcstor013-m13.sh $R/${NEW:-new} ;;
 forced-after) stage forced-after bash $H/k106-fcstor013-forced.sh $R/after forced ;;
 m13-after) stage m13-after bash $H/k106-fcstor013-m13.sh $R/after ;;
 stall) echo "6 $L K106_BURST=12 K106_LEAD=3 K106_STACKS=3,12,25" | stage stall emfile stall.log ;;
