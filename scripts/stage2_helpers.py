@@ -32,7 +32,7 @@ import argparse, concurrent.futures, errno, hashlib, json, os, random, re, socke
 import signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-PROTOCOL = 9  # EFS_PROTOCOL_VERSION
+PROTOCOL = 10  # EFS_PROTOCOL_VERSION
 MSG_HEARTBEAT, MSG_HEARTBEAT_ACK = 0, 1
 MSG_RAFT_MKFS, MSG_RAFT_MKFS_REPLY = 95, 96
 MSG_CLIENT_HELLO, MSG_CLIENT_HELLO_REPLY = 165, 166

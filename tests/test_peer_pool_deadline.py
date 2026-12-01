@@ -71,7 +71,7 @@ static int shut[16],shuts,parked;
 static int was_shut(int fd){for(int i=0;i<shuts;i++)if(shut[i]==fd)return 1;return 0;}
 static int test_shutdown(int fd,int how){assert(how==SHUT_RDWR);pthread_mutex_lock(&shut_mu);assert(shuts<16);
  shut[shuts++]=fd;pthread_cond_broadcast(&shut_cv);pthread_mutex_unlock(&shut_mu);return 0;}
-int efs_conn_declare(struct efs_conn *c){declares++;if(cut_in_declare)test_cut=1;
+int efs_conn_declare_server(struct efs_conn *c){declares++;if(cut_in_declare)test_cut=1;
  if(stop_in_declare){server_peer_pool_stop();return 0;} /* the reply arrived just before the stop */
  if(!park_declare)return declare_rc;
  pthread_mutex_lock(&shut_mu);parked++;pthread_cond_broadcast(&shut_cv);

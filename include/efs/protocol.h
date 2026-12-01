@@ -473,13 +473,17 @@ struct efs_msg_pack_compact_reply {
  * 5 = every data PUT names a ticket (K13); 6 = bounded atomic symlink CREATE;
  * 7 = the REPORT size record carries the owed append end and its epoch (K194);
  * 8 = the PUT reply carries whether room can come back and what was reclaimed (K176);
- * 9 = metadata replies carry "is a directory" and "not a directory" (K193). */
-#define EFS_PROTOCOL_VERSION 9u /* metadata replies say EISDIR and ENOTDIR */
+ * 9 = metadata replies carry "is a directory" and "not a directory" (K193);
+ * 10 = the reservation request carries the time its caller has left, and flags (K211). */
+#define EFS_PROTOCOL_VERSION 10u /* the reservation request carries its remaining time */
+/* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
+#define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
 struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
 /* Send the declaration and check the reply; 0 when accepted. */
 struct efs_conn;
 int efs_conn_declare(struct efs_conn *c);
+int efs_conn_declare_server(struct efs_conn *c); /* with EFS_HELLO_F_SERVER */
 int efs_fd_declare(int fd);
 /* Connect to an efsd and declare in one step; -1 (fd closed) when the
  * connection or the declaration fails. The declaration itself is bounded by
@@ -489,7 +493,8 @@ int efs_connect_declared(const char *host, uint16_t port);
 
 /* Server-side gate, one per accepted connection (handler.c). Every received
  * frame passes through efs_decl_gate_frame before dispatch. */
-struct efs_decl_gate { int declared; };
+/* server: the accepted declaration carried EFS_HELLO_F_SERVER. */
+struct efs_decl_gate { int declared; int server; };
 #define EFS_GATE_DISPATCH 0 /* serve the request */
 #define EFS_GATE_ANSWERED 1 /* a declaration: reply sent, keep the connection */
 #define EFS_GATE_REFUSE   2 /* refused: close the connection without a reply */
@@ -1552,12 +1557,24 @@ struct efs_msg_inode_link {
  * epoch + native uint64 seq + native uint64 contiguous ACK, selecting the
  * durable reservation receipt on the inode shard. Any other length is
  * refused UNREGISTERED. Retired identities fail closed; a full receipt
- * window refuses allocation. Do not grow this struct. */
+ * window refuses allocation. Lengths are told apart as sizeof(this) plus a
+ * suffix length (handler.c, rpc_reply_wait_cut): a new field moves them all. */
 struct efs_msg_inode_append {
     efs_export_id_t export_id;
     efs_ino_t ino;
     uint64_t len;
+    /* K211: both fields are zeroed by whoever builds the request and written by
+     * the client's RPC loop on its own copy before each send. Neither is part of
+     * the operation's identity: resends of one operation carry different values.
+     * remaining_ms: left of the caller's deadline at this send; 0 = no deadline
+     * stated, or none left: never to be parked. */
+    uint32_t remaining_ms;
+    uint32_t flags; /* EFS_APPEND_F_* */
 };
+/* This call has followed a member's NOT_PRIMARY hint; set on every later send
+ * of the same call. */
+#define EFS_APPEND_F_HINTED 1u
+_Static_assert(sizeof(struct efs_msg_inode_append) == 32, "append request layout");
 /* K15/W64: len | EFS_APPEND_ABANDON abandons the identity in the ACK suffix
  * (same uuid/epoch/seq, same length) after its reserve outcome stayed
  * unknown. The server retires the receipt (later reserve/replay is STALE)

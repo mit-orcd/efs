@@ -311,7 +311,7 @@ static struct efs_conn *peer_connect(const char *host, uint16_t port, const stru
     /* W125/W133: every daemon-to-daemon connection (HELLO join, Raft,
      * forwards, segments) declares the protocol like any client, before
      * the RDMA upgrade; the peer's HELLO/build-id gate follows. */
-    if (efs_conn_declare(nc) != EFS_OK) {
+    if (efs_conn_declare_server(nc) != EFS_OK) {
         peer_dial_end(&d, ar);
         efs_conn_destroy(nc);
         return NULL;
