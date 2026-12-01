@@ -89,7 +89,7 @@ nothing) no longer stops the stage: the unit goes on to its next shard and the w
 * Checks, on `intel1` (x86-64, gcc 14.3.1) for the code and the unit scripts, on the Mac for the mutants script:
   `test_session_revoke_parallel.py` (the unfinished set, the reason and the printed lines, with a stub that
   gives an uncertified `BUSY` no certified salt), `test_session_fence_finish.py` mode 4, `test_k114_read_sites.py` and
-  the mutants script: 18 of 18 refused (13 before, five new).
+  the mutants script: 19 of 19 refused (13 before, six new; Mac).
 
 Duration of a failed revoke, by reading: about 20 s plus the steps in flight before; now up to about 40 s (a step begun
 just before the first refusal) plus one request for each remaining refused shard over 16 workers. Progress is reported
