@@ -70,8 +70,9 @@ static unsigned aways,stripes,drops;static int stripe_rc=EFS_OK,degrade_hard;
 static void node_note_away(efs_node_id_t n){assert(n==3);aways++;}
 static void reroute_untried_fragments(efs_ino_t i,uint32_t c,efs_node_id_t *n){(void)i;(void)c;if((fulls||aways)&&spare_left&&n[2]==3){n[2]=4;spare_left--;}}
 /* K35: every acknowledged object is recorded with its acknowledgements. */
+static unsigned held; /* fragments the last recorded stripe has an acknowledgement for */
 static int efs_client_stripe_note(const struct efs_put_ticket *t,const uint64_t *seq,const uint64_t *epoch,const uint64_t *ack)
-{(void)ack;assert(t->object==77);for(unsigned i=0;i<3;i++)assert(seq[i]?epoch[i]==9:!epoch[i]);stripes++;return stripe_rc;}
+{(void)ack;assert(t->object==77);held=0;for(unsigned i=0;i<3;i++){assert(seq[i]?epoch[i]==9:!epoch[i]);held+=!!seq[i];}stripes++;return stripe_rc;}
 static void efs_client_degraded_drop(efs_ino_t ino,uint32_t ci,uint64_t gen){assert(ino==1&&!ci&&gen==77);drops++;}
 static void efs_client_conn_invalidate_node(efs_node_id_t n){(void)n;invalidations++;}
 static void efs_client_nodes_force_reprobe(void){reprobes++;}
@@ -95,7 +96,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  /* two_full: slots 1 and 2 refuse as full, the attempt's own QUOTA. */
  if(two_full && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){quota[1]=quota[2]=1;g_put_refusals++;return EFS_ERR_QUOTA;}
  /* full_slot: that member refuses as full after the other two ACK. */
- if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot){quota[i]=1;g_put_refusals++;}else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
+ if(full_slot>=0 && t->nodes[full_slot]==3 && (!quota_recover_after || calls<=(unsigned)quota_recover_after)){for(unsigned i=0;i<3;i++){if((int)i==full_slot){quota[i]=1;failed[i]=0;g_put_refusals++;}else if(!acked[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  /* Acks from an earlier attempt of the same object still count. */
  if(rc==EFS_OK)for(unsigned i=0;i<3;i++)if(!degrade||i!=2||t->nodes[2]!=3){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}
  if(rc==EFS_OK && busy_third){busy_third--;failed[2]=3;if(!busy_third){acked[2]=1;seq[2]=calls*3+3;epoch[2]=9;}}
@@ -212,6 +213,12 @@ int main(void){
  /* it said "full" and then failed hard: an outage, the degraded acknowledgement stands (D40) */
  full_slot=2;quota_recover_after=1;degrade_hard=1;calls=0;nb=notes;deadline=report_clock_ms()+500;
  assert(PUT(&t)==EFS_OK&&notes==nb+1);
+ /* K176, as it behaves today: a live full member that gives no answer within one attempt's 2 s wait while the call has
+  * time looks the same (failed 1, tests/test_put_reply_deadline.py). Three attempts: its "full", the resend of the
+  * quota wait, the one resend on a fresh connection. Then the PUT succeeds with two of the three fragments. */
+ nodes[2]=3;calls=0;nb=notes;{unsigned inv0=invalidations,lg0=logs,st0=stripes;deadline=report_clock_ms()+30000;
+ assert(PUT(&t)==EFS_OK&&calls==3&&invalidations==inv0+1&&!efs_client_rpc_past_deadline());
+ assert(stripes==st0+1&&held==2&&notes==nb+1&&noted_mask==4&&logs==lg0+1);}
  says_full=0;quota_recover_after=0;full_slot=-1;degrade=0;degrade_hard=0;aways=0;
  /* K35: a member that failed hard on a two-fragment acknowledgement: with
   * a spare the object is placed again there (new ticket, the degraded one
