@@ -707,5 +707,6 @@ int efs_meta_lane_value_raises(const uint8_t *key, uint32_t klen, const uint8_t 
     if (!key || klen != 20 || key[2] != EFS_KV_KIND_LANE || vn != LANE_VAL || unpack_lane(value, vn, &now) != EFS_OK ||
         (en != EFS_TXN_ABSENT && unpack_lane(expected, en, &old) != EFS_OK))
         return 0;
-    return now.seq > old.seq;
+    /* Neither number may fall: either one risen keeps the captured row from ever coming back. */
+    return now.seq >= old.seq && now.bar_gen >= old.bar_gen && (now.seq > old.seq || now.bar_gen > old.bar_gen);
 }

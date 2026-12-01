@@ -100,8 +100,8 @@ static int host_propose_hinted(struct efs_raft_host*h,uint8_t g,const uint8_t*c,
 {(void)h;(void)g;(void)c;(void)n;(void)hint;(void)local;proposed++;*idx=5;*term=1;return EFS_OK;}
 static int host_wait_verdict(struct efs_raft_host*,uint8_t,uint64_t,uint64_t,int*);
 static uint8_t efs_raft_shard_group(uint32_t s){(void)s;return 0;}
-static int host_append_image_payload(const struct efs_meta_append_image*im,uint8_t*p,size_t cap,uint32_t*n,int*kind)
-{(void)im;(void)p;(void)cap;(void)kind;*n=0;return EFS_OK;}
+static int host_append_image_payload(const struct efs_meta_append_image*im,int once,uint8_t*p,size_t cap,uint32_t*n,int*kind)
+{(void)im;(void)once;(void)p;(void)cap;(void)kind;*n=0;return EFS_OK;}
 static int host_prep_raw_pack(uint8_t*cmd,uint32_t*n,int kind,const struct efs_txid*t,const struct efs_txn_parts*p,const uint8_t*key,uint32_t klen,const uint8_t*pay,uint32_t plen)
 {(void)kind;(void)t;(void)p;(void)key;(void)klen;(void)pay;(void)plen;cmd[0]=0;*n=1;return EFS_OK;}
 static int host_command_cohort_add(struct efs_raft_host*h,struct host_idx_ref*r,const uint8_t*c,uint32_t n,int*hint)
@@ -109,7 +109,7 @@ static int host_command_cohort_add(struct efs_raft_host*h,struct host_idx_ref*r,
 '''+(counter.group(0) if counter else '')+'\n'+fn('host_wait_applied_mode')+fn('host_wait_applied_own')+r'''
 static int host_wait_verdict(struct efs_raft_host*h,uint8_t g,uint64_t idx,uint64_t term,int*hint)
 {(void)term;return host_wait_applied_own(h,g,idx,hint);}
-'''+fn('host_propose_wait_idx_impl')+fn('host_propose_wait_idx')+fn('host_propose_wait')+fn('host_prep_raw')+fn('host_append_prepare_ref')+fn('host_append_prepare')+r'''
+'''+fn('host_propose_wait_idx_impl')+fn('host_propose_wait_idx')+fn('host_propose_wait')+fn('host_prep_raw')+fn('host_append_prepare_ref')+fn('host_append_prepare_here')+fn('host_append_prepare')+r'''
 int main(void){
  struct efs_raft_host h={0};int hint=-1;struct host_resize_ctx ctx={&h,&hint};
  struct efs_txid t={0};struct efs_txn_parts parts={0};struct efs_meta_append_image im={.klen=11};

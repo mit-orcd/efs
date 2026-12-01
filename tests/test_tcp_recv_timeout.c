@@ -5,6 +5,7 @@
 #include "efs/network.h"
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -67,6 +68,81 @@ static int run(int timeout_ms, unsigned deadline_ms, size_t want,
     return rc;
 }
 
+/* K223: a signal, or a stop of the process, ends a receive with EINTR; waiting again must not start the receive
+ * timeout over. Signals arrive 100 ms apart until the receive has returned or all SIGNALS (4 s) are sent. */
+#define SIGNALS 40
+
+struct pest { pthread_t target; unsigned sent; int done; };
+
+static void on_signal(int sig) { (void)sig; }
+
+static void *pester(void *arg)
+{
+    struct pest *p = arg;
+    while (!__atomic_load_n(&p->done, __ATOMIC_ACQUIRE) && p->sent < SIGNALS) {
+        struct timespec ts = {0, 100 * 1000000L};
+        nanosleep(&ts, NULL);
+        CHECK(pthread_kill(p->target, SIGUSR1) == 0);
+        p->sent++;
+    }
+    return NULL;
+}
+
+/* run() while the signals arrive; *sent is how many did. */
+static int pestered(int timeout_ms, unsigned deadline_ms, struct feed f, int *err, uint64_t *ms, unsigned *sent)
+{
+    struct pest p = {.target = pthread_self()};
+    pthread_t t;
+
+    CHECK(pthread_create(&t, NULL, pester, &p) == 0);
+    int rc = run(timeout_ms, deadline_ms, 1, f, err, ms);
+    __atomic_store_n(&p.done, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(t, NULL) == 0);
+    *sent = p.sent;
+    return rc;
+}
+
+/* One signal late in the wait: the receive ends when its timeout does, not one timeout after the signal. */
+static void *once(void *arg)
+{
+    pthread_t target = *(pthread_t *)arg;
+    struct timespec ts = {0, 700 * 1000000L};
+    nanosleep(&ts, NULL);
+    CHECK(pthread_kill(target, SIGUSR1) == 0);
+    return NULL;
+}
+
+static void interrupted(void)
+{
+    struct sigaction sa = {.sa_handler = on_signal};
+    struct feed none = {0, 0, 0, 0}, late = {0, 400, 0, 1};
+    pthread_t t, self = pthread_self();
+    unsigned sent;
+    int err;
+    uint64_t ms;
+
+    CHECK(sigaction(SIGUSR1, &sa, NULL) == 0);
+
+    /* Interrupted every 100 ms, the receive still ends at its 1 s timeout: a blocking one with EAGAIN, one under a
+     * longer RPC deadline with ETIMEDOUT. */
+    CHECK(pestered(1000, 0, none, &err, &ms, &sent) == -1);
+    CHECK(err == EAGAIN && sent > 0);
+    CHECK(ms >= 950 && ms < 1500);
+    CHECK(pestered(1000, 30000, none, &err, &ms, &sent) == -1);
+    CHECK(err == ETIMEDOUT && sent > 0);
+    CHECK(ms >= 950 && ms < 1500);
+
+    /* Bytes that arrive after interruptions, inside the timeout, are returned, with and without a deadline. */
+    CHECK(pestered(2000, 0, late, &err, &ms, &sent) == 0 && sent > 0);
+    CHECK(pestered(2000, 3000, late, &err, &ms, &sent) == 0 && sent > 0);
+
+    CHECK(pthread_create(&t, NULL, once, &self) == 0);
+    CHECK(run(1000, 0, 1, none, &err, &ms) == -1);
+    CHECK(pthread_join(t, NULL) == 0);
+    CHECK(err == EAGAIN);
+    CHECK(ms >= 950 && ms < 1500);
+}
+
 int main(void)
 {
     struct feed none = {0, 0, 0, 0};
@@ -102,6 +178,8 @@ int main(void)
     CHECK(run(300, 0, 1, none, &err, &ms) == -1);
     CHECK(err == EAGAIN); /* blocking recv: EAGAIN, not ETIMEDOUT (as before K115) */
     CHECK(ms >= 250 && ms < 1500);
+
+    interrupted();
 
     puts("test_tcp_recv_timeout: OK");
     return 0;

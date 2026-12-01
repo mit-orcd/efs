@@ -362,12 +362,52 @@ static int recv_timeout_ms(int fd)
     return ms > INT_MAX ? INT_MAX : (int)ms;
 }
 
+static uint64_t recv_clock_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+}
+
+/* What SO_RCVTIMEO leaves of the wait that began at since_ms, at most cap_ms (cap_ms without a timeout). K223: a
+ * signal, or a stop of the process, ends recv() and poll() with EINTR, and waiting again must not start it over. */
+static int recv_idle_left(int fd, uint64_t since_ms, int cap_ms)
+{
+    int idle = recv_timeout_ms(fd);
+    if (!idle)
+        return cap_ms;
+    uint64_t waited = recv_clock_ms() - since_ms;
+    int left = waited < (uint64_t)idle ? idle - (int)waited : 0;
+    return left < cap_ms ? left : cap_ms;
+}
+
+/* The rest of an interrupted blocking recv(): 0 once fd is readable or has no timeout; -1 with EAGAIN, as the
+ * blocking recv() reports its timeout, once the timeout has passed. */
+static int recv_wait_rest(int fd, uint64_t since_ms)
+{
+    if (!recv_timeout_ms(fd))
+        return 0;
+    for (;;) {
+        struct pollfd pfd = {.fd = fd, .events = POLLIN};
+        int ready = poll(&pfd, 1, recv_idle_left(fd, since_ms, INT_MAX));
+        if (ready > 0)
+            return 0;
+        if (!ready) {
+            errno = EAGAIN;
+            return -1;
+        }
+        if (errno != EINTR)
+            return -1;
+    }
+}
+
 /* Under an RPC deadline each wait ends at the tighter of the deadline and
  * SO_RCVTIMEO (K115), as the RDMA wait does. */
 int efs_recv_all(int fd, void *buf, size_t len)
 {
     uint8_t *p = buf;
     size_t got = 0;
+    uint64_t since = 0; /* start of the wait that no byte has ended yet; 0: none */
     while (got < len) {
         int bounded = net_deadline_ms != 0;
         int remaining = bounded ? efs_net_remaining_ms(INT_MAX) : -1;
@@ -378,6 +418,8 @@ int efs_recv_all(int fd, void *buf, size_t len)
         /* Reply type/body bytes commonly follow an already received length.
          * Try queued bytes first; poll only when the nonblocking receive
          * actually needs readiness. Never change shared descriptor flags. */
+        if (!since)
+            since = recv_clock_ms();
         ssize_t n = recv(fd, p + got, len - got, bounded ? MSG_DONTWAIT : 0);
         if (n < 0 && bounded && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             remaining = efs_net_remaining_ms(INT_MAX);
@@ -385,9 +427,7 @@ int efs_recv_all(int fd, void *buf, size_t len)
                 errno = ETIMEDOUT;
                 return -1;
             }
-            int idle = recv_timeout_ms(fd);
-            if (idle > 0 && idle < remaining)
-                remaining = idle;
+            remaining = recv_idle_left(fd, since, remaining);
             struct pollfd pfd = {.fd = fd, .events = POLLIN};
             int ready = poll(&pfd, 1, remaining);
             if (ready < 0 && errno == EINTR)
@@ -399,13 +439,17 @@ int efs_recv_all(int fd, void *buf, size_t len)
             continue;
         }
         if (n <= 0) {
-            if (n < 0 && errno == EINTR)
+            if (n < 0 && errno == EINTR) {
+                if (!bounded && recv_wait_rest(fd, since))
+                    return -1;
                 continue;
+            }
             if (n == 0)
                 errno = ECONNRESET;
             return -1;
         }
         got += (size_t)n;
+        since = 0;
     }
     return 0;
 }

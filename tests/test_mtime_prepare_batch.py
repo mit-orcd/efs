@@ -40,7 +40,7 @@ builder=s[ba:bb]
 oa=s.index('static int host_owner_row_unchanged(');owner=s[oa:s.index('\n}',oa)+2]
 ma=s.index('struct host_mtime_ctx {');mb=s.index('static int host_regular_mtime(',ma)
 me=s.index('\n}',mb)+2
-mtime=owner+'\n'+s[ma:me]
+mtime=owner+'\n'+function('host_txid_on')+'\n'+s[ma:me]
 KIND='int kind = ctx->once ? EFS_TXN_EXCL_VALUE_ONCE : EFS_TXN_EXCL_VALUE, rc;'
 if os.environ.get('EFS_MTIME_BATCH_PER_IMAGE')=='1':
  a=mtime.index('static int host_mtime_prepare(');b=mtime.index('\n}',a)+2
