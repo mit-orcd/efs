@@ -65,13 +65,25 @@ in *idle*. Every failed and every short call is recorded with its times.
 | 2 | 20 of 20 | 0 of 40 | 0 of 840 | 0 | `write()`: 1 `EIO`, 23 short; no `open`, `fsync` or `close` failed |
 | 3 | 20 of 20 | 0 of 60 | 0 of 840 | 0 | `write()`: 6 `EIO`, 25 short; `open()`: 1 `EIO`; no `fsync` or `close` failed |
 
+The last column's `fsync` and `close` results cover the calls that were made: a file whose `write()` returned `EIO` was
+closed without an `fsync()`.
+
 - All stops exit 0 under this load too (0.16 to 2.07 s).
 - **A `write()` caught by the loss of two or three members can return -1 `EIO` or a short count** (7 `EIO` and 48 short
   counts, 1,048,528 to 4,194,256 of 4,194,304 bytes; 13 of 20 runs with three stopped, 12 of 20 with two). Every one
   was begun before t0 (from 2 s before to 0.2 s after the first `SIGTERM`) and returned 0.3 to 16 s after that signal:
-  some while members were stopping or down, others only after the restart, up to 1.9 s past t0. None returned before the
+  some while members were stopping or down, 16 only after the members answered again, up to 1.9 s past t0. None returned before the
   second member had been signalled, which came about 0.2 s after the first. After a short count the next `write()` calls and the file's `fsync()` succeeded. The contents of these files
   were not read back.
+- Cause line: each of the 55 failed or short calls, and no other, has one client log line within 2 ms of its return,
+  `write-admission-fail entry=write_buf stage=buffer rc=-5` (`fuse_write_admission_error`,
+  `src/client/efs_fuse/write.c`), with the write's own deadline still 13 to 30 s ahead: not a deadline expiry. The
+  short counts are the same refusal reaching a later piece of a 4 MiB `write()` (by the sizes; not traced). Searched:
+  [K170](../k/K170.md), [K172](../k/K172.md) and [K176](../k/K176.md) (members running, a passed deadline or a full
+  store), [K171](../k/K171.md) (`close`), [K205](../k/K205.md) (one member stopped, after 30 s) and
+  [K219](../k/K219.md) (appends, no member down) describe other conditions; none matches.
+  [D64](../decisions.md) lets a write fail while more members are down than the promise covers; the 16 that returned
+  after the members answered had begun during that time. Cause inside the admission not traced.
 - An earlier pass of both cells (10 runs each, errors counted without call or time) also ran no recovery and failed no
   small file from t0; its writers counted 10 `EIO`.
 - **One member stopped under the same load (the control, inside the one-member-down promise): no failed or short call**
@@ -116,6 +128,8 @@ Two members killed, 20 of 20 runs each:
 - One independent check of that split: the 1 MiB build at 1.02 GiB (2,065 files) gives 8.6 s predicted, 8.5 s measured
   (one run). The product's other sizes (15.2, 278, 869 and 879 s against 15.8, 278 and 869 predicted) have one fragment
   size, so they confirm linear growth, not the split.
+- The product row is from the earlier head with two members recovering. With the same-head one-member point of section
+  4 instead (68.5 s, 71,224 files) the terms come out 0.48 ms and 6.9 s again.
 - So larger fragments alone would not go below about 7.4 s per stored GiB on these disks.
 - The 1 MiB store holds 11,054 files where the fill needs 8,192 at 2+1 (35% more; product 9.5%), so equal data meant
   more bytes on disk. Why was not examined.
@@ -144,7 +158,7 @@ Two members killed, 20 of 20 runs each:
 - Until a mark clears, the product counts two proven fragments for the stripe. A second member failure in that interval
   was not tested.
 
-## Why two passes (by reading, `676afdb54`, nothing run)
+## Why two passes (by reading, nothing run; line numbers here and in section 4 are those of `676afdb54`)
 
 Pass 1 (`rv_fragments`, `src/server/recovery.c:335`; the directory walk passes no expected digest,
 `src/server/store.c:2627`) reads every fragment file on every root and drops one whose record does not name the object
@@ -232,8 +246,9 @@ python3 window.py data <tree1m> <out>/kill2-1m 4 20 0 && python3 window.py repor
 ## Not run
 
 Segments and small files; six or more members; separate hosts or disks; NVMe; RDMA; a reboot or power loss; a stop that
-ends forced (exit status 3 or 4); an orderly stop beside a frozen member ([K223](../k/K223.md)); outages longer than
-10 s; a second failure while stripes are degraded; the 1 MiB measurement build beyond what `window.py data` reads back.
+ends forced (exit status 3), or with status 4 for another reason than a running recovery; an orderly stop beside a frozen member ([K223](../k/K223.md)); outages longer than
+10 s; a one-member orderly stop of the mount's own member (1) or of member 3 (only member 2 was stopped, and which
+member led was not recorded); a second failure while stripes are degraded; the 1 MiB measurement build beyond what `window.py data` reads back.
 
 ## Evidence
 
