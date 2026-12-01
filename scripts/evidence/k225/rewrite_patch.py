@@ -22,7 +22,16 @@ CASES = {
 
 
 def runs(v):
+    if isinstance(v, str):
+        return v
     return ' '.join(f'{chr(c) if c else "NUL"}x{len(list(g))}' for c, g in itertools.groupby(v))
+
+
+def read(path):
+    try:
+        return path.read_bytes()
+    except OSError as e:
+        return f'read() errno {e.errno}'
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-k225rw-', dir=os.environ.get('TMPDIR')))
@@ -58,7 +67,7 @@ try:
                     os.close(fd); calls.append('0')
                 except OSError as e:
                     calls.append(str(e.errno))
-            got, own = (mounts[1].path / f).read_bytes(), (mounts[0].path / f).read_bytes()
+            got, own = read(mounts[1].path / f), read(mounts[0].path / f)
             same = got == bytes(image) == own
             bad += not same
             print(f'{name} round {rnd}: fsync/close {"".join(calls) if set(calls) == {"0"} else calls}; second mount '
