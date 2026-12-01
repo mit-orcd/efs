@@ -113,8 +113,8 @@ and the scan then logs `recovery complete` and admits writes with that directory
 
 ## Method
 
-Source: devel `f6776ed5b` plus this branch's documents and scripts (product sources identical). Devel up to `878f6c814`
-leaves `reclaim.c`, `raft_host.c` and `src/meta` unchanged and was not run for this page. Driver as of `b20856212` (the
+Source: devel `f6776ed5b` plus this branch's documents and scripts (product sources identical). Devel up to `820c8f033`
+leaves `reclaim.c`, `store.c`, `put_upload.c`, `src/meta` and the dead check in `raft_host.c` unchanged and was not run. Driver as of `b20856212` (the
 earlier runs: `abbe0920a`). `scripts/evidence/forced-reclaim/k229.py`
 with `run.py`'s helpers. Build on Linux, in two copies of the tree:
 
