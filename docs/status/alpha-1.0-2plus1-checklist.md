@@ -335,7 +335,7 @@ Historical October 22 legend (retained):
 | K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | VERIFY | yes | [K209](k/K209.md) |
 | K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | OPEN | no | [K210](k/K210.md) |
 | K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | OPEN | yes | [K211](k/K211.md) |
-| K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | OPEN | no | [K212](k/K212.md) |
+| K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | VERIFY | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 | K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
@@ -345,7 +345,7 @@ Historical October 22 legend (retained):
 | K219 | fsync() of an O_APPEND file returns EIO with no member down when the append's last server step comes more than 5 s after its first; the record is stored | server, the 5 s transaction scan against a transaction its own member still drives (forced with a hold) | OPEN | yes | [K219](k/K219.md) |
 | K220 | Every write() by a non-root process waits for one attribute read from the metadata member first: 4 KiB writes run at one eighth of the earlier rate | client, write path: set-ID clearing before a write asks the metadata member each time (performance; by reading also availability) | OPEN | yes | [K220](k/K220.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 90 VERIFY / 5 CLOSED / 6 DECIDED / 19 OPEN (220 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 91 VERIFY / 5 CLOSED / 6 DECIDED / 18 OPEN (220 rows).
 <!-- K-REGISTER:END -->
 
 
