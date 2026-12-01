@@ -112,7 +112,7 @@ def main():
             c.wait_log(HOLD_NODE, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=')
             c.procs[HOLD_NODE].send_signal(signal.SIGSTOP)
             try:
-                m.wait_log(r'node-waiter-cut: node=%d ' % c.node_id(HOLD_NODE), timeout=40)
+                m.wait_log(k.client_cut_re(c.node_id(HOLD_NODE)), timeout=40)
             finally:
                 c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
             t.join(timeout=60 * k.SLOW)
