@@ -1,7 +1,8 @@
 # Test efficiency qualification — 2026-11-30
 
-Scoped qualification: PASS. All changes are reviewed and the required gates are complete.
-Cleanup follows the devel merge; its disposition is recorded separately below.
+Earlier scoped qualification: PASS on the exact sources recorded below.
+Wave 190 advanced devel before delivery; the combined source is being qualified
+again. No canonical merge or cleanup has occurred.
 
 This work improves three test paths: current-generation daemon-log reads,
 run-local reuse of identical generated harness builds, and a conservative
