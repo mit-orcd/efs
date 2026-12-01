@@ -9,9 +9,13 @@ of each, appends a second one and is SIGKILLed with it unpublished. The test-onl
 O_APPEND write() to F2, a second fence with the hold, a third without it, and `cleanup-leases` and `cleanup-appends` per
 shard.
 
+With `natural N` there is no hold: for N rounds a new mount A appends to F1 and publishes, appends to F2 twice with the
+second record unpublished, and is killed, while mount B appends to F1 without pause; each round prints the fence's exit
+and time and what is left on F2.
+
 Prints what it measures and asserts only the setup, so the same script reads the old and the new behaviour. About 90 s.
 Linux with FUSE; EFS_EVIDENCE_PORTS=LOW-HIGH on a shared host; from a built tree:
-    make efsd efs-fuse efs-mgmt tests/faults/efsd && python3 scripts/evidence/k205/cleanup_starve.py
+    make efsd efs-fuse efs-mgmt tests/faults/efsd && python3 scripts/evidence/k205/cleanup_starve.py [natural 20]
 """
 import errno
 import os
@@ -20,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -32,6 +37,57 @@ REC = 4096
 
 def body(who, i):
     return (f'{who}{i:06d}'.encode() * 600)[:REC]
+
+
+def natural(c, env, b, n1, n2, ino, rounds):
+    stop, wrote, failed = threading.Event(), [0], []
+
+    def appender():
+        while not stop.is_set():
+            try:
+                fd = os.open(b.path / n1, os.O_WRONLY | os.O_APPEND)
+                try:
+                    os.write(fd, body('B', wrote[0]))
+                    wrote[0] += 1
+                finally:
+                    os.close(fd)
+            except OSError as e:
+                failed.append(errno.errorcode[e.errno])
+
+    thread = threading.Thread(target=appender)
+    thread.start()
+    clean = 0
+    try:
+        for r in range(rounds):
+            a = Mount(c, 1, f'A{r}')
+            uuid = re.search(r'session uuid=([0-9a-f]{32})', a.text()).group(1)
+            fds = [os.open(a.path / n, os.O_WRONLY | os.O_APPEND) for n in (n1, n2)]
+            for fd in fds:
+                os.write(fd, body('A', r))
+                os.fsync(fd)
+            os.write(fds[1], body('A', r))  # unpublished: F2 keeps an OPEN reservation
+            before = wrote[0]
+            a.closing = True
+            a.p.kill()
+            a.p.wait()
+            t = time.monotonic()
+            p = subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', uuid], env=env, capture_output=True,
+                               text=True, timeout=180)
+            dt = time.monotonic() - t
+            q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino[n2])], env=env,
+                               capture_output=True, text=True, timeout=60)
+            held = re.search(r'open_rows=(\d+)', q.stdout).group(1)
+            clean += p.returncode == 0 and held == '0'
+            print(f'round {r + 1}: fence exit {p.returncode} after {dt:.2f} s, F2 open_rows={held}, B appends to F1 '
+                  f'during the fence {wrote[0] - before}', flush=True)
+            for line in p.stderr.splitlines():
+                print('    ' + line)
+            a.close()
+    finally:
+        stop.set()
+        thread.join(timeout=120)
+    print(f'natural: {clean} of {rounds} rounds cleaned by the first fence; B appended {wrote[0]} records, '
+          f'{len(failed)} failed calls {sorted(set(failed))}', flush=True)
 
 
 def main():
@@ -65,6 +121,10 @@ def main():
         assert pair, f'no two files in one unit; shards seen: {sorted(v[0] for v in units.values())[:20]}'
         (s1, n1), (s2, n2) = pair
         ino = {n: (b.path / n).stat().st_ino for n in (n1, n2)}
+        if sys.argv[1:2] == ['natural']:
+            natural(c, env, b, n1, n2, ino, int(sys.argv[2]))
+            done = True
+            return 0
         print(f'inodes F1={ino[n1]} F2={ino[n2]}', flush=True)
         a = Mount(c, 1, 'A')
         uuid = re.search(r'session uuid=([0-9a-f]{32})', a.text()).group(1)

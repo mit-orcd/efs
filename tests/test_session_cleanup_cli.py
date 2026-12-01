@@ -30,6 +30,7 @@ static unsigned calls, mode, append_mode;
 static int tick;
 static uint64_t deadline;
 static unsigned waits;
+static int once;
 static uint64_t efs_net_deadline_ms(void){return deadline;}
 static void efs_net_set_deadline_ms(uint64_t value){deadline=value;}
 static int efs_net_remaining_ms(int cap){int remaining=(int)deadline-tick*1000;return remaining<cap?remaining:cap;}
@@ -90,7 +91,7 @@ static int sess_rpc(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t 
  if(mode==5)tick=30;
  return r->rc=EFS_OK;
 }
-'''+f+('\n#define CLEANUP(rpc,id,epoch,shard,app,r,reason) cleanup_under_test(rpc,id,epoch,shard,app,r,reason)\n' if new_reason_api else '\n#define CLEANUP(rpc,id,epoch,shard,app,r,reason) ((void)(reason),cleanup_under_test(rpc,id,epoch,shard,app,r))\n')+r'''
+'''+f+('\n#define CLEANUP(rpc,id,epoch,shard,app,r,reason) cleanup_under_test(rpc,id,epoch,shard,app,once,r,reason)\n' if new_reason_api else '\n#define CLEANUP(rpc,id,epoch,shard,app,r,reason) ((void)(reason),cleanup_under_test(rpc,id,epoch,shard,app,r))\n')+r'''
 int main(void) {
  uint8_t uuid[16];memset(uuid,42,16);struct efs_msg_raft_mkfs_reply r;
  const struct efs_session_rpc rpc={&owned,NULL,0,NULL};
@@ -177,6 +178,20 @@ int main(void) {
    assert(rc==(mode==30?EFS_ERR_IO:mode==32?EFS_ERR_PROTO:EFS_ERR_NET));
    assert(calls==(mode==29?1:mode==31?3:2) && !reason && !deadline && !efs_session_cleanup_retry_ok(&r,1));
  }
+ /* K205: with once a certified refusal is the answer and keeps its reason; NOT_PRIMARY still repeats. */
+ once=1;
+ for(mode=20;mode<=24;mode+=4) {
+   calls=waits=0;tick=0;deadline=0;reason=0;append_mode=1;
+   assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,&reason)==EFS_ERR_BUSY && calls==1 && !waits && !deadline);
+   assert(reason==EFS_MD_SESSION_APPEND_WAIT_OPEN && r.salt==reason);
+ }
+ mode=7;calls=waits=0;tick=0;
+ assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_ERR_NOT_PRIMARY && calls==20 && waits==20);
+ mode=0;calls=waits=0;tick=0;
+ assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,NULL)==EFS_OK && calls==4);
+ mode=11;append_mode=0;calls=waits=0;tick=0;reason=9; /* a submitted batch is no certificate */
+ assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,&reason)==EFS_ERR_BUSY && calls==1 && !reason);
+ once=0;
  puts("session CLI: K42 append waits retried within the budget, fail closed with reason");
  puts("session CLI: bounded batches, explicit empty proof, ambiguity stops, deadline and work budget PASS");
 }
