@@ -1,13 +1,15 @@
 # A member stopped by force in `reclaim` or `usage-flush`: what does the next start lose? (Dec 1)
 
 Rows: [K36](../k/K036.md), [K223](../k/K223.md). Release gate: NOTRUN (facts only, no product change).
-**Verdict: nothing was lost or left wrong. 18 forced stops (exit status 3) in these two phases, on two members or one:
-the next start ran no recovery, replayed every pending reclaim record, and within about a second of all members
-answering held the same fragment files and byte count as a member that never stopped; 0 wrong sizes or bytes in 1,800
-reads of kept files, and 0 in 1,800 more with a never-restarted member down. The control (ordinary stop, 9 stops) ended
-the same. Found beside it, and not harmless: a stop or crash while a member rebuilds a damaged reclaim journal leaves
-the rebuild undone for good (store-level harness, 6 of 6 per case).** The forced stops come from a measurement build
-with added park lines. RDMA NOTRUN.
+**Verdict: nothing was lost or left wrong. 18 forced member stops (exit status 3) in these two phases, in 12 runs on
+two members or one: the next start ran no recovery, replayed every pending reclaim record, and one second after all
+members answered (the second sample) each held the same fragment files and byte count as a member that never stopped,
+after a backlog of at most 1,000 records; 0 wrong sizes or bytes in 1,200 reads of kept files, and 0 in 1,200 more with
+another member down. The control (ordinary stop, 9 member stops in 6 runs, 600 + 600 reads) ended the same. Found beside
+it, and not harmless: a stop or exit while a member rebuilds a damaged reclaim journal leaves the rebuild undone, and
+the dead files' fragments stay (store-level harness, 6 of 6 per case; not run with daemons).** The forced stops come from
+a measurement build with added park lines. Devel was at `fcd3fe178`; later devel up to `2eb8c8bcf` leaves `reclaim.c`,
+`efsd.c`, `store.c` and `recovery.c` unchanged and was not run. RDMA NOTRUN.
 
 ## In operator terms: forced stop in `reclaim` or `usage-flush`
 
@@ -15,19 +17,21 @@ A storage daemon does not finish its stop, exits 3 after 50 s, and its last line
 `reclaim_journal=stuck` or `usage_flush=stuck`. At that moment files had been unlinked and others overwritten
 (`unlink()`, `write()` and `fsync()` all returned 0), and the member had not yet freed the old bytes.
 
+Values are those of the 12 forced runs.
+
 | What you read | Just before the stop | After the restart | What ends it |
 |---|---|---|---|
-| `statvfs()` free space (`df`) on a mount | 24 to 52 MB below the final value: old bytes of overwritten files count as used until deleted | final value in the sample 7 s after convergence, 18 of 18 (a mount asks the members again at most every 5 s) | the member deleting; the control is the same |
-| `efs-mgmt status`, `used` of a stopped member | 64.6 to 78.6 x 10^6, the member that stayed up 52.4 x 10^6 | equal to the member that stayed up when all answered, except both stopped members in one run (54.1 x 10^6), equal one second later | the same |
+| `statvfs()` free space (`df`) on a mount | 27 to 52 MB below the final value: old bytes of overwritten files count as used until deleted | final value in the sample 7 s after convergence, 12 of 12 runs (a mount asks the members again at most every 5 s) | the member deleting; control: 24 to 52 MB, then the same |
+| `efs-mgmt status`, `used` of a stopped member | 65.8 to 78.6 x 10^6, the member that stayed up 52.4 x 10^6 | equal to the member that stayed up when all answered, except both stopped members in one run (54.1 x 10^6), equal one second later | the same |
 | `gc-status` `reclaim_pending_bytes` | 180 to 315 x 10^6 | 0 to 199 x 10^6 at the first answer, 0 one second later | the same |
-| fragment files on the member (800 when done) | 3,952 to 5,838 | 800 to 3,327 at the first answer, 800 one second later | the same |
+| fragment files on the member (800 when done) | 3,952 to 5,836 | 800 to 3,327 at the first answer, 800 one second later | the same |
 | a kept file's size or bytes | not read before the stop | right: 100 of 100 per run with all members up and again with a never-restarted member down | |
 | an unlinked name | | `ENOENT` (0 of 600 present, every run) | |
 | a quota refusal | NOTRUN (by reading, admission compares the same `used`, recounted at start) | | |
 
 In POSIX terms: `unlink()` and an overwriting `write()` plus `fsync()` had succeeded; POSIX expects the space to come
 back and the new bytes to read. Both held. The delay in freeing space is the same as after an ordinary stop with work
-pending.
+pending: it is the time the member needs to delete its backlog, here at most 1,000 records, done by the second sample.
 
 ## By reading (devel `fcd3fe178`)
 
@@ -68,40 +72,49 @@ until recovery`, sets the journal aside, writes a new state record and rebuilds 
 says that the rebuild is unfinished. If the daemon stops (the ordinary stop is enough: it ends the scan) or dies before
 `reclaim: recovery complete ...`, the next start verifies the new, empty journal, admits writes and never scans again.
 
-| Case (harness over the node's store code, test oracle for "dead", no cluster) | Runs | Next start | Two dead files' fragments 5 s later | A fragment PUT for a dead file |
+| Case (harness over the node's store code, test oracle for "dead", no Raft host or cluster) | Runs | Next start | Two dead files' fragments 5 s later | A store-level fragment write for them (their deaths were never checkpointed) |
 |---|---|---|---|---|
 | control: the rebuild runs to the end | 6 | writes admitted | removed | refused (`EFS_ERR_STALE`) |
-| `server_reclaim_shutdown` during the rebuild | 6 | writes admitted at once, no rebuild | still there | accepted (0) |
-| process exit during the rebuild | 6 | the same | still there | accepted (0) |
+| `server_reclaim_shutdown` during the rebuild | 6 | writes admitted at once, no rebuild | still there | returns 0 |
+| process exit during the rebuild | 6 | the same | still there | returns 0 |
 
 In operator terms: the status behind `gc-status` goes from fail closed and recovering to `ok` across the restart (the
-harness reads the two fields; `efs-mgmt` was not run). In POSIX terms: files
-that were unlinked long before (the call returned 0) keep their space on that member, so `statvfs()` free space stays
-lower and `status` `used` higher, with no later collector found by reading (the cluster drops a pending deletion once
-every member has accepted it). By reading, no live file's bytes are touched (the rebuild removes only what it proves
-dead; the harness's live file kept its directory and took writes, its bytes were not compared). The design
+harness reads the two fields; `efs-mgmt` was not run). In POSIX terms: files that were unlinked long before (the call
+returned 0) keep their space on that member, so `statvfs()` free space stays lower and `status` `used` higher.
+
+No later collector found by reading: the cluster drops a pending deletion once every member has accepted it; the only
+caller of the routine that deletes a dead file's fragments (`server_gc_inode_delete`, and through it
+`gc_dead_directory`, whose "orphan sweep" comment names no other caller) is the journal's deleter; and K36 recovery's
+file phase (`server_recovery_scan_local`) drops only a file that fails its own proof (bytes, record, identity), which a
+dead file's intact fragment does not. None of this was run.
+
+The accepted write above is below the daemon's ticket and authority checks. By reading, a death already checkpointed
+(a bitmap under `meta/`, outside the journal, written within about a second of acceptance) still refuses writes
+(`inode_is_dead`), so for older records only the deletion is lost. By reading, no live file's bytes are touched (the
+rebuild removes only what it proves dead; the harness's live file kept its directory and took writes, its bytes were not
+compared). A deletion this member had not yet accepted is sent again and is not affected. The design
 ([fast delete and reclaim](../../backlog/fast-delete-reclaim.md)) says recovery happens before writes are re-admitted
-and that a dead file's fragments are eventually deleted; neither holds here. The unit test comment "an interrupted
-recovery never re-admits writes" (`tests/test_reclaim.c`) covers only the same process. By reading, not run: K36's
-journal phase would pass at that next start; a deletion this member had not yet accepted is sent again and is not
-affected. It needs a damaged journal first. A fix is not proposed.
+and that a dead file's fragments are eventually deleted; by this harness the first does not hold, and nothing found
+brings about the second. The unit test comment "an interrupted recovery never re-admits writes" (`tests/test_reclaim.c`)
+covers only the same process. It needs a damaged journal first. A fix is not proposed.
 
 ## Proposed text (the coordinator owns rows, README and guide)
 
 README:
 
 > - `2026-12/forced-stop-reclaim-usage-20261201.md`, linked as "Forced stop in reclaim or usage-flush" (Dec 1): 18 forced stops,
->   nothing lost (hooked build). Beside it: an interrupted reclaim-journal rebuild is never resumed (harness, 6 of 6).
+>   nothing lost (hooked build). Beside it: an interrupted reclaim-journal rebuild is not resumed (harness, 6 of 6).
 
 K36 row:
 
 > Dec 1 (facts): a forced stop in `reclaim` or `usage-flush` costs nothing at the next start: pending records replayed,
-> usage recounted, 18 forced stops, kept files exact ([page](../2026-12/forced-stop-reclaim-usage-20261201.md)).
+> usage recounted, 18 forced member stops, kept files exact ([page](../2026-12/forced-stop-reclaim-usage-20261201.md)).
 
 New row (number yours), suggested "blocks alpha: no" because it needs a damaged journal and costs space only:
 
 > A stop or crash while a member rebuilds a damaged reclaim journal leaves the rebuild undone: the next start admits
-> writes and the fragments of the files whose deletions only that journal held stay on the member
+> writes, and the fragments of the files whose deletions only that journal held stay on the member (store-level harness;
+> no later collector found by reading)
 > ([page](../2026-12/forced-stop-reclaim-usage-20261201.md), `scripts/evidence/forced-reclaim/interrupted_rebuild.c`).
 
 Guide, stop section: replace "flushes fragment syncs, the reclaim journal and usage" with
@@ -142,7 +155,8 @@ for v in 2,3 2; do for c in orderly reclaim usage-flush; do python3 $R run <copy
 python3 $R report <out>/*/
 ```
 
-Harness, in an unpatched built tree:
+Harness, in an unpatched built tree (the binary above was built from commit `635a21a07`; the committed source differs
+only in its last statement, a message removed after the run, and was not rebuilt):
 
 ```
 make tests/test_reclaim
