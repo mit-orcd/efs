@@ -312,6 +312,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_answered_silent
 	python3 tests/test_node_waiter_cut.py rdma
 	python3 tests/test_report_inode_only.py
+	python3 tests/test_k190_cut.py
 	python3 tests/test_pack_budget.py
 	python3 tests/test_pack_select.py
 	python3 tests/test_pack_attempt_cost.py
