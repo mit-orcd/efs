@@ -4689,7 +4689,7 @@ Purpose: K171/K172 and K226: the rulings on section 50. Branch `claude/k171-step
 
 **A replay after a refused `REPORT` cannot renew the wait again**, so the set of renewals under a waiting head is the finite one, accepted with this count (Dec 1): at most one renewal for each body cached when the head's wait began or stored afterwards by a call admitted before it, plus one for each commit of a record.
 
-By reading, with a name-level call graph over `src/client` on `0555e1676` merged with `claude/k225-patched-image` `353a02897` (no conflict):
+By reading, with a name-level call graph over `src/client` on `0555e1676` merged with `claude/k225-patched-image` `353a02897` (no conflict), and again on `d818f305d` ([`reach.py`](../../../scripts/evidence/k171/reach.py) `d818f305d`: no root reaches `dcache_take`):
 
 - A body renews at its first acknowledged `PUT` (`dcache_body_first_put`). Only `dcache_take` clears that mark, and only when the entry holds no body.
 - `dcache_take` is reached from `write()`, from the write-back and `PUT`-pool jobs a `write()` queued, and from the append commit inside a `write()`; every `write()` takes its reservation (`fuse_write_admit`) before it stores. The flush pipe shares the `PUT` pool, but its jobs are marked `flush_put` and return after the `PUT`, without storing.
@@ -4752,4 +4752,4 @@ python3 scripts/evidence/k171/killed_holder.py $PWD 5 45                        
 
 The control removes the line `efs_fuse_plock_flush(ino, fi); /* K226: a killed ...` from `src/client/efs_fuse/ll_run.c`. The other commands are section 50's.
 
-Logs, outside Git, on the coordinator's Mac: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-merged/` (`SHA256SUMS` `36d272c1212f502f`): the `xorinox` run logs, the gate summaries and timings and the solo runs of `intel2`, the Mac checks, and the scripts that drove them. My trees on both hosts are deleted.
+Logs, outside Git, on the coordinator's Mac: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-merged/` (`SHA256SUMS` `5af0c2121e6cba50`): the `xorinox` run logs, the gate summaries and timings and the solo runs of `intel2`, the Mac checks, and the scripts that drove them. My trees on both hosts are deleted (`PRUNED.txt` lists what went).
