@@ -282,6 +282,8 @@ int main(void){
  assert(remarks==1 && releases==1 && !resolves && !commits);
  reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(1999)==EFS_ERR_BUSY && !sends && !resolves && remarks==1 && releases==1);
  reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(2000)==EFS_OK && sends==1 && commits==1);
+ /* No deadline is not "no time left". */
+ reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(0)==EFS_OK && sends==1 && commits==1);
  /* One that did not wait that long sends: its short deadline is its own. */
  reset(1,1);reply_at=1;waited_ms=999;assert(run_scoped(1999)==EFS_OK && sends==1);
  /* A publication already sent is re-sent with less than that: its outcome is

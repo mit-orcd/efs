@@ -266,18 +266,20 @@ MUTANTS = {
     'identity: a sleeper that gives up says nothing': (
         APPEND, 'if (turn.order) efs_client_opid_notify();', '(void)turn;', IDENT),
     'identity: a sleep costs an attempt': (
-        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+        APPEND, '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
-            if (!file)''', '''if (slot == -1) continue;
+            if (!file)''', '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); continue; }
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
             if (!file)''', IDENT),
     'identity: a sleep before the probe costs an attempt': (
-        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+        APPEND, '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-                int pr''', '''if (slot == -1) continue;
+                efs_client_rpc_set_deadline_ms(end);
+                int pr''', '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); continue; }
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                efs_client_rpc_set_deadline_ms(end);
                 int pr''', RESERVE),
     'identity: exhaustion is slept on': (
         APPEND, 'if (slot == -2) return -2;', '', IDENT),
@@ -437,7 +439,7 @@ MUTANTS = {
     'writeback: queued records renew no drain': (
         WB, 'efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);', '(void)0;', DRAIN),
     'writeback: running records renew no drain': (
-        WB, 'efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', '(void)0;', DRAIN),
+        WB, 'if (set && g_wb.running[i].rec)\n            efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', '(void)0;', DRAIN),
     'window: a window carries no record': (
         PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', '(void)0;', WIN),
     'window: any thread closes it': (
@@ -555,15 +557,42 @@ for path, function in (('src/client/efs_fuse/write.c', 'int efs_fuse_write'),
 
 
 # K191: the time left is judged before a reservation is sent.
-GATE = '            if (efs_client_rpc_too_late(&left)) {'
+GATE = '            if (end && left < EFS_RPC_ANSWER_MS) {'
 MUTANTS.update({
-    'K191: no floor': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;', 'return deadline && !*left_ms;', RESERVE),
+    'K191: no floor': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;', 'return deadline && !*left_ms;', LOOP),
     'K191: no deadline reads as no time': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;',
-                                           'return *left_ms < EFS_RPC_ANSWER_MS;', RESERVE),
-    'K191: only a first send is judged': (APPEND, GATE, '            if (!sent && efs_client_rpc_too_late(&left)) {', RESERVE),
+                                           'return *left_ms < EFS_RPC_ANSWER_MS;', LOOP),
+    'K191: only a first send is judged': (APPEND, GATE, '            if (!sent && end && left < EFS_RPC_ANSWER_MS) {', RESERVE),
+    'K191: no floor on a reservation': (APPEND, GATE, '            if (end && !left) {', RESERVE),
     'K191: a refusal keeps the stage': (
         APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                rc = EFS_ERR_BUSY;\n',
         '                rc = EFS_ERR_BUSY;\n', STAGE),
+})
+
+# K171 step 3: no total over a write(), fsync() or close(); each wait ends for lack of its progress.
+MAIN = 'src/client/efs_fuse/write.c'
+MUTANTS.update({
+    'step 3: a blocking write() keeps EAGAIN': (
+        MAIN, 'return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;', '(void)fi; return rc;',
+        'test_write_budget'),
+    'step 3: an O_NONBLOCK write() gets EIO': (
+        MAIN, 'return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;',
+        '(void)fi; return rc == -EAGAIN ? -EIO : rc;', 'test_write_budget'),
+    'step 3: a stop does not cancel the running drain': (
+        APPEND, '    if (g_pressure.drain)\n        efs_wait_cancel(g_pressure.drain);', '', 'test_pressure_background'),
+    'step 3: a drain begun after the stop runs on': (
+        APPEND, '            if (g_pressure.stop)\n                efs_wait_cancel(g_pressure.drain);', '',
+        'test_pressure_background'),
+    'step 3: a job behind a silent one follows nothing': (
+        WB, 'if (g_wb.running[i].rec)\n            efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);',
+        '(void)set;', WORKER),
+    'step 3: a killed call\'s job is started': (
+        WB, ' || efs_progress_cancelled(job.rec))\n            rc = EFS_ERR_BUSY;', ')\n            rc = EFS_ERR_BUSY;', WORKER),
+    'step 3: an identity wait renews nothing': (
+        APPEND, 'if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */\n                if (slot < 0) { rc = EFS_ERR_BUSY; break; }\n            }',
+        'if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */\n                if (slot < 0) { rc = EFS_ERR_BUSY; break; }\n            }', RESERVE),
+    'step 3: the reservation loop has no end of its own': (
+        APPEND, '||(end&&stats_now_ms()>=end)){', '){', RESERVE),
 })
 
 # K191: an unanswered abandon stays owed; no later reservation and no lease CLOSE
@@ -760,8 +789,8 @@ MUTANTS.update({
         APPEND, 'if (file) { append_owed_settle(file, 1); file = NULL; slot = -1; }',
         'if (file) { efs_client_append_end(slot); file = NULL; slot = -1; }', RESERVE),
     'K191: an unanswered final abandon ends its identity': (
-        APPEND, 'append_owed_settle(o, append_abandon_identity(ino, len, &q, 0));',
-        '(void)append_abandon_identity(ino, len, &q, 0); append_owed_settle(o, 1);', RESERVE),
+        APPEND, 'efs_wait_scope_leave(&cut);\n        append_owed_settle(o, answered);',
+        'efs_wait_scope_leave(&cut);\n        append_owed_settle(o, 1); (void)answered;', RESERVE),
     'K191: a refused extent is not abandoned': (APPEND, '|| too_big) && sent', ') && sent', RESERVE),
     'K191: a CLOSE is sent while owed': (
         OPEN, '    if (owner->leased && append_abandon_owed(ino))\n        return EFS_ERR_BUSY;\n', '', LEASE),

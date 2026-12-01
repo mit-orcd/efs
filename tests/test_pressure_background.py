@@ -29,7 +29,7 @@ static struct efs_progress *efs_wait_record(void) {return scoped;}
 static void efs_wait_cancel(struct efs_progress *r) {pthread_mutex_lock(&mu);r->cancelled=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);}
 static int efs_buf_should_drain(void) {pthread_mutex_lock(&mu);int p=pressure;pthread_mutex_unlock(&mu);return p;}
 static efs_ino_t efs_dcache_pressure_ino(efs_ino_t after) {return after<42?42:skip_first&&after<43?43:0;}
-static void efs_buf_drain_enter(void) {entered++;}
+static void efs_buf_drain_enter(void);
 static void efs_buf_drain_leave(void) {entered--;}
 static void efs_rdcache_trim(void) {}
 static void efs_dcache_trim_metadata(void) {}
@@ -44,6 +44,9 @@ pthread_mutex_unlock(&mu);return rc;
 }
 '''+s[a:b]+r'''
 static void wait_calls(int n) {pthread_mutex_lock(&mu);while(calls<n)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
+static int stop_in_enter; /* the stop arrives before the drain has published its record */
+static void efs_buf_drain_enter(void) {entered++;if(stop_in_enter){pthread_mutex_lock(&g_pressure.mu);g_pressure.stop=1;pthread_mutex_unlock(&g_pressure.mu);}}
+static void wait_completed(int n) {pthread_mutex_lock(&mu);while(completed<n)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
 static void complete(int n,int rc) {pthread_mutex_lock(&mu);result=rc;pressure=0;release_call=n;pthread_cond_broadcast(&cv);while(completed<n)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
 int main(void) {
 assert(fuse_pressure_kick());wait_calls(1);
@@ -60,6 +63,10 @@ pthread_mutex_lock(&g_pressure.mu);g_pressure.stop=g_pressure.pending=0;pthread_
 pthread_mutex_lock(&mu);pressure=1;owned=1;pthread_mutex_unlock(&mu);
 assert(fuse_pressure_kick());wait_calls(3);
 fuse_pressure_stop();assert(!entered && owned && completed==3 && peak==1 && !g_pressure.drain);
+/* ... and a stop that comes before the drain has published its record cancels it too: it ends by itself. */
+pthread_mutex_lock(&g_pressure.mu);g_pressure.stop=g_pressure.pending=0;pthread_mutex_unlock(&g_pressure.mu);
+skip_first=0;stop_in_enter=1;assert(fuse_pressure_kick());wait_completed(4);
+fuse_pressure_stop();assert(!entered && owned && peak==1);
 puts("background pressure: bounded wakeup, no concurrent drains, failure retention/retry, shutdown join PASS");
 }
 '''

@@ -81,6 +81,7 @@ static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_wait,unit_rc;static unsigned pub_waits,unit_waits;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static unsigned rpc_takes; /* how long a reservation's answer takes */
+static unsigned probe_takes; /* and a probe's */
 /* K171: the reservation loop's wait on this clock (in a scope B after its latest move, clipped by the thread deadline;
  * the expiry rules are test_k171_progress.py's), and what it hands to the reservation's RPC and to the last abandon. */
 static uint64_t rsv_deadline,cut_end;
@@ -209,7 +210,7 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
 static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q) {
  (void)export;(void)ino;(void)len;assert(q->id.seq==42 && inflight==1 && !wired && !file_held);
  if(rpc_expires)now=deadline;
- probes++;last_foreign=0;
+ probes++;now+=probe_takes;last_foreign=0;
  if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  return probe_rc;
 }
@@ -263,7 +264,7 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
 }
 '''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+sent_decls()+fn('append_publication_wait')+fn('append_identity_take')+too_late()+fn('append_release_sent')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
- now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=0;
+ now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=probe_takes=0;
  cancelled=cancel_in_rpc=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  fake_scope=fake_stall=0;rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
@@ -376,6 +377,10 @@ int main(void) {
  assert(stripe_free_at_query && deadline_at_query==now+1000 && deadline==0);free_stripe();
  reset();deadline=0;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && probes>=300 && probes<=400 && begins==ends && !inflight);free_stripe();
+ /* K171: in a scope a refusal renews nothing. Probes that never reach a send still end B after the write() last
+  * moved: here after one B of them, not after 400. */
+ reset();fake_scope=1;deadline=0;foreign_calls=1;probe_foreign=100000;probe_takes=1000;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && probes>=20 && probes<=31 && begins==ends && !inflight);free_stripe();
  /* The budget ends while probing: no final abandon, nothing left to end. */
  reset();deadline=2050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && abandons==1 && begins==ends && !inflight && holder_asks==1);free_stripe();
