@@ -130,6 +130,22 @@ static void full(void) {
     memset(g_wb.q,0,sizeof(g_wb.q));
     g_wb.head=g_wb.tail=0; g_wb.count=EFS_WB_DEPTH; g_wb.queued_bytes=0; deadline=0;
 }
+/* K171: a cancelled operation puts nothing in the queue, room or not. */
+static void *killed_produce(void *arg) {
+    struct producer *p=arg;
+    struct efs_wait_scope s; efs_wait_scope_enter(&s,0);
+    efs_wait_cancel(efs_wait_record());
+    p->rc=efs_wb_enqueue_owned(p->ino,0,1,malloc(1),NULL,0);
+    efs_wait_scope_leave(&s);
+    __atomic_store_n(&p->done,1,__ATOMIC_RELEASE);
+    return NULL;
+}
+static int queued_now(void) {
+    pthread_mutex_lock(&g_wb.mu);
+    int n=g_wb.count;
+    pthread_mutex_unlock(&g_wb.mu);
+    return n;
+}
 static void scoped_cases(void) {
     __atomic_store_n(&fake_now,1000000,__ATOMIC_RELEASE);
     /* Nothing moves: given up B after the start, no sooner. */
@@ -189,6 +205,12 @@ static void scoped_cases(void) {
     assert(a.rc==EFS_ERR_IO && b.rc==EFS_ERR_IO && !g_wb.count);
     g_wb.ready=1;
     assert(!g_wb.room.head && !g_wb.room.tail);
+    full(); g_wb.count=0;
+    static struct producer k={.ino=9};
+    assert(!pthread_create(&k.t,NULL,killed_produce,&k));
+    UNTIL(__atomic_load_n(&k.done,__ATOMIC_ACQUIRE) || queued_now());
+    assert(__atomic_load_n(&k.done,__ATOMIC_ACQUIRE) && !queued_now());
+    assert(!pthread_join(k.t,NULL) && k.rc==EFS_ERR_BUSY);
 }
 static void *worker(void *arg) {
     (void)arg;

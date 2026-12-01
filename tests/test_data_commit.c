@@ -435,6 +435,45 @@ static void test_history_table(void)
 }
 
 #ifdef EFS_K171_SLOW_MEMBER
+/* An fsync whose operation can be cancelled: rec is its record. */
+struct killed_fsync { pthread_t t; struct efs_progress *rec; int rc, done; };
+static void *do_killed_fsync(void *arg)
+{
+    struct killed_fsync *f = arg;
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    __atomic_store_n(&f->rec, scope.rec, __ATOMIC_RELEASE);
+    f->rc = efs_client_data_commit(983);
+    efs_wait_scope_leave(&scope);
+    __atomic_store_n(&f->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+/* A cancel (K171: a killed process) with one COMMIT still running: the proof
+ * does not start, so a healthy fragment is not marked and no ticket is closed.
+ * The thread is still joined, and the obligation is the next fsync's. */
+static void test_cancelled_proof(void)
+{
+    struct killed_fsync f = {0};
+    heal(); assert(!live());
+    assert(put(983, 0, 1, 2, 3, 7) == EFS_OK);
+    int closed = __atomic_load_n(&terminal_calls, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&hold[3], 1, __ATOMIC_RELEASE); reset();
+    assert(!pthread_create(&f.t, NULL, do_killed_fsync, &f));
+    while (!__atomic_load_n(&commits[3], __ATOMIC_ACQUIRE)) usleep(1000);
+    usleep(4 * EFS_WAIT_B_MS * 1000); /* the other two have answered */
+    efs_wait_cancel(__atomic_load_n(&f.rec, __ATOMIC_ACQUIRE));
+    usleep(4 * EFS_WAIT_B_MS * 1000);
+    assert(!__atomic_load_n(&f.done, __ATOMIC_ACQUIRE)); /* the stack job is still running */
+    assert(!__atomic_load_n(&marks, __ATOMIC_ACQUIRE));
+    __atomic_store_n(&hold[3], 0, __ATOMIC_RELEASE);
+    assert(!pthread_join(f.t, NULL));
+    assert(f.rc == EFS_ERR_BUSY && !marks && live() == 1);
+    assert(__atomic_load_n(&terminal_calls, __ATOMIC_ACQUIRE) == closed);
+    heal(); reset();
+    assert(efs_client_data_commit(983) == EFS_OK && !marks && !live());
+    puts("K171 cancelled proof: no mark and no ticket close with a COMMIT still running; the next fsync proves it PASS");
+}
+
 /* K171: a member that is slow, not stuck. test_k171_commit_wait.py builds this
  * with a small EFS_WAIT_B_MS, so "B passed" comes long before the proof's
  * reserve. A third COMMIT that answers after B is waited for and nothing is
@@ -482,6 +521,7 @@ int main(int argc, char **argv)
 #ifdef EFS_K171_SLOW_MEMBER
     for (int i = 1; i < NN; i++) epochs[i] = 101;
     test_slow_member();
+    test_cancelled_proof();
     return 0;
 #endif
     assert(argc == 1 || (argc == 2 &&
