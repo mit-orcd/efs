@@ -4,7 +4,9 @@ Row [K190](../k/K190.md) (blocks alpha), piece A of the [design](k190-piece3-des
 what was run. Not run: a gate, TSan, a live reproduction of the fixed interleaving, more than 3 members.** K190 stays
 open.
 
-Tested commit `5b4f64943` (code and unit test) on devel `73b759e8a`.
+Tested commit `5b4f64943` (code and unit test) on devel `73b759e8a`. The branch then merged devel `f6776ed5b` (no change
+under `src` or `include`); on that head only the unit test, `make docs-check` and `test_make_test_recipe` were run again,
+on the Mac.
 
 ## What changes for a program
 
@@ -33,8 +35,12 @@ re-sent `REPORT` has to carry the same ones whatever the size is by then).
   belong, until they apply. This is the set, piece D.
 - **A multi-chunk rewrite inside the old size** published as a unit still claims the new size.
 - A one-chunk record that starts inside the old size and ends past it counts as past it.
+- The design's first look at the record lanes only was not built: all active lanes are read at once.
 - The size is read from the serving member's own copy. Where that is low (a lagging or absent metadata group) fewer
   claims are lowered, never more. Not exercised: all runs had 3 members, each holding every group.
+
+**Cost by reading:** for each file with two or more records in a `REPORT` (at most 4,096 of 8,192 records), the append
+state, the inode row and one read per active lane (at most 64), all local. The many-file drain was not measured.
 
 ## Environment
 
@@ -58,7 +64,7 @@ Both builds gave the same 4 compiler warnings.
 | `test_meta_apply`, `test_pub_stage`, `test_k211_pin_claim` | PASS |
 | 30 Python harnesses over `REPORT`, publication, transaction and append code, with IP sockets refused | 29 PASS; `test_k152_double_stale` needs sockets and passed in the live run |
 | Live: `k190_size_past_refused` (12 cases), `k190_swept_base_live`, `k152_double_stale`, `k209_late_prepare`, `pub_unit_forward_abort`, `k43_coordinator_kill`, `k211_append_beside`, `k207_otrunc_writer` | 8 of 8 PASS |
-| Does the rule fire live | yes: 22 claims lowered in one run of `shared inside-single inside-units` (PASS); 0 in 3 runs of the sequential stream below |
+| Does the rule fire live | yes: 22 claims lowered in one run of `shared inside-single inside-units` (PASS), all cases with the member's refusal fault on; 0 in 3 runs of the sequential stream below |
 | `make docs-check`, `test_code_graph`, `test_make_test_recipe` (no new budgets row; 1676 s of 1750) | PASS |
 
 There is no live case for the table at the top: no fault hook holds one record's apply back while another's runs. On
@@ -76,6 +82,10 @@ devel the unit test does not compile (the function is new); its evidence against
 | median of the other runs, MiB/s | 177.6 | 180.4 |
 | rounds 1 to 6: median; slow runs | 177.2; 2 | 141.1; 5 |
 | rounds 7 to 18: median; slow runs | 167.1; 6 | 167.1; 6 |
+
+This commit over devel: **0.80** by the design's yardstick on rounds 1 to 6, 1.00 on rounds 7 to 18, 0.91 over all 18
+medians, 0.97 over the means, 1.02 on the runs without a slow call. A 6-round median on this host cannot judge a 0.95
+target while that call occurs.
 
 In all 13 slow runs whose logs were kept (rounds 7 to 18 and one probe run) the slow call is the **first** `fsync()`,
 807 to 1628 ms in `flush_ms`, the mount's data upload, with `report_ms=0`; the change is in the member's `REPORT`
