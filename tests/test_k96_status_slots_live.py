@@ -66,8 +66,7 @@ try:
     print(f'K96 STATUS slots apart from proof slots: {ROUNDS} rounds x {PAR} writers, '
           f'no BUSY stall: PASS ({time.time() - t0:.1f} s)')
 finally:
-    # Stop the three at once: one after another, a later member's shutdown also waits on the ones already gone.
-    c.expected.update(c.procs)
+    # Signal all three before waiting for any, so that their shutdowns overlap instead of adding up.
     for p in c.procs.values():
         p.send_signal(signal.SIGTERM)
     c.stop_all()
