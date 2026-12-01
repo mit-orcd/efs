@@ -2199,7 +2199,7 @@
     "tests/test_k33_growth.py": 7,
     "tests/test_k33_interrupt.py": 7,
     "tests/test_k33_join_retry.py": 3,
-    "tests/test_k33_log_generations.py": 17,
+    "tests/test_k33_log_generations.py": 18,
     "tests/test_k33_payload.py": 12,
     "tests/test_k33_seed_loss.py": 6,
     "tests/test_k33_setup.py": 12,
@@ -4343,7 +4343,7 @@
     "tests/harness_build.py": "c05b7c0f97ca767d3709e179f8270e961c049b41a4b0cd82bf492852836e96f8",
     "tests/k120_flock_resend.c": "5433698a67d8edba2f5fd34aec3158cc7ded0d3940591652df929844b3251737",
     "tests/k171_wait_stubs.h": "f6b6db2222ea33a01f99102487e40ce36cde93d6ee6940d4c398fb61f7dc6eec",
-    "tests/k33_daemons.py": "22a30b1e5b18fccc66830871d62e83cc418335ff8c03946984c548ef4da217f1",
+    "tests/k33_daemons.py": "4194b8ee9a808c4ca88532149340c70c2350363764bce28eab7205f2952e2075",
     "tests/k37_events.py": "6be9379f663470bc08d060bf5489130fc118549464ae9e18501cae4973eee119",
     "tests/leak_check.sh": "f6f34c2db655d5a8ccea505281615f800090c4a8437aa85c47e16b7a33646add",
     "tests/linehooks.py": "6911dcb1ba546dc4862b8cf09adc233b9e7c76db6b20b69d15870c0031797a4f",
@@ -5012,7 +5012,7 @@
     "tests/test_k33_growth.py": "e3fe498f355ee578a218e59f72445f4c54e40018be2d1d39367250ee33bcbd51",
     "tests/test_k33_interrupt.py": "92c4513d9c09a0714e4752977c74f08fb7c0e11e17d9bcf1578c2b792e7fca71",
     "tests/test_k33_join_retry.py": "1176047742e43fc90d89888f258cb646ef6dbba4f456000d1f73b459d8d170f0",
-    "tests/test_k33_log_generations.py": "dd5ebf1a1f0fb80b7803eb512d944aaa03f467f4f5f0fd251f29a5b6bc3eb86e",
+    "tests/test_k33_log_generations.py": "9125e608c0ad3f460f4811d8ff4497d71ce9f9a46318d2ed81ee9ed9a1ab294c",
     "tests/test_k33_payload.py": "a6be023dc382c925a090c0e702c7b55e5c65f16547b7f8647e2283bb12d43436",
     "tests/test_k33_seed_loss.py": "95b45cafd338dbe432cbc587b045c26a077ca8588f5a4f0022f647bbaea26eb4",
     "tests/test_k33_setup.py": "120b7027a2df9076c3bf06ec51ffee82a1f5f891603360f4aec918d69eb19807",
@@ -5568,5 +5568,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "6b0a5da1dab9a3ddedd532bec55df40769520fe3"
+  "source_commit": "02e7d45762326730ece46b5a85deda2dceb9b4c2"
 }
