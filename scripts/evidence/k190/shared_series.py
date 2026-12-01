@@ -8,7 +8,8 @@ shared_series.py VARIANT SECONDS OUT.json    run from a built tree (it uses that
   hot      writer 0 owns the lower half of each of the 16 chunks; five others rewrite their own parts of chunk 0's
            upper half, fsync() after every write: writer 0's flushes lose chunk 0 and hold 7 chunks above it.
 
-OUT.json holds every fsync()/close() as [writer, errno, seconds]. One summary line on stdout. The read-back is a fresh
+OUT.json holds every fsync()/close() as [writer, errno, seconds, what]; with K190_SERIES_SLOW=S a run whose longest
+call took over S seconds also leaves the mounts' and the members' logs beside it. One summary line on stdout. The read-back is a fresh
 mount: each region holds its owner's last write (overlap: the common region of a chunk holds one writer's last write).
 No fault is injected. Exit 1 on any errno, a writer that did not finish or a wrong read-back.
 """
@@ -130,6 +131,10 @@ def main():
             'size': size, 'want': want, 'wrong': len(wrong)}
         out.write_text(json.dumps({'summary': summary, 'errors': errors, 'wrong': wrong[:50], 'calls': calls}))
         print('SERIES ' + json.dumps(summary), flush=True)
+        slow = os.environ.get('K190_SERIES_SLOW')
+        if slow and summary['longest_call'] > float(slow):  # keep what the run said
+            out.with_suffix('.mounts.log').write_text(text)
+            out.with_suffix('.members.log').write_text(logs)
         for e in errors[:5]:
             print(e)
         bad = errors or hung or wrong or size != want
