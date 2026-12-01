@@ -117,7 +117,7 @@ K36, addition, which also corrects "until both members have finished":
 
 ## Reproduce
 
-Needs Linux with FUSE, a built tree and, for the largest size, about 200 GB free under `TMPDIR`.
+Script: `scripts/evidence/two-restart/window.py` (beside `restart.py`, which it imports). Needs Linux with FUSE, a built tree and, for the largest size, about 200 GB free under `TMPDIR`.
 
 ```
 cd scripts/evidence/two-restart
