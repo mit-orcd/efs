@@ -183,6 +183,27 @@ make test
   SHA-256 `bfb1b8a92ef8facc64c52648485148de40a6e46fdddd928130c2fb40bc152b6a`, `mac-k225-scratch.tar.gz`
   `566c6d30635c1f316ef9a8e1e900a18ed3210c37f2f29c1ca4089c9c3855bf46`.
 
+## Since which wave
+
+One run each of [rewrite_patch.py](../../../scripts/evidence/k225/rewrite_patch.py) (six cases, three rounds, 18 file
+images) on wave 89 (`8e639ae86`, which merged the [K130](../k/K130.md) fix, a K106 round and a devel branch) and on the
+head before it (`48edba31a`), fcstor004, through
+[old_tree_ports.py](../../../scripts/evidence/k225/old_tree_ports.py). SHA-256 prefixes of `efsd`, `efs-fuse`,
+`tests/faults/efsd`, `efs-mgmt`: before `1158e0fae7ca` `a454547ccc93` `4ec8215e0ce7` `a527b84436a0`; wave 89
+`63688993d006` `3123cebc5e93` `7870e90e2ca8` `468476e82601`.
+
+| build | wrong images of 18 | what the calls returned |
+|---|---|---|
+| `48edba31a` | 15 | 14: `fsync()` and `close()` -1 `EIO`, `read()` on the writer's mount -1 `EIO`, the other mount reads only what earlier calls stored. 1 (`peer-span`, round 1): every call 0 and `B`x4096 `A`x4096 `D`x4096 `A`x118784 on both mounts |
+| `8e639ae86` | 9 | every call 0: `span-whole-patch`, `newfile`, `peer-span`, 3 of 3 rounds each; the three controls right |
+
+For the writer's own small write before the whole `write()` (`span-whole-patch`, `newfile`) the loss became silent with
+wave 89: before it the application was told (`EIO`). With a second mount's small write the silent form was already seen
+once in three rounds before wave 89. Which of the three merges of wave 89 changes it was not separated, and the silent
+round on the older head was not traced. The first run on `48edba31a` stopped at the script's first failing `read()`; the
+script now reports it, and the table is from the second run. Raw logs: `fcstor004-wave89.tar.gz` beside the others,
+SHA-256 `0c53de750d8b957c8b80d3387589d76e50eff28a71c0b46ae14e50520faa6419`.
+
 ## Not closed
 
 By reading unless a run is named.
