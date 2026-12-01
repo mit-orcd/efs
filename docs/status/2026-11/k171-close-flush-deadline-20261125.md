@@ -4582,7 +4582,7 @@ The ruling's condition (a killed process's record locks are released before or w
 
 ### Cache room: the bound
 
-At most one renewal per cached body (its first acknowledged `PUT`) plus one per commit that returns a body's room. A body that failed its `REPORT`, is dirtied again and uploaded again renews nothing. Calls admitted before a head waits, and write-back jobs they queued, can still add bodies while it waits (they allocate without a reservation); no new reservation is granted then, so that set is finite. Unit cases show each claim with a mutant of the code; they were not run against `980a7c1c2` or `b037ff4b0` themselves.
+At most one renewal per cached body (its first acknowledged `PUT`) plus one per commit that returns a body's room. A body that failed its `REPORT`, is dirtied again and uploaded again renews nothing. Calls admitted before a head waits, and write-back jobs they queued, can still add bodies while it waits (they allocate without a reservation); no new reservation is granted then, so that set is finite. The ruling asked to close this if it could be; it is not closed. Not traced: whether a replay after a refused `REPORT` can empty a cached entry and store the body again, which would renew once more. Unit cases show each claim with a mutant of the code; they were not run against `980a7c1c2` or `b037ff4b0` themselves.
 
 ### `chmod()` and `utimens()` on a silent cluster
 
@@ -4625,7 +4625,7 @@ At most one renewal per cached body (its first acknowledged `PUT`) plus one per 
 | Gone | 71.06, 71.03 s | 70.84, 70.88 s |
 | Files not visible 130 s after the kill | **2 of 40, both runs** | **11 of 40, both runs** |
 
-In the head's second run (files 0 to 10 left) the mount log shows why: about 30 s after the kill the eight flushes behind early replies (files 0 to 7) and the ninth file's waiting `FLUSH` fail together; the exit goes on, one more file goes behind and the next waits, and both fail about 60 s after the kill; the rest succeed once the members answer. So **on a silent cluster each 30 s fails up to nine files where devel fails one** (devel's second run: file 0 fails about 30 s after the kill, file 1 about 60 s after it). The failed files' bytes stay dirty on the mount, and `fsync()` on it published each file that was tried (the first four).
+In the head's second run (files 0 to 10 left) the mount log shows why: about 30 s after the kill the eight flushes behind early replies (files 0 to 7) and the ninth file's waiting `FLUSH` fail together; the exit goes on, one more file goes behind and the next waits, and both fail about 60 s after the kill; the rest succeed once the members answer. Only two failed then because, by the order of the log lines, one place behind was free when the ninth file's wait ended and the other seven freed about 0.1 s later. So **on a silent cluster each 30 s fails up to nine files where devel fails one**: nine in the first 30 s here and one to nine in the second, by which flush ends first (10 to 18 files for this silence; 11 measured, both runs) (devel's second run: file 0 fails about 30 s after the kill, file 1 about 60 s after it). The failed files' bytes stay dirty on the mount, and `fsync()` on it published each file that was tried (the first four).
 
 **So the ruling's check, that bytes written before the kill reach the store once the cluster answers, holds for a silence shorter than the flush's 30 s and not for a longer one, on devel and on this head: past it nothing on the mount retries by itself.**
 
