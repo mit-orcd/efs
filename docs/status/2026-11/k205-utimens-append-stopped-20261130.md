@@ -182,8 +182,9 @@ lines count from 0.
 
 The version line of all three builds carries the first build's time (incremental builds).
 
-In all 9, a second `REPORT_PUBLISH` of the same PUT ticket had been appended by group 2's new leader (member 2 or 4)
-and had applied with 0 **before** the release.
+In all 9, a second `REPORT_PUBLISH` (PUT ticket sequence 73, the file's report) had been appended by group 2's new
+leader (member 2 or 4) and had applied with 0 **before** the release. That the held copy carried the same ticket is
+shown by its bytes or its own ticket line in 6 of the 9; in at-once runs 2 and 3 and `follower` run 1 it was not logged.
 
 | Order, runs | The held copy on member 3 | Applied |
 |---|---|---|
@@ -197,8 +198,9 @@ and had applied with 0 **before** the release.
 * The `STALE` apply: by reading, `apply_report_publish_cmd` (`raft_host.c:3501`) checks each record's session without
   writing, and `publish_ticketed` (`publish.c:768`) returns `STALE` for a ticket that is neither admitted nor published
   before it writes. "Published nothing" rests on that, the verdict and the read-back; no row digest was compared.
-* The bytes were compared in one run: both 239 bytes, differing only inside the record's `now` stamp (the second is
-  29.996 s later). Elsewhere only the two checksums were seen to differ.
+* Bytes: in 5 of the 9 and in the extra run both copies were logged, each pair 239 bytes differing only inside the
+  record's `now` stamp (the second 29.99 to 30.00 s later). In the other 4, member 2 appended the second report itself and
+  its bytes were not logged.
 
 For a second copy sent by the server (identical bytes), **by reading, not forced**: if the resend applies first, the
 held copy is refused, discarded, answered 0 with no change while the ticket is published (`publish.c:780`), or `STALE`
@@ -218,7 +220,8 @@ sh scripts/evidence/k205/run_report_copy.sh "$PWD" /tmp/k205-report 18700-18799 
 ```
 
 Every run prints `RUN ... rc=1` (the case fails on the `EIO`); the series ends with `REPORT-COPY-DONE`, and each run's
-`LISTENERS-END` was 0. Not run: RDMA; a held report under a plain `write()`. intel1 was left with no process, listener,
+`LISTENERS-END` was 0. (This commit's `trace_forward.py` needs the recovery loop of `042fdb605`; for the older tree of
+"Reproduce" above take the script from `b2f361658`, which applies to `e0d74a62a`.) Not run: RDMA; a held report under a plain `write()`. intel1 was left with no process, listener,
 mount or run tree. Raw logs (not in Git): `/Users/mike/efs-artifacts/k205-20261129/report-copy/`
 `intel1-report-copy-042fdb605-logs.tar.gz`, SHA-256
 `a7f277817a98019ece57227661a589f9e1017c10f5c75e8951ae110db621752a`.
@@ -230,14 +233,15 @@ be refused by the rule used for `utimens()`: the lane row's sequence number must
 
 * Today it does not rise. The append sets and clears the lane's append bar (capture `append.c:872`, its check at
   apply `:967`, `:669`, `:1184`, `:1307`, `:1445`) and leaves the sequence alone; only an epoch adoption in the same
-  image raises it (`rows.c:171`).
+  image raises it (`rows.c:173`).
 * So a lane row can return to the captured bytes: a present row with no bar, bar set by the reservation, then cleared
   when the append ends with none of its bytes in that lane and no other change. A late copy that compares the whole row
   would match. A row that did not exist is not removed again. Not forced.
 * For a lane of the group that does not hold the inode, the rule would refuse today's image even the first time
   (`lanes.c:710`).
 
-Readers: every `unpack_lane()` call in `src/` outside `src/sim` (31), plus the uses of the numbers they pass on. An
+Readers: every `unpack_lane()` call in the `.c` files of `src/` (31, none in `src/sim`; the one header line is the
+declaration), plus the uses of the numbers they pass on. An
 extra increment keeps every **order** comparison true: the late-image check and its stamps (`publish.c:167`,
 `:199`-`:214`, `:519`, `:710`, `put_ticket.c:386`, `pack.c:192`, `src/server/packer.c:367`, `chunk.c:483`) and
 `lanes.c:710`. A number already written into a span or pack-candidate row (`publish.c:501`; compared at `:466`, `:469`,
