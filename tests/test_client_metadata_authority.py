@@ -7,7 +7,7 @@ permission path. A SOURCE file argument makes the same assertions a base control
 from pathlib import Path
 import argparse, os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
-ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--source',type=Path,default=root/'src/client/ops.c');ap.add_argument('--case',choices=('overlay','mutations','unlink','all'),default='all');args=ap.parse_args()
+ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--source',type=Path,default=root/'src/client/ops.c');ap.add_argument('--case',choices=('overlay','mutations','unlink','setid','all'),default='all');args=ap.parse_args()
 s=args.source.read_text()
 def fn(signature):
     start=s.index(signature)
@@ -41,14 +41,21 @@ int efs_client_stat_local(efs_ino_t ino,struct efs_inode *out);
 int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *out);
 void efs_client_adopt_lookup(const struct efs_inode *in,struct efs_inode *out);
 static int mutations;
-static int setattr_rpc_dual_apply(efs_ino_t ino,uint32_t mask,uint32_t mode,uid_t uid,gid_t gid,uint64_t size,uint64_t mt,uint32_t mn,uint64_t at,uint32_t an){(void)ino;(void)mask;(void)mode;(void)uid;(void)gid;(void)size;(void)mt;(void)mn;(void)at;(void)an;mutations++;return EFS_OK;}
+/* The local table's setters, for the production setattr_rpc_dual_apply. */
+int efs_export_set_mode(struct efs_export *e,efs_ino_t ino,uint32_t mode){(void)e;(void)ino;staged.mode=(staged.mode&S_IFMT)|(mode&~(uint32_t)S_IFMT);return 0;}
+int efs_export_set_owner(struct efs_export *e,efs_ino_t ino,uid_t u,gid_t g){(void)e;(void)ino;(void)u;(void)g;return 0;}
+int efs_export_set_mtime_ns(struct efs_export *e,efs_ino_t ino,uint64_t t,uint32_t n){(void)e;(void)ino;staged.mtime=t;staged.mtime_nsec=n;return 0;}
+int efs_export_set_atime(struct efs_export *e,efs_ino_t ino,uint64_t t,uint32_t n){(void)e;(void)ino;staged.atime=t;staged.atime_nsec=n;return 0;}
+static void efs_client_mtime_pin(efs_ino_t ino){(void)ino;}
+/* A mode another reply brings into the held row while a SETATTR is out. */
+static uint32_t in_flight;
 static int efs_client_report_dirty_ino(efs_ino_t ino,int sync){(void)ino;(void)sync;return EFS_OK;}
 static void now_ns(uint64_t *sec,uint32_t *ns){*sec=100;*ns=0;}
 static uint32_t data_chunk_size(void){return 131072;}
 void efs_export_drop_chunks_from(struct efs_export *e,efs_ino_t ino,uint32_t ci){(void)e;(void)ino;(void)ci;}
 static void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 static void efs_dcache_drop_if_clean(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
-static int efs_client_rpc_setattr(unsigned ex,efs_ino_t ino,uint32_t mask,uint32_t mode,uid_t uid,gid_t gid,uint64_t size,uint64_t mt,uint32_t mn,uint64_t at,uint32_t an,const uint64_t *expect,struct efs_inode *out){(void)expect;(void)ex;(void)ino;(void)mask;(void)mode;(void)uid;(void)gid;(void)size;(void)mt;(void)mn;(void)at;(void)an;mutations++;*out=reply;return EFS_OK;}
+static int efs_client_rpc_setattr(unsigned ex,efs_ino_t ino,uint32_t mask,uint32_t mode,uid_t uid,gid_t gid,uint64_t size,uint64_t mt,uint32_t mn,uint64_t at,uint32_t an,const uint64_t *expect,struct efs_inode *out){(void)expect;(void)ex;(void)ino;(void)mask;(void)mode;(void)uid;(void)gid;(void)size;(void)mt;(void)mn;(void)at;(void)an;mutations++;staged.mode|=in_flight;*out=reply;return EFS_OK;}
 static int efs_client_victim_known(efs_ino_t i,int r,struct efs_victim *v){(void)i;(void)r;(void)v;return 0;}
 static int efs_client_victim_lookup(efs_ino_t p,const char *n,struct efs_victim *v){(void)p;(void)n;memset(v,0,sizeof(*v));return 0;}
 static int efs_client_rpc_unlink(unsigned ex,efs_ino_t p,const char *name,bool directory,const struct efs_victim *vic){(void)vic;(void)ex;(void)p;(void)name;(void)directory;mutations++;return rpc_rc;}
@@ -63,9 +70,9 @@ int efs_export_foreach_child(struct efs_export *e,efs_ino_t p,efs_child_cb cb,vo
 static int kept_ghost;
 int efs_export_unlink_name_ex(struct efs_export *e,efs_ino_t p,const char *name,int keep){(void)e;(void)p;(void)name;kept_ghost=keep;return EFS_OK;}
 int efs_export_nlink_dec_ex(struct efs_export *e,efs_ino_t ino,struct efs_inode *out,int keep){(void)e;(void)ino;(void)out;(void)keep;return EFS_OK;}
-'''+fn('int efs_client_unlink(')+(fn('static int local_inode(') if 'static int local_inode(' in s else '')+fn('int efs_client_chmod(')+fn('int efs_client_chown(')+fn('int efs_client_truncate(')+fn('static void adopt_rpc_inode(')+(fn('static int inode_mtime_older(') if 'static int inode_mtime_older(' in s else '')+fn('static void overlay_local_size(')+fn('void efs_client_adopt_lookup(')+fn('int efs_client_stat_local(')+fn('int efs_client_stat_open(')+fn('int efs_client_stat_refresh(')+r'''
+'''+fn('int efs_client_unlink(')+(fn('static int local_inode(') if 'static int local_inode(' in s else '')+fn('static int setattr_rpc_dual_apply(')+fn('int efs_client_chmod(')+fn('int efs_client_chown(')+fn('int efs_client_truncate(')+fn('static void adopt_rpc_inode(')+(fn('static int inode_mtime_older(') if 'static int inode_mtime_older(' in s else '')+fn('static void overlay_local_size(')+fn('void efs_client_adopt_lookup(')+fn('int efs_client_stat_local(')+fn('int efs_client_stat_open(')+fn('int efs_client_stat_refresh(')+r'''
 static void reset(void){
- present=1;dirty=1;pinned=0;rpc_rc=pulls=drops=calls=race_after_miss=0;
+ present=1;dirty=1;pinned=0;rpc_rc=pulls=drops=calls=race_after_miss=0;in_flight=0;
  staged=(struct efs_inode){.ino=42,.parent=1,.mode=S_IFREG|0777,.uid=11,.gid=12,.size=8192,.mtime=10,.nlink=1,.content_epoch=1};strcpy(staged.name,"old");
  reply=staged;reply.parent=2;strcpy(reply.name,"renamed");reply.mode=S_IFREG|0000;reply.uid=21;reply.gid=22;reply.nlink=2;reply.ctime=20;reply.ctime_nsec=8;reply.atime=30;reply.content_epoch=2;reply.size=0;reply.mtime=9;
 }
@@ -75,7 +82,35 @@ static void authority(const struct efs_inode *out){
  assert(out->content_epoch==reply.content_epoch && out->ctime==reply.ctime && out->ctime_nsec==reply.ctime_nsec);
  assert(out->atime==reply.atime);
 }
+/* K220: write() asks no permission question when the held row shows no set-ID bit. A bit any reply shows goes into
+ * the held row; no reply takes it out; this mount's own chmod does. */
+static void plain(uint32_t held,uint32_t answered){reset();staged.mode=S_IFREG|held;reply=staged;reply.mode=S_IFREG|answered;}
+static void setid(void){struct efs_inode out;
+ for(int d=0;d<2;d++)for(uint32_t bit=S_ISGID;bit<=S_ISUID;bit<<=1){
+  plain(0755,0755|bit);dirty=d;efs_client_adopt_lookup(&reply,&out);assert(staged.mode==(S_IFREG|0755|bit) && out.mode==reply.mode);
+  /* an older reply, then one that differs in the link count as well */
+  reply.mode=S_IFREG|0755;efs_client_adopt_lookup(&reply,&out);assert((staged.mode&bit) && out.mode==(S_IFREG|0755));
+  reply.nlink++;reply.size=0;reply.mtime=11;efs_client_adopt_lookup(&reply,&out);assert(staged.mode&bit);
+  /* fstat on the writer: with unpublished data the reply is not adopted, the bit still is */
+  plain(0755,0755|bit);dirty=d;assert(!efs_client_stat_open(42,&out));assert((staged.mode&bit) && out.mode==reply.mode);
+  reply.mode=S_IFREG|0755;reply.nlink++;assert(!efs_client_stat_open(42,&out));assert(staged.mode&bit);
+ }
+ plain(0755,04755);rpc_rc=EFS_ERR_NET;assert(!efs_client_stat_open(42,&out));assert(staged.mode==(S_IFREG|0755));
+ plain(0755,04755);rpc_rc=EFS_ERR_NOT_FOUND;assert(!efs_client_stat_open(42,&out));assert(staged.mode==(S_IFREG|0755));
+ /* utimens and truncate replies older than a held bit */
+ plain(04755,0755);assert(!setattr_rpc_dual_apply(42,EFS_SETATTR_MTIME,0,0,0,0,50,0,0,0));assert(staged.mode&S_ISUID);
+ plain(04755,0755);assert(!efs_client_truncate(42,0));assert(staged.mode&S_ISUID);
+ /* this mount's own chmod removes the bit; one that arrived while it was out stays */
+ plain(04755,0755);assert(!efs_client_chmod(42,0755));assert(staged.mode==(S_IFREG|0755));
+ plain(0755,0755);in_flight=S_ISUID;assert(!efs_client_chmod(42,0700));assert(staged.mode==(S_IFREG|04700));
+ plain(0755,0755);assert(!efs_client_chmod(42,04711));assert(staged.mode==(S_IFREG|04711));
+ /* the same inode number answered for another file (new FileID): its bit goes in like any other */
+ plain(0755,04755);reply.generation=staged.generation+1;efs_client_adopt_lookup(&reply,&out);assert(staged.mode==(S_IFREG|04755));
+ puts("K220 held set-ID bits: taken from any reply, removed only by this mount's chmod PASS");
+}
 int main(int argc,char **argv){struct efs_inode out;assert(argc==2);
+ if(!strcmp(argv[1],"setid") || !strcmp(argv[1],"all"))setid();
+ if(!strcmp(argv[1],"setid"))return 0;
  if(!strcmp(argv[1],"unlink") || !strcmp(argv[1],"all")){
   reset();rpc_rc=EFS_ERR_BUSY;mutations=0;assert(efs_client_unlink(1,"replaced",true)==EFS_ERR_BUSY && mutations==1);
   reset();mutations=kept_ghost=0;assert(!efs_client_unlink(1,"replaced",true) && mutations==1 && kept_ghost);
@@ -121,10 +156,26 @@ int main(int argc,char **argv){struct efs_inode out;assert(argc==2);
 }
 '''
 d=Path(tempfile.mkdtemp(prefix='efs-bb-authority-'))
+def build(text,name):
+    c=d/(name+'.c');c.write_text(text)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(c),'-pthread','-o',str(d/name)],check=True)
+    return str(d/name)
 try:
-    c=d/'test.c';c.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(c),'-pthread','-o',str(d/'test')],check=True)
-    subprocess.run([str(d/'test'),args.case],check=True,timeout=10)
+    subprocess.run([build(code,'test'),args.case],check=True,timeout=10)
+    if args.case in ('setid','all'):
+        mutants=[('adopt drops the bit','local.mode |= setid;\n        if (grow','(void)0;\n        if (grow'),
+            ('adopt skips the write-back','newer_epoch || setid)','newer_epoch)'),
+            ('fstat drops the bit','cur.mode |= setid;','(void)0;'),
+            ('fstat skips the write-back','rpc.nlink != local.nlink || setid','rpc.nlink != local.nlink'),
+            ('setattr reply removes','out.mode |= cur.mode & (S_ISUID | S_ISGID);','(void)0;'),
+            ('truncate reply removes','out.mode |= held.mode & (S_ISUID | S_ISGID);','(void)0;'),
+            ('chmod removes an arrival','mode | arrived','((void)arrived, mode)'),
+            ('chmod never removes','mode | arrived','((void)arrived, mode | cur.mode)')]
+        for name,a,b in mutants:
+            assert code.count(a)==1,name+' did not apply'
+            p=subprocess.run([build(code.replace(a,b),'mutant'),'setid'],capture_output=True,timeout=10)
+            assert p.returncode!=0,name+' mutant survived'
+        print('K220 held set-ID bits:',len(mutants),'mutants killed')
 except BaseException:
     print('kept BB authority failure',d)
     raise

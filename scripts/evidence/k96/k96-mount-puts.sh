@@ -9,5 +9,5 @@ FL="$(pkg-config --libs fuse3) -Wl,-rpath,$libdir"
 mkdir -p tree log tmp && tar -xzf $HOME/efs-base-6ede10a1e.tar.gz -C tree || exit 2
 (cd tree && zcat ../mp.gz | git apply --binary -p1) > log/apply.log 2>&1 || { echo apply-failed; exit 2; }
 (cd tree && make -j24 FUSE_LIBS="$FL" efsd efs-fuse efs-mgmt > ../log/build.log 2>&1) || { echo build-failed; exit 2; }
-TMPDIR=$W/tmp unshare -rnm sh -c 'ip link set lo up && exec timeout 900 python3 -u k96-mount-puts.py tree'
+TMPDIR=$W/tmp setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child sh -c 'ip link set lo up && timeout 900 python3 -u k96-mount-puts.py tree; exit $?'
 echo "exit=$?"

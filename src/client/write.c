@@ -1,3 +1,4 @@
+#include "efs/busy_pace.h"
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
@@ -332,6 +333,7 @@ static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                     uint64_t seq);
+static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
 /* A unit the REPORT carries whole. */
@@ -2047,7 +2049,8 @@ static void *replay_fan_thread(void *arg)
         }
         /* Not the operation's record: a refused PUT's reclaim stamp (K176) or
          * one PUT's acknowledgements there would renew this wait for ever. */
-        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over)) {
+        if (efs_client_rpc_past_deadline() || own_wait_expired(&f->over) ||
+            efs_progress_cancelled(f->rec)) {
             if (!f->error) /* BUSY ranks lowest: see below */
                 f->error = EFS_ERR_BUSY;
             pthread_mutex_unlock(&f->mu);
@@ -2953,7 +2956,7 @@ static int report_retry_pause(unsigned delay_us)
     if (deadline && deadline - now < (delay_us + 999u) / 1000u)
         delay_us = (unsigned)(deadline - now) * 1000u;
     usleep(delay_us);
-    return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+    return efs_client_rpc_past_deadline() || efs_wait_cancelled() ? EFS_ERR_BUSY : EFS_OK;
 }
 
 /* W77: one publication id per built REPORT; a re-send of the same records
@@ -3396,7 +3399,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t t_rpc_ms = 0, t_replay_ms = 0, t_sleep_ms = 0;
     struct report_streak *streaks = NULL; /* K38 */
     uint64_t prev_sig = 0;                /* K122 no-progress exit */
-    uint32_t nstreaks = 0, nstuck = 0;
+    uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: aborted answers, for a sync caller since the last replay */
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
@@ -3413,7 +3416,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
      * STALE rounds is not a bound. The bounds are the 8 s budget of a sync
      * caller, or in a wait scope its wait for applied records (at that end
      * it gets EIO, report-loop below), the async cut at attempt 2 and the
-     * attempt 7 cut of every non-STALE error. */
+     * attempt 7 cut of every non-STALE error. Rounds under a new id after an
+     * aborted one (K211) end at the same budget and count towards neither cut. */
     for (int attempt = 0; ; attempt++) {
         if (sync) {
             struct timespec ts;
@@ -3467,6 +3471,29 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             nbusy++;
         if (rc == EFS_OK)
             break;
+        if (rc == EFS_ERR_REPORT_ABORTED) {
+            /* K211: that id is decided ABORT and applied nothing: no resend of it can succeed, the same records go
+             * again under a new one, at the BUSY pace. What the caller gets if none gets through is BUSY. These
+             * rounds do not count towards the cuts on attempt; a background pass stops at the third. */
+            rc = EFS_ERR_BUSY;
+            naborted++;
+            report_pubid_mint(&pubid);
+            report_sent = 0; /* nothing of the new id is sent, and the old one applied nothing: nothing to resolve */
+            if ((!sync && naborted >= 3) || report_yields(sync, pub, only_ino, rounds, cn, rc))
+                break;
+            uint64_t sleep0 = report_clock_ms();
+            int pause_rc = report_retry_pause(EFS_BUSY_PACE_MS(naborted - 1) * 1000u);
+            t_sleep_ms += report_clock_ms() - sleep0;
+            if (pause_rc != EFS_OK) {
+                hit_budget = 1;
+                break;
+            }
+            if (report_yields(sync, pub, only_ino, rounds, cn, rc))
+                break;
+            prev_sig = 0; /* not two STALE rounds in a row */
+            attempt--;
+            continue;
+        }
         if (rc == EFS_ERR_STALE) {
             /* Inode records are immutable in this detached snapshot. With
              * no chunk to repull/replay, another send cannot change a
@@ -3511,6 +3538,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     rc = replay_rc;
                     break;
                 }
+                /* K211: a caller's pace starts again after a replay, or at its top pace every resend after the pause
+                 * is STALE. A background pass keeps the count: it stops at the third. */
+                if (sync)
+                    naborted = 0;
                 t_replay_ms += report_mono_ms() - t0;
             }
             report_snapshot_lock(only_ino);
@@ -3658,6 +3689,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         efs_client_rpc_set_deadline_ms(completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
+        /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
+        if (rc == EFS_ERR_REPORT_ABORTED)
+            rc = EFS_ERR_STALE;
         *resolved_stale = 0;
         if (sent_rc != EFS_ERR_STALE && rc == EFS_ERR_STALE) {
             /* PARTIAL is definite, never an acknowledgement. Reconcile the
@@ -5889,6 +5923,7 @@ struct dcache_ent {
     int pending_sent;
     uint32_t recovery_cycles;
     uint8_t stalled;
+    uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
@@ -6119,24 +6154,35 @@ out:
 }
 
 /* Caller holds the cache mutex. A newer ACK may already have freed its body,
- * but its sequence cannot be evicted while an older copy can still land. */
-static void dcache_snapshot_done_locked(struct dcache_ent *e)
+ * but its sequence cannot be evicted while an older copy can still land.
+ * 1: that was the last copy and the entry still names the given-up object: the caller runs dcache_given_up_drop, which
+ * looks for newer bytes, once it holds no cache lock. */
+static int dcache_snapshot_done_locked(struct dcache_ent *e)
 {
     if (!e || !e->snapshots)
-        return;
+        return 0;
     --e->snapshots;
     if (!e->dirty && e->object_gen &&
         e->committed_object == e->object_gen &&
         e->committed_seq == e->object_seq)
         dcache_pin_release(e);
+    if (e->snapshots)
+        return 0;
+    uint64_t seq = e->given_up_seq;
+    e->given_up_seq = 0;
+    return seq && seq == e->object_seq && e->object_gen;
 }
 
 static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci)
 {
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
-    dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    int drop = dcache_snapshot_done_locked(e);
+    uint64_t gen = drop ? e->object_gen : 0, seq = drop ? e->object_seq : 0;
     pthread_mutex_unlock(dcache_mu(s));
+    if (drop)
+        dcache_given_up_drop(ino, ci, gen, seq);
 }
 
 /* May be called with the export/table lock held (the report path already
@@ -8901,7 +8947,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
                 if (retired) { /* K102: nothing left to re-dirty; walk on from the head */
-                    dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+                    (void)dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci)); /* the entry went with the inode */
                     put_win_close(ino);
                     e = &g_dcache.e[s];
                     continue;
@@ -8946,7 +8992,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * next snapshot reads; either way the window is closed once we
          * hold the locks again. A failed PUT re-dirties under these
          * locks before any snapshot can run. */
-        dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci));
+        struct dcache_ent *held = dcache_find_meta(s, ino, ci);
+        /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
+        int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
+        uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         put_win_close(ino);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
@@ -8954,6 +9003,16 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             meta_flush_queue(ino, 10);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
+            e = &g_dcache.e[s];
+            continue;
+        }
+        if (drop) { /* K217: it takes the slot's mutex itself, and the entry may go: walk on from the head */
+            pthread_mutex_unlock(mu);
+            pthread_mutex_unlock(io);
+            efs_buf_free(copy, len);
+            dcache_given_up_drop(ino, ci, drop_gen, drop_seq);
+            pthread_mutex_lock(io);
+            pthread_mutex_lock(mu);
             e = &g_dcache.e[s];
             continue;
         }
@@ -10547,6 +10606,51 @@ static void export_forget_unreported(efs_ino_t ino, uint32_t ci)
     efs_client_unlock_dir(ino);
 }
 
+/* K217: bytes this mount discarded may sit in a cached chunk image. The count moves first, so a fetch that laid them
+ * over its image and stores it after the invalidate sees it moved (chunk_get_worker). */
+static uint64_t g_dcache_discards;
+
+uint64_t efs_dcache_discards(void)
+{
+    return __atomic_load_n(&g_dcache_discards, __ATOMIC_ACQUIRE);
+}
+
+static void dcache_forget_images(efs_ino_t ino, uint32_t ci)
+{
+    __atomic_add_fetch(&g_dcache_discards, 1, __ATOMIC_RELEASE);
+    efs_rdcache_invalidate(ino, ci);
+}
+
+/* K217: a chunk given up with no lost byte for K201 to discard from loses its cached copies here, or read() on this
+ * mount keeps showing bytes nobody publishes: the body, the read cache's image and the row naming the given-up object.
+ * Nothing happens once newer bytes wait. With a PUT of the chunk in flight the entry is marked, and the PUT's end comes
+ * back. Caller holds no cache lock. */
+static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (e) {
+        int newer = e->object_gen != gen || e->object_seq != seq || e->dirty || efs_writer_state_owned(e->writer);
+        if (!newer && e->snapshots)
+            e->given_up_seq = seq;
+        if (newer || e->snapshots) {
+            pthread_mutex_unlock(dcache_mu(s));
+            return;
+        }
+        if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
+            e->stalled = 0;
+            wb_error_record_resolve(ino);
+        }
+        dcache_pin_release(e);
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    putid_drop_snapshot(ino, ci, gen, seq); /* first: a pull keeps a row an identity still owns */
+    dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
+    dcache_forget_images(ino, ci);
+    efs_client_map_opened(ino);             /* the next read() asks for the row again */
+}
+
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
@@ -10556,7 +10660,7 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
     struct dcache_ent *e;
-    int noted = 0;
+    int noted = 0, dead = 0;
 
     pthread_mutex_lock(&g_unit_mu);
     pthread_mutex_lock(dcache_mu(s));
@@ -10575,11 +10679,13 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     if (end)
         noted = efs_client_lost_note(ino, base, end);
     pthread_mutex_unlock(dcache_mu(s));
-    if (end && unit_kill(ino, ci, &at, &end)) /* and a unit goes from its first byte */
+    if (end && (dead = unit_kill(ino, ci, &at, &end))) /* and a unit goes from its first byte */
         noted |= efs_client_lost_note(ino, at, end);
     pthread_mutex_unlock(&g_unit_mu);
     if (noted)
         wb_error_given_up(ino);
+    if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
+        dcache_given_up_drop(ino, ci, gen, seq);
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.
@@ -10705,7 +10811,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
         dcache_drop_locked(ino, ci, 0);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
-    efs_rdcache_invalidate(ino, ci);
+    dcache_forget_images(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     int still = dcache_find_meta(s, ino, ci) != NULL;
     pthread_mutex_unlock(dcache_mu(s));
@@ -11489,7 +11595,8 @@ static void *put_pool_thread(void *arg)
 
         uint64_t previous = efs_client_rpc_deadline_ms();
         efs_client_rpc_set_deadline_ms(job->deadline);
-        if (efs_client_rpc_past_deadline()) {
+        /* K171: a job not started when its operation is cancelled stays so. */
+        if (efs_client_rpc_past_deadline() || efs_progress_cancelled(job->rec)) {
             job->rc = EFS_ERR_BUSY;
         } else {
             efs_client_put_cohort_enter(&job->bp->cohort);
@@ -11578,7 +11685,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     efs_client_rpc_set_deadline_ms(deadline);
     if (batch == 1 || put_pool_ensure() != 0) {
         for (i = 0; i < batch; i++) {
-            if (efs_client_rpc_past_deadline())
+            if (efs_client_rpc_past_deadline() || efs_wait_cancelled())
                 jobs[i].rc = EFS_ERR_BUSY;
             else
                 chunk_put_worker(&jobs[i]);
@@ -11605,7 +11712,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
                                     put_shard_has_room, &g_put_sh[si],
                                     deadline);
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
-        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline()) {
+        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
+            efs_wait_cancelled()) {
             pthread_mutex_unlock(&g_put_sh[si].mu);
             jobs[i].rc = shutdown ? EFS_ERR_IO :
                          room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;

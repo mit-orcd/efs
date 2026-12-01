@@ -25,6 +25,7 @@ NOT_WIRED = {
     'tests/test_k208_shrink_beside_fsync.py': 'K208 live reproducer, run by hand: its latency bound fails under load (10 of 18 runs, six at a time, no errno); see docs/status/k/K208.md',
     'tests/test_k171_close_slow_put.py': 'K171 live reproducer (close behind a slow fragment PUT and a held unit): not yet run on a Linux host, no budget measured; run by hand, see docs/status/2026-11/k171-close-flush-deadline-20261125.md',
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
+    'tests/test_k217_dropped_read.py': 'K217 mounted gate, run by hand until its budget row lands: the modeled gate has 30 s left (Nov 30), see docs/status/2026-11/k217-dropped-read-20261130.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path
@@ -91,7 +92,10 @@ GATE_BOUND_S = 1750         # Oct 31 (wave 45, user decision): raised from GATE_
                             # re-measured every row from three 8-job gates each on amd and node9900 (docs/status/2026-10/budget-remeasure-20261030.md):
                             # the measured table sums to about 1740 s, 50 s of it from three EXCLUSIVE rows that add in series.
 JOBS = 8
-FAST_DEFAULT_S = 1          # a `make test` command without a budget row (each runs well under a second)
+FAST_DEFAULT_S = 0.75       # modeled seconds of a command that has no test-long row; each still has its own row's
+                            # OVERBUDGET check. Dec 1: 735 pooled ones took 436 and 467 s of medians (node9900, fstor007) and
+                            # 514 and 548 s of slowest runs since wave 150, against 551 s modeled
+                            # (docs/status/2026-11/gate-room-20261130.md)
 budgets = {}
 # W171 1b: the same file is the test catalogue, one row per recipe command.
 catalogue = {}

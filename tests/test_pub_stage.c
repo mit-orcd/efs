@@ -1206,6 +1206,36 @@ static void k209_retired_mark(void)
     efs_kv_mem_free(f.kv);
 }
 
+/* K211: a refused REPORT is asked again under a new id, with the same records. A full image sent without a compare
+ * that did publish, and was overwritten since, is answered by its ticket under the old transaction id and a new one:
+ * OK, no stage, the newer image stays. (Never published: K122, retired: k209_retired.) */
+static void k211_published_uncond_resent(void)
+{
+    struct fixture f;
+    struct efs_txid t, t2;
+    struct efs_meta_pub p, newer;
+
+    setup(&f);
+    mint(&t, 38);
+    mint(&t2, 39);
+    struct efs_txn_parts parts = parts_for(&f, &t), parts2 = parts_for(&f, &t2);
+    p = pub_of(&f, 1, 0xB0, 0xB1);
+    p.unconditional = 1;
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_OK && prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK &&
+          k209_state(&f, &p) == EFS_PUT_TICKET_PUBLISHED, "K211: published without a compare");
+    newer = pub_of(&f, 1, 0xB1, 0xB2);
+    newer.unconditional = 1;
+    CHECK(efs_meta_apply_publish(f.kv, &newer) == EFS_OK && gen_of(&f, 1) == newer.candidate_gen, "K211: overwritten");
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_OK && !k209_staged(&f, 1), "K211: the same id: OK, no stage");
+    CHECK(prep_chunk(&f, &t2, &parts2, &p) == EFS_OK && !k209_staged(&f, 1), "K211: a new id: OK, no stage");
+    CHECK(efs_meta_apply_publish(f.kv, &p) == EFS_OK && gen_of(&f, 1) == newer.candidate_gen,
+          "K211: alone, as one command: no-op, the newer image stays");
+    efs_kv_mem_free(f.kv);
+}
+
 static void test_k209_late_prepare(void)
 {
     for (int span = 0; span <= 1; span++) {
@@ -1213,6 +1243,7 @@ static void test_k209_late_prepare(void)
         k209_repeat(span, 1);
         k209_retired(span);
     }
+    k211_published_uncond_resent();
     k209_unchanged();
     k209_retired_mark();
 }

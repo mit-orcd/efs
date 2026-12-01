@@ -1259,7 +1259,7 @@ static int lanes_reach_past(struct efs_kv *kv,efs_ino_t ino,const struct efs_met
  * is revoked). Here: the row ends at the watermark and nothing is published, or staged in `stored`, past off. The
  * lanes are looked at in `stored` first, so that a hole takes no lane image of this check; a release reads every
  * active lane row again as an exact image of the transaction, so a publication before the decision aborts it.
- * *released 0: nothing emitted. */
+ * *released 0: nothing emitted; 1: taken back, no OPEN reservation left; 2: taken back, a lower one stays OPEN. */
 static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,uint64_t off,
     int (*emit)(void *,const struct efs_kv_item *,uint32_t),void *ctx,int *released)
 {
@@ -1283,8 +1283,9 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
     rc=lanes_reach_past(stored,ino,&row,off,&past);
     if(rc!=EFS_OK || past)return rc;
     rc=efs_meta_pub_staged_past(stored,ino,row.generation,off);
-    /* K211: a pin stands before its stage applies, and a release would leave the watermark below its claim. */
-    if(rc==EFS_OK)rc=efs_meta_pub_claimed_past(stored,ino,row.generation,row.content_epoch,off);
+    /* K211: a pin stands before its stage applies. With another reservation OPEN a release would leave the watermark
+     * below its claim; with none the cursor and its bars go, and nothing bounds that publication. */
+    if(rc==EFS_OK && cur.nopen>1)rc=efs_meta_pub_claimed_past(stored,ino,row.generation,row.content_epoch,off);
     if(rc!=EFS_OK)return rc==EFS_ERR_BUSY?EFS_OK:rc;
     rc=lanes_reach_past(kv,ino,&row,off,&past); /* the images of the release */
     if(rc!=EFS_OK || past)return rc;
@@ -1313,7 +1314,7 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
         if(rc!=EFS_OK)return rc;
     }
     rc=emit(ctx,it,n);
-    if(rc==EFS_OK)*released=1;
+    if(rc==EFS_OK)*released=cur.nopen?2:1;
     return rc;
 }
 

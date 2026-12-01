@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness_build import build_harness  # noqa: E402
 from sanitize_env import cflags, timeout, wrap  # noqa: E402
 
 root = Path(__file__).resolve().parents[1]
@@ -98,8 +99,17 @@ static void dcache_set_dirty(struct dcache_ent *e,uint32_t s) { (void)s;e->dirty
 static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
 static void dcache_pin_release(struct dcache_ent *e) { if(!e->snapshots)e->pin_held=0; }
-static void dcache_snapshot_done_locked(struct dcache_ent *e);
-static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { dcache_snapshot_done_locked(dcache_find(0,ino,ci)); }
+static int dcache_snapshot_done_locked(struct dcache_ent *e);
+static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)dcache_snapshot_done_locked(dcache_find(0,ino,ci)); }
+/* K217: a newer object of the chunk given up while this flush's PUT ran; its copies go after the PUT, with no cache
+ * lock held. */
+static int give_up_in_put;
+static unsigned given_up_drops;
+static void dcache_given_up_drop(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {
+    assert(ino==1&&!ci&&gen==9&&seq==g_dcache.e[0].object_seq&&!g_dcache.e[0].snapshots);
+    assert(!pthread_mutex_trylock(&io)&&!pthread_mutex_trylock(&mu));
+    pthread_mutex_unlock(&mu);pthread_mutex_unlock(&io);given_up_drops++;
+}
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 
 static void dcache_install_image(struct dcache_ent *e,uint8_t *b,uint32_t n,uint64_t q) { (void)q;memcpy(e->data,b,n); }
@@ -125,6 +135,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t
     assert(end==504);(void)ino;(void)ci;(void)body;(void)len;(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
+    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=e->given_up_seq=++e->snap_seq;}
     return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
@@ -153,6 +164,7 @@ static void reset(void) {
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
     fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=open_fails=0;dirty_bytes=CS;
     releases=retire_checks=drops=wb_errors=0;
+    give_up_in_put=0;given_up_drops=0;
     expect_completion=expect_dirty=expect_retired=0;
 }
 /* steal one snapshot and queue it; returns steal's rc, or add's when stolen */
@@ -190,6 +202,12 @@ int main(int argc,char **argv) {
         pipe_one(0);check("ok pipe");
         assert(!g_dcache.e[0].dirty&&g_dcache.e[0].pin_held);
         reset();assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("ok direct");
+        assert(!given_up_drops);
+        reset();give_up_in_put=1;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("given up direct");
+        assert(given_up_drops==1&&!g_dcache.e[0].given_up_seq);
+        /* A PUT that failed is dirtied again below the release: nothing goes. */
+        reset();give_up_in_put=1;put_rc=EFS_ERR_IO;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);
+        check("given up, failed direct");assert(!given_up_drops&&g_dcache.e[0].dirty);
     } else if(!strcmp(sc,"fail")) {
         put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);check("fail pipe");
         assert(g_dcache.e[0].dirty);
@@ -296,12 +314,15 @@ int main(int argc,char **argv) {
 names = sys.argv[1:] or SCENARIOS
 with tempfile.TemporaryDirectory(prefix='efs-put-window-callers-') as directory:
     path = Path(directory) / 'test.c'
-    path.write_text(source)
-    cmd = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-O1', '-g',
-        '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation', '-pthread',
-        '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
-    cmd += cflags() + shlex.split(os.environ.get('WRITER_TEST_CFLAGS', ''))
-    subprocess.run(cmd + [str(path), str(root / 'src/client/put_window.c'),
-                          str(root / 'src/client/progress.c'), '-o', str(path.with_suffix(''))], check=True)
+    compiler = shlex.split(os.environ.get('CC', 'cc'))
+    flags = ['-std=gnu11', '-D_GNU_SOURCE', '-O1', '-g',
+             '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation', '-pthread',
+             '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
+    flags += cflags() + shlex.split(os.environ.get('WRITER_TEST_CFLAGS', ''))
+    # Overrides can select arbitrary toolchain options or mutation inputs.
+    exe = build_harness(path, source, compiler, flags,
+                        [str(root / 'src/client/put_window.c'), str(root / 'src/client/progress.c')],
+                        reuse=not any(k in os.environ for k in
+                                      ('WRITER_TEST_SOURCE', 'WRITER_TEST_CFLAGS')))
     for n in names:
-        subprocess.run(wrap() + [str(path.with_suffix('')), n], check=True, timeout=timeout(5))
+        subprocess.run(wrap() + [exe, n], check=True, timeout=timeout(5))

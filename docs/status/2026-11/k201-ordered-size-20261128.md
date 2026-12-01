@@ -594,6 +594,10 @@ own. `write()`s that share a chunk and are not yet published count as one.
 | across the published size | none of it: chunks below keep their old bytes, chunks past are absent | unchanged | -1 `EIO` until a truncate to or below the published size |
 | wholly at or below the published size | none of it: the old bytes | unchanged | -1 `EIO` **until unmount**, as devel; a truncate succeeds and does not end it |
 
+The last row holds for the writer's mount only since [K217](k217-dropped-read-20261130.md) (Nov 30): before it that
+mount kept returning the given-up bytes, since the chunk kept its cached body. With an earlier `PUT` of the chunk
+still in flight at the give-up it holds from the end of that `PUT`.
+
 | Call | Condition | devel (by reading) | This build | Stored data |
 |---|---|---|---|---|
 | `write()` | any offset of the file, any descriptor, after the give-up | -1 `EIO` until unmount | -1 `EIO`, until the truncate above where there is one | nothing accepted |
@@ -867,6 +871,8 @@ The unit shows the same:
   that, an object given up wholly below the published size (by reading: `report-span-lost` on a rebuild) would keep its
   entry pinned and be marked again at every `REPORT`, with nothing to end it (unit case `pinned-below`). The assertion in
   `test_report_orphan` that such a pin keeps the mark is changed.
+  **Reversed by [K217](k217-dropped-read-20261130.md) (Nov 30):** such an entry is now dropped at the give-up, with its
+  cached image and row (with a `PUT` of the chunk in flight, when it ends); `pinned-below` asserts that.
 - **Known limit, outside K201 (coordinator, Nov 29, after the fifth review; by reading, not run).**
   - *Calls and condition:* a `write()` returned its count and its stored object is then given up, so `fsync()` and
     `close()` return `EIO`, while the same chunk also holds newer bytes: a later `write()` into it returned success
@@ -878,6 +884,9 @@ The unit shows the same:
     into the same chunk was published. POSIX leaves the data unspecified after a failed `fsync()`. The bytes are stored,
     the size covers only stored bytes and no chunk row lies above the size, so D70 and D71 of
     [the decisions](../decisions.md) hold.
+    **Corrected Dec 1 (by reading):** not so for D71 where the published size ends inside that chunk and the given-up
+    bytes lie past it with a lost byte noted: the carried record stores them above the size, and a later extend shows
+    them ([K217 page](k217-dropped-read-20261130.md)).
   - *Why no small change closes it:* counting the given-up bytes as lost while newer ones exist would discard
     `write()`s that returned success. Avoiding that needs the cached image of the chunk rolled back to what it held
     before the given-up `write()`, which the cache does not keep. A check of the recorded error before a running

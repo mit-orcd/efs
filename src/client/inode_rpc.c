@@ -263,6 +263,7 @@ static int rpc_status_to_efs(uint8_t st)
         return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
     case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_FOREIGN_OPEN;
+    case EFS_INODE_RPC_REPORT_ABORTED: return EFS_ERR_REPORT_ABORTED;
     case EFS_INODE_RPC_SYMLINK:
     case EFS_INODE_RPC_DEEP:        return EFS_ERR_PROTO;
     default:                        return EFS_ERR_IO;
@@ -4473,9 +4474,10 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
             count, rc, (unsigned long long)sent, (unsigned long long)bound);
     for (;;) {
         int pending = 0, none = 0, asked = 0;
-        /* Past the end only the queries still unanswered are looked at: an
+        /* Past the end, or with the operation cancelled (K171: a pending
+         * SIGKILL), only the queries still unanswered are looked at: an
          * answer that has arrived counts. */
-        const int over = rpc_prof_now_us() / 1000ull >= end;
+        const int over = rpc_prof_now_us() / 1000ull >= end || efs_wait_cancelled();
         efs_node_id_t silent = 0;
 
         efs_client_rpc_set_deadline_ms(over ? 0 : end);

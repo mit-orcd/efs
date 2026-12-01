@@ -51,7 +51,7 @@ unpack = fn('static void unpack_publication(') + fn('static void unpack_report_t
 packs = fn('static uint32_t pack_prep_raw(') + '#define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)\n' + \
     fn('static uint32_t pack_decide(') + fn('static void pack_resolve(')
 cohort = s[s.index('#define HOST_CMD_COHORT_MAX'):s.index('/* DECIDE COMMIT at the coordinator')]
-batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(')
+batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(') + fn('static int host_commit_aborted(') + fn('static int host_aborted_busy(')
 rawpack = s[s.index('#define HOST_STAGED_TXNS'):s.index('/* noinline, here and on host_prep_async')] + fn('static int host_prep_raw_pack(')
 # ends where the REPORT's resolve pass begins (K194), which has its own test
 w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('/* K194: 1 when every record of ino')]
@@ -102,12 +102,22 @@ static uint64_t now_us_(void) { return now_ns() / 1000; }
 static int raft_dbg_on(void) { return 0; }
 static struct efs_raft *group_raft(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return NULL; }
 static int host_report_release(struct efs_raft_host *h, int held) { (void)h; (void)held; return EFS_OK; }
+/* K189: the ReadIndex before a PROTO COMMIT's verdict is read: its answer and how often it was asked. */
+static int read_index_rc;
+static unsigned read_indexes;
+static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint)
+{ (void)h; (void)g; (void)hint; read_indexes++; return read_index_rc; }
 /* ---- the counted Raft layer ---- */
 enum { PREP, DECIDE, RESOLVE, RETIRE, KINDS };
 static unsigned ent[3][KINDS], cmds[3][KINDS];
 static uint64_t next_idx;
 static int verdict[1 << 16];
 static int stale_ci = -1, busy_ci = -1, decide_abort;
+/* K211: this group's leader is another member: a refusal of its PREPAREs is the submit's rc, and no ref is kept. */
+static int forward_group = -1;
+/* K211: what DECIDE ABORT answers, and what the next DECIDE COMMIT answers (once); finisher calls that are no retire. */
+static int abort_verdict, commit_verdict;
+static unsigned fin_other;
 /* chunk -> times staged in COMMITted transactions (pins: [4096]) */
 static unsigned staged[8192], resolved_parts;
 static struct efs_txid cur;
@@ -136,7 +146,14 @@ static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
         return rc;
     }
     if (c[0] == EFS_MD_CMD_RESOLVE) { resolved_parts++; return EFS_OK; }
-    if (c[0] == EFS_MD_CMD_DECIDE) cur_have = 0; /* the next PREPAREs are a new transaction */
+    if (c[0] == EFS_MD_CMD_DECIDE) {
+        cur_have = 0; /* the next PREPAREs are a new transaction */
+        if (c[21] == EFS_TXN_ABORT)
+            return abort_verdict;
+        int once = commit_verdict;
+        commit_verdict = EFS_OK;
+        return once;
+    }
     return EFS_OK;
 }
 static int kind_of(uint8_t tag) { return tag == EFS_MD_CMD_PREPARE ? PREP : tag == EFS_MD_CMD_DECIDE ? DECIDE : RESOLVE; }
@@ -176,7 +193,14 @@ static int host_propose_mode(struct efs_raft_host *h, uint8_t g, const uint8_t *
 { (void)h; (void)hint; (void)local; entry(g, c, n, idx, term); return EFS_OK; }
 static int host_propose(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n,
                         uint64_t *idx, uint64_t *term, int *hint)
-{ (void)h; (void)hint; entry(g, c, n, idx, term); return EFS_OK; }
+{
+    (void)h; (void)hint;
+    uint64_t i;
+    entry(g, c, n, &i, term);
+    if (idx) *idx = i;
+    uint8_t tag = c[0] == EFS_MD_CMD_TXN_BATCH ? c[1] : c[0];
+    return (int)g == forward_group && tag == EFS_MD_CMD_PREPARE ? verdict[i] : EFS_OK;
+}
 static int host_propose_wait(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n, int *hint)
 { (void)h; (void)hint; uint64_t i; entry(g, c, n, &i, NULL); return verdict[i]; }
 static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *r, int n, int *hint)
@@ -186,7 +210,9 @@ static int host_apply_rc(struct efs_raft_host *h, uint8_t g, uint64_t idx, uint6
 static int g_victim_moved;
 static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t, const struct efs_txn_parts *p,
                          uint32_t coord, int retire_only)
-{ (void)h; (void)t; (void)p; assert(retire_only == 1); ent[efs_raft_shard_group(coord)][RETIRE]++; }
+{ (void)h; (void)t; (void)p;
+  if (retire_only == 1) ent[efs_raft_shard_group(coord)][RETIRE]++;
+  else fin_other++; }
 #define HOST_FIN_ABORT 2
 ''' + macros + unpack + packs + cohort + batch + rawpack + '@W77@' + r'''
 static struct efs_raft_host host;
@@ -209,7 +235,116 @@ static struct host_pub_unit *unit(efs_ino_t f, uint32_t ci0, uint32_t n)
     return u;
 }
 static void reset(void) { memset(ent, 0, sizeof(ent)); memset(cmds, 0, sizeof(cmds)); memset(staged, 0, sizeof(staged));
-    resolved_parts = 0; decide_abort = 0; cur_have = 0; }
+    resolved_parts = 0; decide_abort = 0; cur_have = 0; stale_ci = busy_ci = -1; abort_verdict = commit_verdict = EFS_OK;
+    fin_other = 0; forward_group = -1; read_index_rc = EFS_OK; read_indexes = 0; }
+/* K211: `sets` units of one file from chunk ci0, published as a REPORT of `extra` records beyond theirs. */
+static int report(efs_ino_t f, uint32_t ci0, unsigned units_n, unsigned extra, uint32_t *lost)
+{
+    struct host_pub_unit *head = NULL, **tail = &head;
+    for (unsigned k = 0; k < units_n; k++) { *tail = unit(f, ci0 + 8 * k, 8); tail = &(*tail)->next; }
+    int hint = -1;
+    *lost = 0; cur_have = 0;
+    return host_pub_units_publish(&host, head, 1, 8 * units_n + extra, &session, &pubid, lost, &hint);
+}
+static struct efs_txid last_abort;
+/* The ABORT of the set `units_n` units from ci0 recorded in the store, as recovery or the finisher leaves it. */
+static void recorded_abort(uint32_t ci0, unsigned units_n)
+{
+    struct host_pub_unit *head = NULL, **tail = &head;
+    for (unsigned k = 0; k < units_n; k++) { *tail = unit(ino, ci0 + 8 * k, 8); tail = &(*tail)->next; }
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    assert(host_pub_unit_txn(head, units_n, &session, &pubid, &t, &parts) == EFS_OK);
+    assert(efs_txn_decide_parts(host.kv, efs_kv_inode_shard(ino), &t, &parts, EFS_TXN_ABORT) == EFS_OK);
+    last_abort = t;
+    while (head) { struct host_pub_unit *x = head->next; free(head); head = x; }
+}
+/* A RETIRE past the retention drops that record: its verdict is unknown from here on. */
+static void reclaim_last_abort(void)
+{
+    const uint32_t c = efs_kv_inode_shard(ino);
+    uint64_t later = efs_txid_ns(&last_abort) + 2 * EFS_TXN_DECISION_RETAIN_NS;
+    struct efs_txid other = {{0}};
+    int seen = 0;
+    memcpy(other.bytes, &later, 8);
+    assert(efs_txn_retire(host.kv, c, &last_abort, 1) == EFS_OK);
+    assert(efs_txn_decide(host.kv, c, &other, EFS_TXN_ABORT) == EFS_OK);
+    assert(efs_txn_retire(host.kv, c, &other, 1 + 2 * EFS_TXN_DECISION_RETAIN_NS) == EFS_OK);
+    assert(efs_txn_decision_get(host.kv, c, &last_abort, &seen) == EFS_ERR_STALE);
+}
+static void k211(void)
+{
+    uint32_t lost;
+    /* A PREPARE of the first set refused BUSY, its ABORT recorded: the new status, nothing else published. */
+    reset(); busy_ci = 3100 + 3;
+    assert(report(ino, 3100, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && !lost && decide_abort == 1 && !fin_other);
+    assert(cmds[0][PREP] + cmds[2][PREP] == 4 * 8 + 1);
+    /* The same refusal forwarded to the other group's leader comes back as the submit's rc: the same answers. */
+    const int far = efs_raft_shard_group(efs_kv_lane_shard(ino, (uint8_t)(3103 % EFS_META_LANES)));
+    reset(); busy_ci = 3100 + 3; forward_group = far;
+    assert(report(ino, 3100, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && !lost && decide_abort == 1 && !fin_other);
+    reset(); busy_ci = 3100 + 3; forward_group = far;
+    assert(report(ino, 3100, 4, 1, &lost) == EFS_ERR_BUSY && decide_abort == 1);
+    reset(); busy_ci = 3100 + 3; forward_group = far; abort_verdict = EFS_ERR_NOT_PRIMARY;
+    assert(report(ino, 3100, 4, 0, &lost) == EFS_ERR_BUSY && fin_other == 1);
+    reset(); stale_ci = 3150 + 3;
+    forward_group = efs_raft_shard_group(efs_kv_lane_shard(ino, (uint8_t)(3153 % EFS_META_LANES)));
+    assert(report(ino, 3150, 4, 0, &lost) == EFS_OK && lost == 1);
+    /* A record of the REPORT outside the sets (skipped, or published on its own): today's BUSY. */
+    reset(); busy_ci = 3100 + 3;
+    assert(report(ino, 3100, 4, 1, &lost) == EFS_ERR_BUSY && decide_abort == 1);
+    /* The ABORT not known recorded: refused, a twin committed, the verdict gone: BUSY. */
+    const int unrecorded[] = {EFS_ERR_NOT_PRIMARY, EFS_ERR_BUSY, EFS_ERR_PROTO, EFS_ERR_STALE};
+    for (unsigned i = 0; i < 4; i++) {
+        reset(); busy_ci = 3200 + 3; abort_verdict = unrecorded[i];
+        assert(report(ino, 3200, 4, 0, &lost) == EFS_ERR_BUSY && !lost && fin_other == 1);
+    }
+    /* A lost compare keeps today's answer: the set splits, the loser alone is lost. */
+    reset(); stale_ci = 3300 + 3;
+    uint64_t splits = host.obs_pub_set_splits;
+    assert(report(ino, 3300, 4, 0, &lost) == EFS_OK && lost == 1 && host.obs_pub_set_splits == splits + 1);
+    /* A unit committed alone after the split is no first set: BUSY. */
+    reset(); stale_ci = 3400 + 3; busy_ci = 3400 + 8 + 3;
+    assert(report(ino, 3400, 4, 0, &lost) == EFS_ERR_BUSY && lost == 1);
+    /* Not the first set: another file's unit follows, a set of its own, and it meets the intent: BUSY. */
+    struct host_pub_unit *x = unit(ino, 3500, 8), *z = unit(ino2, 3508, 8);
+    int hint = -1;
+    x->next = z;
+    assert(host_pub_set_len(x) == 1);
+    reset(); lost = 0; busy_ci = 3508 + 3;
+    assert(host_pub_units_publish(&host, x, 1, 16, &session, &pubid, &lost, &hint) == EFS_ERR_BUSY && !lost);
+    assert(decide_abort == 1);
+    /* DECIDE COMMIT finds ABORT recorded (a resend meeting the finisher's or recovery's): the new status, no split. */
+    reset(); recorded_abort(3600, 4); commit_verdict = EFS_ERR_PROTO;
+    splits = host.obs_pub_set_splits;
+    assert(report(ino, 3600, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && !lost && host.obs_pub_set_splits == splits);
+    for (unsigned c = 3600; c < 3632; c++) assert(staged[c] == 1);
+    /* The same beside a record outside the sets: STALE, so the set splits and its units publish. */
+    reset(); recorded_abort(3700, 4); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 3700, 4, 1, &lost) == EFS_OK && !lost && host.obs_pub_set_splits == splits + 1);
+    /* PROTO with no ABORT recorded here, and a verdict already reclaimed (STALE): as before. */
+    reset(); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 3800, 4, 0, &lost) == EFS_OK && host.obs_pub_set_splits == splits + 2);
+    reset(); recorded_abort(3900, 4); commit_verdict = EFS_ERR_STALE;
+    assert(report(ino, 3900, 4, 0, &lost) == EFS_OK && host.obs_pub_set_splits == splits + 3);
+    assert(!read_indexes); /* a STALE COMMIT reads nothing */
+    /* K189: the new status only for an ABORT read behind one ReadIndex. A failed read or a reclaimed record is unknown
+     * (the decision may be COMMIT: a new id would publish the bytes twice): STALE, so the set splits. */
+    reset(); recorded_abort(2000, 4); commit_verdict = EFS_ERR_PROTO;
+    splits = host.obs_pub_set_splits;
+    assert(report(ino, 2000, 4, 0, &lost) == EFS_ERR_REPORT_ABORTED && read_indexes == 1 &&
+           host.obs_pub_set_splits == splits);
+    reset(); recorded_abort(2100, 4); commit_verdict = EFS_ERR_PROTO; read_index_rc = EFS_ERR_NOT_PRIMARY;
+    assert(report(ino, 2100, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
+           host.obs_pub_set_splits == splits + 1);
+    /* Beside a record outside the sets nothing is asked. */
+    reset(); recorded_abort(2300, 4); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 2300, 4, 1, &lost) == EFS_OK && !read_indexes && host.obs_pub_set_splits == splits + 2);
+    reset(); recorded_abort(2200, 4); reclaim_last_abort(); commit_verdict = EFS_ERR_PROTO;
+    assert(report(ino, 2200, 4, 0, &lost) == EFS_OK && !lost && read_indexes == 1 &&
+           host.obs_pub_set_splits == splits + 3);
+    printf("A K211: the new status only for the first set of a whole REPORT with its ABORT recorded PASS\n");
+}
 static unsigned total(void) { unsigned t = 0; for (int g = 0; g < 3; g++) for (int k = 0; k < KINDS; k++) t += ent[g][k]; return t; }
 /* N 1 MiB writes (8 chunks each), U units per REPORT: entries. */
 static unsigned run(unsigned writes, unsigned per_report)
@@ -225,7 +360,7 @@ static unsigned run(unsigned writes, unsigned per_report)
         uint32_t lost = 0;
         int hint = -1;
         cur_have = 0;
-        assert(host_pub_units_publish(&host, head, 1, &session, &pubid, &lost, &hint) == EFS_OK && !lost);
+        assert(host_pub_units_publish(&host, head, 1, 0, &session, &pubid, &lost, &hint) == EFS_OK && !lost);
     }
     for (unsigned c = 0; c < 8 * writes; c++) assert(staged[c] == 1);
     all = total();
@@ -276,7 +411,7 @@ int main(int argc, char **argv)
     for (unsigned k = 0; k < 8; k++) { *tail = unit(ino, 1000 + 8 * k, 8); tail = &(*tail)->next; }
     stale_ci = 1000 + 8 * 3 + 5;
     uint32_t lost = 0; int hint = -1; cur_have = 0;
-    assert(host_pub_units_publish(&host, head, 1, &session, &pubid, &lost, &hint) == EFS_OK && lost == 1);
+    assert(host_pub_units_publish(&host, head, 1, 0, &session, &pubid, &lost, &hint) == EFS_OK && lost == 1);
     assert(decide_abort == 2 && host.obs_pub_set_splits == 1);
     stale_ci = -1;
     /* BUSY member: the set stops with BUSY, nothing republished. */
@@ -284,7 +419,7 @@ int main(int argc, char **argv)
     for (unsigned k = 0; k < 4; k++) { *tail = unit(ino, 2000 + 8 * k, 8); tail = &(*tail)->next; }
     busy_ci = 2000 + 3;
     lost = 0; cur_have = 0;
-    assert(host_pub_units_publish(&host, head, 1, &session, &pubid, &lost, &hint) == EFS_ERR_BUSY && !lost);
+    assert(host_pub_units_publish(&host, head, 1, 0, &session, &pubid, &lost, &hint) == EFS_ERR_BUSY && !lost);
     assert(decide_abort == 1 && cmds[0][PREP] + cmds[2][PREP] == 4 * 8 + 1);
     busy_ci = -1;
     /* Sets break at another FileID and at a repeated chunk; go=0 frees only. */
@@ -292,16 +427,17 @@ int main(int argc, char **argv)
     x->next = y; y->next = z; z->next = q;
     assert(host_pub_set_len(x) == 2 && host_pub_set_len(z) == 1);
     reset(); lost = 0; cur_have = 0;
-    assert(host_pub_units_publish(&host, x, 1, &session, &pubid, &lost, &hint) == EFS_OK && !lost);
+    assert(host_pub_units_publish(&host, x, 1, 0, &session, &pubid, &lost, &hint) == EFS_OK && !lost);
     assert(ent[0][DECIDE] + ent[2][DECIDE] == 3);
     x = unit(ino, 0, 8);
-    assert(host_pub_units_publish(&host, x, 0, &session, &pubid, &lost, &hint) == EFS_OK && !lost);
+    assert(host_pub_units_publish(&host, x, 0, 0, &session, &pubid, &lost, &hint) == EFS_OK && !lost);
     /* A set holds at most EFS_PUB_STAGE_RESOLVE_MAX stages per lane shard. */
     head = NULL; tail = &head;
     for (unsigned k = 0; k < 70; k++) { *tail = unit(ino, 64 * k, 2); tail = &(*tail)->next; }
     assert(host_pub_set_len(head) == EFS_PUB_STAGE_RESOLVE_MAX);
     while (head) { x = head->next; free(head); head = x; }
     printf("A checks: chunk once per set, one pin/DECIDE/RETIRE, STALE splits to units, BUSY stops, set breaks PASS\n");
+    k211();
     efs_kv_mem_free(host.kv);
     return 0;
 }
@@ -418,8 +554,11 @@ def build_run(d, name, src, defs, args_list, libs):
                    [str(p)] + libs + ['-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     out = []
     for a in args_list:
-        out += subprocess.run([str(exe)] + a, check=True, timeout=60, capture_output=True,
-                              text=True).stdout.splitlines()
+        run = subprocess.run([str(exe)] + a, timeout=60, capture_output=True, text=True)
+        if run.returncode:  # show the failed assertion
+            sys.stderr.write(run.stderr[-4000:])
+        run.check_returncode()
+        out += run.stdout.splitlines()
     return out
 lib = [str(root / 'libefs.a')]
 rows = []

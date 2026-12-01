@@ -15,7 +15,7 @@ source built with EFS_FAULTS, so the tests can interrupt a handoff
 (EFS_FAULT_MEMBER_EXIT) and stop GC (EFS_FAULT_GC_DISABLE). ./efsd carries
 neither hook.
 """
-import _thread, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
+import _thread, codecs, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -87,6 +87,8 @@ def mgmt(env, *args):
 
 
 class Cluster:
+    poll_max = 1.0   # longest sleep between two looks in the formation and placement waits; a test may lower its own
+
     def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
         self.dir = work / name
         self.dir.mkdir()
@@ -96,6 +98,7 @@ class Cluster:
         self.ports = dict(zip(ids, free_ports(len(ids))))
         self.held = [h for h in (hold_port(self.hosts.get(i, HOST), p) for i, p in self.ports.items()) if h]
         self.procs = {}
+        self._log_starts = {}
         self.mounts = []      # live Mounts of this cluster, unmounted by stop_all
         self.mount_logs = []  # every mount ever made, for stop_all's transport lines
         self.expected = set() # nodes whose death the test arranged (expect_exit)
@@ -189,8 +192,13 @@ class Cluster:
             self._wd = threading.Thread(target=self._watch, daemon=True)
             self._wd.start()
         with open(self.dir / f'n{i}.log', 'a') as log:
-            log.write(f'\n==== start {time.time():.3f} {" ".join(argv)}\n')
+            before = os.fstat(log.fileno())
+            marker = f'\n==== start {time.time():.3f} {" ".join(argv)}\n'
+            log.write(marker)
             log.flush()
+            if not hasattr(self, '_log_starts'):
+                self._log_starts = {}
+            self._log_starts[i] = before, marker.replace('\r\n', '\n').replace('\r', '\n')
             self.procs[i] = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT,
                                              env=dict(self.env, **(extra_env or {})), **NO_COPY)
         return self.procs[i]
@@ -199,6 +207,19 @@ class Cluster:
         return (self.dir / f'n{i}.log').read_text(errors='replace')
 
     def last_run(self, i):
+        start = getattr(self, '_log_starts', {}).get(i)
+        if start is not None:
+            before, marker = start
+            with (self.dir / f'n{i}.log').open(errors='replace') as log:
+                # The marker starts with a newline, a decoder boundary for these
+                # encodings. Other locales still get the full-file text semantics.
+                if (os.path.samestat(before, os.fstat(log.fileno())) and
+                        codecs.lookup(log.encoding).name in ('ascii', 'utf-8')):
+                    log.seek(before.st_size)
+                    text = log.read()
+                    # A truncate and regrow may preserve both the inode and size.
+                    if text.startswith(marker):
+                        return text.rsplit('==== start', 1)[-1]
         return self.log(i).rsplit('==== start', 1)[-1]
 
     def wait_log(self, i, pattern, timeout=30, run=True, count=1):
@@ -309,7 +330,7 @@ class Cluster:
                 if all(want(i, got[i]) for i in ids):
                     return got
             self.check_alive()
-            time.sleep(0.3)
+            time.sleep(min(0.3, self.poll_max))
         raise AssertionError(f'voters never settled: {got}\n' +
                              '\n'.join(self.last_run(i)[-1500:] for i in ids))
 
@@ -359,7 +380,7 @@ class Cluster:
                 assert len(led) == int(m.group(2)) and len(set(led.values())) == int(m.group(3)), out
                 return led
             self.check_alive()
-            time.sleep(0.5)
+            time.sleep(min(0.5, self.poll_max))
         raise AssertionError('leader placement never settled:\n' + out)
 
     def wait_members(self, ids, count, timeout=60):
@@ -372,13 +393,13 @@ class Cluster:
             except AssertionError as e:
                 last = {'error': str(e)}
                 self.check_alive()
-                time.sleep(0.3)
+                time.sleep(min(0.3, self.poll_max))
                 continue
             tabs = [{k: v[0] for k, v in t.items()} for t in last.values()]
             if all(t == tabs[0] for t in tabs) and sorted(tabs[0]) == list(range(1, count + 1)):
                 assert len(set(tabs[0].values())) == count, tabs[0]
                 return tabs[0]
-            time.sleep(0.3)
+            time.sleep(min(0.3, self.poll_max))
         raise AssertionError(f'members never settled at {count}: {last}')
 
 

@@ -91,7 +91,15 @@ static uint64_t loss_at,loss_end;
 static void wb_error_given_up(efs_ino_t ino){(void)ino;}
 static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
 static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end){(void)ino;(void)ci;(void)at;(void)end;return 0;} /* no unit */
-int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end){assert(ino==INO);loss_at=at;loss_end=end;return 1;}
+static int loss_noted=1; /* 0: the given-up bytes lie below the published size (K217) */
+int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end){assert(ino==INO);loss_at=at;loss_end=end;return loss_noted;}
+static unsigned drops,forgets,opens;
+static int efs_writer_state_owned(const void *w){return w!=NULL;}
+static void wb_error_record_resolve(efs_ino_t ino){(void)ino;}
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){assert(ino==INO&&ci==CI&&skip_dirty==1);drops++;
+ if(slot.ino==ino&&!slot.dirty&&!slot.pin_held)memset(&slot,0,sizeof(slot));}
+static void dcache_forget_images(efs_ino_t ino,uint32_t ci){assert(ino==INO&&ci==CI);forgets++;}
+void efs_client_map_opened(efs_ino_t ino){assert(ino==INO);opens++;}
 void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
 void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
@@ -156,7 +164,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('dcache_unpublished') + fn('dcache_object_of') + fn('report_fill_owned') + \
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
-    (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_identity_abandon', True) + \
+    (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
     fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + r'''
@@ -253,6 +261,20 @@ int main(void)
  assert(settled==1);
  /* K201: and the chunk's written bytes are noted as given up, so no claim passes them */
  assert(loss_at==(uint64_t)CI*LEN&&loss_end==loss_at+SPAN_OFF+SPAN_LEN);
+ assert(!drops&&!forgets&&!opens); /* a recorded byte: the next REPORT's discard takes the copies */
+ /* K217: the same loss wholly below the published size, with a cached identity and without any slot (the path that has
+  * no body): the identity, the entry, the cached image and the row's age all go at once. */
+ for(int noslot=0;noslot<2;noslot++){
+  reset();loss_noted=0;drops=forgets=opens=0;
+  if(!noslot){slot.ino=INO;slot.ci=CI;slot.object_gen=SPAN_A;slot.object_seq=5;slot.snap_seq=5;slot.pin_held=1;
+   slot.object_delta_off=SPAN_OFF;slot.object_delta_len=SPAN_LEN;slot.object_span_base_gen=OLD_BASE;slot.wend=SPAN_OFF+SPAN_LEN;}
+  land_span_a();overlay_rc=EFS_ERR_NOT_FOUND;
+  built=round_after_stale(&rc,&rec);
+  assert(rc==EFS_OK&&!built&&!nput&&wb_errors==1&&settled==1);
+  assert(drops==1&&forgets==1&&opens==1&&!slot.ino);
+  { struct efs_chunk_rec r={.ino=INO};uint64_t s=0;assert(!putid_fill(INO,CI,&r,&s)); }
+ }
+ loss_noted=1;
 
  /* K208: a rebase on an absent row is noted under the epoch a reply showed, not the row's 0. */
  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.have_base=1;

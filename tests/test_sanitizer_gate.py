@@ -117,7 +117,7 @@ def build(d, name, src, flags):
 def run_gate(d, mode, entries, **env):
     lst = d / ('list-' + mode + '-' + entries[0][0]); lst.write_text(''.join(f'{n}|{c}\n' for n, c in entries))
     e = dict(os.environ, EFS_SAN_LIST=str(lst), EFS_SAN_TIMEOUT='120',
-             EFS_SAN_LOGDIR=str(d / ('logs-' + lst.name)), CC=os.environ.get('CC', 'cc'))
+             EFS_SAN_LOGDIR=str(d / ('logs-' + lst.name)), CC=os.environ.get('CC', 'cc'), TMPDIR=str(d))
     e.update(env)
     r = subprocess.run(['bash', str(gate), mode], capture_output=True, text=True, env=e)
     return r.returncode, r.stdout
