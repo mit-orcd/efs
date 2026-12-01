@@ -101,6 +101,8 @@ fi
 
 default_list_tsan() {
 cat <<'LEOF'
+kv_mem_batch_work|tests/test_kv_mem_batch_work.py
+deferred_close_route|tests/test_deferred_close_route.py
 # KV: the W126 reader/writer/peek stress, the LSM (flush, compaction, peeks,
 # the reader gate), the KV snapshot tail; Raft store and reclaim threads.
 telemetry|tests/test_telemetry
@@ -174,6 +176,7 @@ k191_owed_abandon|tests/test_k191_owed_abandon.py
 k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
+replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
@@ -234,6 +237,9 @@ LEOF
 
 default_list_asan() {
 cat <<'LEOF'
+txn_retire|tests/test_txn_retire
+kv_mem_batch_work|tests/test_kv_mem_batch_work.py
+deferred_close_route|tests/test_deferred_close_route.py
 # E7: every full-size dirty topology on the instrumented query builder.
 query_dirty_ascending|tests/test_query_disk_io dirty-ascending
 query_dirty_descending|tests/test_query_disk_io dirty-descending
@@ -307,6 +313,7 @@ k191_owed_abandon|tests/test_k191_owed_abandon.py
 k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
+replay_fan_budget|tests/test_replay_fan_budget.py
 u1_refusal_error|tests/test_u1_refusal_error.py
 # Task V3: the real group view (publish, coherent reader race, predicates, wait bracket) through group_view.h.
 group_view_interface|tests/test_group_view

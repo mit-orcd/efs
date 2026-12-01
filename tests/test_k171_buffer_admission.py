@@ -211,6 +211,32 @@ static void at_the_expiry_the_heads_room_comes_first(void) {
     quiet();
 }
 
+/* A write()'s drains ask the same of its wait without sleeping. */
+static void overdue_is_asked_without_sleeping(void) {
+    hold_mb(30);
+    struct efs_wait_scope scope;
+    struct efs_buf_pressure_waiter w;
+    assert(!efs_buf_pressure_overdue()); /* nothing registered */
+    for (int scoped = 0; scoped < 2; scoped++) {
+        if (scoped) efs_wait_scope_enter(&scope, 0);
+        efs_buf_pressure_begin(&w);
+        efs_buf_pressure_need(20 * MB, 0);
+        assert(!efs_buf_pressure_overdue());
+        __atomic_add_fetch(&fake_now, B - 1, __ATOMIC_ACQ_REL);
+        assert(!efs_buf_pressure_overdue());
+        __atomic_add_fetch(&fake_now, 1, __ATOMIC_ACQ_REL);
+        assert(efs_buf_pressure_overdue() == scoped); /* without a scope never */
+        efs_buf_pressure_end(&w);
+        efs_buf_pressure_begin(&w);
+        efs_buf_pressure_need(MB, 0); /* the head whose room is there is not refused */
+        __atomic_add_fetch(&fake_now, B, __ATOMIC_ACQ_REL);
+        assert(!efs_buf_pressure_overdue());
+        efs_buf_pressure_end(&w);
+    }
+    efs_wait_scope_leave(&scope);
+    quiet();
+}
+
 int main(void) {
     assert(!setenv("EFS_DCACHE_HARD_BYTES", "33554432", 1));
     fake_now = 1000;
@@ -222,6 +248,7 @@ int main(void) {
     the_heads_progress_renews_those_behind();
     notifications_do_not_carry_past_the_bound();
     at_the_expiry_the_heads_room_comes_first();
+    overdue_is_asked_without_sleeping();
     puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead or the head's new low PASS");
     return 0;
 }

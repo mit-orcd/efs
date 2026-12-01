@@ -134,7 +134,7 @@ void efs_client_append_stage_leave(struct efs_append_stage *p) { (void)p; }
 int efs_client_unit_wait_writers(efs_ino_t ino) { (void)ino; abort(); }
 static int efs_append_flush_report(const char *c, efs_ino_t ino) { (void)c; (void)ino; abort(); }
 static uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing) { (void)ino; *publishing = 0; return 0; }
-static int efs_open_append_published_wait(efs_ino_t ino) { (void)ino; abort(); }
+static int efs_open_append_published_wait(efs_ino_t ino, struct efs_wait *w) { (void)ino; (void)w; abort(); }
 int efs_dcache_trace_on(void) { return 0; }
 static void efs_open_append_burst_begin(efs_ino_t i, uint64_t n) { (void)i; (void)n; }
 void efs_client_stage_pin(efs_ino_t i) { (void)i; }

@@ -48,6 +48,7 @@ static void efs_buf_pressure_scratch(int published){(void)published;}
 static void efs_buf_pressure_scratch_arm(void){}
 static uint64_t efs_dcache_puts_done(void){return 0;}
 static void efs_buf_pressure_reset(void){}
+static int efs_buf_pressure_overdue(void){return 0;}
 /* The append lock as a mutex; its queue is test_k171_progress.py's. */
 struct efs_qlock {pthread_mutex_t m;};
 static int efs_qlock_trylock(struct efs_qlock *l,uint64_t ino,const char *op){(void)ino;(void)op;if(pthread_mutex_trylock(&l->m))return EFS_ERR_BUSY;mine++;return EFS_OK;}

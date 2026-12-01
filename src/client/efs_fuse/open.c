@@ -1183,16 +1183,14 @@ uint64_t efs_open_append_handoff(efs_ino_t ino, int *publishing)
 static struct efs_cv g_append_pub_cv = EFS_CV_INIT; /* a publication ended; g_open_mu */
 
 /* K171: wait for the publication running on ino's row, following its record: B
- * without progress of it ends the wait (a publisher without a scope: B from the
- * start), and the thread deadline clips. */
-int efs_open_append_published_wait(efs_ino_t ino)
+ * without progress of it ends the wait (a publisher without a scope: B from w's
+ * begin), and the thread deadline clips. w is the caller's, begun by it. */
+int efs_open_append_published_wait(efs_ino_t ino, struct efs_wait *w)
 {
-    struct efs_wait w;
     struct efs_progress publisher;
     int rc = EFS_OK;
 
     pthread_mutex_lock(&g_open_mu);
-    efs_wait_begin(&w);
     for (;;) {
         efs_progress_set(&publisher, &g_append_pub_cv);
         struct efs_open_ref *r = open_ref_find(ino);
@@ -1200,11 +1198,11 @@ int efs_open_append_published_wait(efs_ino_t ino)
             break;
         if (r->append_pub->rec)
             efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);
-        rc = efs_wait_cond(&w, &g_append_pub_cv, &g_open_mu, &publisher, 0);
+        rc = efs_wait_cond(w, &g_append_pub_cv, &g_open_mu, &publisher, 0);
         if (rc != EFS_OK)
             break;
     }
-    efs_wait_end(&w, &publisher);
+    efs_wait_end(w, &publisher);
     pthread_mutex_unlock(&g_open_mu);
     return rc;
 }
