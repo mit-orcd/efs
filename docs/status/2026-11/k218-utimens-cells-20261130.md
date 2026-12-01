@@ -9,9 +9,11 @@ eight processes, one round each: no failed call.
 
 ## Results
 
-Unmodified `utimens` x8 rounds: 62 to 81 `EBUSY` each, 13.5 to 17.9 successful calls per second.
+Head of every number here: `d60ecf587`.
 
-One 30 s round per further cell, mount with `EFS_OPID_TRACE_VERBOSE=1`:
+Unmodified `utimens` x8 rounds (head `d60ecf587`): 62 to 81 `EBUSY` each, 13.5 to 17.9 successful calls per second.
+
+Head `d60ecf587`, one 30 s round per further cell, mount with `EFS_OPID_TRACE_VERBOSE=1`:
 
 | Cell | Failed | Successful calls per second | Ids taken |
 |---|---|---|---|
@@ -26,7 +28,7 @@ One 30 s round per further cell, mount with `EFS_OPID_TRACE_VERBOSE=1`:
 | 4 `utimens` + 4 `chmod` | 0 | 44 + 43 | 2,642 |
 | 4 `utimens` + 4 `truncate` | 0 | 33 + 75 | 3,275 |
 
-Short rounds, `utimens` x8 with 3 s of calls: `EBUSY` in 10 of 10 (6, 11, 7, 1, 10, 4, 15, 6, 6, 6), whole run
+Short rounds (head `d60ecf587`), `utimens` x8 with 3 s of calls: `EBUSY` in 10 of 10 (6, 11, 7, 1, 10, 4, 15, 6, 6, 6), whole run
 11.4 to 12.8 s.
 
 ## Setup
@@ -61,4 +63,7 @@ ORCD shared home `~/efs-artifacts/k218-20261130/`, hashes in `SHA256SUMS` there 
 ## Limits
 
 Another session's unit harness ran on the host during part of the single cells (load under 4 on 24 cores). One round
-per cell except the first. Not measured: RDMA, two mounts on different files, a leader change.
+per cell except the first. Not measured: RDMA, two mounts on different files.
+
+**Not run, owed:** the mount's admission during a leader change, where one operation can take over 1 s with all 16
+operation ids in use.
