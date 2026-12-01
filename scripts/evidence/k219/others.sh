@@ -4,7 +4,7 @@
 # RUNDIR/out/others-KIND.log, one line a kind and DONE in RUNDIR/out/series.txt. Start it in a screen.
 R=$1; . $R/env
 mkdir -p $R/others/scripts/evidence/k219 && cp $R/in/others.py $R/others/scripts/evidence/k219/ && cd $R/others || exit 1
-for k in ${2:-truncate unlink reserve reserve-unaligned batch}; do
+for k in ${2:-truncate unlink reserve reserve-unaligned reserve-early batch}; do
   s=$(date +%s)
   EFS_EVIDENCE_PORTS=19200-19299 EFS_EVIDENCE_REUSE=1 unshare -rnm sh -c \
     'ip link set lo up && mount -t tmpfs none /dev/infiniband && exec "$@"' sh \

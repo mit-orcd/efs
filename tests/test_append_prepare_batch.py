@@ -253,6 +253,10 @@ int main(void) {
  assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&reads==1&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
  ready(&c,2);decide_error=EFS_ERR_PROTO;
  assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_PROTO&&reads==1&&!resolutions);
+ ready(&c,2);decide_error=EFS_ERR_PROTO;reclaimed=1;
+ assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_STALE&&reads==1&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+ ready(&c,2);decide_error=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;read_error=EFS_ERR_NOT_PRIMARY;
+ assert(host_append_reserve_ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_NOT_PRIMARY&&reads==1&&!resolutions);
 
  puts("append PREPARE: ordered floor/inode guards, one entry per group (64 lanes: 2 entries, not 67), every applied verdict before decision, refusal/abort cleanup and ambiguous COMMIT retention PASS");
  return 0;
