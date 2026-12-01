@@ -4755,7 +4755,7 @@
     "tests/test_decoder_inputs.py": "d41d8a71949ed3e36db7aa0f0cc88d921ac86d0594504ce566bdc745b2028663",
     "tests/test_decoder_refusal.py": "dc8038500dbfc190a8e17898de48ecbc916b957418c4950e89e09a218f841e82",
     "tests/test_deepsteps_transparent.py": "a9d1a94322d1ed4f0c7fb0401c99825a70ffe63dc7896e11bf50db9112296c6f",
-    "tests/test_deferred_close_route.py": "23fb185ae7cd6bd877797362d37257eec5e6f0dacee3330228cb3929701927d7",
+    "tests/test_deferred_close_route.py": "6d39427500b481508a94e888390ed5f0bed185aca69fa4e049e4ced53292fa20",
     "tests/test_dir_migrate_route.py": "5c7ec600041172f553f493c950468333408f6753376ad3c0601c6c0d0d044a88",
     "tests/test_dir_migrate_visibility.py": "8e962478809b7b74c53db569639ba4014deba0ee7505340e7b1f7266f0234c85",
     "tests/test_dir_ops_busy.py": "8bbad78dc51b29d99d3fe7a3325a0fc7115244fd5be07e489fd3567628fe813a",
@@ -5550,5 +5550,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "432a715b7109386f9aac05ca5ce416b59e5062b6"
+  "source_commit": "bce5bb2b9e008b5177f06f9f9c1f73d53d2727c3"
 }
