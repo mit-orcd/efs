@@ -2974,28 +2974,32 @@ static void report_pubid_mint(struct efs_report_pubid *id)
     id->seq = __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED);
 }
 
-/* K224: set while this thread holds idx_mu through report_snapshot_lock (a per-file REPORT). */
+/* K224: set while this thread holds idx_mu through report_snapshot_lock. */
 static __thread int t_report_idx;
 
 /* A single-file REPORT snapshots only that inode's marks and rows. Taking
  * every directory stripe lets an unrelated long write stall every close.
  * The index mutex still protects shared table/slab allocation; the global
  * client mutex retains eviction and whole-snapshot exclusion. No RPC runs
- * under these guards. Whole-set snapshots retain their original coverage. */
+ * under these guards. Whole-set snapshots retain their original coverage and
+ * take the index mutex too: every reader of the table holds it (K224). */
 static void report_snapshot_lock(efs_ino_t ino)
 {
-    t_report_idx = ino != 0;
-    if (!ino) { efs_client_table_lock(); return; }
-    pthread_mutex_lock(&g_client.lock);
-    efs_client_lock_dir(ino);
+    if (!ino) {
+        efs_client_table_lock();
+    } else {
+        pthread_mutex_lock(&g_client.lock);
+        efs_client_lock_dir(ino);
+    }
     pthread_mutex_lock(&g_client.idx_mu);
+    t_report_idx = 1;
 }
 
 static void report_snapshot_unlock(efs_ino_t ino)
 {
     t_report_idx = 0;
-    if (!ino) { efs_client_table_unlock(); return; }
     pthread_mutex_unlock(&g_client.idx_mu);
+    if (!ino) { efs_client_table_unlock(); return; }
     efs_client_unlock_dir(ino);
     pthread_mutex_unlock(&g_client.lock);
 }
@@ -7406,8 +7410,8 @@ static int dcache_pending_of(efs_ino_t ino, uint32_t ci)
     return pending;
 }
 
-/* K224: the count is on a table row, and finding and changing it needs idx_mu. A per-file REPORT that gives a chunk
- * up under report_snapshot_lock already holds it; a whole-set REPORT holds every stripe only and takes it here. */
+/* K224: the count is on a table row, and finding and changing it needs idx_mu. A REPORT that gives a chunk up under
+ * report_snapshot_lock already holds it. */
 static void dcache_uncount_extra(efs_ino_t ino)
 {
     if (!t_report_idx)

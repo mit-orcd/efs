@@ -74,6 +74,7 @@ int main(void){pthread_mutex_init(&g_client.lock,NULL);pthread_mutex_init(&g_cli
  exercise(ino,&g_client.dir[efs_ino_lock_slot(ino,64)],0); /* same-file writer */
  exercise(ino,&g_client.idx_mu,0); /* table/slab mutation */
  exercise(0,&g_client.dir[efs_ino_lock_slot(other,64)],0); /* whole-set snapshot */
+ exercise(0,&g_client.idx_mu,0); /* whole-set snapshot reads the table: the index mutex too (K224) */
  ''' + count_run + r'''
  puts("REPORT snapshots: unrelated-file progress, same-file/index exclusion, whole-set coverage and complete unlock PASS");
 }
