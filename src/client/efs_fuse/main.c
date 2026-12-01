@@ -34,6 +34,8 @@ static char g_mountpoint[EFS_MAX_PATH] = "/";
 static int g_unmount_unclean;
 static char g_unclean_reason[192];
 
+static char g_drain_gave_up[256]; /* K190 piece C: why the unmount drain gave up, said after the last REPORT */
+
 static void unmount_unclean(const char *reason)
 {
     if (!g_unmount_unclean && reason && *reason)
@@ -82,10 +84,13 @@ static void efs_fuse_destroy(void *userdata)
      * a BUSY window: the chunks are named and given up, what is complete is
      * reported once more, and the stop ends unclean without waiting. */
     {
-        const long drain_s = 60;
-        struct timespec t0, now;
+        /* K190 piece C: the unmount keeps draining while files leave the dirty set and gives up 30 s after the last
+         * one did, whatever a REPORT returned: a whole-mount REPORT that skipped files in other REPORTs' hands
+         * returns OK too. It waits on the REPORTs' slots, not on a clock. */
+        const uint64_t drain_ms = 30000, retry_ms = 200;
+        struct efs_drain_wait dw = {0};
+        uint64_t data_left = 0;
         int drc, mrc;
-        clock_gettime(CLOCK_MONOTONIC, &t0);
         for (uint64_t attempt = 1;; attempt++) {
             efs_stop_phase("draining", attempt, 0);
             efs_buf_drain_enter();
@@ -98,13 +103,6 @@ static void efs_fuse_destroy(void *userdata)
                 drc = mrc;
                 break;
             }
-            /* K190 piece C: OK from a REPORT that found every dirty file already in another REPORT's hands, or from
-             * one that held files back, is not a drained mount: those REPORTs may still fail and re-mark. */
-            if (drc == EFS_OK && mrc == EFS_OK) {
-                if (efs_client_report_idle())
-                    break;
-                drc = EFS_ERR_BUSY;
-            }
             /* A fenced session can never publish again (K5/I23): waiting
              * would only delay the unmount. Report the loss once. */
             if (mrc == EFS_ERR_FENCED || efs_client_session_fenced()) {
@@ -113,10 +111,17 @@ static void efs_fuse_destroy(void *userdata)
                 drc = mrc = EFS_OK;
                 break;
             }
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            if (now.tv_sec - t0.tv_sec >= drain_s)
+            data_left = efs_dcache_pending_records(NULL);
+            int w = efs_client_drain_wait(&dw, data_left, drc != EFS_OK || mrc != EFS_OK, drain_ms, retry_ms);
+            if (w == EFS_OK) {
+                drc = mrc = EFS_OK;
                 break;
-            usleep(200000);
+            }
+            if (w == EFS_ERR_BUSY) {
+                if (drc == EFS_OK && mrc == EFS_OK)
+                    mrc = EFS_ERR_BUSY; /* the files, not a call, did not go */
+                break;
+            }
         }
         if (drc == EFS_ERR_QUOTA) {
             efs_dcache_discard_dirty("unmount-enospc");
@@ -127,12 +132,12 @@ static void efs_fuse_destroy(void *userdata)
                             "file's size passes the first of them\n");
             unmount_unclean("ENOSPC: refused chunks given up");
         } else if (drc != EFS_OK || mrc != EFS_OK) {
-            char why[96];
-            fprintf(stderr, "efs-fuse: UNMOUNT DATA LOSS: flush still failing "
-                            "(data rc=%d, metadata rc=%d) after %lds; writes that "
-                            "were never reported are gone\n", drc, mrc, drain_s);
-            snprintf(why, sizeof(why), "data rc=%d metadata rc=%d after %lds", drc, mrc, drain_s);
-            unmount_unclean(why);
+            /* Said once, after the shutdown's own last REPORT (below), with what it left. */
+            snprintf(g_drain_gave_up, sizeof(g_drain_gave_up),
+                     "no progress for %llu s: data rc=%d (%llu chunks not put), metadata rc=%d (%llu files not published)",
+                     (unsigned long long)(drain_ms / 1000), drc, (unsigned long long)data_left, mrc,
+                     (unsigned long long)dw.files);
+            unmount_unclean(g_drain_gave_up);
         }
     }
     find_res_clear();
@@ -148,7 +153,18 @@ static void efs_fuse_destroy(void *userdata)
         fprintf(stderr, "efs-fuse: unmount: left to the stop (retained-releases=%u "
                 "wb-pending=%d)\n", retained, wb_left);
     efs_client_view_stop();
-    if (efs_client_shutdown() != EFS_OK)
+    int srv = efs_client_shutdown();
+    uint64_t unstored = efs_client_shutdown_unstored();
+    if (unstored)
+        fprintf(stderr, "efs-fuse: UNMOUNT DATA LOSS: %llu files not stored after the last REPORT (%s); writes that were "
+                        "never reported are gone\n", (unsigned long long)unstored,
+                g_drain_gave_up[0] ? g_drain_gave_up : "the shutdown REPORT failed");
+    else if (g_drain_gave_up[0])
+        fprintf(stderr, "efs-fuse: unmount: the drain gave up (%s); the last REPORT stored what was left\n",
+                g_drain_gave_up);
+    if (unstored)
+        unmount_unclean("files not stored at unmount");
+    if (srv != EFS_OK)
         unmount_unclean(efs_client_shutdown_reason());
 }
 /* Low-level (inode-based) FUSE ops. Timeouts stay 0 (Part C later). */
