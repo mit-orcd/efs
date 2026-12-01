@@ -411,7 +411,8 @@ int main(int argc, char **argv)
              * follows the new leader; a refusal does not, nor does a record the scan retries itself, nor one
              * found on a shard it does not name (the finisher would retire with that shard unresolved). */
             for (int old = 0; old < 2; old++) {
-                wr64be(rec.t.bytes, clock_ns - HOST_REC_AGE_NS + (old ? 0 : 1));
+                uint64_t born = clock_ns - HOST_REC_AGE_NS + (old ? 0 : 1);
+                memcpy(rec.t.bytes, &born, 8); /* txid_ns reads host order */
                 handed = 0;
                 host_txn_recover_one(h, 23, &rec);
                 assert(handed == (unsigned)(k[i].unsent && !old));
@@ -432,7 +433,7 @@ int main(int argc, char **argv)
         /* K148: no verdict from the coordinator: nothing to hand over. */
         {
             struct efs_txn_pending_rec rec = {.t = ids[0], .parts = p};
-            wr64be(rec.t.bytes, clock_ns);
+            memcpy(rec.t.bytes, &clock_ns, 8);
             decide_rc = EFS_ERR_NOT_PRIMARY;
             handed = 0;
             host_txn_recover_one(h, 23, &rec);
