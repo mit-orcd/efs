@@ -93,7 +93,10 @@ GATE_BOUND_S = 1750         # Oct 31 (wave 45, user decision): raised from GATE_
                             # re-measured every row from three 8-job gates each on amd and node9900 (docs/status/2026-10/budget-remeasure-20261030.md):
                             # the measured table sums to about 1740 s, 50 s of it from three EXCLUSIVE rows that add in series.
 JOBS = 8
-FAST_DEFAULT_S = 1          # a `make test` command without a budget row (each runs well under a second)
+FAST_DEFAULT_S = 0.75       # modeled seconds of a command that has no test-long row; each still has its own row's
+                            # OVERBUDGET check. Dec 1: 735 pooled ones took 436 and 467 s of medians (node9900, fstor007) and
+                            # 514 and 548 s of slowest runs since wave 150, against 551 s modeled
+                            # (docs/status/2026-11/gate-room-20261130.md)
 budgets = {}
 # W171 1b: the same file is the test catalogue, one row per recipe command.
 catalogue = {}

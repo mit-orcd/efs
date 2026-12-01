@@ -1,6 +1,8 @@
 /* Exact-image mtime fencing, publication races, and durable decision recovery. */
 #include "efs/meta_apply.h"
+#include "efs/session.h"
 #include "efs/kv_lsm.h"
+#include "efs/raft.h"
 #include <assert.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -179,4 +181,94 @@ static void lagging_lane(void)
     uint64_t le=0;assert(efs_meta_get_lane_epoch(kv,ino,gen,17,&le)==EFS_OK && le==1);
     free(plan);efs_kv_mem_free(kv);
 }
-int main(void){lagging_lane();unit();recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}
+/* K189: a utimens() whose COMMIT is refused is run again by the server (host_regular_mtime). The decide op here does
+ * what host_mtime_decide does with that refusal (the function itself: test_mtime_prepare_batch.py); capture, receipt,
+ * once PREPAREs, verdict and reclaim are the real ones. */
+struct refused { struct efs_kv *kv; int refuse, reclaim; unsigned n; struct efs_txid t; struct efs_txn_parts parts;
+                 struct efs_meta_mtime_image saved[8]; };
+static int refused_once(struct efs_kv *kv,const struct efs_txid *t,const struct efs_txn_parts *p,
+                        const struct efs_meta_mtime_image *q)
+{
+    uint8_t pay[9+2*EFS_OPID_VAL_MAX];uint32_t n;
+    if(q->expected_len==q->new_len && !memcmp(q->expected,q->value,q->new_len)) { /* K132: the session row */
+        pay[0]=pay[1]=pay[2]=0;pay[3]=(uint8_t)q->expected_len;memcpy(pay+4,q->expected,q->expected_len);
+        return efs_txn_apply_prepare(kv,EFS_TXN_GUARD_VALUE_ONCE,t,p,q->key,q->klen,pay,4+q->expected_len);
+    }
+    assert(efs_txn_encode_excl_value(pay,sizeof(pay),&n,q->expected,q->expected_len,EFS_TXN_PUT,q->value,q->new_len)==EFS_OK);
+    return efs_txn_apply_prepare(kv,EFS_TXN_EXCL_VALUE_ONCE,t,p,q->key,q->klen,pay,n);
+}
+static int refused_prepare(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,
+                           const struct efs_meta_mtime_image *q)
+{
+    struct refused *r=ctx;assert(r->n<8);r->saved[r->n++]=*q;r->t=*t;r->parts=*p;
+    return refused_once(r->kv,t,p,q);
+}
+static int refused_decide(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
+{
+    struct refused *r=ctx;uint32_t c=efs_txn_coordinator(t,p);
+    if(d!=EFS_TXN_COMMIT || !r->refuse)return decide(r->kv,t,p,d);
+    assert(decide(r->kv,t,p,EFS_TXN_ABORT)==EFS_OK); /* recovery first */
+    assert(decide(r->kv,t,p,EFS_TXN_COMMIT)==EFS_ERR_PROTO);
+    assert(resolve(r->kv,t,p,EFS_TXN_ABORT)==EFS_OK);
+    if(r->reclaim) { /* a RETIRE past the retention drops the record */
+        uint64_t born=efs_txid_ns(t),later=born+2*EFS_TXN_DECISION_RETAIN_NS;struct efs_txid other={{0}};
+        memcpy(other.bytes,&later,8);
+        assert(efs_txn_retire(r->kv,c,t,born+1)==EFS_OK);
+        assert(efs_txn_decide(r->kv,c,&other,EFS_TXN_ABORT)==EFS_OK && efs_txn_retire(r->kv,c,&other,later)==EFS_OK);
+        int seen=0;assert(efs_txn_decision_get(r->kv,c,t,&seen)==EFS_ERR_STALE);
+    }
+    return EFS_ERR_STALE;
+}
+static int refused_resolve(void *ctx,const struct efs_txid *t,const struct efs_txn_parts *p,int d)
+{ struct refused *r=ctx;return resolve(r->kv,t,p,d); }
+/* One attempt of the identified utimens() `seq`, setting mtime `when`. */
+static int refused_attempt(struct refused *r,efs_ino_t ino,uint64_t seq,uint64_t when)
+{
+    static uint64_t born=1000*EFS_TXN_DECISION_RETAIN_NS;
+    static const struct efs_meta_mtime_ops refused_ops={refused_prepare,refused_decide,refused_resolve};
+    struct efs_meta_mtime_plan *plan=malloc(sizeof(*plan));assert(plan);
+    assert(efs_meta_capture_mtime(r->kv,ino,600,EFS_META_SET_MTIME,when,0,decision,r->kv,plan)==EFS_OK);
+    struct efs_txid t={{0}};born+=10*EFS_TXN_DECISION_RETAIN_NS;memcpy(t.bytes,&born,8);
+    unsigned i=0;while(efs_txn_coordinator(&t,&plan->parts)!=efs_kv_inode_shard(ino)){assert(++i<4096);t.bytes[8]=(uint8_t)i;t.bytes[9]=(uint8_t)(i>>8);}
+    struct efs_opid_req q={.id={.client_uuid={1},.session_epoch=1,.seq=seq}};r->n=0;
+    int rc=efs_meta_execute_mtime_identified(r->kv,plan,&q,&t,&refused_ops,r);
+    free(plan);return rc;
+}
+static void refused_expect(struct efs_kv *kv,efs_ino_t ino,uint64_t when,uint64_t gen)
+{
+    struct efs_meta_stat st;struct efs_meta_row row;
+    assert(efs_meta_apply_getattr(kv,ino,decision,kv,&st)==EFS_OK && st.mtime==when);
+    assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK && row.mtime_gen==gen);
+}
+/* `copy`: another copy of call 1 commits before call 2, so the rerun must leave call 2's time. Without it call 1 never
+ * applied: its rerun applies it once, after call 2 (both calls were in progress together). */
+static void refused_then_rerun(int reclaim,int copy)
+{
+    struct efs_kv *kv=efs_kv_mem_create();assert(kv);efs_ino_t ino;uint64_t gen;fixture(kv,&ino,&gen);
+    uint8_t uuid[EFS_OPID_UUID_LEN]={1};uint32_t sh=efs_kv_inode_shard(ino);
+    assert(efs_session_establish(kv,sh,uuid,1)==EFS_OK);
+    struct efs_meta_row row;assert(efs_meta_apply_get_inode(kv,ino,&row)==EFS_OK);uint64_t g=row.mtime_gen;
+    struct refused one={.kv=kv,.refuse=1,.reclaim=reclaim},two={.kv=kv},again={.kv=kv};
+    assert(refused_attempt(&one,ino,1,111)==EFS_ERR_STALE);refused_expect(kv,ino,500,g);
+    /* A late copy of a PREPARE in the coordinator's group, every row still unchanged: the verdict refuses it. */
+    unsigned late=0;
+    for(unsigned i=0;i<one.n;i++) {
+        uint32_t ks=((uint32_t)one.saved[i].key[0]<<8)|one.saved[i].key[1];
+        if(efs_raft_shard_group(ks)!=efs_raft_shard_group(sh))continue;
+        assert(refused_once(kv,&one.t,&one.parts,&one.saved[i])==EFS_ERR_STALE);late++;
+    }
+    assert(late>=3); /* session guard, receipt, inode */
+    if(copy)assert(refused_attempt(&again,ino,1,111)==EFS_OK);
+    assert(refused_attempt(&two,ino,2,222)==EFS_OK);
+    uint64_t at=g+(copy?2:1);refused_expect(kv,ino,222,at);
+    assert(refused_attempt(&again,ino,1,111)==EFS_OK); /* the server's rerun of call 1 */
+    if(copy)assert(!again.n);else {assert(again.n);at++;}
+    refused_expect(kv,ino,copy?222:111,at);
+    assert(refused_attempt(&again,ino,1,111)==EFS_OK && !again.n);
+    for(unsigned i=0;i<one.n;i++) { /* every late PREPARE of the refused attempt, after the rows moved */
+        assert(refused_once(kv,&one.t,&one.parts,&one.saved[i])!=EFS_OK);
+        assert(efs_txn_key_busy(kv,one.saved[i].key,one.saved[i].klen)==EFS_OK);
+    }
+    refused_expect(kv,ino,copy?222:111,at);efs_kv_mem_free(kv);
+}
+int main(void){lagging_lane();unit();for(int i=0;i<4;i++)refused_then_rerun(i&1,i>>1);recovery(EFS_TXN_COMMIT);recovery(EFS_TXN_ABORT);recovery(0);puts("mtime barrier publication races and durable recovery PASS");}

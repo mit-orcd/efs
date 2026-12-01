@@ -7,11 +7,14 @@ them would take off the modeled gate total. Reads only; writes nothing.
                     gate directories (timings.tsv inside) or log archives (*/timings.tsv).
   headroom.py rank RUNS.tsv.gz   from the repository root: candidates per margin, the modeled
                     total, the shortest list that frees 40 s, and the 1 s default's real cost.
+                    A row whose slowest gate run moved in wave MOVED or later keeps its value
+                    (ruling of Dec 1). Run it on the tree whose rows are still the old ones.
 """
 import contextlib, glob, gzip, heapq, io, math, os, re, runpy, statistics as st, subprocess, sys, tarfile
 
 GATE = ('node9900', 'fstor007')
 RECENT, MIN_RUNS, WANT = 150, 6, 40
+MOVED = 191
 # Read by hand in the notes of the candidate rows (tests/budgets.tsv, devel b471fcad3): the slowest time
 # each note records on any host or load. A new row must be at least 1.25 times it. A new candidate row
 # needs its note read before it is proposed.
@@ -136,6 +139,10 @@ def rank(runs_path):
                'file changed on an unmerged branch: %s' % ', '.join(open_files[p]) if p in open_files else None)
         facts[c] = dict(b=b, s=s, why=why, n=len(gate), cited=noted(c),
                         ever=max((r[3] for r in gate), default=0),
+                        before=max((r[3] for r in gate if r[1] < MOVED), default=0),
+                        since=max((r[3] for r in gate if r[1] >= MOVED), default=0),
+                        since_n=sum(r[1] >= MOVED for r in gate),
+                        other=max((r[3] for r in mine if r[0] == 'node9901'), default=0),
                         fc=max((r[3] for r in mine if r[0] == 'fcstor007'), default=0))
     print('modeled total today %.0f s; rows above 5 s: %d' % (base, len(facts)))
     reasons = {}
@@ -150,13 +157,16 @@ def rank(runs_path):
     tiers = []
     for base_key, label in (('ever', 'slowest gate run ever'),):
         for margin in (1.5, 2.0):
-            new, dropped = {}, {'note cites slower': [], 'fcstor007 slower': []}
+            new, dropped = {}, {'note cites slower': [], 'fcstor007 slower': [], 'slowest moved since wave %d' % MOVED: []}
             for c, x in facts.items():
                 n = max(5, 5 * math.ceil(margin * x[base_key] / 5))
                 if x['why'] or not x[base_key] or n >= x['b']:
                     continue
                 if 1.25 * x['cited'] > n:
                     dropped['note cites slower'].append('%s (note %g s, new %d)' % (c[:70], x['cited'], n))
+                elif x['since'] > x['before']:
+                    dropped['slowest moved since wave %d' % MOVED].append('%s (%.1f s before, %.1f s since)' % (
+                        c[:70], x['before'], x['since']))
                 elif x['fc'] > n:
                     dropped['fcstor007 slower'].append('%s (%.1f s, new %d)' % (c[:70], x['fc'], n))
                 else:
@@ -183,8 +193,10 @@ def rank(runs_path):
                 print('   shortest list: %d rows, total %.0f (-%.0f)' % (k, total(lowered(order[:k])), base - total(lowered(order[:k]))))
             for c in order[:k]:
                 x = facts[c]
-                print('   new %d old %g slots %d | slowest %.1f, fcstor007 %.1f, runs %d | alone-saving %.1f | %s' % (
-                    new[c], x['b'], x['s'], x['ever'], x['fc'], x['n'], base - total(lowered([c])), c[:120]))
+                print('   new %d old %g slots %d | slowest %.1f (before wave %d %.1f; since %.1f in %d runs), node9901 %.1f, '
+                      'fcstor007 %.1f, runs %d | alone-saving %.1f | %s' % (
+                          new[c], x['b'], x['s'], x['ever'], MOVED, x['before'], x['since'], x['since_n'], x['other'], x['fc'],
+                          x['n'], base - total(lowered([c])), c[:120]))
     pooled = [c for c in cmds if c not in B and not g['exclusive'].search(c)]
     for h in GATE:
         got = [fast[h, c[:150]] for c in pooled if (h, c[:150]) in fast]
