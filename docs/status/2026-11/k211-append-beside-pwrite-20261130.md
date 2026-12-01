@@ -1,6 +1,6 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) is built on `claude/k211-2`, not merged; piece 2 is a note. On `50e48ec1a` the stuck shape passes 5 of 5 and `below` and `past` still fail 5 of 5, so the verdict stays FAIL. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, not merged; piece 2 is a note on this branch. On `50e48ec1a` the stuck shape passes 5 of 5 and `below` and `past` still fail 5 of 5, so the verdict stays FAIL. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
 NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs.
 
@@ -210,7 +210,7 @@ bound: its decided commit was `EBUSY` at every apply. While a lower reservation 
 zeros, as a hole completion does). A pin that claims up to the reservation's start, or of a transaction decided `ABORT`,
 keeps nothing.
 
-**The only open reservation is released** (narrowed on `claude/k211-2`, a coordinator ruling). With no lower reservation
+**The only open reservation is released** (narrowed on `claude/k211-1c`, a coordinator ruling). With no lower reservation
 OPEN a release deletes the cursor and the bars, so nothing bounds the publication and nothing would be left stuck. 1b as
 landed asked about claims there too and left a hole: a failed `O_APPEND` `write()` grew `st_size`, which
 [K191](../k/K191.md) did not. Now `st_size` does not grow; once the other publication applies, it is that publication's
@@ -647,10 +647,18 @@ Python units under `nonet`), 233 exit 0; the other 20 are mounted tests that the
 65 s budget as before). Shapes: `beside` writer `fsync()` 56 to 80 per run, the appender 761 to 919; `one`, `idle`,
 `closed`, `below-idle` one run each, no failed or slow call. Build warnings: seven kinds, one of them in a test on
 devel (`test_k211_pin_claim.c:604`, unused `parts`). Not run: sanitizers, fairness, a mounted run that forces either
-early return. Evidence: the same directory (`c1-logs.tar.gz`: every log; `m4.sh`, the run script), `SHA256SUMS` now
-sha256
-`e5cd534a39d04876f97f5c39dcae34b5a7f47bc29859d023b3eb6e6a143d5183`.
-Reproduce: `bash m4.sh TREE units`, then `bash m4.sh TREE mounted control`.
+early return.
+
+**With devel `b471fcad3` merged (waves 183 to 185), head `ae5a682eb`: 245 unit steps exit 0, the other 20 are the mounted
+ones again, and mounted 27 of 27** (the 25, `test_k204_pin_finish.py`, `test_k204_own_marks.py`; `report_stepdown`
+70 s). `efsd` `26b99f0d07a4f249`, `efs-fuse` `5c203bfe471c2065`, `efs-mgmt` `4dd787f4c4192777`, `tests/faults/efsd`
+`656fec1d6e90c9c6`. The unit list adds 12 devel harnesses. Shapes not repeated on this head by itself.
+
+Evidence: the same directory (`c1-logs.tar.gz`, `merged-logs.tar.gz`; `m4.sh` and `m7.sh`, the run scripts),
+`SHA256SUMS` sha256
+`77f420bd00dedb668715a86e77ff40b08af18a069c05ca7ce2d6058c790c38cf`.
+Reproduce: `bash m4.sh TREE units`, then `bash m4.sh TREE mounted control`; for the merged head `bash m7.sh TREE units`,
+then `bash m7.sh TREE mounted tests`.
 
 ## A resend under one transaction id (pin claim)
 
