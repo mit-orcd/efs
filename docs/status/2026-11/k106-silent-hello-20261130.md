@@ -1,6 +1,7 @@
 # K106 (b): one unanswered connection hello marks a stopped member
 
-Date: Nov 30 2026. Branch `claude/k106-hello-wait-7a67a5` on devel `af2ca471a` (wave 188). Row
+Dates: Nov 30 to Dec 1 2026. Branch `claude/k106-hello-wait-7a67a5`, first measured on devel `af2ca471a` (wave 188), then
+with devel `928afd40d` merged. Row
 [K106](../k/K106.md) (VERIFY, blocks alpha), the part its Owed line calls wait (b). The ruling this builds is the
 coordinator's on the design note: option B, the queued-reply guard, the backlog rule, new budget rows, the per-PUT
 mark kept.
@@ -51,7 +52,7 @@ One function marks a member silent, for both ways of finding it (`node_mark_sile
 
 ## Tested source and builds
 
-Binaries: tree of `d639cfa26` (later commits touch only `scripts/evidence/`), built on
+First round: binaries from the tree of `d639cfa26`, built on
 fcstor013 from `git archive` of `6ede10a1e` plus `git diff --binary 6ede10a1e <head> -- . ':(exclude)graphify-out'`;
 5,086 blobs checked against `git ls-tree`, 0 differ; GCC 11.5.0, 11 warnings (devel: 11); libfuse 3.16.2.
 
@@ -100,6 +101,10 @@ Put them in `$HOME`, the base archive at `$HOME/efs-base-6ede10a1e.tar.gz`, and 
 and `/tmp/efs-k106-dev` (devel) a `patch.gz` and `blobs.txt` made with the two commands above. Then, in a `screen`:
 `k106-fcstor013-all.sh first` (builds, unit tests, mutants, smoke), `k106-fcstor013-all.sh rest` (everything below),
 `k106-fcstor013-mt.sh` (`make -i test` and the dialling stops). Cleanup: delete the two `/tmp/efs-k106-*` trees.
+
+For the head handed over, one tree `<dir>`: `k106-fcstor013-b.sh <dir>`, then `k106-fcstor013-net.sh <dir> san`, then
+`k106-fcstor013-live.sh <dir> live false-cut k34k35 final-load final-halt`. The ASan step of `net.sh` reports "unknown
+selected entries" on that head; run it as `EFS_SAN_ONLY=member_view bash tests/sanitizer_check.sh asan`.
 
 ## Results
 
@@ -231,8 +236,9 @@ connect says nothing there, the mark runs out and callers dial in line (the back
 - A member that is slow rather than stopped, for longer than 5 s, was only forced with `SIGSTOP`.
 - Raw logs: `fcstor013:~/efs-artifacts/k106-hello-20261130/branch-d639cfa26-runs.tar.gz`, SHA-256
   `3fb52eea044515a4aa57ba6a3e8fab1577a7aa1e4a0217a2c9f58814663566d3`; `final-d1b57d6af-runs.tar.gz`,
-  `52555e01fff2b6b10357245fa2270549d7b0d0243ccaedf310dd3a9adb7ddade` (before-runs on `d60ecf587` and the merged-head
-  unit logs beside them, `SHA256SUMS`).
+  `52555e01fff2b6b10357245fa2270549d7b0d0243ccaedf310dd3a9adb7ddade`; `merged-e10feb40e-units.tar.gz`,
+  `7c001ebca8596030447ae72e2f96016c84f84d783ab87dc186a2968d503aa05a` (before-runs on `d60ecf587` beside them,
+  `SHA256SUMS`).
 
 ## Proposed K106 text
 
