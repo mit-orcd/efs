@@ -159,6 +159,9 @@ int main(void){
  /* ... and is not sent once that wait is over: the verdict stays. */
  reset(0);scoped=1;plan[0]=PARTIAL(B);plan[1]=DONE;
  assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_STALE && runs==1);
+ /* ... unless that run ended in a replay of B or more (resolved 2): the recovery is run, in the same wait. */
+ reset(0);scoped=1;plan[0]=(struct run){EFS_ERR_STALE,2,B};plan[1]=DONE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==2 && seen_wait[1]==seen_wait[0] && seen_since[1]==1000);
  /* A publication that waits for nobody has no wait. */
  reset(31000);scoped=1;plan[0]=DONE;
  assert(report_dirty_ino_complete(7,0,1)==EFS_OK && !seen_wait[0] && seen_deadline[0]==31000 && !ended);

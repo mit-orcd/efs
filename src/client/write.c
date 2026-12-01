@@ -3132,6 +3132,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                uint64_t completion_deadline, int *resolved_stale,
                                struct efs_wait *applied)
 {
+    const int after_long = *resolved_stale == 2; /* K171: a recovery after a replay of B or more */
     *resolved_stale = 0;
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
@@ -3400,6 +3401,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     struct report_streak *streaks = NULL; /* K38 */
     uint64_t prev_sig = 0;                /* K122 no-progress exit */
     uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: aborted answers, for a sync caller since the last replay */
+    /* K171: a replay of B or more, its PUTs acknowledged, can outlast the wait for applied records though it was
+     * progressing: one more REPORT goes out after it, once per applied record, to learn what it achieved. */
+    int long_round = after_long;
+    uint64_t spared = 0; /* applied->seen_ms + 1 of the record that was used for */
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
         budget0 = (uint64_t)ts_budget.tv_sec * 1000ull +
@@ -3425,7 +3430,11 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             clock_gettime(CLOCK_MONOTONIC, &ts);
             now = (uint64_t)ts.tv_sec * 1000ull +
                   (uint64_t)ts.tv_nsec / 1000000ull;
-            if ((applied ? own_wait_expired(applied)
+            int spare = applied && long_round && spared != applied->seen_ms + 1 && own_wait_expired(applied);
+            if (spare)
+                spared = applied->seen_ms + 1;
+            long_round = 0;
+            if ((applied ? !spare && own_wait_expired(applied)
                          : now >= budget0 + 8000ull) ||
                 (efs_client_rpc_deadline_ms() &&
                  now >= efs_client_rpc_deadline_ms())) {
@@ -3542,7 +3551,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                  * is STALE. A background pass keeps the count: it stops at the third. */
                 if (sync)
                     naborted = 0;
-                t_replay_ms += report_mono_ms() - t0;
+                uint64_t took = report_mono_ms() - t0;
+                t_replay_ms += took;
+                long_round = took >= EFS_WAIT_B_MS;
             }
             report_snapshot_lock(only_ino);
             uint64_t view_h = 1469598103934665603ull; /* what the pull showed of every record's chunk */
@@ -3701,10 +3712,11 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             uint64_t live=report_snap_live(&ds);
             int replay_rc=efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :
                 report_replay_snapshot(&ds,only_ino,crecs,cseq,cn,irecs,in);
-            t_replay_ms+=report_mono_ms()-before;
+            uint64_t took=report_mono_ms()-before;
+            t_replay_ms+=took;
             if (report_snap_live(&ds) < live)
                 report_applied(applied);
-            if (replay_rc==EFS_OK) *resolved_stale=1;
+            if (replay_rc==EFS_OK) *resolved_stale=took>=EFS_WAIT_B_MS?2:1;
             else rc=replay_rc;
         }
         efs_client_rpc_set_deadline_ms(outer);
@@ -3823,7 +3835,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         else if (outer)
             efs_client_rpc_set_deadline_ms(outer);
         if (efs_client_rpc_past_deadline() ||
-            (applied && resolved_stale && own_wait_expired(applied)))
+            (applied && resolved_stale == 1 && own_wait_expired(applied)))
             break;
         if (rc == EFS_ERR_AGAIN) {
             stage = "held-unit-wait";

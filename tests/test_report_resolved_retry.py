@@ -126,6 +126,7 @@ code=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#define EFS_WAIT_B_MS 30000u
 struct dirty_snap {int owned;};
 struct efs_chunk_rec {uint64_t generation;};
 struct efs_ino_size_rec {efs_ino_t ino;uint64_t size;};
@@ -134,7 +135,7 @@ static uint64_t deadline,now;
 static uint64_t run_outer=9000,expect_deadline=17000;
 struct efs_wait {int unused;};
 static struct efs_wait *scope_wait;
-static uint64_t live_records;
+static uint64_t live_records,replay_takes=50;
 static int lands,renewed;
 static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
 static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
@@ -153,7 +154,7 @@ static __attribute__((unused)) int stale_repull_replay(struct dirty_snap *ds,efs
  const struct efs_chunk_rec *rec,const uint64_t *seq,uint32_t count){
  assert(ds==&expected_ds&&ds->owned&&ino==7&&rec==expected_rec&&seq==expected_seq&&count==2);
  assert(rec[0].generation==19&&rec[1].generation==23&&seq[0]==29&&seq[1]==31);
- assert(deadline==expect_deadline);replayed++;now+=50;live_records-=lands;return replay_rc;
+ assert(deadline==expect_deadline);replayed++;now+=replay_takes;live_records-=lands;return replay_rc;
 }
 static int efs_client_rpc_report_resolve(int export_id,const struct efs_chunk_rec *rec,uint32_t cn,
  const struct efs_ino_size_rec *ir,uint32_t in,int sync,const void *pub,uint64_t sent,int rc,efs_ino_t ino){
@@ -200,7 +201,10 @@ int main(void){
  now=40000;run_outer=42000;expect_deadline=42000;live_records=2;lands=0;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
  now=40000;run_outer=90000;expect_deadline=90000;replayed=0;
- assert(run(&resolved)==EFS_ERR_STALE&&replayed==1);
+ assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==1);
+ /* K171: a replay of B or more is told apart: the recovery run then sends one REPORT past the wait's end. */
+ now=40000;run_outer=0;expect_deadline=0;replayed=0;replay_takes=EFS_WAIT_B_MS;
+ assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==2);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''
