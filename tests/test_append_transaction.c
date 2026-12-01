@@ -1218,6 +1218,7 @@ static void k205_lane_counter(void)
   uint8_t now[EFS_META_LANE_BYTES];uint32_t n=sizeof(now);
   assert(!efs_kv_get(kv,m->key,m->klen,now,&n) && n==EFS_META_LANE_BYTES);
   assert(!memcmp(now,m->expected,88) && memcmp(now+88,m->expected+88,8)); /* only the counter moved */
+  assert(memcmp(now+88,m->value+88,8)); /* the clear raised it too, past the reservation's own image */
   struct efs_txid late={{233}};late.bytes[1]=(uint8_t)i;
   assert(efs_txn_prepare_excl_value(kv,&late,&a->parts,m->key,m->klen,m->expected,m->expected_len,
                                     m->op,m->value,m->new_len)==EFS_ERR_STALE);
