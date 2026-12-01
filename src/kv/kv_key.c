@@ -177,6 +177,18 @@ int efs_kv_key_opid(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
     return EFS_OK;
 }
 
+int efs_kv_key_opid_pending(const uint8_t *window, uint32_t wlen, uint8_t *out, uint32_t *len)
+{
+    if (!window || wlen != 3 + EFS_OPID_UUID_LEN + 4 || window[2] != EFS_KV_KIND_OPID)
+        return EFS_ERR_INVAL;
+    int rc = start(out, len, ((uint32_t)window[0] << 8) | window[1], EFS_KV_KIND_OPID_PENDING,
+                   EFS_OPID_UUID_LEN + 4, EFS_KV_KEY_MAX);
+    if (rc != EFS_OK)
+        return rc;
+    memcpy(out + 3, window + 3, EFS_OPID_UUID_LEN + 4);
+    return EFS_OK;
+}
+
 int efs_kv_key_wait_window(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
                            uint32_t epoch, uint8_t *out, uint32_t *len)
 {

@@ -71,6 +71,9 @@
 #define EFS_KV_KIND_REAP     22 /* dead inode awaiting lane sweep + frag GC */
 #define EFS_KV_KIND_SYMLINK 59 /* FileID: immutable target bytes, atomic with CREATE */
 #define EFS_KV_KIND_TRUNC_REQ 60 /* K204: one truncate request (ino/uuid/epoch/seq); never written, only guarded */
+/* K218: the pending receipts of one op-id window, [txid:16][seq:8][ack:8] per pending reduce record, written in that
+ * record's batch (src/meta/txn.c). 61 to 64 are left to the unmerged recovery branch. */
+#define EFS_KV_KIND_OPID_PENDING 65
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */
 #define EFS_KV_KIND_LANE_AUTHORITY 25 /* FileID/lane: D25 admission stamp + geometry */
 #define EFS_KV_KIND_CONTENT_FENCE 24 /* FileID + authority: durable D25 history */
@@ -120,6 +123,8 @@ int efs_kv_key_opid(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
  * window under its own kind, so its sequence numbers and ack are independent. */
 int efs_kv_key_wait_window(uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN],
                            uint32_t epoch, uint8_t *out, uint32_t *len);
+/* From an op-id window key (efs_kv_key_opid): same shard, uuid and epoch. */
+int efs_kv_key_opid_pending(const uint8_t *window, uint32_t wlen, uint8_t *out, uint32_t *len);
 /* Salted MKDIR placement: root children scatter; nested children retain the
  * parent metadata group. Recorded legacy FileIDs keep their original shard. */
 uint32_t efs_kv_mkdir_shard(efs_ino_t parent, const char *name, uint64_t salt);

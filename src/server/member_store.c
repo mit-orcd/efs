@@ -15,7 +15,9 @@
 static const uint8_t boot_magic[8] = {'E', 'F', 'S', 'B', 'O', 'O', 'T', 0};
 static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
 #define BOOT_VERSION 1u
-#define IDENT_VERSION 3u
+/* 4: the store's pending receipts have a row beside them (K218, KV key kind 65); a version 3 store may hold records
+ * without one. */
+#define IDENT_VERSION 4u
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
 
 static void ms_err(char *err, size_t errlen, const char *fmt, ...)
@@ -108,6 +110,13 @@ int member_store_identity_decode(const uint8_t *buf, size_t got,
     uint8_t sum[EFS_HASH_SIZE];
     if (buf && got == EFS_IDENTITY_FILE_LEN)
         efs_hash(buf, IDENT_SUM_AT, sum);
+    /* Its own line: the one an operator meets starting this build on an older build's store. */
+    if (buf && ms && got == EFS_IDENTITY_FILE_LEN && !memcmp(buf, ident_magic, 8) &&
+        !memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) && efs_load_be32(buf + 8) != IDENT_VERSION) {
+        ms_err(err, errlen, "store %s: identity.bin is of another version (%u, this build reads %u): another build "
+               "wrote this store; format a new cluster", ms->dir, efs_load_be32(buf + 8), IDENT_VERSION);
+        return EFS_ERR_UNSUPPORTED;
+    }
     if (!buf || !ms || got != EFS_IDENTITY_FILE_LEN || memcmp(buf, ident_magic, 8) ||
         efs_load_be32(buf + 8) != IDENT_VERSION || memcmp(sum, buf + IDENT_SUM_AT, EFS_HASH_SIZE) ||
         efs_load_be32(buf + 16) > EFS_MEMBER_PROMISED || efs_load_be32(buf + 20) > EFS_MEMBERSHIP_MAX_LEN ||
