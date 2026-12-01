@@ -9,7 +9,7 @@ the restart, unless named otherwise.
   stop2-idle stop2-busy  SIGTERM member 2, wait for its exit, then member 3; down EFS_DOWN_S (10) s; start both
   stop3-idle stop3-busy  the same for members 3, 2 and 1; start all three
   kill3-idle             SIGKILL all three members; start all three
-  idle: a new 128 KiB file every 0.5 s from t0. busy: from 3 s before the first stop on, so calls run into the stop and
+  idle: a new 128 KiB file every EFS_EVERY (0.5) s from t0. busy: from 3 s before the first stop on, so calls run into the stop and
   the outage. Either series ends 20 s after t0 at the earliest and 5 s after the last fence of a recovery that started.
   one                    SIGKILL one member (2 and 3 in turn); files every 0.5 s from t0 until its fence + 5 s, then no
                          file call while `Degraded chunks` is polled until 0. The last EFS_VERIFY (5) runs then SIGKILL
@@ -334,8 +334,7 @@ def degraded_summary(res):
     return {'fence': fence, 'peak': max((p[1] for p in seen), default=None),
             'at_fence': before[-1] if before else None,
             'first_nonzero': seen[high[0]][0] if high else None,
-            'min_before_fence_after_first': min((p[1] for p in seen[high[0]:] if p[0] <= fence), default=None)
-            if high else None,
+            'drops_before_fence': sum(b < a for a, b in zip(before, before[1:])),
             'zero_after_fence': round(zero - fence, 3) if zero is not None else 0.0,
             'counters': tuple(seen[-1][i] - seen[0][i] for i in (2, 3, 4))}
 
@@ -373,8 +372,10 @@ def report_restart(runs):
     print('  first file from t0 with every call ok, its close returned: %s' %
           span([min((x['calls'][-1][3][1] for x in y if not x['failed']), default=None) for y in after]))
     if any(len(f) > 1 for f in fences):
-        for i, label in ((0, 'first'), (1, 'second')):
+        for i, label in ((0, 'first'), (1, 'second'), (2, 'third')):
             pairs = [(y, f[i]) for y, f in zip(after, fences) if len(f) > i]
+            if not pairs:
+                continue
             print('  against the %s fence: ok files started before it %d, failed calls returned after it %d' %
                   (label, sum(not x['failed'] and x['calls'][0][3][0] < f for y, f in pairs for x in y),
                    sum(x['failed'] and first_bad(x)[3][1] > f for y, f in pairs for x in y)))
@@ -408,7 +409,7 @@ def report_degraded(runs):
     for key, label in (('fence', 'fence cleared'), ('written_by', 'writes finished'),
                        ('first_nonzero', 'first poll with a degraded chunk'), ('peak', 'highest degraded count'),
                        ('at_fence', 'degraded count at the last poll before the fence'),
-                       ('min_before_fence_after_first', 'lowest count between first degraded and the fence'),
+                       ('drops_before_fence', 'polls before the fence with a lower count than the one before'),
                        ('zero_after_fence', 'count back to 0, s after the fence')):
         print('  %s: %s' % (label, span([x.get(key) if key == 'written_by' else v[key]
                                          for x, v in zip(runs, s)])))
@@ -439,7 +440,7 @@ def selftest():
                      [12.0, 0, 7, 0, 0]]}
     s = degraded_summary(res)
     assert s['peak'] == 7 and s['at_fence'] == 7 and s['zero_after_fence'] == 2.0 and s['counters'] == (7, 0, 0)
-    assert s['first_nonzero'] == 1 and s['min_before_fence_after_first'] == 3
+    assert s['first_nonzero'] == 1 and s['drops_before_fence'] == 0
     rec = {'failed': True, 'calls': [['open', 'ok', None, [-1.0, -0.9]], ['write', 'ok', w.SMALL, [-0.9, -0.8]],
                                      ['fsync', 'EIO', None, [-0.8, 2.0]]]}
     assert not after_t0(rec) and first_bad(rec)[:2] == ['fsync', 'EIO']

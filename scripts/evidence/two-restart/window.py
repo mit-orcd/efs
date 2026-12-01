@@ -24,7 +24,8 @@ from pathlib import Path
 
 import restart as r
 
-EVERY, SMALL, WRITERS = 0.5, 128 << 10, 8
+SMALL, WRITERS = 128 << 10, 8
+EVERY = float(os.environ.get('EFS_EVERY', '0.5'))  # seconds between two files of a series
 VOTERS = lambda i, v: v == {0: (1, 7), 2: (1, 7)}
 
 
