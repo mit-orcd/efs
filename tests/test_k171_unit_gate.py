@@ -244,11 +244,15 @@ static void departure_moves(void)
     start(&a); start(&b); start(&c); asleep(&c);
     uint64_t t0 = efs_wait_now_ms();
     advance(B - 1, 1);
-    unsigned before = LOAD(c.sleeps);
+    uint64_t left_at = t0 + B - 1; /* SOON has its own t0 */
+    assert(LOAD(c.rec->event_ms) != left_at);
     finish(&a);
-    SOON(LOAD(c.sleeps) > before);
-    /* The departure is progress of the closer's operation, for its followers. */
-    assert(__atomic_load_n(&c.rec->event_ms, __ATOMIC_ACQUIRE) == t0 + B - 1);
+    /* The departure is progress of the closer's operation, for its followers.
+     * Wait for that stamp, not for a sleep: advance() returns on the global
+     * count, which a sleeper raises before its own. The stamp is made under
+     * g_unit_mu, held until the closer sleeps again, so the next advance() meets
+     * it asleep. */
+    SOON(LOAD(c.rec->event_ms) == left_at);
     advance(2, 1);
     assert(!LOAD(c.done));
     advance(B, 0);
