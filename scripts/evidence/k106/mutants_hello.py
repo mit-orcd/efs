@@ -23,8 +23,8 @@ MUTANTS = {
     'probe asks once': ('            continue;\n        }\n        break; /* conn_lock held */', '            pthread_mutex_lock(&g_client.conn_lock[p->idx]);\n        }\n        break; /* conn_lock held */'),
     'probe ignores a cleared mark': (' &&\n                   (g_client.node_down_until_ms[p->idx] > 0 ||\n                    '
                                      '(g_client.node_noaccept[p->idx] && !NODE_ANSWERED_SINCE(p->idx, p->from)))) {', ') {'),
-    'answers: a dial marks anyway': ('if (silent && !redial && NODE_ANSWERED_SINCE(idx, dial_from)) {', 'if (0) {'),
-    'answers: an exchange marks anyway': ('if (verdict == NODE_EX_SILENT && NODE_ANSWERED_SINCE(idx, asked)) {', 'if (0) {'),
+    'answers: a dial marks anyway': ('NODE_ANSWERED_SINCE(idx, dial_from)) {', 'NODE_ANSWERED_SINCE(idx, dial_from) && 0) {'),
+    'answers: an exchange marks anyway': ('NODE_ANSWERED_SINCE(idx, asked)) {', 'NODE_ANSWERED_SINCE(idx, asked) && 0) {'),
     'answers: an older reply counts for a dial': ('NODE_ANSWERED_SINCE(idx, dial_from)', 'NODE_ANSWERED_SINCE(idx, dial_from - 100000)'),
     'answers: an older reply counts for an exchange': ('NODE_ANSWERED_SINCE(idx, asked)', 'NODE_ANSWERED_SINCE(idx, asked - 100000)'),
     'answers: a checkout still dials': ('if (noaccept && !g_client.conn[idx][s]) {', 'if (noaccept && 0) {'),
