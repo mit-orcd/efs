@@ -822,6 +822,8 @@ int efs_client_overlay_span(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                             uint32_t len, const struct efs_chunk_delta *d);
 /* Overlay dirty dcache bytes onto a fetched/zero chunk (have_base=0 ranges). 1 = a byte of buf was replaced. */
 int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
+/* K217: moves whenever cached bytes are discarded; read it before an overlay whose image will be cached. */
+uint64_t efs_dcache_discards(void);
 int efs_dcache_flush_all(void);
 int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
