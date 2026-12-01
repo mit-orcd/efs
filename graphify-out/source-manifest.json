@@ -1185,6 +1185,7 @@
     "scripts/evidence/two-restart/restart.py": 15,
     "scripts/evidence/two-restart/summarize.py": 7,
     "scripts/evidence/two-restart/trace.py": 2,
+    "scripts/evidence/two-restart/window.py": 32,
     "scripts/evidence/u1/probe_incomparable_order.py": 3,
     "scripts/evidence/u1/qualify_local.py": 6,
     "scripts/evidence/u1/seqwrite_compare.py": 4,
@@ -2866,7 +2867,7 @@
     "docs/status/alpha-1.1-consolidation.md": "c24210e5af50ff0c1d9f0fea74efb982947486c547230718a00b59f6c6d106a2",
     "docs/status/decisions.md": "fc14a95d809e83e7d5fa357138bee32a65f036365b79acb48bfedb8329875af4",
     "docs/using/alpha-1.0-guide.md": "c1cddbb3142ecc3b7d5968f36b40d25fed52957820dabaa26fc6a23b3087928b",
-    "docs/using/alpha-1.0-posix.md": "4e7c63db34a44e40fc646e9eb4319af394feabea82635c2836080593dafee5b9",
+    "docs/using/alpha-1.0-posix.md": "a64cffdab737aacdb4cae800f692e9a8ab940da47ce86580179cbc28d86ed713",
     "docs/using/alpha-1.0-surface.md": "eb903386f5b12ac8209a6224912cd8d5a500b391fad28207c716af105d58620e",
     "docs/using/benchmarks.md": "3f444b5bd106ee68f3588eec58db1b9f3b2561931aa7ed521eeea61a622805a9",
     "docs/using/efs-commands.md": "46d6349308feb56e1748ab85f9563d92b4c407493971f2b16275dfc3ca2ce9d0",
@@ -3605,7 +3606,7 @@
     "scripts/evidence/k205/mistaken_summary.py": "e3a47066d133dd368723f93051ed00c3c1ef4be0673dcf91b202fbe8c3692180",
     "scripts/evidence/k205/mutants.py": "1a6bc900fd0ed2fa52304c8164bc8e2f9170d532c250a3105868bd204687a44f",
     "scripts/evidence/k205/mutants_piece_b.py": "fe84fe24bf15246366547b5812c76b523ba2341280b4c65f82b90789a7f2c7b1",
-    "scripts/evidence/k205/mutants_utimens.py": "fc8c59f22e49fbb15087add25826aa2efbce65846593b12eac996f297cef04d9",
+    "scripts/evidence/k205/mutants_utimens.py": "eb64c32ef864d3d8be866ce072b2da650130be39ed50f36f08caec0621b9fe80",
     "scripts/evidence/k205/mute_heartbeat.py": "fa763a66a6360e8699902add47ff5491046172194270971029a212ec141a428f",
     "scripts/evidence/k205/parked_publisher.py": "ef7cf244ee49e8af0bbc9b18ebf62b7359a275a53364536d74a0a9e6469b7189",
     "scripts/evidence/k205/prepare_kinds.py": "b1425a0a8cf77d2282c78a7f4dc7dc31b0b0426d9d762245340148acd3a30b3f",
@@ -3613,7 +3614,7 @@
     "scripts/evidence/k205/run_matrix.sh": "516aa03a92d72ccca6f8344fde770d722fa2405b6bff234ef820efbf8d38b5de",
     "scripts/evidence/k205/run_matrix_six.sh": "c5d9f811e19c07aaf369069923c27545f1c4089f251af567f82af7510985de23",
     "scripts/evidence/k205/run_piece_b.sh": "88f1a8e729e1ec4248f8ca44453e320c59eda163d9f656c276de57eac030183d",
-    "scripts/evidence/k205/run_piece_b_checks.sh": "a482636554d75d5221d566d197e5b76366894c0467940737fb5b4e06f199ee55",
+    "scripts/evidence/k205/run_piece_b_checks.sh": "d56c53c5ea37c30fdcf3973f2d02014a7eb7a42ca6082350383dc1303f3cccdb",
     "scripts/evidence/k205/run_report_copy.sh": "652612ba4e2bd745123f7946c720e073c69ba6e8188ad940b8dec058ced90d3d",
     "scripts/evidence/k205/run_stopped_calls.sh": "9174498ed335670bd80cc12e34d4c1d7649f3d32e4425b012d5308d0c924a78d",
     "scripts/evidence/k205/run_truncate.sh": "4ec025d188605240e232d9bb30ac22982995bc295aabb5128d776cb2f982735d",
@@ -4058,6 +4059,7 @@
     "scripts/evidence/two-restart/restart.py": "f41f7bde282c22bddc577f65db96f4996c0739c5d689b73b87ce841ba9bd26d7",
     "scripts/evidence/two-restart/summarize.py": "7b3ad4e6e6aa63b4fda1de64fdb36e74b8bb86dc98d7b6bd6220e7087b4b4160",
     "scripts/evidence/two-restart/trace.py": "0674798029833de43a93905013db20be234d5aa180a57bf2b14a209871fbba63",
+    "scripts/evidence/two-restart/window.py": "3f774dfc9121f7f18b34d285a7203bb77bd24cf700e6ab27c92010c141156289",
     "scripts/evidence/u1/probe_incomparable_order.py": "d868d62b5f1c47601f4490d40fb7add746ed6b2077e667a9e374c5d600ed4336",
     "scripts/evidence/u1/qualify_local.py": "c653b7f69f257a574a158ba1c76179e0d6ba18e713f238e38fa4bbad6e4b1887",
     "scripts/evidence/u1/seqwrite_compare.py": "4f3ea5d1294a70b19fe1275f2bdf91598a5fcbc34d55ed4eb2f20da80980f1e9",
@@ -5713,11 +5715,11 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4544,
+    "calls": 4563,
     "rationale_for": 1
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "dfb59da81a2c1fd9a0a1b4e8ee81142f206cbe98"
+  "source_commit": "170a426c62d065b79444e3b4bc1a1f929daa4df8"
 }
