@@ -153,6 +153,23 @@ int main(void)
     if (efs_client_rename_at(INO(7, 1), 1, "f", 1, "g")) abort();
     expect("rename, row not held", INO(7, 1), 131072, 150, 4, 1, "g");
 
+    /* K220: a set-ID bit this mount holds stays when an older reply lacks it */
+    for (int link_ = 0; link_ < 2; ++link_) {
+        fresh(); make(INO(7, 1), 1, REG, "f"); written(INO(7, 1));
+        if (efs_export_set_mode(&g_client.export, INO(7, 1), 06755)) abort();
+        answer(INO(7, 1), 1, REG, "g", 3);
+        if (link_ ? efs_client_link(INO(7, 1), 1, "g") : efs_client_rename_at(INO(7, 1), 1, "f", 1, "g")) abort();
+        efs_export_get_inode(&g_client.export, INO(7, 1), &in);
+        /* the replayed call keeps the whole row; the fallback takes the reply's mode and keeps the bits */
+        if ((in.mode & (S_ISUID | S_ISGID)) != (S_ISUID | S_ISGID)) { puts("FAIL held set-ID bit removed"); bad++; }
+    }
+    fresh(); make(INO(7, 1), 1, REG, "f"); written(INO(7, 1));
+    if (efs_export_set_mode(&g_client.export, INO(7, 1), 06755)) abort();
+    answer(INO(7, 1), 1, REG, "g", 3);
+    if (efs_export_upsert_namespace(&g_client.export, &reply)) abort();
+    efs_export_get_inode(&g_client.export, INO(7, 1), &in);
+    if (in.mode != (S_IFREG | 06644)) { puts("FAIL upsert_namespace dropped a held set-ID bit"); bad++; }
+
     /* a directory's attributes are the server's */
     fresh(); written(D1); answer(D1, D2, S_IFDIR | 0755, "moved", 4);
     if (efs_client_rename_at(D1, 1, "d1", D2, "moved")) abort();
