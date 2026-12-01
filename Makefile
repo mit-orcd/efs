@@ -300,14 +300,14 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
 	python3 tests/test_node_waiter_cut.py drop_one
-	python3 tests/test_node_waiter_cut.py dial_silent
-	python3 tests/test_node_waiter_cut.py dial_thread
+	python3 tests/test_node_waiter_cut.py dial_marks
+	python3 tests/test_node_waiter_cut.py dial_all_threads
 	python3 tests/test_node_waiter_cut.py dial_refused
 	python3 tests/test_node_waiter_cut.py dial_late
 	python3 tests/test_node_waiter_cut.py dial_deadline
 	python3 tests/test_node_waiter_cut.py dial_cut
 	python3 tests/test_node_waiter_cut.py dial_marked
-	python3 tests/test_node_waiter_cut.py dial_counted
+	python3 tests/test_node_waiter_cut.py dial_first
 	python3 tests/test_node_waiter_cut.py dial_answered
 	python3 tests/test_node_waiter_cut.py dial_answered_silent
 	python3 tests/test_node_waiter_cut.py rdma
@@ -1628,6 +1628,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
+	python3 tests/test_k217_dropped_read.py
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
 	python3 tests/test_k207_otrunc_writer.py

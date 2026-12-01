@@ -80,7 +80,8 @@ int main(void)
 # a hung NSS call must inherit checkout's local limit even without a parent RPC.
 node=(root/'src/client/node_cache.c').read_text();a=node.index('struct efs_conn *efs_client_conn_get(')
 checkout=node[a:node.index('\n}',a)+2].replace('+ EFS_NODE_ADMISSION_MS','+ 50')
-h=node.index('static int node_cut_slot_locked(');checkout=node[h:node.index('\n}',h)+2]+'\n'+checkout # the checkout's silent-mark cut
+h=node.index('static int node_cut_slot_locked(');q=node.index('static int node_reply_queued(')
+checkout=node[h:node.index('enum { NODE_EX_FAILED')]+node[q:node.index('\n}',q)+3]+checkout # the checkout's silent mark and cut
 ci=node.index('static void cv_init_monotonic(');checkout=node[ci:node.index('\n}',ci)+3]+checkout # conn_cv as the product builds it
 stubs=r'''
 struct efs_client g_client;
