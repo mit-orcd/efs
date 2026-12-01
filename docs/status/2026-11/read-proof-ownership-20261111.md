@@ -71,7 +71,7 @@ A second independent review of the fix round (Nov 12, coordinator's subagent, 53
 
 ### Before-numbers
 
-`python3 scripts/evidence/v4/lifecycle_inventory.py src/server/raft_host.c` (a copy of the V2 script with its own candidate list, because the V3 extraction moved two of the 25 listed functions, `host_read_wait_ready` and `host_read_floor_ready`, to `group_view.h`; the V2 script exits 1 on the old list). Output committed as `scripts/evidence/v4/inventory_A_before.txt`; the 23 names are in `scripts/evidence/v4/candidate_A_readindex.txt`.
+`python3 scripts/evidence/v4/lifecycle_inventory.py src/server/raft_host.c` (a copy of the V2 script with its own candidate list, because the V3 extraction moved two of the 25 listed functions, `host_read_wait_ready` and `host_read_floor_ready`, to `group_view.h`; the V2 script exits 1 on the old list). Output retained in history as `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:scripts/evidence/v4/inventory_A_before.txt`; the 23 names are in `scripts/evidence/v4/candidate_A_readindex.txt`.
 
 | | V2 page (68e2778a4) | Today (0bffb131d) |
 |---|---|---|

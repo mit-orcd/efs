@@ -1638,6 +1638,8 @@ this document is the invariant they are measured against.
 Use this landing page for routes. Exact source, build identity, failures and
 owed gates belong to the linked owner; dated checkpoints are not live inventories.
 
+Repository artifact policy: [December cleanup audit](../../results/raw-artifact-cleanup-20261201.md) records removed raw captures and historical recovery paths; existing verdicts are unchanged.
+
 ### Start here
 
 | Need | Read |
@@ -6079,7 +6081,7 @@ The majority elects node 1 in term 2 and commits B. After further old-leader
 ticks, node 0 retains A and `read_covers(local_commit)` returns 1. The assertion
 that later reads must not reuse that authority fails (exit 1). Retained
 [patch](../archive/round5-stale-read-repro.patch) and
-[output](../archive/round5-stale-read-output.txt) establish this core path;
+output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round5-stale-read-output.txt`) establish this core path;
 no live FUSE/server stale-read experiment was run. The host's covering-view
 fast path is source inspection, not a model of its full networking stack.
 
@@ -6277,7 +6279,7 @@ but this case suppresses the server's probe instead.
 An extracted helper fixture uses node 1, chunk/fragment 0, inodes 1 and 4097,
 which both map to slot 1959. First A, colliding B, then lost-reply retry A all
 return 0xffffffff. Retained [fixture](../archive/round5-path-hint-repro.c) and
-[output](../archive/round5-path-hint-output.txt) reproduce the hint violation;
+output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round5-path-hint-output.txt`) reproduce the hint violation;
 no end-to-end multi-root/store/quota experiment was performed. The helper's
 existing lack of synchronization also requires a concurrency audit; the
 sequential collision already suffices for this finding.
@@ -6391,7 +6393,7 @@ and its full eviction/re-PUT/session/leader-change gates pass.
 
 **Evidence:** `meta_apply.c:publish_inner` suppresses a legacy span replay while its generation/range or a folded len-zero tombstone remains in the eight-entry trailer. New spans evict oldest tombstones to make room. After eviction, the old same-epoch span can append again to the current base. `raft_host.c:host_pub_pack` checks `chunk_holds`, but a first span with `base_gen == 0` has no later base-generation check; `pack_publish_cmd` carries neither a durable publication receipt identity nor a retirement floor for this legacy path.
 
-The [retained fixture](../archive/round6-span-replay-repro.c) uses the actual metadata apply code over in-memory KV: publish eight one-byte spans, fold them, publish a later full image, append a disjoint new span (evicting the oldest folded identity), then retry the original span byte-for-byte. Result: OK and one live delta naming the old object over the later base. [Output](../archive/round6-span-replay-output.txt) fails the no-reintroduction assertion. This is a metadata-state failure, not a byte-level/FUSE/network reproduction; physical object availability and host packet acceptance require the next gate.
+The [retained fixture](../archive/round6-span-replay-repro.c) uses the actual metadata apply code over in-memory KV: publish eight one-byte spans, fold them, publish a later full image, append a disjoint new span (evicting the oldest folded identity), then retry the original span byte-for-byte. Result: OK and one live delta naming the old object over the later base. Output (historical capture: `git show 2a36b7ac91e8737aaff99cb014f7a81db49c881f:docs/archive/round6-span-replay-output.txt`) fails the no-reintroduction assertion. This is a metadata-state failure, not a byte-level/FUSE/network reproduction; physical object availability and host packet acceptance require the next gate.
 
 **Next/gate:** use the staged durable identity/verdict/retirement primitives where appropriate, and carry their authority through production REPORT before claiming D1 replay safety. Distinguish a genuinely new write from an ambiguous retry after later writes. Test lost original ACK, history eviction, later overlapping full/span writes, old objects retained and GC/re-PUT, restart/leader change and exact bytes through the actual host/FUSE path. Retired identities must fail closed rather than resurrect effects; bounds must apply to admission and retained identity state.
 
