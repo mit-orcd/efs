@@ -1,0 +1,40 @@
+--- a/src/server/peer_pool.c
++++ b/src/server/peer_pool.c
+@@ -7,6 +7,7 @@
+ #include <unistd.h>
+ #include <errno.h>
+ #include <time.h>
++#include <execinfo.h>
+ #include <arpa/inet.h>
+ #include "efs/telemetry.h"
+ 
+@@ -366,6 +367,13 @@
+     return server_peer_conn_new_armed(host, port, NULL);
+ }
+ 
++static void k106_trace(const char *ev, const char *host, uint16_t port, int cls)
++{
++    void *bt[6]; int n = backtrace(bt, 6);
++    fprintf(stderr, "K106TRACE %llu %s %s:%u cls=%d tid=%ld bt=", (unsigned long long)peer_now_ms(), ev, host, port, cls, (long)pthread_self());
++    for (int i = 2; i < n; i++) fprintf(stderr, "%p ", bt[i]);
++    fprintf(stderr, "\n");
++}
+ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
+                                       const struct server_peer_arm *ar)
+ {
+@@ -385,6 +393,7 @@
+      * repeatedly; the caller treats NULL as "peer down" and skips it fast. */
+     if (p->down_until_ms > now) {
+         pthread_mutex_unlock(&p->lock);
++        k106_trace("REFUSED", host, port, cls);
+         return NULL;
+     }
+     peer_reap_idle_locked(p, now);
+@@ -436,6 +445,7 @@
+                 efs_net_set_deadline_ms(setup_dl);
+             struct efs_conn *nc = peer_connect(h, pt, ar);
+             efs_net_set_deadline_ms(caller_dl);
++            k106_trace(nc ? "DIAL-OK" : "DIAL-FAIL", h, pt, cls);
+             if (!nc) {
+                 pthread_mutex_lock(&p->lock);
+                 p->busy[free_s] = 0;
