@@ -312,6 +312,13 @@ struct efs_export {
 #define EFS_INODE_ROW_SIZE     512
 #define EFS_INO_SLAB_ROWS      (EFS_META_PAGE_SIZE / EFS_INODE_ROW_SIZE)
 
+/* K224: sanitizer and fault builds on Linux abort when a thread reads or writes the watched table without its lock. */
+#if defined(__linux__) && (EFS_FAULTS || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__))
+#define EFS_TABLE_CHECK 1
+/* held() says whether the calling thread holds the lock of `ex` and its shard tabs. efs_export_free(ex) ends it. */
+void efs_export_watch(const struct efs_export *ex, int (*held)(void));
+#endif
+
 uint32_t efs_export_shard_of(efs_ino_t ino, uint32_t shard_bits);
 /* Shard that stores the chunk mapping for (ino, chunk_index). bits==0 → 0.
  * Independent of inode-row placement (shard_of(ino)). */

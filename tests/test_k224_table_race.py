@@ -14,11 +14,13 @@ row 258 (the inode index is freed and rebuilt):
   extra    the write path's dirty-chunk count against the same (no forced wait: it queues on the table lock first,
            so only the thread sanitizer sees it every time)
   held     efs_client_stat_local, which takes both locks: the control
+  watch    (Linux) the lock check of sanitizer and fault builds, armed with efs-fuse's own idx_mu_held (main.c):
+           a locked read passes, an unlocked read of the root table and of a shard table each end in abort()
 
 The wrapped realloc() / free() park the reader between two calls, free the old block, then wait (at most 2 ms) for two
 more calls to finish before the writer stores the new pointer, so a reader that is not kept out uses freed memory in
 every iteration. K224_ITERS (default 100) iterations per cell; arguments name cells.
-OPS_SOURCE, WRITE_SOURCE and META_SOURCE name mutated copies."""
+OPS_SOURCE, WRITE_SOURCE, META_SOURCE and MAIN_SOURCE name mutated copies."""
 from pathlib import Path
 import os, shlex, shutil, subprocess, sys, tempfile
 
@@ -28,6 +30,7 @@ root = Path(__file__).resolve().parents[1]
 ops = Path(os.environ.get('OPS_SOURCE', root / 'src/client/ops.c')).read_text()
 write = Path(os.environ.get('WRITE_SOURCE', root / 'src/client/write.c')).read_text()
 meta = Path(os.environ.get('META_SOURCE', root / 'src/meta/metadata.c'))
+main_c = Path(os.environ.get('MAIN_SOURCE', root / 'src/client/efs_fuse/main.c')).read_text()
 
 
 def function(src, name):
@@ -48,6 +51,12 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __linux__
+#include <signal.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 struct efs_client g_client;
 #define EFS_WALK_MAX_COMPS 128
 #define EFS_WALK_BATCH_MIN 3
@@ -222,13 +231,55 @@ static int run(unsigned iters)
     return failed_reads != 0;
 }
 
+#ifdef __linux__
+''' + function(main_c, 'idx_mu_held') + r'''
+void efs_export_watch(const struct efs_export *ex, int (*held)(void));
+/* 0 when an unlocked read of `ino` in a child ends in abort() */
+static int unlocked_aborts(efs_ino_t ino)
+{
+    int st = 0;
+    pid_t p = fork();
+    if (p < 0) abort();
+    if (!p) {
+        struct efs_inode in;
+        if (!freopen("/dev/null", "w", stderr)) _exit(3);
+        efs_export_get_inode(&g_client.export, ino, &in);
+        _exit(0);
+    }
+    if (waitpid(p, &st, 0) != p) abort();
+    return !(WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT);
+}
+static int watch(void)
+{
+    struct efs_inode in;
+    efs_export_free(&g_client.export);
+    efs_export_init(&g_client.export, 1, "x");
+    g_client.export.root.shard_bits = EFS_KV_SHARD_BITS;
+    g_client.export.root.shard_count = 1u << EFS_KV_SHARD_BITS;
+    make(INO(D, 1), EFS_ROOT_INO, S_IFDIR | 0755, 1);
+    make(INO(D, 2), INO(D, 1), REG, 2);
+    efs_export_watch(&g_client.export, idx_mu_held);
+    int bad = efs_client_stat_local(INO(D, 2), &in) != EFS_OK || efs_client_stat_local(EFS_ROOT_INO, &in) != EFS_OK;
+    bad |= unlocked_aborts(EFS_ROOT_INO) | unlocked_aborts(INO(D, 2));
+    efs_export_free(&g_client.export); /* ends the watch */
+    efs_export_init(&g_client.export, 1, "x");
+    bad |= efs_export_get_inode(&g_client.export, EFS_ROOT_INO, &in) != EFS_OK;
+    printf("watch    %s\n", bad ? "FAIL" : "a locked read passes, an unlocked one aborts");
+    return bad;
+}
+#else
+static int watch(void) { printf("watch    NOTRUN (Linux only)\n"); return 0; }
+#endif
+
 int main(int argc, char **argv)
 {
     unsigned iters = (unsigned)strtoul(argv[1], NULL, 10);
     pthread_mutex_init(&g_client.idx_mu, NULL);
     for (int i = 0; i < EFS_DIR_LOCKS; i++) pthread_mutex_init(&stripe[i], NULL);
     efs_export_init(&g_client.export, 1, "x");
-    int bad = 0;
+    int bad = 0, want_watch = argc < 3;
+    for (int a = 2; a < argc; a++) want_watch |= !strcmp(argv[a], "watch");
+    if (want_watch) { bad |= watch(); fflush(stdout); }
     for (cell = 0; cell < CELLS; cell++) {
         int want = argc < 3;
         for (int a = 2; a < argc; a++) want |= !strcmp(argv[a], names[cell]);
@@ -253,7 +304,7 @@ try:
     (d / 'stubs.c').write_text(stubs)
     cc = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-g', '-O1', '-pthread'] + cflags()
     inc = ['-I' + str(root / x) for x in ('include', 'src/client', 'src/common', 'src/meta', 'deps/blake3')]
-    subprocess.run(cc + inc + ['-Drealloc=k224_realloc', '-Dfree=k224_free', '-c', str(meta), '-o', str(d / 'meta.o')],
+    subprocess.run(cc + inc + ['-DEFS_FAULTS=1', '-Drealloc=k224_realloc', '-Dfree=k224_free', '-c', str(meta), '-o', str(d / 'meta.o')],
                    check=True)
     subprocess.run(cc + inc + [str(d / 'test.c'), str(d / 'meta.o'), str(d / 'stubs.c'), '-o', str(d / 'test')],
                    check=True)
