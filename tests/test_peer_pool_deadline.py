@@ -26,7 +26,7 @@ static struct efs_conn live_conn;
 static pthread_cond_t *last_signal;
 static int watch_signal(pthread_cond_t *cv){last_signal=cv;return 0;}
 int efs_net_remaining_ms(int cap){return remaining<0?cap:remaining<cap?remaining:cap;}
-static uint64_t dl,connect_dl,declare_dl;
+static __thread uint64_t dl,connect_dl,declare_dl; /* per thread, like the product's: dials run on several threads */
 uint64_t efs_net_deadline_ms(void){return dl;}
 void efs_net_set_deadline_ms(uint64_t d){dl=d;}
 /* K223: with real_wait the caller sleeps on the pool's own condition variable. */
