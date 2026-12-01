@@ -8,7 +8,9 @@
 the unmodified daemon. Only the preparation uses the patched daemon (member 1's reclaim deleters held by a marker file);
 every start from the damaged one on is efsd.product.
 
-One run, fresh three-member cluster, victim member 1, 1 MiB files: 4 kept, 4 to be unlinked, 2 to be overwritten.
+One run, fresh three-member cluster, victim member 1, 1 MiB files: 4 kept, 2 to be overwritten, and files to be
+unlinked in three kinds (4 of each; 2 in cell alone): plain (created and unlinked in the root), renamed (renamed into
+a subdirectory first, unlinked there), linked (hard-linked into a subdirectory first, both names unlinked).
 With member 1's deleters held, overwrite and unlink, so only its journal still holds those records. Stop all three and
 flip one byte of the newest journal segment's header. Then, by cell:
   complete  all three start; the rebuild runs to its end
@@ -25,7 +27,8 @@ from pathlib import Path
 import run as base
 from run import cs, w
 
-KEPT, DOOMED, OVER = ['k%d' % n for n in range(4)], ['d%d' % n for n in range(4)], ['o%d' % n for n in range(2)]
+KEPT, OVER = ['k%d' % n for n in range(4)], ['o%d' % n for n in range(2)]
+KINDS = ('plain', 'renamed', 'linked')
 VICTIM, WATCH, QUOTA = 1, 120, '8G'
 FRAG = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
 K = None
@@ -70,6 +73,7 @@ class Run:
         self.c, self.tree, self.res = c, tree, res
         self.hold = c.dir / 'hold-1'
         self.sets = None
+        self.kinds = {}
         self.mount = None
         self.mounts = 0
 
@@ -107,6 +111,9 @@ class Run:
         have = {i: files(self.c.dir / ('n%d' % i)) for i in (1, 2, 3)}
         if self.sets:
             s['members'] = {i: classify(have[i], self.sets) for i in (1, 2, 3)}
+            held = {t[0] for t, _, _ in have[1].values()}
+            s['dead_left'] = {k: '%d of %d' % (sum(1 for i, x in self.kinds.items() if x == k and i in held),
+                                               sum(1 for x in self.kinds.values() if x == k)) for k in KINDS}
             s['living_missing_or_changed'] = sorted(
                 p for p, d in self.sets['manifest'].items() if p not in have[1] or have[1][p][1] != d)
         s['label'] = label
@@ -149,10 +156,20 @@ def one(r, cell):
     res, c, seed = r.res, r.c, r.res['seed']
     t0 = time.monotonic()
     mnt = r.remount()
-    for n in KEPT + DOOMED + OVER:
+    doomed = {k: ['%s%d' % (k[0], n) for n in range(2 if cell == 'alone' else 4)] for k in KINDS}
+    every = KEPT + OVER + [n for k in KINDS for n in doomed[k]]
+    for n in every:
         base.write(mnt / n, base.content(seed, n))
-    ino = {n: os.stat(mnt / n).st_ino for n in KEPT + DOOMED + OVER}
+    ino = {n: os.stat(mnt / n).st_ino for n in every}
     res['inodes'] = ino
+    gone = list(doomed['plain'])
+    for i, (a, b) in enumerate(zip(doomed['renamed'], doomed['linked'])):
+        sub = 'sub%d' % i
+        os.mkdir(mnt / sub)
+        os.rename(mnt / a, mnt / sub / a)
+        os.link(mnt / b, mnt / sub / b)
+        gone += [sub + '/' + a, b, sub + '/' + b]
+    r.kinds = {ino[n]: k for k in KINDS for n in doomed[k]}
 
     def quiet(pred, what):
         seen = []
@@ -168,12 +185,12 @@ def one(r, cell):
     r.hold.touch()
     for n in OVER:
         base.write(mnt / n, base.content(seed, n, 1), 0)
-    for n in DOOMED:
+    for n in gone:
         os.unlink(mnt / n)
-    quiet(lambda s: s['gc'][1].get('journal_records', 0) >= len(DOOMED) + len(OVER) and
+    quiet(lambda s: s['gc'][1].get('journal_records', 0) >= len(r.kinds) + len(OVER) and
           all(s['gc'][i].get('journal_records') == 0 for i in (2, 3)), 'records pending on member 1 only')
     second = files(c.dir / 'n1')
-    dead = {ino[n] for n in DOOMED}
+    dead = set(r.kinds)
     over = {ino[n] for n in OVER}
     r.sets = {'dead': {t for t, _, _ in first.values() if t[0] in dead},
               'old': {t for t, _, _ in first.values() if t[0] in over}}
@@ -277,6 +294,7 @@ def line(cell, res):
     for s in res['snaps']:
         if not (s['label'].endswith(' end') or s['label'] == 'prepared'):
             continue
+        out.append('    dead inodes with files on member 1: %s' % s['dead_left'])
         out.append('  %-22s m1 %s | m2 files %d m3 files %d | used %s | statvfs free %d | m1 gc %s | missing %d' % (
             s['label'], {k: v for k, v in s['members'][1].items() if v},
             sum(s['members'][i][k] for i in (2,) for k in ('living', 'old', 'dead', 'other')),
