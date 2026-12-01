@@ -15,8 +15,8 @@ is 2 s, and the code uses that (see [What changed](#what-changed)).
 
 ## Verdict
 
-**PASS on one host for the list the ruling names; not gated, review not finished.** The part of that list that reaches
-the client ran last with devel `d0b45490d` merged; K34/K35 and the sanitizers ran last on `d1b57d6af`. No call paid a
+**PASS on one host for the list the ruling names; not gated.** The whole list ran last with devel `8e31fc39d` merged
+([`bba544b82`](#merged-with-devel-8e31fc39d-the-head-handed-over)); the sanitizers ran last on `d1b57d6af`. No call paid a
 second 5 s for the same stopped member in 62 forced runs (`d639cfa26`). Under the 400 ms pulse the `d0b45490d` build has
 0 `node-dial-silent` lines and 0 degraded stripes by the group leaders' counters (4 runs). One cost to weigh: the branch
 marks a member stalled **5.5 s** by a single dial in some runs (12 of 30). Both trees leave a few stripes degraded at
@@ -76,6 +76,21 @@ fcstor013 from `git archive` of `6ede10a1e` plus `git diff --binary 6ede10a1e <h
 | `efsd` | `f76e076842bcf2a2` | `f74bca78c9bef320` |
 | `tests/faults/efsd` | `fa7fc945280270af` | `09e1f860d10755ea` |
 | `efs-mgmt` | `2a610ad52358778a` | `86fdce9766e2461f` |
+
+### Merged with devel `8e31fc39d` (the head handed over)
+
+K220 documents and wave 197 (a test and the test harness), no product change; the one conflict was the graph. `src/`,
+`include/` and `Makefile` are identical to `218094740` below. Build `bba544b82` (5,194 blobs, 0 differ, 10 warnings);
+`efsd` `9383c61cbbf73b55`, `tests/faults/efsd` `5d43d577fc67cd18`, `efs-fuse` `c9cf98fbf8fac561`, `efs-mgmt`
+`ca7896324595eeb1`.
+
+| Ruled run, build `bba544b82` | Result |
+|---|---|
+| The 22 waiter-cut scenarios of the make recipe | 22 of 22 |
+| `test_k114_false_cut.py`, 7 kinds, TCP and RDMA | 14 of 14, each call 6.05 to 6.12 s, 0 `node-dial-silent` |
+| `test_k106_halt_fsync_live.py`, 3 rounds per transport | 6 of 6, 36,364 to 40,956 calls, 0 errors, longest 6.06 to 6.17 s, 0 `node-dial-silent` |
+| `healthy_load.py` (16 writers), `leader_moves.py`, 400 ms pulse, TCP and RDMA | 4 of 4, 0 errors, 0 `node-dial-silent`, leaders' counters pending 0, rebuilt 0, retired 0; 366 / 352 and 285 / 272 ops/s |
+| `test_k34_stop_put.py`, `test_k35_fsync_degraded.py` (TCP, RDMA), `test_k35_placement.py` | 5 of 5 |
 
 ### Merged with devel `d0b45490d`
 
@@ -184,6 +199,9 @@ For the head merged with `d0b45490d`: a tree `<branch>` and a tree `<devel>` bui
 `k106-fcstor013-live.sh <branch> smoke smoke`, `k106-fcstor013-live.sh <branch> live units false-cut final-load
 final-halt`; copy `rebuild_after_stall.py`, the three `task-gg` drivers and `k205b/live_over.py` into `<devel>`; then
 [`rb`](../../../scripts/evidence/k106/fcstor013/k106-fcstor013-rb.sh) `<branch> <devel>` (about 25 minutes).
+
+For `bba544b82`: one tree `<dir>` built with `b.sh`, then
+`k106-fcstor013-live.sh <dir> live units false-cut final-load final-halt k34k35` (about 12 minutes).
 
 ## Results
 
@@ -331,6 +349,9 @@ connect says nothing there, the mark runs out and callers dial in line (the back
 - Raw logs of the runs on the merged head: `merged-d0b45490d-runs.tar.gz` in the same directory, SHA-256
   `36a46117a0a4563f5df91cac9396aea2c0f209b3d5316f02552026ee4a77cf84`. A passing live run keeps its driver output only;
   daemon and mount logs are there for the 6 runs of the first rebuild set that were kept.
+
+- Raw logs of the runs on `bba544b82`: `merged-8e31fc39d-runs.tar.gz`, SHA-256
+  `aeaab3d0b141d8b5c191da59864a77f5027d21f173fc78e0f34b2e398c673763`.
 
 ## Proposed K106 text
 
