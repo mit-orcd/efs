@@ -39,7 +39,11 @@ Three members on one host, two members each leading one metadata group, X killed
 | calls over 3 s | 5 | **0** |
 | B's size report applied, range | 1.11 to 1.89 s | 1.02 to 1.94 s |
 | runs whose early recovery logged a RESOLVE unanswered (`rc=-15`) | 5, the 5 slow ones | 10, calls 1.65 to 2.11 s |
-| `decide-abort` failures, `txn-finish` lines | 0, 0 | 0, 0 |
+| `decide-abort` failures logged by a recovery | 0 | 0 |
+
+That the finisher did the work is inferred: every run with an unanswered RESOLVE was slow on devel (5 of 5) and fast
+with the change (10 of 10). It logs nothing on success, and the driver did not keep its failure lines, so drops by the
+finisher were not measured.
 
 B's `pwrite()` was full, its `fsync()` returned 0 and its bytes read back in all 40 runs.
 
@@ -73,19 +77,31 @@ What the two calls wait on was not traced.
 
 **a. A recovery that has started is not cut.** Two unit cases in `tests/test_k165_report_wait.py`: a recovery that
 returns after 30 s answers the report `BUSY` with no further wait if the intent is still there, and runs the identical
-request and answers it if the intent is gone. What `fsync()` sees, by reading, not forced: the report has no reply
-until the recovery returns. A `BUSY` is resent, paced; in `fsync()`'s wait scope the client allows 30 s
-(`EFS_WAIT_B_MS`) without a record applied, and after that `fsync()` returns -1 `EIO` (`report-loop`, then
-`report-resolve`). How the client waits on one reply held longer than that was not traced. Wave 202 page: a leader
-change or a mark cuts a forward, so 30 s needs a member that stays leader and does not answer.
+request and answers it if the intent is gone. What `fsync()` sees, by reading only, not forced or run:
+
+* the client waits for the one reply for 30 s plus 0.5 ms a record (`efs_client_rpc_report_dirty_pub`), less only if
+  the connection's probe finds the member halted (`rpc_reply_wait_cut`);
+* a hold of about 30 s uses up the report loop's own 30 s without an applied record (`EFS_WAIT_B_MS`, `fsync()`'s wait
+  scope), whether it ends in a late `BUSY` or in the client's receive bound;
+* the receipt lookup that follows (`report-resolve`) has 30 s of its own: it asks the host and resends the same
+  identity, and `fsync()` returns 0 if the report is found or becomes applied in that time, -1 `EIO` if its outcome
+  is still not known then.
+
+So such a hold makes `fsync()` return after 30 s or more, 0 or `EIO`; by this reading `EIO` needs about 60 s without an
+applied report. Wave 202 page: a leader change or a mark cuts a forward, so a 30 s hold needs a member that stays
+leader and does not answer.
 
 **b. Threads.** Each report runs on its connection's thread; there is no worker pool, and the cap is 4,096 connections
-(`EFS_SERVER_MAX_CONNS`). Every concurrent report blocked on the shard runs the recovery itself (no single flight), so
-N such reports hold N threads, each for at most the report's bound (400 ms, no record starts later) plus one record's
-recovery, and propose the same entries N times.
+(`EFS_SERVER_MAX_CONNS`). Every concurrent report with its own publication identity that is blocked on the shard runs
+the recovery itself (no single flight): N of them hold N threads, each for at most the report's bound (400 ms, no
+record starts later) plus one record's recovery, and propose the same entries N times. A resend of a report that is
+still running joins it and runs nothing, holding its own thread for the receipt's join wait (5 s).
 
 **c. Kinds with no rerun when their COMMIT is refused `PROTO`** (an early recovery aborted them while their coordinator
-stalled 0.5 to 5 s). Traced by reading; nothing of the transaction is applied.
+stalled 0.5 to 5 s). Traced by reading, nothing forced; the `efs-mgmt` strings and the status mapping
+(`rc_to_inode_status` answers a generic error for `PROTO`) were checked in the source. Nothing of the transaction is
+applied. For the three append kinds a refused COMMIT also hands nothing to the finisher (`host_resize_decide`), so by
+reading an intent prepared after the recovery's RESOLVE would stand until the scan.
 
 | Kind | What the requester gets |
 |---|---|
@@ -93,7 +109,7 @@ stalled 0.5 to 5 s). Traced by reading; nothing of the transaction is applied.
 | expiry update (`host_expiry_update_txn`) | `efs-mgmt` `expiry rc=-7` or `expiry-enable rc=-7`, exit 1; no retry; no FUSE sender found |
 | expiry policy write (`host_expiry_policy_txn`) | `efs-mgmt` `expiry-policy rc=-7`, exit 1; its loop retries `BUSY` only; `expiry_folders` not updated |
 | fenced append | session revoke: `rc=-7`, the cleanup stops; GC close step: skipped, the marker stays for a later pass (the earlier lock step stays applied) |
-| session cleanup | `efs-mgmt cleanup-appends` prints `rc=-7`, exit 1; unmount logs `session revoked at unmount ... rc=-7 phase=cleanup` (its exit status not determined); running it again resumes |
+| session cleanup | `efs-mgmt` prints `raft-session op=cleanup-appends ... rc=-7`, exit 1; unmount logs `session revoked at unmount ... rc=-7 phase=cleanup` (its exit status not determined); running it again resumes |
 | append abandon and fence | the server answers a generic error, the client reads `EIO` internally and resends the same identity under a new transaction, up to 10 s and then the owed worker; `write()` treats an unanswered fence as busy. No errno comes from the `PROTO` itself |
 
 Also seen, callers not traced: `server_raft_host_lane_bootstrap` commits without reading the verdict.
@@ -131,7 +147,8 @@ devel `64f6d464bf4ae84e`, head `adfe45e22b1c805f`; `efs-fuse` `c411026c50423363`
 [`checks.sh`](../../../scripts/evidence/k148/checks.sh) `RUNDIR`, which also runs
 [`handoff_mutants.py`](../../../scripts/evidence/k148/handoff_mutants.py). Clean up by deleting `RUNDIR`.
 
-NOTRUN: RDMA, separate hosts, 6 or more members, a mounted case for follow-ups a to c, the full gate.
+NOTRUN: RDMA, separate hosts, 6 or more members, a mounted case for follow-ups a to c, the full gate, and anything on
+a tree with wave 203 (devel `09c8e12f6`), which landed during these runs and also changes `raft_host.c`.
 
 ## Evidence
 
