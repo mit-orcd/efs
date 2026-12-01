@@ -79,7 +79,7 @@ struct pairs { struct efs_kv *kv; int records, entries, bad; };
 static int pairs_cb(void *user, const uint8_t *key, uint32_t kl, const uint8_t *val, uint32_t vl)
 {
     struct pairs *s = user;
-    uint8_t window[EFS_KV_KEY_MAX], row[EFS_KV_KEY_MAX], got[1024];
+    uint8_t window[EFS_KV_KEY_MAX], row[EFS_KV_KEY_MAX], got[(EFS_OPID_BITMAP_BITS + 1) * PEND_ENTRY];
     uint32_t wl = 0, rl, gn = sizeof(got), at;
 
     if (kl > 2 && key[2] == PENDING_KIND) {
@@ -1086,11 +1086,12 @@ static void test_opid_pending_bounds(void)
     CHECK(kv!=NULL && efs_session_establish(kv,1,q.id.client_uuid,1)==EFS_OK,"malformed row kv");
     wl=pending_key(row,key,kl);
     /* short; not a multiple; sequence 0; an ACK that covers its own sequence; longer than any row */
-    static uint8_t bad[2048];
+    static uint8_t bad[(EFS_OPID_BITMAP_BITS+2)*PEND_ENTRY];
     const uint32_t sizes[5]={3,PEND_ENTRY+1,PEND_ENTRY,PEND_ENTRY,sizeof(bad)};
     for(int i=0;i<5;i++) {
         memset(bad,0,sizeof(bad));
         if(i!=2){bad[23]=5;bad[31]=i==3?5:1;}
+        if(i==4)for(uint32_t at=PEND_ENTRY;at<sizeof(bad);at+=PEND_ENTRY)memcpy(bad+at,bad,PEND_ENTRY);
         CHECK(efs_kv_put(kv,row,wl,bad,sizes[i])==EFS_OK &&
               efs_txn_opid_busy(kv,key,kl,1000)==EFS_ERR_PROTO &&
               efs_txn_opid_replay(kv,key,kl,1000,coord_ok,&ctx,&got)==EFS_ERR_PROTO &&
@@ -1171,7 +1172,7 @@ static void test_k218_row_with_record(void)
                 struct efs_opid_req q = {.id = {.client_uuid = {(uint8_t)(at + 1)}, .session_epoch = 1,
                                                 .seq = w == 4 ? 8 : 7}, .ack = w == 4 ? 6 : 0};
                 struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42};
-                CHECK(efs_session_establish(&view, 1, q.id.client_uuid, 1) == EFS_OK &&
+                CHECK((w == 4 || efs_session_establish(&view, 1, q.id.client_uuid, 1) == EFS_OK) &&
                           efs_kv_key_opid(1, q.id.client_uuid, 1, key[at], &kl[at]) == EFS_OK &&
                           efs_txn_prepare_opid(&view, w < 3 ? &t : &keep, &p, key[at], kl[at], &q, &rep) == EFS_OK,
                       "receipt");
