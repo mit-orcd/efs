@@ -19,9 +19,9 @@ it is resumed after the call has returned. Both calls are one process on one mou
 POSIX allows `fsync()` to fail when the data cannot be made durable. Here two of the group's three members were up the
 whole time and a new leader was elected in under a second.
 
-`fsync()` still takes 6.6 to 7.3 s (TCP; 6.63 to 6.87 s on RDMA) while the member stays stopped. That is the data path: the fragment `PUT` to the
-stopped member is waited for before the chunk is marked degraded (`fsync-split flush_ms` is the whole call, then
-`2 of 3 durable; marked degraded`). Not changed here.
+`fsync()` still takes 6.6 to 7.3 s (TCP; 6.63 to 6.87 s on RDMA) while the member stays stopped. That is the data
+path: the fragment `PUT` to the stopped member is waited for before the chunk is marked degraded (`fsync-split
+flush_ms` is the whole call, then `2 of 3 durable; marked degraded`). Not changed here.
 
 ## What changed
 
@@ -67,8 +67,8 @@ The two conditions set for this change:
 2. **Whether a `STALE` answer to the resend can reach the caller as an errno.** By reading `src/client/write.c`: the
    report loop answers `STALE` by taking the map again and replaying, never with an errno. A forward that was cut and
    got no verdict returns `EIO` to the member, and the mount then asks for the report's recorded outcome; `fsync()`
-   fails only if that stays unknown. This is by reading only. On `c97326bd7` no run produced a `STALE`
-   or a failed resend, and the one mounted order in which a resend meets its own committed copy was not forced.
+   fails only if that stays unknown. This is by reading only. On `c97326bd7` and on the merged head no run produced a
+   `STALE` or a failed resend, and the one mounted order in which a resend meets its own committed copy was not forced.
 
 What the `STALE` replay does to an `O_APPEND` `write()`, by reading `stale_repull_replay`: a record the pulled chunk
 row shows as applied leaves the report; any other is rebuilt for the same chunk and range. No new append reservation
@@ -122,7 +122,7 @@ In no run did the held copy, released after the call had returned, change anythi
 | released | answer |
 | --- | --- |
 | at once, or as a caught-up follower | `NOT_PRIMARY` |
-| at once, on RDMA, two of the three-record runs | `BUSY`: the resumed member still believed it led, appended in its old term, was overtaken, and the entry never applied (the one apply seen after it is the resent copy) |
+| at once, three records: two RDMA runs and one TCP run on the merged head | `BUSY`: the resumed member still believed it led, appended in its old term, was overtaken, and the entry never applied (the one apply of the frame is the resent copy) |
 | when the member leads again | appended; the apply answers `STALE` (the ticket was settled) |
 
 ### Binaries (sha256, `efsd` / `efs-fuse` / `efs-mgmt`)
@@ -150,7 +150,34 @@ RDMA devel 73b759e8a
 
 ### Checks
 
-@@CHECKS@@
+The runs above used `c97326bd7`. Devel `878f6c814` (waves 212 and 213) is merged on it as `965db23f9`; of the source
+files it changes `inode_rpc.c` (K211 wire), `protocol.c`, `peer_pool.c` and the mount's record-lock code (K226), not
+`raft_host.c` or `write.c`.
+
+On the merged head `965db23f9`, `intel1`:
+
+* build, `test_k122_late_report` and `tests/test_*.py` for `txn_stack_frames`, `txn_batch_apply`,
+  `report_log_coverage`, `put_ticket_batch`, `k32_entry_count`, `k168_hint_down`, `k165_report_wait`,
+  `w155_report_resolve`, `k190_cut`, `deferred_close_route`, `host_read_deadline`, `read_retry_budget`: PASS;
+* `tests/sanitizer_check.sh`, ThreadSanitizer `deferred_close_route`, `k165_report_wait`, `put_ticket_batch` (the
+  entries on that list that cut from `raft_host.c`'s report path or its forward) and AddressSanitizer with UBSan for
+  those, `report_resolve`, `k190_cut`, `append_cohort`: PASS;
+* the forced series again (traced build, TCP), release at once and as leader, 3 each: append 6 of 6 `fsync()` 0 in 6.71
+  to 7.02 s, three records 6 of 6 in 6.58 to 6.81 s. The resend came to the forwarder in 7 of 12; no report receipt
+  was negative and the mount resolved no report. Held copies: `NOT_PRIMARY` 5, `BUSY` 1, `STALE` 6. `efsd`
+  `c30eedd30793b331…`, `efs-fuse` `ef1a33aa2fcd058d…`, `efs-mgmt` `d3b6e38bc2cf0eda…`.
+
+On the Mac, on the merged head: `make docs-check`, `gen_settings --check`, `test_sanitizer_run.py`,
+`test_code_graph.py` (15) PASS.
+
+On `c97326bd7` only, not repeated on the head:
+
+* VM `efs1` (aarch64, gcc 15.2.1): `make` rc 0; `make -i test` rc 0 after 501 s with 14 lines naming `NOTRUN` and one
+  failed command, `tests/faults/harness.py --self-test`, which refuses storage under `/data1` (the run's temporary
+  directory); it passes with that directory under the home directory.
+* `efs1`, AddressSanitizer with UBSan through a compiler wrapper: `test_k122_late_report`, `test_txn_batch_apply.py`,
+  `test_report_log_coverage.py`, no report. No ThreadSanitizer run of these three.
+* [mutants_report.py](../../../scripts/evidence/k205/mutants_report.py): 16 of 16 mutants refused (rule, apply, order).
 
 ## Not covered
 
@@ -159,7 +186,7 @@ RDMA devel 73b759e8a
   member holding it stops, as on devel. Not forced.
 * The order "the first copy committed, then the resend" is covered by the apply test only (`published`, second apply
   `OK`); no mounted run forces it.
-* Gate hosts, `make test-all`, rates; the follower release order on RDMA.
+* Gate hosts, `make test-all`, rates; RDMA on the merged head, and the follower release order on RDMA.
 * A failed log write at the early release is covered by the slice test, not by a run.
 * A batch led by this member when the order is chosen that loses its leadership before it is proposed is forwarded
   under the hold, as before.
@@ -189,4 +216,5 @@ Unit checks: `make tests/test_k122_late_report && ./tests/test_k122_late_report`
 tests/test_txn_batch_apply.py`, `python3 tests/test_report_log_coverage.py`, and in a disposable built tree `python3
 scripts/evidence/k205/mutants_report.py`.
 
-Raw logs are outside Git under `/Users/mike/efs-artifacts/k205-20261129/report/` with `SHA256SUMS`.
+Raw logs are outside Git under `/Users/mike/efs-artifacts/k205-20261129/report/` with `SHA256SUMS` (the merged
+head: `forced-merged-head-965db23f9.tar.gz`).
