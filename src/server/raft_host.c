@@ -28182,6 +28182,7 @@ struct host_pub_unit {
     uint32_t ci0, n;
     uint64_t far; /* K190: its furthest record, chunk << 32 | the bytes of it the writer wrote (UINT32_MAX: unknown) */
     uint8_t owed; /* K190: the file's size record carries an append end (K194), which far does not reach */
+    const struct efs_meta_row *row; /* K190: the REPORT's cached row of the file, NULL when it caches none */
     uint8_t group[EFS_PUB_UNIT_MAX];
     uint8_t cmd[][HOST_REPORT_REC_LEN]; /* room for the unit's records: one for a plain record (K190) */
 };
@@ -28950,34 +28951,78 @@ static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, 
     }
 }
 
-/* K190: a plain record the file's published size already covers claims no more than that size, so of a file's records
- * only one past it raises the size. The size read is a floor (within a content epoch it only grows): too low only
- * leaves a claim as it was. Claims stay for a file with one unit, an owed append end, an open append reservation or no
- * unit past the floor, and for every multi-record unit: its id hashes its claims, so a re-sent REPORT must carry the
- * same ones whatever the size is by then. */
-static void host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit *u, uint32_t cs)
+static int host_pub_unit_by_ino(const void *a, const void *b)
 {
-    for (struct host_pub_unit *next; u; u = next) {
-        uint64_t gen, epoch, size;
-        uint32_t open = 0;
-        int owed = u->owed, past = 0, rc;
-        struct host_pub_unit *x;
+    efs_ino_t x = (*(struct host_pub_unit *const *)a)->ino, y = (*(struct host_pub_unit *const *)b)->ino;
 
-        for (next = u->next; next && next->ino == u->ino; next = next->next)
-            owed |= next->owed;
-        if (u->next == next || owed)
+    return x < y ? -1 : x > y;
+}
+
+/* K190: a plain record the file's published size already covers claims no more than that size, so of a file's records
+ * only one past it raises the size. A unit with one record left publishes as a plain record and counts as one; a
+ * multi-record unit keeps its claims, which its id hashes, so a re-sent REPORT carries the same ones whatever the size
+ * is by then. A file's units need not be adjacent (the client sends its plain records ahead of all units). The size
+ * read is a floor over the lanes of the REPORT's own records: too low only leaves a claim as it was, and a claim
+ * lowered to it still covers its record. Claims also stay for a file with one unit, an owed append end, an open append
+ * reservation or no unit past the floor. EFS_ERR_NOMEM: nothing may be proposed. */
+static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit *units, uint32_t cs)
+{
+    struct host_pub_unit **v, *u;
+    uint32_t n = 0;
+
+    for (u = units; u; u = u->next)
+        n++;
+    if (n < 2)
+        return EFS_OK;
+    v = malloc((size_t)n * sizeof(*v));
+    if (!v)
+        return EFS_ERR_NOMEM;
+    for (u = units, n = 0; u; u = u->next)
+        v[n++] = u;
+    qsort(v, n, sizeof(*v), host_pub_unit_by_ino);
+    for (uint32_t f = 0, next; f < n; f = next) {
+        efs_ino_t ino = v[f]->ino;
+        const struct efs_meta_row *row = v[f]->row;
+        struct efs_meta_row now;
+        uint64_t lanes = 0, size;
+        uint32_t open = 0;
+        int owed = 0, past = 0, inside = 0, rc;
+
+        for (next = f; next < n && v[next]->ino == ino; next++) {
+            owed |= v[next]->owed;
+            for (uint32_t i = 0; i < v[next]->n; i++)
+                lanes |= 1ull << (rd32be(v[next]->cmd[i] + 9) % EFS_META_LANES);
+        }
+        if (next - f < 2 || owed)
             continue;
-        rc = efs_meta_apply_append_state(h->kv, u->ino, NULL, NULL, &open);
-        if ((rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) || open ||
-            efs_meta_apply_size_floor(h->kv, u->ino, ~0ull, &gen, &epoch, &size) != EFS_OK)
+        if (!row) {
+            if (efs_meta_apply_get_inode(h->kv, ino, &now) != EFS_OK)
+                continue;
+            row = &now;
+        }
+        if (efs_meta_apply_row_floor(h->kv, ino, row, lanes, &size) != EFS_OK)
             continue;
-        for (x = u; x != next; x = x->next)
-            past |= host_pub_far_end(x->far, cs) > size;
-        for (x = u; past && x != next; x = x->next)
-            if (x->n == 1 && host_pub_far_end(x->far, cs) <= size &&
-                rd64be(x->cmd[0] + HOST_PUB_EPOCH_AT) == epoch && rd64be(x->cmd[0] + HOST_PUB_INODE_GEN_AT) == gen)
-                host_pub_cut_units(x, 1, size);
+        for (uint32_t k = f; k < next; k++) {
+            if (host_pub_far_end(v[k]->far, cs) > size)
+                past = 1;
+            else if (v[k]->n == 1)
+                inside = 1;
+        }
+        if (!past || !inside)
+            continue;
+        rc = efs_meta_apply_append_state(h->kv, ino, NULL, NULL, &open);
+        if ((rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) || open)
+            continue;
+        for (uint32_t k = f; k < next; k++) {
+            u = v[k];
+            if (u->n == 1 && host_pub_far_end(u->far, cs) <= size &&
+                rd64be(u->cmd[0] + HOST_PUB_EPOCH_AT) == row->content_epoch &&
+                rd64be(u->cmd[0] + HOST_PUB_INODE_GEN_AT) == row->generation)
+                host_pub_cut_units(u, 1, size);
+        }
     }
+    free(v);
+    return EFS_OK;
 }
 
 /* Moves the one-record units into their group's batch, in the REPORT's order; the others stay on *units. On an error
@@ -29322,6 +29367,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 if (u) {
                     u->ino = recs[i].ino;
                     u->ci0 = recs[i].chunk_index;
+                    u->row = cached;
                 }
                 if (rc == EFS_ERR_STALE) {
                     had_stale = 1;
@@ -29410,6 +29456,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 } else {
                     u->ino = recs[i].ino;
                     u->ci0 = recs[i].chunk_index;
+                    u->row = cached;
                     u->n = 1;
                     u->group[0] = lg;
                     memcpy(u->cmd[0], cmd, HOST_REPORT_REC_LEN);
@@ -29440,7 +29487,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         if (cut.n && units)
             host_pub_cut_apply(h, &cut, &units, cs);
         if (cut.rc == EFS_OK)
-            host_pub_narrow(h, units, cs);
+            cut.rc = host_pub_narrow(h, units, cs);
 #if EFS_FAULTS
         efs_ino_t paused = cut.n && host_fault_report_paused(cut.v[0].ino) ? cut.v[0].ino : 0;
         if (paused) {
