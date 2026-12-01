@@ -3,6 +3,8 @@
 Verdict: **PASS for `rename()` over a file on one host (TCP, three members): where the executing member's `COMMIT` is
 refused and its copy of the metadata is behind, devel returns `EIO` in 10 of 10 runs and the fixed tree in 0 of 20
 (0 returned 20 of 20); with the held [K148](../k/K148.md) change on top, 0 returned 20 of 20 after a stall under 2 s.
+[Merged with wave 195](#on-the-merged-tree-devel-3b80fe4ba-wave-195): 0 in 60 of 60, and K211's three shapes with no
+failed call in 30 of 30.
 NOTRUN: mounted runs of `link`, `unlink`, `mkdir`, `rmdir`, `create`, `symlink` and `utimens()` (unit and source checks
 only), a failed ReadIndex in a mounted run (unit only), full gate, RDMA, separate hosts, six members.** [K189](../k/K189.md)
 
@@ -167,6 +169,15 @@ Source of `7ea34d9b8` (the publication change included); the K148 tree adds `src
 
 In all 60 the second mount's `fsync()` returned 0, `D` held only `F` with the source's byte, and a third mount's later
 `rename("D/s", "D/G")` returned `ENOENT`. Not repeated here: devel, `lag` with K148, the competing-rename cases.
+
+Host checks on the fix tree with the unit file of `865c258b3`: `make -k -j16 test` exit 0 (489 s),
+`test_txn_stack_frames.py` PASS, `append_cohort` ASan 1 of 1 (no TSan entry), and the K219, K205 and publication mutant
+scripts all killed. Two earlier `make test` runs on this source stopped in `test_k32_entry_count.py`: the harness did
+not include the new helper (`2d19c0a92`), then the new cases used chunk numbers past the mock's table; both were test
+faults. NOTRUN: the other sanitizer entries, the full gate.
+
+Logs: `fcstor011` `~/efs-artifacts/k189-refused-commit-20261201/`, `SHA256SUMS`
+(`3a357db8c8bb362496fc46a4270ebd995f3b893380169e060ece14e68fb20dd2`). The run directory is deleted.
 
 ### K211 shapes ([K211](../k/K211.md))
 
