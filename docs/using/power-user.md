@@ -26,9 +26,11 @@ does. The normative text is the linked section, never this page.
   `EFS_RDMA_GID_INDEX=<index>` pins a valid local GID; otherwise discovery
   chooses the first nonzero GID. Set these variables for servers and clients.
 - Mounts are `nosuid`; `efs-fuse` refuses to start with `-o suid`
-  ([why](../status/2026-11/k220-set-id-skip-20261130.md)). `mount -t
-  fuse.efs-fuse` and `/etc/fstab` run `mount.fuse3`, which adds `suid`
-  unless the options say `nosuid`: give them `nosuid`.
+  ([why](../status/2026-11/k220-set-id-skip-20261130.md)). `mount(8)` and
+  `/etc/fstab` run `mount.fuse3`, which adds `suid` unless the options say
+  `nosuid`, so both need it (and `efs-fuse` on root's `PATH`):
+  `mount -t fuse.efs-fuse <addr:port> <mountpoint> -o nosuid`, or the fstab
+  line `<addr:port> <mountpoint> fuse.efs-fuse nosuid 0 0`.
 - FUSE splice reads are off and the switch is gone (`EFS_FUSE_SPLICE_READ`
   was removed, D42; efs-fuse refuses it), so no `fs.pipe-max-size` tuning
   is needed.

@@ -2,8 +2,8 @@
 """EFS_EVIDENCE_PORTS=lo-hi python3 mount_check.py <built tree> [--check]
 
 K220 on live mounts, one private three-member TCP cluster on one host:
-1. the /proc/mounts line of an efs-fuse mount, as started plainly and with `-o suid` / `-o nosuid`, directly and
-   through mount.fuse3 (what mount(8) and /etc/fstab run);
+1. the /proc/mounts line of an efs-fuse mount, as started plainly and with `-o suid` / `-o nosuid`, directly,
+   through mount.fuse3 (what mount(8) and /etc/fstab run) and, for uid 0, through `mount -t` and an fstab file;
 2. which write()s of the caller remove set-user-ID/set-group-ID bits: mount A holds the file open for writing, mount B
    (another client) runs chmod, A write()s, B stat()s. `local` is the same sequence on a file in TMPDIR.
 Exit 0 when every cell ran; the modes are reported. With --check, also assert what this branch is meant to do
@@ -56,20 +56,29 @@ def option_mount(c, name, opts):
         expect(not up and p.returncode == 1 and 'option suid is refused' in said, f'-o {opts} refused')
 
 
-def helper_mount(c, name, opts):
-    """The argv mount(8) gives mount.fuse3 for `mount -t fuse.efs-fuse NODE DIR -o opts` and for /etc/fstab."""
+def helper_mount(c, name, how, opts):
+    """how: 'mount.fuse3' (the argv mount(8) gives it), 'mount -t' or 'fstab' (both need uid 0). opts None: no -o."""
     helper = shutil.which('mount.fuse3', path='/sbin:/usr/sbin:/bin:/usr/bin')
-    if not helper:
-        print('mount.fuse3: NOTRUN, not installed')
-        return
     path, logp = c.dir / name, c.dir / (name + '.log')
+    label = f'{how} {"(no options)" if opts is None else "-o " + opts}'
+    if not helper or (how != 'mount.fuse3' and os.getuid() != 0):
+        print(f'{label}: NOTRUN, {"needs uid 0" if helper else "mount.fuse3 not installed"}')
+        return
     path.mkdir()
+    o = [] if opts is None else ['-o', opts]
+    if how == 'mount.fuse3':
+        argv = [helper, c.ep(1), str(path), *o, '-t', 'fuse.efs-fuse']
+    elif how == 'mount -t':
+        argv = ['mount', '-t', 'fuse.efs-fuse', c.ep(1), str(path), *o]
+    else:
+        table = c.dir / (name + '.fstab')
+        table.write_text(f'{c.ep(1)} {path} fuse.efs-fuse {opts} 0 0\n')
+        argv = ['mount', '-T', str(table), str(path)]
     env = dict(c.env, PATH=f'{tree}:{os.environ["PATH"]}')
     with open(logp, 'w') as log:  # a file, not a pipe: the daemon keeps it open
-        rc = subprocess.run([helper, c.ep(1), str(path), '-o', opts, '-t', 'fuse.efs-fuse'], stdout=log,
-                            stderr=subprocess.STDOUT, env=env, timeout=90).returncode
+        rc = subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=90).returncode
     up = os.path.ismount(path)
-    print(f'mount.fuse3 -o {opts}: exit={rc} mounted={up}')
+    print(f'{label}: exit={rc} mounted={up}')
     flags = []
     for x in line(path):
         flags = x.split()[3].split(',')
@@ -79,16 +88,24 @@ def helper_mount(c, name, opts):
         if 'suid' in x.lower():
             print('  log:', x)
     if up:
+        if how == 'mount -t':  # reported only: root changing the flags afterwards does not ask efs-fuse
+            r = subprocess.run(['mount', '-i', '-o', 'remount,bind,suid', str(path)], capture_output=True, text=True)
+            print(f'  mount -i -o remount,bind,suid: exit={r.returncode} {r.stderr.strip()}')
+            for x in line(path):
+                print('  /proc/mounts:', x)
         subprocess.run(['fusermount3', '-u', str(path)], check=True)
         pid = int(said.split('efs-fuse daemon pid=')[1].split()[0])
         end = time.time() + 60
         while os.path.exists(f'/proc/{pid}') and time.time() < end:
             time.sleep(0.1)
         assert not os.path.exists(f'/proc/{pid}'), f'efs-fuse {pid} still running'
-    if 'nosuid' in opts.split(','):
-        expect(rc == 0 and up and 'nosuid' in flags, f'mount.fuse3 -o {opts} mounts nosuid')
+    if 'nosuid' in (opts or '').split(','):
+        expect(rc == 0 and up and 'nosuid' in flags, f'{label} mounts nosuid')
     else:
-        expect(rc != 0 and not up and 'option suid is refused' in said, f'mount.fuse3 -o {opts} refused')
+        left = [p.parent.name for p in Path('/proc').glob('[0-9]*/cmdline')
+                if os.fsencode(path) in (p.read_bytes() if p.exists() else b'').split(b'\0')]
+        expect(rc != 0 and not line(path) and not left and 'option suid is refused' in said,
+               f'{label} refused, nothing left (processes {left})')
 
 
 def mode(path):
@@ -146,8 +163,12 @@ try:
     b.close()
     for n, opts in enumerate(('suid', 'rw,dev,suid', 'nosuid')):
         option_mount(c, f's{n}', opts)
-    for n, opts in enumerate(('rw', 'rw,suid', 'rw,nosuid')):
-        helper_mount(c, f'h{n}', opts)
+    for n, opts in enumerate((None, 'rw', 'rw,suid', 'rw,nosuid')):
+        helper_mount(c, f'h{n}', 'mount.fuse3', opts)
+    for n, opts in enumerate((None, 'nosuid')):
+        helper_mount(c, f'm{n}', 'mount -t', opts)
+    for n, opts in enumerate(('defaults', 'nosuid')):
+        helper_mount(c, f'f{n}', 'fstab', opts)
 finally:
     c.stop_all()
 subprocess.run(os.environ.get('EFS_RUN_RM', 'rm -rf').split() + [str(work)], check=True, stdout=subprocess.DEVNULL)

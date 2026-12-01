@@ -911,10 +911,9 @@ static int efs_fuse_parse_cmdline(struct fuse_args *args,
     if(fuse_opt_parse(&probe,&suid,refused,NULL)!=0)return -1;
     fuse_opt_free_args(&probe);
     if(suid) {
-        fprintf(stderr,"efs-fuse: mount option suid is refused: a set-user-ID or "
-            "set-group-ID file on EFS must not grant privilege. Mount with nosuid "
-            "(the default); mount(8) and /etc/fstab add suid unless the options "
-            "say nosuid.\n");
+        fprintf(stderr,"efs-fuse: mount option suid is refused (a set-ID file on "
+            "EFS must not grant privilege): drop suid; mount(8) adds it by itself, "
+            "so give it -o nosuid, or add nosuid to the /etc/fstab options.\n");
         return -1;
     }
     struct fuse_args configured=FUSE_ARGS_INIT(0,NULL);
