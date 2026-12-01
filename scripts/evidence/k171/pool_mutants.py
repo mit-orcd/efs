@@ -739,8 +739,8 @@ MUTANTS.update({
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
     'K171: drain: no known outcome is forgotten': (
-        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
-        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)', ADMITA),
+        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            /* K171',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            /* K171', ADMITA),
     'K171: drain: a lost file is drained again': (
         ADMIT, 'if (l < nlost ? (dead >> l & 1) || (!(back >> l & 1) && !second) : nlost == LOST_MAX) {',
         'if (l < nlost ? ((void)second, (void)back, (void)dead, 0) : nlost == LOST_MAX) {', ADMITA),
@@ -956,9 +956,8 @@ MUTANTS.update({
     'lookup: a resolved one is no progress': (
         TURN, 'efs_step_progress(&step);\n    else if', 'efs_step_end(&step);\n    else if', LOOKUP),
     'lookup: a scoped one is clipped by the REPORT': (
-        PUT, '        efs_client_rpc_set_deadline_ms(completion_deadline);\n        rc = efs_client_rpc_report_resolve(',
-        '        if (applied)\n            completion_deadline = efs_wait_now_ms() + 8000;\n'
-        '        efs_client_rpc_set_deadline_ms(completion_deadline);\n        rc = efs_client_rpc_report_resolve(', LOOP),
+        PUT, 'efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);',
+        'efs_client_rpc_set_deadline_ms(applied ? efs_wait_now_ms() + 8000 : completion_deadline);', LOOP),
     # Commit 4: the member connection wait on the monotonic clock
     'conn: the condition on the wall clock': (
         NODES, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||', '0 ||', CHECKOUT),
