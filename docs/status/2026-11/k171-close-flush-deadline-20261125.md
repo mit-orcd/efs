@@ -4444,7 +4444,7 @@ Items 1, 2 and 4 were ruled and item 3 answered by a review; [section 49](#49-pi
 - With uploads progressing, a killed process is reaped when its exit's `close()` has flushed: no total.
 - The cache-room wait is not renewed by a replay's `PUT` or a committed record, and one `PUT` slower than `B` with no other acknowledgement still ends it.
 - The `REPORT` record room keeps its "new low" rule; whether slow progress can end it as the cache room did was not looked for.
-- An `O_APPEND` hold another mount keeps open ends the waiter at the 400 reservation rounds (a count), as before.
+- An `O_APPEND` hold another mount keeps open ends the waiter at the 400 reservation rounds (a count), as before. (Changed in section 49.)
 - No mounted case of a cancel during a line wait; a pid-namespace check for the interrupt (section 46) is not built.
 
 ### Gate time
@@ -4495,7 +4495,7 @@ Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `clau
 | `a76a3f4ca`, `1d17cbd04` | Waits in series: the time an operation spends stalled in a queue (a file's lock, the cache-room line) counts against the wait it begins next; a drain a queued writer runs shares that writer's wait | On a silent cluster a blocking `write()` behind another writer and a `close()` behind the pressure drain fail after about 30 s again (58.4 and 57.1 s before) |
 | `de33cd031` | A drain's exchange cut because the writer's own wait is over is that wait's refusal | `O_NONBLOCK` `write()` answers `EAGAIN` there, not `EIO` |
 | `980a7c1c2` | The cache-room wait is renewed when a committed record's body comes back, not when a `PUT` is acknowledged | A blocked `write()` whose `REPORT`s all fail ends 30 s after the last room actually freed. Limit below |
-| `af1ffc06b` | The two write entries remove set-user-ID and set-group-ID themselves, inside the wait scope, after the interrupt registration | `kill -9` ends the attribute read; a blocking `write()` no longer answers `EBUSY` or `EAGAIN` from it. The removal is still before any byte of that `write()` is taken |
+| `af1ffc06b` | The two write entries remove set-user-ID and set-group-ID themselves, inside the wait scope, after the interrupt registration | `kill -9` ends the attribute read (unit case with a stubbed removal); a blocking `write()` no longer answers `EBUSY` or `EAGAIN` from it. The removal is still before any byte of that `write()` is taken |
 | `73a79a712` | No extra `REPORT` after a long replay round (`662685897`'s source change taken back) | A `fsync()`, `close()` or `O_SYNC` `write()` whose replay round takes 30 s or more and applies none of its records returns `-1 EIO` there, although its uploads were acknowledged; the bytes stay with write-back. A round that applies a record gives 30 s more from its end. The same before the recovery after a lost reply |
 | `4aebc428b` | In a wait scope the `O_APPEND` reservation loop has no count of rounds | `write()` beside another mount's open `O_APPEND` reservation: `-1 EIO` about 29 to 30 s after the call last moved (about 26 s before); no reservation is sent with under 1 s left |
 
@@ -4504,13 +4504,17 @@ Purpose: K171/K172, D64. Rulings and a review of section 48's head. Branch `clau
 ### Limits
 
 - `ftruncate()` keeps its 8 s and can return `-1 EAGAIN`, from a blocking call: against D64. POSIX names no `EAGAIN` for it.
-- Cache room: a `write()` queued for room behind another thread's drain is refused if no body comes back for 30 s, although uploads are being acknowledged. With every `PUT` after 8 s and a 32 MiB cache one trace had 38.1 s between returns.
-- A non-root `write()` to a file with a set-ID bit, where the attribute read is answered and the mode change gets no answer: by reading, up to 8 resends of 30 s each (`efs_client_rpc_setattr`, `t < 8`; devel ended it at 30 s). Not measured, not changed (`inode_rpc.c` needs a ruling).
-- `O_APPEND` `write()` while other descriptors keep taking the file's publication units: each round publishes, so each is progress, and the 400 rounds no longer end it. It ends when nothing advances or at a caller's deadline. By reading; no run.
+- Cache room: a `write()` queued for room behind another thread's drain is refused if no body comes back for 30 s, although uploads are being acknowledged. With every `PUT` after 8 s and a 32 MiB cache one run of a build with temporary logging added had 38.1 s between returns.
+- **Longer than devel (30 s).** A non-root `write()` to a file with a set-ID bit, where the attribute read is answered and the mode change gets no answer: by reading, up to 8 resends of 30 s each (`efs_client_rpc_setattr`, `t < 8`; devel ended it at 30 s). Not measured, not changed (`inode_rpc.c` needs a ruling).
+- **Longer than devel (400 rounds).** `O_APPEND` `write()` while other descriptors keep taking the file's publication units: each round publishes, so each is progress, and the 400 rounds no longer end it. It ends when nothing advances or at a caller's deadline. By reading; no run.
 - `test_append_lock_attribution.py`, no caller deadline: a flush whose write-back wait took 100 s returned busy at 30.1 s and now succeeds at 100.1 s. `write()` had accepted those bytes; `close()` and `fsync()` have no time limit in POSIX, and 0 once the bytes are published is the true answer. A failure at 30 s reported an error for I/O that was succeeding.
 - Sleeps left in the append path, each a pace between resends:
   - `append.c:806` (`append_abandon_identity`, 2 ms doubling to 100 ms): between resends of a fence or abandon that got no verdict. A refusal is answered at once and nothing tells the client when asking again can succeed. The event to wait on is the member's: a reply held until the identity's state allows a verdict (server code).
   - `append.c:414` (`append_retry_wait`, 2 ms doubling to 50 ms): between refusals while another mount holds the file. The event is that reservation's release, which only the member knows.
+
+### Not built: a killed process still waits in its exit's `close()`
+
+The review asks that a process whose blocked call its pending `SIGKILL` ended does not wait in the exit's `FLUSH`. The design is with the lead; nothing of it is in this head. As measured before: on a silent cluster the process is gone after about 28 s (sources of `1d17cbd04`); with every `PUT` answered after 20 s and 4 MiB unflushed, a process killed in `fsync()` after a handled signal was gone after 68 to over 100 s (section 48; devel 58 s).
 
 ### Runs of section 49
 
