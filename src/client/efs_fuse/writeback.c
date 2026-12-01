@@ -355,12 +355,21 @@ static void *efs_wb_thread(void *arg)
         pthread_mutex_lock(&g_wb.mu);
         efs_line_idle(&g_wb.room, (unsigned)wid);
         efs_watch_drop(&g_wb.running[wid]); /* before its submitter can leave */
+        /* K171: BUSY of a cancelled call is that call's answer alone, never an
+         * error for another call's fsync() to take. Read while job.rec lives. */
+        int cut = rc == EFS_ERR_BUSY && efs_progress_cancelled(job.rec);
         if (job.done) {
             *job.done_rc = rc;
             *job.done = 1;
             pthread_cond_signal(job.done_cv);
         }
-        if (rc != EFS_OK) {
+        if (cut) {
+            fprintf(stderr, "efs-fuse writeback: cancelled ino=%llu off=%llu "
+                    "len=%zu: its call was killed, no sticky error\n",
+                    (unsigned long long)job.ino,
+                    (unsigned long long)job.offset, job.size);
+            fflush(stderr);
+        } else if (rc != EFS_OK) {
             if (g_wb.err == EFS_OK) {
                 g_wb.err = rc;
                 g_wb.err_ino = job.ino;
