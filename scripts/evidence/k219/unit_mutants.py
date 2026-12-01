@@ -9,16 +9,16 @@ import shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path.cwd()
-VERDICT = 'if(seen!=EFS_ERR_STALE && (seen!=EFS_OK || verdict!=EFS_TXN_ABORT))return rc;'
+VERDICT = '*aborted = rc == EFS_ERR_STALE || (rc == EFS_OK && decision == EFS_TXN_ABORT);'
 RETIRE = ('rc=efs_meta_retire_append_barriers(h->kv,ino,&q->id,&t,&host_retire_ops,&ctx);\n'
           '        if(rc!=EFS_OK)return ')
 PRUNE = 'rc=host_append_prune_batched(h,ino,&t,hint,&removed);\n        if(rc!=EFS_OK)return '
 BUSY = 'rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;'
 DECIDES = ['test_append_cohort', 'test_append_prepare_batch']
 MUTANTS = {
-    'reclaimed-stays-proto': (VERDICT, 'if(seen!=EFS_OK || verdict!=EFS_TXN_ABORT)return rc;', DECIDES),
-    'read-failure-ignored': ('    if(seen!=EFS_OK)return seen;\n    int verdict=EFS_TXN_UNDECIDED;',
-                             '    int verdict=EFS_TXN_UNDECIDED;', DECIDES),
+    'reclaimed-stays-proto': (VERDICT, '*aborted = rc == EFS_OK && decision == EFS_TXN_ABORT;', DECIDES),
+    'read-failure-ignored': ('    if(seen!=EFS_OK)return seen;\n    if(!aborted)return rc;',
+                             '    (void)seen;\n    if(!aborted)return rc;', DECIDES),
     'execute-stale-raw': ('        if(rc==EFS_ERR_STALE)rc=EFS_ERR_BUSY;\n    }\n    free(plan);return rc;',
                           '    }\n    free(plan);return rc;', ['test_append_extent']),
     'retire-stale-raw': (RETIRE + BUSY, RETIRE + 'rc;', ['test_append_extent']),

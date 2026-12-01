@@ -10,8 +10,11 @@ entry), so the coordinator reads the directory row again after its PREPAREs appl
   2  each of the six transactions calls it after its last PREPARE or PREPARE wait and before its COMMIT.
   3  no other function can commit one: every caller of host_txn_commit(_ex) is listed here, and every function that
      builds a DECIDE with the verdict it passes (the finisher and the recovery scan only abort).
-  4  host_aborted_busy, cut the same way: PROTO with ABORT recorded is BUSY (the client resends); any other answer, a
-     COMMIT record or no readable record stays; each of the six calls it after its commit.
+  4  host_aborted_busy and host_commit_aborted, cut the same way, with a replica that shows the record only after a
+     ReadIndex of the coordinator's group: PROTO is BUSY (the client resends) when ABORT is recorded, when the record is
+     reclaimed and when the ReadIndex fails; a COMMIT record, no record after the ReadIndex and any other answer stay.
+     Each of the six calls it after its commit, and each name call (rename, link, unlink, mkdir, rmdir, create,
+     symlink) reaches one of the six: create and symlink share host_hashed_create_txn.
 
 Mutants of the source must fail each part."""
 import os
@@ -85,8 +88,11 @@ int main(void)
 
 
 def run_check(src, tag, directory, name='host_still_local', harness=HARNESS):
-    body = functions(src).get(name)
+    fns = functions(src)
+    body = fns.get(name)
     assert body, f'K189: raft_host.c has no {name}'
+    if name == 'host_aborted_busy':
+        body = fns.get('host_commit_aborted', '') + '\n' + body
     p = Path(directory) / (tag + '.c')
     p.write_text(harness.replace('CHECK', body))
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
@@ -102,30 +108,41 @@ ABORT_HARNESS = r'''
 #include <stdio.h>
 struct efs_kv;
 struct efs_raft_host { struct efs_kv *kv; };
-static int get_rc, recorded, reads;
+/* This replica lags: it has no record until a ReadIndex of the coordinator's group (here coord + 100) answered. */
+static int read_rc, get_rc, recorded, proofs, reads, proven;
+__attribute__((unused)) static uint8_t efs_raft_shard_group(uint32_t shard) { return (uint8_t)(shard + 100); }
+__attribute__((unused)) static int host_read_index(struct efs_raft_host *h, uint8_t group, int *hint)
+{ (void)h; proofs++; if (group != 109 || !hint) return EFS_ERR_INVAL; proven = !read_rc; return read_rc; }
 int efs_txn_decision_get(struct efs_kv *kv, uint32_t coord, const struct efs_txid *t, int *decision)
-{ (void)kv; (void)t; reads++; if (coord != 9) return EFS_ERR_INVAL; if (!get_rc) *decision = recorded; return get_rc; }
+{ (void)kv; (void)t; reads++; if (coord != 9) return EFS_ERR_INVAL; if (!proven) return EFS_ERR_NOT_FOUND;
+  if (!get_rc) *decision = recorded; return get_rc; }
 CHECK
 static int bad;
-static void is(const char *what, int rc, int grc, int dec, int want, int want_reads)
+static void is(const char *what, int rc, int prc, int grc, int dec, int want, int want_proofs, int want_reads)
 {
     struct efs_raft_host h = {0};
     struct efs_txid t = {{0}};
-    get_rc = grc; recorded = dec; reads = 0;
+    read_rc = prc; get_rc = grc; recorded = dec; proofs = reads = proven = 0;
     int got = host_aborted_busy(&h, &t, 9, rc);
-    if (got != want || reads != want_reads) { printf("FAIL %s: rc=%d reads=%d\n", what, got, reads); bad = 1; }
+    if (got != want || proofs != want_proofs || reads != want_reads) {
+        printf("FAIL %s: rc=%d proofs=%d reads=%d\n", what, got, proofs, reads); bad = 1;
+    }
 }
 int main(void)
 {
-    is("abort recorded", EFS_ERR_PROTO, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 1);
-    is("commit recorded", EFS_ERR_PROTO, 0, EFS_TXN_COMMIT, EFS_ERR_PROTO, 1);
-    is("no record here", EFS_ERR_PROTO, EFS_ERR_NOT_FOUND, 0, EFS_ERR_PROTO, 1);
-    is("record reclaimed", EFS_ERR_PROTO, EFS_ERR_STALE, 0, EFS_ERR_PROTO, 1);
-    is("committed", EFS_OK, 0, EFS_TXN_ABORT, EFS_OK, 0);
-    is("wait ran out", EFS_ERR_BUSY, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 0);
-    is("victim moved", EFS_ERR_STALE, 0, EFS_TXN_ABORT, EFS_ERR_STALE, 0);
-    is("no leader", EFS_ERR_NOT_PRIMARY, 0, EFS_TXN_ABORT, EFS_ERR_NOT_PRIMARY, 0);
-    if (!bad) puts("K189: a COMMIT refused by a recorded ABORT is BUSY PASS");
+    is("abort not yet on this replica", EFS_ERR_PROTO, 0, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 1, 1);
+    is("record reclaimed", EFS_ERR_PROTO, 0, EFS_ERR_STALE, 0, EFS_ERR_BUSY, 1, 1);
+    is("no leader for the read", EFS_ERR_PROTO, EFS_ERR_NOT_PRIMARY, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 1, 0);
+    is("read ran out", EFS_ERR_PROTO, EFS_ERR_BUSY, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 1, 0);
+    is("read failed", EFS_ERR_PROTO, EFS_ERR_IO, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 1, 0);
+    is("commit recorded", EFS_ERR_PROTO, 0, 0, EFS_TXN_COMMIT, EFS_ERR_PROTO, 1, 1);
+    is("no record after the read", EFS_ERR_PROTO, 0, EFS_ERR_NOT_FOUND, 0, EFS_ERR_PROTO, 1, 1);
+    is("record unreadable", EFS_ERR_PROTO, 0, EFS_ERR_IO, 0, EFS_ERR_PROTO, 1, 1);
+    is("committed", EFS_OK, 0, 0, EFS_TXN_ABORT, EFS_OK, 0, 0);
+    is("wait ran out", EFS_ERR_BUSY, 0, 0, EFS_TXN_ABORT, EFS_ERR_BUSY, 0, 0);
+    is("victim moved", EFS_ERR_STALE, 0, 0, EFS_TXN_ABORT, EFS_ERR_STALE, 0, 0);
+    is("no leader", EFS_ERR_NOT_PRIMARY, 0, 0, EFS_TXN_ABORT, EFS_ERR_NOT_PRIMARY, 0, 0);
+    if (!bad) puts("K189: a COMMIT refused by an ABORT this replica has not applied is BUSY PASS");
     return bad;
 }
 '''
@@ -140,6 +157,14 @@ CHECKED = {
     'host_unlink_txn': ['parent, prow.layout'],
     'server_raft_host_link': ['new_parent, dprow.layout'],
     'server_raft_host_rename_at': ['old_parent, prow.layout', 'new_parent, dprow.layout'],
+}
+# name call -> the transaction function whose commit answers it
+NAME_CALLS = {
+    'server_raft_host_rename_at': 'server_raft_host_rename_at', 'server_raft_host_link': 'server_raft_host_link',
+    'host_unlink_impl': 'host_unlink_txn', 'server_raft_host_mkdir': 'server_raft_host_mkdir',
+    'server_raft_host_rmdir': 'server_raft_host_rmdir',
+    # create, mknod and symlink are one entry point
+    'server_raft_host_create': 'host_create_ex', 'host_create_ex': 'host_hashed_create_txn',
 }
 # committers that write no name under a route read from the layout
 OTHER_COMMITTERS = {
@@ -164,6 +189,9 @@ def audit(src):
     committers = {n for n, b in fns.items() if re.search(r'\bhost_txn_commit(_ex)?\(', b.split('{', 1)[1])}
     for n in sorted(committers - set(CHECKED) - set(OTHER_COMMITTERS)):
         bad.append(f'{n} commits a transaction and is not listed: does it write a name routed by the layout?')
+    for caller, callee in NAME_CALLS.items():
+        if caller != callee and not re.search(rf'\b{callee}\(', fns.get(caller, '').split('{', 1)[-1]):
+            bad.append(f'{caller} no longer reaches {callee}')
     for n, pairs in CHECKED.items():
         body = fns.get(n, '')
         commit = re.search(r'\bhost_txn_commit(_ex)?\(', body)
@@ -211,8 +239,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k189a-') as t:
     ok = run_check(text, 'abort', t, 'host_aborted_busy', ABORT_HARNESS)
     print(ok.stdout.strip() or ok.stderr.strip())
     assert ok.returncode == 0, 'K189: host_aborted_busy fails its cases'
-    body = functions(text)['host_aborted_busy']
+    body = functions(text)['host_commit_aborted'] + '\n' + functions(text)['host_aborted_busy']
     for tag, old, new in (('any-record', 'decision == EFS_TXN_ABORT', '1'),
+                          ('no-read-index', 'host_read_index(h, efs_raft_shard_group(coord), hint)', '(hint ? EFS_OK : 0)'),
+                          ('reclaimed-stays', 'rc == EFS_ERR_STALE ||', ''),
+                          ('failed-read-stays', '!= EFS_OK || aborted', '== EFS_OK && aborted'),
                           ('never-busy', 'rc = EFS_ERR_BUSY;', '(void)0;'),
                           ('any-answer', 'rc == EFS_ERR_PROTO &&', 'rc != EFS_OK &&')):
         assert old in body, f'K189 mutant {tag}: pattern missing'
