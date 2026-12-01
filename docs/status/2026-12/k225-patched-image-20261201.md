@@ -1,6 +1,7 @@
 # K225: a whole-chunk write() that was patched before fsync() is stored whole (Dec 1)
 
-Purpose: [K225](../k/K225.md), blocks alpha: yes. Verdict: PENDING. Full gate NOTRUN. Client only: no protocol, store or
+Purpose: [K225](../k/K225.md), blocks alpha: yes. Verdict: PASS for the cases, harnesses and `make test` below; the
+rate series is a second step; full gate NOTRUN. Client only: no protocol, store or
 `REPORT` format change, no new wait or constant, no new fault setting (`EFS_FAULT_U1_HOLD` gains the phases `reply` and
 `take`).
 
@@ -23,7 +24,7 @@ one flush before its copy and one `REPORT` answer are held (`tests/faults/fullwa
 `fsync()` and `close()` returns 0 in every case, and every byte is read back on both mounts. "Order" lists the calls so
 that each byte holds the last of them that covers it.
 
-| case | what happens | before (devel with the two hold phases) | order |
+| case | what happens | before (devel `2a36b7ac9` plus the two hold phases) | order |
 |---|---|---|---|
 | `after-small` | A's `C` stored and read by B, B writes, A stores `D` | right | `C`, `D`, `E` |
 | `after-full` | the same, whole chunk | `C` with `D` over all of `E` | `C`, `E`, `D` |
@@ -67,7 +68,19 @@ moves to the read cache, or a typed-writer entry's published or clipped body is 
 
 ## Another mount's ftruncate()
 
-PENDING.
+A `pwrite()`s 128 KiB `C` over a stored `A`, B `ftruncate(N)` and `fsync()`s, A `fsync()`s; every call returns 0, two
+rounds each ([truncate.py](../../../scripts/evidence/k225/truncate.py)). "patched": A then writes `D` (4 KiB at 8192),
+and B truncates while `C` is in its `PUT`. "stored": B truncates after `C` is stored and read by B, `D` not yet stored.
+
+| N | unpatched, both builds | patched, before | patched, after | stored, both builds |
+|---|---|---|---|---|
+| 0 | `C`x131072 | NULx8192 `D` NULx118784 | `C`x8192 `D` `C`x118784 | NULx8192 `D` NULx118784 |
+| 4096 | `C`x131072 | `A`x4096 NULx4096 `D` NULx118784 | `C`x8192 `D` `C`x118784 | `C`x4096 NULx4096 `D` NULx118784 |
+| 262144 | `C`x131072 NULx131072 | `C`x8192 `D` `C`x118784 NULx131072 | the same | the same as patched |
+
+A patched image now ends as an unpatched one, plus `D`. For N = 0 and 4096 the file is 131,072 bytes afterwards in
+every column: a `write()` not yet stored is ordered at its flush, after the `ftruncate()` ([K200](../k/K200.md)); one
+local file system would end at N bytes. Unchanged by this work. "Before" is devel `14e68cbd0`.
 
 ## Change (internals)
 
@@ -102,13 +115,55 @@ still sent as the first and no refused round is added. K130's one refused round 
 
 ## Rate
 
-PENDING.
+A first series, three runs of one cell, on the chain one test-only commit before the head: `tomb` (64 MiB, four passes
+of a whole 128 KiB `pwrite()` plus a 4 KiB one and `fsync()`, on chunks that each carried a span), medians 88.3 MiB/s
+against 106.3 on devel `14e68cbd0` (0.83), 14 to 18 refused-round log lines a run against 0 (301 to 368 records
+replayed). Fresh-file cells `rewrite` and `patch` had no refused round. Accepted by the lead for this change: stored
+bytes come first, and [K130](../k/K130.md) already costs a refused round on such chunks. The six-run series of the four
+cells on the head is PENDING.
+
+### Why the store refuses the swap on a chunk that ever had a span
+
+By reading `publish.c` (the full-image arm), no run. A span does not change the chunk's base generation, so for a
+conditional image "base still current" does not show that nothing was stored since: another mount may have appended a
+span. The store therefore requires the record to list the chunk's span records exactly (count and newest sequence). A
+full image keeps the folded ones as empty records, so the count stays above zero for good and an empty list never
+matches. The refusal is needed against a live span. It does not seem needed where the base is exact and every record is
+empty: a span appended after that base was stored stays live until another full image replaces the base, and a truncate
+sweep leaves base 0. Removing it means either the store comparing live spans only when the record lists none, or the
+client keeping the list of the object it rests on (its own full `PUT` empties the list in its table, so the list sent
+with the previous object is empty too). Either is a separate piece with its own review.
 
 ## Evidence
 
-Scripts: [rewrite_patch.py](../../../scripts/evidence/k225/rewrite_patch.py) (the first reproducer),
-[truncate.py](../../../scripts/evidence/k225/truncate.py), [rate.py](../../../scripts/evidence/k225/rate.py).
-Numbers PENDING.
+Product code `e5bdb42f0` (devel merged at `230166f89`; `src` and `include` there equal `14e68cbd0` but for this change).
+fcstor004: 24 cpus, 250 GB, gcc 11, Python 3.9.25, FUSE 3 built from source, three members and two mounts on one host,
+TCP loopback, stores on local disk, release daemons plus the fault builds. SHA-256 prefixes of the head's `efsd`,
+`efs-fuse`, `tests/faults/efsd`, `tests/faults/fullwait-client`: `12e235446b3e` `9fb6025ae98b` `3f878d27f759`
+`4ceae63eef5f`. Red runs: devel `2a36b7ac9` plus the two hold phases (`d63902729fda` `4bfe05432cb5` `d367ff4c0589`
+`fa0cf4295703`); the `ftruncate()` and first `tomb` "before": devel `14e68cbd0` (`541f6998c17d` `e92849c6fa09`
+`61465ac96b74` `0ec3af223bd9`).
+
+```
+make -j16 all tests/faults/efsd tests/faults/fullwait-client
+python3 scripts/evidence/k185/gate_ports.py tests/test_k225_patched_image.py
+python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k225/truncate.py
+python3 scripts/evidence/k185/gate_ports.py scripts/evidence/k225/rate.py rewrite patch synced tomb
+make test
+```
+
+- Mounted test on the head: 12 of 12 cases in 5 of 5 runs, 4.5 to 5.1 s wall. New `test-long` row 8.25 s (1.5 times the
+  slowest of ten runs of this code, 5.34 s).
+- `ftruncate()` table and first `tomb` series: the chain one test-only commit and one guard (a span's answer does not
+  move the chain) before the head.
+- `make test`: exit 0, 735 s. `py_compile` under Python 3.9 of the changed Python files: ok.
+- TSan and ASan with UBSan, no report: `test_k38_stale_span_replay`, `test_client_memory`, `test_wb_runtime`,
+  `test_fold_observation`, `test_load_merge_race`, `test_partial_uncond`, `test_u1_owned_write`; gate entries
+  `put_window_callers_*` and `k170_replay_refusal`. `test_client_memory` and, TSan only, `test_writer_fence_merge` ran on
+  the Mac (clang); `test_writer_fence_merge` does not link under ASan on devel either.
+- Mutants of the changed lines: 37 of 37 caught (Mac). The new unit cases fail against the first form of this branch
+  (`39f2704ca`); against devel they do not compile (new fields), so devel is shown red by the mounted runs.
+- [rewrite_patch.py](../../../scripts/evidence/k225/rewrite_patch.py) is the first reproducer.
 
 ## Not closed
 
