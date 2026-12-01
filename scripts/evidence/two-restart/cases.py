@@ -11,6 +11,9 @@ the restart, unless named otherwise.
   kill3-idle             SIGKILL all three members; start all three
   idle: a new 128 KiB file every EFS_EVERY (0.5) s from t0. busy: from 3 s before the first stop on, so calls run into the stop and
   the outage. Either series ends 20 s after t0 at the earliest and 5 s after the last fence of a recovery that started.
+  stop2-load stop3-load  as idle, with LOADERS (8) processes writing, fsync()ing and removing 256 MiB files from 5 s
+                         before the first stop until the series ends
+  stop-recovering        SIGKILL one member, start it, SIGTERM it 10 s into its fragment pass, start it again
   one                    SIGKILL one member (2 and 3 in turn); files every 0.5 s from t0 until its fence + 5 s, then no
                          file call while `Degraded chunks` is polled until 0. The last EFS_VERIFY (5) runs then SIGKILL
                          the other non-mount member and read those files on a new mount
@@ -19,7 +22,7 @@ chunk: rewrite EFS_DEFAULT_CHUNK_SIZE in a COPY of a tree, for a measurement bui
 window.py on it). The product has no setting for it.
 EFS_EVIDENCE_PORTS=lo-hi is required; stores are deleted with EFS_RUN_RM. Linux, FUSE.
 """
-import hashlib, json, os, signal, subprocess, sys, threading, time
+import hashlib, json, os, re, signal, subprocess, sys, threading, time
 from pathlib import Path
 
 import restart as r
@@ -27,8 +30,9 @@ import window as w
 
 RESTART_CELLS = {'stop2-idle': ([2, 3], signal.SIGTERM), 'stop2-busy': ([2, 3], signal.SIGTERM),
                  'stop3-idle': ([3, 2, 1], signal.SIGTERM), 'stop3-busy': ([3, 2, 1], signal.SIGTERM),
+                 'stop2-load': ([2, 3], signal.SIGTERM), 'stop3-load': ([3, 2, 1], signal.SIGTERM),
                  'kill3-idle': ([1, 2, 3], signal.SIGKILL)}
-BLOCK = 4 << 20
+BLOCK, LOADERS, LOAD_FILE = 4 << 20, 8, 256 << 20
 
 
 def chunk(tree, size):
@@ -70,6 +74,32 @@ def bulk_look(path, size, seed):
             return 'equal' if not f.read(1) else 'too long'
     except OSError as e:
         return r.name_of(e)
+
+
+def load_write(prefix, stopfile):
+    """Write, fsync and remove 256 MiB files until the stop file exists; print what failed."""
+    data, files, written, errors, n = os.urandom(BLOCK), 0, 0, {}, 0
+    while not os.path.exists(stopfile):
+        path, fd, n = '%s-%d' % (prefix, n), None, n + 1
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            for _ in range(LOAD_FILE // BLOCK):
+                written += os.write(fd, data)
+                if os.path.exists(stopfile):
+                    break
+            os.fsync(fd)
+            os.close(fd)
+            fd = None
+            files += 1
+            os.unlink(path)
+        except OSError as e:
+            errors[r.name_of(e)] = errors.get(r.name_of(e), 0) + 1
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    print(json.dumps({'files': files, 'bytes': written, 'errors': errors}))
 
 
 def all_answer(k, c):
@@ -115,9 +145,14 @@ def recoveries(c, members, t0_wall):
     return out
 
 
-def restart_run(k, c, worker, cell, down_s, quota, res):
+def restart_run(k, c, a, worker, cell, down_s, quota, res):
     victims, sig = RESTART_CELLS[cell]
     busy = cell.endswith('busy')
+    loadstop, loaders = c.dir / ('loadstop-%d' % res['n']), []
+    if cell.endswith('load'):
+        loaders = [subprocess.Popen([sys.executable, __file__, 'loadwrite', str(a.path / ('load%d-%d' % (res['n'], i))),
+                                     str(loadstop)], stdout=subprocess.PIPE, text=True) for i in range(LOADERS)]
+        time.sleep(5)  # the load runs before the first stop
     stopfile = c.dir / ('stop-%d' % res['n'])
     base = time.monotonic()
     if busy:
@@ -153,6 +188,9 @@ def restart_run(k, c, worker, cell, down_s, quota, res):
     got = worker.answer()
     res['recovery'] = recoveries(c, victims, t0_wall)
     assert not got['stuck'], ('calls still blocked after 120 s', got['stuck'])
+    if loaders:
+        loadstop.touch()
+        res['load'] = [json.loads(p.communicate(timeout=300)[0]) for p in loaders]
     recs, off = got['files'], t0 - base
     for x in recs:
         for call in x['calls']:
@@ -173,9 +211,42 @@ def restart_run(k, c, worker, cell, down_s, quota, res):
             os.unlink(other.path / x['name'])
         except FileNotFoundError:
             pass
+    for p in other.path.glob('load%d-*' % res['n']):
+        p.unlink()
     other.close()
     res['records'] = recs
     w.settle(k, c, [v for v in victims if res['recovery'][v]['started']])
+
+
+def recovering_run(k, c, down_s, quota, res):
+    """Is an ordinary stop of a member that is still recovering clean?"""
+    victim = 2 + (res['n'] - 1) % 2
+    res['victim'] = victim
+    c.stop(victim, signal.SIGKILL)
+    time.sleep(down_s)
+    start(c, [victim], quota)
+    end = time.monotonic() + 120
+    while 'recovery: phase fragments' not in w.last_start(c, victim):
+        assert time.monotonic() < end, 'no fragment pass'
+        time.sleep(0.2)
+    time.sleep(10)  # into the walk
+    assert 'fence cleared' not in w.last_start(c, victim), 'recovery had already finished'
+    res['stops'] = [shut(c, victim)]
+    time.sleep(down_s)
+    restart = time.monotonic()
+    start(c, [victim], quota)
+    t0 = all_answer(k, c)
+    t0_wall = time.time() - (time.monotonic() - t0)
+    res.update(restart=round(restart - t0, 3), t0_wall=t0_wall)
+    while True:
+        rec = recoveries(c, [victim], t0_wall)
+        if 'fence' in rec[victim] or (not rec[victim]['started'] and time.monotonic() > t0 + 20):
+            break
+        assert time.monotonic() - t0 < 3600, 'no fence after an hour'
+        c.check_alive()
+        time.sleep(0.5)
+    res['recovery'] = rec
+    w.settle(k, c, [victim] if rec[victim]['started'] else [])
 
 
 def one_run(k, c, a, worker, bulk, verify, down_s, quota, res):
@@ -254,7 +325,7 @@ def one_run(k, c, a, worker, bulk, verify, down_s, quota, res):
 
 
 def run(k, tree, out, env, gib, cell, runs):
-    assert cell in RESTART_CELLS or cell in ('one', 'bulk')
+    assert cell in RESTART_CELLS or cell in ('one', 'bulk', 'stop-recovering')
     quota = '%dG' % (2 * gib + 8)
     down_s = float(os.environ.get('EFS_DOWN_S', '10'))
     result = {'gib_per_member': gib, 'cell': cell, 'runs': []}
@@ -277,7 +348,9 @@ def run(k, tree, out, env, gib, cell, runs):
                 # file names repeat from run to run; every run removes its files
                 try:
                     if cell in RESTART_CELLS:
-                        restart_run(k, c, worker, cell, down_s, quota, res)
+                        restart_run(k, c, a, worker, cell, down_s, quota, res)
+                    elif cell == 'stop-recovering':
+                        recovering_run(k, c, down_s, quota, res)
                     else:
                         verify = n > runs - int(os.environ.get('EFS_VERIFY', '5'))
                         one_run(k, c, a, worker, cell == 'bulk', verify, down_s, quota, res)
@@ -317,6 +390,10 @@ def line(cell, res):
             sorted({'%s %s' % tuple(first_bad(x)[:2]) for x in bad}),
             max((first_bad(x)[3][1] for x in bad), default=None),
             sum(x['failed'] and not after_t0(x) for x in recs))
+    if cell == 'stop-recovering':
+        v = list(res['recovery'].values())[0]
+        return '%s victim %d stop rc %s %s; next start: recovery %s verified_ms %s' % (
+            head, res['victim'], res['stops'][0]['rc'], res['stops'][0]['said'], v['started'], v.get('verified_ms'))
     s = degraded_summary(res)
     return '%s victim %d fence %s peak %s zero %.2f s after fence rebuilt/retired/failures %s failed %d read %s' % (
         head, res['victim'], s['fence'], s['peak'], s['zero_after_fence'], s['counters'],
@@ -341,6 +418,45 @@ def degraded_summary(res):
 
 def span(xs):
     return w.span(xs)
+
+
+def against_fence(pairs):
+    """pairs: (a run's records, a fence time). Counts of fsync() calls: returned 0 before the fence, began after it and
+    failed, ran across it and returned 0, ran across it and failed."""
+    n = [0, 0, 0, 0]
+    for records, f in pairs:
+        for x in records:
+            call = next((c for c in x['calls'] if c[0] == 'fsync'), None)
+            if not call:
+                continue
+            ok, begin, end = call[1] == 'ok', call[3][0], call[3][1]
+            n[0] += ok and end < f
+            n[1] += not ok and begin > f
+            n[2] += ok and begin <= f <= end
+            n[3] += not ok and begin <= f <= end
+    return tuple(n)
+
+
+def report_load(runs):
+    loads = [x for y in runs for x in y.get('load', [])]
+    if loads:
+        errors = {}
+        for x in loads:
+            for key, n in x['errors'].items():
+                errors[key] = errors.get(key, 0) + n
+        print('  load writers: MiB written per run %s; files finished %d; errors %s' %
+              (span([sum(x['bytes'] for x in y['load']) / (1 << 20) for y in runs]), sum(x['files'] for x in loads),
+               errors))
+
+
+def report_recovering(runs):
+    stops = [x['stops'][0] for x in runs]
+    print('  stops during recovery: exit codes %s, seconds %s; lines %s' %
+          (sorted({x['rc'] for x in stops}), span([x['seconds'] for x in stops]),
+           sorted({t.split('stopped ')[1].split(' durable')[0] for x in stops for t in x['said'] if 'stopped ' in t})))
+    rec = [v for x in runs for v in x['recovery'].values()]
+    print('  the next start ran a recovery in %d of %d; `verified` s %s' %
+          (sum(v['started'] for v in rec), len(rec), span([v['verified_ms'] / 1000 for v in rec if v['started']])))
 
 
 def report_restart(runs):
@@ -372,13 +488,17 @@ def report_restart(runs):
     print('  first file from t0 with every call ok, its close returned: %s' %
           span([min((x['calls'][-1][3][1] for x in y if not x['failed']), default=None) for y in after]))
     if any(len(f) > 1 for f in fences):
+        for i, label in ((1, 'second minus first'), (2, 'third minus second')):
+            got = [f[i] - f[i - 1] for f in fences if len(f) > i]
+            if got:
+                print('  fence spread, %s: %s; runs above 0.1 s: %d' % (label, span(got), sum(x > 0.1 for x in got)))
         for i, label in ((0, 'first'), (1, 'second'), (2, 'third')):
             pairs = [(y, f[i]) for y, f in zip(after, fences) if len(f) > i]
             if not pairs:
                 continue
-            print('  against the %s fence: ok files started before it %d, failed calls returned after it %d' %
-                  (label, sum(not x['failed'] and x['calls'][0][3][0] < f for y, f in pairs for x in y),
-                   sum(x['failed'] and first_bad(x)[3][1] > f for y, f in pairs for x in y)))
+            c = against_fence(pairs)
+            print('  against the %s fence: fsync() returned 0 before it %d; fsync() began after it and failed %d; '
+                  'running across it: returned 0 %d, failed %d' % ((label,) + c))
     early = [x for y in runs for x in y['records'] if not after_t0(x)]
     if early:
         failed = [x for x in early if x['failed']]
@@ -398,7 +518,30 @@ def report_restart(runs):
         print('  failed files, fsync() retried at the end of the run: %s' % retry)
 
 
-def report_degraded(runs):
+def mount_causes(d, runs):
+    """Per run, from the writing mount's log: stripes a PUT acknowledged with a member left out, and stripes an fsync()
+    marked degraded (both counting the client's `N more` lines)."""
+    logs = sorted((d / 'logs').glob('*-mnta.log'))
+    if len(logs) != 1:
+        return None
+    lines, at = [], None
+    for x in logs[0].read_text(errors='replace').splitlines():
+        at = w.stamp(x) if w.TS.search(x) else at
+        lines.append((at, x))
+    out = []
+    for y in runs:
+        mine = [x for t, x in lines if t and y['t0_wall'] - 0.001 <= t <= y['t0_wall'] + y['polls'][-1][0]]
+        count = []
+        for one, more in (('degraded acknowledgement', r'(\d+) more degraded acknowledgements'),
+                          ('marked degraded for rebuild', r'(\d+) more stripes marked degraded')):
+            extra = sum(int(m.group(1)) for m in (re.search(more, x) for x in mine) if m)
+            plain = sum(one in x and not re.search(more, x) for x in mine)
+            count.append(plain + extra)
+        out.append(tuple(count))
+    return out
+
+
+def report_degraded(runs, d):
     s = [degraded_summary(x) for x in runs]
     files = [x for y in runs for x in y.get('records', [])]
     if files:
@@ -416,6 +559,13 @@ def report_degraded(runs):
     print('  count 0 reached after the fence: rebuilt per second %s' %
           span([v['counters'][0] / v['zero_after_fence'] for v in s if v['zero_after_fence'] > 0]))
     print('  rebuilt / retired / failures over the run: %s' % sorted({v['counters'] for v in s}))
+    rec = [v for x in runs for v in x['recovery'].values()]
+    print('  recovery of the killed member, `verified` s: %s; fragments checked %s' %
+          (span([v['verified_ms'] / 1000 for v in rec]), span([v['checked'] for v in rec])))
+    causes = mount_causes(d, runs)
+    if causes:
+        print('  stripes a PUT acknowledged with the member left out: %s; stripes an fsync() marked (those included): %s' %
+              (span([a for a, _ in causes]), span([b for _, b in causes])))
     reads = [v for y in runs for v in y.get('read_with_other_down', [])]
     if reads:
         print('  read with the other member killed: %d runs, %d files, results %s' %
@@ -430,8 +580,15 @@ def report(d):
     for x in result['runs']:
         if x['verdict'] != 'RUN':
             print('NOTRUN run', x['n'], x.get('error', '')[:600])
-    if runs:
-        (report_restart if result['cell'] in RESTART_CELLS else report_degraded)(runs)
+    if not runs:
+        return
+    if result['cell'] in RESTART_CELLS:
+        report_restart(runs)
+        report_load(runs)
+    elif result['cell'] == 'stop-recovering':
+        report_recovering(runs)
+    else:
+        report_degraded(runs, d)
 
 
 def selftest():
@@ -444,12 +601,17 @@ def selftest():
     rec = {'failed': True, 'calls': [['open', 'ok', None, [-1.0, -0.9]], ['write', 'ok', w.SMALL, [-0.9, -0.8]],
                                      ['fsync', 'EIO', None, [-0.8, 2.0]]]}
     assert not after_t0(rec) and first_bad(rec)[:2] == ['fsync', 'EIO']
+    two = [{'calls': [['fsync', 'ok', None, [1.0, 2.0]]]}, {'calls': [['fsync', 'EIO', None, [4.0, 5.0]]]},
+           {'calls': [['fsync', 'EIO', None, [2.9, 3.1]]]}, {'calls': [['open', 'EIO', None, [0, 1]]]}]
+    assert against_fence([(two, 3.0)]) == (1, 1, 0, 1)
 
 
 def main():
     mode, args = sys.argv[1], sys.argv[2:]
     if mode == 'bulkwrite':
         return bulk_write(*args)
+    if mode == 'loadwrite':
+        return load_write(*args)
     r.SIZE = w.SMALL
     selftest()
     if mode == 'chunk':
