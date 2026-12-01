@@ -1044,6 +1044,7 @@ struct rdcache_ent {
     uint32_t len;
     uint32_t tick;
     uint64_t gen; /* chunk-map generation these bytes were decoded from */
+    int published; /* K212: the base and every span of gen, no own unpublished byte: a hit has nothing to repaint */
     int pending;  /* a fetch of this key is in flight; data may be stale */
     int pins;     /* readers replying straight out of data (efs_client_read_refs):
                    * never a victim, never overwritten while > 0 */
@@ -1415,7 +1416,7 @@ int efs_rdcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
  * 1 when ownership was taken, 0 when the caller still owns src (a copy
  * was made, or nothing was stored). */
 static int rdcache_put_inner(efs_ino_t ino, uint32_t ci, const uint8_t *src,
-                             uint32_t len, int owned, uint64_t observed)
+                             uint32_t len, int owned, uint64_t observed, int published)
 {
     uint64_t tg;
 
@@ -1524,6 +1525,7 @@ retry:
     e->ino = ino;
     e->ci = ci;
     e->gen = tg;
+    e->published = published;
     e->pending = 0;
     efs_buf_pressure_progress();
     e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
@@ -1548,7 +1550,7 @@ int efs_rdcache_put_owned(efs_ino_t ino, uint32_t ci, uint8_t *buf,
     if (efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && !ce.read_view.count)
         key = efs_chunk_read_key(&ce);
     pthread_mutex_unlock(&g_client.idx_mu);
-    return key ? rdcache_put_inner(ino, ci, buf, len, 1, key) : 0;
+    return key ? rdcache_put_inner(ino, ci, buf, len, 1, key, 0) : 0;
 }
 
 /* Pin the current image of (ino, ci) for a zero-copy reply. Returns the
@@ -1648,7 +1650,7 @@ static int get_wait_budget(pthread_cond_t *cv, pthread_mutex_t *mu)
 }
 
 static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
-                           uint32_t len);
+                           uint32_t len, uint64_t *published);
 static void rdcache_cancel(efs_ino_t ino, uint32_t ci);
 
 static void *chunk_get_worker(void *arg)
@@ -1668,19 +1670,25 @@ static void *chunk_get_worker(void *arg)
                                                job->ci, &cached_view) == EFS_OK;
     pthread_mutex_unlock(&g_client.idx_mu);
     uint64_t cached_key = have_cached_view ? efs_chunk_read_key(&cached_view) : 0;
-    acq = rdcache_acquire(job->ino, job->ci, job->chunk, chunk_size);
+    uint64_t published = 0;
+    acq = rdcache_acquire(job->ino, job->ci, job->chunk, chunk_size, &published);
     if (acq < 0) {
         job->rc = acq;
         return NULL;
     }
     if (acq == 0) {
-        /* The cached image is the base. Spans published after it was
-         * stored are not in it; paint them or the read hides a peer
-         * (peer_overlap_pwrite_chunk_straddle). */
-        job->rc = cached_key && cached_key == rdcache_map_gen(job->ino, job->ci)
-            ? overlay_chunk_deltas_ce(job->ino, job->ci, job->chunk,
-                                       chunk_size, &cached_view)
-            : EFS_ERR_STALE;
+        /* An image a writer stored, or one with this mount's own bytes in
+         * it, may lack spans of this map: paint them or the read hides a
+         * peer (peer_overlap_pwrite_chunk_straddle). K212: a published
+         * image of this key holds them all; fetching them again cost a
+         * 4 KiB read() 9 requests. */
+        if (!cached_key || cached_key != rdcache_map_gen(job->ino, job->ci))
+            job->rc = EFS_ERR_STALE;
+        else if (published == cached_key)
+            job->rc = EFS_OK;
+        else
+            job->rc = overlay_chunk_deltas_ce(job->ino, job->ci, job->chunk,
+                                              chunk_size, &cached_view);
         if (job->rc == EFS_OK) {
             /* Own unpublished bytes last, as after a fetch: a peer's span painted over them hid them. */
             efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
@@ -1738,15 +1746,15 @@ static void *chunk_get_worker(void *arg)
         job->ino, job->ci, job->chunk, chunk_size, &observed, &have_observed);
     uint64_t observed_key = have_observed ? efs_chunk_read_key(&observed) : 0;
     if (job->rc == EFS_OK) {
-        efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
+        int whole = !efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size) && observed_key;
         if (job->cacheable && have_observed && job->owned) {
             /* Prefetch: the buffer becomes the cache way, no copy. */
             if (rdcache_put_inner(job->ino, job->ci, job->chunk,
-                                      chunk_size, 1, observed_key))
+                                      chunk_size, 1, observed_key, whole))
                 job->chunk = NULL;
         } else if (job->cacheable && have_observed) {
             (void)rdcache_put_inner(job->ino, job->ci, job->chunk, chunk_size,
-                                    0, observed_key);
+                                    0, observed_key, whole);
         } else if (acq == 1) {
             rdcache_cancel(job->ino, job->ci);
         }
@@ -2047,7 +2055,7 @@ static int rdcache_ready(efs_ino_t ino, uint32_t ci, uint32_t len)
  * and must efs_rdcache_put_owned or efs_rdcache_cancel. A second caller for a
  * key that is already pending waits and then copies. */
 static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
-                           uint32_t len)
+                           uint32_t len, uint64_t *published)
 {
     uint64_t tg = rdcache_map_gen(ino, ci);
     uint32_t s = rdcache_slot(ino, ci);
@@ -2073,6 +2081,7 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
         }
         if (e && e->gen == tg && e->len >= len && tg) {
             memcpy(dst, e->data, len);
+            *published = e->published ? tg : 0;
             e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
             pthread_mutex_unlock(mu);
             return 0;

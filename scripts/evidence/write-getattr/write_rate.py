@@ -17,9 +17,14 @@ once more with the writers idle (what one probe costs), and each member's `ga=`/
 lookups plus GETATTRs) at the same moments. It also writes to a file that was unlinked while open. Rates of a `count`
 run are not compared.
 
+EFS_WR_REMOTE=<address:port> (K220): no cluster is made here; the mounts go to the member at that address, of a cluster
+scripts/evidence/k220/net_members.py runs on another host (group 0 led by member 1, group 2 by member 2, checked).
+EFS_TRANSPORT is then required, every mount log must name it, no member counter is read, and each cell records the bytes
+this host's EFS_WR_NETDEV and EFS_RDMA_DEV port sent and received. EFS_WR_CELLS=4k:1,1m:8 picks cells.
+
 EFS_EVIDENCE_PORTS=lo-hi is required. Linux, FUSE. Build first: make all. The store tree (`work`) is left to delete.
 """
-import errno, json, mmap, multiprocessing, os, re, struct, sys, tempfile, time
+import errno, json, mmap, multiprocessing, os, re, socket, struct, sys, tempfile, time
 from pathlib import Path
 
 tree, OUT, MODE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
@@ -30,9 +35,48 @@ k33_daemons.EFSD = tree / 'efsd'  # the product daemon, not the tests' fault-hoo
 
 assert MODE in ('rate', 'count') and 'EFS_EVIDENCE_PORTS' in os.environ
 assert fuse_ok(), 'FUSE unavailable'
+REMOTE = os.environ.get('EFS_WR_REMOTE')
 # name, bytes per write(), processes, writes per process, buffer offset from a page boundary
 CELLS = [('4k', 4096, 1, 25000, 0), ('4k', 4096, 8, 5000, 0), ('1m', 1 << 20, 1, 1024, 0),
          ('1m', 1 << 20, 8, 192, 0), ('1mu', 1 << 20, 1, 1024, 16)]
+if os.environ.get('EFS_WR_CELLS'):
+    pick = os.environ['EFS_WR_CELLS'].split(',')
+    CELLS = [x for x in CELLS if '%s:%d' % (x[0], x[2]) in pick]
+    assert len(CELLS) == len(pick), pick
+
+
+class Remote:
+    """A cluster on another host, as far as Mount and leader_placement() need one."""
+    leader_placement = Cluster.leader_placement
+
+    def __init__(self, work, endpoint, env):
+        self.dir = work / 'c'
+        self.dir.mkdir()
+        self.endpoint, self.env, self.mounts, self.mount_logs, self.notes = endpoint, env, [], [], []
+
+    def ep(self, i):
+        assert i == 1
+        return self.endpoint
+
+    def check_alive(self):
+        pass
+
+    def stop_all(self):
+        for m in self.mounts:
+            m.close()
+
+
+def wire():
+    """Bytes sent and received since boot: the network device (not RDMA traffic) and the RDMA port (RDMA only)."""
+    r = {}
+    dev, ib = os.environ.get('EFS_WR_NETDEV'), os.environ.get('EFS_RDMA_DEV')
+    if dev:
+        for k in ('tx_bytes', 'rx_bytes'):
+            r['net_' + k] = int(Path('/sys/class/net/%s/statistics/%s' % (dev, k)).read_text())
+    if ib:
+        for k in ('port_xmit_data', 'port_rcv_data'):  # in units of 4 bytes
+            r['ib_' + k] = 4 * int(Path('/sys/class/infiniband/%s/ports/1/counters/%s' % (ib, k)).read_text())
+    return r
 
 
 def writer(path, size, count, off, k, gates, out):
@@ -98,7 +142,7 @@ def probe(m, c, tag):
     got = {k: int(v) for k, v in re.findall(r'\b(\w+)=(\d+)', lines[-1])}
     got.update({k + '_us': int(v) for k, v in re.findall(r'\b(\w+)=\d+/(\d+)us', lines[-1])})
     members = {}
-    for i in (1, 2, 3):
+    for i in () if REMOTE else (1, 2, 3):
         prof = re.findall(r'read-prof:.*? ga=(\d+)/.*? ga_fwd=(\d+)', c.log(i))
         members[i] = [int(x) for x in prof[-1]] if prof else [0, 0]
     got['members_ga_gafwd'] = members
@@ -110,7 +154,8 @@ def cell(c, name, size, procs, count, off):
     m = Mount(c, 1, 'm-%s-%d' % (name, procs),
               env=dict(c.env, EFS_RPC_PROF='1') if MODE == 'count' else None)
     try:
-        d = new_odd(m.path, 'd-%s-%d' % (name, procs), True)[0]
+        # a remote cluster outlives the run, so the directory's name is the run's own
+        d = new_odd(m.path, 'd-%s-%d-%x' % (name, procs, time.time_ns()), True)[0]
         files = [new_odd(d, 'f%d' % k) for k in range(procs)]
         r['file_uid'], r['file_mode'] = files[0][1].st_uid, oct(files[0][1].st_mode)
         ctx = multiprocessing.get_context('fork')
@@ -122,6 +167,7 @@ def cell(c, name, size, procs, count, off):
         try:
             gates[0].wait()
             a = probe(m, c, 'a') if MODE == 'count' else None
+            sent = wire()
             gates[1].wait()
             gates[2].wait()
             if MODE == 'count':
@@ -129,6 +175,7 @@ def cell(c, name, size, procs, count, off):
                 idle = probe(m, c, 'c')
                 r['probe'] = {'before': a, 'after': b, 'idle': idle}
             gates[3].wait()
+            after_writes = wire()
         finally:
             res = [out.get(timeout=700) for _ in ps]
             for p in ps:
@@ -150,6 +197,8 @@ def cell(c, name, size, procs, count, off):
                 assert struct.unpack('<QQ', f.read(16)) == (k, count - 1), p
             os.unlink(p)
         r['content'] = 'size and last block of every file as written'
+        # from before the first write() to the end of the write() phase (a count run: also its probes)
+        r['wire_write_phase'] = {k: after_writes[k] - sent[k] for k in sent}
     finally:
         m.close()
     return r
@@ -175,24 +224,35 @@ def unlinked(c):
 
 work = Path(tempfile.mkdtemp(prefix='efs-wr-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-env['EFS_TRANSPORT'] = 'tcp'
+if REMOTE:
+    assert env.get('EFS_TRANSPORT') in ('tcp', 'rdma')
+else:
+    env['EFS_TRANSPORT'] = 'tcp'
 if MODE == 'count':
     env['EFS_READ_PROF'] = '1'
 res = {'mode': MODE, 'uid': os.getuid(), 'tree': str(tree), 'work': str(work), 'cells': [], 'verdict': 'NOTRUN'}
-c = Cluster(work, 'c', [1, 2, 3], env)
+c = Remote(work, REMOTE, env) if REMOTE else Cluster(work, 'c', [1, 2, 3], env)
+if REMOTE:
+    res.update(remote=REMOTE, client_host=socket.gethostname(), transport=env['EFS_TRANSPORT'])
 try:
-    for i in (1, 2, 3):
-        c.start(i, join=None if i == 1 else 1, quota='8G')
-    c.wait_members((1, 2, 3), 3, timeout=120)
-    place_leaders(c, 1, groups=(0,))
-    place_leaders(c, 2, groups=(2,))
+    if not REMOTE:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1, quota='8G')
+        c.wait_members((1, 2, 3), 3, timeout=120)
+        place_leaders(c, 1, groups=(0,))
+        place_leaders(c, 2, groups=(2,))
     res['leaders_before'] = c.leader_placement(1)
+    assert res['leaders_before'] == {0: 1, 2: 2}, res['leaders_before']
     for spec in CELLS:
         res['cells'].append(cell(c, *spec))
         time.sleep(1)
     if MODE == 'count':
         res['unlinked_open'] = unlinked(c)
     res['leaders_after'] = c.leader_placement(1)
+    if REMOTE:
+        want = 'transport tcp (EFS_TRANSPORT=tcp)' if env['EFS_TRANSPORT'] == 'tcp' else 'transport rdma: rdma on'
+        assert c.mount_logs and all(want in p.read_text(errors='replace') for p in c.mount_logs), want
+        assert res['leaders_after'] == {0: 1, 2: 2}, res['leaders_after']
     res['verdict'] = 'RUN'
 except BaseException as e:
     res['error'] = repr(e)[-3000:]

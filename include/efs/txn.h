@@ -1,11 +1,13 @@
 #ifndef EFS_TXN_H
 #define EFS_TXN_H
 
+#include "efs/byteorder.h"
 #include "efs/common.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
 #include "efs/opid.h"
 #include "efs/fence_view.h"
+#include <string.h>
 
 /* Cross-shard transaction SM (architecture.md §7.2 / §10 step 7).
  * Pure: one KV per participant, no sockets. PREPARE is no-wait
@@ -251,6 +253,57 @@ int efs_txn_opid_busy(struct efs_kv *, const uint8_t *, uint32_t, uint64_t seq);
  * log-path applies and REDUCE_ADD folds, neither of which is versioned. */
 int efs_txn_dseq_observe(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
                          uint64_t *seq);
+
+/* Is `kind` a PREPARE kind efs_txn_apply_prepare has a case for? Any other stops the group at apply (W127). */
+static inline int efs_txn_kind_known(int kind)
+{
+    return kind >= EFS_TXN_EXCL && kind <= EFS_TXN_GUARD_VALUE_ONCE;
+}
+
+/* A shard's allocator row, the only key an ALLOC_INODE PREPARE may name. */
+static inline int efs_txn_alloc_key_ok(const uint8_t *key, uint32_t klen)
+{
+    return key && klen == 3 && key[2] == EFS_KV_KIND_ALLOC &&
+           (((uint32_t)key[0] << 8) | key[1]) <= EFS_KV_SHARD_MASK;
+}
+
+struct efs_txn_prepare_cmd {
+    struct efs_txid t;
+    struct efs_txn_parts p;
+    const uint8_t *key, *pay;
+    uint32_t klen, plen;
+    int kind;
+};
+
+/* The PREPARE command [tag][kind][txid:16][n:1][shard:4]*n[klen:2][key][payload], decoded for the apply and the
+ * proposal gate alike, so a command whose bytes would stop the group at apply (W127) is refused before the log:
+ * EFS_ERR_UNSUPPORTED for a short frame, a participant count or key length out of range, an unknown kind, or an
+ * ALLOC_INODE with a payload or another key than an allocator row. A payload another kind rejects is a verdict
+ * (PROTO), not a stop. */
+static inline int efs_txn_prepare_decode(const uint8_t *cmd, uint32_t clen, struct efs_txn_prepare_cmd *c)
+{
+    uint32_t off = 19, i;
+
+    memset(c, 0, sizeof(*c));
+    if (clen < off || !cmd[18] || cmd[18] > EFS_TXN_MAX_PART || clen < off + 4u * cmd[18] + 2u)
+        return EFS_ERR_UNSUPPORTED;
+    c->kind = cmd[1];
+    memcpy(c->t.bytes, cmd + 2, 16);
+    c->p.n = cmd[18];
+    for (i = 0; i < c->p.n; i++, off += 4)
+        c->p.shard[i] = efs_load_be32(cmd + off);
+    c->klen = ((uint32_t)cmd[off] << 8) | cmd[off + 1];
+    off += 2;
+    if (c->klen > EFS_KV_KEY_MAX || clen - off < c->klen)
+        return EFS_ERR_UNSUPPORTED;
+    c->key = cmd + off;
+    c->pay = c->key + c->klen;
+    c->plen = clen - off - c->klen;
+    if (!efs_txn_kind_known(c->kind) ||
+        (c->kind == EFS_TXN_ALLOC_INODE && (c->plen || !efs_txn_alloc_key_ok(c->key, c->klen))))
+        return EFS_ERR_UNSUPPORTED;
+    return EFS_OK;
+}
 
 /* Wire encoders for the reduce PREPARE payloads (big-endian; the sizes are
  * EFS_TXN_*_WIRE) and the shared decoder both the server and the simulator
