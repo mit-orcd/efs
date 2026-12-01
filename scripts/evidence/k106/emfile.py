@@ -9,7 +9,8 @@ K106_MODE=shim (default): an LD_PRELOAD accept() answers EMFILE while a flag fil
 any build. K106_MODE=prlimit: the real thing, member 3's descriptor limit lowered to what it has open, so its opens
 and outbound connects fail too.
 
-K106_LOGS=<dir> keeps the daemon and mount logs there. Stripes: distinct object generations in the members' `raft-host: rebuilt` lines plus marks still pending (the clients'
+K106_LOGS=<dir> keeps the daemon and mount logs there. K106_STACKS=<s,s> keeps eu-stack of members 1, 2 and the
+mount at those seconds of the window (stack-<name>-<s>.log). Stripes: distinct object generations in the members' `raft-host: rebuilt` lines plus marks still pending (the clients'
 lines are capped at 100/s). Dials: member 3's listen queue (/proc/net/tcp), which holds every connection made and not accepted,
 whatever the client build; it stops near the backlog (512). Linux, FUSE, no root. From the repository root:
   TMPDIR=<dir> [EFS_EVIDENCE_PORTS=20000-20099 EFS_EVIDENCE_REUSE=1] python3 scripts/evidence/k106/emfile.py"""
@@ -79,6 +80,11 @@ def mount_conns(pid):
             pass
     return sum(1 for _, rp, st, _, ino in sockets() if rp == c.ports[3] and st == '01' and f'socket:[{ino}]' in mine)
 
+def steps(at):
+    """(second into the window, sleep before it) for each requested second; the window starts WARM s from now."""
+    return [(t, t - p) for t, p in zip(at, [-WARM] + at)]
+
+
 try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1, quota='32G', extra_env=extra if i == 3 else None)
@@ -119,6 +125,12 @@ try:
             except OSError:
                 pass
 
+    if os.environ.get('K106_STACKS'):  # seconds into the window; started now, before any writer holds a file open
+        pids = [('n1', c.procs[1].pid), ('n2', c.procs[2].pid), ('mnt', m.p.pid)]
+        script = ''.join(f'sleep {s}; ' + ''.join(
+            f'eu-stack -p {p} > {c.dir}/stack-{n}-{at}.log 2>&1; ' for n, p in pids)
+            for at, s in steps([int(x) for x in os.environ['K106_STACKS'].split(',')]))
+        stacker = subprocess.Popen(['sh', '-c', script])
     steady = [threading.Thread(target=run, args=(i, lambda: float('inf'))) for i in range(THREADS)]
     [t.start() for t in steady]
     time.sleep(WARM)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K190 piece A: eighteen mutants of host_pub_narrow and its call, each of which tests/test_k190_cut.py must turn red.
+"""K190 piece A: twenty-two mutants of host_pub_narrow and its call, each of which tests/test_k190_cut.py must turn red.
 
 Run from the top of the tree. Rewrites src/server/raft_host.c in place for each mutant and restores it; run it in a
 tree nobody else is building. Prints one line a mutant and exits 1 if one survives.
@@ -10,6 +10,10 @@ p = Path('src/server/raft_host.c'); orig = p.read_text()
 M = {
  'no lowering':      ('                host_pub_cut_units(u, 1, size);\n', '                (void)0;\n'),
  'call removed':     ('            cut.rc = host_pub_narrow(h, units, cs);\n', '            (void)0;\n'),
+ 'verdict dropped':  ('cut.rc = host_pub_narrow(h, units, cs);', '(void)host_pub_narrow(h, units, cs);'),
+ 'no memory is fine': ('    if (!v)\n        return EFS_ERR_NOMEM;\n    for (u = units, n = 0;', '    if (!v)\n        return EFS_OK;\n    for (u = units, n = 0;'),
+ 'error proposes':   ('if (prc != EFS_OK) { /* an unlowered claim is never proposed */', 'if (prc != EFS_OK && 0) {'),
+ 'floor ignores row': ('efs_meta_apply_row_floor(h->kv, ino, row, lanes,', 'efs_meta_apply_row_floor(h->kv, ino, &(struct efs_meta_row){0}, lanes,'),
  'owed ignored':     ('if (next - f < 2 || owed)', 'if (next - f < 2 || (owed && 0))'),
  'owed first only':  ('owed |= v[next]->owed;', 'owed = v[f]->owed;'),
  'units lowered':    ('if (u->n == 1 && host_pub_far_end', 'if (host_pub_far_end'),

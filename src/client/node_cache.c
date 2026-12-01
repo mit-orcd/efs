@@ -127,6 +127,8 @@ void efs_client_conn_init(void)
         }
         g_client.node_fail_streak[i] = 0;
         g_client.node_down_until_ms[i] = 0;
+        g_client.node_noaccept[i] = 0;
+        g_client.node_reply_ms[i] = 0;
         g_client.node_probe_fd[i] = -1;
         g_client.node_exch_busy[i] = 0;
         g_client.node_exch_end_ms[i] = 0;
@@ -543,11 +545,19 @@ static int node_index_or_await(efs_node_id_t id)
     return idx;
 }
 
+void efs_client_node_note_reply(efs_node_id_t node_id)
+{
+    int idx = node_index_for_id(node_id);
+    if (idx >= 0)
+        __atomic_store_n(&g_client.node_reply_ms[idx], monotonic_ms(), __ATOMIC_RELAXED);
+}
+
 void efs_client_node_note_ok(efs_node_id_t node_id)
 {
     int idx = node_index_for_id(node_id);
     if (idx < 0)
         return;
+    efs_client_node_note_reply(node_id);
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     g_client.node_fail_streak[idx] = 0;
     g_client.node_down_until_ms[idx] = 0;
@@ -650,9 +660,9 @@ static int node_cut_slot_locked(int idx, int s, int fd)
 
 /* K106, conn_lock[idx] held: TCP accepted and the declaration unanswered for the whole local bound (a waiter's
  * exchange or a dial). The member is down at once, the dials still inside their declaration end (a new one would be
- * refused; *dials counts them), and a probe holds the mark while the member stays silent. Returns 1 when the member
- * was not marked before. */
-static int node_mark_silent_locked(int idx, int64_t now, int *dials)
+ * refused; *dials counts them), so do the replay-safe waits for its replies (*waits), and a probe holds the mark while
+ * the member stays silent. Returns 1 when the member was not marked before. */
+static int node_mark_silent_locked(int idx, int64_t now, int *dials, int *waits)
 {
     int newly = g_client.node_down_until_ms[idx] <= now;
     g_client.node_fail_streak[idx] = EFS_NODE_DOWN_FAILS;
@@ -661,6 +671,8 @@ static int node_mark_silent_locked(int idx, int64_t now, int *dials)
     for (int s = 0; s < n; s++)
         if (g_client.conn_dial_fd[idx][s])
             *dials += node_cut_slot_locked(idx, s, g_client.conn_dial_fd[idx][s] - 1);
+        else if (g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s])
+            *waits += node_cut_slot_locked(idx, s, g_client.conn[idx][s]->fd);
     node_probe_maybe_start(idx, now);
     return newly;
 }
@@ -733,7 +745,7 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     if (unconnected && g_client.node_mute[idx] && g_client.node_down_until_ms[idx] > 0)
         silent = 1;
     if (ok)
-        g_client.node_mute[idx] = 0;
+        g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
     else if (silent)
         g_client.node_mute[idx] = 1;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
@@ -890,12 +902,23 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
             return NULL;
         }
-        int free_slot = -1;
+        /* K106: while the member takes no new connection only a slot that holds one is free, unless none does */
+        int noaccept = g_client.node_noaccept[idx], free_slot = -1, empty = -1, held = 0;
         for (int s = 0; s < n; s++) {
-            if (!g_client.conn_busy[idx][s]) {
+            held |= g_client.conn[idx][s] != NULL;
+            if (g_client.conn_busy[idx][s])
+                continue;
+            if (noaccept && !g_client.conn[idx][s]) {
+                if (empty < 0)
+                    empty = s;
+            } else if (free_slot < 0) {
                 free_slot = s;
-                break;
             }
+        }
+        if (noaccept) {
+            node_probe_maybe_start(idx, now); /* its answered hello ends the state */
+            if (!held)
+                free_slot = empty;
         }
         if (free_slot < 0) {
             waited = 1;
@@ -948,6 +971,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
 dial: ;
             /* The checkout limit includes DNS, TCP connect and optional
              * upgrade. Network helpers must not start fresh local budgets. */
+            int64_t dial_from = monotonic_ms();
             uint64_t previous = efs_client_rpc_deadline_ms();
             efs_client_rpc_set_deadline_ms((uint64_t)admission_end);
             int fd = efs_connect_tcp(host, port);
@@ -1037,9 +1061,11 @@ dial: ;
                     g_client.node_mute[idx] = 1;
                     efs_client_op_silent_mark(node_id); /* K106: the rest of this PUT, even if the marks are cleared */
                 }
-                int newly = 0, dials = 0;
-                if (whole) {
-                    newly = node_mark_silent_locked(idx, now, &dials); /* K106: one is enough, as for a waiter */
+                int newly = 0, dials = 0, waits = 0;
+                if (silent && !redial && NODE_ANSWERED_SINCE(idx, dial_from)) {
+                    g_client.node_noaccept[idx] = 1; /* K106: no mark and no count */
+                } else if (whole) {
+                    newly = node_mark_silent_locked(idx, now, &dials, &waits); /* K106: one is enough, as for a waiter */
                 } else if (!local_failure && !redial && (now < admission_end || silent)) {
                     if (g_client.node_fail_streak[idx] < 1000)
                         g_client.node_fail_streak[idx]++;
@@ -1055,9 +1081,9 @@ dial: ;
                 }
                 pthread_cond_signal(&g_client.conn_cv[idx]);
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
-                if (newly)
-                    fprintf(stderr, "node-dial-silent: node=%u marked down, other dials ended=%d\n",
-                            (unsigned)node_id, dials);
+                if (newly || waits)
+                    fprintf(stderr, "node-dial-silent: node=%u marked down, other dials ended=%d waits ended=%d\n",
+                            (unsigned)node_id, dials, waits);
                 return NULL;
             }
 
@@ -1073,7 +1099,7 @@ dial: ;
                 return NULL;
             }
             g_client.conn[idx][free_slot] = nc;
-            g_client.node_mute[idx] = 0;
+            g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
             g_client.node_fail_streak[idx] = 0;
             g_client.node_down_until_ms[idx] = 0;
             efs_conn_bind_gen(nc, &g_client.conn_gen[idx][free_slot]);
@@ -1240,18 +1266,17 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
             pthread_mutex_unlock(&g_client.conn_lock[idx]);
             last = now; /* not run: another waiter's exchange is the verdict to wait for */
             if (run) {
+                int64_t asked = monotonic_ms();
                 int verdict = node_exchange(host, port, idx, 0);
                 now = monotonic_ms();
                 int cut = 0, dials = 0;
                 pthread_mutex_lock(&g_client.conn_lock[idx]);
                 g_client.node_exch_busy[idx] = 0;
                 g_client.node_exch_end_ms[idx] = now;
-                if (verdict == NODE_EX_SILENT) {
-                    (void)node_mark_silent_locked(idx, now, &dials);
-                    int n = pool_size();
-                    for (int s = 0; s < n; s++)
-                        if (g_client.conn_wait[idx][s] == 1 && g_client.conn[idx][s])
-                            cut += node_cut_slot_locked(idx, s, g_client.conn[idx][s]->fd);
+                if (verdict == NODE_EX_SILENT && NODE_ANSWERED_SINCE(idx, asked)) {
+                    g_client.node_noaccept[idx] = 1;
+                } else if (verdict == NODE_EX_SILENT) {
+                    (void)node_mark_silent_locked(idx, now, &dials, &cut);
                 }
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
                 if (cut || dials)

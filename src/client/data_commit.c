@@ -333,6 +333,7 @@ static void *commit_one(void *arg)
             if (sent || efs_conn_recv_msg(conn, &type, &reply, &bytes)) {
                 efs_client_conn_drop(j->node, conn);
             } else {
+                efs_client_node_note_reply(j->node); /* K106: proof the member answers */
                 efs_client_conn_release(j->node, conn);
                 if (type == EFS_MSG_DATA_COMMIT_REPLY && efs_data_commit_reply_ok(reply, bytes)) {
                     const struct efs_msg_data_commit_reply *r = reply;

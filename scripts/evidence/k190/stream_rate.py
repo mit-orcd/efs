@@ -48,6 +48,8 @@ def main():
             c.start(i, join=None if i == 1 else 1, quota='8G')
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
+        # K232: a mount made before group 2 has a leader pays a paced wait on its first fsync(); not what this measures
+        c.leader_placement(1)
         w = Mount(c, 1, 'w', env=env)
         mounts.append(w)
         syncs = []
