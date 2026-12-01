@@ -101,18 +101,25 @@ digits of SHA-256:
 | harnesses `k201_ordered_size`, `k38_stale_span_replay`, `k185_read`, `k38_report_bound`, `pub_units`, `k122_report_loop`, `k171_unit_gate` | `1bb3b5acc` | PASS |
 | `k201_ordered_size`, `k38_stale_span_replay`, `k185_read` under ThreadSanitizer, and under AddressSanitizer with UndefinedBehaviorSanitizer | `1bb3b5acc` | PASS, no report |
 
-Earlier head `6bb662d3f` (before the stall handling moved behind the unit check) on the same host also passed:
-`read_own_bytes`, `k185_read_truncate`, `k187`, `k195`, `k188`, `two_mount` 72 of 72 twice, and the harnesses
-`get_integrity`, `read_cache_reuse`, `fence_read`, `get_pool_budget`, `rdcache_steal`, `fold_observation`,
-`append_prepared`, `client_memory`, `pressure_signals`, `pressure_admission`, `write_privileges`; not rerun on
-`1bb3b5acc`. `make_test_recipe` failed there, as expected: a `test-long` command without a budget row.
+Last run on `c434334b1` with the budget-row commit on top (same sources as `1bb3b5acc`; build id `3ca5ae088`:
+`f3f164fe9ad8` `de67a8200c86` `f7b3af6ad371` in the table's order), PASS: the new test once; `read_own_bytes`, `k185_read_truncate`, `k187`, `k195`,
+`k188`; `two_mount` 72 of 72 twice; the harnesses `get_integrity`, `read_cache_reuse`, `fence_read`, `get_pool_budget`,
+`rdcache_steal`, `fold_observation`, `append_prepared`, `client_memory`, `pressure_signals`, `pressure_admission`,
+`write_privileges`, `create_retry_ack`, `k150_collector`, `k32_entry_count`, `meta_flush_batch`, `report_orphan`,
+`report_span_base`, `k201_ordered_size`, `k38_stale_span_replay`, `k185_read`, `make_test_recipe`; all 31 cases of
+`k114_read_sites` and `node_waiter_cut`. `k38_stale_span_replay` and `k185_read` repeated under both sanitizer sets
+through a compiler wrapper whose use was counted: no report.
+
+On the Mac, at `1bb3b5acc`'s sources, the 125 Python tests that name `write.c`, `read.c` or `client_internal.h` ran:
+117 exit 0 (one prints `NOTRUN`); the other 8 fail the same way on `042fdb605` (no `libefs.a`, a Linux-only call, or required arguments).
 
 Cache images, on a scratch copy of `1bb3b5acc` with prints ([driver](../../../scripts/evidence/k217/images.sh)):
 `before` leaves a marked (published) image of the chunk before the failing `write()`; `after` leaves an unmarked one
 holding the unflushed bytes. The test passed on that copy.
 
 Logs, outside Git on the author's Mac: `~/efs-artifacts/k176-20261128/k217/` (`run1.tar.gz` sha256
-`083c7b985cd44d34...`, `run2-3.tar.gz` `a9deabaac840ed7a...`). The host tree is removed.
+`083c7b985cd44d34...`, `run2-3.tar.gz` `a9deabaac840ed7a...`, `run5.tar.gz` `aa8a9eaa231a77b5...`). The host tree is
+removed.
 
 ## Reproduce
 
@@ -121,6 +128,7 @@ Linux host with FUSE; prerequisites and cleanup in each script's header:
 ```
 bash scripts/evidence/k217/run.sh     # base and 6bb662d3f
 bash scripts/evidence/k217/run2.sh    # 1bb3b5acc
+bash scripts/evidence/k217/run3.sh    # with the budget row
 bash scripts/evidence/k217/images.sh  # cache images
 python3 scripts/evidence/k217/mutants.py
 ```
@@ -129,4 +137,5 @@ python3 scripts/evidence/k217/mutants.py
 
 One host, loopback TCP. Not run: the full gate, RDMA, multi-host, sanitized mounted clients, and the two product
 give-up paths. The case with an earlier `PUT` in flight is not fixed. The mounted test has no `tests/budgets.tsv` row yet:
-the modeled gate is 1,720 of 1,750 s and its row waits for room.
+the row (10 s, 1 slot) raises the modeled gate from 1,720 to 1,721 of 1,750 s, under the 30 s that must stay free,
+so it waits for room (same figures on a trial merge with devel `eadae2e3b`; nothing was run on a merged tree).
