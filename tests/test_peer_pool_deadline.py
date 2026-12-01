@@ -29,8 +29,15 @@ int efs_net_remaining_ms(int cap){return remaining<0?cap:remaining<cap?remaining
 static uint64_t dl,connect_dl;
 uint64_t efs_net_deadline_ms(void){return dl;}
 void efs_net_set_deadline_ms(uint64_t d){dl=d;}
+/* K223: with real_wait the caller sleeps on the pool's own condition variable. */
+static int real_wait,waiting,timed_out;
+static pthread_mutex_t wait_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t wait_cv=PTHREAD_COND_INITIALIZER;
 static int controlled_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *end){
- (void)cv;(void)mu;struct timespec now;clock_gettime(CLOCK_REALTIME,&now);
+ if(real_wait){static __thread int counted;
+  if(!counted){counted=1;pthread_mutex_lock(&wait_mu);waiting++;pthread_cond_signal(&wait_cv);pthread_mutex_unlock(&wait_mu);}
+  int rc=pthread_cond_timedwait(cv,mu,end);if(rc==ETIMEDOUT)__atomic_add_fetch(&timed_out,1,__ATOMIC_SEQ_CST);return rc;}
+ struct timespec now;clock_gettime(CLOCK_REALTIME,&now);
  long long delta=(end->tv_sec-now.tv_sec)*1000000000LL+end->tv_nsec-now.tv_nsec;
  assert(delta>0 && delta<=(remaining<0?5000:remaining)*1000000LL);
  assert(delta>=(remaining<0?4990:2)*1000000LL);waits++;return ETIMEDOUT;}
@@ -43,7 +50,10 @@ static int test_shutdown(int fd,int how);
 #undef shutdown
 #undef pthread_cond_timedwait
 #undef pthread_cond_signal
-int efs_connect_tcp(const char *host,uint16_t port){(void)host;(void)port;connects++;connect_dl=dl;return live_fd;}
+static int stop_in_connect;
+int efs_connect_tcp(const char *host,uint16_t port){(void)host;(void)port;connects++;connect_dl=dl;
+ if(stop_in_connect)server_peer_pool_stop();
+ return live_fd;}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 static struct efs_conn second_conn;
@@ -93,8 +103,8 @@ static void stop_ends_peer_waits(struct peer_slot *p){
  park_declare=0;live_fd=1000;p->fail_streak=0;p->down_until_ms=0;
  int d=declares,n=connects,w=arms;const struct server_peer_arm ar={test_arm,test_disarm,&armed_fd,&test_cut};
  assert(!server_peer_conn_new("127.0.0.1",17432) && !server_peer_conn_new_armed("127.0.0.1",17432,&ar));
- assert(declares==d && connects==n+2 && arms==w && !g_dials);
- assert(!server_peer_conn_get("127.0.0.1",17432) && connects==n+2 && !p->busy[6]);
+ assert(declares==d && connects==n && arms==w && !g_dials);
+ assert(!server_peer_conn_get("127.0.0.1",17432) && connects==n && !p->busy[6]);
  /* A new pool (server_peer_pool_init) dials again. */
  p->conn[5]=NULL;p->conn[6]=NULL;p->conn[7]=NULL;server_peer_pool_shutdown();server_peer_pool_init();
  p=peer_slot_for("127.0.0.1",17432);assert(p && server_peer_conn_get("127.0.0.1",17432)==&live_conn && declares==d+1);
@@ -102,6 +112,18 @@ static void stop_ends_peer_waits(struct peer_slot *p){
  /* A hello answered while the stop runs: the connection is not handed out into a slot the stop already passed. */
  stop_in_declare=1;int gone=destroys;
  assert(!server_peer_conn_get("127.0.0.1",17432) && destroys==gone+1 && !p->busy[0] && !p->conn[0] && !g_dials);
+ /* A stop that begins during connect(): the handshake does not start. */
+ server_peer_pool_shutdown();server_peer_pool_init();stop_in_declare=0;stop_in_connect=1;d=declares;
+ assert(!server_peer_conn_new("127.0.0.1",17432) && declares==d && !g_dials);stop_in_connect=0;
+ /* Three callers wait for a slot of one busy class: the stop wakes each of them, none waits out its bound. */
+ server_peer_pool_shutdown();server_peer_pool_init();p=peer_slot_for("127.0.0.1",17432);assert(p);
+ for(int i=0;i<EFS_PEER_DATA_CONNS;i++)p->busy[i]=1;
+ pthread_t t[3];void *r[3];remaining=-1;real_wait=1;
+ for(int i=0;i<3;i++)assert(!pthread_create(&t[i],NULL,pooled_dial,NULL));
+ pthread_mutex_lock(&wait_mu);while(waiting<3)pthread_cond_wait(&wait_cv,&wait_mu);pthread_mutex_unlock(&wait_mu);
+ server_peer_pool_stop();
+ for(int i=0;i<3;i++)assert(!pthread_join(t[i],&r[i]) && !r[i]);
+ assert(!timed_out);real_wait=0;
  puts("peer pool: the daemon's stop shuts parked handshakes and checked-out connections and refuses new ones (K223) PASS");
 }
 int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];

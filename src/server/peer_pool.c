@@ -105,8 +105,9 @@ static void peer_dial_end(struct peer_dial *d, const struct server_peer_arm *ar)
         ar->disarm(ar->ctx);
 }
 
-/* The daemon is stopping: shut every socket in a handshake and every checked-out pooled connection, so their waits
- * end now, and refuse what would start afterwards. The owners drop the connections as after any network error. */
+/* The daemon is stopping: shut every socket in a handshake and every checked-out pooled connection and wake every
+ * waiter for a busy slot, so their waits end now, and refuse what would start afterwards. The owners drop the
+ * connections as after any network error. */
 void server_peer_pool_stop(void)
 {
     pthread_mutex_lock(&g_dials_mu);
@@ -123,6 +124,8 @@ void server_peer_pool_stop(void)
             if (p->busy[s] && p->conn[s] && efs_conn_fd_matches(p->conn[s]))
                 shutdown(p->conn[s]->fd, SHUT_RDWR);
         }
+        for (int k = 0; k < PEER_CLASSES; k++)
+            pthread_cond_broadcast(&p->cv[k]);
         pthread_mutex_unlock(&p->lock);
     }
     pthread_mutex_unlock(&g_peers_mu);
@@ -281,6 +284,9 @@ static void peer_reap_idle_locked(struct peer_slot *p, uint64_t now)
  * peer. A nonzero arm() abandons the connection. */
 static struct efs_conn *peer_connect(const char *host, uint16_t port, const struct server_peer_arm *ar)
 {
+    /* No connect() once the stop began: an unreachable host holds it for its whole bound. */
+    if (__atomic_load_n(&g_stopping, __ATOMIC_ACQUIRE))
+        return NULL;
     int fd = efs_connect_tcp(host, port);
     if (fd < 0)
         return NULL;
