@@ -164,8 +164,10 @@ no run instruments `tx_running`): `server_raft_host_stop` joins the member threa
 frozen member, a `host_sender` whose dial times out dials again, and the stop passes 50 s. All 19 forced stops of the
 first two series show such a second wait. Second series: at the 10 s sample a thread other than a sender is in
 `efs_conn_declare` in all 6, the GC thread in a segment-rebuild probe in 5 and the member thread in the membership
-notice pump in 2 (one run both). First series: its 42 s sample shows no such thread (that wait had ended), each of the
-13 logs a `gc-pass` of 30,114 to 30,486 ms, and none of the 99 orderly logs has a pass over 25 s.
+notice pump in 2 (one run both). First series: its 42 s sample shows no such thread (that wait had ended) and each of the
+13 logs a `gc-pass` of 30,114 to 30,486 ms (its orderly runs keep no node log, so there is nothing to compare them
+with). Second series: 5 of the 6 forced stops log a pass of 40,282 to 40,477 ms; the longest pass in the node logs of
+its 106 orderly stops, as sampled at 10 and 42 s, is 5,508 ms.
 
 Since wave 207 (`f12ce47fc`, [K223 page](k223-stop-peer-waits-20261201.md)) `sd_raft` calls `server_peer_pool_stop`
 before these joins: it shuts every socket in a hello and the socket of every pooled connection in use, and no
