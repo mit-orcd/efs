@@ -27,6 +27,9 @@ build on macOS.
 3. A C binary also goes into the list in `tests/sanitizer_check.sh` (a
    `name|command` line, e.g. `open_interface|tests/test_open_interface`) so
    the ASan and TSan gates run it. Python daemon tests are on the same list.
+   Update the corresponding full-list count in `tests/sanitizer_run.py:EXPECTED`.
+   New entries remain serial unless their exact command is independently reviewed
+   for the isolated two-entry `AUDITED` lane.
 4. A budget never rises to make a test pass: fix the cause.
 
 ## Run it
@@ -57,3 +60,11 @@ make test
 ```
 
 Linux only (not run here). The gate is `make test-all` before hand-off.
+
+Sanitizer entry outputs and diagnostics live under
+`$EFS_SAN_LOGDIR/entries-*/`, with private scratch per entry. Keep all report
+namespaces when inspecting a run. `EFS_SAN_RUN_JOBS=1` selects serial execution;
+`EFS_TEST_HARNESS_CACHE=` disables generated-harness reuse for a control run.
+Coverage, deadlines and sanitizer options remain unchanged by those controls.
+See the [measured qualification](../docs/testing/test-efficiency-round2-20261130.md)
+for the supported cache conditions, original failures and timing limitations.

@@ -26,7 +26,7 @@ code = r'''
 struct efs_msg_raft_mkfs_reply {int rc;};
 struct efs_raft_host {struct efs_kv *kv;};
 struct host_resize_ctx {struct efs_raft_host *h;int *hint;};
-static const struct efs_meta_append_ops host_append_ops;
+static const struct efs_meta_append_ops host_append_ops,host_retire_ops;
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=8;i;i--){p[i-1]=(uint8_t)v;v>>=8;}}
 static void host_need_both(uint8_t *g){g[0]=0;g[1]=2;}
@@ -47,7 +47,7 @@ static int view_rc;static uint32_t view_epoch;static unsigned view_state;
 static int host_session_owner_view(struct efs_raft_host *h,const uint8_t *uuid,uint32_t shard,int *hint,uint64_t *salt)
 {(void)h;(void)hint;assert(uuid[0]==9 && shard==efs_kv_inode_shard(42));*salt=view_epoch|(uint64_t)view_state<<32|1ull<<40;
  return view_rc;}
-static unsigned batched,fenced,retired;static int fenced_rc;
+static unsigned batched,fenced,retired,closed;static int fenced_rc,retire_rc;
 int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t off,
     const uint8_t uuid[16],uint32_t epoch,const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx,
     unsigned *wait)
@@ -55,10 +55,10 @@ int efs_meta_finish_append_fenced(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,u
  fenced++;return fenced_rc;}
 static int host_append_close_batched(struct efs_raft_host *h,efs_ino_t ino,uint64_t off,const uint8_t *id,
     struct efs_txid *t,int *hint,unsigned *removed)
-{(void)h;(void)ino;(void)id;(void)t;(void)hint;if(removed){*removed=0;return EFS_OK;}assert(off==200);batched++;return EFS_OK;}
+{(void)h;(void)ino;(void)id;(void)t;(void)hint;if(removed){*removed=0;closed++;return EFS_OK;}assert(off==200);batched++;return EFS_OK;}
 int efs_meta_retire_append_barriers(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid *id,const struct efs_txid *t,
     const struct efs_meta_append_ops *ops,void *ctx)
-{(void)kv;(void)ino;(void)id;(void)t;(void)ops;(void)ctx;retired++;return EFS_OK;}
+{(void)kv;(void)ino;(void)id;(void)t;(void)ctx;assert(ops==&host_retire_ops);retired++;return retire_rc;}
 ''' + step + r'''
 static void run(int rc,unsigned state,uint32_t epoch,int want,unsigned want_batched,unsigned want_fenced)
 {
@@ -85,7 +85,14 @@ int main(void)
  run(EFS_ERR_NOT_PRIMARY,0,0,EFS_ERR_NOT_PRIMARY,0,0);
  found_row=0;
  run(EFS_OK,EFS_SESSION_ACTIVE,4,EFS_ERR_BUSY,1,0);
- puts("K191 close step: a revoked owner's tail is released, a live owner's range stays a hole, a revoke in progress is BUSY PASS");
+ /* K219: no OPEN row left, only barriers. A retirement to be run again (STALE) is the step's answer as it is, and the
+  * close row is not touched: the periodic pass skips the file and comes back. */
+ struct efs_raft_host h={0};uint8_t identity[EFS_CLOSE_STEP_VALUE]={0};open_rows=0;
+ retire_rc=EFS_ERR_STALE;retired=closed=0;
+ assert(host_close_append_step(&h,42,identity)==EFS_ERR_STALE && retired==1 && !closed);
+ retire_rc=EFS_OK;retired=closed=0;
+ assert(host_close_append_step(&h,42,identity)==EFS_OK && retired==1 && closed==1);
+ puts("K191 close step: a revoked owner's tail is released, a live owner's range stays a hole, a revoke in progress is BUSY, a late barrier retirement is STALE PASS");
  return 0;
 }
 '''
