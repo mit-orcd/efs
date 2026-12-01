@@ -8,11 +8,15 @@ mark kept.
 
 ## Verdict
 
-**PASS on one host for the list the ruling names, on `d639cfa26` and again on the head handed over; not gated, not
-reviewed.** No call paid a second 5 s for the same
-stopped member in 62 forced runs, and under the 400 ms pulse there were 0 `node-dial-silent` lines and 0 degraded
-stripes in 18 runs. One cost to weigh: a member stopped **5.5 s** was marked by a single dial in 1 of 3 branch runs of
-one scenario (1 degraded stripe); devel marked nothing at 5.5 s.
+**PASS on one host for the list the ruling names, last on the branch merged with devel `d0b45490d`; not gated, review not
+finished.** No call paid a second 5 s for the same stopped member in 62 forced runs (`d639cfa26`). Under the 400 ms
+pulse the merged head has 0 `node-dial-silent` lines and 0 degraded stripes by the group leaders' counters (4 runs). One
+cost to weigh: a member stalled **5.5 s** is marked by a single dial in some runs (12 of 30 on the branch, 0 of 15 on
+devel). Both trees leave a few stripes degraded at 5.5 s (branch 11 of 30 runs, devel 3 of 15), and the members
+[rebuild them](#a-55-s-stall-rebuild-without-a-client-call) within about 2 s of the first report, with no client call.
+
+**Correction.** Degraded counts measured before `d0b45490d` was merged read only one of the mount's two messages for a
+degraded stripe, so they are lower bounds. The "devel marked nothing" at 5.5 s stands for marks, not for stripes.
 
 ## In POSIX terms
 
@@ -26,7 +30,7 @@ a write with a member away is still acknowledged as a degraded stripe and rebuil
 | `open()` on a second mount, the file's writer process just killed, member stopped (six members) | 15.0 s in 9 of 24 runs (three 5 s waits in a row) | 24 runs: 0.001 to 0.002 s in 13, 5.0 s in 11, never longer; no mount waits twice |
 | A second `fsync()` 20 s after the stop | 5.0 s in 4 of 10 runs (all calls started together), 1 of 10 alone | under 0.04 s: 0 of 20 runs at 4.5 s or more (10 per transport) |
 | A second `fsync()` 60 s after the stop, on an idle mount | 5.0 s in 1 of 6 runs | under 0.05 s at 40, 45, 50 and 60 s: 0 of 18 runs at 4.5 s or more |
-| A member that is slow but alive (stopped 400 ms every 2 s, under 16 writers) | not rerun on devel here | no member marked, no degraded stripe, 0 errors |
+| A member that is slow but alive (stopped 400 ms every 2 s, under 16 writers) | not rerun on devel here | no member marked, no degraded stripe (leaders' counters, `218094740`), 0 errors |
 
 "Before" is devel `d60ecf587` on the same host with the same drivers.
 
@@ -63,7 +67,64 @@ fcstor013 from `git archive` of `6ede10a1e` plus `git diff --binary 6ede10a1e <h
 | `tests/faults/efsd` | `fa7fc945280270af` | `09e1f860d10755ea` |
 | `efs-mgmt` | `2a610ad52358778a` | `86fdce9766e2461f` |
 
-### The head handed over
+### Merged with devel `d0b45490d`
+
+Waves 195 and 196 changed `write.c`, `inode_rpc.c` and `efs_fuse/main.c`, not `node_cache.c`. One merge conflict
+besides the graph: the generated count line of `diagnostics.md`, regenerated. The build is `218094740` (the merge
+`bdc8ce17c` plus test drivers; 5,186 blobs, 0 differ, 10 warnings, devel's own count); `efsd` `310d8ea623804c40`,
+`tests/faults/efsd` `5c96bfdd8fbaced2`, `efs-fuse` `7c167a61b53d4f90`, `efs-mgmt` `d9a5b83c0eed94ee`. Devel
+`d0b45490d`: `efsd` `e3801e9af6b60de7`, `efs-fuse` `868209e431a74042`, `efs-mgmt` `f0db431bb34b5c94`.
+
+| Ruled run that reaches the client, build `218094740` | Result |
+|---|---|
+| The 22 waiter-cut scenarios of the make recipe | 22 of 22 |
+| `test_k114_false_cut.py`, 7 kinds, TCP and RDMA | 14 of 14, each call 6.05 to 6.12 s, 0 `node-dial-silent` |
+| `test_k106_halt_fsync_live.py`, 3 rounds per transport | 6 of 6, 36,988 to 40,532 calls, 0 errors, longest 6.07 to 6.12 s; 1 `node-dial-silent` in 1 run (a member really stopped) |
+| `healthy_load.py` (16 writers), `leader_moves.py`, 400 ms pulse, TCP and RDMA; drivers `3afe4824e` | 4 of 4, 0 errors, 0 `node-dial-silent`, leaders' counters pending 0, rebuilt 0, retired 0; 373 / 362 and 289 / 276 ops/s |
+
+The other unit tests, mutants, sanitizers, K34/K35, the forced runs, 13 mounts, the in-flight and read-site tests and
+`make test` were **not rerun** on this head.
+
+### A 5.5 s stall: rebuild without a client call
+
+[`rebuild_after_stall.py`](../../../scripts/evidence/k106/rebuild_after_stall.py): three members, one mount with 16
+writers, member 3 (leader of both groups) stopped for 5.5 or 8 s while a second mount starts. The writers stop at the
+`SIGCONT`; both mounts are unmounted as soon as their last calls return; only `efs-mgmt status` at member 1 is polled
+(every 0.2 s) until it counts 0. Build `218094740` against devel `d0b45490d`, TCP. A run's stripes are the members'
+`rebuilt ino=` lines.
+
+| | Branch 5.5 s | Devel 5.5 s | Branch 8 s | Devel 8 s |
+|---|---|---|---|---|
+| Runs | 30 | 15 | 6 | 3 |
+| Runs with `node-dial-silent` | 12 | 0 | 3 | 0 |
+| Runs that left degraded stripes | **11** | **3** | 6 | 3 |
+| Stripes per such run | 1 to 15 (72 in all) | 1 to 10 (12) | 2,529 to 2,797 | 2,534 to 2,648 |
+| Count back to 0, after the `SIGCONT` | 0.1 to 1.5 s | 0.1 to 1.4 s | 8.6 to 12.6 s | 8.4 to 11.2 s |
+| Marks retired by a rewrite / left pending | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+- **No client call is needed:** the group leader's GC pass rebuilds (`host_rebuild_pass`). In four of the second set's
+  5.5 s branch runs the count was still above 0 after both mounts were gone; in every 8 s run of the second set more than
+  2,000 stripes were rebuilt with no mount.
+- From the first degraded report of the mount to count 0: 0.2 to 2.0 s in the 5.5 s branch runs.
+- The first reports come 5.0 to 5.5 s after the `SIGSTOP` on both trees; devel degrades those stripes without marking
+  the member. 11 of 30 against 3 of 15 is too few runs to say the change makes degraded stripes more frequent.
+- Every stripe a mount named was rebuilt. A rebuild attempt failed once in some 8 s runs (`failures=1`, both trees) and
+  the count still reached 0.
+- First set (branch, 15 + 3 runs): the driver compared the rebuilt count with only the PUT acknowledgement lines and
+  called 6 runs FAIL (`rc=1`). Their kept logs show both messages together equal the rebuilt stripes in the three 5.5 s
+  runs (14, 6, 6, the same object generations); in the three 8 s runs every named stripe was rebuilt, and the capped log
+  (100 lines a second, the last summary not printed) names fewer. The driver now compares by stripe. Second set (15 + 3
+  per tree, alternating): 0 failed.
+
+In `write()`/`fsync()` terms: the call returned success with the data on 2 of the 3 members. Until the rebuild, losing
+one of those two would lose acknowledged data; these runs measure that window as ending within 2 s of the first report
+(5.5 s stall), and 8 to 13 s after the member's return when about 2,600 stripes are owed (8 s stall).
+
+**The two messages:** `put_fragments ... degraded acknowledgement, fragment` (a PUT) and `... 2 of 3 durable; marked
+degraded for rebuild on return` (a `COMMIT`). [`degraded.py`](../../../scripts/evidence/task-gg/degraded.py) counts
+both and reads the leaders' counters; the load drivers print both. Before it, the drivers counted the first only.
+
+### Devel `928afd40d` merged
 
 Devel `928afd40d` (waves 191 to 194) was merged afterwards (`e10feb40e`; one conflict, in
 `tests/test_node_waiter_cut.py`: devel's shared harness build beside the renamed scenarios). It changes no line of
@@ -79,6 +140,8 @@ differ; `efs-fuse` `434aa51ca3392961`, `efsd` `491829fa83473113`):
 | `test_k34_stop_put.py`, `test_k35_fsync_degraded.py` (TCP, RDMA), `test_k35_placement.py` | pass |
 | `healthy_load.py`, `leader_moves.py`, 400 ms pulse, one round per transport | 4 of 4, 0 errors, 0 `node-dial-silent`, 0 degraded |
 | `test_k106_halt_fsync_live.py`, 3 rounds per transport | 6 of 6, 0 errors, longest 6.07 to 6.12 s, 0 `node-dial-silent` |
+
+The "0 degraded" of this table read the PUT message only.
 
 The ASan call first failed because the runner asked for `waiter_cut_*` entries, which devel's script now refuses (they
 are TSan entries only); rerun with `member_view` alone it passes. **The forced runs, the stop runs, the 13-mount
@@ -102,9 +165,14 @@ and `/tmp/efs-k106-dev` (devel) a `patch.gz` and `blobs.txt` made with the two c
 `k106-fcstor013-all.sh first` (builds, unit tests, mutants, smoke), `k106-fcstor013-all.sh rest` (everything below),
 `k106-fcstor013-mt.sh` (`make -i test` and the dialling stops). Cleanup: delete the two `/tmp/efs-k106-*` trees.
 
-For the head handed over, one tree `<dir>`: `k106-fcstor013-b.sh <dir>`, then `k106-fcstor013-net.sh <dir> san`, then
+For the `928afd40d` merge (`d1b57d6af`), one tree `<dir>`: `k106-fcstor013-b.sh <dir>`, then `k106-fcstor013-net.sh <dir> san`, then
 `k106-fcstor013-live.sh <dir> live false-cut k34k35 final-load final-halt`. The ASan step of `net.sh` reports "unknown
 selected entries" on that head; run it as `EFS_SAN_ONLY=member_view bash tests/sanitizer_check.sh asan`.
+
+For the head merged with `d0b45490d`: a tree `<branch>` and a tree `<devel>` built with `b.sh`;
+`k106-fcstor013-live.sh <branch> smoke smoke`, `k106-fcstor013-live.sh <branch> live units false-cut final-load
+final-halt`; copy `rebuild_after_stall.py`, the three `task-gg` drivers and `k205b/live_over.py` into `<devel>`; then
+[`rb`](../../../scripts/evidence/k106/fcstor013/k106-fcstor013-rb.sh) `<branch> <devel>` (about 25 minutes).
 
 ## Results
 
@@ -132,7 +200,7 @@ selected entries" on that head; run it as `EFS_SAN_ONLY=member_view bash tests/s
 
 ### The live tests the ruling names
 
-Branch `d639cfa26` (the head handed over, `d1b57d6af`, has its own table [above](#the-head-handed-over)).
+Branch `d639cfa26` (later heads have their own tables [above](#merged-with-devel-d0b45490d)).
 
 | Test | Transport | Result | `node-dial-silent` | Degraded |
 |---|---|---|---|---|
@@ -145,10 +213,13 @@ Branch `d639cfa26` (the head handed over, `d1b57d6af`, has its own table [above]
 | `test_k106_inflight_live.py` commit, report, reportrewrite (2 verdicts) | TCP, RDMA | 6 of 6, 6.04 to 6.13 s | 0 | n/a |
 | `test_k114_read_sites_live.py` getchunks, query, mkdir | TCP, RDMA | 6 of 6, 6.06 to 6.12 s | 0 | n/a |
 
-The load runs labelled `healthy4` in the runner also used 16 writers (the script's default), so there are 6 runs per
+The Degraded column read the PUT message only. The load runs labelled `healthy4` in the runner also used 16 writers (the script's default), so there are 6 runs per
 transport at 16 writers and none at 4.
 
 ### One stop just under and just over 5 s, under load
+
+The degraded columns here read only the PUT message: **lower bounds**. The
+[rebuild runs](#a-55-s-stall-rebuild-without-a-client-call) count the stripes.
 
 [`healthy_load.py`](../../../scripts/evidence/task-gg/healthy_load.py), 16 writers, TCP, three members, the leader
 stopped once for the given time; 3 runs per cell and tree (branch `d639cfa26`, devel `af2ca471a`). "Second mount" also mounts a second client as the stop
@@ -164,7 +235,7 @@ begins. No call failed in any run.
 
 - The rows without a second mount do not record the longest call, so those runs do not show by themselves that the stop
   was felt; the rows below them do.
-- No degraded line appeared after the `SIGCONT` in any run: the mark cleared within about 1 s (the log is capped at 100
+- No PUT degraded line appeared after the `SIGCONT` in any run: the mark cleared within about 1 s (the log is capped at 100
   such lines a second; there is no line for a cleared mark).
 - The second mount came up only after the `SIGCONT` in all 18 of its runs, both trees, and never marked: a new mount's
   chain of waits (row F of the [halted-member facts page](k106-k202-k205-halted-member-calls-20261130.md)), unchanged
@@ -225,6 +296,8 @@ connect says nothing there, the mark runs out and callers dial in line (the back
 
 ## Not run, limits
 
+- The rebuild runs are TCP, one host, three members, with the writers stopped at the `SIGCONT`; a rebuild under
+  continuing load was not timed. The 4.5 s stall was not re-measured with the corrected count.
 - No `make test-all` or `test-long` as a whole, and no gate.
 - `test_declaration_gate`: its TCP frame path passed inside the namespace; its RDMA part did not run (no RDMA device
   there, and outside it the test opens a loopback listener on a kernel-chosen port, outside this host's allotment).
@@ -243,6 +316,10 @@ connect says nothing there, the mark runs out and callers dial in line (the back
   `7c001ebca8596030447ae72e2f96016c84f84d783ab87dc186a2968d503aa05a` (before-runs on `d60ecf587` beside them,
   `SHA256SUMS`).
 
+- Raw logs of the runs on the merged head: `merged-d0b45490d-runs.tar.gz` in the same directory, SHA-256
+  `36a46117a0a4563f5df91cac9396aea2c0f209b3d5316f02552026ee4a77cf84`. A passing live run keeps its driver output only;
+  daemon and mount logs are there for the 6 runs of the first rebuild set that were kept.
+
 ## Proposed K106 text
 
 > State VERIFY, blocks alpha yes. Wait (b): a connection hello that stays unanswered for its whole 5 s local bound now
@@ -251,4 +328,4 @@ connect says nothing there, the mark runs out and callers dial in line (the back
 > full backlog, 300 of 33,242 calls on devel took 2 or 4 s; 0 of 39,585 with the change
 > ([page](../2026-11/k106-silent-hello-20261130.md)). Unchanged: the first call after the stop takes 6 to 7 s; a new
 > mount made during a stop waits through it. Cost: a member that stalls more than 5 s while a connection to it is being
-> made is marked on that one hello. Owed: the candidate run; remove the per-PUT mark after the K171 cap removal lands.
+> made is marked on that one hello; at 5.5 s both trees leave a few stripes degraded, rebuilt within about 2 s. Owed: the candidate run; remove the per-PUT mark after the K171 cap removal lands.
