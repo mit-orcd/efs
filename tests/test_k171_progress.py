@@ -2116,6 +2116,9 @@ static void case_cancel(void)
     assert(give_up(NULL) == t + 100 && sleeps == slept);
     LEAVE(job);
     LEAVE(me);
+    ENTER(me); /* the thread's next operation, in the same storage, is not cancelled */
+    assert(!efs_wait_cancelled() && !efs_progress_cancelled(&me.own));
+    LEAVE(me);
 }
 
 /* A cancel between the look and the sleep. */

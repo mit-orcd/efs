@@ -10,7 +10,9 @@ member answer a fragment PUT only after 20 s (EFS_FAULT_DEST_FILE). 2 s later th
 from that signal: `call_ended`, when the writing thread left the kernel's wait for the reply (its memory is
 released, seen as VmSize gone from its status file), and `reaped`, which also holds the exit's close().
 `signal` instead sends SIGUSR1 (handled) at 1 s to a thread in the call, resumes the members at 5 s and wants
-the call to succeed. After each case the members are brought back and a new file is written, synced and read (a failure is printed).
+the call to succeed. After each case the members are brought back, a new file is written, synced and read, and then
+another process opens the writer's own file, writes more (appends, for `append`), calls fsync() and reads: what the
+writer's calls that returned had written must be there. A failure of either is printed, not asserted.
 Works under $TMPDIR (deleted at the end); needs /dev/fuse, fusermount3 and built efsd, efs-mgmt, efs-fuse.
 """
 import ctypes
@@ -26,15 +28,15 @@ from pathlib import Path
 
 LEN = 1 << 20
 LIMIT_S = 100
+# What the writer writes before the cluster stops answering, in calls that return.
+FIRST = {'osync': b'', 'fsync': bytes(range(251)) * (4 * LEN // 251), 'append': b'first'}
 
 
 def writer(path, op):
     flags = os.O_WRONLY | os.O_CREAT | {'osync': os.O_SYNC, 'fsync': 0, 'append': os.O_APPEND}[op]
     fd = os.open(path, flags, 0o644)
-    if op == 'fsync':
-        assert os.write(fd, os.urandom(4 * LEN)) == 4 * LEN
-    elif op == 'append':
-        assert os.write(fd, b'first') == 5
+    if FIRST[op]:
+        assert os.write(fd, FIRST[op]) == len(FIRST[op])
     signal.signal(signal.SIGUSR1, lambda *_: None)
     data = os.urandom(LEN)
 
@@ -161,6 +163,26 @@ def main():
             except OSError as e:
                 # Seen on builds without the interrupt too: the mount still holds the members that came back as down.
                 print(f'{mode} {op}: afterwards a new file failed errno={e.errno}', flush=True)
+            began, step = time.monotonic(), 'open'
+            try:
+                fd = os.open(m.path / f'{op}{n}', os.O_RDWR | (os.O_APPEND if op == 'append' else 0))
+                step, at = 'write', 16 * LEN
+                if op == 'append':
+                    assert os.write(fd, data[:4096]) == 4096
+                else:
+                    assert os.pwrite(fd, data[:4096], at) == 4096
+                step = 'fsync'
+                os.fsync(fd)
+                step = 'read'
+                size = os.fstat(fd).st_size
+                at = size - 4096 if op == 'append' else at
+                assert os.pread(fd, len(FIRST[op]), 0) == FIRST[op] and os.pread(fd, 4096, at) == data[:4096]
+                os.close(fd)
+                print(f'{mode} {op}: afterwards its own file was written, synced and read, size {size}, '
+                      f'{time.monotonic() - began:.2f} s', flush=True)
+            except (OSError, AssertionError) as e:
+                print(f'{mode} {op}: afterwards its own file failed at {step} errno={getattr(e, "errno", None)} '
+                      f'{time.monotonic() - began:.2f} s', flush=True)
         for line in m.text().splitlines():
             if 'progress-contract' in line or 'AddressSanitizer' in line:
                 raise AssertionError(line)
