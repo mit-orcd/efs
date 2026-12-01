@@ -648,11 +648,9 @@ void efs_client_put_done(efs_ino_t ino, uint32_t ci, uint64_t object)
     if (kick) efs_client_put_settle_kick();
 }
 
-/* A repeated definite publication refusal need not manufacture another
- * physical body. Require the exact still-owned ticket to remain ADMITTED
- * at fresh server authority; unknown status retains ownership as an error.
- * Never hold table/ledger locks across the status RPC. */
-int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+/* The state the host holds for the ticket of an image this client still owns (not putting, not done): 1 with *state
+ * set; 0 when it is not owned or the host does not know it; else the error. Never holds a lock across the RPC. */
+static int own_ticket_state(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq,uint32_t *state)
 {
     struct efs_put_ticket ticket;
     pthread_mutex_lock(&g_ledger.mu);
@@ -662,16 +660,36 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
     if (owned) ticket=e->ticket;
     pthread_mutex_unlock(&g_ledger.mu);
     if (!owned) return 0;
-    uint32_t state=0;
-    int rc=efs_client_rpc_put_ticket(&ticket,1,&state);
+    int rc=efs_client_rpc_put_ticket(&ticket,1,state);
     if (rc!=EFS_OK) return rc==EFS_ERR_NOT_FOUND?0:rc;
+    return 1;
+}
+
+/* A repeated definite publication refusal need not manufacture another
+ * physical body. Require the exact still-owned ticket to remain ADMITTED
+ * at fresh server authority; unknown status retains ownership as an error.
+ * Never hold table/ledger locks across the status RPC. */
+int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+{
+    uint32_t state=0;
+    int rc=own_ticket_state(ino,ci,object,seq,&state);
+    if (rc<=0) return rc;
     if (state!=EFS_PUT_TICKET_ADMITTED) return 0;
     pthread_mutex_lock(&g_ledger.mu);
-    e=ledger_find(seq);
-    owned=e && !e->putting && !e->done && e->ticket.ino==ino &&
+    struct ledger_entry *e=ledger_find(seq);
+    int owned=e && !e->putting && !e->done && e->ticket.ino==ino &&
           e->ticket.ci==ci && e->ticket.object==object;
     pthread_mutex_unlock(&g_ledger.mu);
     return owned;
+}
+
+/* K225: 1 when the host holds the image as stored: its ticket reads PUBLISHED, whatever the chunk row shows now
+ * (another mount may have replaced it). 0: not stored, not owned, or unknown to the host. Else the error. */
+int efs_client_put_published(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+{
+    uint32_t state=0;
+    int rc=own_ticket_state(ino,ci,object,seq,&state);
+    return rc>0 ? state==EFS_PUT_TICKET_PUBLISHED : rc;
 }
 
 uint32_t efs_client_put_outstanding(void)
@@ -784,10 +802,10 @@ static int settle_stream_cmp(const void *x, const void *y)
 }
 
 /* K225: the final verdict of an object a REPORT carried without an accepted answer, once-given-up ones included.
- * 1: published. 0: not published; with `reject`, an admitted ticket is also rejected, so it never will be.
+ * 1: published. 0: not published, and an admitted ticket is rejected on the host, so it never will be.
  * EFS_PUT_VERDICT_RETIRED: read as admitted, then settled and retired before its verdict could be read: the caller
  * proves it was not published in between. Else the error: no verdict. */
-int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, int reject)
+int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
 {
     struct efs_put_ticket t;
     pthread_mutex_lock(&g_ledger.mu);
@@ -798,7 +816,7 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
     if (!owned) return EFS_ERR_IO; /* never infer a verdict from absence */
     uint32_t state = 0, retired = 0;
     int rc = efs_client_rpc_put_ticket(&t, 1, &state);
-    if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED && reject) {
+    if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
         efs_client_put_done(ino, ci, object);
         rc = efs_client_rpc_put_ticket_settle(&t, 1, &retired);
         if (rc == EFS_OK && retired == 1) {

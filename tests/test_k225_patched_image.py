@@ -37,9 +37,10 @@ PLAIN = {
     'synced': ([(0, 'A', 0, CS, 1), (0, 'B', 0, SMALL, 1), (0, 'C', 0, CS, 1), (0, 'D', AT, SMALL, 1)], False),
     'nospan': ([(0, 'A', 0, CS, 1), (0, 'C', 0, CS, 0), (0, 'D', AT, SMALL, 1)], False),
 }
+NATURAL = 'natural'  # by name only: not in the gate. Counts of rounds that set the shape up and of those that lost bytes.
 HELD = ['after-small', 'after-full', 'before-small', 'before-full', 'unlearned', 'unreported', 'lost', 'partial']
 CASES = sys.argv[1:] or list(PLAIN) + HELD
-assert set(CASES) <= set(PLAIN) | set(HELD), CASES
+assert set(CASES) <= set(PLAIN) | set(HELD) | {NATURAL}, CASES
 work = Path(tempfile.mkdtemp(prefix='efs-k225-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 c = Cluster(work, 'k225', [1, 2, 3], dict(env, EFS_FAULT_REPORT_REFUSE_FILE=str(work / 'refuse')))
@@ -266,6 +267,49 @@ def partial(name, a, b, hold):
     raise AssertionError((name, 'one REPORT never carried both chunks'))
 
 
+def natural(name, a, b, hold, rounds=int(os.environ.get('K225_ROUNDS', '10'))):
+    """The partial case with no refusal injected. Chunk 1 holds another mount's span; this mount's 4 KiB write over it
+    is refused by the member for that. Its REPORT also carries the whole chunk 0, which is stored. The hold only delays
+    the answer. The mount B reads chunk 0 before it writes it: a round is set up when it did, and the member's answer
+    was STALE for two chunks."""
+    setup = wrong = 0
+    for n in range(rounds):
+        f = f'{name}-{n}'
+        fd = os.open(a.path / f, os.O_RDWR | os.O_CREAT, 0o644)
+        assert os.pwrite(fd, b'A' * 2 * CS, 0) == 2 * CS
+        os.fsync(fd)
+        other(f, b, CS, SMALL)  # B's span on chunk 1, stored
+        mark, done = len(a.text()), []
+        reply = arm(hold, f + '-reply', 'reply')
+        assert os.pwrite(fd, b'C' * CS, 0) == CS
+        assert os.pwrite(fd, b'G' * SMALL, CS) == SMALL
+        syncs = [syncer(fd, done)]
+        reached(a, reply)
+        read_c = (b.path / f).read_bytes()[:CS] == b'C' * CS
+        if read_c:
+            other(f, b, 0, CS)
+        release(reply)
+        answered(name, a, mark, 0, 0)
+        syncs[0].join(30)
+        assert not syncs[0].is_alive(), (name, 'fsync() did not return')
+        two = bool(re.search(r'report-stale: chunks=2 ', a.text()[mark:]))
+        got = done + [call(os.close, fd)]
+        image = bytearray(b'E' * CS + b'G' * SMALL + b'A' * (CS - SMALL))
+        before = len(bad)
+        check(f, (a, b), [image], f', fsync/close {"/".join(got)}; read C {read_c}; one REPORT for both chunks {two}')
+        assert set(got) == {'OK'}, (name, 'errors', got)
+        os.close(reply[1])
+        if read_c and two:
+            setup += 1
+            wrong += len(bad) > before
+        else:
+            del bad[before:]  # not the shape: it may only be right or wrong for its own reasons
+    print(f'K225 {name}: {rounds} rounds, {setup} set up, {wrong} wrong', flush=True)
+    assert setup, (name, 'no round set the shape up')
+    if wrong:
+        bad.append(name)
+
+
 def unreported(name, a, b, hold):
     fd, mark, done = start(name, a)
     first = arm(hold, name + '-1')
@@ -341,15 +385,15 @@ try:
         a = Mount(c, 1, 'mnt')
         for name in [x for x in CASES if x in PLAIN]:
             plain(name, a, b)
-    if set(CASES) & set(HELD):
+    if set(CASES) & (set(HELD) | {NATURAL}):
         hold = work / 'hold'
         normal = k33_daemons.FUSE
         k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
         a = Mount(c, 1, 'mnta', env=dict(env, EFS_DCACHE_TRACE='1', EFS_FAULT_U1_HOLD=str(hold)))
         k33_daemons.FUSE = normal
         (a.path / 'g').write_bytes(b'g')
-        for name in [x for x in CASES if x in HELD]:
-            {'unlearned': unlearned, 'unreported': unreported, 'lost': lost, 'partial': partial}.get(name, held)(name, a, b, hold)
+        for name in [x for x in CASES if x in HELD or x == NATURAL]:
+            {'unlearned': unlearned, 'unreported': unreported, 'lost': lost, 'partial': partial, 'natural': natural}.get(name, held)(name, a, b, hold)
     assert not bad, bad
     print(f'K225 patched whole image, {len(CASES)} cases: PASS ({time.time() - t0:.1f} s)')
 finally:

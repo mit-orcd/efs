@@ -2397,11 +2397,22 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
                         done = 1;
                 }
             }
+            /* K225: a record the row does not show may still be stored and replaced since, by another mount: only its
+             * ticket tells. Stored is committed: what it carried is not stored again, whatever the row holds now. A
+             * record whose base is still the row's was refused: no read. */
+            int by_ticket = 0;
+            if (!done && object_seq && obj.put_seq && obj.chunk_generation &&
+                (pp[i].absent || obj.base_gen == EFS_CHUNK_BASE_UNCOND || obj.base_gen != ce.generation)) {
+                int stored = efs_client_put_published(pp[i].ino, pp[i].ci, obj.chunk_generation, obj.put_seq);
+                if (stored < 0) { error = stored; break; }
+                done = by_ticket = stored;
+            }
             if (done) {
-                cbase_note(&obj);
+                if (!by_ticket)
+                    cbase_note(&obj);
                 (void)dcache_note_committed(
                     pp[i].ino, pp[i].ci,
-                    obj.delta_len ? ce.generation : obj.chunk_generation,
+                    obj.delta_len ? (by_ticket ? 0 : ce.generation) : obj.chunk_generation,
                     obj.chunk_generation, object_seq);
                 putid_drop_snapshot(pp[i].ino, pp[i].ci, obj.chunk_generation,
                                     object_seq);
@@ -11112,21 +11123,22 @@ static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t 
                           int *stored, int *left)
 {
     int v, rc;
-    BASE_STEP(v, efs_client_put_verdict(ino, ci, object, put_seq, !answered));
+    BASE_STEP(v, efs_client_put_verdict(ino, ci, object, put_seq));
     if (v < 0)
         return v;
     if (v == EFS_PUT_VERDICT_RETIRED) {
-        /* Rejected here, unless it was published after it read as admitted: then the row has moved, and names it
-         * unless something replaced it since.
-         * shortcut: a failed read here, or a row that moved on, leaves no verdict, and the file's REPORTs end in EIO
-         * until the chunk is written whole again; keep `built_on` in the entry if that is ever seen. */
+        /* Rejected here, unless it was published after it read as admitted: then the row names it, unless something
+         * replaced it since. With no answer ever heard that leaves no verdict: the file's REPORTs end in EIO until
+         * the chunk is written whole again (shortcut: keep `built_on` in the entry if that is ever seen). An image
+         * whose REPORT was answered refused is taken as rejected: it takes a late copy applied within the one RPC
+         * between the two reads, and another mount's write after it, to be wrong. */
         struct efs_chunk_entry now;
         uint8_t absent = 0;
         BASE_STEP(rc, efs_client_pull_chunks_range_absent(ino, ci, ci + 1, &absent));
         if (rc != EFS_OK)
             return rc;
         uint64_t row = !(absent & 1u) && export_chunk_copy(ino, ci, &now) == 0 ? now.generation : 0;
-        if (row != object && row != built_on)
+        if (row != object && row != built_on && !answered)
             return EFS_ERR_IO;
         v = row == object;
     }

@@ -317,7 +317,7 @@ int main(void){
  assert(!admit(48,&retained));
  unsigned probe_before=probes;
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)&&probes==probe_before); /* putting */
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_ERR_IO&&probes==probe_before); /* K225: putting */
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_IO&&probes==probe_before); /* K225: putting */
  efs_client_put_release(retained.id.seq,1);referenced_object=retained.object;
  assert(efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)==1&&probes==probe_before+1);
  assert(!efs_client_put_retry_admitted(4097,49,retained.object,retained.id.seq)&&probes==probe_before+1);
@@ -328,32 +328,40 @@ int main(void){
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
  probe_rc=0;probe_state=EFS_PUT_TICKET_PUBLISHED;
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
+ /* K225: what the classifier asks of a record the row no longer shows: stored or not, never an inference */
+ probe_state=EFS_PUT_TICKET_PUBLISHED;probe_before=probes;
+ assert(efs_client_put_published(4097,48,retained.object,retained.id.seq)==1&&probes==probe_before+1);
+ assert(!efs_client_put_published(4097,49,retained.object,retained.id.seq)&&probes==probe_before+1); /* not its chunk: no read */
+ probe_state=EFS_PUT_TICKET_ADMITTED;assert(!efs_client_put_published(4097,48,retained.object,retained.id.seq));
+ probe_state=EFS_PUT_TICKET_REJECTED;assert(!efs_client_put_published(4097,48,retained.object,retained.id.seq));
+ probe_rc=EFS_ERR_NET;assert(efs_client_put_published(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
+ probe_rc=EFS_ERR_NOT_FOUND;assert(!efs_client_put_published(4097,48,retained.object,retained.id.seq));
+ probe_rc=0;
  probe_state=EFS_PUT_TICKET_ADMITTED;probe_done=1;
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq)); /* owner changed during RPC */
  /* K225: the verdict of a ticket still held, also once it is marked done: 1 stored, 0 not, an unread one is the error */
  probe_done=0;probe_before=probes;probe_state=EFS_PUT_TICKET_PUBLISHED;unsigned settles_before=settles;
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==1&&probes==probe_before+1);
- assert(efs_client_put_verdict(4097,49,retained.object,retained.id.seq,1)==EFS_ERR_IO&&probes==probe_before+1); /* another chunk's */
- probe_state=EFS_PUT_TICKET_REJECTED;assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1));
- probe_state=EFS_PUT_TICKET_ADMITTED;assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq,0));
- probe_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_ERR_NET);
- probe_rc=EFS_ERR_NOT_FOUND;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_ERR_NOT_FOUND);
- probe_rc=0;assert(settles==settles_before); /* only an admitted one is rejected, and only when asked */
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==1&&probes==probe_before+1);
+ assert(efs_client_put_verdict(4097,49,retained.object,retained.id.seq)==EFS_ERR_IO&&probes==probe_before+1); /* another chunk's */
+ probe_state=EFS_PUT_TICKET_REJECTED;assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq));
+ probe_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
+ probe_rc=EFS_ERR_NOT_FOUND;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NOT_FOUND);
+ probe_rc=0;assert(settles==settles_before); /* only an admitted one is rejected */
  /* a done ticket whose verdict is awaited is not settled by a pass */
  held_object=retained.object;assert(!efs_client_put_settle()&&settles==settles_before&&efs_client_put_outstanding()==1);
  /* rejected behind an earlier ticket of its stream: it reads back; a failed or refused settle is no verdict */
  settle_cap=0;
- settle_leaves=EFS_PUT_TICKET_REJECTED;assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1));
+ settle_leaves=EFS_PUT_TICKET_REJECTED;assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq));
  settle_leaves=EFS_PUT_TICKET_PUBLISHED;probe_state=EFS_PUT_TICKET_ADMITTED;
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==1);
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==1);
  settle_leaves=0;probe_state=EFS_PUT_TICKET_ADMITTED;
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_ERR_BUSY);
- settle_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_ERR_NET);
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY);
+ settle_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
  settle_rc=0;settle_cap=EFS_PUT_TICKET_SETTLE_MAX;assert(efs_client_put_outstanding()==1);
  /* rejected and retired before it reads back: said so, and forgotten */
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_PUT_VERDICT_RETIRED);
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_PUT_VERDICT_RETIRED);
  assert(!efs_client_put_outstanding());held_object=0;probe_before=probes;
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq,1)==EFS_ERR_IO&&probes==probe_before); /* forgotten */
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_IO&&probes==probe_before); /* forgotten */
  assert(!efs_client_put_settle());
  puts("owned retry: exact ADMITTED ticket, no putting/done/wrong tuple reuse, unknown status retains, concurrent done rechecked PASS");
  settle_races_new_landed_put(0);settle_races_new_landed_put(1);
