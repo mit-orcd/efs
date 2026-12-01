@@ -4,8 +4,9 @@
 [append page](k205-append-once-20261201.md).
 
 **Verdict: PASS for the forced order (devel fails it, the fix passes), for 20 rounds beside a live appender, for the
-mutants and for the sanitizer entries of the touched files; the full unit run has one failure, which devel has too
-([K182](../k/K182.md) frame limit); gate hosts, `make test-all` and a revoke with many refused shards NOTRUN.**
+mutants, for the sanitizer entries of the touched files and for every command of the unit run on the merged tree (a
+first run stopped at a [K171](../k/K171.md) test that fails on devel too); gate hosts, `make test-all` and a revoke with
+many refused shards NOTRUN.**
 
 Commits to reproduce from, on devel `fcd3fe178`: baseline `021509c2e` (devel plus a test-only hold that can name one
 shard, and the script's first form), fix `5af0121c3`, then `dcad6558d` (this page, the runbook, and one product line:
@@ -13,9 +14,13 @@ the client's new `efs: session cleanup refused` line prints the revoke's old epo
 prints the mount's own session epoch; the two differ only if another coordinator fenced in between).
 
 The live runs used the same changes before two rebases, on devel `59783a5de`: `72dcdf81f` (baseline) and `5fc5684f0`
-(fix). The unit run and the sanitizer entries used `408d88fbf` (on devel `e7c7a374f`), which differs from `dcad6558d` in
-documents and evidence scripts only. Devel's changes between `59783a5de` and `e7c7a374f` include K217's client write
-path (`src/client/write.c`), which the live runs did not have.
+(fix). The earlier unit run and the sanitizer entries used `408d88fbf` (on devel `e7c7a374f`), which differs from
+`dcad6558d` in documents and evidence scripts only. Devel's changes between `59783a5de` and `e7c7a374f` include K217's
+client write path (`src/client/write.c`), which the live runs did not have.
+
+`15859c252` merges devel `14e68cbd0` into `142630b4c` (`dcad6558d` plus a documents commit). Of the files under `src`,
+devel changed `raft_host.c` and `peer_pool.c`, not `session_revoke.c`, its header or its harnesses. On `15859c252` the
+unit run below ran; the live runs and the sanitizer entries did not.
 
 ## What failed, in POSIX terms
 
@@ -88,12 +93,15 @@ was not tried at all once the stage had stopped.
   Run by hand: `test_session_cleanup_cli.py`'s client half PASS with AddressSanitizer and UBSan; its server half is
   refused on devel too, by AddressSanitizer (stack use after return, `server.c:108`) and by UBSan (`server.c:47`, null
   member address).
-* Full unit run on VM `efs1` (aarch64, gcc 15.2.1), tree `408d88fbf`, temp files under the home directory (the fault
-  harness refuses `/data1`): `make` rc 0; `make -i test` ran every command in 591 s with 14 `NOTRUN` lines. One command
-  failed: `test_txn_stack_frames.py`, `save_desired` 8240 bytes against 8192, a devel failure whose fix is not on this
-  branch. The revoke, management-cleanup and `test_put_drain.py` lines PASS. `efsd` `83358d2510c89991…`, `efs-fuse`
-  `120e57663d806ff1…`, `efs-mgmt` `cc30676c2885a9fd…`. An earlier plain `make test` of `5fc5684f0` stopped at the same
-  test after 469 s.
+* Unit run of `15859c252` on VM `efs1` (aarch64, gcc 15.2.1), temp files under the home directory (the fault harness
+  refuses `/data1`): `make` rc 0. `make test` rc 2 after 393 s at `test_k171_unit_gate.py`, an assertion in
+  `departure_moves`. [unit_gate_loop.py](../../../scripts/evidence/k205/unit_gate_loop.py), 500 runs of that test's
+  binary: devel `14e68cbd0` failed 2 with the same assertion, the merged tree 1. Then `make -i test`: rc 0 in 450 s, no
+  command failed or was ignored, 15 lines name `NOTRUN`. `efsd` `3f79f84844e26b1c…`, `efs-fuse` `8201a53f3931e7f2…`,
+  `efs-mgmt` `6170477d59ba8082…`.
+* Earlier unit run, `408d88fbf`: `make -i test` rc 0 in 591 s, 14 `NOTRUN` lines, one command failed
+  (`test_txn_stack_frames.py`, `save_desired` 8240 bytes against 8192; [K182](../k/K182.md), fixed on devel since).
+  `efsd` `83358d2510c89991…`, `efs-fuse` `120e57663d806ff1…`, `efs-mgmt` `cc30676c2885a9fd…`.
 
 ## Correction to the append page
 
@@ -113,6 +121,9 @@ lane rows compare that row too, so a bar-only change is not one a real transacti
   its append step.
 * By reading: [soak.py](../../../scripts/soak.py)'s resume expects the `session cleanup incomplete` line without
   `reason=`, which the tool has printed since before this change.
+* [test_k171_unit_gate.py](../../../tests/test_k171_unit_gate.py) fails now and then, on devel too (counts above). By
+  reading, its check after `finish()` can be satisfied by the wake the preceding `advance()` caused, before the closer
+  has seen the departure. Not fixed here (K171's test).
 
 ## Reproduce
 
@@ -129,6 +140,7 @@ EFS_SAN_ONLY='revoke_parallel session_latch' bash tests/sanitizer_check.sh tsan
 EFS_SAN_ONLY=revoke_parallel bash tests/sanitizer_check.sh asan
 python3 scripts/evidence/k205/cleanup_mutants.py
 make -i test    # then look for "(ignored)" lines
+python3 scripts/evidence/k205/unit_gate_loop.py . 500 /tmp/k205-unit-gate
 ```
 
 The script removes its cluster tree when it finishes and prints where it kept it otherwise. Binaries (SHA-256):
@@ -146,3 +158,6 @@ Raw logs outside Git, `/Users/mike/efs-artifacts/k205-20261129/starve/` (`SHA256
 * `intel1-sanitizer-tsan-408d88fbf.log` `c727439f149cf6633223ef9f51956ac130f3a37610fe069f03b0b65675eb51fb`
 * `intel1-sanitizer-asan-408d88fbf.log` `055d3164d28581f1506569c90980d52b89f264ccfc11f2c34cfd8ee2b91a47ff`
 * `efs1-maketest-408d88fbf.log` `6732064a5c413f26867aea5ad848db310a5e909f6f00a55854fe3c38874243fa`
+* `efs1-maketest-15859c252.log` `104c9bb22673ee7e93f08c4b5f67745351b75d9b5e8f4985f1dea7e1a81dc94c`
+* `efs1-maketest-i-15859c252.log` `6a15b5f379460dd1016943775a87cd6fef18e5e7c186a32d4aa8e3f53616c4a6`
+* `efs1-unit-gate-loop.txt` `ae43f07c2efb82ec32e3fa91e5b1552c6ec33fc6aafb9fe680bcb90e04eedc31`
