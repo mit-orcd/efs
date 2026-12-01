@@ -134,15 +134,26 @@ Whether the change makes the stall more frequent, 100 runs a tree of `stream_rat
 18-round median on this host cannot judge a 0.95 target while the stall hits about every second run.
 
 **Seen on devel too, not this row; the wait is not named.** The first `fsync()` of a new file, 16 MiB written, returns
-0, bytes correct, in about 0.07 s or else only after 0.77 to 0.83 s, 1.59 to 1.63 s or (once) 2.38 s, all of it in
-`flush_ms` with `report_ms=0`; no run of the 100-run series lay between 0.2 and 0.75 s. By reading: the client's `BUSY`
-pace (`include/efs/busy_pace.h`: 50, 100, 200, 400, then 800 ms) adds up to 0.75, 1.55 and 2.35 s after four, five and
-six answers, which with the call's usual tens of milliseconds fits all three groups; a varying number of answers should
-also leave calls near 0.13 to 0.45 s, and none were seen. Two of the 13 mount logs kept in the first series have one
-line inside the stall, `append-wait ... holder_op=pressure held_ms=1001 progress_ms_ago=990` (and `1001`): a pressure
-flush held the file's append lock for a second with no recorded progress while a call waited for it. No line says which
-request it waited on. The 800 ms bound in `efs_fuse/write.c` is for a `write()` without a deadline, not this path. No
-row until it is named.
+0, bytes correct, in about 0.07 s or else only after 0.77 to 0.83 s, 1.59 to 1.63 s or (once) 2.38 s; no run of the
+100-run series lay between 0.2 and 0.75 s. The mount's `fsync-split` line puts it all in `flush_ms`, which spans the
+whole call (the fragment writes, the `REPORT` and the data commit; its `report_ms` is taken after all of them and reads
+0), so it does not say which part waits. By reading:
+
+- The client's `BUSY` pace (`include/efs/busy_pace.h`: 50, 100, 200, 400, then 800 ms) adds up to 0.75, 1.55 and 2.35 s
+  after four, five and six answers. Each group lies 20 to 80 ms above one of these, which is what an answer that stays
+  `BUSY` for between 0.35 and 2.35 s would give. Which request gets it, and why, is not named.
+- On this path that pace is used by the single-request retry in `inode_rpc.c` (`rpc_writer_retry_pause`: writer views,
+  tickets, publication and others) and by the `REPORT` loop's new attempt after an `ABORTED` answer (`write.c`). Its
+  third user is the owed-append worker.
+- Two other pauses on this path fit less: the `REPORT` loop's resend after `BUSY` stops doubling at 400 ms and would also
+  end at 1.15 s, which was not seen; a failed fragment write waits 100 to 400 ms plus jitter and prints a line, and
+  none of the 32 kept mount logs has one.
+- Three of those 32 logs, all 1.6 s stalls, also hold `append-wait ... holder_op=pressure`, printed once a wait passes
+  one second: a pressure flush had held the file's append lock that long, with no recorded progress for 0.99 to 1.0 s,
+  while another call waited for it.
+- The 800 ms bound in `efs_fuse/write.c` is for a `write()` without a deadline, not this path.
+
+One log line in each of the two retry pauses and about ten of the 5 s runs should name the request. No row until then.
 
 ## Reproduce
 
