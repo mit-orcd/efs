@@ -93,7 +93,7 @@ Found: 137 diagnostic keys in 335 (key, function) rows, 35 error codes; 413 `fpr
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
 | `epoch-sweep` | `src/client/ops.c` | `efs_client_epoch_sweep` | `client/ops` |
 | `fault-give-up` | `src/client/write.c` | `report_fault_give_up` | `client/write` |
-| `fault-report-hold` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
+| `fault-report-hold` | `src/client/write.c` | `report_fault_hold_wait` | `client/write` |
 | `flush-lock` | `src/client/efs_fuse/plock_init.c` | `efs_fuse_plock_flush` | `client/efs_fuse.plock_init` |
 | `flush-meta` | `src/client/efs_fuse/write.c` | `efs_fuse_flush_ino` | `client/efs_fuse.write` |
 | `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` | `client/efs_fuse.append` |

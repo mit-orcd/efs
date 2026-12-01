@@ -223,7 +223,7 @@ int main(void)
     return 0;
 }
 '''
-assert 'else if (!sync && t_shape_capped) {\n' in s and 'meta_flush_enqueue_in(0, 10);' in s.split('else if (!sync && t_shape_capped) {')[1][:400]
+assert 'if (rc == EFS_ERR_AGAIN && !sync && t_shape_capped)\n            meta_flush_enqueue_in(0, 10);' in s
 # K190 piece C: the unmount drain ends only when nothing is dirty and no REPORT is in flight, waits on the slots and
 # gives up after no progress (source check; the mounted proof is tests/test_k190_unmount_hold.py).
 m = (root / 'src/client/efs_fuse/main.c').read_text()

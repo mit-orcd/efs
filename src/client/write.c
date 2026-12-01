@@ -3046,6 +3046,19 @@ static void report_snapshot_unlock(efs_ino_t ino)
     pthread_mutex_unlock(&g_client.lock);
 }
 
+#if EFS_FAULTS /* tests/faults/fullwait-client */
+/* The hold of report_fault_hold, with the table lock given up while it lasts. */
+static void report_fault_hold_wait(efs_ino_t ino, unsigned ms, uint64_t files)
+{
+    report_snapshot_unlock(ino);
+    if (ms) {
+        fprintf(stderr, "fault-report-hold ms=%u files=%llu\n", ms, (unsigned long long)files);
+        usleep(ms * 1000u);
+    }
+    report_snapshot_lock(ino);
+}
+#endif
+
 /* K224: one table read inside a snapshot; only_ino 0 is the whole set, which does not hold idx_mu by itself. */
 static int report_get_chunk(efs_ino_t only_ino, efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce)
 {
@@ -3311,12 +3324,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     unsigned fault_hold_ms;
     if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms)) {
         fault_fail = 1;
-        report_snapshot_unlock(only_ino);
-        if (fault_hold_ms) {
-            fprintf(stderr, "fault-report-hold ms=%u files=%llu\n", fault_hold_ms, (unsigned long long)ds.ino_count);
-            usleep(fault_hold_ms * 1000u);
-        }
-        report_snapshot_lock(only_ino);
+        report_fault_hold_wait(only_ino, fault_hold_ms, ds.ino_count);
     }
 #endif
     if (fault_fail || (ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
@@ -3852,13 +3860,13 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
          * for their writer, whose end asks. */
+        /* The cap held whole files back: nothing else asks for their REPORT until a later kick. A sync caller
+         * (fsync, close, unmount) runs the next round itself. */
+        if (rc == EFS_ERR_AGAIN && !sync && t_shape_capped)
+            meta_flush_enqueue_in(0, 10);
         if (rc == EFS_OK) {
             report_drain_again(10);
             report_ask_failed();
-        } else if (!sync && t_shape_capped) {
-            /* The cap held whole files back: nothing else asks for their REPORT until a later kick. A sync caller
-             * (fsync, close, unmount) runs the next round itself. */
-            meta_flush_enqueue_in(0, 10);
         }
     } else {
         /* Re-mark first, release the slot second, so the inodes never
