@@ -150,6 +150,28 @@ class LogGenerationsTest(unittest.TestCase):
         self.path.write_bytes(b'==== start at zero\r')
         self.assertEqual(fixture.last_run(1), ' at zero\n')
 
+    def test_constructed_fixture_starts_tracking_on_launch(self):
+        fixture = object.__new__(k.Cluster)
+        fixture.dir = self.cluster.dir
+        fixture.env = {}
+        fixture.hosts = {}
+        fixture.ports = {1: 17000}
+        fixture.disc_port = 0
+        fixture.expected = set()
+        fixture.procs = {}
+        fixture._wd = True  # This fixture has no real process to watch.
+        self.path.write_bytes(b'==== start old\nold record\n')
+        offset = self.path.stat().st_size
+        with patch.object(k.subprocess, 'Popen') as popen:
+            self.assertIs(fixture.start(1), popen.return_value)
+            popen.assert_called_once()
+        self.append(b'new record\n')
+        expected = fixture.log(1).rsplit('==== start', 1)[-1]
+        self.assertTrue(expected.endswith('new record\n'))
+        with log_reads(self.path) as reads:
+            self.assertEqual(fixture.last_run(1), expected)
+            self.assertEqual(reads, [(offset, self.path.stat().st_size - offset)])
+
 
 if __name__ == '__main__':
     unittest.main()

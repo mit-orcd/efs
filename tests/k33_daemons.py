@@ -194,6 +194,8 @@ class Cluster:
             marker = f'\n==== start {time.time():.3f} {" ".join(argv)}\n'
             log.write(marker)
             log.flush()
+            if not hasattr(self, '_log_starts'):
+                self._log_starts = {}
             self._log_starts[i] = before, marker.replace('\r\n', '\n').replace('\r', '\n')
             self.procs[i] = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT,
                                              env=dict(self.env, **(extra_env or {})), **NO_COPY)
