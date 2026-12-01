@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual REPORT guards: unrelated files progress, owned rows remain excluded."""
 from pathlib import Path
-import os, re, subprocess, tempfile
+import os, re, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[1]
 s = Path(os.getenv('EFS_REPORT_SNAPSHOT_SOURCE', root/'src/client/write.c')).read_text()
 def function(name):
@@ -23,7 +23,17 @@ if 'static void report_snapshot_lock(' in s:
 else:
     # The old production caller used these whole-table guards for every inode.
     guards = 'static void report_snapshot_lock(efs_ino_t ino){(void)ino;efs_client_table_lock();}\nstatic void report_snapshot_unlock(efs_ino_t ino){(void)ino;efs_client_table_unlock();}'
-count = count_run = ''
+count = count_run = abort_case = ''
+if sys.platform.startswith('linux'):
+    # K224: the real owner check (glibc), so a direct idx_mu hold is seen; elsewhere it is a no-op and the case is skipped.
+    assert 'static void idx_mu_not_mine(' in s
+    owner_check = ('#include <sys/syscall.h>\n#include <unistd.h>\n#include <stdlib.h>\n#include <sys/wait.h>\n#include <signal.h>\n'
+                   + function('idx_mu_not_mine') + '\n')
+    abort_case = (' {pid_t pid=fork();assert(pid>=0);if(!pid){pthread_mutex_lock(&g_client.idx_mu);dcache_uncount_extra(ino);_exit(0);}'
+                  'int st;assert(waitpid(pid,&st,0)==pid);assert(WIFSIGNALED(st)&&WTERMSIG(st)==SIGABRT);}\n')
+else:
+    owner_check = '#define idx_mu_not_mine() ((void)0) /* K224 */\n'
+assert 'static void dcache_uncount_extra(' in s, 'K224: dcache_uncount_extra is gone'
 if 'static void dcache_uncount_extra(' in s:
     # K224: a dirty chunk's count is dropped under idx_mu, inside the REPORT guards (either kind) or outside them.
     count = r'''
@@ -35,6 +45,7 @@ static void efs_export_present_add(int *ex,efs_ino_t ino,int which,int delta){(v
                  'report_snapshot_lock(0);dcache_uncount_extra(ino);report_snapshot_unlock(0);dcache_uncount_extra(ino);'
                  'assert(counted==4);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);')
 reads = read_run = ''
+assert 'static int report_get_chunk(' in s and 'static int report_get_inode(' in s, 'K224: the table-read helpers are gone'
 if 'static int report_get_chunk(' in s:
     # K224: each table read of a snapshot holds idx_mu: a per-file one all through, a whole-set one for that read.
     def reader(name):
@@ -70,7 +81,7 @@ void efs_client_unlock_dir(efs_ino_t ino){pthread_mutex_unlock(&g_client.dir[efs
 static void efs_client_table_lock(void){pthread_mutex_lock(&g_client.lock);for(unsigned i=0;i<64;i++)pthread_mutex_lock(&g_client.dir[i]);}
 static void efs_client_table_unlock(void){for(unsigned i=64;i-->0;)pthread_mutex_unlock(&g_client.dir[i]);pthread_mutex_unlock(&g_client.lock);}
 static __thread int t_report_idx __attribute__((unused)); /* K224 */
-''' + guards + '\n' + count + reads + r'''
+''' + owner_check + guards + '\n' + count + reads + r'''
 static pthread_mutex_t progress=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int ready,entered;
@@ -97,7 +108,7 @@ int main(void){pthread_mutex_init(&g_client.lock,NULL);pthread_mutex_init(&g_cli
  exercise(ino,&g_client.dir[efs_ino_lock_slot(ino,64)],0); /* same-file writer */
  exercise(ino,&g_client.idx_mu,0); /* table/slab mutation */
  exercise(0,&g_client.dir[efs_ino_lock_slot(other,64)],0); /* whole-set snapshot */
- ''' + WHOLE + count_run + read_run + r'''
+ ''' + WHOLE + count_run + read_run + abort_case + r'''
  puts("REPORT snapshots: unrelated-file progress, same-file/index exclusion, whole-set coverage and complete unlock PASS");
 }
 '''

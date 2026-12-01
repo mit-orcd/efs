@@ -478,6 +478,14 @@ from sanitize_env import timeout as _san_timeout  # noqa: E402
 SLOW = _san_timeout(1)
 
 
+def client_cut_re(node_id):
+    """K106: the client log line that says a member's replay-safe waits were ended because it is marked silent. Two threads can
+    make the mark, and each prints its own line: the waiter whose exchange ran the whole bound (node-waiter-cut) and a dial that
+    found the member silent (node-dial-silent, only when it ended a wait: waits ended=1 or more). For the caller it is one event:
+    the wait ends, the request is repeated (inode-rpc: retry ... cut=conn)."""
+    return r'node-waiter-cut: node=%d |node-dial-silent: node=%d marked down, other dials ended=\d+ waits ended=[1-9]' % (node_id, node_id)
+
+
 class Mount:
     def __init__(self, c, node, name, env=None):
         self.path = c.dir / name
