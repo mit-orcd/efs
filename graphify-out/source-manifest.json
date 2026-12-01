@@ -780,6 +780,9 @@
     "scripts/evidence/k211/join.py": 2,
     "scripts/evidence/k211/late_chunk_probe.c": 4,
     "scripts/evidence/k211/limit_a.py": 10,
+    "scripts/evidence/k211/piece2_limits.sh": 6,
+    "scripts/evidence/k211/piece2_shrink.sh": 6,
+    "scripts/evidence/k211/piece2_tests.sh": 6,
     "scripts/evidence/k211/pin_window.py": 1,
     "scripts/evidence/k211/refusals.py": 2,
     "scripts/evidence/k211/resend_claim.py": 7,
@@ -3550,6 +3553,9 @@
     "scripts/evidence/k211/join.py": "412adce14c32857f0c38e6e2e5011b3f4af0a77ea4889e58c2577f4e0d4cdd2f",
     "scripts/evidence/k211/late_chunk_probe.c": "fc794b906c24bea7469532d39006f61fb16230e7e55c00a50c703c11637e4e85",
     "scripts/evidence/k211/limit_a.py": "4c70da8e36b55277dfef2cdd2dd402c510315e7e04f5b8b39723ef581578c42d",
+    "scripts/evidence/k211/piece2_limits.sh": "b3121b6606460d14901089115e720cccf9d385d2df580bcaaadd0576fa2bac24",
+    "scripts/evidence/k211/piece2_shrink.sh": "f98a2739183a3e19379bc13fb788ebb60daf46dd9430836b1297c109dce2a508",
+    "scripts/evidence/k211/piece2_tests.sh": "0c630cb1cabef126a01b5199a7fe8f9495b4050ec6bd3565f37cf857dbf735ac",
     "scripts/evidence/k211/pin_window.py": "e5b4a30dac93961e3b62b9c4c4e93bb015b386bf7874e6727e81e3c78a679e35",
     "scripts/evidence/k211/refusals.py": "2780984a3ca62586b81bda3a955fd9c09c64994e99340a491616a75465a0bf88",
     "scripts/evidence/k211/resend_claim.py": "4491002f1d375bf2aa55494814dc0d4936a938a2109626ffb21b98f869935b6f",
@@ -5512,5 +5518,5 @@
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "3d5703ec576b736fe719f4db2a7ba7a71442ec14"
+  "source_commit": "3127be33eaf342ceaa960f77f14ec9ad6cd93d06"
 }
