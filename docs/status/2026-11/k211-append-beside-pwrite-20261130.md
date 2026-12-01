@@ -830,7 +830,7 @@ lines of [`unit_answer_hooks.py`](../../../scripts/evidence/k211/unit_answer_hoo
 - A writer's `fsync()` beside an appender that never pauses still takes seconds (11.7 s here): every send must find the
   row free. That is contention, not this defect, and no bound is claimed.
 - **Aborted answers in one `REPORT`** (limit (a), writers' mounts): at most 25, on `5bc774a06` in a `sync` run whose one
-  leader led both groups, in an `fsync()` of 18.1 s; at most 17 on `72c649287` and 11 on `20095c86e`; the split `past` call of 16.1 s on that head had 25 in a row. The pause tops at
+  leader led both groups, in an `fsync()` of 18.1 s; at most 17 on `72c649287` and 11 on `20095c86e`; the split `past` call of 16.1 s on that head had 22 in a row. The pause tops at
   800 ms, so the 30 s end is reached near 40 refusals in a row.
 
 ### On the merged head `20095c86e`
@@ -874,10 +874,10 @@ The appender made 6463 appends in the nine PAUSE 0 runs (6714 on `eb64b6fb9`); t
 **K129 cell**, unchanged: `just` 3 of 3, B's `fsync()` and `close()` -1 `EIO` after 30.0 s; `append` 3 of 3, `write()`
 -1 `EIO` after 26.03 to 26.05 s, `fsync()` and `close()` 0; A's synced records present, final size 1048576.
 
-**The 16.1 s call.** The `fsync()` of `f5` sent 25 new publication ids in a row that were each answered "aborted" at the
-unit, the last 17 about 840 ms apart (an 800 ms pause and the send); no `finisher abort` line; the next id was answered
-busy once, then applied, and the call returned 0. About 40 in a row reach the 30 s at which such a call fails (`fsync()`
--1 `EIO`). That run logs a `REPORT` only when it is refused, retried or takes a second, so it does not show the appender
+**The 16.1 s call.** The `fsync()` of `f5` sent 22 publication ids with consecutive counters that were each answered
+"aborted" at the unit, over 15.2 s, the last 17 about 840 ms apart (an 800 ms pause and the send); no `finisher abort`
+line. Two further sends left no log line (neither refused nor retried), and the call returned 0. About 40 refusals in a
+row reach the 30 s at which such a call fails (`fsync()` -1 `EIO`). That run logs a `REPORT` only when it is refused, retried or takes a second, so it does not show the appender
 during the call; the run's 422 appends came at 10.6 a second against 10.9 to 11.7 in the other four, which does not
 suggest a stall of that length.
 
@@ -887,7 +887,7 @@ Five more split `past` runs with every `REPORT` logged (`EFS_RECEIPT_TRACE=1`): 
 row, 2.5 to 8.6 s; [`report_streaks.py`](../../../scripts/evidence/k211/report_streaks.py)) **the appender's `REPORT`s on the same file kept applying**, 28 to 99 of them in a streak, 10.8 to
 18.2 a second, never more than 0.25 s apart, none refused (the runs average 11.2 to 11.7 a second). So the writer is
 refused while the appender proceeds: nothing queues the two, and a new id gets through only when it finds the file's
-rows free. Which record refused each send is not logged, and a streak as long as the 16.1 s call's did not recur.
+rows free. Which record refused each send is not logged, and a streak as long as the 16.1 s call's (15.2 s) did not recur.
 
 
 ### Beside another mount's shrinks (K208)
