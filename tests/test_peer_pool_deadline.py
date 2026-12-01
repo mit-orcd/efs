@@ -52,7 +52,8 @@ static int test_shutdown(int fd,int how);
 #undef pthread_cond_signal
 static int stop_in_connect;
 int efs_connect_tcp(const char *host,uint16_t port){(void)host;(void)port;connects++;connect_dl=dl;
- if(stop_in_connect)server_peer_pool_stop();return live_fd;}
+ if(stop_in_connect)server_peer_pool_stop();
+ return live_fd;}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 static struct efs_conn second_conn;

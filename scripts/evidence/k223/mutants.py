@@ -19,18 +19,23 @@ M = [
      '            { int idle = recv_timeout_ms(fd); if (idle > 0 && idle < remaining) remaining = idle; }\n'),
     ('progress keeps the old wait', net, '        got += (size_t)n;\n        since = 0;\n', '        got += (size_t)n;\n'),
 ]
+def harness(rel):
+    if rel == pool:
+        return subprocess.run(['python3', 'tests/test_peer_pool_deadline.py'], cwd=tree, capture_output=True, timeout=120)
+    subprocess.run('make -j16 tests/test_tcp_recv_timeout', shell=True, cwd=tree, check=True, capture_output=True)
+    return subprocess.run(['./tests/test_tcp_recv_timeout'], cwd=tree, capture_output=True, timeout=120)
+for rel in (pool, net):  # a harness that fails unmutated would "kill" every mutant
+    assert harness(rel).returncode == 0, rel + ': the harness fails on the unmutated tree'
 for name, rel, old, new in M:
     p = tree / rel
     good = p.read_text()
     assert good.count(old) == 1, name
     try:
         p.write_text(good.replace(old, new))
-        if rel == pool:
-            r = subprocess.run(['python3', 'tests/test_peer_pool_deadline.py'], cwd=tree, capture_output=True, timeout=120)
-        else:
-            subprocess.run('make -j16 tests/test_tcp_recv_timeout', shell=True, cwd=tree, check=True, capture_output=True)
-            r = subprocess.run(['./tests/test_tcp_recv_timeout'], cwd=tree, capture_output=True, timeout=120)
-        print(name, 'killed' if r.returncode else 'SURVIVED', flush=True)
+        r = harness(rel)
+        why = [line for line in (r.stdout + r.stderr).decode(errors='replace').splitlines()
+               if 'Assert' in line or 'error:' in line or 'FAIL' in line]
+        print(name, 'killed' if r.returncode else 'SURVIVED', why[0][-140:] if why else '', flush=True)
     except subprocess.TimeoutExpired:
         print(name, 'killed (timeout)', flush=True)
     finally:
