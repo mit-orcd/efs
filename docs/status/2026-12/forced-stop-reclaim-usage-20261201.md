@@ -67,6 +67,10 @@ answered) still showed work, the second none. No chunk was degraded at the end.
 
 ## Found beside it: a rebuild of a damaged reclaim journal is not resumed
 
+**Corrected later on Dec 1 by [the run with daemons](k229-reclaim-rebuild-20261201.md):** the control below ("removed")
+holds only with this harness's stubbed answer to "is this file deleted?". With daemons even a completed rebuild keeps
+every plainly created-and-unlinked file; the stop adds the renamed and hard-linked ones.
+
 A member whose journal fails verification at start logs `reclaim: journal verification FAILED ... data PUTs refused
 until recovery`, sets the journal aside, writes a new state record and rebuilds by scanning its files. Nothing on disk
 says that the rebuild is unfinished. If the daemon stops (the ordinary stop is enough: it ends the scan) or dies before
