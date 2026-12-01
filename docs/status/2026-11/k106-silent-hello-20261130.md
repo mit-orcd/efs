@@ -61,6 +61,13 @@ fcstor013 from `git archive` of `6ede10a1e` plus `git diff --binary 6ede10a1e <h
 | `tests/faults/efsd` | `fa7fc945280270af` | `09e1f860d10755ea` |
 | `efs-mgmt` | `2a610ad52358778a` | `86fdce9766e2461f` |
 
+**Devel moved after the runs.** Devel `928afd40d` (waves 191 to 194) is merged into the branch (`e10feb40e`); one
+conflict, in `tests/test_node_waiter_cut.py` (devel's shared harness build beside the renamed scenarios). It changes no
+line of `node_cache.c`; it does change `write.c` and server code. Rerun on `e10feb40e` (5,173 blobs, 0 differ; `efs-fuse`
+`4edacb439827a82f`): the unit list above with its 22 scenarios, the 15 mutants, and the scenarios twice more with the
+harness cache on, all pass. **Every live, forced, sanitizer and 13-mount result below is from `d639cfa26`** and was not
+rerun on the merged head.
+
 ## Environment
 
 fcstor013: 24 cores, 250 GiB, kernel 5.14.0-687.39.1.el9_8, one host; every member and mount on loopback. Three members
