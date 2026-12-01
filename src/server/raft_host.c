@@ -21759,6 +21759,9 @@ static int host_append_reserve_decide(void *user,const struct efs_txid *t,
     ctx->nrefs=ctx->images=0;
 #if EFS_FAULTS
     if(ctx->retire && decision==EFS_TXN_COMMIT && prepared==EFS_OK)host_retire_park(ctx->base.host);
+    /* K219 gate: the reservation's decide, held after its PREPAREs. */
+    if(!ctx->retire && !ctx->leading && decision==EFS_TXN_COMMIT && prepared==EFS_OK)
+        host_fault_hold_file("EFS_FAULT_RESERVE_HOLD_DECIDE_FILE");
 #endif
     if(decision==EFS_TXN_COMMIT && (prepared!=EFS_OK || ctx->leading)) {
         /* COMMIT has not been proposed. A late PREPARE refusal must take the
@@ -22011,6 +22014,10 @@ static int host_append_batch_decide(void *user,const struct efs_txid *t,
             return rc;
         }
     }
+#if EFS_FAULTS
+    /* K219 gate: a batched append transaction's decide, held after its PREPAREs. */
+    if(decision==EFS_TXN_COMMIT)host_fault_hold_file("EFS_FAULT_BATCH_HOLD_DECIDE_FILE");
+#endif
     return host_resize_decide(&c->base,t,parts,decision);
 }
 static int host_append_batch_resolve(void *user,const struct efs_txid *t,
@@ -22462,6 +22469,10 @@ int server_raft_host_lane_bootstrap(efs_ino_t ino, uint64_t gen,
             goto done;
         }
     }
+#if EFS_FAULTS
+    /* K219 gate: the lane bootstrap's decide, held after its PREPAREs. */
+    host_fault_hold_file("EFS_FAULT_LANE_HOLD_DECIDE_FILE");
+#endif
     rc = host_resize_decide(&ctx, &t, &parts, EFS_TXN_COMMIT);
     if (rc == EFS_OK)
         rc = host_resize_resolve(&ctx, &t, &parts, EFS_TXN_COMMIT);
