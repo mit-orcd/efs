@@ -8522,6 +8522,9 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         *dlen = 0;
     if (have_obs_out)
         *have_obs_out = 0;
+#if EFS_FAULTS
+    (void)u1_fault_hold("take", ino, ci); /* test-only (K225): the body is not yet copied */
+#endif
     pthread_mutex_lock(io);
     pthread_mutex_lock(mu);
     for (e = &g_dcache.e[s]; e; e = e->next) {

@@ -13,10 +13,10 @@ Mount A's PUT held (tests/faults/fullwait-client), mount B writes 4 KiB ('small'
   after-*   A's whole write is stored while its patch waits, then B writes and fsync()s, then A fsync()s: B's bytes stay
             (a 'full' B may or may not lie under A's patch; none of A's whole write may come back)
   before-*  B writes while A's whole write is not yet stored: A's fsync() is the later store and its bytes win
-  unlearned A's patch is written and its image copied while the answer to the whole write's REPORT is held; B then
+  unlearned the patched image is copied while the answer to the whole write's REPORT is held; B then
             writes the whole chunk: B's bytes stay, with or without A's patch over them
-Mount A's small write held in its PUT, B writes the whole chunk, A writes the whole chunk (held too):
-  unreported the small write's REPORT is refused while only the cache holds A's whole write: all of it is stored
+Mount A's small write held in its PUT, B writes the whole chunk, then A does, its flush held before the copy:
+  unreported the small write's record is refused while only the cache holds A's whole write: all of it is stored
 Cases by name in argv, all without one. Skipped (NOTRUN) without FUSE.
 """
 import errno, itertools, os, re, sys, tempfile, threading, time
@@ -96,19 +96,23 @@ def plain(name, a, b):
     assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
 
 
-def arm(hold, tag, phase='detached'):
+def arm(hold, tag, phase='detached', ci=0):
     fifo = work / f'{tag}.release'
     os.mkfifo(fifo)
     fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-    hold.write_text(f'{phase} 0 {fifo}\n')
+    hold.write_text(f'{phase} {ci} {fifo}\n')
     return fifo, fd
 
 
-def reached(a, held_at):
+def until(a, what, ok):
     end = time.monotonic() + 5
-    while not Path(f'{held_at[0]}.ready').exists():
-        assert time.monotonic() < end, (held_at[0].name, 'the hold was not reached', a.text()[-3000:])
+    while not ok():
+        assert time.monotonic() < end, (what, a.text()[-3000:])
         time.sleep(0.01)
+
+
+def reached(a, held_at):
+    until(a, f'{held_at[0].name}: the hold was not reached', Path(f'{held_at[0]}.ready').exists)
 
 
 def release(held_at):
@@ -128,8 +132,27 @@ def start(name, a):
     return fd, len(a.text()), []
 
 
-def syncer(fd, done):
-    t = threading.Thread(target=lambda: done.append(call(os.fsync, fd)))
+def syncer(fd, done, closing=False):
+    """fsync() in a thread; closing: close() of a second descriptor, which stores and reports the same way and, unlike
+    fsync(), does not make the kernel hold up write()s of the file."""
+    t = threading.Thread(target=lambda: done.append(call(os.close, os.dup(fd)) if closing else call(os.fsync, fd)))
+    t.start()
+    return t
+
+
+def closes(a, stop):
+    for _ in range(512):
+        if stop.is_set():
+            return
+        os.close(os.open(a.path / 'g', os.O_RDONLY))
+
+
+def reporter(a, stop):
+    """Until stop: every 4096th close() of an unchanged file REPORTs every file, waiting for no PUT."""
+    def run():
+        while not stop.is_set():
+            closes(a, stop)
+    t = threading.Thread(target=run)
     t.start()
     return t
 
@@ -150,16 +173,18 @@ def unlearned(name, a, b, hold):
     first = arm(hold, name + '-1')
     assert os.pwrite(fd, b'C' * CS, 0) == CS
     reached(a, first)
+    assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL  # no write() is taken once a REPORT of the file is out
     reply = arm(hold, name + '-reply', 'reply')
-    syncs = [syncer(fd, done)]
     release(first)
+    stop = threading.Event()
+    syncs = [reporter(a, stop)]
     reached(a, reply)  # the whole write is stored; A has not acted on the answer
     assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
     second = arm(hold, name + '-2')
-    assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
     syncs.append(syncer(fd, done))
     reached(a, second)  # the patched image is copied, before the answer is acted on
     other(name, b, 0, CS)
+    stop.set()
     release(second)
     release(reply)
     image = bytearray(b'E' * CS)
@@ -171,17 +196,14 @@ def unreported(name, a, b, hold):
     fd, mark, done = start(name, a)
     first = arm(hold, name + '-1')
     assert os.pwrite(fd, b'B' * SMALL, 0) == SMALL
-    syncs = [syncer(fd, done)]
-    reached(a, first)
+    syncs = [syncer(fd, done, closing=True)]
+    reached(a, first)  # the small write is in its PUT
     other(name, b, 0, CS)  # the small write's record will be refused
-    second = arm(hold, name + '-2')
+    second = arm(hold, name + '-2', 'take')
     assert os.pwrite(fd, b'C' * CS, 0) == CS
-    reached(a, second)  # the whole write is copied and not stored
+    reached(a, second)  # the whole write is cached; no flush has copied it
     release(first)
-    end = time.monotonic() + 5
-    while not replays(a, mark):
-        assert time.monotonic() < end, (name, 'no REPORT was replayed', a.text()[-3000:])
-        time.sleep(0.01)
+    until(a, 'no REPORT was replayed', lambda: replays(a, mark))
     release(second)
     finish(name, a, b, fd, mark, done, syncs, [bytearray(b'C' * CS)], [first, second])
 
@@ -205,12 +227,9 @@ def held(name, a, b, hold):
         second = arm(hold, name + '-2')  # whatever next stores the chunk waits here
         release(first)
         end = time.monotonic() + 5
-        k = 0
         while (b.path / name).read_bytes() != bytes(image):  # until the whole write is the stored one
             assert time.monotonic() < end, (name, 'the whole write was not stored while its patch waited')
-            for _ in range(512):  # every 4096th close() of an unchanged file REPORTs every file, waiting for no PUT
-                os.close(os.open(a.path / 'g', os.O_RDONLY))
-                k += 1
+            closes(a, threading.Event())  # every 4096th close() REPORTs every file, waiting for no PUT
         other(name, b, off, n)
         sync.start()
         reached(a, second)
