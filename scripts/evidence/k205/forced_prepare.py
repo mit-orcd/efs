@@ -30,10 +30,11 @@ same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apa
 has returned; every sample's start, errno and duration is printed. `held` is `second` with the other mount's
 descriptor opened before the stop (futimens(); an O_APPEND descriptor), so no sample waits on a name lookup. list-*: the same call with no member stopped.
 EFS_K205_LATE=follower|leader (stopped-*) releases the held request later than the resume; EFS_K205_AFTER=<regex>
-waits for a line of member 3 after the release.
+waits for a line member 3 logs after the release.
 EFS_K205_HOLD=<offset>:<byte> (stopped-utimens, stopped-append) holds another forwarded request than the first batch:
 1:41 REPORT_PUBLISH, 1:6 DECIDE, 2:7 a RESOLVE batch, 8:11 a publication PREPARE batch; the run is only that case if the
 coordinator's forward-slow or forward-any line names that command, because another request can carry the byte.
+The append cases' 1 MiB goes out as one request; EFS_K205_UNALIGNED=1 leaves the buffer as Python allocates it.
 With EFS_K205_ALL_FORWARD=1 in the environment of a traced build, `forwards` lists every command a member forwarded
 from the start of the measured call.
 
@@ -163,10 +164,16 @@ def lead(g, node, running):
 # The measured call runs in a process of its own: this one must hold no descriptor on a mount, because each child it
 # starts (efs-mgmt) closes its copy at exec, and that close waits for the very publication a hold keeps open.
 CHILD = r'''
-import errno, hashlib, json, os, sys, time
+import errno, hashlib, json, mmap, os, sys, time
 path, op, arg = sys.argv[1], sys.argv[2], sys.argv[3]
 data = op in ('write', 'append')
 body = hashlib.shake_256(arg.encode()).digest(SIZE if op == 'write' else 1 << 20) if data else b''
+# An unaligned 1 MiB buffer reaches the mount as two requests, so two appends, and another mount's record can land
+# between them (one request is the atomicity unit). The append cases write from a page-aligned one.
+if op == 'append' and not os.environ.get('EFS_K205_UNALIGNED'):
+    page = mmap.mmap(-1, len(body))
+    page.write(body)
+    body = page
 r = {}
 t = time.monotonic()
 fd = -1 if op == 'utimens' else os.open(path, os.O_WRONLY | (os.O_APPEND if op == 'append' else 0))
@@ -406,9 +413,16 @@ try:
             caught_up(TARGET)
             if late == 'leader':
                 lead(2, TARGET, (COORD, TARGET, THIRD))
+        mark = len(c.last_run(TARGET))
         release(gate_fifo)
-        if os.environ.get('EFS_K205_AFTER'):  # wait for member 3's line about the released copy
-            out['after'] = line(TARGET, os.environ['EFS_K205_AFTER'])
+        after = os.environ.get('EFS_K205_AFTER')
+        if after:  # wait for a line member 3 logs after the release, about the released copy
+            step(f'wait node {TARGET} after the release: {after}')
+            end = time.monotonic() + 30
+            while not (m := re.search(r'[^\n]*(?:' + after + r')[^\n]*', c.last_run(TARGET)[mark:])):
+                assert time.monotonic() < end, f'member {TARGET} logged no {after!r} after the release'
+                time.sleep(.02)
+            out['after'] = m.group(0)[:300]
         if SECOND:
             text, _ = sampler.communicate(timeout=90)
             assert sampler.returncode == 0, f'second mount sampler: exit {sampler.returncode}'
@@ -482,6 +496,10 @@ try:
                 found.append(f'zeros:{zeros}' if zeros else f'unknown@{at}')
                 at += zeros or len(data)
         out['appended'] = found
+        if any(str(x).startswith(('zeros', 'unknown')) for x in found):  # where each record is, and the bytes past base
+            out['record_at'] = {str(name): [data.find(rec[:64], SIZE), data.find(rec[-64:], SIZE)]
+                                for rec, name in records.items()}
+            (c.dir / 'tail.log').write_bytes(data[SIZE:])
         must = [x['n'] for x in samples if 'errno' not in x] + (['first'] if out['first'].get('fsync') == 0 else [])
         if case == 'after-abort-append':
             must.append('second')
