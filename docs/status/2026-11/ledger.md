@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K220 on a real network, gate room proposal, K176 limit](ledger/20261130-026-k220-network-gate-room.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [K219 forced, K190 plan](ledger/20261130-025-k219-forced-k190-plan.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 185 merge](ledger/20261130-024-wave-185.md): **merged into devel Nov 30 (gate `54ab8c21b`)**
 - [Wave 184 merge](ledger/20261130-023-wave-184.md): **merged into devel Nov 30 (gate `85ef89734`)**
