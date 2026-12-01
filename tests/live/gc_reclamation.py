@@ -436,6 +436,47 @@ def form_cluster():
         assert 'rc=0 ' in out and ' mask=0 ' in out,out
         print('.efs disabled by the cluster commands-policy (mask 0) PASS',flush=True)
 
+def place_single_host(seconds=5):
+    """Prove the cold cleanup topology within the former 2+3 second grace."""
+    from applied_checkpoint_replay import follower_status
+    end=time.monotonic()+seconds
+    endpoints=[f'127.0.0.1:{a.port+i}' for i in range(len(roots))]
+    transferred=False;observations=[]
+    def command(argv):
+        remaining=end-time.monotonic()
+        assert remaining>0, ('single-host leadership admission timed out',observations)
+        return subprocess.run([str(source/'efs-mgmt'),*argv],env=env,
+                              capture_output=True,text=True,timeout=remaining)
+    while time.monotonic()<end:
+        statuses=[];texts=[]
+        for endpoint in endpoints:
+            result=command(['raft-status',endpoint])
+            assert result.returncode==0, ('owned raft-status failed',endpoint,result.stdout,result.stderr)
+            texts.append(result.stdout);statuses.append(follower_status(result.stdout))
+        assert all(status['node_id']>0 for status in statuses) and len({status['node_id'] for status in statuses})==len(endpoints), 'invalid owned member IDs'
+        assert time.monotonic()<end, ('single-host leadership admission timed out',texts)
+        selected=statuses[0];row=selected['groups'][0]
+        assert row['hosted']==1 and selected['groups'][2]['hosted']==0, ('wrong single-host placement',texts)
+        observations[:]=texts
+        if row['role']=='LEADER' and not row['joint'] and not row['retired'] and row['commit']>0 and row['commit']==row['applied']:
+            assert row['leader']==selected['node_id']-1, ('leader ID basis mismatch',texts)
+            (work/'single-host-placement.json').write_text(json.dumps(dict(
+                statuses=texts,transferred=transferred,target_member=selected['node_id']),indent=2))
+            return
+        # A checked transfer is issued once, only from the actual serving
+        # leader to this caught-up voter. Later status reads prove its result.
+        if not transferred and row['role']=='FOLLOWER' and not row['joint'] and not row['retired'] and row['commit']>0 and row['commit']==row['applied']:
+            leaders=[(i,status) for i,status in enumerate(statuses)
+                     if status['groups'][0]['role']=='LEADER' and status['groups'][0]['hosted']==1]
+            if len(leaders)==1:
+                index,leader=leaders[0];current=leader['groups'][0]
+                assert current['leader']==leader['node_id']-1 and row['leader']==current['leader'], ('inconsistent leader IDs',texts)
+                assert current['voters'] & (1 << (selected['node_id']-1)), ('target is not a voter',texts)
+                result=command(['raft-step-down',endpoints[index],'0',str(selected['node_id'])])
+                assert result.returncode==0 and re.search(r'\brc=0\b',result.stdout), ('leadership transfer refused',result.stdout,result.stderr)
+                transferred=True
+    raise AssertionError(('single-host leadership admission timed out',observations))
+
 def start(prefer_single_host=False):
     # Keep the persistence fixtures' launch order. Applied replay selects and
     # admits its dual-group follower explicitly; the KV WAL target is unchanged.
@@ -491,11 +532,11 @@ def start(prefer_single_host=False):
                 with socket.create_connection(('127.0.0.1',a.port+i), timeout=.2):return True
             except OSError:return False
         wait(listening,f'node {i+1} listening',30)
-        if prefer_single_host and i==0:time.sleep(2)
     if not a.expiry:
-        # Fresh stores still need formation; preferred placement has its own
-        # election ordering, which formed/recovered readiness cannot prove.
-        if fresh or prefer_single_host:time.sleep(3)
+        # Fresh stores still need formation. Preferred cleanup placement
+        # requires a checked election result within its original grace.
+        if prefer_single_host:place_single_host()
+        elif fresh:time.sleep(3)
         else:restart_grace()
     elif not fresh:wait(serving,'restarted cluster serving',60)
 
