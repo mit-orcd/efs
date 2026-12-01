@@ -15,10 +15,10 @@ the stored bytes (zeros for the hole), the size is unchanged, and the writer's m
 pwrite() over the given-up range after that mount's fsync(). The errno does not change: write(), fsync() and close() on
 that file return EIO, also on a descriptor opened afterwards; another file on the mount is not affected.
 
-On a tree without the change every round fails at its first read() after the fsync(). Skipped (NOTRUN, exit 0) without
-FUSE.
+Round names as arguments run only those. On a tree without the change a round fails at its first read() after the
+fsync(). Skipped (NOTRUN, exit 0) without FUSE.
 """
-import errno, os, sys, tempfile
+import errno, os, shutil, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons  # noqa: E402
@@ -64,7 +64,7 @@ try:
     c.wait_members([1, 2, 3], 3)
     c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
     other = Mount(c, 2, 'other')
-    for how in ('before', 'after', 'hole'):
+    for how in sys.argv[1:] or ('before', 'after', 'hole'):
         give = work / f'{how}.giveup'
         k33_daemons.FUSE = FAULT
         try:
@@ -117,3 +117,4 @@ try:
     print('K217 read after a given-up write PASS')
 finally:
     c.stop_all()
+    shutil.rmtree(work, ignore_errors=True)
