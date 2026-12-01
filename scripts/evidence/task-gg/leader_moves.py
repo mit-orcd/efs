@@ -42,10 +42,13 @@ try:
             except OSError as e:
                 with lock: errs.append((t, n, e.errno))
 
+    pulses = [0]
+
     def pulse():
         while time.time() < end - 2:
             time.sleep(1.6)
             os.kill(c.procs[3].pid, signal.SIGSTOP); time.sleep(0.4); os.kill(c.procs[3].pid, signal.SIGCONT)
+            pulses[0] += 1
     ts = [threading.Thread(target=run, args=(i,)) for i in range(THREADS)]
     if os.environ.get('K106_PULSE') == '1':
         ts.append(threading.Thread(target=pulse))
@@ -61,7 +64,8 @@ try:
     log = m.text()
     print(f'pulse={os.environ.get("K106_PULSE", "0")} moves={moved} ops={ops[0]} ops/s={ops[0] / DUR:.1f} errors={len(errs)} {errs[:5]} '
           f'early_exits={log.count("put-early-exit")} put-window={log.count("stage=put-window")} '
-          f'down-marks={log.count("node-waiter-cut")} dial-silent={log.count("node-dial-silent")} degraded={degraded(log)}', flush=True)
+          f'down-marks={log.count("node-waiter-cut")} dial-silent={log.count("node-dial-silent")} degraded={degraded(log)} '
+          f'pulses={pulses[0]}', flush=True)
 finally:
     c.stop_all()
     if not os.environ.get('K106_KEEP'):  # set by k205b/live_over.py, which reads the logs and removes the tree

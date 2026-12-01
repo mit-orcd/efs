@@ -107,13 +107,14 @@ try:
     after = listen_drops()
     time.sleep(TAIL)
     stopping.set()
-    [t.join(timeout=120) for t in ts]
+    deadline = time.time() + 90
+    [t.join(timeout=max(0, deadline - time.time())) for t in ts]
     stuck = sum(t.is_alive() for t in ts)
 
     print(f'mounts={MOUNTS} hold={HOLD}s transport={env["EFS_TRANSPORT"]} full_after={full and round(full)}s '
           f'ListenOverflows/Drops +{after[0] - before[0]}/+{after[1] - before[1]} (host-wide) stuck_threads={stuck}')
-    spans = [('0-60 s', 0, 60)] + ([('60 s to full', 60, full), ('full to resume', max(full, 60), HOLD)] if full else
-                                   [('60 s to resume', 60, HOLD)])
+    cuts = sorted({0, min(60, HOLD), min(full or HOLD, HOLD), HOLD})
+    spans = [(f'+{a:.0f}..{b:.0f} s' + (' queue full' if full and a >= full else ''), a, b) for a, b in zip(cuts, cuts[1:])]
     for name, a, b in spans:
         who = collections.Counter(p for t, p in attempts if a <= t < b)
         print(f'attempts [{name}, {b - a:.0f} s]: ' + ' '.join(
