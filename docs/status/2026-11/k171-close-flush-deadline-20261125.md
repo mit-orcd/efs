@@ -4753,3 +4753,41 @@ python3 scripts/evidence/k171/killed_holder.py $PWD 5 45                        
 The control removes the line `efs_fuse_plock_flush(ino, fi); /* K226: a killed ...` from `src/client/efs_fuse/ll_run.c`. The other commands are section 50's.
 
 Logs, outside Git, on the coordinator's Mac: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-merged/` (`SHA256SUMS` `5af0c2121e6cba50`): the `xorinox` run logs, the gate summaries and timings and the solo runs of `intel2`, the Mac checks, and the scripts that drove them. My trees on both hosts are deleted (`PRUNED.txt` lists what went).
+
+## 52. Step 3: a killed holder's flush behind no longer lets the flock go; 64 waiting writers (Dec 1)
+
+**Verdict: item 1 PASS for `flock()` (red to green, mounted); the plain `open()` window stays OPEN. Item 2 FAIL against devel in one cell (NOT fixed here).**
+Tested source: `eded1ef5e` code (`efs-fuse` sha256 prefix `7dabfd0dc13a647e`; head before the fix `2b254ce1553041c1`; devel `e6d3a2457` `85f33ffe0da06cd1`), host `xorinox`, 3 daemons, two mounts, TCP, buffered.
+
+### Item 1: POSIX terms
+A writes 98,304 bytes with `write()` (all returned), holds `flock(LOCK_EX)`, gets `SIGKILL`; `waitpid()` returns. B on the other mount takes the flock, `pwrite()`s `B`, `close()` returns 0. Before the fix the early reply to A's `FLUSH` let the kernel send `RELEASE`, which released the flock and the lease `CLOSE` while A's flush behind was still running; A's older bytes were then published over B's: both mounts read A's bytes (B bytes 0 of 98,304; no errno). POSIX: B's writes come after A's, B wins. The members' ordering does **not** refuse A's late store (shown by that red run).
+Fix: `efs_fuse_flush_behind_ino()` (`write.c`); `efs_open_release_pending_run` answers `EFS_ERR_BUSY` while the inode is in `g_behind`, the owed flock `UN` waits behind the same test (`open_wait_barrier`), the existing 100 ms retained-release worker closes the lease and releases the flock when the flush has ended. No new timer.
+
+| Case (xorinox) | A gone | B gets flock | B bytes read, both mounts |
+|---|---|---|---|
+| devel, flock / open | 20.01 to 20.07 s | 20.02 to 20.04 s | 98,304 / 98,304 |
+| head before fix, flock / open | 0.00 s | 0.02 s | **0** |
+| fixed head, flock | 0.00 s | 20.07 to 20.11 s | 98,304 |
+| fixed head, plain `open()` (no lock) | 0.00 s | none needed | **0 (still red)** |
+| `tests/test_k171_exit_overwrite.py` 3 rounds x 8 files, unfixed / fixed | | 0.02 to 0.04 / 20.07 to 20.21 s | 48 of 48 wrong / 0 of 48 |
+
+**Limit (open):** a second mount that only `open()`s and writes is not gated by A's lease or flock, so nothing on the client of A can hold it. Closing it needs the early reply given up for dirty data, or a server hold of a foreign `OPEN`/write while another session's lease has a flush behind. Same-mount reopen of the file waits (retried until its deadline) while the flush behind runs. Dirty bytes of a dead process whose flush behind failed also stay dirty and may be published later over newer data (pre-existing; the retry piece).
+
+### Item 2: 64 writers waiting for cache room, one process calling `stat()` and `open()`+`read()` on another file
+64 writers, PUT 8 s, 32 MiB cache, 32 FUSE workers (idle 8).
+
+| Build | Longest `stat()` | Longest `open()`+`read()` | Writers |
+|---|---|---|---|
+| devel, 60 s window | 60.00 s | (1 probe) | 5 of 64 finished, rest `EAGAIN`; longest write 68.1 s |
+| devel, 30 s window | 59.96 s | | same |
+| head, 60 s window | 0.00 s | **106.51 s** | 64 of 64 completed; longest write 98.4 s |
+
+The head is worse than devel here (106.5 s against about 60 s; one probe each, not a series). Cause: waiting `write()` calls hold their FUSE worker as long as the cluster progresses; only the flush behind is capped.
+Fix directions, sized: a fixed share of workers kept out of the pool does **not** work alone: an over-limit writer is already on a worker and must wait somewhere, so it either fails (a new `EAGAIN`) or still holds a worker. Parking the request (`ll_write*` returns without replying, copies the up to 128 KiB payload, an executor outside the worker pool retries admission in order and replies; `fi`/handle lifetime and the buffer accounting move with it) is the only one that frees workers, and is the larger change (write path, `ll_run.c`, unit and mounted tests). Not built.
+
+### Not changed, to name
+- A waiter renewed by replay PUT acknowledgements is bounded (one renewal per cached body plus one per commit; section 51).
+- The lookup memo stays off mount-wide for the whole of a flush behind or a long `write()`; scoping it to the inode is a follow-up.
+- Foreign pid namespace: the early path trusts `/proc/<pid>` for the FUSE request pid; the mount can compare `readlink /proc/self/ns/pid` with the namespace of the mount process and, when `/proc/<pid>` is absent or `NSpid` shows nested pids, refuse the early path. Not built.
+
+Reproduce: `python3 tests/test_k171_exit_overwrite.py` (needs `make efsd efs-fuse tests/faults/efsd`); `scripts/evidence/k171/killed_overwrite.py <tree> flock|open`, `scripts/evidence/k171/parked_workers.py <tree>`. Raw logs stay on xorinox `~/efs-k171/log` until collected; NOTRUN: gate hosts, sanitizers on the new code, `make test` on this head.
