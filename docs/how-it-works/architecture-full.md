@@ -1659,7 +1659,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| Windows permission, guard and REPORT corrections | 3fd scoped Linux 42 PASS; Windows 31 supported PASS/2 ACL NOTRUN, CLOSED. 0da Linux 973 PASS/1 inventory FAIL/1 hardware NOTRUN; 7 ASan PASS. Merged f1d2ead; bounded scratch cleanup complete, evidence retained. Historical gaps/K217 OPEN. | [Integration and gate boundary](../status/2026-11/windows-final-corrections-20261130.md) |
+| Timing and deferred-close follow-up | Scoped PASS on 347d45400, including wave 185: 986 native, 8 live, 113 ASan/UBSan, 100 TSan and 4 hardware RDMA gates. Original failures, limits and release-wide open gates retained; task cleanup complete. | [Combined qualification](../testing/test-gates-20261130.md), [retirement diagnosis](../status/2026-11/native-retire-efficiency-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](../status/2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](../status/k/K174.md) |
 | Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist: dated task history and K register](../status/alpha-1.0-2plus1-checklist.md) |
@@ -1671,8 +1671,10 @@ K register, catalog and ledgers above retain the other efforts.
 | W123 crash recovery | Not accepted; dated runtime/performance evidence is not a current process inventory. Standalone ports do not accept the feature. | [W123 state](../status/w123-current.md) |
 
 Completed scoped work remains routed through the [work queue](#appendix-2--work-queue--ordered-items-and-source-findings),
-including [W173 qualification and cleanup](../evidence/2026-11-29-efficiency-fixes4.md).
-Its source-specific failures and remaining broader gates remain in that record.
+including [W173 qualification and cleanup](../evidence/2026-11-29-efficiency-fixes4.md)
+and [Windows permission, guard and REPORT corrections](../status/2026-11/windows-final-corrections-20261130.md).
+Their source-specific failures and remaining broader gates remain in those records;
+the Windows report retains historical gaps and K217 OPEN.
 
 ### Maintaining this index
 
@@ -12176,10 +12178,11 @@ path already makes idempotent (a committed record skips, a W77 unit joins
 its deterministic transaction). A duplicate that reaches a host while the
 first attempt still runs there joins it instead of running beside it.
 
-**A publication id that was aborted (K211).** A staged publication that every
-stage of the first set accepted can still be refused, or found decided ABORT
-(another mount's transaction on the same inode row, or recovery). Once that
-ABORT is recorded, no resend of the id can succeed and nothing of the set
+**A publication id that was aborted (K211).** In a REPORT whose records all
+publish in staged sets, the first set can be refused (another mount's
+transaction on a row of the set, whether this member or the other group's leader
+refused the PREPARE), or found decided ABORT (the finisher or recovery). Once
+that ABORT is recorded, no resend of the id can succeed and nothing of the set
 applied or will, so the REPORT answers "aborted"
 (`EFS_INODE_RPC_REPORT_ABORTED`) instead of BUSY or STALE. The mount sends the
 same records under a new id, inside the flush budget, after a pause that grows

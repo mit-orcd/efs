@@ -336,10 +336,11 @@ path already makes idempotent (a committed record skips, a W77 unit joins
 its deterministic transaction). A duplicate that reaches a host while the
 first attempt still runs there joins it instead of running beside it.
 
-**A publication id that was aborted (K211).** A staged publication that every
-stage of the first set accepted can still be refused, or found decided ABORT
-(another mount's transaction on the same inode row, or recovery). Once that
-ABORT is recorded, no resend of the id can succeed and nothing of the set
+**A publication id that was aborted (K211).** In a REPORT whose records all
+publish in staged sets, the first set can be refused (another mount's
+transaction on a row of the set, whether this member or the other group's leader
+refused the PREPARE), or found decided ABORT (the finisher or recovery). Once
+that ABORT is recorded, no resend of the id can succeed and nothing of the set
 applied or will, so the REPORT answers "aborted"
 (`EFS_INODE_RPC_REPORT_ABORTED`) instead of BUSY or STALE. The mount sends the
 same records under a new id, inside the flush budget, after a pause that grows

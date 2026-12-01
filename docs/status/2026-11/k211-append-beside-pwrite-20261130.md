@@ -667,7 +667,8 @@ Evidence: the same directory (`c1-logs.tar.gz`, `merged-logs.tar.gz`; `m4.sh` an
 `SHA256SUMS` sha256
 `77f420bd00dedb668715a86e77ff40b08af18a069c05ca7ce2d6058c790c38cf`.
 Reproduce: `bash m4.sh TREE units`, then `bash m4.sh TREE mounted control`; for the merged head `bash m7.sh TREE units`,
-then `bash m7.sh TREE mounted tests`.
+then `bash m7.sh TREE mounted tests`. `m7.sh` is committed with piece 2 as
+[`piece2_tests.sh`](../../../scripts/evidence/k211/piece2_tests.sh).
 
 ## Piece 2: built
 
@@ -769,11 +770,74 @@ On `eb64b6fb9`:
 **K129 cell**, unchanged on both trees: `just` 3 of 3, B's `fsync()` and `close()` -1 `EIO` after 30.0 s; `append` 3 of
 3, `write()` -1 `EIO` after 25.84 to 25.87 s, `fsync()` and `close()` 0; A's synced records present, final size 1048576.
 
+### A refusal from the other group's leader
+
+**Piece 2 as first built answered a refusal that came from the other metadata group's leader with plain `EBUSY`, so the
+mount sent the dead id again and again; one `past` run's `fsync()` returned 0 only after 17.1 s, and with the leaders
+placed apart another's after 28.4 s, 1.6 s short of the 30 s at which such a call fails. Fixed in `72c649287`; after
+it, no resend met its own abort in any run below, and no call took 15 s.** In POSIX terms: mount A's `fsync()` of a
+`pwrite()` past the end, beside mount B's `O_APPEND` `write()`s, every member up, members 1 and 3 each leading one
+metadata group.
+
+How it showed, on `5bc774a06` (`eb64b6fb9` with the evidence line of `limit_a.py` and devel `d60ecf587`; `efsd`
+`3060026ebeedd0b4`, `efs-fuse` `b4dcca0aadae4434`): units 245 and the 20 mounted ones, mounted 27 of 27
+(`report_stepdown` 71 s), `below` and `beside` 5 of 5 with no failed or slow call, `past` 4 of 5, limit (a)'s 11 runs
+with no errno and the K129 cell unchanged. In the fifth `past` run, file
+`f1`'s `fsync()` took 17.1 s (the run stops there, so that file's content was not compared). The leader answered four
+ids `EBUSY` 2, 7, 11 and 8 times each before answering "aborted": the later sends were refused again, or their
+`PREPARE`s passed and the `COMMIT` met the id's own recorded `ABORT`.
+
+Cause: a `PREPARE` forwarded to the other group's leader and refused comes back as the submit's result, not as an apply
+verdict. `host_pub_unit_commit` recorded the `ABORT` and answered "aborted" only for the apply verdict. In the limit
+runs of that head, `(finisher abort)` lines occurred in all 8 runs where two members led the groups (an id answered
+`EBUSY` up to 8 to 13 times, once in the run with a pause) and in none of the 3 where one member led both (at most
+twice). The condition predates the devel merge. The 19.6 s
+trace of `7cb6947a4` had one leader for both groups and none of this: that was [the pause](#piece-2-built), fixed
+separately. The shrink series above had one leader for both groups too.
+
+Unit: `test_k32_entry_count.py`, a refusal that comes back as the submit's result: "aborted" with the `ABORT` recorded;
+plain `EBUSY` beside a record outside the sets or with the `ABORT` unrecorded; a lost compare unchanged. Red on
+`2ddbc0fab` (the cases without the fix), green on `72c649287`; both one-line mutants of the condition fail it.
+
+Before and after, `2ddbc0fab` and `72c649287`, leaders placed (member 1 group 0, member 3 group 2), both with the log
+lines of [`unit_answer_hooks.py`](../../../scripts/evidence/k211/unit_answer_hooks.py) and
+[`report_ids_hooks.py`](../../../scripts/evidence/k211/report_ids_hooks.py), runs alternating, intel2 as above; `efsd`
+`f9f068770b46b511` and `e1e1f4b200c34111`, `efs-fuse` `9f86e40008c1df2f` and `142ff41515b00603`. Per run:
+
+| | Before | After |
+|---|---|---|
+| `past`, 5 runs: calls of 15 s or more; failed calls | 1 (`fsync()` 28.4 s); 0 | 0; 0 |
+| `past`: writer `fsync()` | 48, 32, 56, 40, 40 | 112, 104, 104, 72, 80 |
+| `past`: appender `write()` | 817, 776, 963, 1056, 790 | 678, 677, 674, 755, 663 |
+| `past`: most sends of one id answered `EBUSY`; `(finisher abort)` lines | 11 to 13; 37 to 57 | 1; 0 |
+| `two`, 3 runs: writers' `fsync()` | 249, 202, 204 | 274, 402, 443 |
+| `two`: longest writer `fsync()` ms | 6103, 9897, 6797 | 11736, 5049, 4242 |
+| `two`: appender `write()`; its longest ms | 672, 718, 716; 611, 941, 1517 | 714, 642, 621; 328, 737, 681 |
+| `four`, 3 runs: writers' `fsync()` | 420, 293, 170 | 662, 736, 567 |
+| `four`: longest writer `fsync()` ms | 3878, 7153, 12623 | 4748, 4303, 5236 |
+| `four`: appender `write()`; its longest ms | 600, 678, 747; 711, 632, 236 | 578, 542, 613; 1621, 1500, 1098 |
+| shrinks, 4 runs of 120 s together: `fsync()` 0; `ftruncate()` 0 | 13,291; 882 | 13,328; 859 |
+| shrinks: sends refused at the unit `EBUSY`; answered "aborted" | 178; 85 | 106; 98 |
+| shrinks: `(finisher abort)` lines | 85 | 0 |
+| shrinks: `fsync()` p99 ms, per run range; longest | 1061 to 1256; 1795 | 1020 to 1183; 1743 |
+
+- No run on either tree had a `write()`, `fsync()` or `ftruncate()` errno, a lost or doubled record, a wrong block or a
+  `report-no-progress` line.
+- **The writer gains and the appender gives up some:** `past` appends fell about a fifth and limit (a)'s about 10 %, and
+  `four`'s longest `write()` rose to 1.1 to 1.6 s. Nothing queues either side.
+- A writer's `fsync()` beside an appender that never pauses still takes seconds (11.7 s here): every send must find the
+  row free. That is contention, not this defect, and no bound is claimed.
+- **Aborted answers in one `REPORT`** (limit (a), writers' mounts): at most 25, on `5bc774a06` in a `sync` run whose one
+  leader led both groups, in an `fsync()` of 18.1 s; at most 17 on `72c649287`. The pause tops at 800 ms, so the 30 s
+  end is reached near 40 refusals in a row.
+
 ### Beside another mount's shrinks (K208)
 
 **Without piece 2, 153 resends of a refused publication lost to its own earlier abort and were answered `STALE`; with
 it, none. The `fsync()` `EIO` that K204's session traced to two such rounds occurred on neither tree, so the errno
-result is not measured.** In POSIX terms: mount A `pwrite()`s 1 MiB and `fsync()`s on 16 files while mount B
+result is not measured.** Measured with one member leading both metadata groups; with the groups led apart, see
+[above](#a-refusal-from-the-other-groups-leader): resends still met their own abort, answered "aborted" and not `STALE`,
+until `72c649287`. In POSIX terms: mount A `pwrite()`s 1 MiB and `fsync()`s on 16 files while mount B
 `ftruncate()`s them from the far end every 0.3 s: the [K204 workload](k204-shrink-ebusy-ab-20261130.md) with member 1
 leading both metadata groups ([its batched-retire runs](k204-retire-batch-20261130.md#fsync-eio-beside-the-shrinks)). 6
 runs of 120 s a tree, one of each side by side, port ranges swapped each pair; counts and latency rule fixed before the
@@ -840,7 +904,7 @@ The fix keeps the publication's highest size claim in its pin. Question: can a r
 claim, and what does the application get then? **No attempt without the injected change carried one, and when one was
 injected the application's `fsync()` returned 0** (5 of 5), with the bytes exact and no new `errno`.
 
-Code `d74b54f6e` (since rebased to `a5b68857c`; branch `claude/k211-reserve`, not merged) with the log lines of
+Code `d74b54f6e` (since rebased to `a5b68857c`, now on devel) with the log lines of
 `scripts/evidence/k211/resend_hooks.py`; driver `resend_claim.py`; intel2, 6.12.0-211.67.1.el10_2, TCP, loopback.
 `tests/faults/efsd` `ee92620d5265ebe8`, `efs-fuse` `785f971a63e0369b`, `tests/faults/fullwait-client`
 `e8053307c2089099`.
