@@ -14,7 +14,7 @@ on rewriting the same blocks until B has finished; thread B starts after A's 8th
 A calls fsync(fd), fstat(fd), reads every block back through the descriptor and calls close(); the checks follow.
 POSIX expects: every write() returns 1024, fsync 0, st_size 65536, every block reads back as written, close 0, B's calls
 return 0, and the name holds B's last file. Anything else is recorded with the call and the errno.
-EFS_EVIDENCE_PORTS=lo-hi limits the ports (shared hosts); stores are deleted with EFS_RUN_RM. Linux x86_64, FUSE. Python 3.9.
+EFS_EVIDENCE_PORTS=lo-hi is required; stores are deleted with EFS_RUN_RM. Linux x86_64, FUSE. Python 3.9.
 """
 import collections, errno, json, os, re, sys, threading, time
 from pathlib import Path
@@ -128,7 +128,7 @@ def one_round(a_dir, b_dir, variant, n):
 
 
 def main():
-    assert sys.argv[1] == 'run'  # EFS_EVIDENCE_PORTS=lo-hi keeps the ports in a range (k33_daemons); unset: any free port
+    assert sys.argv[1] == 'run' and 'EFS_EVIDENCE_PORTS' in os.environ
     where, out, variant, layout, rounds = Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sys.argv[4], sys.argv[5], int(sys.argv[6])
     assert variant in ('rename', 'unlink', 'link') and layout in ('one', 'two')
     for sub in ('tests', 'scripts/evidence/two-restart'):

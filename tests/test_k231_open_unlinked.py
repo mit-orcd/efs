@@ -139,9 +139,13 @@ def cases():
 def hardlink_driver():
     # the witness driver (scripts/evidence/k231/rename_open.py): the victim has a second link, thread A writes 64 blocks
     # through that link while thread B renames over the first name 100 times; fsync 0, st_size 65536, exact read-back
+    # the driver needs a port range: the caller's, else 100 ports above a free one the kernel picks
+    # shortcut: two tests may pick overlapping ranges; the driver skips a port in use, so only a race remains
+    base = min(k.free_port(), 65435)
+    ports = os.environ.get('EFS_EVIDENCE_PORTS', '%d-%d' % (base, base + 99))
     out = Path(tempfile.mkdtemp(prefix='efs-k231d-', dir=os.environ.get('TMPDIR'))) / 'out'
     r = subprocess.run([sys.executable, str(root / 'scripts/evidence/k231/rename_open.py'), 'run', str(root), str(out), 'link', 'one', '1'],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, env=dict(os.environ, EFS_EVIDENCE_PORTS=ports))
     print(r.stdout[-600:], r.stderr[-600:])
     if 'FUSE unavailable' in r.stderr:
         print('NOTRUN: needs FUSE')
