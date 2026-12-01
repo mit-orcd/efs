@@ -129,10 +129,14 @@ O=/tmp/efs-gate-k109rep K109_DRIVER=k109_dbg.py K109_CASE='--sigstop --runs 1 --
 "A sender dialing": one thread with both `host_sender` and `efs_conn_declare` on its stack. A sampled orderly stop
 (read at 5 s): that thread in `recv`, the teardown thread joining in `server_raft_host_stop`.
 
-Taking a sample stops the process for a moment, the `recv` with its receive timeout returns `EINTR`, `efs_recv_all`
-retries it, and the 30 s start again. So the orderly stop ends later by the time of the sample (35.4 s, 40.4 s at 5,
+By reading of `efs_recv_all` (the timings fit): taking a sample stops the process for a moment, the `recv` with its
+receive timeout returns `EINTR`, the retry starts the 30 s again. So the orderly stop ends later by the time of the sample (35.4 s, 40.4 s at 5,
 45.3 s at 10): its length is set by that one `recv`. About 30 s of every orderly `--sigstop` stop is this wait; the
 rest holds the 5 s parked exit record. The forced counts of sampled series are not comparable with unsampled ones.
+
+In the command's series (no earlier sample) a dial still open 42 s after the SIGTERM cannot be one that began before it,
+which would have ended by 30 s: by timing, a sender starts a dial after the stop was asked. A fix has to refuse new
+dials as well as cut the one in flight.
 
 The gates' own runs of `tests/test_k109_stalled_member_unmount.py`, waves 183 to 202 (`timings.tsv`, `tsan.log`,
 `asan.log` under ORCD `~/efs-artifacts/merge-wave*`):
@@ -144,8 +148,9 @@ The gates' own runs of `tests/test_k109_stalled_member_unmount.py`, waves 183 to
 | ASan, node9901 | 20 | 0 | 79 / 80 / 82 | none |
 
 No run failed or stood out in time. That each of them holds the 30 s wait is inferred from the series above; the gates
-keep no stop times for a passing run, and no stack was taken there. A lower forced rate in the gates (one run at a time
-among other tests) is not immunity. Raw: ORCD `~/efs-artifacts/k109-repro-20261201/` (`SHA256SUMS`).
+keep no stop times for a passing run, and no stack was taken there. Why the gates show a lower forced rate is not
+known: every forced stop above was on fcstor007 inside a namespace, and the command was not tried outside one or on
+another host. 0 of 77 is not immunity. Raw: ORCD `~/efs-artifacts/k109-repro-20261201/` (`SHA256SUMS`).
 
 ## Reproduce
 
