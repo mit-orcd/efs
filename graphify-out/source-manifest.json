@@ -1092,6 +1092,7 @@
     "scripts/evidence/task-v/task_v_ssh.sh": 1,
     "scripts/evidence/test-efficiency/check_preferred_leader.py": 5,
     "scripts/evidence/test-efficiency/kv_mem_batch_mutants.py": 1,
+    "scripts/evidence/test-efficiency/measure_harness.py": 6,
     "scripts/evidence/test-efficiency/run_gates.py": 3,
     "scripts/evidence/throughput-decay/flush_control.py": 6,
     "scripts/evidence/throughput-decay/host_capture.py": 1,
@@ -3616,7 +3617,7 @@
     "scripts/evidence/k48/k48_attribution_loop.sh": "460c884f2c57ca9f837c9a1f8934f141502ca5c2383fd60cc5ed367a19165034",
     "scripts/evidence/k48/k48_store_scan.c": "201dbabc28d66b2929db93f5665a3dae92c5e0f66ab827d40552f4797db8af8d",
     "scripts/evidence/k88/bench_chunk_hints.py": "4d104a2d3a4e8ccb6a131b88553ef257c1f968e94868978c7a5d890fcdcebb44",
-    "scripts/evidence/k99/k99_tsan_reps.sh": "599c5c5177583b61b9d19e337db7c217432e2d676e284e7fb1e932c3bc1d694a",
+    "scripts/evidence/k99/k99_tsan_reps.sh": "b1c1bf3ddf6b1e906c45f5b7ee4b7fb6e6a0cc69f656449ce822bb6ffe4ffd8b",
     "scripts/evidence/measurement/analyze_counter_profile.py": "59d5d426638755cbcafae0cfc90e5c61051b561d1465dbf391caaec75027b42b",
     "scripts/evidence/measurement/bench_published_par.sh": "50c6b24a5f1ced3c6c76dc345302b5adb6f3c85cb501f3f50ded0e7d37fc9255",
     "scripts/evidence/measurement/measure_cohort_durability.sh": "212237c2321fff00728174db8268d1fd3dfba4594abbfc1de9005ccb18fede78",
@@ -3890,6 +3891,7 @@
     "scripts/evidence/task-v/task_v_ssh.sh": "dde14748b6a98a57eeb5afd9347145691580ecf606c1202667c48da4fe6fa63d",
     "scripts/evidence/test-efficiency/check_preferred_leader.py": "8331c9a781f16b1bdbe233435f569e61e86cb74cbb76b8624b685e8be864ed68",
     "scripts/evidence/test-efficiency/kv_mem_batch_mutants.py": "eb04f1f405e669ccadfd5fedf59a28fdb71dddfcd7f2a8b46fc6d234c9eaace7",
+    "scripts/evidence/test-efficiency/measure_harness.py": "77d7a8d817e5f7a08ce6a37e4655f06b385e424a01f216fb04e8cce8e0442d2b",
     "scripts/evidence/test-efficiency/run_gates.py": "08667739c622ac0314e18e559dd1e1f01ffb89529179f0d1c55532719854ee28",
     "scripts/evidence/throughput-decay/flush_control.py": "7ef188732d21c9d6f415b39d739cac94797090457517c5e9b8431dc99930f112",
     "scripts/evidence/throughput-decay/host_capture.py": "aaabac24d0a88568099ca5288522ad579e823692bf8ec94959218ad5100e8b0d",
@@ -5563,10 +5565,10 @@
   },
   "input_tokens": 0,
   "omitted_unresolved_edges": {
-    "calls": 4440
+    "calls": 4450
   },
   "output_tokens": 0,
   "schema": 1,
   "self_call_edges": 0,
-  "source_commit": "02e7d45762326730ece46b5a85deda2dceb9b4c2"
+  "source_commit": "1142e92d2f716c78aa4e167c2415ef657a7b488b"
 }
