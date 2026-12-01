@@ -309,12 +309,15 @@ int main(void){
   * learned that way. Sends at 1000, 1401, 1802 and 2203 of an end at 2500. */
  reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;waited_ms=1000;deadline=caller_deadline=2500;
  assert(run()==EFS_ERR_IO && sends==4 && resolves==1);
- /* In a scope the lookup gets the caller's deadline as it is, here none: it
-  * bounds itself (test_w155_report_resolve.py, cases M and N) ... */
+ /* In a scope the lookup gets no wait of its own: it ends where the run's does, B after the start. Sends that
+  * used all of B leave it nothing ... */
  reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;assert(run_scoped(0)==EFS_ERR_IO);
- assert(resolves==1 && resolve_at>1000 && !resolve_deadline);
- /* ... inside the caller's deadline. */
- reset(3,1);send_ms=400;assert(run_scoped(4000)==EFS_OK && resolves==1 && resolve_deadline==4000);
+ assert(resolves==1 && resolve_deadline==began+1000 && resolve_at>=resolve_deadline);
+ /* ... one that failed early leaves it the rest, under a caller's deadline far past it ... */
+ reset(4,1);send_ms=100;assert(run_scoped(60000)==EFS_ERR_IO);
+ assert(resolves==1 && resolve_at<began+500 && resolve_deadline==began+1000);
+ /* ... and a nearer deadline of the caller clips it. */
+ reset(4,1);send_ms=100;assert(run_scoped(1700)==EFS_ERR_IO && resolves==1 && resolve_deadline==1700);
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */
  reset(6,2);send_ms=400;land=1;resolve_rc=EFS_ERR_STALE;assert(run_scoped(0)==EFS_ERR_STALE);
  assert(resolves==1 && replays==1 && own_wait.seen_ms==landed_at && landed_at);

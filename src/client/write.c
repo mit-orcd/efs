@@ -3687,11 +3687,14 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         int sent_rc = rc;
         /* Resolution may outlive the 8 s send phase, as before, but every
          * lookup/rebuild shares the caller's original completion deadline.
-         * In a wait scope that is the caller's end: the lookup bounds itself
-         * and the rebuild follows the scope. */
-        efs_client_rpc_set_deadline_ms(completion_deadline);
+         * In a wait scope the lookup gets what is left of this run's wait, no
+         * second one (K171, waits in series): nothing after a send that had no
+         * answer for B, nearly all of B after one that failed early. The
+         * rebuild follows the scope. */
+        efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
+        efs_client_rpc_set_deadline_ms(completion_deadline);
         /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
         if (rc == EFS_ERR_REPORT_ABORTED)
             rc = EFS_ERR_STALE;

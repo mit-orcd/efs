@@ -206,6 +206,9 @@ MUTANTS = {
     'K171: step 3: admission: an acknowledged PUT renews the queue': (
         'src/client/write.c', '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    dcache_snapshot_done(',
         '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    if (job->rc == EFS_OK)\n        efs_buf_pressure_returned();\n    dcache_snapshot_done(', MEMORY),
+    'K171: step 3: series: the receipt lookup gets a wait of its own': (
+        'src/client/write.c', 'efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);',
+        'efs_client_rpc_set_deadline_ms(completion_deadline);', LOOP),
     'K171: step 3: admission: a commit that returns a body renews nobody': (
         'src/client/write.c', '    if (returned)\n        efs_buf_pressure_returned();\n    else if (hit)', '    if (hit)', MEMORY),
     'K171: step 3: admission: a commit that returns no body renews the queue': (
