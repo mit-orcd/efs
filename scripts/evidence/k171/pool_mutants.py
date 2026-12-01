@@ -640,7 +640,7 @@ MUTANTS.update({
     'step 3: a scoped reservation keeps the count of 400': (
         APPEND, 'attempt < 400 || efs_wait_current(); attempt++', 'attempt < 400; attempt++', RESERVE),
     'step 3: a reservation without a scope has no count': (
-        APPEND, 'attempt < 400 || efs_wait_current(); attempt++', ';attempt++', RESERVE),
+        APPEND, 'attempt < 400 || efs_wait_current(); attempt++', 'attempt < 400 || efs_wait_current() || 1; attempt++', RESERVE),
     'step 3: a long replay round buys one more REPORT': (
         PUT, '(applied ? own_wait_expired(applied)', '(applied ? !(rounds == 1 && t_replay_ms >= 1000) && own_wait_expired(applied)', LOOP),
     'step 3: a recovery run gets a REPORT after its wait': (
