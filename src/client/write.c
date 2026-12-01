@@ -2982,26 +2982,46 @@ static __thread int t_report_idx;
  * The index mutex still protects shared table/slab allocation; the global
  * client mutex retains eviction and whole-snapshot exclusion. No RPC runs
  * under these guards. Whole-set snapshots retain their original coverage and
- * take the index mutex too: every reader of the table holds it (K224). */
+ * take the index mutex for each table read (report_get_chunk, report_get_inode):
+ * held across the set it made every cached read() wait for the whole snapshot
+ * (K224: 4 to 7 ms at 1,000 and 1,300 files). */
 static void report_snapshot_lock(efs_ino_t ino)
 {
-    if (!ino) {
-        efs_client_table_lock();
-    } else {
-        pthread_mutex_lock(&g_client.lock);
-        efs_client_lock_dir(ino);
-    }
+    if (!ino) { efs_client_table_lock(); return; }
+    pthread_mutex_lock(&g_client.lock);
+    efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
     t_report_idx = 1;
 }
 
 static void report_snapshot_unlock(efs_ino_t ino)
 {
+    if (!ino) { efs_client_table_unlock(); return; }
     t_report_idx = 0;
     pthread_mutex_unlock(&g_client.idx_mu);
-    if (!ino) { efs_client_table_unlock(); return; }
     efs_client_unlock_dir(ino);
     pthread_mutex_unlock(&g_client.lock);
+}
+
+/* K224: one table read inside a snapshot; only_ino 0 is the whole set, which does not hold idx_mu by itself. */
+static int report_get_chunk(efs_ino_t only_ino, efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce)
+{
+    if (!only_ino)
+        pthread_mutex_lock(&g_client.idx_mu);
+    int rc = efs_export_get_chunk(&g_client.export, ino, ci, ce);
+    if (!only_ino)
+        pthread_mutex_unlock(&g_client.idx_mu);
+    return rc;
+}
+
+static int report_get_inode(efs_ino_t only_ino, efs_ino_t ino, struct efs_inode *inode)
+{
+    if (!only_ino)
+        pthread_mutex_lock(&g_client.idx_mu);
+    int rc = efs_export_get_inode(&g_client.export, ino, inode);
+    if (!only_ino)
+        pthread_mutex_unlock(&g_client.idx_mu);
+    return rc;
 }
 
 /* K38 bound: what one REPORT sent in its last STALE rounds. `stale` counts
@@ -3261,8 +3281,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             continue;
         if (only_ino && ds.chunk_inos[i] != only_ino)
             continue;
-        if (efs_export_get_chunk(&g_client.export, ds.chunk_inos[i],
-                                 ds.chunk_idxs[i], &ce) != 0) {
+        if (report_get_chunk(only_ino, ds.chunk_inos[i], ds.chunk_idxs[i], &ce) != 0) {
             /* truncated away before the report; skip */
             putid_drop(ds.chunk_inos[i], ds.chunk_idxs[i], 0);
             continue;
@@ -3311,7 +3330,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         if (only_ino && ds.ino_keys[i] != only_ino)
             continue;
         struct efs_inode inode;
-        if (efs_export_get_inode(&g_client.export, ds.ino_keys[i], &inode) != 0)
+        if (report_get_inode(only_ino, ds.ino_keys[i], &inode) != 0)
             continue; /* unlinked before the report; skip */
         irecs[in].ino = ds.ino_keys[i];
         icap[in] = inode.size;
@@ -3337,7 +3356,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 break;
         if (k < in)
             continue;
-        if (efs_export_get_inode(&g_client.export, cino, &inode) != 0) {
+        if (report_get_inode(only_ino, cino, &inode) != 0) {
             /* Staged row unavailable: the shard tab may not be instantiated
              * (transient), or the inode was unlinked mid-report. Defer the
              * decision to the repair pass below the snapshot unlock. */
@@ -3569,8 +3588,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     continue;
                 if (only_ino && ds.chunk_inos[i] != only_ino)
                     continue;
-                if (efs_export_get_chunk(&g_client.export, ds.chunk_inos[i],
-                                         ds.chunk_idxs[i], &ce) != 0) {
+                if (report_get_chunk(only_ino, ds.chunk_inos[i], ds.chunk_idxs[i], &ce) != 0) {
                     putid_drop(ds.chunk_inos[i], ds.chunk_idxs[i], 0);
                     continue;
                 }
@@ -7418,8 +7436,8 @@ static int dcache_pending_of(efs_ino_t ino, uint32_t ci)
     return pending;
 }
 
-/* K224: the count is on a table row, and finding and changing it needs idx_mu. A REPORT that gives a chunk up under
- * report_snapshot_lock already holds it. */
+/* K224: the count is on a table row, and finding and changing it needs idx_mu. A per-file REPORT that gives a chunk up
+ * under report_snapshot_lock already holds it. */
 static void dcache_uncount_extra(efs_ino_t ino)
 {
     if (!t_report_idx)

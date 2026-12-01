@@ -34,6 +34,29 @@ static void efs_export_present_add(int *ex,efs_ino_t ino,int which,int delta){(v
     count_run = ('dcache_uncount_extra(ino);report_snapshot_lock(ino);dcache_uncount_extra(ino);report_snapshot_unlock(ino);'
                  'report_snapshot_lock(0);dcache_uncount_extra(ino);report_snapshot_unlock(0);dcache_uncount_extra(ino);'
                  'assert(counted==4);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);')
+reads = read_run = ''
+if 'static int report_get_chunk(' in s:
+    # K224: each table read of a snapshot holds idx_mu: a per-file one all through, a whole-set one for that read.
+    def reader(name):
+        a = s.index('static int ' + name + '(')
+        return s[a:s.index('\n}', a)+2]
+    run = s[s.index('static int report_dirty_ino_run('):s.index('\nint efs_client_report_dirty_ino(')]
+    assert not re.findall(r'\befs_export_get_\w+\(', run) and run.count('report_get_chunk(') == 2 and run.count('report_get_inode(') == 2
+    reads = r'''
+struct efs_chunk_entry;struct efs_inode;
+static int rows;
+static int efs_export_get_chunk(int *ex,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *ce){(void)ex;(void)ino;(void)ci;(void)ce;
+ assert(pthread_mutex_trylock(&g_client.idx_mu)==EBUSY);rows++;return 7;}
+static int efs_export_get_inode(int *ex,efs_ino_t ino,struct efs_inode *in){(void)ex;(void)ino;(void)in;
+ assert(pthread_mutex_trylock(&g_client.idx_mu)==EBUSY);rows++;return 9;}
+''' + reader('report_get_chunk') + '\n' + reader('report_get_inode') + '\n'
+    read_run = ('for(int whole=0;whole<2;whole++){efs_ino_t only=whole?0:ino;report_snapshot_lock(only);'
+                'assert(report_get_chunk(only,ino,0,0)==7&&report_get_inode(only,ino,0)==9);'
+                'assert((pthread_mutex_trylock(&g_client.idx_mu)==EBUSY)==!whole);if(whole)pthread_mutex_unlock(&g_client.idx_mu);'
+                'report_snapshot_unlock(only);}assert(rows==4);')
+
+# K224: a whole-set snapshot takes idx_mu per table read, never across the set (devel before K224 took none).
+WHOLE = 'exercise(0,&g_client.idx_mu,1);'
 code = r'''
 #include "efs/common.h"
 #include <assert.h>
@@ -47,7 +70,7 @@ void efs_client_unlock_dir(efs_ino_t ino){pthread_mutex_unlock(&g_client.dir[efs
 static void efs_client_table_lock(void){pthread_mutex_lock(&g_client.lock);for(unsigned i=0;i<64;i++)pthread_mutex_lock(&g_client.dir[i]);}
 static void efs_client_table_unlock(void){for(unsigned i=64;i-->0;)pthread_mutex_unlock(&g_client.dir[i]);pthread_mutex_unlock(&g_client.lock);}
 static __thread int t_report_idx __attribute__((unused)); /* K224 */
-''' + guards + '\n' + count + r'''
+''' + guards + '\n' + count + reads + r'''
 static pthread_mutex_t progress=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 static int ready,entered;
@@ -74,8 +97,7 @@ int main(void){pthread_mutex_init(&g_client.lock,NULL);pthread_mutex_init(&g_cli
  exercise(ino,&g_client.dir[efs_ino_lock_slot(ino,64)],0); /* same-file writer */
  exercise(ino,&g_client.idx_mu,0); /* table/slab mutation */
  exercise(0,&g_client.dir[efs_ino_lock_slot(other,64)],0); /* whole-set snapshot */
- exercise(0,&g_client.idx_mu,0); /* whole-set snapshot reads the table: the index mutex too (K224) */
- ''' + count_run + r'''
+ ''' + WHOLE + count_run + read_run + r'''
  puts("REPORT snapshots: unrelated-file progress, same-file/index exclusion, whole-set coverage and complete unlock PASS");
 }
 '''
