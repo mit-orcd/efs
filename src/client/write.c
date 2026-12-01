@@ -382,6 +382,9 @@ static __thread uint64_t t_gate_seen;
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
+/* K190 piece C: records the thread's last report_dirty_ino_run applied; 0 after a run that published nothing. */
+static __thread __attribute__((unused)) uint32_t t_run_progress;
+static __thread __attribute__((unused)) int t_shape_capped; /* K190 piece C: the last shape held a whole file for the cap */
 
 /* A pulled span-only row has no local PUT identity. Retain its report mark
  * only when local cache ownership proves there are bytes still to publish. */
@@ -3136,6 +3139,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                struct efs_wait *applied)
 {
     *resolved_stale = 0;
+    t_run_progress = 0;
+    t_shape_capped = 0;
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     struct dirty_snap ds;
@@ -3750,6 +3755,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         nuheld = report_units_remark(uheld, nuheld);
         if (cn)
             report_applied(applied);
+        t_run_progress = cn;
         if (nuheld)
             rc = EFS_ERR_AGAIN;
     }
@@ -3768,6 +3774,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         if (rc == EFS_OK) {
             report_drain_again(10);
             report_ask_failed();
+        } else if (!sync && t_shape_capped) {
+            /* The cap held whole files back: nothing else asks for their REPORT until a later kick. A sync caller
+             * (fsync, close, unmount) runs the next round itself. */
+            meta_flush_enqueue_in(0, 10);
         }
     } else {
         /* Re-mark first, release the slot second, so the inodes never
@@ -3834,6 +3844,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             (applied && resolved_stale && own_wait_expired(applied)))
             break;
         if (rc == EFS_ERR_AGAIN) {
+            if (!outer && !only_ino && !applied && !t_run_progress)
+                break; /* K190 piece C (D64): a whole-mount round that applied nothing ends the attempt, as devel does */
             stage = "held-unit-wait";
             /* New writes of the file wait until its units are whole, or a
              * stream of them keeps this REPORT for ever. A caller without a
@@ -3857,7 +3869,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 applied->since_ms = 0; /* the next run begins its own */
             } else if (rc == EFS_OK && (outer || !only_ino)) {
                 /* K190 piece C: a whole-mount REPORT without a deadline (the unmount drain) gets 8 s for each REPORT
-                 * too; its first deadline otherwise ends the later REPORTs of a drain the 256-file cap splits. */
+                 * too, after a round that applied records; its first deadline otherwise ends the later REPORTs of a
+                 * drain the 256-file cap splits. */
                 uint64_t deadline = report_clock_ms() + 8000;
                 completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
                 if (outer && outer < completion_deadline)
@@ -3896,6 +3909,18 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     return rc;
 }
 
+
+/* K190 piece C: nothing is marked dirty and no REPORT is in flight. The unmount drain asks it after a REPORT returned OK:
+ * a whole-set REPORT skips what another REPORT holds, and that one may fail or hold files back and re-mark them. */
+int efs_client_report_idle(void)
+{
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int idle = g_idirty_n == 0 && !g_client.meta_dirty;
+    for (int i = 0; idle && i < PUB_SLOTS; i++)
+        idle = !pub_slots[i].used;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return idle;
+}
 
 int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync)
 {
@@ -10161,8 +10186,10 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
                 k++;
                 continue;
             }
-            if (whole && !counted && nfiles >= REPORT_UNIT_FILES_MAX)
+            if (whole && !counted && nfiles >= REPORT_UNIT_FILES_MAX) {
                 whole = 0;
+                t_shape_capped = 1;
+            }
             if (!whole && !sp->dead && t_unit_gate && ino == t_unit_gate->ino)
                 gate_held = 1;
             if (whole) {

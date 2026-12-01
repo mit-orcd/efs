@@ -86,8 +86,13 @@ static void efs_fuse_destroy(void *userdata)
                 drc = mrc;
                 break;
             }
-            if (drc == EFS_OK && mrc == EFS_OK)
-                break;
+            /* K190 piece C: OK from a REPORT that found every dirty file already in another REPORT's hands, or from
+             * one that held files back, is not a drained mount: those REPORTs may still fail and re-mark. */
+            if (drc == EFS_OK && mrc == EFS_OK) {
+                if (efs_client_report_idle())
+                    break;
+                drc = EFS_ERR_BUSY;
+            }
             /* A fenced session can never publish again (K5/I23): waiting
              * would only delay the unmount. Report the loss once. */
             if (mrc == EFS_ERR_FENCED || efs_client_session_fenced()) {

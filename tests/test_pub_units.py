@@ -184,15 +184,18 @@ int main(void)
             many[nrec++] = rec(100 + f, 10, 0xC); many[nrec++] = rec(100 + f, 11, 0xD);
         }
         free(sent); sent = NULL; ns = 0; nh = 0;
+        t_shape_capped = 0;
         n = shape(many, manyseq, nrec, &sent, &ns, &held, &nh);
+        assert(t_shape_capped == 1); /* the background REPORT asks for the next round */
         assert(ns == 256 + 2 && n == 512 + 4 && nh == 2 * (FILES - 256));
         assert(sent[257].ino == 100 + 255 && held[0].ino == 100 + 256 && held[nh - 1].ino == 100 + FILES - 1);
         assert((many[0].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && !(many[1].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && many[515].chunk_index == 11);
         report_units_published(sent, ns);
         free(sent); sent = NULL; ns = 0; free(held); held = NULL; nh = 0;
         for (uint32_t f = 256; f < FILES; f++) { many[2 * (f - 256)] = rec(100 + f, 0, 0xA); many[2 * (f - 256) + 1] = rec(100 + f, 1, 0xB); }
+        t_shape_capped = 0;
         n = shape(many, manyseq, 2 * (FILES - 256), &sent, &ns, &held, &nh);
-        assert(ns == FILES - 256 && n == 2 * (FILES - 256) && nh == 0);
+        assert(ns == FILES - 256 && n == 2 * (FILES - 256) && nh == 0 && !t_shape_capped);
         free(sent); sent = NULL; ns = 0;
     }
     free(sent);
@@ -200,6 +203,7 @@ int main(void)
     return 0;
 }
 '''
+assert 'else if (!sync && t_shape_capped) {\n' in s and 'meta_flush_enqueue_in(0, 10);' in s.split('else if (!sync && t_shape_capped) {')[1][:400]
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
