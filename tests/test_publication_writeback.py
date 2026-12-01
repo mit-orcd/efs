@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """Actual retained writeback driver under lost-reply/pending/ACK faults."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 root=Path(__file__).resolve().parents[1]
+# K217: dcache_cut_at_lost skips a writer-owned cache entry. No mounted call can create one while these three ways in
+# have no caller in src beyond the one below; whoever wires one in cuts the lane snapshot at the lost byte first.
+text=''.join(f.read_text() for f in sorted((root/'src').rglob('*.[ch]')))
+for name,uses in (('efs_client_publication_admit_write',2),  # declaration, definition
+                  ('efs_dcache_write_lane',2),               # declaration, definition
+                  ('efs_dcache_admit_lane_write',3)):        # and efs_client_publication_admit_write's call
+    assert len(re.findall(rf'\b{name}\b',text))==uses,f'{name}: a new use; see K217 on writer-owned entries'
 code=r'''
 #include "client_internal.h"
 #include "efs/publication_ack.h"
