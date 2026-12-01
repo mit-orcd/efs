@@ -101,7 +101,8 @@ to 356 us and from 43 to 385 us in each.
   and 0.11 over RDMA.
 * **Counting `fsync()` and `close()`** (bytes stored; the figure nearer to an ior write phase that syncs): **0.16 and
   0.49 over TCP, 0.14 and 0.50 over RDMA.** The two ratios differ because the earlier client's 4 KiB `write()` mostly
-  fills its cache: the network carried 0.2 to 0.6 of the written bytes while those calls ran, with three copies to store.
+  fills its cache: while those calls ran, the network carried 0.2 to 0.6 bytes per byte written, of the 1.5 or more that 2+1 coding has
+  to send.
 * **Against one host:** the same series on loopback gives 0.087 and 0.12 for the calls, 0.18 and 0.54 to `close()`
   (see the control below).
 * **uid 0:** 0.99 to 1.05 of the earlier rate for 4 KiB calls (0.93 to 1.10 to `close()`).
@@ -164,11 +165,12 @@ Mean wait for the attribute read in us, the two count runs (on the long-lived cl
 | 1 MiB, 1 | 1,532, 1,410 | 1,519, 1,585 | 1,657, 1,729 | 1,461, 1,237 |
 | 1 MiB, 8 | 1,831, 1,903 | 1,724, 2,004 | 2,090, 1,998 | 1,986, 2,373 |
 
-* On each long-lived cluster the new head's **first run was its fastest** for 4 KiB with one process: 7,706 calls/s (one
-  host), 6,696 (TCP), 5,619 (RDMA); its third run made 5,563, 5,146 and 4,567, and the five rate runs stayed at 5,212
-  to 5,564, 4,892 to 5,348 and 3,982 to 4,505. The one-process wait rose with that step.
-* A **new** cluster on `ecd9cec9f` (one count run, one host) gave 7,337 calls/s and 114 us, as the loopback page did on
-  `524fd35d3`.
+* On each long-lived cluster the new head's attribute read **slowed after its first run**. Count runs have profiling on
+  and are compared here only with each other: from the cluster's first run to its third, 4 KiB calls/s with one process
+  went from 7,706 to 5,563 (one host), 6,696 to 5,146 (TCP) and 5,619 to 4,567 (RDMA), and the mean wait rose as in the
+  table. The five rate runs that followed on each cluster did not fall much further.
+* A **new** cluster on `ecd9cec9f` (one count run, one host) made 7,337 calls/s with a 114 us wait, as short as the
+  loopback page's count runs on `524fd35d3` (114 and 119 us).
 * So most of the distance from the loopback page goes with a cluster that has served earlier runs, not with the wire or
   the newer head. Why the read is slower on such a cluster was not looked for.
 * The attribute read's one-process wait over TCP was 16 to 19 us above the one-host control's (the layouts also differ
@@ -223,6 +225,18 @@ as the loopback page uses them (checked on `19229fbd3` and `ecd9cec9f`: one coun
 * [K205](../k/K205.md) asks that with one member stopped `write()` return the full count and no `EIO`, `EAGAIN` or
   short count: it did in every run here. K205's own cases (`O_APPEND`, a held size report) were not run.
 * [K171](../k/K171.md): not met; no `close()` failed.
+
+For what the network series and its control showed besides the rate (searched the K rows, decisions, known errors and the
+[POSIX limits page](../../using/alpha-1.0-posix.md)):
+
+* The attribute read slower on a cluster that has served earlier runs: **no row found**. Nearest:
+  [K27](../k/K027.md) (closed) keeps an observation that ior easy write was lower on an aged, growing cluster than on a
+  fresh one; that is not this read.
+* A longer wait for the attribute read over RDMA than over TCP: **no row found**.
+* 1 MiB `write()` calls slower after about ten runs, on both heads: **no row found** for it. The nearest record is the
+  unexplained fall of rewrite throughput in [section 4 of the K133 investigation](k133-store-growth-20261113.md#4-the-throughput-fall)
+  and its follow-ups ([quiet-host attribution](throughput-decay-attribution-limit-20261113.md), cause inconclusive),
+  another workload; whether it is the same thing is not established.
 
 ## Not measured
 
