@@ -3262,22 +3262,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
 
-#if EFS_FAULTS
-    unsigned fault_hold_ms;
-    if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms)) {
-        report_snapshot_unlock(only_ino);
-        if (fault_hold_ms) {
-            fprintf(stderr, "fault-report-hold ms=%u files=%llu\n", fault_hold_ms, (unsigned long long)ds.ino_count);
-            usleep(fault_hold_ms * 1000u);
-        }
-        report_snapshot_lock(only_ino);
-        dirty_snap_remark_locked(&ds);
-        report_release(pub, only_ino, &ds);
-        dirty_snap_free(&ds);
-        report_snapshot_unlock(only_ino);
-        return EFS_ERR_BUSY;
-    }
-#endif
     /* Build chunk + inode size/mtime recs from the live table (still holding
      * the table lock so the entries are consistent). */
     struct efs_chunk_rec *crecs = NULL;
@@ -3321,7 +3305,20 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         irecs = calloc(ds.ino_count + extra_cap, sizeof(*irecs) + sizeof(*icap));
     if (irecs)
         icap = (uint64_t *)(irecs + ds.ino_count + extra_cap);
-    if ((ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
+    int fault_fail = 0; /* EFS_FAULTS: the hold below fails the REPORT through the allocation-failure exit */
+#if EFS_FAULTS
+    unsigned fault_hold_ms;
+    if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms)) {
+        fault_fail = 1;
+        report_snapshot_unlock(only_ino);
+        if (fault_hold_ms) {
+            fprintf(stderr, "fault-report-hold ms=%u files=%llu\n", fault_hold_ms, (unsigned long long)ds.ino_count);
+            usleep(fault_hold_ms * 1000u);
+        }
+        report_snapshot_lock(only_ino);
+    }
+#endif
+    if (fault_fail || (ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
         free(crecs);
         free(cseq);
         free(irecs);
