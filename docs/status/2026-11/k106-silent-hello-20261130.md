@@ -1,22 +1,25 @@
 # K106 (b): one unanswered connection hello marks a stopped member
 
 Dates: Nov 30 to Dec 1 2026. Branch `claude/k106-hello-wait-7a67a5`, first measured on devel `af2ca471a` (wave 188), then
-with devel `928afd40d` merged. Row
+with devel `928afd40d` and `d0b45490d` merged. Row
 [K106](../k/K106.md) (VERIFY, blocks alpha), the part its Owed line calls wait (b). The ruling this builds is the
 coordinator's on the design note: option B, the queued-reply guard, the backlog rule, new budget rows, the per-PUT
 mark kept.
 
 ## Verdict
 
-**PASS on one host for the list the ruling names, last on the branch merged with devel `d0b45490d`; not gated, review not
-finished.** No call paid a second 5 s for the same stopped member in 62 forced runs (`d639cfa26`). Under the 400 ms
-pulse the merged head has 0 `node-dial-silent` lines and 0 degraded stripes by the group leaders' counters (4 runs). One
-cost to weigh: a member stalled **5.5 s** is marked by a single dial in some runs (12 of 30 on the branch, 0 of 15 on
-devel). Both trees leave a few stripes degraded at 5.5 s (branch 11 of 30 runs, devel 3 of 15), and the members
+**PASS on one host for the list the ruling names; not gated, review not finished.** The part of that list that reaches
+the client ran last with devel `d0b45490d` merged; K34/K35 and the sanitizers ran last on `d1b57d6af`. No call paid a
+second 5 s for the same stopped member in 62 forced runs (`d639cfa26`). Under the 400 ms pulse the `d0b45490d` build has
+0 `node-dial-silent` lines and 0 degraded stripes by the group leaders' counters (4 runs). One cost to weigh: the branch
+marks a member stalled **5.5 s** by a single dial in some runs (12 of 30). Both trees leave a few stripes degraded at
+5.5 s (alternating runs: branch 6 of 15, devel 3 of 15; all branch runs: 11 of 30), and the members
 [rebuild them](#a-55-s-stall-rebuild-without-a-client-call) within about 2 s of the first report, with no client call.
 
 **Correction.** Degraded counts measured before `d0b45490d` was merged read only one of the mount's two messages for a
-degraded stripe, so they are lower bounds. The "devel marked nothing" at 5.5 s stands for marks, not for stripes.
+degraded stripe, so they are lower bounds. Wherever this page says devel marked nothing at 5.5 s, it means no
+`node-waiter-cut` line: devel's other mark, after four failed dials, prints nothing, so whether devel marked the member
+was **not measured**.
 
 ## In POSIX terms
 
@@ -71,7 +74,7 @@ fcstor013 from `git archive` of `6ede10a1e` plus `git diff --binary 6ede10a1e <h
 
 Waves 195 and 196 changed `write.c`, `inode_rpc.c` and `efs_fuse/main.c`, not `node_cache.c`. One merge conflict
 besides the graph: the generated count line of `diagnostics.md`, regenerated. The build is `218094740` (the merge
-`bdc8ce17c` plus test drivers; 5,186 blobs, 0 differ, 10 warnings, devel's own count); `efsd` `310d8ea623804c40`,
+`b3a058793`, its graph commit and test drivers; 5,186 blobs, 0 differ, 10 warnings, devel's own count); `efsd` `310d8ea623804c40`,
 `tests/faults/efsd` `5c96bfdd8fbaced2`, `efs-fuse` `7c167a61b53d4f90`, `efs-mgmt` `d9a5b83c0eed94ee`. Devel
 `d0b45490d`: `efsd` `e3801e9af6b60de7`, `efs-fuse` `868209e431a74042`, `efs-mgmt` `f0db431bb34b5c94`.
 
@@ -96,8 +99,8 @@ writers, member 3 (leader of both groups) stopped for 5.5 or 8 s while a second 
 | | Branch 5.5 s | Devel 5.5 s | Branch 8 s | Devel 8 s |
 |---|---|---|---|---|
 | Runs | 30 | 15 | 6 | 3 |
-| Runs with `node-dial-silent` | 12 | 0 | 3 | 0 |
-| Runs that left degraded stripes | **11** | **3** | 6 | 3 |
+| Runs with `node-dial-silent` | 12 | no such line in devel | 3 | no such line in devel |
+| Runs that left degraded stripes | **11** (second set: 6 of 15) | **3** | 6 | 3 |
 | Stripes per such run | 1 to 15 (72 in all) | 1 to 10 (12) | 2,529 to 2,797 | 2,534 to 2,648 |
 | Count back to 0, after the `SIGCONT` | 0.1 to 1.5 s | 0.1 to 1.4 s | 8.6 to 12.6 s | 8.4 to 11.2 s |
 | Marks retired by a rewrite / left pending | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
@@ -106,8 +109,9 @@ writers, member 3 (leader of both groups) stopped for 5.5 or 8 s while a second 
   5.5 s branch runs the count was still above 0 after both mounts were gone; in every 8 s run of the second set more than
   2,000 stripes were rebuilt with no mount.
 - From the first degraded report of the mount to count 0: 0.2 to 2.0 s in the 5.5 s branch runs.
-- The first reports come 5.0 to 5.5 s after the `SIGSTOP` on both trees; devel degrades those stripes without marking
-  the member. 11 of 30 against 3 of 15 is too few runs to say the change makes degraded stripes more frequent.
+- The first reports come 5.0 to 5.5 s after the `SIGSTOP` on both trees. Whether devel marked the member in those runs
+  was not measured (its four-dial mark logs nothing). 6 against 3 of 15 alternating runs (11 of 30 against 3 of 15 with
+  the first set) is too few to say the change makes degraded stripes more frequent.
 - Every stripe a mount named was rebuilt. A rebuild attempt failed once in some 8 s runs (`failures=1`, both trees) and
   the count still reached 0.
 - First set (branch, 15 + 3 runs): the driver compared the rebuilt count with only the PUT acknowledgement lines and
@@ -152,7 +156,7 @@ measurement, the in-flight and read-site tests and `make test` are from `d639cfa
 fcstor013: 24 cores, 250 GiB, kernel 5.14.0-687.39.1.el9_8, one host; every member and mount on loopback. Three members
 for the live tests and the 13-mount measurement, six for the forced runs. TCP, and RDMA over `mlx5_0` (25 Gb/s) where
 stated (the tests that pin TCP run through [`live_over.py`](../../../scripts/evidence/k205b/live_over.py), which sets
-the transport and requires every mount to log RDMA up). Stores under `/tmp/efs-k106-b2/tmp`; default client I/O; quota
+the transport and requires every mount to log RDMA up). Stores under `/tmp/efs-k106-b2/tmp` (first round; later heads under `-b4`, `-b5` and devel `-dev5`); default client I/O; quota
 16 GiB (halt test), 8 GiB (load scripts), 4 GiB (13 mounts), the tests' own defaults otherwise. Listeners on ports
 20000 to 20099. One test at a time.
 
@@ -225,7 +229,7 @@ The degraded columns here read only the PUT message: **lower bounds**. The
 stopped once for the given time; 3 runs per cell and tree (branch `d639cfa26`, devel `af2ca471a`). "Second mount" also mounts a second client as the stop
 begins. No call failed in any run.
 
-| Stop | Second mount | Marks, branch | Marks, devel | Degraded stripes, branch / devel | Longest call |
+| Stop | Second mount | Marks, branch | Mark lines, devel (a four-dial mark prints none) | Degraded stripes, branch / devel | Longest call |
 |---|---|---|---|---|---|
 | 4.5 s | no | none | none | 0 / 0 | not recorded |
 | 5.5 s | no | none | none | 0 / 0 | not recorded |
@@ -296,6 +300,7 @@ connect says nothing there, the mark runs out and callers dial in line (the back
 
 ## Not run, limits
 
+- Whether devel marks a member at a 5.5 s stall (after four failed dials): it logs no line for that mark.
 - The rebuild runs are TCP, one host, three members, with the writers stopped at the `SIGCONT`; a rebuild under
   continuing load was not timed. The 4.5 s stall was not re-measured with the corrected count.
 - No `make test-all` or `test-long` as a whole, and no gate.
