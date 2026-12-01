@@ -104,7 +104,13 @@ The TCP series of 112 was not repeated; the RDMA series above ran on `b7698e7f1`
 
 New cases in the harness: three callers waiting for a slot of one class all return at the stop, none by its 5 s bound;
 a stop that begins during `connect()` starts no handshake; after the stop no `connect()` is made (the earlier assertion
-allowed it).
+allowed it). On the earlier code the harness fails first on that last assertion. The case of a stop during `connect()`
+does not test this change (by reading, `peer_dial_begin` already refused that handshake); it is kept because only it
+reaches that refusal. To check: remove the case, apply the `handshake after stop` replacement of `mutants.py`
+and run the harness: exit 0, the mutant survives (with the case, it fails on the case's assertion). Measured Dec 1 on
+`130dc88b0` (the archived script applies to that commit), fcstor011 `~/efs-artifacts/k223-followups-case-20261201/`
+(`case45.sh`, its output, the patches), `SHA256SUMS` sha256
+`de761b389357a1b2b73ed637c56e66f778fda5ff614497d1dc554d6653e00d15`.
 
 Commands: [`followups.sh`](../../../scripts/evidence/k223/followups.sh) `RUNDIR` (its header lists the inputs; build
 and patches as under Method, `devel` and `head`). About 15 minutes. The `head` tree of the checks was built from a patch
@@ -160,6 +166,10 @@ once. Until then a call that meets an intent is answered busy; a size report so 
 ## Not covered
 
 * A `connect()` already running when the stop begins still ends only at its own bound (2 s).
+* A dial the stop refuses still counts toward the peer's down mark; left so: no log or status line shows the mark, and
+  outside the pool the only reader that can still run is the leader hint (the packer's thread is joined earlier; the
+  static call graph has paths to the hint from raft host threads being joined, not confirmed per thread), which only
+  chooses the member a hint names, while the stopped pool refuses every new checkout and dial.
 * RDMA beyond the series above: separate hosts, and a forced case of a stop during an RDMA exchange.
 * Peer waits in earlier stop phases (rejoin, recovery, packer) and in the handler drain are as before.
 * The stop now also cuts exchanges its own threads have with healthy members.
