@@ -373,6 +373,15 @@ def span(xs):
     return 'none' if not xs else '%.2f / %.2f / %.2f' % (xs[0], xs[len(xs) // 2], xs[-1])
 
 
+def by_first_fence(run):
+    """Of a two-member run: successful files started before the first fence, successful files started between the first
+    and the last fence, failed files whose last call returned after the first."""
+    fences = [v['fence'] for v in run['recovery'].values()]
+    good = [x['calls'][0][3][0] for x in run['records'] if not x['failed']]
+    return (sum(s < min(fences) for s in good), sum(min(fences) <= s < max(fences) for s in good),
+            sum(x['calls'][-1][3][1] > min(fences) for x in run['records'] if x['failed']))
+
+
 def report_data(d, result):
     print('## %s: %d GiB per member asked; stores %s; filled in %s s' %
           (d.name, result['gib_per_member'], result.get('stores'), result.get('fill_s')))
@@ -391,6 +400,15 @@ def report_data(d, result):
         print('  last failed call returned after "all three answer":', span([x['last_failed_returned_s'] for x in runs]))
         print('  last fence cleared after "all three answer":     ',
               span([max(v['fence'] for v in x['recovery'].values()) for x in runs]))
+        if count == 2:
+            print('  first fence cleared after "all three answer":    ',
+                  span([min(v['fence'] for v in x['recovery'].values()) for x in runs]))
+            early, between, late, with_between = 0, 0, 0, 0
+            for x in runs:
+                a, b, c = by_first_fence(x)
+                early, between, late, with_between = early + a, between + b, late + c, with_between + bool(b)
+            print('  files that succeeded, started before the first fence: %d; between the two fences: %d (in %d runs); '
+                  'failed calls returned after the first fence: %d' % (early, between, with_between, late))
         print('  "all three answer" after the restart:             ', span([x['answer_after_restart_s'] for x in runs]))
         print('  one member, recovery verified:', span([v['verified_ms'] / 1000 for v in rec]),
               '| fragments phase', span([v['phases']['raft'] - v['phases']['fragments'] for v in rec]),
@@ -441,6 +459,10 @@ def selftest():
     assert 'fence' not in recovery(text[:60])
     split = '1970-01-01T00:00:04.000Z 1970-01-01T00:00:04.000Z efsd\nrecovery: phase raft\n'
     assert recovery(split)['phases'] == {'raft': 4.0}
+    rec = lambda start, end, bad: {'failed': bad, 'calls': [['open', 'ok', None, [start, end]]]}
+    run = {'recovery': {2: {'fence': 5.0}, 3: {'fence': 7.0}},
+           'records': [rec(1, 1.1, True), rec(4.9, 5.1, True), rec(6, 6.1, False), rec(8, 8.1, False)]}
+    assert by_first_fence(run) == (0, 1, 1)
 
 
 def main():

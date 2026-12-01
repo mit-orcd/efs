@@ -1,7 +1,7 @@
 # Two members back from a kill: `fsync()` fails for the whole recovery, about 15 s per GiB stored (Dec 1)
 
 **Verdict: on devel `448c7ee80` the `EIO` window of [P15](../../using/alpha-1.0-posix.md) grows linearly with what a
-member stores: 15 s at 1.06 GiB, 69 s at 4.66 GiB, 278 s at 18.7 GiB, about 880 s at 58.4 GiB per member.** "Seconds"
+member stores: 15 s at 1.06 GiB, 69 s at 4.66 GiB, 278 s at 18.7 GiB (medians of 20 runs), 869 and 879 s at 58.4 GiB per member (2 runs).** "Seconds"
 holds only for nearly empty stores. Same behaviour as the [Nov 30 facts](../2026-11/two-members-restart-fsync-eio-20261130.md)
 ([K36](../k/K036.md), D42), no new defect. Facts only; no product change.
 
@@ -12,9 +12,10 @@ member that stayed up, a **new** file: `open(O_CREAT|O_EXCL)` and `write()` of 1
 `EIO` at once (longest single call in any run 0.48 s). POSIX with every member running: `fsync()` returns 0.
 
 This lasts until the **first** of the two members finishes its verified recovery. In all 62 two-member runs every file
-whose `open()` started before the first `fence cleared` line failed, and no failed call returned after it. (The Nov 30
-page and K36 say "until both fences clear"; on empty stores the two were too close to tell apart.) With one member
-killed, no call failed.
+whose `open()` started before the first `fence cleared` line failed, no failed call returned after it, and **35 files in
+13 runs started between the two fences succeeded** (1 at 4.66 GiB in 1 run, 26 at 18.7 GiB in 10, 8 at 58.4 GiB in 2).
+The 1.06 GiB series cannot tell the two fences apart: they were at most 0.15 s apart, against a 0.5 s file interval.
+The Nov 30 page and K36 say "until both fences clear"; that is wrong. With one member killed, no call failed.
 
 On disk: a second mount read every failed file complete before any retry; `fsync()` again on the same descriptor, after
 both fences had cleared, returned 0, `close()` followed, and the bytes read back equal.
@@ -65,7 +66,8 @@ every 0.5 s. "Stored" is what one member's fragment files occupy on disk.
 - One member recovering alone took as long as two at once (medians within 1.4%). All three stores shared one RAID1 pair
   of SATA SSDs, so this says nothing about separate disks.
 - From 4.66 GiB up each member holds 9.5 to 9.9% more fragment files than the filled data needs at 2+1 (0.1% at
-  1.06 GiB). Not examined; the stores are deleted. Recovery checked all of them.
+  1.06 GiB). Recovery checked all of them, and its metadata pass checked as many references as files (within 0.3%)
+  with 0 missing. Why was not examined; the stores are deleted.
 
 ## The stripe a returned member was left out of: is it rebuilt without a client call?
 
@@ -89,8 +91,8 @@ recording when it got there.
 P15, replacing "which on a small store takes seconds":
 
 > Recovery reads every fragment the member stores twice, one at a time: about 15 s per GiB stored (about 1 ms per 68 KiB
-> fragment file; measured 15 s at 1.06 GiB, 69 s at 4.66 GiB, 278 s at 18.7 GiB and about 880 s at 58.4 GiB per member,
-> one host, SATA SSDs). With two of a stripe's members back from such a stop, `fsync` of new data returns `EIO` until
+> fragment file; measured 15 s at 1.06 GiB, 69 s at 4.66 GiB, 278 s at 18.7 GiB (medians of 20 runs) and 869 and 879 s
+> at 58.4 GiB per member (2 runs); one host, SATA SSDs). With two of a stripe's members back from such a stop, `fsync` of new data returns `EIO` until
 > the first of them is done.
 
 K36, addition, which also corrects "until both members have finished":
@@ -142,6 +144,7 @@ small file every 0.5 s.
 ## Evidence
 
 Mac `~/efs-artifacts/recovery-window-20261201/`: `ev.tar.gz` (result files, series and daemon logs, scripts, build log;
-`old/` holds partial series on `c67bbb36c` and aborted attempts, not used here) and `report.txt`, hashes in
-`SHA256SUMS`
-`744133b38ca925d48f7990d954e0bbdd101e9caccd40fa1b0599310e4e875167`. All 20 rebuild runs and 68 series runs of the tables completed; 0 NOTRUN among them.
+`old/` holds partial series on `c67bbb36c` and aborted attempts, not used here) and `report.txt`, made from the
+archive by the committed `window.py` (its first-fence lines were added after the runs; the script as run,
+`5abe3cfedc9f1abf8b051ee7df154725accdd803cc3d67bb316021f3189b0c9b`, is in the archive), hashes in `SHA256SUMS`
+`133bd16a499e04a73d9aa2b3bc4a40c42ea28897c2af9bc75370b60a9fff2a36`. All 20 rebuild runs and 68 series runs of the tables completed; 0 NOTRUN among them.
