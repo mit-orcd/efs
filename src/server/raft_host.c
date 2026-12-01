@@ -6157,14 +6157,17 @@ busy:
  * test_report_stepdown.py 5.2-6.0 s writes in 5 of 28 runs under load). */
 static __thread int host_serving_forward;
 
-/* Planning may bounce to a dual-group host. The canonical DIR/MIGRATE
- * log command has normal one-hop proposal semantics and is never replanned. */
+/* Planning and deferred-close coordination may bounce to a dual-group
+ * host. Their generated log commands retain ordinary one-hop proposal
+ * semantics: only these RPCs may coordinate new guarded transactions. */
 static int host_submit_serves_forward(const uint8_t *payload, uint32_t plen, uint8_t *group)
 {
     *group = plen >= 1 ? (uint8_t)(payload[0] & ~HOST_SUBMIT_FORWARDED) : 0;
     if (plen < 1 || !(payload[0] & HOST_SUBMIT_FORWARDED))
         return 0;
     if (plen >= 2 && payload[1] == EFS_MD_REQ_EXPIRY_DELETE)
+        return 0;
+    if (plen >= 2 && payload[1] == EFS_MD_REQ_CLOSE_APPEND_NEXT)
         return 0;
     return !(plen >= 2 && payload[1] == EFS_MD_REQ_DIR_MIGRATE);
 }
@@ -16566,10 +16569,10 @@ static void host_serving_forward_restore(const int *previous)
 /* payload[0] is the group; HOST_SUBMIT_FORWARDED in it marks a command a
  * member forwarded (host_rpc_submit), as opposed to one a client or this
  * process submits. A forwarded command is served without a further forward
- * (host_serving_forward, restored on every return), except a migration planning request: it
- * is bounced to a dual-host because the parent group's leader may not host
- * the destination group, and its own proposals each forward one hop to a
- * leader that answers. */
+ * (host_serving_forward, restored on every return). Planning and close
+ * coordination RPCs can be bounced to a dual-host when the source leader
+ * does not host both groups; their generated proposals each forward one
+ * hop to a leader that answers. */
 void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out)
 {

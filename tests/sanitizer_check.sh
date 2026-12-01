@@ -101,6 +101,8 @@ fi
 
 default_list_tsan() {
 cat <<'LEOF'
+kv_mem_batch_work|tests/test_kv_mem_batch_work.py
+deferred_close_route|tests/test_deferred_close_route.py
 # KV: the W126 reader/writer/peek stress, the LSM (flush, compaction, peeks,
 # the reader gate), the KV snapshot tail; Raft store and reclaim threads.
 telemetry|tests/test_telemetry
@@ -235,6 +237,9 @@ LEOF
 
 default_list_asan() {
 cat <<'LEOF'
+txn_retire|tests/test_txn_retire
+kv_mem_batch_work|tests/test_kv_mem_batch_work.py
+deferred_close_route|tests/test_deferred_close_route.py
 # E7: every full-size dirty topology on the instrumented query builder.
 query_dirty_ascending|tests/test_query_disk_io dirty-ascending
 query_dirty_descending|tests/test_query_disk_io dirty-descending
