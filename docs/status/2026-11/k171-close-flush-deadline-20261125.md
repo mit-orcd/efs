@@ -27,6 +27,7 @@ Date: Nov 25 2026, revised Nov 26 after the design review of `5f1ba80c5` (PROCEE
 - **Piece C, step 1 ([section 45](#45-piece-c-step-1-the-waits-only-the-calls-30-s-ended-nov-30)), source of `517085596`: PASS on `xorinox` for units (two stale test stubs fixed and rerun), TSan, ASan/UBSan entries, 48 selected test commands and the mounted slow-member run. The calls keep their 30 s, so K171/K172 stay open. Change 2 (quota end), built after those runs (`daf5ece7c`): units 985 of 985, four mounted full-store tests and the `PUT` harness under ASan/UBSan PASS; no mounted case reaches the new end. NOTRUN: new mounted cases, `make test-all`, gcc 11, RDMA, across hosts.**
 - **Commit 5, pieces B and A, with the review fixes and the second drain of a failed file ([results](#results-of-the-second-drain-aedf50cf9)), `aedf50cf9` on devel `d6f4aee8e`: PASS on `xorinox` for units, TSan, ASan/UBSan, mounted and lost-write runs; one lost reply no longer costs a waiting `write()` 30 s and `EIO`. The full-store test time: no stable difference from devel, devel itself 104 s once against the 100 s row. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
 - **Commit 5, pieces B and A before that review ([section 44](#pieces-b-and-a-on-devel-003062e13-the-final-head)), `0e1473122` on devel `003062e13`, and again at `b62dc2229` with devel `21bcc61cf` ([wave 170](#with-devel-21bcc61cf-wave-170-tooling-merged)): PASS on `xorinox` for every row of its criterion (units, mutants, TSan, ASan/UBSan, mounted over loopback TCP). The 30 s cap of a call is not lifted (piece C, not built). NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.**
+- **Piece C, step 3 ([section 48](#48-piece-c-step-3-as-built-dec-1)), product code of `6771496bc` on `xorinox`: PASS for what ran: with every `PUT` answered after 8 or 20 s, `write()`, `fsync()` and `close()` that need more than 30 s succeed (devel `b781e3508` fails them at 30 s). On a silent cluster a call that waits behind another's drain now takes about 57 s (devel 30 s), open for a ruling. NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts. One unit test fails on this host on devel too (`test_txn_stack_frames.py`).**
 - **Bytes after the failed close are not lost** (section 2): chunks stay dirty or landed-unpublished in this client's cache; another mount sees them only after a later flush succeeds. An application that ignores close's result is not told.
 
 ## 1. The path
@@ -4255,7 +4256,9 @@ On the Mac at head C the changed tests pass, run through their eleven Python har
 
 Logs: `/Users/mike/efs-artifacts/k171-piece-c-step2-20261130/` (`xorinox/` the earlier heads, `xorinox-merged/` heads A to C, A's in `old-3889/`; `SHA256SUMS` sha256 `04c453ee10dc842e`; `mac/` holds the mutant scripts and their output). Head D: its subdirectory `xorinox-line/`, with its own `SHA256SUMS`, sha256 `af1133a4610c8807`. Head E: `xorinox-wbcut/` (sha256 of its `SHA256SUMS` `3aa7604d177be38d`) and `mac-wbcut/`, the mutants and the case failing without the fix (`0ec5af55082d28f7`). Head F: `xorinox-merged-b05e/` (`96147d91558f88bc`).
 
-## 47. Piece C step 3: removing the 30 s of `write()`, `close()` and the flush (design, Nov 30; not built)
+## 47. Piece C step 3: removing the 30 s of `write()`, `close()` and the flush (design, Nov 30)
+
+**Built Dec 1: [section 48](#48-piece-c-step-3-as-built-dec-1) says what differs from this design.** The text below is the design as proposed.
 
 Purpose: K171/K172, D64. Verdict: **NOTRUN** (no production code, no mounted run). Base: devel `448c7ee80`, branch `claude/k171-step3`. The code and its mounted cases wait for gate room. `B` = `EFS_WAIT_B_MS` = 30 s; no new constant. Statements below are by reading unless a test is named.
 
@@ -4364,6 +4367,8 @@ Items 3 (the fan's renewal), 4 (the worker's overlap wait) and 7 (the pressure t
 
 The red cases are commit `d3700accc` of this branch; **it must not reach devel before the code** (four commands fail `make test`; the `k122_report_loop` entry of both sanitizer lists fails with it). Commands: `PYTHONDONTWRITEBYTECODE=1 python3 tests/<name>.py` on the Mac (Apple clang) and on `xorinox` (Rocky 10.2, gcc 14.3.1, Python 3.12.15), the same results and failing assertions on both. To reproduce the last column:
 
+The script went with the build of step 3; `git show c9833dc3b:scripts/evidence/k171/step3_cases_can_pass.py` prints it.
+
 ```
 mkdir <copy> && git archive d3700accc src include tests | tar -x -C <copy>
 python3 scripts/evidence/k171/step3_cases_can_pass.py <copy> totals
@@ -4381,3 +4386,95 @@ python3 scripts/evidence/k171/step3_cases_can_pass.py <copy> rest
 The patch only shows that the cases can pass; it is not the design.
 
 The two passing cases, at `1ddb828d3` on `xorinox`: the test passes, and `EFS_SAN_ONLY=replay_fan_budget bash tests/sanitizer_check.sh tsan` and `asan` pass. Each fails with one source mutant, made on a copy that held the patch (Mac): `own_wait_expired` returning the thread deadline when there is one (a far deadline holds the claims), and `progress.c`'s `look()` ending a wait outside a scope at start + `B`. Not run: the other tests under sanitizers, any mounted test. Logs: `/Users/mike/efs-artifacts/k171-piece-c-step3-20261130/` (`SHA256SUMS` `9dce1738443a8971`); the tree on `xorinox` was deleted.
+
+## 48. Piece C step 3 as built (Dec 1)
+
+Purpose: K171/K172, D64: `write()`, `close()` and the flush have no total; they end for lack of progress. Branch `claude/k171-step3`, devel `b781e3508` merged; product code of `6771496bc` unless a row of [Runs](#runs-of-section-48) names another. `B` = `EFS_WAIT_B_MS` = 30 s; no new constant, timeout or sleep. Verdict: **PASS for what ran** on `xorinox`; four points are open for a ruling; NOTRUN: `make test-all`, gcc 11, RDMA, a cluster across hosts.
+
+### What an application sees (measured, three members on one host)
+
+Before is devel `b781e3508`, built clean on the same host, where a row names no other commit. Times are of the call.
+
+| Condition | Call | Before | After |
+|---|---|---|---|
+| (a) all members `SIGSTOP`ped | `write()` with `O_NONBLOCK`, cache full | `-1 EAGAIN` 30.0 s | `-1 EAGAIN` 30.0 s |
+| | `fsync()`, `close()` with nothing in their way | `-1 EIO` 30.0 s | `-1 EIO` 30.15 s |
+| | blocking `write()` waiting for cache room behind another writer | `-1 EIO` 30.0 s (devel `723869c89`: `-1 EAGAIN` 58.0 s) | `-1 EIO` **58.4 s** |
+| | `close()` of a file the pressure drain holds | `-1 EIO` 30.0 s | `-1 EIO` **56.5 s** |
+| | `kill -9` of a writer blocked for cache room | gone after 28.0 s | gone after **84.7 s** |
+| | `kill -9` of a writer in a lone `fsync()`, `O_SYNC` or `O_APPEND` `write()` | call left 4.1 to 14.1 s, process gone 34.1 to 44.1 s (devel `723869c89`) | the same (4.1 to 14.1 s, 34.4 to 44.5 s) |
+| (b) one member of three killed | 4 MiB `write()`, `fsync()`, `close()`, `O_SYNC` `write()` | succeed, at most 1.2 s | succeed, at most 0.4 s |
+| (c) every `PUT` answered after 20 s | `fsync()`, `O_SYNC` `write()`, `close()` that need two uploads in turn | `-1 EIO` 30.0 s | 0 (the `write()`: its count) after 40.1 s |
+| | second `O_APPEND` and `O_SYNC` `write()` behind another descriptor's | count, 40.1 s | count, 40.1 s |
+| (c) every `PUT` after 8 s, 32 MiB cache | blocking `write()` waiting for room | `-1 EAGAIN` 30.0 s | count; the longest of 232 calls 38.1 and 54.3 s (two runs) |
+| (c) every `PUT` after 20 s, 4 MiB unflushed | `kill -9` in `fsync()` after a handled signal | process gone after 58 s (devel `723869c89`) | gone after 68, 88 and 88 s, once over 100 s: the exit's `close()` has no total |
+
+The errno an application can no longer get: `EAGAIN` from a blocking `write()`.
+
+### What was built, and where it differs from section 47
+
+| Commit | Change |
+|---|---|
+| `1e095e2bc` | The flush and the pressure drain set no total. The `O_APPEND` reservation loop ends for lack of progress; its end clips the abandon |
+| `8766a9381` | A write-back job behind another waits for that job's progress; a killed call's queued job is not started |
+| `75e905167` | A stop cancels the pressure thread's drain, then joins it |
+| `441f18b71` | The write entries set no total; a blocking `write()` answers `EIO` where an inner step said `EAGAIN` |
+| `662685897` | One more `REPORT` after a replay that succeeded and took `B` or more |
+| `b037ff4b0` | Every acknowledged `PUT` of cached bytes is progress for the head of the cache-room wait and those queued behind it (not in section 47; below) |
+
+- **Cache room (new).** The head's mark ("a new low of what it is short of") can be taken before its own drain's copies raise the use. Trace with logging added to `pressure_head_near_locked`, 8 s `PUT`s, 32 MiB cache: mark at 4 MiB short, then 23, 19, 15 MiB short, 4 MiB freed every 8 s, refused at 30.00 s. A renewal needs a `PUT` the members acknowledged; while a head is queued nobody else is given room, so these end with the cached bytes (by reading). A request that never fits is renewed only while a head queued before it exists.
+- **Replay fan** (item 3): not changed. A finished replay renews its wait before the next claim, so a fan whose replays succeed goes on. What is left, by reading: a worker whose own replay ended `BUSY` and that looks `B` after the last finished one marks the round `BUSY` beside replays that progress.
+- **`fallocate()`, `utimensat()`** keep `EAGAIN` (section 47 proposed `EIO`). **`ftruncate()`** keeps 8 s and `EAGAIN`.
+- **Privilege removal** is not moved into the write entries: `ll_run.c` installs the wait scope where it set the 30 s. A kill does not cut it (section 46's first limit stays).
+- `scripts/evidence/k170-linux/mounted_fault.py` `deadline` expects a state a mount no longer has.
+- `test_k191_late_reserve.py` can no longer force a reservation with under 1 s left. It now loses that reply: `-1 EIO`, and another mount reads the file unchanged. K191's floor is held by `test_append_reserve_budget.py` alone. Its row in `tests/budgets.tsv` still describes the old assertion.
+
+### Open for a ruling
+
+1. Moving the privilege removal into the write entries (kept out; above).
+2. The `REPORT` rule of `662685897` (built as section 47 proposed). Reverting it with its tests and mutants gives the old end. It does not cover a successful replay that took just under `B` after a slow send.
+3. **Silent cluster, waits in series.** A call that waits behind another thread's drain starts its own `B` when that drain fails: `close()` 56.5 s and a blocking `write()` 58.4 s against 30 s, a killed writer 84.7 s against 28 s. So "`EIO` `B` after the last progress" holds for a call with nothing in its way only. Ending a waiter with its holder's failure changes `progress.c`'s rule that only events and steps move a wait; not designed.
+4. The cache-room rule of `b037ff4b0` (built; it changes the rule of `d3296d7ad`).
+
+### Limits
+
+- With uploads progressing, a killed process is reaped when its exit's `close()` has flushed: no total.
+- The cache-room wait is not renewed by a replay's `PUT` or a committed record, and one `PUT` slower than `B` with no other acknowledgement still ends it.
+- The `REPORT` record room keeps its "new low" rule; whether slow progress can end it as the cache room did was not looked for.
+- An `O_APPEND` hold another mount keeps open ends the waiter at the 400 reservation rounds (a count), as before.
+- No mounted case of a cancel during a line wait; a pid-namespace check for the interrupt (section 46) is not built.
+- One run each for the silent-cluster figures at these heads.
+
+### Gate time
+
+One row added: `test_k171_cap_removed.py slow` (60 s, 2 slots; four solo runs 45 to 46 s). `tests/test_make_test_recipe.py`: **1,690 of 1,750 s** (devel `b781e3508`: 1,676), 60 s free.
+
+### Runs of section 48
+
+`xorinox`: Rocky 10.2, gcc 14.3.1, Python 3.12.15, 16 CPUs, three members and the mounts on one host, TCP over loopback, buffered, member quota 1 GiB; source copied with `git archive`. Mac: Apple clang.
+
+| What | Source | Result |
+|---|---|---|
+| `make test` through `scripts/make_test_summary.sh`, 8 jobs | `6771496bc` | 768 commands: 1 FAIL (`test_txn_stack_frames.py`, `raft_host.c` `save_desired` 8,256 bytes; fails on devel `b781e3508` too), 11 NOTRUN (no RDMA, no cluster scripts), `test_snap_import_pump` 6.0 s of 5 |
+| 45 `test-long` rows whose components are the client's write path, in three groups, 8 jobs | `e6c33374f` | 42 PASS; `test_k122_same_chunk.py` (no argument and `4k-disjoint`) over their 1.00 s latency bound in the pool, `test_stop_progress.py` cut by the run's limit; all three PASS alone (the first two also on devel `723869c89`); 3 rows over budget in the two groups that finished |
+| `test_k171_cap_removed.py slow`, `slowroom`, `stopped`, `onedown` | `6771496bc` | PASS (`slow`, `slowroom` and `onedown` again after a clean rebuild); devel `b781e3508` fails `slow` and `slowroom`, passes `onedown`, and ends `stopped` with the figures above |
+| `test_k191_late_reserve.py`, three runs | as `b037ff4b0`, every waiter renewed | PASS, `EIO` after 5.71 s |
+| `interrupt_mounted.py` `silent`, `silent-usr1` | as `b037ff4b0`, every waiter renewed | PASS (figures above) |
+| `interrupt_mounted.py` `slow`, `slow-usr1` `fsync osync append` | as `b037ff4b0`, every waiter renewed | `slow`: gone 18.2 to 78.1 s. `slow-usr1 fsync`: over the old 60 s bound, which the script no longer asserts for `slow` |
+| `test_k171_buffer_admission.py` under TSan, 20 runs | `e6c33374f` | PASS (the plain read of `end` in the harness, found by a gate, is atomic now) |
+| That test, `test_u1_owned_write.py`, `test_put_window_callers.py`, three pressure and drain tests: plain, TSan, ASan/UBSan switches | `b037ff4b0` | PASS |
+| `pool_mutants.py "K171: step 3" "identity:" "REPORT:" "step 3:"` | `e6c33374f` | 77 of 77 killed |
+| Mac: the 21 admission mutants, and the five of `b037ff4b0` | `b037ff4b0` | killed |
+
+Six mutant patterns of `pool_mutants.py` and one of `held_unit_mutants.py` did not match their sources at the merge base already (not run). Not run: the TSan and ASan lists as a whole.
+
+"As `b037ff4b0`, every waiter renewed" is that commit before the renewal was bounded to the head's queue. Reproduce, in a built tree (`make -j16`, `make tests/faults/efsd tests/faults/symlink-replay-client efs-mgmt`):
+
+```
+python3 tests/test_k171_cap_removed.py slow            # also stopped, slowroom, onedown
+python3 scripts/evidence/k171/interrupt_mounted.py $PWD silent fsync osync append
+python3 scripts/evidence/k171/pool_mutants.py "K171: step 3" "identity:" "REPORT:" "step 3:"
+EFS_TEST_TARGET=test EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh
+```
+
+Each mounted script removes its work directory when it passes (`K171_KEEP=1` keeps it) and keeps it when it fails. Logs and the room trace: `/Users/mike/efs-artifacts/k171-step3-20261201/` (`SHA256SUMS` `c7445381503b4c95`).
