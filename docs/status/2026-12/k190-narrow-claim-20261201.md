@@ -17,7 +17,15 @@ Mount A rewrites bytes inside a file's size and also writes past it, then `fsync
 |---|---|---|
 | the record of rewritten old bytes applies before the record past the old size | `stat()` already shows the new size; `read()` of the new range returns zeros, no errno; they stay if that record is lost and A's host dies ([D70](../decisions.md)) | `stat()` shows the old size until a record past it applies |
 
-Stored difference: a rewrite no longer raises the end held by its lane or by the inode row. Nothing else is stored
+- **Removed:** that transient, where a `REPORT` holds one record past the old size and otherwise only one-chunk
+  rewrites inside it.
+- **Left until piece D:** zeros under the new size between several records past the old size, and an early new size
+  from a multi-chunk rewrite inside it (below).
+- **A rewrite inside the old size sends the same records as today,** with the same entries and waits. Where no record of
+  the file reaches past the old size every claim is unchanged; beside an extending record only the claim value of the
+  one-chunk rewrites is lower.
+
+Stored difference: such a rewrite no longer raises the end held by its lane or by the inode row. Nothing else is stored
 differently, and no call returns a new errno.
 
 ## The rule (`host_pub_narrow`)
