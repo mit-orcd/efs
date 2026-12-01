@@ -18,7 +18,7 @@ the store disk's synchronous write bandwidth, 2.5 s on fstor007 against 0.9 s on
 node9900, and three rounds put the test over its 10 s row there; one round failed
 24 of 24 copies on the unfixed tree); K96_KEEP=1 keeps the cluster directory.
 """
-import os, re, signal, subprocess, sys, tempfile, time
+import os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -67,9 +67,6 @@ try:
     print(f'K96 STATUS slots apart from proof slots: {ROUNDS} rounds x {PAR} writers, '
           f'no BUSY stall: PASS ({time.time() - t0:.1f} s)')
 finally:
-    # Signal all three before waiting for any, so that their shutdowns overlap instead of adding up.
-    for p in c.procs.values():
-        p.send_signal(signal.SIGTERM)
     c.stop_all()
     if os.environ.get('K96_KEEP') or sys.exc_info()[0] is not None:
         print('kept', work)

@@ -65,6 +65,26 @@ the median but noisy; the `together` stop 1 was one 50 ms look later in the seco
 The K96 test itself runs writers for longer than the pause, so by its stop a joiner's thread has normally ended: no gain
 is claimed for that test.
 
+## The unit's 100 ms bound under load (devel `09c8e12f6`)
+
+Review asked whether the unit's rejoin stop bound (0.1 s; the heartbeat cases of the same file allow 0.8 s) is tight.
+`scripts/evidence/rejoin-wait/stop-latency.sh` runs the unit 48 at once, 5 rounds, on fcstor007 (24 cores) and prints
+each `server_stop_rejoin` duration (two per run), plain and with the TSan flags:
+
+```bash
+bash scripts/evidence/rejoin-wait/stop-latency.sh "$PWD"
+```
+
+| Build | Runs / failed | Stops | Median | p99 | Maximum |
+| --- | --- | --- | --- | --- | --- |
+| plain | 240 / 0 | 480 | 0.015 ms | 0.023 ms | 0.037 ms |
+| TSan flags | 240 / 0 | 480 | 0.044 ms | 0.100 ms | 0.501 ms |
+
+The coordinator's rule: widen to 0.8 s only if the maximum comes within a factor of three of 0.1 s (33 ms or more). It
+is about 200 times under the bound, so the bound stays. Not measured: valgrind, a host with other load. The load is the
+other copies (their compiles included), so not every stop met 48 running threads. Raw: ORCD
+`~/efs-artifacts/gate-followups-20261201/`.
+
 ## Whole suite and the K109 stop
 
 `make test-all` through `scripts/make_test_summary.sh`, 8 jobs, fcstor007, one private network, mount and pid namespace
