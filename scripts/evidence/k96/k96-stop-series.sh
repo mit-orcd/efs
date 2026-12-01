@@ -35,7 +35,7 @@ for part in ${@:-probe head unfixed load}; do
             TMPDIR=$d ns timeout 300 python3 -u k96-setup-probe.py head 10 $v > log/probe-$i-$v.log 2>&1
             echo "rc=$?"; sed -n '/^--- 10 runs/,$p' log/probe-$i-$v.log | grep -v efs-mgmt
         done ;;
-    head) pairs head head 20 ;;
+    head) pairs head head ${K96_PAIRS:-20} ;;
     unfixed) pairs unfixed unfixed 5 ;;
     load)
         rm -f gate.done gw/gate/start

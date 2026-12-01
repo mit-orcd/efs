@@ -16,7 +16,7 @@
       "output_tokens": 0,
       "schema": 1,
       "self_call_edges": 0,
-      "source_commit": "e93529dafa0caca44b0c32c7a2a6f6d25ba4d76b"
+      "source_commit": "531aec418eb85c8cef65faebfa48807bfad21479"
     }
   },
   "links": [
@@ -189675,7 +189675,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_109"
+      "target": "tests_k33_daemons_rationale_111"
     },
     {
       "confidence": "EXTRACTED",
@@ -189684,7 +189684,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_114"
+      "target": "tests_k33_daemons_rationale_116"
     },
     {
       "confidence": "EXTRACTED",
@@ -189693,7 +189693,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_162"
+      "target": "tests_k33_daemons_rationale_164"
     },
     {
       "confidence": "EXTRACTED",
@@ -189702,7 +189702,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_224"
+      "target": "tests_k33_daemons_rationale_226"
     },
     {
       "confidence": "EXTRACTED",
@@ -189711,7 +189711,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_244"
+      "target": "tests_k33_daemons_rationale_246"
     },
     {
       "confidence": "EXTRACTED",
@@ -189720,7 +189720,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_265"
+      "target": "tests_k33_daemons_rationale_267"
     },
     {
       "confidence": "EXTRACTED",
@@ -189729,7 +189729,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_336"
+      "target": "tests_k33_daemons_rationale_338"
     },
     {
       "confidence": "EXTRACTED",
@@ -189738,7 +189738,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_343"
+      "target": "tests_k33_daemons_rationale_345"
     },
     {
       "confidence": "EXTRACTED",
@@ -189747,7 +189747,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_354"
+      "target": "tests_k33_daemons_rationale_356"
     },
     {
       "confidence": "EXTRACTED",
@@ -189756,7 +189756,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_364"
+      "target": "tests_k33_daemons_rationale_366"
     },
     {
       "confidence": "EXTRACTED",
@@ -189765,7 +189765,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_385"
+      "target": "tests_k33_daemons_rationale_387"
     },
     {
       "confidence": "EXTRACTED",
@@ -189774,7 +189774,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_405"
+      "target": "tests_k33_daemons_rationale_407"
     },
     {
       "confidence": "EXTRACTED",
@@ -189783,7 +189783,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_436"
+      "target": "tests_k33_daemons_rationale_438"
     },
     {
       "confidence": "EXTRACTED",
@@ -189792,7 +189792,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_449"
+      "target": "tests_k33_daemons_rationale_451"
     },
     {
       "confidence": "EXTRACTED",
@@ -189801,7 +189801,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_499"
+      "target": "tests_k33_daemons_rationale_501"
     },
     {
       "confidence": "EXTRACTED",
@@ -189810,7 +189810,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_518"
+      "target": "tests_k33_daemons_rationale_520"
     },
     {
       "confidence": "EXTRACTED",
@@ -189819,7 +189819,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_546"
+      "target": "tests_k33_daemons_rationale_548"
     },
     {
       "confidence": "EXTRACTED",
@@ -189828,7 +189828,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_564"
+      "target": "tests_k33_daemons_rationale_566"
     },
     {
       "confidence": "EXTRACTED",
@@ -189837,7 +189837,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_573"
+      "target": "tests_k33_daemons_rationale_575"
     },
     {
       "confidence": "EXTRACTED",
@@ -189846,7 +189846,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_584"
+      "target": "tests_k33_daemons_rationale_586"
     },
     {
       "confidence": "EXTRACTED",
@@ -189855,7 +189855,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_600"
+      "target": "tests_k33_daemons_rationale_602"
     },
     {
       "confidence": "EXTRACTED",
@@ -189864,7 +189864,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_612"
+      "target": "tests_k33_daemons_rationale_614"
     },
     {
       "confidence": "EXTRACTED",
@@ -189873,16 +189873,7 @@
       "source": "efs:file:tests/k33_daemons.py",
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_627"
-    },
-    {
-      "confidence": "EXTRACTED",
-      "evidence_method": "literal",
-      "relation": "contains",
-      "source": "efs:file:tests/k33_daemons.py",
-      "source_file": "tests/k33_daemons.py",
-      "source_location": "L1",
-      "target": "tests_k33_daemons_rationale_659"
+      "target": "tests_k33_daemons_rationale_629"
     },
     {
       "confidence": "EXTRACTED",
@@ -189892,6 +189883,15 @@
       "source_file": "tests/k33_daemons.py",
       "source_location": "L1",
       "target": "tests_k33_daemons_rationale_66"
+    },
+    {
+      "confidence": "EXTRACTED",
+      "evidence_method": "literal",
+      "relation": "contains",
+      "source": "efs:file:tests/k33_daemons.py",
+      "source_file": "tests/k33_daemons.py",
+      "source_location": "L1",
+      "target": "tests_k33_daemons_rationale_661"
     },
     {
       "confidence": "EXTRACTED",
@@ -917065,7 +917065,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L658",
+      "source_location": "L660",
       "target": "tests_k33_daemons_assert_replicas_identical",
       "weight": 1.0
     },
@@ -917087,7 +917087,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L611",
+      "source_location": "L613",
       "target": "tests_k33_daemons_digest_verdict",
       "weight": 1.0
     },
@@ -917098,7 +917098,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L626",
+      "source_location": "L628",
       "target": "tests_k33_daemons_first_differing_keys",
       "weight": 1.0
     },
@@ -917109,7 +917109,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L572",
+      "source_location": "L574",
       "target": "tests_k33_daemons_fragments",
       "weight": 1.0
     },
@@ -917142,7 +917142,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L453",
+      "source_location": "L455",
       "target": "tests_k33_daemons_fuse_ok",
       "weight": 1.0
     },
@@ -917153,7 +917153,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L545",
+      "source_location": "L547",
       "target": "tests_k33_daemons_give_up_held",
       "weight": 1.0
     },
@@ -917175,7 +917175,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L583",
+      "source_location": "L585",
       "target": "tests_k33_daemons_kv_digest",
       "weight": 1.0
     },
@@ -917186,7 +917186,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L599",
+      "source_location": "L601",
       "target": "tests_k33_daemons_kv_position",
       "weight": 1.0
     },
@@ -917208,7 +917208,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L470",
+      "source_location": "L472",
       "target": "tests_k33_daemons_mount",
       "weight": 1.0
     },
@@ -917219,7 +917219,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L563",
+      "source_location": "L565",
       "target": "tests_k33_daemons_payload",
       "weight": 1.0
     },
@@ -917230,7 +917230,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L404",
+      "source_location": "L406",
       "target": "tests_k33_daemons_place_leaders",
       "weight": 1.0
     },
@@ -917241,7 +917241,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L448",
+      "source_location": "L450",
       "target": "tests_k33_daemons_run_transport",
       "weight": 1.0
     },
@@ -917263,7 +917263,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L435",
+      "source_location": "L437",
       "target": "tests_k33_daemons_voters_ok",
       "weight": 1.0
     },
@@ -917275,7 +917275,7 @@
       "relation": "imports_from",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L466",
+      "source_location": "L468",
       "target": "tests_sanitize_env",
       "weight": 1.0
     },
@@ -917287,7 +917287,7 @@
       "relation": "imports",
       "source": "tests_k33_daemons",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L466",
+      "source_location": "L468",
       "target": "tests_sanitize_env_timeout",
       "weight": 1.0
     },
@@ -917299,7 +917299,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_assert_replicas_identical",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L695",
+      "source_location": "L697",
       "target": "tests_k33_daemons_digest_verdict",
       "weight": 1.0
     },
@@ -917311,7 +917311,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_assert_replicas_identical",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L699",
+      "source_location": "L701",
       "target": "tests_k33_daemons_first_differing_keys",
       "weight": 1.0
     },
@@ -917323,7 +917323,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_assert_replicas_identical",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L684",
+      "source_location": "L686",
       "target": "tests_k33_daemons_kv_digest",
       "weight": 1.0
     },
@@ -917335,7 +917335,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_assert_replicas_identical",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L675",
+      "source_location": "L677",
       "target": "tests_k33_daemons_kv_position",
       "weight": 1.0
     },
@@ -917346,7 +917346,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L261",
+      "source_location": "L263",
       "target": "tests_k33_daemons_cluster_alive",
       "weight": 1.0
     },
@@ -917357,7 +917357,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L113",
+      "source_location": "L115",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -917368,7 +917368,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L154",
+      "source_location": "L156",
       "target": "tests_k33_daemons_cluster_cleanup_mounts",
       "weight": 1.0
     },
@@ -917379,7 +917379,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L270",
+      "source_location": "L272",
       "target": "tests_k33_daemons_cluster_cluster_id",
       "weight": 1.0
     },
@@ -917390,7 +917390,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L158",
+      "source_location": "L160",
       "target": "tests_k33_daemons_cluster_ep",
       "weight": 1.0
     },
@@ -917401,7 +917401,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L108",
+      "source_location": "L110",
       "target": "tests_k33_daemons_cluster_expect_exit",
       "weight": 1.0
     },
@@ -917412,7 +917412,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L90",
+      "source_location": "L92",
       "target": "tests_k33_daemons_cluster_init",
       "weight": 1.0
     },
@@ -917423,7 +917423,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L207",
+      "source_location": "L209",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -917434,7 +917434,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L363",
+      "source_location": "L365",
       "target": "tests_k33_daemons_cluster_leader_placement",
       "weight": 1.0
     },
@@ -917445,7 +917445,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L204",
+      "source_location": "L206",
       "target": "tests_k33_daemons_cluster_log",
       "weight": 1.0
     },
@@ -917456,7 +917456,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L353",
+      "source_location": "L355",
       "target": "tests_k33_daemons_cluster_members",
       "weight": 1.0
     },
@@ -917467,7 +917467,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L264",
+      "source_location": "L266",
       "target": "tests_k33_daemons_cluster_node_id",
       "weight": 1.0
     },
@@ -917478,7 +917478,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L243",
+      "source_location": "L245",
       "target": "tests_k33_daemons_cluster_others",
       "weight": 1.0
     },
@@ -917489,7 +917489,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L304",
+      "source_location": "L306",
       "target": "tests_k33_daemons_cluster_report",
       "weight": 1.0
     },
@@ -917500,7 +917500,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L335",
+      "source_location": "L337",
       "target": "tests_k33_daemons_cluster_restart",
       "weight": 1.0
     },
@@ -917511,7 +917511,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L161",
+      "source_location": "L163",
       "target": "tests_k33_daemons_cluster_start",
       "weight": 1.0
     },
@@ -917522,7 +917522,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L309",
+      "source_location": "L311",
       "target": "tests_k33_daemons_cluster_status",
       "weight": 1.0
     },
@@ -917533,7 +917533,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L275",
+      "source_location": "L277",
       "target": "tests_k33_daemons_cluster_stop",
       "weight": 1.0
     },
@@ -917544,7 +917544,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L285",
+      "source_location": "L287",
       "target": "tests_k33_daemons_cluster_stop_all",
       "weight": 1.0
     },
@@ -917555,7 +917555,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L342",
+      "source_location": "L344",
       "target": "tests_k33_daemons_cluster_wait_any_exit",
       "weight": 1.0
     },
@@ -917566,7 +917566,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L256",
+      "source_location": "L258",
       "target": "tests_k33_daemons_cluster_wait_exit",
       "weight": 1.0
     },
@@ -917577,7 +917577,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L223",
+      "source_location": "L225",
       "target": "tests_k33_daemons_cluster_wait_log",
       "weight": 1.0
     },
@@ -917588,7 +917588,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L384",
+      "source_location": "L386",
       "target": "tests_k33_daemons_cluster_wait_members",
       "weight": 1.0
     },
@@ -917599,7 +917599,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L322",
+      "source_location": "L324",
       "target": "tests_k33_daemons_cluster_wait_voters",
       "weight": 1.0
     },
@@ -917610,7 +917610,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_cluster",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L120",
+      "source_location": "L122",
       "target": "tests_k33_daemons_cluster_watch",
       "weight": 1.0
     },
@@ -917622,7 +917622,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_cluster_id",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L271",
+      "source_location": "L273",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -917634,7 +917634,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_init",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L96",
+      "source_location": "L98",
       "target": "tests_k33_daemons_free_ports",
       "weight": 1.0
     },
@@ -917646,7 +917646,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_init",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L97",
+      "source_location": "L99",
       "target": "tests_k33_daemons_hold_port",
       "weight": 1.0
     },
@@ -917658,7 +917658,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_last_run",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L221",
+      "source_location": "L223",
       "target": "tests_k33_daemons_cluster_log",
       "weight": 1.0
     },
@@ -917670,7 +917670,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_leader_placement",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L380",
+      "source_location": "L382",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -917682,7 +917682,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_leader_placement",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L369",
+      "source_location": "L371",
       "target": "tests_k33_daemons_cluster_ep",
       "weight": 1.0
     },
@@ -917694,7 +917694,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_leader_placement",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L369",
+      "source_location": "L371",
       "target": "tests_k33_daemons_mgmt",
       "weight": 1.0
     },
@@ -917706,7 +917706,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_members",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L355",
+      "source_location": "L357",
       "target": "tests_k33_daemons_cluster_ep",
       "weight": 1.0
     },
@@ -917718,7 +917718,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_members",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L355",
+      "source_location": "L357",
       "target": "tests_k33_daemons_mgmt",
       "weight": 1.0
     },
@@ -917730,7 +917730,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_node_id",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L266",
+      "source_location": "L268",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -917742,7 +917742,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_others",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L252",
+      "source_location": "L254",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -917754,7 +917754,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_restart",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L339",
+      "source_location": "L341",
       "target": "tests_k33_daemons_cluster_alive",
       "weight": 1.0
     },
@@ -917766,7 +917766,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_restart",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L340",
+      "source_location": "L342",
       "target": "tests_k33_daemons_cluster_start",
       "weight": 1.0
     },
@@ -917778,7 +917778,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_start",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L167",
+      "source_location": "L169",
       "target": "tests_k33_daemons_cluster_alive",
       "weight": 1.0
     },
@@ -917790,7 +917790,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_start",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L171",
+      "source_location": "L173",
       "target": "tests_k33_daemons_cluster_ep",
       "weight": 1.0
     },
@@ -917803,7 +917803,7 @@
       "relation": "indirect_call",
       "source": "tests_k33_daemons_cluster_start",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L200",
+      "source_location": "L202",
       "target": "tests_k33_daemons_cluster_log",
       "weight": 1.0
     },
@@ -917815,7 +917815,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_start",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L169",
+      "source_location": "L171",
       "target": "tests_k33_daemons_cluster_wait_log",
       "weight": 1.0
     },
@@ -917827,7 +917827,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_status",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L313",
+      "source_location": "L315",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -917839,7 +917839,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_status",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L312",
+      "source_location": "L314",
       "target": "tests_k33_daemons_cluster_ep",
       "weight": 1.0
     },
@@ -917851,7 +917851,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_status",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L312",
+      "source_location": "L314",
       "target": "tests_k33_daemons_mgmt",
       "weight": 1.0
     },
@@ -917863,7 +917863,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_stop_all",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L286",
+      "source_location": "L288",
       "target": "tests_k33_daemons_cluster_cleanup_mounts",
       "weight": 1.0
     },
@@ -917875,7 +917875,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_stop_all",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L293",
+      "source_location": "L295",
       "target": "tests_k33_daemons_cluster_report",
       "weight": 1.0
     },
@@ -917887,7 +917887,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_stop_all",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L288",
+      "source_location": "L290",
       "target": "tests_k33_daemons_cluster_stop",
       "weight": 1.0
     },
@@ -917899,7 +917899,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_any_exit",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L351",
+      "source_location": "L353",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -917911,7 +917911,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_any_exit",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L348",
+      "source_location": "L350",
       "target": "tests_k33_daemons_cluster_wait_exit",
       "weight": 1.0
     },
@@ -917923,7 +917923,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L234",
+      "source_location": "L236",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -917935,7 +917935,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L232",
+      "source_location": "L234",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -917947,7 +917947,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L232",
+      "source_location": "L234",
       "target": "tests_k33_daemons_cluster_log",
       "weight": 1.0
     },
@@ -917959,7 +917959,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L241",
+      "source_location": "L243",
       "target": "tests_k33_daemons_cluster_others",
       "weight": 1.0
     },
@@ -917971,7 +917971,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L232",
+      "source_location": "L234",
       "target": "tests_k33_daemons_cluster_wait_log_seen",
       "weight": 1.0
     },
@@ -917982,7 +917982,7 @@
       "relation": "contains",
       "source": "tests_k33_daemons_cluster_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L226",
+      "source_location": "L228",
       "target": "tests_k33_daemons_cluster_wait_log_seen",
       "weight": 1.0
     },
@@ -917995,7 +917995,7 @@
       "relation": "indirect_call",
       "source": "tests_k33_daemons_cluster_wait_log_seen",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L228",
+      "source_location": "L230",
       "target": "tests_test_make_test_recipe_pattern",
       "weight": 1.0
     },
@@ -918007,7 +918007,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_members",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L393",
+      "source_location": "L395",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -918019,7 +918019,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_members",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L390",
+      "source_location": "L392",
       "target": "tests_k33_daemons_cluster_members",
       "weight": 1.0
     },
@@ -918031,7 +918031,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_voters",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L330",
+      "source_location": "L332",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -918043,7 +918043,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_voters",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L326",
+      "source_location": "L328",
       "target": "tests_k33_daemons_cluster_last_run",
       "weight": 1.0
     },
@@ -918055,7 +918055,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_wait_voters",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L327",
+      "source_location": "L329",
       "target": "tests_k33_daemons_cluster_status",
       "weight": 1.0
     },
@@ -918067,7 +918067,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_watch",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L148",
+      "source_location": "L150",
       "target": "tests_k33_daemons_cluster_cleanup_mounts",
       "weight": 1.0
     },
@@ -918079,7 +918079,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_cluster_watch",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L151",
+      "source_location": "L153",
       "target": "tests_k33_daemons_cluster_report",
       "weight": 1.0
     },
@@ -918091,7 +918091,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_first_differing_keys",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L637",
+      "source_location": "L639",
       "target": "tests_k33_daemons_kv_digest",
       "weight": 1.0
     },
@@ -918115,7 +918115,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_kv_digest",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L588",
+      "source_location": "L590",
       "target": "tests_k33_daemons_mgmt",
       "weight": 1.0
     },
@@ -918127,7 +918127,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_kv_position",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L602",
+      "source_location": "L604",
       "target": "tests_k33_daemons_mgmt",
       "weight": 1.0
     },
@@ -918138,7 +918138,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L528",
+      "source_location": "L530",
       "target": "tests_k33_daemons_mount_close",
       "weight": 1.0
     },
@@ -918149,7 +918149,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L471",
+      "source_location": "L473",
       "target": "tests_k33_daemons_mount_init",
       "weight": 1.0
     },
@@ -918160,7 +918160,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L517",
+      "source_location": "L519",
       "target": "tests_k33_daemons_mount_lazy",
       "weight": 1.0
     },
@@ -918171,7 +918171,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L498",
+      "source_location": "L500",
       "target": "tests_k33_daemons_mount_mounted",
       "weight": 1.0
     },
@@ -918182,7 +918182,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L506",
+      "source_location": "L508",
       "target": "tests_k33_daemons_mount_text",
       "weight": 1.0
     },
@@ -918193,7 +918193,7 @@
       "relation": "method",
       "source": "tests_k33_daemons_mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L509",
+      "source_location": "L511",
       "target": "tests_k33_daemons_mount_wait_log",
       "weight": 1.0
     },
@@ -918205,7 +918205,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_close",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L532",
+      "source_location": "L534",
       "target": "tests_k33_daemons_mount_lazy",
       "weight": 1.0
     },
@@ -918217,7 +918217,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_close",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L531",
+      "source_location": "L533",
       "target": "tests_k33_daemons_mount_mounted",
       "weight": 1.0
     },
@@ -918229,7 +918229,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_close",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L530",
+      "source_location": "L532",
       "target": "tests_k33_daemons_tool",
       "weight": 1.0
     },
@@ -918241,7 +918241,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_init",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L494",
+      "source_location": "L496",
       "target": "tests_k33_daemons_mount_close",
       "weight": 1.0
     },
@@ -918253,7 +918253,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_lazy",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L526",
+      "source_location": "L528",
       "target": "tests_k33_daemons_mount_mounted",
       "weight": 1.0
     },
@@ -918265,7 +918265,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_lazy",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L520",
+      "source_location": "L522",
       "target": "tests_k33_daemons_tool",
       "weight": 1.0
     },
@@ -918277,7 +918277,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_mount_wait_log",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L512",
+      "source_location": "L514",
       "target": "tests_k33_daemons_mount_text",
       "weight": 1.0
     },
@@ -918289,7 +918289,7 @@
       "relation": "calls",
       "source": "tests_k33_daemons_place_leaders",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L416",
+      "source_location": "L418",
       "target": "tests_k33_daemons_mgmt",
       "weight": 1.0
     },
@@ -918309,9 +918309,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_109",
+      "source": "tests_k33_daemons_rationale_111",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L109",
+      "source_location": "L111",
       "target": "tests_k33_daemons_cluster_expect_exit",
       "weight": 1.0
     },
@@ -918320,9 +918320,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_114",
+      "source": "tests_k33_daemons_rationale_116",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L114",
+      "source_location": "L116",
       "target": "tests_k33_daemons_cluster_check_alive",
       "weight": 1.0
     },
@@ -918331,9 +918331,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_162",
+      "source": "tests_k33_daemons_rationale_164",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L162",
+      "source_location": "L164",
       "target": "tests_k33_daemons_cluster_start",
       "weight": 1.0
     },
@@ -918342,9 +918342,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_224",
+      "source": "tests_k33_daemons_rationale_226",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L224",
+      "source_location": "L226",
       "target": "tests_k33_daemons_cluster_wait_log",
       "weight": 1.0
     },
@@ -918353,9 +918353,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_244",
+      "source": "tests_k33_daemons_rationale_246",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L244",
+      "source_location": "L246",
       "target": "tests_k33_daemons_cluster_others",
       "weight": 1.0
     },
@@ -918364,9 +918364,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_265",
+      "source": "tests_k33_daemons_rationale_267",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L265",
+      "source_location": "L267",
       "target": "tests_k33_daemons_cluster_node_id",
       "weight": 1.0
     },
@@ -918375,9 +918375,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_336",
+      "source": "tests_k33_daemons_rationale_338",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L336",
+      "source_location": "L338",
       "target": "tests_k33_daemons_cluster_restart",
       "weight": 1.0
     },
@@ -918386,9 +918386,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_343",
+      "source": "tests_k33_daemons_rationale_345",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L343",
+      "source_location": "L345",
       "target": "tests_k33_daemons_cluster_wait_any_exit",
       "weight": 1.0
     },
@@ -918397,9 +918397,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_354",
+      "source": "tests_k33_daemons_rationale_356",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L354",
+      "source_location": "L356",
       "target": "tests_k33_daemons_cluster_members",
       "weight": 1.0
     },
@@ -918408,9 +918408,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_364",
+      "source": "tests_k33_daemons_rationale_366",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L364",
+      "source_location": "L366",
       "target": "tests_k33_daemons_cluster_leader_placement",
       "weight": 1.0
     },
@@ -918419,9 +918419,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_385",
+      "source": "tests_k33_daemons_rationale_387",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L385",
+      "source_location": "L387",
       "target": "tests_k33_daemons_cluster_wait_members",
       "weight": 1.0
     },
@@ -918430,9 +918430,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_405",
+      "source": "tests_k33_daemons_rationale_407",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L405",
+      "source_location": "L407",
       "target": "tests_k33_daemons_place_leaders",
       "weight": 1.0
     },
@@ -918441,9 +918441,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_436",
+      "source": "tests_k33_daemons_rationale_438",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L436",
+      "source_location": "L438",
       "target": "tests_k33_daemons_voters_ok",
       "weight": 1.0
     },
@@ -918452,9 +918452,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_449",
+      "source": "tests_k33_daemons_rationale_451",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L449",
+      "source_location": "L451",
       "target": "tests_k33_daemons_run_transport",
       "weight": 1.0
     },
@@ -918463,9 +918463,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_499",
+      "source": "tests_k33_daemons_rationale_501",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L499",
+      "source_location": "L501",
       "target": "tests_k33_daemons_mount_mounted",
       "weight": 1.0
     },
@@ -918474,9 +918474,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_518",
+      "source": "tests_k33_daemons_rationale_520",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L518",
+      "source_location": "L520",
       "target": "tests_k33_daemons_mount_lazy",
       "weight": 1.0
     },
@@ -918485,9 +918485,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_546",
+      "source": "tests_k33_daemons_rationale_548",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L546",
+      "source_location": "L548",
       "target": "tests_k33_daemons_give_up_held",
       "weight": 1.0
     },
@@ -918496,9 +918496,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_564",
+      "source": "tests_k33_daemons_rationale_566",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L564",
+      "source_location": "L566",
       "target": "tests_k33_daemons_payload",
       "weight": 1.0
     },
@@ -918507,9 +918507,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_573",
+      "source": "tests_k33_daemons_rationale_575",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L573",
+      "source_location": "L575",
       "target": "tests_k33_daemons_fragments",
       "weight": 1.0
     },
@@ -918518,9 +918518,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_584",
+      "source": "tests_k33_daemons_rationale_586",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L584",
+      "source_location": "L586",
       "target": "tests_k33_daemons_kv_digest",
       "weight": 1.0
     },
@@ -918529,9 +918529,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_600",
+      "source": "tests_k33_daemons_rationale_602",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L600",
+      "source_location": "L602",
       "target": "tests_k33_daemons_kv_position",
       "weight": 1.0
     },
@@ -918540,9 +918540,9 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_612",
+      "source": "tests_k33_daemons_rationale_614",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L612",
+      "source_location": "L614",
       "target": "tests_k33_daemons_digest_verdict",
       "weight": 1.0
     },
@@ -918551,21 +918551,10 @@
       "confidence": "EXTRACTED",
       "evidence_method": "graphify-ast",
       "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_627",
+      "source": "tests_k33_daemons_rationale_629",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L627",
+      "source_location": "L629",
       "target": "tests_k33_daemons_first_differing_keys",
-      "weight": 1.0
-    },
-    {
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "evidence_method": "graphify-ast",
-      "relation": "rationale_for",
-      "source": "tests_k33_daemons_rationale_659",
-      "source_file": "tests/k33_daemons.py",
-      "source_location": "L659",
-      "target": "tests_k33_daemons_assert_replicas_identical",
       "weight": 1.0
     },
     {
@@ -918577,6 +918566,17 @@
       "source_file": "tests/k33_daemons.py",
       "source_location": "L66",
       "target": "tests_k33_daemons_hold_port",
+      "weight": 1.0
+    },
+    {
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "evidence_method": "graphify-ast",
+      "relation": "rationale_for",
+      "source": "tests_k33_daemons_rationale_661",
+      "source_file": "tests/k33_daemons.py",
+      "source_location": "L661",
+      "target": "tests_k33_daemons_assert_replicas_identical",
       "weight": 1.0
     },
     {
@@ -1142341,7 +1142341,7 @@
       "relation": "imports",
       "source": "tests_test_k96_status_slots_live",
       "source_file": "tests/test_k96_status_slots_live.py",
-      "source_location": "L76",
+      "source_location": "L77",
       "target": "efs:import-boundary:shutil",
       "weight": 1.0
     },
@@ -1142424,7 +1142424,7 @@
       "relation": "contains",
       "source": "tests_test_k96_status_slots_live",
       "source_file": "tests/test_k96_status_slots_live.py",
-      "source_location": "L37",
+      "source_location": "L38",
       "target": "tests_test_k96_status_slots_live_one",
       "weight": 1.0
     },
@@ -1587101,7 +1587101,7 @@
       "id": "tests_k33_daemons_assert_replicas_identical",
       "label": "assert_replicas_identical()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L658"
+      "source_location": "L660"
     },
     {
       "_callable": true,
@@ -1587126,7 +1587126,7 @@
       "id": "tests_k33_daemons_cluster_alive",
       "label": ".alive()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L261"
+      "source_location": "L263"
     },
     {
       "_callable": true,
@@ -1587138,7 +1587138,7 @@
       "id": "tests_k33_daemons_cluster_check_alive",
       "label": ".check_alive()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L113"
+      "source_location": "L115"
     },
     {
       "_callable": true,
@@ -1587150,7 +1587150,7 @@
       "id": "tests_k33_daemons_cluster_cleanup_mounts",
       "label": "._cleanup_mounts()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L154"
+      "source_location": "L156"
     },
     {
       "_callable": true,
@@ -1587162,7 +1587162,7 @@
       "id": "tests_k33_daemons_cluster_cluster_id",
       "label": ".cluster_id()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L270"
+      "source_location": "L272"
     },
     {
       "_callable": true,
@@ -1587174,7 +1587174,7 @@
       "id": "tests_k33_daemons_cluster_ep",
       "label": ".ep()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L158"
+      "source_location": "L160"
     },
     {
       "_callable": true,
@@ -1587186,7 +1587186,7 @@
       "id": "tests_k33_daemons_cluster_expect_exit",
       "label": ".expect_exit()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L108"
+      "source_location": "L110"
     },
     {
       "_callable": true,
@@ -1587198,7 +1587198,7 @@
       "id": "tests_k33_daemons_cluster_init",
       "label": ".__init__()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L90"
+      "source_location": "L92"
     },
     {
       "_callable": true,
@@ -1587210,7 +1587210,7 @@
       "id": "tests_k33_daemons_cluster_last_run",
       "label": ".last_run()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L207"
+      "source_location": "L209"
     },
     {
       "_callable": true,
@@ -1587222,7 +1587222,7 @@
       "id": "tests_k33_daemons_cluster_leader_placement",
       "label": ".leader_placement()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L363"
+      "source_location": "L365"
     },
     {
       "_callable": true,
@@ -1587234,7 +1587234,7 @@
       "id": "tests_k33_daemons_cluster_log",
       "label": ".log()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L204"
+      "source_location": "L206"
     },
     {
       "_callable": true,
@@ -1587246,7 +1587246,7 @@
       "id": "tests_k33_daemons_cluster_members",
       "label": ".members()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L353"
+      "source_location": "L355"
     },
     {
       "_callable": true,
@@ -1587258,7 +1587258,7 @@
       "id": "tests_k33_daemons_cluster_node_id",
       "label": ".node_id()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L264"
+      "source_location": "L266"
     },
     {
       "_callable": true,
@@ -1587270,7 +1587270,7 @@
       "id": "tests_k33_daemons_cluster_others",
       "label": ".others()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L243"
+      "source_location": "L245"
     },
     {
       "_callable": true,
@@ -1587282,7 +1587282,7 @@
       "id": "tests_k33_daemons_cluster_report",
       "label": "._report()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L304"
+      "source_location": "L306"
     },
     {
       "_callable": true,
@@ -1587294,7 +1587294,7 @@
       "id": "tests_k33_daemons_cluster_restart",
       "label": ".restart()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L335"
+      "source_location": "L337"
     },
     {
       "_callable": true,
@@ -1587306,7 +1587306,7 @@
       "id": "tests_k33_daemons_cluster_start",
       "label": ".start()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L161"
+      "source_location": "L163"
     },
     {
       "_callable": true,
@@ -1587318,7 +1587318,7 @@
       "id": "tests_k33_daemons_cluster_status",
       "label": ".status()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L309"
+      "source_location": "L311"
     },
     {
       "_callable": true,
@@ -1587330,7 +1587330,7 @@
       "id": "tests_k33_daemons_cluster_stop",
       "label": ".stop()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L275"
+      "source_location": "L277"
     },
     {
       "_callable": true,
@@ -1587342,7 +1587342,7 @@
       "id": "tests_k33_daemons_cluster_stop_all",
       "label": ".stop_all()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L285"
+      "source_location": "L287"
     },
     {
       "_callable": true,
@@ -1587354,7 +1587354,7 @@
       "id": "tests_k33_daemons_cluster_wait_any_exit",
       "label": ".wait_any_exit()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L342"
+      "source_location": "L344"
     },
     {
       "_callable": true,
@@ -1587366,7 +1587366,7 @@
       "id": "tests_k33_daemons_cluster_wait_exit",
       "label": ".wait_exit()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L256"
+      "source_location": "L258"
     },
     {
       "_callable": true,
@@ -1587378,7 +1587378,7 @@
       "id": "tests_k33_daemons_cluster_wait_log",
       "label": ".wait_log()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L223"
+      "source_location": "L225"
     },
     {
       "_callable": true,
@@ -1587390,7 +1587390,7 @@
       "id": "tests_k33_daemons_cluster_wait_log_seen",
       "label": "seen()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L226"
+      "source_location": "L228"
     },
     {
       "_callable": true,
@@ -1587402,7 +1587402,7 @@
       "id": "tests_k33_daemons_cluster_wait_members",
       "label": ".wait_members()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L384"
+      "source_location": "L386"
     },
     {
       "_callable": true,
@@ -1587414,7 +1587414,7 @@
       "id": "tests_k33_daemons_cluster_wait_voters",
       "label": ".wait_voters()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L322"
+      "source_location": "L324"
     },
     {
       "_callable": true,
@@ -1587426,7 +1587426,7 @@
       "id": "tests_k33_daemons_cluster_watch",
       "label": "._watch()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L120"
+      "source_location": "L122"
     },
     {
       "_callable": true,
@@ -1587438,7 +1587438,7 @@
       "id": "tests_k33_daemons_digest_verdict",
       "label": "digest_verdict()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L611"
+      "source_location": "L613"
     },
     {
       "_callable": true,
@@ -1587450,7 +1587450,7 @@
       "id": "tests_k33_daemons_first_differing_keys",
       "label": "first_differing_keys()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L626"
+      "source_location": "L628"
     },
     {
       "_callable": true,
@@ -1587462,7 +1587462,7 @@
       "id": "tests_k33_daemons_fragments",
       "label": "fragments()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L572"
+      "source_location": "L574"
     },
     {
       "_callable": true,
@@ -1587498,7 +1587498,7 @@
       "id": "tests_k33_daemons_fuse_ok",
       "label": "fuse_ok()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L453"
+      "source_location": "L455"
     },
     {
       "_callable": true,
@@ -1587510,7 +1587510,7 @@
       "id": "tests_k33_daemons_give_up_held",
       "label": "give_up_held()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L545"
+      "source_location": "L547"
     },
     {
       "_callable": true,
@@ -1587534,7 +1587534,7 @@
       "id": "tests_k33_daemons_kv_digest",
       "label": "kv_digest()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L583"
+      "source_location": "L585"
     },
     {
       "_callable": true,
@@ -1587546,7 +1587546,7 @@
       "id": "tests_k33_daemons_kv_position",
       "label": "kv_position()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L599"
+      "source_location": "L601"
     },
     {
       "_callable": true,
@@ -1587571,7 +1587571,7 @@
       "id": "tests_k33_daemons_mount",
       "label": "Mount",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L470"
+      "source_location": "L472"
     },
     {
       "_callable": true,
@@ -1587583,7 +1587583,7 @@
       "id": "tests_k33_daemons_mount_close",
       "label": ".close()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L528"
+      "source_location": "L530"
     },
     {
       "_callable": true,
@@ -1587595,7 +1587595,7 @@
       "id": "tests_k33_daemons_mount_init",
       "label": ".__init__()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L471"
+      "source_location": "L473"
     },
     {
       "_callable": true,
@@ -1587607,7 +1587607,7 @@
       "id": "tests_k33_daemons_mount_lazy",
       "label": ".lazy()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L517"
+      "source_location": "L519"
     },
     {
       "_callable": true,
@@ -1587619,7 +1587619,7 @@
       "id": "tests_k33_daemons_mount_mounted",
       "label": ".mounted()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L498"
+      "source_location": "L500"
     },
     {
       "_callable": true,
@@ -1587631,7 +1587631,7 @@
       "id": "tests_k33_daemons_mount_text",
       "label": ".text()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L506"
+      "source_location": "L508"
     },
     {
       "_callable": true,
@@ -1587643,7 +1587643,7 @@
       "id": "tests_k33_daemons_mount_wait_log",
       "label": ".wait_log()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L509"
+      "source_location": "L511"
     },
     {
       "_callable": true,
@@ -1587655,7 +1587655,7 @@
       "id": "tests_k33_daemons_payload",
       "label": "payload()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L563"
+      "source_location": "L565"
     },
     {
       "_callable": true,
@@ -1587667,7 +1587667,7 @@
       "id": "tests_k33_daemons_place_leaders",
       "label": "place_leaders()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L404"
+      "source_location": "L406"
     },
     {
       "_origin": "ast",
@@ -1587686,10 +1587686,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_109",
+      "id": "tests_k33_daemons_rationale_111",
       "label": "The test makes node i end (fault exit, kill): its death is not a failure.\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L109"
+      "source_location": "L111"
     },
     {
       "_origin": "ast",
@@ -1587697,10 +1587697,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_114",
+      "id": "tests_k33_daemons_rationale_116",
       "label": "Fail at once, naming daemon, status and log, if a started daemon or mount\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L114"
+      "source_location": "L116"
     },
     {
       "_origin": "ast",
@@ -1587708,10 +1587708,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_162",
+      "id": "tests_k33_daemons_rationale_164",
       "label": "join: None (seed / restart by endpoint), a node number, 'discover' (no SEED:\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L162"
+      "source_location": "L164"
     },
     {
       "_origin": "ast",
@@ -1587719,10 +1587719,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_224",
+      "id": "tests_k33_daemons_rationale_226",
       "label": "Wait until node i's log has pattern count times. (Count here: a pattern that\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L224"
+      "source_location": "L226"
     },
     {
       "_origin": "ast",
@@ -1587730,10 +1587730,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_244",
+      "id": "tests_k33_daemons_rationale_246",
       "label": "State and log tail of every other daemon, for a failure message.",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L244"
+      "source_location": "L246"
     },
     {
       "_origin": "ast",
@@ -1587741,10 +1587741,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_265",
+      "id": "tests_k33_daemons_rationale_267",
       "label": "The node id the cluster gave the daemon started as logical node i.",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L265"
+      "source_location": "L267"
     },
     {
       "_origin": "ast",
@@ -1587752,10 +1587752,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_336",
+      "id": "tests_k33_daemons_rationale_338",
       "label": "Start logical node i again from its store: the seed store by its endpoint, a\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L336"
+      "source_location": "L338"
     },
     {
       "_origin": "ast",
@@ -1587763,10 +1587763,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_343",
+      "id": "tests_k33_daemons_rationale_345",
       "label": "The first of ids whose daemon ends; returns (node, status).",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L343"
+      "source_location": "L345"
     },
     {
       "_origin": "ast",
@@ -1587774,10 +1587774,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_354",
+      "id": "tests_k33_daemons_rationale_356",
       "label": "{node id: (endpoint, 'up'|'down')} from `efs-mgmt status` on node i.",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L354"
+      "source_location": "L356"
     },
     {
       "_origin": "ast",
@@ -1587785,10 +1587785,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_364",
+      "id": "tests_k33_daemons_rationale_366",
       "label": "A9/D42: {group: leader node id} from the placement section of `efs-mgmt status`\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L364"
+      "source_location": "L366"
     },
     {
       "_origin": "ast",
@@ -1587796,10 +1587796,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_385",
+      "id": "tests_k33_daemons_rationale_387",
       "label": "Every node in ids reports the same `count` members: ids 1..count, distinct\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L385"
+      "source_location": "L387"
     },
     {
       "_origin": "ast",
@@ -1587807,10 +1587807,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_405",
+      "id": "tests_k33_daemons_rationale_407",
       "label": "Deterministic fault setup via the existing operator transfer, not an assumption\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L405"
+      "source_location": "L407"
     },
     {
       "_origin": "ast",
@@ -1587818,10 +1587818,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_436",
+      "id": "tests_k33_daemons_rationale_438",
       "label": "raft-status of member nid (`Cluster.status`) under `count` members: group 0\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L436"
+      "source_location": "L438"
     },
     {
       "_origin": "ast",
@@ -1587829,10 +1587829,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_449",
+      "id": "tests_k33_daemons_rationale_451",
       "label": "The transport of a test's daemons: the run's EFS_TRANSPORT (an RDMA batch sets\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L449"
+      "source_location": "L451"
     },
     {
       "_origin": "ast",
@@ -1587840,10 +1587840,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_499",
+      "id": "tests_k33_daemons_rationale_501",
       "label": "In /proc/mounts: os.path.ismount() is False for a dead FUSE mount (ENOTCONN),\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L499"
+      "source_location": "L501"
     },
     {
       "_origin": "ast",
@@ -1587851,10 +1587851,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_518",
+      "id": "tests_k33_daemons_rationale_520",
       "label": "Say who still uses the mount (`fuser -m`), then lazy-unmount it.",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L518"
+      "source_location": "L520"
     },
     {
       "_origin": "ast",
@@ -1587862,10 +1587862,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_546",
+      "id": "tests_k33_daemons_rationale_548",
       "label": "Unmount `m` while its member is still full and prove it held nothing. K90: a\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L546"
+      "source_location": "L548"
     },
     {
       "_origin": "ast",
@@ -1587873,10 +1587873,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_564",
+      "id": "tests_k33_daemons_rationale_566",
       "label": "`size` bytes that depend on every byte of `name`: SHAKE-256 of the name, one C\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L564"
+      "source_location": "L566"
     },
     {
       "_origin": "ast",
@@ -1587884,10 +1587884,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_573",
+      "id": "tests_k33_daemons_rationale_575",
       "label": "Fragment files (<chunk>.<fragment>.<generation>) under one store, metadata\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L573"
+      "source_location": "L575"
     },
     {
       "_origin": "ast",
@@ -1587895,10 +1587895,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_584",
+      "id": "tests_k33_daemons_rationale_586",
       "label": "efs-mgmt kvdigest on member i: None when the member does not host the group\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L584"
+      "source_location": "L586"
     },
     {
       "_origin": "ast",
@@ -1587906,10 +1587906,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_600",
+      "id": "tests_k33_daemons_rationale_602",
       "label": "(applied, commit) of group on member i from `kvdigest position` (no scan, so it\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L600"
+      "source_location": "L602"
     },
     {
       "_origin": "ast",
@@ -1587917,10 +1587917,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 Test k136 digest verdict",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_612",
+      "id": "tests_k33_daemons_rationale_614",
       "label": "Compare digests of one group taken on several members. ('wait', why) when the\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L612"
+      "source_location": "L614"
     },
     {
       "_origin": "ast",
@@ -1587928,21 +1587928,10 @@
       "community_label_version": 1,
       "community_name": "Tests \u00b7 K33 daemons",
       "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_627",
+      "id": "tests_k33_daemons_rationale_629",
       "label": "The first keys (per kind, in key order) that are present on one member or hold\u2026",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L627"
-    },
-    {
-      "_origin": "ast",
-      "community": 3,
-      "community_label_version": 1,
-      "community_name": "Tests \u00b7 K33 daemons",
-      "file_type": "rationale",
-      "id": "tests_k33_daemons_rationale_659",
-      "label": "K136 detector: after the writers stopped, wait until every member that hosts a\u2026",
-      "source_file": "tests/k33_daemons.py",
-      "source_location": "L659"
+      "source_location": "L629"
     },
     {
       "_origin": "ast",
@@ -1587956,6 +1587945,17 @@
       "source_location": "L66"
     },
     {
+      "_origin": "ast",
+      "community": 3,
+      "community_label_version": 1,
+      "community_name": "Tests \u00b7 K33 daemons",
+      "file_type": "rationale",
+      "id": "tests_k33_daemons_rationale_661",
+      "label": "K136 detector: after the writers stopped, wait until every member that hosts a\u2026",
+      "source_file": "tests/k33_daemons.py",
+      "source_location": "L661"
+    },
+    {
       "_callable": true,
       "_origin": "ast",
       "community": 3,
@@ -1587965,7 +1587965,7 @@
       "id": "tests_k33_daemons_run_transport",
       "label": "run_transport()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L448"
+      "source_location": "L450"
     },
     {
       "_callable": true,
@@ -1587989,7 +1587989,7 @@
       "id": "tests_k33_daemons_voters_ok",
       "label": "voters_ok()",
       "source_file": "tests/k33_daemons.py",
-      "source_location": "L435"
+      "source_location": "L437"
     },
     {
       "_origin": "ast",
@@ -1658115,7 +1658115,7 @@
       "id": "tests_test_k96_status_slots_live_one",
       "label": "one()",
       "source_file": "tests/test_k96_status_slots_live.py",
-      "source_location": "L37"
+      "source_location": "L38"
     },
     {
       "_origin": "ast",
