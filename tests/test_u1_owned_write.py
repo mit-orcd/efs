@@ -92,6 +92,7 @@ void dcache_pin_add(struct dcache_ent *e){if(!e->pin_held){e->pin_held=1;pin_key
 void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;*off=*len=0;}
 int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 uint32_t data_chunk_size(void){return CS;}
+static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 ''' + '\n'.join(fn(w, name) for name in (
     'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
     'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_snapshot_superseded', 'dcache_snapshot_committed_after',
