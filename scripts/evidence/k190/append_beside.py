@@ -8,7 +8,8 @@ done. A file on which a call of either takes 15 s or returns an errno ends the r
 for 45 s, and the members' refused RESOLVE lines are counted. Prints the counts, the slow and failed calls (with the
 wall time each ended), what C got. In `below` and `past`, whose ranges cannot overlap, mount C also read()s each
 finished file: A's last bytes exact, 4096 'b' bytes per B write(), zeros elsewhere (K211). The last line counts the
-members' "aborted" REPORT answers per inode. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR.
+members' "aborted" REPORT answers per inode. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR (K190_KEEP=1: of any run).
+K204_LEADERS=M0,M2 places the leaders of metadata groups 0 and 2 before the mounts.
 SHAPE (K211), what differs from the above:
   one     each of A's pwrite()s ends at the end of the chunk the size lies in (one chunk, at most 128 KiB)
   below   A first writes and fsync()s 8 MiB; its pwrite()s then overwrite those MiB (nothing extends the file for A)
@@ -24,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons  # noqa: E402
-from k33_daemons import Cluster, Mount, SLOW, fuse_ok  # noqa: E402
+from k33_daemons import Cluster, Mount, SLOW, fuse_ok, place_leaders  # noqa: E402
 
 k33_daemons.EFSD = k33_daemons.root / 'efsd'
 MIB = 1024 * 1024
@@ -48,6 +49,9 @@ def main():
             c.start(i, join=None if i == 1 else 1, quota='8G')
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
+        if os.environ.get('K204_LEADERS'):  # "M0,M2": member M0 leads metadata group 0, M2 group 2
+            for g, to in zip((0, 2), map(int, os.environ['K204_LEADERS'].split(','))):
+                place_leaders(c, to, groups=(g,))
         mounts = [Mount(c, i, f'a-{i}', env=env) for i in (1, 2, 3)]
         want = (k33_daemons.EFSD, k33_daemons.FUSE)  # the run names what it started
         ran = [{os.readlink(f'/proc/{p.pid}/exe') for p in ps} for ps in (c.procs.values(), [m.p for m in mounts])]
@@ -195,7 +199,7 @@ def main():
         print(f'append_beside: aborted answers {sum(aborted.values())} on {len(aborted)} files, most on one: '
               f'{max(aborted.values(), default=0)}', flush=True)
         trace = os.environ.get('K190_TRACE')
-        if trace and bad:
+        if trace and (bad or os.environ.get('K190_KEEP')):
             os.makedirs(trace, exist_ok=True)
             for i in (1, 2, 3):
                 Path(trace, f'member{i}.log').write_text(c.log(i))

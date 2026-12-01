@@ -9,6 +9,7 @@ MODE  none    the appender alone (control)
       stream  mount A: 512 KiB pwrite()s past the end back to back, no fsync() until the end (writeback flushes)
       two     mounts A and C each as `sync`, on one file
       four    the same with two such writer threads on each of A and C
+K204_LEADERS=M0,M2 places the leaders of metadata groups 0 and 2 before the mounts.
 PAUSE seconds mount B waits between two appends (0: back to back; off: no appender, the publishers' control).
       Each append is a 64-byte write() + fsync().
 Three servers on loopback. A's k-th block (from 1) is at 256 KiB + k * 4 * its length, so appends never overlap one.
@@ -18,7 +19,7 @@ import collections, itertools, os, re, sys, tempfile, threading, time, traceback
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons  # noqa: E402
-from k33_daemons import Cluster, Mount, SLOW  # noqa: E402
+from k33_daemons import Cluster, Mount, SLOW, place_leaders  # noqa: E402
 k33_daemons.EFSD = Path.cwd() / 'efsd'  # the normal build, not the fault build
 
 KIB = 1024
@@ -68,6 +69,9 @@ try:
         c.start(i, join=None if i == 1 else 1, quota='20G')
     for i in (1, 2, 3):
         c.wait_log(i, r'formed: 3 members', timeout=60)
+    if os.environ.get('K204_LEADERS'):  # "M0,M2": member M0 leads metadata group 0, M2 group 2
+        for g, to in zip((0, 2), map(int, os.environ['K204_LEADERS'].split(','))):
+            place_leaders(c, to, groups=(g,))
     a, b, other = mounts = [Mount(c, i, f'mnt{i}', env=env) for i in (1, 2, 3)]
     (a.path / 'f').write_bytes(b'o' * BASE)
     stop = threading.Event()

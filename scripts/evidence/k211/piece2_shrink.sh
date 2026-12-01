@@ -1,6 +1,6 @@
 #!/bin/bash
 # piece2_shrink.sh PAIRS WITHOUT WITH  (K211 piece 2 beside another mount's shrinks, K208), both trees built by
-# "piece2_tests.sh TREE units". Member 1 leads both groups, shrink every 0.3 s, 16 writer files, 120 s of load, one run
+# "piece2_tests.sh TREE units". Member 1 leads both groups (K204_LEADERS places them otherwise), shrink every 0.3 s, 16 writer files, 120 s of load, one run
 # of each tree side by side, port ranges swapped every pair. Counts fixed before the first run: unit refusals,
 # "(finisher abort)" lines, rc=-35 receipts, report-no-progress lines, fsync() EIO, p99 and longest.
 # Copy this script into a run directory that holds the built (or to be built) trees by name, without graphify-out/,
@@ -11,7 +11,7 @@ mkdir -p "$R/logs/shrink2"
 one() { # TREE PAIR PORTS
   local d=$R/tmp/shrink-$1-$2 o=$R/logs/shrink2/$1-$2 k f rc
   rm -rf "$d"; mkdir -p "$d" "$o"; cd "$R/$1" || exit 1
-  TMPDIR=$d K204_LEADERS=1,1 K208_GAP_S=0.3 K209_KEEP=1 EFS_EVIDENCE_PORTS=$3 timeout -k 20 280 \
+  TMPDIR=$d K204_LEADERS=${K204_LEADERS:-1,1} K208_GAP_S=0.3 K209_KEEP=1 EFS_EVIDENCE_PORTS=$3 timeout -k 20 280 \
     python3 -u scripts/evidence/k185/gate_ports.py "$PWD/scripts/evidence/k209/stress.py" 120 16 > "$o/run.log" 2>&1; rc=$?
   for k in "$d"/efs-k208s-*/k208s; do for f in "$k"/*.log; do [ -f "$f" ] && cp "$f" "$o/"; done; done
   echo "$1 pair $2 rc=$rc ports=$3: $(grep -a '^ran ' "$o/run.log" | cut -c1-200)"
