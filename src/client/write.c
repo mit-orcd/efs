@@ -2706,6 +2706,44 @@ static size_t report_size_hash(efs_ino_t ino)
 }
 
 #if EFS_FAULTS /* tests/faults/fullwait-client */
+/* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n>": the first background whole-set REPORT with something to carry
+ * keeps its slot and snapshot for ms, then fails and re-marks everything; the first n synchronous ones after it that
+ * have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT. */
+static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static int read, held;
+    static unsigned ms, fail_sync;
+    const char *path = getenv("EFS_FAULT_REPORT_HOLD");
+    int fail = 0;
+    unsigned hold = 0;
+    *hold_ms = 0;
+    if (!path || only_ino || !files)
+        return 0;
+    pthread_mutex_lock(&mu);
+    if (!read) {
+        FILE *f = fopen(path, "r");
+        read = 1;
+        if (!f || fscanf(f, "%u %u", &ms, &fail_sync) != 2)
+            ms = fail_sync = 0;
+        if (f)
+            fclose(f);
+    }
+    if (!sync && ms && !held) {
+        held = 1;
+        hold = ms;
+        fail = 1;
+    } else if (sync && held && fail_sync) {
+        fail_sync--;
+        fail = 1;
+    }
+    pthread_mutex_unlock(&mu);
+    *hold_ms = hold;
+    return fail;
+}
+#endif
+
+#if EFS_FAULTS /* tests/faults/fullwait-client */
 /* K201: the record of the chunk whose index $EFS_FAULT_GIVE_UP holds is given up as report-stuck gives one up. The file
  * is removed when that happens. */
 static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn)
@@ -2925,43 +2963,6 @@ static int report_fault_withhold(efs_ino_t ino, uint32_t ci)
 }
 #endif
 
-#if EFS_FAULTS /* tests/faults/fullwait-client */
-/* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n>": the first background whole-set REPORT with something to carry
- * keeps its slot and snapshot for ms, then fails and re-marks everything; the first n synchronous ones after it that
- * have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT. */
-static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms)
-{
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    static int read, held;
-    static unsigned ms, fail_sync;
-    const char *path = getenv("EFS_FAULT_REPORT_HOLD");
-    int fail = 0;
-    unsigned hold = 0;
-    *hold_ms = 0;
-    if (!path || only_ino || !files)
-        return 0;
-    pthread_mutex_lock(&mu);
-    if (!read) {
-        FILE *f = fopen(path, "r");
-        read = 1;
-        if (!f || fscanf(f, "%u %u", &ms, &fail_sync) != 2)
-            ms = fail_sync = 0;
-        if (f)
-            fclose(f);
-    }
-    if (!sync && ms && !held) {
-        held = 1;
-        hold = ms;
-        fail = 1;
-    } else if (sync && held && fail_sync) {
-        fail_sync--;
-        fail = 1;
-    }
-    pthread_mutex_unlock(&mu);
-    *hold_ms = hold;
-    return fail;
-}
-#endif
 
 /* WITHHOLD omits the selected record BEFORE RPC serialization. Successful
  * transmitted records are reconciled through the normal authoritative
