@@ -572,14 +572,32 @@ for path, function in (('src/client/efs_fuse/write.c', 'int efs_fuse_write'),
     source = (root / path).read_text()
     a = source.index('struct efs_wait_scope scope;', source.index(f'\n{function}(') + 1)
     leave = 'efs_wait_scope_leave(&scope);'
-    enter = 'efs_wait_scope_enter(&scope, deadline);'
+    enter = 'efs_wait_scope_enter(&scope, previous);'
+    assert enter in source[a:source.index(leave, a)], function
     block = source[a:source.index(leave, a) + len(leave)]
     name = function.split()[-1]
     decl = block[:block.index('\n')]
-    for what, new in (('has no scope', block.replace(decl, '').replace(enter, '').replace(leave, '')),
+    for what, new in (('has no scope', block.replace(decl, '').replace(enter, '(void)previous;').replace(leave, '')),
                       ('keeps its scope', block.replace(leave, '')),
-                      ('scope has no end', block.replace(enter, enter.replace('deadline', '0')))):
+                      ('scope has no end', block.replace(enter, enter.replace('previous', 'previous & 0')))):
         MUTANTS[f'entry: {name} {what}'] = (path, block, new, ENTRY)
+
+# K171 step 3: the privilege removal is the first thing each write entry does inside its scope and watch.
+source = (root / 'src/client/efs_fuse/write.c').read_text()
+for entry in ('write', 'write_buf'):
+    a = source.index(f'\nint efs_fuse_{entry}(')
+    a = source.index('    fuse_interrupt_watch();\n', a)
+    end = f'        rc = efs_fuse_{entry}_run(NULL, '
+    block = source[a:source.index(';\n', source.index(end, a)) + 2]
+    watch = '    fuse_interrupt_watch();\n'
+    removal = block[block.index('        fuse_write_remove_privileges('):block.index('    if (rc == 0)')]
+    for what, new in (('privileges are not removed', block.replace(removal, '        (0 ? fuse_write_remove_privileges(ino, fi, 0, offset) : 0);\n')),
+                      ('a refused removal still writes', block.replace('    if (rc == 0)\n', '')),
+                      ('privileges removed before the watch',
+                       block.replace(watch, '').replace('    if (rc == 0)\n', watch + '    if (rc == 0)\n'))):
+        MUTANTS[f'K171: step 3: {entry}: {what}'] = ('src/client/efs_fuse/write.c', block, new, ENTRY)
+MUTANTS['K171: step 3: write: the removal answers EBUSY'] = (
+    'src/client/efs_fuse/write.c', 'return rc == -EBUSY ? -EAGAIN : rc;', 'return rc;', ENTRY)
 
 
 # K191: the time left is judged before a reservation is sent.

@@ -5,6 +5,7 @@
 #include "open.h"
 #include "writeback.h"
 #include "append.h"
+#include "namespace.h"
 #include "../put_full.h"
 
 /* Reserve worst-case chunk capacity before any append range is accepted.
@@ -605,7 +606,17 @@ static int fuse_interrupt_end(int rc)
     return rc < 0 && efs_wait_cancelled() ? -EINTR : rc;
 }
 
-int efs_fuse_write(const char *path, const char *buf, size_t size,
+/* A write() by a non-root caller clears set-user-ID and set-group-ID before a byte is
+ * accepted, inside the call's wait scope and interrupt watch. "Not now" is EAGAIN
+ * here, for fuse_write_errno: the namespace calls also answer EBUSY. */
+static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
+                                        size_t size, off_t offset)
+{
+    int rc = fuse_kill_write_privileges(ino, fi, size, offset);
+    return rc == -EBUSY ? -EAGAIN : rc;
+}
+
+int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -615,7 +626,10 @@ int efs_fuse_write(const char *path, const char *buf, size_t size,
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
-        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
+        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
+        fuse_write_remove_privileges(ino, fi, size, offset);
+    if (rc == 0)
+        rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
@@ -923,7 +937,7 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
     return rc;
 }
 
-int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
+int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
                               off_t offset, struct fuse_file_info *fi)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -933,7 +947,10 @@ int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
-        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
+        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
+        fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+    if (rc == 0)
+        rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
