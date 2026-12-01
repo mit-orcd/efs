@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Stage 2 rehearsal on `af2ca471a`](ledger/20261201-021-stage2-rehearsal.md): **finished Dec 1; not qualification, no row moves on it.**
+- [Wave 212 merge](ledger/20261201-020-wave-212.md): **merged into devel Dec 1 (gate `cb68e8289`)**
 - [Documents merge 189](ledger/20261201-019-docs-189.md): **merged into devel Dec 1**
 - [Wave 211 merge](ledger/20261201-018-wave-211.md): **merged into devel Dec 1 (gate `af8290320`)**
 - [Wave 210 merge](ledger/20261201-017-wave-210.md): **merged into devel Dec 1 together with wave 211, on that wave's gate (`af8290320`; its tree contains this one)**
