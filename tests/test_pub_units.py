@@ -164,11 +164,11 @@ int main(void)
     assert(BEGIN(5, CS + 5, CS) == EFS_OK && u->n == 2);
     for (uint32_t k = 0; k < u->n; k++) assert(!u->span[k].dead && u->span[k].lo != 0);
     END(5, CS + 5, CS);
-    /* K190 piece C: a REPORT carries the units of at most 256 files, each file whole, in inode order; the other files'
+    /* K190 piece C: a REPORT carries the units of at most 768 records files, each file whole, in inode order; the other files'
      * records are held, and the next shape carries them. */
     {
-        enum { FILES = 300 };
-        static struct efs_chunk_rec many[2 * FILES + 4]; static uint64_t manyseq[2 * FILES + 4];
+        enum { FILES = 500 };
+        static struct efs_chunk_rec many[2 * FILES + 6]; static uint64_t manyseq[2 * FILES + 6];
         struct efs_unit_writer w;
         landed(0, 0xA); landed(1, 0xB); landed(10, 0xC); landed(11, 0xD);
         for (uint32_t f = 0; f < FILES; f++) {
@@ -178,7 +178,7 @@ int main(void)
         }
         /* The first and the 256th file have a second unit: a file counts once, and goes whole. */
         uint32_t nrec = 2 * FILES;
-        for (uint32_t f = 0; f < FILES; f += 255) {
+        for (uint32_t f = 0; f < FILES; f += f ? 125 : 255) { /* files 0, 255 and 380 (the last that fits) */
             assert(efs_client_unit_begin(100 + f, 10 * (uint64_t)CS, 2 * CS, &w) == EFS_OK);
             efs_client_unit_end(100 + f, 10 * (uint64_t)CS, 2 * CS, &w);
             many[nrec++] = rec(100 + f, 10, 0xC); many[nrec++] = rec(100 + f, 11, 0xD);
@@ -187,15 +187,15 @@ int main(void)
         t_shape_capped = 0;
         n = shape(many, manyseq, nrec, &sent, &ns, &held, &nh);
         assert(t_shape_capped == 1); /* the background REPORT asks for the next round */
-        assert(ns == 256 + 2 && n == 512 + 4 && nh == 2 * (FILES - 256));
-        assert(sent[257].ino == 100 + 255 && held[0].ino == 100 + 256 && held[nh - 1].ino == 100 + FILES - 1);
-        assert((many[0].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && !(many[1].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && many[515].chunk_index == 11);
+        assert(ns == 381 + 3 && n == 768 && nh == 2 * (FILES - 381));
+        assert(sent[257].ino == 100 + 255 && held[0].ino == 100 + 381 && held[nh - 1].ino == 100 + FILES - 1);
+        assert((many[0].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) && !(many[1].publish_flags & EFS_CHUNK_REC_F_UNIT_NEXT) ); { int found = 0; for (uint32_t k = 0; k < n; k++) found |= many[k].ino == 100 + 255 && many[k].chunk_index == 11; assert(found); }
         report_units_published(sent, ns);
         free(sent); sent = NULL; ns = 0; free(held); held = NULL; nh = 0;
-        for (uint32_t f = 256; f < FILES; f++) { many[2 * (f - 256)] = rec(100 + f, 0, 0xA); many[2 * (f - 256) + 1] = rec(100 + f, 1, 0xB); }
+        for (uint32_t f = 381; f < FILES; f++) { many[2 * (f - 381)] = rec(100 + f, 0, 0xA); many[2 * (f - 381) + 1] = rec(100 + f, 1, 0xB); }
         t_shape_capped = 0;
-        n = shape(many, manyseq, 2 * (FILES - 256), &sent, &ns, &held, &nh);
-        assert(ns == FILES - 256 && n == 2 * (FILES - 256) && nh == 0 && !t_shape_capped);
+        n = shape(many, manyseq, 2 * (FILES - 381), &sent, &ns, &held, &nh);
+        assert(ns == FILES - 381 && n == 2 * (FILES - 381) && nh == 0 && !t_shape_capped);
         free(sent); sent = NULL; ns = 0;
     }
     free(sent);
@@ -204,6 +204,11 @@ int main(void)
 }
 '''
 assert 'else if (!sync && t_shape_capped) {\n' in s and 'meta_flush_enqueue_in(0, 10);' in s.split('else if (!sync && t_shape_capped) {')[1][:400]
+# K190 piece C: the unmount drain is done only when nothing is dirty and no REPORT is in flight (source check; the live
+# proof is scripts/evidence/k190/run_drain_pair.sh).
+m = (root / 'src/client/efs_fuse/main.c').read_text()
+assert 'if (efs_client_report_idle())\n                    break;\n                drc = EFS_ERR_BUSY;' in m
+assert 'idle = !pub_slots[i].used;' in s and 'idle = g_idirty_n == 0 && !g_client.meta_dirty;' in s
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
