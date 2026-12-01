@@ -91,7 +91,9 @@ t0, 12 had a failed file; of the other 37, 2. In the 11 late-fence runs without 
 returned only after the fence had cleared (0.97 to 1.65 s after t0); what they waited for was not examined.
 
 These stores held a handful of fragments. Recovery reads every local fragment whole
-([K36 page](../2026-10/k36-verified-recovery-20261024.md)), so on a store with data the window is longer; not measured.
+([K36 page](../2026-10/k36-verified-recovery-20261024.md)), so on a store with data the window is longer. Measured Dec 1
+([stores with data](../2026-12/recovery-window-stores-20261201.md)): about 15 s per GiB stored, and it ends when the
+**first** of the two fences clears, not both as this page and its proposed text say.
 
 `raft-status` answering says nothing about the fence. `efs-mgmt sync-status` prints
 `recovery uncertain: fenced (COMMIT returns EIO) until verified` (by source, `src/mgmt/efs_mgmt.c`; not run here).
