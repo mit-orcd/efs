@@ -4853,3 +4853,43 @@ A process killed with unflushed data is gone only when its flush ends: 20 s in t
 `make test`: 1000 commands, FAIL 2 (1207 s): `test_u4_wait_queue.py` (PASS alone, rerun; it needs the default `TMPDIR`) and `test_k201_mounted.py window tail` (`the hold ended before the look`: PASS 1 of 2 alone on the head; 6 of 6 PASS on the head in a later series against 6 of 6 FAIL on devel `0b52686da` built on the same host, so not caused by this change; cause not looked into). NOTRUN 11 (RDMA, valgrind: host limits). `test_k226_record_lock_release.py` plain, under TSan and under ASan/UBSan PASS; `test_k226_lock_release_mounted.py` PASS (5 s). Sanitizer gate on `cb2a8c229`: TSan PASS (102 run, 0 failed, 812 s), ASan/UBSan PASS (116 run, 0 failed, 620 s). Not run: `make test-all`, gcc 11, RDMA, other hosts.
 
 Reproduce: `scripts/evidence/k171/killed_mounted.py <tree> many | kill close dup | silent5 silent45`; `scripts/evidence/k171/parked_workers.py <tree> <writers> 60` (`EFS_K171_MAX_THREADS=N` for another limit). Logs: `/Users/mike/efs-artifacts/k171-change1-20261127/step3-release-gate/` (sections 52 and 53) and `.../step3-simplified/` (this section; `SHA256SUMS` sha256 prefix `fe3d07c59c1890cf`). The `xorinox` and `intel2` trees are removed after the runs.
+
+## 55. Step 3 review round: `write()` errno and D53, fail times, 192 waiting writers (Dec 1)
+
+**Verdict: PASS for what ran (`xorinox` mounted cases; the `intel2` gate result is in the hand-over note).** Source `c2905c544` and its commits `c4d3005b1`, `5aaff851b` on devel `05aab9b0c`. Logs (text, outside Git): `/Users/mike/efs-artifacts/k171-change1-20261127/step3-review3/` (`SHA256SUMS` sha256 prefix `99c617cd8a649d46`); the host tree is removed.
+
+### 1. `write()` and `EBUSY`; the call's bytes
+`write()` has no `EBUSY`. Three sources, and whether the call's bytes are in the cache when the error is returned:
+
+| Source | Bytes in the cache? |
+|---|---|
+| `efs_client_report_admit` `BUSY` (`efs_fuse_write_pass`, top) | no: it runs before any store |
+| `fuse_unit_begin` `-EBUSY` after 8 rounds | no: it runs before the store |
+| `efs_wb_enqueue_owned` `BUSY` (room wait) in `efs_fuse_write_buf_store` | **yes for the pieces before it**: a multi-chunk request stores its whole-chunk pieces in the cache first, a later piece's failure returned the error (D53: a later flush stores bytes of a `write()` that returned -1) |
+
+Fix: the failed request reports the exact prefix of the pieces stored (`left < size`: a short count, as for a refused gate before); a piece is one chunk at most, so a refused piece took none of its bytes. The fallback that bounced the rest of a request after a failed full-chunk store (it could store a multi-chunk run in part) is removed: the loop takes the rest piece by piece. Then `fuse_write_errno` maps `EBUSY` to `EAGAIN` and so, on a blocking descriptor, to `EIO` (`EAGAIN` stays for `O_NONBLOCK`). `test_write_gate_refusal.py` models it (case 12: two pieces stored, the third refused: 32 of 37 bytes, `rc == 32`; before the change `rc == -EIO` with 21 bytes stored, the case the old test pinned); the appending modes expect the prefix too (they returned `EIO` with 16 bytes cached). `test_write_privileges.py`'s `EBUSY` mutant also drops the new mapping. Mounted (`stopped`): the failed blocking write's piece is not on the second mount after the cluster is back (74 calls returned, 9,699,328 bytes read, none of the failed call; every piece a hole or its own marker). The prefix branch itself has no mounted case (a mounted case needs a refused enqueue after a stored piece); the unit harness is its test.
+
+### 2. Fail time on a silent cluster, measured (`stopped`, members `SIGSTOP`ped, 32 MiB cache)
+| Call | Result |
+|---|---|
+| `O_NONBLOCK` write() | `EAGAIN` after 30.01 s |
+| blocking write() | `EIO` after 30.56 s |
+| `O_APPEND` write() (fresh file, default cache) | `EIO` after 30.00 s |
+| `fsync()` | `EIO` after 30.15 s |
+| `close()` | `EIO` after 30.15 s |
+| `close()` behind a drain | `EIO` after 30.10 s (30.09 s in the run before) |
+| writer in a write() killed 2 s into it | gone after 57.13 s (56.56 s before): its exit `FLUSH` waits its own B after the write's wait ended, as devel does |
+
+None is near 60 s; the test now asserts 28 to 34 s for every call but the kill. Not measured: an `O_APPEND` write behind an identity or owed-abandon wait, a wait after the write-back admission line or a publication slot on a file with other work in flight (the by-reading cases of the review).
+
+### 3. 192 waiting writers, devel against the head (same host, PUT 8 s, 32 MiB cache, 100 s)
+| | devel `0b52686da`, `max_threads` 32 | head, `max_threads` 128 |
+|---|---|---|
+| prober's `stat()` in flight | 107.0 s (no answer through the window) | 105.8 s (no answer through the window) |
+| writers | 70 failed `EAGAIN` (first at 30.0 s, last at 90.0 s), 122 of 192 wrote everything | none failed, 192 of 192 wrote everything, longest `write()` 105.8 s |
+| mount threads / resident | 13 to 93 / 19 to 91 MiB | 13 to 189 / 16 to 101 MiB |
+
+The store was not silent: every fragment `PUT` was answered after 8 s, so uploads and room kept coming (no writer of the head left at 30 s; in the `stopped` case, on a silent cluster, the same kind of writer leaves at 30 s). Past the limit the head is no worse than devel and its writers complete; the limit is: waiting writers beyond the workers hold them all, other calls on the mount wait as long as the writers wait. The next piece is "a waiting write does not hold a worker" (parking the request; design not written). The renewal on a body's first acknowledged `PUT` (`efs_buf_pressure_renew`) is the review's candidate only for a silent store; it is not what held these writers (it needs an acknowledgement). Tying the renewal to room freed was not changed.
+
+### Reproduce
+`python3 tests/test_k171_cap_removed.py stopped`; `python3 tests/test_write_gate_refusal.py`; `scripts/evidence/k171/parked_workers.py <tree> 192 100` on a head and on a devel tree. `make test`, TSan and ASan on the final head: see the hand-over note.
