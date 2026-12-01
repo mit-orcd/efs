@@ -379,8 +379,6 @@ static uint64_t g_unit_raised; /* gates raised so far, under g_unit_mu */
 /* 0, or this thread's write() waits at a gate: only the gates raised before it
  * first waited hold it, so a stream of fsync()s cannot keep it out. */
 static __thread uint64_t t_gate_seen;
-/* K224: set while this thread holds idx_mu through report_snapshot_lock (a per-file REPORT). */
-static __thread int t_report_idx;
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
@@ -2975,6 +2973,9 @@ static void report_pubid_mint(struct efs_report_pubid *id)
     id->mint_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
     id->seq = __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED);
 }
+
+/* K224: set while this thread holds idx_mu through report_snapshot_lock (a per-file REPORT). */
+static __thread int t_report_idx;
 
 /* A single-file REPORT snapshots only that inode's marks and rows. Taking
  * every directory stripe lets an unrelated long write stall every close.
