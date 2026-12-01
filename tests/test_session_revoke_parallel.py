@@ -234,7 +234,7 @@ int main(void)
     refuse[0]=21;refuse[1]=shard_of(N/3);
     run(0,EFS_ERR_BUSY,"cleanup",21);assert(refused_calls[21]==2&&refused_calls[refuse[1]]==1&&!lr.unfinished);
     {   /* the stop line names the first refused shard: the lines name the uuid and the other shard once */
-        const char *t=report_text();char want[96];
+        const char *t=report_text();char want[192];
         assert(!strstr(t,"shard=21 (")&&!strstr(t,"unfinished"));
         snprintf(want,sizeof(want),"efs: session cleanup refused: uuid=09000000000000000000000000000000 epoch=%u shard=%u (",lr.old_epoch,refuse[1]);
         assert(strstr(t,want));
@@ -253,7 +253,7 @@ int main(void)
     for(late=1;late<=2;late++) {
         run(0,EFS_ERR_BUSY,"cleanup",21);assert(!res_refused&&refused_calls[21]==2&&!refused_calls[refuse[1]]);
         assert(todo_has(refuse[1])&&todo_has(35)&&!todo_has(21)&&lr.unfinished>1); /* one worker: the shards after 21 */
-        {   char want[64];const char *t=report_text();
+        {   char want[192];const char *t=report_text();
             snprintf(want,sizeof(want),"session cleanup unfinished: uuid=09000000000000000000000000000000 epoch=%u shards=%u list=",lr.old_epoch,lr.unfinished);
             assert(strstr(t,want)&&strstr(t,",35,")&&strstr(t,"; resume each with cleanup-leases and cleanup-appends"));
         }
