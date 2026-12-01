@@ -14,7 +14,7 @@ for run in 1 2 3; do
                  'python3 tests/test_make_test_summary_runner.py'; do
             s=$(date +%s.%N)
             ( cd "$W/$tag/tree" && TMPDIR=$W/aftertmp PKG_CONFIG_PATH=$libdir/pkgconfig LD_LIBRARY_PATH=$libdir \
-                unshare -rnmpf --mount-proc bash -c 'ip link set lo up; eval "$0"' "$c" ) > "$W/after-$tag-$run.log" 2>&1
+                exec setpriv --pdeathsig KILL unshare -rnmpf --mount-proc --propagation slave --kill-child bash -c 'ip link set lo up; eval "$0"' "$c" ) > "$W/after-$tag-$run.log" 2>&1
             rc=$?
             printf '%s\t%d\t%.2f\t%d\t%s\n' $tag $run "$(echo "$(date +%s.%N) - $s" | bc)" $rc "$c" >> "$W/after.tsv"
         done
