@@ -1,6 +1,6 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: PASS with one limit on `claude/k211-2b` at `513e82b3d` ([on the merged head](#on-the-merged-head-513e82b3d)), not merged when this was written: `below` and `past` 5 of 5 and `beside` with no failed call, but on `20095c86e`, in ten further `past` runs, one `fsync()` returned 0 only after 16.1 s (those ten ran with the metadata groups led apart; an earlier head took 18.1 s in a limit run with one member leading both). FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open and blocks alpha (coordinator's call) until a third piece bounds how long the writer is refused ([what refuses it](#what-refused-each-send-513e82b3d)).** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: PASS with one limit on `claude/k211-2b` at `513e82b3d` ([on the merged head](#on-the-merged-head-513e82b3d)), not merged when this was written: `below` and `past` 5 of 5 and `beside` with no failed call, but on `20095c86e`, in ten further `past` runs, one `fsync()` returned 0 only after 16.1 s (those ten ran with the metadata groups led apart; an earlier head took 18.1 s in a limit run with one member leading both). FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open and blocks alpha (coordinator's call) until a third piece bounds how long the writer is refused ([what refuses it](#what-refused-each-send-513e82b3d)).** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). A resend could also fail the writer's `fsync()` with `EIO` [while its own publication was applying](#a-resend-that-met-its-own-apply-fsync-eio); changed on `claude/k211-eio`, not merged. [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
 NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs; for piece 2: sanitizers, fairness, `make test` and `test-long` as wholes, the [shrink case's](#beside-another-mounts-shrinks-k208) `EIO`, and devel after `448c7ee80`.
 
@@ -1120,6 +1120,52 @@ tests/faults/fullwait-client`, then `python3 scripts/evidence/k211/resend_claim.
 `PYTHONPATH` holding the port-confining `sitecustomize.py`. Logs:
 `~/efs-artifacts/k211-pin-20261130/`, `SHA256SUMS` sha256
 `42d4b95ae5f148e6daed000099e6b3107389a1d3636bdf390a10fba93e2233bb`.
+
+## A resend that met its own apply: `fsync()` `EIO`
+
+**Verdict: PASS for the forced case on `claude/k211-eio` at `b825dc7bb` (2026-12-01), not merged.**
+
+A writer called `fsync()` on a file another mount appends to, metadata leaders split. It returned -1 `EIO` after 0.6 s. POSIX expects 0: the data was published by the same exchange (the mount's next publication was answered applied with the same record count; the bytes were not read back, the run ended at the error). Seen once, in 1 of 10 `past` runs on `3b80fe4ba`'s source with two trace hooks: publication 307's ten PREPAREs answered OK, the receipt answered BUSY in the unit phase, and the resend logged `pub-reject reason=admitted-held`, answered `EFS_ERR_PROTO`.
+
+Cause: `host_pub_pack` reads the PUT ticket, then the chunk mapping, with ReadIndex waits between. The apply that publishes writes the mapping and the ticket (ADMITTED to PUBLISHED) in one batch. Landing between the two reads, it shows ADMITTED beside a mapping that names the object, which the code took for impossible. On devel `a502ddd8b` this was still reachable by reading: the refused-commit change of K189 and piece 1 of K190 do not touch these two reads.
+
+Change: on that path the ticket is read again. PUBLISHED: the record is held, `EFS_OK`. Another settled state: `EFS_ERR_STALE`, as at the first read. A read error: that error. Still ADMITTED, or gone: `EFS_ERR_PROTO` as before. A resend of the mount's own publication cannot reach that last answer through this race: a reader that sees the batch's mapping sees its ticket write too.
+
+| Check | Result |
+|---|---|
+| unit, in [`test_k194_report_resolve.py`](../../../tests/test_k194_report_resolve.py): scripted second read | failed on devel's code, passes; four mutants killed |
+| forced, mounted: [`test_k211_pack_apply_race.py`](../../../tests/test_k211_pack_apply_race.py) `20` | 20 of 20: `fsync()` 0, a second mount reads the bytes, each round met the apply, no `admitted-held` line |
+| the same, second ticket read removed, `5` | 5 of 5 `fsync()` `EIO` after 0.08 to 0.11 s, five `admitted-held` lines |
+| the resend after the apply was met | applied on the second send in 8 rounds; in 12 the second send answered BUSY in the unit phase and the third applied |
+| unit, no IP sockets: `k194_report_resolve`, `k32_entry_count`, `dir_migrate_visibility`, `report_units_fast`, `report_resolved_retry`, `report_partial_verdict`, `publication_host`, `publication_rpc`, `publication_session_rpc`, `mkdir_alloc_claim_gate` | all exit 0 |
+| mounted: `pub_unit_forward_abort`, `k209_late_prepare`, `k189_commit_aborted`, `k211_append_beside`, `settings_listing` | all exit 0, no NOTRUN line |
+
+intel2: Linux 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1, Python 3.12.15; 3 members and 2 mounts on one host over TCP loopback, ports 19500 to 19599, the store's default direct I/O. First 16 hex digits of sha256, `efsd` / `tests/faults/efsd` / `efs-fuse`: with the change `517644dc4e03e4ac` / `1b49f7ed78a010b1` / `30b3811a7cc2d855`; read removed `f388bfbcb42c7794` / `bc8f9262fb60c9fa` / `a3a0489b493f9cba`.
+
+NOTRUN: `make test` and `make test-long` as wholes, sanitizers, RDMA, more than one host, how often the unforced race happens.
+
+Reproduce: [`eio.sh`](../../../scripts/evidence/k211/eio.sh) `build`, then `race` and `related` (its header names the trees it expects). Logs, outside Git: `~/efs-artifacts/k211-eio-20261201/` on the coordinating Mac, `SHA256SUMS` sha256 `19b6b3d52686ce26e6c6d7bf9f78f0ac097e5be05bcf117f9cff390e7e6a86a4`.
+
+## Several `write()` calls per `fsync()`, and which member admits
+
+**Verdict: FAIL on devel `a502ddd8b`: with split leaders, a writer past the size of a file another mount appends to waits longer than 5 s in `fsync()` in 8 of 9 runs, up to 23.0 s; no errno.** Measured for [piece 3](#piece-2-built)'s design; nothing built. Source: `a502ddd8b` with `unit_refusal_hooks.py` and `bar_window.py patch` ([`bar_window.py`](../../../scripts/evidence/k211/bar_window.py)), [`append_beside.py`](../../../scripts/evidence/k190/append_beside.py) with `K211_B_WRITES=N` (the appender's `write()` calls per `fsync()`; it never pauses), leaders `K204_LEADERS=1,3`, 3 runs of 60 s per cell on intel2 (a run ends at the first call of 15 s or more); `efsd` `1321169970957557`. Tabulated by [`writes_table.py`](../../../scripts/evidence/k211/writes_table.py) and [`refusal_split.py`](../../../scripts/evidence/k211/refusal_split.py).
+
+| Shape, N | Writer's longest `fsync()` per run, s | Writer REPORTs answered aborted, per `fsync()` | Of those, with a reservation open | Appender's reservations granted while one of its own was open |
+|---|---|---|---|---|
+| past, 1 | 4.5, 5.3, 7.7 | 1.79 | 183 of 458 | 0 of 2,218 |
+| past, 4 | 6.1, 9.5, 23.0 | 2.55 | 312 of 428 | 3,052 of 4,188 |
+| past, 16 | 9.6, 13.5, 15.1 | 4.01 | 260 of 289 | 4,492 of 4,832 |
+| below, 1 | 1.9, 1.0, 1.1 | 0.42 | 0 of 359 | 0 of 1,093 |
+| below, 4 | 2.0, 1.2, 1.1 | 0.50 | 0 of 358 | 1,423 of 1,972 |
+| below, 16 | 1.1, 1.0, 1.9 | 0.54 | 0 of 334 | 2,405 of 2,624 |
+
+The appender's longest `write()` was 0.46 s; none of its REPORTs was answered aborted; no call returned an error in the 18 runs.
+
+Which member admits (the same tree with one more log line, `eio.sh admit`, `efsd` `23653846e9ff7368`, one `past` run of 30 s each, no failed call): with leaders 1,3 member 1 admitted all 455 reservations and answered all 160 writer REPORTs; with leaders 3,1 member 3 admitted all 344 and member 1 answered all 132 writer REPORTs.
+
+Reproduce: [`eio.sh`](../../../scripts/evidence/k211/eio.sh) `writes`, then `writes_table.py logs/dev`; `admit`. Logs: the same capture as the section above.
+
+NOTRUN: more than one host, RDMA, 4 or more members.
 
 ## Method
 

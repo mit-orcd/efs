@@ -9,6 +9,7 @@ for 45 s, and the members' refused RESOLVE lines are counted. Prints the counts,
 wall time each ended), what C got. In `below` and `past`, whose ranges cannot overlap, mount C also read()s each
 finished file: A's last bytes exact, 4096 'b' bytes per B write(), zeros elsewhere (K211). The last line counts the
 members' "aborted" REPORT answers per inode. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR (K190_KEEP=1: of any run).
+K211_B_WRITES=N: B write()s N times before each fsync() (its reservations stay open between its calls).
 K204_LEADERS=M0,M2 places the leaders of metadata groups 0 and 2 before the mounts.
 SHAPE (K211), what differs from the above:
   one     each of A's pwrite()s ends at the end of the chunk the size lies in (one chunk, at most 128 KiB)
@@ -43,7 +44,7 @@ def main():
     env['EFS_TRANSPORT'] = 'tcp'
     c = Cluster(work, 'k190a', [1, 2, 3], env)
     mounts = []
-    n, bad = collections.Counter(), []
+    n, bad, worst = collections.Counter(), [], {}
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1, quota='8G')
@@ -85,6 +86,7 @@ def main():
                 finally:
                     took = time.monotonic() - t
                     n[f'{who} {what}'] += 1
+                    worst[f'{who} {what}'] = max(worst.get(f'{who} {what}', 0), round(took, 3))
                     if took >= 15:
                         bad.append(f'{who} {what}() took {took:.1f} s ({t - began:.1f} s into {name})')
 
@@ -117,7 +119,8 @@ def main():
                     fd = os.open(B.path / name, os.O_WRONLY | os.O_APPEND)
                     try:
                         while not done.is_set() and not bad:
-                            call('B', 'write', lambda: os.write(fd, b'b' * 4096))
+                            for _ in range(int(os.environ.get('K211_B_WRITES', 1))):
+                                call('B', 'write', lambda: os.write(fd, b'b' * 4096))
                             call('B', 'fsync', lambda: os.fsync(fd))
                             if shape in ('idle', 'closed', 'below-idle'):
                                 break
@@ -198,6 +201,14 @@ def main():
                                       for x in re.findall(r'report-receipt \S+ ino=(\d+) .* rc=-35 ', c.log(i)))
         print(f'append_beside: aborted answers {sum(aborted.values())} on {len(aborted)} files, most on one: '
               f'{max(aborted.values(), default=0)}', flush=True)
+        # one mount's sends in counter order: a run is consecutive counters, one file, all answered "aborted"
+        ids = sorted({(m, int(s), ino) for i in (1, 2, 3) for m, s, ino in
+                      re.findall(r'report-receipt id=(\w+)/\S+?:(\d+) ino=(\d+) .* rc=-35 ', c.log(i))})
+        run = streak = 0
+        for k, (m, s, ino) in enumerate(ids):
+            run = run + 1 if k and ids[k - 1] == (m, s - 1, ino) else 1
+            streak = max(streak, run)
+        print(f'append_beside: longest call s {dict(sorted(worst.items()))} longest run of aborted ids {streak}', flush=True)
         trace = os.environ.get('K190_TRACE')
         if trace and (bad or os.environ.get('K190_KEEP')):
             os.makedirs(trace, exist_ok=True)
