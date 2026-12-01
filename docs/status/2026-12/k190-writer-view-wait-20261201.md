@@ -1,9 +1,10 @@
 # The 3.15 s `fsync()` after another mount shrinks the file: which wait it is and what ends it (Dec 1)
 
 **Verdict: PASS for the trace. The wait is the writing mount's own retry schedule for one question it asks the member
-(eight asks, pauses 50, 100, 200, 400, 800, 800, 800 ms = 3,150 ms); nothing ends it but running out of asks. Every ask
-of the slow calls was refused for one reason: the asked metadata lane had not yet taken the file's content epoch.
-It is the same wait when the shrink is `open(O_TRUNC)` ([second series](#openo_trunc-the-same-wait)).
+(eight asks, pauses 50, 100, 200, 400, 800, 800, 800 ms = 3,150 ms). In 36 of 38 slow calls over two series only the
+eighth refusal ended it; in the other 2 the shrinking had stopped, the member's sweep moved the lane and the eighth ask
+was answered. Every refusal was for one reason: the asked metadata lane had not yet taken the file's content epoch. It
+is the same wait when the shrink is `open(O_TRUNC)` ([second series](#openo_trunc-the-same-wait)).
 No product change.** Row: [K190](../k/K190.md). [K208](../k/K208.md) owes rounds of the same length after a
 finisher abort under load (that case was not traced here). First seen for K190 on the [piece 1 page](../2026-11/k190-piece1-cut-20261130.md#a-315-s-fsync-in-the-forced-runs).
 
@@ -83,7 +84,7 @@ had 3 more episodes of the same shape (archived, not counted).
 - **24 of them (12 episodes):** 8 asks, all `BUSY`; no change of the lane between the first and the eighth; no sweep
   proposal; the file's epoch ahead of the lane by 1 at the first ask and up to 12 later; the next change a publication
   6 to 32 ms after the eighth ask.
-- **The other 2 (one episode, run 5)** began 0.65 s before the series' last `open()`. With no further shrink the sweep
+- **The other 2 (one episode, run 5)** began 0.65 s before the run's last `open()`. With no further shrink the sweep
   saw one target for 2 s, moved the lane 3.09 s after the first ask, and the **eighth** ask was answered `OK`. So the
   wait can also end by the sweep, when the shrinking stops; it took 3.15 s all the same.
 - The other 168 view calls: 34 answered at the first ask, 134 at the second after a publication of the other writer

@@ -1,8 +1,10 @@
 # Many files published while another mount reads them: what the reader sees and what it costs (Dec 1)
 
 **Verdict: PASS for the measurement (piece 2, step 1). In 49,248 reads by a second mount, every one showed a file as
-empty or whole: no errno, no zeros, no size over missing bytes. Reading beside the publication made a 1,024-file stop
-take 5.9 to 10.8 s instead of 2.4 to 2.6 s. No product change.** Row: [K190](../k/K190.md).
+empty or whole: no errno, no zeros, no size over missing bytes. Beside the reading mount the transaction sets of 1,024
+files took 7.5 to 11.0 ms a file against 4.1 to 5.5 ms without, and the stop 5.9 to 10.8 s against 2.4 to 2.6 s, with
+more records left to the stop's largest `REPORT`; the cause is not isolated (everything ran on one host). No product
+change.** Row: [K190](../k/K190.md).
 
 ## What an application sees
 
@@ -43,6 +45,10 @@ here. What it could change is the time: the spread between the first and last fi
 
 ## Limits
 
+- Only files written by one `pwrite()` were used, which can read as empty or whole. A file with plain records and a
+  unit, or one written chunk by chunk, was not run: "none seen" says nothing about those shapes.
+- The largest logged `REPORT` of a 1,024-file case held 1,185 to 1,764 records with the reader and 153 to 255 without,
+  so the stop times do not compare equal work.
 - The reader samples: one pass of a thread over its files took 0.07 to 0.17 s at the median and up to 2.3 s, so a
   state shorter than a pass can be missed.
 - Which files went in the stop's drain and which in a background `REPORT` during the writes was not separated; on this
@@ -54,7 +60,7 @@ here. What it could change is the time: the spread between the first and last fi
   or on that host; the difference is not explained.
 - fcstor009 (kernel 5.14.0-687.39.1.el9_8, 24 CPUs, gcc 11.5.0, Python 3.9.25, `/tmp` on XFS, private libfuse), three
   members and both mounts on one host, TCP, default member I/O, member quota 8 GiB, writer cache budgets 1 GiB,
-  `EFS_RAFT_OBS=1`. NOTRUN: chunk-by-chunk files, RDMA, separate hosts, six members, a stopped member.
+  `EFS_RAFT_OBS=1`. NOTRUN: chunk-by-chunk files, mixed files, RDMA, separate hosts, six members, a stopped member.
 
 ## Reproduce
 
