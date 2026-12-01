@@ -92,6 +92,15 @@ int main(void) {
   /* A caller with a deadline of its own goes on claiming after a refusal. */
   silence=0;h.deadline=UINT64_MAX;assert(RUN(EFS_ERR_QUOTA)==64&&h.error==EFS_ERR_QUOTA);
   efs_wait_scope_leave(&scope); }
+ /* A cancelled operation (a killed process) claims nothing more: not on the caller's thread, nor on the fan's own
+  * threads, which do not see the cancel in their own waits. */
+ { struct efs_wait_scope scope;efs_wait_scope_enter(&scope,0);
+  struct replay_fan c={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER,.rec=efs_wait_record()};efs_wait_begin(&c.over);
+  efs_wait_cancel(c.rec);verdict=EFS_ERR_BUSY;calls=0;
+  pthread_t w;assert(!pthread_create(&w,NULL,replay_fan_thread,&c)&&!pthread_join(w,NULL));
+  assert(!calls&&!c.next&&c.error==EFS_ERR_BUSY);
+  c.error=0;replay_fan_thread(&c);assert(!calls&&!c.next&&c.error==EFS_ERR_BUSY);
+  efs_wait_scope_leave(&scope); }
  /* ... and so does one outside any wait scope, deadline or not. */
  { struct replay_fan u={.pp=p,.n=64,.mu=PTHREAD_MUTEX_INITIALIZER};efs_wait_begin(&u.over);
   verdict=EFS_ERR_QUOTA;calls=0;assert(!efs_wait_current());replay_fan_thread(&u);assert(calls==64&&u.error==EFS_ERR_QUOTA); }

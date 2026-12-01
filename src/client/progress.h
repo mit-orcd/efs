@@ -152,6 +152,8 @@ struct efs_progress {
     int of_self; /* a set that holds the merger's own record */
     unsigned joined; /* scopes other jobs have on this record */
     int cancelled;
+    int (*ask)(int); /* efs_wait_cancel_ask */
+    int ask_arg;
 };
 
 struct efs_wait_scope {
@@ -278,12 +280,24 @@ int efs_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu,
  * gone is passed as the slot it handed its record to. */
 void efs_wait_end(struct efs_wait *w, const struct efs_progress *source);
 
-/* Any thread: the operation that owns rec is to stop waiting. Its current and
- * later efs_wait_cond calls return EFS_ERR_BUSY; jobs that joined the record
- * go on. The caller keeps rec alive across the call.
- * efs_wait_cancelled tells the owner why it woke. */
+/* Any thread: the operation that owns rec is to stop waiting. On the owner's
+ * threads efs_wait_cond returns EFS_ERR_BUSY from then on and every wait looked
+ * at is over; jobs that joined the record go on, and an exchange in flight is
+ * not cut. A loop that pauses without a wait asks itself. The caller keeps rec
+ * alive across the call.
+ * efs_wait_cancelled tells the owner why it woke; efs_progress_cancelled asks
+ * about a record on any thread, one that joined it included.
+ *
+ * A cancel that cannot be decided when it is first heard of leaves a question,
+ * once per record: until rec is cancelled, every efs_progress_cancelled(rec),
+ * so each look of the owner and each loop's own check on any thread, calls
+ * ask(arg), and a nonzero answer cancels rec. Nothing wakes a sleep to ask: it
+ * asks at its next look. ask runs on the looking thread, with the mutexes that
+ * thread holds, never with progress.c's own lock. */
 void efs_wait_cancel(struct efs_progress *rec);
+void efs_wait_cancel_ask(struct efs_progress *rec, int (*ask)(int), int arg);
 int efs_wait_cancelled(void);
+int efs_progress_cancelled(struct efs_progress *rec);
 
 /* The clock. A test builds with EFS_WAIT_HOOKS and supplies it and the one
  * blocking call, a sleep on a condition progress.c made on that clock;

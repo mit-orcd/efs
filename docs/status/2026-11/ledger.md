@@ -4,6 +4,9 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 193 merge](ledger/20261130-036-wave-193.md): **merged into devel Nov 30 (gate `9cea66acf`)**
+- [Wave 192 merge](ledger/20261130-035-wave-192.md): **merged into devel Nov 30 (gate `9cea66acf`)**
+- [Wave 191 merge](ledger/20261130-034-wave-191.md): **merged into devel Nov 30 (gate `9cea66acf`)**
 - [Two members restarted: fsync() of a new file](ledger/20261130-033-two-members-restart.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [K218 cells, Stage 2 set runner, namespaces in the evidence scripts](ledger/20261130-032-k218-cells-stage2-runner.md): **merged into devel Nov 30 (documents and scripts only, no host gate)**
 - [Wave 190 merge](ledger/20261130-031-wave-190.md): **merged into devel Nov 30 (gate `d94b9aebb`)**
