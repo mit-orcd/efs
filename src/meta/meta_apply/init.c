@@ -521,8 +521,7 @@ int efs_meta_apply_alloc_prepare(struct efs_kv *kv, const struct efs_txid *t,
                                   const struct efs_txn_parts *parts,
                                   const uint8_t *key, uint32_t klen)
 {
-    if (!key || klen!=3 || key[2]!=EFS_KV_KIND_ALLOC ||
-        (((uint32_t)key[0]<<8)|key[1])>EFS_KV_SHARD_MASK) return EFS_ERR_PROTO;
+    if (!efs_txn_alloc_key_ok(key,klen)) return EFS_ERR_PROTO;
     uint32_t shard=((uint32_t)key[0]<<8)|key[1], n=8;
     uint8_t old[8], value[8];
     int rc=efs_txn_owned_excl(kv,t,parts,key,klen,value,&n);
