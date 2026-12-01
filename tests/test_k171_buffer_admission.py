@@ -103,7 +103,7 @@ static void a_request_that_never_fits_blocks_nobody(void) {
     struct writer a = { .bytes = 40 * MB };
     block(&a);
     assert(reserve(MB) == EFS_OK);
-    a.end = 0; /* it ends at its own bound */
+    STORE(a.end, 0); /* it ends at its own bound */
     struct writer b = { .bytes = MB };
     run(&b); end(&b); assert(b.rc == EFS_OK && !DONE(a));
     __atomic_add_fetch(&fake_now, 100, __ATOMIC_ACQ_REL);

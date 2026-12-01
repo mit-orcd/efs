@@ -181,6 +181,7 @@ def stopped(c, m, faults):
         # The O_NONBLOCK writer is the first to wait for room: that wait's refusal is the one that is -EAGAIN.
         legs = [Leg('nonblock write', writes(nonblock, at['nonblock write'], 320))]
         blocked(legs[0], at['nonblock write'])
+        at['blocking write']['since'] = time.monotonic()  # blocked() times its running call, not the setup
         legs.append(Leg('blocking write', writes(full, at['blocking write'], 320)))
         blocked(legs[1], at['blocking write'])
         legs += [Leg('fsync alone', lambda: os.fsync(alone['fsync'])),
