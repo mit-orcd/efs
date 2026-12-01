@@ -59,6 +59,7 @@ a = src.index('    int rc = EFS_ERR_NET;', src.index('static int report_dirty_in
 b = src.index('\n}\n', a)
 loop = src[a:b]
 code = r'''
+#include "efs/busy_pace.h"
 #include "efs/protocol.h"
 #include "efs/metadata.h"
 #include "progress.h"
@@ -90,6 +91,10 @@ uint64_t efs_wait_now_ms(void){return now;}
 uint64_t efs_net_deadline_ms(void){return deadline;}
 int efs_wait_sleep(pthread_cond_t *c,pthread_mutex_t *m,uint64_t u){(void)c;(void)m;(void)u;assert(0);return 0;}
 static int expected_cn, reply_at, transient, lock_depth, replay_result;
+/* K211, mode 8: this many sends are answered "aborted", then this many BUSY, then OK. */
+static int aborts, busy_after;
+static uint64_t sent_seq, pause_us[12];
+static const char *script; /* K211, mode 9: one answer a send, 'A' aborted, 'S' STALE, past the end OK */
 static int fake_clock_gettime(clockid_t c,struct timespec *t){(void)c;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
 #define clock_gettime fake_clock_gettime
 static uint64_t report_clock_ms(void){return now;}
@@ -101,7 +106,15 @@ static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static void dcache_cycle_sent(const struct efs_chunk_rec *r,uint64_t s){(void)r;(void)s;}
 static uint64_t written(uint32_t ci){return (uint64_t)ci*131072+100+(uint64_t)replays;}
 static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino_size_rec *i,uint32_t in,int sync,struct efs_report_pubid *p){
- (void)p;assert(sync==!background && in==(two?2u:1u) && i[0].ino==7);
+ assert(sync==!background && in==(two?2u:1u) && i[0].ino==7);
+ if(mode==8){ /* the same records: a new id after each aborted answer, the same one after a BUSY */
+  assert((int)n==expected_cn && r[0].ino==7 && !replays);
+  if(sends)assert(p->seq==(sends<=aborts?sent_seq+1:sent_seq));
+  sent_seq=p->seq;sends++;now+=send_ms;assert(sends<12);
+  return sends<=aborts?EFS_ERR_REPORT_ABORTED:sends<=aborts+busy_after?EFS_ERR_BUSY:EFS_OK;}
+ if(mode==9){
+  char a=sends<(int)strlen(script)?script[sends]:0;sends++;now+=send_ms;assert(sends<12);
+  return a=='A'?EFS_ERR_REPORT_ABORTED:a=='S'?EFS_ERR_STALE:EFS_OK;}
  if(mode==7){ /* a leader that accepts and never answers: the send ends at the thread's deadline */
   sends++;assert(sends<12);
   assert(deadline==(caller_deadline?caller_deadline:now+EFS_IO_TIMEOUT_MS+n/2));
@@ -120,7 +133,7 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
  return EFS_ERR_STALE;
 }
 static uint64_t efs_client_rpc_last_sent(void){return 1;}
-static int report_retry_pause(unsigned us){(void)us;
+static int report_retry_pause(unsigned us){if(pauses<12)pause_us[pauses]=us;
  assert(!background||deadline==caller_deadline); /* a send's end does not outlive it */
  pauses++;now++;if(pauses==wanted_in_pause)marked=1;return EFS_OK;}
 static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_chunk_rec *r,uint64_t *s,uint32_t cn,struct efs_ino_size_rec *i,uint32_t in){
@@ -208,6 +221,7 @@ static int run_loop(void){
 }
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
+ aborts=busy_after=0;sent_seq=0;
  scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
@@ -298,6 +312,33 @@ int main(void){
  reset(3,1);wanted_from=1;assert(run()==EFS_OK && sends==8 && resolves==1);
  /* An answered background pass is untouched by a waiter. */
  reset(1,1);background=1;wanted_from=1;reply_at=1;assert(run()==EFS_OK && sends==1 && commits==1 && !deadline);
+ /* K211: an id answered aborted is not sent again and nothing is replayed: the same records go under a new id at
+  * the BUSY pace, until one applies. */
+ if(HAS_ABORTED){
+ reset(8,3);aborts=6;assert(run()==EFS_OK && sends==7 && pauses==6 && !replays && resolves==1 && commits==3 && !remarks);
+ for(int k=0;k<6;k++)assert(pause_us[k]==EFS_BUSY_PACE_MS(k)*1000u);
+ /* These rounds count towards neither cut: after eight of them a BUSY is still asked again. */
+ reset(8,1);aborts=8;busy_after=1;assert(run()==EFS_OK && sends==10 && commits==1);
+ /* The 8 s budget ends them: BUSY, and no lookup, as no id of theirs may have applied. */
+ reset(8,1);aborts=99;send_ms=2000;began=now;assert(run()==EFS_ERR_BUSY && sends==4 && !resolves && !replays);
+ assert(remarks==1 && releases==1 && !commits && !drops && !deadline && now>=began+8000);
+ /* A wait scope's end does too; an aborted answer is no applied record. */
+ reset(8,1);aborts=99;send_ms=400;assert(run_scoped(0)==EFS_ERR_BUSY && sends==3 && !resolves);
+ assert(now>=began+1000 && now<began+1500);
+ /* A background pass stops at the third, and at once for a caller waiting for the file. */
+ reset(8,1);background=1;aborts=99;assert(run()==EFS_ERR_BUSY && sends==3 && pauses==2 && !resolves && remarks==1);
+ reset(8,1);background=1;aborts=99;wanted_from=1;assert(run()==EFS_ERR_BUSY && sends==1 && !pauses);
+ reset(8,1);background=1;aborts=99;wanted_in_pause=1;assert(run()==EFS_ERR_BUSY && sends==1 && pauses==1);
+ /* A caller's pace starts again after a replayed round: its records are as old as the pause before them, so at the
+  * top pace every resend is STALE. A run of aborted answers still climbs. */
+ reset(9,3);script="AAAASAAA";assert(run()==EFS_OK && sends==9 && replays==1 && pauses==8);
+ for(int k=0;k<4;k++)assert(pause_us[k]==EFS_BUSY_PACE_MS(k)*1000u);
+ for(int k=5;k<8;k++)assert(pause_us[k]==EFS_BUSY_PACE_MS(k-5)*1000u);
+ /* A background pass counts every one: it stops at the third, replays between them or not. */
+ reset(9,3);background=1;script="AASAAAAA";assert(run()==EFS_ERR_BUSY && sends==4 && replays==1);
+ /* The lookup's own resend told "aborted": handled as STALE, the snapshot replayed. */
+ reset(3,1);resolve_rc=EFS_ERR_REPORT_ABORTED;assert(run()==EFS_ERR_STALE && resolves==1 && replays==1 && !commits);
+ }
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
@@ -308,6 +349,7 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='efs-k122-loop-') as d:
     p = Path(d)/'test.c'
     code = code.replace('HAS_CLAIM', '1' if claim else '0')
+    code = code.replace('HAS_ABORTED', '1' if 'EFS_ERR_REPORT_ABORTED' in loop else '0')
     p.write_text(code)
     if os.environ.get('K122_HARNESS_DIR'):
         saved = Path(os.environ['K122_HARNESS_DIR'])

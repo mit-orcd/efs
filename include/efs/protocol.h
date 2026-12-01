@@ -1250,6 +1250,8 @@ struct efs_msg_query_stats_reply {
 /* K193: rename()/rmdir() refused on the kind of an object; nothing was changed. */
 #define EFS_INODE_RPC_ISDIR     18
 #define EFS_INODE_RPC_NOTDIR    19
+/* K211, REPORT only: the publication id is decided ABORT; send the same records under a new id (EFS_ERR_REPORT_ABORTED). */
+#define EFS_INODE_RPC_REPORT_ABORTED 20
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
 #define EFS_INODE_RPC_LOCK_LIMIT 253

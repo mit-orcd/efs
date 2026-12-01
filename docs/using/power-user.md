@@ -25,6 +25,20 @@ does. The normative text is the linked section, never this page.
   port/LID; RoCE uses an active Ethernet verbs device and nonzero GID.
   `EFS_RDMA_GID_INDEX=<index>` pins a valid local GID; otherwise discovery
   chooses the first nonzero GID. Set these variables for servers and clients.
+- Mounts are `nosuid`; `efs-fuse` refuses to start with `-o suid`
+  ([why](../status/2026-11/k220-set-id-skip-20261130.md)). `mount(8)` and
+  `/etc/fstab` run libfuse's mount helper, which adds `suid` unless the
+  options say `nosuid` (it adds `dev` the same way), so give both:
+  `mount -t fuse.efs-fuse <addr:port> <mountpoint> -o nosuid,nodev`, or the fstab
+  line `<addr:port> <mountpoint> fuse.efs-fuse nosuid,nodev 0 0`. The helper looks
+  for `efs-fuse` with its own short `PATH` (install it in `/usr/bin` or
+  `/usr/local/bin`) and does not pass your environment variables on.
+  Known limit: EFS mounts are `nosuid`; a remount that removes `nosuid` is
+  unsupported: set-ID bits set by another client may then stay on a file this
+  mount writes. A bind mount of the EFS mount remounted with `suid` shows the
+  same files and is unsupported too. The bind and the remount need root; a
+  non-root user cannot get a `suid` EFS mount, except inside a user namespace
+  of their own, where set-ID reaches only the ids that namespace maps.
 - FUSE splice reads are off and the switch is gone (`EFS_FUSE_SPLICE_READ`
   was removed, D42; efs-fuse refuses it), so no `fs.pipe-max-size` tuning
   is needed.
