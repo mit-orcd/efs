@@ -10,7 +10,7 @@ def function(text,name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',text,re.M)
     if not m: raise RuntimeError(name)
     return text[m.start():text.index('\n}',m.end())+2]
-registry=w[w.index('#define WB_ERROR_BUCKETS'):w.index('static void dcache_cycle_sent(const struct efs_chunk_rec *r, uint64_t seq);')]
+registry=w[w.index('#define WB_ERROR_BUCKETS'):w.index('static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq);')]
 # Geometry seams are unrelated to the D27 registry. They now delegate to
 # client_internal.h and must not be copied into this minimal registry TU.
 for name in ('data_chunk_size',):

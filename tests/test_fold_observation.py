@@ -166,7 +166,7 @@ void efs_buf_pressure_renew(void) { ++renews; }
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
-''' + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
+''' + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
     "dcache_snapshot_superseded", "dcache_install_image", "dcache_flush_keep", "dcache_replay_stale_ex_budgeted",
     "dcache_body_first_put",
     "dcache_put_now_budgeted"]) + r'''
@@ -193,7 +193,7 @@ static void replay_tests(void) {
     /* A new full overwrite owns every byte even when STALE repulls an
      * older 512-byte span on generation zero. Rebase its whole image
      * against the freshly observed base/list, rather than publishing old bytes. */
-    reset();slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.object_gen=42;
+    reset();slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.object_gen=42;OWN_WHOLE();
     map.generation=remote.generation=0;remote.deltas[0].len=512;
     memset(slot.data,'N',CS);memset(remote_bytes,0,CS);memset(remote_bytes,'O',512);
     assert(dcache_replay_stale_ex_budgeted(1,0,0)==EFS_OK && captures==1);
