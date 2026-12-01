@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K190: two writers rewrite one file while a third mount shrinks and re-extends it and a fourth reads it.
 
-truncate_series.py SECONDS OUT.json [--forced|--otrunc|--rename]    run from a built tree (its binaries and harness)
+truncate_series.py SECONDS OUT.json [--forced] [--otrunc] | [--rename]    run from a built tree (its binaries and harness)
 truncate_series.py --self-check        the rules below on hand-made histories, no cluster
 
 Three members on one host. 16 chunks of 128 KiB; writer 0 owns the lower half of every chunk, writer 1 the upper
@@ -16,7 +16,8 @@ prepare_stale need epoch_refusal_log.py applied to the tree before its build.
 so a REPORT that lost a record waits between its pack, cut included, and its proposal while the ftruncate(S) runs. The
 file goes away when the call returns, or after 1 s (held_truncates counts those).
 
---otrunc: the shrink is open(O_WRONLY|O_TRUNC) and close() by the third mount (S = 0); the rest is unchanged.
+--otrunc: the shrink is open(O_WRONLY|O_TRUNC) and close() by the third mount (S = 0); the rest is unchanged. With
+--forced too, the pause lasts until both calls returned.
 
 --rename: no truncate. The third mount creates a file with a full first image, fsync()s it and rename()s it over the
 name while both writers write and fsync() on their descriptors; they go on doing so on the replaced file for up to
@@ -203,8 +204,8 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
     from k33_daemons import Cluster, Mount, fuse_ok
     seconds, out, mode = float(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
-    assert fuse_ok() and mode in ([], ['--forced'], ['--otrunc'], ['--rename'])
-    forced, otrunc, rename = (mode == [f'--{m}'] for m in ('forced', 'otrunc', 'rename'))
+    assert fuse_ok() and mode in ([], ['--forced'], ['--otrunc'], ['--forced', '--otrunc'], ['--rename'])
+    forced, otrunc, rename = (f'--{m}' in mode for m in ('forced', 'otrunc', 'rename'))
     work = Path(tempfile.mkdtemp(prefix='efs-k190-trunc-', dir=os.environ.get('TMPDIR'))).resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
