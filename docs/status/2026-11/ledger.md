@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 200 merge](ledger/20261201-007-wave-200.md): **merged into devel Dec 1 (gate `f5c7d84ee`)**
 - [Recovery window on stores with data](ledger/20261201-006-recovery-window.md): **merged into devel Dec 1 (documents and one script, no host gate)**
 - [Wave 199 merge](ledger/20261201-005-wave-199.md): **merged into devel Dec 1 (gate `114d0700b`)**
 - [Wave 198 merge](ledger/20261201-004-wave-198.md): **merged into devel Dec 1 (gate `afd5e171c`)**
