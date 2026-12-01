@@ -151,6 +151,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,
         }
         if (rc != EFS_OK) {
             result=rc;
+            if (rc==EFS_ERR_BUSY) last_wait=0; /* uncertified: the step may have applied */
             if (rc==EFS_ERR_NET && last_wait && efs_net_remaining_ms(0x7fffffff)<=0)
                 result=EFS_ERR_BUSY; /* exhausted wait, never a completed cleanup */
             break;
@@ -286,7 +287,7 @@ static int sess_item_step(struct sess_stage *st, uint32_t i,
             if (rc == EFS_OK)
                 continue;
             /* No answer, no leader or an unknown outcome stops the stage. */
-            if (rc != EFS_ERR_BUSY || !*last_wait_reason)
+            if (rc != EFS_ERR_BUSY || r->rc != EFS_ERR_BUSY || !*last_wait_reason)
                 return rc;
             pthread_mutex_lock(&st->mu);
             sess_stage_fail(st, 0, rc, sh, *phase, *last_wait_reason, r);

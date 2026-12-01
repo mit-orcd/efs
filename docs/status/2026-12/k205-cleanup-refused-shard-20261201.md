@@ -56,6 +56,9 @@ nothing) no longer stops the stage: the unit goes on to its next shard and the w
 
 * Anything else still stops it as before: no answer, no leader, a `BUSY` whose outcome is unknown, any other error.
   That failure is then the one reported, and the shards not tried are not listed.
+  This includes a shard whose budget ends, after a certified wait, on a request with no answer or on an uncertified
+  `BUSY`: the step may have applied. Review found that the first version of the fix (up to `9a222baf4`) counted both
+  as a refusal and printed the shard as refused.
 * The fence stage still stops at its first failure, so `FINISH` never follows a partial fence.
 * No wait is longer and no timer is new. After one refusal has used its 20 s, a step that begins later is tried once:
   its certified refusal is its answer. A step already waiting keeps its 20 s.
@@ -85,9 +88,11 @@ was not tried at all once the stage had stopped.
   this rate (1 to 10 appends during a fence) did not produce a refusal.
 * Existing live tests on the fix: `test_k42_peer_stop_open.py` PASS, `test_k129_dead_appender.py` PASS.
 * `test_session_revoke_parallel.py` (600 shards): a refused shard in the middle of the first unit and one far later,
-  every shard refused, a stopping failure after a refusal, an uncertified `BUSY`, one and 16 workers.
+  every shard refused, a stopping failure after a refusal, an uncertified `BUSY`, a budget that ends on no answer or
+  on an uncertified `BUSY` after a certified wait (two such shards: the first stops the stage), one and 16 workers.
   `test_session_cleanup_cli.py`: the try-once rule.
-* [cleanup_mutants.py](../../../scripts/evidence/k205/cleanup_mutants.py): 11 of 11 mutants refused (Mac).
+* [cleanup_mutants.py](../../../scripts/evidence/k205/cleanup_mutants.py): 13 of 13 mutants refused (Mac). The live runs and the unit
+  run below are older than the review fix.
 * Sanitizer entries on `intel1`, `tests/sanitizer_check.sh` with `EFS_SAN_ONLY`: ThreadSanitizer `session_latch` and
   `revoke_parallel` PASS; AddressSanitizer with UBSan `revoke_parallel` PASS (`session_latch` has no entry there).
   Run by hand: `test_session_cleanup_cli.py`'s client half PASS with AddressSanitizer and UBSan; its server half is

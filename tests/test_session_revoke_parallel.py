@@ -14,7 +14,8 @@ Compiles src/common/session_revoke.c against a thread-safe fake owner with
   it does not prove empty; a failed probe cleans every shard;
 - a failed FENCE_LOC stops the stage (no FINISH, phase participant-floor), a
   failed cleanup names its shard (phase cleanup), never a completed revoke;
-  after either, and after an unknown outcome, no further unit starts;
+  after either, and after an unknown outcome (also one that ends the budget
+  after a certified wait), no further unit starts;
 - K205: a cleanup shard the server keeps refusing (certified BUSY) does not
   stop the others: every other shard is cleaned, the first refused shard is
   named, all of them are reported, and only the first is waited for.
@@ -48,6 +49,7 @@ static pthread_t caller;
 static unsigned fenced[EFS_SESSION_BITS],acked[EFS_SESSION_BITS],cleaned[EFS_SESSION_BITS][2];
 static unsigned probe_fail,probes,inflight,maxflight,finished,foreign,step_us=10,fail_fence,fail_clean,progress_fence,progress_clean;
 static unsigned refuse_all,refused_calls[EFS_SESSION_BITS],failed_once,after_fail,uncertified;
+static unsigned late; /* the second attempt, at the end of the budget: 1 gets no answer, 2 an uncertified BUSY */
 static uint32_t refuse[2]={EFS_SESSION_BITS,EFS_SESSION_BITS};
 static int refusing(uint32_t sh){return refuse_all||sh==refuse[0]||sh==refuse[1];}
 static unsigned res_refused;
@@ -82,7 +84,8 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
         if(refusing(sh)) {
             /* Another session's OPEN append, certified a no-op; the budget ends on the second attempt. */
             if(++refused_calls[sh]>=2)spent=1;
-            if(uncertified){r->index=5;failed_once=1;}
+            if(uncertified||(late==2&&refused_calls[sh]==2)){r->index=5;failed_once=1;}
+            if(late==1&&refused_calls[sh]==2){failed_once=1;pthread_mutex_unlock(&mu);leave();return r->rc=EFS_ERR_NET;}
             pthread_mutex_unlock(&mu);leave();
             r->salt=EFS_MD_SESSION_APPEND_WAIT_OPEN;return r->rc=EFS_ERR_BUSY;
         }
@@ -161,13 +164,13 @@ static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
     clock_gettime(CLOCK_MONOTONIC,&b);
     if(rc!=expect)fprintf(stderr,"rc=%d phase=%s\n",rc,res.phase);
     assert(rc==expect&&res.ntouch==N);
-    if(expect)assert(res.last.rc==expect); /* later workers must not overwrite the failing reply */
+    if(expect)assert(res.last.rc==(late==1?EFS_ERR_NET:expect)); /* later workers must not overwrite the failing reply */
     if(phase)assert(!strcmp(res.phase,phase)&&(shard==EFS_SESSION_BITS||res.shard==shard));
     if(parallel<=1)assert(!after_fail); /* a stop takes no further step */
     unsigned want_left=0,waited=0;
     for(unsigned i=0;i<N;i++) {
         uint32_t sh=shard_of(i);
-        int left=!uncertified&&refusing(sh);
+        int left=!uncertified&&!late&&refusing(sh);
         assert((res.left[sh/64]>>(sh%64)&1)==(unsigned)left);
         if(!left)continue;
         want_left++;waited+=refused_calls[sh]==2;
@@ -217,7 +220,14 @@ int main(void)
     /* A BUSY that is no certificate may have changed something: it stops the stage. */
     uncertified=1;
     run(0,EFS_ERR_BUSY,"cleanup",21);run(16,EFS_ERR_BUSY,"cleanup",21);
-    uncertified=0;refuse[0]=EFS_SESSION_BITS;probe_fail=0;
+    uncertified=0;
+    /* So does a budget that ends on either after a certified wait: the first of two such shards stops the stage. */
+    refuse[1]=shard_of(N/3);
+    for(late=1;late<=2;late++) {
+        run(0,EFS_ERR_BUSY,"cleanup",21);assert(!res_refused&&refused_calls[21]==2&&!refused_calls[refuse[1]]);
+        run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);assert(!res_refused);
+    }
+    late=0;refuse[0]=refuse[1]=EFS_SESSION_BITS;probe_fail=0;
     /* One commit latency per step: 100 us x 4 steps x 600 shards. */
     step_us=100;
     probe_fail=1;double serial=run(1,EFS_OK,NULL,0),parallel=run(16,EFS_OK,NULL,0);probe_fail=0;
