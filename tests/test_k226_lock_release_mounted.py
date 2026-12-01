@@ -164,11 +164,12 @@ def main():
                 probe = os.open(m.path / name, os.O_RDWR)
 
                 def theirs(start=0, length=0):
-                    """What another process gets for a non-blocking record lock now."""
+                    """What another process gets for a non-blocking record lock now. It uses the inherited descriptor: on
+                    a mount where a thread waits in F_SETLKW on the file, a further open() fails (not K226)."""
                     r, wr = os.pipe()
                     pid = os.fork()
                     if not pid:
-                        os.write(wr, take(os.open(m.path / name, os.O_RDWR), start, length).encode())
+                        os.write(wr, take(probe, start, length).encode())
                         os._exit(0)
                     os.close(wr)
                     got = os.read(r, 32).decode()

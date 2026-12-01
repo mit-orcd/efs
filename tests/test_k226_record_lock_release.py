@@ -147,9 +147,9 @@ static void *wait_run(void *p){struct waiter *w=p;w->rc=setlk(w->ino,w->owner,F_
 static void settle(void){struct timespec t={0,20000000};nanosleep(&t,NULL);}
 static struct waiter *parked;
 static void settle(void);
-static void grant_now(void){foreign_end();for(int i=0;i<500 && !__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE);i++)settle();
+static void grant_now(void){foreign_end();for(int i=0;i<500 && !__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE);i++){settle();}
  assert(__atomic_load_n(&parked->done,__ATOMIC_ACQUIRE));}
-static void finish(struct waiter *w,pthread_t t){for(int i=0;i<500 && !__atomic_load_n(&w->done,__ATOMIC_ACQUIRE);i++)settle();
+static void finish(struct waiter *w,pthread_t t){for(int i=0;i<500 && !__atomic_load_n(&w->done,__ATOMIC_ACQUIRE);i++){settle();}
  assert(__atomic_load_n(&w->done,__ATOMIC_ACQUIRE) && "the blocked F_SETLKW was never granted");
  pthread_join(t,NULL);assert(w->rc==0);}
 
@@ -192,7 +192,7 @@ int main(void){
   * wait goes on, and the lock it is granted later goes at the next close(). */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));foreign(f,500,600);
  {struct waiter w={f,A,500,100,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));
-  for(int i=0;i<500 && !in_flight();i++)settle();assert(in_flight());
+  for(int i=0;i<500 && !in_flight();i++){settle();}assert(in_flight());
   flush_of(f,A);assert(held(f,A)==0 && "close() beside a blocked F_SETLKW released nothing");assert(waits==0);
   assert(!__atomic_load_n(&w.done,__ATOMIC_ACQUIRE));
   foreign_end();finish(&w,t);}
@@ -200,7 +200,7 @@ int main(void){
  /* The same, with the wait granted before that close() has finished: the mark stays for the next one. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));foreign(f,500,600);
  {struct waiter w={f,A,500,100,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));
-  for(int i=0;i<500 && !in_flight();i++)settle();assert(in_flight());
+  for(int i=0;i<500 && !in_flight();i++){settle();}assert(in_flight());
   parked=&w;after_part=grant_now;flush_of(f,A);finish(&w,t);}
  assert(held(f,A)==1);flush_of(f,A);assert(held(f,A)==0 && "a lock granted during a close() was never removed");
  /* No answer: close() returns the data result, the table forgets the locks (the server decides for later requests),

@@ -8,6 +8,9 @@ tests/k33_daemons.py; TCP); works under $TMPDIR (deleted at the end). Prints fig
     probe.py <built tree> silent       every member SIGSTOPped, A calls close(): when it returns and with what; the
                                        members resume, and the second mount asks for the lock after 5 and 45 s, then
                                        once more after A has opened and closed the file again
+    probe.py <built tree> open         a thread of one process on A's mount waits in F_SETLKW (the second mount holds
+                                       the range); another process then calls open() on the file, on A's mount and on
+                                       the second one: what it returns and after how long
     probe.py <built tree> owners       prints the "k226-owner" lines of A's mount log while one process locks,
                                        closes a second open(), a dup(), and forks. Needs an efs-fuse built with, as the
                                        first statement of efs_fuse_setlk_ino and of efs_fuse_plock_flush:
@@ -169,6 +172,23 @@ def main():
                 print(f'second mount after A opened and closed the file again: {take(b.path / "f")}', flush=True)
                 for x in [x for x in a.text().splitlines() if 'flush-lock' in x][:4]:
                     print(f'    {x[:200]}', flush=True)
+            elif mode == 'open':
+                (a.path / 'f').write_bytes(b'x')
+                h = child('holder', b.path / 'f')
+                procs.append(h)
+                assert line(h, 30) == 'locked'
+                p = child('waiter', a.path / 'f')
+                procs.append(p)
+                assert line(p, 30) == 'open'
+                time.sleep(2)
+                assert not select.select([p.stdout], [], [], 0)[0]
+                for where, m in (('A\'s mount', a), ('the second mount', b)):
+                    code = ('import errno, os, sys, time\nt = time.monotonic()\ntry:\n    os.open(sys.argv[1], os.O_RDWR); '
+                            'got = "a descriptor"\nexcept OSError as e:\n    got = errno.errorcode[e.errno]\n'
+                            'print(f"{got} after {time.monotonic() - t:.2f} s")')
+                    r = subprocess.run([sys.executable, '-c', code, str(m.path / 'f')], capture_output=True, text=True,
+                                       timeout=90)
+                    print(f'open() on {where} while the waiter waits: {r.stdout.strip() or r.stderr[-200:]}', flush=True)
             else:
                 assert mode == 'owners', __doc__
                 seen = len(a.text())
