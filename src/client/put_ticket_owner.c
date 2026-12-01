@@ -818,13 +818,14 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
     int rc = efs_client_rpc_put_ticket(&t, 1, &state);
     /* The host refuses to reject a ticket while a staged multi-chunk publication of the chunk may still publish
      * it (BUSY inside the apply, so it reads ADMITTED again): that is another record in flight, not a verdict. Ask
-     * again, one consensus round per ask, until it resolves or the call's own deadline ends the wait. */
+     * again, one consensus round per ask, until it resolves or the call's own deadline ends the wait; with no deadline
+     * at all nothing would end it, so one refusal is the end (the REPORT's records stay dirty and go again). */
     while (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
         efs_client_put_done(ino, ci, object);
         rc = efs_client_rpc_put_ticket_reject(&t);
         if (rc == EFS_OK) rc = efs_client_rpc_put_ticket(&t, 1, &state);
         if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED &&
-            (efs_client_rpc_past_deadline() || efs_wait_cancelled()))
+            (!efs_client_rpc_deadline_ms() || efs_client_rpc_past_deadline() || efs_wait_cancelled()))
             rc = EFS_ERR_BUSY;
     }
     return rc != EFS_OK ? rc : state == EFS_PUT_TICKET_PUBLISHED;

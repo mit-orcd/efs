@@ -2996,7 +2996,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
     *state=0;
     int reject_only=probe_only==5; /* K225: SETTLE that retires nothing */
     if(reject_only)probe_only=2;
-    if(probe_only<0 || probe_only>4 || (reject_only && n!=1) || !n ||
+    if(probe_only<0 || probe_only>4 || !n ||
        n>(probe_only==2?EFS_PUT_TICKET_SETTLE_MAX:probe_only>2?EFS_PUT_TICKET_BATCH_MAX:1u) ||
        (probe_only>2 && n<2))
         return EFS_ERR_INVAL;

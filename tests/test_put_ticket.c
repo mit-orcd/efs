@@ -404,6 +404,32 @@ static void report_path(void)
     assert(efs_meta_apply_publish(kv, &r4) == EFS_ERR_STALE);
     assert(efs_put_ticket_get(kv, &rt4, &state) == EFS_OK && state == EFS_PUT_TICKET_REJECTED);
     assert(efs_put_ticket_settle(kv, &rt4) == EFS_OK); /* the settle retires it afterwards */
+    /* the same after a publication that came first: the reject changes nothing and the verdict reads PUBLISHED */
+    struct efs_meta_pub r5 = report_pub(ino, gen, 5, 0, 0, q.candidate_gen);
+    struct efs_put_ticket rt5;
+    report_admit(kv, &r5, &rt5);
+    assert(efs_meta_apply_publish(kv, &r5) == EFS_OK);
+    assert(efs_put_ticket_reject_only(kv, &rt5) == EFS_OK);
+    assert(efs_put_ticket_get(kv, &rt5, &state) == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED);
+    /* the wire: count byte 1 with one ticket is the reject-only form; with two tickets or the value 2 it is refused */
+    {
+        uint8_t cmd[3 + 2 * EFS_PUT_TICKET_WIRE_LEN];
+        struct efs_put_ticket out[EFS_PUT_TICKET_SETTLE_MAX];
+        uint32_t cnt = 0;
+        memset(cmd, 0, sizeof(cmd));
+        cmd[0] = EFS_MD_CMD_PUT_TICKET_SETTLE;
+        assert(efs_put_ticket_encode(&rt5, cmd + 3) == EFS_OK);
+        cmd[1] = 0; cmd[2] = 1;
+        assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_OK && cnt == 1 &&
+               !efs_put_ticket_settle_reject_only(cmd));
+        cmd[1] = 1;
+        assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_OK && cnt == 1 &&
+               efs_put_ticket_settle_reject_only(cmd));
+        cmd[2] = 2;
+        assert(efs_put_ticket_settle_decode(cmd, 3 + 2 * EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_ERR_INVAL);
+        cmd[1] = 2; cmd[2] = 1;
+        assert(efs_put_ticket_settle_decode(cmd, 3 + EFS_PUT_TICKET_WIRE_LEN, out, &cnt) == EFS_ERR_INVAL);
+    }
     /* A lost admission: settle records it REJECTED, a late admit is refused. */
     struct efs_meta_pub lost = report_pub(ino, gen, 4, 0, 0, q.candidate_gen);
     struct efs_meta_pub later = report_pub(ino, gen, 5, 0, 0, q.candidate_gen);

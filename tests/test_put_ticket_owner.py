@@ -365,11 +365,20 @@ int main(void){
  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==1);
  settle_leaves=0;probe_state=EFS_PUT_TICKET_ADMITTED;
  /* a staged publication of the chunk keeps the host from rejecting: ask again until it resolves, never end the call */
+ efs_client_rpc_set_deadline_ms(1);
  {unsigned before=settles;resolves_in=4;deadline_after=100;deadline_calls=0;
   assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq)&&settles==before+4&&!resolves_in);}
  probe_state=EFS_PUT_TICKET_ADMITTED;deadline_after=3;deadline_calls=0;
  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY); /* the deadline ends it, not a guess */
- deadline_after=0;
+ /* no deadline at all: one refusal ends it, nothing can end the asking else */
+ {unsigned before=settles;efs_client_rpc_set_deadline_ms(0);probe_state=EFS_PUT_TICKET_ADMITTED;deadline_after=0;
+  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY&&settles==before+1);}
+ /* a caller killed during the asking (its wait record cancelled) ends it too, though its deadline is far */
+ {unsigned before=settles;struct efs_wait_scope sc;efs_client_rpc_set_deadline_ms(1);probe_state=EFS_PUT_TICKET_ADMITTED;
+  efs_wait_scope_enter(&sc,0);efs_wait_cancel(efs_wait_record());
+  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY&&settles==before+1);
+  efs_wait_scope_leave(&sc);}
+ efs_client_rpc_set_deadline_ms(1);deadline_after=0;
  settle_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
  /* the ticket stays on the ledger, unretired: a later ask reads the same verdict */
  settle_rc=0;probe_state=EFS_PUT_TICKET_REJECTED;assert(efs_client_put_outstanding()==1&&!efs_client_put_verdict(4097,48,retained.object,retained.id.seq));
