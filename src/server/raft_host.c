@@ -28330,7 +28330,9 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     if (raft_dbg_on() || (rc != EFS_OK && rc != EFS_ERR_BUSY))
         efs_telemetry_log(0, "raft-host: publication unit ino=%llu ci=%u n=%u units=%u rc=%d verdict=%d\n",
                 (unsigned long long)u->ino, u->ci0, stages, nunits, rc, verdict);
-    if (again && recorded && rc == EFS_OK && verdict == EFS_ERR_BUSY)
+    /* A PREPARE refused by this member's apply is in verdict; one forwarded to the other group's leader comes back as
+     * rc (K211: answered BUSY there, the same id went again and each send that prepared met its own ABORT). */
+    if (again && recorded && (rc != EFS_OK ? rc : verdict) == EFS_ERR_BUSY)
         return EFS_ERR_REPORT_ABORTED;
     return rc != EFS_OK ? rc : verdict;
 }
