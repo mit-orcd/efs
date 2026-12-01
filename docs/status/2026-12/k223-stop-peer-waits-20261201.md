@@ -32,7 +32,8 @@ those showed a GC pass of 5.4 s (superseded run, archived).
 * `server_peer_pool_stop()` (`src/server/peer_pool.c`), called first in the `raft-host` stop phase
   (`src/server/efsd.c`): shuts every socket whose handshake is running (one list in `peer_connect`: pooled and private
   dials alike) and every checked-out pooled connection, and from then on starts no handshake and hands out no
-  connection. The owners see a network error, as after any broken connection.
+  connection. A pooled connection is shut only while its descriptor is still its own socket (the check
+  `efs_conn_destroy` makes). The owners see a network error, as after any broken connection.
 * `efs_recv_all` (`src/common/network.c`, its own commit): a wait that no byte has ended keeps the time it began.
   After `EINTR` (a signal; a stop and continue of the process) it waits only what `SO_RCVTIMEO` has left, with or
   without an RPC deadline, and ends with `EAGAIN` (no deadline) or `ETIMEDOUT` (deadline) as before. Timeout values
@@ -79,7 +80,8 @@ stack dump on efs-fuse (`SIGUSR1`, which sends `SIGUSR2` to every thread), `SIGI
 
 ## Not covered
 
-* RDMA: shutting the TCP socket was not shown to end an RDMA completion wait. NOTRUN.
+* RDMA: an upgraded connection keeps its TCP socket, which the stop shuts; that this ends an RDMA completion wait was
+  not shown. NOTRUN.
 * Peer waits in earlier stop phases (rejoin, recovery, packer) and in the handler drain are as before.
 * The stop now also cuts exchanges its own threads have with healthy members.
 * Other receive loops (`efs_send_all`, RDMA waits) were not looked at for the same restart.
@@ -101,6 +103,14 @@ usage only). `k109_stalled_member`, `stop_blocked_stderr`, `k205_forward_cut_liv
 by hand, ThreadSanitizer first reported its own stub's counter (fixed in `5d0e822b5`), then 40 of 40 clean under
 ThreadSanitizer and under ASan/UBSan.
 
+The final head `c0e4f3c64` adds the descriptor check (after the series; over TCP it shuts the same sockets, so the
+series was not repeated). On it: `make -k -j16 test` exit 0 (489 s); `test_shutdown_bounded.py` and
+`test_peer_pool_deadline.py` PASS; the peer pool harness 40 of 40 under ThreadSanitizer and ASan/UBSan; the K109 test
+once, PASS in 47 s; all 10 mutants of [`scripts/evidence/k223/mutants.py`](../../../scripts/evidence/k223/mutants.py)
+(handshake or exchange not shut, a stale descriptor shut, a handshake or checkout after the stop, a late dial handed
+out, the flag never cleared, either receive path restarting its timeout, progress keeping the old wait) killed their
+harness. `efsd` sha256 prefix `071bedd111b2a429`, `efs-fuse` `f4a9777d1130455c`.
+
 ## Method
 
 fcstor011 (24 cores, RHEL 9.8, kernel 5.14.0-687.39.1.el9_8, gcc 11.5.0, Python 3.9.25), three members and a mount on
@@ -119,5 +129,5 @@ Sha256 prefixes: `tests/faults/efsd` devel `9ce35d2f11c40d89`, head `ccddda9d56a
 
 fcstor011 `~/efs-artifacts/k223-20261201/`: `final.tar.gz` (patches, scripts, build, series results and per-run logs,
 test and sanitizer logs; no cluster stores) and `superseded.tar.gz` (the sender-only run and the first run of the wider
-change); `SHA256SUMS` sha256 `b03fe3652b32eec55e7a8b69147730ab645193e34a6191811fe3c267b6f7ac74`. Run directories
-deleted.
+change) and `final-head.tar.gz` (`c0e4f3c64`); `SHA256SUMS` sha256
+`915ae004f88bacaa2a72d3738d46a549ad5d8e82232c0ad794ed39427be2b83a`. Run directories deleted.
