@@ -30,10 +30,12 @@ the applied one. No `pwrite()` or `fsync()` of B returned an error in any run (6
 | killed (`kill`) | merged | 0 8, -1 `EBUSY` 2 | 1.16 to 1.84 s | 10 of 10 (8 a logged `ABORT`, 2 a resolve left unanswered) |
 | killed (`kill`) | devel | 0 8, -1 `EBUSY` 2 | 7.36 to 8.45 s | 0 of 10 |
 
-* **The `EIO` needs the early recovery.** Devel ran the same layout and driver 30 times with no `EIO`, with longer
-  stalls in `brief` (the driver resumes X once Y has applied the report or refused four more, and on devel nothing
-  applies it before X resumes). By reading, devel can still meet it through the 5 s scan if X resumes after the scan's
-  abort and before mount A gives the member up (about 5.4 to 5.6 s into a stall in these runs); not seen, not forced.
+* **Not the layout alone: the errno reaches `rename()` only when the abort lands while mount A still waits on X.** The
+  early recovery makes that happen after about half a second of silence. Devel ran the same layout and driver 30 times
+  with no `EIO`; its only recovery is the 5 s scan. The refused commit itself is on devel: X logs `decide rc=-7` in 10
+  of 10 devel `stop` runs, where the scan aborted at 6.4 to 7.8 s of age, after A had given X up (about 5.4 to 5.6 s into a
+  stall in these runs). By reading, devel returns the same `EIO` if the scan aborts while A still waits; not seen, not
+  forced. So the missing conversion is devel's, and this change moves the abort inside the caller's wait.
 * `stop` is not clean either: on the merged tree X logs the same refused commit there (`decide rc=-7`); `rename()`
   returns 0 only because mount A had stopped waiting for X and sent the call to the new leader.
 * The `fsync()` time in `stop` (6.6 to 7.0 s merged) is not the report: the same call also proves the data durable on
@@ -55,8 +57,9 @@ resumes. No fix is part of this branch (it changes the name calls, outside this 
 this shape would also have to take a reclaimed record (answered `STALE`), as `host_append_rerun_decide` does.
 
 Found in the register: [K189](../k/K189.md)'s family C fix ([page](k189-family-c-20261127.md)) turns exactly this
-refusal into a busy answer, but only when the answering member's own replica already shows the abort; that page marks
-the other case "by reading, not run". K219's invariant (no member ends another live member's transaction in a way its
+refusal into a busy answer, but only when the decision record the answering member reads says `ABORT`; that page keeps
+`EIO` where the record cannot be read there and names only a coordinator shard the member does not host (by reading).
+Here the shard is hosted and the replica is behind. K219's invariant (no member ends another live member's transaction in a way its
 caller cannot repeat) is the one broken. K34, K39, K184 and K211 are other paths (stopping member, put ticket, create
 answered `STALE`, append beside `pwrite()`).
 
