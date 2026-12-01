@@ -1188,12 +1188,19 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
         if (plen < EFS_TXN_REDUCE_ADD_WIRE)
             return EFS_ERR_PROTO;
         return efs_txn_prepare_add(kv, t, p, key, klen, rd64(pay));
+    case EFS_TXN_REDUCE_OPID_ONCE:
     case EFS_TXN_REDUCE_OPID: {
         struct efs_opid_req q;
         struct efs_opid_reply rep;
 
         if (decode_opid(key, klen, pay, plen, &q, &rep) != EFS_OK)
             return EFS_ERR_PROTO;
+        if (kind == EFS_TXN_REDUCE_OPID_ONCE) {
+            /* a late fold writes the window: only the coordinator's group can refuse it */
+            int rc = prepare_once_check(kv, t, p, key, klen, EFS_TXN_DEL, NULL, 0, NULL, 0);
+            if (rc != EFS_OK)
+                return rc;
+        }
         return efs_txn_prepare_opid(kv, t, p, key, klen, &q, &rep);
     }
     default:

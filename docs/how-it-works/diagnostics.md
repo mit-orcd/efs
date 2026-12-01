@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 135 diagnostic keys in 327 (key, function) rows, 35 error codes; 409 `fprintf(stderr` calls carry no key and are not listed.
+Found: 135 diagnostic keys in 331 (key, function) rows, 35 error codes; 409 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -106,8 +106,11 @@ Found: 135 diagnostic keys in 327 (key, function) rows, 35 error codes; 409 `fpr
 | `host-fault` | `src/server/raft_host.c` | `host_fault_defer_run` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_report_pause` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_report_refuse` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_stale` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_remove_replay` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `server_fault_hold_prepare` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
@@ -256,6 +259,7 @@ Found: 135 diagnostic keys in 327 (key, function) rows, 35 error codes; 409 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_namespace_capacity` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_opid_reply_ino` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pack_retire_pass` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_pub_cut_apply` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pub_fault` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pub_pack` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pub_pack_inner` | `server/raft_host` |

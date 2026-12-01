@@ -7640,6 +7640,15 @@ static void test_truncate_lazy(void)
         pub(kv, ino, ci * 64, (ci * 64 + 1) * cs, 0xE0 + ci, 0, T0 + 1, "fill");
     CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK &&
               st.size == 193 * cs, "4 chunks, one lane");
+    {
+        uint64_t gen = 0, ep = 9, floor = 0;
+        CHECK(efs_meta_apply_size_floor(kv, ino, 1, &gen, &ep, &floor) == EFS_OK && gen == st.generation &&
+                  ep == 0 && floor == 193 * cs, "K190: floor is the lane's claim");
+        pub(kv, ino, 1, 300 * cs, 0xE8, 0, T0 + 1, "K190: another lane");
+        CHECK(efs_meta_apply_size_floor(kv, ino, 1, &gen, &ep, &floor) == EFS_OK && floor == 193 * cs &&
+                  efs_meta_apply_size_floor(kv, ino, 3, &gen, &ep, &floor) == EFS_OK && floor == 300 * cs,
+              "K190: only the lanes asked");
+    }
 
     /* Shrink to an unaligned size inside chunk 64: one entry, no deletes. */
     CHECK(lazy_trunc(kv, ino, EFS_META_TRUNCATE_SHRINK, 64 * cs + 100, 1, 0, &e) ==
@@ -7649,6 +7658,13 @@ static void test_truncate_lazy(void)
               h.entries[0].epoch == 1 && h.revision == 1, "history entry and revision");
     CHECK(efs_meta_apply_getattr(kv, ino, coord_fn, &cc, &st) == EFS_OK &&
               st.size == 64 * cs + 100, "lagging lane EOF ignored");
+    {
+        uint64_t gen = 0, ep = 0, floor = 0;
+        CHECK(efs_meta_apply_size_floor(kv, ino, 3, &gen, &ep, &floor) == EFS_OK && ep == 1 &&
+                  floor == 64 * cs + 100, "K190: floor ignores claims of an older epoch");
+        CHECK(efs_meta_apply_size_floor(kv, ino + 99, 3, &gen, &ep, &floor) == EFS_ERR_NOT_FOUND,
+              "K190: no file, no floor");
+    }
     CHECK(efs_meta_get_chunk_view_auth(kv, ino, r.generation, 128, cs, 1, &h, &view) ==
               EFS_OK && view.bytes.parts[0].len == 0, "row past the size is dead, not deleted");
     CHECK(efs_meta_get_chunk_view_auth(kv, ino, r.generation, 64, cs, 1, &h, &view) ==

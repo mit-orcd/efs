@@ -75,7 +75,7 @@ static int host_propose_wait(struct efs_raft_host *host,uint8_t group,const uint
  return 0;
 }
 static int dead_recovered;
-static int host_recover_dead_issuers(struct efs_raft_host *h,uint32_t shard){(void)h;assert(shard==1);return dead_recovered?dead_recovered--:0;}
+static int host_recover_dead_issuers(struct efs_raft_host *h,uint32_t shard,uint64_t end){(void)h;assert(shard==1);assert(end==UINT64_MAX);return dead_recovered?dead_recovered--:0;}
 static void fill_txid(struct efs_raft_host *host,struct efs_txid *tx){(void)host;tx->id=19;}
 static int efs_meta_retire_append_barriers(void *kv,efs_ino_t ino,const struct efs_opid *owner,
  const struct efs_txid *tx,const void *ops,void *user){

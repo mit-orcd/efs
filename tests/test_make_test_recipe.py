@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k190_size_past_refused.py': 'K190 live reproducer, run by hand: no budget row until it is reliable and the gate has room; see docs/status/2026-11/k190-piece1-cut-20261130.md',
     'tests/test_u1_flush_direct_mounted.py': 'U1 deterministic mounted experiment requires an explicitly fault-enabled client and fresh --work /tmp/efs-U1-* plus external --out, approved AMD preflight/gate and checked cleanup; unqualified Linux/live gate remains NOTRUN, see docs/status/2026-11/u1-flush-direct-order-20261118.md',
     'tests/test_xattr_replay_live.py': 'Manual Linux FUSE regression requiring a fault-enabled client; frozen original negative control and repaired live path are recorded in results/soak/mac-20261120-repair.md',
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
@@ -25,6 +26,7 @@ NOT_WIRED = {
     'tests/test_k208_shrink_beside_fsync.py': 'K208 live reproducer, run by hand: its latency bound fails under load (10 of 18 runs, six at a time, no errno); see docs/status/k/K208.md',
     'tests/test_k171_close_slow_put.py': 'K171 live reproducer (close behind a slow fragment PUT and a held unit): not yet run on a Linux host, no budget measured; run by hand, see docs/status/2026-11/k171-close-flush-deadline-20261125.md',
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
+    'tests/test_k218_utimens_concurrent.py': 'K218 mounted case (three members, 9 to 10 s alone): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/k/K218.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path

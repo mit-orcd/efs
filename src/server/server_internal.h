@@ -95,6 +95,8 @@ struct efsd_server {
 
     pthread_t rejoin_tid; /* background rejoin retry thread; main starts it, teardown joins */
     int rejoin_started;
+    pthread_mutex_t rejoin_lock; /* its pause between attempts, ended by stop */
+    pthread_cond_t rejoin_wake;
     char rejoin_addr[64]; /* explicit --join target to keep retrying; empty = use persisted peers */
     uint16_t rejoin_port;
     /* K33: a restarted formed member says HELLO to its persisted peers from

@@ -118,10 +118,10 @@ def frames(rel, text, d):
 
 def over(rel, fr):
     table = FRAMES.get(rel, {})
-    # GCC may split a function into .part.N clones or keep its original name.
-    # Both represent the same owner and retain its existing byte limit.
+    # GCC may split a function into .part.N or .constprop.N clones or keep its original name.
+    # All represent the same owner and retain its existing byte limit.
     return {f: n for f, n in fr.items()
-            if n > table.get(f, table.get(re.sub(r'\.part\.\d+$', '', f),
+            if n > table.get(f, table.get(re.sub(r'\.(part|constprop)(\.\d+)?$', '', f),
                                          (0, DEFAULT[rel])))[1]}
 
 
@@ -130,7 +130,10 @@ for name in ('host_gc_expiry_pass', 'host_gc_expiry_pass.part.0',
              'host_gc_expiry_pass.part.12'):
     assert not over('src/server/raft_host.c', {name: 22528})
     assert over('src/server/raft_host.c', {name: 22529}) == {name: 22529}
+assert not over('src/server/raft_host.c', {'host_pub_unit_commit.constprop': 13312})
+assert over('src/server/raft_host.c', {'host_pub_unit_commit.constprop.0': 13313})
 assert over('src/server/raft_host.c', {'unknown.part.0': 8193})
+assert over('src/server/raft_host.c', {'unknown.constprop': 8193})
 assert over('src/server/raft_host.c', {'host_gc_expiry_pass_other': 8193})
 
 
