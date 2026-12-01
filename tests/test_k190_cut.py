@@ -2,9 +2,9 @@
 """K190 rule 1: what a REPORT proposes after the leader refused some of its records.
 
 Compiles the real functions of src/server/raft_host.c: the per-group batch (push buffers, finish proposes in entries
-of HOST_PUB_BATCH_N records), the cut (nothing from the unit holding the first refused record on, claims lowered to the
-kept records' written end) and
-the placement of what is left. The proposals and the append state are stubs.
+of HOST_PUB_BATCH_N records), the cut (nothing from the unit holding the first refused record past the file's size on,
+claims lowered to the kept records' written end; a refusal the size covers cuts nothing) and the placement of what is
+left. The proposals, the append state and the size read are stubs.
 """
 import os, shlex, subprocess, tempfile
 from pathlib import Path
@@ -92,6 +92,18 @@ int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *wate
     *nopen = 1;
     return EFS_OK;
 }
+/* the size the file already has: nothing, unless a case says otherwise */
+static uint64_t floor_size, floor_lanes, floor_epoch = 3, floor_gen = 9;
+static int floor_rc, floor_reads;
+int efs_meta_apply_size_floor(struct efs_kv *kv, efs_ino_t ino, uint64_t lanes,
+                              uint64_t *generation, uint64_t *epoch, uint64_t *size)
+{
+    (void)kv; (void)ino;
+    floor_reads++;
+    floor_lanes = lanes;
+    *generation = floor_gen; *epoch = floor_epoch; *size = floor_size;
+    return floor_rc;
+}
 ''' + batch + unit + r'''
 #define CS (128u * 1024u)
 ''' + cut + r'''
@@ -115,6 +127,7 @@ static void reset(void)
     free(c.v);
     memset(&c, 0, sizeof(c));
     append_ino = 0; append_rc = 0; entries = seen_n = fail_at = 0;
+    floor_size = floor_lanes = 0; floor_epoch = 3; floor_gen = 9; floor_rc = floor_reads = 0;
 }
 static void command(uint8_t *cmd, efs_ino_t ino, uint32_t ci, uint64_t claim)
 {
@@ -122,6 +135,8 @@ static void command(uint8_t *cmd, efs_ino_t ino, uint32_t ci, uint64_t claim)
     wr64be(cmd + 1, ino);
     wr32be(cmd + 9, ci);
     wr64be(cmd + 13, claim);
+    wr64be(cmd + HOST_PUB_EPOCH_AT, 3);
+    wr64be(cmd + HOST_PUB_INODE_GEN_AT, 9);
 }
 /* u holds chunk ci, of which the writer wrote len bytes (0 unknown); owed: the size record carries an append end */
 static void wrote(struct host_pub_unit *u, uint32_t ci, uint32_t len, uint64_t owed)
@@ -149,7 +164,20 @@ static void part_chunk(efs_ino_t ino, uint32_t ci, uint32_t len, uint64_t owed, 
     wrote(u, ci, len, owed);
 }
 static void unit(efs_ino_t ino, uint32_t ci0, uint64_t claim) { unit_n(ino, ci0, 8, claim); }
-static void refused(efs_ino_t ino, uint32_t ci) { host_pub_cut_lose(&c, ino, ci); }
+static void refused(efs_ino_t ino, uint32_t ci) { host_pub_cut_lose(&c, ino, ci, UINT64_MAX); }
+/* a refused plain record of which the writer wrote len bytes (0 unknown) */
+static void lost(efs_ino_t ino, uint32_t ci, uint32_t len)
+{
+    struct efs_chunk_rec r = {.chunk_index = ci, .written_len = len};
+    struct efs_ino_size_rec size = {0};
+    host_pub_cut_lose(&c, ino, ci, host_pub_far(&r, 1, &size));
+}
+/* records 0..23 of file 10 claiming all of them, but for the refused ones */
+static void file_but(uint32_t a, uint32_t b)
+{
+    for (uint32_t i = 0; i < 24; i++)
+        if (i != a && i != b) single(10, i, 24ull * CS);
+}
 /* 1 when (ino, ci) is still on the units list, with its claim in *claim */
 static int packed(efs_ino_t ino, uint32_t ci, uint64_t *claim)
 {
@@ -287,6 +315,85 @@ int main(void)
     refused(10, 2); single(10, 9, full); append_rc = EFS_ERR_IO;
     apply();
     assert(c.rc == EFS_ERR_IO);
+    /* a refusal the file's size covers cuts nothing; the lanes read are those of every record of the file */
+    reset();
+    file_but(7, 7); lost(10, 7, CS); floor_size = full;
+    apply();
+    assert(!c.rc && floor_reads == 1 && floor_lanes == (1ull << 24) - 1);
+    is(10, 0, 7, full); is(10, 8, 24, full); gone(10, 7, 8);
+    /* up to the size and one byte past it, whole chunks and a part */
+    reset();
+    file_but(7, 7); lost(10, 7, CS); floor_size = 8ull * CS;
+    apply();
+    is(10, 8, 24, full);
+    reset();
+    file_but(7, 7); lost(10, 7, CS); floor_size = 8ull * CS - 1;
+    apply();
+    is(10, 0, 7, 7ull * CS); gone(10, 7, 24);
+    reset();
+    file_but(7, 7); lost(10, 7, 100); floor_size = 7ull * CS + 100;
+    apply();
+    is(10, 8, 24, full);
+    reset();
+    file_but(7, 7); lost(10, 7, 100); floor_size = 7ull * CS + 99;
+    apply();
+    gone(10, 7, 24);
+    /* an end the record does not tell counts the whole chunk */
+    reset();
+    file_but(7, 7); lost(10, 7, 0); floor_size = 8ull * CS - 1;
+    apply();
+    gone(10, 7, 24);
+    /* two losses, the later one reported first: the one the size covers is passed, the other cuts */
+    reset();
+    file_but(3, 20); lost(10, 20, CS); lost(10, 3, CS); floor_size = 10ull * CS;
+    apply();
+    is(10, 0, 3, 20ull * CS); is(10, 4, 20, 20ull * CS); gone(10, 20, 24);
+    /* a unit goes with its furthest record, packed or not: units 0..7 and 16..23 kept, 8..15 refused */
+    for (uint32_t covered = 0; covered < 2; covered++) {
+        struct efs_chunk_rec r[8] = {0};
+        struct efs_ino_size_rec size = {0};
+        for (uint32_t i = 0; i < 8; i++) { r[i].chunk_index = 8 + i; r[i].written_len = CS; }
+        reset();
+        unit(10, 0, full); unit(10, 16, full);
+        for (uint32_t i = 0; i < 8; i++) host_pub_cut_lose(&c, 10, 8 + i, host_pub_far(r, 8, &size));
+        floor_size = 16ull * CS - 1 + covered;
+        apply();
+        is(10, 0, 8, covered ? full : 8ull * CS);
+        if (covered) is(10, 16, 24, full); else gone(10, 16, 24);
+    }
+    /* the furthest of the records; no size covers an owed append end; without a size record the whole chunk */
+    {
+        struct efs_chunk_rec r[3] = {{.chunk_index = 4, .written_len = 9}, {.chunk_index = 6, .written_len = 7},
+                                     {.chunk_index = 5, .written_len = CS}};
+        struct efs_ino_size_rec size = {0};
+        assert(host_pub_far(r, 3, &size) == (6ull << 32 | 7));
+        assert(host_pub_far(r, 1, NULL) == (4ull << 32 | UINT32_MAX));
+        size.owed_end = 1;
+        assert(host_pub_far(r, 3, &size) == UINT64_MAX);
+    }
+    /* the size says nothing once a command is of another epoch or FileID than the one read, or the read fails */
+    for (uint32_t why = 0; why < 3; why++) {
+        reset();
+        file_but(7, 7); lost(10, 7, CS); floor_size = full;
+        if (why == 0) floor_epoch = 4;
+        if (why == 1) floor_gen = 10;
+        if (why == 2) floor_rc = EFS_ERR_IO;
+        apply();
+        assert(!c.rc);
+        is(10, 0, 7, 7ull * CS); gone(10, 7, 24);
+    }
+    reset();
+    file_but(7, 7); lost(10, 7, CS); floor_size = full;
+    wr64be(units->next->cmd[0] + HOST_PUB_EPOCH_AT, 4);
+    apply();
+    gone(10, 7, 24);
+    /* one file excused, its neighbour cut */
+    reset();
+    single(10, 0, full); single(10, 2, full); lost(10, 1, CS); single(11, 0, full); single(11, 2, full); refused(11, 1);
+    floor_size = full;
+    apply();
+    is(10, 0, 1, full); is(10, 2, 3, full); is(11, 0, 1, CS); gone(11, 2, 3);
+
     /* many files */
     reset();
     for (efs_ino_t f = 100; f < 140; f++) { refused(f, 1); single(f, 0, full); single(f, 2, full); }
@@ -307,7 +414,7 @@ int main(void)
     assert(rd64be(bat[1].len ? bat[1].buf + HOST_REPORT_PREFIX_LEN + 13 : bat[0].buf + HOST_REPORT_PREFIX_LEN + 13) ==
            2ull * CS);
     reset();
-    puts("K190 cut: batch entries, nothing from the first refused unit on, claims lowered, placement PASS");
+    puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement PASS");
     return 0;
 }
 '''

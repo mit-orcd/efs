@@ -13,6 +13,15 @@ before anything is proposed for it. Cases (arguments; default all):
   killed-single    24 pwrite()s of one chunk each, chunk 7 refused: B's size must be at most 7 chunks.
   killed-sparse    pwrite()s of [0, 6.5 chunks) and [8, 10 chunks), chunk 8 refused: B's size must be at most 6.5
                    chunks, the end of the bytes stored below it, not the refused chunk's start.
+  inside-units     A first writes and fsyncs other bytes, then overwrites them, chunk 7 refused every time: the size
+  inside-single    already covers the refused record, so nothing is cut. B reads the old bytes in the chunks of the
+                   refused unit (or in chunk 7), A's new bytes everywhere else, the chunks above included; again after
+                   A's mount is killed.
+  extend-units     as inside, but the old file is 4 chunks: the refused unit reaches past the size although its first
+                   chunk does not, so B keeps the old file.
+  shrunk-single    as inside, and the REPORT that lost chunk 7 is held after the pack and before it proposes
+                   (EFS_FAULT_REPORT_PAUSE_FILE): A's mount is killed and B truncates to 2 chunks, then the REPORT goes
+                   on and meets the truncate at apply. B sees 2 chunks, and after an extend zeros from there on.
   resend-units     refused once: fsync() and close() return 0, a third mount's first stat() and read() after that give all
   resend-single    3 MiB, and the second mount sees them too.
   over-units       as resend, but A first writes and fsyncs other bytes, then overwrites them; the last chunk is written
@@ -34,7 +43,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, EFSD, MGMT, FUSE, SLOW, fuse_ok  # noqa: E402
 
 CHUNK, CHUNKS, REFUSED, UNIT = 128 * 1024, 24, 7, 8
-ALL = ['killed-units', 'killed-single', 'killed-sparse', 'resend-units', 'resend-single', 'over-units', 'over-single', 'shared']
+ALL = ['killed-units', 'killed-single', 'killed-sparse', 'inside-units', 'inside-single', 'extend-units', 'shrunk-single',
+       'resend-units', 'resend-single', 'over-units', 'over-single', 'shared']
+KEPT = 4                       # the old file's chunks in the extend case
 WRITERS, XFER, RECORDS, SYNC_EVERY = 12, 47008, 40, 5
 LAST = 4096                    # the tail of the last chunk an over case leaves alone
 BOUND = 20.0 * SLOW
@@ -122,10 +133,78 @@ def shared(c, env, refuse):
             m.close()
 
 
+def covered(c, case, A, B, ino, how, want, old, thread, answer, pause):
+    """The cases about a refusal the file's size already covers."""
+    path = B.path / case
+    full = CHUNKS * CHUNK
+
+    def mixed(data, new_at):
+        """Chunk i must be A's new bytes where new_at(i) is True, the old ones where False, either where None."""
+        return [i for i in range(len(data) // CHUNK)
+                if data[i * CHUNK:(i + 1) * CHUNK] not in
+                [b[i * CHUNK:(i + 1) * CHUNK] for b, ok in ((want, new_at(i) is not False),
+                                                            (old, new_at(i) is not True)) if ok]]
+
+    def kill():
+        A.closing = True   # the harness: this death is the test's doing
+        A.p.kill()
+        A.p.wait()
+
+    def logged(line):
+        return any(re.search(rf'{line} ino={ino}\b', c.log(i)) for i in (1, 2, 3))
+
+    if how == 'shrunk':
+        wait_for(f'SETUP: {case}: no REPORT was held', lambda: logged('host-fault: report paused'))
+        kill()
+        os.truncate(path, 2 * CHUNK)
+        assert os.stat(path).st_size == 2 * CHUNK, f'SETUP: {case}: truncate did not take'
+        pause.unlink()
+        wait_for(f'SETUP: {case}: the held REPORT did not end', lambda: logged('host-fault: report done'))
+        assert logged('raft-host: pub-excused'), f'SETUP: {case}: the held REPORT excused nothing'
+        # without the truncate the kept records apply (rc 0): another answer shows they met it
+        assert not any(re.search(rf'report done ino={ino} applied rc=0\b', c.log(i)) for i in (1, 2, 3)), (
+            f'SETUP: {case}: the kept records applied as if nothing had been truncated')
+        bad = []
+        for size in (2 * CHUNK, full):
+            if size == full:
+                os.truncate(path, full)
+            got, data = observe(path)
+            wrong = mixed(data[:2 * CHUNK], lambda i: None)
+            tail = [i // CHUNK for i in range(2 * CHUNK, len(data), CHUNK) if any(data[i:i + CHUNK])]
+            print(f'{case}: B stat size={got} (want {size}), chunks neither old nor new {wrong}, nonzero chunks past '
+                  f'the truncated size {tail}', flush=True)
+            if got != size or len(data) != size or wrong or tail:
+                bad.append(f'{case}: size {got} of {size}, wrong chunks {wrong}, nonzero past 2 chunks {tail}')
+        return '\n'.join(bad) or None
+
+    thread.join(BOUND)
+    assert answer, f'SETUP: {case}: write() or fsync() did not answer in {BOUND:.0f} s\n{A.text()[-3000:]}'
+    if how == 'extend':
+        size, expect = KEPT * CHUNK, lambda i: False
+    else:
+        lost = range(0, UNIT) if case.endswith('units') else range(REFUSED, REFUSED + 1)
+        size, expect = full, lambda i: i not in lost
+    bad = []
+    for when in ('after fsync()', 'after the writer is killed'):
+        if when != 'after fsync()':
+            kill()
+        got, data = observe(path)
+        wrong = mixed(data, expect)
+        print(f'{case}: fsync() answered {answer[0]}; {when} B stat size={got} (want {size}), chunks with other bytes '
+              f'than expected {wrong}', flush=True)
+        if got != size or len(data) != size or wrong:
+            bad.append(f'{case}: {when}, size {got} of {size}, chunks with other bytes than expected {wrong}')
+    if how == 'inside':
+        assert logged('raft-host: pub-excused') or bad, f'SETUP: {case}: no member logged an excused refusal'
+    assert answer != [0], f'{case}: fsync() returned 0 with a record refused every time'
+    return '\n'.join(bad) or None
+
+
 def run(c, env, refuse, case):
     if case == 'shared':
         return shared(c, env, refuse)
     how, shape = case.split('-')
+    pause = refuse.with_name('pause')
     units, sparse = shape == 'units', shape == 'sparse'
     # chunk 7 closes the first unit, so its unit is lost whole
     refused, hole = (8, 6 * CHUNK + CHUNK // 2) if sparse else (REFUSED, 0)
@@ -136,16 +215,21 @@ def run(c, env, refuse, case):
     old = hashlib.shake_256(f'old-{case}'.encode()).digest(CHUNKS * CHUNK)
     if how == 'over':
         want = want[:-LAST] + old[-LAST:]
+    if how == 'extend':
+        old = old[:KEPT * CHUNK] + bytes((CHUNKS - KEPT) * CHUNK)
     A = Mount(c, 1, f'a-{case}', env=env)
     B = Mount(c, 2, f'b-{case}')
     thread, fd = None, None
     try:
         fd = os.open(A.path / case, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         ino = os.fstat(fd).st_ino
-        if how == 'over':
-            assert os.pwrite(fd, old, 0) == len(old), 'short write'
+        if how in ('over', 'inside', 'extend', 'shrunk'):
+            first = old[:KEPT * CHUNK] if how == 'extend' else old
+            assert os.pwrite(fd, first, 0) == len(first), 'short write'
             os.fsync(fd)
-        refuse.write_text(f'{ino} {refused}{"" if how == "killed" else " once"}\n')
+        if how == 'shrunk':
+            pause.write_text(f'{ino}\n')
+        refuse.write_text(f'{ino} {refused}{" once" if how in ("resend", "over") else ""}\n')
 
         def refusals():
             line = f'host-fault: report record ino={ino} ci={refused} refused'
@@ -167,6 +251,8 @@ def run(c, env, refuse, case):
                 answer.append(e.errno)
         thread = threading.Thread(target=write, daemon=True)
         thread.start()
+        if how in ('inside', 'extend', 'shrunk'):
+            return covered(c, case, A, B, ino, how, want, old, thread, answer, pause)
         thread.join(BOUND)
         assert answer, f'SETUP: {case}: write() or fsync() did not answer in {BOUND:.0f} s\n{A.text()[-3000:]}'
         assert refusals(), f'SETUP: {case}: no member logged the refusal (answered {answer})'
@@ -207,6 +293,7 @@ def run(c, env, refuse, case):
         return None
     finally:
         refuse.unlink(missing_ok=True)
+        pause.unlink(missing_ok=True)
         if thread:
             thread.join(BOUND)
         if fd is not None:
@@ -230,7 +317,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k190-', dir=os.environ.get('TMPDIR'))).resolve()
     refuse = work / 'refuse'
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
-    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_REPORT_REFUSE_FILE=str(refuse))
+    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_REPORT_REFUSE_FILE=str(refuse),
+               EFS_FAULT_REPORT_PAUSE_FILE=str(work / 'pause'))
     c = Cluster(work, 'k190', [1, 2, 3], env)
     bad = []
     try:

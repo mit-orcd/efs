@@ -27711,6 +27711,28 @@ static int host_fault_report_refuse(const struct efs_chunk_rec *rec)
     fprintf(stderr,"host-fault: report record ino=%llu ci=%u refused\n",ino,ci);
     return EFS_ERR_STALE;
 }
+
+/* Test-only (K190): while EFS_FAULT_REPORT_PAUSE_FILE names the inode of a file that lost a record, the REPORT waits,
+ * after its pack and cut and before it proposes, at most 60 s. */
+static int host_fault_report_paused(efs_ino_t ino)
+{
+    const char *gate=getenv("EFS_FAULT_REPORT_PAUSE_FILE");
+    unsigned long long named=0;
+    /* sync: test-only fault or debug hook */
+    FILE *f=gate?fopen(gate,"r"):NULL;
+    if(!f)return 0;
+    int n=fscanf(f,"%llu",&named);
+    fclose(f);
+    return n==1 && named==(unsigned long long)ino;
+}
+
+static void host_fault_report_pause(efs_ino_t ino)
+{
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr,"host-fault: report paused ino=%llu\n",(unsigned long long)ino);
+    /* sync: test-only fault or debug hook */
+    for(int k=0;k<6000 && host_fault_report_paused(ino);k++)usleep(10000);
+}
 #endif
 
 /* K13: every REPORT record names an admitted ticket. Its durable state, not
@@ -28556,12 +28578,16 @@ static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_r
  * Every record carries the file's size claim, applying any of them raises the size to it, and an extend shows every
  * row that was published above the size. So nothing of a file is proposed from the first chunk of the unit holding its
  * first record refused at pack, and the claims left are lowered to where the kept records' written bytes end (at most
- * that chunk's start). A file with an open append
+ * that chunk's start). A refused record whose written end the file's size already covers cuts nothing: a reader sees the
+ * old bytes there, and no claim is needed to show them. A file with an open append
  * reservation keeps its claim: the apply guards (watermark, append bar, efs_meta_pub_staged_past) read the claim as
  * how far the publication reaches. A record lost after the pack (apply, unit commit, proposal) is not covered. */
+#define HOST_PUB_EPOCH_AT (HOST_PUBLISH_LEN - 29u)     /* content_epoch in a command (pack_publish_cmd) */
+#define HOST_PUB_INODE_GEN_AT (HOST_PUBLISH_LEN - 17u) /* inode_gen */
 struct host_pub_lost {
     efs_ino_t ino;
-    uint32_t chunk; /* the file's first chunk that stays unpublished */
+    uint32_t chunk; /* a chunk of the file this REPORT does not publish */
+    uint64_t far;   /* host_pub_far of what is lost with it */
 };
 struct host_pub_cut {
     struct host_pub_lost *v;
@@ -28580,15 +28606,36 @@ static void host_pub_unit_reach(struct host_pub_unit *u, const struct efs_chunk_
         u->far = far;
 }
 
-/* This REPORT does not publish chunk of ino. */
-static void host_pub_cut_lose(struct host_pub_cut *c, efs_ino_t ino, uint32_t chunk)
+/* How far the n records at r of one file reach, packed or not, as host_pub_unit.far; UINT64_MAX when no size covers
+ * them: an owed append end (K194) is in no record's written end. */
+static uint64_t host_pub_far(const struct efs_chunk_rec *r, uint32_t n, const struct efs_ino_size_rec *size)
 {
-    for (uint32_t i = 0; i < c->n; i++)
-        if (c->v[i].ino == ino) {
-            if (chunk < c->v[i].chunk)
-                c->v[i].chunk = chunk;
-            return;
-        }
+    uint64_t far = 0;
+
+    if (size && size->owed_end)
+        return UINT64_MAX;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t len = r[i].written_len && size ? r[i].written_len : UINT32_MAX;
+        uint64_t one = (uint64_t)r[i].chunk_index << 32 | len;
+
+        if (one > far)
+            far = one;
+    }
+    return far;
+}
+
+/* The file offset far stands for; cs: the export's chunk size. */
+static uint64_t host_pub_far_end(uint64_t far, uint32_t cs)
+{
+    uint32_t len = (uint32_t)far;
+
+    return far == UINT64_MAX ? UINT64_MAX : (far >> 32) * cs + (len < cs ? len : cs);
+}
+
+/* This REPORT does not publish chunk of ino; far: how far what is lost with it reaches, UINT64_MAX to cut whatever
+ * the file's size. */
+static void host_pub_cut_lose(struct host_pub_cut *c, efs_ino_t ino, uint32_t chunk, uint64_t far)
+{
     if (c->n == c->cap) {
         uint32_t cap = c->cap ? c->cap * 2u : 8u;
         struct host_pub_lost *v = realloc(c->v, (size_t)cap * sizeof(*v));
@@ -28600,7 +28647,47 @@ static void host_pub_cut_lose(struct host_pub_cut *c, efs_ino_t ino, uint32_t ch
         c->v = v;
         c->cap = cap;
     }
-    c->v[c->n++] = (struct host_pub_lost){ino, chunk};
+    c->v[c->n++] = (struct host_pub_lost){ino, chunk, far};
+}
+
+static int host_pub_lost_cmp(const void *a, const void *b)
+{
+    const struct host_pub_lost *x = a, *y = b;
+
+    if (x->ino != y->ino)
+        return x->ino < y->ino ? -1 : 1;
+    return x->chunk < y->chunk ? -1 : x->chunk > y->chunk;
+}
+
+/* Whether the losses v[0..n) of one file, in chunk order, cut it, and from which chunk: the first one that reaches past
+ * the file's size, read now, with every record packed. Nothing holds that size still. A shrink moves the content epoch
+ * and a command of an older epoch no longer raises the size, so the first loss cuts when the size cannot be read or a
+ * command of the file names another epoch or FileID than the ones read. */
+static int host_pub_cut_from(struct efs_raft_host *h, const struct host_pub_lost *v, uint32_t n,
+                             const struct host_pub_unit *units, uint32_t cs, uint32_t *from)
+{
+    uint64_t lanes = 0, gen = 0, epoch = 0, size = 0;
+    const struct host_pub_unit *u;
+    uint32_t i;
+
+    *from = v[0].chunk;
+    for (i = 0; i < n; i++)
+        lanes |= 1ull << (v[i].chunk % EFS_META_LANES);
+    for (u = units; u; u = u->next)
+        for (i = 0; u->ino == v->ino && i < u->n; i++)
+            lanes |= 1ull << (rd32be(u->cmd[i] + 9) % EFS_META_LANES);
+    if (efs_meta_apply_size_floor(h->kv, v->ino, lanes, &gen, &epoch, &size) != EFS_OK)
+        return 1;
+    for (u = units; u; u = u->next)
+        for (i = 0; u->ino == v->ino && i < u->n; i++)
+            if (rd64be(u->cmd[i] + HOST_PUB_EPOCH_AT) != epoch || rd64be(u->cmd[i] + HOST_PUB_INODE_GEN_AT) != gen)
+                return 1;
+    for (i = 0; i < n; i++)
+        if (host_pub_far_end(v[i].far, cs) > size) {
+            *from = v[i].chunk;
+            return 1;
+        }
+    return 0;
 }
 
 /* The first and last chunk a unit's commands name. */
@@ -28631,12 +28718,15 @@ static void host_pub_cut_units(struct host_pub_unit *u, uint32_t n, uint64_t end
 static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, struct host_pub_unit **units,
                                uint32_t cs)
 {
-    for (uint32_t f = 0; f < c->n && c->rc == EFS_OK; f++) {
+    qsort(c->v, c->n, sizeof(*c->v), host_pub_lost_cmp);
+    for (uint32_t f = 0, next; f < c->n && c->rc == EFS_OK; f = next) {
         efs_ino_t ino = c->v[f].ino;
-        uint32_t from = c->v[f].chunk, open = 0, dropped = 0, moved;
+        uint32_t from, open = 0, dropped = 0, moved;
         uint64_t claim = 0;
         struct host_pub_unit *u;
 
+        for (next = f + 1; next < c->n && c->v[next].ino == ino; next++)
+            ;
         for (u = *units; u && u->ino != ino; u = u->next)
             ;
         if (!u)
@@ -28648,6 +28738,11 @@ static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, 
         }
         if (open)
             continue;
+        if (!host_pub_cut_from(h, c->v + f, next - f, *units, cs, &from)) {
+            efs_telemetry_log(0, "raft-host: pub-excused ino=%llu ci=%u lost=%u\n", (unsigned long long)ino,
+                              c->v[f].chunk, next - f);
+            continue;
+        }
         for (; u; u = u->next)
             for (uint32_t i = 0; u->ino == ino && i < u->n; i++)
                 if (rd64be(u->cmd[i] + 13) > claim)
@@ -28681,8 +28776,7 @@ static void host_pub_cut_apply(struct efs_raft_host *h, struct host_pub_cut *c, 
             if (u->ino == ino && u->far > far)
                 far = u->far;
         if (far) {
-            uint32_t len = (uint32_t)far;
-            uint64_t reach = (far >> 32) * cs + (len < cs ? len : cs);
+            uint64_t reach = host_pub_far_end(far, cs);
 
             if (reach < end)
                 end = reach;
@@ -29048,8 +29142,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     for (uint32_t m = i; m <= e; m++) /* mates the lost unit never packed are resends too */
                         (void)host_fault_report_new(&recs[m], &(unsigned){0});
 #endif
+                    uint64_t far = host_pub_far(&recs[i], e - i + 1, size);
+
                     for (j = i; j <= e; j++) /* the whole unit is lost */
-                        host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index);
+                        host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index, far);
                     free(u);
                     u = NULL;
                 } else if (rc != EFS_OK) {
@@ -29110,7 +29206,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                 had_stale = 1;
                 n_stale++;
                 rc = EFS_OK;
-                host_pub_cut_lose(&cut, recs[i].ino, recs[i].chunk_index);
+                host_pub_cut_lose(&cut, recs[i].ino, recs[i].chunk_index, host_pub_far(&recs[i], 1, size));
                 continue;
             }
             if (rc == EFS_OK && clen == 0)
@@ -29145,14 +29241,22 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             }
         }
         /* K190: nothing is proposed yet, and every verdict of the pack is known. After an error the records not yet
-         * packed stay unpublished, and so do all the units. */
+         * packed stay unpublished, and so do all the units: those losses cut whatever the file's size. */
         for (j = handled; rc != EFS_OK && j < count; j++)
-            host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index);
+            host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index, UINT64_MAX);
         for (struct host_pub_unit *u = units; rc != EFS_OK && u; u = u->next)
             for (j = 0; u->n > 1 && j < u->n; j++)
-                host_pub_cut_lose(&cut, u->ino, rd32be(u->cmd[j] + 9));
+                host_pub_cut_lose(&cut, u->ino, rd32be(u->cmd[j] + 9), UINT64_MAX);
         if (cut.n && units)
             host_pub_cut_apply(h, &cut, &units, host_report_chunk_size(h));
+#if EFS_FAULTS
+        efs_ino_t paused = cut.n && host_fault_report_paused(cut.v[0].ino) ? cut.v[0].ino : 0;
+        if (paused) {
+            (void)host_report_release(h, held); /* the wait must not hold this member's log back */
+            held = 0;
+            host_fault_report_pause(paused);
+        }
+#endif
         int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;
         free(cut.v);
         if (prc != EFS_OK) { /* an unlowered claim is never proposed */
@@ -29216,6 +29320,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             }
         }
         t_fin1 = now_us_();
+#if EFS_FAULTS
+        if (paused) /* sync: test-only fault or debug hook */
+            fprintf(stderr, "host-fault: report done ino=%llu applied rc=%d\n", (unsigned long long)paused, rc);
+#endif
         /* Committed everything committable; tell the client to retry the
          * skipped losers (its residual report re-pulls and replays just
          * those). */

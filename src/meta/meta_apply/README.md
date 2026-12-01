@@ -177,6 +177,7 @@ and `test_meta_cmd_namespace.py` (command tags).
   | `sweep.c`: `efs_meta_apply_lane_sweep_batch`, `efs_meta_lane_sweep_select`, `efs_meta_apply_lane_sweep_reaped` | `test_gc_delta_batch_boundary`, `test_reaped_sweep_no_gc` | `./tests/test_meta_apply test_gc_delta_batch_boundary test_reaped_sweep_no_gc` |
   | `sweep.c`: `efs_meta_apply_reap_batch`, `efs_meta_reap_select`, `efs_meta_apply_reap_done` | `test_reap_bounded_exact_keys`, `test_reap_cleanup_deferred` | `./tests/test_meta_apply test_reap_bounded_exact_keys test_reap_cleanup_deferred` |
   | `attr.c`: `efs_meta_apply_getattr`, `efs_meta_apply_epoch_fence` (I22) | `test_stat_collect`, `test_stat_fence_and_gen`, `test_epoch_i22` | `./tests/test_meta_apply test_stat_collect test_stat_fence_and_gen test_epoch_i22` |
+  | `attr.c`: `efs_meta_apply_size_floor` (K190) | `test_truncate_lazy` | `./tests/test_meta_apply test_truncate_lazy` |
   | `attr.c`: `efs_meta_apply_utimens` | `test_utimens_fence` | `./tests/test_meta_apply test_utimens_fence` |
   | `append.c`: `efs_meta_apply_append_reserve`, `efs_meta_apply_append_resolve`, `efs_meta_apply_append_state`, `efs_meta_apply_append_drop_session` | `test_append_reserve`, `test_truncate_append_cursor` | `./tests/test_meta_apply test_append_reserve test_truncate_append_cursor` |
   | `append.c`: `efs_meta_apply_truncate_lazy` | `test_truncate_lazy`, `test_truncate_range_del`, `test_sparse_grow_tail_epoch` | `./tests/test_meta_apply test_truncate_lazy test_truncate_range_del test_sparse_grow_tail_epoch` |

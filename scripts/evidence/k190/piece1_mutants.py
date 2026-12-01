@@ -18,10 +18,22 @@ MUTANTS = {  # name: (old, new, the test that must fail[, the file if not raft_h
     'no-move-down': ('                            from = lo;\n', '', 'tests/test_k190_cut.py'),
     'id-without-claims': ('                hsh ^= x->cmd[i][j];\n', '                hsh ^= 0;\n',
                           'tests/test_k32_entry_count.py'),
-    'refused-record-not-lost': ('                host_pub_cut_lose(&cut, recs[i].ino, recs[i].chunk_index);\n', '',
-                                'tests/test_k190_size_past_refused.py killed-single'),
-    'refused-unit-not-lost': ('                        host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index);\n',
-                              '                        ;\n', 'tests/test_k190_size_past_refused.py killed-units'),
+    'refused-record-not-lost': (
+        '                host_pub_cut_lose(&cut, recs[i].ino, recs[i].chunk_index, host_pub_far(&recs[i], 1, size));\n', '',
+        'tests/test_k190_size_past_refused.py killed-single'),
+    'refused-unit-not-lost': ('                        host_pub_cut_lose(&cut, recs[j].ino, recs[j].chunk_index, far);\n',
+                              '                        (void)far;\n', 'tests/test_k190_size_past_refused.py killed-units'),
+    'excuse-never': ('        if (host_pub_far_end(v[i].far, cs) > size) {\n', '        if (host_pub_far_end(v[i].far, cs) > 0) {\n',
+                     'tests/test_k190_cut.py'),
+    'excuse-past-size': ('        if (host_pub_far_end(v[i].far, cs) > size) {\n', '        if (host_pub_far_end(v[i].far, cs) > size && v[i].far == UINT64_MAX) {\n',
+                         'tests/test_k190_cut.py'),
+    'excuse-any-epoch': ('rd64be(u->cmd[i] + HOST_PUB_EPOCH_AT) != epoch || ', '', 'tests/test_k190_cut.py'),
+    'excuse-any-fileid': (' || rd64be(u->cmd[i] + HOST_PUB_INODE_GEN_AT) != gen', '', 'tests/test_k190_cut.py'),
+    'excuse-owed-end': ('    if (size && size->owed_end)\n        return UINT64_MAX;\n', '', 'tests/test_k190_cut.py'),
+    'excuse-short-unit': ('host_pub_far(&recs[i], e - i + 1, size);', 'host_pub_far(&recs[i], 1, size);',
+                          'tests/test_k190_size_past_refused.py extend-units'),
+    'floor-any-epoch': ('        if (ln.fenced_epoch == row.content_epoch) /* D25, as stat() */\n', '',
+                        'tests/test_meta_apply test_truncate_lazy', 'src/meta/meta_apply/attr.c'),
 }
 
 
@@ -57,7 +69,7 @@ def unit():
     clean = path.read_bytes()
     alive = []
     for name, (_, _, test, *_) in MUTANTS.items():
-        if 'size_past' in test:
+        if 'size_past' in test or '.py' not in test:  # live cases and C tests: apply, build and run by hand
             continue
         try:
             apply(root, name)

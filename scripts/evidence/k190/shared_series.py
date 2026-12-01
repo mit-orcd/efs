@@ -124,7 +124,8 @@ def main():
             'longest_call': max([s for _, _, s, _ in calls] + [slowest_write[0]]),
             'write_max': round(slowest_write[0], 4),
             'stale_rounds': len(re.findall(r'report-stale: chunks=', text)),
-            'pub_cut': logs.count('raft-host: pub-cut '), 'report_stuck': text.count('report-stuck '),
+            'pub_cut': logs.count('raft-host: pub-cut '), 'pub_excused': logs.count('raft-host: pub-excused '),
+            'report_stuck': text.count('report-stuck '),
             'no_progress': text.count('report-no-progress'),
             'size': size, 'want': want, 'wrong': len(wrong)}
         out.write_text(json.dumps({'summary': summary, 'errors': errors, 'wrong': wrong[:50], 'calls': calls}))
