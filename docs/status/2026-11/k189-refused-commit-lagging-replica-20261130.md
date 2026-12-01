@@ -97,6 +97,28 @@ Host checks on the fix tree: `make -k -j16 test` exit 0 (493 s); `test_txn_stack
 `append_cohort` ASan 1 of 1 (it has no TSan entry). A first `make test` failed on a gcc `-Werror` warning in the new
 unit harness, fixed before the second. NOTRUN: the other sanitizer entries, the full gate.
 
+## `utimens()`: the rerun applies a call at most once
+
+`host_mtime_decide` runs a refused `utimens()` again inside the server (`host_regular_mtime`, once; a second refusal is
+busy). Two overlapping calls on one file, call 1 refused by recovery's `ABORT`, then call 2 setting other times:
+
+| call 1 before its rerun | the rerun | times left on the file |
+|---|---|---|
+| never applied | applies it once, after call 2 (neither had returned) | call 1's |
+| applied by another copy of the same request, before call 2 | prepares nothing, answers 0 from the receipt | call 2's |
+
+Both hold with the verdict still recorded and with the record reclaimed. A third run prepares nothing. A late copy of a
+PREPARE of the refused attempt is refused `STALE` by the verdict for the keys of the coordinator's group while their rows
+are unchanged, and after the rerun every one of its PREPAREs is refused and leaves no intent. A late copy of a lane
+PREPARE of the other group, before the row moves, is accepted by design ([K205](../k/K205.md)) and was not replayed here.
+
+Case: `refused_then_rerun` in `tests/test_mtime_barrier.c` (real capture, identified executor, once PREPAREs, verdict and
+reclaim on the memory store). Its decide step does what `host_mtime_decide` does; that function is covered by
+`test_mtime_prepare_batch.py`. The rules it pins are not new, so it is not red before the fix. Each of these edits
+fails it: receipt not asked (all four rows), either once check removed (all four), a reclaimed record accepted (the two
+reclaimed rows). `fcstor011`, gcc 11.5.0: test PASS in 0.03 s, no warning in the file; the whole
+`scripts/evidence/k205/mutants_utimens.py` list, with the new `receipt-unprobed` entry, killed.
+
 ## Reproduce
 
 `scripts/evidence/k189/split.sh` runs the driver's cases, `scripts/evidence/k189/checks.sh` the host checks, and
@@ -110,6 +132,9 @@ sh $RUNDIR/in/split.sh $RUNDIR devel 10 lag brief
 sh $RUNDIR/in/split.sh $RUNDIR fix 20 lag brief lag-race brief-race
 sh $RUNDIR/in/split.sh $RUNDIR fixk148 20 brief brief-race lag
 sh $RUNDIR/in/checks.sh $RUNDIR fix
+# in a built tree: the utimens case and its mutants
+make tests/test_mtime_barrier && ./tests/test_mtime_barrier
+make libefs.a && python3 scripts/evidence/k205/mutants_utimens.py .
 ```
 
 Each run builds and removes its own cluster under `TMPDIR`; delete `RUNDIR` afterwards. Logs of these runs are on
