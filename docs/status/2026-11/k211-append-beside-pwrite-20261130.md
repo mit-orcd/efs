@@ -1,8 +1,8 @@
 # K211: `pwrite()` beside another mount's `O_APPEND` `write()`
 
-**Verdict: FAIL on devel `442c86344`; the row stays open.** Two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is built on `claude/k211-reserve`, not merged ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); [piece 1b](#piece-1b-two-review-findings) (a release under a claim) is built on `claude/k211-1b` with [its checks](#checks-of-piece-1b); piece 2 is a note. On `50e48ec1a` the stuck shape passes 5 of 5 and `below` and `past` still fail 5 of 5, so the verdict stays FAIL. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
+**Verdict: PASS with one limit on `claude/k211-2b` at `20095c86e` ([on the merged head](#on-the-merged-head-20095c86e)), not merged: `below` and `past` 5 of 5 and `beside` with no failed call, but in ten further `past` runs one `fsync()` returned 0 only after 16.1 s (those ten ran with the metadata groups led apart; an earlier head took 18.1 s in a limit run with one member leading both). FAIL on devel, where `below` and `past` fail until [piece 2](#piece-2-built) lands. The row stays open.** On devel `442c86344`: two mounts, every server up: a 1 MiB `pwrite()` at the end of a file beside another mount's `O_APPEND` `write()` ends in `EIO` on both and leaves the file refused ([stuck state](#the-stuck-state)). An overwrite below the size, and a write past the end, also fail the writer's `fsync()` with `EIO`, by [two other paths](#the-two-failures-without-the-stuck-state). All three are traced; see [what is and is not](#traced-and-not-traced). Row [K211](../k/K211.md). [Piece 1](#fix-two-pieces) (the stuck state) is on devel ([checks](#checks-of-piece-1), [seven shapes](#seven-shapes-with-piece-1), [limit (a)](#limit-a-measured)); so is [piece 1b](#piece-1b-two-review-findings) (a release under a claim; `9a5b886d7`, [its checks](#checks-of-piece-1b)). Its [narrowing](#checks-of-the-narrowing) and a [release fix](#checks-of-the-release-fix) are on `claude/k211-1c`, piece 2 on `claude/k211-2b` above it; none is merged. On `50e48ec1a` (piece 1 alone) the stuck shape passes 5 of 5 and `below` and `past` fail 5 of 5. The edge table and traces are from `442c86344`; earlier runs on `21e63d19a` and `df972acf4` are not repeated.
 
-NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs.
+NOTRUN: RDMA, more than one host, a killed or stopped member during a failure, file content afterwards in the edge and shape runs; for piece 1: one clean `make test`, `make test-long` as a whole, the contended rows of [limit (a)](#limit-a-measured) on the final head, and the [late-pin](#late-pins) case with real mounts; for piece 1b: `make test` and `make test-long` as wholes, a mounted run that forces either order, file content in the shape runs; for piece 2: sanitizers, fairness, `make test` and `test-long` as wholes, the [shrink case's](#beside-another-mounts-shrinks-k208) `EIO`, and devel after `eadae2e3b`.
 
 ## Edges
 
@@ -124,7 +124,7 @@ intel2, on copies of both trees patched by `trace_hooks.py` and [`k211/hooks.py`
 
 ## Fix, two pieces
 
-**Piece 1** (the stuck state; built on `claude/k211-reserve`, not merged): a publication's pin carries the highest size
+**Piece 1** (the stuck state): a publication's pin carries the highest size
 claim of its stages (pin format 3, fresh cluster). A new `O_APPEND` reservation is refused `EBUSY` while a pin of the
 file at the current content epoch claims past its start and its transaction is undecided, or committed and not retired;
 a pin claiming past an open reservation's bound is refused while its transaction is undecided, or aborted and not
@@ -141,7 +141,7 @@ do the other raises (`efs_meta_apply_epoch_fence`, called by the simulator and t
 it does not look at pins), so a resend for an unlinked file whose session lost its lease would be answered `STALE`
 where the first copy got OK. Not run.
 
-**Piece 2** (`below`, `past`): a [design note](#piece-2-design-note). Not built.
+**Piece 2** (`below`, `past`): [built](#piece-2-built) on `claude/k211-2b`, from the [design note](#piece-2-design-note).
 
 ### Late pins
 
@@ -205,17 +205,34 @@ intent**. No run forced the order; there is no hold between a reservation's `PRE
 **2. A release under a claim: real, fixed.** With two reservations open, taking the tail one back
 ([K191](../k/K191.md): the abandon of a reservation whose reply was lost, or the cleanup of a revoked session) lowers the
 watermark and the lane bars. A pin admitted earlier with a claim between the new and the old watermark then lay past the
-bound: its decided commit was `EBUSY` at every apply. The release now asks `efs_meta_pub_claimed_past` too, where the
-plan is made and again after its `PREPARE`s, and leaves a **hole** instead (the watermark stays; the range reads as
+bound: its decided commit was `EBUSY` at every apply. While a lower reservation stays OPEN, the release now asks
+`efs_meta_pub_claimed_past` too, where the plan is made and again after its `PREPARE`s, and leaves a **hole** instead (the watermark stays; the range reads as
 zeros, as a hole completion does). A pin that claims up to the reservation's start, or of a transaction decided `ABORT`,
 keeps nothing.
 
-**The cost.** With the tail as the **only** open reservation, a release deletes the cursor and the bars, so nothing would
-be left stuck, and the fix leaves a hole there too: the size ends at the failed append's end where K191 took it back (to
-the pin's claim, once published). Unit case `test_release_of_the_only_reservation_under_a_pin`; with both claim checks
-removed its publication commits and only that size check fails. Asking only while another reservation is open would keep
-K191's size there (not built). Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a
-release under a [late pin](#late-pins) whose stage has not applied still lowers the watermark.
+**The only open reservation is released** (narrowed on `claude/k211-1c`, a coordinator ruling). With no lower reservation
+OPEN a release deletes the cursor and the bars, so nothing bounds the publication and nothing would be left stuck. 1b as
+landed asked about claims there too and left a hole: a failed `O_APPEND` `write()` grew `st_size`, which
+[K191](../k/K191.md) did not. Now `st_size` does not grow; once the other publication applies, it is that publication's
+claim. Until then a new `O_APPEND` reservation is `EBUSY`, as under any claim past its start (the mount asks again; how
+long a mounted writer waits there was not measured). Where an earlier reservation ended while the tail was open, the tail
+is still the only open one and is released the same way.
+
+Not covered, by reading: `efs_meta_pub_claimed_past` skips a retired transaction, so a release under a
+[late pin](#late-pins) whose stage has not applied still lowers the watermark.
+
+**A release does not trust a store that may lack its own `PREPARE`.** The re-check reads this member's store after the
+`PREPARE`s, and sees every earlier pin only if this member has applied the inode `PREPARE`. By reading on `c87f9eeff`:
+the release's `ops->prepare` (`finish_execute` in `append_plan.c`; the abandon goes through `append_owner_prepare`)
+reaches `host_append_prepare`, `host_prep_raw`, `host_propose_wait` and `host_propose_wait_idx_impl` in `raft_host.c`;
+on a hosting member, a follower included, `host_wait_applied_mode` answers OK only at `applied >= idx` of this command,
+and `host_apply` commits the store before the applied index moves. Two returns answered OK without that: a member that
+does not serve the replica forwards the command and takes the leader's verdict (`host_hosts` false: retired,
+incompatible or no voter), and the waiter finds no local replica in the published view. Both now count, per thread, and
+`host_append_prepare` answers `EBUSY` for such a `PREPARE`: the transaction aborts and the cleanup or abandon runs
+again. That covers every synchronous append transaction, the close step's lease check after its first `PREPARE`
+included. Not reproduced with mounts; **a snapshot install on this member during the wait is not traced.** Unit cases:
+`test_prepare_wait_progress.py`, one per early return, each red without its line.
 
 ### Fairness, measured
 
@@ -263,7 +280,7 @@ abort.** Once an attempt is refused, no resend of that id can succeed.
 
 ### Piece 2: design note
 
-**Not built. Everything here is by reading except where a run is cited.** Goal, in POSIX terms: in `below` and `past`,
+**The note as written before the build, by reading except where a run is cited. [What was built](#piece-2-built) differs in the pause; the runs are under [checks of piece 2](#checks-of-piece-2).** Goal, in POSIX terms: in `below` and `past`,
 A's `fsync()` returns 0 where it now returns -1 `EIO` after a few seconds or less. The change: a refused flush is asked
 again under a **new publication id**, inside the call's existing budget, at the existing `EBUSY` pause. No new timer,
 no raised bound. The mount is told of no event; it asks again.
@@ -288,11 +305,20 @@ nothing of it applied or will: send again under a new id", answered only when al
 3. Nothing of the `REPORT` answered `STALE`, at packing or at a `PREPARE`: a lost compare keeps today's answer and
    replay.
 
-Why that covers an **earlier send** of the same id (by reading; needs its unit case): later sets run only after the
-first committed or lost a compare. After a commit a resend skips those records at packing (rule 1). After a lost
-compare, a later set's record that applied is skipped too, or answers `STALE` if overwritten since (rule 3). **Not
-covered by either:** such a record published without a compare (`EFS_CHUNK_BASE_UNCOND`) and overwritten since; the unit
-case has to show what the stage `PREPARE`'s ticket check answers it under both ids.
+**An earlier send of the same id, and why asking again is safe.** Every record has its PUT ticket, named by the write
+and not by the publication id. At packing a record whose ticket is `PUBLISHED` is skipped, overwritten since or not
+(`host_pub_pack`; rule 1, `n_skip`); a retired one answers `STALE` (rule 3); a stage `PREPARE` of a published record
+answers OK and writes no stage under any transaction id; a record never published and overwritten is refused by the
+[K122](../k/K122.md) guard. So a record sent again under a new id cannot apply twice or over newer bytes, a full image
+sent without a compare (`EFS_CHUNK_BASE_UNCOND`) included: unit cases `k211_published_uncond_resent` (published,
+overwritten, same and new id), `test_k122_late_prepare` and `k209_retired`, in `test_pub_stage.c`. Left, by reading: a
+later set of an earlier send that is decided `COMMIT` and not yet resolved when the resend packs. The new status then
+says that nothing applied shortly before that set does; its records, sent again, meet the standing stage (`EBUSY`) and
+then their `PUBLISHED` tickets.
+
+**No split under the old id.** Today a set found decided `ABORT` at `DECIDE` answers `STALE`, and
+`host_pub_units_publish` then commits a set of several units unit by unit under their own transaction ids. The new
+status is its own code, so it stops the loop instead: the same records go again under the new id.
 
 Before the sets the handler also proposes lane activations and lane bootstraps; they publish none of the records. Size
 claims travel in the records' publications, and `host_report_resolve` runs only after OK or `STALE`.
@@ -580,7 +606,7 @@ them. Not run under the sanitizers. Command: `make -j8 libefs.a tests/test_k211_
 `nonet`.
 
 Evidence `~/efs-artifacts/k211-1b-20261130/` (`intel2.tar.gz`: every log of both runs; `mutants.out`, `before-fix.txt`,
-run scripts), `SHA256SUMS` sha256 `5f71507abab4fe5a8b2d44864c63121ef56a523b7852ce8dfd00b1054eb1731a`. The stores,
+run scripts); the hash of its `SHA256SUMS` is at the end of the next paragraph. The stores,
 trees and builds on intel2 were deleted; they come from the commits and the scripts. The scripts: `run.sh` (head
 `286937bf1`, units, mounted, then the fairness runs on the probe copy), `m.sh` (the merged head), `mut.sh`.
 
@@ -594,8 +620,360 @@ Python under `nonet` (the 24 above; the added case is in `test_k211_pin_claim`; 
 Shapes, 5 runs each: `beside`, `one`, `idle`, `closed`, `below-idle` no failed call (writer `fsync()` per run 56 to 80,
 120 to 200, and 126 to 132, 127 to 131, 93 to 97 files); `below` writer `fsync()` `EIO` 5 of 5 after 0.4 to 2.1 s, `past`
 5 of 5 after 0.3 to 4.1 s. Not repeated on this head: sanitizers, fairness. Script `m2.sh`, logs `intel2-w176.tar.gz`
-in the evidence directory below; `SHA256SUMS` there now has sha256
+in the evidence directory above; `SHA256SUMS` there has sha256
 `41b8e48a3892d0711738cb95ba4b67a2883dfac9835e8638bf8ea9598f3a3344`.
+
+### Checks of the narrowing
+
+**`d0acafa00` (on devel `9a5b886d7`): units and mounted tests pass, and the seven shapes, one run each, read as before:
+`below` and `past` fail the writer's `fsync()` with `EIO` (after 0.5 and 8.2 s), the other five have no failed or slow
+call.** intel2, same configuration as above; `efsd` `f6bf8e9a0718d4de`, `efs-fuse` `57715de849d7e2af`, `efs-mgmt`
+`aeb2972da7b400e0`, `tests/faults/efsd` `2f480b01e2a4c3aa`. Units: the 9 C and 38 Python of the paragraph above, under
+`nonet`, 47 of 47. Mounted: the same 24 of 24 (`report_stepdown` 77 s, over its 65 s budget as before).
+`test_k211_pin_claim` 3 s (budget 5 s). Not run: sanitizers, fairness, `make test` and `test-long` as wholes, a mounted
+run that forces either order, a member restart.
+
+Ten one-line mutants each turn `test_k211_pin_claim` red (4 to 9 checks; clean before and after): no intent check in
+`pub_pin_prepare`; no claim check in the plan; no re-check after the `PREPARE`s; the content epoch not carried, by the
+abandon and by the session cleanup; the plan, and the re-check, asking without another open reservation; the plan
+reporting every release as the only one; the "ask again" flag dropped, by each of the two callers.
+`test_release_after_a_store_reopen` closes and reopens an LSM store between the pin and the release; it is not a member
+restart, which has no case.
+
+Evidence `~/efs-artifacts/k211-2-20261130/` (`narrow-intel2.tar.gz`: every log; `mutants-intel2.tar.gz`: the mutant
+logs and `mut.sh`; `m.sh`, the run script), `SHA256SUMS` sha256 as
+[below](#checks-of-the-release-fix). Reproduce: `bash m.sh TREE` from the directory
+holding a tree of the commit (without `graphify-out/`), then `bash mut.sh TREE`.
+
+### Checks of the release fix
+
+**`9699ac41c` (the narrowing and the release fix, devel `c87f9eeff` merged): units and mounted tests pass; `beside` has
+no failed or slow call in 5 of 5 runs; `below` and `past` still fail the writer's `fsync()` with `EIO` (after 3.5 and
+0.8 s, one run each).** intel2, same configuration as above; `efsd` `a055431a4f6e1eb7`, `efs-fuse` `94959461869fc0c3`,
+`efs-mgmt` `6aa1df7381524c48`, `tests/faults/efsd` `2ae7d07327d52e29`. Unit list: 253 steps (build, the 9 C units, and
+Python units under `nonet`), 233 exit 0; the other 20 are mounted tests that the list holds too, which `nonet` refuses at
+`socket()` (`PermissionError`), and all 20 exit 0 in the mounted run. Mounted: 25 of 25 (`report_stepdown` 75 s, over its
+65 s budget as before). Shapes: `beside` writer `fsync()` 56 to 80 per run, the appender 761 to 919; `one`, `idle`,
+`closed`, `below-idle` one run each, no failed or slow call. Build warnings: seven kinds, one of them in a test on
+devel (`test_k211_pin_claim.c:604`, unused `parts`). Not run: sanitizers, fairness, a mounted run that forces either
+early return.
+
+**With devel `b471fcad3` merged (waves 183 to 185), head `ae5a682eb`: 245 unit steps exit 0, the other 20 are the mounted
+ones again, and mounted 27 of 27** (the 25, `test_k204_pin_finish.py`, `test_k204_own_marks.py`; `report_stepdown`
+70 s). `efsd` `26b99f0d07a4f249`, `efs-fuse` `5c203bfe471c2065`, `efs-mgmt` `4dd787f4c4192777`, `tests/faults/efsd`
+`656fec1d6e90c9c6`. The unit list adds 12 devel harnesses. Shapes not repeated on this head by itself.
+
+Evidence: the same directory (`c1-logs.tar.gz`, `merged-logs.tar.gz`; `m4.sh` and `m7.sh`, the run scripts),
+`SHA256SUMS` sha256
+`77f420bd00dedb668715a86e77ff40b08af18a069c05ca7ce2d6058c790c38cf`.
+Reproduce: `bash m4.sh TREE units`, then `bash m4.sh TREE mounted control`; for the merged head `bash m7.sh TREE units`,
+then `bash m7.sh TREE mounted tests`. `m7.sh` is committed with piece 2 as
+[`piece2_tests.sh`](../../../scripts/evidence/k211/piece2_tests.sh).
+
+## Piece 2: built
+
+In POSIX terms: in `below` and `past` the writer's `fsync()` returned -1 `EIO` within seconds; with piece 2 it returns 0
+and the file holds the bytes (5 of 5 runs each). A refused flush is asked again under a new publication id.
+
+- **Server** (`raft_host.c`): `REPORT` status "aborted" (`EFS_INODE_RPC_REPORT_ABORTED`) in place of `EBUSY` for a
+  refused `PREPARE`, and of `STALE` for a `DECIDE` that finds `ABORT`, only when the `ABORT` is recorded, every record
+  of the `REPORT` is in a publication set, and the set is the first. Anything else keeps the earlier answers.
+- **Mount** (`write.c`, `inode_rpc.c`): the same records go under a new id after `EFS_BUSY_PACE_MS(n)` (50 ms doubling
+  to 800 ms), with no replay, inside the flush's existing budget; a background pass stops at its third such answer and
+  the loop yields to a caller waiting for the file. A flush that ends this way ends as `EBUSY` (`fsync()` -1 `EIO`). The
+  lookup of a lost reply that is answered "aborted" is handled as `STALE`. No timer or bound was added or raised.
+- **The pause count restarts after a replay** (a waiting caller only; not in the design note). Built to the note
+  (`7cb6947a4`), the count lasted the whole call. In `beside` run 2 one `fsync()` took 19.6 s and returned 0: 25
+  "aborted" answers in that window, each from the fifth on followed by 800 ms, after which the resent records were
+  mostly stale and replayed (19 replay lines in the window); about one send in 0.87 s reached the pin. `beside` was 4 of
+  5.
+  Fixed in `42b00a54a`; unit case in `test_k122_report_loop.py`, red before.
+
+A new publication id cannot apply a record twice or over newer bytes: the reasons are in the
+[design note](#piece-2-design-note), cases in `test_pub_stage.c`.
+
+## Checks of piece 2
+
+**`below` and `past` 5 of 5 with `fsync()` and `close()` 0 on both mounts and the file content compared, `beside` 0 of 5
+with a failed or slow call, the K129 cell unchanged, no errno in limit (a): on `42b00a54a` (devel `c87f9eeff`) and again
+on `eb64b6fb9` (devel `b471fcad3`, waves 183 to 185, merged). Later heads:
+[the other group's leader](#a-refusal-from-the-other-groups-leader) and [the merged head](#on-the-merged-head-20095c86e).** intel2, 6.12.0-211.67.1.el10_2, 8 CPUs, gcc 14.3.1,
+Python 3.12.15, 3 servers and the mounts on one host, TCP loopback, xfs, normal builds.
+
+| Tree | `efsd` | `efs-fuse` | `efs-mgmt` | `tests/faults/efsd` |
+|---|---|---|---|---|
+| `42b00a54a` | `dc6e06e2ecf7c60d` | `2749ab8bdaf07306` | `d35110c711a500a1` | `da544c9db3723ebf` |
+| `eb64b6fb9` | `116c6de2e7c47253` | `67de9a44be00b469` | `88aca6bd36cba1f7` | `7e66435f82ea73e8` |
+
+Without piece 2: `9699ac41c` ([its binaries](#checks-of-the-release-fix)) beside `42b00a54a`, `ae5a682eb` beside
+`eb64b6fb9`.
+
+Units: the list of [the release fix](#checks-of-the-release-fix), 233 exit 0 on `42b00a54a` and 245 on `eb64b6fb9` (12
+more harnesses), the other 20 the mounted ones that `nonet` refuses, which exit 0 in the mounted run. Mounted: 25 of 25
+and 27 of 27 (`report_stepdown` 71 and 78 s, over its 65 s budget). Build of `42b00a54a`: the same warnings without the
+one in `test_k211_pin_claim.c`. Mutants, on `7cb6947a4` (these server lines are unchanged since): 9 of 10 one-line mutants of
+the status and its conditions turn `test_k32_entry_count.py` or `test_k137_status_map.py` red; the tenth (the
+`DECIDE` branch without its `PROTO` test) is equivalent, `host_aborted_busy` answers `BUSY` only for `PROTO`.
+
+Shapes, [`append_beside.py`](../../../scripts/evidence/k190/append_beside.py)` 60 SHAPE`, per run:
+
+| Shape | Failed or slow call | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|---|
+| `below`, 5 runs | none | 192, 272, 232, 264, 312 | 442, 400, 402, 413, 379 | 79 (10), 162 (10), 86 (9), 143 (14), 145 (8) |
+| `past`, 5 runs | none | 96, 104, 40, 32, 48 | 857, 817, 750, 851, 1061 | 130 (19), 147 (21), 62 (17), 59 (25), 91 (29) |
+| `beside`, 5 runs | none | 56, 48, 48, 56, 88 | 777, 777, 791, 728, 846 | 16 (7), 34 (7), 24 (7), 21 (6), 264 (37) |
+| `beside` without piece 2, 5 runs | none | 80, 56, 72, 56, 72 | 898, 761, 919, 771, 842 | status absent |
+| `one`, `idle`, `closed`, `below-idle`, 1 run each | none | 160, 1032, 1040, 648 | 1503, 129, 130, 81 | 0 |
+
+Without piece 2, `below` and `past` (one run each) failed the writer's `fsync()` with `EIO`. In `beside` piece 2's
+writer made 296 `fsync()` calls in five runs against 336 (not a tested difference). A call under 15 s is not timed by
+this driver.
+
+On `eb64b6fb9`:
+
+| Shape | Failed or slow call | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|---|
+| `below`, 5 runs | none | 296, 296, 216, 280, 216 | 397, 392, 367, 364, 407 | 156 (9), 151 (9), 54 (7), 135 (11), 70 (8) |
+| `past`, 5 runs | none | 40, 56, 64, 48, 40 | 926, 668, 663, 841, 1178 | 61 (19), 78 (17), 74 (17), 66 (15), 91 (27) |
+| `beside`, 5 runs | none | 56, 48, 56, 64, 48 | 753, 779, 817, 727, 776 | 31 (8), 31 (9), 23 (7), 22 (5), 31 (9) |
+| `one`, `idle`, `closed`, `below-idle`, 1 run each | none | 152, 1064, 1024, 728 | 1461, 133, 128, 91 | 0 |
+
+**Limit (a)**, [`limit_a.py`](../../../scripts/evidence/k211/limit_a.py)` 60 MODE PAUSE`, 11 runs a tree. All 33 runs: no
+`write()` or `fsync()` errno on any mount, no appended record missing or doubled, no wrong block, no flush-failure line.
+`7cb6947a4` is without the pause restart. One run a cell, the trees hours apart. Triples are runs 1, 2, 3.
+
+| Mode, PAUSE | Tree | Writers' `fsync()` | Longest writer `fsync()` ms | "aborted" ids a run | Appender's longest `write()` ms |
+|---|---|---|---|---|---|
+| `sync`, 0 | `7cb6947a4` | 192, 32, 50 | 9829, 14314, 15624 | 214, 49, 55 | 369, 235, 197 |
+| | `42b00a54a` | 205, 113, 45 | 5758, 8329, 10865 | 214, 172, 48 | 282, 429, 252 |
+| | `eb64b6fb9` | 135, 48, 51 | 11479, 9210, 11906 | 187, 45, 47 | 289, 305, 234 |
+| `two`, 0 | `7cb6947a4` | 500, 186, 215 | 4220, 11384, 12424 | 496, 166, 153 | 1928, 558, 522 |
+| | `42b00a54a` | 172, 228, 574 | 6752, 4773, 4956 | 153, 193, 499 | 314, 772, 4834 |
+| | `eb64b6fb9` | 259, 109, 251 | 10026, 10776, 8092 | 178, 117, 185 | 707, 450, 536 |
+| `four`, 0 | `7cb6947a4` | 220, 793, 300 | 7292, 5899, 6020 | 137, 436, 179 | 368, 1358, 752 |
+| | `42b00a54a` | 846, 305, 349 | 5844, 8621, 5595 | 432, 166, 149 | 3081, 1417, 1395 |
+| | `eb64b6fb9` | 244, 675, 758 | 8939, 4190, 5815 | 124, 420, 417 | 641, 1280, 862 |
+| `sync`, 0.2 | `7cb6947a4` | 1129 | 417 | 179 | 254 |
+| | `42b00a54a` | 1151 | 361 | 172 | 327 |
+| | `eb64b6fb9` | 1025 | 348 | 171 | 281 |
+| `two`, 0.2 | `7cb6947a4` | 2022 | 466 | 427 | 1063 |
+| | `42b00a54a` | 1437 | 580 | 311 | 962 |
+| | `eb64b6fb9` | 1958 | 808 | 379 | 881 |
+
+- The ids are counted per run, over all the writer's `REPORT`s; the most for one `REPORT` was not counted.
+- Beside an appender that never pauses a writer's `fsync()` can take seconds (longest 11.9 s on `eb64b6fb9`) and returns
+  0; with piece 1 alone it returned -1 `EIO` in 5 of its 9 runs beside an appender ([measured](#limit-a-measured)).
+- **The appender waits longer in the tail than without piece 2:** in the nine PAUSE 0 runs its longest `write()` was
+  1.9 s on `7cb6947a4`, 4.8 s on `42b00a54a` and 1.3 s on `eb64b6fb9`, against 0.33 s in the PAUSE 0 runs of piece 1
+  alone (1.3 s over all of those). No failure (its own limit is 25.5 s); it made 6678, 6663 and 6714 appends in them.
+  Nothing queues either side, so these are observed waits, not a bound. Making the appender give way is not designed.
+
+**K129 cell**, unchanged on both trees: `just` 3 of 3, B's `fsync()` and `close()` -1 `EIO` after 30.0 s; `append` 3 of
+3, `write()` -1 `EIO` after 25.84 to 25.87 s, `fsync()` and `close()` 0; A's synced records present, final size 1048576.
+
+### A refusal from the other group's leader
+
+**Piece 2 as first built answered a refusal that came from the other metadata group's leader with plain `EBUSY`, so the
+mount sent the dead id again and again; one `past` run's `fsync()` returned 0 only after 17.1 s, and with the leaders
+placed apart another's after 28.4 s, 1.6 s short of the 30 s at which such a call fails. Fixed in `72c649287`; in the
+before and after runs below, no resend on it met its own abort and no call took 15 s. A later call on the
+[merged head](#on-the-merged-head-20095c86e) took 16.1 s.** In POSIX terms: mount A's `fsync()` of a
+`pwrite()` past the end, beside mount B's `O_APPEND` `write()`s, every member up, members 1 and 3 each leading one
+metadata group.
+
+How it showed, on `5bc774a06` (`eb64b6fb9` with the evidence line of `limit_a.py` and devel `d60ecf587`; `efsd`
+`3060026ebeedd0b4`, `efs-fuse` `b4dcca0aadae4434`): units 245 and the 20 mounted ones, mounted 27 of 27
+(`report_stepdown` 71 s), `below` and `beside` 5 of 5 with no failed or slow call, `past` 4 of 5, limit (a)'s 11 runs
+with no errno and the K129 cell unchanged. In the fifth `past` run, file
+`f1`'s `fsync()` took 17.1 s (the run stops there, so that file's content was not compared). The leader answered four
+ids `EBUSY` 2, 7, 11 and 8 times each before answering "aborted": the later sends were refused again, or their
+`PREPARE`s passed and the `COMMIT` met the id's own recorded `ABORT`.
+
+Cause: a `PREPARE` forwarded to the other group's leader and refused comes back as the submit's result, not as an apply
+verdict. `host_pub_unit_commit` recorded the `ABORT` and answered "aborted" only for the apply verdict. In the limit
+runs of that head, `(finisher abort)` lines occurred in all 8 runs where two members led the groups (an id answered
+`EBUSY` up to 8 to 13 times, once in the run with a pause) and in none of the 3 where one member led both (at most
+twice). The condition predates the devel merge. The 19.6 s
+trace of `7cb6947a4` had one leader for both groups and none of this: that was [the pause](#piece-2-built), fixed
+separately. The shrink series above had one leader for both groups too.
+
+Unit: `test_k32_entry_count.py`, a refusal that comes back as the submit's result: "aborted" with the `ABORT` recorded;
+plain `EBUSY` beside a record outside the sets or with the `ABORT` unrecorded; a lost compare unchanged. Red on
+`2ddbc0fab` (the cases without the fix), green on `72c649287`; both one-line mutants of the condition fail it.
+
+Before and after, `2ddbc0fab` and `72c649287`, leaders placed (member 1 group 0, member 3 group 2), both with the log
+lines of [`unit_answer_hooks.py`](../../../scripts/evidence/k211/unit_answer_hooks.py) and
+[`report_ids_hooks.py`](../../../scripts/evidence/k211/report_ids_hooks.py), runs alternating, intel2 as above; `efsd`
+`f9f068770b46b511` and `e1e1f4b200c34111`, `efs-fuse` `9f86e40008c1df2f` and `142ff41515b00603`. Per run:
+
+| | Before | After |
+|---|---|---|
+| `past`, 5 runs: calls of 15 s or more; failed calls | 1 (`fsync()` 28.4 s); 0 | 0; 0 |
+| `past`: writer `fsync()` | 48, 32, 56, 40, 40 | 112, 104, 104, 72, 80 |
+| `past`: appender `write()` | 817, 776, 963, 1056, 790 | 678, 677, 674, 755, 663 |
+| `past`: most sends of one id answered `EBUSY`; `(finisher abort)` lines | 11 to 13; 37 to 57 | 1; 0 |
+| `two`, 3 runs: writers' `fsync()` | 249, 202, 204 | 274, 402, 443 |
+| `two`: longest writer `fsync()` ms | 6103, 9897, 6797 | 11736, 5049, 4242 |
+| `two`: appender `write()`; its longest ms | 672, 718, 716; 611, 941, 1517 | 714, 642, 621; 328, 737, 681 |
+| `four`, 3 runs: writers' `fsync()` | 420, 293, 170 | 662, 736, 567 |
+| `four`: longest writer `fsync()` ms | 3878, 7153, 12623 | 4748, 4303, 5236 |
+| `four`: appender `write()`; its longest ms | 600, 678, 747; 711, 632, 236 | 578, 542, 613; 1621, 1500, 1098 |
+| shrinks, 4 runs of 120 s together: `fsync()` 0; `ftruncate()` 0 | 13,291; 882 | 13,328; 859 |
+| shrinks: sends refused at the unit `EBUSY`; answered "aborted" | 178; 85 | 106; 98 |
+| shrinks: `(finisher abort)` lines | 85 | 0 |
+| shrinks: `fsync()` p99 ms, per run range; longest | 1061 to 1256; 1795 | 1020 to 1183; 1743 |
+
+- No run on either tree had a `write()`, `fsync()` or `ftruncate()` errno, a lost or doubled record, a wrong block or a
+  `report-no-progress` line.
+- **The writer gains and the appender gives up some:** `past` appends fell about a fifth and limit (a)'s about 10 %, and
+  `four`'s longest `write()` rose to 1.1 to 1.6 s. Nothing queues either side.
+- A writer's `fsync()` beside an appender that never pauses still takes seconds (11.7 s here): every send must find the
+  row free. That is contention, not this defect, and no bound is claimed.
+- **Aborted answers in one `REPORT`** (limit (a), writers' mounts): at most 25, on `5bc774a06` in a `sync` run whose one
+  leader led both groups, in an `fsync()` of 18.1 s; at most 17 on `72c649287` and 11 on `20095c86e`; the split `past` call of 16.1 s on that head had 22 in a row. The pause tops at
+  800 ms, so the 30 s end is reached near 40 refusals in a row.
+
+### On the merged head `20095c86e`
+
+**The head for hand-over: `72c649287` with devel `eadae2e3b` (waves 186 and 188) merged. No call returned an errno;
+`below`, `past` and `beside` with leaders as elected had no call of 15 s; with member 1 leading group 0 and member 3
+group 2, one `past` `fsync()` in five runs returned 0 after 16.1 s.** intel2 as above; `efsd` `ab771f58c3476b0a`,
+`efs-fuse` `ab225acee6eb50ae`, `efs-mgmt` `8fa74d36c1ac66cb`, `tests/faults/efsd` `68c2c7e5c48031ec`; the four control shapes, limit (a) and the
+K129 cell ran on a copy with the log line of `report_ids_hooks.py` (`efsd` `e52649f6d164d20b`, `efs-fuse` `93f3ccfeb3217909`).
+
+Units: 265 steps, 245 exit 0, the other 20 the mounted ones that `nonet` refuses; seven more harnesses that devel changed
+and the list lacks, all exit 0. Mounted 27 of 27 (`report_stepdown` 65 s, its budget). Build warnings: the six lines of
+`5bc774a06`. No kernel error in any run.
+
+| Shape | Failed or slow call | Writer `fsync()` | Appender `fsync()` | "aborted" answers (most on one file) |
+|---|---|---|---|---|
+| `below`, 5 runs | none | 256, 264, 288, 280, 264 | 392, 354, 357, 300, 399 | 123 (10), 106 (8), 94 (6), 59 (7), 129 (13) |
+| `past`, 5 runs | none | 104, 72, 88, 136, 104 | 625, 670, 741, 634, 809 | 157 (22), 152 (26), 167 (35), 182 (21), 132 (14) |
+| `beside`, 5 runs | none | 56, 56, 64, 56, 56 | 877, 798, 884, 755, 752 | 231 (54), 250 (56), 225 (40), 235 (48), 230 (39) |
+| `past`, leaders 1 and 3, 5 runs | run 3: writer `fsync()` 0 after 16.1 s | 96, 80, 48, 96, 104 | 691, 661, 422, 793, 716 | 159 (23), 148 (25), 93 (26), 168 (28), 155 (32) |
+| `one`, `idle`, `closed`, `below-idle`, 1 run each | none | 160, 1016, 1024, 744 | 1438, 127, 128, 93 | 0 |
+
+`below` and `past` compared the content of every finished file; run 3 of the split `past` set stops at the slow call, 5
+of its 6 files compared. `beside`'s "aborted" answers rose from 0 to 23 a run on `5bc774a06` to 225 to 250, while the writer's
+`fsync()` count stayed alike (56 to 72 there, 56 to 64 here); the forwarded refusal's new answer and the merged waves
+were not separated.
+
+Limit (a), 11 runs: no `write()` or `fsync()` errno, no appended record missing or doubled, no wrong block, no
+flush-failure line. Triples are runs 1, 2, 3.
+
+| Mode, PAUSE | Writers' `fsync()` | Longest writer `fsync()` ms | "aborted" ids a run | Appender's `write()`; longest ms | Most "aborted" in one `REPORT` |
+|---|---|---|---|---|---|
+| `sync`, 0 | 149, 115, 103 | 5762, 5845, 5859 | 188, 173, 166 | 898, 837, 831; 229, 315, 241 | 10, 10, 10 |
+| `two`, 0 | 333, 393, 308 | 4201, 4231, 4258 | 404, 475, 422 | 680, 715, 656; 990, 556, 666 | 8, 8, 8 |
+| `four`, 0 | 405, 609, 515 | 5047, 6938, 4289 | 346, 401, 395 | 639, 587, 620; 819, 2027, 933 | 9, 11, 8 |
+| `sync`, 0.2 | 1348 | 220 | 171 | 173; 317 | 1 |
+| `two`, 0.2 | 2076 | 459 | 426 | 146; 2421 | 3 |
+
+The appender made 6463 appends in the nine PAUSE 0 runs (6714 on `eb64b6fb9`); the writers 2930 `fsync()`s (2530).
+
+**K129 cell**, unchanged: `just` 3 of 3, B's `fsync()` and `close()` -1 `EIO` after 30.0 s; `append` 3 of 3, `write()`
+-1 `EIO` after 26.03 to 26.05 s, `fsync()` and `close()` 0; A's synced records present, final size 1048576.
+
+**The 16.1 s call.** The `fsync()` of `f5` sent 22 publication ids with consecutive counters that were each answered
+"aborted" at the unit, over 15.2 s, the last 17 about 840 ms apart (an 800 ms pause and the send); no `finisher abort`
+line. Two further sends left no log line (neither refused nor retried), and the call returned 0. About 40 refusals in a
+row reach the 30 s at which such a call fails (`fsync()` -1 `EIO`). That run logs a `REPORT` only when it is refused, retried or takes a second, so it does not show the appender
+during the call; the run's 422 appends came at 10.6 a second against 10.9 to 11.7 in the other four, which does not
+suggest a stall of that length.
+
+Five more split `past` runs with every `REPORT` logged (`EFS_RECEIPT_TRACE=1`): no failed or slow call; writer
+`fsync()` 88, 104, 96, 88, 88; appender 694, 722, 688, 754, 756; "aborted" (most on one file) 168 (26), 184 (23),
+174 (27), 176 (31), 185 (28); no `finisher abort` line. In the three longest "aborted" streaks of each run (7 to 14 in a
+row, 2.5 to 8.6 s; [`report_streaks.py`](../../../scripts/evidence/k211/report_streaks.py)) **the appender's `REPORT`s on the same file kept applying**, 28 to 99 of them in a streak, 10.8 to
+18.2 a second, never more than 0.25 s apart, none refused (the runs average 11.2 to 11.7 a second). So the writer is
+refused while the appender proceeds: nothing queues the two, and a new id gets through only when it finds the file's
+rows free. Which record refused each send is not logged, and a streak as long as the 16.1 s call's (15.2 s) did not recur.
+
+
+### Beside another mount's shrinks (K208)
+
+**Without piece 2, 153 resends of a refused publication lost to its own earlier abort and were answered `STALE`; with
+it, none. The `fsync()` `EIO` that K204's session traced to two such rounds occurred on neither tree, so the errno
+result is not measured.** Measured with one member leading both metadata groups; with the groups led apart, see
+[above](#a-refusal-from-the-other-groups-leader): resends still met their own abort, answered "aborted" and not `STALE`,
+until `72c649287`. In POSIX terms: mount A `pwrite()`s 1 MiB and `fsync()`s on 16 files while mount B
+`ftruncate()`s them from the far end every 0.3 s: the [K204 workload](k204-shrink-ebusy-ab-20261130.md) with member 1
+leading both metadata groups ([its batched-retire runs](k204-retire-batch-20261130.md#fsync-eio-beside-the-shrinks)). 6
+runs of 120 s a tree, one of each side by side, port ranges swapped each pair; counts and latency rule fixed before the
+first run. Both trees hold devel `b471fcad3` with K204's batched retire.
+
+| Six runs together | Without (`ae5a682eb`) | With (`eb64b6fb9`) |
+|---|---|---|
+| publication ids refused at the unit | 399 | 493 |
+| of these: the resend lost to its own abort, answered `STALE` | 153 (153 `finisher abort` lines) | 0 (0 lines) |
+| of these: answered "aborted", sent under a new id | status absent | 192 |
+| of these: the resend of the same id applied | 246 | 301 |
+| `report-no-progress` lines; `fsync()` `EIO` | 0; 0 | 0; 0 |
+| `fsync()` returned 0 | 20,152 | 20,191 |
+| `fsync()` p99 ms, per run range; longest | 1059 to 1525; 2039 | 1058 to 1457; 2140 |
+| `ftruncate()` returned 0; -1 `EBUSY` | 531; 1 | 545; 4 |
+
+- The same series before the batched retire landed (`9699ac41c` and `42b00a54a`, 28 and 23 shrinks): 13 of 28 refused
+  ids lost to their own abort without piece 2, 0 of 21 with it; no `EIO`.
+- K204's session saw 23 `EIO` beside 2,815 shrinks; at that rate the 531 here would have shown about 4. They did not,
+  without piece 2 either. Its trees carried trace hooks and lacked devel's later waves; which difference matters was not
+  determined.
+- By reading, `report-no-progress` takes two `STALE` rounds in a row against an unchanged view; an "aborted" answer is
+  not one and clears the comparison. So that chain cannot complete while the conditions of the new status hold.
+- Not covered, by reading: a flush with a record outside the publication sets (a one-chunk record beside a unit, or one
+  already published), a refusal of a later set of a large flush, and a refused resend answered `STALE` for another
+  reason. K208's other failure (`EIO` at 30 s under shrinks back to back) was not run.
+
+### Evidence and reproduction
+
+`~/efs-artifacts/k211-2-20261130/` on the coordinating Mac: `p3-logs.tar.gz` (`42b00a54a`) and `merged-logs.tar.gz`,
+`p4m6-logs.tar.gz` (`eb64b6fb9`, and `ae5a682eb`'s units and mounted), `shrink2-logs.tar.gz` (the table above),
+`shrink-logs.tar.gz` (the earlier series), `p2-intel2.tar.gz` (`7cb6947a4`, with the mutant logs and the 19.6 s run's
+traces), `c1-logs.tar.gz`, and the run scripts; `SHA256SUMS` sha256
+`77f420bd00dedb668715a86e77ff40b08af18a069c05ca7ce2d6058c790c38cf`.
+`7cb6947a4` is on no branch since piece 2 was replayed on the narrowing; it is in `k211-2-c6f8c80a6.bundle` beside the
+logs, sha256
+`40ee8648907e5469b3792f6e8b1993d05b3cc4882ff96901183ddcde34625d39`.
+Member stores and build trees are not kept. The run scripts as committed
+([`piece2_tests.sh`](../../../scripts/evidence/k211/piece2_tests.sh),
+[`piece2_limits.sh`](../../../scripts/evidence/k211/piece2_limits.sh),
+[`piece2_shrink.sh`](../../../scripts/evidence/k211/piece2_shrink.sh); they differ from the ones that ran, kept with the
+logs as `m7.sh`, `m6.sh` and `m8.sh`, in their comments and in how scratch trees are deleted) go into a directory holding
+the two merged trees as `c2` (`ae5a682eb`) and `p4` (`eb64b6fb9`), each without `graphify-out/`:
+
+```
+bash piece2_tests.sh p4 units
+bash piece2_tests.sh p4 mounted
+bash piece2_limits.sh p4
+bash piece2_tests.sh c2 units
+bash piece2_tests.sh c2 mounted tests
+bash piece2_shrink.sh 6 c2 p4
+```
+
+One shrink run, in a built tree:
+
+```
+K204_LEADERS=1,1 K208_GAP_S=0.3 K209_KEEP=1 EFS_EVIDENCE_PORTS=19500-19549 timeout -k 20 280 \
+  python3 scripts/evidence/k185/gate_ports.py "$PWD/scripts/evidence/k209/stress.py" 120 16
+```
+
+`~/efs-artifacts/k211-3-20261130/` holds the two later sections' logs: `p5-logs.tar.gz` (`5bc774a06`), `f-logs.tar.gz`
+(before and after `72c649287`), `g-logs.tar.gz` (`20095c86e`, with the traces of its split `past` runs),
+`h-logs.tar.gz` (the five runs with every `REPORT` logged), the run scripts; `SHA256SUMS` sha256 `68e61d9bd8f1ca2738d92210696d5ef44cd4fb97be42019cc9d880739b26fc49`. To reproduce
+`20095c86e`, in a directory holding that tree as `p7` and a second copy as `p7h`:
+
+```
+bash piece2_tests.sh p7 units
+bash piece2_tests.sh p7 mounted
+(cd p7 && K204_LEADERS=1,3 EFS_EVIDENCE_PORTS=19500-19599 python3 scripts/evidence/k190/append_beside.py 60 past)
+(cd p7h && python3 scripts/evidence/k211/report_ids_hooks.py .)
+bash piece2_tests.sh p7h units
+bash piece2_limits.sh p7h
+```
+
+The split `past` runs were built from `p7`; add `EFS_RECEIPT_TRACE=1 K190_KEEP=1 K190_TRACE=DIR` for the logged ones.
+Before and after: `K204_LEADERS=1,3 bash piece2_shrink.sh 4 BEFORE AFTER`, and `limit_a.py` or `append_beside.py` with
+`K204_LEADERS=1,3`, both trees patched with the two hook scripts.
 
 ## A resend under one transaction id (pin claim)
 
@@ -603,7 +981,7 @@ The fix keeps the publication's highest size claim in its pin. Question: can a r
 claim, and what does the application get then? **No attempt without the injected change carried one, and when one was
 injected the application's `fsync()` returned 0** (5 of 5), with the bytes exact and no new `errno`.
 
-Code `d74b54f6e` (since rebased to `a5b68857c`; branch `claude/k211-reserve`, not merged) with the log lines of
+Code `d74b54f6e` (since rebased to `a5b68857c`, now on devel) with the log lines of
 `scripts/evidence/k211/resend_hooks.py`; driver `resend_claim.py`; intel2, 6.12.0-211.67.1.el10_2, TCP, loopback.
 `tests/faults/efsd` `ee92620d5265ebe8`, `efs-fuse` `785f971a63e0369b`, `tests/faults/fullwait-client`
 `e8053307c2089099`.

@@ -6,7 +6,10 @@ efsd is used. Three members, one new file after another: mount A pwrite()s 1 MiB
 fsync()s, eight times; mount B write()s 4 KiB through an O_APPEND descriptor of the same file and fsync()s, until A is
 done. A file on which a call of either takes 15 s or returns an errno ends the run: mount C then read()s that file
 for 45 s, and the members' refused RESOLVE lines are counted. Prints the counts, the slow and failed calls (with the
-wall time each ended), what C got. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR.
+wall time each ended), what C got. In `below` and `past`, whose ranges cannot overlap, mount C also read()s each
+finished file: A's last bytes exact, 4096 'b' bytes per B write(), zeros elsewhere (K211). The last line counts the
+members' "aborted" REPORT answers per inode. K190_TRACE=DIR: keep the members' and mounts' logs of a run with such a call in DIR (K190_KEEP=1: of any run).
+K204_LEADERS=M0,M2 places the leaders of metadata groups 0 and 2 before the mounts.
 SHAPE (K211), what differs from the above:
   one     each of A's pwrite()s ends at the end of the chunk the size lies in (one chunk, at most 128 KiB)
   below   A first writes and fsync()s 8 MiB; its pwrite()s then overwrite those MiB (nothing extends the file for A)
@@ -22,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons  # noqa: E402
-from k33_daemons import Cluster, Mount, SLOW, fuse_ok  # noqa: E402
+from k33_daemons import Cluster, Mount, SLOW, fuse_ok, place_leaders  # noqa: E402
 
 k33_daemons.EFSD = k33_daemons.root / 'efsd'
 MIB = 1024 * 1024
@@ -46,6 +49,9 @@ def main():
             c.start(i, join=None if i == 1 else 1, quota='8G')
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
+        if os.environ.get('K204_LEADERS'):  # "M0,M2": member M0 leads metadata group 0, M2 group 2
+            for g, to in zip((0, 2), map(int, os.environ['K204_LEADERS'].split(','))):
+                place_leaders(c, to, groups=(g,))
         mounts = [Mount(c, i, f'a-{i}', env=env) for i in (1, 2, 3)]
         want = (k33_daemons.EFSD, k33_daemons.FUSE)  # the run names what it started
         ran = [{os.readlink(f'/proc/{p.pid}/exe') for p in ps} for ps in (c.procs.values(), [m.p for m in mounts])]
@@ -66,6 +72,7 @@ def main():
             if shape not in ('idle', 'closed', 'below-idle'):
                 turn.set()
             began = time.monotonic()
+            blocks, b_from = {}, n['B write']  # A's offsets -> bytes; B's calls of this file
 
             def call(who, what, fn):
                 t = time.monotonic()
@@ -96,6 +103,7 @@ def main():
                             elif shape == 'past':
                                 at += 4 * MIB
                             call('A', 'pwrite', lambda: os.pwrite(fd, data, at))
+                            blocks[at] = data
                             call('A', 'fsync', lambda: os.fsync(fd))
                     finally:
                         call('A', 'close', lambda: os.close(fd))
@@ -129,6 +137,17 @@ def main():
                 t.join(130 * SLOW)
             if any(t.is_alive() for t in ts):
                 bad.append(f'a writer had not returned after 130 s on {name}')
+            if shape in ('below', 'past') and not bad:
+                got = (C.path / name).read_bytes()
+                rest = bytearray(got)
+                for at, data in blocks.items():
+                    if got[at:at + len(data)] != data:
+                        bad.append(f'{name}: A\'s bytes at {at} differ')
+                    rest[at:at + len(data)] = bytes(len(data))
+                want, seen = 4096 * (n['B write'] - b_from), rest.count(b'b')
+                if seen != want or seen + rest.count(0) != len(rest):
+                    bad.append(f'{name}: {seen} bytes of B for {want}, {len(rest) - seen - rest.count(0)} unknown')
+                n['compared'] += 1
             n['files'] += 1
         if bad:
             got = []
@@ -175,8 +194,12 @@ def main():
         for m in mounts:
             m.closing = True
             m.close()
+        aborted = collections.Counter(x for i in (1, 2, 3)
+                                      for x in re.findall(r'report-receipt \S+ ino=(\d+) .* rc=-35 ', c.log(i)))
+        print(f'append_beside: aborted answers {sum(aborted.values())} on {len(aborted)} files, most on one: '
+              f'{max(aborted.values(), default=0)}', flush=True)
         trace = os.environ.get('K190_TRACE')
-        if trace and bad:
+        if trace and (bad or os.environ.get('K190_KEEP')):
             os.makedirs(trace, exist_ok=True)
             for i in (1, 2, 3):
                 Path(trace, f'member{i}.log').write_text(c.log(i))
