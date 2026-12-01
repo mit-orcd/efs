@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 197 merge](ledger/20261201-003-wave-197.md): **merged into devel Dec 1 (gate `cecc58c26`)**
 - [K220 wording follow-ups](ledger/20261201-002-k220-wording.md): **merged into devel Dec 1 (documents only, no host gate)**
 - [Wave 196 merge](ledger/20261201-001-wave-196.md): **merged into devel Dec 1 (gate `1f0ece499`)**
 - [Wave 195 merge](ledger/20261130-038-wave-195.md): **merged into devel Nov 30 (gate `eda268b6d`)**
