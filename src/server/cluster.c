@@ -578,29 +578,64 @@ void server_heartbeat_apply_locked(struct efsd_server *s)
     }
 }
 
-/* The wait mutex is private to the heartbeat lifecycle, never s->lock.
- * Stop publishes running=0 then takes this mutex to wake the waiter, so it
- * cannot signal between the predicate check and the atomic wait/unlock.
- * Spurious wakes keep the same monotonic deadline and do not run probes. */
-static int heartbeat_wait(struct efsd_server *s)
+/* Interruptible pause of a lifecycle thread (heartbeat, rejoin). The wait
+ * mutex is private to that lifecycle, never s->lock. Stop publishes running=0
+ * then takes this mutex to wake the waiter, so it cannot signal between the
+ * predicate check and the atomic wait/unlock. Spurious wakes keep the same
+ * monotonic deadline. Returns 1 when ms elapsed with the server running. */
+static int stop_wait(struct efsd_server *s, pthread_mutex_t *lock,
+                     pthread_cond_t *wake, int ms, const char *who)
 {
     struct timespec due;
     clock_gettime(CLOCK_MONOTONIC, &due);
-    due.tv_sec += EFS_HEARTBEAT_MS / 1000;
-    due.tv_nsec += (EFS_HEARTBEAT_MS % 1000) * 1000000L;
+    due.tv_sec += ms / 1000;
+    due.tv_nsec += (ms % 1000) * 1000000L;
     if (due.tv_nsec >= 1000000000L) {
         due.tv_sec++;
         due.tv_nsec -= 1000000000L;
     }
-    pthread_mutex_lock(&s->heartbeat_lock);
+    pthread_mutex_lock(lock);
     int rc = 0;
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && !rc)
-        rc = pthread_cond_timedwait(&s->heartbeat_wake, &s->heartbeat_lock, &due);
+        rc = pthread_cond_timedwait(wake, lock, &due);
     int run = __atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && rc == ETIMEDOUT;
-    pthread_mutex_unlock(&s->heartbeat_lock);
+    pthread_mutex_unlock(lock);
     if (rc && rc != ETIMEDOUT)
-        efs_telemetry_log(0, "heartbeat: wait failed: %s\n", strerror(rc));
+        efs_telemetry_log(0, "%s: wait failed: %s\n", who, strerror(rc));
     return run;
+}
+
+static int stop_wait_init(pthread_mutex_t *lock, pthread_cond_t *wake)
+{
+    pthread_condattr_t attr;
+    int rc = pthread_mutex_init(lock, NULL);
+    if (rc) return rc;
+    rc = pthread_condattr_init(&attr);
+    if (!rc) {
+        rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+        if (!rc) rc = pthread_cond_init(wake, &attr);
+        pthread_condattr_destroy(&attr);
+    }
+    if (rc) pthread_mutex_destroy(lock);
+    return rc;
+}
+
+static void stop_wake(pthread_mutex_t *lock, pthread_cond_t *wake)
+{
+    pthread_mutex_lock(lock);
+    pthread_cond_broadcast(wake);
+    pthread_mutex_unlock(lock);
+}
+
+static void stop_wait_destroy(pthread_mutex_t *lock, pthread_cond_t *wake)
+{
+    pthread_cond_destroy(wake);
+    pthread_mutex_destroy(lock);
+}
+
+static int heartbeat_wait(struct efsd_server *s)
+{
+    return stop_wait(s, &s->heartbeat_lock, &s->heartbeat_wake, EFS_HEARTBEAT_MS, "heartbeat");
 }
 
 static void *heartbeat_thread(void *arg)
@@ -717,40 +752,27 @@ void server_start_heartbeat(struct efsd_server *s)
 {
     /* Teardown joins before freeing the Raft host or closing peer pools:
      * a heartbeat already inside server_gc_status still owns that host. */
-    pthread_condattr_t attr;
-    int rc = pthread_mutex_init(&s->heartbeat_lock, NULL);
-    if (rc) goto failed;
-    rc = pthread_condattr_init(&attr);
-    if (rc) goto mutex_failed;
-    rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    if (!rc) rc = pthread_cond_init(&s->heartbeat_wake, &attr);
-    pthread_condattr_destroy(&attr);
-    if (rc) goto mutex_failed;
-    rc = efsd_pthread_create(&s->heartbeat_tid, heartbeat_thread, s);
+    int rc = stop_wait_init(&s->heartbeat_lock, &s->heartbeat_wake);
+    if (!rc) {
+        rc = efsd_pthread_create(&s->heartbeat_tid, heartbeat_thread, s);
+        if (rc) stop_wait_destroy(&s->heartbeat_lock, &s->heartbeat_wake);
+    }
     if (rc) {
-        pthread_cond_destroy(&s->heartbeat_wake);
-        goto mutex_failed;
+        efs_telemetry_log(0, "heartbeat: start failed: %s\n", strerror(rc));
+        return;
     }
     s->heartbeat_started = 1;
     efs_telemetry_log(0, "heartbeat: enabled (%d ms interval)\n", EFS_HEARTBEAT_MS);
-    return;
-mutex_failed:
-    pthread_mutex_destroy(&s->heartbeat_lock);
-failed:
-    efs_telemetry_log(0, "heartbeat: start failed: %s\n", strerror(rc));
 }
 
 void server_stop_heartbeat(struct efsd_server *s)
 {
     __atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
     if (s->heartbeat_started) {
-        pthread_mutex_lock(&s->heartbeat_lock);
-        pthread_cond_broadcast(&s->heartbeat_wake);
-        pthread_mutex_unlock(&s->heartbeat_lock);
+        stop_wake(&s->heartbeat_lock, &s->heartbeat_wake);
         pthread_join(s->heartbeat_tid, NULL);
         s->heartbeat_started = 0;
-        pthread_cond_destroy(&s->heartbeat_wake);
-        pthread_mutex_destroy(&s->heartbeat_lock);
+        stop_wait_destroy(&s->heartbeat_lock, &s->heartbeat_wake);
     }
 }
 
@@ -762,8 +784,9 @@ static void *rejoin_thread(void *arg)
     struct efsd_server *s = arg;
     int first = 1;
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
-        if (!first || !s->rejoin_announce)
-            sleep(2);
+        if ((!first || !s->rejoin_announce) &&
+            !stop_wait(s, &s->rejoin_lock, &s->rejoin_wake, 2000, "rejoin"))
+            break;
         first = 0;
         if (!__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) break;
 
@@ -814,16 +837,27 @@ static void *rejoin_thread(void *arg)
 void server_start_rejoin(struct efsd_server *s)
 {
     if (s->rejoin_started) return;
-    if (efsd_pthread_create(&s->rejoin_tid, rejoin_thread, s) == 0)
-        s->rejoin_started = 1;
+    int rc = stop_wait_init(&s->rejoin_lock, &s->rejoin_wake);
+    if (!rc) {
+        rc = efsd_pthread_create(&s->rejoin_tid, rejoin_thread, s);
+        if (rc) stop_wait_destroy(&s->rejoin_lock, &s->rejoin_wake);
+    }
+    if (rc) {
+        efs_telemetry_log(0, "rejoin: start failed: %s\n", strerror(rc));
+        return;
+    }
+    s->rejoin_started = 1;
 }
 
-/* An unexpected join error proves no quiescence. Leave this phase blocked
- * for the independent shutdown deadline; never free state under the thread.
- * No cancellation: an in-flight HELLO/probe owns its connection until done. */
+/* Ends the pause between attempts at once. An unexpected join error proves no
+ * quiescence: leave this phase blocked for the independent shutdown deadline;
+ * never free state under the thread. No cancellation: an in-flight HELLO/probe
+ * owns its connection until done. */
 void server_stop_rejoin(struct efsd_server *s)
 {
     if (!s->rejoin_started) return;
+    __atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
+    stop_wake(&s->rejoin_lock, &s->rejoin_wake);
     int rc = pthread_join(s->rejoin_tid, NULL);
     if (rc) {
         efs_telemetry_log(0, "shutdown: cannot join rejoin: %s; preserving shared state\n",
@@ -831,4 +865,5 @@ void server_stop_rejoin(struct efsd_server *s)
         for (;;) sleep(1);
     }
     s->rejoin_started = 0;
+    stop_wait_destroy(&s->rejoin_lock, &s->rejoin_wake);
 }

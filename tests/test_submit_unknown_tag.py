@@ -220,7 +220,7 @@ int main(void){
 #define REFUSED(L) assert(host_tag_refused(0,f,(L)) && propose(r,f,(L),&none)==EFS_ERR_PROTO && none==91 && last_index(st)==last)
     for(int kind=0;kind<256;kind++){
         len=mk(kind,1,3,5,EFS_KV_KIND_ALLOC,0);
-        if(kind>=1 && kind<=15) passes(len); else REFUSED(len);
+        if(kind>=1 && kind<=16) passes(len); else REFUSED(len);
     }
     /* header: every cut up to the end of the key is refused, a cut payload is the kind's own verdict */
     len=mk(EFS_TXN_EXCL,2,5,1,EFS_KV_KIND_INODE,7);
@@ -255,7 +255,7 @@ int main(void){
     uint8_t pb[4+2*(2+27)]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2};
     for(unsigned i=0;i<2;i++){uint8_t *c=pb+4+i*29;c[1]=27;c[2]=EFS_MD_CMD_PREPARE;c[3]=EFS_TXN_EXCL_VALUE_ONCE;c[20]=1;c[26]=2;}
     assert(!host_tag_refused(0,pb,sizeof pb));
-    pb[7]=16;assert(host_tag_refused(0,pb,sizeof pb));pb[7]=EFS_TXN_EXCL;
+    pb[7]=17;assert(host_tag_refused(0,pb,sizeof pb));pb[7]=EFS_TXN_EXCL;
     pb[36]=0;assert(host_tag_refused(0,pb,sizeof pb) && propose(r,pb,sizeof pb,&none)==EFS_ERR_PROTO);
     assert(none==91 && last_index(st)==last);
     uint8_t one[4+2*(2+1)]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_PREPARE,0,2,0,1,EFS_MD_CMD_PREPARE,0,1,EFS_MD_CMD_PREPARE};

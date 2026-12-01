@@ -4,6 +4,12 @@
 
 ## Recent evidence and remaining acceptance
 
+- [K148 stopped-member trace, K106 member out of descriptors](ledger/20261201-012-k148-stop-k106-emfile.md): **merged into devel Dec 1 (documents and scripts only, no host gate)**
+- [Wave 206 merge](ledger/20261201-011-wave-206.md): **merged into devel Dec 1 (gate `fbf413a16`)**
+- [Wave 203 merge](ledger/20261201-010-wave-203.md): **merged into devel Dec 1 (gate `2b2142dde`)**
+- [Wave 202 merge](ledger/20261201-009-wave-202.md): **merged into devel Dec 1 (gate `6ef7f5d6a`)**
+- [Wave 201 merge](ledger/20261201-008-wave-201.md): **merged into devel Dec 1 (gate `6ef7f5d6a`)**
+- [Wave 200 merge](ledger/20261201-007-wave-200.md): **merged into devel Dec 1 (gate `f5c7d84ee`)**
 - [Recovery window on stores with data](ledger/20261201-006-recovery-window.md): **merged into devel Dec 1 (documents and one script, no host gate)**
 - [Wave 199 merge](ledger/20261201-005-wave-199.md): **merged into devel Dec 1 (gate `114d0700b`)**
 - [Wave 198 merge](ledger/20261201-004-wave-198.md): **merged into devel Dec 1 (gate `afd5e171c`)**

@@ -123,6 +123,7 @@ code=r'''
 #define EFS_TXN_GUARD_VALUE 13
 #define EFS_TXN_EXCL_VALUE_ONCE 14
 #define EFS_TXN_GUARD_VALUE_ONCE 15
+#define EFS_TXN_REDUCE_OPID_ONCE 16
 #define EFS_ERR_PROTO -7
 #define EFS_ERR_NOT_FOUND -3
 #define EFS_ERR_NOT_PRIMARY -15
@@ -143,7 +144,7 @@ struct efs_raft {int role;unsigned voters;};
 struct efs_raft_disk {unsigned depth;};
 struct efs_raft_host {pthread_mutex_t mu;void *kv;struct efs_raft_disk *disk;struct efs_raft r[3];};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
-struct efs_meta_mtime_image {uint8_t key[64];uint32_t klen,expected_len,new_len;uint8_t expected[128],value[128];};
+struct efs_meta_mtime_image {uint8_t key[64];uint32_t klen,expected_len,new_len;uint8_t expected[128],value[128];uint8_t reduce;};
 struct efs_meta_mtime_ops {
  int (*prepare)(void *,const struct efs_txid *,const struct efs_txn_parts *,const struct efs_meta_mtime_image *);
  int (*decide)(void *,const struct efs_txid *,const struct efs_txn_parts *,int);
@@ -151,7 +152,7 @@ struct efs_meta_mtime_ops {
 };
 /* syncs: PREPAREs proposed one by one (wait each); proposals: log entries; images: PREPAREs in those entries;
  * cmds: every PREPARE (group, key bytes) seen, to compare with the reference. */
-static unsigned once_packed,guards_packed,syncs,proposals,images,checks,waits,decisions,resolutions,per_group[3];
+static unsigned receipts_packed,once_packed,guards_packed,syncs,proposals,images,checks,waits,decisions,resolutions,per_group[3];
 static unsigned cmd_count[3][256];
 static int encode_error,proposal_error,wait_error,decide_error,resolve_error;
 static int applied_error[256],last_decision,last_resolve;
@@ -162,8 +163,8 @@ static int efs_txn_encode_excl_value(uint8_t *pay,uint32_t cap,uint32_t *pn,
 }
 static uint32_t pack_prep_raw(uint8_t *cmd,int kind,const struct efs_txid *t,
  const struct efs_txn_parts *p,const uint8_t *key,uint32_t kl,const uint8_t *pay,uint32_t pn) {
- assert((kind==7||kind==13||kind==14||kind==15)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==(kind==7||kind==14?4u:5u));
- guards_packed+=kind==13||kind==15;once_packed+=kind>=14;
+ assert((kind==7||kind==13||kind==14||kind==15||kind==16)&&t->id==19&&p->n==2&&kl==4&&pay&&pn==(kind==16?36u:kind==7||kind==14?4u:5u));
+ receipts_packed+=kind==16&&pay[0]==9&&pay[35]==9;guards_packed+=kind==13||kind==15;once_packed+=kind==14||kind==15;
 cmd[0]=EFS_MD_CMD_PREPARE;cmd[1]=key[2];cmd[2]=key[1];return 3;
 }
 static uint8_t efs_raft_shard_group(uint32_t shard) {return shard%2?2:0;}
@@ -219,7 +220,7 @@ static const struct efs_meta_mtime_ops ops={host_mtime_prepare,host_mtime_decide
 static void reset(struct host_mtime_ctx *c) {
  memset(c,0,sizeof(*c));c->base=(struct host_resize_ctx){&host,&hint};
  recorded_rc=EFS_OK;recorded=EFS_TXN_ABORT;coord_at=0;
- once_packed=guards_packed=syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
+ receipts_packed=once_packed=guards_packed=syncs=proposals=images=checks=waits=decisions=resolutions=0;last_decision=last_resolve=0;
  encode_error=proposal_error=wait_error=decide_error=resolve_error=0;
  memset(applied_error,0,sizeof(applied_error));memset(per_group,0,sizeof(per_group));memset(cmd_count,0,sizeof(cmd_count));
 }
@@ -317,6 +318,10 @@ int main(void) {
  reset(&c);c.once=1;{struct efs_meta_mtime_image im=image;im.key[2]=1;assert(!ops.prepare(&c,&tx,&parts,&im));
   im.key[2]=EFS_KV_KIND_SESS_LOCAL;im.expected[0]=im.value[0]=5;assert(!ops.prepare(&c,&tx,&parts,&im));}
  assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&once_packed==2&&guards_packed==1&&!resolutions);
+ /* K218: the receipt is one more command of the inode shard's batch, packed as a reduce record */
+ reset(&c);c.once=1;{struct efs_meta_mtime_image im=image;im.key[2]=1;assert(!ops.prepare(&c,&tx,&parts,&im));
+  im.key[2]=3;im.reduce=1;im.expected_len=EFS_TXN_ABSENT;im.new_len=36;memset(im.value,9,36);assert(!ops.prepare(&c,&tx,&parts,&im));}
+ assert(!ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)&&receipts_packed==1&&once_packed==1&&images==2&&proposals==1&&waits==1);
  static const struct {int once,decide,rec_rc,rec,want;unsigned resolved;} cells[]={
   {1,EFS_ERR_PROTO,EFS_OK,EFS_TXN_ABORT,EFS_ERR_STALE,1},
   {1,EFS_ERR_BUSY,EFS_OK,EFS_TXN_ABORT,EFS_ERR_BUSY,0},     /* an ambiguous COMMIT resolves nothing */

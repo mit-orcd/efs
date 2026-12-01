@@ -121,6 +121,11 @@ int main(void){
  assert(clock_ns<2000000000ull);
  /* Already decided ABORT by recovery: idempotent, still resolves. */
  reset();decided=EFS_TXN_ABORT;host_fin_one(&h,&it);assert(resolved[5]==1&&retired==1);
+ /* K148: the item a recovery leaves (read the verdict, then resolve): an ABORT someone else decided is taken,
+  * and a RESOLVE with no leader is retried until one answers; no DECIDE of its own, well inside the grace. */
+ {struct host_fin_item left=it;left.retire_only=0;reset();decided=EFS_TXN_ABORT;election=50;host_fin_one(&h,&left);
+  assert(decided==EFS_TXN_ABORT&&resolved[1]==1&&resolved[2]==1&&resolved[5]==1&&retired==1&&propose_calls==53);
+  assert(clock_ns<HOST_FIN_DECIDE_NS);}
  /* Already decided COMMIT (a COMMIT that survived the step-down): resolve COMMIT, never ABORT. */
  reset();decided=EFS_TXN_COMMIT;host_fin_one(&h,&it);assert(decided==EFS_TXN_COMMIT&&resolved[1]==1);
  /* Reclaimed: stop without resolving. */

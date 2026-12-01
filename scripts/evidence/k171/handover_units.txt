@@ -214,14 +214,14 @@ python3 tests/test_node_waiter_cut.py ticket_halted
 python3 tests/test_node_waiter_cut.py ticket_slow
 python3 tests/test_node_waiter_cut.py ticket_src
 python3 tests/test_node_waiter_cut.py drop_one
-python3 tests/test_node_waiter_cut.py dial_silent
-python3 tests/test_node_waiter_cut.py dial_thread
+python3 tests/test_node_waiter_cut.py dial_marks
+python3 tests/test_node_waiter_cut.py dial_all_threads
 python3 tests/test_node_waiter_cut.py dial_refused
 python3 tests/test_node_waiter_cut.py dial_late
 python3 tests/test_node_waiter_cut.py dial_deadline
 python3 tests/test_node_waiter_cut.py dial_cut
 python3 tests/test_node_waiter_cut.py dial_marked
-python3 tests/test_node_waiter_cut.py dial_counted
+python3 tests/test_node_waiter_cut.py dial_first
 python3 tests/test_node_waiter_cut.py dial_answered
 python3 tests/test_node_waiter_cut.py dial_answered_silent
 python3 tests/test_net_receive_deadline.py
