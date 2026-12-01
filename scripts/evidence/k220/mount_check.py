@@ -7,7 +7,9 @@ K220 on live mounts, one private three-member TCP cluster on one host:
 2. which write()s of the caller remove set-user-ID/set-group-ID bits: mount A holds the file open for writing, mount B
    (another client) runs chmod, A write()s, B stat()s. `local` is the same sequence on a file in TMPDIR.
 Exit 0 when every cell ran; the modes are reported. With --check, also assert what this branch is meant to do
-(older heads: leave it off). Linux, FUSE. Build first: make all efsd."""
+(older heads: leave it off). Linux, FUSE. Build first: make all efsd.
+mount(8) drops the environment: for `mount -t` and fstab, an `efs-fuse` (here: a wrapper that execs the tree's) must be
+in /usr/local/bin or /usr/bin, e.g. bind-mounted over /usr/local/bin inside the `unshare -Urm` namespace."""
 import os, platform, shutil, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -61,8 +63,15 @@ def helper_mount(c, name, how, opts):
     helper = shutil.which('mount.fuse3', path='/sbin:/usr/sbin:/bin:/usr/bin')
     path, logp = c.dir / name, c.dir / (name + '.log')
     label = f'{how} {"(no options)" if opts is None else "-o " + opts}'
-    if not helper or (how != 'mount.fuse3' and os.getuid() != 0):
-        print(f'{label}: NOTRUN, {"needs uid 0" if helper else "mount.fuse3 not installed"}')
+    why = None
+    if how == 'mount.fuse3':
+        why = None if helper else 'mount.fuse3 not installed'
+    elif os.getuid() != 0:
+        why = 'needs uid 0'
+    elif not shutil.which('efs-fuse', path='/usr/local/bin:/usr/bin'):
+        why = 'no efs-fuse in /usr/local/bin or /usr/bin'
+    if why:
+        print(f'{label}: NOTRUN, {why}')
         return
     path.mkdir()
     o = [] if opts is None else ['-o', opts]
@@ -85,7 +94,7 @@ def helper_mount(c, name, how, opts):
         print('  /proc/mounts:', x)
     said = logp.read_text(errors='replace')
     for x in said.splitlines():
-        if 'suid' in x.lower():
+        if 'suid' in x.lower() or (rc and 'option suid is refused' not in said):
             print('  log:', x)
     if up:
         if how == 'mount -t':  # reported only: root changing the flags afterwards does not ask efs-fuse
@@ -153,7 +162,8 @@ try:
     print('plain: /proc/mounts:', *line(a.path))
     expect('nosuid' in line(a.path)[0].split()[3].split(','), 'a plain mount is nosuid')
     for case in ('unseen', 'seen_stat', 'seen_fstat_unpublished', 'own_chmod', 'peer_removed'):
-        want = '0o6755' if case == 'unseen' else '0o755'  # unseen: the known limit
+        # unseen: the known limit. uid 0 keeps the bits; peer_removed's writer must not put them back.
+        want = '0o6755' if case == 'unseen' or (os.getuid() == 0 and case != 'peer_removed') else '0o755'
         expect(cell(case, a.path, b.path) == (4096, want, want), case)
     (work / 'local').mkdir()
     for case in ('unseen', 'own_chmod'):
