@@ -350,8 +350,11 @@ Historical October 22 legend (retained):
 | K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | OPEN | yes | [K224](k/K224.md) |
 | K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | OPEN | yes | [K225](k/K225.md) |
 | K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | OPEN | yes | [K226](k/K226.md) |
+| K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | OPEN | yes | [K227](k/K227.md) |
+| K228 | open() returns EBUSY after 30 s on a mount where another thread waits in fcntl(F_SETLKW) on the same file | client, advisory record locks: a waiting lock request holds up an open of the same file on that mount | OPEN | yes | [K228](k/K228.md) |
+| K229 | A stop or crash while a member rebuilds a damaged reclaim journal leaves the rebuild undone: space is never given back and a store for a deleted file is accepted | server, store: reclaim journal rebuild not resumed at the next start (space; found by a store-level harness) | OPEN | no | [K229](k/K229.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 20 OPEN (226 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 95 VERIFY / 5 CLOSED / 6 DECIDED / 23 OPEN (229 rows).
 <!-- K-REGISTER:END -->
 
 
