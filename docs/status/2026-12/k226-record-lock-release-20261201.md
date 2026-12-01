@@ -1,8 +1,7 @@
 # K226: `close()`, exit and kill remove a process's record locks (first piece)
 
-Date: Dec 1 2026. Row K226 (register: coordinator's), release gate: alpha blocker. Branch `claude/k226-lock-release` from
-devel `e7c7a374f`, devel `fcd3fe178` merged. Product code tested: `814e48ab0` (`src/`, `include/` and the Makefile's
-build rules are unchanged in later commits).
+Date: Dec 1 2026. Row: [K226](../k/K226.md), blocks alpha. Branch `claude/k226-lock-release` from
+devel `e7c7a374f`, devel `73b759e8a` merged. Product code measured: `814e48ab0`; MERGEDLINE
 
 **Verdict: PASS while the members answer: a waiter in `F_SETLKW` gets the lock in at most 2 ms (200 of 200 rounds; one
 earlier run saw 11 ms). OPEN where the release gets no answer: `close()` returns 0 after 30 s and the lock may stay
