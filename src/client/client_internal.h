@@ -204,6 +204,9 @@ struct efs_client {
      * descriptors): checkouts take or queue for the conns held and open none, until a hello is answered. */
     int node_noaccept[EFS_MAX_NODES];
     int64_t node_reply_ms[EFS_MAX_NODES]; /* when a reply from the member was last accepted (atomic) */
+/* A hello silent since `since` while a reply was accepted since then says the member takes no new connection, not that
+ * it is gone. A reply still unread does not count: it may be older than the hello. */
+#define NODE_ANSWERED_SINCE(i, since) (__atomic_load_n(&g_client.node_reply_ms[i], __ATOMIC_RELAXED) >= (since))
     /* K106 (a): conns whose owner waits for a replay-safe reply (a verdict may
      * cut them), the one waiter running the exchange, and when the last ended. */
 #define CONN_WAIT_CUT 2 /* conn_wait: 0 no wait, 1 an owner waits for a reply, 2 a verdict shut the socket */

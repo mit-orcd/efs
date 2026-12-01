@@ -35,6 +35,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)
  *t=EFS_MSG_DATA_COMMIT_REPLY;*p=r;*l=sizeof(*r);return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[order_n++]='d';}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 int efs_client_node_reprobe(efs_node_id_t n){(void)n;reprobes++;return 0;}
 ''' + fn + r'''
 int main(int argc,char **argv){

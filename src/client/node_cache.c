@@ -545,6 +545,13 @@ static int node_index_or_await(efs_node_id_t id)
     return idx;
 }
 
+void efs_client_node_note_reply(efs_node_id_t node_id)
+{
+    int idx = node_index_for_id(node_id);
+    if (idx >= 0)
+        __atomic_store_n(&g_client.node_reply_ms[idx], monotonic_ms(), __ATOMIC_RELAXED);
+}
+
 void efs_client_node_note_ok(efs_node_id_t node_id)
 {
     int idx = node_index_for_id(node_id);
@@ -637,20 +644,6 @@ void efs_client_node_note_fail(efs_node_id_t node_id)
     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS)
         g_client.node_down_until_ms[idx] = now + EFS_NODE_DOWN_MS;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
-}
-
-void efs_client_node_note_reply(efs_node_id_t node_id)
-{
-    int idx = node_index_for_id(node_id);
-    if (idx >= 0)
-        __atomic_store_n(&g_client.node_reply_ms[idx], monotonic_ms(), __ATOMIC_RELAXED);
-}
-
-/* K106: was a reply from the member accepted since `since`? Then a hello silent since then says that it takes no new
- * connection, not that it is gone. A reply still unread does not count: it may be older than the hello. */
-static int node_answered_since(int idx, int64_t since)
-{
-    return __atomic_load_n(&g_client.node_reply_ms[idx], __ATOMIC_RELAXED) >= since;
 }
 
 /* K106, conn_lock[idx] held, the member found silent: end the wait on slot s's socket. A reply already
@@ -800,34 +793,30 @@ struct node_probe {
 static void *node_probe_run(void *arg)
 {
     struct node_probe *p = arg;
-    for (int64_t from = p->from;; from = monotonic_ms()) {
+    for (;;) {
         int verdict = node_exchange(p->host, p->port, p->idx, 1);
         pthread_mutex_lock(&g_client.conn_lock[p->idx]);
-        /* K106: the member took no new connection, and now nothing came from it either: it is silent. */
-        int64_t at = monotonic_ms();
-        int newly = 0, dials = 0;
-        if (verdict == NODE_EX_SILENT && !__atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST) &&
-            g_client.node_noaccept[p->idx] && g_client.node_down_until_ms[p->idx] <= at &&
-            !node_answered_since(p->idx, from))
-            newly = node_mark_silent_locked(p->idx, at, &dials);
-        if (newly)
-            fprintf(stderr, "node-dial-silent: node=%u marked down, other dials ended=%d\n",
-                    (unsigned)g_client.nodes[p->idx].id, dials);
         if (verdict == NODE_EX_ANSWERED && g_client.node_down_until_ms[p->idx] > 0) {
             /* The declaration was answered: let the next checkout make a real
              * connection. */
             g_client.node_down_until_ms[p->idx] = 0;
             g_client.node_fail_streak[p->idx] = 0;
         } else if (verdict == NODE_EX_SILENT && !__atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST) &&
-                   g_client.node_down_until_ms[p->idx] > 0) {
+                   (g_client.node_down_until_ms[p->idx] > 0 ||
+                    (g_client.node_noaccept[p->idx] && !NODE_ANSWERED_SINCE(p->idx, p->from)))) {
             /* Accepts TCP, answers nothing for the whole bound (SIGSTOP, a hung
              * host): still down, and asked again at once, so the mark cannot run
              * out while the member stays silent (K106). A silent verdict took a
              * whole connect or exchange bound, which paces this loop. Any other
              * failure (refused, a local one) is no evidence of silence and leaves
              * the mark to expire; a reply that cleared the mark ends the loop. */
+            /* K106: a member that took no new connection and now sends nothing either is marked here. */
+            int newly = !g_client.node_down_until_ms[p->idx];
+            efs_node_id_t id = g_client.nodes[p->idx].id;
             g_client.node_down_until_ms[p->idx] = monotonic_ms() + EFS_NODE_DOWN_MS;
             pthread_mutex_unlock(&g_client.conn_lock[p->idx]);
+            if (newly)
+                fprintf(stderr, "node-dial-silent: node=%u marked down, other dials ended=0\n", (unsigned)id);
             continue;
         }
         break; /* conn_lock held */
@@ -1079,7 +1068,7 @@ dial: ;
                     efs_client_op_silent_mark(node_id); /* K106: the rest of this PUT, even if the marks are cleared */
                 }
                 int newly = 0, dials = 0;
-                if (silent && !redial && node_answered_since(idx, dial_from)) {
+                if (silent && !redial && NODE_ANSWERED_SINCE(idx, dial_from)) {
                     g_client.node_noaccept[idx] = 1; /* K106: no mark and no count */
                 } else if (whole) {
                     newly = node_mark_silent_locked(idx, now, &dials); /* K106: one is enough, as for a waiter */
@@ -1290,7 +1279,7 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
                 pthread_mutex_lock(&g_client.conn_lock[idx]);
                 g_client.node_exch_busy[idx] = 0;
                 g_client.node_exch_end_ms[idx] = now;
-                if (verdict == NODE_EX_SILENT && node_answered_since(idx, asked)) {
+                if (verdict == NODE_EX_SILENT && NODE_ANSWERED_SINCE(idx, asked)) {
                     g_client.node_noaccept[idx] = 1;
                 } else if (verdict == NODE_EX_SILENT) {
                     (void)node_mark_silent_locked(idx, now, &dials);

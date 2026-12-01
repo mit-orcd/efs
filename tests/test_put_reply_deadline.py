@@ -44,6 +44,7 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(mode==15&&n!=3)r
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;if(c==&conns[2])dropped3++;drops++;plain++;}
 static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;ones++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}
+static void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
 static void efs_client_node_note_fail(efs_node_id_t n){(void)n;fails++;}
 int efs_put_ticket_encode(const struct efs_put_ticket *t,uint8_t out[EFS_PUT_TICKET_WIRE_LEN]){assert(t->ino==1);memset(out,7,EFS_PUT_TICKET_WIRE_LEN);return 0;}
 int efs_conn_send_msg_parts(struct efs_conn *c,uint8_t t,const void *a,uint32_t an,const void *b,uint32_t bn){(void)c;(void)b;assert(t==EFS_MSG_PUT_CHUNK&&an==EFS_PUT_UPLOAD_HEADER_LEN&&bn==1&&efs_put_upload_rd32(a)==1);sends++;return 0;}

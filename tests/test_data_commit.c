@@ -53,6 +53,7 @@ void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
 struct efs_conn *efs_client_conn_get(efs_node_id_t id) { assert(id && id < NN); return down[id] ? NULL : &conns[id]; }
 int efs_client_node_reprobe(efs_node_id_t id) { return !down[id]; }
 void efs_client_conn_release(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
+void efs_client_node_note_reply(efs_node_id_t id) { (void)id; }
 void efs_client_conn_drop(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
 void efs_client_conn_await_reply(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; } /* K106: the stub member answers at once */
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t n)
