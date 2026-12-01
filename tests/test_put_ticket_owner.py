@@ -40,7 +40,8 @@ static pthread_mutex_t mock_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t settle_gate_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t settle_gate_cv=PTHREAD_COND_INITIALIZER;
 static int hold_settle,settle_entered,release_settle,settler_rc;
-int efs_client_rpc_past_deadline(void){return 0;}
+static unsigned deadline_after,deadline_calls,resolves_in; /* the call's deadline passes at the Nth ask; a staged publication resolves at the Nth settle */
+int efs_client_rpc_past_deadline(void){return deadline_after&&++deadline_calls>=deadline_after;}
 static _Thread_local uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -74,6 +75,7 @@ int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *t,uint32_t n,u
  pthread_mutex_unlock(&settle_gate_mu);
  pthread_mutex_lock(&mock_mu);
  settles++;*retired=0;if(settle_leaves)probe_state=settle_leaves;
+ if(resolves_in&&!--resolves_in)probe_state=EFS_PUT_TICKET_REJECTED;
  uint32_t shard=efs_kv_lane_shard(t[0].ino,t[0].ci%EFS_META_LANES);
  for(uint32_t i=0;i<n;i++){
   assert(efs_kv_lane_shard(t[i].ino,t[i].ci%EFS_META_LANES)==shard);
@@ -355,7 +357,12 @@ int main(void){
  settle_leaves=EFS_PUT_TICKET_PUBLISHED;probe_state=EFS_PUT_TICKET_ADMITTED;
  assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==1);
  settle_leaves=0;probe_state=EFS_PUT_TICKET_ADMITTED;
- assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY);
+ /* a staged publication of the chunk keeps the host from rejecting: ask again until it resolves, never end the call */
+ {unsigned before=settles;resolves_in=4;deadline_after=100;deadline_calls=0;
+  assert(!efs_client_put_verdict(4097,48,retained.object,retained.id.seq)&&settles==before+4&&!resolves_in);}
+ probe_state=EFS_PUT_TICKET_ADMITTED;deadline_after=3;deadline_calls=0;
+ assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_BUSY); /* the deadline ends it, not a guess */
+ deadline_after=0;
  settle_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
  settle_rc=0;settle_cap=EFS_PUT_TICKET_SETTLE_MAX;assert(efs_client_put_outstanding()==1);
  /* rejected and retired before it reads back: said so, and forgotten */

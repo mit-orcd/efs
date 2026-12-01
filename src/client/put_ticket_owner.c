@@ -816,7 +816,10 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
     if (!owned) return EFS_ERR_IO; /* never infer a verdict from absence */
     uint32_t state = 0, retired = 0;
     int rc = efs_client_rpc_put_ticket(&t, 1, &state);
-    if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
+    /* The host refuses to reject a ticket while a staged multi-chunk publication of the chunk may still publish
+     * it (BUSY inside SETTLE, so it reads ADMITTED again): that is another record in flight, not a verdict. Ask
+     * again, one consensus round per ask, until it resolves or the call's own deadline ends the wait. */
+    while (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
         efs_client_put_done(ino, ci, object);
         rc = efs_client_rpc_put_ticket_settle(&t, 1, &retired);
         if (rc == EFS_OK && retired == 1) {
@@ -825,7 +828,9 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
         }
         /* An earlier ticket of the stream keeps it from retiring; the reject is durable and reads back. */
         if (rc == EFS_OK) rc = efs_client_rpc_put_ticket(&t, 1, &state);
-        if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) rc = EFS_ERR_BUSY;
+        if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED &&
+            (efs_client_rpc_past_deadline() || efs_wait_cancelled()))
+            rc = EFS_ERR_BUSY;
     }
     return rc != EFS_OK ? rc : state == EFS_PUT_TICKET_PUBLISHED;
 }
