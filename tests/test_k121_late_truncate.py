@@ -110,7 +110,7 @@ def main():
             if MODE == 'stopped':
                 c.procs[STOP_NODE].send_signal(signal.SIGCONT)
                 c.procs[HOLD_NODE].send_signal(signal.SIGCONT)
-        print(f"step 3: truncate returned {r} ; cut line seen: {'node-waiter-cut' in m.text()}", flush=True)
+        print(f"step 3: truncate returned {r} ; cut line seen: {'node-waiter-cut' in m.text() or 'node-dial-silent' in m.text()}", flush=True)
         assert 'error' in r, f'the truncate succeeded ({r}): the repeat did not fail, order not produced'
         k.place_leaders(c, HOLD_NODE, groups=(0, 2), timeout=60)
         st = f.stat().st_size
