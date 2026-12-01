@@ -342,10 +342,12 @@ Historical October 22 legend (retained):
 | K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | FIXED | no | [K216](k/K216.md) |
 | K217 | After fsync() fails with EIO, the writer's mount keeps returning the dropped bytes from read(), also over another mount's later write | client, read cache after a given-up publication (one mount shows bytes that are not in the file) | OPEN | yes | [K217](k/K217.md) |
 | K218 | utimens() returns EBUSY on a healthy cluster when eight processes set times on eight files through one mount | server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then refuses other calls | OPEN | yes | [K218](k/K218.md) |
-| K219 | fsync() of an O_APPEND file returns EIO with no member down when the append's last server step comes more than 5 s after its first; the record is stored | server, the 5 s transaction scan against a transaction its own member still drives (forced with a hold) | OPEN | yes | [K219](k/K219.md) |
+| K219 | O_APPEND write() and fsync() return EIO or a short count with no member down when a server step of the append comes more than 5 s after the one before | server, the 5 s transaction scan against a transaction its own member still drives (forced with a hold) | VERIFY | yes | [K219](k/K219.md) |
 | K220 | Every write() by a non-root process waits for one attribute read from the metadata member first: 4 KiB writes run at one eighth of the earlier rate | client, write path: set-ID clearing before a write asks the metadata member each time (performance; by reading also availability) | OPEN | yes | [K220](k/K220.md) |
+| K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | OPEN | yes | [K221](k/K221.md) |
+| K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 91 VERIFY / 5 CLOSED / 6 DECIDED / 18 OPEN (220 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 92 VERIFY / 5 CLOSED / 6 DECIDED / 19 OPEN (222 rows).
 <!-- K-REGISTER:END -->
 
 
