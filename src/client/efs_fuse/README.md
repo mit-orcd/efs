@@ -21,13 +21,13 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 | Crash handler, stats text, feature flags, virtual inodes, invalidation thread, the `.find` directory, query credentials, DAC and permission helpers | `support.c` | `support.h` | `t_req`, `g_fuse_se` | `.support` (7) |
 | `.find/<term>` query results: fetch, per-caller match, LOOKUP intern, OPEN copy, GETATTR size, slots, the 64 MiB budget, the fetch limit, unmount clear | `find_res.c` | `find_res.h`: `find_res_intern`, `find_res_open`, `find_query_fill_stat`, `find_query_read`, `find_res_clear` | the result table (`static`, private with its mutex and byte count; slots are never handed out) | `.find_res` (3; `tests/test_find_res_interface.c` links the real `find_res.c`) |
 | LOOKUP memo, GETATTR row cache, READDIR collection | `getattr.c` | `getattr.h` | `t_lookup_memo_serial`, `t_getattr_row`, `t_getattr_ino`, `struct efs_dirh` | `.getattr` (3) |
-| OPEN / CREATE references, lease acquire, retry fairness, BUSY, READ; retained last closes and their background drain | `open.c` | `open.h`: `efs_open_acquire_*`, `efs_close_note`, `efs_open_release_pending`, `efs_open_retry_pass`, `efs_client_ino_is_open`, `efs_open_retained`, `efs_open_append_*` | the open-ref table (`static`, private with its mutex; rows are never handed out), `struct efs_pending_create` | `.open` (18; `tests/test_open_interface.c` links the real `open.c`) |
+| OPEN / CREATE references, lease acquire, retry fairness, BUSY, READ; retained last closes and their background drain | `open.c` | `open.h`: `efs_open_acquire_*`, `efs_close_note`, `efs_open_release_pending`, `efs_open_retry_pass`, `efs_client_ino_is_open`, `efs_open_retained`, `efs_open_append_*` | the open-ref table (`static`, private with its mutex; rows are never handed out), `struct efs_pending_create` | `.open` (19; `tests/test_open_interface.c` links the real `open.c`) |
 | Write-back pool, bounce buffers, drain budgets, the sticky PUT error, worker stop | `writeback.c` | `writeback.h`: `efs_wb_enqueue_owned`, `efs_wb_pending`, `efs_wb_sync`, `efs_wb_sync_ino`, `efs_wb_stop` | the pool (`static g_wb`, private with its mutex) | `.writeback` (4; `tests/test_wb_interface.c` links the real `writeback.c`) |
 | Append reservation, publication, pressure flush and background worker | `append.c` | `append.h` | — | `.append` (22) |
 | WRITE admission, store, buffer, FSYNC, FLUSH | `write.c` | `write.h` | — | `.write` (9) |
 | CREATE, MKDIR, UNLINK, STATFS, chmod/chown, SYMLINK, LINK, utimens, TRUNCATE | `namespace.c` | `namespace.h` | — | `.namespace` (10) |
 | RELEASE (last-close lease edge, `CLOSE_ADMIT_SPINS`), control drain, RENAME, LSEEK | `release.c` | `release.h` | — | `.release` (5); the retained-release table and its drain are `open.c`, `.open` |
-| POSIX locks (a `close()` releases the owner's record locks), flock, `FUSE_INIT`, readiness pipe | `plock_init.c` | `plock_init.h` | `g_fuse_ready_wr` | `.plock_init` (4): `test_k226_record_lock_release.py`, `test_k226_lock_release_mounted.py`, `test_k21_flock_admission.py`, `test_k207_otrunc_writer.py`; the flock release test is under `.release` |
+| POSIX locks (a `close()` releases the owner's record locks), flock, `FUSE_INIT`, readiness pipe | `plock_init.c` | `plock_init.h` | `g_fuse_ready_wr` | `.plock_init` (5): `test_k226_record_lock_release.py`, `test_k226_lock_release_mounted.py`, `test_k228_setlkw_open.py`, `test_k21_flock_admission.py`, `test_k207_otrunc_writer.py`; the flock release test is under `.release` |
 | LOOKUP, SETATTR, deep-callback sampling, the K159 retry pin (armed pids, held OPEN leases) | `lookup.c` | `lookup.h`: `lookup_pin_open_done`, `lookup_pin_expire`, `lookup_pin_drop_all` | the arm and pin tables (`static`, private with `k159_mu`) | `.lookup` (6) |
 | The `ll_*_run` operation bodies (xattr, opendir, read/readdir dispatch) | `ll_run.c` | `ll_run.h` | — | `.ll_run` (4) |
 | `efs_fuse_destroy`, the mutation-gated `ll_*` wrappers, the operation table, option parsing, startup, `main` | `main.c` | — | `g_mountpoint` and the stop-control state (`static`) | `.main` (12) |
@@ -86,7 +86,7 @@ compile).
 
 ## Tests
 
-- `python3 scripts/tests_for.py client/efs_fuse` lists all 100 rows; the dotted
+- `python3 scripts/tests_for.py client/efs_fuse` lists all 101 rows; the dotted
   forms above select one file's rows (add `--run` after `make all`).
 - Contract → case maps (Task EU): one row per operation or invariant the
   owner's header states, the case that proves it and the command that runs

@@ -47,6 +47,14 @@ HEAD = r'''
 typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
 struct fuse_file_info {uint64_t fh,lock_owner;};
+/* K228: no kernel request here (t_req stays NULL: nothing arms an interrupt); the interrupt itself is the mounted test's. */
+static __thread fuse_req_t t_req;
+struct efs_open_intr {pthread_mutex_t mu;};
+static void efs_open_intr_init(struct efs_open_intr*in){pthread_mutex_init(&in->mu,NULL);}
+static void efs_open_intr_set(struct efs_open_intr*in){(void)in;}
+static void efs_open_intr_fire(struct efs_open_intr*in){(void)in;}
+static int efs_open_intr_fired(struct efs_open_intr*in){(void)in;return 0;}
+static void fuse_req_interrupt_func(fuse_req_t r,void(*f)(fuse_req_t,void*),void*d){(void)r;(void)f;(void)d;}
 static struct {unsigned export_id;uint64_t flock_token;} g_client={1,1234};
 static efs_ino_t efs_file_ino(const struct fuse_file_info*f,efs_ino_t fallback){return f?f->fh:fallback;}
 static uint64_t append_end_offset(efs_ino_t i){(void)i;return 0;}

@@ -421,6 +421,8 @@ int efs_client_wait_resume(struct efs_client_wait_request *,efs_client_wait_subm
 int efs_client_wait_cancel(struct efs_client_wait_request *,efs_client_wait_submit_fn,void *);
 int efs_client_wait_reset(struct efs_client_wait_request *);
 int efs_client_wait_submit_rpc(void *,const struct efs_client_wait_request *,int,int *);
+/* K228: cancel a blocking WAIT at its member from another thread than the one blocked in its SUBMIT (a signal). */
+int efs_client_wait_interrupt(const struct efs_client_wait_request *);
 /* Retained namespace identity and immutable pending-CREATE body. Discovery
  * and result probes do not admit sessions or mutate namespace state. */
 struct efs_client_create_request {

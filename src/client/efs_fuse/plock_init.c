@@ -193,8 +193,19 @@ int efs_fuse_getlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
     return 0;
 }
 
+/* K228: libfuse calls this on a thread of its own when the kernel interrupts the F_SETLKW being served: a signal
+ * reached the waiting process. The request is cancelled at its member, and a wait on the mount's own table ends. */
+static void plock_interrupted(fuse_req_t req, void *data)
+{
+    (void)req;
+    efs_open_intr_fire(data);
+    pthread_mutex_lock(&g_plock_mu);
+    pthread_cond_broadcast(&g_plock_cv); /* after `fired` is set: a waiter either sees it or is woken here */
+    pthread_mutex_unlock(&g_plock_mu);
+}
+
 static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
-                       struct flock *lock, int sleep, uint64_t rs, uint64_t re)
+                       struct flock *lock, int sleep, uint64_t rs, uint64_t re, struct efs_open_intr *in)
 {
     uint64_t owner = fi ? fi->lock_owner : 0;
     off_t start = (off_t)rs;
@@ -212,6 +223,10 @@ static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
                 pthread_mutex_unlock(&g_plock_mu);
                 return -EAGAIN;
             }
+            if (in && efs_open_intr_fired(in)) {
+                pthread_mutex_unlock(&g_plock_mu);
+                return -EINTR;
+            }
             pthread_cond_wait(&g_plock_cv, &g_plock_mu);
         }
         pthread_mutex_unlock(&g_plock_mu);
@@ -224,6 +239,8 @@ static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
         if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN) {
             if (!sleep)
                 return -EAGAIN;
+            if (in && efs_open_intr_fired(in))
+                return -EINTR; /* the request ended unsent or cancelled at its member: it took no effect */
             if(efs_client_rpc_past_deadline())return efs_rc_to_errno(EFS_ERR_NET);
             usleep(2000);
             continue;
@@ -315,7 +332,19 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
     m->asked = ++g_plock_asked;
     m->busy++;
     pthread_mutex_unlock(&g_plock_mu);
-    rc = plock_grant(inum, fi, lock, sleep, rs, re);
+    struct efs_open_intr intr;
+    int armed = sleep && t_req;
+    if (armed) {
+        efs_open_intr_init(&intr);
+        efs_open_intr_set(&intr);
+        fuse_req_interrupt_func(t_req, plock_interrupted, &intr); /* an interrupt already sent calls it at once */
+    }
+    rc = plock_grant(inum, fi, lock, sleep, rs, re, armed ? &intr : NULL);
+    if (armed) {
+        fuse_req_interrupt_func(t_req, NULL, NULL); /* waits out a running callback */
+        efs_open_intr_set(NULL);
+        pthread_mutex_destroy(&intr.mu);
+    }
     pthread_mutex_lock(&g_plock_mu);
     m->busy--; /* a busy mark is never freed */
     pthread_mutex_unlock(&g_plock_mu);
