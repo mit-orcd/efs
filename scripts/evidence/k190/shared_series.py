@@ -8,8 +8,9 @@ shared_series.py VARIANT SECONDS OUT.json    run from a built tree (it uses that
   hot      writer 0 owns the lower half of each of the 16 chunks; five others rewrite their own parts of chunk 0's
            upper half, fsync() after every write: writer 0's flushes lose chunk 0 and hold 7 chunks above it.
 
-OUT.json holds every fsync()/close() as [writer, errno, seconds, what]; with K190_SERIES_SLOW=S a run whose longest
-call took over S seconds also leaves the mounts' and the members' logs beside it. One summary line on stdout. The read-back is a fresh
+OUT.json holds every fsync()/close() as [writer, errno, seconds, what, start in Unix time]; with K190_SERIES_SLOW=S a
+run whose longest call took over S seconds also leaves each mount's and each member's log beside it (their lines carry
+UTC times). One summary line on stdout. The read-back is a fresh
 mount: each region holds its owner's last write (overlap: the common region of a chunk holds one writer's last write).
 No fault is injected. Exit 1 on any errno, a writer that did not finish or a wrong read-back.
 """
@@ -47,14 +48,14 @@ def main():
 
     def writer(w, stop):
         def call(what, f):
-            t = time.monotonic()
+            t, began = time.monotonic(), time.time()
             err = 0
             try:
                 f()
             except OSError as e:
                 err = e.errno
                 errors.append(f'writer {w}: {what} errno {err} after {time.monotonic() - t:.3f} s')
-            calls.append([w, err, round(time.monotonic() - t, 4), what])
+            calls.append([w, err, round(time.monotonic() - t, 4), what, round(began, 4)])
         try:
             fd = os.open(mounts[w].path / 'shared', os.O_WRONLY)
             todo, p, k = spans(variant, w), 0, 0
@@ -113,8 +114,8 @@ def main():
             else:
                 wrong = [(w, chunk) for (w, chunk), (off, d) in sorted(last.items())
                          if got[chunk * CS + off:chunk * CS + off + len(d)] != d]
-        syncs = sorted(s for _, _, s, what in calls if what == 'fsync')
-        mine = sorted(s for w, _, s, what in calls if what == 'fsync' and w == 0)
+        syncs = sorted(s for _, _, s, what, _ in calls if what == 'fsync')
+        mine = sorted(s for w, _, s, what, _ in calls if what == 'fsync' and w == 0)
 
         def at(v, q):
             return v[min(len(v) - 1, int(q * len(v)))] if v else -1
@@ -122,7 +123,7 @@ def main():
             'variant': variant, 'fsyncs': len(syncs), 'errors': len(errors), 'hung': hung,
             'p50': at(syncs, .5), 'p99': at(syncs, .99), 'max': syncs[-1] if syncs else -1,
             'w0_fsyncs': len(mine), 'w0_p50': at(mine, .5), 'w0_max': mine[-1] if mine else -1,
-            'longest_call': max([s for _, _, s, _ in calls] + [slowest_write[0]]),
+            'longest_call': max([s for _, _, s, _, _ in calls] + [slowest_write[0]]),
             'write_max': round(slowest_write[0], 4),
             'stale_rounds': len(re.findall(r'report-stale: chunks=', text)),
             'pub_cut': logs.count('raft-host: pub-cut '), 'pub_excused': logs.count('raft-host: pub-excused '),
@@ -133,8 +134,10 @@ def main():
         print('SERIES ' + json.dumps(summary), flush=True)
         slow = os.environ.get('K190_SERIES_SLOW')
         if slow and summary['longest_call'] > float(slow):  # keep what the run said
-            out.with_suffix('.mounts.log').write_text(text)
-            out.with_suffix('.members.log').write_text(logs)
+            for i in (1, 2, 3):
+                shutil.copy(c.dir / f'n{i}.log', out.with_suffix(f'.n{i}.log'))
+            for m in mounts:
+                shutil.copy(m.logp, out.with_suffix(f'.{m.path.name}.log'))
         for e in errors[:5]:
             print(e)
         bad = errors or hung or wrong or size != want
