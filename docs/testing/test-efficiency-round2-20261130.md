@@ -1,265 +1,219 @@
-# Test harness efficiency and qualification — 2026-11-30
+# Test efficiency qualification — 2026-11-30
 
-DRAFT — F2 runtime gates passed; current devel advanced with product changes.
-Fresh F3 correctness qualification and a targeted upstream-script follow-up are running.
-Do not interpret this draft as a merge or release PASS.
+Scoped qualification: PASS. All changes are reviewed and the required gates are complete.
+Cleanup follows the devel merge; its disposition is recorded separately below.
 
-## Scope and source identities
+This work improves three test paths: current-generation daemon-log reads,
+run-local reuse of identical generated harness builds, and a conservative
+sanitizer lane with at most two audited entries running together. Existing
+coverage and limits are preserved. Product code comes from the recorded devel
+merges; this work changes the test harnesses and their documentation.
 
-This work improves three test-harness paths: a two-entry sanitizer lane,
-current-generation daemon-log reads, and run-local reuse of identical generated
-harness binaries. Our changes leave product source equal to their upstream.
-F2 used `042fdb6050e9efaf77697919118bc4f7b0d4f16e` (wave 186). The final integration
-takes `ec9a8ef78b93f29e1b2cbd361f6e42622266f76a` (wave 188 and later
-documentation/scripts), then `eadae2e3bb26910f74e1e20d593544c22ddbbef8`
-(documentation and K205 reproduction scripts). Append retirement, PREPARE validation and existing tests
-changed upstream; F2 timing is not a measurement of the resulting F3 build.
+## Tested source and scope
 
-| Role | Exact source | Disposition |
+| Evidence | Exact source | Boundary |
 | --- | --- | --- |
-| Initial baseline | `d60ecf58727e4dd3d33a5e0235ed04b5ad1f40dd` | Historical measurements; later upstream product changes prevent attributing whole-suite differences to this work |
-| Updated upstream control | `042fdb6050e9efaf77697919118bc4f7b0d4f16e` | Matched native control, 987 invocations |
-| F1 | `daa1a225241121f7a0bb719aab2c3be54b98930a` | Native FAIL: constructed Cluster lacked `_log_starts`; original evidence retained |
-| Corrected F2 | `e59b5da0b3d6cf6618a4d57b50372cfe6a21a1bf` | All scoped runtime gates passed; timing controls recorded separately |
-| Latest upstream | `ec9a8ef78b93f29e1b2cbd361f6e42622266f76a` | Product/test changes require combined-candidate rerun |
-| F3 sanitizer builds | `60fbfb22eebb2deeb37cefffb6f49de31692e874` | Full sanitizer gates running; exact source IDs retained |
-| F3a native/hardware/live | `811111600f1a20d976731bf1620b19ed74cd7937` | Same runtime inputs as F3, two generated architecture documents corrected; gates pending |
-| Latest integration upstream | `eadae2e3bb26910f74e1e20d593544c22ddbbef8` | No product or test edits; two native callers of the changed reproduction helper require targeted reruns |
+| Initial baseline | `d60ecf58727e4dd3d33a5e0235ed04b5ad1f40dd` | Historical timings only; product subsequently changed upstream |
+| F1 | `daa1a225241121f7a0bb719aab2c3be54b98930a` | Original native setup failure retained |
+| Corrected F2 | `e59b5da0b3d6cf6618a4d57b50372cfe6a21a1bf` | Completed earlier gates and matched sanitizer controls |
+| F2 native control | `042fdb6050e9efaf77697919118bc4f7b0d4f16e` | Same-host 987-command upstream control |
+| Final sanitizer qualification | `60fbfb22eebb2deeb37cefffb6f49de31692e874` | 113 ASan/UBSan/LSan and 100 TSan; binaries retain this build ID |
+| Final native, live, RDMA and focused benchmark | `811111600f1a20d976731bf1620b19ed74cd7937` | F3a; tree `3de732c19f67972590b0905c54456dcb1661ee88` |
+| Latest integration and two K205 reruns | `0de6805fb810ec636ab8322f77821d15608a779f` | Includes upstream `eadae2e3bb26910f74e1e20d593544c22ddbbef8`; tree `a41840bcf61fc52d56d0ec275f31f0512e98c621` |
 
-F2 tree is `29b02612829bf6542a4e144049a5ff0c3edec2a4`.
-The frozen qualification drivers record all tracked file digests, source/tree
-and native binaries before and after execution. Focused benchmarks retain their
-own narrower command/source and measurement records. Sanitizer controls additionally verify every copied tracked
-build input and the exact instrumented `efsd`, `efs-fuse`, `efs-mgmt` and `libefs.a`.
-The raw build/version records retain build commands, toolchain information and
-binary SHA-256 identities; a compiler executable hash is not claimed.
-Post-F2 reproduction changes are `ba1e319a7` (original `4feb05336`, benchmark) and
-`1142e92d2` (original `4498359f1`, K99 report consumer). Neither runs in the F2
-native, sanitizer, live or hardware catalogues. Later documentation is separate
-from the exact F2 runtime qualification.
-
-## Coverage and limits
-
-All 986 unique upstream budget rows remain byte-identical. All 987 existing
-invocations remain, including the intentional duplicate directory-migration case.
-Three new regressions each receive a five-second, one-slot row, making 990 native
-invocations and 989 unique rows. ASan/UBSan/LSan's 113 and TSan's 100 literal
-catalogue entries remain byte-identical. Existing deadlines, retries, repetitions,
-seeds, stress durations, instrumentation, negative controls and hardware gates are
-unchanged. The usual native hardware-free RDMA marker is not hardware proof;
-the four real hardware cases are qualified separately.
-
-The sanitizer runner overlaps only consecutive, explicitly audited entries, at
-width two. Live, timing-sensitive, storage and unreviewed entries remain serial
-barriers. Each entry has private scratch, process group and diagnostic paths.
-Missing, duplicate, unfinished and required NOTRUN entries fail the gate. Failure
-scratch is retained; successful deletion checks mounts. Only the exact existing
-independent ASan/LSan capability message has its narrow ASan-only exemption;
-it never suppresses a sanitizer diagnostic.
-
-The log helper verifies its launch marker, descriptor identity and saved offset
-before reading a suffix. Replacement, truncation/regrowth, marker mismatch or
-unsupported decoding falls back to the full read. Historical reads, polling and
-deadlines retain their behavior. Constructed Cluster fixtures initialize the
-tracking map lazily when starting a daemon.
-
-Generated-harness reuse verifies generated/header/linked-source and compiler,
-linker and resolved link-input identities. Supported direct GNU compiler inputs
-use GNU linker tracing. Unsupported wrappers, flags, environments, thin archives
-and ambiguous dependencies fall back to normal compilation. Each scenario still
-runs as a distinct process; verdicts are never cached. Serial `scripts/make_test_summary.sh` and the default sanitizer supervisor
-provision a fresh run-private cache when the caller has not overridden it. Plain
-Makefile or standalone native tests require an explicit cache setting. Parallel native reuse remains explicit opt-in
-because its measured wall time regressed despite lower CPU use.
-
-## Measurements
-
-Focused harness measurements used F1 on fcstor008: three paired trials per row,
-with alternating order, cold per-trial caches and all preparation/probe time
-included. All 24 trials retained exact scenario multiplicity and passed. Relevant
-harness, product, compiler-option, catalogue and mutation-script inputs are
-byte-identical between F1 and F2; these remain measurements of F1.
-
-| Mode | Cases | Compiles off → on | Median wall seconds off → on | Median CPU seconds off → on |
-| --- | ---: | ---: | ---: | ---: |
-| Native serial | 31 | 30 → 3 | 9.027 → 4.998 (44.6% lower) | 8.211 → 4.237 |
-| Native eight workers, opt-in | 31 | 30 → 3 | 1.170 → 1.346 (15.0% higher) | 8.252 → 4.254 |
-| ASan/UBSan | 7 | 7 → 1 | 8.377 → 2.428 (71.0% lower) | 8.300 → 2.385 |
-| TSan | 18 | 17 → 3 | 7.476 → 3.996 (46.5% lower) | 6.750 → 3.308 |
-
-These percentages describe the selected compile-heavy cases, not the full suite.
-All five waiter mutants were killed with reuse off and on. The writer matrix was
-unchanged: eight of nine sites detected, with the same pre-existing survivor at
-F1 `src/client/write.c:8569`. This work does not claim complete mutation adequacy.
-
-A synthetic log fixture read 49.53 times fewer logical bytes. It does not measure
-physical I/O or suite speed. A real FUSE ABBA comparison on unchanged d60 binaries
-and helper 55cc0ed passed both fixtures and all 12 restart/interruption/join-retry
-runs. Baseline aggregate mean was 68.625 seconds versus 67.528 seconds, with
-overlapping variation and essentially unchanged CPU. No real log-reader wall-time
-gain is established by that sample.
-
-F1 ASan default took 646 test seconds versus 639 seconds for the same-built
-serial/no-cache control: seven seconds slower, with no sampled external workload.
-The recovery entry varied from 47 to 22 seconds between arms. This single pair
-establishes no whole-suite speedup and is retained alongside F2.
-
-The F2 ASan pair completed 113/113 in both arms: 618 test seconds by default
-versus 632 seconds serial/no-cache (14 seconds, 2.2% shorter). Neither arm had a
-sampled external same-user workload, a skip or a sanitizer finding. Together with
-the F1 counterexample, this supports a modest observed difference, not a
-repeatable whole-suite gain. The F2 native control completed 987 original commands in 1034.822444 seconds;
-F2 completed 990, including three new regressions, in 1036.649369 seconds. The
-observed difference is +1.826925 seconds (+0.1765%); no native wall-time benefit
-is established. Both had zero failures/overruns and no sampled external workload.
-F2 TSan completed 100/100 in both arms: default 991 versus serial 989 test seconds.
-The default arm had three external workload sightings; this pair is inconclusive. Sanitizer serial/no-cache controls use the
-same instrumented builds and unchanged lists. They isolate scheduling and compile
-reuse; both arms retain the corrected log reader and the new supervisor. They are
-not an end-to-end timing comparison against the prior shell implementation.
-F2 TSan also overlapped an external same-user SSH-launched pdeath fixture;
-separate process ancestry was recorded. Its timing is contended, so no clean
-whole-TSan speedup is established by that arm. Compare test-phase wall time,
-excluding the default arm's initial build, and report one-pair uncertainty.
-The native comparison uses upstream 042 versus F2 on the same host and includes
-the cost of the three added regressions. Process observations cover same-user
-workloads and host load, not exclusive hardware ownership or universal FD access.
-
-Historical d60 native completed 986 invocations with zero failures and overruns
-in 1041.138 seconds. ASan completed 113 in 630 test seconds; TSan on fcstor004
-completed 100 in 985 test seconds. The separate fcstor013 TSan attempt overlapped
-another session's K106 work (52 observed snapshots); retain it as a passing
-correctness result with a contaminated timing, not a clean performance baseline.
-
-## Qualification
-
-Final F3 gates are PENDING on the combined source. Sanitizer runs retain source
-60fbfb22e; native/hardware/live use 811111600. The sole difference is two generated
-architecture documents. All 2,888 copied Makefile/include/src/deps/tests/scripts
-objects are identical (manifest SHA-256
+Wave 188 changed append retirement, PREPARE validation and existing tests, so the
+F2 timings were retained under F2 and fresh correctness gates were run. F3a differs
+from the sanitizer source only in two regenerated architecture documents. All
+2,888 files under Makefile/include/src/deps/tests/scripts are identical between
+those refs (manifest SHA-256
 `867a01e8acedbbf24235c22f2de51b1d2a0a4c26a9d30a64536e88aafb634c68`).
-Build IDs and binaries are never relabelled. Upstream eada subsequently adds
-optional EFS_K205_LATE/EFS_K205_AFTER branches to forced_prepare.py, with both
-unset in the standard gate. The two existing native callers will be rerun on the
-integrated source under their original 20-second and 15-second ceilings; no
-sanitizer entry calls this helper. F2 results below remain
-source-specific evidence. Upstream wave 188 also removed an unlogged Stage 2 OR
-peer-stop command; that upstream change is separate from our catalogue-preserving
-work and does not close the outstanding rehearsal gates.
+No binary or result is relabelled with a different source ID.
 
-The F2 hardware gate on fcstor008 passed with wrapper/driver exit 0: four cases,
-starting identity and ending identity, no NOTRUN. All 34 selected commands,
-preflight and 18 identity commands passed. Every fixture had positive RDMA
-payload/measurement counters and zero post-setup TCP bytes or violations.
-Starting and ending executable hashes matched; all 5,097 tracked hashes matched F2.
+The later upstream merge changes only documentation and K205 reproduction
+scripts. Its helper is used by two native tests, so those exact callers were
+rerun on 0de6805fb with fresh binaries. Product, Makefile and tests bytes match
+F3a. The new optional EFS_K205_LATE/EFS_K205_AFTER probe modes were unset and
+are not qualified by these default-path reruns. The other added reproduction
+scripts are outside the executed gate catalogues. Subsequent delivery edits are
+evidence/status text only.
 
-All 990 F2 native commands ran: wrapper exit 0, STATUS COMPLETE, zero failures
-and overruns, and one expected hardware-free RDMA NOTRUN marker. The real
-hardware cases passed separately. Build,
-recipe, generated settings and docs checks passed. F2 ASan/UBSan/LSan passed
-113/113 with no skips or findings, in 618 test seconds (738.120 seconds including
-its 120-second instrumented build); no external same-user workload was observed.
+Frozen qualification drivers verify all tracked source hashes before and after,
+and record native binary SHA-256 identities. Sanitizer audits also verify every
+copied tracked build input and the instrumented efsd, efs-fuse, efs-mgmt and
+libefs.a. Focused measurements have separate source/tool identities. Gate build
+records retain commands and toolchain information; a compiler executable hash
+is claimed only where the focused benchmark actually records it.
 
-F2 TSan passed 100/100 with no skips or findings in 991 test seconds; three
-external workload sightings make this a contended timing. The relocated live run
-on fcstor008 passed all eight modes with no recorded external workload. Both
-checkpoint modes verified eight cold objects through an offline follower and
-its atomic KV cursor; no marker write was observed. Deferred close checked
+## Coverage and implementation
+
+All 986 unique upstream budget rows are byte-identical. All 987 original native
+invocations remain, including the intentional duplicate directory-migration case.
+Three new regressions each have a five-second, one-slot row, giving 990 commands
+and 989 unique rows. The 113-entry ASan and 100-entry TSan literal catalogues are
+byte-identical. Existing repetitions, seeds, stress durations, sanitizer options,
+negative controls, deadlines and hardware gates are unchanged by these changes.
+Upstream separately removed an unlogged Stage 2 OR peer-stop command; this work
+does not claim to close the remaining rehearsal coverage.
+
+- The log helper validates its owned launch marker, file identity and offset
+  before reading the current suffix. Replacement, truncation/regrowth, marker
+  mismatch or unsupported decoding falls back to the full read. Historical
+  reads, polling and deadlines retain their behavior. Constructed Cluster
+  fixtures initialize the tracking map when starting a daemon.
+- Generated harnesses reuse builds only with supported direct GNU compiler
+  inputs and verified source/header/tool/link-input identity. GNU linker tracing
+  resolves actual inputs. Unsupported flags, wrappers, environments, thin
+  archives or ambiguous dependency syntax use ordinary compilation. Every
+  scenario remains a separate process; no verdict is cached.
+- The serial summary runner and default sanitizer supervisor provision a fresh
+  private cache unless explicitly overridden. Plain Makefile and standalone
+  native commands require an explicit cache setting. Parallel native reuse stays
+  opt-in because the earlier eight-worker measurement regressed wall time.
+- The sanitizer supervisor overlaps only consecutive audited entries, at width
+  two. Other entries are serial barriers. Private scratch, process groups and
+  report namespaces preserve isolation. Missing, duplicate, unfinished and
+  required NOTRUN entries fail. Failed scratch is retained and successful
+  deletion checks mounts. The exact existing independent ASan/LSan capability
+  exception remains ASan-only and never suppresses an actual diagnostic.
+
+## Qualification results
+
+| Gate | Source / host | Result |
+| --- | --- | --- |
+| Native build, full catalogue, recipe, settings and docs | 811111600 / fcstor005 | Exit 0; all 990 commands ran in 1035.036 s, zero failures or overruns, one expected hardware-free RDMA NOTRUN marker |
+| ASan/UBSan/LSan | 60fbfb22e / fcstor006 | 113/113 PASS, zero skips/findings; 625 test seconds |
+| TSan | 60fbfb22e / fcstor007 | 100/100 PASS, zero skips/findings; 988 test seconds |
+| Live modes | 811111600 / fcstor006 | 8/8 PASS |
+| Hardware RDMA and identity | 811111600 / fcstor007 | Exit 0; 4/4 cases and start/end identity PASS, no NOTRUN |
+| K205 stopped PREPARE | 0de6805fb / fcstor005 | PASS 9.776 s against unchanged 20 s budget |
+| K205 stopped utimens | 0de6805fb / fcstor005 | PASS 8.625 s against unchanged 15 s budget |
+| Current graph and documentation | 0de6805fb, then evidence-only delivery | 8 known-owner checks, 15 graph tests and docs-check PASS; final evidence text receives docs-check before delivery |
+
+The real hardware run supplies the coverage deliberately absent from the native
+hardware-free marker. Require starting and ending executable identity, positive
+RDMA application traffic and zero post-setup TCP payload or transport violations.
+The device is mlx5_2, InfiniBand active, host address 172.16.223.61. The selected
+cases are append failover, K14 torn-read, GC reclamation and AO readdir.
+
+The eight live modes include deferred close and both checkpoint variants. Both
+checkpoint variants verified eight cold objects through an offline follower and
+its atomic KV cursor; no marker write was observed. Deferred close verified
 9 MiB including 64 holes, with zero final global markers, reservations and
-physical data usage across all four members.
-Detailed checks are in `live-rdma-final/f2-live-audit.json`. All F2
-runtime qualification gates have passed; final evidence review remains.
+physical data usage across four members. These use private single-host clusters.
 
-F2 ASan serial/no-cache also passed 113/113 in 632 test seconds using exactly
-the same instrumented binaries and copied tracked inputs.
+All gates preserve their source/environment/command records. Workload observations
+cover same-user processes and host load; they do not establish exclusive host
+ownership or universal process/FD visibility. No external same-user workload was sampled during the final native, sanitizer,
+live, RDMA, K205 or focused runs; permission-limited observations remain recorded.
 
-Both F2 controls are complete with unchanged counts, zero failures and no budget
-relaxation. They remain historical measurements on their explicitly recorded sources.
+## Measured speed
 
-F2's graph rebuild passed eight known-owner checks at 29,492 nodes and 119,919
-edges. All 15 graph tests and docs-check passed. Existing graph limitations remain:
-4,440 unresolved call edges, a partial protocol.h parser region, and only 4 of 26
-paraphrases reaching the intended owner. The earlier post-F2 graph was refreshed after both reproduction-only follow-ups:
-29,500 nodes, 119,951 edges, eight known-owner checks and all 15 graph tests pass;
-4,450 call edges remain unresolved. No graph-scoped source is changed by the
-later evidence/status text. F3 receives a new graph rebuild/check after its merge.
-Graph relationships are navigation, not runtime evidence.
+Three paired trials per row on fcstor006, exact F3a source. All 24 trials
+passed with the recorded order and case multiplicity. Medians include all build
+probes/preparation; compiler, selected linker and Python hashes stayed identical.
+
+| Mode | Cases | Compiles off → on | Wall seconds off → on | CPU seconds off → on |
+| --- | ---: | ---: | ---: | ---: |
+| Native (1 workers) | 31 | 30 → 3 | 9.026 → 4.990 (44.7% shorter) | 8.218 → 4.231 |
+| Native (8 workers) | 31 | 30 → 3 | 1.168 → 1.342 (14.9% longer) | 8.247 → 4.251 |
+| ASan/UBSan | 7 | 7 → 1 | 8.354 → 2.430 (70.9% shorter) | 8.281 → 2.389 |
+| TSan | 18 | 17 → 3 | 7.481 → 3.993 (46.6% shorter) | 6.757 → 3.306 |
+
+The table describes compile-heavy scenarios, not a whole-suite percentage.
+Each case still runs independently; all probes and preparation are included.
+The earlier F1 measurements were 44.6%, 71.0% and 46.5% lower wall time for serial
+native, ASan and TSan respectively; native eight-worker opt-in was 15.0% slower.
+Those original results remain source-bound. F1 and F2 relevant focused inputs
+were identical; later wave 188 inputs were measured again above.
+
+Mutation coverage is preserved: all five waiter mutants were killed with reuse
+off and on; the writer matrix detected eight of nine both ways. The same
+pre-existing writer survivor at F1 write.c:8569 remains recorded; this work does
+not claim complete mutation adequacy. New identity controls reject stale link
+inputs and quoted-header mistakes, and caller overrides still force real builds.
+
+Historical F2 whole-gate comparisons:
+
+| Comparison | Control → default/candidate | Interpretation |
+| --- | --- | --- |
+| Native, same host | 1034.822 s / 987 commands → 1036.649 s / 990 commands | +1.827 s (+0.1765%); no demonstrated wall-time benefit; includes three new regressions |
+| ASan, same instrumented build | 632 s → 618 s | 14 s (2.2%) shorter in one clean observed pair |
+| TSan, same instrumented build | 989 s → 991 s | Default arm had three external workload sightings; timing inconclusive |
+
+F1's clean observed ASan pair went the other way: 639 s control versus 646 s
+default, with the recovery entry varying from 22 to 47 seconds. Thus no repeatable
+whole-suite gain is established. Sanitizer controls isolate scheduling and
+compile reuse: both arms retain the new supervisor and log reader. They are not
+an end-to-end comparison with the old shell implementation. F2 measurements are
+not presented as measurements of the later F3 product.
+
+The log synthetic fixture read 49.53 times fewer logical bytes, not measured
+physical I/O. A real FUSE ABBA comparison on unchanged d60 binaries and helper
+55cc0ed passed both fixtures and all 12 restart/interruption/join-retry runs.
+Aggregate means were 68.625 versus 67.528 seconds, with overlapping variation
+and essentially unchanged CPU. No real log-reader wall-time gain is established.
 
 ## Original failures and corrections
 
-- F1 completed all 990 native invocations with exactly one failure and no budget
-  overruns: existing `test_k33_setup.py` constructs Cluster without its initializer,
-  and `start()` accessed `_log_starts`. Original fix 03e1f5a2d, integrated as
-  02e7d4576, initializes the missing map and adds a constructed-start regression.
-  Independent review reproduced the failure on the prior helper, then passed all
-  six generation cases, five existing setup cases and two K121 count cases.
-- F1's initial hardware wrapper exited 3: `_identity-end` was NOTRUN because
-  starting build identity was not recorded. Its four selected cases passed, but
-  that did not satisfy the wrapper. A separate identity-inclusive F1 run passed
-  with exit 0. F2 selects identity from the start. Both original attempts remain.
-- Independent review reproduced stale generated binaries after changing a linked
-  static archive or a quoted header name. Link-input resolution and Make-style
-  dependency parsing corrected both; GNU Linux controls passed.
-- A final consumer review found the K99 repeat reproducer still searched the old
-  flat report directory and would undercount warnings. Original follow-up
-  4498359f1 corrects only its two globs. A stub retains gate exits 66/1; the old
-  script reported 0/0/0 counts, while the fixed script reports the exact warning,
-  frag_loc and host_export_salt counts 3/2/2 and 2/0/1. Bash syntax and independent
-  parent review pass. This reproduction-only correction is outside the F2 gate
-  execution path; the original and corrected control results are retained.
-- Review found that the sanitizer supervisor accepted real prefixed NOTRUN lines
-  and discarded failure scratch. Required skips now fail and failure evidence is
-  retained. Negative controls verify those paths and the narrow leak exception.
-- The initial focused archive fixture had incorrect GNU static-link ordering;
-  an explicit undefined seed corrected only that fixture. Preserve the failed
-  attempt. The initial cache's parallel overhead led to disabling default native
-  parallel reuse, not to lowering coverage or increasing a limit.
-- An initial launch template mangled SCREENDIR, and the first log measurement
-  launcher required unavailable GNU time. Both stopped before tests. Corrected
-  launchers retain the originals; no host package or test deadline changed.
-- The first F2 live launch refused before any build or test because the process
-  observer detected another session's `/tmp/efs-k217` job on fcstor004. The live
-  rerun uses a fresh private root on fcstor008 after its RDMA run completes. Preserve the refusal and later clean launch
-  as distinct startup attempts.
-- F3's initial local docs-check found stale generated architecture documents
-  inherited from upstream. Regenerating those two files fixed the gate as 811111600;
-  original failure and corrected PASS are retained. The already-running F3
-  sanitizers keep their exact 60fbfb22e identity with the input-equivalence proof.
-- F3a hardware launches on fcstor008 and fcstor010 refused before any build/test
-  because other sessions' K218 and K34 workloads arrived. Both clean source
-  reconstructions and refusal logs are retained; no foreign process was touched.
-- The original text collector omitted cmds.raw even though the native phase
-  checksum listed it. All four historical originals were fetched and verified
-  against their original SHA256SUMS as separate supplements. Later collection
-  includes that file. No recorded gate result was changed.
-- F1 TSan passed all 100 entries but six observations included external SSH
-  namespace probes, whose ancestry was traced independently. Its timing is
-  contaminated. F1 remains distinct from the final corrected F2 runs.
+- F1 ran all 990 native commands with one failure and no overruns: the existing
+  setup test constructs Cluster without its initializer, and start() accessed a
+  missing tracking map. Original fix 03e1f5a2d, integrated as 02e7d4576, initializes
+  the map and adds a constructed-start case. Independent review reproduced the
+  old failure and passed all six generation, five setup and two K121 cases.
+- F1's first RDMA wrapper exited 3 because starting identity was missing. Four
+  case passes did not satisfy the wrapper. A separate identity-inclusive rerun
+  exited 0. Both attempts and their exact reason remain; the failure was not
+  an unselected-ledger exemption.
+- Review reproduced stale binaries after changing a searched static archive or
+  quoted header. Link-input resolution and Make-style dependency parsing fixed
+  both. A separate fixture's GNU static-link ordering was corrected with an
+  explicit undefined seed; the original failed attempt remains.
+- Review caught prefixed required NOTRUN being counted as PASS and failed scratch
+  being deleted. The supervisor now rejects those skips and retains evidence;
+  negative controls exercise both paths and the narrow leak exception.
+- The K99 repeat script still read a flat report directory. Follow-up 1142e92d2
+  (original 4498359f1) fixes its two globs. Stub gate exits 66/1 are preserved;
+  original counts 0/0/0 become the exact 3/2/2 and 2/0/1 warning/frame counts.
+- Initial launchers had an invalid SCREENDIR substitution or unavailable GNU time;
+  both failed before tests. The first external portable-benchmark smoke launcher
+  used an invalid path depth and failed before any measurement. Corrected runs
+  used unchanged test/script bytes; original startup evidence remains.
+- F2 live on fcstor004, and F3a hardware on fcstor008/010, refused before build/test
+  when other sessions were present. Refusals remain separate from later runs.
+  No outside process was stopped. F1/F2 TSan timing contamination is retained;
+  the earlier d60 TSan attempt on fcstor013 also overlapped K106 work.
+- F3 initially failed local docs-check because incoming generated architecture
+  pages were stale. Regeneration produced 811111600. Already-running sanitizer
+  binaries retain 60fbfb22e with the explicit two-document equivalence proof.
+- The original text collector omitted cmds.raw although phase SHA256SUMS named
+  it. All four historical originals were fetched and verified as separate
+  supplements. Later collections include it; no gate verdict was rewritten.
 
-## Reproduction and evidence
+## Reproduction and retained evidence
 
-Use fresh Linux checkouts of the exact source refs above, GCC, libfuse 3.16.2,
-FUSE access, the existing cluster helper prerequisites, and a working RDMA device
-for hardware tests. Use private `/tmp` stores, mounts and ports. Fixture sizes,
-quotas, topology variants, buffered/direct modes and transport options are the
-committed defaults of the named cases; no workload override was applied.
+Use fresh Linux checkouts of the exact refs above, GCC, libfuse 3.16.2, FUSE
+access, the existing cluster helper prerequisites and active RDMA hardware.
+Stores, mounts and ports are private. Fixture sizes, quotas, topology variants
+and buffered/direct modes are the committed defaults of the selected cases.
 
-The committed [qualification driver](../../scripts/evidence/test-efficiency/run_gates.py)
-provides build, full and live phases. For each phase use a distinct output and
-scratch path outside the checkout, with `--jobs 8`. Build runs `make -j16 all`,
-`make -j16 efsd` and `make -j16 test-bins`; full runs the complete native summary,
-recipe check, generated-settings check and docs-check. Live runs all eight existing
-modes, including deferred close and both checkpoint variants.
+The [qualification driver](../../scripts/evidence/test-efficiency/run_gates.py)
+provides build/full/live phases. Use a distinct external output and scratch root
+per phase and `--jobs 8`. Build runs `make -j16 all`, `make -j16 efsd` and
+`make -j16 test-bins`; full runs the complete native summary, recipe/settings
+checks and docs-check. Live runs all eight modes without dropping a variant.
 
-The committed [focused benchmark](../../scripts/evidence/test-efficiency/measure_harness.py)
-derives its cases from the checked-out catalogues. It was added after F2: use
-the delivery checkout, whose relevant harness/product inputs are unchanged, or
-import that exact script separately and bind its `ROOT` to a clean F2 checkout
-(as in the Linux validation). The script is absent from the F2 commit itself.
-Run `python3
-scripts/evidence/test-efficiency/measure_harness.py <native|asan|tsan> --repeat 3
---jobs 1`; native additionally has an explicit eight-worker comparison. Use
-`--list` to inspect all commands first. For the historical F1 order, supply:
+For each sanitizer mode use `EFS_SAN_JOBS=16 EFS_SAN_LOGDIR=<output> bash
+tests/sanitizer_check.sh <asan|tsan>`. To reproduce a matched control, verify the
+copied source and instrumented hashes, then set `EFS_SAN_BUILD=<output>/build`,
+`EFS_SAN_RUN_JOBS=1`, `EFS_TEST_HARNESS_CACHE=` and a distinct log directory.
+Preserve every `entries-*` namespace. The original 3600-second entry timeout
+remains; do not change lists or instrumentation for a comparison.
+
+Run the [focused benchmark](../../scripts/evidence/test-efficiency/measure_harness.py)
+from F3a or a delivery checkout with the same relevant inputs:
+`python3 scripts/evidence/test-efficiency/measure_harness.py <native|asan|tsan>
+--repeat 3 --jobs 1`; native also has an eight-worker comparison. Inspect `--list`
+first. The original ordering is reproducible with:
 
 ```text
 native --case-order nomem,fetch,fail,retry,fetch_retired,drain,mixed,retired,ok,noreply,rdma,halted,race,deadline,dial_cut,ticket_halted,dial_answered_silent,two,ticket_slow,slow,dial_answered,dial_deadline,dial_marked,dial_silent,dial_thread,dial_late,drop_one,dial_counted,dial_refused,gating,ticket_src
@@ -267,51 +221,56 @@ asan --case-order ok,fail,retired,drain,nomem,fetch,fetch_retired
 tsan --case-order ok,fail,retired,drain,nomem,fetch,fetch_retired,halted,slow,two,noreply,deadline,race,ticket_halted,ticket_slow,rdma,gating,ticket_src
 ```
 
-A Linux validation of the exact committed script passed one pair per mode
-against unchanged F2 sources, including all 31/7/18 scenarios and compile counts
-30→3, 7→1 and 17→3. Its first external launcher placed the script too shallow for
-its repo-relative path and failed before any trial; that original startup is
-retained separately. These validation pairs do not replace the repeated F1 data.
-
-The script was added after F2 solely to reproduce measurements; it is not a
-runtime gate or a source change covered by the F2 gate result. Its extracted
-arguments and multiplicity match the measured catalogue exactly. Record source,
-compiler, host and workload observations with its JSON output. It keeps scenarios
-independent, detects sanitizer reports and includes every build probe in elapsed
-and CPU time. The actual suite continues to enforce its original per-row budgets.
-
-For each sanitizer mode, run `EFS_SAN_JOBS=16 EFS_SAN_LOGDIR=<default-output>
-bash tests/sanitizer_check.sh <asan|tsan>`. After it passes, verify the source and
-instrumented binary hashes and run `EFS_SAN_BUILD=<default-output>/build
-EFS_SAN_RUN_JOBS=1 EFS_TEST_HARNESS_CACHE= EFS_SAN_LOGDIR=<control-output>
-bash tests/sanitizer_check.sh <asan|tsan>` on the same idle host. Preserve all entry
-outputs and reports and confirm 113/100 unique named passes. No timeout override
-is needed; the existing per-entry 3600-second wrapper remains.
+The portable script was added as ba1e319a7 (original 4feb05336) after F2. It is
+absent at the F2 ref itself. Its separate Linux validation used the exact script
+bound to F2 ROOT, passing one pair per mode with 31/7/18 scenarios and compile
+counts 30→3, 7→1 and 17→3. Those smoke pairs do not replace repeated timings.
 
 The hardware command is `python3 scripts/qualify.py run --loopback 3 --candidate
 <source> --rdma-dev mlx5_2 --rdma-ip <host-ip> --port-base 24740
 --private-port-base 24700 --gates identity,append-failover,k14-torn-read,gc-reclamation,ao-readdir
 --out <evidence>/qualify --work <private-work> --keep-work`. Require wrapper exit 0,
-start/end identity, positive RDMA payload counters and zero post-setup TCP payload
-or transport violations. The final hardware host is fcstor008, address
-172.16.223.62. Full native uses fcstor005; ASan fcstor006; TSan fcstor007;
-live modes fcstor008 after the hardware run. These are single-host private clusters, not WAN proof.
+all four case passes and both identity stages with the transport counters above.
 
-Raw text, per-command/source/build identities, original failures, timing samples,
-review controls and checksummed collection manifests are retained outside Git at
-`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/test-efficiency-round2-20261130/`
-for the sealed gate archives. Focused measurement output is also retained at
+The targeted latest-source commands are `python3 tests/test_k205_prepare_stopped.py`
+and `python3 tests/test_k205_utimens_stopped.py`, with the optional K205 settings
+unset. Enforce their original 20/15-second budgets and ordinary 900-second
+command execution bound; an overrun is a failure, not an increased allowance.
+
+Sealed gate text, source/build manifests, original failures, control data and
+verified source bundles live outside Git at
+`/Users/mike/Documents/Codex/2026-11-25/efs-stage3-review-20261125/outputs/test-efficiency-round2-20261130/`.
+Focused raw output is also retained under
 `/home/erbmi1/efs-artifacts/test-efficiency-round2-20261130/` on ORCD shared home.
-Final archive hashes, reviewed delivery identity and cleanup receipt: PENDING.
-After sealing evidence and merging, remove task-owned stores, generated payloads,
-build/dependency copies and scratch checkouts; preserve the text evidence and
-source bundles and record exclusions/deletions in PRUNED.txt.
+Archive SHA-256 values:
+
+| Archive | SHA-256 |
+| --- | --- |
+| `f3a-native.tar.gz` | `5d58af09e07a2aa0316fe414c3bdf657aa90e7fb0ff513bc043d22f163790437` |
+| `f3-asan.tar.gz` | `6a1e975cb97db5c5104df67029a56b1e99949d055e58de1474857ce6c88186c1` |
+| `f3-tsan.tar.gz` | `f78da1ff89e910efa16be098a3a82f8cc86a24a5f2c0da5314eb1ae4fd363c0b` |
+| `f3a-live.tar.gz` | `7c2196b1b2aa1a07307b42fafa8123a2c401a7cbe97fce8e3ad3d56db101139f` |
+| `f3a-rdma.tar.gz` | `656d2ce94460e1722fe7520523c75fa1a70a7f5715e049a41b62dd548726e1a0` |
+| `f3a-harness-focused.tar.gz` | `36b749e4cf4349230c065ddc44496e573b267ae6e816b0a4561ae05bfa5c12f2` |
+| `k205-latest-native.tar.gz` | `ca493c1bf3020947e8b9a5f5919c9b06413ee8a250c289a400f64526d4089a5d` |
+
+Cleanup is scheduled after the reviewed merge. Preserve these sealed text
+archives, failures, manifests and source bundles; remove task-owned stores,
+generated payloads, dependency/build copies, transfer archives and private
+checkouts only after their source/ownership and inactive-process/mount checks.
+The external `cleanup-plan.json` names the exact paths; `PRUNED.txt` and cleanup
+receipts will record actual deletions. Shared dependencies and other sessions'
+work are excluded.
 
 ## Remaining scope
 
-This work closes only the stated test-efficiency qualification when its final
-gates pass. It does not close Stage 3 G/H P1/A/B, Stage 1 alpha, candidate rehearsal
-cells, Windows gaps/K217 or other release-wide open gates. The
-[previous qualification](test-gates-20261130.md) retains its exact-source verdict,
-original failures and broader limitations. No backward-compatibility claim or
-additional compatibility gate is introduced.
+This is scoped test-efficiency qualification, not whole-release acceptance.
+Stage 3 G/H P1/A/B, Stage 1 alpha, candidate rehearsal cells, Windows gaps/K217
+and the current K219/K221/K222 dispositions remain with their owners. The
+[previous qualification](test-gates-20261130.md) retains its own tested source,
+failures and open gates. New optional K205 investigation modes are not claimed.
+
+The current graph has 29,570 nodes and 120,146 edges, with 4,475 unresolved calls;
+protocol.h still has a partial parser region and only 4 of 26 paraphrases reach
+the intended owner. All eight known-owner checks and 15 graph tests passed.
+These limitations remain visible; graph edges are navigation, not runtime proof.
