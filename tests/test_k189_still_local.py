@@ -259,7 +259,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k189a-') as t:
     body = functions(text)['host_commit_aborted'] + '\n' + functions(text)['host_aborted_busy']
     for tag, old, new in (('any-record', 'decision == EFS_TXN_ABORT', '1'),
                           ('no-read-index', 'host_read_index(h, efs_raft_shard_group(coord), hint)', '(hint ? EFS_OK : 0)'),
-                          ('reclaimed-stays', 'rc == EFS_ERR_STALE ||', ''),
+                          ('reclaimed-stays', 'rc == EFS_ERR_STALE ? 2 : ', ''),
                           ('failed-read-stays', '!= EFS_OK || aborted', '== EFS_OK && aborted'),
                           ('never-busy', 'rc = EFS_ERR_BUSY;', '(void)0;'),
                           ('any-answer', 'rc == EFS_ERR_PROTO &&', 'rc != EFS_OK &&')):

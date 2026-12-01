@@ -53,6 +53,28 @@ Name calls and the code they share: `rename`, `link`, `unlink`, `rmdir` and `mkd
 `host_aborted_busy` right after the commit. A create in a directory that is not spread over the groups is one log entry
 and has no commit to refuse.
 
+### A reclaimed record, and the publication path
+
+A reclaimed record reads as "verdict unknown" (`dec_lookup`, `txn.c`). A `DECIDE COMMIT` answers `PROTO` only over
+another recorded verdict, so the name calls, appends and `utimens()` need the reclaimed row above only if the `PROTO`
+came from the `RESOLVE` after a successful `DECIDE`. Then it is safe because no `COMMIT` is reclaimed within one call:
+`RETIRE` follows only after every participant's `RESOLVE` answered success, and reclaim needs the 60 s retention
+(`EFS_TXN_DECISION_RETAIN_NS`) after that `RETIRE`, longer than any call deadline. A shorter retention, a `RETIRE`
+before all `RESOLVE`s, or member clocks apart by about the retention (the `RETIRE` entry carries its proposer's clock)
+would break this.
+
+A publication (`fsync()`, `close()`) must not rest on that: answering "aborted" makes the mount publish the bytes again
+under a new id ([K211](../k/K211.md)). `host_pub_unit_commit` now answers it for a `PROTO` commit only when the read
+behind one ReadIndex succeeds **and** shows a recorded `ABORT`. A failed ReadIndex or a reclaimed record takes the older
+path (`STALE`: the set is published unit by unit). The read runs only for the first set of a whole REPORT, after the
+REPORT's log hold is released, with no host lock held. Before this change the merged tree answered "aborted" in both
+unknown cases.
+
+## Errno
+
+No name call has a new errno. Where a refused commit persists to the call's deadline, the call now ends `EBUSY` where it
+ended `EIO` ([P13](../../using/alpha-1.0-posix.md) covers `EBUSY` at a deadline).
+
 ## Evidence
 
 Tree: `9cea66acf` (devel plus waves 191 to 193) and the fix commit's `src/`; the K148 tree adds `src/` and `tests/` of
@@ -119,6 +141,12 @@ fails it: receipt not asked (all four rows), either once check removed (all four
 reclaimed rows). `fcstor011`, gcc 11.5.0: test PASS in 0.03 s, no warning in the file; the whole
 `scripts/evidence/k205/mutants_utimens.py` list, with the new `receipt-unprobed` entry, killed.
 
+Unit, publication (`tests/test_k32_entry_count.py`, on the merged tree with devel wave 195): recorded `ABORT`:
+"aborted", one ReadIndex; failed ReadIndex and reclaimed record: not "aborted"; a REPORT with a record outside the sets:
+no ReadIndex. `utimens()` through the real `host_regular_mtime` and `host_mtime_decide`
+(`test_mtime_prepare_batch.py`): call 1 meets a recorded or reclaimed `ABORT`, call 2 commits other times, the rerun
+applies call 1 after call 2.
+
 ## Reproduce
 
 `scripts/evidence/k189/split.sh` runs the driver's cases, `scripts/evidence/k189/checks.sh` the host checks, and
@@ -135,6 +163,7 @@ sh $RUNDIR/in/checks.sh $RUNDIR fix
 # in a built tree: the utimens case and its mutants
 make tests/test_mtime_barrier && ./tests/test_mtime_barrier
 make libefs.a && python3 scripts/evidence/k205/mutants_utimens.py .
+python3 scripts/evidence/k189/report_mutants.py .
 ```
 
 Each run builds and removes its own cluster under `TMPDIR`; delete `RUNDIR` afterwards. Logs of these runs are on

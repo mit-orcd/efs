@@ -21114,8 +21114,14 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
 }
 
 /* After a COMMIT answered PROTO: is the transaction decided against it? The DECIDE may have been forwarded and this
- * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned. *aborted:
- * ABORT is recorded, or the record is reclaimed (STALE: the id can never be decided again). */
+ * replica may lag the coordinator's group, so the record is read behind a ReadIndex; a failed one is returned.
+ * *aborted: 1 = ABORT is recorded; 2 = the record is reclaimed (STALE: the id can never be decided again); else 0.
+ * Reclaimed means "verdict unknown" (dec_lookup, txn.c). A DECIDE answers PROTO only over another recorded verdict, so
+ * the callers that take 2 as aborted need this only for a PROTO from the RESOLVE after it: a COMMIT is not reclaimed
+ * within one call, because RETIRE follows every participant's OK RESOLVE and reclaim needs
+ * EFS_TXN_DECISION_RETAIN_NS (60 s, past any call deadline) after the RETIRE. A shorter retention, a RETIRE before all
+ * RESOLVEs, or member clocks apart by about the retention (a RETIRE entry carries its proposer's clock) breaks that.
+ * A caller that must not repeat a write on an unknown verdict takes 1 only. */
 static int host_commit_aborted(struct efs_raft_host *h, const struct efs_txid *t, uint32_t coord, int *hint,
                                int *aborted)
 {
@@ -21125,7 +21131,7 @@ static int host_commit_aborted(struct efs_raft_host *h, const struct efs_txid *t
     if (rc != EFS_OK)
         return rc;
     rc = efs_txn_decision_get(h->kv, coord, t, &decision);
-    *aborted = rc == EFS_ERR_STALE || (rc == EFS_OK && decision == EFS_TXN_ABORT);
+    *aborted = rc == EFS_ERR_STALE ? 2 : rc == EFS_OK && decision == EFS_TXN_ABORT;
     return EFS_OK;
 }
 
@@ -28341,7 +28347,11 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         /* Decided ABORT before this attempt (recovery of an earlier attempt
          * of this publication id) or unknown: settle what this attempt
          * re-staged, and let the client rebuild a new publication. */
-        again = again && rc == EFS_ERR_PROTO && host_aborted_busy(h, &t, ish, rc) == EFS_ERR_BUSY;
+        /* K189: a new id only for an ABORT read behind a ReadIndex (the one wait this adds; no lock or log hold is
+         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice. */
+        int aborted = 0, at = -1;
+        again = again && rc == EFS_ERR_PROTO &&
+                host_commit_aborted(h, &t, ish, &at, &aborted) == EFS_OK && aborted == 1;
         __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
         (void)host_pub_unit_abort(h, &t, &parts, ish, hint);
         return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;

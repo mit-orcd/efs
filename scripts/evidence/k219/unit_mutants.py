@@ -9,7 +9,7 @@ import shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path.cwd()
-VERDICT = '*aborted = rc == EFS_ERR_STALE || (rc == EFS_OK && decision == EFS_TXN_ABORT);'
+VERDICT = '*aborted = rc == EFS_ERR_STALE ? 2 : rc == EFS_OK && decision == EFS_TXN_ABORT;'
 RETIRE = ('rc=efs_meta_retire_append_barriers(h->kv,ino,&q->id,&t,&host_retire_ops,&ctx);\n'
           '        if(rc!=EFS_OK)return ')
 PRUNE = 'rc=host_append_prune_batched(h,ino,&t,hint,&removed);\n        if(rc!=EFS_OK)return '

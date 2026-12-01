@@ -22,7 +22,9 @@ host_regular_mtime case, which calls the real function with a stubbed executor t
 K205: a regular-file utimens prepares "once" images (kinds 14 and 15), its txid is drawn until the coordinator is the
 inode shard (BUSY after 4096 tries), and a COMMIT answered PROTO with ABORT recorded or the record reclaimed (read
 behind a ReadIndex) drops the intents and answers STALE; a failed ReadIndex answers BUSY. Any other answer, no record,
-or a transaction that is not "once" resolves nothing."""
+or a transaction that is not "once" resolves nothing.
+
+K189: a call whose COMMIT met the ABORT is run again after a later call committed: it applies after that call."""
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 import csrc
@@ -65,7 +67,9 @@ rstubs=r'''typedef uint64_t efs_ino_t;
 struct efs_opid_req {int x;};
 struct efs_kv {int x;};
 struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
-struct efs_meta_mtime_plan {struct efs_txn_parts parts;};
+struct efs_meta_mtime_plan {struct efs_txn_parts parts;uint64_t mtime,saw;};
+/* K189 model of one file for the rerun case: the time on it and what each attempt's capture saw. */
+static int model;static uint64_t file_mtime,saw_mtime[2];
 typedef int (*efs_txn_coord_fn)(void);
 static int host_txn_coord(void){return 0;}
 static int exec_rc,exec_calls,capture_rc,read_rc;
@@ -77,10 +81,20 @@ static uint32_t efs_kv_inode_shard(efs_ino_t ino){(void)ino;return INODE_SHARD;}
 static int once_seen,txid_tries;
 static void note_once(void *ctx);
 static int efs_meta_capture_mtime(struct efs_kv *kv,efs_ino_t ino,uint64_t now,uint32_t mask,uint64_t mtime,uint64_t atime,efs_txn_coord_fn coord,void *ctx,struct efs_meta_mtime_plan *out){
- (void)kv;(void)ino;(void)now;(void)mask;(void)mtime;(void)atime;(void)coord;(void)ctx;(void)out;return capture_rc;}
+ (void)kv;(void)ino;(void)now;(void)mask;(void)atime;(void)coord;(void)ctx;out->mtime=mtime;out->saw=file_mtime;out->parts.n=2;return capture_rc;}
 static int efs_meta_execute_mtime_identified(struct efs_kv *kv,const struct efs_meta_mtime_plan *plan,const struct efs_opid_req *id,const struct efs_txid *t,const struct efs_meta_mtime_ops *ops,void *ctx){
- (void)kv;(void)id;(void)ops;exec_calls++;note_once(ctx);
- assert(efs_txn_coordinator(t,&plan->parts)==INODE_SHARD);txid_tries=t->bytes[8]|t->bytes[9]<<8;return exec_rc;}
+ (void)kv;(void)id;exec_calls++;note_once(ctx);
+ assert(efs_txn_coordinator(t,&plan->parts)==INODE_SHARD);txid_tries=t->bytes[8]|t->bytes[9]<<8;
+ if(model){ /* the real host ops: the first COMMIT meets a recorded ABORT, and call 2 commits 222 before the rerun */
+  struct efs_meta_mtime_image im={.klen=4,.expected_len=1,.new_len=1};im.key[2]=1;
+  assert(exec_calls<=2&&!ops->prepare(ctx,t,&plan->parts,&im));saw_mtime[exec_calls-1]=plan->saw;
+  decide_error=exec_calls==1?EFS_ERR_PROTO:0;
+  int rc=ops->decide(ctx,t,&plan->parts,EFS_TXN_COMMIT);
+  if(exec_calls==1)file_mtime=222;
+  if(!rc)file_mtime=plan->mtime;
+  return rc;
+ }
+ return exec_rc;}
 '''
 code=r'''
 #include <stdint.h>
@@ -336,6 +350,16 @@ int main(void) {
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK&&exec_calls==1&&once_seen==1&&txid_tries==300);
   coord_at=4096;exec_calls=0;
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&!exec_calls);
+  /* K189: call 1 (mtime 111) loses to recovery's ABORT, call 2 commits 222, the server runs call 1 again: it had not
+   * returned, so it applies after call 2 and its time stands. Verdict recorded, then reclaimed. */
+  for(int gone=0;gone<2;gone++){
+   reset(&c);coord_at=0;read_rc=capture_rc=0;recorded_rc=gone?EFS_ERR_STALE:EFS_OK;
+   model=1;exec_calls=0;file_mtime=500;u.mtime=111;
+   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK&&exec_calls==2);
+   assert(saw_mtime[0]==500&&saw_mtime[1]==222&&file_mtime==111);
+   assert(decisions==2&&resolutions==1&&last_resolve==EFS_TXN_ABORT);
+  }
+  model=0;
  }
  puts("utimens PREPARE batch: same commands as one-per-image, one entry and one wait per group, owner row is a guard inside the batch, STALE in a batch ends in a durable ABORT, ABORT proposes nothing PASS");
  return 0;
