@@ -252,6 +252,13 @@ int efs_txn_opid_busy(struct efs_kv *, const uint8_t *, uint32_t, uint64_t seq);
 int efs_txn_dseq_observe(struct efs_kv *kv, const uint8_t *key, uint32_t klen,
                          uint64_t *seq);
 
+/* Is `kind` a PREPARE kind efs_txn_apply_prepare has a case for? Any other stops the group at apply (W127), so the
+ * proposal gate refuses it before the log. */
+static inline int efs_txn_kind_known(int kind)
+{
+    return kind >= EFS_TXN_EXCL && kind <= EFS_TXN_GUARD_VALUE_ONCE;
+}
+
 /* Wire encoders for the reduce PREPARE payloads (big-endian; the sizes are
  * EFS_TXN_*_WIRE) and the shared decoder both the server and the simulator
  * apply through, so the format lives in one place. `pay`/`plen` is the
