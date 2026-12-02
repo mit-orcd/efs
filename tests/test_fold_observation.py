@@ -26,6 +26,7 @@ start = write.index("struct dcache_ent {")
 entry = write[start:write.index("\n};", start) + 3]
 source = r'''
 #include "client_internal.h"
+#define unit_wake() ((void)0) /* K237: the PUT landing wakes a held unit (write.c) */
 #include "efs/put_ticket.h"
 #include "efs/erasure.h"
 #include "efs/placement.h"
