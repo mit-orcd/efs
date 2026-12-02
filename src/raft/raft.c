@@ -2051,7 +2051,8 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
      * inflight set held the resend until the next heartbeat (apply sat
      * one index behind for 50 ms; the wire ACK was ~10 us). */
     r->ae_inflight[in->from] = 0;
-    r->peer_starved_until[in->from] = in->starved ? r->ticks + 2u * (uint64_t)r->heartbeat_ticks : 0;
+    if (in->starved) /* a rejection that predates the flag says nothing: only a success reply clears the mark */
+        r->peer_starved_until[in->from] = r->ticks + 2u * (uint64_t)r->heartbeat_ticks;
     if (in->busy) {
         /* K22/W23: the follower is at its unapplied bound and appended
          * nothing. Resend from its proven prefix after it drains; until
