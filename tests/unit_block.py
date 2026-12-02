@@ -11,5 +11,5 @@ def gate(s):
     r = s.index('/* A unit the REPORT carries whole. */')
     rows = s[r:s.index('static int report_units_shape(', r)]
     a = s.index('/* While up, unit_begin refuses')
-    end = 'static __thread struct unit_gate *t_unit_gate;\n'
+    end = 'static __thread __attribute__((unused)) int t_shape_capped; /* K190 piece C: the last shape held a whole file for the cap */\n'
     return rows + s[a:s.index(end, a) + len(end)]

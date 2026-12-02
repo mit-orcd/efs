@@ -404,6 +404,9 @@ static __thread uint64_t t_gate_seen;
 /* The gate of the per-file REPORT this thread runs: unless cut, shape lifts it
  * as soon as it finds every unit of that file whole. */
 static __thread struct unit_gate *t_unit_gate;
+/* K190 piece C: records the thread's last report_dirty_ino_run applied; 0 after a run that published nothing. */
+static __thread __attribute__((unused)) uint32_t t_run_progress;
+static __thread __attribute__((unused)) int t_shape_capped; /* K190 piece C: the last shape held a whole file for the cap */
 
 /* A pulled span-only row has no local PUT identity. Retain its report mark
  * only when local cache ownership proves there are bytes still to publish. */
@@ -1035,6 +1038,7 @@ struct pub_slot {
     uint64_t *keys;      /* whole-set REPORT: alias of ds->ino_keys */
     uint64_t mask;
     uint64_t pressure_records, since_ms;
+    uint64_t files; /* whole-set REPORT: the files in its snapshot (K190 piece C: the unmount counts what is not stored) */
 };
 /* On the stack of a caller waiting for an inode's publication. */
 struct pub_queued {
@@ -2735,6 +2739,49 @@ static size_t report_size_hash(efs_ino_t ino)
 }
 
 #if EFS_FAULTS /* tests/faults/fullwait-client */
+/* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n> [<slow>]": the first background whole-set REPORT with something to
+ * carry keeps its slot and snapshot for ms, then fails and re-marks everything; the first n synchronous ones after it
+ * that have something to carry fail at once (n of 1000 or more: background ones too, and without end). It makes a REPORT hold the dirty files across the unmount's first REPORT.
+ * slow: every synchronous whole-set REPORT with records takes slow ms for each before it is sent, as on a slow store. */
+static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms, unsigned *slow_ms)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static int read, held;
+    static unsigned ms, fail_sync, slow;
+    const char *path = getenv("EFS_FAULT_REPORT_HOLD");
+    int fail = 0;
+    unsigned hold = 0;
+    *hold_ms = *slow_ms = 0;
+    if (!path || only_ino || !files)
+        return 0;
+    pthread_mutex_lock(&mu);
+    if (!read) {
+        FILE *f = fopen(path, "r");
+        int got = f ? fscanf(f, "%u %u %u", &ms, &fail_sync, &slow) : 0;
+        read = 1;
+        if (got < 2)
+            ms = fail_sync = 0;
+        if (got < 3)
+            slow = 0;
+        if (f)
+            fclose(f);
+    }
+    if (!sync && ms && !held) {
+        held = 1;
+        hold = ms;
+        fail = 1;
+    } else if (held && fail_sync && (sync || fail_sync >= 1000)) {
+        fail_sync--;
+        fail = 1;
+    }
+    pthread_mutex_unlock(&mu);
+    *hold_ms = hold;
+    *slow_ms = sync ? slow : 0;
+    return fail;
+}
+#endif
+
+#if EFS_FAULTS /* tests/faults/fullwait-client */
 /* K201: the record of the chunk whose index $EFS_FAULT_GIVE_UP holds is given up as report-stuck gives one up. The file
  * is removed when that happens. */
 static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn)
@@ -3008,6 +3055,7 @@ static int report_fault_withhold(efs_ino_t ino, uint32_t ci)
 }
 #endif
 
+
 /* WITHHOLD omits the selected record BEFORE RPC serialization. Successful
  * transmitted records are reconciled through the normal authoritative
  * repull; the local batch remains incomplete while an omitted record exists. */
@@ -3089,6 +3137,19 @@ static void report_snapshot_unlock(efs_ino_t ino)
     efs_client_unlock_dir(ino);
     pthread_mutex_unlock(&g_client.lock);
 }
+
+#if EFS_FAULTS /* tests/faults/fullwait-client */
+/* The hold of report_fault_hold, with the table lock given up while it lasts. */
+static void report_fault_hold_wait(efs_ino_t ino, uint64_t ms, uint64_t files, const char *what)
+{
+    report_snapshot_unlock(ino);
+    if (ms) {
+        fprintf(stderr, "fault-report-%s ms=%llu files=%llu\n", what, (unsigned long long)ms, (unsigned long long)files);
+        usleep((useconds_t)(ms * 1000u));
+    }
+    report_snapshot_lock(ino);
+}
+#endif
 
 /* K224: one table read inside a snapshot; only_ino 0 is the whole set, which does not hold idx_mu by itself. */
 static int report_get_chunk(efs_ino_t only_ino, efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce)
@@ -3268,6 +3329,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                struct efs_wait *applied)
 {
     *resolved_stale = 0;
+    t_run_progress = 0;
+    t_shape_capped = 0;
     t_report_unsized = 0;
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
@@ -3313,6 +3376,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     pthread_mutex_lock(&g_client.dirty_mu);
     dirty_snap_save_locked(&ds, only_ino);
     pub_slots[pub].pressure_records = ds.ino_count + 2 * ds.chunk_count;
+    pub_slots[pub].files = only_ino ? 0 : ds.ino_count;
     pub_slots[pub].since_ms = ds.since_ms;
     /* Keep these inodes reading as dirty until the owner has the size. */
     if (!only_ino) {
@@ -3366,7 +3430,17 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         irecs = calloc(ds.ino_count + extra_cap, sizeof(*irecs) + sizeof(*icap));
     if (irecs)
         icap = (uint64_t *)(irecs + ds.ino_count + extra_cap);
-    if ((ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
+    int fault_fail = 0; /* EFS_FAULTS: the hold below fails the REPORT through the allocation-failure exit */
+#if EFS_FAULTS
+    unsigned fault_hold_ms, fault_slow_ms;
+    if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms, &fault_slow_ms)) {
+        fault_fail = 1;
+        report_fault_hold_wait(only_ino, fault_hold_ms, ds.ino_count, "hold");
+    } else if (fault_slow_ms) {
+        report_fault_hold_wait(only_ino, (uint64_t)fault_slow_ms * (ds.ino_count + ds.chunk_count), ds.ino_count, "slow");
+    }
+#endif
+    if (fault_fail || (ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
         free(crecs);
         free(cseq);
         free(irecs);
@@ -3900,6 +3974,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         nuheld = report_units_remark(uheld, nuheld);
         if (cn)
             report_applied(applied);
+        t_run_progress = cn;
         if (nuheld)
             rc = EFS_ERR_AGAIN;
     }
@@ -3915,6 +3990,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
          * for their writer, whose end asks. */
+        /* The cap held whole files back: nothing else asks for their REPORT until a later kick. A sync caller
+         * (fsync, close, unmount) runs the next round itself. */
+        if (rc == EFS_ERR_AGAIN && !sync && t_shape_capped)
+            meta_flush_enqueue_in(0, 10);
         if (rc == EFS_OK) {
             report_drain_again(10);
             report_ask_failed();
@@ -3970,7 +4049,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
      * K171: a held unit follows a REPORT that applied. Waiting for it and
      * flushing it is the caller's own work, under the caller's deadline, and
      * the REPORT after it is a new publication with a new 8 s and allowance,
-     * both inside that deadline. A caller without one has only the first 8 s.
+     * both inside that deadline. A caller without one has only the first 8 s, except a whole-mount
+     * REPORT, which gets 8 s for each (K190 piece C).
      * In a wait scope the new publication has a new wait, and a recovery
      * shares the old one: it renews only by records its replay found applied. */
     for (unsigned round = 0; sync &&
@@ -3990,6 +4070,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             (applied && resolved_stale && own_wait_expired(applied)))
             break;
         if (rc == EFS_ERR_AGAIN) {
+            if (!outer && !only_ino && !applied && !t_run_progress)
+                break; /* K190 piece C (D64): a whole-mount round that applied nothing ends the attempt, as devel does */
             stage = "held-unit-wait";
             /* New writes of the file wait until its units are whole, or a
              * stream of them keeps this REPORT for ever. A caller without a
@@ -4011,12 +4093,15 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
             if (rc == EFS_OK && applied) {
                 efs_wait_end(applied, NULL);
                 applied->since_ms = 0; /* the next run begins its own */
-            } else if (rc == EFS_OK && outer) {
+            } else if (rc == EFS_OK && (outer || !only_ino)) {
+                /* K190 piece C: a whole-mount REPORT without a deadline (the unmount drain) gets 8 s for each REPORT
+                 * too, after a round that applied records; its first deadline otherwise ends the later REPORTs of a
+                 * drain the 768-record cap splits. */
                 uint64_t deadline = report_clock_ms() + 8000;
                 completion_deadline = deadline + efs_client_rpc_resolve_budget_ms();
-                if (outer < completion_deadline)
+                if (outer && outer < completion_deadline)
                     completion_deadline = outer;
-                efs_client_rpc_set_deadline_ms(deadline < outer ? deadline : outer);
+                efs_client_rpc_set_deadline_ms(outer && outer < deadline ? outer : deadline);
             }
         } else {
             rc = EFS_OK;
@@ -4050,6 +4135,67 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     return rc;
 }
 
+
+/* K190 piece C: the unmount drain. Files not stored: marked dirty, or in the snapshot of a REPORT in flight. dirty_mu held. */
+static uint64_t report_unstored_locked(int *inflight)
+{
+    uint64_t n = g_idirty_n;
+    *inflight = 0;
+    for (int i = 0; i < PUB_SLOTS; i++)
+        if (pub_slots[i].used) {
+            *inflight = 1;
+            n += pub_slots[i].files;
+        }
+    return n;
+}
+
+/* After a REPORT of the unmount drain: EFS_OK when nothing is dirty and no REPORT is in flight (and the attempt did
+ * not fail); EFS_ERR_AGAIN when the caller should run the next REPORT, now if no other is in flight, otherwise after the
+ * last one leaves (a slot release wakes pub_cv); EFS_ERR_BUSY when the files not stored, or data_left chunks not put,
+ * have not gone down for budget_ms, with the count in st->files. A REPORT that fails and re-marks is not progress.
+ * A failed attempt waits retry_ms for an event before the next, so a fast refusal does not spin. */
+int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int failed, uint64_t budget_ms,
+                          uint64_t retry_ms)
+{
+    struct efs_wait w;
+    int rc = EFS_ERR_AGAIN, once = 0;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    w.cv_gen = pub_cv.gen; /* a release before this call is in the table below; a fresh wait would take it as a wake and spin */
+    for (;;) {
+        int inflight;
+        uint64_t now = efs_wait_now_ms(), files = report_unstored_locked(&inflight);
+        if (!st->started) {
+            st->started = 1;
+            st->last_ms = now;
+            st->min_files = files;
+            st->min_data = data_left;
+        }
+        if (files < st->min_files || data_left < st->min_data) {
+            st->min_files = files < st->min_files ? files : st->min_files;
+            st->min_data = data_left < st->min_data ? data_left : st->min_data;
+            st->last_ms = now;
+        }
+        st->files = files;
+        if (!inflight && !g_idirty_n && !g_client.meta_dirty && !failed) {
+            rc = EFS_OK;
+            break;
+        }
+        if (now - st->last_ms >= budget_ms) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        if (!inflight && (!failed || once))
+            break; /* nothing else will move it: the caller runs the next REPORT */
+        uint64_t wake = inflight ? st->last_ms + budget_ms : now + retry_ms;
+        once = !inflight;
+        if (efs_wait_cond(&w, &pub_cv, &g_client.dirty_mu, NULL, wake) != EFS_OK)
+            break;
+    }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    efs_wait_end(&w, NULL);
+    return rc;
+}
 
 int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync)
 {
@@ -4228,6 +4374,19 @@ void efs_client_enable_meta_batch(uint32_t every_n_ops)
 }
 
 
+/* Files the shutdown's last whole-mount REPORT left unstored (K190 piece C); main.c prints the loss once, after it. */
+static uint64_t g_shutdown_unstored;
+static int g_shutdown_meta;
+uint64_t efs_client_shutdown_unstored(void)
+{
+    return g_shutdown_unstored;
+}
+/* The same REPORT left the metadata change flag set: some change was never published. */
+int efs_client_shutdown_meta_unstored(void)
+{
+    return g_shutdown_meta;
+}
+
 void efs_client_stop_meta_flush(void)
 {
     if (!g_client.meta_flush_started)
@@ -4244,10 +4403,21 @@ void efs_client_stop_meta_flush(void)
      * re-marked its inodes; nothing kicks the pool after this point, so
      * publish what is left once, synchronously. */
     pthread_mutex_lock(&g_client.dirty_mu);
-    int left = g_idirty_n > 0;
+    int left = g_idirty_n > 0 || g_client.meta_dirty;
     pthread_mutex_unlock(&g_client.dirty_mu);
-    if (left)
-        (void)efs_client_report_dirty_ino(0, 1);
+    if (left) {
+        /* In a wait scope, as the drain's attempts: it ends one no-progress budget after the last acknowledged record. */
+        struct efs_wait_scope scope;
+        int inflight;
+        efs_wait_scope_enter(&scope, 0);
+        int rc = efs_client_report_dirty_ino(0, 1);
+        efs_wait_scope_leave(&scope);
+        pthread_mutex_lock(&g_client.dirty_mu);
+        /* What the failed REPORT left, as it is: files in the table and a metadata flag; nothing of either is no loss. */
+        g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&inflight);
+        g_shutdown_meta = rc != EFS_OK && g_client.meta_dirty;
+        pthread_mutex_unlock(&g_client.dirty_mu);
+    }
     /* Retire what this mount settled; the rest stays for the collector. */
     efs_client_put_settle_stop();
 }
@@ -10204,11 +10374,17 @@ static int64_t unit_rec_find(const struct efs_chunk_rec *crecs, const uint32_t *
  * whole (appended to *held, for the caller to re-mark) and a later REPORT
  * carries it. Records outside units keep their order. *sent lists the
  * units carried. NOMEM leaves the REPORT untouched and fails it. */
+
 static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                               struct unit_sent **sent, uint32_t *nsent,
                               struct report_held **held, uint32_t *nheld)
 {
-    uint32_t cn = *pcn, *ord, *tag, nunits = 0, out = 0, i;
+    /* K190 piece C (K230): a REPORT carries the records of whole files up to this many, and the files after them wait
+     * for the next REPORT (a file always goes whole, the first even above it). A unit's sets are decided within 5 s of
+     * the REPORT's mint (K219): 768 records took 3.1 to 4.2 s on intel2, which costs 4 to 5 ms a record (fcstor009
+     * 0.6 ms); the send budget is 8 s. Unbounded, a drain of 1,024 or 1,300 files took 8 to 20 s in one REPORT. */
+    enum { REPORT_UNIT_RECORDS_MAX = 768 };
+    uint32_t cn = *pcn, *ord, *tag, nunits = 0, out = 0, i, nrecs = 0;
     struct efs_chunk_rec *rec_out = NULL;
     uint64_t *seq_out = NULL;
     int rc = EFS_OK;
@@ -10255,6 +10431,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
         struct unit_ino *u = unit_find(ino, 0);
         for (b = a + 1; b < cn && crecs[ord[b]].ino == ino; b++)
             ;
+        int counted = 0; /* this file's units are among the REPORT's */
         for (uint32_t k = 0; u && k < u->n && rc == EFS_OK; ) {
             struct unit_span *sp = &u->span[k];
             int whole = sp->writers == 0 && !sp->dead, any = 0;
@@ -10275,9 +10452,16 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
                 k++;
                 continue;
             }
+            if (whole && !counted && nrecs && nrecs + (b - a) > REPORT_UNIT_RECORDS_MAX) {
+                whole = 0;
+                t_shape_capped = 1;
+            }
             if (!whole && !sp->dead && t_unit_gate && ino == t_unit_gate->ino)
                 gate_held = 1;
             if (whole) {
+                if (!counted)
+                    nrecs += b - a;
+                counted = 1;
                 struct unit_sent *ns = realloc(*sent, (*nsent + 1) * sizeof(*ns));
                 if (!ns) {
                     rc = EFS_ERR_NOMEM;
