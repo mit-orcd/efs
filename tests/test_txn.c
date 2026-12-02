@@ -1366,6 +1366,15 @@ static void test_k218_reduce_on_window(void)
     efs_kv_mem_free(kv);
 }
 
+static void tid_on(struct efs_txid *t, uint8_t from, const struct efs_txn_parts *p, uint32_t shard)
+{
+    for (uint8_t n = from;; n++) {
+        tid(t, n);
+        if (efs_txn_coordinator(t, p) == shard)
+            return;
+    }
+}
+
 /* The late copies of a "once" receipt PREPARE (EFS_TXN_REDUCE_OPID_ONCE) through efs_txn_apply_prepare, on the
  * coordinator's own group: after COMMIT and after ABORT it is STALE and adds no entry; with no decision row it is
  * written with its entry and a DROP removes both; past 65 pending entries it is BUSY with nothing written. */
@@ -1379,8 +1388,10 @@ static void test_k218_once_late_copy(void)
     uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_OPID_WIRE];
     uint32_t kl = 0, shard;
 
-    tid(&t, 62); tid(&c, 63); tid(&a, 64); tid(&g, 65);
-    shard = efs_txn_coordinator(&t, &p);
+    shard = 1;
+    /* the once check reads the decision row only of a transaction coordinated on the key's own group */
+    tid_on(&t, 62, &p, shard); tid_on(&a, 80, &p, shard); tid_on(&g, 100, &p, shard);
+    (void)c;
     CHECK(kv != NULL && efs_session_establish(kv, shard, q.id.client_uuid, 1) == EFS_OK, "late copy kv");
     CHECK(efs_kv_key_opid(shard, q.id.client_uuid, 1, key, &kl) == EFS_OK, "late copy key");
     efs_txn_encode_opid(pay, &q, &rep);
@@ -1394,7 +1405,7 @@ static void test_k218_once_late_copy(void)
     q.id.seq = 2;
     efs_txn_encode_opid(pay, &q, &rep);
     CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, key, kl, pay, sizeof(pay)) == EFS_OK, "copy before ABORT");
-    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_ABORT) == EFS_OK, "abort");
+    CHECK(efs_txn_decide(kv, shard, &a, EFS_TXN_ABORT) == EFS_OK, "abort");
     CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_STALE &&
           pending_pairs(kv) == 1, "a copy after ABORT is stale and adds no entry");
     CHECK(efs_txn_resolve(kv, &a, shard, EFS_TXN_ABORT) == EFS_OK && pending_pairs(kv) == 0, "resolve abort");

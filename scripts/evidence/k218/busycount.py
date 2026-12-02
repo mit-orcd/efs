@@ -6,7 +6,8 @@ import re, sys
 p = sys.argv[1] + '/src/meta/txn.c'
 s = open(p).read()
 def tag(text, site):
-    return re.sub(r'return\s+EFS_ERR_BUSY;', 'do{fprintf(stderr,"K218-COUNT %s\\n");return EFS_ERR_BUSY;}while(0);' % site, text)
+    rep = 'do{fprintf(stderr,"K218-COUNT %s\\n");return EFS_ERR_BUSY;}while(0);' % site
+    return re.sub(r'return\s+EFS_ERR_BUSY;', lambda m: rep, text)
 for start, end, site in (('static int opid_pending(', '\n}\n', 'check'), ('int efs_txn_prepare_opid(', '\n}\n', 'prepare66')):
     i = s.index(start); j = s.index(end, i) + len(end)
     s = s[:i] + tag(s[i:j], site) + s[j:]
