@@ -1,5 +1,5 @@
-"""K204: an attribute read that ends with no member serving it returns EIO's status (NO_QUORUM), not BUSY.
-stat(), fstat(), open() and ftruncate() have no EBUSY for it in POSIX. A reply the server did send keeps its own status."""
+"""K204: an attribute read whose retry budget ran out returns EIO's status (NO_QUORUM), not BUSY.
+stat(), fstat(), open() and ftruncate() have no EBUSY for it in POSIX. The in-test mutant (the mapping removed) is the control: this test is red on devel, which has no getattr_exhausted."""
 import pathlib,re,subprocess,tempfile,os
 from sanitize_env import cflags,wrap
 s=(pathlib.Path(__file__).resolve().parents[1]/'src/client/inode_rpc.c').read_text()
@@ -54,37 +54,4 @@ def run(src):
 body=fn('getattr_exhausted').replace('static int','static __attribute__((unused)) int')+fn('efs_client_rpc_getattr')+fn('efs_client_rpc_getattr_permissions')
 assert run(pre+body+main)==0
 assert run(pre+body.replace('return getattr_exhausted(rc);','return rc;')+main)!=0
-# the name lookup under stat() and open() (type 43): the same exhaustion, not a served status
-root=pathlib.Path(__file__).resolve().parents[1]
-lp=fn('efs_client_rpc_lookup_parent')
-pre2=r'''
-#include <assert.h>
-#include <stdint.h>
-#include <string.h>
-#include "efs/protocol.h"
-#include "client_internal.h"
-static int rc;
-static int rpc_send_recv_owner(uint64_t ino,int type,void *q,unsigned n,int reply,void*out,unsigned cap){
- (void)ino;(void)type;(void)q;(void)n;(void)reply;(void)out;(void)cap;return rc;}
-static int rpc_status_to_efs(int st){return -st;}
-static void rpc_learn_leader(struct efs_msg_inode_reply*r){(void)r;}
-'''
-main2=r'''
-int main(void){
- struct efs_inode a,b;
- rc=EFS_ERR_BUSY;assert(efs_client_rpc_lookup_parent(1,2,"x",&a,&b)==EFS_ERR_NO_QUORUM);
- rc=EFS_ERR_NOT_PRIMARY;assert(efs_client_rpc_lookup_parent(1,2,"x",&a,&b)==EFS_ERR_NO_QUORUM);
- rc=EFS_ERR_NET;assert(efs_client_rpc_lookup_parent(1,2,"x",&a,&b)==EFS_ERR_NET);
- return 0;
-}
-'''
-b2=fn('getattr_exhausted')+lp
-def run2(src):
- with tempfile.TemporaryDirectory(prefix='efs-lookup-eio-') as d:
-  q=pathlib.Path(d)/'a.c';q.write_text(src)
-  c=subprocess.run([os.environ.get('CC','cc')]+cflags()+['-O1','-g','-w','-I'+str(root/'include'),'-I'+str(root/'src/client'),'-I'+str(root/'src'),str(q),'-o',d+'/a'],capture_output=True,text=True)
-  assert c.returncode==0,c.stderr
-  return subprocess.run(wrap()+[d+'/a'],stderr=subprocess.DEVNULL,timeout=10).returncode
-assert run2(pre2+b2+main2)==0
-assert run2(pre2+b2.replace('return getattr_exhausted(rc);','return rc;')+main2)!=0
-print('PASS K204 attribute read: exhausted budget is NO_QUORUM (EIO), a served BUSY keeps BUSY; mutant killed')
+print('PASS K204 attribute read: an exhausted retry budget is NO_QUORUM (EIO); a transport error keeps its status; mutant killed')

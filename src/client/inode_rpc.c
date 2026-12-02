@@ -1712,8 +1712,9 @@ int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_vict
     return EFS_OK;
 }
 
-/* K204: an attribute or name read that ran out of budget with no member serving it is not "busy": stat(), fstat(),
- * open(), ftruncate() and the lookup under them have no EBUSY for it in POSIX, the caller's errno is EIO (NO_QUORUM maps to it). */
+/* K204: an attribute read whose retry budget ran out is not "busy": stat(), fstat(), open() and ftruncate() have no EBUSY for it
+ * in POSIX, the caller's errno is EIO (NO_QUORUM maps to it). The name lookup keeps BUSY here: unlink(), rmdir() and rename() list
+ * EBUSY (K126: the victim kept moving), and only the FUSE lookup op maps it. */
 static int getattr_exhausted(int rc)
 {
     return rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY ? EFS_ERR_NO_QUORUM : rc;
@@ -1739,7 +1740,7 @@ int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
             parent_out->ino=parent;parent_out->mode=r.parent.mode;
             parent_out->uid=r.parent.uid;parent_out->gid=r.parent.gid;
         }
-        return getattr_exhausted(rc);
+        return rc;
     }
     if(r.parent_state==EFS_LOOKUP_PARENT_ABSENT) {
         if(r.parent.ino!=parent || r.rpc.status!=EFS_INODE_RPC_NOT_FOUND)

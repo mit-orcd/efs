@@ -23,7 +23,7 @@ static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *req,uint32
 }
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;learned++;}
 static void vic_note(const struct efs_inode*r){(void)r;notes++;}
-'''+fn(client,'static int rpc_status_to_efs(')+fn(client,'static int getattr_exhausted(')+fn(client,'int efs_client_rpc_lookup_parent(')+fn(client,'void efs_client_lookup_note(')+fn(client,'int efs_client_rpc_lookup(')+r'''
+'''+fn(client,'static int rpc_status_to_efs(')+fn(client,'int efs_client_rpc_lookup_parent(')+fn(client,'void efs_client_lookup_note(')+fn(client,'int efs_client_rpc_lookup(')+r'''
 struct efs_raft_host {int n;};
 static int peers, peer_failure, peer_calls, leader_notes;
 static int host_pick_peer(struct efs_raft_host*h,const uint8_t*g,int n,int skip){(void)h;(void)g;(void)n;return peers?skip==0?1:0:-1;}
@@ -41,7 +41,7 @@ int main(void){
  struct efs_inode p;valid();assert(!read_reply(&p)&&p.ino==7&&p.uid==123&&p.gid==456&&requests==1&&!notes&&learned==1);
  wire.parent.mode=S_IFDIR|0000;wire.rpc.status=EFS_INODE_RPC_NOT_FOUND;assert(read_reply(&p)==EFS_ERR_NOT_FOUND&&p.ino==7&&p.mode==(S_IFDIR|0000)&&!notes);
  wire.rpc.status=EFS_INODE_RPC_ERROR;assert(read_reply(&p)==EFS_ERR_IO&&p.ino==7);
- transport=EFS_ERR_BUSY;assert(read_reply(&p)==EFS_ERR_NO_QUORUM&&p.ino==7); /* exhausted after proof: K204, EIO not EBUSY */
+ transport=EFS_ERR_BUSY;assert(read_reply(&p)==EFS_ERR_BUSY&&p.ino==7); /* exhausted after proof */
  valid();wire.parent_state=EFS_LOOKUP_PARENT_NONE;wire.parent.ino=0;
  assert(read_reply(&p)==EFS_ERR_PROTO&&!p.ino);wire.rpc.status=EFS_INODE_RPC_NOT_FOUND;assert(read_reply(&p)==EFS_ERR_PROTO&&!p.ino);
  wire.rpc.status=EFS_INODE_RPC_ERROR;assert(read_reply(&p)==EFS_ERR_IO&&!p.ino);
