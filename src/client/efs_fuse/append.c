@@ -923,8 +923,9 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 if (rc != EFS_OK) break;
             }
             /* K191: no reservation goes out that this call cannot wait for:
-             * cut short it is abandoned, and an applied one becomes a hole in
-             * the file. A re-send too: a BUSY does not say whether an earlier
+             * cut short it is abandoned; the member takes back an applied tail
+             * reservation (row deleted, size not grown), and a hole is left only when a
+             * higher reservation is open or something is published past it. A re-send too: a BUSY does not say whether an earlier
              * copy applied, and the abandon claims one that did not. */
             end = efs_wait_until(&moving, efs_wait_record()); /* the waits above may have moved it */
             uint64_t at = stats_now_ms(), left = end > at ? end - at : 0;
