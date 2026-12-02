@@ -200,9 +200,14 @@ D53 (as on devel, not new): `F_UNLCK` or `F_SETLK` returning `EIO` after the dea
 call that fails with `EIO` leaves the lock state undefined to the caller; on-disk the late unlock removes the record. No row
 names the late `F_UNLCK`; the lead decides.
 
-Also: a request of an older number arriving after a newer overlapping record of the owner now writes the overlap with
-its own (lower) number (before: a merged record with the lower number too); a release between the two numbers frees the
-overlap while the newer request still holds it. Out of order delivery of one owner's two requests is the cause; not changed.
+Late older request (lead's ruling): T1's `F_SETLK` [50,150) numbered 3 is slow; a close releases up to 4; `F_SETLK` [0,100)
+numbered 5 applies first; then request 3 applies and would cut record 5 and write [50,150) with 3, which release 4 then
+frees although a request made after the close holds [50,100). The record a grant writes now takes the highest number among
+the request and the owner's overlapping records of any type, so [50,150) keeps 5. We chose to hold a few bytes too long
+([100,150), which release 4 should have freed, stays until the process's next close or exit) rather than lose a lock a
+later request holds. A different-type overlap (older downgrade or upgrade over a later record) takes the same rule: the
+later number stays, the type is the one applied last. Unit cases in `test_lock.c`; mutants in `scripts/evidence/k226/mutants.py`
+(the written record takes the request's number; the grant merges records of another number): both killed.
 
 Answers: the counter restart after a remount is safe because the stored key carries the mount's random uuid; the 17th
 waiter is refused with `ENOLCK` before a number is drawn.

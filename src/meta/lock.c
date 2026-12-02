@@ -348,6 +348,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     struct lock_piece pieces[LOCK_ITEMS];
     uint64_t ns, ne;
     int i, n, rc, exact = 0, over = 0, rem = 0;
+    uint64_t pseq;
 
     if (!kv || !req || req->ino == 0 ||
         (req->type != EFS_LOCK_SH && req->type != EFS_LOCK_EX))
@@ -367,9 +368,16 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     rc = load_domain(kv, req, &a);
     if (rc != EFS_OK)
         return lock_complete(kv,req,waiting,rc,NULL,0);
+    pseq = req->order.seq;
     ns = req->start;
     ne = req->end;
     for (i = 0; i < a.n; i++) {
+        /* The record written takes the highest number among the request and the owner's records it overlaps (of any
+         * type): a request applied late must not lower a lock a later request holds, or a release made between
+         * the two would free it. The cost is the other way (a few bytes held until the next close), never a lost lock. */
+        if (owner_eq(&req->owner, &a.recs[i].owner) && overlap(req->start, req->end, a.recs[i].start, a.recs[i].end) &&
+            a.recs[i].order.seq > pseq)
+            pseq = a.recs[i].order.seq;
         if (conflicts(req, &a.recs[i]))
             return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,waiting,EFS_ERR_AGAIN,NULL,0);
         if (owner_eq(&req->owner, &a.recs[i].owner) &&
@@ -400,7 +408,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
         if ((uint32_t)(a.n - dels + rem + 1 - over) > EFS_LOCK_CAP)
             return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
     }
-    if (lock_put(&it[n], &pieces[LOCK_ITEMS - 1], req, ns, ne, req->type, req->order.seq) != EFS_OK)
+    if (lock_put(&it[n], &pieces[LOCK_ITEMS - 1], req, ns, ne, req->type, pseq) != EFS_OK)
         return EFS_ERR_PROTO;
     n++;
     return lock_complete(kv,req,waiting,EFS_OK,it,(uint32_t)n);
