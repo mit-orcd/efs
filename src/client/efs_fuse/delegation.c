@@ -12,6 +12,7 @@ struct efs_file_delegation {
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
+    uint64_t grant;
     int exclusive, blocked, retain;
     pthread_mutex_t transition;
     struct efs_cv changed;
@@ -25,6 +26,20 @@ static pthread_t watcher;
 static int started, stopping;
 static unsigned live;
 static uint64_t sequence;
+
+static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
+{
+    uint64_t grant = 0;
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next) {
+        if (f->ino == ino && f->gen == gen) {
+            grant = f->grant;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return grant;
+}
 
 static int identity(struct efs_opid *id)
 {
@@ -77,6 +92,8 @@ static void file_put(struct efs_file_delegation *f)
 static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
 {
     pthread_mutex_lock(&mu);
+    if (!exclusive && !retain)
+        f->grant = 0;
     f->exclusive = exclusive;
     f->blocked = blocked;
     f->retain = retain;
@@ -147,6 +164,9 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         return answer(f, id, &v, closing);
     }
     if (v.phase == EFS_DELEG_EXCLUSIVE && v.owner) {
+        pthread_mutex_lock(&mu);
+        f->grant = v.grant;
+        pthread_mutex_unlock(&mu);
         set_mode(f, 1, 0, 1);
         return EFS_OK;
     }
@@ -208,7 +228,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     }
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
-    return rc;
+    return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
 }
 
 static void *callbacks(void *ignored)
@@ -265,6 +285,7 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     if (!f)
         return EFS_ERR_NOMEM;
     pthread_mutex_lock(&mu);
+    __atomic_store_n(&g_client.delegation_grant, file_grant, __ATOMIC_RELEASE);
     if (!started)
         started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
     int ok = started;
@@ -354,12 +375,26 @@ void efs_delegation_stop_callbacks(void)
 
 /* One barrier id spans BEGIN, the metadata operation and END. A successful
  * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
-int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row)
+int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
     if (!S_ISREG(row->mode))
         return EFS_OK;
     b->ino = row->ino;
     b->generation = row->generation;
+    if (reading) {
+        pthread_mutex_lock(&mu);
+        for (struct efs_file_delegation *f = files[row->ino % DELEG_BUCKETS]; f; f = f->next) {
+            if (f->ino == row->ino && f->gen == row->generation && f->exclusive && !f->blocked) {
+                f->references++;
+                f->admitted++;
+                b->local.file = f;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mu);
+        if (b->local.file)
+            return EFS_OK;
+    }
     int rc = identity(&b->id);
     if (rc == EFS_OK)
         rc = efs_client_session_admit(efs_kv_inode_shard(b->ino), &b->id);
@@ -412,11 +447,16 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         file_put(f);
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
-    return rc;
+    return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
 }
 
 int efs_metadata_end(struct efs_metadata_barrier *b)
 {
+    if (b->local.file) {
+        efs_delegation_leave(&b->local);
+        file_put(b->local.file);
+        b->local.file = NULL;
+    }
     if (!b->issued)
         return EFS_OK;
     struct efs_delegation_view v;

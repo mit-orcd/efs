@@ -264,9 +264,9 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
         return fuse_stat_errno(rc);
     if (S_ISREG(row.mode)) {
         struct efs_metadata_barrier barrier = {0};
-        rc = efs_metadata_begin(&barrier, &row);
+        rc = efs_metadata_begin(&barrier, &row, 1);
         if (rc == EFS_OK)
-            rc = efs_client_stat_refresh(ino, &row);
+            rc = barrier.local.file ? efs_client_stat_open(ino, &row) : efs_client_stat_refresh(ino, &row);
         int end = efs_metadata_end(&barrier);
         if (rc != EFS_OK || end != EFS_OK)
             return fuse_stat_errno(rc != EFS_OK ? rc : end);

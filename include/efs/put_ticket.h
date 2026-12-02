@@ -38,6 +38,7 @@ struct efs_put_ticket {
     uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
     uint32_t delta_off, delta_len, coding_profile, fragment_len;
     uint32_t member_mask; /* configured-member slots, captured at admission */
+    uint64_t delegation_grant; /* client snapshot used by REPORT, outside the storage ticket */
     uint64_t order; /* K122: the client's per-chunk snapshot order of this object, 0 = unordered; not part of the identity */
 };
 /* Fixed endian transport, no ABI padding or caller-supplied state. Decode

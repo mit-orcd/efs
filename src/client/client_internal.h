@@ -121,6 +121,7 @@ void efs_buf_metadata_stats(uint64_t *live, uint64_t *reserved, uint64_t *limit)
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after);
 
 struct efs_client {
+    uint64_t (*delegation_grant)(efs_ino_t, uint64_t);
     struct efs_node nodes[EFS_MAX_NODES];
     uint32_t node_count;
     efs_node_id_t local_node_id;

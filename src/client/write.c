@@ -448,6 +448,7 @@ struct put_id {
     uint32_t ci;
     uint64_t gen;
     uint64_t seq; /* dcache snapshot seq of this PUT (0 = unordered) */
+    uint64_t delegation_grant;
     uint64_t span_base_gen; /* immutable base observed by this span's PUT */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
@@ -621,6 +622,7 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
     p->publish_flags = EFS_CHUNK_REC_F_FRESH_OBJECT |
         (obs && obs->read_view.count ? EFS_CHUNK_REC_F_CAPTURED_EPOCH : 0);
     p->put_seq = ticket->id.seq;
+    p->delegation_grant = ticket->delegation_grant;
     p->file_generation = ticket->inode_gen;
     p->put_fragment_len = ticket->fragment_len;
     p->put_member_mask = ticket->member_mask;
@@ -666,6 +668,7 @@ static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
         rec->delta_base_seq = p->delta_base_seq;
         rec->publish_epoch = p->publish_epoch;
         rec->publish_flags = p->publish_flags;
+        rec->delegation_grant = p->delegation_grant;
         rec_ticket(rec, p->put_seq, p->file_generation, p->put_fragment_len,
                    p->put_member_mask);
         hit = 1;
@@ -6320,6 +6323,7 @@ struct dcache_ent {
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
     uint32_t object_put_fragment_len; /* ticket of object_gen (K13) */
+    uint64_t object_delegation_grant;
     uint64_t object_put_seq;
     uint32_t object_put_member_mask;
     struct dcache_ent *next;
@@ -6995,6 +6999,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             de->object_delta_base_n = obs_n;
             de->object_delta_base_seq = obs_seq;
             de->object_file_generation = ticket.inode_gen;
+            de->object_delegation_grant = ticket.delegation_grant;
             de->object_put_seq = ticket.id.seq;
             de->object_put_fragment_len = ticket.fragment_len;
             de->object_put_member_mask = ticket.member_mask;
@@ -9814,6 +9819,7 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
         rec->delta_base_seq = e->object_delta_base_seq;
         rec->publish_epoch = e->object_publish_epoch;
         rec->publish_flags = e->object_publish_flags;
+        rec->delegation_grant = e->object_delegation_grant;
         rec_ticket(rec, e->object_put_seq, e->object_file_generation,
                    e->object_put_fragment_len, e->object_put_member_mask);
         hit = 1;

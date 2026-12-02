@@ -612,6 +612,24 @@ static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *f
     return rc == -EBUSY ? -EAGAIN : rc;
 }
 
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size)
+{
+    struct efs_inode row;
+    int rc = efs_client_stat_refresh(ino, &row);
+    if (rc != EFS_OK || !size || offset < 0)
+        return efs_rc_to_errno(rc);
+    uint64_t start = fi && (fi->flags & O_APPEND) ? row.size : (uint64_t)offset;
+    uint32_t cs = fuse_chunk_size();
+    if (!cs || start > UINT64_MAX - size || (start + size - 1) / cs >= UINT32_MAX)
+        return -EOVERFLOW;
+    uint32_t first = start / cs, end = (start + size - 1) / cs + 1;
+    for (uint32_t ci = first; ci < end; ci++) {
+        efs_dcache_drop_if_clean(ino, ci);
+        efs_rdcache_invalidate(ino, ci);
+    }
+    return efs_rc_to_errno(efs_client_pull_chunks_range(ino, first, end));
+}
+
 int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
@@ -627,6 +645,8 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
         rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
         fuse_write_remove_privileges(ino, fi, size, offset);
+    if (rc == 0 && use.shared)
+        rc = shared_write_refresh(ino, fi, offset, size);
     if (rc == 0)
         rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
     if (rc > 0 && use.shared) {
@@ -893,6 +913,8 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
         rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+    if (rc == 0 && use.shared)
+        rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0);
     if (rc == 0)
         rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
     if (rc > 0 && use.shared) {

@@ -2515,7 +2515,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
          * must not return that hit raw (peer_overlap_pwrite_chunk_straddle). */
         int prc = efs_client_map_fresh(ino, ci, ci + 1) ? EFS_OK
                 : efs_client_pull_chunks_range(ino, ci, ci + 1);
-        if (prc != EFS_OK && prc != EFS_ERR_NOT_FOUND)
+        if (prc != EFS_OK && (ino == efs_client_strict_ino || prc != EFS_ERR_NOT_FOUND))
             return prc;
         if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
             int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);

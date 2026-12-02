@@ -17,6 +17,7 @@
  * case named after the test it replaces (open_lease_*, open_busy_*,
  * open_retry_lock_budget, fuse_lease_retention_*, append_burst_clock). */
 #include "efs_fuse/open.h"
+#include "efs_fuse/delegation.h"
 #include "efs_fuse/support.h"
 #include "efs_fuse/find_res.h"
 #include "efs_fuse/getattr.h"
@@ -28,6 +29,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi)
+{
+    assert(ino && gen && fi);
+    return EFS_OK;
+}
 
 static __thread uint64_t t_deadline;
 /* The lease stub's verdicts: the next OPEN, CLOSE and CLEAR answers; a CLOSE

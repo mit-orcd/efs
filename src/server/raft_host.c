@@ -145,7 +145,7 @@ _Static_assert(HOST_NGROUPS == GROUP_VIEW_NGROUPS, "group_view.h slot count");
 _Static_assert((HOST_PUB_F_REJECT_GONE & (HOST_PUB_F_MISSING_MASK | HOST_PUB_F_UNCONDITIONAL |
                HOST_PUB_F_LANE_LOCAL | HOST_PUB_F_FRESH_OBJECT | HOST_PUB_F_TICKETED)) == 0,
                "REPORT reject bit overlaps another PUBLISH flag");
-#define HOST_REPORT_TICKET_LEN 16u
+#define HOST_REPORT_TICKET_LEN 24u
 #define HOST_REPORT_REC_LEN (HOST_PUBLISH_LEN + HOST_REPORT_TICKET_LEN)
 #define HOST_ACTIVATE_AT_LEN   25 /* tag + ino:8 + mask:8 + content_epoch:8 */
 #define HOST_BOOTSTRAP_LANE_LEN 26 /* tag + ino:8 + gen:8 + lane:1 + epoch:8 */
@@ -3762,6 +3762,7 @@ static void unpack_report_ticket(const uint8_t *rec, const struct efs_opid *sess
     p->put_id.seq = rd64be(t);
     p->put_fragment_len = rd32be(t + 8);
     p->put_member_mask = rd32be(t + 12);
+    p->delegation_grant = rd64be(t + 16);
     p->publication_id = p->put_id;
 }
 
@@ -3801,7 +3802,15 @@ static int apply_report_publish_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         uint8_t flags = cmd[off + HOST_PUBLISH_LEN - 1];
         unpack_publication(cmd + off, &p, 0, 0, group);
         unpack_report_ticket(cmd + off, &session, &p);
-        int rc = (flags & HOST_PUB_F_REJECT_GONE) ?
+        int rc = EFS_OK;
+        if (!(flags & HOST_PUB_F_REJECT_GONE)) {
+            if (group != efs_raft_shard_group(efs_kv_inode_shard(p.ino)))
+                rc = EFS_ERR_DELEGATION;
+            else
+                rc = efs_delegation_publish(h->kv, p.ino, p.inode_gen, &session, p.delegation_grant);
+        }
+        if (rc == EFS_OK)
+            rc = (flags & HOST_PUB_F_REJECT_GONE) ?
                      efs_meta_apply_publish_reject(h->kv, &p, EFS_OK) :
                      efs_meta_apply_publish(h->kv, &p);
         /* A deleted file settles its ticket (GONE) before this point; any
@@ -7910,6 +7919,7 @@ static int pack_report_rec(uint8_t *out, uint32_t *len, const struct efs_meta_pu
     wr64be(out + HOST_PUBLISH_LEN, p->put_id.seq);
     wr32be(out + HOST_PUBLISH_LEN + 8, p->put_fragment_len);
     wr32be(out + HOST_PUBLISH_LEN + 12, p->put_member_mask);
+    wr64be(out + HOST_PUBLISH_LEN + 16, p->delegation_grant);
     *len = HOST_REPORT_REC_LEN;
     return EFS_OK;
 }
@@ -8424,6 +8434,8 @@ static uint8_t rc_to_inode_status(int rc)
         return EFS_INODE_RPC_UNREGISTERED;
     if (rc == EFS_ERR_FOREIGN_OPEN)
         return EFS_INODE_RPC_FOREIGN_OPEN;
+    if (rc == EFS_ERR_DELEGATION)
+        return EFS_INODE_RPC_DELEGATION;
     if (rc == EFS_ERR_REPORT_ABORTED)
         return EFS_INODE_RPC_REPORT_ABORTED;
     return EFS_INODE_RPC_ERROR;
@@ -28721,6 +28733,7 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     memset(&p, 0, sizeof(p));
     p.ino = rec->ino;
     p.chunk_index = rec->chunk_index;
+    p.delegation_grant = rec->delegation_grant;
     p.new_size = size ? host_size_claim(size, publish_epoch) : 0;
     p.now = now_ns();
     p.expected_gen = (rec->base_gen == EFS_CHUNK_BASE_UNCOND || swept_base)
@@ -28777,6 +28790,7 @@ static int host_report_ticket(const struct efs_chunk_rec *rec, const struct efs_
         !efs_chunk_size_valid(rec->put_fragment_len * 2u))
         return EFS_ERR_INVAL;
     t->ino = rec->ino;
+    t->delegation_grant = rec->delegation_grant;
     t->chunk_index = rec->chunk_index;
     t->candidate_gen = rec->chunk_generation;
     t->coding_profile_id = EFS_META_PROFILE_K2F1;
@@ -29500,6 +29514,10 @@ static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_un
 
             unpack_publication(x->cmd[i], &p, 0, 0, x->group[i]);
             unpack_report_ticket(x->cmd[i], session, &p); /* K13: the stage keeps its ticket */
+            if (p.delegation_grant != rd64be(u->cmd[0] + HOST_PUBLISH_LEN + 16)) {
+                rc = EFS_ERR_DELEGATION;
+                break;
+            }
             if (p.new_size > claim)
                 claim = p.new_size; /* K211: the pin carries it */
             if (p.inode_gen && p.inode_gen != row.generation)
@@ -29528,6 +29546,9 @@ static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_un
     if (rc == EFS_OK) {
         uint8_t pin[EFS_PUB_PIN_LEN];
         efs_meta_pub_pin_encode(row.generation, epoch, claim, pin);
+        memcpy(pin + 25, session->client_uuid, 16);
+        wr32be(pin + 41, session->session_epoch);
+        wr64be(pin + 45, rd64be(u->cmd[0] + HOST_PUBLISH_LEN + 16));
         rc = efs_kv_key_inode(ish, u->ino, key, &klen);
         if (rc == EFS_OK)
             rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, t, parts, key, klen,
@@ -30465,7 +30486,8 @@ static int host_pub_place(struct host_pub_unit **units, struct host_pub_batch *b
     while ((u = *units) != NULL) {
         int bi = 0, rc;
 
-        if (u->n != 1) {
+        if (u->n != 1 || (u->group[0] != efs_raft_shard_group(efs_kv_inode_shard(u->ino)) &&
+                          !(u->cmd[0][HOST_PUBLISH_LEN - 1] & HOST_PUB_F_REJECT_GONE))) {
             units = &u->next;
             continue;
         }
@@ -31212,6 +31234,7 @@ static int host_report_status_rc(uint8_t status)
     case EFS_INODE_RPC_STALE: return EFS_ERR_STALE;
     case EFS_INODE_RPC_FENCED: return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
+    case EFS_INODE_RPC_DELEGATION: return EFS_ERR_DELEGATION;
     case EFS_INODE_RPC_REPORT_ABORTED: return EFS_ERR_REPORT_ABORTED;
     default: return EFS_ERR_IO;
     }

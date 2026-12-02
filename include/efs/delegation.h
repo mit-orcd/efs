@@ -41,6 +41,14 @@ int efs_delegation_get(struct efs_kv *, efs_ino_t, uint64_t, struct efs_delegati
  * revision. The barrier identity includes the operation sequence. */
 int efs_delegation_apply(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                          enum efs_delegation_action, uint64_t expected, uint64_t detail);
+/* Caller adds the two rows to the same write batch as the lease close. */
+struct efs_delegation_offer {
+    uint8_t file[EFS_KV_KEY_MAX], event[39], value[86];
+};
+int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
+                         struct efs_delegation_offer *, struct efs_kv_item *, uint32_t *);
+int efs_delegation_publish(struct efs_kv *, efs_ino_t, uint64_t gen,
+                           const struct efs_opid *, uint64_t grant);
 int efs_delegation_next(struct efs_kv *, uint32_t anchor, const struct efs_opid *,
                         efs_ino_t *after_ino, uint64_t *after_gen);
 #endif

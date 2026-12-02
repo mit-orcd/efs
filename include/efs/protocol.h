@@ -480,7 +480,7 @@ struct efs_msg_pack_compact_reply {
  * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236). */
-#define EFS_PROTOCOL_VERSION 14u /* operator attestation names an exactly fenced incarnation */
+#define EFS_PROTOCOL_VERSION 15u /* per-file delegation grants bind cached publications */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -1261,6 +1261,7 @@ struct efs_msg_query_stats_reply {
 #define EFS_INODE_RPC_ISDIR     18
 #define EFS_INODE_RPC_NOTDIR    19
 /* K211, REPORT only: the publication id is decided ABORT; send the same records under a new id (EFS_ERR_REPORT_ABORTED). */
+#define EFS_INODE_RPC_DELEGATION 21
 #define EFS_INODE_RPC_REPORT_ABORTED 20
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
@@ -1712,6 +1713,7 @@ struct efs_chunk_rec {
     uint64_t base_gen;
     uint64_t chunk_generation;
     uint64_t file_generation; /* exact FileID: REPORT ticket FileID (always); CAPTURED_FILEID also binds the authority check */
+    uint64_t delegation_grant; /* immutable cache authority of this PUT, zero for shared writes */
     uint64_t publish_epoch; /* byte-backed view used by this PUT */
     uint32_t publish_flags;
     /* REPORT (K13): the admitted PUT ticket that names chunk_generation.

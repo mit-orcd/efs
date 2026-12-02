@@ -164,7 +164,18 @@ def recovery(cluster, a, b):
     path = 'recovery'
     stable = b'S' * PART
     with ExitStack() as stack:
-        a_fd = opened(stack, a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        def owner_fd(path):
+            fd = os.open(a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            def close():
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    if a.p.returncode != -signal.SIGKILL or exc.errno != errno.ENOTCONN:
+                        raise
+            stack.callback(close)
+            return fd
+
+        a_fd = owner_fd(path)
         assert os.write(a_fd, stable) == PART
         os.fsync(a_fd)
         assert os.pwrite(a_fd, b'P' * PART, 0) == PART
@@ -197,7 +208,7 @@ def recovery(cluster, a, b):
         # A may have answered a pending recall after resuming. Use a new inode
         # so the crash is exercised on an undisputed sole-writer delegation.
         path = 'crash'
-        crash_fd = opened(stack, a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        crash_fd = owner_fd(path)
         assert os.write(crash_fd, stable) == PART
         os.fsync(crash_fd)
         a.closing = True

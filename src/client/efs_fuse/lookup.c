@@ -371,7 +371,7 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
         return fuse_stat_errno_create(rc, "lookup", (efs_ino_t)parent, name);
     if (S_ISREG(row.mode)) {
         struct efs_metadata_barrier barrier = {0};
-        int brc = efs_metadata_begin(&barrier, &row);
+        int brc = efs_metadata_begin(&barrier, &row, 1);
         if (brc == EFS_OK) {
             brc = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, &row, &prow);
             if (brc == EFS_OK && (row.ino != barrier.ino || row.generation != barrier.generation))

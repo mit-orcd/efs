@@ -252,6 +252,9 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     p.ino = ino;
     p.chunk_index = ci;
     p.inode_gen = gen;
+    uint64_t (*grant)(efs_ino_t, uint64_t) =
+        __atomic_load_n(&g_client.delegation_grant, __ATOMIC_ACQUIRE);
+    p.delegation_grant = grant ? grant(ino, gen) : 0;
     p.coding_profile_id = EFS_META_PROFILE_K2F1;
     p.fresh_object = 1;
     p.ticketed = 1;

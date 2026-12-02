@@ -97,6 +97,26 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return EFS_OK;
 }
 
+/* File group apply only. A stale cache grant is a permanent refusal.
+ * STALE would invite the range-conflict path to replay the old bytes. */
+int efs_delegation_publish(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                           const struct efs_opid *sender, uint64_t grant)
+{
+    struct efs_delegation state;
+    int rc = efs_delegation_get(kv, ino, gen, &state);
+    if (rc != EFS_OK)
+        return rc;
+    if (!grant) {
+        if (state.phase == EFS_DELEG_SHARED || state.phase == EFS_DELEG_OFFER ||
+            (state.phase == EFS_DELEG_PAUSED && !state.grant))
+            return EFS_OK;
+    } else if (sender && grant == state.grant && same_mount(sender, &state.owner) &&
+               (state.phase == EFS_DELEG_EXCLUSIVE || state.phase == EFS_DELEG_RECALL ||
+                state.phase == EFS_DELEG_PAUSING))
+        return EFS_OK;
+    return EFS_ERR_DELEGATION;
+}
+
 static int put(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                const struct efs_delegation *old, const struct efs_delegation *s)
 {
@@ -117,6 +137,29 @@ static int put(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         items[n++] = (struct efs_kv_item){EFS_KV_PUT, next, EVENT_LEN, v, sizeof(v)};
     }
     return efs_kv_batch(kv, items, n);
+}
+
+int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
+                         struct efs_delegation_offer *storage, struct efs_kv_item *items, uint32_t *n)
+{
+    struct efs_delegation state;
+    int rc = efs_delegation_get(kv, ino, gen, &state);
+    if (rc != EFS_OK || state.phase != EFS_DELEG_SHARED)
+        return rc;
+    if (state.revision == UINT64_MAX)
+        return EFS_ERR_OVERFLOW;
+    uint32_t len;
+    rc = row_key(ino, gen, storage->file, &len);
+    if (rc != EFS_OK)
+        return rc;
+    state.grant = ++state.revision;
+    state.phase = EFS_DELEG_OFFER;
+    state.owner = *holder;
+    pack(&state, storage->value);
+    event_key(ino, gen, holder, storage->event);
+    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->file, len, storage->value, ROW_LEN};
+    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->event, EVENT_LEN, storage->value, ROW_LEN};
+    return EFS_OK;
 }
 
 static void shared(struct efs_delegation *s)

@@ -422,6 +422,7 @@ struct efs_meta_pub {
     uint64_t now;
     uint64_t expected_gen;
     uint64_t candidate_gen;
+    uint64_t delegation_grant;
     uint64_t content_epoch;
     uint32_t coding_profile_id;
     struct efs_meta_chunk ch;
@@ -1147,13 +1148,13 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
  * RESOLVE verdict reports why. Readers: an undecided or aborted stage
  * shows the previous mapping (and an undecided one is rechecked), a
  * committed one is BUSY until resolved, an unknown decision is BUSY. */
-#define EFS_PUB_STAGE_VERSION 2u /* 2: ticket trailer, W154 missing mask (K13) */
-#define EFS_PUB_PIN_VERSION 3u /* 3: the claim (K211) */
-#define EFS_PUB_STAGE_LEN 238u
+#define EFS_PUB_STAGE_VERSION 3u /* includes the captured delegation grant */
+#define EFS_PUB_PIN_VERSION 4u /* includes session and grant */
+#define EFS_PUB_STAGE_LEN 246u
 /* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
  * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
 #define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)
-#define EFS_PUB_PIN_LEN 25u
+#define EFS_PUB_PIN_LEN 53u
 #define EFS_PUB_STAGE_PIN_LANE 0xFFu
 /* Most stage records one RESOLVE applies on one shard. */
 #define EFS_PUB_STAGE_RESOLVE_MAX 64u

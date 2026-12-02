@@ -749,7 +749,7 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     struct efs_inode row;
     int rc = efs_client_stat_refresh(ino, &row);
     if (rc == EFS_OK)
-        rc = efs_metadata_begin(&barrier, &row);
+        rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK)
         rc = efs_fuse_truncate_run(ino, size, fi);
     else

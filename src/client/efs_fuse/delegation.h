@@ -18,9 +18,10 @@ struct efs_metadata_barrier {
     uint64_t generation;
     struct efs_opid id;
     int issued;
+    struct efs_delegation_use local;
 };
 
-int efs_metadata_begin(struct efs_metadata_barrier *, const struct efs_inode *);
+int efs_metadata_begin(struct efs_metadata_barrier *, const struct efs_inode *, int reading);
 int efs_metadata_end(struct efs_metadata_barrier *);
 void efs_delegation_stop_callbacks(void);
 #endif

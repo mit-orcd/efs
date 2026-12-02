@@ -1,4 +1,5 @@
 /* Pure session + open-lease SM. One KV, no I/O. */
+#include "efs/delegation.h"
 #include "efs/session.h"
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
@@ -1341,6 +1342,30 @@ static int close_empty_proof(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     return rc==EFS_ERR_NOT_FOUND?1:rc;
 }
 
+struct remaining_lease {
+    const uint8_t *closing;
+    unsigned count;
+    struct efs_opid holder;
+};
+
+static int remaining_lease_cb(void *ctx, const uint8_t *key, uint32_t len,
+                              const uint8_t *value, uint32_t n)
+{
+    struct remaining_lease *r = ctx;
+    if (len != 39)
+        return EFS_ERR_PROTO;
+    if (!memcmp(key, r->closing, len) || !any_cb(NULL, key, len, value, n))
+        return 0;
+    if (++r->count > 1)
+        return 1;
+    if ((n == 1 && value[0] == 1) || (n >= 2 && value[1] == LEASE_NORMAL)) {
+        memcpy(r->holder.client_uuid, key + 19, 16);
+        r->holder.session_epoch = efs_load_be32(key + 35);
+        r->holder.seq = 1;
+    }
+    return 0;
+}
+
 static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
                           const struct efs_opid_req *q,unsigned flags,uint64_t token,int deferred)
 {
@@ -1371,7 +1396,7 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
 
     /* At most 16 old closed rows are considered, and all retirement is atomic
      * with the new floor/effect. A later OPEN on the same key is preserved. */
-    struct efs_kv_item items[EDGE_SLOTS+3];uint32_t count=0;
+    struct efs_kv_item items[EDGE_SLOTS+5];uint32_t count=0;
     uint8_t retired[EDGE_SLOTS][EFS_KV_KEY_MAX];uint32_t rlen[EDGE_SLOTS];
     uint64_t floor=q->ack>window.floor?q->ack:window.floor;
     if(q->id.seq-floor>EFS_OPID_BITMAP_BITS)return EFS_ERR_BUSY;
@@ -1446,6 +1471,18 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
         if(flags&EFS_LEASE_EDGE_CLEAR_PENDING){lease.flags&=~LEASE_PENDING;lease.token=0;}
         lease.seq=q->id.seq;edge_lease_pack(&lease,lvalue);
         items[count++]=(struct efs_kv_item){EFS_KV_PUT,lkey,lklen,lvalue,sizeof(lvalue)};
+    }
+    struct efs_delegation_offer offer;
+    if (verdict == EFS_OK && (flags & EFS_LEASE_EDGE_CLOSE) && !lease.flags) {
+        struct remaining_lease remaining = {.closing=lkey};
+        rc = efs_kv_scan_prefix(kv, lkey, 19, remaining_lease_cb, &remaining);
+        if (rc < 0)
+            return rc;
+        if (remaining.count == 1 && remaining.holder.session_epoch) {
+            rc = efs_delegation_offer(kv, ino, gen, &remaining.holder, &offer, items, &count);
+            if (rc != EFS_OK)
+                return rc;
+        }
     }
     struct edge_reply *reply=&window.replies[window.count++];
     reply->seq=q->id.seq;reply->ino=ino;reply->gen=gen;reply->rc=verdict;
