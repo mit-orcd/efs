@@ -79,7 +79,7 @@ K102	a	OT	-	-	OT=k102-removed-inode	tcp	3	73
 K103	b	G	test_raft	-	-	tcp	3	30
 K104	b	G	test_ao_readdir_live,test_client_leader_forget,test_remote_cmd_halted_peer	-	-	tcp	3	30
 K105	b	G	test_pack_candidate_alive,test_d4_progress	-	-	tcp	3	30
-K106	a	G,K106	test_k106_inflight_live	-	-	tcp	3	30
+K106	a	G,K106	test_k106_inflight_live,test_k106_accept_starved	-	-	tcp	3	30
 K107	b	G	test_k96_status_slots_live	-	-	tcp	3	30
 K108	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K109	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
