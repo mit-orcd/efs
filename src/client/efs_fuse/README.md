@@ -34,8 +34,8 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 
 Seven catalogue rows span files and keep the bare `client/efs_fuse` tag
 (`opendir_authority_errno`, `fallocate_errno`, `inode_lock_stripes`,
-`create_admission_wait`, `command_policy_mount`, the stop-control standalone
-compile).
+`create_admission_wait`, `command_policy_mount`, `k204_lookup_eio`, the
+stop-control standalone compile).
 
 ## Contract
 
