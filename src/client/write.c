@@ -3731,11 +3731,14 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         int sent_rc = rc;
         /* Resolution may outlive the 8 s send phase, as before, but every
          * lookup/rebuild shares the caller's original completion deadline.
-         * In a wait scope that is the caller's end: the lookup bounds itself
-         * and the rebuild follows the scope. */
-        efs_client_rpc_set_deadline_ms(completion_deadline);
+         * In a wait scope the lookup gets what is left of this run's wait, no
+         * second one (K171, waits in series): nothing after a send that had no
+         * answer for B, nearly all of B after one that failed early. The
+         * rebuild follows the scope. */
+        efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
+        efs_client_rpc_set_deadline_ms(completion_deadline);
         /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
         if (rc == EFS_ERR_REPORT_ABORTED)
             rc = EFS_ERR_STALE;
@@ -5978,6 +5981,7 @@ struct dcache_ent {
     int pending_sent;
     uint32_t recovery_cycles;
     uint8_t stalled;
+    uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
@@ -6460,6 +6464,16 @@ static int chunk_obs_masked(const struct efs_chunk_entry *obs)
     return 0;
 }
 
+/* K171/D64: a PUT of this entry's body was acknowledged. 1 for the body's first,
+ * which is progress toward cache room; a re-upload after a failed REPORT is not.
+ * Slot lock held. */
+static int dcache_body_first_put(struct dcache_ent *e)
+{
+    int first = !e->room_noted;
+    e->room_noted = 1;
+    return first;
+}
+
 static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
                           uint32_t chunk_size, uint64_t base_gen,
                           uint64_t snap_seq, uint32_t snap_end,
@@ -6626,12 +6640,14 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     }
     {
         uint64_t obj = object_gen, superseded = 0;
+        int first = 0;
         uint32_t sl = dcache_slot(ino, ci);
         struct dcache_ent *de;
         pthread_mutex_lock(dcache_mu(sl));
         de = dcache_find_meta(sl, ino, ci);
         if (de && (!snap_seq || snap_seq >= de->object_seq)) {
             dcache_index_set(g_dcache.pressure_slots, sl);
+            first = dcache_body_first_put(de);
             if (de->object_gen != obj) superseded = de->object_gen;
             de->object_gen = obj;
             de->object_seq = snap_seq;
@@ -6657,6 +6673,8 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                    (unsigned long long)obj, (unsigned long long)snap_seq);
         }
         pthread_mutex_unlock(dcache_mu(sl));
+        if (first)
+            efs_buf_pressure_renew(); /* K171/D64: this body's bytes reached the members */
         efs_client_put_done(ino, ci, superseded);
     }
     efs_client_put_release(ticket.id.seq, 1);
@@ -8098,6 +8116,8 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     int was_dirty = e->dirty && e->data;
     if (e->data)
         DTRACE(e, "take-REPLACE was_dirty=%d", was_dirty);
+    if (!e->data)
+        e->room_noted = 0; /* a new body; a replaced one keeps what it was */
     if (e->data && e->data != chunk)
         efs_buf_free(e->data, e->len);
     e->data = chunk;
@@ -10594,7 +10614,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
 {
     uint32_t s;
     struct dcache_ent *e;
-    int hit = 0;
+    int hit = 0, returned = 0;
     uint8_t *rd_img = NULL;
     uint32_t rd_len = 0;
 
@@ -10655,6 +10675,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                 e->sent_whole = gen;
         }
         if (owns_body) {
+            returned = e->data != NULL; /* freed below, or reclaimable in the rdcache */
             e->nrange = 0;
             e->wend = e->stored_end = 0;
             dcache_pin_release(e);
@@ -10679,7 +10700,9 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     pthread_mutex_unlock(dcache_mu(s));
     dcache_img_to_rdcache(ino, ci, rd_img, rd_len);
     /* A committed bodyless entry can release its metadata charge now. */
-    if (hit)
+    if (returned)
+        efs_buf_pressure_renew();
+    else if (hit)
         efs_buf_pressure_progress();
     return hit;
 }

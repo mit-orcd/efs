@@ -25,7 +25,8 @@ RAW = ('host_pick_peer', 'host_fwd_leader_pick')
 RAW_VARS = {'rid', 'peer', 'first', 'target'}  # the variables a raw pick may be stored in (plus gs->leader, a status line)
 HINT_VARS = {'hint', 'lid', 'hh', 'preferred'}  # locals holding a hint; each assignment to one is checked too
 FUNCS = {'host_hint_peer', 'host_hint_leader', 'host_halted_hint', 'host_reply_hint', 'efs_raft_leader',
-         'host_namespace_leader_hint', 'host_leader_hint', 'host_leader_cover_pick', 'host_report_primary_pick'}  # Raft's view, or checked helpers
+         'host_namespace_leader_hint', 'host_leader_hint', 'host_leader_cover_pick', 'host_report_primary_pick',
+         'host_group_retired'}  # Raft's view, or checked helpers; host_group_retired is a predicate that only withholds the hint (K204 F1), it returns no peer
 IDENTS = {'view', 'v', 'lag', 'rep', 'reply', 'result', 'authority', 'w', 'work', 'h', 'raft_id', 'has', 'leader', 'leader_hint',
           'primary_id', 'hint', 'lid', 'hh', 'preferred', 'primary', 'group', 'groups', 'both', 'need', 'rc', 'EFS_ERR_NOT_PRIMARY',
           'int', 'uint16_t', 'efs_node_id_t', 'peer', 'owner_hint', 'txn', 'coord_leader', 'r', 'EFS_OK', 'remote_hint', 'gate_hint', 'rhint'}  # peer: rule 3 forbids it where it holds a raw pick

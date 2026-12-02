@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171: writers short of buffer room are admitted in order of registration, the
-head's wait is renewed by a new low of what it is short of, and demand reads and
-drains allocate whoever is queued.
+head's wait is renewed by a new low of what it is short of, every queued wait by
+a body's first acknowledged upload and by a committed body's return, and demand reads and drains allocate whoever is queued.
 
 The real pool of bufpool.c over the real progress.c with a stopped clock. The
 admission loop of efs_fuse/write.c is not here (test_pressure_wait_budget.py).
@@ -12,6 +12,8 @@ from sanitize_env import cflags, wrap
 import linehooks
 root=Path(__file__).resolve().parents[1]
 pool=Path(os.environ.get('EFS_BUFPOOL_SOURCE',root/'src/client/bufpool.c')).resolve()
+w=Path(os.environ.get('EFS_K171_WRITE_SOURCE',root/'src/client/write.c')).read_text()
+a=w.index('static int dcache_body_first_put(');first_put=w[a:w.index('\n}',a)+2]
 code=r'''
 #include <assert.h>
 #include <stdint.h>
@@ -32,7 +34,7 @@ uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 /* The shape of the admission loop: reset, try, wait. A storm is a notification
  * before every wait. It holds what it reserved until told to go. */
 struct writer {
-    pthread_t th; uint64_t bytes, end; int scoped, storm; int rc, done, go, stormed;
+    pthread_t th; uint64_t bytes, end, next; int scoped, storm; int rc, done, go, stormed;
 };
 static void *admit(void *arg) {
     struct writer *c = arg;
@@ -50,6 +52,11 @@ static void *admit(void *arg) {
         if (c->rc != EFS_OK) break;
     }
     efs_buf_pressure_end(&w);
+    if (c->scoped) { /* when a wait the call begins now would give up */
+        struct efs_wait next;
+        efs_wait_begin(&next);
+        c->next = efs_wait_until(&next, NULL);
+    }
     STORE(c->done, 1);
     UNTIL(LOAD(c->go));
     efs_buf_unreserve();
@@ -171,6 +178,85 @@ static void the_heads_progress_renews_those_behind(void) {
     assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
     quiet();
 }
+/* The head's mark can be taken before its own drain's copies: use then comes down as records commit without reaching
+ * it. Each body a commit returns is progress, for those behind too. Use that goes up and down without one - drain copies
+ * of PUTs whose REPORT fails - is not: the waits end B after the last return. */
+static void a_returned_body_renews_the_queue(void) {
+    hold_mb(14);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1 };
+    struct writer b = { .bytes = 20 * MB, .scoped = 1 };
+    block(&a); block(&b);                    /* the mark: short 2 */
+    hold_mb(30);                             /* short 18 */
+    for (int i = 0; i < 4; i++) {            /* 17 .. 14 */
+        advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+        drop(); efs_buf_pressure_renew(); advance(0, 2);
+    }
+    advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+    drop(); drop(); hold_mb(30); drop(); advance(0, 2);
+    advance(B / 10, 0); end(&a); end(&b);    /* B after the last return */
+    assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
+    /* Their B went in the queue since that return: the drain either runs next gets none of its own. */
+    assert(a.next == fake_now && b.next == fake_now);
+    /* One that never fits holds nobody out: the returns of the others' bytes do not keep it. */
+    struct writer never = { .bytes = 40 * MB, .scoped = 1 };
+    block(&never);
+    advance(9 * B / 10, 1); efs_buf_pressure_renew(); advance(0, 1);
+    advance(B / 10, 0); end(&never); assert(never.rc == EFS_ERR_BUSY);
+    quiet();
+}
+/* The PUT path of write.c: an entry's mark, and the pool told of its body's first upload (the call itself:
+ * test_fold_observation.py). */
+struct dcache_ent { uint8_t room_noted; };
+'''+first_put+r'''
+static void put_acked(struct dcache_ent *e) { if (dcache_body_first_put(e)) efs_buf_pressure_renew(); }
+/* A writer queued behind another's drain: uploads arrive 0.9 B apart and no record commits. Each body's first one is
+ * progress for both. */
+static void first_uploads_keep_the_queue(void) {
+    static struct dcache_ent e[4];
+    hold_mb(30);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1 };
+    struct writer b = { .bytes = 20 * MB, .scoped = 1 };
+    block(&a); block(&b);
+    for (int i = 0; i < 4; i++) {
+        advance(9 * B / 10, 2); assert(!DONE(a) && !DONE(b));
+        put_acked(&e[i]); advance(0, 2);
+    }
+    /* Every REPORT fails: the bodies are dirty again and uploaded again. No wait is renewed by it. */
+    for (int i = 0; i < 4; i++) { advance(B / 5, 2); put_acked(&e[i]); advance(0, 2); }
+    advance(B / 5 - 1, 2); assert(!DONE(a) && !DONE(b));
+    advance(1, 0); end(&a); end(&b);         /* B after the last first upload */
+    assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
+    quiet();
+}
+/* Nothing is acknowledged: the head and the one behind it end B after they began to wait. */
+static void nothing_acknowledged_ends_at_b(void) {
+    hold_mb(30);
+    struct writer a = { .bytes = 20 * MB, .scoped = 1 };
+    struct writer b = { .bytes = 20 * MB, .scoped = 1 };
+    block(&a); block(&b);
+    advance(B - 1, 2); assert(!DONE(a) && !DONE(b));
+    advance(1, 0); end(&a); end(&b);
+    assert(a.rc == EFS_ERR_BUSY && b.rc == EFS_ERR_BUSY);
+    quiet();
+}
+/* A drain the writer runs itself is asked about first: its waits get what is left of the writer's B, not another. */
+static void a_drain_shares_the_waiters_b(void) {
+    hold_mb(30);
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    struct efs_buf_pressure_waiter w = {0};
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(20 * MB, 0);
+    uint64_t t = fake_now;
+    __atomic_add_fetch(&fake_now, B / 2, __ATOMIC_ACQ_REL);
+    assert(!efs_buf_pressure_overdue());
+    struct efs_wait drain;
+    efs_wait_begin(&drain);
+    assert(efs_wait_until(&drain, NULL) == t + B);
+    efs_buf_pressure_end(&w);
+    efs_wait_scope_leave(&scope);
+    quiet();
+}
 static void notifications_do_not_carry_past_the_bound(void) {
     hold_mb(30);
     struct writer a = { .bytes = 20 * MB, .scoped = 1, .storm = 1 };
@@ -246,10 +332,14 @@ int main(void) {
     a_reservation_renews_those_behind();
     only_a_new_low_renews_the_head();
     the_heads_progress_renews_those_behind();
+    a_returned_body_renews_the_queue();
+    first_uploads_keep_the_queue();
+    nothing_acknowledged_ends_at_b();
+    a_drain_shares_the_waiters_b();
     notifications_do_not_carry_past_the_bound();
     at_the_expiry_the_heads_room_comes_first();
     overdue_is_asked_without_sleeping();
-    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead or the head's new low PASS");
+    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead, the head's new low, a body's first upload or its return PASS");
     return 0;
 }
 '''

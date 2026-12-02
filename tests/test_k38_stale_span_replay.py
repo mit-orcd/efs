@@ -205,7 +205,8 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
      'int efs_client_put_held(efs_ino_t i,uint32_t c,uint64_t o){(void)i;(void)c;(void)o;return 0;}') + '\n' + \
     fn('dcache_add_range') + fn('dcache_patch_full') + fn('dcache_patch') + fn('dcache_cycle_sent', True) + \
     re.sub(r'if \(e->writer && e->writer->has_publication\)\s*\(void\)efs_writer_state_report\([^;]*;', '',
-           fn('dcache_note_committed').replace('efs_buf_pressure_progress();', '(void)0;')).replace(  # no waiter here
+           fn('dcache_note_committed').replace('efs_buf_pressure_progress();', '(void)0;').replace(
+               'efs_buf_pressure_renew();', '(void)0;')).replace(  # no waiter here
                'dcache_note_committed(', 'real_note_committed(') + r'''
 static void reset(void)
 {

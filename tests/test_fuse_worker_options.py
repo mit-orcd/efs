@@ -32,10 +32,10 @@ static void refused(int argc,char **argv){
  fuse_opt_free_args(&a);
 }
 int main(void){
- char *plain[]={"efs-fuse","/tmp"};check(2,plain,32,8);
+ char *plain[]={"efs-fuse","/tmp"};check(2,plain,128,8);
  char *explicit[]={"efs-fuse","-o","max_threads=4,max_idle_threads=1","/tmp"};check(4,explicit,4,1);
  char *zero[]={"efs-fuse","-omax_threads=0,max_idle_threads=0","/tmp"};check(3,zero,0,0);
- char *help[]={"efs-fuse","--help"};check(2,help,32,8);
+ char *help[]={"efs-fuse","--help"};check(2,help,128,8);
  /* K220: `suid` anywhere refuses, whatever precedes or follows it. */
  char *s1[]={"efs-fuse","-o","suid","/tmp"};refused(4,s1);
  char *s2[]={"efs-fuse","/tmp","-osuid"};refused(3,s2);
@@ -45,8 +45,8 @@ int main(void){
  char *s5[]={"efs-fuse","/tmp","-o","rw,suid,dev,suid"};refused(4,s5);
  char *s6[]={"efs-fuse","/tmp","-o","nosuid","-o","suid"};refused(6,s6);
  char *s7[]={"efs-fuse","/tmp","-osuid,nosuid"};refused(3,s7);
- char *nosuid[]={"efs-fuse","/tmp","-o","rw,nosuid,dev"};check(4,nosuid,32,8);
- char *named[]={"efs-fuse","/tmp","-ofsname=suid"};check(3,named,32,8);
+ char *nosuid[]={"efs-fuse","/tmp","-o","rw,nosuid,dev"};check(4,nosuid,128,8);
+ char *named[]={"efs-fuse","/tmp","-ofsname=suid"};check(3,named,128,8);
  puts("real FUSE parser: bounded defaults, explicit/zero precedence, help and refused suid PASS");
 }
 '''
