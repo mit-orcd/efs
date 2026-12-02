@@ -940,6 +940,49 @@ int efs_lease_any(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     return rc;
 }
 
+struct membership_scan {
+    const uint8_t *self;
+    uint32_t len;
+};
+
+static int membership_other(void *ctx, const uint8_t *key, uint32_t len,
+                            const uint8_t *value, uint32_t n)
+{
+    const struct membership_scan *scan = ctx;
+    if (len != scan->len)
+        return EFS_ERR_PROTO;
+    return memcmp(key, scan->self, len) && any_cb(NULL, key, len, value, n);
+}
+
+/* A normal lease admits its holder. Pending creates and any foreign
+ * ownership conservatively prevent an exclusive grant. Replay tombstones
+ * are excluded using the same check as last-close cleanup. */
+int efs_lease_membership(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                         const struct efs_opid *id, int *foreign)
+{
+    uint8_t key[EFS_KV_KEY_MAX], value[LEASE_READ_VALUE_LEN], flags;
+    uint32_t len;
+    uint64_t token;
+    int sequenced;
+    if (!kv || !ino || !gen || !id || !id->session_epoch || !foreign)
+        return EFS_ERR_INVAL;
+    int rc = efs_kv_key_lease(efs_kv_inode_shard(ino), ino, gen, id->client_uuid,
+                              id->session_epoch, key, &len);
+    if (rc == EFS_OK)
+        rc = lease_value_read(kv, key, len, value, &flags, &token, &sequenced);
+    if (rc != EFS_OK)
+        return rc;
+    if (!(flags & LEASE_NORMAL))
+        return EFS_ERR_STALE;
+    struct membership_scan scan = {key, len};
+    rc = efs_kv_scan_prefix(kv, key, len - EFS_OPID_UUID_LEN - 4,
+                            membership_other, &scan);
+    if (rc < 0)
+        return rc;
+    *foreign = rc != 0;
+    return EFS_OK;
+}
+
 /* Exact-key cleanup never selects again during replay. The local rejection
  * floor cannot decrease, so an old owner cannot recreate a deleted key. */
 int efs_session_cleanup_floor(struct efs_kv *kv, uint32_t shard,

@@ -237,6 +237,7 @@ int efs_lease_hold_apply(struct efs_kv *, efs_ino_t, uint64_t generation,
                          unsigned open, const struct efs_opid_req *);
 
 /* 1 = at least one lease, 0 = none, negative = error. */
+int efs_lease_membership(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *, int *foreign);
 int efs_lease_any(struct efs_kv *kv, efs_ino_t ino, uint64_t gen);
 int efs_lease_drop_session(struct efs_kv *kv, uint32_t shard,
                            const uint8_t uuid[EFS_OPID_UUID_LEN],

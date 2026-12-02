@@ -1,0 +1,33 @@
+#ifndef EFS_DELEGATION_H
+#define EFS_DELEGATION_H
+
+#include "efs/session.h"
+
+/* No expiry. Only EXCLUSIVE and its in-flight recall admit publications
+ * under grant. OFFER is still uncached until its receiver drains and ACKs.
+ * PAUSED spans the foreign metadata operation through its commit. */
+enum efs_delegation_phase {
+    EFS_DELEG_SHARED, EFS_DELEG_OFFER, EFS_DELEG_EXCLUSIVE,
+    EFS_DELEG_RECALL, EFS_DELEG_PAUSING, EFS_DELEG_PAUSED
+};
+
+enum efs_delegation_action {
+    EFS_DELEG_ACCESS = 1, EFS_DELEG_GRANT_ACK, EFS_DELEG_SURRENDER,
+    EFS_DELEG_BARRIER_BEGIN, EFS_DELEG_BARRIER_END, EFS_DELEG_FLUSH_FAILED,
+    EFS_DELEG_PROGRESS
+};
+
+struct efs_delegation {
+    enum efs_delegation_phase phase;
+    uint64_t revision, grant, published;
+    int error;
+    struct efs_opid owner, barrier;
+};
+
+int efs_delegation_get(struct efs_kv *, efs_ino_t, uint64_t, struct efs_delegation *);
+/* Serialized on the FileID's group. A reply lost after apply is recovered
+ * by reading the current state. Never retry a transition with a guessed
+ * revision. The barrier identity includes the operation sequence. */
+int efs_delegation_apply(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
+                         enum efs_delegation_action, uint64_t expected, uint64_t detail);
+#endif

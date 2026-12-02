@@ -117,6 +117,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/meta/metadata.c \
               $(META_APPLY_SRCS) src/meta/pack_mapping.c \
               src/meta/txn.c \
+              src/meta/delegation.c \
               src/meta/session.c \
               src/meta/put_ticket.c src/meta/put_orphan.c \
               src/meta/lock.c \

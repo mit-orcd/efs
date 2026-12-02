@@ -3,6 +3,7 @@
 #include "efs/raft.h"
 #include "efs/kv_snap.h"
 #include "efs/session.h"
+#include "efs/delegation.h"
 #include "efs/txn.h"
 #include "efs/meta_apply.h"
 #include "efs/kv.h"
@@ -1840,9 +1841,52 @@ static void test_k150_edge_collect(void)
 }
 
 
+static void test_delegation(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    efs_ino_t ino = 0;
+    struct efs_opid a = {.session_epoch=1, .seq=1};
+    struct efs_opid b = {.session_epoch=1, .seq=2};
+    struct efs_delegation s;
+    uuid_of(a.client_uuid, 91);
+    uuid_of(b.client_uuid, 92);
+    CHECK(!efs_meta_apply_init(kv, T0), "init");
+    CHECK(!efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG|0600, "dg", &ino), "create");
+    uint32_t shard = efs_kv_inode_shard(ino);
+    CHECK(!efs_session_establish(kv, shard, a.client_uuid, 1), "A established");
+    CHECK(!efs_session_establish(kv, shard, b.client_uuid, 1), "B established");
+    CHECK(!efs_lease_open(kv, ino, 1, a.client_uuid, 1), "A open");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, 0, 0), "offer");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER, "await receiver");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "A accepts");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 0), "path request");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0), "quiesced");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_PAUSED, "paused through commit");
+    CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_BARRIER_END, 4, 0)==EFS_ERR_STALE, "wrong caller");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "operation completed");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 5, 0), "regrant");
+    CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B lease");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_ACCESS, 6, 0), "recall");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_PROGRESS, 7, 19), "progress");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_PROGRESS, 8, 19), "duplicate progress");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 8, 28), "flush failed");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_RECALL && s.error == -28 &&
+          s.published == 19 && s.owner.client_uuid[15] == 91, "retain failing owner");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0), "flush recovered");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "shared");
+    CHECK(!efs_lease_close(kv, ino, 1, b.client_uuid, 1), "B closed");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, 10, 0), "new offer");
+    CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B arrives before ACK");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0), "recheck members");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "offer cancelled");
+    CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0)==EFS_ERR_STALE, "delayed ACK");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+    RUN(test_delegation);
     RUN(test_k150_window_growth);
     RUN(test_k150_floor_replay);
     RUN(test_k150_row_format);
