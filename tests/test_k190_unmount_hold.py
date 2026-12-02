@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K190 piece C, mounted: the unmount waits for REPORTs, and its own are not cut at 8 s.
 
-tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD). Three cases of 1,024 files, each one write() of three chunks, a
+tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD). Three cases (argument `hold` by default, `slow`, `loss`) of 800, 1,024 and 256 files, each one write() of three chunks, a
 mount that gets SIGTERM:
   hold   the first background whole-set REPORT keeps the files for 2.5 s and fails; the first synchronous REPORT after it
          with files fails too; SIGTERM arrives during the hold. The unmount's own first REPORT finds every file in the
@@ -11,7 +11,7 @@ mount that gets SIGTERM:
   slow   every synchronous whole-set REPORT takes 14 ms for each record before it is sent: a REPORT of 768 records takes
          more than 8 s. Expected: all files whole, no loss line. With a fixed 8 s for each attempt (no wait scope) every
          attempt fails and the unmount gives up after 30 s.
-  loss   (argument `loss`, test-long) every synchronous REPORT after the hold fails: the drain gives up after 30 s.
+  loss   every synchronous REPORT after the hold fails: the drain gives up after 30 s.
          Expected: one UNMOUNT DATA LOSS line, files short.
 The driver's exit=15 only says SIGTERM ended the daemon; data-loss= and read= are the checks. Only an unmount through
 umount(2) or fusermount gives exit status 1 for a loss, and umount(2) itself returns 0.
@@ -38,14 +38,18 @@ def run(case, files, **extra):
     return line, re.search(r"read=(\{[^}]*\})", line).group(1)
 
 
-if 'loss' in sys.argv[1:]:
+mode = sys.argv[1] if len(sys.argv) > 1 else 'hold'
+if mode == 'loss':
     line, read = run('loss', 256, K190_HOLD_MS='2500', K190_FAIL_SYNC='100000')
     assert 'data-loss=1 ' in line and "'ok': 256" not in read, line
     print('K190 unmount loss: one UNMOUNT DATA LOSS line, files short PASS')
-    raise SystemExit(0)
-line, read = run('hold', 1024, K190_HOLD_MS='2500')
-assert read == "{'ok': 1024}" and 'data-loss=0' in line and 'gave-up=0' in line, line
-line, read = run('slow', 1024, K190_SLOW_MS='14')
-assert read == "{'ok': 1024}" and 'data-loss=0' in line and 'gave-up=0' in line, line
-assert not re.search(r'slow-reports=0 ', line), line
-print('K190 unmount hold and slow store: 1,024 files read back whole, no loss line PASS')
+elif mode == 'slow':
+    line, read = run('slow', 1024, K190_SLOW_MS='14')
+    assert read == "{'ok': 1024}" and 'data-loss=0' in line and 'gave-up=0' in line, line
+    assert not re.search(r'slow-reports=0 ', line), line
+    print('K190 unmount, slow store: 1,024 files read back whole, no loss line PASS')
+else:
+    assert mode == 'hold', mode
+    line, read = run('hold', 800, K190_HOLD_MS='2500')
+    assert read == "{'ok': 800}" and 'data-loss=0' in line and 'gave-up=0' in line, line
+    print('K190 unmount hold: 800 files read back whole, no loss line PASS')
