@@ -349,6 +349,10 @@ static void test_commit(void)
               efs_put_ticket_settle(f.kv, &tk) == EFS_ERR_BUSY &&
               efs_put_ticket_get(f.kv, &tk, &state) == EFS_OK &&
               state == EFS_PUT_TICKET_ADMITTED, "settle waits for a staged ticket");
+        /* K225: the reject-only SETTLE is refused the same way, and the ticket still reads ADMITTED: the client asks again */
+        CHECK(efs_put_ticket_reject_only(f.kv, &tk) == EFS_ERR_BUSY &&
+              efs_put_ticket_get(f.kv, &tk, &state) == EFS_OK &&
+              state == EFS_PUT_TICKET_ADMITTED, "reject-only waits for a staged ticket");
     }
 
     /* 1. invisible, exclusive, idempotent */

@@ -91,6 +91,16 @@ file's last close drops every record, K226), `F_OFD_GETLK`. Proposed row text fo
 - `test_lock` runs under ASan and UBSan in the gate (`tests/sanitizer_check.sh`, `EXPECTED['asan']` 117).
 - The mounted case now also checks `l_start` and `l_len` of `F_GETLK` at edges that are not slot edges (33-46 freed, 50-56 downgraded).
 
+## Known difference: `l_pid`
+
+`F_GETLK` returns the conflicting lock's `l_type`, `l_start` and `l_len` as POSIX does, but `l_pid` is 0 where a local file
+system returns the holder's pid (independent witness of this branch: 0 of 17,680 probes differ from tmpfs except `l_pid`).
+To return it: the lock record's value (now one byte, the type) would carry the holder's pid, taken from the FUSE request
+context at the `F_SETLK`; `lock_put`, the cut and the union of `lock_cut`/`lock_grant` would copy it into the pieces; the
+`GETLK` reply (today it reuses `nlink`, `size`, `ctime` for type and range) would need a field for it; a record format
+change, which this project takes on a freshly formatted cluster. The pid names a process of another mount's host and
+namespace, so it is only useful as a number to print. Not done here.
+
 ## Not changed, not run
 
 Adjacent same-type ranges are not merged into one record (they are stored as two; `F_GETLK` reports the first conflicting
