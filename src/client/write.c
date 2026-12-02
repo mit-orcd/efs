@@ -11411,6 +11411,15 @@ static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t 
     return EFS_OK;
 }
 
+/* K190: the one silent exit of a replay is a BUSY: name the step that answered it. A failed path only. */
+static int replay_busy_step(efs_ino_t ino, uint32_t ci, const char *step, int rc)
+{
+    if (rc == EFS_ERR_BUSY)
+        fprintf(stderr, "replay-busy ino=%llu ci=%u step=%s: the replay ended BUSY at this step\n",
+                (unsigned long long)ino, ci, step);
+    return rc;
+}
+
 /* absent=1: the STALE classifier's repull found no row on the host. The
  * committed image is then empty, whatever the table holds (our own PUT,
  * see stale_repull_replay). The slot's whole buffer is this client's
@@ -11471,7 +11480,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     if (!copy) {
         pthread_mutex_unlock(dcache_mu(s));
         pthread_mutex_unlock(io);
-        return alloc_rc;
+        return replay_busy_step(ino, ci, "alloc", alloc_rc);
     }
     memcpy(copy, e->data, len);
     mutation = e->mutation;
@@ -11492,7 +11501,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     if (!base) {
         efs_buf_free(copy, len);
         pthread_mutex_unlock(io);
-        return alloc_rc;
+        return replay_busy_step(ino, ci, "alloc", alloc_rc);
     }
     if (absent) {
         /* Empty row: zeros, empty observation, expected gen 0. The
@@ -11528,7 +11537,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         efs_buf_free(base, len);
         efs_buf_free(copy, len);
         pthread_mutex_unlock(io);
-        return rc;
+        return replay_busy_step(ino, ci, "fetch", rc);
     }
     if (unheard) {
         /* K225: a whole body is stored only once the image sent before it is known not to have been. */
@@ -11538,7 +11547,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             efs_buf_free(base, len);
             efs_buf_free(copy, len);
             pthread_mutex_unlock(io);
-            return rc;
+            return replay_busy_step(ino, ci, "verdict", rc);
         }
         if (stored)
             whole = 0;
@@ -11628,7 +11637,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     efs_buf_free(base, len);
     efs_buf_free(copy, len);
     pthread_mutex_unlock(io);
-    return rc;
+    return replay_busy_step(ino, ci, "put", rc);
 }
 
 static int dcache_replay_stale_ex(efs_ino_t ino, uint32_t ci, int absent)

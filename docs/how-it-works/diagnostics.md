@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 137 diagnostic keys in 335 (key, function) rows, 35 error codes; 413 `fprintf(stderr` calls carry no key and are not listed.
+Found: 138 diagnostic keys in 336 (key, function) rows, 35 error codes; 413 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -334,6 +334,7 @@ Found: 137 diagnostic keys in 335 (key, function) rows, 35 error codes; 413 `fpr
 | `readdir-trace` | `src/common/protocol.c` | `efs_readdir_trace` | `common/protocol` |
 | `rebuild-put` | `src/server/put_upload.c` | `server_rebuild_put_parts` | `server/put_upload` |
 | `reduce-collect-over` | `src/meta/txn.c` | `red_over_note` | `meta/txn` |
+| `replay-busy` | `src/client/write.c` | `replay_busy_step` | `client/write` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_event` | `client/reply_buffers` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_fault` | `client/reply_buffers` |
 | `report-admission` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
