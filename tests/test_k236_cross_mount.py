@@ -39,14 +39,18 @@ def verify(fd, contents):
                              f'actual={actual[pos:pos+8]!r}, expected={contents[pos:pos+8]!r}')
 
 
-def ordered(a, b, name, first, second, disjoint=False):
+def ordered(a, b, name, first, second, disjoint=False, recall=False):
     with ExitStack() as stack:
         owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
         contents = bytearray(b'0' * (2 * CHUNK))
         overwrite(owner, contents, bytes(contents), 0)
         os.fsync(owner)
-        peer = opened(stack, b / name, os.O_RDWR)
+        if not recall:
+            peer = opened(stack, b / name, os.O_RDWR)
         overwrite(owner, contents, b'A' * first, 0 if first == CHUNK else 2048)
+        if recall:
+            peer = opened(stack, b / name, os.O_RDWR)
+            verify(peer, contents)
         offset = 0 if second == CHUNK else 4096
         if disjoint:
             offset = CHUNK
@@ -136,6 +140,8 @@ def exercise(a, b, c):
         for left, right in ((PART, PART), (PART, CHUNK), (CHUNK, PART), (CHUNK, CHUNK)):
             name = f'order-{direction}-{left}-{right}'
             cases.append((name, ordered, (first, second, name, left, right)))
+            name = f'recall-{direction}-{left}-{right}'
+            cases.append((name, ordered, (first, second, name, left, right, False, True)))
         name = f'disjoint-{direction}'
         cases.append((name, ordered, (first, second, name, PART, PART, True)))
         name = f'before-open-{direction}'
