@@ -155,7 +155,7 @@ _Static_assert((HOST_PUB_F_REJECT_GONE & (HOST_PUB_F_MISSING_MASK | HOST_PUB_F_U
 /* Log-truncation batch. The export is a file shipped as SNAP chunks;
  * this is only how often the snap point advances. */
 #define HOST_SNAP_MIN      256
-#define HOST_SESS_HDR_LEN  18 /* tag+sub+uuid; same as sim pack_hdr */
+#define HOST_SESS_HDR_LEN EFS_MD_SESS_HEADER_LEN
 #define HOST_SESS_CREATE_LEN 22 /* hdr+epoch */
 #define HOST_SESS_REG_LEN  26 /* hdr+epoch+shard */
 #define HOST_SESS_GET      0  /* not a log cmd: ReadIndex + efs_session_get */
@@ -4266,7 +4266,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC) &&
         (rc == EFS_ERR_STALE || rc == EFS_ERR_BUSY))
         ret = EFS_OK;
-    if (clen >= HOST_SESS_HDR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+    if (clen >= EFS_MD_SESS_HEADER_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_BEGIN && rc == EFS_ERR_OVERFLOW)
         ret = EFS_OK; /* exhausted UUID cannot wrap to a previously attested epoch */
     if (clen == EFS_MD_DELEGATE_LEN && cmd[0] == EFS_MD_CMD_SESSION &&

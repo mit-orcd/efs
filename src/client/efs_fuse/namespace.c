@@ -695,13 +695,6 @@ int efs_fuse_utimens_ino(fuse_ino_t ino, const struct timespec tv[2])
 static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
                                  struct fuse_file_info *fi)
 {
-    int vk = virt_kind(ino);
-    if (size < 0)
-        return -EINVAL;
-    if (vk == 2 || vk == 4)
-        return -EISDIR;
-    if (vk)
-        return -EACCES;
     if (efs_client_rpc_past_deadline())
         return -EAGAIN;
     /* K167: a truncate by path (no open handle) whose inode a rename replaced meets NOT_FOUND here or in the server's
@@ -739,6 +732,13 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
 int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
                                  struct fuse_file_info *fi)
 {
+    int vk = virt_kind(ino);
+    if (size < 0)
+        return -EINVAL;
+    if (vk == 2 || vk == 4)
+        return -EISDIR;
+    if (vk)
+        return -EACCES;
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
     uint64_t previous = efs_client_rpc_deadline_ms();
