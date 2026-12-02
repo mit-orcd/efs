@@ -26160,6 +26160,8 @@ static void host_turn_begin(struct efs_raft_host *h, efs_ino_t ino, const struct
     if (nopen && host_session_holds_open(h, ino, session->client_uuid))
         return;
     host_turn_mine = host_turn_take(ino);
+    if (host_turn_mine)
+        APPLY_LOG("raft-host: k211 turn ino=%llu open=%u\n", (unsigned long long)ino, nopen);
     end = now_us_() + HOST_APPLY_WAIT_CAP_US;
     while (host_turn_mine && nopen && now_us_() < end) {
         struct host_view v;

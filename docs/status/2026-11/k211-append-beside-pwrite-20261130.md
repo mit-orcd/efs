@@ -1340,6 +1340,53 @@ single-threaded so TSan adds little); `test_k168_hint_writers` (sink count 235),
 parked: the traces show 0 parks with `own=0`; the park is unit-tested only), RDMA, the old-wording 20-run acceptance, the
 "member 3 leads the inode group and not both" split, piece 3.
 
+### Review round (December 1): sums, no competing writer, content, sanitizers
+
+**Both sides' completed work** (MiB: A 1 MiB per `pwrite()` plus B 4 KiB per `write()`; means of 3 runs, 60 s, devel against the
+pre-merge fix build; split leaders): past 1: 214 against 835 (3.91x); past 4: 344 against 925 (2.69x); past 16: 550 against
+1021 (1.86x); below 1: 805 against 1149 (1.43x); below 4: 773 against 1032 (1.33x); below 16: 746 against 770 (1.03x). Not
+below devel in any cell.
+
+**No competing writer** (`append_beside.py 60 alone`, new shape: B appends alone for 3 s a file; fcstor005, split leaders,
+devel `285f39b39` against the head, alternating, 3 runs; B `write()` count): 1 write per `fsync()`: devel 5415, 5372, 5346 (mean
+5378), fix 5372, 5373, 5371 (5372), ratio 0.999; 16 writes per `fsync()`: devel 10832, 10800, 10736 (10789), fix 10784, 10976,
+10784 (10848), ratio 1.005. Longest `write()` 0.11 s, longest `fsync()` 0.13 s, 0 bad files. Every session append now goes to the
+member T first (one redirect per call, then T): the measured cost of that round trip is not visible at these counts. What the
+client does with the hint: `rpc_forget_leader` (`inode_rpc.c:1485`) resets the read routes and clears the noted leader of
+the inode group when it differs from T; it does not record T. Not measured: `stat()` and `open()` latency next to an appender.
+
+**Content after turns** (`tests/test_k211_turn_content.py`, not wired into the gate: its row waits for room; 15 s each of
+`past` and `below`, 4 writes per `fsync()`, `EFS_RAFT_DBG=1`): 62 and 146 writer turns taken (counted from the new
+`k211 turn` member log line), mount C read every file: A's ranges exact, 4096 `b` bytes for every `write()` B returned, zeros
+elsewhere, 0 bad files. This is what no lost byte, no hole and no doubled record mean here.
+
+**Unit coverage of the code that fixes the writer.** `test_k211_turn.py` now slices `host_turn_begin` and `host_turn_retire`
+(29 source mutants, all killed; about 16 s): begin does nothing at watermark 0 or on an unreadable state, takes no turn when
+the session itself holds open rows, waits for the others' rows to close and goes on, gives up at the 2 s apply wait, and
+lets the old turn go; retire acts only with a turn held, no reservation open and a watermark, once with the writer's
+session, finds nothing owed on a second copy, and stops after one try on a changed image (STALE) and after one recovery
+and retry on BUSY. A mutant that survived under the sanitizers (a request held by another file's turn) showed the first
+version of the park cases to be timing-dependent; a deterministic case replaced it. `test_k211_turn` is on both sanitizer
+lists (ASan 119, TSan 104 entries).
+
+**Full checks on `134530197` (devel `285f39b39` merged), fcstor005.** `make test`: 776 commands, 15 FAIL in the private
+network namespace (no FUSE mount, RDMA), 4 NOTRUN; the 14 non-RDMA failures passed on rerun on the host network (the one
+that did not, `test_u4_wait_queue`, passes alone: exit 0). TSan list (24 entries) and ASan list (9) PASS, 0 failed; the
+new `k211_turn` entry PASS under both. `scripts/evidence/k211/rate.sh` and `append_beside.py` are the reproduction.
+
+**Limits stated, not fixed in this piece:**
+- *Alternation (b):* a steady stream of writers can park every append attempt of an appender up to the 2 s cap (a request
+  parks at most once per call, then is admitted). Measured: past with one continuous writer, the appender's rate is 0.53 to
+  0.86 of devel's, longest `write()` 0.19 s; not measured with 4 or 16 writers.
+- *Many threads (c):* a mount with 64 or more threads appending to one file can hold all its connections to T parked, so its
+  other calls to T wait up to 2 s; one mount holds at most 16 parked requests on one file today (one reservation per mount per
+  file), but the connection pool is shared with the mount's other calls.
+- *Begin wait (a):* `host_turn_begin` waits up to 2 s per unit whatever the REPORT's own time left, so an `fsync()` over K
+  appended files can spend K times 2 s, and a dead appender's open rows make every REPORT attempt of a writer pay the 2 s once
+  before it meets the bar as before. To do: bound it by the request's remaining time and skip it when the open rows belong to
+  a session that is not making progress.
+- *(d)* `host_park_us` uses the literal 1000 (`EFS_RPC_ANSWER_MS`, a client header): to do.
+
 Reproduce: tree of `f7fe56b1e` (and devel `8b6744d0a` for the baseline) on a Linux host with FUSE, `make -j16 test-bins
 tests/faults/efsd efsd efs-fuse efs-mgmt libefs.a`, then [`scripts/evidence/k211/rate.sh`](../../../scripts/evidence/k211/rate.sh) (the tree of the commit as `src`, devel as `dev`,
 both built, in one run directory) runs `K204_LEADERS=1,3 K211_B_WRITES=N python3 scripts/evidence/k190/append_beside.py 60 SHAPE` for SHAPE past and below, N 1, 4, 16, the two trees alternating. Captures (outside Git): `~/efs-artifacts/k211-piece2-20261201/` on the coordinating Mac, `SHA256SUMS`
