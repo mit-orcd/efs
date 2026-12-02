@@ -280,6 +280,10 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         set_mode(f, 0, 0, 0);
         if (!opening)
             return EFS_OK;
+        /* An election can interrupt ACCESS or its following read. Both
+         * outcomes require another authoritative view under this open's
+         * existing wait budget, even if ACCESS committed before disconnect. */
+        *waiting = 1;
         rc = efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_ACCESS, v.revision, 0);
         if (rc != EFS_OK)
             return rc;
