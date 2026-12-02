@@ -26725,11 +26725,22 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     if (rc == EFS_OK && xist)
         rc = host_ug_capture_own(h, &ug, &nrow, &hint,
                                  rcov, 1);
+    /* K221: the destination was unlinked after the dentry read: not found
+     * here is the destination moving, as at the inode row read above (STALE:
+     * no effect, the client looks again and renames to a free name). */
+    if (rc == EFS_ERR_NOT_FOUND && xist)
+        rc = EFS_ERR_STALE;
+#if EFS_FAULTS
+    if (rc == EFS_OK && xist)
+        host_fault_hold_file("EFS_FAULT_RENAME_HOLD_PRECHECK_FILE"); /* K221: after the capture, before the victim check */
+#endif
     /* K126: what the caller observed at the destination name (nothing, a
      * file, or a directory) must still be there. */
     if (rc == EFS_OK)
         rc = host_victim_check(h, v, vic_ino, xist ? nrow.generation : vic_gen, xist ? &nrow : NULL, &hint,
                                rcov);
+    if (rc == EFS_ERR_NOT_FOUND && xist)
+        rc = EFS_ERR_STALE; /* K221: the same, at the victim check's lane reads */
     if (rc == EFS_OK && xist && xdir) {
         struct efs_meta_dir_cursor cur;
         struct efs_meta_dir_ent one;
@@ -26820,6 +26831,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             else
                 dd.d_nlink--;
         }
+        /* K221: an empty-directory destination removed (rmdir) since the dentry read: its
+         * readdir, lease or lane reads answer not found; same as above. */
+        if (rc == EFS_ERR_NOT_FOUND)
+            rc = EFS_ERR_STALE;
     }
     /* Every row this rename touches is a commutative delta (§7.2): the
      * two parents (pd / dd), the moved inode (id: parent SET, ctime,
