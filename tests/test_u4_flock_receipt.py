@@ -57,7 +57,7 @@ host_path=Path(os.environ.get('EFS_U4_FLOCK_HOST_SOURCE',root/'src/server/raft_h
 handler_path=Path(os.environ.get('EFS_U4_FLOCK_HANDLER_SOURCE',root/'src/server/handler.c'));handler=handler_path.read_text()
 def fn(text,name):
  a=text.index(name);return text[a:text.index('\n}',a)+2]
-support=hold_fixture.host_support.replace('#include "efs/raft.h"','#include "efs/raft.h"\n#include <pthread.h>\n#define HOST_LOCK_LEN 65\n#define HOST_LOCK_IDENT_LEN 81\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)').replace('int running;','int running;pthread_mutex_t wait_mu;').replace('static int host_hosts(', 'static int hosted=1;\nstatic int host_hosts(').replace('(void)h;(void)g;return 1;','(void)h;(void)g;return hosted;')
+support=hold_fixture.host_support.replace('#include "efs/raft.h"','#include "efs/raft.h"\n#include <pthread.h>\n#define HOST_LOCK_LEN 65\n#define HOST_LOCK_ORDER_AT 81\n#define HOST_LOCK_IDENT_LEN (HOST_LOCK_ORDER_AT + 16 + 8 * EFS_LOCK_EXC_MAX)\n#define APPLY_LOG(...) do{if(0)printf(__VA_ARGS__);}while(0)').replace('int running;','int running;pthread_mutex_t wait_mu;').replace('static int host_hosts(', 'static int hosted=1;\nstatic int host_hosts(').replace('(void)h;(void)g;return 1;','(void)h;(void)g;return hosted;')
 extra=r'''
 static int queued,signals,after_grant,allow_wait;
 static int pack_lock_cmd(uint8_t*,uint32_t*,uint8_t,const struct efs_lock_req*);
@@ -87,8 +87,8 @@ static void apply_held(struct efs_raft_host*h){if(!held_len)return;held_rc=apply
 a_case=handler.index('                } else if (type == EFS_MSG_INODE_FLOCK &&');b_case=handler.index('                } else {\n                    r.status',a_case)
 dispatch='static struct efs_msg_inode_reply dispatch(void*payload,uint32_t payload_len){struct efs_msg_inode_reply r={0};uint8_t rtype=0;int type=EFS_MSG_INODE_FLOCK;if(0){'+handler[a_case:b_case]+'}assert(rtype==EFS_MSG_INODE_FLOCK_REPLY);return r;}\n'
 cases=r'''
-#define WIRE_LEN (sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN)
-static void build(uint8_t*packet,uint64_t seq,uint32_t op){struct efs_msg_inode_flock req={.export_id=1,.ino=42,.op=op,.owner=500};memcpy(packet,&req,sizeof(req));uint64_t start=0,end=UINT64_MAX;memcpy(packet+sizeof(req),&start,8);memcpy(packet+sizeof(req)+8,&end,8);struct efs_lock_req r=request(seq,0,500);efs_opid_req_pack(&r.request,packet+sizeof(req)+EFS_FLOCK_RANGE_LEN);}
+#define WIRE_LEN (sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+EFS_OPID_WIRE_LEN)
+static void build(uint8_t*packet,uint64_t seq,uint32_t op){struct efs_msg_inode_flock req={.export_id=1,.ino=42,.op=op,.owner=500};memcpy(packet,&req,sizeof(req));uint64_t start=0,end=UINT64_MAX;memcpy(packet+sizeof(req),&start,8);memcpy(packet+sizeof(req)+8,&end,8);struct efs_lock_req r=request(seq,0,500);memset(packet+sizeof(req)+EFS_FLOCK_RANGE_LEN,0,EFS_FLOCK_ORDER_LEN);efs_opid_req_pack(&r.request,packet+sizeof(req)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN);}
 static struct efs_msg_inode_reply wire(uint8_t*packet,uint64_t seq,uint32_t op){build(packet,seq,op);return dispatch(packet,WIRE_LEN);}
 /* K205: two copies of one identified flock, as after a forward cut by a down mark. The second probes before the first
  * is applied and its entry follows: it must answer the stored verdict and change nothing. */
@@ -116,7 +116,7 @@ static void two_copies_in_flight(void){
 static void host_cases(void){
  two_copies_in_flight();proposals=0;signals=0;
  struct efs_raft_host h={.kv=efs_kv_mem_create(),.running=1,.wait_mu=PTHREAD_MUTEX_INITIALIZER};g_host=&h;seed(h.kv,42);
- uint8_t first[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN],other[sizeof(first)];struct efs_msg_inode_reply reply=wire(first,1,EFS_FLOCK_EX|EFS_FLOCK_NB);assert(reply.status==EFS_INODE_RPC_OK&&proposals==1);
+ uint8_t first[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+EFS_OPID_WIRE_LEN],other[sizeof(first)];struct efs_msg_inode_reply reply=wire(first,1,EFS_FLOCK_EX|EFS_FLOCK_NB);assert(reply.status==EFS_INODE_RPC_OK&&proposals==1);
  reply=wire(other,2,EFS_FLOCK_UN);assert(reply.status==EFS_INODE_RPC_OK&&proposals==2&&signals==1);
  h.kv=restart(h.kv);reply=dispatch(first,sizeof(first));assert(reply.status==EFS_INODE_RPC_OK&&proposals==2&&!efs_lock_count(h.kv,42,1));
  hosted=0;reply=dispatch(first,sizeof(first));hosted=1;assert(reply.status==EFS_INODE_RPC_OK&&proposals==2&&!efs_lock_count(h.kv,42,1));

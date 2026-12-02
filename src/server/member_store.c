@@ -15,7 +15,7 @@
 static const uint8_t boot_magic[8] = {'E', 'F', 'S', 'B', 'O', 'O', 'T', 0};
 static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
 #define BOOT_VERSION 1u
-#define IDENT_VERSION 3u
+#define IDENT_VERSION 4u
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
 
 static void ms_err(char *err, size_t errlen, const char *fmt, ...)

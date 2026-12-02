@@ -97,8 +97,8 @@ int main(void){
  struct efs_msg_inode_flock fl;memset(&fl,0,sizeof fl);
  fl.op=EFS_FLOCK_GETLK;assert(rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,&fl,sizeof fl));
  fl.op=EFS_FLOCK_SH;assert(!rpc_reply_wait_cut(EFS_MSG_INODE_FLOCK,&fl,sizeof fl));
- {uint8_t fb[sizeof fl+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];memset(fb,0,sizeof fb);
-  uint32_t full=sizeof fl+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN;
+ {uint8_t fb[sizeof fl+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];memset(fb,0,sizeof fb);
+  uint32_t full=sizeof fl+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+EFS_OPID_WIRE_LEN;
   uint32_t ops[]={EFS_FLOCK_EX|EFS_FLOCK_NB,EFS_FLOCK_SH|EFS_FLOCK_NB,EFS_FLOCK_UN,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_FCNTL,
    EFS_FLOCK_EX,EFS_FLOCK_SH,EFS_FLOCK_EX|EFS_FLOCK_WAIT,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_WAIT,EFS_FLOCK_EX|EFS_FLOCK_NB|EFS_FLOCK_RETAINED,
    EFS_FLOCK_UN|EFS_FLOCK_RETAINED};

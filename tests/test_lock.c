@@ -154,12 +154,12 @@ static void test_atomic_final_close(void)
         fill_req(&r,ino,row.generation,domain,EFS_LOCK_EX,2*i,2*i+1,EFS_LOCK_PROC,1,1);
         CHECK(efs_lock_grant(kv,&r)==EFS_OK,"fill both capped domains");
     }
-    uint8_t key[EFS_KV_KEY_MAX],one=EFS_LOCK_EX;uint32_t len;
+    uint8_t key[EFS_KV_KEY_MAX],one[EFS_LOCK_VAL]={EFS_LOCK_EX};uint32_t len;
     CHECK(efs_kv_key_lock(efs_kv_inode_shard(ino),ino,row.generation,r.domain,r.start,r.end,
           r.owner.kind,r.owner.id,r.owner.uuid,r.owner.epoch,key,&len)==EFS_OK,"last lock key");
     struct efs_txid tx={{81}};
     struct efs_txn_parts parts={.n=1};parts.shard[0]=efs_kv_inode_shard(ino);
-    CHECK(efs_txn_prepare_excl_value(kv,&tx,&parts,key,len,&one,1,EFS_TXN_PUT,&one,1)==EFS_OK,"prepare last lock");
+    CHECK(efs_txn_prepare_excl_value(kv,&tx,&parts,key,len,one,EFS_LOCK_VAL,EFS_TXN_PUT,one,EFS_LOCK_VAL)==EFS_OK,"prepare last lock");
     CHECK(efs_lock_drop_file(kv,ino,row.generation)==EFS_ERR_BUSY,"prepared last lock blocks whole close");
     CHECK(efs_lock_count(kv,ino,row.generation)==64,"BUSY preserves all locks");
     CHECK(efs_txn_resolve(kv,&tx,parts.shard[0],EFS_TXN_ABORT)==EFS_OK,"resolve last lock");
@@ -177,7 +177,7 @@ static void test_atomic_final_close(void)
     for(unsigned i=0;i<=EFS_LOCK_CAP;i++) {
         CHECK(efs_kv_key_lock(parts.shard[0],ino,row.generation,0,2*i,2*i+1,
               EFS_LOCK_PROC,1,r.owner.uuid,1,key,&len)==EFS_OK &&
-              efs_kv_put(kv,key,len,&one,1)==EFS_OK,"seed over-cap import");
+              efs_kv_put(kv,key,len,one,EFS_LOCK_VAL)==EFS_OK,"seed over-cap import");
     }
     CHECK(efs_lock_drop_file(kv,ino,row.generation)==EFS_ERR_PROTO,"over-cap refuses atomically");
     CHECK(efs_lock_count(kv,ino,row.generation)==33,"over-cap preserves rows");
@@ -401,10 +401,72 @@ static void test_partial_cap_and_eof(void)
           can(kv, ino, g, EFS_LOCK_EX, 1000000, ~(uint64_t)0) && efs_lock_count(kv, ino, g) == 1, "50-60 left, the end free");
     efs_kv_mem_free(kv);
 }
+
+/* K226: a release names what it covers (order.seq, order.exc); a grant with a later number survives any copy of it. */
+static void test_release_order(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    efs_ino_t ino = 0;
+    struct efs_meta_row row;
+    struct efs_lock_req a, rel;
+    uint64_t g;
+
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "o", &ino) == EFS_OK, "create");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_OK, "row");
+    g = row.generation;
+    CHECK(establish(kv, ino, 1) == EFS_OK && establish(kv, ino, 2) == EFS_OK, "owners");
+#define GRANT(s0, e0, n) do { fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, s0, e0, EFS_LOCK_PROC, 1, 1); \
+    a.order.seq = (n); CHECK(efs_lock_grant(kv, &a) == EFS_OK, "grant " #n); } while (0)
+#define RELEASE(upto, ...) do { uint64_t x_[] = {0, __VA_ARGS__}; fill_req(&rel, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 0, ~(uint64_t)0, EFS_LOCK_PROC, 1, 1); \
+    rel.order.seq = (upto); rel.order.nexc = (uint32_t)(sizeof(x_) / sizeof(x_[0]) - 1); \
+    for (unsigned i_ = 1; i_ < sizeof(x_) / sizeof(x_[0]); i_++) rel.order.exc[i_ - 1] = x_[i_]; \
+    CHECK(efs_lock_release(kv, &rel) == EFS_OK, "release " #upto); } while (0)
+    /* release(upto=7, except {5}) after grant 5 and grant 3: 5 stays, 3 goes */
+    GRANT(0, 10, 3);
+    GRANT(20, 30, 5);
+    RELEASE(7, 5);
+    CHECK(can(kv, ino, g, EFS_LOCK_EX, 0, 10) && !can(kv, ino, g, EFS_LOCK_EX, 20, 30), "7 except {5}: 3 gone, 5 kept");
+    /* a grant after the release (8) survives it, and a second copy of the same release changes nothing */
+    GRANT(40, 50, 8);
+    RELEASE(7, 5);
+    CHECK(!can(kv, ino, g, EFS_LOCK_EX, 40, 50) && !can(kv, ino, g, EFS_LOCK_EX, 20, 30), "8 and 5 survive a resend of 7");
+    /* the same grant applied after the release (any arrival order) */
+    RELEASE(7, 5);
+    GRANT(60, 70, 6); /* a waiter drawn before the close, granted after it, named in its exceptions */
+    RELEASE(7, 6);
+    CHECK(!can(kv, ino, g, EFS_LOCK_EX, 60, 70), "6 kept by {6} after it was granted");
+    /* a re-request of a held exact range takes the new number: an older release does not remove it */
+    GRANT(40, 50, 9);
+    RELEASE(8);
+    CHECK(!can(kv, ino, g, EFS_LOCK_EX, 40, 50), "9 survives release 8");
+    /* a release with no number (the flock domain, internal callers) covers everything */
+    RELEASE(0);
+    CHECK(efs_lock_count(kv, ino, g) == 0, "release 0: all");
+    /* another owner's records are never matched */
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 400, 410, EFS_LOCK_PROC, 2, 2);
+    a.order.seq = 1;
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "B");
+    RELEASE(100);
+    fill_req(&rel, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 400, 410, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_blocked(kv, &rel, NULL) == 1, "B untouched by A's release");
+    /* a partial release cuts only what it covers: pieces keep their numbers */
+    GRANT(0, 100, 20);
+    GRANT(200, 300, 30);
+    fill_req(&rel, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 40, 60, EFS_LOCK_PROC, 1, 1);
+    rel.order.seq = 25;
+    CHECK(efs_lock_release(kv, &rel) == EFS_OK, "unlock 40-60 at 25");
+    CHECK(can(kv, ino, g, EFS_LOCK_EX, 40, 60) && !can(kv, ino, g, EFS_LOCK_EX, 0, 40) && !can(kv, ino, g, EFS_LOCK_EX, 60, 100), "cut");
+    RELEASE(25);
+    CHECK(can(kv, ino, g, EFS_LOCK_EX, 0, 100) && !can(kv, ino, g, EFS_LOCK_EX, 200, 300), "25 removes the cut pieces (20), not 30");
+    efs_kv_mem_free(kv);
+}
+
 int main(void)
 {
     test_partial_unlock_and_replace();
     test_partial_cap_and_eof();
+    test_release_order();
     test_rejection_floor();
     test_wait_window_real_session();
     test_wait_window_cap();

@@ -30,7 +30,7 @@ static int rpc_status_to_efs(unsigned status){return status==EFS_INODE_RPC_OK?EF
 static int rpc_send_recv_shard(uint32_t shard,uint8_t type,const void *data,uint32_t length,uint8_t reply_type,void *out,uint32_t outlen,uint32_t cap,uint32_t *copied) {
  assert(shard==1&&!cap&&!copied&&outlen==sizeof(struct efs_msg_inode_reply));const uint8_t *p=data;unsigned base;
  if(type==EFS_MSG_INODE_HOLD) {base=sizeof(struct efs_msg_inode_hold);assert(reply_type==EFS_MSG_INODE_HOLD_REPLY);}
- else {assert(type==EFS_MSG_INODE_FLOCK&&reply_type==EFS_MSG_INODE_FLOCK_REPLY);base=sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN;
+ else {assert(type==EFS_MSG_INODE_FLOCK&&reply_type==EFS_MSG_INODE_FLOCK_REPLY);base=sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+((lock_op&EFS_FLOCK_GETLK)?0:EFS_FLOCK_ORDER_LEN);
   const struct efs_msg_inode_flock *q=data;assert(q->owner==456&&q->op==lock_op);uint64_t start,end;memcpy(&start,p+sizeof(*q),8);memcpy(&end,p+sizeof(*q)+8,8);assert(start==7&&end==99);}
  assert(length==base+((type==EFS_MSG_INODE_HOLD || !(lock_op&(EFS_FLOCK_GETLK|EFS_FLOCK_WAIT)))?EFS_OPID_WIRE_LEN:EFS_SESS_WIRE_LEN)&&p[base]==19&&p[base+15]==231);uint32_t epoch;memcpy(&epoch,p+base+16,4);assert(epoch==3);
  requests++;memset(out,0,outlen);
@@ -38,7 +38,7 @@ static int rpc_send_recv_shard(uint32_t shard,uint8_t type,const void *data,uint
 }
 static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *data,uint32_t length,uint8_t reply_type,void *out,uint32_t outlen)
 {assert(ino==4097);return rpc_send_recv_shard(1,type,data,length,reply_type,out,outlen,0,NULL);}
-'''+fn('rpc_send_recv_admitted')+fn('efs_client_rpc_hold')+fn('efs_client_rpc_flock_range')+r'''
+'''+fn('rpc_send_recv_admitted')+fn('efs_client_rpc_hold')+fn('efs_client_rpc_flock_range')+fn('efs_client_rpc_flock_ordered')+r'''
 int main(void) {
  /* K5: every HOLD and every grant/release names the mount session and is
   * admitted on the inode shard first; GETLK is a read. */

@@ -1266,22 +1266,26 @@ void server_handle_conn(struct efs_conn *conn)
                     const uint8_t *su=NULL;uint32_t se=0;
                     uint32_t suffix=(req->op&EFS_FLOCK_GETLK)?EFS_SESS_WIRE_LEN:EFS_OPID_WIRE_LEN;
                     uint32_t extra=(req->op&EFS_FLOCK_RETAINED)?EFS_FLOCK_WAIT_EXTRA_LEN:0;
+                    uint32_t olen=(req->op&EFS_FLOCK_GETLK)?0:EFS_FLOCK_ORDER_LEN;
+                    struct efs_lock_order ord;
                     rtype=EFS_MSG_INODE_FLOCK_REPLY;
 #if EFS_FAULTS
                     if(flock_un_fault(req->op))r.status=EFS_INODE_RPC_ERROR; else
 #endif
-                    if(payload_len==sizeof(*req)+EFS_FLOCK_RANGE_LEN+suffix+extra) {
+                    if(payload_len==sizeof(*req)+EFS_FLOCK_RANGE_LEN+olen+suffix+extra) {
                         const uint8_t *body=(const uint8_t*)req+sizeof(*req);
                         memcpy(&lstart,body,8);memcpy(&lend,body+8,8);
-                        su=body+EFS_FLOCK_RANGE_LEN;
+                        memset(&ord,0,sizeof(ord));
+                        if(olen)memcpy(&ord,body+EFS_FLOCK_RANGE_LEN,sizeof(ord));
+                        su=body+EFS_FLOCK_RANGE_LEN+olen;
                         memcpy(&se,su+16,4);
                         if(suffix==EFS_OPID_WIRE_LEN){efs_opid_req_unpack(&q,su);identified=&q;}
                         if(extra) {
                             uint64_t generation;memcpy(&generation,su+suffix,8);
                             server_raft_host_wait(req->ino,req->op&~EFS_FLOCK_RETAINED,req->owner,lstart,lend,
-                                generation,su[suffix+8],identified,&r);
+                                generation,su[suffix+8],identified,olen?&ord:NULL,&r);
                         } else server_raft_host_flock(req->ino,req->op,req->owner,lstart,lend,
-                                                       su,se,identified,&r);
+                                                       su,se,identified,olen?&ord:NULL,&r);
                     } else r.status=EFS_INODE_RPC_INVAL;
                 } else {
                     r.status = EFS_INODE_RPC_INVAL;

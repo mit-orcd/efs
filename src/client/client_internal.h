@@ -8,6 +8,7 @@
 #include "efs/network.h"
 #include "efs/protocol.h"
 #include "efs/opid.h"
+#include "efs/lock.h"
 #include <pthread.h>
 #include <sys/types.h>
 #include "progress.h"
@@ -412,6 +413,7 @@ struct efs_client_wait_request {
     efs_ino_t ino;
     uint64_t generation,owner,start,end;
     uint32_t op;
+    struct efs_lock_order order; /* K226: the order of the mount's lock requests (zero: none) */
     int slot,active,attempted,cancel_requested,complete,result;
 };
 typedef int (*efs_client_wait_submit_fn)(void *,const struct efs_client_wait_request *,
@@ -599,6 +601,11 @@ int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
 int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
                                uint32_t op, uint64_t owner, uint64_t start,
                                uint64_t end, struct efs_msg_inode_reply *reply_out);
+/* The same, carrying the mount's order of lock requests (K226); NULL = none. */
+int efs_client_rpc_flock_ordered(efs_export_id_t export_id, efs_ino_t ino,
+                                 uint32_t op, uint64_t owner, uint64_t start,
+                                 uint64_t end, const struct efs_lock_order *order,
+                                 struct efs_msg_inode_reply *reply_out);
 /* Report dirty metadata (chunk mappings + inode size/mtime) as ONE batch
  * to a voter of ALL groups (a "dual-host"). A batch's recs span inode
  * groups and lane groups, and only a node voting in every group can apply

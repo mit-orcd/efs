@@ -475,7 +475,7 @@ struct efs_msg_pack_compact_reply {
  * 8 = the PUT reply carries whether room can come back and what was reclaimed (K176);
  * 9 = metadata replies carry "is a directory" and "not a directory" (K193);
  * 10 = the reservation request carries the time its caller has left, and flags (K211). */
-#define EFS_PROTOCOL_VERSION 10u /* the reservation request carries its remaining time */
+#define EFS_PROTOCOL_VERSION 11u /* a lock request carries the request order of the mount, a lock record stores it */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -1636,6 +1636,9 @@ struct efs_msg_inode_hold {
 #define EFS_FLOCK_WAIT_PROBE 2u
 #define EFS_FLOCK_WAIT_KNOWN 1u /* reply inode.nlink: exact terminal proof */
 #define EFS_FLOCK_RANGE_LEN 16u
+/* K226: every lock request except GETLK carries, after the range, struct efs_lock_order (include/efs/lock.h) in
+ * native byte order: seq[8], nexc[4], pad[4] (zero), exc[16][8]. */
+#define EFS_FLOCK_ORDER_LEN 144u
 #define EFS_SESS_WIRE_LEN 20u
 #define EFS_APPEND_OPID_LEN (EFS_SESS_WIRE_LEN + 8u)
 #define EFS_APPEND_ACK_LEN (EFS_APPEND_OPID_LEN + 8u) /* contiguous client ACK */

@@ -243,7 +243,8 @@ static void open_wait_remove(struct efs_open_ref *r,struct efs_open_wait **link)
  * existing 32 lock owners per inode; no ACK slot or server limit grows. */
 static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
                             efs_export_id_t export_id,uint64_t generation,
-                            uint32_t op,uint64_t owner,uint64_t start,uint64_t end,int busy)
+                            uint32_t op,uint64_t owner,uint64_t start,uint64_t end,int busy,
+                            const struct efs_lock_order *order)
 {
     struct efs_open_wait *w=*owned;
     if(!w && !(op&EFS_FLOCK_FCNTL)) {
@@ -259,6 +260,7 @@ static int open_wait_start(struct efs_open_ref *r,struct efs_open_wait **owned,
     g_open_wait_nodes++;pthread_mutex_unlock(&g_open_mu);
     struct efs_client_wait_request next={0};
     int rc=efs_client_wait_begin(&next,export_id,r->ino,generation,op,owner,start,end);
+    if(rc==EFS_OK && order)next.order=*order;
     if(rc==EFS_OK && !w) {
         w=calloc(1,sizeof(*w));
         if(!w){(void)efs_client_wait_cancel(&next,NULL,NULL);rc=EFS_ERR_NOMEM;}
@@ -331,7 +333,7 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
             if(w->release_after && w->held) {
                 uint64_t generation=q->generation,who=q->owner;
                 efs_export_id_t ex=q->export_id;
-                int rc=open_wait_start(r,&w,ex,generation,EFS_FLOCK_UN,who,0,UINT64_MAX,0);
+                int rc=open_wait_start(r,&w,ex,generation,EFS_FLOCK_UN,who,0,UINT64_MAX,0,NULL);
                 if(rc!=EFS_OK)return rc;
                 continue;
             }
@@ -413,6 +415,7 @@ static int open_flock_release_drain(struct efs_open_ref *r,uint64_t owner)
  * description's FLOCK owner while holding this same stripe. */
 static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_t op,
                                   uint64_t owner,uint64_t start,uint64_t end,
+                                  const struct efs_lock_order *order,
                                   struct efs_msg_inode_reply *out,pthread_mutex_t *edge)
 {
     if(!start && !end)end=UINT64_MAX;
@@ -433,14 +436,14 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
         /* K226: no ledger is kept for it, so the stripe is not needed across the RPC: with silent members a release
          * held it for the whole 30 s and every other open() of an inode on it waited. */
         pthread_mutex_unlock(edge);
-        return efs_client_rpc_flock_range(export_id,ino,op,owner,start,end,out);
+        return efs_client_rpc_flock_ordered(export_id,ino,op,owner,start,end,order,out);
     }
     struct efs_open_wait *w=NULL;
     if(!(op&EFS_FLOCK_FCNTL)) {
         for(struct efs_open_wait *p=r->waits;p;p=p->next)
             if(!(p->request.op&EFS_FLOCK_FCNTL) && p->request.owner==owner){w=p;break;}
     }
-    rc=open_wait_start(r,&w,export_id,r->lease_generation,op,owner,start,end,1);
+    rc=open_wait_start(r,&w,export_id,r->lease_generation,op,owner,start,end,1,order);
     if(rc!=EFS_OK){pthread_mutex_unlock(edge);return rc;}
     int waiting=!!(op&EFS_FLOCK_WAIT);
     if(waiting)pthread_mutex_unlock(edge);
@@ -482,11 +485,11 @@ void efs_open_intr_fire(struct efs_open_intr *in)
 
 int efs_open_lock_call(efs_export_id_t export_id,efs_ino_t ino,uint32_t op,
                         uint64_t owner,uint64_t start,uint64_t end,
-                        struct efs_msg_inode_reply *out)
+                        const struct efs_lock_order *order,struct efs_msg_inode_reply *out)
 {
     pthread_mutex_t *edge=open_edge_mu(ino);int rc=wb_lock_budget(edge);
     if(rc!=EFS_OK)return rc;
-    return open_lock_call_locked(export_id,ino,op,owner,start,end,out,edge);
+    return open_lock_call_locked(export_id,ino,op,owner,start,end,order,out,edge);
 }
 
 int efs_open_flock_call(efs_ino_t ino,uint32_t op,uint64_t owner,struct efs_file_handle *h)
@@ -498,7 +501,7 @@ int efs_open_flock_call(efs_ino_t ino,uint32_t op,uint64_t owner,struct efs_file
         pthread_mutex_unlock(edge);return EFS_ERR_STALE;
     }
     h->flock_owner=owner;h->flock_owner_known=1;
-    return open_lock_call_locked(g_client.export_id,ino,op,owner,0,UINT64_MAX,NULL,edge);
+    return open_lock_call_locked(g_client.export_id,ino,op,owner,0,UINT64_MAX,NULL,NULL,edge);
 }
 
 int efs_close_note(efs_ino_t ino, int *leased)

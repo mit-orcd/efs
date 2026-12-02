@@ -375,7 +375,7 @@ int main(void)
   int read=0;for(unsigned i=0;i<sizeof(reads);i++)read|=reads[i]==type;
   for(uint32_t n=0;n<5000;n++) {
    int want=read || (type==EFS_MSG_INODE_HOLD && n==sizeof(struct efs_msg_inode_hold)+EFS_OPID_WIRE_LEN) ||
-    (type==EFS_MSG_INODE_FLOCK && n==sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_OPID_WIRE_LEN);
+    (type==EFS_MSG_INODE_FLOCK && n==sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+EFS_OPID_WIRE_LEN);
    assert(host_inode_resendable((uint8_t)type,n)==want);
   }
  }
