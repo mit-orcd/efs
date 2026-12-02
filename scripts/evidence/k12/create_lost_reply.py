@@ -15,16 +15,52 @@ Does not prove: the historical W58 trigger (never isolated); a reply lost by a r
 several clients of one name at once (tests/live/exclusive_create_visibility.py covers the two-process race).
 Usage: create_lost_reply.py --work EMPTY_DIR [--reps 5] [--rdma-dev HCA --rdma-ip IP]
 """
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import errno, os, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
 
-a = h.parse(__doc__, lambda p: p.add_argument('--reps', type=int, default=5))
+def options(p):
+    p.add_argument('--reps', type=int, default=5)
+    p.add_argument('--transfer', action='store_true',
+                   help='move both formed groups between committed reply and replay')
+
+
+a = h.parse(__doc__, options)
 v = h.Verdicts()
 env = h.base_env(a)
 c = h.cluster(a, 'k12', [1, 2, 3], env)
 NAME = 'w58-live-retry'
+
+
+@contextmanager
+def transfer_during_create(mount, fifo, source, target):
+    """The faulting mount reads one release byte before retrying the CREATE."""
+    before = h.place_leaders(c, source)
+    assert set(before.values()) == {c.node_id(source)}, before
+
+    def transfer(keeper):
+        try:
+            mount.wait_log(r'test-create-retry: stage=0 ')
+            assert c.leader_placement(source) == before, before
+            after = h.place_leaders(c, target)
+            assert set(after.values()) == {c.node_id(target)}, after
+            print(f'committed on {before}; releasing replay on {after}', flush=True)
+        finally:
+            os.write(keeper, b'R')
+
+    keeper = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            moved = executor.submit(transfer, keeper)
+            try:
+                yield
+            finally:
+                moved.result()
+    finally:
+        os.close(keeper)
 
 
 def body():
@@ -33,17 +69,30 @@ def body():
     marker.write_text('')
     bad = []
     for r in range(a.reps):
-        m = h.Mount(c, 1 + r % 3, f'w{r}', env=dict(env, EFS_FAULT_CREATE_RETRY_FILE=str(marker)))
+        source, target = 1 + r % 3, 1 + (r + 1) % 3
+        mount_env = dict(env, EFS_FAULT_CREATE_RETRY_FILE=str(marker))
+        fifo = a.work / f'replay-{r}.fifo'
+        if a.transfer:
+            os.mkfifo(fifo, 0o600)
+            mount_env['EFS_FAULT_CREATE_REPLAY_FIFO'] = str(fifo)
+        m = h.Mount(c, source, f'w{r}', env=mount_env)
         d = m.path / f'r{r}'
         d.mkdir()
         why = []
         try:
-            fd = os.open(d / NAME, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            with transfer_during_create(m, fifo, source, target) if a.transfer else nullcontext():
+                fd = os.open(d / NAME, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             os.write(fd, b'k12-%d' % r)
             os.close(fd)
         except OSError as e:
             why.append(f'create errno={errno.errorcode.get(e.errno, e.errno)}')
         stages = re.findall(r'test-create-retry: stage=(\d) .* identical=1', m.text())
+        if a.transfer:
+            fifo.unlink()
+            events = re.findall(r'test-create-retry: (stage=[012]|transfer released) seq=(\d+)', m.text())
+            if ([event for event, _ in events] != ['stage=0', 'transfer released', 'stage=1', 'stage=2']
+                    or len({seq for _, seq in events}) != 1):
+                why.append(f'transfer event sequence={events}')
         if stages != ['0', '1', '2']:
             why.append(f'stages={stages} (want 0,1,2: the hook did not fire as designed)')
         if sorted(os.listdir(d)) != [NAME]:
