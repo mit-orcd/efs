@@ -200,7 +200,7 @@ int server_accept_starved(void) { return __atomic_load_n(&g_accept_starved, __AT
 static void accept_starved_set(int on, const char *why)
 {
     if (__atomic_exchange_n(&g_accept_starved, on, __ATOMIC_ACQ_REL) != on)
-        efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d)\n", on ? "set" : "cleared", why, g_live_conns);
+        efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d)\n", on ? "set" : "cleared", why, __sync_add_and_fetch(&g_live_conns, 0));
 }
 /* Registered before thread creation, removed before close. Shutdown never
  * operates on a stale descriptor that another thread may have reused. */
@@ -1664,7 +1664,7 @@ int main(int argc, char **argv)
                 errno == ENOMEM) {
                 efs_telemetry_log(0,
                         "accept: %s (live_conns=%d); backing off\n",
-                        strerror(errno), g_live_conns);
+                        strerror(errno), __sync_add_and_fetch(&g_live_conns, 0));
                 accept_starved_set(1, strerror(errno));
                 usleep(10 * 1000);
                 continue;
