@@ -9,6 +9,7 @@ same file, and not by the first close of a dup()ed descriptor) and by the end of
     fd2 reports the lock (F_WRLCK). close(fd2) releases nothing. close(fd1): B gets the lock at once; F_OFD_GETLK says F_UNLCK.
   2 fd3 locks, fd4 = dup(fd3): close(fd3) keeps the lock; close(fd4) releases it.
   3 a child process locks and is killed (SIGKILL): B gets the lock.
+  4 fd5 locks, fork(): the parent closes fd5, the child still holds the description, so the lock stays; the child ends: B gets it.
 Before: the lock stayed in all three (the kernel sends FLUSH with the process's lock owner, which an open file description
 lock does not have, and its RELEASE names no owner). Usage: test_k235_ofd_release_mounted.py   (make test-long)"""
 import errno, fcntl, os, select, signal, struct, subprocess, sys, tempfile, time
@@ -94,6 +95,27 @@ def cases(pa, pb, limit, state, timeout=30):
     got, t = until_free(pb, limit)
     assert got == 'got', f'case 3: the lock of a killed process stayed ({got})'
     print(f'case 3: free {t:.2f} s after the kill')
+    fd5 = os.open(pa, os.O_RDWR)
+    state['fds'] = [fd2, fd5]
+    ofd(fd5, fcntl.F_WRLCK)
+    rd, wr = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(wr)
+        os.read(rd, 1)  # holds the description until the parent closes the pipe
+        os._exit(0)
+    os.close(rd)
+    os.close(fd5)
+    state['fds'] = [fd2]
+    time.sleep(0.5)
+    try:
+        assert take(pb) == 'EAGAIN', 'case 4: the close of the parent released a description the child still holds'
+    finally:
+        os.close(wr)
+        os.waitpid(pid, 0)
+    got, t = until_free(pb, limit)
+    assert got == 'got', f'case 4: the lock stayed after the child ended ({got})'
+    print(f'case 4: free {t:.2f} s after the child ended')
 
 
 def main():
