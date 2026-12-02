@@ -86,7 +86,7 @@ exit status is 1 when the unmount was unclean only if efs-fuse is stopped throug
   `EFS_FAULT_REPORT_HOLD` `<ms> <n> [<slow>]`.
   - `hold`: the first background whole-set REPORT keeps 800 files (one 3-chunk `write()` each) for 4 s and fails, the
     first synchronous REPORT after it fails; SIGTERM follows the hold line at once. Head: all 800 read back whole, no
-    loss line, the drain did not give up; 8 copies at once on intel2 42.6 to 51.1 s (budgets row 65 s). Red on the old
+    loss line, the drain did not give up; 8 copies at once on intel2 42.6 to 51.1 s (budgets row 65 s at first; 15 s since wave 237, whose gate hosts took 10.3 s). Red on the old
     unmount (devel `fde2d658a`'s `main.c`, the same hooks): 3 of 3 runs short (471, 619, 361 of 800); 2 of 4 at 500 files and
     4 s were whole, and a 2.5 s hold at 500 files was whole 3 of 3, so 800 files and 4 s are the least that is red. On
     plain devel's whole tree the hook does not exist and the driver stops with "no background REPORT took the files".
