@@ -55,7 +55,7 @@ static void event_key(efs_ino_t ino, uint64_t gen, const struct efs_opid *owner,
 static void pack(const struct efs_delegation *s, uint8_t *v)
 {
     v[0] = 1;
-    v[1] = (uint8_t)s->phase;
+    v[1] = (uint8_t)s->phase | (s->mirror_pending ? 128u : 0u);
     efs_store_be64(v + 2, s->revision);
     efs_store_be64(v + 10, s->grant);
     efs_store_be64(v + 18, s->published);
@@ -79,9 +79,10 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_OK;
     if (rc != EFS_OK)
         return rc;
-    if (n != sizeof(v) || v[0] != 1 || v[1] > EFS_DELEG_PAUSED)
+    if (n != sizeof(v) || v[0] != 1 || (v[1] & 127u) > EFS_DELEG_PAUSED)
         return EFS_ERR_PROTO;
-    s->phase = v[1];
+    s->phase = v[1] & 127u;
+    s->mirror_pending = v[1] >> 7;
     s->revision = efs_load_be64(v + 2);
     s->grant = efs_load_be64(v + 10);
     s->published = efs_load_be64(v + 18);
@@ -97,8 +98,29 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return EFS_OK;
 }
 
-/* File group apply only. A stale cache grant is a permanent refusal.
- * STALE would invite the range-conflict path to replay the old bytes. */
+/* The same publication right has the same bytes on either group. An
+ * exclusive owner drains its old grant throughout RECALL and PAUSING.
+ * An OFFER grants nothing until its receiver has acknowledged it. */
+static void rights(const struct efs_delegation *s, uint8_t out[29])
+{
+    memset(out, 0, 29);
+    if (s->phase == EFS_DELEG_EXCLUSIVE || s->phase == EFS_DELEG_RECALL ||
+        s->phase == EFS_DELEG_PAUSING) {
+        efs_store_be64(out, s->grant);
+        memcpy(out + 8, s->owner.client_uuid, 16);
+        efs_store_be32(out + 24, s->owner.session_epoch);
+    } else
+        out[28] = 1;
+}
+
+static int permits(const uint8_t right[29], const struct efs_opid *id, uint64_t grant)
+{
+    if (!grant)
+        return right[28] ? EFS_OK : EFS_ERR_DELEGATION;
+    return grant == efs_load_be64(right) && id && id->session_epoch == efs_load_be32(right + 24) &&
+           !memcmp(id->client_uuid, right + 8, 16) ? EFS_OK : EFS_ERR_DELEGATION;
+}
+
 int efs_delegation_publish(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                            const struct efs_opid *sender, uint64_t grant)
 {
@@ -106,15 +128,93 @@ int efs_delegation_publish(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     int rc = efs_delegation_get(kv, ino, gen, &state);
     if (rc != EFS_OK)
         return rc;
-    if (!grant) {
-        if (state.phase == EFS_DELEG_SHARED || state.phase == EFS_DELEG_OFFER ||
-            (state.phase == EFS_DELEG_PAUSED && !state.grant))
-            return EFS_OK;
-    } else if (sender && grant == state.grant && same_mount(sender, &state.owner) &&
-               (state.phase == EFS_DELEG_EXCLUSIVE || state.phase == EFS_DELEG_RECALL ||
-                state.phase == EFS_DELEG_PAUSING))
+    if (state.mirror_pending)
+        return EFS_ERR_BUSY;
+    uint8_t right[29];
+    rights(&state, right);
+    return permits(right, sender, grant);
+}
+
+static void mirror_key(efs_ino_t ino, uint64_t gen, uint8_t key[19])
+{
+    uint32_t local = efs_kv_anchor_shard(efs_kv_inode_shard(ino));
+    key[0] = 0;
+    key[1] = local == 1 ? 2 : 1;
+    key[2] = EFS_KV_KIND_DELEGATION_MIRROR;
+    efs_store_be64(key + 3, ino);
+    efs_store_be64(key + 11, gen);
+}
+
+/* encodes revision followed by the right; no mirror yet means shared. */
+static int mirror_get(struct efs_kv *kv, const uint8_t key[19], uint8_t value[37])
+{
+    uint32_t n = 37;
+    int rc = efs_kv_get(kv, key, 19, value, &n);
+    if (rc == EFS_ERR_NOT_FOUND) {
+        memset(value, 0, 37);
+        value[36] = 1;
         return EFS_OK;
-    return EFS_ERR_DELEGATION;
+    }
+    if (rc != EFS_OK)
+        return rc;
+    return n == 37 && efs_load_be64(value) && value[36] <= 1 &&
+        (!!efs_load_be64(value + 8) == !value[36]) ? EFS_OK : EFS_ERR_PROTO;
+}
+
+int efs_delegation_publish_group(struct efs_kv *kv, uint8_t group, efs_ino_t ino, uint64_t gen,
+                                 const struct efs_opid *id, uint64_t grant)
+{
+    if (group == efs_raft_shard_group(efs_kv_inode_shard(ino)))
+        return efs_delegation_publish(kv, ino, gen, id, grant);
+    uint8_t key[19], value[37];
+    mirror_key(ino, gen, key);
+    if (group != efs_raft_shard_group(key[1]))
+        return EFS_ERR_INVAL;
+    int rc = mirror_get(kv, key, value);
+    return rc == EFS_OK ? permits(value + 8, id, grant) : rc;
+}
+
+void efs_delegation_mirror_command(efs_ino_t ino, uint64_t gen, const struct efs_delegation *s,
+                                   uint8_t cmd[EFS_MD_DELEG_MIRROR_LEN])
+{
+    cmd[0] = EFS_MD_CMD_SESSION;
+    cmd[1] = EFS_MD_SESS_DELEG_MIRROR;
+    efs_store_be64(cmd + 2, ino);
+    efs_store_be64(cmd + 10, gen);
+    efs_store_be64(cmd + 18, s->revision);
+    rights(s, cmd + 26);
+}
+
+int efs_delegation_mirror_valid(uint8_t group, const uint8_t *cmd, uint32_t len)
+{
+    if (len != EFS_MD_DELEG_MIRROR_LEN ||
+        (cmd[0] != EFS_MD_CMD_SESSION && cmd[0] != EFS_MD_REQ_DELEG_PROOF) ||
+        !efs_load_be64(cmd + 2) || !efs_load_be64(cmd + 10) ||
+        !efs_load_be64(cmd + 18) || cmd[54] > 1 || (!!efs_load_be64(cmd + 26) == !!cmd[54]) ||
+        (!!efs_load_be32(cmd + 50) == !!cmd[54]))
+        return 0;
+    uint8_t home = efs_raft_shard_group(efs_kv_inode_shard(efs_load_be64(cmd + 2)));
+    return cmd[1] == EFS_MD_SESS_DELEG_MIRROR ? group == (home ^ 2u) :
+           cmd[1] == EFS_MD_SESS_DELEG_SYNC && group == home;
+}
+
+int efs_delegation_mirror_proof(struct efs_kv *kv, const uint8_t *cmd)
+{
+    efs_ino_t ino = efs_load_be64(cmd + 2);
+    uint64_t gen = efs_load_be64(cmd + 10);
+    if (cmd[1] == EFS_MD_SESS_DELEG_SYNC) {
+        uint8_t key[19], value[37];
+        mirror_key(ino, gen, key);
+        int rc = mirror_get(kv, key, value);
+        return rc != EFS_OK ? rc : memcmp(value, cmd + 18, 37) ? EFS_ERR_STALE : EFS_OK;
+    }
+    struct efs_delegation s;
+    int rc = efs_delegation_get(kv, ino, gen, &s);
+    if (rc != EFS_OK)
+        return rc;
+    uint8_t expected[EFS_MD_DELEG_MIRROR_LEN];
+    efs_delegation_mirror_command(ino, gen, &s, expected);
+    return memcmp(expected + 18, cmd + 18, 37) ? EFS_ERR_STALE : EFS_OK;
 }
 
 static int put(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
@@ -139,6 +239,35 @@ static int put(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return efs_kv_batch(kv, items, n);
 }
 
+int efs_delegation_mirror_apply(struct efs_kv *kv, const uint8_t *cmd)
+{
+    efs_ino_t ino = efs_load_be64(cmd + 2);
+    uint64_t gen = efs_load_be64(cmd + 10), rev = efs_load_be64(cmd + 18);
+    if (cmd[1] == EFS_MD_SESS_DELEG_MIRROR) {
+        uint8_t key[19], previous[37];
+        mirror_key(ino, gen, key);
+        int rc = mirror_get(kv, key, previous);
+        if (rc != EFS_OK)
+            return rc;
+        if (rev <= efs_load_be64(previous))
+            return !memcmp(previous, cmd + 18, 37) ? EFS_OK : EFS_ERR_STALE;
+        return efs_kv_put(kv, key, sizeof(key), cmd + 18, 37);
+    }
+    struct efs_delegation s;
+    int rc = efs_delegation_get(kv, ino, gen, &s);
+    if (rc != EFS_OK)
+        return rc;
+    uint8_t right[29];
+    rights(&s, right);
+    if (s.revision != rev || memcmp(right, cmd + 26, 29))
+        return EFS_ERR_STALE;
+    if (!s.mirror_pending)
+        return EFS_OK;
+    struct efs_delegation old = s;
+    s.mirror_pending = 0;
+    return put(kv, ino, gen, &old, &s);
+}
+
 int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
                          struct efs_delegation_offer *storage, struct efs_kv_item *items, uint32_t *n)
 {
@@ -152,6 +281,9 @@ int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const s
     rc = row_key(ino, gen, storage->file, &len);
     if (rc != EFS_OK)
         return rc;
+    /* A last-peer close can race a mirror acknowledgement. OFFER has
+     * the same shared publication right. Preserve the pending flag so the
+     * new revision must complete its mirror before its receiver can ACK. */
     state.grant = ++state.revision;
     state.phase = EFS_DELEG_OFFER;
     state.owner = *holder;
@@ -180,6 +312,8 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     int rc = efs_delegation_get(kv, ino, gen, &old);
     if (rc != EFS_OK)
         return rc;
+    if (old.mirror_pending)
+        return EFS_ERR_BUSY;
     if (expected != old.revision)
         return EFS_ERR_STALE;
     if (expected == UINT64_MAX)
@@ -328,6 +462,10 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         s.published = 0;
         s.error = 0;
     }
+    uint8_t before[29], after[29];
+    rights(&old, before);
+    rights(&s, after);
+    s.mirror_pending = memcmp(before, after, sizeof(before)) != 0;
     s.revision++;
     return put(kv, ino, gen, &old, &s);
 }

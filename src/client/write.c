@@ -7736,6 +7736,7 @@ int efs_dcache_publication_request_ticketed(efs_ino_t ino, uint64_t generation, 
     }
     struct efs_msg_publication request={.rec=rec,.size=size,.id=identity};
     if (ticket) {
+        request.rec.delegation_grant=ticket->delegation_grant;
         request.ticketed=1;request.put_id=ticket->id;
         request.put_fragment_len=ticket->fragment_len;request.put_member_mask=ticket->member_mask;
     }
@@ -7775,7 +7776,7 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
         (reply->state!=EFS_PUBLICATION_COMMITTED && reply->state!=EFS_PUBLICATION_REJECTED) ||
         (reply->state==EFS_PUBLICATION_COMMITTED && reply->verdict!=EFS_OK) ||
         (reply->state==EFS_PUBLICATION_REJECTED && reply->verdict!=EFS_ERR_STALE && reply->verdict!=EFS_ERR_INVAL &&
-         reply->verdict!=EFS_ERR_FENCED && reply->verdict!=EFS_ERR_UNREGISTERED))
+         reply->verdict!=EFS_ERR_FENCED && reply->verdict!=EFS_ERR_UNREGISTERED && reply->verdict!=EFS_ERR_DELEGATION))
         return EFS_ERR_BUSY;
     dcache_ensure();uint32_t slot=dcache_slot(ino,ci);
     pthread_mutex_t *mu=dcache_mu(slot);pthread_mutex_lock(mu);
@@ -7785,6 +7786,12 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
     struct efs_writer_publication *token=&e->writer->publication;
     if (token->object_generation!=object || token->snapshot_sequence!=sequence ||
         !token->result_bound || memcmp(token->result_digest,reply->digest,EFS_HASH_SIZE))goto done;
+    if (reply->state==EFS_PUBLICATION_REJECTED && reply->verdict==EFS_ERR_DELEGATION) {
+        /* Preserve this bound identity and the live owner's bytes. Rebase
+         * would turn an old cache grant into a new unconditional write. */
+        rc=EFS_ERR_DELEGATION;
+        goto done;
+    }
     if (reply->state==EFS_PUBLICATION_REJECTED) {
         e->writer->has_publication=0;e->writer->publication_ready=0;
         memset(token,0,sizeof(*token));

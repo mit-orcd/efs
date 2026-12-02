@@ -75,6 +75,7 @@
  * record's batch (src/meta/txn.c). 61 to 64 are left to the unmerged recovery branch. */
 #define EFS_KV_KIND_OPID_PENDING 65
 #define EFS_KV_KIND_DELEGATION 67 /* inode shard/FileID: per-file cache authority */
+#define EFS_KV_KIND_DELEGATION_MIRROR 69 /* foreign group anchor/FileID: publication authority */
 #define EFS_KV_KIND_DELEGATION_EVENT 68 /* group anchor/session/FileID: outstanding callback */
 #define EFS_KV_KIND_SESSION_END 66 /* session shard/UUID/old epoch: completed fence, then operator attestation */
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */

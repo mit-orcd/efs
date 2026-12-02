@@ -480,7 +480,7 @@ struct efs_msg_pack_compact_reply {
  * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236). */
-#define EFS_PROTOCOL_VERSION 16u /* per-file delegation grants bind cached publications */
+#define EFS_PROTOCOL_VERSION 17u /* per-file delegation grants bind cached publications */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };

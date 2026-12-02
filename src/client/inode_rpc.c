@@ -3274,7 +3274,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
            (query_only==2 && reply.state!=EFS_PUBLICATION_RETIRED && reply.state!=EFS_PUBLICATION_PENDING) ||
            (reply.state==EFS_PUBLICATION_COMMITTED && reply.verdict!=EFS_OK) ||
            (reply.state==EFS_PUBLICATION_REJECTED && reply.verdict!=EFS_ERR_STALE && reply.verdict!=EFS_ERR_INVAL &&
-            reply.verdict!=EFS_ERR_FENCED && reply.verdict!=EFS_ERR_UNREGISTERED))
+            reply.verdict!=EFS_ERR_FENCED && reply.verdict!=EFS_ERR_UNREGISTERED && reply.verdict!=EFS_ERR_DELEGATION))
             return EFS_ERR_PROTO;
         if(reply.state==EFS_PUBLICATION_REJECTED && reply.verdict==EFS_ERR_FENCED)
             efs_client_session_fence(EFS_ERR_FENCED);

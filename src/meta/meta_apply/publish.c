@@ -2,6 +2,7 @@
  * publish CAS. */
 
 #include "apply_internal.h"
+#include "efs/delegation.h"
 #include "publish.h"
 #include "rows.h"
 #include "gc.h"
@@ -51,7 +52,7 @@ static int publication_locator_valid(const struct efs_publication_locator *p)
 
 int publication_receipt_valid(const uint8_t *v,uint32_t n)
 {
-    if (n<PUBLICATION_RECEIPT_V1 || efs_load_be32(v+4)<1 || efs_load_be32(v+4)>4) return 0;
+    if (n<PUBLICATION_RECEIPT_V1 || efs_load_be32(v+4)<1 || efs_load_be32(v+4)>5) return 0;
     if (n==PUBLICATION_RECEIPT_V1) return efs_load_be32(v)==1;
     return n==PUBLICATION_RECEIPT_V2 && efs_load_be32(v)==2 &&
            (efs_load_be32(v+PUBLICATION_RECEIPT_V1)==0 || efs_load_be32(v+PUBLICATION_RECEIPT_V1)==2) &&
@@ -156,7 +157,7 @@ int efs_meta_publication_receipt(struct efs_kv *kv, const struct efs_meta_pub *p
         locator->term=rd64(v+PUBLICATION_RECEIPT_V1+16);
     }
     *verdict=efs_load_be32(v+4)==1?EFS_OK:efs_load_be32(v+4)==2?EFS_ERR_STALE:
-        efs_load_be32(v+4)==3?EFS_ERR_INVAL:EFS_META_PUBLICATION_PENDING;
+        efs_load_be32(v+4)==3?EFS_ERR_INVAL:efs_load_be32(v+4)==5?EFS_ERR_DELEGATION:EFS_META_PUBLICATION_PENDING;
     return EFS_OK;
 }
 int efs_meta_publication_result(struct efs_kv *kv,const struct efs_meta_pub *p,int *verdict)
@@ -851,14 +852,21 @@ int efs_meta_apply_publish(struct efs_kv *kv, const struct efs_meta_pub *p)
     publication_key(p,key);
     uint32_t value_len=publication_receipt_pack(value,p,1,digest);
     struct efs_kv_item receipt={EFS_KV_PUT,key,sizeof(key),value,value_len};
-    rc=publish_inner(kv,p,&receipt);
-    if(rc!=EFS_OK && rc!=EFS_ERR_STALE && rc!=EFS_ERR_INVAL)return rc;
+    /* Admission retained the payload identity, not future permission. The
+     * immutable terminal receipt is checked above, before the lane's local
+     * copy of the right. Refusal must survive reconnect and later grants. */
+    uint8_t group = efs_raft_shard_group(efs_kv_lane_shard(p->ino, p->chunk_index % EFS_META_LANES));
+    rc = efs_delegation_publish_group(kv, group, p->ino, p->inode_gen,
+                                      &p->publication_id, p->delegation_grant);
+    if (rc == EFS_OK)
+        rc = publish_inner(kv,p,&receipt);
+    if(rc!=EFS_OK && rc!=EFS_ERR_STALE && rc!=EFS_ERR_INVAL && rc!=EFS_ERR_DELEGATION)return rc;
     /* A mutation included the receipt atomically. A replay/no-op or terminal
      * rejection has no mapping mutation; record its verdict before answering. */
     int found=efs_meta_publication_result(kv,p,&verdict);
     if(found==EFS_OK && verdict!=EFS_META_PUBLICATION_PENDING)return verdict;
     if(found!=EFS_ERR_NOT_FOUND && found!=EFS_OK)return found;
-    efs_store_be32(value+4,rc==EFS_OK?1:rc==EFS_ERR_STALE?2:3);
+    efs_store_be32(value+4,rc==EFS_OK?1:rc==EFS_ERR_STALE?2:rc==EFS_ERR_DELEGATION?5:3);
     struct efs_kv_item completed[2] = {receipt}; unsigned completed_n = 1;
     uint8_t tk[EFS_PUT_TICKET_KEY_LEN], tv[EFS_PUT_TICKET_VAL_LEN];
     if (p->ticketed && rc == EFS_OK) {

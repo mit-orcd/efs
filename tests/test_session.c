@@ -1841,9 +1841,50 @@ static void test_k150_edge_collect(void)
 }
 
 
+static int delegation_step(struct efs_kv *home, struct efs_kv *peer, efs_ino_t ino,
+                           uint64_t gen, const struct efs_opid *id,
+                           enum efs_delegation_action op, uint64_t rev, uint64_t detail)
+{
+    int rc = efs_delegation_apply(home, ino, gen, id, op, rev, detail);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_delegation s;
+    rc = efs_delegation_get(home, ino, gen, &s);
+    if (rc != EFS_OK || !s.mirror_pending)
+        return rc;
+    uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    uint8_t cmd[EFS_MD_DELEG_MIRROR_LEN];
+    efs_delegation_mirror_command(ino, gen, &s, cmd);
+    if (efs_delegation_publish_group(home, group, ino, gen, id, s.grant) != EFS_ERR_BUSY ||
+        !efs_delegation_mirror_valid(group ^ 2u, cmd, sizeof(cmd)) ||
+        efs_delegation_mirror_valid(group, cmd, sizeof(cmd)) ||
+        efs_delegation_mirror_proof(home, cmd) != EFS_OK)
+        return EFS_ERR_PROTO;
+    cmd[1] = EFS_MD_SESS_DELEG_SYNC;
+    if (efs_delegation_mirror_proof(peer, cmd) != EFS_ERR_STALE)
+        return EFS_ERR_PROTO;
+    cmd[1] = EFS_MD_SESS_DELEG_MIRROR;
+    rc = efs_delegation_mirror_apply(peer, cmd);
+    if (rc != EFS_OK)
+        return rc;
+    efs_store_be64(cmd + 18, s.revision - 1);
+    if (efs_delegation_mirror_apply(peer, cmd) != EFS_ERR_STALE)
+        return EFS_ERR_PROTO;
+    efs_store_be64(cmd + 18, s.revision);
+    cmd[1] = EFS_MD_SESS_DELEG_SYNC;
+    rc = efs_delegation_mirror_proof(peer, cmd);
+    if (rc == EFS_OK)
+        rc = efs_delegation_mirror_apply(home, cmd);
+    if (rc == EFS_OK && efs_delegation_publish_group(home, group, ino, gen, id, s.grant) !=
+                         efs_delegation_publish_group(peer, group ^ 2u, ino, gen, id, s.grant))
+        return EFS_ERR_PROTO;
+    return rc;
+}
+
 static void test_delegation(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_kv *peer = efs_kv_mem_create();
     efs_ino_t ino = 0;
     struct efs_opid a = {.session_epoch=1, .seq=1};
     struct efs_opid b = {.session_epoch=1, .seq=2};
@@ -1856,16 +1897,16 @@ static void test_delegation(void)
     CHECK(!efs_session_establish(kv, shard, a.client_uuid, 1), "A established");
     CHECK(!efs_session_establish(kv, shard, b.client_uuid, 1), "B established");
     CHECK(!efs_lease_open(kv, ino, 1, a.client_uuid, 1), "A open");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, 0, 0), "offer");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, 0, 0), "offer");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER, "await receiver");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "A accepts");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "A accepts");
     CHECK(!efs_delegation_publish(kv, ino, 1, &a, 1), "owner publishes exact grant");
     CHECK(efs_delegation_publish(kv, ino, 1, &b, 1) == EFS_ERR_DELEGATION, "different mount");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 0), "path request");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0), "quiesced");
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 0), "path request");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0), "quiesced");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_PAUSED, "paused through commit");
-    CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_BARRIER_END, 4, 0)==EFS_ERR_STALE, "wrong caller");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "operation completed");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_BARRIER_END, 4, 0)==EFS_ERR_STALE, "wrong caller");
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "operation completed");
     struct efs_meta_truncate_lazy cut = {
         .ino = ino, .inode_gen = 1, .expect_epoch = 1, .size = 1,
         .kind = EFS_META_TRUNCATE_EXTEND, .barrier_seq = b.seq, .q.id = b
@@ -1876,38 +1917,39 @@ static void test_delegation(void)
     uint64_t epoch;
     CHECK(efs_meta_apply_truncate_lazy(kv, &cut, &epoch) == EFS_ERR_STALE, "late resize after END");
     CHECK(efs_delegation_publish(kv, ino, 1, &a, 1) == EFS_ERR_DELEGATION, "old grant refused");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 5, 0), "regrant");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 5, 0), "regrant");
     CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B lease");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_ACCESS, 6, 0), "recall");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_PROGRESS, 7, 19), "progress");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_PROGRESS, 8, 19), "duplicate progress");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 8, 28), "flush failed");
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_ACCESS, 6, 0), "recall");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 7, 19), "progress");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 8, 19), "duplicate progress");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 8, 28), "flush failed");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_RECALL && s.error == -28 &&
           s.published == 19 && s.owner.client_uuid[15] == 91, "retain failing owner");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0), "flush recovered");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0), "flush recovered");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "shared");
     CHECK(!efs_lease_close(kv, ino, 1, b.client_uuid, 1), "B closed");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, 10, 0), "new offer");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, 10, 0), "new offer");
     CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B arrives before ACK");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0), "recheck members");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0), "recheck members");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "offer cancelled");
-    CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0)==EFS_ERR_STALE, "delayed ACK");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0)==EFS_ERR_STALE, "delayed ACK");
     CHECK(!efs_lease_close(kv, ino, 1, b.client_uuid, 1), "only A remains");
     CHECK(!efs_delegation_get(kv, ino, 1, &s), "current revision");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, s.revision, 0), "offer A");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, s.revision, 0), "offer A");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER, "A offered");
     uint64_t offer = s.revision;
-    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, offer, 0), "stat overtakes ACK");
-    CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, offer, 0) == EFS_ERR_STALE, "late offer ACK");
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, offer, 0), "stat overtakes ACK");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, offer, 0) == EFS_ERR_STALE, "late offer ACK");
     CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "paused mutation commits");
-    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_END, offer + 1, 0), "stat done");
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_END, offer + 1, 0), "stat done");
     CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "receipt survives END");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER &&
           s.owner.client_uuid[15] == 91, "offer preserved across stat");
     uint64_t delayed = s.revision;
-    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_CANCEL, delayed, 0), "cancel before BEGIN");
-    CHECK(efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, delayed, 0) == EFS_ERR_STALE,
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_CANCEL, delayed, 0), "cancel before BEGIN");
+    CHECK(delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, delayed, 0) == EFS_ERR_STALE,
           "delayed BEGIN cannot strand a barrier");
+    efs_kv_mem_free(peer);
     efs_kv_mem_free(kv);
 }
 

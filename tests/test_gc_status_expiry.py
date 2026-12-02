@@ -21,8 +21,8 @@ def exact(s,n):
 def accept_declaration(conn):
     """W133: efs-mgmt declares protocol 6 first; answer it as efsd does."""
     n=struct.unpack('>I',exact(conn,4))[0];hello=exact(conn,n)
-    assert n==17 and hello[0]==165 and hello[1:5]==b'EFSP' and struct.unpack('=IQ',hello[5:])==(16,0),hello.hex()
-    reply=struct.pack('=iI',0,16)
+    assert n==17 and hello[0]==165 and hello[1:5]==b'EFSP' and struct.unpack('=IQ',hello[5:])==(17,0),hello.hex()
+    reply=struct.pack('=iI',0,17)
     conn.sendall(struct.pack('>IB',len(reply)+1,166)+reply)
 
 

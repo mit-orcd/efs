@@ -222,6 +222,10 @@
 /* sub=0 is a host ReadIndex GET (not a log command; 10.5c-35a). */
 #define EFS_MD_SESS_BEGIN       3
 #define EFS_MD_SESS_DELEGATE 23
+#define EFS_MD_SESS_DELEG_MIRROR 24
+#define EFS_MD_SESS_DELEG_SYNC 25
+#define EFS_MD_REQ_DELEG_PROOF 109
+#define EFS_MD_DELEG_MIRROR_LEN 55u /* tag, sub, ino, generation, revision, grant, uuid, epoch, shared */
 #define EFS_MD_DELEGATE_LEN 63u /* tag, sub, uuid, epoch, seq, ino, gen, action, revision, detail */
 #define EFS_MD_REQ_DELEGATION 107
 #define EFS_MD_REQ_DELEGATION_NEXT 108

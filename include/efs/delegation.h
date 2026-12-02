@@ -32,7 +32,7 @@ static inline int efs_delegation_command_valid(uint8_t group, const uint8_t *cmd
 struct efs_delegation {
     enum efs_delegation_phase phase;
     uint64_t revision, grant, published;
-    int error;
+    int error, mirror_pending;
     struct efs_opid owner, barrier;
 };
 
@@ -50,6 +50,15 @@ int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_
                          struct efs_delegation_offer *, struct efs_kv_item *, uint32_t *);
 int efs_delegation_publish(struct efs_kv *, efs_ino_t, uint64_t gen,
                            const struct efs_opid *, uint64_t grant);
+/* The home freezes the new rights until the foreign group has applied the
+ * same immutable revision. Its own group then records the acknowledgement. */
+void efs_delegation_mirror_command(efs_ino_t, uint64_t, const struct efs_delegation *,
+                                   uint8_t cmd[EFS_MD_DELEG_MIRROR_LEN]);
+int efs_delegation_mirror_valid(uint8_t group, const uint8_t *cmd, uint32_t len);
+int efs_delegation_mirror_proof(struct efs_kv *, const uint8_t *cmd);
+int efs_delegation_mirror_apply(struct efs_kv *, const uint8_t *cmd);
+int efs_delegation_publish_group(struct efs_kv *, uint8_t group, efs_ino_t, uint64_t,
+                                 const struct efs_opid *, uint64_t grant);
 int efs_delegation_next(struct efs_kv *, uint32_t anchor, const struct efs_opid *,
                         efs_ino_t *after_ino, uint64_t *after_gen);
 #endif

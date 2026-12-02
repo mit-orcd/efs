@@ -3419,6 +3419,9 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         shard = rd32be(cmd + 22);
         rc = efs_session_establish(h->kv, shard, uuid, epoch);
         break;
+    case EFS_MD_SESS_DELEG_MIRROR:
+    case EFS_MD_SESS_DELEG_SYNC:
+        return efs_delegation_mirror_apply(h->kv, cmd);
     case EFS_MD_SESS_DELEGATE: {
         if (clen != EFS_MD_DELEGATE_LEN)
             return EFS_ERR_UNSUPPORTED;
@@ -3727,6 +3730,8 @@ static int apply_one_publish(struct efs_raft_host *h, const uint8_t *cmd,
     struct efs_meta_pub p;
     int rc;
     unpack_publication(cmd,&p,index,term,group);
+    if (group != efs_raft_shard_group(efs_kv_lane_shard(p.ino, p.chunk_index % EFS_META_LANES)))
+        return EFS_ERR_INVAL;
     rc = cmd[0] == EFS_MD_CMD_PUBLICATION_RETIRE ?
         efs_meta_apply_publication_retire(h->kv, &p) :
         cmd[0] == EFS_MD_CMD_PUBLICATION_ADMIT ? efs_meta_apply_publication_admit(h->kv, &p) :
@@ -3805,12 +3810,9 @@ static int apply_report_publish_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         unpack_publication(cmd + off, &p, 0, 0, group);
         unpack_report_ticket(cmd + off, &session, &p);
         int rc = EFS_OK;
-        if (!(flags & HOST_PUB_F_REJECT_GONE)) {
-            if (group != efs_raft_shard_group(efs_kv_inode_shard(p.ino)))
-                rc = EFS_ERR_DELEGATION;
-            else
-                rc = efs_delegation_publish(h->kv, p.ino, p.inode_gen, &session, p.delegation_grant);
-        }
+        if (!(flags & HOST_PUB_F_REJECT_GONE))
+            rc = efs_delegation_publish_group(h->kv, group, p.ino, p.inode_gen,
+                                              &session, p.delegation_grant);
         if (rc == EFS_OK)
             rc = (flags & HOST_PUB_F_REJECT_GONE) ?
                      efs_meta_apply_publish_reject(h->kv, &p, EFS_OK) :
@@ -3819,7 +3821,7 @@ static int apply_report_publish_cmd(struct efs_raft_host *h, const uint8_t *cmd,
          * remaining NOT_FOUND is the same historical no-op. */
         if (rc == EFS_ERR_NOT_FOUND) rc = EFS_OK;
         if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM) { result = rc; break; }
-        if (result == EFS_OK && rc != EFS_OK) result = rc;
+        if (rc == EFS_ERR_DELEGATION || (result == EFS_OK && rc != EFS_OK)) result = rc;
     }
     if (held) {
         int rc = efs_kv_lsm_sync_release(h->kv);
@@ -4258,6 +4260,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
          cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED || cmd[1] == EFS_MD_SESS_LEASE_OPEN ||
          cmd[1] == EFS_MD_SESS_LEASE_CLOSE) &&
         rc != EFS_ERR_IO && rc != EFS_ERR_NOMEM)
+        ret = EFS_OK;
+    if (clen == EFS_MD_DELEG_MIRROR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+        (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC) &&
+        rc == EFS_ERR_STALE)
         ret = EFS_OK;
     if (clen >= HOST_SESS_HDR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_BEGIN && rc == EFS_ERR_OVERFLOW)
@@ -5061,6 +5067,10 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         return EFS_ERR_UNSUPPORTED;
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
         return EFS_ERR_UNSUPPORTED;
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
+        (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC) &&
+        !efs_delegation_mirror_valid(group, cmd, clen))
+        return EFS_ERR_UNSUPPORTED;
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_DELEGATE &&
         !efs_delegation_command_valid(group, cmd, clen))
         return EFS_ERR_UNSUPPORTED;
@@ -5582,7 +5592,7 @@ static int host_report_primary_pick(struct efs_raft_host *h,
  * Keep its route off the mutation pool and within the read budget. */
 static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 {
-    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF));
+    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF || cmd[0]==EFS_MD_REQ_DELEG_PROOF));
 }
 
 /* K205: set by host_remote_cmd_resend around its host_remote_cmd_impl call; this thread's exchanges then
@@ -6388,6 +6398,9 @@ static int host_tag_bad(uint8_t group, const uint8_t *cmd, uint32_t clen)
     struct efs_txn_prepare_cmd prep;
     int foreign;
 
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
+        (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC))
+        return !efs_delegation_mirror_valid(group, cmd, clen);
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_DELEGATE)
         return !efs_delegation_command_valid(group, cmd, clen);
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED)
@@ -17024,6 +17037,36 @@ static void host_serving_forward_restore(const int *previous)
  * coordination RPCs can be bounced to a dual-host when the source leader
  * does not host both groups; their generated proposals each forward one
  * hop to a leader that answers. */
+/* MIRROR and SYNC carry the same immutable FileID, revision and rights. A
+ * forwarded command verifies its source under that group's ReadIndex. Both
+ * checks are repeated at the destination apply for their local revision.
+ * No apply reads the other group's keys, even on a member hosting both. */
+static int host_delegation_step(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd)
+{
+    struct efs_msg_raft_mkfs_reply rep;
+    if (!host_hosts(h, group)) {
+        int rc = host_remote_cmd(h, group, cmd, EFS_MD_DELEG_MIRROR_LEN, &rep, -1);
+        return rc == EFS_OK ? rep.rc : rc;
+    }
+    uint8_t payload[1 + EFS_MD_DELEG_MIRROR_LEN];
+    payload[0] = group;
+    memcpy(payload + 1, cmd, EFS_MD_DELEG_MIRROR_LEN);
+    server_raft_host_submit(payload, sizeof(payload), &rep);
+    return rep.rc;
+}
+
+static int host_delegation_sync(struct efs_raft_host *h, uint8_t home, efs_ino_t ino,
+                                uint64_t gen, const struct efs_delegation *s)
+{
+    uint8_t cmd[EFS_MD_DELEG_MIRROR_LEN];
+    efs_delegation_mirror_command(ino, gen, s, cmd);
+    int rc = host_delegation_step(h, home ^ 2u, cmd);
+    if (rc != EFS_OK)
+        return rc;
+    cmd[1] = EFS_MD_SESS_DELEG_SYNC;
+    return host_delegation_step(h, home, cmd);
+}
+
 void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out)
 {
@@ -17269,6 +17312,33 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(!rc)rc=host_read_index(h,group,&hint);
         if(!rc)rc=efs_query_policy_get(h->kv,&version,&mask);
         out->rc=rc;out->leader_hint=hint;out->index=version;out->salt=mask;return;
+    }
+    if (clen && cmd[0] == EFS_MD_REQ_DELEG_PROOF) {
+        if (!efs_delegation_mirror_valid(group ^ 2u, cmd, clen)) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        rc = host_read_index(h, group, &hint);
+        if (rc == EFS_OK)
+            rc = efs_delegation_mirror_proof(h->kv, cmd);
+        out->rc = rc;
+        out->leader_hint = hint;
+        return;
+    }
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
+        (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC)) {
+        if (!efs_delegation_mirror_valid(group, cmd, clen)) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        uint8_t proof[EFS_MD_DELEG_MIRROR_LEN];
+        memcpy(proof, cmd, sizeof(proof));
+        proof[0] = EFS_MD_REQ_DELEG_PROOF;
+        rc = host_delegation_step(h, group ^ 2u, proof);
+        if (rc != EFS_OK) {
+            out->rc = rc;
+            return;
+        }
     }
     if (clen == EFS_MD_DELEGATE_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_DELEGATE &&
@@ -17548,6 +17618,13 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         } else if (rc == EFS_OK) {
             struct efs_delegation state;
             rc = efs_delegation_get(h->kv, file, gen, &state);
+            if (rc == EFS_OK && state.mirror_pending) {
+                rc = host_delegation_sync(h, group, file, gen, &state);
+                if (rc == EFS_OK)
+                    rc = efs_delegation_get(h->kv, file, gen, &state);
+                if (rc == EFS_OK && state.mirror_pending)
+                    rc = EFS_ERR_BUSY;
+            }
             if (rc == EFS_OK) {
                 int owner = state.owner.session_epoch == id.session_epoch &&
                     !memcmp(state.owner.client_uuid, id.client_uuid, sizeof(id.client_uuid));
@@ -17815,6 +17892,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * 2-byte gap per forwarded reserve). It also let a forwarded txn
          * PREP's BUSY/STALE verdict read as OK. */
         rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);
+        /* A committed publication may have lost the final RETIRE. A cache
+         * transition needs the same complete resolve proof as shrink. Drive
+         * the file's decided sets and leave every undecided set pinned. */
+        if (rc == EFS_ERR_BUSY && clen == EFS_MD_DELEGATE_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+            cmd[1] == EFS_MD_SESS_DELEGATE &&
+            (cmd[46] == EFS_DELEG_SURRENDER || cmd[46] == EFS_DELEG_GRANT_ACK) &&
+            host_read_index(h, group, &hint) == EFS_OK)
+            host_pins_finish(h, rd64be(cmd + 30));
         if (rc == EFS_ERR_BUSY && clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION &&
             cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED &&
             host_lease_intent_wait(h, group, cmd, clen, &hint) == EFS_OK)
@@ -30490,8 +30575,7 @@ static int host_pub_place(struct host_pub_unit **units, struct host_pub_batch *b
     while ((u = *units) != NULL) {
         int bi = 0, rc;
 
-        if (u->n != 1 || (u->group[0] != efs_raft_shard_group(efs_kv_inode_shard(u->ino)) &&
-                          !(u->cmd[0][HOST_PUBLISH_LEN - 1] & HOST_PUB_F_REJECT_GONE))) {
+        if (u->n != 1) {
             units = &u->next;
             continue;
         }
@@ -31510,7 +31594,7 @@ void server_raft_host_publication(const struct efs_msg_publication *req, int que
                  * under fresh authority, never from a proposed index/term. */
                 cmd[0]=EFS_MD_CMD_PUBLICATION_ADMIT;
                 rc=host_propose_wait(h,group,cmd,len,&hint);
-                if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_BUSY) {
+                if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_BUSY || rc==EFS_ERR_DELEGATION) {
                     rc=host_read_index(h,group,&hint);
                     if(rc==EFS_OK)rc=efs_session_accept(h->kv,shard,req->id.client_uuid,req->id.session_epoch);
                     if(rc==EFS_OK)rc=efs_meta_publication_result(h->kv,&p,&verdict);
@@ -31523,7 +31607,7 @@ void server_raft_host_publication(const struct efs_msg_publication *req, int que
         }
         /* Even STALE may describe another entry or a lost apply-ring result.
          * Resolve this intent from durable state after an authoritative read. */
-        if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_BUSY) {
+        if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_BUSY || rc==EFS_ERR_DELEGATION) {
             rc=host_read_index(h,group,&hint);
             if(rc==EFS_OK)rc=efs_session_accept(h->kv,shard,req->id.client_uuid,req->id.session_epoch);
             if(rc==EFS_OK)rc=efs_meta_publication_result(h->kv,&p,&verdict);

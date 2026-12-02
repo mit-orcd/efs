@@ -658,8 +658,8 @@ try:
                     if t == 0:
                         c.sendall(_st.pack('>IB', 1, 1))
                     elif t == 165:
-                        good = body[:4] == b'EFSP' and _st.unpack('<I', body[4:8])[0] == 16
-                        c.sendall(_st.pack('>IB', 9, 166) + _st.pack('<iI', 0 if good else -7, 16))
+                        good = body[:4] == b'EFSP' and _st.unpack('<I', body[4:8])[0] == 17
+                        c.sendall(_st.pack('>IB', 9, 166) + _st.pack('<iI', 0 if good else -7, 17))
                         if not good:
                             return
                         ok = True

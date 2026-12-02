@@ -45,7 +45,7 @@ def frame(typ, body):
 def ask(port):
     """(rc, hint) of one APPEND_NEXT step (group 0, shard 1, epoch 1) sent to the member on port."""
     with socket.create_connection(('127.0.0.1', port), timeout=10) as s:
-        s.sendall(frame(CLIENT_HELLO, b'EFSP' + struct.pack('=IQ',16,0)))
+        s.sendall(frame(CLIENT_HELLO, b'EFSP' + struct.pack('=IQ',17,0)))
         n, _ = struct.unpack('>IB', exact(s, 5))
         exact(s, n - 1)
         payload = bytes([0, APPEND_NEXT]) + b'\x11' * 16 + struct.pack('>II', 1, 1)

@@ -9086,6 +9086,14 @@ static void test_publication_receipt_stale_retire(void)
               v == EFS_META_PUBLICATION_RETIRED, "retired");
     CHECK(dg_scan(kv, anch).n == 1 && efs_meta_degraded_count_peek(anch) == 1,
           "a retire leaves the mark and its count");
+    struct efs_meta_pub refused = dl_durable_pub(kv, ino, 0xB3, first.candidate_gen, 0);
+    refused.delegation_grant = 41;
+    CHECK(efs_meta_apply_publication_admit(kv, &refused) == EFS_OK, "admit immutable identity");
+    CHECK(efs_meta_apply_publish(kv, &refused) == EFS_ERR_DELEGATION, "old grant refused");
+    CHECK(efs_meta_publication_result(kv, &refused, &v) == EFS_OK && v == EFS_ERR_DELEGATION,
+          "terminal grant refusal survives reply loss");
+    CHECK(efs_meta_apply_publish(kv, &refused) == EFS_ERR_DELEGATION, "refusal replay");
+    CHECK(efs_meta_apply_publication_retire(kv, &refused) == EFS_OK, "retire grant refusal");
     CHECK(efs_meta_apply_check(kv) == EFS_OK, "check");
     efs_kv_mem_free(kv);
 }

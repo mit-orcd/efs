@@ -660,10 +660,10 @@ def recv_exact(sock,n):
         body+=part
     return body
 
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',16,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 16
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',17,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 17
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',recv_exact(sock,4))[0];reply=recv_exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,16),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,17),('declaration refused',reply)
 
 def put_reply(node,body):
     with socket.create_connection(('127.0.0.1',a.port+node),timeout=5) as sock:
