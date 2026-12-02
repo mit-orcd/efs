@@ -18,6 +18,7 @@ PRE = r'''
 #include <assert.h>
 #include <errno.h>
 #include <stdint.h>
+#include "efs_fuse/delegation.h"
 #include <sys/stat.h>
 #include <time.h>
 #ifdef __APPLE__
@@ -37,6 +38,18 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define FUSE_SET_ATTR_MTIME 32
 #define FUSE_SET_ATTR_ATIME_NOW 64
 #define FUSE_SET_ATTR_MTIME_NOW 128
+static int virt_kind(fuse_ino_t i) { (void)i;return 0; }
+static uint64_t efs_client_metadata_seq;
+static int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *row) {
+    assert(i==7);*row=(struct efs_inode){.ino=i,.generation=1,.mode=S_IFREG|0644};return EFS_OK;
+}
+int efs_metadata_begin(struct efs_metadata_barrier *b,const struct efs_inode *row,int reading) {
+    assert(row->ino==7 && !reading && !efs_client_metadata_seq);b->id.seq=1;return EFS_OK;
+}
+int efs_metadata_end(struct efs_metadata_barrier *b) {
+    assert(b->id.seq==1 && !efs_client_metadata_seq);return EFS_OK;
+}
+static int efs_rc_to_errno(int rc) { assert(rc==EFS_OK);return 0; }
 static int r_chmod, r_chown, r_trunc, r_utimens;
 int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
 int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) { (void)i; (void)u; (void)g; return r_chown; }
@@ -72,8 +85,9 @@ def run(f):
     d = tempfile.mkdtemp()
     try:
         c = Path(d) / 'a.c'; c.write_text(PRE + f + MAIN)
-        r = subprocess.run(['cc', '-o', d + '/a', str(c)], capture_output=True, text=True)
-        if r.returncode: print(r.stderr[-400:]); return -1
+        r = subprocess.run(['cc', '-I'+str(Path(__file__).resolve().parents[1]/'include'),
+                            '-I'+str(Path(__file__).resolve().parents[1]/'src/client'), '-o', d + '/a', str(c)], capture_output=True, text=True)
+        if r.returncode: raise RuntimeError(r.stderr)
         return subprocess.run([d + '/a'], stderr=subprocess.DEVNULL).returncode
     finally:
         shutil.rmtree(d, ignore_errors=True)

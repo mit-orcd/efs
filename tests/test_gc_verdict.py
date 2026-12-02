@@ -9,7 +9,7 @@ def function(name):
     m = re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{', text, re.M)
     if not m: raise RuntimeError(name)
     return text[m.start():text.index('\n}', m.end())+2]
-lengths = '\n'.join(re.search(r'^#define ' + name + r'\s+\d+', text, re.M).group(0)
+lengths = '\n'.join(re.search(r'^#define ' + name + r'[ \t]+[^\n]+', text, re.M).group(0)
                     for name in ('HOST_LOCK_LEN', 'HOST_SESS_HDR_LEN'))
 apply=text[text.index('static int host_apply(void *app'):];apply=apply[apply.index('    ret = (cmd[0]'):apply.index('    /* Finish the atomic apply scope')]
 source = lengths + '\n#define APPLY_LOG(...) ((void)0)\n'+r'''
