@@ -1390,5 +1390,5 @@ new `k211_turn` entry PASS under both. `scripts/evidence/k211/rate.sh` and `appe
 Reproduce: tree of `f7fe56b1e` (and devel `8b6744d0a` for the baseline) on a Linux host with FUSE, `make -j16 test-bins
 tests/faults/efsd efsd efs-fuse efs-mgmt libefs.a`, then [`scripts/evidence/k211/rate.sh`](../../../scripts/evidence/k211/rate.sh) (the tree of the commit as `src`, devel as `dev`,
 both built, in one run directory) runs `K204_LEADERS=1,3 K211_B_WRITES=N python3 scripts/evidence/k190/append_beside.py 60 SHAPE` for SHAPE past and below, N 1, 4, 16, the two trees alternating. Captures (outside Git): `~/efs-artifacts/k211-piece2-20261201/` on the coordinating Mac, `SHA256SUMS`
-sha256 `fd1f52d470304a9ed8da9e935f38a92144ce5e1ec34a3cc51547b72ecef4c71d`. The host tree was removed; no process, mount or
+sha256 `b87ad8e46df72ab586481eecffa4ee9b98c41db8f83e156dc30eac88d3e158a2` (94 files, review round included). The host tree was removed; no process, mount or
 listener of mine is left.
