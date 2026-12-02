@@ -240,3 +240,40 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     s.revision++;
     return put(kv, ino, gen, &old, &s);
 }
+
+struct next_event {
+    efs_ino_t after, ino;
+    uint64_t after_gen, gen;
+};
+
+static int next_event_cb(void *ctx, const uint8_t *key, uint32_t len,
+                         const uint8_t *value, uint32_t size)
+{
+    struct next_event *r = ctx;
+    if (len != EVENT_LEN || size != ROW_LEN || value[0] != 1)
+        return EFS_ERR_PROTO;
+    efs_ino_t ino = efs_load_be64(key + 23);
+    uint64_t gen = efs_load_be64(key + 31);
+    if (ino == r->after && gen == r->after_gen)
+        return 0;
+    r->ino = ino;
+    r->gen = gen;
+    return 1;
+}
+
+int efs_delegation_next(struct efs_kv *kv, uint32_t anchor, const struct efs_opid *id,
+                        efs_ino_t *ino, uint64_t *gen)
+{
+    uint8_t key[EVENT_LEN];
+    if (!kv || (anchor != 1 && anchor != 2) || !id || !id->session_epoch || !ino || !gen)
+        return EFS_ERR_INVAL;
+    event_key(*ino, *gen, id, key);
+    key[1] = (uint8_t)anchor;
+    struct next_event r = {.after=*ino, .after_gen=*gen};
+    int rc = efs_kv_scan_from(kv, key, 23, key, sizeof(key), next_event_cb, &r);
+    if (rc != 0 && rc != 1)
+        return rc;
+    *ino = r.ino;
+    *gen = r.gen;
+    return EFS_OK;
+}

@@ -221,6 +221,11 @@
 #define EFS_MD_SESS_REGISTER    2
 /* sub=0 is a host ReadIndex GET (not a log command; 10.5c-35a). */
 #define EFS_MD_SESS_BEGIN       3
+#define EFS_MD_SESS_DELEGATE 23
+#define EFS_MD_DELEGATE_LEN 63u /* tag, sub, uuid, epoch, seq, ino, gen, action, revision, detail */
+#define EFS_MD_REQ_DELEGATION 107
+#define EFS_MD_REQ_DELEGATION_NEXT 108
+#define EFS_MD_DELEGATION_QUERY_LEN 45u /* tag, uuid, epoch, seq, ino, gen */
 #define EFS_MD_SESS_ATTEST_LEN 22u
 #define EFS_MD_SESS_ATTEST_TERMINATED 22 /* tag, sub, uuid[16], old epoch (BE32) */
 /* FENCE_LOC [tag,sub,uuid:16,epoch:4,word:4,mask:8] fences shard

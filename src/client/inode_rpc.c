@@ -12,6 +12,7 @@
 #include "efs/publication.h"
 #include "efs/put_ticket.h"
 #include "efs/session.h"
+#include "efs/delegation.h"
 #include "efs/session_revoke.h"
 #include "metadata_read_route.h"
 #include <errno.h>
@@ -5029,6 +5030,66 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
         if (rpc_writer_retry_pause(attempt)!=EFS_OK) return out->rc;
     }
     return out->rc;
+}
+
+static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t gen,
+                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out)
+{
+    uint8_t p[1 + EFS_MD_DELEGATION_QUERY_LEN];
+    p[0] = efs_raft_shard_group(shard);
+    p[1] = tag;
+    memcpy(p + 2, id->client_uuid, 16);
+    efs_store_be32(p + 18, id->session_epoch);
+    efs_store_be64(p + 22, id->seq);
+    efs_store_be64(p + 30, ino);
+    efs_store_be64(p + 38, gen);
+    return session_revoke_submit(NULL, p, sizeof(p), out);
+}
+
+int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                               struct efs_delegation_view *v)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
+    if (rc != EFS_OK)
+        return rc;
+    if ((r.salt & 255) > EFS_DELEG_PAUSED || (r.salt & UINT32_C(0xfffffc00)) ||
+        (r.salt >> 32) > INT32_MAX)
+        return EFS_ERR_PROTO;
+    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 255,
+        .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1, .error=-(int)(r.salt >> 32)};
+    return EFS_OK;
+}
+
+int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
+                               efs_ino_t *ino, uint64_t *gen)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r);
+    if (rc == EFS_OK) {
+        *ino = r.index;
+        *gen = r.salt;
+    }
+    return rc;
+}
+
+int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                unsigned action, uint64_t expected, uint64_t detail)
+{
+    uint8_t p[1 + EFS_MD_DELEGATE_LEN];
+    struct efs_msg_raft_mkfs_reply r;
+    p[0] = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    p[1] = EFS_MD_CMD_SESSION;
+    p[2] = EFS_MD_SESS_DELEGATE;
+    memcpy(p + 3, id->client_uuid, 16);
+    efs_store_be32(p + 19, id->session_epoch);
+    efs_store_be64(p + 23, id->seq);
+    efs_store_be64(p + 31, ino);
+    efs_store_be64(p + 39, gen);
+    p[47] = (uint8_t)action;
+    efs_store_be64(p + 48, expected);
+    efs_store_be64(p + 56, detail);
+    return session_revoke_submit(NULL, p, sizeof(p), &r);
 }
 
 /* Revoke progress for the stop tooling: the fence stage, then cleanup. */

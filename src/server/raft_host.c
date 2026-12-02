@@ -36,6 +36,7 @@
 #include "efs/membership.h"
 #include "efs/txn.h"
 #include "efs/session.h"
+#include "efs/delegation.h"
 #include "efs/lock.h"
 #include "efs/metadata.h"
 #include "efs/store.h"
@@ -3417,6 +3418,14 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         shard = rd32be(cmd + 22);
         rc = efs_session_establish(h->kv, shard, uuid, epoch);
         break;
+    case EFS_MD_SESS_DELEGATE: {
+        if (clen != EFS_MD_DELEGATE_LEN)
+            return EFS_ERR_UNSUPPORTED;
+        struct efs_opid id = {.session_epoch=rd32be(cmd + 18), .seq=rd64be(cmd + 22)};
+        memcpy(id.client_uuid, uuid, sizeof(id.client_uuid));
+        return efs_delegation_apply(h->kv, rd64be(cmd + 30), rd64be(cmd + 38), &id,
+                                    cmd[46], rd64be(cmd + 47), rd64be(cmd + 55));
+    }
     case EFS_MD_SESS_ATTEST_TERMINATED:
         if (clen != EFS_MD_SESS_ATTEST_LEN)
             return EFS_ERR_UNSUPPORTED;
@@ -4242,6 +4251,11 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     if (clen >= HOST_SESS_HDR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_BEGIN && rc == EFS_ERR_OVERFLOW)
         ret = EFS_OK; /* exhausted UUID cannot wrap to a previously attested epoch */
+    if (clen == EFS_MD_DELEGATE_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+        cmd[1] == EFS_MD_SESS_DELEGATE && (rc == EFS_ERR_BUSY || rc == EFS_ERR_STALE ||
+        rc == EFS_ERR_FENCED || rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_NOT_FOUND ||
+        rc == EFS_ERR_INVAL || rc == EFS_ERR_OVERFLOW))
+        ret = EFS_OK; /* record the refusal and allow the next transition to apply */
     if (clen == EFS_MD_SESS_ATTEST_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED && rc == EFS_ERR_NOT_FOUND)
         ret = EFS_OK; /* absent FINISH receipt rejects the attestation; advance Raft */
@@ -5035,6 +5049,9 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (!cmd || !clen)
         return EFS_ERR_UNSUPPORTED;
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
+        return EFS_ERR_UNSUPPORTED;
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_DELEGATE &&
+        !efs_delegation_command_valid(group, cmd, clen))
         return EFS_ERR_UNSUPPORTED;
     if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED &&
         (clen != EFS_MD_SESS_ATTEST_LEN || !rd32be(cmd + 18) ||
@@ -6360,6 +6377,8 @@ static int host_tag_bad(uint8_t group, const uint8_t *cmd, uint32_t clen)
     struct efs_txn_prepare_cmd prep;
     int foreign;
 
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_DELEGATE)
+        return !efs_delegation_command_valid(group, cmd, clen);
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED)
         return clen != EFS_MD_SESS_ATTEST_LEN || !rd32be(cmd + 18) ||
                group != efs_raft_shard_group(efs_kv_session_shard(cmd + 2));
@@ -17447,6 +17466,51 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         out->rc=host_session_append_step(h,cmd,clen,group,&hint,&out->salt);
         out->leader_hint=hint;return;
+    }
+    if (clen && (cmd[0] == EFS_MD_REQ_DELEGATION || cmd[0] == EFS_MD_REQ_DELEGATION_NEXT)) {
+        if (clen != EFS_MD_DELEGATION_QUERY_LEN || !rd32be(cmd + 17) ||
+            (group != EFS_RAFT_GROUP_SHARD && group != EFS_RAFT_GROUP_SHARD2)) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        struct efs_opid id = {.session_epoch=rd32be(cmd + 17), .seq=rd64be(cmd + 21)};
+        memcpy(id.client_uuid, cmd + 1, sizeof(id.client_uuid));
+        efs_ino_t file = rd64be(cmd + 29);
+        uint64_t gen = rd64be(cmd + 37);
+        if (cmd[0] == EFS_MD_REQ_DELEGATION &&
+            (!file || !gen || group != efs_raft_shard_group(efs_kv_inode_shard(file)))) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        if (!host_hosts(h, group)) {
+            out->rc = EFS_ERR_NOT_PRIMARY;
+            out->leader_hint = host_hint_leader(h, group);
+            return;
+        }
+        rc = host_read_index(h, group, &hint);
+        if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT) {
+            rc = efs_delegation_next(h->kv, group == EFS_RAFT_GROUP_SHARD ? 1 : 2,
+                                     &id, &file, &gen);
+            out->index = file;
+            out->salt = gen;
+        } else if (rc == EFS_OK) {
+            struct efs_delegation state;
+            rc = efs_delegation_get(h->kv, file, gen, &state);
+            if (rc == EFS_OK) {
+                int owner = state.owner.session_epoch == id.session_epoch &&
+                    !memcmp(state.owner.client_uuid, id.client_uuid, sizeof(id.client_uuid));
+                int barrier = state.barrier.session_epoch == id.session_epoch &&
+                    state.barrier.seq == id.seq &&
+                    !memcmp(state.barrier.client_uuid, id.client_uuid, sizeof(id.client_uuid));
+                out->index = state.revision;
+                out->salt = state.phase | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
+                            ((uint64_t)(uint32_t)(-state.error) << 32);
+                out->term = state.grant;
+            }
+        }
+        out->rc = rc;
+        out->leader_hint = hint;
+        return;
     }
     if (clen && cmd[0] == EFS_MD_REQ_SESSION_TERMINATED) {
         if (clen != 1 + EFS_OPID_UUID_LEN + 4 ||

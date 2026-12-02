@@ -2,6 +2,9 @@
 #define EFS_DELEGATION_H
 
 #include "efs/session.h"
+#include "efs/meta_cmd.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
 
 /* No expiry. Only EXCLUSIVE and its in-flight recall admit publications
  * under grant. OFFER is still uncached until its receiver drains and ACKs.
@@ -17,6 +20,14 @@ enum efs_delegation_action {
     EFS_DELEG_PROGRESS
 };
 
+static inline int efs_delegation_command_valid(uint8_t group, const uint8_t *cmd, uint32_t len)
+{
+    return len == EFS_MD_DELEGATE_LEN && efs_load_be32(cmd + 18) && efs_load_be64(cmd + 22) &&
+        efs_load_be64(cmd + 30) && efs_load_be64(cmd + 38) &&
+        cmd[46] >= EFS_DELEG_ACCESS && cmd[46] <= EFS_DELEG_PROGRESS &&
+        group == efs_raft_shard_group(efs_kv_inode_shard(efs_load_be64(cmd + 30)));
+}
+
 struct efs_delegation {
     enum efs_delegation_phase phase;
     uint64_t revision, grant, published;
@@ -30,4 +41,6 @@ int efs_delegation_get(struct efs_kv *, efs_ino_t, uint64_t, struct efs_delegati
  * revision. The barrier identity includes the operation sequence. */
 int efs_delegation_apply(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                          enum efs_delegation_action, uint64_t expected, uint64_t detail);
+int efs_delegation_next(struct efs_kv *, uint32_t anchor, const struct efs_opid *,
+                        efs_ino_t *after_ino, uint64_t *after_gen);
 #endif

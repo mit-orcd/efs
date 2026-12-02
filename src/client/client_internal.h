@@ -371,6 +371,14 @@ int efs_client_publication_id(uint64_t sequence, struct efs_opid *);
  * Requires explicit session establishment; probing has no admission effects. */
 int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
+struct efs_delegation_view {
+    uint64_t revision, grant;
+    int phase, owner, barrier, error;
+};
+int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
+int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
+int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
+                                uint64_t expected, uint64_t detail);
 int efs_client_rpc_publication_session(uint32_t shard,const struct efs_opid *);
 /* Established-floor scheduling cache; never continuing mutation permission. */
 int efs_client_session_admit(uint32_t shard,const struct efs_opid *);
