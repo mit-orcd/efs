@@ -77,6 +77,7 @@ try:
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
     place_leaders(c, 1)
+    t_ready = time.time() - t0
     w = Mount(c, 1, 'w', env=dict(c.env, EFS_FAULT_BG_REPORT_HOLD='1'))
     base = payload('base', CHUNK)
     recs = [payload(f'rec{k}', CHUNK) for k in range(1, 7)]
@@ -173,6 +174,8 @@ try:
         if s is not None:
             sizes.add(s)
         time.sleep(0.1)
+    if mode.endswith('live'):
+        os.close(fd)  # the writer's mount unmounts clean, not by the harness's lazy fallback
     for _ in range(100):  # an errno of the resolve window is no answer: ask again
         try:
             final = os.stat(r.path / 'A').st_size
@@ -191,7 +194,7 @@ try:
         assert len(got) == 8 * CHUNK and got[:final] == whole[:final], 'bytes inside the old size changed'
         assert got[final:] == bytes(8 * CHUNK - final), 'the gap past the size reads the dead writer\'s bytes, not zeros'
     print(f'K190 split {mode}: sizes seen {sorted(s // CHUNK for s in sizes)} chunks, final {final // CHUNK} chunks, '
-          f'no zeros inside the size PASS ({time.time() - t0:.1f} s)')
+          f'no zeros inside the size PASS ({time.time() - t0:.1f} s: cluster {t_ready:.1f} s, test {time.time() - t0 - t_ready:.1f} s)')
 finally:
     c.stop_all()
     if sys.exc_info()[0] is not None:
