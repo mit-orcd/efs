@@ -30,7 +30,8 @@ CELLS = {
     'link-dir-stale': ('d1', 'd1', os.link, 'stale', ''),
     'link-root': ('', '', os.link, None, ''),
     'cut-rename-root': ('', '', os.rename, None, 'cut'),
-    'cut-rename-same-dir': ('d1', 'd1', os.rename, None, 'cut'),
+    # A previously removed destination forces the same-directory fallback to merge inode fields.
+    'cut-rename-same-dir': ('d1', 'd1', os.rename, 'stale-dir', 'cut'),
     'cut-synced-rename-root': ('', '', os.rename, None, 'cut-synced'),
     'grown-rename-root': ('', '', os.rename, None, 'grown'),
     'grown-rename-dir-dir': ('d1', 'd2', os.rename, None, 'grown'),
