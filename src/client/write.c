@@ -4279,7 +4279,12 @@ void efs_client_stop_meta_flush(void)
     int left = g_idirty_n > 0 || g_client.meta_dirty;
     pthread_mutex_unlock(&g_client.dirty_mu);
     if (left) {
-        int rc = efs_client_report_dirty_ino(0, 1), inflight;
+        /* In a wait scope, as the drain's attempts: it ends one no-progress budget after the last acknowledged record. */
+        struct efs_wait_scope scope;
+        int inflight;
+        efs_wait_scope_enter(&scope, 0);
+        int rc = efs_client_report_dirty_ino(0, 1);
+        efs_wait_scope_leave(&scope);
         pthread_mutex_lock(&g_client.dirty_mu);
         /* What the failed REPORT left, as it is: files in the table and a metadata flag; nothing of either is no loss. */
         g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&inflight);

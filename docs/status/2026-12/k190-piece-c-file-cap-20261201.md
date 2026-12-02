@@ -2,13 +2,11 @@
 
 Rows [K230](../k/K230.md) (many-file drain) and [K190](../k/K190.md), piece C of the
 [design](k190-piece3-design-20261201.md). **Verdict: PASS for what was run (unmount of 512 to 1,300 files, 3 members on
-one host, intel2). Not run: fsync()/close() at these sizes, the shared PREPARE/DECIDE waves, a gate, TSan, a second
-host.** K230 stays open: the drain is not faster (below).
+one host, intel2). Not run: fsync()/close() at these sizes, the shared PREPARE/DECIDE waves, a gate, a second host.** K230 stays open: the drain is not faster (below).
 
-Tested source: branch `claude/k190-piece-c` (devel `8b6744d0a` merged; code commits `62a1c5a02`, `20b65f6b3`, `cdac704cd`,
-`0643fa5b4`, `0587e0e3c`). The intel2 series of the table below ran on `fcd269546`, the head before `0587e0e3c`, which
-replaced the unmount's wait (change 3); the mounted case at the end ran on the final one. Baseline: devel built the same
-way (`make efsd efs-fuse efs-mgmt`, 3 warnings each).
+Tested source: branch `claude/k190-piece-c`, devel `756cbaa71` merged. The intel2 drain series of the first table ran
+on `fcd269546`; the second (below) on the merge with devel `fde2d658a`; the mounted cases and the checks on the head named
+under "Checks on the final head". Baseline: devel built the same way (`make efsd efs-fuse efs-mgmt`, 3 warnings each).
 
 ## What a program sees
 
@@ -46,21 +44,28 @@ clean (before the shared-hands defect was understood, so luck-dependent). The fi
 2. `report_dirty_ino_complete`: a whole-mount REPORT with no deadline gets 8 s for each held round, only after a round
    that applied records; a round that applied nothing ends the attempt (D64). A caller with a deadline or one file is
    unchanged.
-3. The unmount drain (`efs_fuse/main.c`, `efs_client_drain_wait` in `write.c`): after each REPORT the loop asks whether
+3. The unmount drain (`efs_fuse/main.c`, `efs_client_drain_wait` in `write.c`): each attempt runs in a wait scope, as
+   fsync() does since wave 226, so a REPORT of it ends one no-progress budget (30 s) after the last record the store
+   acknowledged, not after a fixed 8 s that a slow but healthy store passes (D64). After each attempt the loop asks whether
    the mount is drained: nothing dirty, no REPORT in flight. If REPORTs are in flight it waits for a slot to be released
-   (`pub_cv`, which every release broadcasts); if none is, it runs the next REPORT (after at most 200 ms when the last
-   one failed, so a fast refusal does not spin). It gives up when the files not stored (dirty plus the snapshots of REPORTs
-   in flight) and the chunks not put have not gone down for 30 s; REPORTs that re-mark do not count as progress.
-   No fixed 60 s, no sleep.
-4. The loss is said once, after `efs_client_shutdown()`, whose last whole-mount REPORT (`efs_client_stop_meta_flush`)
-   is no longer ignored: `UNMOUNT DATA LOSS: N files not stored after the last REPORT (no progress for 30 s: data rc=..
-   (K chunks not put), metadata rc=.. (M files not published))`. If the drain gave up and the last REPORT then stored the
-   rest, the line is the information line "the drain gave up ... the last REPORT stored what was left" and the exit status
-   stays unclean (1). Metadata in flight now says metadata, not data.
+   (`pub_cv`, which every release broadcasts); if none is, it runs the next REPORT, after at most 200 ms when the last
+   one failed (the wait begins at the current `pub_cv` generation, so a release before the call is not a wake: review
+   found a busy loop there). It gives up when the files not stored (dirty plus the snapshots of REPORTs in flight) and
+   the chunks not put have not gone down for 30 s; REPORTs that re-mark do not count as progress. No fixed 60 s, no sleep.
+4. One statement of loss, after `efs_client_shutdown()`, whose last whole-mount REPORT (`efs_client_stop_meta_flush`; it
+   now also runs when only the metadata flag is set) is no longer ignored. The line `UNMOUNT DATA LOSS: <N files not
+   stored after the last REPORT, K chunks never put, metadata not published> (<why>)` is printed when the last REPORT left
+   files in the table or metadata unpublished, or the drain gave up with chunks never PUT; the stop is then unclean. If the
+   drain gave up and the last REPORT stored the rest, the information line "the drain gave up ... the last REPORT stored
+   what was left" is printed and the stop is clean: line and status say the same in all four cases (files left; chunks
+   never put with the last REPORT OK; metadata only; gave up but all stored). A failed last REPORT with nothing left in the
+   table claims no count.
 
 **What `umount(2)` returns:** 0 in every case. efs-fuse's destroy runs after the kernel has unmounted, so neither a
-failed drain nor a loss reaches the caller of `umount`; the daemon's exit status (1 when unclean) and the log line are
-the only signals.
+failed drain nor a loss reaches the caller of `umount`. The daemon's log line is the signal for a loss. The daemon's
+exit status is 1 when the unmount was unclean only if efs-fuse is stopped through `umount(2)` or `fusermount`; after
+`SIGTERM` it is 15 whether or not data was lost, so the mounted test's `exit=15` proves nothing and `data-loss=` and
+`read=` are its checks.
 
 ## Answers to the review
 
@@ -76,12 +81,23 @@ the only signals.
 - **Starvation:** files are taken in inode order, so under writes that re-dirty more than 768 records of low inodes
   between REPORTs, the highest inodes of the background path wait. Bounded only by fsync(), close(), the 4,096-operation
   kick and the unmount, which all take the file whatever its position. Not fixed here; a cursor would.
-- **Mounted case** (`tests/test_k190_unmount_hold.py`, budgets row 50 s: intel2 alone 27 to 30 s, four at once 35 to 39 s):
-  the fault client (`EFS_FAULT_REPORT_HOLD`, `tests/faults/fullwait-client`) makes the first background whole-set REPORT keep
-  1,024 files (one 3-chunk `write()` each) for 10 s and then fail, and the first synchronous REPORT after it with files
-  fail; SIGTERM arrives during the hold. Head: all 1,024 files read back whole. The same tree with devel's `main.c`:
-  68 of 1,024 short, no loss line. (Run on `0587e0e3c`; a hold of 4 s was too short: the stop reached the drain after
-  it ended.)
+- **Mounted cases** (`tests/test_k190_unmount_hold.py hold|slow|loss`, three budgets rows; intel2 alone 21.8, 56.7 and
+  37.8 s, the budgets 30, 75 and 50 s; at 8 jobs not measured). The fault client (`tests/faults/fullwait-client`) takes
+  `EFS_FAULT_REPORT_HOLD` `<ms> <n> [<slow>]`.
+  - `hold`: the first background whole-set REPORT keeps 800 files (one 3-chunk `write()` each) for 2.5 s and fails, the
+    first REPORT after it fails; SIGTERM follows the hold line at once. Head: all 800 read back whole, no loss line, the
+    drain did not give up. It is red on devel's `main.c` for the right reason (the unmount takes the first OK as done:
+    68 of 1,024 files short, no loss line, run before the hold was shortened); on plain devel's whole tree the hook does
+    not exist and the driver stops with "no background REPORT took the files", which proves nothing.
+  - `slow`: every synchronous whole-mount REPORT takes 14 ms for each record before it is sent (a REPORT of 768 records
+    takes 10.7 s, over 8 s). Head: 1,024 files read back whole, no loss line, the drain did not give up. The same head with
+    the wait scope removed from `main.c`: 313 of 1,024 short, `UNMOUNT DATA LOSS` once, 84.6 s (4 REPORTs of over 8 s
+    failed). The delay is a client-side sleep before the send, so the deadlines see a slow store; the store is not slow.
+  - `loss`: every REPORT after the hold fails: the drain gives up after 30 s and one `UNMOUNT DATA LOSS` line is printed,
+    files read back short (37.8 s).
+- **Unit case** `tests/test_k190_drain_wait.py` (real `progress.c`): a failed attempt with nothing in flight takes one
+  REPORT per wake (10 calls in 1 s at a 100 ms retry; the mutant without the generation line made 5,000 calls in 3 ms),
+  a call with a REPORT in flight returns at its slot release (304 ms against a 5 s budget), BUSY at the budget, OK when idle.
 - **First file above the cap:** unit case with a file of 832 records (13 units): it goes alone and whole, the next file
   is held (mutant without the first-file guard killed).
 - **Owed tests (earlier):** the unit cases cover the cap (record count, a file once, the first file above the cap, 6 mutants killed),
@@ -119,17 +135,17 @@ The traces that located the defect used a temporary `fprintf` at the unmount loo
 - The 768 is derived on intel2; on a slower host a REPORT of 768 records may still pass 5 s.
 - The no-loss result rests on the runs above plus the code argument; the defect is intermittent.
 
-## How this meets K171 step 3 (devel `fde2d658a`, merged)
+## How this meets K171 step 3 (devel `756cbaa71`, merged)
 
 Step 3 puts the waits of a call in a wait scope on progress: one B after the last progress, and a wait in a queue leaves
-the call the rest of that B. This change touches none of it. Two rules, two callers:
-- A call in a wait scope (`applied` set: fsync(), close(), most sync REPORTs) keeps step 3's rule exactly; the new
-  no-progress end and the per-round 8 s in `report_dirty_ino_complete` are conditioned on `!applied` and `!outer`.
-- The unmount drain (no scope, no deadline, whole-mount) has the same shape of rule of its own: its REPORTs get 8 s each, a
-  round that applied nothing ends that attempt, and `efs_client_drain_wait` gives up B = 30 s after the last time the files
-  not stored (or chunks not put) went down. One no-progress budget after the last progress; a REPORT that fails and
-  re-marks is not progress in either.
-The merge needed no source edit beyond regenerating `diagnostics.md`.
+the call the rest of that B. The unmount drain is now under that rule itself: `efs_fuse_destroy` enters a wait scope
+around each attempt (the first form had none, so each attempt was cut at 8 s plus the 8 s resolve allowance, and review
+showed a slow but healthy store losing files after 30 s). In the scope `applied` is set, so a whole-mount REPORT keeps
+step 3's rule: it fails one B after the last record the store acknowledged. The extra rules of this change
+(no-progress end of a round, per-round 8 s in `report_dirty_ino_complete`) stay for a whole-mount REPORT with no scope
+and no deadline (other callers of a whole-mount REPORT); the shutdown's last REPORT is in a wait scope too. Across attempts
+`efs_client_drain_wait` gives up B = 30 s after the last time the files not stored (or chunks not put) went down; a REPORT
+that fails and re-marks is not progress in either.
 
 ## Checks on the final head
 
