@@ -6683,6 +6683,9 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         w = &wait;
         host_leader_wait_begin(w, &h->gv, HOST_WAIT_NO_GROUP);
         w->target = rid;
+        /* K204: a resendable request (a read, or a change that answers its stored verdict) ends at the target's first
+         * failed heartbeat probe, about 4 s after it stops answering, not at the mark about 8 s after the first miss; the next member is asked. */
+        w->on_missed = 1;
         const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, w, &w->cut};
         pc = server_peer_conn_get_armed(host, port, &ar);
     } else {
@@ -6737,7 +6740,8 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
     return 0;
 cut_log:
     if (w && w->cut)
-        efs_telemetry_log(0, "raft-host: forward-cut rpc=%u to=%d why=mark\n", req_type, rid);
+        efs_telemetry_log(0, "raft-host: forward-cut rpc=%u to=%d why=%s\n", req_type, rid,
+                          w->cut == HOST_CUT_MISS ? "miss" : w->cut == HOST_CUT_LEADER ? "leader" : "mark");
     return -1;
 }
 
