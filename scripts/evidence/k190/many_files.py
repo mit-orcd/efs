@@ -163,7 +163,22 @@ def case(c, env, run, mode, files):
     budget = {k: str(1 << 30) for k in ('EFS_DCACHE_BYTES', 'EFS_DCACHE_HARD_BYTES', 'EFS_DCACHE_DRAIN_BYTES')}
     if os.environ.get('K190_DEFAULT_CACHE') == '1':
         budget = {}
-    m = Mount(c, 1, f'{name}-w', env=dict(env, **budget))  # the files stay cached: write() does not wait for room
+    hold = int(os.environ.get('K190_HOLD_MS', '0')) if mode == 'stop' else 0
+    slow = int(os.environ.get('K190_SLOW_MS', '0')) if mode == 'stop' else 0
+    fail_sync = int(os.environ.get('K190_FAIL_SYNC', '1'))
+    if hold or slow:  # K190 piece C: fullwait-client, whose first background whole-set REPORT keeps the dirty files for
+        # hold ms and whose synchronous whole-set REPORTs take slow ms for each record
+        hookf = c.dir / f'{name}.hold'
+        hookf.write_text(f'{hold} {fail_sync if hold else 0} {slow}\n')
+        budget['EFS_FAULT_REPORT_HOLD'] = str(hookf)
+        import k33_daemons
+        plain = k33_daemons.FUSE
+        k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+    try:
+        m = Mount(c, 1, f'{name}-w', env=dict(env, **budget))  # the files stay cached: write() does not wait for room
+    finally:
+        if hold or slow:
+            k33_daemons.FUSE = plain
     marks = [len(c.log(i)) for i in (1, 2, 3)]
     names = [f'{name}-{i}' for i in range(files)]
     fds, errors, exit_status, calls = {}, collections.Counter(), None, []
@@ -202,6 +217,12 @@ def case(c, env, run, mode, files):
             calls = each(names, 1, lambda n: os.close(fds.pop(n)), errors, 150 * SLOW)
         else:
             assert mode == 'stop', mode
+            if hold:  # metadata operations until the op-count threshold sends a background REPORT, which takes the files
+                end = time.monotonic() + 60 * SLOW
+                while 'fault-report-hold' not in m.text() and time.monotonic() < end:
+                    for k in range(512):
+                        os.chmod(m.path / names[0], 0o644 + (k & 1))
+                assert 'fault-report-hold' in m.text(), 'no background REPORT took the files'
             m.p.send_signal(signal.SIGTERM)
             try:
                 exit_status = m.p.wait(timeout=90 * SLOW)
@@ -259,7 +280,7 @@ def case(c, env, run, mode, files):
           f'admission-timeout={client.count("report-admission timeout")} '
           f'pressure={client.count("report-pressure ")} stale-rounds={client.count("report-stale: ")} '
           f'report-stuck={client.count("report-stuck ")} no-progress={client.count("report-no-progress")} '
-          f'data-loss={client.count("UNMOUNT DATA LOSS")} discard={client.count("force-discard ")} '
+          f'data-loss={client.count("UNMOUNT DATA LOSS")} gave-up={client.count("the drain gave up")} slow-reports={client.count("fault-report-slow")} discard={client.count("force-discard ")} '
           f'reports>=256rec={len(nrec)} their_nrec_sum/med/max={sum(nrec)}/{nrec[len(nrec) // 2] if nrec else 0}/'
           f'{nrec[-1] if nrec else 0} logged_total_n/med/max_ms={stats(total)} '
           f'member_reports>=8s={sum(x >= 8000 for x in total)} '
