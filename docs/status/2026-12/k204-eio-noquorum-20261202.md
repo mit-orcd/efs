@@ -46,10 +46,10 @@ The kernel's own lookup of the name comes before `unlink()`, `rmdir()` and `rena
 quorum those calls usually end at that lookup, with `EIO`, not at their own victim lookup. In the forced run (members 2 and 3 stopped, member 1 answers `BUSY`) `unlink()` and `rename()` end at that
 kernel lookup, so they return `EIO` here, not the `EBUSY` that K126 kept for their own victim lookups. Their own victim lookups
 (`efs_client_victim_lookup`, `check_sticky_name`) still keep `EBUSY`; they are reached only when the kernel lookup was served.
-Telling "a member answered `BUSY` to the end" from "nobody served" is not possible in the lookup op: both end the retry loop
-the same way (`last_status=5` in both runs). Open question for the lead: accept `EIO` from the kernel's lookup for
-`unlink()`/`rmdir()`/`rename()` without quorum, or have the lookup op keep `EBUSY` and give `stat()`/`open()` the `EIO` by
-another route (it would need the caller's identity in the lookup op).
+Decided by the lead (Dec 2): without quorum `unlink()`, `rmdir()` and `rename()` return `EIO`, because the kernel's lookup of
+the name ends first; `EIO` is listed for all three and nothing is mutated; the client's own victim lookups keep `EBUSY` for a
+name that keeps moving (K126). (A member's served `BUSY` and "nobody served" end the retry loop the same way, `last_status=5`
+in both, so the lookup op could not tell them apart.)
 
 Unchanged by design: a status the server sent (it cannot be `BUSY` for GETATTR or LOOKUP at the end of the loop: every served
 `BUSY` is retried); `EAGAIN` and `ESTALE` where they were meant; `ENOENT` is never used for an unreachable member (I9).
