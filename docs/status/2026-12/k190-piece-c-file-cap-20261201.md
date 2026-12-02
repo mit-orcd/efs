@@ -119,6 +119,13 @@ The traces that located the defect used a temporary `fprintf` at the unmount loo
 - The 768 is derived on intel2; on a slower host a REPORT of 768 records may still pass 5 s.
 - The no-loss result rests on the runs above plus the code argument; the defect is intermittent.
 
+## Checks on the final head
+
+Head `0ed09251b` plus the page commit: `make -k test` rc 0 on intel2, the mounted case PASS there. `make tsan-check` PASS (102
+run, 0 failed) on `54d2c6e96`, rerun on the final head (result in the hand-over). Three source-count tests had to follow
+the change (`test_k171_report_wait`, `test_report_snapshot_locks`, `test_wb_fault` slice), the settings table and the
+generated diagnostics.
+
 ## Stale text for the lead
 
 K230's owners line says "a cap of 256 such files per report"; it should say "a cap of 768 records of whole files per
