@@ -5609,6 +5609,13 @@ static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
         return host_report_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_PREPARE)
         return host_prepare_resendable(cmd, clen);
+    /* K205: a copy completes the requester's rows still OPEN that end at or below its published end, and no other.
+     * A second one finds nothing left (rows DONE, or the cursor retired) and writes nothing; its answer is a verdict,
+     * OK, or BUSY when more rows are open than the copy counted, STALE when the generation or epoch moved, FENCED for
+     * a fenced session. Any of them ends the loop (efs_meta_apply_append_catchup, late_catchup in
+     * tests/test_append_transaction.c). */
+    if (cmd[0] == EFS_MD_CMD_APPEND_CATCHUP)
+        return clen == 58 && cmd[37] == 1;
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
         /* every member qualifies, and the frame holds exactly them */
         uint32_t n = (uint32_t)cmd[2] << 8 | cmd[3], at = 4, i, len;
@@ -27981,8 +27988,10 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
         /* The mapping names this object. The apply writes it and the PUBLISHED ticket in one batch and may have landed
          * since the read above (a unit's RESOLVE under a resend, K211): read the ticket again. */
         rc = efs_put_ticket_state(h->kv, &ticket, &state);
+        /* A REJECTED ticket beside a mapping that names its object cannot be: STALE would let the mount count the
+         * record committed (fsync() 0) while the body goes to the orphan collection. Refused like ADMITTED below. */
         if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;
-        if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {
+        if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED && state != EFS_PUT_TICKET_REJECTED) {
             host_pub_stale_note("ticket-settled", rec, state, 0);
             return EFS_ERR_STALE;
         }

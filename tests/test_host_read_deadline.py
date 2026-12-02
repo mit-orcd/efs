@@ -66,6 +66,13 @@ int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8
  }
  {uint8_t c=EFS_MD_CMD_TXN_BATCH;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before);}
  {uint8_t c=EFS_MD_CMD_SESSION;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before);}
+ /* K205: the append catch-up is re-sent when it is the 58-byte form naming the writer: a second copy completes nothing
+  * that is not already done (test_append_transaction). */
+ {uint8_t c[58]={EFS_MD_CMD_APPEND_CATCHUP};c[37]=1;unsigned before=resends;
+  assert(!host_remote_cmd(&h,2,c,58,&reply,3) && resends==before+1);
+  assert(!host_remote_cmd(&h,2,c,57,&reply,3) && resends==before+1);
+  assert(!host_remote_cmd(&h,2,c,59,&reply,3) && resends==before+1);
+  c[37]=0;assert(!host_remote_cmd(&h,2,c,58,&reply,3) && resends==before+1);}
  /* the expiry-policy read is one byte long */
  {uint8_t c=EFS_MD_REQ_EXPIRY_SWITCH;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before+1);}
  puts("read scope: one absolute400ms budget, shorter inherited/expired budgets, restoration, semantic/hard refusal and unchanged mutation uncertainty PASS");}
@@ -219,6 +226,13 @@ int main(void)
  assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,0,0,2})==EFS_ERR_IO);
  assert(RUN(1,1,CUT(2),{EFS_ERR_STALE,0,1,0,2})==EFS_ERR_STALE);
  assert(RUN(1,1,{EFS_ERR_NOT_PRIMARY,0,1,1,2})==EFS_ERR_IO && calls==1); /* cut inside one routing call */
+ /* K205: the append catch-up through the same loop: a copy cut when the receiving member stops leading goes to the
+  * new leader once, whose verdict is the answer */
+ cmd[0]=EFS_MD_CMD_APPEND_CATCHUP;cmd_len=58;cmd[37]=1;
+ assert(!RUN(1,1,CUT(2),{EFS_OK,0,1,0,2}) && calls==2 && begins==2 && logs==1 && prefers[1]==2);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,0,0,2})==EFS_ERR_IO);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,1,0,2})==EFS_ERR_BUSY);
+ cmd[0]=EFS_MD_CMD_DECIDE;cmd_len=27;
  /* this member leads: the command is submitted here, no exchange */
  self_rc=EFS_OK;self_leader_after=0;
  assert(!RUN(0,1,{0}) && !calls && selfs==1 && rep.index==77);
@@ -249,6 +263,8 @@ route=r'''
 #include <time.h>
 #define HOST_TICK_US 5000
 #define HOST_READ_TRIES 80
+#define HOST_SESS_GET 0
+#include "efs/txn.h"
 struct group_views {int unused;};
 struct efs_raft_host {int raft_id;struct group_views gv;};
 '''+csrc.forward_decls()+r'''
@@ -257,7 +273,8 @@ struct ex {int to,cut,rc,hint,mark_after,leader_after;};
 static const struct ex *script;static unsigned calls,begins,logs;static int leader,hosted,picked;static uint32_t t_marked;static uint64_t now_us;
 uint64_t efs_iostats_now_us(void){return now_us+=10;}
 int efs_net_remaining_ms(int cap){return cap;}
-static int host_submit_read_only(const uint8_t *c,uint32_t n){(void)c;(void)n;return 0;}
+uint64_t efs_net_deadline_ms(void){return 0;}
+void efs_net_set_deadline_ms(uint64_t v){(void)v;assert(0);} /* a read-only command only */
 static int usleep(unsigned us){now_us+=us;return 0;}
 static void host_deadline_us(struct timespec *ts,long us){uint64_t t=now_us+(uint64_t)us;ts->tv_sec=(time_t)(t/1000000);ts->tv_nsec=(long)(t%1000000)*1000;}
 static int host_past_deadline(const struct timespec *e){return now_us>=(uint64_t)e->tv_sec*1000000+(uint64_t)e->tv_nsec/1000;}
@@ -278,8 +295,14 @@ static int host_rpc_submit(struct efs_raft_host *h,int rid,uint8_t g,const uint8
  int rc=e->cut?EFS_ERR_IO:EFS_OK;now_us+=100;
  if(host_submit_fwd){struct host_fwd *f=host_submit_fwd;f->lw.cut=e->cut;f->lw.target=rid;f->replied|=rc==EFS_OK;f->lost=rc!=EFS_OK&&e->cut;f->cut|=f->lost;}
  return rc;}
-'''+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+r'''
+'''+function('host_submit_read_only')+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+function('host_remote_cmd')+r'''
 static struct efs_raft_host h={.raft_id=0};static struct efs_msg_raft_mkfs_reply rep;static uint8_t cmd[27]={EFS_MD_CMD_DECIDE};
+/* a size report of n records, each ticketed with the given flags */
+static uint8_t report[HOST_REPORT_PREFIX_LEN+2*HOST_REPORT_REC_LEN];
+static uint32_t make_report(unsigned n,uint8_t first,uint8_t second)
+{memset(report,0,sizeof(report));report[0]=EFS_MD_CMD_REPORT_PUBLISH;
+ for(unsigned i=0;i<n;i++){uint32_t off=HOST_REPORT_PREFIX_LEN+i*HOST_REPORT_REC_LEN;report[off]=EFS_MD_CMD_PUBLISH;report[off+HOST_PUBLISH_LEN-1]=i?second:first;}
+ return HOST_REPORT_PREFIX_LEN+n*HOST_REPORT_REC_LEN;}
 static void set(int holds,int lead,uint32_t marked,const struct ex *s){script=s;calls=begins=logs=0;hosted=holds;leader=lead;picked=1;t_marked=marked;}
 #define SCRIPT(...) (const struct ex[]){__VA_ARGS__}
 #define RESEND(prefer) host_remote_cmd_resend(&h,2,cmd,sizeof(cmd),&rep,prefer)
@@ -301,6 +324,20 @@ int main(void)
  set(1,2,4,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!ONE(2) && calls==1); /* Raft names it */
  set(0,-1,4,SCRIPT({1,0,EFS_ERR_NOT_PRIMARY,2,-1,-1},{2,0,EFS_OK,2,-1,-1}));assert(!ONE(2) && calls==2); /* a reply names it */
  set(1,2,~0u,SCRIPT({40,0,EFS_OK,2,-1,2}));assert(!ONE(40) && calls==1); /* past the mask: passed on as before, no shift */
+ /* A size report through the whole routing decision: the frame alone chooses the re-sending loop. The first copy is
+  * cut by a mark and goes again; one with a record that settles a deleted file's ticket, an unticketed record or a
+  * frame that is not whole records keeps the single copy, with no leader wait begun and no cut line. */
+ uint32_t rn=make_report(2,HOST_PUB_F_TICKETED,HOST_PUB_F_TICKETED);
+ set(1,2,0,SCRIPT({2,HOST_CUT_MARK,0,-1,4,2},{2,0,EFS_OK,2,-1,2}));
+ assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && rep.rc==EFS_OK && calls==2 && begins==2 && logs==1);
+ set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && calls==1 && begins==1 && !logs);
+ rn=make_report(2,HOST_PUB_F_TICKETED,HOST_PUB_F_TICKETED|HOST_PUB_F_REJECT_GONE);
+ set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && calls==1 && !begins && !logs);
+ rn=make_report(2,HOST_PUB_F_TICKETED,0);
+ set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && calls==1 && !begins && !logs);
+ rn=make_report(1,HOST_PUB_F_TICKETED,0);
+ set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn-1,&rep,-1) && !begins);
+ set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,HOST_REPORT_PREFIX_LEN,&rep,-1) && !begins);
  puts("K205 routing: a mark ends one routing call, a marked member that is named is asked, a stale preference for one is dropped PASS");
  return 0;
 }

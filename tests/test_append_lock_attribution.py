@@ -27,7 +27,7 @@ struct fuse_file_info {int unused;};
 static uint64_t now=100,deadline=110;
 struct efs_qlock *append_mu(efs_ino_t ino);
 static int spend_budget,expire_at_check;
-static unsigned deadline_checks;
+static unsigned deadline_checks,spend_ms;
 static unsigned waits,syncs,flushes,reports;
 static uint64_t stats_now_ms(void){return now;}
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
@@ -39,7 +39,7 @@ uint64_t efs_wait_now_ms(void){return now;}
 int efs_wait_sleep(pthread_cond_t *c,pthread_mutex_t *m,uint64_t until){(void)c;(void)m;assert(until>now);waits++;now=until;return ETIMEDOUT;}
 static int virt_kind(efs_ino_t ino){(void)ino;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t ino){(void)ino;return 1;}
-static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;syncs++;if(spend_budget)now=deadline;return EFS_OK;}
+static int efs_wb_sync_ino(efs_ino_t ino){(void)ino;syncs++;if(spend_ms)now+=spend_ms;else if(spend_budget)now=deadline;return EFS_OK;}
 int efs_dcache_flush_ino(efs_ino_t ino){flushes++;/* the entry's operation holds the stripe: waiters follow it */
  assert(efs_wait_record() && append_mu(ino)->holder==efs_wait_record());return EFS_OK;}
 int efs_client_report_dirty_ino(efs_ino_t ino,int sync){(void)ino;assert(sync);reports++;return EFS_OK;}
@@ -67,21 +67,23 @@ int main(int argc,char **argv){
  int check_expiry=!strcmp(argv[1],"expires-at-lock-check");
  int no_parent=!strcmp(argv[1],"no-parent");
  if(no_parent)deadline=0;
- int expired=!strcmp(argv[1],"spent-before-lock")||check_expiry||no_parent;
+ int expired=!strcmp(argv[1],"spent-before-lock")||check_expiry;
  int collide=!strcmp(argv[1],"collision");
  int disjoint=!strcmp(argv[1],"disjoint");
- assert(expired||collide||disjoint);
+ assert(expired||collide||disjoint||no_parent);
  pthread_t owner;
- if(!expired){
+ if(collide||disjoint){
   while((append_mu(other)==append_mu(ino))!=collide)other++;
   assert(!pthread_create(&owner,NULL,holder,&other));
   pthread_mutex_lock(&gate);while(!held)pthread_cond_wait(&cv,&gate);pthread_mutex_unlock(&gate);
  }else if(check_expiry)expire_at_check=1;else spend_budget=1;
+ /* K171: with no caller's deadline the flush has no total: the writeback's 100 s spend nothing. */
+ if(no_parent)spend_ms=100000;
  int rc=efs_append_flush_report(NULL,ino);
  assert(syncs==1 && deadline==(no_parent?0u:110u) && !efs_wait_current());
- if(disjoint){assert(rc==EFS_OK && !waits && flushes==1 && reports==1 && now==100);}
- else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==(no_parent?30100u:110u));assert(waits==(expired?0u:1u));}
- if(expired){assert(!efs_qlock_trylock(append_mu(ino),ino,"test"));efs_qlock_unlock(append_mu(ino));}
+ if(disjoint||no_parent){assert(rc==EFS_OK && !waits && flushes==1 && reports==1 && now==(no_parent?100100u:100u));}
+ else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==110);assert(waits==(expired?0u:1u));}
+ if(!collide&&!disjoint){assert(!efs_qlock_trylock(append_mu(ino),ino,"test"));efs_qlock_unlock(append_mu(ino));}
  else{
   pthread_mutex_lock(&gate);release_owner=1;pthread_cond_signal(&cv);pthread_mutex_unlock(&gate);
   assert(!pthread_join(owner,NULL));
@@ -98,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix='efs-append-lock-attribution-') as d:
     runs={case:subprocess.run([str(p.with_suffix('')),case],env=env,check=False,timeout=5,capture_output=True,text=True) for case in ('spent-before-lock','collision','disjoint','expires-at-lock-check','no-parent')}
     for case,r in runs.items():assert r.returncode==0,(case,r.returncode,r.stderr)
     prefix='flush-prepare-fail ino=41755 stage=append-lock rc=-13 '
-    for case in ('spent-before-lock','collision','expires-at-lock-check','no-parent'):
+    for case in ('spent-before-lock','collision','expires-at-lock-check'):
         lines=runs[case].stderr.splitlines(True)
         # Only a wait that ran reports the holder it gave up behind.
         if case=='collision':
@@ -107,8 +109,8 @@ with tempfile.TemporaryDirectory(prefix='efs-append-lock-attribution-') as d:
         line=''.join(lines)
         assert line.startswith(prefix) and line.count('\n')==1,line
         fields=dict(item.split('=') for item in line.strip().split()[1:])
-        expected=dict(start_ms='100',wb_return_ms='100' if case in ('collision','expires-at-lock-check') else '30100' if case=='no-parent' else '110',lock_entry_ms='100' if case in ('collision','expires-at-lock-check') else '30100' if case=='no-parent' else '110',lock_return_ms='30100' if case=='no-parent' else '110',inherited_deadline_ms='0' if case=='no-parent' else '110',effective_deadline_ms='30100' if case=='no-parent' else '110',stripe='12',deadline_before_attempt='0' if case=='collision' else '1')
+        expected=dict(start_ms='100',wb_return_ms='100' if case in ('collision','expires-at-lock-check') else '110',lock_entry_ms='100' if case in ('collision','expires-at-lock-check') else '110',lock_return_ms='110',inherited_deadline_ms='110',effective_deadline_ms='110',stripe='12',deadline_before_attempt='0' if case=='collision' else '1')
         assert all(fields[k]==v for k,v in expected.items()),(case,fields,expected)
-    assert not runs['disjoint'].stderr
+    assert not runs['disjoint'].stderr and not runs['no-parent'].stderr
     for r in runs.values():print(r.stdout,end='')
-print('append-lock attribution: free-but-expired, check-time expiry and collision distinguished; disjoint stripe succeeds; deadline/ownership preserved PASS')
+print('append-lock attribution: free-but-expired, check-time expiry and collision distinguished; disjoint stripe and a flush with no deadline succeed; deadline/ownership preserved PASS')

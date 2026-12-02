@@ -4,8 +4,8 @@
 (create, 256 KiB write, fsync, close); every K106_EVERY (10) s of the window K106_BURST (0) more writers run for 2 s,
 which makes the mount dial. After K106_WARM (10) s member 3 stops accepting for K106_WINDOW (60) s, then accepts
 again and the degraded count is polled to 0. K106_LEAD (1) is the member leading both metadata groups. K106_MEMBERS (3) is the cluster size; with 6, groups 0 and 2
-vote on 1,2,3 and 2,3,4, the starved member is 3 and the mount goes through member 1.
-K106_IDLE (0): the steady writers pause that many s from the start of the window (the daemons' pooled connections idle out after 30 s) and then all resume at once.
+vote on 1,2,3 and 2,3,4, the starved member is 3 and the mount goes through member 1. K106_IDLE (0): the steady writers pause that many s from the start
+of the window (the daemons' pooled connections idle out after 30 s) and then all resume at once.
 
 K106_MODE=shim (default): an LD_PRELOAD accept() answers EMFILE while a flag file exists; nothing else changes, on
 any build. K106_MODE=prlimit: the real thing, member 3's descriptor limit lowered to what it has open, so its opens

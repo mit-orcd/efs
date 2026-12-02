@@ -33,29 +33,40 @@ static uint64_t stats_now_ms(void){return now_ms;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now_ms>=deadline;}
+/* K171: a write() takes one wait scope, which ends only where a caller's deadline does. */
+struct efs_wait_scope{int unused;};
+static int scoped;
+static void efs_wait_scope_enter(struct efs_wait_scope*s,uint64_t end){(void)s;assert(end==deadline&&!scoped);scoped++;}
+static void efs_wait_scope_leave(struct efs_wait_scope*s){(void)s;assert(scoped==1);scoped--;}
 
 static struct {uint64_t export_id;} g_client __attribute__((unused));
 /* K220: the row the mount holds, apart from the authority's `row`. Default: none held. */
 static int held_rows;static mode_t held_mode;static unsigned asks;
 static int __attribute__((unused)) efs_client_stat_local(fuse_ino_t i,struct efs_inode*r){assert(i==42||i==99);if(!held_rows)return EFS_ERR_NOT_FOUND;*r=row;r->mode=held_mode;return 0;}
-static int __attribute__((unused)) efs_client_rpc_getattr_permissions(uint64_t e,fuse_ino_t i,struct efs_inode*r){(void)e;asks++;assert(i==42);assert(deadline && deadline<=ceiling);if(truncating){assert(!flushes);truncate_deadline_seen=deadline;}*r=row;return refresh_rc;}
+static int watched;
+static int __attribute__((unused)) efs_client_rpc_getattr_permissions(uint64_t e,fuse_ino_t i,struct efs_inode*r){(void)e;asks++;assert(i==42);assert(truncating?deadline && deadline<=ceiling:scoped&&watched);if(truncating){assert(!flushes);truncate_deadline_seen=deadline;}*r=row;return refresh_rc;}
 static int __attribute__((unused)) efs_client_stat_refresh(fuse_ino_t i,struct efs_inode*r){(void)i;assert(truncating && !flushes);*r=row;return refresh_rc;}
-static int efs_client_chmod(fuse_ino_t i,mode_t m){assert(i==42);chmods++;if(!chmod_rc)row.mode=m;return chmod_rc;}
-static int fuse_stat_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:-EIO;}
-static int efs_rc_to_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r?-EIO:0;}
+static int efs_client_chmod(fuse_ino_t i,mode_t m){assert(i==42&&(truncating||watched));chmods++;if(!chmod_rc)row.mode=m;return chmod_rc;}
+static int fuse_stat_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r==EFS_ERR_BUSY?-EBUSY:-EIO;}
+static int efs_rc_to_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r==EFS_ERR_BUSY?-EBUSY:r==EFS_ERR_AGAIN?-EAGAIN:r?-EIO:0;}
 static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;reply=-e;}
 static void fuse_reply_write(fuse_req_t r,size_t n){(void)r;reply=(int)n;}
 static size_t __attribute__((unused)) fuse_buf_size(struct fuse_bufvec*v){return v->size;}
-static int efs_fuse_write(void*p,const char*b,size_t n,off_t o,struct fuse_file_info*f){
- (void)p;(void)b;assert(deadline && deadline<=ceiling);writes++;
+/* The entries' other parts: the interrupt watch is held from before the removal to the reply. */
+static void fuse_interrupt_watch(void){assert(scoped&&!watched);watched=1;}
+static int fuse_interrupt_end(int r){assert(scoped&&watched);watched=0;return r;}
+static int efs_fuse_sync_write_result(int r,struct fuse_file_info*f){(void)f;return r;}
+static int fuse_write_admission_error(const char*e,const char*s,int r,size_t n,off_t o,const struct fuse_file_info*f){(void)e;(void)s;(void)n;(void)o;(void)f;return r;}
+static int efs_fuse_write_run(const char*p,const char*b,size_t n,off_t o,struct fuse_file_info*f){
+ (void)p;(void)b;assert(scoped);writes++;
  if(!f || !f->fh || (f->flags&O_ACCMODE)==O_RDONLY)return -EBADF;
  if(o<0)return -EINVAL;
  if(n && ctx.uid && requested_ino==42){assert(!(row.mode&S_ISUID));if(row.mode&S_IXGRP)assert(!(row.mode&S_ISGID));}
  return (int)n;
 }
-static int efs_fuse_write_buf(void*p,struct fuse_bufvec*v,off_t o,struct fuse_file_info*f){return efs_fuse_write(p,"x",v->size,o,f);}
+static int efs_fuse_write_buf_run(const char*p,struct fuse_bufvec*v,off_t o,struct fuse_file_info*f){return efs_fuse_write_run(p,"x",v->size,o,f);}
 static int check_access(const struct efs_inode*r,uid_t u,gid_t g,int mask){(void)r;(void)u;(void)g;assert(mask==W_OK);return permission_error;}
 static int efs_append_flush_report(const char*c,efs_ino_t i){(void)c;assert(i==42);flushes++;return flush_rc;}
 static int efs_client_truncate(efs_ino_t i,uint64_t n){assert(i==42 && n==0);truncates++;if(ctx.uid){assert(!(row.mode&S_ISUID));if(row.mode&S_IXGRP)assert(!(row.mode&S_ISGID));}return truncate_rc;}
@@ -65,7 +76,7 @@ static void reset(mode_t mode){held_rows=0;held_mode=0;asks=0;now_ms=1000;deadli
 static void go(int vector,size_t n,off_t off,struct fuse_file_info *f){
  struct fuse_bufvec v={n};uint64_t saved=deadline;
  if(vector)ll_write_buf_run((void*)1,requested_ino,&v,off,f);else ll_write_run((void*)1,requested_ino,"abc",n,off,f);
- assert(!t_req && deadline==saved);
+ assert(!t_req && !scoped && !watched && deadline==saved);
 }
 static void hold(mode_t mode){held_rows=1;held_mode=mode;}
 static int cut(struct fuse_file_info*f){
@@ -84,7 +95,16 @@ int main(void){
   reset(06755);f.flags=O_RDONLY;go(vector,3,0,&f);assert(reply==-EBADF && !chmods);f.flags=O_WRONLY;
   reset(06755);f.fh=0;go(vector,3,0,&f);assert(reply==-EBADF && !chmods);f.fh=42;
   reset(06755);requested_ino=99;go(vector,3,0,&f);assert(reply==3 && !chmods);
-  reset(06755);deadline=1000;go(vector,3,0,&f);assert(reply==-EAGAIN && !chmods && !writes);
+  /* A blocking write() is never answered EAGAIN or EBUSY; with O_NONBLOCK it is EAGAIN. */
+  reset(06755);deadline=1000;go(vector,3,0,&f);assert(reply==-EIO && !chmods && !writes);
+  for(int nb=0;nb<2;nb++){
+   f.flags=O_WRONLY|(nb?O_NONBLOCK:0);int want=nb?-EAGAIN:-EIO;
+   reset(06755);deadline=1000;go(vector,3,0,&f);assert(reply==want && !chmods && !writes);
+   reset(06755);refresh_rc=EFS_ERR_BUSY;go(vector,3,0,&f);assert(reply==want && !chmods && !writes);
+   reset(06755);chmod_rc=EFS_ERR_BUSY;go(vector,3,0,&f);assert(reply==want && chmods==1 && !writes);
+   reset(06755);chmod_rc=EFS_ERR_AGAIN;go(vector,3,0,&f);assert(reply==want && chmods==1 && !writes);
+  }
+  f.flags=O_WRONLY;
   reset(06755);deadline=2000;ceiling=2000;go(vector,3,0,&f);assert(reply==3);
   reset(06755);refresh_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==-EIO && !chmods && !writes);
   reset(06755);chmod_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==-EIO && chmods==1 && !writes);
@@ -123,7 +143,7 @@ int main(void){
  return 0;
 }
 '''
-body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','efs_fuse_truncate_ino'])
+body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','fuse_write_errno','fuse_write_remove_privileges','efs_fuse_write','efs_fuse_write_buf','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','efs_fuse_truncate_ino'])
 def run(body):
     with tempfile.TemporaryDirectory(prefix='efs-write-privileges-') as d:
         c=pathlib.Path(d)/'a.c';c.write_text(pre+body+main)
@@ -134,9 +154,12 @@ assert run(body)==0,'production write privilege clearing failed'
 mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row)','efs_client_stat_refresh((efs_ino_t)ino, &row)')),
  ('SUID retained',body.replace('row.mode & ~S_ISUID','row.mode')),
  ('SGID retained',body.replace('mode &= ~S_ISGID;','mode &= ~0;')),
- ('WRITE bypass',body.replace('n = efs_client_rpc_past_deadline() ? -EAGAIN : fuse_kill_write_privileges(ino, fi, size, off);','n = efs_client_rpc_past_deadline() ? -EAGAIN : 0;')),
- ('WRITE_BUF bypass',body.replace('n = efs_client_rpc_past_deadline() ? -EAGAIN : fuse_kill_write_privileges(ino, fi, fuse_buf_size(bufv), off);','n = efs_client_rpc_past_deadline() ? -EAGAIN : 0;')),
- ('deadline reset',body.replace('if (previous && previous < deadline)','if (0)')),
+ ('WRITE bypass',body.replace('fuse_write_remove_privileges(ino, fi, size, offset);','0;')),
+ ('WRITE_BUF bypass',body.replace('fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);','0;')),
+ ('caller deadline dropped',body.replace('efs_wait_scope_enter(&scope, previous);','efs_wait_scope_enter(&scope, 0);')),
+ ('removal before the interrupt watch',body.replace('    fuse_interrupt_watch();\n','    (void)fuse_write_remove_privileges(ino, fi, 3, offset);\n    fuse_interrupt_watch();\n')),
+ ('refused removal accepts bytes',body.replace('    if (rc == 0)\n        rc = efs_fuse_write_run(','    rc = efs_fuse_write_run(')),
+ ('EBUSY reaches the caller',body.replace('return rc == -EBUSY ? -EAGAIN : rc;','return rc;').replace('    if (rc == -EBUSY) /* write() has no EBUSY: the refusal of a wait is "not now" */\n        rc = -EAGAIN;\n','')),
  ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
@@ -152,6 +175,6 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
 # size remains explicitly consumed in the zero-write mutant.
 for name,m in mutants:
     assert m!=body,name+' did not apply'
-    m=m.replace('    int n;', '    int n; (void)ino;')
+    m=m.replace('    int n;', '    int n; (void)ino;').replace('    uint64_t previous = efs_client_rpc_deadline_ms();\n', '    uint64_t previous = efs_client_rpc_deadline_ms(); (void)previous; (void)ino;\n')
     assert run(m)!=0,name+' mutant survived'
-print('PASS direct-I/O privilege removal: both write callbacks and authorized truncate, original 30s/8s bounds, pre-mutation failure and preservation;',len(mutants),'mutants killed')
+print('PASS direct-I/O privilege removal: both write callbacks and authorized truncate, one wait scope and no total for a write(), the 8 s of truncate, pre-mutation failure and preservation;',len(mutants),'mutants killed')

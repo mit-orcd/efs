@@ -11,14 +11,18 @@ for node in ast.parse(fixture.read_text()).body:
 ns={'__file__':str(fixture)}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(fixture),'exec'),ns)
 c=ns['code'].split('int main(void)')[0]
-c=c.replace('struct efs_append_stage {int unused;};','struct efs_append_stage {int unused;};\nstatic int stage_active,stage_calls,stage_busy,stage_drain,stage_drain_from;')
-c=c.replace('static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return EFS_OK;}', 'static int efs_client_append_stage_enter(struct efs_append_stage *p){assert(p&&!stage_active);stage_calls++;NO_UNSENT_IDENTITY;if(stage_busy){stage_busy--;return EFS_ERR_BUSY;}if(stage_drain&&stage_calls>=stage_drain_from){stage_drain--;return -99;}stage_active=1;return EFS_OK;}')
-c=c.replace('static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}', 'static void efs_client_append_stage_leave(struct efs_append_stage *p){assert(p&&stage_active);stage_active=0;}')
-c=c.replace('static void usleep(unsigned micros) {','static void usleep(unsigned micros) {assert(!stage_active);')
-c=c.replace('(void)ino;assert(len==8', '(void)ino;assert(!stage_active);assert(len==8')
-c=c.replace('assert(open_ref.append_pub);','assert(!stage_active&&unit_waits==(unsigned)flush_calls);')
-c=c.replace('(void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;','(void)ino;assert(!stage_active&&unit_waits==(unsigned)flush_calls);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;')
-c=c.replace('id_waits++;last_wait','assert(!stage_active);id_waits++;last_wait')
+def sub(old,new):
+    global c
+    assert old in c,old  # the fixture is another test's: a stub that moved must fail here, not silently stay
+    c=c.replace(old,new)
+sub('struct efs_append_stage {int unused;};','struct efs_append_stage {int unused;};\nstatic int stage_active,stage_calls,stage_busy,stage_drain,stage_drain_from;')
+sub('static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return stage_again?-99:EFS_OK;}', 'static int efs_client_append_stage_enter(struct efs_append_stage *p){assert(p&&!stage_active);stage_calls++;NO_UNSENT_IDENTITY;if(stage_busy){stage_busy--;return EFS_ERR_BUSY;}if(stage_drain&&stage_calls>=stage_drain_from){stage_drain--;return -99;}stage_active=1;return EFS_OK;}')
+sub('static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}', 'static void efs_client_append_stage_leave(struct efs_append_stage *p){assert(p&&stage_active);stage_active=0;}')
+sub('static void usleep(unsigned micros) {','static void usleep(unsigned micros) {assert(!stage_active);')
+sub('(void)ino;assert(len==8', '(void)ino;assert(!stage_active);assert(len==8')
+sub('assert(stage_again?!strcmp(c,"reserve"):!!open_ref.append_pub);','(void)c;assert(!stage_active&&unit_waits==(unsigned)flush_calls);')
+sub('(void)ino;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;','(void)ino;assert(!stage_active&&unit_waits==(unsigned)flush_calls);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);unit_waits++;')
+sub('id_waits++;last_wait','assert(!stage_active);id_waits++;last_wait')
 assert 'assert(!stage_active);id_waits++' in c
 # K191: no stage through the wait for an owed abandon, nor into the final one
 for old in ('assert(ino==1 && owed_now && !file_held && !inflight);','assert(o==&owe_rec && inflight==1 && file_held);'):

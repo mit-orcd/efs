@@ -331,21 +331,11 @@ void ll_write_run(fuse_req_t req, fuse_ino_t ino, const char *buf,
                      size_t size, off_t off, struct fuse_file_info *fi)
 {
     int n;
-    /* Include metadata privilege removal in the existing 30-second write
-     * budget; the inner write entry retains this earlier deadline. */
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
     lookup_memo_mutation_begin();
     t_req = req;
-    n = efs_client_rpc_past_deadline() ? -EAGAIN : fuse_kill_write_privileges(ino, fi, size, off);
-    if (n == 0)
-        n = efs_fuse_write(NULL, buf, size, off, fi);
+    n = efs_fuse_write(ino, buf, size, off, fi);
     lookup_memo_mutation_end();
     t_req = NULL;
-    efs_client_rpc_set_deadline_ms(previous);
     if (n < 0)
         fuse_reply_err(req, -n);
     else
@@ -356,21 +346,11 @@ void ll_write_buf_run(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv,
                          off_t off, struct fuse_file_info *fi)
 {
     int n;
-    /* Include metadata privilege removal in the existing 30-second write
-     * budget; the inner write entry retains this earlier deadline. */
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
     lookup_memo_mutation_begin();
     t_req = req;
-    n = efs_client_rpc_past_deadline() ? -EAGAIN : fuse_kill_write_privileges(ino, fi, fuse_buf_size(bufv), off);
-    if (n == 0)
-        n = efs_fuse_write_buf(NULL, bufv, off, fi);
+    n = efs_fuse_write_buf(ino, bufv, off, fi);
     lookup_memo_mutation_end();
     t_req = NULL;
-    efs_client_rpc_set_deadline_ms(previous);
     if (n < 0)
         fuse_reply_err(req, -n);
     else
