@@ -3,7 +3,7 @@
 #include "efs/meta_apply.h"
 #include <string.h>
 
-#define ROW_LEN 86u
+#define ROW_LEN 106u
 #define EVENT_LEN 39u
 
 static int same_mount(const struct efs_opid *a, const struct efs_opid *b)
@@ -54,14 +54,17 @@ static void event_key(efs_ino_t ino, uint64_t gen, const struct efs_opid *owner,
 
 static void pack(const struct efs_delegation *s, uint8_t *v)
 {
-    v[0] = 1;
-    v[1] = (uint8_t)s->phase | (s->mirror_pending ? 128u : 0u);
+    v[0] = 2;
+    v[1] = (uint8_t)s->phase | (s->mirror_pending ? 128u : 0u) | (s->has_quota_attrs ? 64u : 0u);
     efs_store_be64(v + 2, s->revision);
     efs_store_be64(v + 10, s->grant);
     efs_store_be64(v + 18, s->published);
     efs_store_be32(v + 26, (uint32_t)s->error);
     pack_id(v + 30, &s->owner);
     pack_id(v + 58, &s->barrier);
+    efs_store_be64(v + 86, s->quota_size);
+    efs_store_be64(v + 94, s->quota_mtime);
+    efs_store_be32(v + 102, s->quota_nsec);
 }
 
 int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
@@ -79,9 +82,13 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_OK;
     if (rc != EFS_OK)
         return rc;
-    if (n != sizeof(v) || v[0] != 1 || (v[1] & 127u) > EFS_DELEG_PAUSED)
+    if (n != sizeof(v) || v[0] != 2 || (v[1] & 63u) > EFS_DELEG_PAUSED)
         return EFS_ERR_PROTO;
-    s->phase = v[1] & 127u;
+    s->phase = v[1] & 63u;
+    s->has_quota_attrs = !!(v[1] & 64u);
+    s->quota_size = efs_load_be64(v + 86);
+    s->quota_mtime = efs_load_be64(v + 94);
+    s->quota_nsec = efs_load_be32(v + 102);
     s->mirror_pending = v[1] >> 7;
     s->revision = efs_load_be64(v + 2);
     s->grant = efs_load_be64(v + 10);
@@ -89,7 +96,9 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     s->error = (int32_t)efs_load_be32(v + 26);
     unpack_id(v + 30, &s->owner);
     unpack_id(v + 58, &s->barrier);
-    if (!s->revision || s->grant > s->revision ||
+    if ((s->has_quota_attrs && (s->error != EFS_ERR_QUOTA || s->quota_nsec >= 1000000000u ||
+                                  (s->phase != EFS_DELEG_RECALL && s->phase != EFS_DELEG_PAUSING))) ||
+        !s->revision || s->grant > s->revision ||
         ((s->phase == EFS_DELEG_PAUSING || s->phase == EFS_DELEG_PAUSED) != !!s->barrier.seq) ||
         (!!s->owner.session_epoch != !!s->grant) ||
         (s->phase != EFS_DELEG_SHARED && s->phase != EFS_DELEG_PAUSED && !s->grant) ||
@@ -337,8 +346,17 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                          const struct efs_opid *id, enum efs_delegation_action op,
                          uint64_t expected, uint64_t detail)
 {
+    return efs_delegation_apply_attrs(kv, ino, gen, id, op, expected, detail, 0, 0);
+}
+
+int efs_delegation_apply_attrs(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                               const struct efs_opid *id, enum efs_delegation_action op,
+                               uint64_t expected, uint64_t detail, uint64_t mtime, uint32_t nsec)
+{
     struct efs_delegation old;
     int foreign = 0;
+    if (op == EFS_DELEG_QUOTA_ATTRS ? nsec >= 1000000000u : (mtime || nsec))
+        return EFS_ERR_INVAL;
     if (!id || !id->session_epoch || !id->seq)
         return EFS_ERR_INVAL;
     int rc = efs_delegation_get(kv, ino, gen, &old);
@@ -411,7 +429,9 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
             return EFS_ERR_STALE;
         if (s.barrier.seq)
             return same_mount(&s.barrier, id) && s.barrier.seq == id->seq ? EFS_OK : EFS_ERR_BUSY;
-        if (s.phase == EFS_DELEG_RECALL)
+        if (detail > 1)
+            return EFS_ERR_INVAL;
+        if (s.phase == EFS_DELEG_RECALL && !(detail && s.has_quota_attrs))
             return EFS_ERR_BUSY;
         /* Repeated path stats may overtake the previous regrant ACK. Keep
          * the offered holder so END can reoffer it after this operation. */
@@ -422,7 +442,8 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
             else if (rc != EFS_OK)
                 return rc;
         }
-        s.phase = s.phase == EFS_DELEG_EXCLUSIVE ? EFS_DELEG_PAUSING : EFS_DELEG_PAUSED;
+        s.phase = (s.phase == EFS_DELEG_EXCLUSIVE || s.phase == EFS_DELEG_RECALL) ?
+                  EFS_DELEG_PAUSING : EFS_DELEG_PAUSED;
         s.barrier = *id;
         break;
     }
@@ -477,6 +498,19 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
             shared(&s);
         break;
     }
+    case EFS_DELEG_QUOTA_ATTRS:
+        /* This is an observation of the quiesced owner, never a surrender.
+         * Publication rights and the outstanding recall remain in force. */
+        if (!self || (s.phase != EFS_DELEG_RECALL && s.phase != EFS_DELEG_PAUSING))
+            return EFS_ERR_STALE;
+        if (s.has_quota_attrs && s.quota_size == detail && s.quota_mtime == mtime && s.quota_nsec == nsec)
+            return EFS_OK;
+        s.error = EFS_ERR_QUOTA;
+        s.has_quota_attrs = 1;
+        s.quota_size = detail;
+        s.quota_mtime = mtime;
+        s.quota_nsec = nsec;
+        break;
     case EFS_DELEG_FLUSH_FAILED:
     case EFS_DELEG_PROGRESS:
         if (!self || (s.phase != EFS_DELEG_RECALL && s.phase != EFS_DELEG_PAUSING))
@@ -488,8 +522,9 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         } else {
             if (!detail || detail > INT32_MAX)
                 return EFS_ERR_INVAL;
-            if (s.error == -(int)detail)
+            if (!s.has_quota_attrs && s.error == -(int)detail)
                 return EFS_OK;
+            s.has_quota_attrs = 0;
             s.error = -(int)detail;
         }
         break;
@@ -497,8 +532,13 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_ERR_INVAL;
     }
     if (s.phase != old.phase) {
+        s.has_quota_attrs = 0;
         s.published = 0;
         s.error = 0;
+    }
+    if (!s.has_quota_attrs) {
+        s.quota_size = s.quota_mtime = 0;
+        s.quota_nsec = 0;
     }
     uint8_t before[29], after[29];
     rights(&old, before);

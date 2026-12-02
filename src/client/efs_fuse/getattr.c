@@ -268,6 +268,8 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
         if (rc == EFS_OK)
             rc = barrier.local.file ? efs_client_stat_open(ino, &row) :
                                      efs_client_rpc_getattr(g_client.export_id, ino, &row);
+        if (rc == EFS_OK)
+            efs_metadata_read_attrs(&barrier, &row);
         int end = efs_metadata_end(&barrier);
         if (rc != EFS_OK || end != EFS_OK)
             return fuse_stat_errno(rc != EFS_OK ? rc : end);

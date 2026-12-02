@@ -319,6 +319,7 @@ static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct ef
         /* The sole owner can expose its own accepted EOF. Shared readers see
          * exactly the row returned inside the barrier, even after a failed PUT. */
         efs_client_adopt_lookup(row, barrier.local.file ? row : NULL);
+        efs_metadata_read_attrs(&barrier, row);
     }
     int end = efs_metadata_end(&barrier);
     return result ? result : fuse_stat_errno(end);

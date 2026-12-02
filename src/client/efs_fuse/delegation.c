@@ -208,6 +208,17 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     efs_client_recall_progress = NULL;
     draining = NULL;
     if (rc != EFS_OK) {
+        if (recall && rc == EFS_ERR_QUOTA) {
+            /* Failure cannot surrender a grant. Admission is still closed.
+             * Capture exactly the size and mtime a local stat would see.
+             * A name lookup can then authorize unlink without a data PUT. */
+            struct efs_inode row;
+            int attr_rc = efs_client_stat_refresh(f->ino, &row);
+            if (attr_rc == EFS_OK && row.generation == f->gen) {
+                (void)efs_client_delegation_report_quota(f->ino, f->gen, id, p.revision, &row);
+                return rc;
+            }
+        }
         if (recall)
             (void)efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_FLUSH_FAILED,
                                               p.revision, (uint64_t)-rc);
@@ -639,6 +650,19 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
                     (unsigned long long)b->ino, (unsigned long long)v.revision, v.phase, v.barrier, v.owner);
         if (v.barrier && v.phase == EFS_DELEG_PAUSED)
             break;
+        if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
+            struct efs_inode attrs;
+            rc = efs_client_delegation_read_attrs(b->ino, b->generation, &b->id, &attrs);
+            if (rc == EFS_ERR_STALE || election_in_progress(rc))
+                goto wait_for_change;
+            if (rc == EFS_OK) {
+                b->has_quota_attrs = 1;
+                b->quota_size = attrs.size;
+                b->quota_mtime = attrs.mtime;
+                b->quota_nsec = attrs.mtime_nsec;
+            }
+            break;
+        }
         if (v.barrier && v.error) {
             rc = v.error;
             break;
@@ -651,13 +675,14 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
             if (rc != EFS_OK && !election_in_progress(rc) && rc != EFS_ERR_STALE)
                 break;
         } else if (!v.barrier && v.phase != EFS_DELEG_PAUSING &&
-                   v.phase != EFS_DELEG_PAUSED && v.phase != EFS_DELEG_RECALL) {
+                   v.phase != EFS_DELEG_PAUSED && (v.phase != EFS_DELEG_RECALL ||
+                   (reading && v.has_quota_attrs))) {
             /* A competing barrier or an outstanding recall already excludes
              * BEGIN at this revision. Wait on the same operation budget. */
             b->cleanup->issued = 1;
             b->cleanup->sent_revision = v.revision;
             rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,
-                                             EFS_DELEG_BARRIER_BEGIN, v.revision, 0);
+                                             EFS_DELEG_BARRIER_BEGIN, v.revision, !!reading);
             if (rc == EFS_OK)
                 continue;
             if (rc != EFS_ERR_STALE && !election_in_progress(rc))

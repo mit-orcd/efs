@@ -226,7 +226,8 @@
 #define EFS_MD_SESS_DELEG_SYNC 25
 #define EFS_MD_REQ_DELEG_PROOF 109
 #define EFS_MD_DELEG_MIRROR_LEN 55u /* tag, sub, ino, generation, revision, grant, uuid, epoch, shared */
-#define EFS_MD_DELEGATE_LEN 63u /* tag, sub, uuid, epoch, seq, ino, gen, action, revision, detail */
+#define EFS_MD_DELEGATE_LEN 75u /* tag, sub, uuid, epoch, seq, ino, gen, action, revision, detail, mtime, nsec */
+#define EFS_MD_REQ_DELEGATION_ATTRS 110
 #define EFS_MD_REQ_DELEGATION 107
 #define EFS_MD_REQ_DELEGATION_NEXT 108
 #define EFS_MD_DELEGATION_QUERY_LEN 45u /* tag, uuid, epoch, seq, ino, gen */

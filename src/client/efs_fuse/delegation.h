@@ -22,7 +22,21 @@ struct efs_metadata_barrier {
     struct efs_opid id;
     struct barrier_cleanup *cleanup;
     struct efs_delegation_use local;
+    int has_quota_attrs;
+    uint64_t quota_size, quota_mtime;
+    uint32_t quota_nsec;
 };
+
+/* Only dirty data-dependent attributes come from the quiesced owner.
+ * Name, identity, DAC, nlink and all other fields remain from metadata. */
+static inline void efs_metadata_read_attrs(const struct efs_metadata_barrier *b, struct efs_inode *row)
+{
+    if (b->has_quota_attrs) {
+        row->size = b->quota_size;
+        row->mtime = b->quota_mtime;
+        row->mtime_nsec = b->quota_nsec;
+    }
+}
 
 int efs_metadata_begin(struct efs_metadata_barrier *, const struct efs_inode *, int reading);
 int efs_metadata_end(struct efs_metadata_barrier *);

@@ -18,21 +18,25 @@ enum efs_delegation_action {
     EFS_DELEG_ACCESS = 1, EFS_DELEG_GRANT_ACK, EFS_DELEG_SURRENDER,
     EFS_DELEG_BARRIER_BEGIN, EFS_DELEG_BARRIER_END, EFS_DELEG_FLUSH_FAILED,
     EFS_DELEG_PROGRESS, EFS_DELEG_RECOVER_OWNER, EFS_DELEG_RECOVER_BARRIER,
-    EFS_DELEG_BARRIER_CANCEL
+    EFS_DELEG_BARRIER_CANCEL, EFS_DELEG_QUOTA_ATTRS
 };
 
 static inline int efs_delegation_command_valid(uint8_t group, const uint8_t *cmd, uint32_t len)
 {
     return len == EFS_MD_DELEGATE_LEN && efs_load_be32(cmd + 18) && efs_load_be64(cmd + 22) &&
         efs_load_be64(cmd + 30) && efs_load_be64(cmd + 38) &&
-        cmd[46] >= EFS_DELEG_ACCESS && cmd[46] <= EFS_DELEG_BARRIER_CANCEL &&
+        cmd[46] >= EFS_DELEG_ACCESS && cmd[46] <= EFS_DELEG_QUOTA_ATTRS &&
+        (cmd[46] == EFS_DELEG_QUOTA_ATTRS ? efs_load_be32(cmd + 71) < 1000000000u :
+         (!efs_load_be64(cmd + 63) && !efs_load_be32(cmd + 71))) &&
         group == efs_raft_shard_group(efs_kv_inode_shard(efs_load_be64(cmd + 30)));
 }
 
 struct efs_delegation {
     enum efs_delegation_phase phase;
     uint64_t revision, grant, published;
-    int error, mirror_pending;
+    int error, mirror_pending, has_quota_attrs;
+    uint64_t quota_size, quota_mtime;
+    uint32_t quota_nsec;
     struct efs_opid owner, barrier;
 };
 
@@ -42,9 +46,11 @@ int efs_delegation_get(struct efs_kv *, efs_ino_t, uint64_t, struct efs_delegati
  * revision. The barrier identity includes the operation sequence. */
 int efs_delegation_apply(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                          enum efs_delegation_action, uint64_t expected, uint64_t detail);
+int efs_delegation_apply_attrs(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
+                               enum efs_delegation_action, uint64_t, uint64_t, uint64_t, uint32_t);
 /* Caller adds the two rows to the same write batch as the lease close. */
 struct efs_delegation_offer {
-    uint8_t file[EFS_KV_KEY_MAX], event[39], value[86];
+    uint8_t file[EFS_KV_KEY_MAX], event[39], value[106];
 };
 int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                          struct efs_delegation_offer *, struct efs_kv_item *, uint32_t *);

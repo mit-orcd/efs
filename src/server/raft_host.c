@@ -3428,8 +3428,8 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
             return EFS_ERR_UNSUPPORTED;
         struct efs_opid id = {.session_epoch=rd32be(cmd + 18), .seq=rd64be(cmd + 22)};
         memcpy(id.client_uuid, uuid, sizeof(id.client_uuid));
-        return efs_delegation_apply(h->kv, rd64be(cmd + 30), rd64be(cmd + 38), &id,
-                                    cmd[46], rd64be(cmd + 47), rd64be(cmd + 55));
+        return efs_delegation_apply_attrs(h->kv, rd64be(cmd + 30), rd64be(cmd + 38), &id,
+                                    cmd[46], rd64be(cmd + 47), rd64be(cmd + 55), rd64be(cmd + 63), rd32be(cmd + 71));
     }
     case EFS_MD_SESS_ATTEST_TERMINATED:
         if (clen != EFS_MD_SESS_ATTEST_LEN)
@@ -17602,7 +17602,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         out->rc=host_session_append_step(h,cmd,clen,group,&hint,&out->salt);
         out->leader_hint=hint;return;
     }
-    if (clen && (cmd[0] == EFS_MD_REQ_DELEGATION || cmd[0] == EFS_MD_REQ_DELEGATION_NEXT)) {
+    if (clen && (cmd[0] == EFS_MD_REQ_DELEGATION || cmd[0] == EFS_MD_REQ_DELEGATION_NEXT ||
+                 cmd[0] == EFS_MD_REQ_DELEGATION_ATTRS)) {
         if (clen != EFS_MD_DELEGATION_QUERY_LEN || !rd32be(cmd + 17) ||
             (group != EFS_RAFT_GROUP_SHARD && group != EFS_RAFT_GROUP_SHARD2)) {
             out->rc = EFS_ERR_INVAL;
@@ -17612,7 +17613,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         memcpy(id.client_uuid, cmd + 1, sizeof(id.client_uuid));
         efs_ino_t file = rd64be(cmd + 29);
         uint64_t gen = rd64be(cmd + 37);
-        if (cmd[0] == EFS_MD_REQ_DELEGATION &&
+        if (cmd[0] != EFS_MD_REQ_DELEGATION_NEXT &&
             (!file || !gen || group != efs_raft_shard_group(efs_kv_inode_shard(file)))) {
             out->rc = EFS_ERR_INVAL;
             return;
@@ -17644,8 +17645,21 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                 int barrier = state.barrier.session_epoch == id.session_epoch &&
                     state.barrier.seq == id.seq &&
                     !memcmp(state.barrier.client_uuid, id.client_uuid, sizeof(id.client_uuid));
+                if (cmd[0] == EFS_MD_REQ_DELEGATION_ATTRS) {
+                    /* ReadIndex above, plus exact requester/operation and
+                     * FileID. A data reader or mutator cannot use this reply. */
+                    if (!barrier || !state.has_quota_attrs || state.phase != EFS_DELEG_PAUSING)
+                        out->rc = EFS_ERR_STALE;
+                    else {
+                        out->rc = EFS_OK;
+                        out->index = state.quota_size;
+                        out->term = state.quota_mtime;
+                        out->salt = state.quota_nsec;
+                    }
+                    return;
+                }
                 out->index = state.revision;
-                out->salt = state.phase | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
+                out->salt = state.phase | ((uint64_t)state.has_quota_attrs << 7) | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
                             ((state.published & UINT64_C(0xfffff)) << 12) |
                             ((uint64_t)(uint32_t)(-state.error) << 32);
                 if (state.phase != EFS_DELEG_OFFER && state.owner.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),

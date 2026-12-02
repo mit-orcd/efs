@@ -5057,10 +5057,10 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
     int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
     if (rc != EFS_OK)
         return rc;
-    if ((r.salt & 255) > EFS_DELEG_PAUSED ||
+    if ((r.salt & 127) > EFS_DELEG_PAUSED ||
         (r.salt >> 32) > INT32_MAX)
         return EFS_ERR_PROTO;
-    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 255,
+    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 127, .has_quota_attrs=!!(r.salt & 128),
         .published=(r.salt >> 12) & UINT64_C(0xfffff),
         .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
         .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
@@ -5079,8 +5079,24 @@ int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
     return rc;
 }
 
-int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
-                                unsigned action, uint64_t expected, uint64_t detail)
+int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                     struct efs_inode *row)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r);
+    if (rc != EFS_OK)
+        return rc;
+    if (r.salt >= 1000000000u)
+        return EFS_ERR_PROTO;
+    row->size = r.index;
+    row->mtime = r.term;
+    row->mtime_nsec = (uint32_t)r.salt;
+    return EFS_OK;
+}
+
+static int delegation_submit(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                             unsigned action, uint64_t expected, uint64_t detail,
+                             uint64_t mtime, uint32_t nsec)
 {
     uint8_t p[1 + EFS_MD_DELEGATE_LEN];
     struct efs_msg_raft_mkfs_reply r;
@@ -5095,7 +5111,22 @@ int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_op
     p[47] = (uint8_t)action;
     efs_store_be64(p + 48, expected);
     efs_store_be64(p + 56, detail);
+    efs_store_be64(p + 64, mtime);
+    efs_store_be32(p + 72, nsec);
     return session_revoke_submit(NULL, p, sizeof(p), &r);
+}
+
+int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                unsigned action, uint64_t expected, uint64_t detail)
+{
+    return delegation_submit(ino, gen, id, action, expected, detail, 0, 0);
+}
+
+int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                       uint64_t expected, const struct efs_inode *row)
+{
+    return delegation_submit(ino, gen, id, EFS_DELEG_QUOTA_ATTRS, expected, row->size,
+                             row->mtime, row->mtime_nsec);
 }
 
 /* Revoke progress for the stop tooling: the fence stage, then cleanup. */

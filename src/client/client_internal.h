@@ -375,9 +375,12 @@ int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
 struct efs_delegation_view {
     uint64_t revision, grant;
     uint32_t published;
-    int phase, owner, barrier, error, owner_fenced, barrier_fenced;
+    int phase, owner, barrier, error, owner_fenced, barrier_fenced, has_quota_attrs;
 };
 int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
+int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
+int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
+                                       const struct efs_inode *);
 int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
 int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
                                 uint64_t expected, uint64_t detail);
