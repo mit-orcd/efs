@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k237_report_inflight.py': 'K237 by-hand probe (modes sync|write, release R|L): two threads of one mount while the first REPORT answer is held; passes on devel too (not forceable red), so it guards nothing the gate needs; the gate guard is test_k237_again_wait.py; see docs/status/2026-12/k237-again-wait-20261202.md',
     'tests/test_resolve_diag.py': 'Control of the compile-time RESOLVE timing diagnostic (EFS_RESOLVE_DIAG) merged from the append candidate on Dec 2 (e0516c81d); it models the Linux thread id and clock, so it is run by hand on the Mac with the diagnostic work, not in the gate',
     'tests/test_k190_size_past_refused.py': 'K190 live reproducer, run by hand: no budget row until it is reliable and the gate has room; see docs/status/2026-11/k190-piece1-cut-20261130.md',
     'tests/test_u1_flush_direct_mounted.py': 'U1 deterministic mounted experiment requires an explicitly fault-enabled client and fresh --work /tmp/efs-U1-* plus external --out, approved AMD preflight/gate and checked cleanup; unqualified Linux/live gate remains NOTRUN, see docs/status/2026-11/u1-flush-direct-order-20261118.md',

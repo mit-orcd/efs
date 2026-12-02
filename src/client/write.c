@@ -4104,7 +4104,12 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                  * cannot pass in a few ms and end in BUSY; a round that waited is not counted against the sixteen. */
                 stage = "held-unit-change";
                 before = report_clock_ms();
+                /* Not under the gate: a write() waiting at it would wait as long as this does (EAGAIN to a blocking write
+                 * after the budget); the gate goes up again for the run that follows. */
+                unit_gate_drop(&gate);
                 rc = unit_wait_change(seen, &idle, &idle_round);
+                if (rc == EFS_OK && applied && only_ino)
+                    unit_gate_raise(&gate, only_ino);
                 wait_ms += report_clock_ms() - before;
             }
             if (rc == EFS_OK && applied) {
@@ -10082,10 +10087,13 @@ static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
     return 0;
 }
 
+/* May run without g_unit_mu (the PUT landing holds dcache_mu). A waiter raises g_unit_sleepers before it reads g_unit_gen
+ * (both seq_cst): either it sees this bump, or this sees it asleep (or about to be) and broadcasts, and the condition's own
+ * generation (efs_wait_cond) keeps a broadcast between the waiter's look and its sleep from being lost. */
 static void unit_wake(void)
 {
-    __atomic_add_fetch(&g_unit_gen, 1, __ATOMIC_RELAXED);
-    if (g_unit_sleepers)
+    __atomic_add_fetch(&g_unit_gen, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&g_unit_sleepers, __ATOMIC_SEQ_CST))
         efs_cv_broadcast(&g_unit_cv);
 }
 
@@ -10160,9 +10168,9 @@ int efs_client_unit_gate_wait(efs_ino_t ino, uint64_t offset, uint64_t len,
         for (struct unit_gate *g = g_unit_gates; g; g = g->next)
             if (g->ino == ino && g->raised <= t_gate_seen && g->watch.rec)
                 efs_progress_merge(&reports, g->watch.rec, &g_unit_cv);
-        g_unit_sleepers++;
+        __atomic_add_fetch(&g_unit_sleepers, 1, __ATOMIC_SEQ_CST);
         rc = efs_wait_cond(w, &g_unit_cv, &g_unit_mu, &reports, 0);
-        g_unit_sleepers--;
+        __atomic_sub_fetch(&g_unit_sleepers, 1, __ATOMIC_SEQ_CST);
     }
     pthread_mutex_unlock(&g_unit_mu);
     return rc;
@@ -10337,9 +10345,9 @@ static int unit_wait_idle(efs_ino_t ino)
             efs_wait_event();
         }
         had = left;
-        g_unit_sleepers++;
+        __atomic_add_fetch(&g_unit_sleepers, 1, __ATOMIC_SEQ_CST);
         rc = efs_wait_cond(&w, &g_unit_cv, &g_unit_mu, &writers, 0);
-        g_unit_sleepers--;
+        __atomic_sub_fetch(&g_unit_sleepers, 1, __ATOMIC_SEQ_CST);
         if (rc != EFS_OK)
             break;
     }
@@ -10353,7 +10361,7 @@ static int unit_wait_idle(efs_ino_t ino)
 
 static uint64_t unit_change_gen(void)
 {
-    return __atomic_load_n(&g_unit_gen, __ATOMIC_RELAXED);
+    return __atomic_load_n(&g_unit_gen, __ATOMIC_SEQ_CST);
 }
 
 /* K237: the held-unit round of a sync REPORT that applied nothing waits here, with no fixed pause: until something that
@@ -10369,15 +10377,15 @@ static int unit_wait_change(uint64_t seen, struct efs_wait *w, int *slept)
     struct efs_progress none;
 
     pthread_mutex_lock(&g_unit_mu);
+    __atomic_add_fetch(&g_unit_sleepers, 1, __ATOMIC_SEQ_CST); /* before the look at g_unit_gen: see unit_wake */
     while (rc == EFS_OK && unit_change_gen() == seen) {
         if (!w->since_ms)
             efs_wait_begin(w);
         efs_progress_set(&none, &g_unit_cv);
-        g_unit_sleepers++;
         rc = efs_wait_cond(w, &g_unit_cv, &g_unit_mu, &none, 0);
-        g_unit_sleepers--;
         *slept = 1;
     }
+    __atomic_sub_fetch(&g_unit_sleepers, 1, __ATOMIC_SEQ_CST);
     if (rc == EFS_OK && w->since_ms)
         efs_wait_moved(w, efs_wait_now_ms()); /* a change is progress: the no-progress budget starts again */
     pthread_mutex_unlock(&g_unit_mu);

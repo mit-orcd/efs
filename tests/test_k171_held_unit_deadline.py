@@ -41,8 +41,9 @@ static __thread __attribute__((unused)) uint32_t t_run_progress;
 static __thread __attribute__((unused)) int t_shape_capped;
 static uint32_t t_report_unsized;
 static int raises, drops_up, shaping[4], gate_up[4];
-static __attribute__((unused)) void unit_gate_raise(struct unit_gate *g,uint64_t i){assert(i==7&&!g->up);g->up=1;raises++;}
-static __attribute__((unused)) void unit_gate_drop(struct unit_gate *g){drops_up+=g->up;g->up=0;}
+static int cur_up, up_at_wait;
+static __attribute__((unused)) void unit_gate_raise(struct unit_gate *g,uint64_t i){assert(i==7&&!g->up);g->up=1;cur_up=1;raises++;}
+static __attribute__((unused)) void unit_gate_drop(struct unit_gate *g){drops_up+=g->up;g->up=0;cur_up=0;}
 static uint64_t report_clock_ms(void){return now;}
 /* The REPORT's wait of a wait scope, as complete sees it: begun by the run,
  * over B after that. */
@@ -81,7 +82,7 @@ static uint64_t gen_now, change_in;
 static int change_waits, change_slept;
 static __attribute__((unused)) uint64_t unit_change_gen(void){return gen_now;}
 static __attribute__((unused)) int unit_wait_change(uint64_t seen,struct efs_wait *w,int *slept){
- (void)w;*slept=0;change_waits++;
+ (void)w;*slept=0;change_waits++;up_at_wait=cur_up;
  if(gen_now!=seen)return EFS_OK;
  *slept=1;change_slept++;
  if(change_in){int rc=spend(change_in);if(rc==EFS_OK)gen_now++;return rc;}
@@ -98,7 +99,7 @@ static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolve
 ''' + extract('report_dirty_ino_complete') + r'''
 static void reset(uint64_t outer){
  no_progress=0;memset(plan,0,sizeof(plan));runs=flushes=0;now=1000;deadline=outer;
- flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;raises=drops_up=0;change_in=0;change_waits=change_slept=0;
+ flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;raises=drops_up=0;cur_up=0;up_at_wait=-1;change_in=0;change_waits=change_slept=0;
 }
 #define HELD (struct run){EFS_ERR_AGAIN,0,20,0}
 #define DONE (struct run){EFS_OK,0,20,0}
@@ -134,6 +135,10 @@ int main(void){
   * 300 ms into each wait: the caller waited, and returned 0. Before the fix: no wait, 16 rounds, BUSY. */
  reset(31000);plan[0]=IDLE;plan[1]=IDLE;plan[2]=DONE;change_in=300;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && change_slept==2 && now>=1000+2*300);
+ /* The unit gate is not up while the REPORT waits for a change (a write() at it would wait as long: EAGAIN to a blocking
+  * write), and is up again for the run after it. */
+ reset(31000);scoped=1;plan[0]=IDLE;plan[1]=DONE;change_in=300;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && change_slept==1 && up_at_wait==0 && raises==2 && gate_up[1] && !t_unit_gate);
  /* More idle rounds than the old cap of sixteen, each ended by a change: the count is not the bound. */
  reset(60000);change_in=50;for(int k=0;k<3;k++)plan[k]=IDLE;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK);
