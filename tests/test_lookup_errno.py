@@ -59,7 +59,7 @@ static void k159_pin_put(fuse_ino_t n,pid_t p,const struct fuse_file_info*fi){(v
 '''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('efs_fuse_lookup_at')+r'''
 int main(void){
  struct fuse_entry_param e={0};
- int cases[][2]={{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_ERR_BUSY,-EBUSY},{EFS_ERR_NOT_PRIMARY,-EBUSY},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOT_FOUND,-ENOENT}};
+ int cases[][2]={{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_ERR_BUSY,-EIO},{EFS_ERR_NOT_PRIMARY,-EIO},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOT_FOUND,-ENOENT}};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){failure=cases[i][0];assert(efs_fuse_lookup_at(1,"name",&e)==cases[i][1]);assert(!adopted);}
  failure=0;assert(!efs_fuse_lookup_at(1,"name",&e)&&adopted==1&&e.ino==42);
  stale_local=1;adopted=0;failure=EFS_ERR_NOT_FOUND;
@@ -78,4 +78,4 @@ with tempfile.TemporaryDirectory(prefix='efs-lookup-errno-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
-print('FUSE LOOKUP: IO/network/quorum errors stay IO, BUSY/memory/access preserved, only actual absence ENOENT PASS')
+print('FUSE LOOKUP: IO/network/quorum errors stay IO, an exhausted lookup (BUSY, NOT_PRIMARY) is EIO (K204), memory/access preserved, only actual absence ENOENT PASS')
