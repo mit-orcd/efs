@@ -191,3 +191,4 @@ K217	b	G	test_k217_dropped_read	-	-	tcp	3	30
 K218	b	G	test_k218_utimens_concurrent	-	-	tcp	3	30
 K231	b	G	test_k231_open_unlinked,test_k231_unsized_records	-	-	tcp	3	30
 K226	b	G	test_k226_lock_release_mounted,test_k226_waiter_owed_mounted	-	-	tcp	3	30
+K235	b	G	test_k235_ofd_release_mounted	-	-	tcp	3	30
