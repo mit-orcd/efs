@@ -18,7 +18,7 @@ process that ends has closed all of its descriptors. The lock must not outlive t
 |---|---|---|
 | process on mount A holds `F_WRLCK` 0 to 99; every member is down; the process is `SIGKILL`ed (the kernel's `FLUSH` asks for the release) | `FLUSH` waits the release's 30 s, returns 0, logs `flush-lock ... may stay held`; the server keeps the record | same 30 s and 0; log says `are owed, sent again until answered` |
 | members come back; a process on mount B (which keeps the file open) calls `F_SETLK` on 0 to 99 | `EAGAIN` for ever (until the file's last close anywhere, or until A opens and closes the file again, which an ended process never does) | `0` after 0.2 to 1.4 s (24 of 24) |
-| the owner (a live process) takes a new lock before the owed release was answered | not applicable (release dropped the rows) | its request waits for the owed release first: it is not removed afterwards |
+| the owner (a live process) takes a new lock before the owed release was answered | not applicable (release dropped the rows) | the request goes at once; it has a later number, so the late release does not remove it (review B1: the member no longer merges records of two numbers) |
 
 ## Cause (read, then measured)
 
@@ -36,7 +36,7 @@ that (`rc=-14`, the lock stayed) until the owed release was sent with `efs_clien
 | `plock_init.c` rows | Each row has a sequence number; a release removes only rows with a number up to the one it was made for (`plock_rows_drop_upto`), and keeps the mark if a later row exists. This closes the race of a grant applied by a member between the release and the row drop (a granted lock with no row). |
 | `plock_init.c` `plock_release` | One function for `FLUSH` and the retry. When another thread of the owner has a request in flight each held range is released by itself; more ranges than `EFS_LOCK_CAP` is not all nameable, so that release is owed (before: the extra ones were forgotten and the rows dropped). |
 | `plock_init.c` owed list | An unanswered release is kept (a chained list, oldest first, no cap; one entry per owner and file) with its rows, its mark and the pin of the inode; `efs_fuse_plock_owed_pass` sends the oldest 16 again from the retry worker (`efs_open_set_retry_hook`, called in `efs_open_retry_pass`), without waiting for a window; one that is not answered goes behind the others; the mount's own waiters are woken when it is answered. |
-| `plock_init.c` `plock_owed_wait` | A new request of an owner with an owed release waits for it: F_SETLKW until the retry worker has it answered (or the request is interrupted), F_SETLK gets `ENOLCK` (it has no wait; a conflict that is not there is never claimed). |
+| `plock_init.c` (review round 2) | `plock_owed_wait` and `plock_owed_settle` are gone: with B1 a later request needs no wait and no `ENOLCK`. |
 | `open.c` | `efs_open_retry_pass` calls the hook after the create drain; the non-wait `FCNTL` branch unlocks the edge stripe before the RPC (K226 review item 4: with silent members a release held the stripe for 30 s). |
 
 Review list of the coordinator: item 1 (busy/asked race) by the row numbers; 2 (rows kept when the release fails) and 3
@@ -61,10 +61,10 @@ with the record, and a release says which records it covers.**
 | Release | `F_UNLCK` over the whole file with `seq = upto` removes only the owner's records with a number up to `upto` **except** those named in `exc` (the numbers of the owner's `F_SETLKW` that were still waiting when the release was made, interrupted ones left out). `seq` 0 covers all (a lone `close()` of a mount with no order). The session partition is the owner's uuid and epoch, as before. |
 | Waiting at the member | A queued waiter is granted with its own number: a release older than it, owed or late, names it in `exc` when it was waiting at creation and otherwise cannot reach it (its number is above `upto`). |
 | Owed release | The same order block is kept in the owed entry and sent again unchanged (an older copy can no longer remove a later grant); a later `close()` replaces the entry's numbers. |
-| Waiting while owed | `F_SETLKW` of the owner waits for the owed release (never `EAGAIN`); `F_SETLK` gets `ENOLCK`. |
+| Request while owed | Not held back: its number is above the owed release's, and the member cuts, never merges, records of another number. |
 | No cap | Owed entries are a chained list and a counter. A release that cannot be owed (no memory) fails `close()` with `EIO` and one log line. The in-flight waiter ledger holds 16 `F_SETLKW` per owner and file: the 17th gets `ENOLCK` (it cannot be named in `exc`). |
 | Controlled stop | A refused stop names `record-lock-releases-owed=N`. |
-| Versions | `EFS_PROTOCOL_VERSION` 11 to 12 (devel `dbe85425c` is on 11 since K225) and the member store `IDENT_VERSION` 5 (devel has 4 since K218 piece B; lock record values are 9 bytes; a version 3 or 4 store is refused with "another version", no migration). |
+| Versions | `EFS_PROTOCOL_VERSION` 11 to 12 (devel is on 11; K106 takes the next number) and the member store `IDENT_VERSION` 5 (devel has 4 since K218 piece B; lock record values are 9 bytes; a version 3 or 4 store is refused with "another version", no migration). |
 | Edge stripe (review item 6) | Covered by the member-side order: a late release of an older number cannot remove a later grant whichever stripe it travels on. Unit case in `tests/test_lock.c` (`test_release_order`). |
 
 Wire: the order block is 144 bytes; the Raft ident command is 81 + 144 = 225 bytes (`HOST_LOCK_ORDER_AT`).
@@ -75,7 +75,7 @@ Wire: the order block is 144 bytes; the Raft ident command is 81 + 144 = 225 byt
 |---|---|---|
 | nothing owed | 0 RPCs (the retry worker tests one counter) | code, unit case "nothing owed: the worker sends nothing" |
 | one owed release, members dead (killed) | **0.75 calls/s** (15 calls in 20 s, each call 4 send attempts, 3 attempts/s in all, none reaches a member) | measured: `test_k226_owed_release_mounted.py` with a 20 s window added, mount log |
-| one owed release, members silent (`SIGSTOP`) | 1 call per 30 s (the call waits its own deadline) | design: the call has `EFS_IO_TIMEOUT_MS`; mounted case `test_k226_waiter_owed_mounted.py` (owed release answered after `SIGCONT`) |
+| one owed release, members silent (`SIGSTOP`) | at most 1 call per pass: the worker caps the call at the pass deadline (about 1 s), not at the release's 30 s; with silent members entries 2 to 16 of a pass are rotated to the end when their turn finds the deadline past (not sent) | code (`efs_open_retry_pass`, `plock_owed_pass`); mounted case `test_k226_waiter_owed_mounted.py` |
 | 256 owed releases, members dead | the pass is sequential: **still about 0.75 calls/s** (at most 16 tried per pass, 10 passes/s allowed, one call per entry per pass); each entry is tried again after the 255 others, so about every 5.7 min; when the members return a call takes milliseconds and all 256 are answered in 16 passes (about 1.6 s) | derived from the measured per-call time and the pass structure; unit case: 300 owed, all answered, none starved (40 owed, all tried within 3 passes). Not measured with 256 files mounted: every `close()` with every member down waits 30 s, 256 of them is 2 hours |
 
 Nothing is added to the load beyond one RPC per pass per owed entry; FIFO, a failed entry goes behind the others.
@@ -156,7 +156,7 @@ process of mount A touches the file again; mount B retries `F_SETLK` until it ge
 - A `F_SETLKW` that was waiting when a release was made is spared by it; if that wait is then interrupted and the
   member still grants it (the K228 unknown cancel outcome), the lock belongs to a process that was told `EIO` and is
   removed by its next `close()` release, not before.
-- Protocol 12 and `IDENT_VERSION` 4 are placeholders for the next free numbers at merge; records written by older builds
+- Protocol 12 and `IDENT_VERSION` 5 are the next free numbers on devel `00d638a88`; records written by older builds
   are refused (no migration, fresh format).
 - Not measured: 256 owed files mounted (see the cost table, derived), leader change during the retry.
 
@@ -178,3 +178,31 @@ python3 tests/test_k226_record_lock_release.py && python3 tests/test_k226_record
 ```
 
 Linux with `/dev/fuse`, `fusermount3` and libfuse 3. Raw output: `~/efs-artifacts/k227-20261201/` on `fcstor006` (`SHA256SUMS`).
+
+## Review round 2 (independent review of `690ad525f`: MERGE WITH FOLLOW-UPS)
+
+| Item | Cause (POSIX terms) | Change | Test |
+|---|---|---|---|
+| B1 | P holds `F_WRLCK` [0,100). T1 waits in `F_SETLKW` for [50,150); T2 closes another descriptor. `close()` must release all of P's locks on the file; only T1's grant may survive. The member merged the owner's overlapping same-type record into the grant and stamped the whole with T1's number, so the release skipped [0,50): another mount's `F_SETLK` on [0,50) gave `EAGAIN` until P closed again | `src/meta/lock.c`: own records merge only with the same number; others are cut like a different-type record, the parts outside the request keep their number | `test_lock.c`: GRANT(0,100,3), GRANT(50,150,5), RELEASE(7, exc 5): [0,50) free, [50,150) held |
+| B2 | A fenced session's records are gone at the members, and the mount answers every call `FENCED`; the release stayed owed for ever (waits, `ENOLCK`, stop refused) | `plock_gone()`: `EFS_ERR_FENCED` is done, as `STALE` and `NOT_FOUND` | unit: release answered `FENCED` at `close()` and in the owed pass; a mutant |
+| B3 | `efs_open_retry_pass` sent owed releases only when the create drain returned `EFS_OK`: one pending create to a group without a leader kept every owed release | the hook always runs, the two codes combine (BUSY if either) | `test_open_retry_fairness.py` |
+| B4 | `test_membership.c` text said "this build reads 4" | text and a version-4 refusal case (on the branch since `3645b54fe`) | `test_membership` |
+| simplification | The wait of `F_SETLKW` for an owed release and the `ENOLCK` of `F_SETLK` existed only because of the merge in B1: a later request has a higher number, the late release does not cover it | removed (`plock_owed_wait`, `plock_owed_settle`, the cases and 3 mutants); the 17th waiter keeps `ENOLCK` (the release names at most 16 in `exc`) | unit: request while owed is granted at once, kept by the late release |
+| F2 | blocking `F_SETLK`/`F_SETLKW` for 30 s before the interrupt was armed | gone with the wait: no resend runs in the request any more | |
+| F4 | stale protocol 11 comments, `IDENT_VERSION 4u` in `k218/mutants.py` | fixed | |
+
+Known limit (F1, not changed): thread A's `F_SETLK` sent before a `close()` is applied at the member before the release and
+removed by it; its answer arrives after the close took its snapshot, so the mount keeps A's row and another process of the
+same mount gets `EAGAIN` on bytes nobody holds until P closes again. The same for an interrupted waiter whose grant beat its
+cancel. The fix needs the member to say which order it applied (a reply field) and the mount to drop rows by it.
+
+D53 (as on devel, not new): `F_UNLCK` or `F_SETLK` returning `EIO` after the deadline and still applied later. POSIX: a
+call that fails with `EIO` leaves the lock state undefined to the caller; on-disk the late unlock removes the record. No row
+names the late `F_UNLCK`; the lead decides.
+
+Also: a request of an older number arriving after a newer overlapping record of the owner now writes the overlap with
+its own (lower) number (before: a merged record with the lower number too); a release between the two numbers frees the
+overlap while the newer request still holds it. Out of order delivery of one owner's two requests is the cause; not changed.
+
+Answers: the counter restart after a remount is safe because the stored key carries the mount's random uuid; the 17th
+waiter is refused with `ENOLCK` before a number is drawn.

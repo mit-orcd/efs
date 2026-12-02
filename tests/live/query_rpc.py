@@ -99,7 +99,7 @@ def receive(s,n):
         if not chunk:raise EOFError('short query frame')
         data.extend(chunk)
     return bytes(data)
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',12,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 11
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',12,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 12
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',receive(sock,4))[0];reply=receive(sock,n)
     assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,12),('declaration refused',reply)
