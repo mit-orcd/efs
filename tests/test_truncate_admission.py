@@ -10,6 +10,8 @@ def fn(name):
  return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
 #include "efs/metadata.h"
+#include "delegation_fixture.h"
+__thread uint64_t efs_client_metadata_seq;
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
@@ -26,11 +28,11 @@ static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
 static int virt_kind(fuse_ino_t ino) {(void)ino;return 0;}
 static const struct fuse_ctx *ll_ctx(void) {return NULL;}
 static int check_access(const struct efs_inode *p,uid_t u,gid_t g,int m) {(void)p;(void)u;(void)g;(void)m;return 0;}
-static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p) {(void)ino;p->mode=0100644;seen=deadline;return stat_rc;}
+static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p) {p->ino=ino;p->generation=1;p->mode=0100644;seen=deadline;return stat_rc;}
 '''+fn('efs_rc_to_errno')+r'''
 static int fuse_kill_privileges(fuse_ino_t i){(void)i;return 0;}
 static int efs_append_flush_report(const char *caller,efs_ino_t ino) {(void)caller;(void)ino;flushes++;seen=deadline;return flush_rc;}
-static int efs_client_truncate(efs_ino_t ino,uint64_t size) {(void)ino;(void)size;truncates++;return truncate_rc;}
+static int efs_client_truncate(efs_ino_t ino,uint64_t size) {assert(ino==1&&size==0&&fixture_barriers==1&&efs_client_metadata_seq);truncates++;return truncate_rc;}
 '''+fn('efs_fuse_truncate_run')+fn('efs_fuse_truncate_ino')+r'''
 int main(void) {
  struct fuse_file_info fi={.fh=1};
@@ -59,12 +61,12 @@ int main(void) {
  assert(truncates==before+1&&!deadline);
  truncate_rc=EFS_ERR_AGAIN;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
- assert(!deadline);
+ assert(!deadline&&!fixture_barriers&&!efs_client_metadata_seq);
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-truncate-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)
 print('truncate admission: failed flush, access error, nested budget and expired refusal PASS')

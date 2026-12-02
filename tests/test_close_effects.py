@@ -18,6 +18,7 @@ fixture=r'''
 #include "efs/lock.h"
 #include "efs/txn.h"
 #include "efs/meta_cmd.h"
+#include "efs/delegation.h"
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <pthread.h>

@@ -19,6 +19,7 @@ code = r'''
 #include "efs/opid.h"
 #include "efs/protocol.h"
 #include "progress.h"
+__thread uint64_t efs_client_metadata_seq;
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>

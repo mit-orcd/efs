@@ -22,7 +22,7 @@ def function(head):
     b = s.index('\n}', a) + 2
     return s[a:b]
 lens = ''.join('#define %s %s\n' % (n, re.search(r'^#define %s +(\S+)' % n, s, re.M).group(1))
-               for n in ('HOST_LOCK_LEN', 'HOST_DIR_LEN'))
+               for n in ('HOST_LOCK_LEN', 'HOST_DIR_LEN', 'HOST_SESS_HDR_LEN'))
 # Dispatch must end in the unsupported verdict, and reserved/retired tags too.
 dispatch = function('static int host_apply_dispatch(')
 assert dispatch.rstrip().endswith('return EFS_ERR_UNSUPPORTED;\n}'), dispatch[-200:]

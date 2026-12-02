@@ -519,7 +519,8 @@ void efs_delegation_leave(struct efs_delegation_use *use)
         return;
     pthread_mutex_lock(&mu);
     use->file->admitted--;
-    if (use->file->blocked || !use->file->admitted)
+    /* quiesce closes admission under mu before waiting on this count. */
+    if (use->file->blocked)
         efs_cv_broadcast(&use->file->changed);
     pthread_mutex_unlock(&mu);
 }
