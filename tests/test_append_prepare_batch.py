@@ -293,6 +293,6 @@ assert 'efs_meta_execute_append_owned(' in adapter and '.leading=2,.once=1' in a
 assert s.count('.once=1')==1
 assert 'host_append_prune_batched(h,ino,&t,hint,&removed)' in body
 # K219: every barrier retirement decides through the retirement's decide
-assert s.count('&host_retire_ops,&ctx')==2 and s.count('.retire=1')==1
+assert s.count('&host_retire_ops,&ctx')==2 and s.count('.retire=1')==2  # K211: the turn holder's retirement is the second '.retire=1' context, whose call site is below
 calls=[l for l in s.splitlines() if 'efs_meta_retire_append_barriers(h->kv' in l]
-assert len(calls)==3 and sum('&host_retire_ops' in l or '&host_append_reserve_ops' in l for l in calls)==3,calls
+assert len(calls)==4 and sum('&host_retire_ops' in l or '&host_append_reserve_ops' in l for l in calls)==4,calls

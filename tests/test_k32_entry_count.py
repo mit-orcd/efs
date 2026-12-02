@@ -102,6 +102,9 @@ static uint64_t now_us_(void) { return now_ns() / 1000; }
 static int raft_dbg_on(void) { return 0; }
 static struct efs_raft *group_raft(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return NULL; }
 static int host_report_release(struct efs_raft_host *h, int held) { (void)h; (void)held; return EFS_OK; }
+static void host_turn_release_mine(void) {}
+static void host_turn_begin(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid *s) { (void)h; (void)ino; (void)s; }
+static void host_turn_retire(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid *s) { (void)h; (void)ino; (void)s; }
 /* K189: the ReadIndex before a PROTO COMMIT's verdict is read: its answer and how often it was asked. */
 static int read_index_rc;
 static unsigned read_indexes;

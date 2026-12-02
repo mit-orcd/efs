@@ -25970,6 +25970,222 @@ static void host_append_init(void)
         pthread_mutex_init(&host_append_locks[i], NULL);
 }
 
+
+/* K211 piece 2: a writer's turn and the park of appender reservations behind it.
+ * A REPORT's publication unit on a file that is appended to takes a turn on this member before its first PREPARE (the
+ * member the mounts' REPORTs reach: the leader of both groups, else the lowest dual voter). While a turn stands, a new
+ * reservation or probe for that file that reaches this member parks until the turn is released, at most
+ * HOST_APPLY_WAIT_CAP_US and at most until 1,000 ms (EFS_RPC_ANSWER_MS) of the caller's time remain; then it is admitted
+ * as before. Nothing is replicated, nothing waits by sleeping: a timed wait on the release. */
+#define HOST_TURNS 64u /* turns at once on this member; a full table gives no turn */
+#define HOST_PARKS 256u /* parked requests at once (one connection thread each, of EFS_SERVER_MAX_CONNS); beyond: admitted */
+static struct {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    efs_ino_t ino[HOST_TURNS];
+    uint64_t tag[HOST_TURNS]; /* 0: free; tags rise, so a parked request waits only for the turns that stood when it came */
+    uint64_t next;
+    uint32_t parked;
+} host_turns = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static pthread_once_t host_turns_once = PTHREAD_ONCE_INIT;
+static __thread uint64_t host_turn_mine; /* the turn this REPORT thread holds (0: none) */
+
+static void host_turns_init(void)
+{
+    pthread_condattr_t ca;
+
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+    pthread_cond_init(&host_turns.cv, &ca);
+    pthread_condattr_destroy(&ca);
+}
+
+/* The new turn's tag, 0 when the table is full. */
+static uint64_t host_turn_take(efs_ino_t ino)
+{
+    uint64_t tag = 0;
+
+    pthread_once(&host_turns_once, host_turns_init);
+    pthread_mutex_lock(&host_turns.mu);
+    for (unsigned i = 0; i < HOST_TURNS && !tag; i++)
+        if (!host_turns.tag[i]) {
+            tag = ++host_turns.next;
+            host_turns.ino[i] = ino;
+            host_turns.tag[i] = tag;
+        }
+    pthread_mutex_unlock(&host_turns.mu);
+    return tag;
+}
+
+static void host_turn_release(uint64_t tag)
+{
+    if (!tag)
+        return;
+    pthread_mutex_lock(&host_turns.mu);
+    for (unsigned i = 0; i < HOST_TURNS; i++)
+        if (host_turns.tag[i] == tag)
+            host_turns.tag[i] = 0;
+    pthread_cond_broadcast(&host_turns.cv);
+    pthread_mutex_unlock(&host_turns.mu);
+}
+
+static void host_turn_release_mine(void)
+{
+    host_turn_release(host_turn_mine);
+    host_turn_mine = 0;
+}
+
+/* How long a request with `remaining_ms` of its caller's time may park: nothing when it states none (a forwarded
+ * request, an unstamped one) or has at most the 1,000 ms it needs to take an answer; never more than the apply wait. */
+static uint64_t host_park_us(uint32_t remaining_ms)
+{
+    uint64_t us = remaining_ms > 1000u ? (uint64_t)(remaining_ms - 1000u) * 1000u : 0;
+
+    return us < HOST_APPLY_WAIT_CAP_US ? us : HOST_APPLY_WAIT_CAP_US;
+}
+
+/* Waits for the turns on `ino` that stand now, at most wait_us. 1 if it waited, 0 if there was no turn, no time, or no
+ * room (HOST_PARKS parked already: the request is admitted, never refused). */
+static int host_turn_park(efs_ino_t ino, uint64_t wait_us)
+{
+    struct timespec end;
+    uint64_t limit;
+    int waited = 0, pending = 0;
+
+    if (!wait_us)
+        return 0;
+    pthread_once(&host_turns_once, host_turns_init);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += (time_t)(wait_us / 1000000u);
+    end.tv_nsec += (long)(wait_us % 1000000u) * 1000;
+    if (end.tv_nsec >= 1000000000L) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&host_turns.mu);
+    limit = host_turns.next;
+    for (unsigned i = 0; i < HOST_TURNS; i++)
+        pending |= host_turns.tag[i] && host_turns.ino[i] == ino;
+    if (pending && host_turns.parked < HOST_PARKS) {
+        host_turns.parked++;
+        waited = 1;
+        for (;;) {
+            int held = 0;
+
+            for (unsigned i = 0; i < HOST_TURNS; i++)
+                held |= host_turns.tag[i] && host_turns.tag[i] <= limit && host_turns.ino[i] == ino;
+            if (!held || pthread_cond_timedwait(&host_turns.cv, &host_turns.mu, &end) == ETIMEDOUT)
+                break;
+        }
+        host_turns.parked--;
+    }
+    pthread_mutex_unlock(&host_turns.mu);
+    return waited;
+}
+
+/* The member the mounts' REPORTs reach, from the two groups' routing views: the leader of both when one leads both,
+ * else the lowest member that votes in both (what the mount's dual-voter pick takes). -1: none. */
+static int host_append_site_of(int has0, int leader0, uint32_t voters0, int has1, int leader1, uint32_t voters1)
+{
+    uint32_t both = voters0 & voters1;
+
+    if (has0 && has1 && leader0 >= 0 && leader0 == leader1)
+        return leader0;
+    return both ? __builtin_ctz(both) : -1;
+}
+
+static int host_append_site(struct efs_raft_host *h)
+{
+    struct host_view a, b;
+
+    host_view_get(&h->gv, EFS_RAFT_GROUP_SHARD, &a);
+    host_view_get(&h->gv, EFS_RAFT_GROUP_SHARD2, &b);
+    return host_append_site_of(a.has, a.leader, host_route_voters(h, EFS_RAFT_GROUP_SHARD),
+                               b.has, b.leader, host_route_voters(h, EFS_RAFT_GROUP_SHARD2));
+}
+
+/* The member a session reservation or probe is sent to first so that it meets a writer's turn: the site, when this
+ * member is not it, it is not believed down, the request is not an abandon, did not come over a daemon connection
+ * (forwarded), and has not followed a hint yet. -1: admit here as before. */
+static int host_append_redirect_to(int site, int self, int down, uint64_t len, const struct efs_append_hint *a)
+{
+    if (site < 0 || site == self || down || a->server || (a->flags & EFS_APPEND_F_HINTED) ||
+        (len & EFS_APPEND_ABANDON))
+        return -1;
+    return site;
+}
+
+/* A session whose own rows are OPEN on the file is never parked: its publisher needs what its reservation holds. */
+static int host_session_holds_open(struct efs_raft_host *h, efs_ino_t ino, const uint8_t *uuid)
+{
+    struct efs_append_holder hold[EFS_APPEND_HOLDERS_MAX];
+    uint32_t n = EFS_APPEND_HOLDERS_MAX, nopen = 0;
+    uint8_t more = 0;
+
+    if (efs_meta_apply_append_holders(h->kv, ino, hold, &n, &more, &nopen) != EFS_OK)
+        return 1; /* unknown: do not hold it */
+    for (uint32_t i = 0; i < n; i++)
+        if (!memcmp(hold[i].uuid, uuid, EFS_OPID_UUID_LEN))
+            return 1;
+    return more; /* more holders than listed: it may be one */
+}
+
+/* A session reservation or probe, about to be admitted here: park behind a writer's turn on the file. */
+static void host_append_park(struct efs_raft_host *h, efs_ino_t ino, uint64_t len, const uint8_t *uuid)
+{
+    const struct efs_append_hint *a = &efs_tls_append;
+    uint64_t us = host_park_us(a->remaining_ms);
+
+    if (!us || a->server || (len & EFS_APPEND_ABANDON) || !uuid)
+        return;
+    pthread_once(&host_turns_once, host_turns_init);
+    pthread_mutex_lock(&host_turns.mu);
+    int pending = 0;
+    for (unsigned i = 0; i < HOST_TURNS; i++)
+        pending |= host_turns.tag[i] && host_turns.ino[i] == ino;
+    pthread_mutex_unlock(&host_turns.mu);
+    if (pending && !host_session_holds_open(h, ino, uuid))
+        (void)host_turn_park(ino, us);
+}
+
+/* The writer's side, for the unit of `session` on `ino`: on a file that is appended to, whose open reservations are not
+ * this session's, take the turn and wait, at most HOST_APPLY_WAIT_CAP_US, for the open reservations to close (applies
+ * of the inode group wake the wait). The unit goes on whatever the wait found; its own waits are as before. The turn
+ * stands until host_turn_release_mine. */
+static void host_turn_begin(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid *session)
+{
+    uint64_t wm = 0, frontier = 0, end;
+    uint32_t nopen = 0;
+    uint8_t g = efs_raft_shard_group(efs_kv_inode_shard(ino));
+
+    host_turn_release_mine();
+    if (efs_meta_apply_append_state(h->kv, ino, &wm, &frontier, &nopen) != EFS_OK || !wm)
+        return;
+    if (nopen && host_session_holds_open(h, ino, session->client_uuid))
+        return;
+    host_turn_mine = host_turn_take(ino);
+    if (host_turn_mine)
+        APPLY_LOG("raft-host: k211 turn ino=%llu open=%u\n", (unsigned long long)ino, nopen);
+    end = now_us_() + HOST_APPLY_WAIT_CAP_US;
+    while (host_turn_mine && nopen && now_us_() < end) {
+        struct host_view v;
+        struct timespec ts;
+
+        host_view_get(&h->gv, g, &v);
+        if (!v.has)
+            break;
+        uint64_t idx = v.applied + 1;
+        host_deadline_us(&ts, (long)(end - now_us_()));
+        group_view_wait_lock(&h->gv);
+        host_view_get(&h->gv, g, &v);
+        if (v.has && v.applied < idx)
+            host_waiter_sleep(&h->gv, g, 0, idx, 0, &ts, 0, 0, 0, NULL);
+        group_view_wait_unlock(&h->gv);
+        if (efs_meta_apply_append_state(h->kv, ino, &wm, &frontier, &nopen) != EFS_OK)
+            break;
+    }
+}
+
 /* Every append is a session-owned durable reservation (K5): the request
  * carries uuid, epoch, seq and contiguous ACK; the owner admission and the
  * apply both check the session. There is no unidentified reservation. */
@@ -26058,6 +26274,16 @@ void server_raft_host_append(efs_ino_t ino, uint64_t len,
     }
     ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
     if(ack) {
+        /* K211: a first-time session reservation or probe goes to the member the REPORTs reach, where a writer's turn
+         * stands; one that has followed a hint, an abandon and a forwarded request are admitted as before. */
+        int site = host_append_site(h);
+        site = host_append_redirect_to(site, h->raft_id, site >= 0 && host_peer_believed_down(h, site), len,
+                                       &efs_tls_append);
+        if (site >= 0) {
+            out->status = EFS_INODE_RPC_NOT_PRIMARY;
+            out->primary_id = (efs_node_id_t)(site + 1);
+            return;
+        }
         uint8_t need[2];host_need_both(need);
         if(!host_hosts(h,need[0]) || !host_hosts(h,need[1])) {
             host_fwd_append(h,ino,len,sess_uuid,sess_epoch,op_seq,ack,out,need,2);
@@ -26079,6 +26305,8 @@ void server_raft_host_append(efs_ino_t ino, uint64_t len,
             return;
         }
     }
+    if (ack)
+        host_append_park(h, ino, len, sess_uuid); /* K211: before the stripe, so a parked request holds none */
     /* K137: a probe is read-only and has no reply to insert: it must not meet
      * the BUSY of another waiter's abandon (that fed itself, round 2). */
     if (len & EFS_APPEND_PROBE) {
@@ -27456,6 +27684,29 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     }
 }
 
+/* K211, the turn holder as a retirer of the append bars: once no reservation of the file is open, a bar its last REPORT's
+ * inline retirement left (BUSY) would refuse the writer's PREPARE (publish.c, append_bar), so the holder retires it here, as
+ * the REPORT's own resolve does. A failure leaves the bar as it was: the unit goes on and meets it as before. */
+static void host_turn_retire(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid *session)
+{
+    uint64_t watermark = 0;
+    uint32_t open = 0;
+    int hint = -1;
+
+    if (!host_turn_mine || efs_meta_apply_append_state(h->kv, ino, &watermark, NULL, &open) != EFS_OK || open || !watermark)
+        return;
+    for (int again = 0;; again++) {
+        struct efs_txid tx;
+        fill_txid(h, &tx);
+        struct host_append_reserve_ctx batch = {.base = {h, &hint}, .leading = 2, .retire=1};
+        int rc = efs_meta_retire_append_barriers(h->kv, ino, session, &tx, &host_append_reserve_ops, &batch);
+
+        if ((rc != EFS_ERR_BUSY && rc != EFS_ERR_STALE) || again ||
+            !host_recover_dead_issuers(h, efs_kv_inode_shard(ino), UINT64_MAX))
+            return;
+    }
+}
+
 /* Only regular files carry a chunk map. A symlink target is an immutable row
  * written with CREATE, so a symlink or directory never takes chunks. */
 static int host_holds_chunks(uint32_t mode)
@@ -28574,6 +28825,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     host_txn_batch_drop(&batch);
     if (rc == EFS_OK)
         rc = host_wait_refs_each(h, refs, k, rcs, hint);
+    host_turn_release_mine(); /* K211: the PREPARE verdicts are known: parked reservations go on */
     for (int j = 0; rc == EFS_OK && j < k; j++) {
         if (rcs[j] == EFS_ERR_STALE)
             verdict = EFS_ERR_STALE;
@@ -28684,6 +28936,10 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
     while (units) {
         struct host_pub_unit *u = units, *x;
         uint32_t nset = host_pub_set_len(u), m;
+        if (go && rc == EFS_OK) {
+            host_turn_begin(h, u->ino, session); /* K211: appenders of this file park until the verdicts */
+            host_turn_retire(h, u->ino, session); /* K211: a bar left by a failed inline retirement */
+        }
         int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, again, hint)
                                      : EFS_OK;
 
@@ -28700,6 +28956,7 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
                     urc = one;
             }
         }
+        host_turn_release_mine();
         if (urc == EFS_ERR_STALE)
             ++*lost;
         else if (urc != EFS_OK)

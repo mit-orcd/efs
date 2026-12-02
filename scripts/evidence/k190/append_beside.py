@@ -18,6 +18,7 @@ SHAPE (K211), what differs from the above:
   idle    B write()s once, fsync()s and keeps its descriptor open, idle; then A writes
   closed  B write()s once, fsync()s and close()s; then A writes
   below-idle  control: as below, with B as in idle
+  alone   K211: no writer A; B appends alone for 3 s a file (the appender's rate with nobody to yield to)
 K211_HOLD=S (K211, what ends the state): C does not read. With S above 0 it holds a read descriptor of the file for S
 seconds from the writers' return, then close()s it; either way nothing is torn down for 20 s after that. Prints when.
 """
@@ -36,7 +37,7 @@ CHUNK = 128 * 1024
 def main():
     seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 100.0
     shape = sys.argv[2] if len(sys.argv) > 2 else 'beside'
-    assert shape in ('beside', 'one', 'below', 'past', 'idle', 'closed', 'below-idle'), shape
+    assert shape in ('beside', 'one', 'below', 'past', 'idle', 'closed', 'below-idle', 'alone'), shape
     assert fuse_ok(), 'NOTRUN: FUSE unavailable'
     faulthandler.dump_traceback_later(int(seconds) + 170)
     work = Path(tempfile.mkdtemp(prefix='efs-k190a-', dir=os.environ.get('TMPDIR'))).resolve()
@@ -93,6 +94,9 @@ def main():
             def writer_a():
                 try:
                     assert turn.wait(60), 'B has not finished its first append'
+                    if shape == 'alone':  # K211: no competing writer; B appends alone for 3 s a file
+                        time.sleep(3)
+                        return
                     fd = os.open(A.path / name, os.O_WRONLY)
                     try:
                         for k in range(8):
