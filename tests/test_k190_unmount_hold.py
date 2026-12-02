@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""K190 piece C, mounted: the unmount waits for a background REPORT that holds the dirty files.
+"""K190 piece C, mounted: the unmount waits for REPORTs, and its own are not cut at 8 s.
 
-tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD): the first background whole-set REPORT keeps the snapshot of 1,024
-files, each one write() of three chunks, for 10 s and then fails; the first synchronous REPORT after it that has files
-to carry fails too. The mount gets SIGTERM while the hold lasts. The unmount's own first REPORT finds every file in
-the other REPORT's hands and returns OK at once.
-Expected: the unmount keeps draining (a REPORT after the hold carries the files), the mount exits as after a clean SIGTERM (exit=15 in the driver's line), and a fresh mount
-reads every file whole. On a tree whose unmount treats that first OK as done, the shutdown's last REPORT is the one
-that fails, nothing is stored, and the files read back short or empty: this test is red there.
-Driver: scripts/evidence/k190/many_files.py (K190_HOLD_MS). Skipped (NOTRUN) without FUSE.
+tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD). Three cases of 1,024 files, each one write() of three chunks, a
+mount that gets SIGTERM:
+  hold   the first background whole-set REPORT keeps the files for 2.5 s and fails; the first synchronous REPORT after it
+         with files fails too; SIGTERM arrives during the hold. The unmount's own first REPORT finds every file in the
+         other REPORT's hands and returns OK at once. Expected: it keeps draining, a fresh mount reads every file whole,
+         no loss line, the drain did not give up. On a tree whose unmount treats that first OK as done (devel's main.c)
+         files read back short: the case is red there.
+  slow   every synchronous whole-set REPORT takes 14 ms for each record before it is sent: a REPORT of 768 records takes
+         more than 8 s. Expected: all files whole, no loss line. With a fixed 8 s for each attempt (no wait scope) every
+         attempt fails and the unmount gives up after 30 s.
+  loss   (argument `loss`, test-long) every synchronous REPORT after the hold fails: the drain gives up after 30 s.
+         Expected: one UNMOUNT DATA LOSS line, files short.
+The driver's exit=15 only says SIGTERM ended the daemon; data-loss= and read= are the checks. Only an unmount through
+umount(2) or fusermount gives exit status 1 for a loss, and umount(2) itself returns 0.
+Driver: scripts/evidence/k190/many_files.py. Skipped (NOTRUN) without FUSE.
 """
 import os, re, subprocess, sys
 from pathlib import Path
@@ -20,12 +27,25 @@ import k33_daemons
 if not k33_daemons.fuse_ok():
     print('K190 unmount hold: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
-env = dict(os.environ, K190_HOLD_MS='10000', K190_ONE_WRITE='1', K190_HANG='170', PYTHONDONTWRITEBYTECODE='1')
-out = subprocess.run([sys.executable, str(root / 'scripts/evidence/k190/many_files.py'), 'stop:1024'], cwd=root, env=env,
-                     capture_output=True, text=True, timeout=240)
-line = next((x for x in out.stdout.splitlines() if x.startswith('stop-1024')), '')
-assert out.returncode == 0 and line, out.stdout[-2000:] + out.stderr[-2000:]
-read = re.search(r"read=(\{[^}]*\})", line).group(1)
-assert read == "{'ok': 1024}", line
-assert 'exit=15 ' in line and 'data-loss=0' in line, line
-print('K190 unmount hold: 1,024 files read back whole after the held REPORT failed, clean exit PASS')
+
+
+def run(case, files, **extra):
+    env = dict(os.environ, K190_ONE_WRITE='1', K190_HANG='170', PYTHONDONTWRITEBYTECODE='1', **extra)
+    out = subprocess.run([sys.executable, str(root / 'scripts/evidence/k190/many_files.py'), f'stop:{files}'], cwd=root,
+                         env=env, capture_output=True, text=True, timeout=400)
+    line = next((x for x in out.stdout.splitlines() if x.startswith(f'stop-{files}')), '')
+    assert out.returncode == 0 and line, out.stdout[-2000:] + out.stderr[-2000:]
+    return line, re.search(r"read=(\{[^}]*\})", line).group(1)
+
+
+if 'loss' in sys.argv[1:]:
+    line, read = run('loss', 256, K190_HOLD_MS='2500', K190_FAIL_SYNC='100000')
+    assert 'data-loss=1 ' in line and "'ok': 256" not in read, line
+    print('K190 unmount loss: one UNMOUNT DATA LOSS line, files short PASS')
+    raise SystemExit(0)
+line, read = run('hold', 1024, K190_HOLD_MS='2500')
+assert read == "{'ok': 1024}" and 'data-loss=0' in line and 'gave-up=0' in line, line
+line, read = run('slow', 1024, K190_SLOW_MS='14')
+assert read == "{'ok': 1024}" and 'data-loss=0' in line and 'gave-up=0' in line, line
+assert not re.search(r'slow-reports=0 ', line), line
+print('K190 unmount hold and slow store: 1,024 files read back whole, no loss line PASS')

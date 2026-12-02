@@ -1638,6 +1638,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k218_utimens_concurrent.py
 	python3 tests/test_k201_mounted.py window tail
 	python3 tests/test_k190_unmount_hold.py
+	python3 tests/test_k190_unmount_hold.py loss
 	python3 tests/test_k217_dropped_read.py
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py

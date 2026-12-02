@@ -35,6 +35,7 @@ static int g_unmount_unclean;
 static char g_unclean_reason[192];
 
 static char g_drain_gave_up[256]; /* K190 piece C: why the unmount drain gave up, said after the last REPORT */
+static uint64_t g_drain_chunks_left; /* chunks the drain gave up on, never PUT; the shutdown does not put them */
 
 static void unmount_unclean(const char *reason)
 {
@@ -93,12 +94,17 @@ static void efs_fuse_destroy(void *userdata)
         int drc, mrc;
         for (uint64_t attempt = 1;; attempt++) {
             efs_stop_phase("draining", attempt, 0);
+            /* A wait scope, as fsync() has: the attempt ends one no-progress budget after the last record the store
+             * acknowledged, not after a fixed 8 s that a slow but healthy store passes (D64). */
+            struct efs_wait_scope scope;
+            efs_wait_scope_enter(&scope, 0);
             efs_buf_drain_enter();
             drc = efs_dcache_drain_pending();
             efs_buf_drain_leave();
+            mrc = drc == EFS_ERR_QUOTA ? EFS_OK : efs_client_note_meta_change(1);
+            efs_wait_scope_leave(&scope);
             if (drc == EFS_ERR_QUOTA)
                 break;
-            mrc = efs_client_note_meta_change(1);
             if (mrc == EFS_ERR_QUOTA) {
                 drc = mrc;
                 break;
@@ -132,12 +138,13 @@ static void efs_fuse_destroy(void *userdata)
                             "file's size passes the first of them\n");
             unmount_unclean("ENOSPC: refused chunks given up");
         } else if (drc != EFS_OK || mrc != EFS_OK) {
-            /* Said once, after the shutdown's own last REPORT (below), with what it left. */
+            /* Said once, after the shutdown's own last REPORT (below), with what it left. The stop is unclean only if
+             * something is still not stored then. */
+            g_drain_chunks_left = drc != EFS_OK ? data_left : 0;
             snprintf(g_drain_gave_up, sizeof(g_drain_gave_up),
                      "no progress for %llu s: data rc=%d (%llu chunks not put), metadata rc=%d (%llu files not published)",
                      (unsigned long long)(drain_ms / 1000), drc, (unsigned long long)data_left, mrc,
                      (unsigned long long)dw.files);
-            unmount_unclean(g_drain_gave_up);
         }
     }
     find_res_clear();
@@ -154,16 +161,29 @@ static void efs_fuse_destroy(void *userdata)
                 "wb-pending=%d)\n", retained, wb_left);
     efs_client_view_stop();
     int srv = efs_client_shutdown();
+    /* One statement of what is lost, and the exit status follows it: files the last REPORT left in the table,
+     * metadata it did not publish, chunks the drain never PUT. A gave-up drain whose last REPORT stored the rest is
+     * not a loss. */
     uint64_t unstored = efs_client_shutdown_unstored();
-    if (unstored)
-        fprintf(stderr, "efs-fuse: UNMOUNT DATA LOSS: %llu files not stored after the last REPORT (%s); writes that were "
-                        "never reported are gone\n", (unsigned long long)unstored,
+    int meta = efs_client_shutdown_meta_unstored();
+    if (unstored || meta || g_drain_chunks_left) {
+        char what[160] = "";
+        size_t at = 0;
+        if (unstored)
+            at += (size_t)snprintf(what + at, sizeof(what) - at, "%llu files not stored after the last REPORT",
+                                   (unsigned long long)unstored);
+        if (g_drain_chunks_left)
+            at += (size_t)snprintf(what + at, sizeof(what) - at, "%s%llu chunks never put", at ? ", " : "",
+                                   (unsigned long long)g_drain_chunks_left);
+        if (meta)
+            (void)snprintf(what + at, sizeof(what) - at, "%smetadata not published", at ? ", " : "");
+        fprintf(stderr, "efs-fuse: UNMOUNT DATA LOSS: %s (%s); writes that were never reported are gone\n", what,
                 g_drain_gave_up[0] ? g_drain_gave_up : "the shutdown REPORT failed");
-    else if (g_drain_gave_up[0])
+        unmount_unclean("data not stored at unmount");
+    } else if (g_drain_gave_up[0]) {
         fprintf(stderr, "efs-fuse: unmount: the drain gave up (%s); the last REPORT stored what was left\n",
                 g_drain_gave_up);
-    if (unstored)
-        unmount_unclean("files not stored at unmount");
+    }
     if (srv != EFS_OK)
         unmount_unclean(efs_client_shutdown_reason());
 }

@@ -703,6 +703,7 @@ struct efs_drain_wait { int started; uint64_t last_ms, min_files, min_data, file
 int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int failed, uint64_t budget_ms,
                           uint64_t retry_ms);
 uint64_t efs_client_shutdown_unstored(void);
+int efs_client_shutdown_meta_unstored(void);
 int efs_client_report_pressure_ino(efs_ino_t ino);
 /* Read-miss resolution: a chunk row missing from the local table inside
  * the file size is a HOLE only if the owner says so. Pulls the mappings

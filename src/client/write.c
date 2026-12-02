@@ -2706,26 +2706,30 @@ static size_t report_size_hash(efs_ino_t ino)
 }
 
 #if EFS_FAULTS /* tests/faults/fullwait-client */
-/* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n>": the first background whole-set REPORT with something to carry
- * keeps its slot and snapshot for ms, then fails and re-marks everything; the first n synchronous ones after it that
- * have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT. */
-static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms)
+/* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n> [<slow>]": the first background whole-set REPORT with something to
+ * carry keeps its slot and snapshot for ms, then fails and re-marks everything; the first n synchronous ones after it
+ * that have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT.
+ * slow: every synchronous whole-set REPORT with records takes slow ms for each before it is sent, as on a slow store. */
+static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms, unsigned *slow_ms)
 {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     static int read, held;
-    static unsigned ms, fail_sync;
+    static unsigned ms, fail_sync, slow;
     const char *path = getenv("EFS_FAULT_REPORT_HOLD");
     int fail = 0;
     unsigned hold = 0;
-    *hold_ms = 0;
+    *hold_ms = *slow_ms = 0;
     if (!path || only_ino || !files)
         return 0;
     pthread_mutex_lock(&mu);
     if (!read) {
         FILE *f = fopen(path, "r");
+        int got = f ? fscanf(f, "%u %u %u", &ms, &fail_sync, &slow) : 0;
         read = 1;
-        if (!f || fscanf(f, "%u %u", &ms, &fail_sync) != 2)
+        if (got < 2)
             ms = fail_sync = 0;
+        if (got < 3)
+            slow = 0;
         if (f)
             fclose(f);
     }
@@ -2739,6 +2743,7 @@ static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsig
     }
     pthread_mutex_unlock(&mu);
     *hold_ms = hold;
+    *slow_ms = sync ? slow : 0;
     return fail;
 }
 #endif
@@ -3048,12 +3053,12 @@ static void report_snapshot_unlock(efs_ino_t ino)
 
 #if EFS_FAULTS /* tests/faults/fullwait-client */
 /* The hold of report_fault_hold, with the table lock given up while it lasts. */
-static void report_fault_hold_wait(efs_ino_t ino, unsigned ms, uint64_t files)
+static void report_fault_hold_wait(efs_ino_t ino, uint64_t ms, uint64_t files, const char *what)
 {
     report_snapshot_unlock(ino);
     if (ms) {
-        fprintf(stderr, "fault-report-hold ms=%u files=%llu\n", ms, (unsigned long long)files);
-        usleep(ms * 1000u);
+        fprintf(stderr, "fault-report-%s ms=%llu files=%llu\n", what, (unsigned long long)ms, (unsigned long long)files);
+        usleep((useconds_t)(ms * 1000u));
     }
     report_snapshot_lock(ino);
 }
@@ -3321,10 +3326,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         icap = (uint64_t *)(irecs + ds.ino_count + extra_cap);
     int fault_fail = 0; /* EFS_FAULTS: the hold below fails the REPORT through the allocation-failure exit */
 #if EFS_FAULTS
-    unsigned fault_hold_ms;
-    if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms)) {
+    unsigned fault_hold_ms, fault_slow_ms;
+    if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms, &fault_slow_ms)) {
         fault_fail = 1;
-        report_fault_hold_wait(only_ino, fault_hold_ms, ds.ino_count);
+        report_fault_hold_wait(only_ino, fault_hold_ms, ds.ino_count, "hold");
+    } else if (fault_slow_ms) {
+        report_fault_hold_wait(only_ino, (uint64_t)fault_slow_ms * (ds.ino_count + ds.chunk_count), ds.ino_count, "slow");
     }
 #endif
     if (fault_fail || (ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
@@ -4027,6 +4034,7 @@ int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int fai
     int rc = EFS_ERR_AGAIN, once = 0;
     efs_wait_begin(&w);
     pthread_mutex_lock(&g_client.dirty_mu);
+    w.cv_gen = pub_cv.gen; /* a release before this call is in the table below; a fresh wait would take it as a wake and spin */
     for (;;) {
         int inflight;
         uint64_t now = efs_wait_now_ms(), files = report_unstored_locked(&inflight);
@@ -4241,9 +4249,15 @@ void efs_client_enable_meta_batch(uint32_t every_n_ops)
 
 /* Files the shutdown's last whole-mount REPORT left unstored (K190 piece C); main.c prints the loss once, after it. */
 static uint64_t g_shutdown_unstored;
+static int g_shutdown_meta;
 uint64_t efs_client_shutdown_unstored(void)
 {
     return g_shutdown_unstored;
+}
+/* The same REPORT left the metadata change flag set: some change was never published. */
+int efs_client_shutdown_meta_unstored(void)
+{
+    return g_shutdown_meta;
 }
 
 void efs_client_stop_meta_flush(void)
@@ -4262,15 +4276,15 @@ void efs_client_stop_meta_flush(void)
      * re-marked its inodes; nothing kicks the pool after this point, so
      * publish what is left once, synchronously. */
     pthread_mutex_lock(&g_client.dirty_mu);
-    int left = g_idirty_n > 0;
+    int left = g_idirty_n > 0 || g_client.meta_dirty;
     pthread_mutex_unlock(&g_client.dirty_mu);
     if (left) {
         int rc = efs_client_report_dirty_ino(0, 1), inflight;
         pthread_mutex_lock(&g_client.dirty_mu);
+        /* What the failed REPORT left, as it is: files in the table and a metadata flag; nothing of either is no loss. */
         g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&inflight);
+        g_shutdown_meta = rc != EFS_OK && g_client.meta_dirty;
         pthread_mutex_unlock(&g_client.dirty_mu);
-        if (rc != EFS_OK && !g_shutdown_unstored)
-            g_shutdown_unstored = 1; /* failed with the table already empty: a count of 1 says it failed */
     }
     /* Retire what this mount settled; the rest stays for the collector. */
     efs_client_put_settle_stop();
