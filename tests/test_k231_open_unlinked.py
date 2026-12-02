@@ -4,7 +4,7 @@ last close(): write() returns its count (past the old end too), fsync(fd) 0, fst
 read back is exact, close() 0, and the mount's other files are not held up by it (the member refused every REPORT that
 carried the file's chunk records without a size record: EIO at close() of its descriptors and at the next create).
 
-Usage: test_k231_open_unlinked.py [cases|driver|hardlink-driver]
+Usage: test_k231_open_unlinked.py [cases|rebind|driver|hardlink-driver]
   cases             one cluster start and one mount, four cases in turn (each failure names its case):
                     rename / unlink: open f, write 4 KiB, another thread renames a file over f (or unlink()s it), then
                     through the old descriptor write 4 KiB at offset 6000 (past the old end, inside the next chunk of 4 KiB
@@ -14,6 +14,8 @@ Usage: test_k231_open_unlinked.py [cases|driver|hardlink-driver]
                     other link keeps the data, fstat(fd).st_nlink is 1, 64 KiB written past the old end through the
                     descriptor, fsync() 0 and a read of the other name give the exact bytes, close() 0; hardlink-other
                     also unlink()s one of two links and expects st_nlink 1 on the other
+  rebind            one cluster start and two mounts: the rounds of case_rebind (A holds a descriptor, B renames or unlinks the
+                    name; A truncates, writes, fsyncs, unlinks or renames over the name; st_nlink, bytes, no efs_rc=-5)
   hardlink-driver   scripts/evidence/k231/rename_open.py link one, 1 round: A writes 64 KiB through the other link while B
                     renames over the first name 100 times; no failed call, st_size 65536, exact read-back
   driver            scripts/evidence/k126/rename_open.py same with writes (100 renames, rdonly,wronly,trunc,creat): exit 0,
@@ -205,7 +207,7 @@ def case_rebind(d, bd):
         os.close(fd)
 
 
-def cases():
+def cases(rebind=False):
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE')
         return
@@ -219,10 +221,10 @@ def cases():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 3, groups=(0, 2), timeout=30)
         a = k.Mount(c, 1, 'mntA')
-        b = k.Mount(c, 2, 'mntB')
+        b = k.Mount(c, 2, 'mntB') if rebind else None
         for name, fn, arg in (('rename', case_rename_unlink, 'rename'), ('unlink', case_rename_unlink, 'unlink'),
                               ('hardlink', case_hardlink, False), ('hardlink-other', case_hardlink, True),
-                              ('last-link', case_last_link, None), ('rebind', case_rebind, b)):
+                              ('last-link', case_last_link, None)) if not rebind else (('rebind', case_rebind, b),):
             d = a.path / name
             d.mkdir()
             try:
@@ -263,4 +265,4 @@ def hardlink_driver():
     print('K231 hardlink-driver: PASS')
 
 
-{'driver': driver, 'cases': cases, 'hardlink-driver': hardlink_driver}[mode]()
+{'driver': driver, 'cases': cases, 'rebind': lambda: cases(True), 'hardlink-driver': hardlink_driver}[mode]()

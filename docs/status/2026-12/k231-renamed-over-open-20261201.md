@@ -218,7 +218,7 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
 - **Staleness.** Not more than before: the local binding is read-only for this reply. If another mount renamed or
   unlinked the name meanwhile, this mount's lookup of the old name finds its (stale) binding exactly as it did before the
   truncate, and the member validates it as today; before the fix the truncate removed that binding and the lookup asked
-  the member at once. Mounted check `rebind` (in `cases`): B renames the file (round 2: unlinks it), A truncates through
+  the member at once. Mounted check `rebind` (its own command `test_k231_open_unlinked.py rebind`, row 8 s: eight copies at once on intel1, 3 rounds, slowest 5.9 s; `cases` is as on devel): B renames the file (round 2: unlinks it), A truncates through
   its descriptor; A's lookup of the old name is ENOENT, of the new name the inode. It also passes without the fix (the
   member decides in both), so it guards against new staleness and does not show the fix.
 - **Every upsert of a server reply over an existing row** (`ops.c`): 1228 and 1321 (getattr adopt, 1321 is a directory's

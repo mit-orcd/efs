@@ -1733,6 +1733,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k221_rename_unlinked_dest.py
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k231_open_unlinked.py cases
+	python3 tests/test_k231_open_unlinked.py rebind
 	python3 tests/test_k231_open_unlinked.py driver
 	python3 tests/test_k231_open_unlinked.py hardlink-driver
 	python3 tests/test_k171_idle_kick.py
