@@ -6684,7 +6684,7 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         host_leader_wait_begin(w, &h->gv, HOST_WAIT_NO_GROUP);
         w->target = rid;
         /* K204: a resendable request (a read, or a change that answers its stored verdict) ends at the target's first
-         * failed heartbeat probe, about 4 s after it stops answering, not at the mark 6 s later; the next member is asked. */
+         * failed heartbeat probe, about 4 s after it stops answering, not at the mark about 8 s after the first miss; the next member is asked. */
         w->on_missed = 1;
         const struct server_peer_arm ar = {host_leader_wait_arm, host_leader_wait_disarm, w, &w->cut};
         pc = server_peer_conn_get_armed(host, port, &ar);

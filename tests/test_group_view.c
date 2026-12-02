@@ -476,7 +476,7 @@ static void test_leader_wait_heartbeat_mark(void)
 }
 
 /* K204: a read forwarded to a member that then says nothing ends at that member's first failed probe, not at its
- * third (the mark, 10 s later); a wait that did not ask for it, and a verdict that stood at begin, end nothing. */
+ * third (the mark, about 8 s after the first miss); a wait that did not ask for it, and a verdict that stood at begin, end nothing. */
 static void test_leader_wait_missed_probe(void)
 {
     struct group_views *gv = new_views();
