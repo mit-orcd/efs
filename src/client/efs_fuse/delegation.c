@@ -287,6 +287,13 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         rc = efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_ACCESS, v.revision, 0);
         if (rc != EFS_OK)
             return rc;
+#if EFS_FAULTS
+        /* Discard a confirmed ACCESS reply at the client to reproduce an
+         * ambiguous exchange without changing the server's durable state. */
+        rc = efs_fault_delegation_hold("access-reply", f->ino);
+        if (rc != EFS_OK)
+            return rc == EFS_ERR_IO ? EFS_ERR_NET : rc;
+#endif
         struct efs_delegation_view after;
         rc = efs_client_delegation_view(f->ino, f->gen, id, &after);
         if (rc == EFS_OK)
@@ -728,7 +735,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
         struct efs_delegation_view v;
         free(c);
 #if EFS_FAULTS
-        int held = efs_fault_metadata_read(b->ino);
+        int held = efs_fault_delegation_hold("metadata-read", b->ino);
         if (held != EFS_OK)
             return held;
 #endif

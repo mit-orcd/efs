@@ -372,6 +372,44 @@ def worker_pressure(cluster):
     print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
 
 
+def lost_access_reply(cluster, work):
+    """A fresh view resolves an ambiguous ACCESS after a leader handoff."""
+    first = k.Mount(cluster, 1, 'first')
+    second = k.Mount(cluster, 2, 'second')
+    control, fifo = work / 'hold', work / 'release'
+    os.mkfifo(fifo)
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        third = k.Mount(cluster, 3, 'third', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+        a = opened(fds, first.path/'access', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.write(a, b'A' * PART) == PART
+        b = opened(fds, second.path/'access', os.O_RDWR)
+        verify(b, b'A' * PART)
+        ino = os.fstat(a).st_ino
+        k.place_leaders(cluster, 2)
+        release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        control.write_text(f'access-reply 0 {fifo}\n')
+        pending = pool.submit(os.open, third.path/'access', os.O_RDWR)
+        try:
+            third.wait_log(rf'u1-held phase=access-reply ino={ino} ci=0')
+            k.place_leaders(cluster, 3)
+            assert os.pwrite(b, b'B' * PART, 0) == PART and not pending.done()
+        finally:
+            os.write(release, b'L')
+        fd = pending.result(timeout=30)
+        fds.callback(os.close, fd)
+        third.wait_log(rf'u1-released phase=access-reply ino={ino} ci=0 rc=-\d+')
+        verify(fd, b'B' * PART)
+        assert os.pwrite(fd, b'C' * PART, 0) == PART
+        verify(a, b'C' * PART)
+        verify(b, b'C' * PART)
+    print('PASS lost shared ACCESS reply across leader handoff', flush=True)
+
+
 def metadata_revision(cluster, work):
     """Replace the leader between the two read views, with and without a new grant."""
     owner = k.Mount(cluster, 1, 'owner')
@@ -574,6 +612,7 @@ def main():
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
+    mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
@@ -611,6 +650,8 @@ def main():
             k.place_leaders(cluster, 2, groups=(2,))
         if args.worker_pressure:
             worker_pressure(cluster)
+        elif args.lost_access_reply:
+            lost_access_reply(cluster, work)
         elif args.metadata_revision:
             metadata_revision(cluster, work)
         elif args.quota_observation:

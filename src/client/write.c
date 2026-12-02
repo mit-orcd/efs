@@ -100,9 +100,9 @@ static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
     return rc;
 }
 
-int efs_fault_metadata_read(efs_ino_t ino)
+int efs_fault_delegation_hold(const char *phase, efs_ino_t ino)
 {
-    return u1_fault_hold("metadata-read", ino, 0);
+    return u1_fault_hold(phase, ino, 0);
 }
 
 static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)
