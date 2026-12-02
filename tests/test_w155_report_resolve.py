@@ -158,7 +158,7 @@ static int stale_to_caller(uint8_t t){(void)t;return 0;}
 static int stale_names_other(efs_node_id_t h, efs_node_id_t n){(void)h;(void)n;return 0;}
 static void opid_retry_ack(void *p,uint32_t n){(void)p;(void)n;}
 static int rpc_send_recv_shard_once(uint32_t s,uint8_t t,const void *q,uint32_t l,uint8_t e,void *r,uint32_t rl,uint32_t c,uint32_t *cp){(void)s;(void)t;(void)q;(void)l;(void)e;(void)r;(void)rl;(void)c;(void)cp;assert(0);return 0;}
-static __thread uint64_t rpc_tl_sent;
+static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */
 static __thread unsigned rpc_tl_lost;
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
@@ -180,7 +180,7 @@ static pthread_t bg;
 static pthread_mutex_t bg_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t bg_cv=PTHREAD_COND_INITIALIZER;
 static int bg_release, bg_started;
-static __thread struct { int proposed; const char *phase; struct efs_receipt_stale stale; } host_report_note;
+static __thread struct { int proposed; const char *phase; int fail_rc; struct efs_receipt_stale stale; } host_report_note;
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){
  (void)hint;out->primary_id=0;
  out->status=rc==EFS_OK?EFS_INODE_RPC_OK:rc==EFS_ERR_BUSY?EFS_INODE_RPC_BUSY:rc==EFS_ERR_STALE?EFS_INODE_RPC_STALE:

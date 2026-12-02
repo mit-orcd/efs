@@ -630,6 +630,7 @@ static int g_fault_defer_live;
 static __thread struct {
     int proposed;
     const char *phase;
+    int fail_rc; /* K237: what failed in that phase */
     struct efs_receipt_stale stale; /* K38: this attempt's first CAS loser */
 } host_report_note;
 
@@ -30007,6 +30008,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         }
 #endif
         host_report_note.phase = fail_phase;
+        host_report_note.fail_rc = fail_rc;
         /* G2: name the request, so a failed split joins its receipt. */
         if (count >= 256u || n_inval ||
             (t_pack + t_push + (t_fin1 - t_fin0)) >= 100000ull)
@@ -30209,9 +30211,19 @@ static int host_report_exec(void *ctx, int *proposed, const char **phase,
 
     host_report_note.proposed = 0;
     host_report_note.phase = NULL;
+    host_report_note.fail_rc = 0;
     memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
     server_raft_host_report(c->recs, c->count, c->irecs, c->ino_count, c->flags,
                             c->session, c->pubid, c->out);
+    /* K237: a REPORT answered BUSY names where it stopped: the phase (host_report_once's `fail_phase`; `wait`: an intent
+     * that outlived the K165 rerun bound; `read-index/admit`: before any proposal; `forward`: the other member's answer;
+     * none: an exit before a phase was set, a stopping member or a refusal at the gate) and what failed in it. One line
+     * per BUSY answer, the failing path only (the client's retry is the common outcome under load). */
+    if (c->out->status == EFS_INODE_RPC_BUSY && c->count)
+        efs_telemetry_log(0, "report-busy ino=%llu nrec=%u phase=%s fail_rc=%d proposed=%d pub=%llx:%llu\n",
+                (unsigned long long)c->recs[0].ino, c->count, host_report_note.phase ? host_report_note.phase : "none",
+                host_report_note.fail_rc, host_report_note.proposed,
+                (unsigned long long)(c->pubid ? c->pubid->mint_ns : 0), (unsigned long long)(c->pubid ? c->pubid->seq : 0));
     *proposed = host_report_note.proposed;
     *phase = host_report_note.phase;
     *stale = host_report_note.stale;

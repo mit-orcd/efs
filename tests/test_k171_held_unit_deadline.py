@@ -57,6 +57,7 @@ static void efs_wait_end(struct efs_wait *w,const void *s){assert(scoped&&w&&!s)
 static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){return now>=efs_wait_until(w,0);}
 uint64_t efs_client_rpc_resolve_budget_ms(void){return 8000;}
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 void efs_client_put_settle_kick(void){}

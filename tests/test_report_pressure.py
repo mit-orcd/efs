@@ -31,6 +31,7 @@ static int drain_mode, kicks;
 void efs_client_ensure_dir_locks(void) {}
 void efs_client_put_settle_kick(void) {}
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){(void)keys;(void)mask;(void)ino;return 0;}
 static struct ino_dirty *idirty_find(efs_ino_t ino); /* the slots' missed asks */

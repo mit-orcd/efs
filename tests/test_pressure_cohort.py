@@ -44,6 +44,7 @@ static void efs_buf_pressure_watch(struct efs_qlock *m,int w){(void)m;(void)w;}
 static void efs_buf_pressure_unlock(struct efs_qlock *l){assert(mine>0);mine--;int rc=pthread_mutex_unlock(&l->m);assert(!rc);}
 static struct efs_qlock mu={PTHREAD_MUTEX_INITIALIZER};
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 static int efs_client_rpc_past_deadline(void){return deadline==1;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static uint64_t stats_now_ms(void){return 10;}

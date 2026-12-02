@@ -74,6 +74,7 @@ static void rpc_note_slow_ok(uint8_t type, int attempt, int saw_busy,
  * rpc_tl_lost: replies lost after a successful send (receive failure or
  * timeout), i.e. sends whose outcome the client does not know. */
 static __thread uint64_t rpc_tl_sent;
+static __thread uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237: the member that answered last and what it said */
 static __thread unsigned rpc_tl_lost;
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
@@ -1191,6 +1192,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                                     uint32_t reply_len, uint32_t copy_cap,
                                     uint32_t *copied)
 {
+    rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
     rpc_tl_lost = 0;
     if (rpc_type_mutates(type, req, req_len)) {
@@ -4330,6 +4332,8 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         free(payload);
         struct efs_msg_inode_reply *r = reply;
         last_status = r->status;
+        rpc_tl_answer_nid = nid;
+        rpc_tl_answer_status = r->status;
         if (r->status == EFS_INODE_RPC_BUSY) {
             saw_busy = 1;
             /* REPORT retries carry one immutable publication identity. A
@@ -4413,6 +4417,13 @@ static int rpc_send_recv_dual(uint8_t type, const void *req, uint32_t req_len,
 uint64_t efs_client_rpc_last_sent(void)
 {
     return rpc_tl_sent;
+}
+
+/* K237: the member (0: none yet) and the status of the last reply this thread took from a member. */
+void efs_client_rpc_last_answer(uint32_t *nid, uint32_t *status)
+{
+    *nid = rpc_tl_answer_nid;
+    *status = rpc_tl_answer_status;
 }
 
 /* One member's turn in a lookup; then the next is asked. */

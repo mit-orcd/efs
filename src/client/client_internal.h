@@ -658,6 +658,7 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
 uint64_t efs_client_rpc_resolve_budget_ms(void);
 /* Nodes the calling thread's last metadata RPC was sent to (bit nid-1). */
 uint64_t efs_client_rpc_last_sent(void);
+void efs_client_rpc_last_answer(uint32_t *nid, uint32_t *status);
 /* Prepared append owns enough bodies/metadata for every possible alignment.
  * Allocation and enter may refuse; commit after a granted reservation cannot.
  * enter waits for the file's publication slot behind those queued for it

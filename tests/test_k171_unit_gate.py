@@ -41,6 +41,7 @@ static __thread uint64_t deadline;
 static uint32_t t_report_unsized;
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
 int efs_client_rpc_past_deadline(void) { return deadline && efs_wait_now_ms() >= deadline; }
 uint64_t efs_client_rpc_resolve_budget_ms(void) { return 8000; }

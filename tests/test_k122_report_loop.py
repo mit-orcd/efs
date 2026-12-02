@@ -103,6 +103,7 @@ static int fake_clock_gettime(clockid_t c,struct timespec *t){(void)c;t->tv_sec=
 static uint64_t report_clock_ms(void){return now;}
 static uint64_t report_mono_ms(void){return now;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+static void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 ''' + too_late() + r'''
