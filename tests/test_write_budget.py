@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The production data entry points (FUSE write and write_buf, the flush+REPORT
-and the pressure flush) scope one inherited call budget, and run in a wait scope
-(K171) that ends where that budget does."""
+and the pressure flush) set no total of their own (K171, D64): they keep a
+caller's deadline, run in a wait scope that ends only where that deadline does,
+and a write() without O_NONBLOCK never answers EAGAIN."""
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
@@ -32,7 +33,7 @@ static int fuse_fsync_run(int ino,int data,struct fuse_file_info *fi,const char 
 static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
-static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
+static __attribute__((unused)) void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
 /* K176: nothing is refused as full here (test_k170_open_flush.py covers that). */
 static uint64_t efs_client_put_refused(void) {return 0;}
@@ -44,7 +45,10 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 /* Outside a FUSE request: the interrupt cases are below. */
 static __attribute__((unused)) void fuse_interrupt_watch(void) {}
 static __attribute__((unused)) int fuse_interrupt_end(int rc) {return rc;}
-'''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
+typedef uint64_t fuse_ino_t;
+static int removal_result,removals;
+static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size_t n,off_t o) {(void)i;(void)f;(void)n;(void)o;assert(scoped());removals++;return removal_result;}
+'''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('fuse_write_errno')+fn('fuse_write_remove_privileges')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
 #define FUSE_PRESSURE_CONTENDED 1
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(uint64_t ino) {(void)ino;return &stripe;}
@@ -62,7 +66,7 @@ static int pressure(void) {return fuse_pressure_flush(42);}
 static void flushes(void) {
  int (*entry[2])(void)={flush_report,pressure};
  for(int i=0;i<2;i++) {
-  deadline=0;seen=0;assert(entry[i]()==8-i&&seen==31000&&!deadline&&!efs_wait_current());
+  deadline=0;seen=1;assert(entry[i]()==8-i&&!seen&&!deadline&&!efs_wait_current()); /* no total of its own */
   deadline=1100;assert(entry[i]()==8-i&&seen==1100&&deadline==1100&&!efs_wait_current());
   /* Inside another entry's scope, as at the unit cap. */
   struct efs_wait_scope outer;efs_wait_scope_enter(&outer,deadline);
@@ -73,22 +77,33 @@ static void flushes(void) {
 int main(void) {
  assert(!efs_qlock_init(&stripe));
  flushes();
- assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EIO&&seen==31000&&!deadline);
- deadline=1100;assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EIO&&seen==1100&&deadline==1100);
- deadline=1000;assert(efs_fuse_write(NULL,NULL,1,0,NULL)==-EAGAIN&&deadline==1000&&calls==2);
- assert(efs_fuse_write_buf(NULL,NULL,0,NULL)==-EAGAIN&&deadline==1000&&calls==2);
+ seen=1;assert(efs_fuse_write(0,NULL,1,0,NULL)==-EIO&&!seen&&!deadline);
+ deadline=1100;assert(efs_fuse_write_buf(0,NULL,0,NULL)==-EIO&&seen==1100&&deadline==1100);
+ seen=1;assert(efs_fuse_write(0,NULL,1,0,NULL)==-EIO&&seen==1100&&deadline==1100);
+ /* D64: what the run could not do in time or room is EIO, and EAGAIN only with O_NONBLOCK; no other errno moves. */
+ deadline=0;struct fuse_file_info nb={.flags=O_NONBLOCK};
+ write_result=-EAGAIN;assert(efs_fuse_write(0,NULL,1,0,NULL)==-EIO&&efs_fuse_write_buf(0,NULL,0,NULL)==-EIO);
+ assert(efs_fuse_write(0,NULL,1,0,&nb)==-EAGAIN&&efs_fuse_write_buf(0,NULL,0,&nb)==-EAGAIN);
+ write_result=-ENOSPC;assert(efs_fuse_write(0,NULL,1,0,NULL)==-ENOSPC);
+ /* A caller's deadline already past: the same two answers, and nothing runs. */
+ deadline=1000;calls=0;assert(efs_fuse_write(0,NULL,1,0,NULL)==-EIO&&efs_fuse_write_buf(0,NULL,0,NULL)==-EIO);
+ assert(efs_fuse_write(0,NULL,1,0,&nb)==-EAGAIN&&efs_fuse_write_buf(0,NULL,0,&nb)==-EAGAIN&&deadline==1000&&!calls);
+ /* The privilege removal runs first, in the scope: refused, nothing runs, and EBUSY is no answer of write(). */
+ deadline=0;calls=0;removals=0;removal_result=-EBUSY;assert(efs_fuse_write(0,NULL,1,0,NULL)==-EIO&&efs_fuse_write_buf(0,NULL,0,NULL)==-EIO);
+ assert(efs_fuse_write(0,NULL,1,0,&nb)==-EAGAIN&&efs_fuse_write_buf(0,NULL,0,&nb)==-EAGAIN&&removals==4&&!calls);
+ removal_result=0;
  deadline=0;write_result=4096;struct fuse_file_info fi={0};
- assert(efs_fuse_write(NULL,NULL,4096,0,&fi)==4096 && !sync_calls && !deadline);
+ assert(efs_fuse_write(0,NULL,4096,0,&fi)==4096 && !sync_calls && !deadline);
  fi.flags=O_DSYNC;
- assert(efs_fuse_write(NULL,NULL,4096,0,&fi)==4096 && sync_calls==1 && sync_data && !deadline);
+ assert(efs_fuse_write(0,NULL,4096,0,&fi)==4096 && sync_calls==1 && sync_data && !deadline);
  fi.flags=O_SYNC|O_APPEND;
- assert(efs_fuse_write_buf(NULL,NULL,0,&fi)==4096 && sync_calls==2 && !sync_data && !deadline);
+ assert(efs_fuse_write_buf(0,NULL,0,&fi)==4096 && sync_calls==2 && !sync_data && !deadline);
  sync_result=-EIO;
- assert(efs_fuse_write(NULL,NULL,4096,0,&fi)==-EIO && sync_calls==3 && !deadline);
+ assert(efs_fuse_write(0,NULL,4096,0,&fi)==-EIO && sync_calls==3 && !deadline);
  sync_result=0;write_result=-ENOSPC;
- assert(efs_fuse_write_buf(NULL,NULL,0,&fi)==-ENOSPC && sync_calls==3);
+ assert(efs_fuse_write_buf(0,NULL,0,&fi)==-ENOSPC && sync_calls==3);
  write_result=0;
- assert(efs_fuse_write(NULL,NULL,0,0,&fi)==0 && sync_calls==3);
+ assert(efs_fuse_write(0,NULL,0,0,&fi)==0 && sync_calls==3);
  assert(!efs_wait_current());
  return 0;
 }
@@ -98,10 +113,10 @@ with tempfile.TemporaryDirectory(prefix='efs-write-budget-') as d:
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))]+flags,check=True)
  result=subprocess.run([str(p.with_suffix(''))],capture_output=True,text=True)
  assert result.returncode==0,result.stderr
- assert result.stderr.count('write-admission-fail ')==2
+ assert result.stderr.count('write-admission-fail ')==4
  assert 'entry=write stage=entry-deadline ino=42 size=1' in result.stderr
  assert 'entry=write_buf stage=entry-deadline ino=42 size=0' in result.stderr
- assert result.stderr.count('rc=-'+str(__import__('errno').EAGAIN))==2
+ assert result.stderr.count('rc=-'+str(__import__('errno').EAGAIN))==4 # the line names the refusal, not the errno answered
 print('data call budgets and wait scopes: all four entries, nested restoration, synchronous publication/failure and expired refusal PASS')
 
 # Exercise the actual admission wrappers as well as the public deadline scopes.
@@ -260,6 +275,13 @@ static int arrive,result,saw_cancel,runs,sync_result,sync_arrive,sync_saw;
 static const char *later;static int saw_before; /* what the status says by the call's next look */
 static int at_once; /* cancelled by the callback itself: it alone can wake a sleep */
 static int body(void) {runs++;if(arrive){interrupt_now();at_once=efs_wait_current()->rec->cancelled;}if(later){saw_before=efs_wait_cancelled();status=later;}saw_cancel=efs_wait_cancelled();return result;}
+/* The attribute read before a non-root write(): a wait of the call, as the RPC's attempts are. */
+static int ask_arrive,asks;
+static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size_t n,off_t o) {
+ (void)i;(void)f;(void)n;(void)o;assert(!runs);asks++;
+ struct efs_wait w;efs_wait_begin(&w);
+ if(ask_arrive){interrupt_now();at_once=efs_wait_current()->rec->cancelled;}
+ int over=ask_arrive&&efs_wait_over(&w);efs_wait_end(&w,NULL);return over?-EBUSY:0;}
 static int efs_fuse_write_run(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)n;(void)o;(void)f;return body();}
 static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *f) {(void)p;(void)b;(void)o;(void)f;return body();}
 static struct efs_progress *rec_seen[2];static int phases;
@@ -270,13 +292,13 @@ static int fuse_fsync_run(fuse_ino_t ino,int data,struct fuse_file_info *fi,cons
  phases++;return sync_result;}
 ''' + parser + maybe('sigkill_pending').replace('fopen(', 'status_fopen(') + \
     maybe('fuse_call_interrupted').replace('fopen(', 'status_fopen(') + maybe('fuse_interrupt_watch') + maybe('fuse_interrupt_end') + \
-    fn('efs_fuse_sync_write_result') + fn('efs_fuse_write') + fn('efs_fuse_write_buf') + fn('efs_fuse_fsync_ino') + r'''
+    fn('efs_fuse_sync_write_result') + fn('fuse_write_errno') + fn('fuse_write_remove_privileges') + fn('efs_fuse_write') + fn('efs_fuse_write_buf') + fn('efs_fuse_fsync_ino') + r'''
 #define KILL_PENDING "Name:\tcp\nSigPnd:\t0000000000000100\nShdPnd:\t0000000000000000\n"
 static void reset(const char *text) {
- req.func=NULL;req.interrupted=req.sets=req.clears=0;later=NULL;saw_before=at_once=0;status=text;opens=runs=arrive=sync_arrive=saw_cancel=sync_saw=phases=0;sync_result=0;result=-EIO;t_req=&req;}
+ req.func=NULL;req.interrupted=req.sets=req.clears=0;later=NULL;saw_before=at_once=0;ask_arrive=asks=0;status=text;opens=runs=arrive=sync_arrive=saw_cancel=sync_saw=phases=0;sync_result=0;result=-EIO;t_req=&req;}
 static int call(int entry,struct fuse_file_info *fi) {
  struct fuse_bufvec buf={0};
- int rc=entry==0?efs_fuse_write(NULL,NULL,4096,0,fi):entry==1?efs_fuse_write_buf(NULL,&buf,0,fi):efs_fuse_fsync_ino(42,0,fi);
+ int rc=entry==0?efs_fuse_write(0,NULL,4096,0,fi):entry==1?efs_fuse_write_buf(0,&buf,0,fi):efs_fuse_fsync_ino(42,0,fi);
  assert(!efs_wait_current()&&!deadline);return rc;}
 int main(void) {
  struct fuse_file_info fi={0},sync={.flags=O_SYNC};
@@ -301,6 +323,12 @@ int main(void) {
   reset(KILL_PENDING);*res=-EIO;assert(call(entry,&fi)==-EIO&&!opens&&req.sets==1&&req.clears==1);
   /* No request (not a FUSE call): nothing is registered. */
   reset(KILL_PENDING);t_req=NULL;*res=-EIO;assert(call(entry,&fi)==-EIO&&!req.sets&&!req.clears);
+ }
+ /* Killed during the attribute read: the write() ends there, EINTR, and takes no byte. */
+ for(int entry=0;entry<2;entry++) {
+  reset(KILL_PENDING);ask_arrive=1;result=4096;assert(call(entry,&fi)==-EINTR&&asks==1&&!runs&&at_once&&req.sets==1&&req.clears==1);
+  /* An ordinary signal there changes nothing. */
+  reset("SigPnd:\t0000000000000200\n");ask_arrive=1;result=4096;assert(call(entry,&fi)==4096&&asks==1&&runs==1);
  }
  /* fsync(): one record for the flush and the proof. */
  reset(KILL_PENDING);assert(!call(2,&fi)&&phases==1&&rec_seen[0]&&rec_seen[0]==rec_seen[1]);

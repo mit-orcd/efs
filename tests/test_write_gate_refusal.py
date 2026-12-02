@@ -80,8 +80,8 @@ static int dcache_store_full_owned_run(efs_ino_t ino,uint32_t ci,uint8_t *chunk,
 static int dcache_try_patch_run(efs_ino_t ino,uint64_t pos,uint32_t len,const uint8_t *src){
     assert(ino==42);patches++;
     if(mode==3)return -1;
-    /* Generic inner partial failure is NOT a no-acceptance gate refusal. */
-    if(mode==12&&patches==2){accept(pos,src,5);return -1;}
+    /* D53: a failed piece accepted nothing; the pieces before it are reported, not hidden behind the error. */
+    if(mode==12&&patches==3)return -1;
     accept(pos,src,len);return 0;
 }
 static int dcache_try_patch_sparse_run(efs_ino_t i,uint64_t p,uint32_t n,const uint8_t *b){return dcache_try_patch_run(i,p,n,b);}
@@ -101,14 +101,14 @@ int main(int argc,char **argv){
         efs_fuse_write_buf_store(&input,size,offset,42,append);
     int live=0;for(int i=0;i<PUB_SLOTS;i++)live+=pub_slots[i].used;
     assert(live==0&&allocs==frees&&unpins==append&&unlocks==append);
-    int append_fallback=append&&(mode==5||mode==6||mode==8||mode==10);
+    int append_fallback=append&&(mode==5||mode==6||mode==10);
     assert(wbs==(mode==12||append_fallback));
     if(mode==0||mode==9||mode==11)assert(rc==(int)size&&accepted==size);
     if(mode==1||mode==5||mode==7||mode==10){assert(rc==(append?-EIO:-EAGAIN)&&accepted==0&&patches==0);}
-    if(mode==2||mode==6||mode==8){assert(rc==(append?-EIO:16)&&accepted==16&&copies==2);}
+    if(mode==2||mode==6||mode==8){assert(rc==16&&accepted==16&&copies==2);}
     if(mode==3)assert(rc==-EIO&&accepted==0&&stores==1&&patches==1&&clock_ms<deadline);
     if(mode==4)assert(rc==-EIO&&accepted==0&&stores==0&&patches==0&&clock_ms==deadline);
-    if(mode==12)assert(rc==-EIO&&accepted==21&&wbs==1);
+    if(mode==12)assert(rc==32&&accepted==32&&wbs==1);
     assert(logical_size==(accepted?(size_t)offset+accepted:0));
     assert(memcmp(retained+offset,payload,accepted)==0);
     for(size_t i=(size_t)offset+accepted;i<sizeof(retained);i++)assert(retained[i]==0);

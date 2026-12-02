@@ -3730,7 +3730,13 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
         if (slot < 0)
             return EFS_ERR_BUSY;
         rc = EFS_ERR_BUSY;
-        for (int t = 0; t < 8 && !efs_client_rpc_past_deadline(); t++) {
+        /* K171: one wait over the resends. Each send begins its own, so in a
+         * wait scope, where no thread deadline ends the loop, each of the eight
+         * could take a full B. Without a scope this ends at the thread deadline
+         * only, as before. */
+        struct efs_wait w __attribute__((cleanup(efs_wait_done)));
+        efs_wait_begin(&w);
+        for (int t = 0; t < 8 && !efs_wait_over(&w); t++) {
             if (t)
                 usleep(2000u << (unsigned)(t < 4 ? t : 4));
             opid_refresh_ack(&q);
@@ -4981,7 +4987,7 @@ static void session_revoke_progress(void *ctx,const char *stage,uint32_t done,ui
                           2ull*total);
 }
 
-static char g_session_end_reason[128];
+static char g_session_end_reason[192];
 
 const char *efs_client_session_end_reason(void)
 {
@@ -5195,12 +5201,11 @@ int efs_client_session_end(void)
     __atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);
     efs_buf_pressure_progress();
     /* K42: a cleanup stop names its shard and the server's reason. */
-    char stop[96]="";
+    char stop[128]="";
     if (rc!=EFS_OK && !strcmp(res.phase,"cleanup"))
-        snprintf(stop,sizeof(stop)," shard=%u reason=%s refused=%u",res.shard,res.reason,res.refused);
-    for (uint32_t sh=0;rc!=EFS_OK && sh<EFS_SESSION_BITS;sh++)
-        if (res.left[sh/64]>>(sh%64)&1)
-            fprintf(stderr,"efs: session cleanup refused: epoch=%u shard=%u\n",res.old_epoch,sh);
+        snprintf(stop,sizeof(stop)," shard=%u reason=%s%s%s refused=%u unfinished=%u",res.shard,res.reason,
+                 *res.waited?" waited=":"",res.waited,res.refused,res.unfinished);
+    if (rc!=EFS_OK) efs_session_revoke_report(stderr,"efs: ",id.client_uuid,&res);
     fprintf(stderr,"efs: session revoked at unmount: epoch=%u touched=%u rc=%d "
             "ms=%llu fence_ms=%llu cleanup_ms=%llu cleaned=%u probe_failed=%u%s%s%s\n",
             id.session_epoch,res.ntouch,rc,(unsigned long long)res.total_ms,
@@ -5209,7 +5214,8 @@ int efs_client_session_end(void)
             rc==EFS_OK?"":" phase=",rc==EFS_OK?"":res.phase,stop);
     if (rc!=EFS_OK)
         snprintf(g_session_end_reason,sizeof(g_session_end_reason),
-                 "revoke rc=%d phase=%s shard=%u touched=%u%s%s",rc,res.phase,res.shard,
-                 res.ntouch,*stop?" reason=":"",*stop?res.reason:"");
+                 "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,
+                 res.ntouch,*stop?" reason=":"",*stop?res.reason:"",
+                 *stop&&*res.waited?" waited=":"",*stop?res.waited:"");
     return rc;
 }

@@ -151,6 +151,25 @@ int main(void)
     gone(&ex, "k2");
     unrelated_untouched(&ex, NFILES);
 
+    /* K231: a file renamed over keeps its row as a nameless ghost with its size (an open descriptor still writes and
+     * fstat()s it); the row of a victim with another link is not turned into one. */
+    file(&ex, H, "victim");
+    assert(efs_export_set_size(&ex, H, 5000) == EFS_OK);
+    file(&ex, H + 1, "mover");
+    assert(efs_export_rename_at(&ex, TROOT, "mover", TROOT, "victim") == EFS_OK);
+    struct efs_inode g, m;
+    assert(efs_export_get_inode(&ex, H, &g) == EFS_OK && g.nlink == 0 && g.size == 5000);
+    assert(efs_export_lookup(&ex, TROOT, "victim", &m) == EFS_OK && m.ino == H + 1);
+    gone(&ex, "mover");
+    assert(efs_export_set_size(&ex, H, 9000) == EFS_OK);
+    assert(efs_export_get_inode(&ex, H, &g) == EFS_OK && g.size == 9000);
+    file(&ex, H + 2, "vl");
+    assert(efs_export_link(&ex, H + 2, TROOT, "vl2") == EFS_OK);
+    file(&ex, H + 3, "mover2");
+    assert(efs_export_rename_at(&ex, TROOT, "mover2", TROOT, "vl") == EFS_OK);
+    assert(efs_export_lookup(&ex, TROOT, "vl", &m) == EFS_OK && m.ino == H + 3);
+    unrelated_untouched(&ex, NFILES);
+
     efs_export_free(&ex);
     puts("test_hardlink_alias: ok");
     return 0;

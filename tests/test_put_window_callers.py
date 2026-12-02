@@ -43,6 +43,7 @@ source = r'''
 static uint64_t g_puts_done;
 #include "put_window.h"
 void efs_buf_pressure_progress(void){}
+void efs_buf_pressure_renew(void){}
 #include "efs/writer_state.h"
 #include "efs/put_ticket.h"
 #include <assert.h>
