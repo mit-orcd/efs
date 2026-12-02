@@ -1705,6 +1705,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k235_ofd_release_mounted.py
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
+	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
