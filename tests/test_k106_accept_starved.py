@@ -52,6 +52,7 @@ if sys.platform != 'linux':
 for b in (k.EFSD, k.MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
+CALLS = int(os.environ.get('K106_CALLS_WINDOW', 30))  # `calls`: seconds every voter stays starved
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
 IDS = (1, 2, 3, 4, 5, 6) if which == ['six'] else (1, 2, 3)
 BOUND = 12  # s: two election timeouts and a redial; one call's own limit is 30 s
@@ -125,29 +126,36 @@ class Writers:
         while not self.stop.is_set():
             n += 1
             path = f'{self.m.path}/w{t}-{n}'
-            for name, fn in (('open', lambda: os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)),):
-                fd = None
+            fd = None
+            for name in ('open', 'write', 'fsync', 'close'):
                 t0 = time.time()
                 try:
-                    fd = fn()
-                    os.write(fd, b'x' * 65536)
-                    os.fsync(fd)
-                    os.close(fd)
+                    if name == 'open':
+                        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
+                    elif name == 'write':
+                        os.write(fd, b'x' * 65536)
+                    elif name == 'fsync':
+                        os.fsync(fd)
+                    else:
+                        c_fd, fd = fd, None
+                        os.close(c_fd)
                     err = 0
                 except OSError as e:
                     err = e.errno
-                    if fd is not None:
-                        try: os.close(fd)
-                        except OSError: pass
-                self.ops.append((t0, time.time() - t0, err))
+                self.ops.append((t0, time.time() - t0, err, name))
+                if err:
+                    break
+            if fd is not None:
+                try: os.close(fd)
+                except OSError: pass
 
     def end(self, after):
         """(calls, failed, longest) of the calls started after `after`; the ones in flight while leadership moved are in .early."""
         self.stop.set()
         [t.join(120) for t in self.th]
         late = [o for o in self.ops if o[0] >= after]
-        self.early = [(round(o[0] - self.ops[0][0], 1), round(o[1], 1), o[2]) for o in self.ops if o[0] < after and (o[2] or o[1] > 2)]
-        self.errs = [(round(o[0] - self.ops[0][0], 1), round(o[1], 1), o[2]) for o in late if o[2]]
+        self.early = [(round(o[0] - self.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in self.ops if o[0] < after and (o[2] or o[1] > 2)]
+        self.errs = [(round(o[0] - self.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in late if o[2]]
         return len(late), len(self.errs), max((o[1] for o in late), default=0)
 
 
@@ -243,13 +251,33 @@ try:
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
             if wr and s == 'one_healthy':  # in `six` the stripes also live on the starved members: calls are reported, not asserted
-                assert nerr == 0, f'{nerr} of {nops} calls failed during the starved window: (start s, duration s, errno) {wr.errs}'
+                assert nerr == 0, f'{nerr} of {nops} calls failed during the starved window: (start s, call, duration s, errno) {wr.errs}'
                 assert longest <= BOUND * k.SLOW, f'a call started after the last hand-over took {longest:.1f} s (bound {BOUND} s)'
             wait(lambda: len(leaders_of((1, 4) if len(IDS) > 3 else (2,))) == 2, 'a leader for both groups after the flags cleared')
             ended = total(r'ended: stayed leader') - e0
             assert ended == (0 if reach else 2), f'{ended} stayed-leader endings'
             print(f'K106 accept starved: {s}: {n_hand} hand-overs, {ended} stayed-leader endings' +
-                  (f', {nops} calls after the last hand-over, {nerr} failed, longest {longest:.1f} s; in flight while it moved (start, s, errno): {wr.early}' if wr else ', no FUSE: calls not run') + ' PASS', flush=True)
+                  (f', {nops} calls after the last hand-over, {nerr} failed, longest {longest:.1f} s; in flight while it moved (start, call, s, errno): {wr.early}' if wr else ', no FUSE: calls not run') + ' PASS', flush=True)
+        elif s == 'calls':
+            # Measurement for any build (no log lines needed): a mount with held connections writes while every voter is starved.
+            wr = Writers(1)
+            time.sleep(2)
+            t_start = time.time()
+            for i in IDS:
+                flags[i].touch()
+            for i in IDS:
+                poke(i, 3, 0.2)
+            time.sleep(CALLS)
+            for i in IDS:
+                flags[i].unlink(missing_ok=True)
+            end = time.time()
+            nops, nerr, longest = wr.end(0)
+            res = {}
+            for o in wr.ops:
+                res.setdefault(o[3], []).append(o)
+            summary = ' '.join(f'{n}:{len(v)}/{sum(1 for o in v if o[2])}err/max{max(o[1] for o in v):.1f}s' for n, v in res.items())
+            print(f'K106 accept starved: calls: every voter starved {CALLS} s (from +{t_start - wr.ops[0][0]:.0f} s of the writer): {nops} calls, {nerr} failed; '
+                  f'per call count/errors/longest {summary}; failures (start s, call, s, errno) {wr.errs}; calls longer than 2 s {wr.early or [(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[1] > 2]} PASS', flush=True)
         elif s == 'toggle':
             before = {g: v[1] for g, v in raft_status(1).items()}
             stop = threading.Event()
