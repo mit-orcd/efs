@@ -8,15 +8,47 @@ Structs and the host mutexes are declared at the top of the file (`struct efs_ra
 
 Does: Big-endian read and write helpers for packed commands, the wall and monotonic clocks, the salt generator, and the environment switches that gate diagnostics (`EFS_RAFT_DBG`, `EFS_RAFT_OBS`, write and read profiling) so success-path logging costs nothing on the pump thread. `dirop_fail_on` decides which directory-operation errors are worth a log line.
 
-State: `g_read_prof` (`struct read_prof_acc` counters, updated with relaxed atomics in `read_prof_add`, no mutex); `g_wprof[]` and `g_wprof_ticks` (histograms updated through `efs_wprof_add` in `write_prof.h`; their atomicity is not determined here). The environment switches hold no state of their own that this page determined.
+State: `g_read_prof` (`struct read_prof_acc` counters, updated with relaxed atomics in `read_prof_add`, no mutex); `g_wprof[]` and `g_wprof_ticks` (histograms updated through `efs_wprof_add` in `write_prof.h`; their atomicity is not determined here). Resolver diagnostic state is described below.
 
 Entry points: none public.
 
-Functions: `wr32be` `rd32be` `wr64be` `rd64be` `env_on` `raft_dbg_on` `write_prof_on` `now_us_` `dirop_fail_on` `raft_obs_on` `read_prof_on` `read_prof_add` `read_prof_fmt` `read_prof_tick` `make_salt` `now_ns`
+Functions: `wr32be` `rd32be` `wr64be` `rd64be` `env_on` `raft_dbg_on` `write_prof_on` `now_us_` `dirop_fail_on` `raft_obs_on` `read_prof_on` `read_prof_add` `read_prof_fmt` `read_prof_tick` `make_salt` `now_ns` `rd_init` `rd_on` `rd_stamp` `rd_get` `rd_begin` `rd_reason` `rd_command` `rd_command_end` `rd_enter` `rd_finish`
 
-Logs: `read-prof` (read_prof_tick)
+Logs: `read-prof` (read_prof_tick); optional `RESOLVE-DIAG v=1` (rd_finish).
 
-Tests: `tests/test_lookup_replacement.py` `tests/test_readindex_result.py` `tests/test_apply_unsupported.py`
+Tests: `tests/test_lookup_replacement.py` `tests/test_readindex_result.py` `tests/test_apply_unsupported.py` `tests/test_resolve_diag.py`
+
+The resolver diagnostic is omitted unless compiled with `EXTRA_DEFS=-DEFS_RESOLVE_DIAG`.
+Its runtime switch accepts exactly `EFS_RESOLVE_DIAG=1`, sampled once during host startup
+before publication. `rd_cached`, `rd_reserved` and `rd_cap` are process-wide atomics;
+`rd_current` and `rd_suppressed` are thread-local. Normal builds have none of this
+state. A diagnostic build with the switch off does not initialize an observation
+on the operation path. This is a measurement variant, not a timeout repair.
+
+After the original cheap append-state gate, an admitted context records one completed
+`host_resolve_caught_up` invocation. It distinguishes the inode-first attempt from the
+old authority/selector/catchup/retirement branches. Only the exact scoped tag54 command
+is timed inside the existing proposal helper and own-verdict call. Proposal time may
+include forwarding and remote completion; own-verdict time is not a durable-sync or
+exclusive scheduler measurement. Catchup and retirement internals are unpartitioned.
+Stored `CLOCK_MONOTONIC` endpoints describe execution; the logger's UTC prefix describes
+later emission. Validity and coverage bits distinguish unvisited, failed-clock and
+ambiguous fields. No generic hint output is sampled.
+
+The producer reserves at most 16,384 contexts per process, makes at most four CAS
+attempts per reservation and attempts at most one CAP line. It copies a completed row
+through the existing nonblocking telemetry mailbox, with no new thread, sink or wait.
+Missing rows may reflect the cheap gate, an unfinished call, cap, contention, queue
+loss or downstream truncation; even a complete raw tee cannot establish upstream
+delivery. PID/TID/sequence and literal inode/session fields are local observations,
+not a caller, FUSE or RPC identity. Interval containment alone cannot establish those
+joins. The original operation result, calls, retries and deadline remain authoritative.
+
+Run `python3 tests/test_resolve_diag.py` for the extracted real-function regression
+controls. Clock, telemetry and TID boundaries are modeled there; these controls do
+not establish Linux ABI behavior or runtime activation. Runtime reproduction also
+requires the exact diagnostic build/compile audit, fresh owned fixtures, server
+incarnation/flag/namespace/clock evidence, bounded raw retention and clean closure.
 
 ## Membership view and group configuration
 

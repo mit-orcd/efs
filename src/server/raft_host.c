@@ -607,6 +607,181 @@ struct efs_raft_host {
     struct efs_txid full_txid;
 };
 
+/* RESOLVE_DIAG_BEGIN: diagnostic-only; no asynchronous borrowed pointers. */
+#if EFS_RESOLVE_DIAG
+#include <sys/syscall.h>
+#define RD_LIMIT 16384u
+#define RD_BIT(n) (UINT32_C(1)<<(n))
+enum { RD_CLOCK=1, RD_ORDER=2, RD_NESTED=4, RD_DUP=8, RD_SELECTOR=16,
+       RD_KEY=32, RD_HOST=64, RD_STAGE=128, RD_COUNT=256 };
+struct resolve_diag {
+    struct resolve_diag *previous;
+    struct efs_raft_host *h;
+    const uint8_t *command;
+    uint64_t seq,ino,b,e,cw,fg,fe,fw,bg,be,bw,pf0,pf1,pa0,pa1,p0,p1,w0,w1;
+    uint64_t idx,term,off,len,pub;
+    uint8_t sid[16],expected[101];
+    uint32_t sep,co,fo,bo,mask,cov,pc;
+    int pid,tid,node,frc,prc,rc;
+    uint8_t fx,fh,fb,st,q,g,tag,fs,bs,selector,active,nested,command_active;
+};
+_Static_assert(sizeof(struct resolve_diag)<=512,"bounded resolve diagnostic context");
+static int rd_cached=-1;
+static uint32_t rd_reserved,rd_cap;
+static __thread struct resolve_diag *rd_current;
+static __thread unsigned rd_suppressed;
+static void rd_init(void)
+{
+    int saved=errno;
+    if(__atomic_load_n(&rd_cached,__ATOMIC_ACQUIRE)<0){
+        const char *v=getenv("EFS_RESOLVE_DIAG");
+        int enabled=v && !strcmp(v,"1"),expected=-1;
+        (void)__atomic_compare_exchange_n(&rd_cached,&expected,enabled,0,
+                                         __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+    }
+    errno=saved;
+}
+static int rd_on(void)
+{
+    return __atomic_load_n(&rd_cached,__ATOMIC_ACQUIRE)==1;
+}
+static void rd_stamp(struct resolve_diag *d,uint64_t *out,unsigned bit)
+{
+    int saved=errno;struct timespec t;
+    if(clock_gettime(CLOCK_MONOTONIC,&t) || t.tv_sec<0 || t.tv_nsec<0 ||
+       t.tv_nsec>=1000000000L || (uint64_t)t.tv_sec>(UINT64_MAX-999999999u)/1000000000u)
+        d->cov|=RD_CLOCK;
+    else {*out=(uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;d->mask|=RD_BIT(bit);}
+    errno=saved;
+}
+static struct resolve_diag *rd_get(struct efs_raft_host *h)
+{
+    if(!rd_on())return NULL;
+    struct resolve_diag *d=rd_current;
+    if(!d || rd_suppressed)return NULL;
+    if(d->h!=h){d->cov|=RD_HOST;return NULL;}
+    return d;
+}
+static void rd_begin(struct resolve_diag *d,struct efs_raft_host *h,
+                     efs_ino_t ino,const struct efs_opid *session,uint64_t wm,uint32_t open)
+{
+    int saved=errno;
+    memset(d,0,sizeof(*d));
+    if(!rd_on() || !h->telemetry)goto out;
+    if(rd_current){rd_current->cov|=RD_NESTED;rd_suppressed++;d->nested=1;goto out;}
+    uint32_t n=__atomic_load_n(&rd_reserved,__ATOMIC_RELAXED);
+    int acquired=0;
+    for(unsigned tries=0;tries<4 && n<RD_LIMIT;tries++){
+        if(__atomic_compare_exchange_n(&rd_reserved,&n,n+1,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED)){
+            acquired=1;break;
+        }
+    }
+    if(!acquired){
+        if(n>=RD_LIMIT){
+            uint32_t expected=0;
+            if(__atomic_compare_exchange_n(&rd_cap,&expected,1,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED))
+                efs_telemetry_printf(h->telemetry,"RESOLVE-DIAG v=1 CAP limit=16384\n");
+        }
+        goto out;
+    }
+    d->h=h;d->ino=ino;d->seq=(uint64_t)n+1;d->co=open;d->cw=wm;
+    d->pid=(int)getpid();d->node=h->raft_id;
+#ifdef SYS_gettid
+    long tid=syscall(SYS_gettid);
+    if(tid>0 && tid<=INT_MAX)d->tid=(int)tid;else d->cov|=RD_STAGE;
+#else
+    d->cov|=RD_STAGE;
+#endif
+    if(session){memcpy(d->sid,session->client_uuid,16);d->sep=session->session_epoch;d->mask|=RD_BIT(0);}
+    d->mask|=RD_BIT(1);d->active=1;d->previous=rd_current;rd_current=d;
+    rd_stamp(d,&d->b,2);
+ out:errno=saved;
+}
+static void rd_reason(struct efs_raft_host *h,unsigned reason)
+{
+    struct resolve_diag *d=rd_get(h);if(!d)return;
+    if(d->selector==1){if(d->mask&RD_BIT(10))d->cov|=RD_SELECTOR;else{d->fs=(uint8_t)reason;d->mask|=RD_BIT(10);}}
+    else if(d->selector==2){if(d->mask&RD_BIT(17))d->cov|=RD_SELECTOR;else{d->bs=(uint8_t)reason;d->mask|=RD_BIT(17);}}
+    else d->cov|=RD_STAGE;
+}
+static void rd_command(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,
+                       uint32_t len,uint64_t published,uint64_t off,uint64_t length)
+{
+    struct resolve_diag *d=rd_get(h);if(!d)return;
+    if(d->command_active){d->cov|=RD_DUP;return;}
+    if(len!=101 || cmd[0]!=54){d->cov|=RD_KEY;return;}
+    d->command=cmd;d->command_active=1;
+    if(d->mask&RD_BIT(18)){d->cov|=RD_DUP;return;}
+    memcpy(d->expected,cmd,101);
+    d->off=off;d->len=length;d->pub=published;d->g=group;d->tag=54;d->mask|=RD_BIT(18);
+}
+static void rd_command_end(struct efs_raft_host *h,const uint8_t *cmd)
+{
+    struct resolve_diag *d=rd_get(h);if(!d)return;
+    if(!d->command_active || d->command!=cmd){d->cov|=RD_KEY;return;}
+    d->command=NULL;d->command_active=0;
+}
+static struct resolve_diag *rd_enter(struct efs_raft_host *h,uint8_t group,
+                                      const uint8_t *cmd,uint32_t len)
+{
+    struct resolve_diag *d=rd_get(h);if(!d || !d->command_active)return NULL;
+    if(d->command!=cmd || len!=101 || group!=d->g || cmd[0]!=54 || memcmp(cmd,d->expected,101)){
+        d->cov|=RD_KEY;return NULL;
+    }
+    /* The copied full command must also name this actual resolver input. */
+    uint64_t ino=0;for(unsigned i=1;i<9;i++)ino=(ino<<8)|cmd[i];
+    uint64_t gen=0,epoch=0;
+    for(unsigned i=9;i<17;i++)gen=(gen<<8)|cmd[i];
+    for(unsigned i=45;i<53;i++)epoch=(epoch<<8)|cmd[i];
+    unsigned rowbit=d->selector==1?8:15;
+    uint64_t expected_gen=d->selector==1?d->fg:d->bg;
+    uint64_t expected_epoch=d->selector==1?d->fe:d->be;
+    if((d->selector!=1 && d->selector!=2) || !(d->mask&RD_BIT(rowbit)) ||
+       gen!=expected_gen || epoch!=expected_epoch ||
+       ino!=d->ino || !(d->mask&RD_BIT(0)) || memcmp(cmd+25,d->sid,16) ||
+       cmd[41]!=(uint8_t)(d->sep>>24) || cmd[42]!=(uint8_t)(d->sep>>16) ||
+       cmd[43]!=(uint8_t)(d->sep>>8) || cmd[44]!=(uint8_t)d->sep){d->cov|=RD_KEY;return NULL;}
+    if(d->pc==UINT32_MAX){d->cov|=RD_COUNT;return NULL;}
+    d->pc++;d->mask|=RD_BIT(26);
+    if(d->pc!=1){d->cov|=RD_DUP;return NULL;}
+    return d;
+}
+static void rd_finish(struct resolve_diag *d,int rc,unsigned stage)
+{
+    int saved=errno;
+    if(d->nested){if(rd_suppressed)rd_suppressed--;errno=saved;return;}
+    if(!d->active){errno=saved;return;}
+    if(rd_current!=d || rd_suppressed)d->cov|=RD_STAGE;
+    rd_current=d->previous;
+    d->rc=rc;d->st=(uint8_t)stage;d->mask|=RD_BIT(25)|RD_BIT(27);
+    rd_stamp(d,&d->e,3);
+    if((d->mask&(RD_BIT(2)|RD_BIT(3)))==(RD_BIT(2)|RD_BIT(3)) && d->b>d->e)d->cov|=RD_ORDER;
+    const uint64_t starts[]={d->pf0,d->pa0,d->p0,d->w0};
+    const uint64_t ends[]={d->pf1,d->pa1,d->p1,d->w1};
+    const unsigned bits[]={5,12,19,21};
+    for(unsigned i=0;i<4;i++)if((d->mask&(RD_BIT(bits[i])|RD_BIT(bits[i]+1)))==
+        (RD_BIT(bits[i])|RD_BIT(bits[i]+1)) && (starts[i]>ends[i] ||
+        ((d->mask&RD_BIT(2)) && starts[i]<d->b) || ((d->mask&RD_BIT(3)) && ends[i]>d->e)))d->cov|=RD_ORDER;
+    if((d->mask&(RD_BIT(20)|RD_BIT(21)))==(RD_BIT(20)|RD_BIT(21)) && d->p1>d->w0)d->cov|=RD_ORDER;
+    char sid[33];static const char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<16;i++){sid[2*i]=hex[d->sid[i]>>4];sid[2*i+1]=hex[d->sid[i]&15];}sid[32]=0;
+    efs_telemetry_printf(d->h->telemetry,
+      "RESOLVE-DIAG v=1 pid=%d tid=%d seq=%llu node=%d ino=%llu sid=%s sep=%u b=%llu e=%llu co=%u cw=%llu fg=%llu fe=%llu fo=%u fw=%llu bg=%llu be=%llu bo=%u bw=%llu fx=%u frc=%d fh=%u fb=%u st=%u rc=%d pf0=%llu pf1=%llu pa0=%llu pa1=%llu prc=%d p0=%llu p1=%llu w0=%llu w1=%llu pc=%u q=%u idx=%llu term=%llu mask=%u cov=%u off=%llu len=%llu pub=%llu g=%u tag=%u fs=%u bs=%u\n",
+      d->pid,d->tid,(unsigned long long)d->seq,d->node,(unsigned long long)d->ino,sid,d->sep,
+      (unsigned long long)d->b,(unsigned long long)d->e,d->co,(unsigned long long)d->cw,
+      (unsigned long long)d->fg,(unsigned long long)d->fe,d->fo,(unsigned long long)d->fw,
+      (unsigned long long)d->bg,(unsigned long long)d->be,d->bo,(unsigned long long)d->bw,
+      d->fx,d->frc,d->fh,d->fb,d->st,d->rc,(unsigned long long)d->pf0,(unsigned long long)d->pf1,
+      (unsigned long long)d->pa0,(unsigned long long)d->pa1,d->prc,(unsigned long long)d->p0,
+      (unsigned long long)d->p1,(unsigned long long)d->w0,(unsigned long long)d->w1,d->pc,d->q,
+      (unsigned long long)d->idx,(unsigned long long)d->term,d->mask,d->cov,
+      (unsigned long long)d->off,(unsigned long long)d->len,(unsigned long long)d->pub,d->g,d->tag,d->fs,d->bs);
+    d->active=0;errno=saved;
+}
+#endif
+/* RESOLVE_DIAG_END */
+
+
 static struct efs_raft_host *g_host;
 
 /* A handler entry serves only while the host runs and has not begun to stop; running stays set for the
@@ -6579,6 +6754,10 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
     uint64_t idx = 0, term = 0;
     int rc;
 
+#if EFS_RESOLVE_DIAG
+    struct resolve_diag *rd=rd_enter(h,group,cmd,clen);
+#endif
+
     /* K44/W167: only a serving replica can supply a local apply verdict.
      * A retired replica keeps its old log/ring for durable history, but
      * cannot catch up to a forwarded SALT (or any new command). Use the
@@ -6586,14 +6765,30 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
     if (!host_hosts(h, group)) {
         struct efs_msg_raft_mkfs_reply rep = {0};
         if (host_forward_refused(h, group, hint))
+#if EFS_RESOLVE_DIAG
+        { if(rd){rd->q=3;rd->mask|=RD_BIT(24);} return EFS_ERR_NOT_PRIMARY; }
+#else
             return EFS_ERR_NOT_PRIMARY;
+#endif
+#if EFS_RESOLVE_DIAG
+        if(rd){rd->q=2;rd->mask|=RD_BIT(24);rd_stamp(rd,&rd->p0,19);}
+#endif
         rc = host_remote_cmd(h, group, cmd, clen, &rep, -1);
+#if EFS_RESOLVE_DIAG
+        if(rd)rd_stamp(rd,&rd->p1,20);
+#endif
         if (hint) *hint = rep.leader_hint;
         if (rc == EFS_OK) host_ok_unapplied++;
         if (rc == EFS_OK && idx_out) *idx_out = rep.index;
         return rc;
     }
+#if EFS_RESOLVE_DIAG
+    if(rd){rd->q=1;rd->mask|=RD_BIT(24);rd_stamp(rd,&rd->p0,19);}
+#endif
     rc = host_propose_hinted(h, group, cmd, clen, &idx, &term, hint, 0);
+#if EFS_RESOLVE_DIAG
+    if(rd)rd_stamp(rd,&rd->p1,20);
+#endif
     if (rc != EFS_OK)
         return rc;
     if (idx_out)
@@ -6605,7 +6800,14 @@ static int host_propose_wait_idx_impl(struct efs_raft_host *h, uint8_t group,
      * committed with a partial intent set (the nlink lost-update). A
      * forwarded command never reaches here with a conflict: host_propose's
      * forward branch returns the leader's submit reply rc directly. */
+#if EFS_RESOLVE_DIAG
+    if(rd){rd->idx=idx;rd->term=term;rd->mask|=RD_BIT(23);rd_stamp(rd,&rd->w0,21);}
+    int rd_result=host_wait_verdict(h, group, idx, term, hint);
+    if(rd)rd_stamp(rd,&rd->w1,22);
+    return rd_result;
+#else
     return host_wait_verdict(h, group, idx, term, hint);
+#endif
 }
 
 static int host_propose_wait_idx(struct efs_raft_host *h, uint8_t group,
@@ -14816,6 +15018,9 @@ int server_raft_host_start(struct efsd_server *s)
         return EFS_ERR_INVAL;
     }
 
+#if EFS_RESOLVE_DIAG
+    rd_init(); /* Startup only, before allocation, reporter and g_host publication. */
+#endif
     h = calloc(1, sizeof(*h));
     if (!h)
         return EFS_ERR_NOMEM;
@@ -27203,36 +27408,87 @@ static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,
     const struct efs_opid *owner,int *hint,int *handled)
 {
     *handled=0;
-    if(!owner || !owner->session_epoch)return EFS_OK;
+    if(!owner || !owner->session_epoch)
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,1); return EFS_OK; }
+#else
+    return EFS_OK;
+#endif
     uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(ino));
     pthread_mutex_lock(&h->mu);
     struct efs_raft *r=group_raft(h,group);
     uint32_t voters=r?efs_raft_voters(r):0;
     int hosted=host_hosts(h,group) && r && voters && (voters&(voters-1));
     pthread_mutex_unlock(&h->mu);
-    if(!hosted)return EFS_OK;
+    if(!hosted)
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,2); return EFS_OK; }
+#else
+    return EFS_OK;
+#endif
     uint64_t offset=0,length=0;uint32_t count=1;
     int rc=efs_meta_apply_append_open(h->kv,ino,&offset,&length,&count);
-    if(rc)return rc;
+    if(rc)
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,3); return rc; }
+#else
+    return rc;
+#endif
     if(count!=1 || !length || offset>UINT64_MAX-length || offset+length>published)
-        return EFS_OK;
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,count!=1?4:!length?5:offset>UINT64_MAX-length?6:7); return EFS_OK; }
+#else
+    return EFS_OK;
+#endif
     rc=efs_meta_append_completion_atomic_eligible(h->kv,ino,offset);
-    if(rc!=1)return rc<0?rc:EFS_OK;
+    if(rc!=1)
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,rc<0?9:8); return rc<0?rc:EFS_OK; }
+#else
+    return rc<0?rc:EFS_OK;
+#endif
     uint8_t key[EFS_KV_KEY_MAX],value[48];uint32_t kl=0,vl=sizeof(value);
     rc=efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,row->generation,offset,key,&kl);
     if(!rc)rc=efs_kv_get(h->kv,key,kl,value,&vl);
-    if(rc)return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;
+    if(rc)
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,10); return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc; }
+#else
+    return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;
+#endif
     if(vl!=sizeof(value) || rd64be(value)!=offset)
-        return EFS_ERR_PROTO;
-    if(rd64be(value+8)!=length)return EFS_ERR_BUSY;
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,11); return EFS_ERR_PROTO; }
+#else
+    return EFS_ERR_PROTO;
+#endif
+    if(rd64be(value+8)!=length)
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,12); return EFS_ERR_BUSY; }
+#else
+    return EFS_ERR_BUSY;
+#endif
     if(memcmp(value+16,owner->client_uuid,16) || rd32be(value+32)!=owner->session_epoch)
-        return EFS_OK;
+#if EFS_RESOLVE_DIAG
+    { rd_reason(h,13); return EFS_OK; }
+#else
+    return EFS_OK;
+#endif
     uint8_t cmd[EFS_MD_APPEND_COMPLETE_ATOMIC_LEN]={EFS_MD_CMD_APPEND_COMPLETE_ATOMIC};
     wr64be(cmd+1,ino);wr64be(cmd+9,row->generation);wr64be(cmd+17,offset);
     memcpy(cmd+25,owner->client_uuid,16);wr32be(cmd+41,owner->session_epoch);
     wr64be(cmd+45,row->content_epoch);memcpy(cmd+53,value,sizeof(value));
     *handled=1; /* An ambiguous submit must not enter the catch-up fallback. */
+#if EFS_RESOLVE_DIAG
+    rd_reason(h,14);
+    rd_command(h,group,cmd,sizeof(cmd),published,offset,length);
+#endif
+
     rc=host_propose_wait(h,group,cmd,sizeof(cmd),hint);
+#if EFS_RESOLVE_DIAG
+    rd_command_end(h,cmd);
+#endif
+
     return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
 }
 
@@ -27370,19 +27626,57 @@ static int host_try_single_append_inode(struct efs_raft_host *h,
     int *hint,int *handled)
 {
     *handled=0;
+#if EFS_RESOLVE_DIAG
+    struct resolve_diag *rd=rd_get(h);
+#endif
+
     uint8_t groups[2];host_need_both(groups);
-    for(unsigned i=0;i<2;i++)if(!host_hosts(h,groups[i]))return EFS_OK;
+    for(unsigned i=0;i<2;i++)if(!host_hosts(h,groups[i]))
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd->fx=1; return EFS_OK; }
+#else
+        return EFS_OK;
+#endif
     efs_ino_t ino=size->ino;
+#if EFS_RESOLVE_DIAG
+    if(rd)rd_stamp(rd,&rd->pf0,5);
+#endif
     int rc=host_read_index(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),hint);
-    if(rc!=EFS_OK)return rc;
+#if EFS_RESOLVE_DIAG
+    if(rd)rd_stamp(rd,&rd->pf1,6);
+#endif
+    if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd->fx=2; return rc; }
+#else
+        return rc;
+#endif
     struct efs_meta_row row;
     rc=efs_meta_apply_get_inode(h->kv,ino,&row);
-    if(rc!=EFS_OK)return rc;
+    if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd->fx=3; return rc; }
+#else
+        return rc;
+#endif
+#if EFS_RESOLVE_DIAG
+    if(rd){rd->fg=row.generation;rd->fe=row.content_epoch;rd->mask|=RD_BIT(8);}
+#endif
     uint64_t watermark=0;uint32_t open=0;
     rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
+#if EFS_RESOLVE_DIAG
+    if(rd){if(rc==EFS_OK){rd->fo=open;rd->fw=watermark;rd->mask|=RD_BIT(9);}if(rc!=EFS_OK)rd->fx=4;else if(!watermark || open!=1)rd->fx=5;}
+#endif
     if(rc!=EFS_OK || !watermark || open!=1)return rc;
+#if EFS_RESOLVE_DIAG
+    rc=host_complete_single_append(h,ino,host_size_claim(size,row.content_epoch),
+                                   &row,session,hint,handled);
+    if(rd)rd->fx=*handled?8:rc!=EFS_OK?7:6;
+    return rc;
+#else
     return host_complete_single_append(h,ino,host_size_claim(size,row.content_epoch),
                                         &row,session,hint,handled);
+#endif
 }
 
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
@@ -27397,31 +27691,88 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     int rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
     if(rc==EFS_ERR_NOT_FOUND)return EFS_OK;
     if(rc!=EFS_OK || !watermark)return rc;
+#if EFS_RESOLVE_DIAG
+    struct resolve_diag rd_storage,*rd=NULL;
+    if(rd_on()){rd=&rd_storage;rd_begin(rd,h,ino,session,watermark,open);}
+#endif
+
     /* Cheap count/session are hints only; the fast attempt reloads after proof. */
     if(open==1 && session && session->session_epoch){
+#if EFS_RESOLVE_DIAG
+        if(rd && rd->active){rd->selector=1;rd->mask|=RD_BIT(4);}
+#endif
         int fast_hint=-1,handled=0;
         int fast_rc=host_try_single_append_inode(h,size,session,&fast_hint,&handled);
-        if(handled){host_resolve_why="complete";if(hint)*hint=fast_hint;return fast_rc;}
+#if EFS_RESOLVE_DIAG
+        if(rd && rd->active){rd->frc=fast_rc;rd->fh=(uint8_t)handled;rd->mask|=RD_BIT(7)|RD_BIT(11);if(handled)rd->fx=8;}
+#endif
+        if(handled){host_resolve_why="complete";if(hint)*hint=fast_hint;
+#if EFS_RESOLVE_DIAG
+            if(rd)rd_finish(rd,fast_rc,1);
+#endif
+            return fast_rc;
+        }
     }
     host_resolve_why="authority";
+#if EFS_RESOLVE_DIAG
+    if(rd && rd->active){rd->fb|=1;rd_stamp(rd,&rd->pa0,12);}
+#endif
     rc=host_append_authority(h,hint);
-    if(rc!=EFS_OK)return rc;
+#if EFS_RESOLVE_DIAG
+    if(rd && rd->active){rd_stamp(rd,&rd->pa1,13);rd->prc=rc;rd->mask|=RD_BIT(14);}
+#endif
+
+    if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd_finish(rd,rc,2); return rc; }
+#else
+    return rc;
+#endif
     struct efs_meta_row row;
     host_resolve_why="inode";
     rc=efs_meta_apply_get_inode(h->kv,ino,&row);
-    if(rc!=EFS_OK)return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;
+    if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { int rd_result=rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;if(rd)rd_finish(rd,rd_result,3); return rd_result; }
+#else
+    return rc==EFS_ERR_NOT_FOUND?EFS_ERR_BUSY:rc;
+#endif
+#if EFS_RESOLVE_DIAG
+    if(rd && rd->active){rd->bg=row.generation;rd->be=row.content_epoch;rd->mask|=RD_BIT(15);}
+#endif
     uint64_t sz=host_size_claim(size,row.content_epoch); /* the epoch the completion names */
     host_resolve_why="state";
     rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
-    if(rc!=EFS_OK)return rc;
+    if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd_finish(rd,rc,4); return rc; }
+#else
+    return rc;
+#endif
+#if EFS_RESOLVE_DIAG
+    if(rd && rd->active){rd->bo=open;rd->bw=watermark;rd->mask|=RD_BIT(16);}
+#endif
     if(open) {
         if(open==1) {
+#if EFS_RESOLVE_DIAG
+            if(rd && rd->active){rd->selector=2;rd->fb|=2;}
+#endif
             int handled=0;
             host_resolve_why="complete";
             rc=host_complete_single_append(h,ino,sz,&row,session,hint,&handled);
-            if(rc || handled)return rc;
+            if(rc || handled)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd_finish(rd,rc,5); return rc; }
+#else
+    return rc;
+#endif
         }
-        if(open>EFS_META_APPEND_CATCHUP_MAX)return EFS_ERR_OVERFLOW;
+        if(open>EFS_META_APPEND_CATCHUP_MAX)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd_finish(rd,EFS_ERR_OVERFLOW,6); return EFS_ERR_OVERFLOW; }
+#else
+    return EFS_ERR_OVERFLOW;
+#endif
         /* K194: a catch-up completes the requester's rows only, so for a requester with none it is an entry that
          * changes nothing and can still answer BUSY. The read follows host_append_authority's read index, which
          * covers every grant this requester was answered. It skips on a definite "none" only. */
@@ -27433,27 +27784,54 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
             memcpy(cmd+38,session->client_uuid,EFS_OPID_UUID_LEN);
             wr32be(cmd+54,session->session_epoch);
             host_resolve_why="catchup";
+#if EFS_RESOLVE_DIAG
+            if(rd && rd->active)rd->fb|=4;
+#endif
+
             rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),
                                  cmd,sizeof(cmd),hint);
-            if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+            if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { int rd_result=rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;if(rd)rd_finish(rd,rd_result,7); return rd_result; }
+#else
+    return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+#endif
         }
     }
     /* A partial REPORT leaves the remaining reservation barriers intact.
      * A crash/lost reply after completion retries only barrier retirement. */
     host_resolve_why="state";
     rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
-    if(rc!=EFS_OK)return rc;
-    if(open || !watermark)return EFS_OK;
+    if(rc!=EFS_OK)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd_finish(rd,rc,8); return rc; }
+#else
+    return rc;
+#endif
+    if(open || !watermark)
+#if EFS_RESOLVE_DIAG
+    { if(rd)rd_finish(rd,EFS_OK,9); return EFS_OK; }
+#else
+    return EFS_OK;
+#endif
     for(int again=0;;again++) {
         struct efs_txid tx;fill_txid(h,&tx);
         struct host_append_reserve_ctx batch={.base={h,hint},.leading=2,.retire=1};
         host_resolve_why="retire";
+#if EFS_RESOLVE_DIAG
+        if(rd && rd->active)rd->fb|=8;
+#endif
+
         rc=efs_meta_retire_append_barriers(h->kv,ino,session,&tx,&host_append_reserve_ops,&batch);
         /* K148: a BUSY from the intents of a transaction whose issuer is gone
          * is resolved here once, not by the age-gated scan. */
         if((rc!=EFS_ERR_BUSY && rc!=EFS_ERR_STALE) || again ||
            !host_recover_dead_issuers(h,efs_kv_inode_shard(ino),UINT64_MAX))
-            return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+#if EFS_RESOLVE_DIAG
+    { int rd_result=rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;if(rd)rd_finish(rd,rd_result,10); return rd_result; }
+#else
+    return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
+#endif
     }
 }
 
