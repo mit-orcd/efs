@@ -360,7 +360,7 @@ int main(void){
  flush_of(f,A);assert(held(f,A)==0);
  /* B2: a fenced session's release is done: the members dropped its records at the fence. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_FENCED;SETFC(1000000);flush_of(f,A);
- assert(!g_plock_nowed && held(f,A)==0 && "a release answered FENCED stayed owed");SETFC(0);
+ assert(!g_plock_nowed && !efs_client_ino_has_plock(f) && "a release answered FENCED stayed owed");SETFC(0);
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(1);flush_of(f,A);fail_rc=EFS_ERR_FENCED;SETFC(1000000);
  assert(efs_fuse_plock_owed_pass()==EFS_OK && !g_plock_nowed && "an owed release answered FENCED was sent again");SETFC(0);
  /* No cap: 300 owed releases (the old list held 256), all sent again; and no memory to owe one is EIO at close(). */
