@@ -16,7 +16,7 @@ stopped  Evidence, not a gate row. All three members are SIGSTOPped; one mount h
          that is SIGKILLed in a write(), one earlier write() of it returned on the silent cluster (its exit has bytes to
          flush); on a second mount, with nothing in their way, fsync() and close(). Asserted: the errnos (EIO; EAGAIN
          for O_NONBLOCK); that each failing call ends 28 to 34 s after the last progress (the failing write() itself,
-         not the loop of them); and, once the members are back and one fsync() succeeded, that a third mount reads
+         not the loop of them); and, once the members are back and one fsync() succeeded, that the second mount reads
          every piece whose write() returned and nothing of the one that failed (D53).
 slowroom Evidence. The 32 MiB cache, every fragment PUT answered after 8 s: blocking write()s wait for room behind
          uploads that progress, one of them for more than 30 s, and all succeed. With the cap: -1 EAGAIN at 30 s.

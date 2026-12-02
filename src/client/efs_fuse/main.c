@@ -151,7 +151,8 @@ static void ll_setattr(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
                        int to_set, struct fuse_file_info *fi)
 {
     if (!efs_stop_mutation_enter()) {
-        fuse_reply_err(req, EBUSY);
+        /* a stopping client refuses new mutations: ftruncate(), chmod() and utimensat() have EIO, not EBUSY */
+        fuse_reply_err(req, EIO);
         return;
     }
     ll_setattr_run(req, ino, attr, to_set, fi);
@@ -270,9 +271,10 @@ static void ll_write_buf(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *buf
 static void ll_flush(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     if (!efs_stop_mutation_enter()) {
-        /* a stopping client refuses new mutations; write() and close() have no EBUSY, and ENOTCONN is a
-         * socket error, not listed for a regular file: EIO */
-        fuse_reply_err(req, EIO);
+        /* A stopping client refuses new mutations. A descriptor opened read-only has nothing to flush: close()
+         * returns 0. A writable one may hold bytes this refusal leaves unstored: EIO (close() has no EBUSY;
+         * ENOTCONN is a socket error, not listed for a regular file). */
+        fuse_reply_err(req, fi && (fi->flags & O_ACCMODE) == O_RDONLY ? 0 : EIO);
         return;
     }
     ll_flush_run(req, ino, fi);
@@ -284,7 +286,8 @@ static void ll_fsync(fuse_req_t req, fuse_ino_t ino, int datasync,
 {
     EFS_METRIC_SCOPE(EM_FUSE_FSYNC);
     if (!efs_stop_mutation_enter()) {
-        fuse_reply_err(req, EBUSY);
+        /* a stopping client refuses new mutations: fsync() has no EBUSY; EIO is its answer for data that is not stored */
+        fuse_reply_err(req, EIO);
         return;
     }
     ll_fsync_run(req, ino, datasync, fi);
@@ -295,7 +298,8 @@ static void ll_fallocate(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
                          off_t length, struct fuse_file_info *fi)
 {
     if (!efs_stop_mutation_enter()) {
-        fuse_reply_err(req, EBUSY);
+        /* a stopping client refuses new mutations: posix_fallocate() has no EBUSY; EIO */
+        fuse_reply_err(req, EIO);
         return;
     }
     ll_fallocate_run(req, ino, mode, offset, length, fi);

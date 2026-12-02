@@ -124,6 +124,9 @@ EFS_GATE_APPEND_ONLY=1 EFS_GATE_SOURCE_ROOT=/path/to/base-6c96 python3 tests/tes
 EFS_GATE_APPEND_ONLY=1 python3 tests/test_write_gate_refusal.py
 ```
 
+(Dec 1: `EFS_GATE_APPEND_ONLY` and the append legs were removed with the dead append branches of the two stores
+(K171 section 56). Run the method with the test of devel `fde2d658a`: `git show fde2d658a:tests/test_write_gate_refusal.py`.)
+
 Compare the two outputs. This is scope isolation, not append correctness
 qualification. The separate reservation-tail bug remains OPEN and needs its
 own ownership/protocol work and live tests. Generic inner partial-failure

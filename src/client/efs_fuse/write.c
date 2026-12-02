@@ -520,16 +520,21 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
  * D53: the bytes written() counts are in the cache and stay there whatever the sync does (they
  * overlap earlier unsynced writes and published chunks cannot be taken back), so a failed sync
  * does not turn the count into an error: that would leave stored bytes behind an error return.
- * The count is returned and the sync error is left to the next fsync() or close(), which retries
- * the publication and reports EIO if it still fails (POSIX leaves the file's state unspecified
- * after EIO; the count is the one answer that is true). An O_SYNC return therefore proves
- * durability only when the sync did not fail; the failure is logged. */
+ * The count is returned and the error is left to the next fsync() or close() on this descriptor:
+ * the sync's read of the descriptor's one-time error (efs_file_sync_error advances its cursor) is
+ * taken back, so that call returns EIO once, and its retry of the publication may report its own.
+ * POSIX leaves the file's state unspecified after EIO; the count is the one answer that is true.
+ * An O_SYNC return therefore proves durability only when the sync did not fail; it is logged. */
 static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
 {
     if (written <= 0 || !fi || !(fi->flags & (O_SYNC | O_DSYNC)))
         return written;
     int datasync = (fi->flags & O_SYNC) != O_SYNC;
+    struct efs_file_handle *h = efs_file_handle(fi);
+    uint64_t mark = h ? efs_wb_description_cursor(h->errors) : 0;
     int rc = fuse_fsync_run(0, datasync, fi, "o_sync");
+    if (rc && h)
+        efs_wb_description_rearm(h->errors, mark);
     if (rc || efs_dcache_trace_on())
         fprintf(stderr, "sync-write ino=%llu bytes=%d datasync=%d rc=%d%s\n",
                 (unsigned long long)efs_file_ino(fi, 0), written, datasync, rc,
