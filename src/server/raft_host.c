@@ -7775,7 +7775,8 @@ static int pack_utimens_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
     wr64be(out + 37, u->atime);
     wr64be(out + 45, u->mtime_gen);
     /* +53: lane_bits (W25). Nonzero only on the copy proposed to the
-     * other group, whose KV has no inode row. +61 is terminal refusal; +65..72 zero. */
+     * other group, whose KV has no inode row. +61 is terminal refusal; +65..72
+     * name the metadata barrier on the inode group and are zero for a lane copy. */
     memset(out + 53, 0, EFS_OPID_UUID_LEN + 4);
     wr64be(out + 53, u->lane_bits);
     wr32be(out+61,(uint32_t)u->refusal);
