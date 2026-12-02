@@ -3417,8 +3417,14 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         shard = rd32be(cmd + 22);
         rc = efs_session_establish(h->kv, shard, uuid, epoch);
         break;
+    case EFS_MD_SESS_ATTEST_TERMINATED:
+        if (clen != EFS_MD_SESS_ATTEST_LEN)
+            return EFS_ERR_UNSUPPORTED;
+        return efs_session_attest_terminated(h->kv, uuid, rd32be(cmd + 18));
     case EFS_MD_SESS_BEGIN:
         rc = efs_session_begin_fence(h->kv, uuid);
+        if (rc == EFS_ERR_OVERFLOW)
+            return rc;
         break;
     case EFS_MD_SESS_FENCE_LOC: {
         if (clen != EFS_MD_SESS_FENCE_LOC_LEN)
@@ -4233,6 +4239,12 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
          cmd[1] == EFS_MD_SESS_LEASE_CLOSE) &&
         rc != EFS_ERR_IO && rc != EFS_ERR_NOMEM)
         ret = EFS_OK;
+    if (clen >= HOST_SESS_HDR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+        cmd[1] == EFS_MD_SESS_BEGIN && rc == EFS_ERR_OVERFLOW)
+        ret = EFS_OK; /* exhausted UUID cannot wrap to a previously attested epoch */
+    if (clen == EFS_MD_SESS_ATTEST_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+        cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED && rc == EFS_ERR_NOT_FOUND)
+        ret = EFS_OK; /* absent FINISH receipt rejects the attestation; advance Raft */
     /* Infrastructure failures are never replicated business verdicts. This
      * applies to every command, including failures of reads before any KV
      * write can poison the apply scope. One rule avoids a second command
@@ -5023,6 +5035,10 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
     if (!cmd || !clen)
         return EFS_ERR_UNSUPPORTED;
     if (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen))
+        return EFS_ERR_UNSUPPORTED;
+    if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED &&
+        (clen != EFS_MD_SESS_ATTEST_LEN || !rd32be(cmd + 18) ||
+         group != efs_raft_shard_group(efs_kv_session_shard(cmd + 2))))
         return EFS_ERR_UNSUPPORTED;
     if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {
         /* UNSUPPORTED, not PROTO: host_apply records PROTO as applied, without a receipt. */
@@ -6344,6 +6360,9 @@ static int host_tag_bad(uint8_t group, const uint8_t *cmd, uint32_t clen)
     struct efs_txn_prepare_cmd prep;
     int foreign;
 
+    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED)
+        return clen != EFS_MD_SESS_ATTEST_LEN || !rd32be(cmd + 18) ||
+               group != efs_raft_shard_group(efs_kv_session_shard(cmd + 2));
     return clen && (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen) ||
                     (cmd[0] == EFS_MD_CMD_PREPARE && efs_txn_prepare_decode(cmd, clen, &prep) != EFS_OK) ||
                     (cmd[0] == EFS_MD_CMD_TXN_BATCH &&
@@ -17428,6 +17447,26 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         out->rc=host_session_append_step(h,cmd,clen,group,&hint,&out->salt);
         out->leader_hint=hint;return;
+    }
+    if (clen && cmd[0] == EFS_MD_REQ_SESSION_TERMINATED) {
+        if (clen != 1 + EFS_OPID_UUID_LEN + 4 ||
+            group != efs_raft_shard_group(efs_kv_session_shard(cmd + 1)) ||
+            !rd32be(cmd + 1 + EFS_OPID_UUID_LEN)) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        if (!host_hosts(h, group)) {
+            rc = host_remote_cmd(h, group, cmd, clen, out, -1);
+            if (rc != EFS_OK)
+                out->rc = rc;
+            return;
+        }
+        rc = host_read_index(h, group, &hint);
+        if (rc == EFS_OK)
+            rc = efs_session_terminated(h->kv, cmd + 1, rd32be(cmd + 1 + EFS_OPID_UUID_LEN));
+        out->rc = rc;
+        out->leader_hint = hint;
+        return;
     }
     if(clen && cmd[0]==EFS_MD_REQ_SESSION_CLEANUP_PROBE) {
         struct efs_opid probe;

@@ -288,6 +288,8 @@ int efs_session_begin_fence(struct efs_kv *kv,
         return EFS_OK;
     if (r.state != EFS_SESSION_ACTIVE)
         return EFS_ERR_INVAL;
+    if (r.epoch == UINT32_MAX)
+        return EFS_ERR_OVERFLOW;
     r.epoch++;
     r.state = EFS_SESSION_FENCING;
     memset(r.acked, 0, sizeof(r.acked));
@@ -344,6 +346,55 @@ int efs_session_ack_fence_word(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UU
     return changed ? store_rec(kv, uuid, &r) : EFS_OK;
 }
 
+/* A receipt for the epoch that actually passed FINISH. CREATE can seed a
+ * session at an arbitrary epoch, so ACTIVE at a higher epoch alone cannot
+ * prove that a particular incarnation ever passed a fencing barrier. */
+enum session_end_state { SESSION_FENCE_COMPLETE = 1, SESSION_TERMINATED = 2 };
+
+static int session_end_key(const uint8_t *uuid, uint32_t epoch, uint8_t *key, uint32_t *len)
+{
+    if (!uuid || !epoch)
+        return EFS_ERR_INVAL;
+    int rc = efs_kv_key_opid(efs_kv_session_shard(uuid), uuid, epoch, key, len);
+    if (rc == EFS_OK)
+        key[2] = EFS_KV_KIND_SESSION_END;
+    return rc;
+}
+
+static int session_end_record(struct efs_kv *kv, const uint8_t *uuid, uint32_t epoch,
+                              int attest)
+{
+    uint8_t key[EFS_KV_KEY_MAX], value[2];
+    uint32_t len, size = sizeof(value);
+    if (!kv)
+        return EFS_ERR_INVAL;
+    int rc = session_end_key(uuid, epoch, key, &len);
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, key, len, value, &size);
+    if (rc != EFS_OK)
+        return rc;
+    if (size != 1 || (value[0] != SESSION_FENCE_COMPLETE && value[0] != SESSION_TERMINATED))
+        return EFS_ERR_PROTO;
+    if (value[0] == SESSION_TERMINATED)
+        return EFS_OK;
+    if (!attest)
+        return EFS_ERR_BUSY;
+    value[0] = SESSION_TERMINATED;
+    return efs_kv_put(kv, key, len, value, 1);
+}
+
+int efs_session_attest_terminated(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                                  uint32_t old_epoch)
+{
+    return session_end_record(kv, uuid, old_epoch, 1);
+}
+
+int efs_session_terminated(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                           uint32_t old_epoch)
+{
+    return session_end_record(kv, uuid, old_epoch, 0);
+}
+
 static int finish_fence(struct efs_kv *kv,
                          const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t expected_epoch)
 {
@@ -367,7 +418,20 @@ static int finish_fence(struct efs_kv *kv,
     old_epoch = r.epoch > 0 ? r.epoch - 1 : 0;
     r.state = EFS_SESSION_ACTIVE;
     memset(r.acked, 0, sizeof(r.acked));
-    rc = store_rec(kv, uuid, &r);
+    uint8_t owner_key[EFS_KV_KEY_MAX], ended_key[EFS_KV_KEY_MAX], packed[EFS_SESSION_VAL];
+    uint32_t owner_len, ended_len;
+    uint8_t complete = SESSION_FENCE_COMPLETE;
+    rc = sess_key(uuid, owner_key, &owner_len);
+    if (rc == EFS_OK)
+        rc = session_end_key(uuid, old_epoch, ended_key, &ended_len);
+    if (rc != EFS_OK)
+        return rc;
+    pack_rec(packed, &r);
+    struct efs_kv_item finish[] = {
+        {EFS_KV_PUT, owner_key, owner_len, packed, sizeof(packed)},
+        {EFS_KV_PUT, ended_key, ended_len, &complete, sizeof(complete)}
+    };
+    rc = efs_kv_batch(kv, finish, 2);
     if (rc != EFS_OK)
         return rc;
     /* Fenced epoch's dedup window is dropped wholesale (I16 / §7.5). */

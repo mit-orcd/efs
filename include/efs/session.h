@@ -87,6 +87,12 @@ int efs_session_register(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN
  * group. Rechecks ACTIVE/epoch and atomically records touched bit plus floor. */
 int efs_session_register_establish(struct efs_kv *kv,
     const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,uint32_t shard);
+/* K236: exact-incarnation proof. A plain session FINISH or a local rejection
+ * floor alone never permits reclamation of a paused mount's delegation. */
+int efs_session_attest_terminated(struct efs_kv *, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                                  uint32_t old_epoch);
+int efs_session_terminated(struct efs_kv *, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                           uint32_t old_epoch);
 int efs_session_begin_fence(struct efs_kv *kv,
                             const uint8_t uuid[EFS_OPID_UUID_LEN]);
 int efs_session_ack_fence(struct efs_kv *kv,

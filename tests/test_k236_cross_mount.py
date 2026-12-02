@@ -168,7 +168,7 @@ def recovery(cluster, a, b):
         assert os.write(a_fd, stable) == PART
         os.fsync(a_fd)
         assert os.pwrite(a_fd, b'P' * PART, 0) == PART
-        match = re.search(r'session uuid=([0-9a-f]{32})', a.text())
+        match = re.search(r'session uuid=([0-9a-f]{32}) epoch=([0-9]+)', a.text())
         assert match, 'missing mount session identity'
         constants = (k.root / 'include/efs/common.h').read_text()
         budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
@@ -206,6 +206,9 @@ def recovery(cluster, a, b):
         refused('terminated before fence')
         subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'fence', match[1]],
                        env=cluster.env, check=True, timeout=120)
+        refused('fenced without termination attestation')
+        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'attest-terminated', match[1], match[2]],
+                       env=cluster.env, check=True, timeout=120)
         peer = opened(stack, b.path / path, os.O_RDWR)
         verify(peer, stable)
         assert os.pwrite(peer, b'B' * PART, 0) == PART
@@ -216,7 +219,7 @@ def recovery(cluster, a, b):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--members', type=int, choices=(3, 6), default=3)
-    parser.add_argument('--recovery', action='store_true', help='exercise two real no-progress waits and operator recovery')
+    parser.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     count = args.members
     if not k.fuse_ok():

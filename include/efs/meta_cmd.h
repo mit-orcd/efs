@@ -87,6 +87,7 @@
  * admission and fresh views as the two cleanup phases, reply salt = the
  * masked shards that still owe lease/lock or append cleanup for epoch; a
  * shard left out is proven empty for both phases. */
+#define EFS_MD_REQ_SESSION_TERMINATED 106 /* ReadIndex on session authority: uuid[16], old epoch (BE32) */
 #define EFS_MD_REQ_SESSION_CLEANUP_PROBE 94
 #define EFS_MD_SESSION_CLEANUP_PROBE_LEN 33u
 #define EFS_MD_REQ_CLOSE_APPEND_NEXT 37 /* RPC only: [ino:8][identity:36] */
@@ -220,6 +221,8 @@
 #define EFS_MD_SESS_REGISTER    2
 /* sub=0 is a host ReadIndex GET (not a log command; 10.5c-35a). */
 #define EFS_MD_SESS_BEGIN       3
+#define EFS_MD_SESS_ATTEST_LEN 22u
+#define EFS_MD_SESS_ATTEST_TERMINATED 22 /* tag, sub, uuid[16], old epoch (BE32) */
 /* FENCE_LOC [tag,sub,uuid:16,epoch:4,word:4,mask:8] fences shard
  * word*64+b for every set bit b; every such shard is in the command's Raft
  * group. ACK [tag,sub,uuid:16,epoch:4,word:4,mask:8] acknowledges those shards on

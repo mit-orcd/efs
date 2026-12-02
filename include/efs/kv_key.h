@@ -74,6 +74,7 @@
 /* K218: the pending receipts of one op-id window, [txid:16][seq:8][ack:8] per pending reduce record, written in that
  * record's batch (src/meta/txn.c). 61 to 64 are left to the unmerged recovery branch. */
 #define EFS_KV_KIND_OPID_PENDING 65
+#define EFS_KV_KIND_SESSION_END 66 /* session shard/UUID/old epoch: completed fence, then operator attestation */
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */
 #define EFS_KV_KIND_LANE_AUTHORITY 25 /* FileID/lane: D25 admission stamp + geometry */
 #define EFS_KV_KIND_CONTENT_FENCE 24 /* FileID + authority: durable D25 history */
