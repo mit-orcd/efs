@@ -135,7 +135,7 @@ Historical October 22 legend (retained):
 | K9 | W87 buffered concurrent append loses records under load | data correctness | CLOSED | unstated | [K009](k/K009.md) |
 | K10 | W121 a fork racing another thread's FUSE direct-I/O read can leave stale bytes in the caller's buffe | data correctness | DECIDED | unstated | [K010](k/K010.md) |
 | K11 | Span committed but fragment PUTs never landed (W55) | data correctness | VERIFY | unstated | [K011](k/K011.md) |
-| K12 | O_EXCL create answered EEXIST | correctness | VERIFY | unstated | [K012](k/K012.md) |
+| K12 | O_EXCL create answered EEXIST | correctness | OPEN | yes | [K012](k/K012.md) |
 | K13 | Folded span retry resurrects after history eviction (W88, W86) | publication correctness | VERIFY | unstated | [K013](k/K013.md) |
 | K14 | Multi-chunk publication is not atomic (torn reads, W77) | integration gap | VERIFY | unstated | [K014](k/K014.md) |
 | K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | VERIFY | yes | [K015](k/K015.md) |
@@ -349,7 +349,7 @@ Historical October 22 legend (retained):
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFY | no | [K223](k/K223.md) |
 | K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFY | yes | [K224](k/K224.md) |
 | K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | VERIFY | yes | [K225](k/K225.md) |
-| K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | OPEN | yes | [K226](k/K226.md) |
+| K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | VERIFY | yes | [K226](k/K226.md) |
 | K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | VERIFY | yes | [K227](k/K227.md) |
 | K228 | open() returns EBUSY after 30 s on a mount where a process waits in fcntl(F_SETLKW) for a lock held on another mount | client, advisory record locks: a waiting lock request holds up an open of the same file on that mount | VERIFY | yes | [K228](k/K228.md) |
 | K229 | After a damaged reclaim journal is rebuilt, the space of plainly created and deleted files is never given back; a stop inside the rebuild leaves renamed and hard-linked deleted files too | server, store: reclaim journal rebuild not resumed at the next start (space; found by a store-level harness) | OPEN | no | [K229](k/K229.md) |
@@ -360,8 +360,9 @@ Historical October 22 legend (retained):
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFY | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | OPEN | yes | [K235](k/K235.md) |
 | K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
+| K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | OPEN | yes | [K237](k/K237.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 109 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (236 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 109 VERIFY / 6 CLOSED / 6 DECIDED / 16 OPEN (237 rows).
 <!-- K-REGISTER:END -->
 
 
