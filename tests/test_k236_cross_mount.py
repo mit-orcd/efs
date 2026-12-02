@@ -364,6 +364,9 @@ def worker_pressure(cluster):
             for name, ino in items:
                 waits.append(pool.submit(os.stat, peer.path/name))
                 peer.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=4 barrier=1')
+            # Both exact-file PAUSING messages have appeared. A first waiter
+            # that already exhausted its budget would leave a worker free.
+            assert all(w.running() for w in waits), "both stat syscalls must still be pending"
             healthy_read = pool.submit(os.pread, healthy, 1, 0)
             result = healthy_read.result(timeout=8)
             assert result == b'H' and all(not w.done() for w in waits)
