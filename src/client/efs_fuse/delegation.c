@@ -252,6 +252,14 @@ static int election_in_progress(int rc)
            rc == EFS_ERR_NET || rc == EFS_ERR_BUSY;
 }
 
+/* A PAUSED barrier with grant zero has no cache owner. Its mutation is
+ * guarded at commit, while peers can continue ordinary write-through I/O.
+ * A nonzero grant still names an owner quiesced through that operation. */
+static int uncached_view(const struct efs_delegation_view *v)
+{
+    return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
+}
+
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
                    int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen)
 {
@@ -283,7 +291,7 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         set_mode(f, 1, 0, 1);
         return EFS_OK;
     }
-    if (v.phase == EFS_DELEG_SHARED || (closing && !v.owner)) {
+    if (uncached_view(&v) || (closing && !v.owner)) {
         set_mode(f, 0, 0, 0);
         if (!opening)
             return EFS_OK;
@@ -304,7 +312,7 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         struct efs_delegation_view after;
         rc = efs_client_delegation_view(f->ino, f->gen, id, &after);
         if (rc == EFS_OK)
-            *waiting = after.phase != EFS_DELEG_SHARED;
+            *waiting = !uncached_view(&after);
         return rc;
     }
     set_mode(f, 0, v.owner, v.owner);
@@ -634,7 +642,7 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
      * no overlapping cache grant. Validate after the metadata RPC.
      * Mutations always hold a barrier through their commit. */
     if (reading && b->allow_shared_observation && !b->cleanup->issued &&
-        v.phase == EFS_DELEG_SHARED) {
+        uncached_view(&v)) {
         b->shared_revision = v.revision;
         b->observing_shared = 1;
         return rc;
@@ -979,7 +987,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
         int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
         if (rc != EFS_OK)
             return rc;
-        return v.phase == EFS_DELEG_SHARED && v.revision == b->shared_revision ?
+        return uncached_view(&v) && v.revision == b->shared_revision ?
             EFS_OK : EFS_ERR_STALE;
     }
     int rc = c->issued ? cancel_barrier(c) : EFS_OK;

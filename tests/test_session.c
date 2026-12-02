@@ -2012,6 +2012,31 @@ static void test_delegation(void)
     CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "observation ends");
     CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_RECALL &&
           s.grant == 1 && !s.has_quota_attrs, "new observer cannot reuse expired snapshot");
+    efs_ino_t idle;
+    CHECK(!efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG|0600, "idle", &idle), "idle file");
+    uint32_t idle_shard = efs_kv_inode_shard(idle);
+    uint8_t idle_group = efs_raft_shard_group(idle_shard);
+    CHECK(!efs_session_establish(kv, idle_shard, a.client_uuid, 1), "A metadata session");
+    CHECK(!efs_session_establish(kv, idle_shard, b.client_uuid, 1), "B write-through session");
+    CHECK(!delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_BEGIN, 0, 0), "ownerless truncate");
+    CHECK(!efs_lease_open(kv, idle, 1, b.client_uuid, 1), "B opens while truncate waits");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_ACCESS, 1, 0), "B shared ACCESS");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_PAUSED && !s.grant &&
+          !s.owner.session_epoch && s.barrier.seq == a.seq, "A's barrier persists without a cache holder");
+    CHECK(!efs_delegation_publish_group(kv, idle_group, idle, 1, &b, 0) &&
+          !efs_delegation_publish_group(peer, idle_group ^ 2u, idle, 1, &b, 0), "write-through on both groups");
+    CHECK(!efs_delegation_metadata(kv, idle, 1, &a, a.seq, NULL) &&
+          efs_delegation_metadata(kv, idle, 1, &b, a.seq, NULL) == EFS_ERR_STALE,
+          "only A can commit under its barrier");
+    CHECK(delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, 1, 0) == EFS_ERR_STALE,
+          "no cache grant while A's truncate waits");
+    CHECK(!delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_END, 1, 0), "truncate completes");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_OFFER && s.grant == 2 &&
+          !memcmp(s.owner.client_uuid, b.client_uuid, sizeof(b.client_uuid)), "offer only current sole mount");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, 2, 0), "sole mount acknowledges");
+    CHECK(efs_delegation_publish_group(kv, idle_group, idle, 1, &b, 0) == EFS_ERR_DELEGATION &&
+          efs_delegation_publish_group(peer, idle_group ^ 2u, idle, 1, &b, 0) == EFS_ERR_DELEGATION,
+          "shared publication cannot revive after regrant");
     efs_kv_mem_free(peer);
     efs_kv_mem_free(kv);
 }

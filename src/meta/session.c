@@ -1354,7 +1354,7 @@ static int remaining_lease_cb(void *ctx, const uint8_t *key, uint32_t len,
     struct remaining_lease *r = ctx;
     if (len != 39)
         return EFS_ERR_PROTO;
-    if (!memcmp(key, r->closing, len) || !any_cb(NULL, key, len, value, n))
+    if ((r->closing && !memcmp(key, r->closing, len)) || !any_cb(NULL, key, len, value, n))
         return 0;
     if (++r->count > 1)
         return 1;
@@ -1364,6 +1364,21 @@ static int remaining_lease_cb(void *ctx, const uint8_t *key, uint32_t len,
         r->holder.seq = 1;
     }
     return 0;
+}
+
+int efs_lease_sole(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const uint8_t *closing_key,
+                   struct efs_opid *holder)
+{
+    uint8_t prefix[EFS_KV_KEY_MAX];
+    uint32_t len;
+    struct remaining_lease scan = {.closing=closing_key};
+    int rc = efs_kv_key_lease_prefix(efs_kv_inode_shard(ino), ino, gen, prefix, &len);
+    if (rc == EFS_OK)
+        rc = efs_kv_scan_prefix(kv, prefix, len, remaining_lease_cb, &scan);
+    if (rc < 0)
+        return rc;
+    *holder = scan.count == 1 ? scan.holder : (struct efs_opid){0};
+    return EFS_OK;
 }
 
 static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
@@ -1474,12 +1489,12 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     }
     struct efs_delegation_offer offer;
     if (verdict == EFS_OK && (flags & EFS_LEASE_EDGE_CLOSE) && !lease.flags) {
-        struct remaining_lease remaining = {.closing=lkey};
-        rc = efs_kv_scan_prefix(kv, lkey, 19, remaining_lease_cb, &remaining);
-        if (rc < 0)
+        struct efs_opid remaining;
+        rc = efs_lease_sole(kv, ino, gen, lkey, &remaining);
+        if (rc != EFS_OK)
             return rc;
-        if (remaining.count == 1 && remaining.holder.session_epoch) {
-            rc = efs_delegation_offer(kv, ino, gen, &remaining.holder, &offer, items, &count);
+        if (remaining.session_epoch) {
+            rc = efs_delegation_offer(kv, ino, gen, &remaining, &offer, items, &count);
             if (rc != EFS_OK)
                 return rc;
         }

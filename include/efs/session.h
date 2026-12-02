@@ -237,6 +237,10 @@ int efs_lease_hold_apply(struct efs_kv *, efs_ino_t, uint64_t generation,
                          unsigned open, const struct efs_opid_req *);
 
 /* 1 = at least one lease, 0 = none, negative = error. */
+/* Zero owner if no unique normal holder. The optional closing key names
+ * an edge being removed in the same apply batch. */
+int efs_lease_sole(struct efs_kv *, efs_ino_t, uint64_t, const uint8_t *closing_key,
+                   struct efs_opid *holder);
 int efs_lease_membership(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *, int *foreign);
 int efs_lease_any(struct efs_kv *kv, efs_ino_t ino, uint64_t gen);
 int efs_lease_drop_session(struct efs_kv *kv, uint32_t shard,

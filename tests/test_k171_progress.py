@@ -2933,7 +2933,8 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
         if (scenario == 1)
             return EFS_ERR_NOT_PRIMARY;
     }
-    *v = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=++revision};
+    *v = (struct efs_delegation_view){.phase=scenario >= 3 ? EFS_DELEG_PAUSED : EFS_DELEG_SHARED,
+                                      .grant=scenario == 4 ? 77 : 0, .revision=++revision};
     return EFS_OK;
 }
 static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
@@ -2953,15 +2954,19 @@ int main(void)
 {
     struct efs_file_delegation f = {.ino=4097, .gen=3, .transition=PTHREAD_MUTEX_INITIALIZER};
     efs_cv_init(&f.changed);
-    for (scenario = 0; scenario < 3; ++scenario) {
+    for (scenario = 0; scenario < 5; ++scenario) {
         now = 100000;
         views = applies = after_access = 0;
         int rc = reconcile(&f, 1, 0);
         if (scenario < 2) {
             assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS);
             assert(applies > 1 && views >= applies && !f.exclusive);
-        } else {
+        } else if (scenario == 2) {
             assert(rc == EFS_OK && applies == 2 && !f.exclusive);
+        } else if (scenario == 3) {
+            assert(rc == EFS_OK && applies == 1 && views == 2 && !f.exclusive);
+        } else {
+            assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS && !applies);
         }
     }
     pthread_mutex_destroy(&f.transition);
