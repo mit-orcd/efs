@@ -29085,6 +29085,7 @@ struct host_pub_unit {
     uint32_t ci0, n;
     uint64_t far; /* K190: its furthest record, chunk << 32 | the bytes of it the writer wrote (UINT32_MAX: unknown) */
     uint8_t owed; /* K190: the file's size record carries an append end (K194), which far does not reach */
+    uint8_t keep; /* K190 D: a plain record of a file's set past its old size: it stays a unit, not a batch command */
     const struct efs_meta_row *row; /* K190: the REPORT's cached row of the file, NULL when it caches none */
     uint8_t group[EFS_PUB_UNIT_MAX];
     uint8_t cmd[][HOST_REPORT_REC_LEN]; /* room for the unit's records: one for a plain record (K190) */
@@ -30241,6 +30242,22 @@ static int host_pub_unit_by_ino(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+struct host_pub_run {
+    struct host_pub_unit *u;
+    uint32_t idx;
+};
+
+static int host_pub_run_cmp(const void *a, const void *b)
+{
+    const struct host_pub_run *x = a, *y = b;
+
+    if (x->u->ino != y->u->ino)
+        return x->u->ino < y->u->ino ? -1 : 1;
+    if (x->u->ci0 != y->u->ci0)
+        return x->u->ci0 < y->u->ci0 ? -1 : 1;
+    return x->idx < y->idx ? -1 : x->idx > y->idx;
+}
+
 /* K190: a plain record the file's published size already covers claims no more than that size, so of a file's records
  * only one past it raises the size. A unit with one record left publishes as a plain record and counts as one; a
  * multi-record unit keeps its claims, which its id hashes, so a re-sent REPORT carries the same ones whatever the size
@@ -30249,34 +30266,51 @@ static int host_pub_unit_by_ino(const void *a, const void *b)
  * lowered to it still covers its record. Claims also stay for a file with one unit, an owed append end, an open append
  * reservation or no unit past the floor. The epoch and FileID test is against the row the pack already checked the
  * record with, so it does not guard a truncate or replacement since: the apply refuses that record, claim and all
- * (publish.c). EFS_ERR_NOMEM: nothing may be proposed. */
-static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit *units, uint32_t cs)
+ * (publish.c). EFS_ERR_NOMEM: nothing may be proposed.
+ *
+ * K190 D: a file with two or more units past the size its rows already show publishes those units as one set, in chunk
+ * order, whatever their kind. Otherwise a reader meets the size one record claims while an earlier chunk of the same
+ * REPORT is not yet applied (the lane groups apply apart): a block of zeros under the size. In a set every chunk is staged
+ * before the first is resolved, and a read of a staged chunk waits for its verdict. One unit past the size, an owed
+ * append end, an open append reservation, a unit of another content epoch or FileID than the row's, and a file with no
+ * row stay as they were. The units of a set are moved next to each other, where the first stood, the plain ones marked
+ * to stay units (host_pub_place). More than HOST_PUB_SET_MAX chunks publish as several sets, in chunk order. */
+static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit **units, uint32_t cs)
 {
-    struct host_pub_unit **v, *u;
-    uint32_t n = 0;
+    struct host_pub_run *v;
+    struct host_pub_unit *u, *out = NULL, **tail = &out;
+    uint32_t n = 0, moved = 0;
+    uint8_t *take;
 
-    for (u = units; u; u = u->next)
+    for (u = *units; u; u = u->next)
         n++;
     if (n < 2)
         return EFS_OK;
     v = malloc((size_t)n * sizeof(*v));
-    if (!v)
+    take = calloc(n, 1);
+    if (!v || !take) {
+        free(v);
+        free(take);
         return EFS_ERR_NOMEM;
-    for (u = units, n = 0; u; u = u->next)
-        v[n++] = u;
-    qsort(v, n, sizeof(*v), host_pub_unit_by_ino);
+    }
+    n = 0;
+    for (u = *units; u; u = u->next, n++) {
+        v[n].u = u;
+        v[n].idx = n;
+    }
+    qsort(v, n, sizeof(*v), host_pub_run_cmp);
     for (uint32_t f = 0, next; f < n; f = next) {
-        efs_ino_t ino = v[f]->ino;
-        const struct efs_meta_row *row = v[f]->row;
+        efs_ino_t ino = v[f].u->ino;
+        const struct efs_meta_row *row = v[f].u->row;
         struct efs_meta_row now;
         uint64_t lanes = 0, size;
-        uint32_t open = 0;
-        int owed = 0, past = 0, inside = 0, rc;
+        uint32_t open = 0, past = 0;
+        int owed = 0, inside = 0, rc;
 
-        for (next = f; next < n && v[next]->ino == ino; next++) {
-            owed |= v[next]->owed;
-            for (uint32_t i = 0; i < v[next]->n; i++)
-                lanes |= 1ull << (rd32be(v[next]->cmd[i] + 9) % EFS_META_LANES);
+        for (next = f; next < n && v[next].u->ino == ino; next++) {
+            owed |= v[next].u->owed;
+            for (uint32_t i = 0; i < v[next].u->n; i++)
+                lanes |= 1ull << (rd32be(v[next].u->cmd[i] + 9) % EFS_META_LANES);
         }
         if (next - f < 2 || owed)
             continue;
@@ -30288,25 +30322,81 @@ static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit *units,
         if (efs_meta_apply_row_floor(h->kv, ino, row, lanes, &size) != EFS_OK)
             continue;
         for (uint32_t k = f; k < next; k++) {
-            if (host_pub_far_end(v[k]->far, cs) > size)
-                past = 1;
-            else if (v[k]->n == 1)
+            if (host_pub_far_end(v[k].u->far, cs) > size)
+                past++;
+            else if (v[k].u->n == 1)
                 inside = 1;
         }
-        if (!past || !inside)
+        if (!past || (!inside && past < 2))
             continue;
         rc = efs_meta_apply_append_state(h->kv, ino, NULL, NULL, &open);
         if ((rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) || open)
             continue;
         for (uint32_t k = f; k < next; k++) {
-            u = v[k];
-            if (u->n == 1 && host_pub_far_end(u->far, cs) <= size &&
-                rd64be(u->cmd[0] + HOST_PUB_EPOCH_AT) == row->content_epoch &&
-                rd64be(u->cmd[0] + HOST_PUB_INODE_GEN_AT) == row->generation)
+            u = v[k].u;
+            if (host_pub_far_end(u->far, cs) > size) {
+                if (past >= 2 && u->n >= 1) {
+                    /* D: one set, whatever the units' kind; only claims of this row's epoch and FileID */
+                    int same = 1;
+
+                    for (uint32_t i = 0; i < u->n; i++)
+                        if (rd64be(u->cmd[i] + HOST_PUB_EPOCH_AT) != row->content_epoch ||
+                            rd64be(u->cmd[i] + HOST_PUB_INODE_GEN_AT) != row->generation)
+                            same = 0;
+                    if (same) {
+                        take[k] = 1;
+                        u->keep = 1;
+                        moved++;
+                    }
+                }
+            } else if (inside && u->n == 1 && rd64be(u->cmd[0] + HOST_PUB_EPOCH_AT) == row->content_epoch &&
+                       rd64be(u->cmd[0] + HOST_PUB_INODE_GEN_AT) == row->generation)
                 host_pub_cut_units(u, 1, size);
         }
     }
+    if (moved) {
+        /* The REPORT's order, with each set's units gathered where its first one stood, in chunk order. */
+        uint32_t *at = malloc((size_t)n * sizeof(*at)); /* original index -> v position */
+        uint8_t *done = calloc(n, 1);
+
+        if (!at || !done) {
+            free(at);
+            free(done);
+            free(v);
+            free(take);
+            return EFS_ERR_NOMEM;
+        }
+        for (uint32_t k = 0; k < n; k++)
+            at[v[k].idx] = k;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t k = at[i];
+
+            if (done[k])
+                continue;
+            if (!take[k]) {
+                done[k] = 1;
+                *tail = v[k].u;
+                tail = &v[k].u->next;
+                continue;
+            }
+            uint32_t a = k;
+
+            while (a > 0 && v[a - 1].u->ino == v[k].u->ino)
+                a--;
+            for (uint32_t b = a; b < n && v[b].u->ino == v[k].u->ino; b++)
+                if (take[b] && !done[b]) {
+                    done[b] = 1;
+                    *tail = v[b].u;
+                    tail = &v[b].u->next;
+                }
+        }
+        *tail = NULL;
+        *units = out;
+        free(done);
+        free(at);
+    }
     free(v);
+    free(take);
     return EFS_OK;
 }
 
@@ -30319,7 +30409,7 @@ static int host_pub_place(struct host_pub_unit **units, struct host_pub_batch *b
     while ((u = *units) != NULL) {
         int bi = 0, rc;
 
-        if (u->n != 1) {
+        if (u->n != 1 || u->keep) {
             units = &u->next;
             continue;
         }
@@ -30783,7 +30873,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         if (cut.n && units)
             host_pub_cut_apply(h, &cut, &units, cs);
         if (cut.rc == EFS_OK)
-            cut.rc = host_pub_narrow(h, units, cs);
+            cut.rc = host_pub_narrow(h, &units, cs);
 #if EFS_FAULTS
         efs_ino_t paused = cut.n && host_fault_report_paused(cut.v[0].ino) ? cut.v[0].ino : 0;
         if (paused) {
