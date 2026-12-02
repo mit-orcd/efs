@@ -196,6 +196,55 @@ MUTANTS = {
     'admission: a notification alone carries a wait past its bound': (
         BUFS, 'if (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata))\n                    rc',
         'if (!w->changed)\n                    rc', BUF),
+    'K171: step 3: admission: a returned body is no progress': (
+        BUFS, '        r->moved_ms = now;\n    pressure_changed_locked(1);', '        (void)now;\n    pressure_changed_locked(1);', BUF),
+    'K171: step 3: admission: only the head learns of a returned body': (
+        BUFS, 'for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)\n        r->moved_ms = now;',
+        'if (pressure_head_locked()) pressure_head_locked()->moved_ms = now;', BUF),
+    'K171: step 3: admission: a return keeps a request that never fits': (
+        BUFS, '*r = pressure_head_locked(); r; r = r->next)', '*r = g_pressure_waiters; r; r = r->next)', BUF),
+    'K171: step 3: admission: every completed PUT renews the queue': (
+        'src/client/write.c', '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    dcache_snapshot_done(',
+        '    efs_buf_free(*copy, len);\n    *copy = NULL;\n    if (job->rc == EFS_OK)\n        efs_buf_pressure_renew();\n    dcache_snapshot_done(', MEMORY),
+    'K171: step 3: series: the receipt lookup gets a wait of its own': (
+        'src/client/write.c', 'efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);',
+        'efs_client_rpc_set_deadline_ms(completion_deadline);', LOOP),
+    'K171: step 3: admission: a commit that returns a body renews nobody': (
+        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_renew();\n    else if (hit)', '    if (hit)', MEMORY),
+    'K171: step 3: admission: a commit that returns no body renews the queue': (
+        'src/client/write.c', '    if (returned)\n        efs_buf_pressure_renew();\n    else if (hit)\n        efs_buf_pressure_progress();',
+        '    if (hit)\n        efs_buf_pressure_renew();', MEMORY),
+    'K171: step 3: setattr: each resend has its own wait only': (
+        'src/client/inode_rpc.c', 't < 8 && !efs_wait_over(&w); t++', 't < 8 && !efs_client_rpc_past_deadline(); t++',
+        'test_k171_setattr_wait'),
+    'K171: step 3: setattr: the resends share one total, progress or not': (
+        'src/client/inode_rpc.c', 't < 8 && !efs_wait_over(&w); t++',
+        't < 8 && !efs_client_rpc_past_deadline() && (!efs_wait_current() || efs_wait_current()->follow_only ||'
+        ' efs_wait_now_ms() < w.since_ms + EFS_WAIT_B_MS); t++', 'test_k171_setattr_wait'),
+    'K171: step 3: upload: no PUT of a body renews the queue': (
+        'src/client/write.c', '    e->room_noted = 1;\n    return first;', '    e->room_noted = 1;\n    (void)first;\n    return 0;', BUF),
+    'K171: step 3: upload: every PUT renews the queue': (
+        'src/client/write.c', 'int first = !e->room_noted;', 'int first = 1;', BUF),
+    'K171: step 3: upload: the PUT path tells the pool nothing': (
+        'src/client/write.c', '            efs_buf_pressure_renew(); /* K171/D64', '            (void)0; /* K171/D64', 'test_fold_observation'),
+    'K171: step 3: upload: a new body keeps the old mark': (
+        'src/client/write.c', '    if (!e->data)\n        e->room_noted = 0;', '    if (0)\n        e->room_noted = 0;', MEMORY),
+    'K171: step 3: upload: a replaced body renews again': (
+        'src/client/write.c', '    if (!e->data)\n        e->room_noted = 0;', '    e->room_noted = 0;', MEMORY),
+    'K171: step 3: series: a queue wait leaves no stall': (
+        'src/client/progress.c', '    ms_raise(&rec->stalled_ms, advanced_at(rec, w->from_ms));', '    (void)rec;\n    (void)w;', 'test_k171_progress'),
+    'K171: step 3: series: a wait starts at now, stalled or not': (
+        'src/client/progress.c', '            w->from_ms = stalled;', '            (void)stalled;', 'test_k171_progress'),
+    'K171: step 3: series: a stall outlives the next advance': (
+        'src/client/progress.c', 'if (stalled && advanced_at(t_scope->rec, stalled) == stalled)', 'if (stalled)', 'test_k171_progress'),
+    'K171: step 3: series: room that came nearer is no advance': (
+        BUFS, '        efs_wait_operation_moved(w->moved_ms); /* room came nearer */\n', '', BUF),
+    'K171: step 3: series: the room wait leaves no stall': (
+        BUFS, '    efs_wait_operation_stalled(&w->wait);\n    pthread_mutex_unlock', '    pthread_mutex_unlock', BUF),
+    'K171: step 3: series: an admission drain gets a whole new B': (
+        BUFS, '    efs_wait_operation_stalled(&w->wait); /* asked before a drain: it shares this B */\n', '', BUF),
+    'K171: step 3: series: a cut drain is a storage error': (
+        ADMIT, 'if (rc == EFS_ERR_NET && !efs_client_rpc_past_deadline() && efs_buf_pressure_overdue())', 'if (0)', ADMITW),
     'admission: a scoped drain BUSY fails the write': (
         ADMIT, 'if (rc == EFS_ERR_BUSY && efs_wait_current())', 'if (0 && rc == EFS_ERR_BUSY && efs_wait_current())', ADMITW),
     'admission: a scoped drain BUSY leaves the scratch wait armed': (
@@ -266,18 +315,20 @@ MUTANTS = {
     'identity: a sleeper that gives up says nothing': (
         APPEND, 'if (turn.order) efs_client_opid_notify();', '(void)turn;', IDENT),
     'identity: a sleep costs an attempt': (
-        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+        APPEND, '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
-            if (!file)''', '''if (slot == -1) continue;
+            if (!file)''', '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); continue; }
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
             }
             if (!file)''', IDENT),
     'identity: a sleep before the probe costs an attempt': (
-        APPEND, '''if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */
+        APPEND, '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
-                int pr''', '''if (slot == -1) continue;
+                efs_client_rpc_set_deadline_ms(end);
+                int pr''', '''if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); continue; }
                 if (slot < 0) { rc = EFS_ERR_BUSY; break; }
+                efs_client_rpc_set_deadline_ms(end);
                 int pr''', RESERVE),
     'identity: exhaustion is slept on': (
         APPEND, 'if (slot == -2) return -2;', '', IDENT),
@@ -437,7 +488,7 @@ MUTANTS = {
     'writeback: queued records renew no drain': (
         WB, 'efs_progress_merge(set, g_wb.q[idx].rec, &g_wb.left);', '(void)0;', DRAIN),
     'writeback: running records renew no drain': (
-        WB, 'efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', '(void)0;', DRAIN),
+        WB, 'if (set && g_wb.running[i].rec)\n            efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);', '(void)0;', DRAIN),
     'window: a window carries no record': (
         PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', '(void)0;', WIN),
     'window: any thread closes it': (
@@ -544,26 +595,79 @@ for path, function in (('src/client/efs_fuse/write.c', 'int efs_fuse_write'),
     source = (root / path).read_text()
     a = source.index('struct efs_wait_scope scope;', source.index(f'\n{function}(') + 1)
     leave = 'efs_wait_scope_leave(&scope);'
-    enter = 'efs_wait_scope_enter(&scope, deadline);'
+    enter = 'efs_wait_scope_enter(&scope, previous);'
+    assert enter in source[a:source.index(leave, a)], function
     block = source[a:source.index(leave, a) + len(leave)]
     name = function.split()[-1]
     decl = block[:block.index('\n')]
-    for what, new in (('has no scope', block.replace(decl, '').replace(enter, '').replace(leave, '')),
+    for what, new in (('has no scope', block.replace(decl, '').replace(enter, '(void)previous;').replace(leave, '')),
                       ('keeps its scope', block.replace(leave, '')),
-                      ('scope has no end', block.replace(enter, enter.replace('deadline', '0')))):
+                      ('scope has no end', block.replace(enter, enter.replace('previous', 'previous & 0')))):
         MUTANTS[f'entry: {name} {what}'] = (path, block, new, ENTRY)
+
+# K171 step 3: the privilege removal is the first thing each write entry does inside its scope and watch.
+source = (root / 'src/client/efs_fuse/write.c').read_text()
+for entry in ('write', 'write_buf'):
+    a = source.index(f'\nint efs_fuse_{entry}(')
+    a = source.index('    fuse_interrupt_watch();\n', a)
+    end = f'        rc = efs_fuse_{entry}_run(NULL, '
+    block = source[a:source.index(';\n', source.index(end, a)) + 2]
+    watch = '    fuse_interrupt_watch();\n'
+    removal = block[block.index('        fuse_write_remove_privileges('):block.index('    if (rc == 0)')]
+    for what, new in (('privileges are not removed', block.replace(removal, '        (0 ? fuse_write_remove_privileges(ino, fi, 0, offset) : 0);\n')),
+                      ('a refused removal still writes', block.replace('    if (rc == 0)\n', '')),
+                      ('privileges removed before the watch',
+                       block.replace(watch, '').replace('    if (rc == 0)\n', watch + '    if (rc == 0)\n'))):
+        MUTANTS[f'K171: step 3: {entry}: {what}'] = ('src/client/efs_fuse/write.c', block, new, ENTRY)
+MUTANTS['K171: step 3: write: the removal answers EBUSY'] = (
+    'src/client/efs_fuse/write.c', 'return rc == -EBUSY ? -EAGAIN : rc;', 'return rc;', ENTRY)
 
 
 # K191: the time left is judged before a reservation is sent.
-GATE = '            if (efs_client_rpc_too_late(&left)) {'
+GATE = '            if (end && left < EFS_RPC_ANSWER_MS) {'
 MUTANTS.update({
-    'K191: no floor': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;', 'return deadline && !*left_ms;', RESERVE),
+    'K191: no floor': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;', 'return deadline && !*left_ms;', LOOP),
     'K191: no deadline reads as no time': (TURN, 'return deadline && *left_ms < EFS_RPC_ANSWER_MS;',
-                                           'return *left_ms < EFS_RPC_ANSWER_MS;', RESERVE),
-    'K191: only a first send is judged': (APPEND, GATE, '            if (!sent && efs_client_rpc_too_late(&left)) {', RESERVE),
+                                           'return *left_ms < EFS_RPC_ANSWER_MS;', LOOP),
+    'K191: only a first send is judged': (APPEND, GATE, '            if (!sent && end && left < EFS_RPC_ANSWER_MS) {', RESERVE),
+    'K191: no floor on a reservation': (APPEND, GATE, '            if (end && !left) {', RESERVE),
     'K191: a refusal keeps the stage': (
         APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                rc = EFS_ERR_BUSY;\n',
         '                rc = EFS_ERR_BUSY;\n', STAGE),
+})
+
+# K171 step 3: no total over a write(), fsync() or close(); each wait ends for lack of its progress.
+MAIN = 'src/client/efs_fuse/write.c'
+MUTANTS.update({
+    'step 3: a blocking write() keeps EAGAIN': (
+        MAIN, 'return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;', '(void)fi; return rc;',
+        'test_write_budget'),
+    'step 3: an O_NONBLOCK write() gets EIO': (
+        MAIN, 'return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;',
+        '(void)fi; return rc == -EAGAIN ? -EIO : rc;', 'test_write_budget'),
+    'step 3: a stop does not cancel the running drain': (
+        APPEND, '    if (g_pressure.drain)\n        efs_wait_cancel(g_pressure.drain);', '', 'test_pressure_background'),
+    'step 3: a drain begun after the stop runs on': (
+        APPEND, '            if (g_pressure.stop)\n                efs_wait_cancel(g_pressure.drain);', '',
+        'test_pressure_background'),
+    'step 3: a job behind a silent one follows nothing': (
+        WB, 'if (g_wb.running[i].rec)\n            efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);',
+        '(void)set;', WORKER),
+    'step 3: a killed call\'s job is started': (
+        WB, ' || efs_progress_cancelled(job.rec))\n            rc = EFS_ERR_BUSY;', ')\n            rc = EFS_ERR_BUSY;', WORKER),
+    'step 3: an identity wait renews nothing': (
+        APPEND, 'if (slot == -1) { efs_wait_moved(&moving, stats_now_ms()); attempt--; continue; } /* K171: slept for an identity, no round */\n                if (slot < 0) { rc = EFS_ERR_BUSY; break; }\n            }',
+        'if (slot == -1) { attempt--; continue; } /* K171: slept for an identity, no round */\n                if (slot < 0) { rc = EFS_ERR_BUSY; break; }\n            }', RESERVE),
+    'step 3: the reservation loop has no end of its own': (
+        APPEND, '||(end&&stats_now_ms()>=end)){', '){', RESERVE),
+    'step 3: a scoped reservation keeps the count of 400': (
+        APPEND, 'attempt < 400 || efs_wait_current(); attempt++', 'attempt < 400; attempt++', RESERVE),
+    'step 3: a reservation without a scope has no count': (
+        APPEND, 'attempt < 400 || efs_wait_current(); attempt++', 'attempt < 400 || efs_wait_current() || 1; attempt++', RESERVE),
+    'step 3: a long replay round buys one more REPORT': (
+        PUT, '(applied ? own_wait_expired(applied)', '(applied ? !(rounds == 1 && t_replay_ms >= 1000) && own_wait_expired(applied)', LOOP),
+    'step 3: a recovery run gets a REPORT after its wait': (
+        PUT, '(applied ? own_wait_expired(applied)', '(applied ? rounds && own_wait_expired(applied)', LOOP),
 })
 
 # K191: an unanswered abandon stays owed; no later reservation and no lease CLOSE
@@ -635,8 +739,8 @@ MUTANTS.update({
     'K191: owed: pace: destroy waits out the pause': (
         APPEND, '    efs_cv_broadcast(&g_owed.retry);\n    if (started)', '    if (started)', OWED),
     'K171: drain: no known outcome is forgotten': (
-        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)',
-        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            if (rc != EFS_OK)', ADMITA),
+        ADMIT, '                unknown = 1;\n                if (!first_held) first_held = ino;\n                continue;\n            }\n            /* K171',
+        '                if (!first_held) first_held = ino;\n                continue;\n            }\n            /* K171', ADMITA),
     'K171: drain: a lost file is drained again': (
         ADMIT, 'if (l < nlost ? (dead >> l & 1) || (!(back >> l & 1) && !second) : nlost == LOST_MAX) {',
         'if (l < nlost ? ((void)second, (void)back, (void)dead, 0) : nlost == LOST_MAX) {', ADMITA),
@@ -760,8 +864,8 @@ MUTANTS.update({
         APPEND, 'if (file) { append_owed_settle(file, 1); file = NULL; slot = -1; }',
         'if (file) { efs_client_append_end(slot); file = NULL; slot = -1; }', RESERVE),
     'K191: an unanswered final abandon ends its identity': (
-        APPEND, 'append_owed_settle(o, append_abandon_identity(ino, len, &q, 0));',
-        '(void)append_abandon_identity(ino, len, &q, 0); append_owed_settle(o, 1);', RESERVE),
+        APPEND, 'efs_wait_scope_leave(&cut);\n        append_owed_settle(o, answered);',
+        'efs_wait_scope_leave(&cut);\n        append_owed_settle(o, 1); (void)answered;', RESERVE),
     'K191: a refused extent is not abandoned': (APPEND, '|| too_big) && sent', ') && sent', RESERVE),
     'K191: a CLOSE is sent while owed': (
         OPEN, '    if (owner->leased && append_abandon_owed(ino))\n        return EFS_ERR_BUSY;\n', '', LEASE),
@@ -852,9 +956,8 @@ MUTANTS.update({
     'lookup: a resolved one is no progress': (
         TURN, 'efs_step_progress(&step);\n    else if', 'efs_step_end(&step);\n    else if', LOOKUP),
     'lookup: a scoped one is clipped by the REPORT': (
-        PUT, '        efs_client_rpc_set_deadline_ms(completion_deadline);\n        rc = efs_client_rpc_report_resolve(',
-        '        if (applied)\n            completion_deadline = efs_wait_now_ms() + 8000;\n'
-        '        efs_client_rpc_set_deadline_ms(completion_deadline);\n        rc = efs_client_rpc_report_resolve(', LOOP),
+        PUT, 'efs_client_rpc_set_deadline_ms(applied ? efs_wait_until(applied, NULL) : completion_deadline);',
+        'efs_client_rpc_set_deadline_ms(applied ? efs_wait_now_ms() + 8000 : completion_deadline);', LOOP),
     # Commit 4: the member connection wait on the monotonic clock
     'conn: the condition on the wall clock': (
         NODES, 'pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) ||', '0 ||', CHECKOUT),
@@ -877,6 +980,7 @@ MUTANTS.update({
     _M + 'too many are dropped': (PUT, '    pub_missed_n++;\n}', '    pub_missed_n += i < PUB_SLOTS;\n}', SLOTS),
     _M + 'queued with no pool': (PUT, '    if (!g_client.meta_flush_started)\n        return;\n    if (pub_missed_n > PUB_SLOTS)', '    if (pub_missed_n > PUB_SLOTS)', SLOTS),
 })
+
 
 def run(test, path=None, text=None):
     """(exit status or None for a hang, stderr)"""
@@ -906,7 +1010,8 @@ def judge(item):
     rc, err = run(test, path, source.replace(old, new))
     # A build error would prove nothing.
     killed = rc is None or (rc != 0 and 'error:' not in err and any(
-        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired', 'SIGSEGV')))
+        s in err for s in ('ssert', 'FAIL ', 'progress-contract', 'TimeoutExpired', 'SIGSEGV',
+                           'SIGABRT'))) # an assert whose text the harness printed to stdout
     why = ('time limit' if rc is None else 'hang' if 'TimeoutExpired' in err else
            'crash' if 'SIGSEGV' in err else 'assertion')
     return killed, name, f'{test}: {why}', err

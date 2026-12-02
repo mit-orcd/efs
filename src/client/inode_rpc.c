@@ -3730,7 +3730,13 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
         if (slot < 0)
             return EFS_ERR_BUSY;
         rc = EFS_ERR_BUSY;
-        for (int t = 0; t < 8 && !efs_client_rpc_past_deadline(); t++) {
+        /* K171: one wait over the resends. Each send begins its own, so in a
+         * wait scope, where no thread deadline ends the loop, each of the eight
+         * could take a full B. Without a scope this ends at the thread deadline
+         * only, as before. */
+        struct efs_wait w __attribute__((cleanup(efs_wait_done)));
+        efs_wait_begin(&w);
+        for (int t = 0; t < 8 && !efs_wait_over(&w); t++) {
             if (t)
                 usleep(2000u << (unsigned)(t < 4 ? t : 4));
             opid_refresh_ack(&q);

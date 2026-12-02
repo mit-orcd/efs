@@ -7,11 +7,10 @@ the only release: nothing expires the session.
 Mount A appends 2 records and fsyncs (published), appends 2 more (unpublished:
 the idle publication needs 1 s) and is SIGKILLed. Mount B's append must then:
   - fail with EIO after more than LOW_S (it waited behind the dead owner; an
-    instant EIO is another failure) and before the product deadline plus one
-    attempt's own RPC bound: the deadline is read from efs_fuse_write
-    (`stats_now_ms() + 30000`, write.c:368); the reserve loop checks it only
-    before each attempt, so an in-flight RPC may run past it by at most
-    EFS_IO_TIMEOUT_MS (include/efs/common.h:75, 30000). Measured 25.5 to 25.7 s;
+    instant EIO is another failure) and within two of EFS_IO_TIMEOUT_MS
+    (include/efs/common.h, 30000): a write() has no total, the reserve loop ends
+    that long after the write() last moved (a refusal is not movement), and an
+    answer in flight may take as long again (K171);
   - leave `append-foreign-open ino=... holder=UUID epoch=E shard=S holders=1` in
     B's mount log (the cause and the holder, K155).
 `efs-mgmt raft-append-holders NODE:PORT INO` must name the same holder (A's log
@@ -28,10 +27,9 @@ from k33_daemons import Cluster, Mount, MGMT, fuse_ok  # noqa: E402
 
 REC = 4096
 LOW_S = 5.0  # well above a live owner's publication (about 1.2 s) and any instant refusal
-src = (Path(__file__).resolve().parents[1] / 'src/client/efs_fuse/write.c').read_text()
-DEADLINE_S = int(re.search(r'int efs_fuse_write\(.*?stats_now_ms\(\) \+ (\d+)', src, re.S).group(1)) / 1000
 ATTEMPT_S = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)',
                           (Path(__file__).resolve().parents[1] / 'include/efs/common.h').read_text()).group(1)) / 1000
+DEADLINE_S = ATTEMPT_S  # K171: a write() has no total; B (the attempt bound) without progress ends it
 
 
 def body(who, i):
