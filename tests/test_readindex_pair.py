@@ -14,6 +14,8 @@ code=r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
+#include <errno.h>
 #define EFS_RAFT_LEADER 2
 struct efs_raft {int role,pending,fail,quorum;uint64_t round,term,commit,read_index;};
 #define READ_PROOF_NGROUPS 2
@@ -29,6 +31,15 @@ static int begun,waits,scalar,kicks,wait_error;
 static uint64_t expected[3],expected_want[3];
 static int late_commit,regressed,view_mode;
 static __thread uint64_t deadline;
+static pthread_mutex_t overlap_mu=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t overlap_cv=PTHREAD_COND_INITIALIZER;
+static int overlap,remote_entered;
+static void wait_for_remote(void){
+ struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=2;
+ pthread_mutex_lock(&overlap_mu);
+ while(!remote_entered)assert(pthread_cond_timedwait(&overlap_cv,&overlap_mu,&end)!=ETIMEDOUT);
+ pthread_mutex_unlock(&overlap_mu);
+}
 uint64_t efs_net_deadline_ms(void){return deadline;}
 void efs_net_set_deadline_ms(uint64_t value){deadline=value;}
 static uint64_t efs_raft_read_round(struct efs_raft*r){return r->round;}
@@ -48,7 +59,13 @@ static void host_view_get(struct group_views *gv,uint8_t g,struct host_view *v){
  if(g==2 && regressed){h->core[2].commit--;regressed=0;}
 }
 static void read_proof_host_kick(struct efs_raft_host*h){(void)h;kicks++;}
-int read_proof_read(struct read_proof*rp,uint8_t g,int*hint){(void)rp;(void)g;(void)hint;__atomic_add_fetch(&scalar,1,__ATOMIC_RELAXED);return wait_error;}
+int read_proof_read(struct read_proof*rp,uint8_t g,int*hint){(void)hint;
+ if(overlap){
+  assert(g==2 && deadline==777 && rp->rp_slot[0].ri_request==8 && kicks==1);
+  pthread_mutex_lock(&overlap_mu);remote_entered=1;pthread_cond_broadcast(&overlap_cv);pthread_mutex_unlock(&overlap_mu);
+ }
+ __atomic_add_fetch(&scalar,1,__ATOMIC_RELAXED);return wait_error;
+}
 static int host_read_index_admitted(struct read_proof*rp,uint8_t g,int*hint,const struct host_read_admission*a,uint64_t *proof,int proof_only){assert(!proof && !proof_only);struct efs_raft_host *h=(struct efs_raft_host*)rp->rp_gv;
  (void)hint;assert(a->round==expected[g]+1 && a->term==h->core[g].term && a->want==expected_want[g]);
  /* Both rounds must already be requested from
@@ -56,6 +73,7 @@ static int host_read_index_admitted(struct read_proof*rp,uint8_t g,int*hint,cons
  assert(read_proof_slot_of(&h->rp,g)->ri_request>=a->round);
  if(h->core[0].role==2 && h->core[2].role==2)
   assert(h->rp.rp_slot[0].ri_request && h->rp.rp_slot[1].ri_request);
+ if(overlap)wait_for_remote();
  waits++;return wait_error;
 }
 ''' + s[s.index('/* h->mu held. Raise ri_begun'):s.index('/* h->mu held, cores[i] the core')] + (root/'src/server/read_index_pair_remote.h').read_text() + s[a:b]+r'''
@@ -85,8 +103,9 @@ int main(void){struct efs_raft_host h={.mu=PTHREAD_MUTEX_INITIALIZER};int hint=-
  assert(h.core[0].commit==50 && h.core[2].commit==100 && h.rp.rp_slot[0].ri_request==9 && h.rp.rp_slot[1].ri_request==19);
  /* Split leadership: request the local round, prove the remote group,
   * then wait for the local proof. */
- reset(&h);h.core[2].role=0;
+ reset(&h);h.core[2].role=0;overlap=1;remote_entered=0;deadline=777;
  assert(!host_read_index_pair(&h,0,2,&hint) && scalar==1 && waits==1 && !begun && h.rp.rp_slot[0].ri_request==8 && !h.rp.rp_slot[1].ri_request);
+ overlap=0;assert(remote_entered && deadline==777);
  reset(&h);h.core[0].role=0;wait_error=EFS_ERR_NOT_PRIMARY;
  assert(host_read_index_pair(&h,0,2,&hint)==EFS_ERR_NOT_PRIMARY && scalar==1 && !waits && h.rp.rp_slot[1].ri_request==18);
  reset(&h);h.absent=3;assert(!host_read_index_pair(&h,0,2,&hint) && scalar==2 && !waits && !h.rp.rp_slot[0].ri_request);
@@ -113,7 +132,14 @@ int main(void){struct efs_raft_host h={.mu=PTHREAD_MUTEX_INITIALIZER};int hint=-
  reset(&h);assert(!host_read_index_pair(&h,2,2,&hint));assert(scalar==1 && !begun && !waits);
  reset(&h);h.core[2].role=0;h.core[0].pending=1;
  assert(!host_read_index_pair(&h,0,2,&hint) && !begun && scalar==1 && waits==1);
- assert(host_read_pair_count==0); /* mixed leadership never needs helper capacity */
+ assert(host_read_pair_count==8); /* same existing bounded helper pool */
+ /* Saturation must consume the saved admission in the old loop, no new scalar
+  * first-group admission and no helper borrow. */
+ for(unsigned i=0;i<host_read_pair_count;i++)host_read_pair_workers[i].busy=1;
+ reset(&h);h.core[2].role=0;assert(!host_read_index_pair(&h,0,2,&hint) && waits==1 && scalar==1);
+ reset(&h);h.core[2].role=0;wait_error=EFS_ERR_NOT_PRIMARY;
+ assert(host_read_index_pair(&h,0,2,&hint)==EFS_ERR_NOT_PRIMARY && waits==1 && !scalar);
+ for(unsigned i=0;i<host_read_pair_count;i++)host_read_pair_workers[i].busy=0;
  /* Mixed leadership with a saturated led group refuses BUSY: nothing requested, no scalar read. */
  reset(&h);h.core[2].role=0;h.core[0].round=UINT64_MAX;
  assert(host_read_index_pair(&h,0,2,&hint)==EFS_ERR_BUSY && !begun && !scalar && !waits && !h.rp.rp_slot[0].ri_request);
@@ -149,6 +175,15 @@ with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
   subprocess.run(['cc','-std=gnu11','-pthread','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(root/'include'),str(p),'-o',str(sanitized)],check=True)
   subprocess.run([str(sanitized)],check=True)
   print("ASan/UBSan execution PASS")
+ # Remove only the new mixed dispatch from the actual compiled interface.
+ # The old serialized path must fail the follower-progress barrier, bounded.
+ mixed=code.index('    /* The first leader\'s exact admission/request already exists.')
+ end=code.index('    for(unsigned i=0;i<2;i++){\n        rc=lead[i]?host_read_index_admitted',mixed)
+ old_pair=Path(d)/'serialized-mixed.c';old_pair.write_text(code[:mixed]+code[end:])
+ subprocess.run(['cc','-std=gnu11','-pthread','-I'+str(root/'include'),str(old_pair),'-o',str(old_pair.with_suffix(''))],check=True)
+ old_result=subprocess.run([str(old_pair.with_suffix(''))],capture_output=True,timeout=5)
+ assert old_result.returncode!=0 and b'ETIMEDOUT' in old_result.stderr, 'serialized mixed path did not fail the concurrency oracle'
+ print('Original serialized mixed path: bounded follower-progress assertion FAIL as expected')
  negative=Path(d)/'late-round.c'
  old='uint64_t begun=__atomic_load_n(&g->ri_begun,__ATOMIC_SEQ_CST);'
  assert old in code

@@ -11,6 +11,7 @@ assert 'server_peer_pool_stop();' in sd and sd.index('server_peer_pool_stop();')
 code=r'''
 #include "efs/network.h"
 #include "efs/rdma.h"
+#include "efs/telemetry.h"
 #include <assert.h>
 #include <pthread.h>
 #include <errno.h>

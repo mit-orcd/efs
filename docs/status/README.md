@@ -30,7 +30,7 @@ K register, catalog and ledgers above retain the other efforts.
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](k/K174.md) |
 | Alpha Stage 1 acceptance | OPEN; no whole candidate qualification inferred from scoped fixes. Exact per-defect states and owed gates live in the register. | [Alpha checklist: dated task history and K register](alpha-1.0-2plus1-checklist.md) |
-| Stopped VM soak and launcher | Source-bound root qualification PASS on `18fd1b417`; activation requires fresh admission; no restart authorization. | [Launcher qualification and cleanup](../../results/soak/launcher-root-followup-20261127.md) |
+| Windows and Mac VM 24-hour issue collection | User-directed append integration; timeout and directory/persistence FAILs remain OPEN. Fresh normal runs preparing; collect issues only. Earlier launcher scoped PASS remains source-bound. | [Integration and retained evidence](2026-12/windows-mtime-integration-20261202.md), [launcher qualification](../../results/soak/launcher-root-followup-20261127.md) |
 | Stage 3 G/H | Scoped integration/capture PASS on recorded source; P1, A/B and affected acceptance gates remain open. | [Integration qualification](2026-11/stage3-gh-devel-integration-20261127.md) |
 | Prepared append admission | Scoped qualification PASS on `65615f71e`; retained failures and host limits qualify the result. Broader acceptance not implied. | [Append qualification](2026-11/append-linux-qualification-20261127.md) |
 | T1/T4 transport and rehearsal | Scoped merge gates complete on `5c8975062`; candidate cells, hardware, endurance/memory and unrelated defects remain owed. | [Final qualification](2026-11/t1-t4-final-qualification-20261128.md) |
@@ -64,3 +64,5 @@ Add findings under an unused identity in the [queue](work-queue.md), checking
 [work-item details](../backlog/work-items.md) and decisions for collisions.
 Keep supporting pages discoverable in the catalog. Accepted design does not
 establish completed implementation.
+
+[Qualified guard/stop integration candidate on frozen9305](2026-12/qualified-guard-stop-integration-20261201.md) ports only the two reviewed corrections and tests. Local model/compile checks and original local stop-start failure are explicit; source-bound Linux evidence is carried separately. No mtime repair/runtime/merge PASS.

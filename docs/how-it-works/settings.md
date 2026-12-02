@@ -126,6 +126,7 @@ Allowed under A8. Each reader was traced to every use of its flag: all guard std
 | `EFS_OPID_STATS` | `client/inode_rpc.c:344` (opid_take_locked) | off; client operation-id slot statistics | observability | — | `intel_perf_round.sh` | Keep: trace only |
 | `EFS_OPID_TRACE` | `client/efs_fuse/` (efs_open_release_pending_run) +3 | off; client operation-id lines | observability | — | `gc_reclamation.py`; `intel_package3_tests.py`, `intel_w100_private.py` | Keep: trace only |
 | `EFS_OPID_TRACE_VERBOSE` | `client/inode_rpc.c:392` (opid_begin) +10 | off; every operation-id begin/end | observability | — | `intel_package3_tests.py`, `intel_w100_private.py` | Keep: trace only |
+| `EFS_RESOLVE_DIAG` | `server/raft_host.c` (rd_init) | off; `1` switches on the bounded RESOLVE and REPORT timing record, only in a build compiled with `EFS_RESOLVE_DIAG` (see Compile-time modes); read once, no effect in a product build | observability | — | `test_resolve_diag.py` (by hand) | Keep: diagnostic build only (merge `e0516c81d`, Dec 2) |
 | `EFS_PACK_DBG` | `server/packer.c:1083` (pk_group) | off; packer drop reasons | observability | — | `d25_step4_gates.sh` | Keep: trace only |
 | `EFS_PERF_PATH` | `bench/bench_local.c:1060` (run_local_bench) +4 | with `--perf`: perf output path (default under the store or /tmp) | observability | — | `fuse_client_remount.sh`, `roll_efsd.sh`; `bench_profile.py` | Keep: recorder output path |
 | `EFS_PUT_PHASE_PATH` | `client/efs_fuse/main.c` after fork | off; absolute exclusive local snapshot path, fixed262272 bytes; read-only after setup; requires diagnostic build | observability | — | `test_put_phase.py` | Instrumentation only; never normal acceptance |
@@ -394,6 +395,7 @@ before/after counts earlier on this page describe the original Oct 24 audit.
 | Setting | Where | Effect | Kind | Disposition |
 | --- | --- | --- | --- | --- |
 | `EFS_PUT_PHASE_DIAGNOSTICS` | `Makefile`, `client/put_phase.h`, `client/put_phase.c`, `client/efs_fuse/main.c` | default0; compile PUT aggregate observer for a separate diagnostic build | build variant | Keep out of normal acceptance |
+| `EFS_RESOLVE_DIAG` | `server/raft_host.c` (between `RESOLVE_DIAG_BEGIN` and `RESOLVE_DIAG_END` and at its call sites); no `Makefile` variable | default 0; compiles a bounded per-command timing record for RESOLVE and its parent REPORT into efsd for a separate diagnostic build; a product build contains none of it | build variant | Keep out of normal acceptance (merge `e0516c81d`, Dec 2) |
 | `EFS_PUT_PHASE_TEST` | `client/put_phase.c` | deterministic observer clock supplied only by unit harness | test seam | Unit tests only |
 | `EFS_FAULTS` | `Makefile` (`EFS_FAULTS=1`), 48 sites; `tests/faults/efsd`, `test_kv_compact_crash` | compiles every fault hook in; normal builds have none | fault/test build | Keep: test builds only (K24, W149) |
 | `EFS_BUILD_EXPIRY` | removed (D43, Oct 25): no `Makefile` variable, no `#if` in `src/`; `src/meta/expiry.c` is in every build | none: scratch expiry is in every build and follows the cluster expiry policy (off by default) | removed | Gone; the expiry tests run in `make test` and `make test-long` |

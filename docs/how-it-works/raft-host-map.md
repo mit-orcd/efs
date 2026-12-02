@@ -8,15 +8,69 @@ Structs and the host mutexes are declared at the top of the file (`struct efs_ra
 
 Does: Big-endian read and write helpers for packed commands, the wall and monotonic clocks, the salt generator, and the environment switches that gate diagnostics (`EFS_RAFT_DBG`, `EFS_RAFT_OBS`, write and read profiling) so success-path logging costs nothing on the pump thread. `dirop_fail_on` decides which directory-operation errors are worth a log line.
 
-State: `g_read_prof` (`struct read_prof_acc` counters, updated with relaxed atomics in `read_prof_add`, no mutex); `g_wprof[]` and `g_wprof_ticks` (histograms updated through `efs_wprof_add` in `write_prof.h`; their atomicity is not determined here). The environment switches hold no state of their own that this page determined.
+State: `g_read_prof` (`struct read_prof_acc` counters, updated with relaxed atomics in `read_prof_add`, no mutex); `g_wprof[]` and `g_wprof_ticks` (histograms updated through `efs_wprof_add` in `write_prof.h`; their atomicity is not determined here). Resolver diagnostic state is described below.
 
 Entry points: none public.
 
-Functions: `wr32be` `rd32be` `wr64be` `rd64be` `env_on` `raft_dbg_on` `write_prof_on` `now_us_` `dirop_fail_on` `raft_obs_on` `read_prof_on` `read_prof_add` `read_prof_fmt` `read_prof_tick` `make_salt` `now_ns`
+Functions: `wr32be` `rd32be` `wr64be` `rd64be` `env_on` `raft_dbg_on` `write_prof_on` `now_us_` `dirop_fail_on` `raft_obs_on` `read_prof_on` `read_prof_add` `read_prof_fmt` `read_prof_tick` `make_salt` `now_ns` `rd_init` `rd_on` `rd_stamp` `rd_report_stamp` `rd_report_begin` `rd_report_end` `rd_get` `rd_begin` `rd_reason` `rd_command` `rd_command_end` `rd_enter` `rd_finish`
 
-Logs: `read-prof` (read_prof_tick)
+Logs: `read-prof` (read_prof_tick); optional `RESOLVE-DIAG v=2` (rd_finish).
 
-Tests: `tests/test_lookup_replacement.py` `tests/test_readindex_result.py` `tests/test_apply_unsupported.py`
+Tests: `tests/test_lookup_replacement.py` `tests/test_readindex_result.py` `tests/test_apply_unsupported.py` `tests/test_resolve_diag.py`
+
+The resolver diagnostic is omitted unless compiled with `EXTRA_DEFS=-DEFS_RESOLVE_DIAG`.
+Its runtime switch accepts exactly `EFS_RESOLVE_DIAG=1`, sampled once during host startup
+before publication. `rd_cached`, `rd_reserved`, `rd_cap` and `rd_report_reserved`
+are process-wide atomics; `rd_current`, `rd_report_current` and `rd_suppressed`
+are thread-local. Normal builds have none of this
+state. A diagnostic build with the switch off does not initialize an observation
+on the operation path. This is a measurement variant, not a timeout repair.
+
+After the original cheap append-state gate, an admitted context records one completed
+`host_resolve_caught_up` invocation. It distinguishes the inode-first attempt from the
+old authority/selector/catchup/retirement branches. Only the exact scoped tag54 command
+is timed inside the existing proposal helper and own-verdict call. Proposal time may
+include forwarding and remote completion; own-verdict time is not a durable-sync or
+exclusive scheduler measurement. Catchup and retirement internals are unpartitioned.
+Stored `CLOCK_MONOTONIC` endpoints describe execution; the logger's UTC prefix describes
+later emission. Validity and coverage bits distinguish unvisited, failed-clock and
+ambiguous fields. No generic hint output is sampled.
+
+An optional parent scope adds three monotonic endpoints to the same completed row:
+`rb` before the original REPORT read/admission work, `ra` after that work, and `rr`
+immediately before its resolve pass. It is eligible only for one record and one
+matching inode claim. The resolver must match the actual host, inode and copied full
+session UUID/epoch; nested scopes refuse attribution. Bits 28–30 indicate the three
+observed endpoints. These delimit admission, publication/pre-resolve work and
+resolve entry before `b`–`e`. The last interval can include the STALE-path state
+and held-record checks as well as the initial resolver state read and scheduling;
+it is not an isolated KV-read duration. The endpoints do not include earlier
+input/routing checks, later response/logging, client PUTs or wire time. The same
+request can take a later retry with a separate scope; no cross-request joining is
+implied. Missing parent fields remain unknown, never zero duration.
+
+Parent timing has its own 16,384-admission bound with at most four CAS attempts
+and three clock reads per admitted scope. It emits no additional row or cap line.
+Scopes for requests with no later resolver can consume that allowance. A parent
+context is at most 128 bytes and the resolver context remains at most 512 bytes.
+The conservative formatted row bound is 986 bytes including the 25-byte UTC prefix,
+below the 1,024-byte raw framer cap and 16 MiB per-server raw allowance. Clock work
+is observation overhead; it is never subtracted from workload time.
+
+The producer reserves at most 16,384 contexts per process, makes at most four CAS
+attempts per reservation and attempts at most one CAP line. It copies a completed row
+through the existing nonblocking telemetry mailbox, with no new thread, sink or wait.
+Missing rows may reflect the cheap gate, an unfinished call, cap, contention, queue
+loss or downstream truncation; even a complete raw tee cannot establish upstream
+delivery. PID/TID/sequence and literal inode/session fields are local observations,
+not a caller, FUSE or RPC identity. Interval containment alone cannot establish those
+joins. The original operation result, calls, retries and deadline remain authoritative.
+
+Run `python3 tests/test_resolve_diag.py` for the extracted real-function regression
+controls. Clock, telemetry and TID boundaries are modeled there; these controls do
+not establish Linux ABI behavior or runtime activation. Runtime reproduction also
+requires the exact diagnostic build/compile audit, fresh owned fixtures, server
+incarnation/flag/namespace/clock evidence, bounded raw retention and clean closure.
 
 ## Membership view and group configuration
 
@@ -304,11 +358,13 @@ Tests: `tests/test_append_prepare_batch.py` `tests/test_append_cohort.py` `tests
 
 Does: Turns a client's REPORT into published file content: per-unit transactions (`host_pub_unit_*`), packed batches proposed and waited together (`host_pub_batch_*`), the atomic publication units of W77 (units valid, set length, stale note), the K32 transaction sets and their republish, and the REPORT receipt table that answers a retry from the recorded outcome. After the publications, `host_report_resolve` completes the O_APPEND reservations of the REPORT's files: in a clean round all of them, in a STALE round those whose records are all published (`host_report_file_held`), answering BUSY if that fails (K194).
 
+An owned single reservation may try a fresh inode-group proof while both groups remain hosted. The attempt reloads the inode epoch and append state, and returns only when the existing same-shard atomic completion handles it. Every decline before submission runs the original two-group proof and rereads the row and state. A handled submit error returns directly; it cannot fall through to another completion. The speculative attempt consumes the same deadline.
+
 State: `g_report_receipts` (a `struct efs_receipt_table` from `efs/request_receipt.h`, set up once under `g_report_receipts_once`, flag `g_report_receipts_ok`, trace switch `g_report_receipt_trace`; whether the table locks internally is not determined here); `struct host_pub_batch` and `host_pub_unit` are per call; `host_pub_unit_active` (thread-local, set around `host_pub_unit_commit` and read by `host_pub_fault`).
 
 Entry points: `server_raft_host_report` `server_raft_host_report_receipted` `server_raft_host_report_receipt` `server_raft_host_publication`
 
-Functions: `host_bootstrap_lane` `host_pub_fault` `host_fault_pub_race_hold` `host_fault_pub_race_release` `host_size_claim` `host_resolve_caught_up` `host_holds_chunks` `host_pub_candidate_gen` `host_pub_stale_note` `host_pub_pack_inner` `host_report_ticket` `host_pub_pack` `host_fault_report_new` `host_fault_report_refuse` `host_fault_report_paused` `host_fault_report_pause` `host_pub_unit_reach` `host_pub_far` `host_pub_far_end` `host_pub_cut_lose` `host_pub_lost_cmp` `host_pub_cut_from` `host_pub_unit_range` `host_pub_cut_units` `host_pub_cut_apply` `host_pub_unit_by_ino` `host_pub_narrow` `host_pub_place` `host_report_chunk_size` `host_report_blocked` `host_fault_report_stale` `host_report_file_held` `host_report_resolve` `host_report_once` `host_pub_batch_reset` `host_pub_batch_propose` `host_pub_batch_push` `host_report_release` `host_pub_batch_finish` `host_report_submit` `host_pub_batch_wait` `host_pub_set_len` `host_pub_units_valid` `host_pub_unit_txn` `host_pub_unit_abort` `host_turn_begin` `host_turn_retire` `host_wave_fault` `host_wave_hooks_armed` `host_pub_set_settled` `host_pub_unit_stage` `host_pub_unit_commit` `host_pub_wave_joins` `host_pub_wave_run` `host_pub_wave` `host_pub_units_publish` `host_report_stale_verdict` `server_raft_host_report` `host_report_receipts_init` `host_report_receipt_key` `host_report_status_rc` `host_report_exec` `host_receipt_how_name` `server_raft_host_report_receipted` `server_raft_host_report_receipt` `host_publication_committed` `server_raft_host_publication`
+Functions: `host_bootstrap_lane` `host_pub_fault` `host_fault_pub_race_hold` `host_fault_pub_race_release` `host_size_claim` `host_try_single_append_inode` `host_resolve_caught_up` `host_holds_chunks` `host_pub_candidate_gen` `host_pub_stale_note` `host_pub_pack_inner` `host_report_ticket` `host_pub_pack` `host_fault_report_new` `host_fault_report_refuse` `host_fault_report_paused` `host_fault_report_pause` `host_pub_unit_reach` `host_pub_far` `host_pub_far_end` `host_pub_cut_lose` `host_pub_lost_cmp` `host_pub_cut_from` `host_pub_unit_range` `host_pub_cut_units` `host_pub_cut_apply` `host_pub_unit_by_ino` `host_pub_narrow` `host_pub_place` `host_report_chunk_size` `host_report_blocked` `host_fault_report_stale` `host_report_file_held` `host_report_resolve` `host_report_once` `host_pub_batch_reset` `host_pub_batch_propose` `host_pub_batch_push` `host_report_release` `host_pub_batch_finish` `host_report_submit` `host_pub_batch_wait` `host_pub_set_len` `host_pub_units_valid` `host_pub_unit_txn` `host_pub_unit_abort` `host_turn_begin` `host_turn_retire` `host_wave_fault` `host_wave_hooks_armed` `host_pub_set_settled` `host_pub_unit_stage` `host_pub_unit_commit` `host_pub_wave_joins` `host_pub_wave_run` `host_pub_wave` `host_pub_units_publish` `host_report_stale_verdict` `server_raft_host_report` `host_report_receipts_init` `host_report_receipt_key` `host_report_status_rc` `host_report_exec` `host_receipt_how_name` `server_raft_host_report_receipted` `server_raft_host_report_receipt` `host_publication_committed` `server_raft_host_publication`
 
 Logs: `report-split` (server_raft_host_report); `report-receipt` (host_report_receipts_init, server_raft_host_report_receipted, server_raft_host_report_receipt); `raft-host` lines from `host_pub_fault`, `host_pub_stale_note`, `host_pub_pack_inner`, `host_pub_pack`, `host_pub_unit_txn`, `host_pub_unit_commit` and 2 more
 

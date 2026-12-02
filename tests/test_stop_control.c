@@ -1,8 +1,163 @@
 #define EFS_STOP_MS 100
+#include <pthread.h>
+static int test_rdlock(pthread_rwlock_t *gate) __attribute__((unused));
+static int test_tryrdlock(pthread_rwlock_t *gate) __attribute__((unused));
+static int test_unlock(pthread_rwlock_t *gate);
+/* Exercise the same acquisition boundary in both original and corrected code.
+ * No production hook: only this translation unit redirects pthread calls. */
+#define pthread_rwlock_rdlock test_rdlock
+#define pthread_rwlock_tryrdlock test_tryrdlock
+#define pthread_rwlock_unlock test_unlock
 #include "stop_control.h"
+#undef pthread_rwlock_rdlock
+#undef pthread_rwlock_tryrdlock
+#undef pthread_rwlock_unlock
 #include <assert.h>
 #include <signal.h>
 #include "test_tmpdir.h"
+
+struct admission_hook {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int reached, release, attempted, finished, admitted, bodies;
+    int error, quiesce_after_acquire, calls, unlocks;
+};
+static pthread_key_t admission_key;
+static int test_lock(pthread_rwlock_t *gate,int nonblocking)
+{
+    struct admission_hook *h=pthread_getspecific(admission_key);
+    if(h) {
+        ++h->calls;
+        if(h->error)return h->error;
+        if(!h->quiesce_after_acquire) {
+            pthread_mutex_lock(&h->mu);
+            h->reached=1;pthread_cond_broadcast(&h->cv);
+            while(!h->release)pthread_cond_wait(&h->cv,&h->mu);
+            h->attempted=1;pthread_cond_broadcast(&h->cv);
+            pthread_mutex_unlock(&h->mu);
+        }
+    }
+    int rc=nonblocking ? pthread_rwlock_tryrdlock(gate) : pthread_rwlock_rdlock(gate);
+    if(h && !rc && h->quiesce_after_acquire)
+        __atomic_store_n(&g_stop.quiesce,1,__ATOMIC_RELEASE);
+    return rc;
+}
+static int test_rdlock(pthread_rwlock_t *gate){return test_lock(gate,0);}
+static int test_tryrdlock(pthread_rwlock_t *gate){return test_lock(gate,1);}
+static int test_unlock(pthread_rwlock_t *gate)
+{
+    struct admission_hook *h=pthread_getspecific(admission_key);
+    if(h)++h->unlocks;
+    return pthread_rwlock_unlock(gate);
+}
+static void hook_init(struct admission_hook *h)
+{
+    memset(h,0,sizeof(*h));h->admitted=-1;
+    assert(!pthread_mutex_init(&h->mu,NULL));
+    assert(!pthread_cond_init(&h->cv,NULL));
+}
+static void hook_destroy(struct admission_hook *h)
+{
+    assert(!pthread_cond_destroy(&h->cv));assert(!pthread_mutex_destroy(&h->mu));
+}
+/* Observation bounds belong to the test, not the production stop policy. */
+static int await_count(pthread_cond_t *cv,pthread_mutex_t *mu,int *value,int want,long ms)
+{
+    struct timespec until;assert(!clock_gettime(CLOCK_REALTIME,&until));
+    until.tv_sec+=ms/1000;until.tv_nsec+=(ms%1000)*1000000;
+    if(until.tv_nsec>=1000000000){++until.tv_sec;until.tv_nsec-=1000000000;}
+    int rc=0;
+    while(*value<want && !rc)rc=pthread_cond_timedwait(cv,mu,&until);
+    return *value>=want;
+}
+static void *late_callback(void *arg)
+{
+    struct admission_hook *h=arg;
+    assert(!pthread_setspecific(admission_key,h));
+    int admitted=efs_stop_mutation_enter();
+    if(admitted) {++h->bodies;efs_stop_mutation_leave();}
+    pthread_mutex_lock(&h->mu);h->admitted=admitted;h->finished=1;
+    pthread_cond_broadcast(&h->cv);pthread_mutex_unlock(&h->mu);
+    assert(!pthread_setspecific(admission_key,NULL));
+    return NULL;
+}
+static int late_admission_race(const char *mount)
+{
+    struct admission_hook h;hook_init(&h);pthread_t callback;
+    assert(!pthread_create(&callback,NULL,late_callback,&h));
+    pthread_mutex_lock(&h.mu);
+    int ready=await_count(&h.cv,&h.mu,&h.reached,1,1000);
+    pthread_mutex_unlock(&h.mu);
+    int stopped=ready ? efs_stop_client(mount,"DRAIN\n") : 2;
+    /* A real read-lock probe checks writer ownership, without reading the
+     * server-owned non-atomic prepared flag from this thread. */
+    int probe=pthread_rwlock_tryrdlock(&g_stop.gate);
+    if(!probe)pthread_rwlock_unlock(&g_stop.gate);
+    pthread_mutex_lock(&h.mu);h.release=1;pthread_cond_broadcast(&h.cv);
+    int attempted=await_count(&h.cv,&h.mu,&h.attempted,1,1000);
+    int finished=attempted && await_count(&h.cv,&h.mu,&h.finished,1,250);
+    int refused=finished && !h.admitted && !h.bodies && !h.unlocks;
+    pthread_mutex_unlock(&h.mu);
+    /* Always release normally before joining, including against the old
+     * blocking header. Never cancel a thread or abort with an owned writer. */
+    int resumed=efs_stop_client(mount,"RESUME\n");
+    assert(!pthread_join(callback,NULL));
+    int ok=ready && stopped==0 && probe==EBUSY && attempted && refused && resumed==0;
+    printf("late admission: precheck=%d drain=%d writer_held=%d attempted=%d "
+           "refused_before_resume=%d body_before_resume=%d graceful_join=1 %s\n",
+           ready,stopped,probe==EBUSY,attempted,refused,finished ? h.bodies : 0,ok ? "PASS" : "FAIL");
+    hook_destroy(&h);return ok;
+}
+struct reader_batch {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int entered, release;
+};
+static void *held_reader(void *arg)
+{
+    struct reader_batch *b=arg;
+    assert(efs_stop_mutation_enter());
+    pthread_mutex_lock(&b->mu);++b->entered;pthread_cond_broadcast(&b->cv);
+    while(!b->release)pthread_cond_wait(&b->cv,&b->mu);
+    pthread_mutex_unlock(&b->mu);efs_stop_mutation_leave();return NULL;
+}
+static void concurrent_readers(const char *mount)
+{
+    struct reader_batch b={PTHREAD_MUTEX_INITIALIZER,PTHREAD_COND_INITIALIZER,0,0};
+    pthread_t readers[2];
+    for(int i=0;i<2;i++)assert(!pthread_create(&readers[i],NULL,held_reader,&b));
+    pthread_mutex_lock(&b.mu);int both=await_count(&b.cv,&b.mu,&b.entered,2,1000);
+    pthread_mutex_unlock(&b.mu);
+    int blocked=efs_stop_client(mount,"DRAIN\n");
+    pthread_mutex_lock(&b.mu);b.release=1;pthread_cond_broadcast(&b.cv);
+    pthread_mutex_unlock(&b.mu);
+    for(int i=0;i<2;i++)assert(!pthread_join(readers[i],NULL));
+    assert(both && blocked==1); /* already admitted work fences DRAIN */
+    assert(!efs_stop_client(mount,"DRAIN\n"));assert(!efs_stop_mutation_enter());
+    assert(!efs_stop_client(mount,"RESUME\n"));
+    assert(efs_stop_mutation_enter());efs_stop_mutation_leave();
+    assert(!pthread_cond_destroy(&b.cv));assert(!pthread_mutex_destroy(&b.mu));
+}
+static void acquisition_errors(void)
+{
+    const int errors[]={EBUSY,EAGAIN,EINVAL,EDEADLK};
+    for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++) {
+        struct admission_hook h;hook_init(&h);h.error=errors[i];
+        assert(!pthread_setspecific(admission_key,&h));
+        int admitted=efs_stop_mutation_enter();
+        assert(!pthread_setspecific(admission_key,NULL));
+        assert(!admitted && h.calls==1 && !h.unlocks);
+        assert(!pthread_rwlock_trywrlock(&g_stop.gate));pthread_rwlock_unlock(&g_stop.gate);
+        hook_destroy(&h);
+    }
+    struct admission_hook h;hook_init(&h);h.quiesce_after_acquire=1;
+    assert(!pthread_setspecific(admission_key,&h));
+    assert(!efs_stop_mutation_enter());
+    assert(!pthread_setspecific(admission_key,NULL));
+    assert(h.calls==1 && h.unlocks==1); /* second check releases its owned read lock */
+    assert(!pthread_rwlock_trywrlock(&g_stop.gate));pthread_rwlock_unlock(&g_stop.gate);
+    __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);hook_destroy(&h);
+}
 static int mode, released, calls, forced;
 static int drain(uint64_t deadline,int force)
 {
@@ -18,6 +173,7 @@ static int drain(uint64_t deadline,int force)
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
+    assert(!pthread_key_create(&admission_key,NULL));
     char mount[EFS_TEST_PATH];efs_test_path(mount,sizeof(mount),"efs-control-test-XXXXXX");
     assert(efs_test_mkdtemp(mount));
     char first[108],second[108];
@@ -28,6 +184,13 @@ int main(void)
     struct stat st;assert(!stat(g_stop.path,&st));
     assert((st.st_mode&0777)==0600);
     assert(efs_stop_mutation_enter());efs_stop_mutation_leave();
+    if(!late_admission_race(mount)) {
+        efs_stop_detach();efs_stop_finish();efs_stop_exit(0,NULL);
+        unlink(g_stop.status);rmdir(mount);pthread_key_delete(admission_key);
+        return 1;
+    }
+    concurrent_readers(mount);
+    acquisition_errors();
     assert(!efs_stop_client(mount,"DRAIN\n"));
     assert(!efs_stop_mutation_enter());
     assert(!efs_stop_client(mount,"RESUME\n"));
@@ -104,5 +267,6 @@ int main(void)
     char longdir[120];memset(longdir,'d',sizeof(longdir)-1);longdir[0]='/';longdir[sizeof(longdir)-1]=0;
     setenv("TMPDIR",longdir,1);
     assert(efs_stop_path("/mnt/efs",path,sizeof(path))==-1);
-    puts("stop control: clean drain, refusal, live-job timeout, mutation gate, force, cleanup, exit record and TMPDIR path PASS");
+    assert(!pthread_key_delete(admission_key));
+    puts("stop control: late admission refusal, concurrent readers, acquisition errors, clean drain, live-job timeout, mutation gate, force, cleanup, exit record and TMPDIR path PASS");
 }
