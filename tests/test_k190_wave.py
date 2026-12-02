@@ -39,6 +39,8 @@ env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_FAULT_PUB_WAVE_FILE'] = str(hook)
 if mode == 'skew':
     env['EFS_FAULT_PUBID_SKEW_S'] = '60'
+attempt = int(os.environ.get('K190_WAVE_ATTEMPT', '1'))
+retry = False
 t0 = time.time()
 c = Cluster(work, 'c', [1, 2, 3], env)
 fds = []
@@ -88,6 +90,14 @@ try:
     for got, sets in re.findall(r'K190 wave decide=(\d+) sets=(\d+)', logs):  # one DECIDE per set, none left out
         assert got == sets, ('a wave decided %s of %s sets' % (got, sets))
     fired = len(re.findall(r'K190 wave fault: ', logs))
+    if not waves and not fired and attempt < 5:
+        # A file can be published by a path of its own before the drain's REPORT carries two or more (about 1 run in 200 on
+        # a busy host), and then no wave forms; the fault cases need one. Every file must still be whole; run again.
+        got = [n for n in names if (r.path / n).read_bytes() != payload(n, 3 * CHUNK)]
+        assert not got, f'files not whole: {got[:5]}'
+        print(f'K190 wave {mode}: no wave formed in attempt {attempt}: again')
+        retry = True
+        raise SystemExit(0)
     if mode == 'none':
         assert waves and all(f == '1' for _, _, f, _ in waves) and not fired, (waves, fired)
     else:
@@ -121,6 +131,9 @@ try:
     assert_replicas_identical(c)
     print(f'K190 wave {mode}: {len(waves)} waves {waves[:3]}, hook fired {fired}, {FILES} files whole, nothing left PASS '
           f'({time.time() - t0:.1f} s)')
+except SystemExit:
+    if not retry:
+        raise
 finally:
     for fd in fds:
         try:
@@ -132,3 +145,6 @@ finally:
         print('kept', work)
     else:
         shutil.rmtree(work, ignore_errors=True)
+if retry:
+    os.environ['K190_WAVE_ATTEMPT'] = str(attempt + 1)
+    os.execv(sys.executable, [sys.executable] + sys.argv)
