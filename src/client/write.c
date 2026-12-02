@@ -4115,6 +4115,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         }
     }
     unit_gate_drop(&gate);
+    int scope_expired = applied ? own_wait_expired(applied) : -1, was_again = rc == EFS_ERR_AGAIN; /* K237: for report-giveup */
     if (applied)
         efs_wait_end(applied, NULL);
     if (rc == EFS_ERR_AGAIN) {
@@ -4128,6 +4129,18 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 "flush_ms=%llu resolved_stale=%d rc=%d\n", (unsigned long long)only_ino,
                 stage, (unsigned long long)(report_clock_ms()-started),
                 (unsigned long long)wait_ms, (unsigned long long)flush_ms, resolved_stale, rc);
+    if (sync && rc == EFS_ERR_BUSY) {
+        /* K237: which answer a BUSY was given up on: the member that spoke last and its status (0: none, the run ended
+         * on its own), whether the run applied a record, the wait scope, the deadline. A failed path only. */
+        uint32_t nid, status;
+        uint64_t dl = efs_client_rpc_deadline_ms(), now = report_clock_ms();
+
+        efs_client_rpc_last_answer(&nid, &status);
+        fprintf(stderr, "report-giveup ino=%llu stage=%s answer_member=%u answer_status=%u applied=%d scope=%d "
+                "scope_expired=%d run_ended_again=%d resolved_stale=%d held_wait=%d deadline_left_ms=%lld\n",
+                (unsigned long long)only_ino, stage, nid, status, t_run_progress != 0, applied != NULL,
+                scope_expired, was_again, resolved_stale, wait_held, dl ? (long long)(dl - now) : -1ll);
+    }
     if (sync)
         efs_client_rpc_set_deadline_ms(outer);
     /* Settle off this thread: an fsync never waits for ticket retirement. */

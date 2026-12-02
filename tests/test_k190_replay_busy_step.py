@@ -42,4 +42,16 @@ with tempfile.TemporaryDirectory() as d:
     r = subprocess.run([d + '/t'], capture_output=True, text=True, check=True)
 lines = [l for l in r.stderr.splitlines() if l]
 assert lines == ['replay-busy ino=7 ci=3 step=fetch: the replay ended BUSY at this step'], lines
+# K237: the REPORT loop's give-up line and the member's BUSY line, on the failing path only
+cs = src.index('static int report_dirty_ino_complete(')
+comp = src[cs:src.index('\n}\n', cs)]
+i = comp.index('"report-giveup ')
+assert 'if (sync && rc == EFS_ERR_BUSY) {' in comp[:i] and comp[:i].rindex('if (sync && rc == EFS_ERR_BUSY) {') > comp.index('report-sync-fail'), 'give-up line: sync BUSY only, after the sync-fail line'
+for field in ('answer_member=', 'answer_status=', 'applied=', 'scope=', 'scope_expired=', 'run_ended_again='):
+    assert field in comp[i:i + 600], field
+host = (root / 'src/server/raft_host.c').read_text()
+j = host.index('"report-busy ino=')
+assert 'if (out->status == EFS_INODE_RPC_BUSY && recs && count)' in host[j - 200:j], 'member line: a BUSY answer only'
+for field in ('phase=', 'fail_rc=', 'proposed='):
+    assert field in host[j:j + 300], field
 print('PASS: one BUSY names its step; OK, IO and STALE print nothing')
