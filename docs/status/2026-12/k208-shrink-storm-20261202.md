@@ -31,7 +31,9 @@ shrinking ends; mount B shrinks 4 KiB at a time. Burst round: 30 shrinks 0.2 s a
 
 `pwrite()` returned the full 1 MiB and `ftruncate()` returned 0 in every call. Load does not matter (7 of 16 against 5 of 10). In
 a storm round the first `fsync()` runs as long as the storm, up to 30 s: if the storm outlasts the call's 30 s it is `EIO`, else
-it ends 0 when the shrinks stop.
+it ends 0 when the shrinks stop. The storm rounds whose `fsync()` returned 0 took 10 to 30 s
+(10.2, 11.3, 13.5, 16.8, 18.6, 18.6, 19.7, 25.1, 26.6, 30.1 s and others in the runs listed): a delay of tens of seconds, not an error, on
+a healthy cluster.
 
 ## Where the 30 s go (one failing round, run with `EFS_REPORT_DBG=1`)
 
@@ -52,6 +54,27 @@ This is not the chain of the row's Disposition (a first step refused beside a sh
 meets its own abort): no `resolve ... rc=-14` line, `stuck=0`; the refusal here is the plain epoch comparison, every time.
 K211 piece 2 (send again under a new id inside the call's budget) changes the identity, not the epoch: a new id captured at
 the pull still lags the file by the shrinks that land during the 69 ms that follow, so it cannot get one publication through.
+
+## The row's other shape: 16 writers, a shrink every 0.3 s, one member leading both groups (not reproduced)
+
+The shape of the [Nov 30 page](../2026-11/k204-retire-batch-20261130.md) (3 members, one leading groups 0 and 2, 2 mounts, 16
+files, mount A one thread a file `pwrite()` 1 MiB then `fsync()`, mount B one `ftruncate()` every 0.3 s, 4 KiB off one file's far
+end in turn, 150 s a run), on devel `2e7658d7f` on intel1, no hook, no instrumentation patch, run through
+`scripts/evidence/k209/stress.py 150 16` with `K204_LEADERS=1,1 K208_GAP_S=0.3`, two runs at a time. **0 of 10 runs had an `EIO`:
+39,361 `fsync()` calls returned 0, no `fsync()`, `pwrite()` or `ftruncate()` failed, no leader changed, no "stuck" line;
+`fsync()` p50 494 to 646 ms, longest 1.65 to 2.63 s** (this host is slower than the Nov 30 one: 283 ms there). The refusals that
+the Nov 30 page counted are still there (103 to 150 unit-`BUSY` receipts and 106 to 184 stale rounds a run) and every one was
+resolved inside its call. The Nov 30 result (`EIO` in 10 of 10 runs after, `report-no-progress rounds=2`, the recorded-abort
+chain) was before K211 piece 2 (send again under a new id inside the call's budget); piece 2 covers it. Not repeated: the
+before tree of that page, a 0.3 s gap with more shrinks per second.
+
+## One storm round without a retry
+
+Eight storm rounds, one cluster alone (`K208_NORETRY=1`): after the failed `fsync()` the driver calls only `close()` (no second
+`fsync()`), the storm has ended (the `EIO` comes at the call's 30 s, the storm's end), then a third mount `read()`s the 1 MiB.
+6 of 8 rounds ended in `EIO` after 30.0 to 30.1 s; in all 6: `close()` returned 0 and the third mount's `read()` returned
+1,048,576 bytes, all equal to what the `pwrite()` wrote (6 of 6). So the bytes are on disk and visible after the failed call
+whether or not the program retries; `close()` does not report the failure a second time.
 
 ## Where a fix would go (proposal, nothing built)
 
@@ -74,11 +97,12 @@ Neither is decided: the lead decides whether it is fixed before alpha or written
 `K208_STORM_S`, `K208_GAP_S` as in its header): the 8-copy runs `rounds.py 13 burst,storm` with `K208_STORM_ROUNDS=2` at once with
 one `TMPDIR` each, the single-copy run `rounds.py 0 storm` with `K208_STORM_ROUNDS=10`, and the log run the same with 6 rounds and
 the post-`EIO` calls (next `fsync()`, third mount `read()`, `close()`). Raw output and the six daemon and mount logs outside Git:
-intel1 `~/efs-artifacts/k208-storm-20261202/` (`SHA256SUMS` sha256
-`acdb8d7355d8b5bf1bf27dbde6d24da4149dd2888ecea99430c368aeea5bf2ac`); run trees deleted.
+intel1 `~/efs-artifacts/k208-storm-20261202/` and the Mac `/Users/mike/efs-artifacts/k208-storm-20261202/` (24 files, text logs;
+verified there with `shasum -a 256 -c SHA256SUMS`; `SHA256SUMS` sha256
+`7c723848e0747f7308dab5895b6a1b6c53b563fb1651d38270590e834c9606a8`); run trees deleted.
 
 ## Limits
 
-TCP, one host (intel1), three members on loopback, 16 storm rounds under load and 16 alone; the server lines are from one run
+TCP, one host (intel1), three members on loopback, 16 storm rounds under load and 24 alone (10, 6 and 8); the server lines are from one run
 (one member's log is rate-limited). The shrink rate (21 to 36 per second) is that of this host: a faster host would need a
 shorter gap. The cause is read from the logs and `protocol.h`, not proven by a changed build. RDMA not run.
