@@ -23,7 +23,7 @@ if 'struct size_owed {' in s:
     i=s.index('struct size_owed {');claim=s[i:s.index('static struct size_owed **report_owed_find',i)]
     if 'struct cut_carried {' in s:
         i=s.index('struct cut_carried {');claim+=s[i:s.index('};',i)+3]
-    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','cut_carried_cmp','report_hold_file','report_ino_cmp','report_hold_unsized','report_cut_files','report_size_hash','report_claim_sizes'))
+    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','cut_carried_cmp','report_hold_file','report_ino_cmp','report_hold_unsized','report_repair_add','report_cut_files','report_size_hash','report_claim_sizes'))
     claim+='\nstatic __attribute__((unused)) size_t *owed_n(void){return &g_size_owed_n;}\n'
 code=r'''
 #include "efs/protocol.h"
@@ -32,6 +32,7 @@ code=r'''
 #include <stdio.h>
 #include <stdlib.h>
 #define EFS_REPORT_REPAIR_MAX 1
+static uint32_t t_report_unsized;
 struct {struct efs_export export;efs_export_id_t export_id;} g_client;
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 static int present,rpc_error;
@@ -70,7 +71,9 @@ uint64_t keys[1]={42};struct {uint64_t ino_mask,*ino_keys;} ds={0,keys};efs_ino_
 '''+snapshot+r'''
 if(in)n_repair=0;
 '''+repair+r'''
-if(!cn)assert(nuheld==1&&uheld[0].ino==42&&uheld[0].ci==64&&(rpc_error?!in:in==1&&!irecs[0].size)); /* K231: no size record, no chunk record */
+if(rpc_error==EFS_ERR_NOT_FOUND)assert(cn==1&&!in&&!nuheld); /* K231: the server has no such file: the record ships, the member skips it */
+else if(rpc_error)assert(!cn&&!in&&nuheld==1&&uheld[0].ino==42&&uheld[0].ci==64); /* K231: no size record, no chunk record: held, never shipped */
+else if(!cn)assert(nuheld==1&&uheld[0].ino==42&&uheld[0].ci==64&&in==1&&!irecs[0].size);
 free(uheld);
 return in && cn ? irecs[0].size : NONE;
 }
@@ -81,6 +84,8 @@ int main(void){
  server_eof=8519680;assert(attempt()==8388609);assert(!present);
  /* Transient RPC failure: no size record, so the records are held (K231), none ships. */
  rpc_error=EFS_ERR_BUSY;assert(attempt()==NONE);assert(!present);rpc_error=0;
+ /* NOT_FOUND: the file is gone; its record ships without a size and the member skips it. */
+ rpc_error=EFS_ERR_NOT_FOUND;assert(attempt()==NONE);rpc_error=0;
  /* No written end known: the file's records are held back; never the server's EOF. */
  own_end=0;assert(attempt()==NONE);assert(attempt()==NONE);assert(!present);
  /* Nor with a local row. */

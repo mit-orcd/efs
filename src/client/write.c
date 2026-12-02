@@ -2770,14 +2770,14 @@ static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
  * record's file has none and its row is live, which fails every other file in it. A file whose size record could not
  * be built (no staged row, the repair list full, GETATTR failed) has its records held for a later REPORT. gone[] are
  * the files the server answered NOT_FOUND: their records ship and the member skips them. Without memory for the sorted
- * list the records are checked one by one. */
+ * list the records are checked one by one. Returns the count of files held. */
 static int report_ino_cmp(const void *a, const void *b)
 {
     efs_ino_t x = *(const efs_ino_t *)a, y = *(const efs_ino_t *)b;
     return x < y ? -1 : x > y;
 }
 
-static void report_hold_unsized(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
+static uint32_t report_hold_unsized(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                                 const struct efs_ino_size_rec *irecs, uint32_t in,
                                 const efs_ino_t *gone, uint32_t ngone,
                                 struct unit_sent *sent, uint32_t *nsent,
@@ -2789,6 +2789,7 @@ static void report_hold_unsized(struct efs_chunk_rec *crecs, uint64_t *cseq, uin
             sized[k] = irecs[k].ino;
         qsort(sized, in, sizeof(*sized), report_ino_cmp);
     }
+    uint32_t files = 0;
     for (uint32_t c = 0; c < *pcn;) {
         efs_ino_t ino = crecs[c].ino;
         int has = 0;
@@ -2812,9 +2813,11 @@ static void report_hold_unsized(struct efs_chunk_rec *crecs, uint64_t *cseq, uin
         }
         if (!report_hold_file(ino, 0, crecs, cseq, pcn, sent, nsent, held, nheld))
             c++; /* no memory to hold them: they stay, and the member rejects the batch, which retains everything */
-        /* the file's records are gone from c on: the next record is now at c */
+        else
+            files++; /* the file's records are gone from c on: the next record is now at c */
     }
     free(sized);
+    return files;
 }
 
 /* K188: the size a REPORT claims for a file is that end, never the cached or a server-learned size, which may
@@ -3244,11 +3247,28 @@ static const struct report_streak *report_rec_stuck(const struct report_streak *
     return was && was->stale >= 2 && report_streak_same(was, r) ? was : NULL;
 }
 
+/* K231: one entry per file in the repair list; false when it is full and the file is not in it. */
+static int report_repair_add(efs_ino_t *repair, uint32_t *n, efs_ino_t ino)
+{
+    for (uint32_t r = 0; r < *n; r++)
+        if (repair[r] == ino)
+            return 1;
+    if (*n >= EFS_REPORT_REPAIR_MAX)
+        return 0;
+    repair[(*n)++] = ino;
+    return 1;
+}
+
+/* K231: files whose records the last report_dirty_ino_run held for want of a size record. They are not waiting for a
+ * unit or a writer: a sync caller that finds them twice ends with EIO and does not wait for rounds that cannot differ. */
+static __thread uint32_t t_report_unsized;
+
 static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                uint64_t completion_deadline, int *resolved_stale,
                                struct efs_wait *applied)
 {
     *resolved_stale = 0;
+    t_report_unsized = 0;
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     struct dirty_snap ds;
@@ -3419,9 +3439,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         if (report_get_inode(only_ino, ds.ino_keys[i], &inode) != 0) {
             /* No staged row. K231: its chunk records are not sent without a size record: the repair pass below asks
              * the server (NOT_FOUND: the file is gone, its records ship and are skipped; otherwise they are held). */
-            for (uint32_t c = 0; c < cn && n_repair < EFS_REPORT_REPAIR_MAX; c++)
+            for (uint32_t c = 0; c < cn; c++)
                 if (crecs[c].ino == ds.ino_keys[i]) {
-                    repair[n_repair++] = ds.ino_keys[i];
+                    (void)report_repair_add(repair, &n_repair, ds.ino_keys[i]);
                     break;
                 }
             continue;
@@ -3454,8 +3474,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             /* Staged row unavailable: the shard tab may not be instantiated
              * (transient), or the inode was unlinked mid-report. Defer the
              * decision to the repair pass below the snapshot unlock. */
-            if (n_repair < EFS_REPORT_REPAIR_MAX)
-                repair[n_repair++] = cino;
+            (void)report_repair_add(repair, &n_repair, cino);
             continue;
         }
         irecs[in].ino = cino;
@@ -3493,7 +3512,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         irecs[in].atime = ri.atime;
         in++;
     }
-    report_hold_unsized(crecs, cseq, &cn, irecs, in, gone, n_gone, usent, &nusent, &uheld, &nuheld);
+    t_report_unsized += report_hold_unsized(crecs, cseq, &cn, irecs, in, gone, n_gone, usent, &nusent, &uheld, &nuheld);
     in = report_claim_sizes(crecs, cseq, &cn, irecs, icap, in, usent, &nusent, &uheld, &nuheld);
 
     /* A flush of a clean fd (the rd() after wr() already published)
@@ -3741,7 +3760,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             /* A rebuilt REPORT is a new publication with its own units. */
             shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent,
                                           &uheld, &nuheld);
-            report_hold_unsized(crecs, cseq, &cn, irecs, in, gone, n_gone, usent, &nusent, &uheld, &nuheld);
+            t_report_unsized += report_hold_unsized(crecs, cseq, &cn, irecs, in, gone, n_gone, usent, &nusent, &uheld, &nuheld);
             in = report_claim_sizes(crecs, cseq, &cn, irecs, icap, in, usent, &nusent, &uheld, &nuheld);
             report_pubid_mint(&pubid);
             report_sent = 0;
@@ -3935,7 +3954,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         if (!outer || deadline < outer)
             efs_client_rpc_set_deadline_ms(deadline);
     }
-    int resolved_stale = 0;
+    int resolved_stale = 0, unsized_rounds = 0, unsized_end = 0;
     struct unit_gate gate = {0};
     uint64_t refused = efs_client_put_refused();
     t_unit_gate = only_ino ? &gate : NULL; /* a first run may cut (K201) */
@@ -3956,6 +3975,13 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
      * shares the old one: it renews only by records its replay found applied. */
     for (unsigned round = 0; sync &&
          ((wait_held && rc == EFS_ERR_AGAIN) || resolved_stale) && round < 16; round++) {
+        /* K231: records held for want of a size record wait for no unit or writer, so a second round with them is the
+         * last: each round asks the server again, and a stack of rounds would stack their timeouts. The records stay
+         * dirty; the next flush tries again. */
+        if (rc == EFS_ERR_AGAIN && t_report_unsized && unsized_rounds++) {
+            unsized_end = 1;
+            break;
+        }
         if (resolved_stale)
             efs_client_rpc_set_deadline_ms(completion_deadline);
         else if (outer)
@@ -4007,8 +4033,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     if (applied)
         efs_wait_end(applied, NULL);
     if (rc == EFS_ERR_AGAIN) {
-        rc = !(sync && wait_held) ? EFS_OK : EFS_ERR_BUSY;
-        if (rc == EFS_ERR_BUSY && !efs_client_session_fenced() &&
+        rc = !(sync && wait_held) ? EFS_OK : unsized_end || t_report_unsized ? EFS_ERR_IO : EFS_ERR_BUSY;
+        if ((rc == EFS_ERR_BUSY || rc == EFS_ERR_IO) && !efs_client_session_fenced() &&
             (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
             rc = EFS_ERR_QUOTA; /* K201: held behind a refused byte */
     }

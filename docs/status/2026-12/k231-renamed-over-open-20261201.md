@@ -142,3 +142,28 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
 - **st_nlink 0 and ftruncate through the descriptor** are asserted in the `cases` command: after the unlink or the
   rename-over, `fstat(fd).st_nlink` is 0; after the write and read-back, `ftruncate(fd, 5000)` returns 0, the size is
   5,000 and the first 5,000 bytes read back exact. Both held on the first run (no code change was needed for them).
+
+### Piece 3, after the review (Dec 2)
+
+- **What a held file returns.** `fsync()` and the flush of `close()` already turn every failed REPORT into EIO (ENOSPC for a
+  full quota) in `efs_client_fuse` (`fuse_fsync_run`, `efs_fuse_flush_ino`); the EBUSY of the held-record wait
+  reached a caller that maps through the generic table: the REPORT before a truncate (`ftruncate()` EBUSY). Records held
+  for want of a size record now end a sync REPORT with EIO (`EFS_ERR_QUOTA` as before behind a refused byte), not EBUSY;
+  EBUSY stays for a unit that is not whole in time.
+- **No stack of timeouts.** Records held for want of a size record wait for no unit or writer, so
+  `report_dirty_ino_complete` gives them one more round (the unit wait of the round is real progress) and then ends: two
+  runs, two GETATTRs at most, not the 16 rounds. The records stay dirty; the next flush asks again.
+- **Whole-mount sync and unmount.** A REPORT of the whole dirty set sends every other file's records and holds the
+  unsized file's, then returns EIO. The unmount drain (`efs_client_note_meta_change`, every 200 ms for up to 60 s) and the
+  stop loop (10 ms) go round again; a file unsized for one round is sized the next, so the 60 s never run out and no
+  DATA LOSS is printed; one that stays unsized for 60 s is reported, which is the truth. Neither loop spins: each pass
+  asks the server once for each file in the repair list (at most 8) and sleeps.
+- **A repair list of one entry per file.** The fallback for a chunk-only file with no row checked the size records, never
+  the repair list, so a file of 8 chunks filled all 8 places with itself and every other file without a row was held
+  in every round. `report_repair_add` takes one entry per file; a unit case.
+- **Unsized records can still leave on purpose.** Without memory (`report_hold_file` cannot allocate; the size record
+  dropped in `report_claim_sizes` when its index cannot be allocated, and the held-record list that cannot grow) the
+  records stay in the REPORT and the member refuses the whole batch, which retains everything and is sent again.
+- **Cost of the scan for a dirty file without a row** (under the snapshot lock, in the first loop): one REPORT with 768
+  records and 100 dirty inodes with no row and no record of their own (a full scan each): 26 microseconds on amd
+  (1,552-byte records, one cache line read per record).

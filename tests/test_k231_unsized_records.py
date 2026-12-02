@@ -24,15 +24,25 @@ def fn(name):
 
 # wiring of the builder
 body = src[src.index('report_dirty_ino_run(efs_ino_t only_ino'):]
-assert 'repair[n_repair++] = ds.ino_keys[i];' in body, 'a dirty inode without a row goes to the repair list'
+assert 'report_repair_add(repair, &n_repair, ds.ino_keys[i])' in body, 'a dirty inode without a row goes to the repair list'
+assert 'report_repair_add(repair, &n_repair, cino)' in body, 'a chunk-only inode without a row goes there once'
+assert 'repair[n_repair++]' not in body, 'every entry goes through report_repair_add'
 assert 'grc == EFS_ERR_NOT_FOUND' in body and 'gone[n_gone++]' in body, 'NOT_FOUND is noted'
 calls = [m.start() for m in re.finditer(r'report_hold_unsized\(crecs, cseq, &cn, irecs, in, gone, n_gone', body)]
 claims = [m.start() for m in re.finditer(r'= report_claim_sizes\(crecs, cseq, &cn, irecs', body)]
 assert len(calls) == len(claims) == 2 and all(c < k and k - c < 200 for c, k in zip(calls, claims)), (calls, claims)
 
+# what a sync caller gets: at most one more round with records held for want of a size record, then EIO (ENOSPC for a full
+# quota), never EBUSY; the ordinary held-unit wait is unchanged
+done = src[src.index('static int report_dirty_ino_complete('):]
+done = done[:done.index('\n}\n')]
+assert 'rc == EFS_ERR_AGAIN && t_report_unsized && unsized_rounds++' in done, 'one round with unsized files, then the end'
+assert 'unsized_end || t_report_unsized ? EFS_ERR_IO : EFS_ERR_BUSY' in done, 'EIO for unsized, EBUSY for the unit wait'
+assert '(rc == EFS_ERR_BUSY || rc == EFS_ERR_IO) &&' in done, 'a refused byte is still ENOSPC'
 hold = fn('report_hold_file')
 a = src.index('static int report_ino_cmp')
 hold += src[a:src.index('\n}', a) + 2] + '\n' + fn('report_hold_unsized')
+repair_add = fn('report_repair_add')
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -41,14 +51,17 @@ code = r'''
 #include <string.h>
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};
-''' + hold + r'''
+''' + '#define EFS_REPORT_REPAIR_MAX 8\n' + repair_add + hold + r'''
 #define REC(i, c) (struct efs_chunk_rec){.ino = (i), .chunk_index = (c)}
 static void run(const char *what, const efs_ino_t *sized, uint32_t in, const efs_ino_t *gone, uint32_t ngone,
-                const efs_ino_t *left, uint32_t nleft, const efs_ino_t *held_inos, uint32_t nheld_want)
+                const efs_ino_t *left, uint32_t nleft, const efs_ino_t *held_inos, const uint32_t *held_ci,
+                uint32_t nheld_want, uint32_t nfiles)
 {
     /* files 7 (chunks 0, 1), 9 (chunk 0), 11 (chunk 2): records interleaved, sequence numbers follow them */
     struct efs_chunk_rec c[5] = {REC(7, 0), REC(9, 0), REC(7, 1), REC(11, 2), REC(9, 1)};
-    uint64_t seq[5] = {70, 90, 71, 110, 91};
+    uint64_t seq[5];
+    for (int k = 0; k < 5; k++)
+        seq[k] = c[k].ino * 1000 + c[k].chunk_index; /* each sequence number names its record */
     struct efs_ino_size_rec ir[4];
     memset(ir, 0, sizeof(ir));
     for (uint32_t k = 0; k < in; k++)
@@ -56,20 +69,21 @@ static void run(const char *what, const efs_ino_t *sized, uint32_t in, const efs
     struct unit_sent u[3] = {{.ino = 7, .lo = 0, .hi = 1}, {.ino = 9, .lo = 0, .hi = 1}, {.ino = 11, .lo = 2, .hi = 2}};
     uint32_t n = 5, nu = 3, nh = 0;
     struct report_held *held = NULL;
-    report_hold_unsized(c, seq, &n, ir, in, gone, ngone, u, &nu, &held, &nh);
+    uint32_t files = report_hold_unsized(c, seq, &n, ir, in, gone, ngone, u, &nu, &held, &nh);
     if (n != nleft || nh != nheld_want) {
         fprintf(stderr, "K231 case %s: %u records left (want %u), %u held (want %u)\n", what, n, nleft, nh, nheld_want);
         abort();
     }
-    for (uint32_t k = 0, h = 0; k < nleft; k++) {
+    for (uint32_t k = 0; k < nleft; k++) {
         assert(c[k].ino == left[k]);
-        (void)h;
+        assert(seq[k] == c[k].ino * 1000 + c[k].chunk_index); /* the sequence number stayed with its record */
     }
-    for (uint32_t k = 0; k < nh; k++)
+    /* the held records are those of the held files, in the order the REPORT had them: file 7 chunks 0, 1; 9: 0, 1; 11: 2 */
+    for (uint32_t k = 0; k < nh; k++) {
         assert(held[k].ino == held_inos[k]);
-    /* the records that stay keep their order and their sequence numbers */
-    for (uint32_t k = 0; k + 1 < n; k++)
-        assert(seq[k] < seq[k + 1] || c[k].ino != c[k + 1].ino);
+        assert(held[k].ci == held_ci[k]);
+    }
+    assert(files == nfiles);
     for (uint32_t k = 0; k < nu; k++)  /* a held file's units stay pending: they do not travel */
         for (uint32_t h = 0; h < nh; h++)
             assert(u[k].ino != held[h].ino);
@@ -83,18 +97,33 @@ int main(void)
     efs_ino_t l_no7[3] = {9, 11, 9}, h7[2] = {7, 7};
     /* no staged row (or the repair list full, or GETATTR failing): 7 has no size record */
     efs_ino_t sized_no7[2] = {9, 11};
-    run("no-row/list-full/getattr-failed", sized_no7, 2, NULL, 0, l_no7, 3, h7, 2);
+    uint32_t ci7[2] = {0, 1};
+    run("no-row/list-full/getattr-failed", sized_no7, 2, NULL, 0, l_no7, 3, h7, ci7, 2, 1);
     /* GETATTR said NOT_FOUND: the file is gone, its records ship and the member skips them */
     efs_ino_t gone7[1] = {7}, l_all[5] = {7, 9, 7, 11, 9};
-    run("not-found-ships", sized_no7, 2, gone7, 1, l_all, 5, NULL, 0);
+    run("not-found-ships", sized_no7, 2, gone7, 1, l_all, 5, NULL, NULL, 0, 0);
     /* every file sized: nothing held */
-    run("all-sized", all, 3, NULL, 0, l_all, 5, NULL, 0);
+    run("all-sized", all, 3, NULL, 0, l_all, 5, NULL, NULL, 0, 0);
     /* nothing sized (an empty size list): every file with records is held, the REPORT carries none */
     efs_ino_t h_all[5] = {7, 7, 9, 9, 11};
-    run("none-sized", NULL, 0, NULL, 0, NULL, 0, h_all, 5);
+    uint32_t ci_all[5] = {0, 1, 0, 1, 2};
+    run("none-sized", NULL, 0, NULL, 0, NULL, 0, h_all, ci_all, 5, 3);
     /* a file's NOT_FOUND does not excuse another's missing size record */
     efs_ino_t sized_11[1] = {11}, l_11_7[3] = {7, 7, 11}, h9[2] = {9, 9};
-    run("not-found-is-per-file", sized_11, 1, gone7, 1, l_11_7, 3, h9, 2);
+    uint32_t ci9[2] = {0, 1};
+    run("not-found-is-per-file", sized_11, 1, gone7, 1, l_11_7, 3, h9, ci9, 2, 1);
+    /* the repair list holds one entry per file: a file with 10 chunk records takes one place, not all 8 */
+    {
+        efs_ino_t list[EFS_REPORT_REPAIR_MAX];
+        uint32_t n = 0;
+        for (int k = 0; k < 10; k++)
+            assert(report_repair_add(list, &n, 7) && n == 1);
+        for (efs_ino_t i = 100; i < 107; i++)
+            assert(report_repair_add(list, &n, i));
+        assert(n == EFS_REPORT_REPAIR_MAX && report_repair_add(list, &n, 7)); /* already in: still true when full */
+        assert(!report_repair_add(list, &n, 999) && n == EFS_REPORT_REPAIR_MAX); /* a ninth file is refused */
+        puts("K231 case repair-list-one-entry-per-file: PASS");
+    }
     puts("K231 unsized records: PASS");
     return 0;
 }
