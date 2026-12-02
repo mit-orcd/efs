@@ -46,6 +46,7 @@ void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 int efs_rdma_zc_region_add(void *p,size_t n){(void)p;(void)n;return 0;}
 int efs_client_session_fenced(void){return 0;}
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 int efs_client_rpc_past_deadline(void){return 0;}

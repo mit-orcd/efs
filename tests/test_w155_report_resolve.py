@@ -119,6 +119,7 @@ static int fake_sleep(unsigned us){now+=us/1000;if(up_at&&now>=up_at){up[1]=1;up
 #define clock_gettime fake_clock
 #define usleep fake_sleep
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+void efs_client_rpc_last_answer(uint32_t *n, uint32_t *s) { *n = 0; *s = 0; } /* K237 */
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
