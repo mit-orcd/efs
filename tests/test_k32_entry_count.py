@@ -59,6 +59,10 @@ assert 'host_pub_units_publish' in w77 and 'host_pub_set_len' in w77
 # this test counts the entries of one set (a wave shares them: tests/test_k190_wave.py checks its DECIDEs and fallbacks)
 assert w77.count('host_pub_wave_joins(h, cur)') == 1
 w77 = w77.replace('host_pub_wave_joins(h, cur)', '0')
+# the claim cut of a split file (K190 D) needs the export's chunk size: not what this test counts
+w77 += ('static uint32_t host_report_chunk_size(struct efs_raft_host *h) { (void)h; return 128u * 1024u; }\n'
+        'static uint64_t host_pub_reach(const struct host_pub_unit *u, uint32_t n, uint32_t cs) { (void)u; (void)n; (void)cs; return 0; }\n'
+        'static void host_pub_cut_units(struct host_pub_unit *u, uint32_t n, uint64_t end) { (void)u; (void)n; (void)end; }\n')
 before = w77
 for old, new in [('nset = host_pub_set_len(u);', 'nset = 1;'),
                  ('rc = host_txn_batch_add(h, batch, efs_raft_shard_group(lsh), cmd, clen, hint);',
