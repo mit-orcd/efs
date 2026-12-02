@@ -39,6 +39,7 @@ struct unit_gate { int up; };
 static __thread struct unit_gate *t_unit_gate;
 static __thread __attribute__((unused)) uint32_t t_run_progress;
 static __thread __attribute__((unused)) int t_shape_capped;
+static uint32_t t_report_unsized;
 static int raises, drops_up, shaping[4], gate_up[4];
 static __attribute__((unused)) void unit_gate_raise(struct unit_gate *g,uint64_t i){assert(i==7&&!g->up);g->up=1;raises++;}
 static __attribute__((unused)) void unit_gate_drop(struct unit_gate *g){drops_up+=g->up;g->up=0;}

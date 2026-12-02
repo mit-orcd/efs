@@ -59,11 +59,15 @@ def case_rename_unlink(d, kind):
             t = threading.Thread(target=os.unlink, args=(f,))
         t.start()
         t.join()
+        assert os.fstat(fd).st_nlink == 0, os.fstat(fd).st_nlink  # the open file has no name left
         assert os.pwrite(fd, second, 6000) == 4096  # past the old end of what was written
         os.fsync(fd)
         assert os.fstat(fd).st_size == 6000 + 4096
         got = os.pread(fd, 6000 + 4096, 0)
         assert got == first + b'\0' * (6000 - 4096) + second, 'read back differs'
+        os.ftruncate(fd, 5000)  # ftruncate(fd) of the nameless file: 0, the size follows, the cut bytes are gone
+        assert os.fstat(fd).st_size == 5000 and os.fstat(fd).st_nlink == 0
+        assert os.pread(fd, 6000, 0) == (first + b'\0' * (6000 - 4096))[:5000], 'read back after ftruncate differs'
         os.close(fd)  # close() 0
         (d / 'g').write_bytes(b'x' * 64)  # an unrelated create beside it must not fail
         os.unlink(d / 'g')

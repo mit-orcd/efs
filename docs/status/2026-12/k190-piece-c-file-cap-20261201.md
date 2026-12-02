@@ -152,6 +152,16 @@ and no deadline (other callers of a whole-mount REPORT); the shutdown's last REP
 `efs_client_drain_wait` gives up B = 30 s after the last time the files not stored (or chunks not put) went down; a REPORT
 that fails and re-marks is not progress in either.
 
+## With K231 piece 3 (devel `ec752fca7`, merged)
+
+A whole-mount REPORT now holds the records of a file with no size record and returns EIO
+([page](k231-renamed-over-open-20261201.md), "Whole-mount sync and unmount"). In the unmount drain that EIO is a failed
+attempt (`failed` in `efs_client_drain_wait`): it waits at most 200 ms for a slot release and runs the next REPORT, which
+sizes the file. The drain gives up only 30 s after the files not stored (dirty plus in a REPORT's snapshot) and the chunks
+not put last went down, not after K231's 60 s of rounds; a file that stays unsized for 30 s while nothing else is
+stored ends in the loss line with the count of files left, which is the truth. The conflict was only the thread-local
+declarations of the sliced harnesses and the concern map; no source line of either change was edited.
+
 ## Checks on the final head
 
 Drain series on the merged head (intel2, 3 runs of 1,024 and 1,300 files, 3 chunks, devel `fde2d658a` against head): files

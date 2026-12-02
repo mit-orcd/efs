@@ -325,14 +325,15 @@ int main(void)
  set(0,-1,4,SCRIPT({1,0,EFS_ERR_NOT_PRIMARY,2,-1,-1},{2,0,EFS_OK,2,-1,-1}));assert(!ONE(2) && calls==2); /* a reply names it */
  set(1,2,~0u,SCRIPT({40,0,EFS_OK,2,-1,2}));assert(!ONE(40) && calls==1); /* past the mask: passed on as before, no shift */
  /* A size report through the whole routing decision: the frame alone chooses the re-sending loop. The first copy is
-  * cut by a mark and goes again; one with a record that settles a deleted file's ticket, an unticketed record or a
+  * cut by a mark and goes again, also one whose record settles a deleted file's ticket; an unticketed record or a
   * frame that is not whole records keeps the single copy, with no leader wait begun and no cut line. */
  uint32_t rn=make_report(2,HOST_PUB_F_TICKETED,HOST_PUB_F_TICKETED);
  set(1,2,0,SCRIPT({2,HOST_CUT_MARK,0,-1,4,2},{2,0,EFS_OK,2,-1,2}));
  assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && rep.rc==EFS_OK && calls==2 && begins==2 && logs==1);
  set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && calls==1 && begins==1 && !logs);
  rn=make_report(2,HOST_PUB_F_TICKETED,HOST_PUB_F_TICKETED|HOST_PUB_F_REJECT_GONE);
- set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && calls==1 && !begins && !logs);
+ set(1,2,0,SCRIPT({2,HOST_CUT_MARK,0,-1,4,2},{2,0,EFS_OK,2,-1,2}));
+ assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && rep.rc==EFS_OK && calls==2 && begins==2 && logs==1);
  rn=make_report(2,HOST_PUB_F_TICKETED,0);
  set(1,2,0,SCRIPT({2,0,EFS_OK,2,-1,2}));assert(!host_remote_cmd(&h,2,report,rn,&rep,-1) && calls==1 && !begins && !logs);
  rn=make_report(1,HOST_PUB_F_TICKETED,0);

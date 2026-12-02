@@ -271,8 +271,8 @@ static int report_copy(void)
               efs_meta_apply_publish_stale_why());
         efs_kv_mem_free(f.kv);
     }
-    { /* a deleted file: the first copy settles the ticket and answers OK, a second answers STALE. The forwarder
-       * therefore never sends such a command twice (host_report_resendable). */
+    { /* a deleted file: the first copy settles the ticket and answers OK, a second answers OK again (K205: the
+       * forwarder may send such a command twice); a publish copy after the reject is still refused. */
         struct fx f;
         if (setup(&f))
             return 1;
@@ -280,7 +280,14 @@ static int report_copy(void)
         if (admit(&f, &x))
             return 1;
         CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_OK, "first reject");
-        CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_ERR_STALE, "second reject");
+        CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_OK, "second reject");
+        CHECK(efs_meta_apply_publish(f.kv, &x) == EFS_ERR_STALE, "a publish copy after the reject");
+        CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_OK, "a reject copy after that");
+        /* The owner's settle retires the REJECTED ticket (it was cut off from the first answer): a copy after
+         * that is STALE, where the first answered OK. Known, narrow window (page). */
+        struct efs_put_ticket t;
+        CHECK(efs_put_ticket_from_pub(&x, &t) == EFS_OK && efs_put_ticket_settle(f.kv, &t) == EFS_OK, "settle");
+        CHECK(efs_meta_apply_publish_reject(f.kv, &x, EFS_OK) == EFS_ERR_STALE, "a reject copy after the retirement");
         efs_kv_mem_free(f.kv);
     }
     puts("report_copy: a second apply of a REPORT record writes nothing; a lost compare's old copy never wins");

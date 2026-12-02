@@ -519,6 +519,7 @@ test-wb-runtime:
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
 	python3 tests/test_k188_written_end.py
+	python3 tests/test_k231_unsized_records.py
 	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
 	python3 tests/test_k191_close_step.py
@@ -1727,6 +1728,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_client_refresh.py rename
 	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k149_rename_stale_victim.py
+	python3 tests/test_k221_rename_unlinked_dest.py
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k231_open_unlinked.py cases
 	python3 tests/test_k231_open_unlinked.py driver
