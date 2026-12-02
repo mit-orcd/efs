@@ -315,9 +315,9 @@ static int fuse_write_admit(size_t size, uint64_t refused)
 }
 
 static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
-                                off_t offset, efs_ino_t ino, int append);
+                                off_t offset, efs_ino_t ino);
 static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
-                                    off_t offset, efs_ino_t ino, int append);
+                                    off_t offset, efs_ino_t ino);
 
 /* A write pass that a REPORT's unit gate refused: neither a byte count nor an
  * errno. The caller releases its credits, waits and runs the pass again. */
@@ -413,54 +413,33 @@ static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, 
     rc = fuse_unit_begin(ino, (uint64_t)offset, size, &writer);
     if (rc != 0)
         return rc;
-    rc = efs_fuse_write_store(path, buf, size, offset, ino, append);
+    rc = efs_fuse_write_store(path, buf, size, offset, ino);
     efs_client_unit_end(ino, (uint64_t)offset, size, &writer);
     return rc;
 }
 
-/* The request's bytes into the dcache or the writeback pool. With O_APPEND
- * the caller holds append_mu and the stage pin; every path releases them. */
+/* The request's bytes into the dcache or the writeback pool, as one piece. Only the ordinary write callback
+ * comes here, and libfuse prefers write_buf: main.c selects this callback for the mounted U1 fault test alone
+ * (EFS_FAULT_U1_PATCH_REFUSE). A request that spans chunks can fail here with some of them cached; the
+ * production callback, efs_fuse_write_buf_store, reports the stored prefix instead (D53). O_APPEND never
+ * comes here: fuse_append_prepared takes it. */
 static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
-                                off_t offset, efs_ino_t ino, int append)
+                                off_t offset, efs_ino_t ino)
 {
     int rc;
-    int patch_rc = (append ? efs_dcache_try_patch_sparse
-                : efs_dcache_try_patch)(ino, (uint64_t)offset, (uint32_t)size,
-                                        (const uint8_t *)buf);
-    if (!append && patch_rc == -EAGAIN)
+    int patch_rc = efs_dcache_try_patch(ino, (uint64_t)offset, (uint32_t)size, (const uint8_t *)buf);
+    if (patch_rc == -EAGAIN)
         return -EAGAIN;
     if (patch_rc == 0) {
         efs_dcache_maybe_reclaim();
-        if (append) {
-            /* Keep the range in dcache. Adjacent O_APPEND patches coalesce
-             * (one range). A per-write GET+PUT raced the peer and the last
-             * full-chunk PUT dropped their records. Close flushes+reports.
-             * dcache now pins the ino, so the reservation pin can drop. */
-            efs_client_stage_unpin(ino);
-            efs_buf_pressure_unlock(append_mu(ino));
-        }
         return (int)size;
     }
     size_t copy_cap = 0;
     char *copy = bounce_alloc(size, &copy_cap);
-    if (!copy) {
-        if (append) {
-            efs_client_stage_unpin(ino);
-            efs_buf_pressure_unlock(append_mu(ino));
-        }
+    if (!copy)
         return -ENOMEM;
-    }
     memcpy(copy, buf, size);
-    rc = efs_wb_enqueue_owned(ino, (uint64_t)offset, size, copy, NULL,
-                              copy_cap);
-    if (append) {
-        if (rc == 0)
-            (void)efs_wb_sync_ino(ino);
-        /* Success marked the ino dirty inside the PUT. A failed PUT
-         * leaves the open fd pin holding the reflected size. */
-        efs_client_stage_unpin(ino);
-        efs_buf_pressure_unlock(append_mu(ino));
-    }
+    rc = efs_wb_enqueue_owned(ino, (uint64_t)offset, size, copy, NULL, copy_cap);
     if (rc == EFS_ERR_QUOTA) {
         efs_fuse_log_err("write", rc, ino, (uint64_t)offset, size, path);
         return -ENOSPC;
@@ -536,17 +515,31 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
 
 /* Kernel follow-up fsync behavior is not the write callback's contract.
  * Finish publication before acknowledging an explicitly synchronous write,
- * after write admission credits are released and within its inherited budget. */
+ * after write admission credits are released and within its inherited budget.
+ *
+ * D53: the bytes written() counts are in the cache and stay there whatever the sync does (they
+ * overlap earlier unsynced writes and published chunks cannot be taken back), so a failed sync
+ * does not turn the count into an error: that would leave stored bytes behind an error return.
+ * The count is returned and the error is left to the next fsync() or close() on this descriptor:
+ * the sync's read of the descriptor's one-time error (efs_file_sync_error advances its cursor) is
+ * taken back, so that call returns EIO once, and its retry of the publication may report its own.
+ * POSIX leaves the file's state unspecified after EIO; the count is the one answer that is true.
+ * An O_SYNC return therefore proves durability only when the sync did not fail; it is logged. */
 static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
 {
     if (written <= 0 || !fi || !(fi->flags & (O_SYNC | O_DSYNC)))
         return written;
     int datasync = (fi->flags & O_SYNC) != O_SYNC;
+    struct efs_file_handle *h = efs_file_handle(fi);
+    uint64_t mark = h ? efs_wb_description_cursor(h->errors) : 0;
     int rc = fuse_fsync_run(0, datasync, fi, "o_sync");
-    if (efs_dcache_trace_on())
-        fprintf(stderr, "sync-write ino=%llu bytes=%d datasync=%d rc=%d\n",
-                (unsigned long long)efs_file_ino(fi, 0), written, datasync, rc);
-    return rc ? rc : written;
+    if (rc && h)
+        efs_wb_description_rearm(h->errors, mark);
+    if (rc || efs_dcache_trace_on())
+        fprintf(stderr, "sync-write ino=%llu bytes=%d datasync=%d rc=%d%s\n",
+                (unsigned long long)efs_file_ino(fi, 0), written, datasync, rc,
+                rc ? " (sync failed: the count is returned, the next fsync or close reports it)" : "");
+    return written;
 }
 
 /* D64: EAGAIN is the answer of a write() on an O_NONBLOCK descriptor alone. A
@@ -698,154 +691,130 @@ static int efs_fuse_write_buf_admitted_run_inner(const char *path, struct fuse_b
     rc = fuse_unit_begin(ino, (uint64_t)offset, size, &writer);
     if (rc != 0)
         return rc;
-    rc = efs_fuse_write_buf_store(buf, size, offset, ino, append);
+    rc = efs_fuse_write_buf_store(buf, size, offset, ino);
     efs_client_unit_end(ino, (uint64_t)offset, size, &writer);
     return rc;
 }
 
-/* write_buf's bytes into the dcache or the writeback pool; O_APPEND state
- * as for efs_fuse_write_store. */
+/* write_buf's bytes into the dcache or the writeback pool. O_APPEND never comes here
+ * (fuse_append_prepared takes it). */
 static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
-                                    off_t offset, efs_ino_t ino, int append)
+                                    off_t offset, efs_ino_t ino)
 {
     int rc = 0;
 
-    /* W15.3: walk the write in chunk-sized pieces. Each whole chunk is
+    /* W15.3: walk the write in pieces of one chunk at most. Each whole chunk is
      * one fuse_buf_copy into a pool buffer the dcache owns (libfuse
      * 3.10.2 reclaims the request buffer at reply, so the slot cannot
      * keep that pointer). fuse_bufvec advances buf->idx/off, so the
      * next piece continues in the request. A partial head or tail is
-     * a bounce of its own length. A failed whole-chunk store falls
-     * back to the bounce path for the rest of the request; the caller
-     * sees a short accepted prefix for nonappend only when a later gate refuses
-     * the next piece. No fallback may retry bytes after that refusal. */
-    {
-        uint32_t cs = fuse_chunk_size();
-        uint64_t pos = (uint64_t)offset;
-        size_t left = size;
-        int failed = 0, gate_refused = 0;
+     * a bounce of its own length. A piece that cannot be stored ends the
+     * request: the pieces before it are reported as the count (a short write),
+     * and no later piece is tried. */
+    uint32_t cs = fuse_chunk_size();
+    uint64_t pos = (uint64_t)offset;
+    size_t left = size;
+    int failed = 0;
 
-        if (!cs) {
-            if (append)
-                efs_buf_pressure_unlock(append_mu(ino));
-            return -EIO;
-        }
-        while (left && !failed) {
-            uint32_t into = (uint32_t)(pos % cs);
-            uint32_t room = cs - into;
-            uint32_t n = left < room ? (uint32_t)left : room;
+    if (!cs)
+        return -EIO;
+    while (left && !failed) {
+        uint32_t into = (uint32_t)(pos % cs);
+        uint32_t room = cs - into;
+        uint32_t n = left < room ? (uint32_t)left : room;
 
-            if (into == 0 && n == cs) {
-                uint8_t *chunk = efs_buf_alloc(cs);
-                struct fuse_bufvec dst = FUSE_BUFVEC_INIT(n);
+        if (into == 0 && n == cs) {
+            uint8_t *chunk = efs_buf_alloc(cs);
+            struct fuse_bufvec dst = FUSE_BUFVEC_INIT(n);
 
-                if (!chunk) {
-                    failed = 1;
-                    rc = -ENOMEM;
-                    break;
-                }
-                dst.buf[0].mem = chunk;
-                if (fuse_buf_copy(&dst, buf, FUSE_BUF_NO_SPLICE) < 0) {
-                    efs_buf_free(chunk, cs);
-                    failed = 1;
-                    rc = -EIO;
-                    break;
-                }
-                int store_rc = efs_dcache_store_full_owned(
-                        ino, (uint32_t)(pos / cs), chunk, cs);
-                if (!append && store_rc == -EAGAIN) {
-                    efs_buf_free(chunk, cs);
-                    failed = gate_refused = 1;
-                    rc = -EAGAIN;
-                    break;
-                }
-                if (store_rc == 0) {
-                    pos += n;
-                    left -= n;
-                    continue;
-                }
-                /* Store failed; the buffer is still ours. Patch it,
-                 * then bounce whatever the request still holds. */
-                int patch_rc = (append ? efs_dcache_try_patch_sparse
-                            : efs_dcache_try_patch)(ino, pos, cs, chunk);
-                if (patch_rc != 0) {
-                    efs_buf_free(chunk, cs);
-                    failed = 1;
-                    gate_refused = !append && patch_rc == -EAGAIN;
-                    rc = gate_refused ? -EAGAIN : -EIO;
-                    break;
-                }
+            if (!chunk) {
+                failed = 1;
+                rc = -ENOMEM;
+                break;
+            }
+            dst.buf[0].mem = chunk;
+            if (fuse_buf_copy(&dst, buf, FUSE_BUF_NO_SPLICE) < 0) {
                 efs_buf_free(chunk, cs);
+                failed = 1;
+                rc = -EIO;
+                break;
+            }
+            int store_rc = efs_dcache_store_full_owned(
+                    ino, (uint32_t)(pos / cs), chunk, cs);
+            if (store_rc == -EAGAIN) {
+                efs_buf_free(chunk, cs);
+                failed = 1;
+                rc = -EAGAIN;
+                break;
+            }
+            if (store_rc == 0) {
                 pos += n;
                 left -= n;
                 continue;
             }
+            /* Store failed; the buffer is still ours. Patch it. */
+            int patch_rc = efs_dcache_try_patch(ino, pos, cs, chunk);
+            efs_buf_free(chunk, cs);
+            if (patch_rc != 0) {
+                failed = 1;
+                rc = patch_rc == -EAGAIN ? -EAGAIN : -EIO;
+                break;
+            }
+            pos += n;
+            left -= n;
+            continue;
+        }
 
-            {
-                size_t cap = 0;
-                char *copy = bounce_alloc(n, &cap);
-                struct fuse_bufvec dst = FUSE_BUFVEC_INIT(n);
+        size_t cap = 0;
+        char *copy = bounce_alloc(n, &cap);
+        struct fuse_bufvec dst = FUSE_BUFVEC_INIT(n);
 
-                if (!copy) {
-                    failed = 1;
-                    rc = -ENOMEM;
-                    break;
-                }
-                dst.buf[0].mem = copy;
-                if (fuse_buf_copy(&dst, buf, FUSE_BUF_NO_SPLICE) < 0) {
-                    bounce_release(copy, cap);
-                    failed = 1;
-                    rc = -EIO;
-                    break;
-                }
-                int patch_rc = (append ? efs_dcache_try_patch_sparse
-                            : efs_dcache_try_patch)(ino, pos, n, (const uint8_t *)copy);
-                if (!append && patch_rc == -EAGAIN) {
-                    bounce_release(copy, cap);
-                    failed = gate_refused = 1;
-                    rc = -EAGAIN;
-                    break;
-                }
-                if (patch_rc == 0) {
-                    bounce_release(copy, cap);
-                } else {
-                    rc = efs_wb_enqueue_owned(ino, pos, n, copy, NULL, cap);
-                    if (rc != 0) {
-                        failed = 1;
-                        if (rc == EFS_ERR_QUOTA)
-                            rc = -ENOSPC;
-                        else
-                            rc = fuse_stat_errno(rc);
-                        break;
-                    }
-                }
-                pos += n;
-                left -= n;
+        if (!copy) {
+            failed = 1;
+            rc = -ENOMEM;
+            break;
+        }
+        dst.buf[0].mem = copy;
+        if (fuse_buf_copy(&dst, buf, FUSE_BUF_NO_SPLICE) < 0) {
+            bounce_release(copy, cap);
+            failed = 1;
+            rc = -EIO;
+            break;
+        }
+        int patch_rc = efs_dcache_try_patch(ino, pos, n, (const uint8_t *)copy);
+        if (patch_rc == -EAGAIN) {
+            bounce_release(copy, cap);
+            failed = 1;
+            rc = -EAGAIN;
+            break;
+        }
+        if (patch_rc == 0) {
+            bounce_release(copy, cap);
+        } else {
+            rc = efs_wb_enqueue_owned(ino, pos, n, copy, NULL, cap);
+            if (rc != 0) {
+                failed = 1;
+                rc = rc == EFS_ERR_QUOTA ? -ENOSPC : fuse_stat_errno(rc);
+                break;
             }
         }
-        if (failed) {
-            if (append) {
-                efs_client_stage_unpin(ino);
-                efs_buf_pressure_unlock(append_mu(ino));
-            }
-            /* D53: a write() that returns an error has no effect, later either. The pieces before the
-             * failing one are in the cache and will be stored, so they are reported: the exact prefix
-             * (every piece is one chunk at most, so a refused piece accepted none of its bytes). */
-            if (left < size)
-                return (int)(size - left);
-            /* rc here is a negative POSIX errno, not an EFS verdict. */
-            fprintf(stderr, "efs-fuse write_buf: %s (errno=%d) "
-                    "ino=%llu off=%llu len=%zu\n", strerror(-rc), -rc,
-                    (unsigned long long)ino, (unsigned long long)offset, size);
-            return rc;
-        }
-        efs_dcache_maybe_reclaim();
-        if (append) {
-            efs_client_stage_unpin(ino);
-            efs_buf_pressure_unlock(append_mu(ino));
-        }
-        return (int)size;
+        pos += n;
+        left -= n;
     }
+    if (failed) {
+        /* rc here is a negative POSIX errno, not an EFS verdict. */
+        fprintf(stderr, "efs-fuse write_buf: %s (errno=%d) ino=%llu off=%llu len=%zu%s\n",
+                strerror(-rc), -rc, (unsigned long long)ino, (unsigned long long)offset, size,
+                left < size ? " short write: the stored prefix is the count" : "");
+        /* D53: a write() that returns an error has no effect, later either. The pieces before the
+         * failing one are in the cache and will be stored, so they are reported: the exact prefix
+         * (every piece is one chunk at most, so a refused piece accepted none of its bytes). */
+        if (left < size)
+            return (int)(size - left);
+        return rc;
+    }
+    efs_dcache_maybe_reclaim();
+    return (int)size;
 }
 
 static int efs_fuse_write_buf_admitted(const char *path,struct fuse_bufvec *buf,off_t offset,struct fuse_file_info *fi)

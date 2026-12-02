@@ -90,8 +90,8 @@ static efs_ino_t efs_file_ino(struct fuse_file_info *fi,int ignored){(void)fi;(v
 static int virt_kind(efs_ino_t ino){(void)ino;return 0;}
 static int fuse_odirect_unaligned(struct fuse_file_info *fi,off_t off,size_t n){(void)fi;(void)off;(void)n;return 0;}
 static int fuse_unit_begin(efs_ino_t ino,uint64_t off,size_t n,struct efs_unit_writer *u){(void)ino;(void)off;(void)n;(void)u;old_unit_calls++;return -ENOMEM;}
-static int efs_fuse_write_store(const char *path,const char *buf,size_t n,off_t off,efs_ino_t ino,int append){(void)path;(void)buf;(void)n;(void)off;(void)ino;(void)append;old_store_calls++;return -EIO;}
-static int efs_fuse_write_buf_store(struct fuse_bufvec *buf,size_t n,off_t off,efs_ino_t ino,int append){(void)buf;(void)n;(void)off;(void)ino;(void)append;old_store_calls++;return -EIO;}
+static int efs_fuse_write_store(const char *path,const char *buf,size_t n,off_t off,efs_ino_t ino){(void)path;(void)buf;(void)n;(void)off;(void)ino;old_store_calls++;return -EIO;}
+static int efs_fuse_write_buf_store(struct fuse_bufvec *buf,size_t n,off_t off,efs_ino_t ino){(void)buf;(void)n;(void)off;(void)ino;old_store_calls++;return -EIO;}
 '''
 for name in ('fuse_append_prepared','efs_fuse_write_admitted_run_inner','efs_fuse_write_buf_admitted_run_inner'):
     c+='\n'+fn(f,name)
