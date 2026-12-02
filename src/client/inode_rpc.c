@@ -4000,6 +4000,15 @@ int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r
     return rc;
 }
 
+/* K228: the answer to the cancel is the blocked SUBMIT's own (the stored AGAIN, or the grant that won the race); this
+ * call's result is not looked at. r is a private copy of the request. */
+int efs_client_wait_interrupt(const struct efs_client_wait_request *r)
+{
+    int known=0;
+    if(!r || !(r->op&EFS_FLOCK_WAIT))return EFS_ERR_INVAL;
+    return efs_client_wait_submit_rpc(NULL,r,1,&known);
+}
+
 int efs_client_rpc_flock(efs_export_id_t export_id, efs_ino_t ino, uint32_t op,
                          uint64_t owner)
 {
