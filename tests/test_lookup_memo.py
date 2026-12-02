@@ -53,22 +53,13 @@ static void lookup_pin_open_done(fuse_req_t r, int rc) { (void)r; (void)rc; }
 static struct efs_inode current = {.ino=12, .mode=S_IFREG|0644, .nlink=1};
 static int failure, stat_failure, vk;
 static void check_active(void) { assert(g_lookup_memo_active > 0); }
-static uint64_t rpc_deadline;
-static uint64_t stats_now_ms(void){return 1000;}
-static uint64_t efs_client_rpc_deadline_ms(void){return rpc_deadline;}
-static void efs_client_rpc_set_deadline_ms(uint64_t d){rpc_deadline=d;}
-static int efs_client_rpc_past_deadline(void){return 0;}
-static size_t fuse_buf_size(struct fuse_bufvec *b){(void)b;return 4;}
-static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size_t n,off_t o){
-    (void)i;(void)f;(void)n;(void)o;check_active();return 0;
-}
-static int efs_fuse_write(const char *p,const char *b,size_t n,off_t o,struct fuse_file_info *fi) {
-    (void)p;(void)b;(void)o;(void)fi;check_active();
+static int efs_fuse_write(fuse_ino_t i,const char *b,size_t n,off_t o,struct fuse_file_info *fi) {
+    (void)i;(void)b;(void)o;(void)fi;check_active();
     if(failure) return -EIO;
     current.size+=n; return (int)n;
 }
-static int efs_fuse_write_buf(const char *p,struct fuse_bufvec *b,off_t o,struct fuse_file_info *fi) {
-    (void)b;return efs_fuse_write(p,"",4,o,fi);
+static int efs_fuse_write_buf(fuse_ino_t i,struct fuse_bufvec *b,off_t o,struct fuse_file_info *fi) {
+    (void)b;return efs_fuse_write(i,"",4,o,fi);
 }
 static int efs_fuse_setattr_ino(fuse_ino_t ino,struct stat *a,int flags,struct fuse_file_info *fi) {
     (void)ino;(void)flags;(void)fi;check_active();

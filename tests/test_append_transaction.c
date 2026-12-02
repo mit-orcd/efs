@@ -821,6 +821,10 @@ static void caught_up(unsigned count,int cold)
  }
  assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&!open&&wm==end&&frontier==end);
  assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,200,count,&q.id)); /* replay cannot undo */
+ /* K205, an apply-contract case (it passes on devel too): the command is sent again when the member that took it
+  * stops leading, so both copies reach the apply: the second, identical one answers OK and changes nothing. */
+ assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,&q.id));
+ assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&!open&&wm==end&&frontier==end);
  if(cold){efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(directory,NULL);assert(kv);}
  /* Completion survives cold reopen BEFORE lane retirement. */
  assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&!open&&frontier==end);
@@ -837,6 +841,9 @@ static void caught_up(unsigned count,int cold)
  assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&!wm&&!open);
  struct efs_meta_stat st;assert(!efs_meta_apply_getattr(kv,ino,decision,kv,&st)&&st.size==end);
  tx.bytes[1]=1;assert(!efs_meta_retire_append_barriers(kv,ino,&q.id,&tx,&ops,kv));
+ /* K205, apply-contract case, as above: the barriers are retired (cursor gone) before the second copy applies */
+ assert(!efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,&q.id));
+ assert(!efs_meta_apply_append_state(kv,ino,&wm,&frontier,&open)&&!wm&&!open);
  assert(!efs_session_fence_local(kv,shard,q.id.client_uuid,2));
  assert(efs_meta_apply_append_catchup(kv,ino,gen,row.content_epoch,end,count,&q.id)==EFS_ERR_FENCED);
  assert(!efs_meta_apply_check(kv));
@@ -1371,5 +1378,153 @@ static void k137_foreign_open_fence(void)
  assert(efs_meta_apply_check(kv)==EFS_OK);
  free(a);free(b);efs_kv_mem_free(kv);
 }
+
+/* K205: the append catch-up is sent again, so a copy can reach the apply after other things happened. These cases show
+ * what a late copy does, with the REPORT it names already applied (the copy is built after it): rows, frontier, nopen,
+ * watermark and the inode size read as before it. */
+struct late_snap {uint64_t wm,frontier,size;uint32_t open;int state[4];};
+static void late_snap(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,const uint64_t *offs,unsigned n,struct late_snap *s)
+{
+ struct efs_meta_stat st;memset(s,0,sizeof(*s));
+ assert(!efs_meta_apply_append_state(kv,ino,&s->wm,&s->frontier,&s->open));
+ assert(!efs_meta_apply_getattr(kv,ino,decision,kv,&st));s->size=st.size;
+ for(unsigned i=0;i<n;i++) {
+  uint8_t k[64],v[48];uint32_t kl=0,vl=sizeof(v);
+  assert(!efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,gen,offs[i],k,&kl));
+  int rc=efs_kv_get(kv,k,kl,v,&vl);
+  s->state[i]=rc==EFS_ERR_NOT_FOUND?-1:v[44];assert(rc==EFS_OK||rc==EFS_ERR_NOT_FOUND);
+ }
+}
+static struct efs_kv *late_kv(efs_ino_t *ino,uint64_t *gen)
+{
+ struct efs_kv *kv=efs_kv_mem_create();assert(kv);fixture(kv,ino,gen);
+ struct efs_meta_row row;assert(!efs_meta_apply_get_inode(kv,*ino,&row));
+ row.active_lanes=1;row.base_size=200;
+ uint8_t ik[EFS_KV_KEY_MAX],iv[EFS_META_INO_BYTES];uint32_t ikl;
+ assert(!efs_kv_key_inode(efs_kv_inode_shard(*ino),*ino,ik,&ikl));
+ assert(!efs_meta_pack_inode(&row,iv,sizeof(iv)) && !efs_kv_put(kv,ik,ikl,iv,sizeof(iv)));
+ return kv;
+}
+static int late_open(struct efs_kv *kv,efs_ino_t ino,unsigned who,unsigned seq,uint64_t *off)
+{
+ static unsigned n;struct efs_txid t={{(uint8_t)(100+(++n&127)),1}};
+ struct efs_opid_req q=identity(seq,seq-1);q.id.client_uuid[0]=(uint8_t)who;
+ struct efs_meta_append_plan *p=malloc(sizeof(*p));assert(p);
+ int rc=efs_meta_capture_append(kv,ino,8,&q,decision,kv,p);
+ if(!rc)rc=efs_meta_execute_append(p,&t,&ops,kv);
+ *off=rc?0:p->offset;free(p);return rc;
+}
+static int late_copy_as(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t epoch,uint64_t published,uint32_t limit,uint32_t session_epoch)
+{
+ struct efs_opid id={0};id.client_uuid[0]=42;id.session_epoch=session_epoch;
+ return efs_meta_apply_append_catchup(kv,ino,gen,epoch,published,limit,&id);
+}
+static int late_copy(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint64_t epoch,uint64_t published,uint32_t limit)
+{
+ return late_copy_as(kv,ino,gen,epoch,published,limit,1);
+}
+static void late_report(struct efs_kv *kv,efs_ino_t ino,uint64_t gen)
+{
+ struct efs_meta_pub pub=publication(ino,gen,2,208,30);assert(!efs_meta_apply_publish(kv,&pub));
+}
+static void late_finish(struct efs_kv *kv,efs_ino_t ino,uint64_t off,unsigned n)
+{
+ struct efs_txid t={{(uint8_t)(230+n)}};
+ assert(!efs_meta_finish_append(kv,ino,off,EFS_META_APPEND_COMPLETED,&t,&ops,kv));
+}
+static void late_retire(struct efs_kv *kv,efs_ino_t ino,unsigned n)
+{
+ struct efs_opid id={0};id.client_uuid[0]=42;id.session_epoch=1;struct efs_txid t={{(uint8_t)(250+n)}};
+ assert(!efs_meta_retire_append_barriers(kv,ino,&id,&t,&ops,kv));
+}
+static void late_catchup(void)
+{
+ efs_ino_t ino;uint64_t gen,a,b,c;struct late_snap x,y;struct efs_meta_row row;
+ uint64_t offs[3];struct efs_txid t={{240}};
+ /* (b) the same requester opens another append after the first copy: the REPORT put the lane at 208, so the new row
+  * starts there, and the late copy, counted for 208, leaves it OPEN */
+ struct efs_kv *kv=late_kv(&ino,&gen);assert(!efs_meta_apply_get_inode(kv,ino,&row));
+ assert(!late_open(kv,ino,42,1,&a) && a==200);late_report(kv,ino,gen);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));late_retire(kv,ino,1);late_finish(kv,ino,a,1);
+ assert(!late_open(kv,ino,42,2,&b) && b==208);
+ offs[0]=a;offs[1]=b;late_snap(kv,ino,gen,offs,2,&x);
+ assert(x.state[0]==1 && x.state[1]==0 && x.open==1 && x.wm==216 && x.frontier==208);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));
+ late_snap(kv,ino,gen,offs,2,&y);assert(!memcmp(&x,&y,sizeof(x)));
+ efs_kv_mem_free(kv);
+ /* the other order: the second append is already OPEN when the copy, counted for one row, applies: BUSY, nothing changes */
+ kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a));late_report(kv,ino,gen);
+ assert(!late_open(kv,ino,42,2,&b) && b==208);
+ late_snap(kv,ino,gen,offs,2,&x);assert(x.state[0]==0 && x.state[1]==0 && x.open==2);
+ assert(late_copy(kv,ino,gen,row.content_epoch,208,1)==EFS_ERR_BUSY);
+ late_snap(kv,ino,gen,offs,2,&y);assert(!memcmp(&x,&y,sizeof(x)));
+ efs_kv_mem_free(kv);
+ /* (c) another client's append: refused (FOREIGN_OPEN) while the requester's row is OPEN; after the first copy and the retirement it
+  * starts at 208, and the late copy leaves it OPEN */
+ kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a));late_report(kv,ino,gen);
+ assert(late_open(kv,ino,43,1,&c)==EFS_ERR_FOREIGN_OPEN);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));late_retire(kv,ino,2);
+ assert(!late_open(kv,ino,43,1,&c) && c==208);
+ offs[1]=c;late_snap(kv,ino,gen,offs,2,&x);assert(x.state[0]==1 && x.state[1]==0 && x.open==1 && x.wm==216);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));
+ late_snap(kv,ino,gen,offs,2,&y);assert(!memcmp(&x,&y,sizeof(x)));
+ /* a copy counted past the other client's end completes none of its rows: they are not the requester's */
+ assert(!late_copy(kv,ino,gen,row.content_epoch,216,1));
+ late_snap(kv,ino,gen,offs,2,&y);assert(!memcmp(&x,&y,sizeof(x)));
+ efs_kv_mem_free(kv);
+ /* the same client's next session: its copy completes none of the rows of the earlier epoch */
+ kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a));late_report(kv,ino,gen);
+ {uint32_t sh=efs_kv_inode_shard(ino);uint8_t u[16]={42};
+  assert(!efs_session_create(kv,u,2) && !efs_session_register(kv,u,2,sh) && !efs_session_establish(kv,sh,u,2));}
+ offs[0]=a;late_snap(kv,ino,gen,offs,1,&x);assert(x.state[0]==0 && x.open==1);
+ assert(!late_copy_as(kv,ino,gen,row.content_epoch,208,1,2));
+ late_snap(kv,ino,gen,offs,1,&y);assert(!memcmp(&x,&y,sizeof(x)));
+ efs_kv_mem_free(kv);
+ /* (d) a shrinking truncate after the first copy moves the content epoch: the late copy is STALE and changes nothing */
+ kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a));late_report(kv,ino,gen);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));late_retire(kv,ino,3);
+ assert(!trunc_to(kv,ino,100));
+ offs[0]=a;late_snap(kv,ino,gen,offs,1,&x);
+ assert(late_copy(kv,ino,gen,row.content_epoch,208,1)==EFS_ERR_STALE);
+ late_snap(kv,ino,gen,offs,1,&y);assert(!memcmp(&x,&y,sizeof(x)));
+ efs_kv_mem_free(kv);
+ /* (f) the old leader's and the new leader's copy are the same bytes: applied twice, before and after the barriers
+  * retire, the second leaves what the first did */
+ for(int again=0;again<3;again++) {
+  kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a));late_report(kv,ino,gen);offs[0]=a;
+  assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));late_snap(kv,ino,gen,offs,1,&x);
+  assert(x.state[0]==1 && !x.open && x.frontier==208 && x.wm==208);
+  if(again==1){assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));late_snap(kv,ino,gen,offs,1,&y);assert(!memcmp(&x,&y,sizeof(x)));}
+  if(again==2){late_retire(kv,ino,4);late_snap(kv,ino,gen,offs,1,&x);
+   assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));late_snap(kv,ino,gen,offs,1,&y);assert(!memcmp(&x,&y,sizeof(x)) && !y.wm);}
+  efs_kv_mem_free(kv);
+ }
+ /* K191: the lane is at 208, so the release of the row at 200 is refused (a lane claims bytes past it): the row
+  * becomes a hole, the next append starts at 208, and the late copy cannot complete it */
+ kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a));late_report(kv,ino,gen);
+ assert(!efs_meta_finish_append(kv,ino,200,EFS_META_APPEND_ABORTED_HOLE,&t,&ops,kv));
+ late_retire(kv,ino,5);
+ assert(!late_open(kv,ino,42,2,&b) && b==208);
+ offs[0]=a;offs[1]=b;late_snap(kv,ino,gen,offs,2,&x);assert(x.state[0]==1 && x.state[1]==0);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));
+ late_snap(kv,ino,gen,offs,2,&y);assert(!memcmp(&x,&y,sizeof(x)) && y.state[1]==0);
+ efs_kv_mem_free(kv);
+ /* The precondition, at the apply: with the lane still at 200 (the REPORT not published), a K191 release (abandon) and a
+  * reopen at 200, a copy counted for 208 completes the new row. The host builds a copy only when every record of the
+  * file in the REPORT is published, each of which raised the lane to the same host_size_claim (raft_host.c
+  * host_report_resolve, host_report_file_held, host_pub_pack), so the lane is at the copy's end and the release above is
+  * refused. The rule that keeps this unreachable: a K191 release cannot roll the watermark below a published end
+  * (lanes_reach_past). If the apply ever refuses this copy, delete the case. */
+ kv=late_kv(&ino,&gen);assert(!late_open(kv,ino,42,1,&a) && a==200);
+ {unsigned retired=0;struct efs_opid_req fq=identity(1,0);
+  assert(!efs_meta_abandon_append(kv,ino,8,&fq,&t,&ops,kv,&retired) && retired==1);}
+ offs[0]=a;late_snap(kv,ino,gen,offs,1,&x);assert(x.state[0]==-1 && !x.open && !x.wm);
+ assert(!late_open(kv,ino,42,2,&b) && b==200);
+ late_snap(kv,ino,gen,offs,1,&x);assert(x.state[0]==0 && x.open==1);
+ assert(!late_copy(kv,ino,gen,row.content_epoch,208,1));
+ late_snap(kv,ino,gen,offs,1,&y);assert(y.state[0]==1 && !y.open);
+ efs_kv_mem_free(kv);
+ puts("append catch-up: a late or second copy leaves rows, frontier, nopen, watermark and size as they were PASS");
+}
 int main(int argc,char **argv)
-{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}k114_append_identity();k137_foreign_open_fence();k137_probe_and_copies();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();k205_lane_counter();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}
+{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}late_catchup();k114_append_identity();k137_foreign_open_fence();k137_probe_and_copies();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();k205_lane_counter();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}

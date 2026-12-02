@@ -222,15 +222,20 @@ static void wb_claim_span(uint64_t off, size_t len, uint32_t cs,
 
 /* Caller holds g_wb.mu. True if another worker already claimed an
  * overlapping range of this inode (aligned PUT vs RMW GET race). */
-static int wb_overlap_inflight(int self, efs_ino_t ino, uint64_t off, size_t len)
+static int wb_overlap_inflight(int self, efs_ino_t ino, uint64_t off, size_t len,
+                               struct efs_progress *set)
 {
+    int ahead = 0; /* their records go into set */
     for (int i = 0; i < g_wb.nworkers; i++) {
         if (i == self || g_wb.busy_ino[i] != ino || !g_wb.busy_len[i])
             continue;
-        if (wb_ranges_overlap(off, len, g_wb.busy_off[i], g_wb.busy_len[i]))
-            return 1;
+        if (!wb_ranges_overlap(off, len, g_wb.busy_off[i], g_wb.busy_len[i]))
+            continue;
+        ahead = 1;
+        if (g_wb.running[i].rec)
+            efs_progress_merge(set, g_wb.running[i].rec, &g_wb.left);
     }
-    return 0;
+    return ahead;
 }
 
 /* Deadline-aware waits preserve accepted-job ownership until completion. */
@@ -309,22 +314,32 @@ static void *efs_wb_thread(void *arg)
         uint64_t claim_off = job.offset;
         size_t claim_len = job.size;
         wb_claim_span(job.offset, job.size, claim_cs, &claim_off, &claim_len);
-        while (wb_overlap_inflight(wid, job.ino, claim_off, claim_len)) {
-            rc = wb_wait_idle_budget();
+        /* The job's I/O, and its wait for the jobs ahead, are the submitter's progress. */
+        assert(!efs_wait_current());
+        struct efs_wait_scope joined;
+        efs_wait_scope_join(&joined, job.rec, job.absolute_ms);
+        /* K171: a job without a deadline follows the records of the jobs ahead and ends
+         * BUSY B after their last progress; their end wakes it. */
+        struct efs_wait ahead;
+        struct efs_progress jobs;
+        efs_wait_begin(&ahead);
+        for (;;) {
+            efs_progress_set(&jobs, &g_wb.left);
+            if (!wb_overlap_inflight(wid, job.ino, claim_off, claim_len, &jobs))
+                break;
+            rc = efs_wait_cond(&ahead, &g_wb.left, &g_wb.mu, &jobs, 0);
             if (rc != EFS_OK)
                 break;
         }
-        if (efs_client_rpc_past_deadline())
+        efs_wait_end(&ahead, &jobs);
+        /* A job of a call that has been killed is not started. */
+        if (efs_client_rpc_past_deadline() || efs_progress_cancelled(job.rec))
             rc = EFS_ERR_BUSY;
         if (rc == EFS_OK) {
             g_wb.busy_off[wid] = claim_off;
             g_wb.busy_len[wid] = claim_len;
         }
         pthread_mutex_unlock(&g_wb.mu);
-        /* The job's I/O is the submitter's progress. */
-        assert(!efs_wait_current());
-        struct efs_wait_scope joined;
-        efs_wait_scope_join(&joined, job.rec, job.absolute_ms);
 
         /* Partial-chunk RMW is not atomic. Full-chunk overwrites of
          * distinct ranges are independent — the per-ino lock used to
