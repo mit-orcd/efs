@@ -167,3 +167,18 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
 - **Cost of the scan for a dirty file without a row** (under the snapshot lock, in the first loop): one REPORT with 768
   records and 100 dirty inodes with no row and no record of their own (a full scan each): 26 microseconds on amd
   (1,552-byte records, one cache line read per record).
+
+## Piece 4: the last link renamed over (Dec 2), not reproduced
+
+- **What the branch would need.** The `else` branch of `efs_export_rename` (`efs_export_unlink` of the victim) runs for a
+  non-directory victim with `nlink <= 1` only when two rows of the inode exist and `inode_ptr()` resolves to the other
+  one, not to the row of the name renamed over; the file's row and chunks then go.
+- **What was run** (piece 3's code, amd): `link(a, b); unlink(a)` and the reverse, then a descriptor on the surviving
+  name, writes, a rename over it, a write past the old end, `fsync()`, read back, `close()`: the same directory, every
+  ordered pair of two directories, and every pair of four (once): `fsync()` 0, `st_size` exact, `st_nlink` 0, exact
+  read back. The unit `tests/test_hardlink_alias.c` does both unlink orders on a plain export: the surviving name's row is
+  the canonical one, so the ghost branch is taken and the row keeps `nlink` 0 and its size. Both are kept as guards
+  (the `last-link` case of `cases` and the unit case).
+- **Not shown.** The sharded export (the client's, `EFS_KV_SHARD_BITS`) with the name and the inode on different
+  shard tables: a sharded unit did not get a faithful setup (`rename_at` answered INVAL, the root row not in the
+  shard table chosen). No change was made to the branch.
