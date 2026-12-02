@@ -26,7 +26,8 @@ if not fuse_ok():
 
 
 def main(c):
-    A, B = Mount(c, 1, 'a'), Mount(c, 2, 'b')
+    A, B, C = Mount(c, 1, 'a', env=dict(c.env, EFS_REPORT_DBG='1')), Mount(c, 2, 'b'), Mount(c, 3, 'c')
+    last = {}  # k: (offset, data) of the pwrite() whose fsync() failed
     (A.path / 'f').touch()
     fd, cut = os.open(A.path / 'f', os.O_WRONLY), os.open(B.path / 'f', os.O_WRONLY)
     os.ftruncate(fd, TOP)
@@ -56,6 +57,7 @@ def main(c):
             os.fsync(fd)
         except OSError as e:
             t['err'][('fsync', errno.errorcode[e.errno])] += 1
+            last['bad'] = (k % SPOTS * MIB, data)
             t['slow'].append(('EIO', time.monotonic() - s))
         t['fsync'] += 1
         d = time.monotonic() - s
@@ -89,6 +91,25 @@ def main(c):
             finally:
                 stop.set()
                 th.join()
+            if 'bad' in last:  # POSIX view after the EIO: the next fsync(), a third mount's read(), close()
+                off, data = last.pop('bad')
+                s = time.monotonic()
+                try:
+                    os.fsync(fd)
+                    nxt = f'next fsync() 0 after {time.monotonic() - s:.2f} s'
+                except OSError as e:
+                    nxt = f'next fsync() {errno.errorcode[e.errno]} after {time.monotonic() - s:.2f} s'
+                r3 = os.open(C.path / 'f', os.O_RDONLY)
+                got = os.pread(r3, MIB, off)
+                os.close(r3)
+                same = sum(a == b for a, b in zip(got, data))
+                try:
+                    os.close(fd)
+                    cl = 'close() 0'
+                except OSError as e:
+                    cl = f'close() {errno.errorcode[e.errno]}'
+                fd = os.open(A.path / 'f', os.O_WRONLY)
+                print(f'  after EIO at {off}: {nxt}; third mount read {len(got)} bytes, {same} equal to the pwrite(); {cl}', flush=True)
             print(f'round {r} {cell}: {t["fsync"] - n0} fsync, longest {l0:.3f} s, {made[0]} shrinks, '
                   f'errors {sum(t["err"].values()) - e0}', flush=True)
     for cell in CELLS:
