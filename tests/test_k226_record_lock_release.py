@@ -333,13 +333,13 @@ int main(void){
   for(int i=0;i<4;i++){w[i]=(struct waiter){f+10+i,A+i,0,0,-1,0};assert(!pthread_create(&t[i],NULL,wait_run,&w[i]));}
   for(int i=0;i<200;i++){assert(!setlk(f,C,F_WRLCK,0,0,0));flush_of(f,C);}
   for(int i=0;i<4;i++){finish(&w[i],t[i]);flush_of(f+10+i,A+i);assert(held(f+10+i,A+i)==0);}}
- /* The worker's copy of an owed release (taken before the owner's next request settled it) is sent after that request
+ /* The worker's copy of an owed release (taken before the owner's next request) is sent after that request
   * was granted: the member keeps the later lock, whatever the order the two reach it in. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(1);flush_of(f,A);assert(held(f,A)==1);
  {struct efs_plock_owed copy=*g_plock_owed;
-  assert(!setlk(f,A,F_WRLCK,200,50,0) && !g_plock_owed && held(f,A)==1 && covered(f,A,200,250));
+  assert(!setlk(f,A,F_WRLCK,200,50,0) && held(f,A)==2);
   (void)plock_owed_try(&copy);
-  assert(held(f,A)==1 && covered(f,A,200,250) && "a stale copy of an owed release removed a later lock");}
+  assert(!g_plock_owed && held(f,A)==1 && covered(f,A,200,250) && !covered(f,A,0,100) && "a stale copy of an owed release removed a later lock");}
  flush_of(f,A);assert(held(f,A)==0);
  /* A close() replaced the owed numbers while the worker's older copy was answered: the entry stays for the newer one. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(2);flush_of(f,A);
