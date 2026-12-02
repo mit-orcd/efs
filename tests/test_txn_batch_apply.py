@@ -776,7 +776,7 @@ static void test_k205_prepare_rule(void)
     CHECK(!server_raft_host_prepare_txid(a.cmd, a.len), "a DECIDE");
 }
 
-/* K205: a size report may be sent twice when every record is ticketed and none settles a deleted file's ticket. */
+/* K205: a size report may be sent twice when every record is ticketed (also one that settles a deleted file's ticket: a REJECTED ticket answers it again). */
 static void test_k205_report_rule(void)
 {
     static uint8_t cmd[HOST_REPORT_PREFIX_LEN + 2 * HOST_REPORT_REC_LEN + 1];
@@ -799,7 +799,7 @@ static void test_k205_report_rule(void)
         *flags = (uint8_t)~HOST_PUB_F_TICKETED & (uint8_t)~HOST_PUB_F_REJECT_GONE;
         CHECK(!host_cmd_resendable(cmd, two), "a record without a ticket");
         *flags = HOST_PUB_F_TICKETED | HOST_PUB_F_REJECT_GONE;
-        CHECK(!host_cmd_resendable(cmd, two), "a record that settles a deleted file's ticket");
+        CHECK(host_cmd_resendable(cmd, two), "a record that settles a deleted file's ticket");
         *flags = HOST_PUB_F_TICKETED;
         cmd[off] = EFS_MD_CMD_PREPARE;
         CHECK(!host_cmd_resendable(cmd, two), "a record that is not a publication");

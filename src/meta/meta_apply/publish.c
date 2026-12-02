@@ -811,7 +811,7 @@ static int publish_ticketed(struct efs_kv *kv, const struct efs_meta_pub *p)
 
 /* The host found the file deleted: settle the ADMITTED ticket as REJECTED
  * (its body joins the orphan ledger at retirement). A PUBLISHED one already
- * took effect. verdict is returned after a reject (EFS_OK, P3 no-op). */
+ * took effect. verdict is returned after a reject and again for a ticket already REJECTED (EFS_OK, P3 no-op). */
 int efs_meta_apply_publish_reject(struct efs_kv *kv, const struct efs_meta_pub *p,
                                   int verdict)
 {
@@ -828,6 +828,8 @@ int efs_meta_apply_publish_reject(struct efs_kv *kv, const struct efs_meta_pub *
         if (rc != EFS_OK) return rc;
         return verdict;
     }
+    /* K205: a second copy of the same GONE record answers what the first did, so the report may be sent again. */
+    if (state == EFS_PUT_TICKET_REJECTED) return verdict;
     return EFS_ERR_STALE;
 }
 
