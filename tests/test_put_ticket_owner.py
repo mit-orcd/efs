@@ -28,7 +28,10 @@ code=r'''
 #include <string.h>
 #include <stdio.h>
 struct efs_client g_client;
-static uint64_t expected_gen=7;
+static uint64_t expected_gen=7, current_grant;
+static uint64_t file_grant(efs_ino_t ino, uint64_t gen) {
+ assert(ino==4097 && gen==7);return current_grant;
+}
 static uint64_t next_seq=1;static unsigned gen_rpcs,admits,sessions,settles;
 static int admit_rc,admit_lost,session_rc,unregistered,settle_rc,gen_rc;
 static int probe_rc,probe_done;static unsigned probes;
@@ -434,6 +437,19 @@ int main(void){
   unsigned before=admits;admit_rc=EFS_ERR_BUSY;
   assert(admit(60,&c)==EFS_ERR_BUSY);
   assert(admits==before+1);admit_rc=0;efs_wait_scope_leave(&s);}
+ /* A rebase retains the grant of the refused snapshot through the
+  * replacement ticket, even when the same mount is offered the file again. */
+ struct efs_chunk_rec source={.ino=4097,.chunk_index=61,.file_generation=7,.delegation_grant=11};
+ g_client.delegation_grant=file_grant;efs_replay_source=&source;
+ unsigned old_admits=admits;
+ current_grant=15;assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ current_grant=0;assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ source.delegation_grant=0;current_grant=11;
+ assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ source.delegation_grant=11;source.file_generation=6;
+ assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ source.file_generation=7;assert(!admit(61,&c) && c.delegation_grant==11);
+ efs_replay_source=NULL;g_client.delegation_grant=NULL;
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
  return 0;
 }

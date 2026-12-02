@@ -1995,6 +1995,7 @@ struct stale_pair {
     uint32_t idx;    /* index into the dirty snapshot */
     uint8_t valid;   /* successful authoritative repull */
     uint8_t absent;  /* the repull found no row on the host */
+    const struct efs_chunk_rec *source; /* exact record being rebased */
 };
 
 static int stale_pair_cmp(const void *a, const void *b)
@@ -2093,8 +2094,11 @@ static void *replay_fan_thread(void *arg)
         }
         k = f->next++;
         pthread_mutex_unlock(&f->mu);
+        const struct efs_chunk_rec *prior = efs_replay_source;
+        efs_replay_source = f->pp[k].source;
         int rc = dcache_replay_stale_ex(f->pp[k].ino, f->pp[k].ci,
                                         f->pp[k].absent);
+        efs_replay_source = prior;
         pthread_mutex_lock(&f->mu);
         if (rc == EFS_OK) {
             efs_wait_moved(&f->over, efs_wait_now_ms());
@@ -2494,6 +2498,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             error = EFS_ERR_IO;
         /* A verified loser must fetch/rebase before the next publication.
          * An unchanged map is not proof that an unreported image landed. */
+        pp[i].source = &sent[was->idx];
         rp[replayed++] = pp[i];
         i = j;
     }

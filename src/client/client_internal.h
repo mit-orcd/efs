@@ -475,6 +475,7 @@ int efs_client_put_id(struct efs_opid *);
  * of one PUT body before any fragment is sent; it stays in the ledger,
  * "putting", until efs_client_put_release. landed=1: the object is in the
  * client tables and REPORT will carry it; landed=0: given up. */
+extern __thread const struct efs_chunk_rec *efs_replay_source;
 extern __thread uint64_t efs_put_snap_order; /* K122: see put_ticket_owner.c */
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
