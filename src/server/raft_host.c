@@ -250,6 +250,10 @@ struct host_retire {
 struct host_group {
     uint8_t group;
     uint8_t hosted;
+    uint8_t accept_handed; /* K106: member id + 1 this group's leadership was handed to while the listener could not accept */
+    uint64_t accept_handed_ns; /* K106: when */
+    uint8_t accept_stayed; /* K106: leader, starved, and no voter could take over (said once, when the flag clears) */
+    uint32_t accept_bad;   /* K106: voters that did not take over a hand-over this rise */
     uint32_t voters;
     uint64_t applied_saved;
     uint64_t applied_saved_us; /* checkpoint owner: last recovery-prefix save */
@@ -1275,7 +1279,7 @@ static int outbox_pure_read_control(const uint8_t *buf,uint32_t len)
 {
     static const uint8_t no_progress[44]={0};
     return buf && len==EFS_WIRE_RAFT_HDR_LEN &&
-           ((buf[0]==EFS_RAFT_MSG_AE_REP && buf[3]==1) ||
+           ((buf[0]==EFS_RAFT_MSG_AE_REP && (buf[3]&~4u)==1) || /* the starved bit is advisory */
             (buf[0]==EFS_RAFT_MSG_AE_REQ && buf[3]==0)) &&
            buf[2]==1 && rd64be(buf+28) &&
            !memcmp(buf+36,no_progress,sizeof(no_progress));
@@ -1349,7 +1353,7 @@ static void host_fill_ae_hdr(uint8_t *p, const struct efs_raft_msg *msg)
     q[0] = msg->type;
     q[1] = msg->group;
     q[2] = (uint8_t)(msg->vote_granted ? 1 : 0);
-    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0));
+    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0) | (msg->starved ? 4 : 0));
     q += 4;
     wr32be(q, (uint32_t)msg->from); q += 4;
     wr32be(q, (uint32_t)msg->to); q += 4;
@@ -9367,10 +9371,72 @@ static void host_stored_decode_error(void *ctx, const uint8_t *key, uint32_t len
  * retried next cycle; no shutdown thread waits on h->mu or disk here. */
 static void host_stop_leading(struct efs_raft_host *h, int stopping)
 {
-    if (!stopping) return;
+    /* K106: a leader whose listener cannot take a new connection is reachable only over connections already held,
+     * and its heartbeats keep the followers from electing another: every request that needs a new connection
+     * (after an idle gap, all of them) waits out its own budget. It hands leadership to a follower that answered
+     * the last round and is caught up (efs_raft_transfer says so), else it stays leader, as a leader that serves
+     * its held connections beats no leader. A starved follower says so in its append replies and efs_raft_transfer
+     * refuses it (the operator's raft-step-down too); a starved member refuses another's hand-over (the core, below)
+     * but campaigns on its own timer. A member that handed over and leads again with the flag still up marks that
+     * target as unable to take over. */
+    int starved = !stopping && server_accept_starved();
+    for (unsigned i = 0; i < HOST_NGROUPS; i++)
+        if (h->g[i].hosted && h->g[i].r)
+            efs_raft_set_listener_starved(h->g[i].r, starved);
+    if (!stopping && !starved) {
+        for (unsigned i = 0; i < HOST_NGROUPS; i++) {
+            struct host_group *g = &h->g[i];
+            if (g->accept_stayed)
+                efs_telemetry_log(0, "raft-host: group=%u accept-starved ended: stayed leader, no follower could take over (%u handed over and did not lead)\n",
+                        g->group, (unsigned)__builtin_popcount(g->accept_bad));
+            g->accept_stayed = g->accept_handed = 0;
+            g->accept_bad = 0;
+        }
+        return;
+    }
     for (unsigned i = 0; i < HOST_NGROUPS; i++) {
         struct host_group *g = &h->g[i];
         if (!g->hosted || !g->r) continue;
+        if (starved) {
+            if (efs_raft_role(g->r) != EFS_RAFT_LEADER) {
+                g->accept_stayed = 0; /* it does not lead: nothing to report as stayed */
+                /* A hand-over that works elects the target within a round trip; a refused one is followed by a timer
+                 * election, so only a target seen leading within two heartbeat intervals (the liveness bound the
+                 * transfer itself uses) took over. Later changes of leader are not this member's doing. */
+                if (g->accept_handed && efs_raft_leader(g->r) == g->accept_handed - 1 &&
+                    now_ns() - g->accept_handed_ns <= 2ull * HOST_HB_TICKS * HOST_TICK_US * 1000ull)
+                    g->accept_handed = 0;
+                continue;
+            }
+            if (g->accept_handed) { /* handed over, and leading again: that member did not take over */
+                g->accept_bad |= 1u << (g->accept_handed - 1);
+                g->accept_handed = 0;
+            }
+            /* Members run out of descriptors one after another when the cause is shared: a hand-over decided on replies from
+             * before this member was starved goes to a peer that is about to be starved too and leaves the group without a
+             * leader for 0.5 to 1 s. Wait until every live voter has answered since the flag went up. */
+            if (!efs_raft_starved_peers_known(g->r)) continue;
+            uint32_t voters = efs_raft_voters(g->r);
+            int moved = 0;
+            for (int id = 0; id < EFS_RAFT_MAX_PEERS && !moved; id++) {
+                if (id == h->raft_id || !(voters & (1u << id)) || (g->accept_bad & (1u << id)))
+                    continue;
+                int rc = efs_raft_transfer(g->r, id);
+                /* The core steps down before it sends: a failed send has already given leadership up. */
+                if (rc != EFS_OK && efs_raft_role(g->r) == EFS_RAFT_LEADER)
+                    continue;
+                efs_telemetry_log(0, "raft-host: group=%u accept-starved: leadership handed to member %d%s\n",
+                        g->group, id + 1, rc == EFS_OK ? "" : " (send failed after stepping down)");
+                g->accept_handed = (uint8_t)(id + 1);
+                g->accept_handed_ns = now_ns();
+                g->accept_stayed = 0;
+                moved = 1;
+                host_publish_group(h, g->group);
+            }
+            if (!moved)
+                g->accept_stayed = 1;
+            continue;
+        }
         efs_raft_allow_campaign(g->r, 0);
         if (efs_raft_role(g->r) != EFS_RAFT_FOLLOWER &&
             efs_raft_step_down(g->r) == EFS_OK) {
@@ -17425,6 +17491,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
     }
     out->rc = EFS_OK;
     out->node_id = h->s ? h->s->id : 0;
+    int starved_report = server_accept_starved_report();
     pthread_mutex_lock(&h->mu);
     out->ngroups = HOST_NGROUPS;
     for (i = 0; i < HOST_NGROUPS; i++) {
@@ -17457,7 +17524,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
                 gs->max_unapplied = lp.max_unapplied;
                 gs->busy_sent = lp.busy_sent;
                 gs->admit_busy = lp.admit_busy;
-                gs->low_capacity = lp.low_capacity;
+                gs->low_capacity = starved_report ? 2u : lp.low_capacity; /* 2: the listener cannot accept */
                 gs->campaigns_held = lp.campaigns_held;
                 gs->capacity_stepdowns = lp.capacity_stepdowns;
             }

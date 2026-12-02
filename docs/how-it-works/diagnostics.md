@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 136 diagnostic keys in 334 (key, function) rows, 35 error codes; 413 `fprintf(stderr` calls carry no key and are not listed.
+Found: 137 diagnostic keys in 335 (key, function) rows, 35 error codes; 413 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -51,6 +51,7 @@ Found: 136 diagnostic keys in 334 (key, function) rows, 35 error codes; 413 `fpr
 
 | Key | File | Function | Component |
 |---|---|---|---|
+| `accept-starved` | `src/server/efsd.c` | `accept_starved_set` | `server/efsd` |
 | `append-abandon` | `src/client/efs_fuse/append.c` | `append_abandon_identity` | `client/efs_fuse.append` |
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
 | `append-foreign-open` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |

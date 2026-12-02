@@ -230,6 +230,8 @@ k88_chunk_hints_live|tests/test_k88_chunk_hints_live.py
 k96_status_slots_live|K96_ROUNDS=1 tests/test_k96_status_slots_live.py
 # K109: a clean unmount past a stalled member (detached fence workers in a live daemon).
 k109_stalled_member|tests/test_k109_stalled_member_unmount.py
+# K106: the accept-starved flag (listener thread) and the pump's hand-over (raft host).
+k106_accept_starved|tests/test_k106_accept_starved.py
 # K93: F14 (16 members, a refused 17th joiner): the rejoin thread's HELLO
 # reads the member-store identity while members learn new revisions.
 member_limit|tests/test_member_limit.py
@@ -393,6 +395,8 @@ k190_cut|tests/test_k190_cut.py
 pump_logging|tests/test_pump_logging.py
 # K109: a clean unmount past a stalled member (detached fence workers in a live daemon).
 k109_stalled_member|tests/test_k109_stalled_member_unmount.py
+# K106: the accept-starved flag (listener thread) and the pump's hand-over (raft host).
+k106_accept_starved|tests/test_k106_accept_starved.py
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF

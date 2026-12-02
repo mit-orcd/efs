@@ -482,6 +482,9 @@ void server_handlers_begin_stop(void);
 int server_handlers_stopping(void);
 /* K34: a stop signal arrived or the handlers began to stop. */
 int server_stop_requested(void);
+/* K106: 1 while the listener cannot take a new connection (descriptors, memory, connection cap). */
+int server_accept_starved(void);
+int server_accept_starved_report(void);
 /* EFS_FAULTS builds: parks the named worker forever when
  * EFS_FAULT_SHUTDOWN_PARK names it; production returns 0 at once. */
 int server_shutdown_fault_park(const char *worker);
