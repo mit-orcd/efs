@@ -1280,7 +1280,7 @@ static int outbox_pure_read_control(const uint8_t *buf,uint32_t len)
 {
     static const uint8_t no_progress[44]={0};
     return buf && len==EFS_WIRE_RAFT_HDR_LEN &&
-           ((buf[0]==EFS_RAFT_MSG_AE_REP && buf[3]==1) ||
+           ((buf[0]==EFS_RAFT_MSG_AE_REP && (buf[3]&~4u)==1) || /* the starved bit is advisory */
             (buf[0]==EFS_RAFT_MSG_AE_REQ && buf[3]==0)) &&
            buf[2]==1 && rd64be(buf+28) &&
            !memcmp(buf+36,no_progress,sizeof(no_progress));

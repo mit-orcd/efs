@@ -3531,7 +3531,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
         struct efs_raft_msg reply={0};
         reply.type=EFS_RAFT_MSG_AE_REP;reply.from=r->id;reply.to=in->from;
         reply.group=r->group;reply.term=r->current_term;reply.boot_id=r->boot_id;
-        reply.success=1;reply.vote_granted=1;reply.last_log_index=in->last_log_index;
+        reply.success=1;reply.vote_granted=1;reply.last_log_index=in->last_log_index;reply.starved=r->listener_starved;
         return r->send && r->send(r->net,&reply)==EFS_OK ? 1 : 0;
     }
     if (!r || !in || r->storage_failed || r->recv_persisting || r->recv_replies ||
@@ -3563,7 +3563,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
                                   r->commit_index>r->last_applied))return 0;
         struct efs_raft_msg reply={0};
         reply.type=EFS_RAFT_MSG_AE_REP;reply.to=in->from;
-        reply.success=1;reply.vote_granted=in->vote_granted;
+        reply.success=1;reply.vote_granted=in->vote_granted;reply.starved=r->listener_starved;
         reply.match_index=in->prev_index;reply.last_log_index=in->last_log_index;
         /* Send failure falls back to normal receive; duplicate read ACKs
          * cannot form an extra vote or grant another round's authority. */
