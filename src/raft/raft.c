@@ -85,6 +85,7 @@ struct efs_raft {
     uint64_t ae_busy_sent, admit_busy, busy_log_tick;
     uint64_t peer_busy[EFS_RAFT_MAX_PEERS];
     uint64_t peer_busy_until[EFS_RAFT_MAX_PEERS];
+    uint64_t reply_seq, starved_seq, peer_reply_seq[EFS_RAFT_MAX_PEERS]; /* K106: append replies counted; the count when the flag went up */
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
@@ -1959,6 +1960,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         return EFS_OK;
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
+    r->peer_reply_seq[in->from] = ++r->reply_seq;
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
@@ -2944,7 +2946,23 @@ void efs_raft_set_pressure(struct efs_raft *r, int over)
  * leader is back within one election timeout instead of never. */
 void efs_raft_set_listener_starved(struct efs_raft *r, int on)
 {
-    if (r) r->listener_starved = on ? 1 : 0;
+    if (!r) return;
+    if (on && !r->listener_starved) r->starved_seq = r->reply_seq;
+    r->listener_starved = on ? 1 : 0;
+}
+
+/* K106: 1 when every other voter has either answered since the flag went up (its reply says whether it is starved too) or
+ * has not answered within the liveness bound of a transfer (it cannot take the leadership anyway). Until then a hand-over
+ * would go on what the peers said before this member was starved. */
+int efs_raft_starved_peers_known(const struct efs_raft *r)
+{
+    if (!r) return 0;
+    for (int p = 0; p < EFS_RAFT_MAX_PEERS; p++) {
+        if (p == r->id || !is_voter(r, p)) continue;
+        int live = (r->peer_ack_bits & (1u << p)) && r->ticks - r->peer_ack_tick[p] <= 2u * (uint64_t)r->heartbeat_ticks;
+        if (live && r->peer_reply_seq[p] <= r->starved_seq) return 0;
+    }
+    return 1;
 }
 
 uint64_t efs_raft_unapplied_cap(uint64_t mem_budget)
@@ -3605,6 +3623,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
     if (accounted) {
         r->peer_ack_bits|=1u<<in->from;
         r->peer_ack_tick[in->from]=r->ticks;
+        r->peer_reply_seq[in->from]=++r->reply_seq;
         r->peer_starved_until[in->from]=in->starved ? r->ticks+2u*(uint64_t)r->heartbeat_ticks : 0;
     }
     if (current) {

@@ -387,7 +387,6 @@ struct efs_raft_host {
     struct host_checkpoint_worker *ckpt_worker_p; /* read by host_workers_quiesce on the pump */
     struct efsd_server *s;
     int raft_id;
-    uint64_t accept_starved_since; /* pump only (K106): ns the listener went starved, 0 when not */
     /* W153/K33: member count. Before formation EFS_FORMATION_MIN (group 0
      * on nodes 1..3 is all formation needs); from formation on the count of
      * the newest committed revision this node learned. Grows only, under
@@ -9378,18 +9377,6 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
      * campaigns on its own timer; a member that handed over and leads again with the flag still up marks that
      * target as unable to take over, so with every voter starved the hand-overs end after one try per voter. */
     int starved = !stopping && server_accept_starved();
-    /* A listener that has been starved for under a second is not handed over from: members run out of descriptors one
-     * after another when the cause is shared, and each hand-over to a member that is about to starve too leaves the
-     * group without a leader for 0.5 to 1 s while the mounts redial. After that the followers' replies say who can
-     * still take over, and when none can the leader stays, as before this change. */
-    uint64_t starved_for = 0;
-    if (!starved)
-        h->accept_starved_since = 0;
-    else if (!h->accept_starved_since)
-        h->accept_starved_since = now_ns();
-    else
-        starved_for = now_ns() - h->accept_starved_since;
-    int hold_off = starved && starved_for < 1000000000ull;
     for (unsigned i = 0; i < HOST_NGROUPS; i++)
         if (h->g[i].hosted && h->g[i].r)
             efs_raft_set_listener_starved(h->g[i].r, starved);
@@ -9422,7 +9409,10 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
                 g->accept_bad |= 1u << (g->accept_handed - 1);
                 g->accept_handed = 0;
             }
-            if (hold_off) continue;
+            /* Members run out of descriptors one after another when the cause is shared: a hand-over decided on replies from
+             * before this member was starved goes to a peer that is about to be starved too and leaves the group without a
+             * leader for 0.5 to 1 s. Wait until every live voter has answered since the flag went up. */
+            if (!efs_raft_starved_peers_known(g->r)) continue;
             uint32_t voters = efs_raft_voters(g->r);
             int moved = 0;
             for (int id = 0; id < EFS_RAFT_MAX_PEERS && !moved; id++) {

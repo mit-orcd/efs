@@ -1733,6 +1733,17 @@ static void test_listener_starved(void)
     elect(&n, 8);
     CHECK(efs_raft_transfer(n.r[lid], target) == EFS_OK, "hand-over resumes once the report clears");
     free_n(&n, st, 3);
+    /* A starved leader hands over only on replies that arrived after it was starved. */
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "fresh-reply fixture elected");
+    lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    CHECK(efs_raft_starved_peers_known(n.r[lid]), "healthy leader: nothing to wait for");
+    efs_raft_set_listener_starved(n.r[lid], 1);
+    CHECK(!efs_raft_starved_peers_known(n.r[lid]), "replies from before the flag are not an answer");
+    elect(&n, 8);
+    CHECK(efs_raft_starved_peers_known(n.r[lid]), "every voter has answered since the flag went up");
+    free_n(&n, st, 3);
 }
 
 static void test_leadership_transfer(void)

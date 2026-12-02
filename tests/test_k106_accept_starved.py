@@ -10,9 +10,10 @@ campaigns on its own timer.
                  20 s, once each; the flag file removed with nobody dialing: it clears by itself (the poll probe) and
                  `ended` is not logged (it handed over); an operator transfer back to member 3 succeeds, so it
                  campaigns and leads again with no restart;
- all_starved     all three starved: a leader exists again within 20 s of each hand-over, at most one hand-over per
-                 ordered pair of voters (each member marks the targets that did not take over) and group, the last leader says `ended: stayed leader` when the flag clears, both groups have
-                 a leader afterwards;
+ all_starved     all three starved: the followers' append replies carry the flag and a leader waits a second before it hands
+                 over, so there are few hand-overs (none when the members starve together; at most one per ordered pair of
+                 voters and group when they starve one after another) and the leader of each group says `ended: stayed
+                 leader` when the flag clears; both groups have a leader afterwards;
  two_starved     members 2 and 3 starved, 1 stopped (SIGSTOP): the same, with the quorum of two;
  one_healthy     members 1 and 2 starved, 3 healthy, 2 leading: member 3 leads both groups (read while 2 and 3 are still starved) and
                  stays leader; at most 4 leaderless gaps on the way (hand-overs are tried in id order, not by health);
@@ -225,7 +226,10 @@ try:
                     flags[i].touch()
                 for i in ids:
                     poke(i, 3, 0.2)
-                wait(lambda: total(r'leadership handed to member') - h0 >= 2, 'a first hand-over')
+                if reach:
+                    wait(lambda: total(r'leadership handed to member') - h0 >= 2, 'a first hand-over')
+                else:  # every voter starved: the followers report it, the leader waits a second and then stays: hand-overs are few or none
+                    time.sleep(3 * k.SLOW)
                 last, since = -1, time.time()  # the chain of refused hand-overs ends when the count stops moving
                 while time.time() - since < 3 * k.SLOW:
                     now = total(r'leadership handed to member')

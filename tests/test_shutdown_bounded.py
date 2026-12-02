@@ -179,14 +179,15 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define HOST_NGROUPS 2
 #define HOST_HB_TICKS 10
 #define HOST_TICK_US 1000ull
-struct efs_raft {int recv_persisting,role,leader,allow_campaign,read_in_flight,starved,xfer_rc;
+struct efs_raft {int recv_persisting,role,leader,allow_campaign,read_in_flight,starved,xfer_rc,known;
  uint64_t current_term,vote_bits,commit_index,applied;unsigned resets,exits,xfers;};
 struct host_group {int hosted;struct efs_raft *r;unsigned group;uint8_t accept_handed,accept_stayed;uint32_t accept_bad;uint64_t accept_handed_ns;};
-struct efs_raft_host {struct host_group g[HOST_NGROUPS];unsigned published;int raft_id;uint64_t accept_starved_since;};
+struct efs_raft_host {struct host_group g[HOST_NGROUPS];unsigned published;int raft_id;};
 static int g_starved;
 static int server_accept_starved(void){return g_starved;}
-static uint64_t now_ns(void){static uint64_t t;return t+=1000000000000ull;}
+static uint64_t now_ns(void){return 1;}
 void efs_raft_set_listener_starved(struct efs_raft*r,int on){r->starved=on;}
+int efs_raft_starved_peers_known(const struct efs_raft*r){return r->known;}
 uint32_t efs_raft_voters(const struct efs_raft*r){(void)r;return 3u;}
 int efs_raft_leader(const struct efs_raft*r){return r->leader;}
 int efs_raft_transfer(struct efs_raft*r,int t){(void)t;r->xfers++;if(r->xfer_rc==EFS_OK)(void)efs_raft_step_down(r);return r->xfer_rc;}
@@ -216,8 +217,8 @@ int main(void){
  /* K106: a starved leader tries each voter; a refused transfer leaves it leading (said once, when the flag clears), an accepted one steps down. */
  {struct efs_raft c={.role=EFS_RAFT_LEADER,.leader=0,.allow_campaign=1,.xfer_rc=EFS_ERR_BUSY};
   struct efs_raft_host k={.g={{.hosted=1,.r=&c,.group=0}},.raft_id=0};
-  g_starved=1;host_stop_leading(&k,0);assert(c.starved&&!c.xfers&&c.role==EFS_RAFT_LEADER); /* held off while newly starved */
-  host_stop_leading(&k,0);
+  g_starved=1;host_stop_leading(&k,0);assert(c.starved&&!c.xfers&&c.role==EFS_RAFT_LEADER); /* no peer has answered since the flag went up */
+  c.known=1;host_stop_leading(&k,0);
   assert(c.starved&&c.role==EFS_RAFT_LEADER&&c.xfers==1&&k.g[0].accept_stayed&&!k.published);
   c.xfer_rc=EFS_OK;k.g[0].accept_bad=0;host_stop_leading(&k,0);
   assert(c.role==EFS_RAFT_FOLLOWER&&k.g[0].accept_handed==2&&k.published==1&&!k.g[0].accept_stayed);
