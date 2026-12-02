@@ -33,6 +33,9 @@
 #include <unistd.h>
 #include <time.h>
 #include <poll.h>
+#if EFS_FAULTS
+#include <signal.h>
+#endif
 #include <pthread.h>
 #include <sys/stat.h>
 
@@ -10924,6 +10927,15 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(p->ino);
     efs_client_append_stage_leave(p);
+#if EFS_FAULTS
+    /* Stop with a live reservation, before a shared write can publish it.
+     * Consume the marker once; the controller resumes the process. */
+    const char *stop = getenv("EFS_FAULT_APPEND_RESERVED_STOP");
+    if (stop && unlink(stop) == 0) {
+        fprintf(stderr, "append-reserved-stop ino=%llu\n", (unsigned long long)p->ino);
+        raise(SIGSTOP);
+    }
+#endif
 }
 
 /* The host committed OUR object `gen` for (ino,ci): the slot's CAS base is
