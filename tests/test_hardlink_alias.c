@@ -168,6 +168,9 @@ int main(void)
     file(&ex, H + 3, "mover2");
     assert(efs_export_rename_at(&ex, TROOT, "mover2", TROOT, "vl") == EFS_OK);
     assert(efs_export_lookup(&ex, TROOT, "vl", &m) == EFS_OK && m.ino == H + 3);
+    /* the other link keeps its row, its size and a link count of one */
+    assert(efs_export_set_size(&ex, H + 2, 7000) == EFS_OK);
+    assert(efs_export_lookup(&ex, TROOT, "vl2", &m) == EFS_OK && m.ino == H + 2 && m.nlink == 1 && m.size == 7000);
     unrelated_untouched(&ex, NFILES);
 
     efs_export_free(&ex);

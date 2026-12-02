@@ -4751,7 +4751,8 @@ static int apply_put_ticket_settle_cmd(struct efs_raft_host *h,
     /* In sequence order; the first ticket that cannot retire stops the
      * batch (its reject, if any, persists). The RPC reads the outcome. */
     for(uint32_t i=0;i<n;i++){
-        rc=efs_put_ticket_settle(h->kv,&tickets[i]);
+        rc=efs_put_ticket_settle_reject_only(cmd)?efs_put_ticket_reject_only(h->kv,&tickets[i]):
+            efs_put_ticket_settle(h->kv,&tickets[i]);
         if(rc==EFS_ERR_IO || rc==EFS_ERR_NOMEM)return rc;
         if(rc!=EFS_OK)break;
     }
