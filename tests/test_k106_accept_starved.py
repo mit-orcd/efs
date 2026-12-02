@@ -14,11 +14,17 @@ campaigns on its own timer.
                  ordered pair of voters (each member marks the targets that did not take over) and group, the last leader says `ended: stayed leader` when the flag clears, both groups have
                  a leader afterwards;
  two_starved     members 2 and 3 starved, 1 stopped (SIGSTOP): the same, with the quorum of two;
+ one_healthy     members 1 and 2 starved, 3 healthy, 2 leading: member 3 leads both groups (read while 2 and 3 are still starved) and
+                 stays leader; at most 4 leaderless gaps on the way (hand-overs are tried in id order, not by health);
+ six             six members (groups on 1,2,3 and 2,3,4), 3 leads both, 3 and 2 starved: group 0's first choice (1) takes
+                 over, group 2's first choice (2) refuses and member 4 ends up leading it;
  toggle          member 3's flag file toggles 100 times a second for 5 s under a stream of dials: one hand-over per
                  group, terms +1, member 3 does not lead again, both groups keep a leader;
  prlimit         the real thing: member 3's RLIMIT_NOFILE lowered to what it has open; a dial is refused by the kernel
                  path (EMFILE from accept), both groups hand over, the limit restored: it clears and leads again.
-Usage: test_k106_accept_starved.py [scenario...] (no argument runs all). make test-long. Linux, cc for the shim."""
+In the starved scenarios a mount writes and fsyncs throughout (it holds its connections, so it needs no new one): no error, and
+every call returns within BOUND s, which is the claim that a leader is there while the members are starved. Usage:
+test_k106_accept_starved.py [scenario...] (no argument runs all but `six`, which is its own command). make test-long. Linux, cc for the shim."""
 import os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,15 +50,17 @@ if sys.platform != 'linux':
 for b in (k.EFSD, k.MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
-which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'toggle', 'prlimit']
+which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
+IDS = (1, 2, 3, 4, 5, 6) if which == ['six'] else (1, 2, 3)
+BOUND = 12  # s: two election timeouts and a redial; one call's own limit is 30 s
 
 work = Path(tempfile.mkdtemp(prefix='efs-k106-starved-', dir=os.environ.get('TMPDIR')))
 (work / 'noaccept.c').write_text(SHIM)
 subprocess.run(['cc', '-shared', '-fPIC', '-O1', '-o', str(work / 'noaccept.so'), str(work / 'noaccept.c'), '-ldl'], check=True)
-flags = {i: work / f'noaccept{i}' for i in (1, 2, 3)}
+flags = {i: work / f'noaccept{i}' for i in IDS}
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 env.setdefault('EFS_TRANSPORT', 'tcp')
-c = k.Cluster(work, 'c', (1, 2, 3), env)
+c = k.Cluster(work, 'c', IDS, env)
 ok = False
 
 
@@ -101,25 +109,64 @@ def leaders(i=1):
     return {int(g): int(n) for g, n in re.findall(r' group(\d+)=node(\d+)', out) if int(n)}
 
 
+class Writers:
+    """A mount writing, fsyncing and closing small files from `threads` threads; every call's duration and errno kept."""
+    def __init__(self, node, threads=2):
+        self.m = k.Mount(c, node, f'mnt{node}-{time.time_ns()}')
+        self.stop, self.ops, self.th = threading.Event(), [], []
+        for t in range(threads):
+            self.th.append(threading.Thread(target=self.run, args=(t,)))
+        [t.start() for t in self.th]
+
+    def run(self, t):
+        n = 0
+        while not self.stop.is_set():
+            n += 1
+            path = f'{self.m.path}/w{t}-{n}'
+            for name, fn in (('open', lambda: os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)),):
+                fd = None
+                t0 = time.time()
+                try:
+                    fd = fn()
+                    os.write(fd, b'x' * 65536)
+                    os.fsync(fd)
+                    os.close(fd)
+                    err = 0
+                except OSError as e:
+                    err = e.errno
+                    if fd is not None:
+                        try: os.close(fd)
+                        except OSError: pass
+                self.ops.append((t0, time.time() - t0, err))
+
+    def end(self):
+        self.stop.set()
+        [t.join(120) for t in self.th]
+        errs = [o for o in self.ops if o[2]]
+        return len(self.ops), len(errs), max((o[1] for o in self.ops), default=0)
+
+
 def clear_all():
     for f in flags.values():
         f.unlink(missing_ok=True)
 
 
 def total(pat):
-    return sum(count(i, pat) for i in (1, 2, 3))
+    return sum(count(i, pat) for i in IDS)
 
 
 try:
-    for i in (1, 2, 3):
+    for i in IDS:
         c.start(i, join=None if i == 1 else 1, quota='4G',
                 extra_env={'LD_PRELOAD': str(work / 'noaccept.so'), 'K106_NOACCEPT': str(flags[i])})
-        if i == 3:
+        if i == 3 and len(IDS) == 3:
             c.wait_voters((1, 2, 3), lambda i, v: len(v) >= 2 and all(sv and m == 7 for sv, m in v.values()), timeout=120)
+    if len(IDS) > 3:
+        c.wait_members(IDS, len(IDS), timeout=120)
     nid3 = c.node_id(3)
     for s in which:
         clear_all()
-        wait(lambda: all(count(i, r'accept-starved: cleared') >= count(i, r'accept-starved: set') for i in (1, 2, 3)), 'quiet', 10)
+        wait(lambda: all(count(i, r'accept-starved: cleared') >= count(i, r'accept-starved: set') for i in IDS), 'quiet', 10)
         k.place_leaders(c, 3)
         h0, e0, c0 = total(r'leadership handed to member'), total(r'ended: stayed leader'), total(r'accept-starved: cleared')
         if s == 'handover':
@@ -131,6 +178,7 @@ try:
             assert total(r'leadership handed to member') - h0 == 2, 'one hand-over per group'
             flags[3].unlink()  # nobody dials member 3 from here on
             wait(lambda: count(3, r'accept-starved: cleared') >= 1, 'the flag clearing without traffic', timeout=5)
+            assert {v[2] for v in raft_status(3).values()} == {2}, 'the first status reply after the episode shows it (low_capacity=2)'
             wait(lambda: {v[2] for v in raft_status(3).values()} == {0}, 'low_capacity back to 0', timeout=5)
             assert count(3, r'accept-starved ended') == 0, 'it handed over: no "stayed leader" line'
             by = {c.node_id(i): i for i in c.ports}
@@ -139,10 +187,16 @@ try:
                 assert rc == 0, out
             wait(lambda: set(leaders().values()) == {nid3}, 'member 3 leading again with no restart')
             print(f'K106 accept starved: handed over in {took:.1f} s, cleared without traffic, led again PASS', flush=True)
-        elif s in ('all_starved', 'two_starved'):
-            ids = (1, 2, 3) if s == 'all_starved' else (2, 3)
+        elif s in ('all_starved', 'two_starved', 'one_healthy', 'six'):
+            ids = {'all_starved': (1, 2, 3), 'two_starved': (2, 3), 'one_healthy': (1, 2), 'six': (2, 3)}[s]
+            reach = {'one_healthy': 3, 'six': 1}.get(s)  # a member that can still answer status while the others are starved
+            if s == 'one_healthy':
+                k.place_leaders(c, 2)
             if s == 'two_starved':
                 c.procs[1].send_signal(signal.SIGSTOP)
+            wr = Writers(reach or (2 if s == 'two_starved' else 1)) if k.fuse_ok() else None
+            if wr:
+                time.sleep(2)  # the mount holds its connections before anyone is starved
             try:
                 for i in ids:
                     flags[i].touch()
@@ -157,15 +211,28 @@ try:
                     assert time.time() - since < 60, 'hand-overs never settled'
                     time.sleep(0.2)
                 n_hand = total(r'leadership handed to member') - h0
-                assert n_hand <= 2 * len(ids) * (len(ids) - 1), f'{n_hand} hand-overs: more than one per ordered pair of voters and group'
+                assert n_hand <= 2 * len(ids) * (len(ids) - 1) + (2 if s != 'all_starved' else 0), \
+                    f'{n_hand} hand-overs: more than one per ordered pair of voters and group'
+                if reach:  # the leader is read while the members are still starved
+                    lead = wait(lambda: len(leaders(reach)) == 2 and leaders(reach), 'a leader for both groups while starved')
+                    want = {'one_healthy': {0: c.node_id(3), 2: c.node_id(3)},
+                            'six': {0: c.node_id(1), 2: c.node_id(4)}}[s]
+                    assert lead == want, f'leaders while starved {lead}, wanted {want}'
             finally:
+                if wr:
+                    nops, nerr, longest = wr.end()
                 clear_all()
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
+            if wr:
+                assert nerr == 0, f'{nerr} of {nops} calls failed during the starved window'
+                assert longest <= BOUND * k.SLOW, f'a call took {longest:.1f} s (bound {BOUND} s)'
             wait(lambda: len(leaders(2)) == 2, 'a leader for both groups after the flags cleared')
-            assert total(r'ended: stayed leader') - e0 >= 2, 'a leader did not return while every voter was starved: no group ended as stayed-leader'
-            print(f'K106 accept starved: {s}: {n_hand} hand-overs, {total(r"ended: stayed leader") - e0} groups ended as stayed-leader PASS', flush=True)
+            ended = total(r'ended: stayed leader') - e0
+            assert ended == (0 if reach else 2), f'{ended} stayed-leader endings'
+            print(f'K106 accept starved: {s}: {n_hand} hand-overs, {ended} stayed-leader endings' +
+                  (f', {nops} calls, {nerr} failed, longest {longest:.1f} s' if wr else ', no FUSE: calls not run') + ' PASS', flush=True)
         elif s == 'toggle':
             before = {g: v[1] for g, v in raft_status(1).items()}
             stop = threading.Event()

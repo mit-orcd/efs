@@ -9390,7 +9390,12 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
         struct host_group *g = &h->g[i];
         if (!g->hosted || !g->r) continue;
         if (starved) {
-            if (efs_raft_role(g->r) != EFS_RAFT_LEADER) continue;
+            if (efs_raft_role(g->r) != EFS_RAFT_LEADER) {
+                g->accept_stayed = 0; /* it does not lead: nothing to report as stayed */
+                if (g->accept_handed && efs_raft_leader(g->r) == g->accept_handed - 1)
+                    g->accept_handed = 0; /* that member took over */
+                continue;
+            }
             if (g->accept_handed) { /* handed over, and leading again: that member did not take over */
                 g->accept_bad |= 1u << (g->accept_handed - 1);
                 g->accept_handed = 0;
@@ -17469,6 +17474,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
     }
     out->rc = EFS_OK;
     out->node_id = h->s ? h->s->id : 0;
+    int starved_report = server_accept_starved_report();
     pthread_mutex_lock(&h->mu);
     out->ngroups = HOST_NGROUPS;
     for (i = 0; i < HOST_NGROUPS; i++) {
@@ -17501,7 +17507,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
                 gs->max_unapplied = lp.max_unapplied;
                 gs->busy_sent = lp.busy_sent;
                 gs->admit_busy = lp.admit_busy;
-                gs->low_capacity = server_accept_starved() ? 2u : lp.low_capacity; /* 2: the listener cannot accept */
+                gs->low_capacity = starved_report ? 2u : lp.low_capacity; /* 2: the listener cannot accept */
                 gs->campaigns_held = lp.campaigns_held;
                 gs->capacity_stepdowns = lp.capacity_stepdowns;
             }
