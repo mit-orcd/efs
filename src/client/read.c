@@ -2777,9 +2777,11 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
                              size_t *out_len, int *moved)
 {
     uint32_t cs = data_chunk_size();
-    if (!out_len || (!buf && size) || efs_write_extent_valid(offset, size, cs) != EFS_OK)
+    if (!out_len)
         return EFS_ERR_INVAL;
     *out_len = 0;
+    if ((!buf && size) || efs_write_extent_valid(offset, size, cs) != EFS_OK)
+        return EFS_ERR_INVAL;
     if (!size)
         return EFS_OK;
     struct efs_inode before, after;

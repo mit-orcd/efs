@@ -216,14 +216,25 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     return efs_client_delegation_apply(f->ino, f->gen, id, action, p.revision, 0);
 }
 
+/* ReadIndex may temporarily lose the leader with an otherwise healthy
+ * majority. Re-observe the same durable transition within the caller's
+ * existing no-progress scope. Stored flush errors are always terminal. */
+static int election_in_progress(int rc)
+{
+    return rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_NO_QUORUM ||
+           rc == EFS_ERR_NET || rc == EFS_ERR_BUSY;
+}
+
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
                    int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen)
 {
     struct efs_delegation_view v;
     *waiting = 0;
     int rc = efs_client_delegation_view(f->ino, f->gen, id, &v);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        *waiting = election_in_progress(rc);
         return rc;
+    }
     if (efs_dcache_trace_on())
         fprintf(stderr, "delegation observe ino=%llu rev=%llu phase=%d owner=%d open=%d close=%d\n",
                 (unsigned long long)f->ino, (unsigned long long)v.revision, v.phase, v.owner, opening, closing);
@@ -287,7 +298,8 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         pthread_mutex_unlock(&f->transition);
         if (rc == EFS_OK && !waiting)
             break;
-        if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
+        if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY &&
+            !(waiting == 1 && election_in_progress(rc)))
             break;
         if (rc == EFS_OK && waiting == 2)
             continue;
@@ -553,6 +565,8 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     while (rc == EFS_OK) {
         struct efs_delegation_view v;
         rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+        if (election_in_progress(rc))
+            goto wait_for_change;
         if (rc != EFS_OK)
             break;
         if (efs_dcache_trace_on() && last != v.revision)
@@ -569,7 +583,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         if (v.owner_fenced || v.barrier_fenced) {
             rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?
                 EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
-            if (rc != EFS_OK && rc != EFS_ERR_BUSY && rc != EFS_ERR_STALE)
+            if (rc != EFS_OK && !election_in_progress(rc) && rc != EFS_ERR_STALE)
                 break;
         } else if (!v.barrier) {
             b->cleanup->issued = 1;
@@ -578,9 +592,10 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
                                              EFS_DELEG_BARRIER_BEGIN, v.revision, 0);
             if (rc == EFS_OK)
                 continue;
-            if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
+            if (rc != EFS_ERR_STALE && !election_in_progress(rc))
                 break;
         }
+wait_for_change:
         pthread_mutex_lock(&mu);
         rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
         pthread_mutex_unlock(&mu);
