@@ -182,3 +182,5 @@ K228	b	G	test_k228_setlkw_open	-	-	tcp	3	30
 K172	b	G	test_k171_cap_removed	-	-	tcp	3	30
 K221	b	G	test_k221_rename_unlinked_dest	-	-	tcp	3	30
 K171	b	G	test_k171_exit_overwrite	-	-	either	3	30
+K211	b	G	test_k211_append_beside	-	-	tcp	3	30
+K225	b	G	test_k225_patched_image	-	-	tcp	3	30
