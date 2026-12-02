@@ -26727,7 +26727,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         rc = EFS_ERR_STALE;
 #if EFS_FAULTS
     if (rc == EFS_OK && xist)
-        host_fault_hold_file("EFS_FAULT_RENAME_HOLD_CAPTURE_FILE"); /* K221: after the capture, before the victim check */
+        host_fault_hold_file("EFS_FAULT_RENAME_HOLD_PRECHECK_FILE"); /* K221: after the capture, before the victim check */
 #endif
     /* K126: what the caller observed at the destination name (nothing, a
      * file, or a directory) must still be there. */

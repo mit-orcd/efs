@@ -23,7 +23,7 @@ Each is now mapped to `EFS_ERR_STALE` when a destination was found (`xist`). `ST
 rename has no effect and no receipt; `efs_client_rename_at` looks at the destination again (a refusal costs no try, the
 8 s deadline bounds it) and resends, now finding no destination, so it renames to a free name. A rename that returned an
 error never applies later and none applies twice. The row said two reads; a directory destination showed the third.
-A new test hold `EFS_FAULT_RENAME_HOLD_CAPTURE_FILE` (fault builds, [settings.md](../../how-it-works/settings.md)) sits
+A new test hold `EFS_FAULT_RENAME_HOLD_PRECHECK_FILE` (fault builds, [settings.md](../../how-it-works/settings.md)) sits
 after the capture and before the victim check.
 
 ## Counts
@@ -47,6 +47,14 @@ failed. Mac: `gen_settings`, `gen_diagnostics`, `test_env_inventory`, `test_make
 1,750 s), `test_k168_hint_writers`, `test_tmpdir_hygiene`, `make docs-check`; the sliced-source tests (k121_recapture,
 k126_rename_split_absent, k149_rename_victim_order, k167, k161, k166, k165, k189) pass on the Mac.
 The new test is `test-long` (Makefile and a new `tests/budgets.tsv` row, 10 s).
+
+## Bound and residual (review of Dec 1)
+
+When another mount keeps creating and unlinking the destination without pause, the mount retries until its 8 s deadline
+and `rename()` returns -1 `EBUSY` (`efs_client_rename_at`, `src/client/ops.c`: the K126 design, a refusal costs no try;
+see [K126](../k/K126.md)); that is the bound of the retry, not new. Residual: a dangling destination entry (the dentry is
+there, its inode row is missing) now ends in `EBUSY` after 8 s where it gave `ENOENT` at once. The hold is named
+`EFS_FAULT_RENAME_HOLD_PRECHECK_FILE` (not `..._CAPTURED_FILE`, the hold after the destination was captured and checked).
 
 ## Environment and reproduction
 

@@ -5,7 +5,7 @@ Three TCP loopback members (tests/k33_daemons.py, the EFS_FAULTS efsd), both met
 node 1, mount B on node 2. The leader holds the rename at one of two test holds, mount B removes the destination, the
 hold is released:
   * EFS_FAULT_RENAME_HOLD_VICTIM_FILE: after the destination's inode row was read, before its content capture;
-  * EFS_FAULT_RENAME_HOLD_CAPTURE_FILE: after the capture, before the victim check's reads.
+  * EFS_FAULT_RENAME_HOLD_PRECHECK_FILE: after the capture, before the victim check's reads.
 Both reads used to answer EFS_ERR_NOT_FOUND to the caller (ENOENT from rename(), source left in place). POSIX: the source
 exists, so rename() returns 0, `a` is gone and `b` names the old `a`. Destination kinds: a one-link file, an empty
 directory, a symbolic link, a file with two links (the other link keeps the data, st_nlink 1). Afterwards both mounts
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 import test_k121_late_entry as le  # noqa: E402
 
-HOOKS = ('EFS_FAULT_RENAME_HOLD_VICTIM_FILE', 'EFS_FAULT_RENAME_HOLD_CAPTURE_FILE')
+HOOKS = ('EFS_FAULT_RENAME_HOLD_VICTIM_FILE', 'EFS_FAULT_RENAME_HOLD_PRECHECK_FILE')
 KINDS = ('file', 'dir', 'symlink', 'twolink')
 
 
