@@ -722,6 +722,9 @@ static uint32_t settle_tickets(const uint64_t *seq, uint32_t n, struct efs_put_t
         t[got++] = e->ticket;
     }
     pthread_mutex_unlock(&g_ledger.mu);
+    /* K225: re-read right before the send: a chunk may have started waiting for a verdict since the pass chose it. */
+    for (uint32_t j = 0; j < got; j++)
+        if (efs_client_put_held(t[j].ino, t[j].ci, t[j].object)) return j;
     return got;
 }
 
@@ -774,6 +777,8 @@ int efs_client_put_terminal(efs_ino_t ino, uint64_t generation, uint32_t ci,
     }
     pthread_mutex_unlock(&g_ledger.mu);
     if (!found) return EFS_ERR_NOT_FOUND; /* never infer a verdict from absence */
+    /* K225: a chunk still waits to read this ticket's verdict: a settle would retire it (a state no read shows). */
+    if (efs_client_put_held(ticket.ino, ticket.ci, ticket.object)) return EFS_ERR_BUSY;
     uint32_t retired = 0, state = 0;
     int rc = efs_client_rpc_put_ticket_settle(&ticket, 1, &retired);
     if (rc == EFS_OK && retired == 1) {
@@ -828,7 +833,11 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
             (!efs_client_rpc_deadline_ms() || efs_client_rpc_past_deadline() || efs_wait_cancelled()))
             rc = EFS_ERR_BUSY;
     }
-    return rc != EFS_OK ? rc : state == EFS_PUT_TICKET_PUBLISHED;
+    if (rc != EFS_OK) return rc;
+    /* Only PUBLISHED and REJECTED are verdicts. RETIRED (a settle passed it; no read shows what it was) or a ticket
+     * the host does not know proves nothing: the round fails, the whole body is never stored on a guess. */
+    if (state != EFS_PUT_TICKET_PUBLISHED && state != EFS_PUT_TICKET_REJECTED) return EFS_ERR_IO;
+    return state == EFS_PUT_TICKET_PUBLISHED;
 }
 
 /* One stream, one SETTLE (*state = leading retired count). */

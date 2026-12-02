@@ -357,6 +357,13 @@ int main(void){
  probe_rc=EFS_ERR_NET;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NET);
  probe_rc=EFS_ERR_NOT_FOUND;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_NOT_FOUND);
  probe_rc=0;assert(settles==settles_before); /* only an admitted one is rejected */
+ /* K225: RETIRED and an unknown ticket are no verdict (a read shows neither): the round's error, never "not stored" */
+ probe_state=EFS_PUT_TICKET_RETIRED;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_IO);
+ probe_state=0;assert(efs_client_put_verdict(4097,48,retained.object,retained.id.seq)==EFS_ERR_IO);
+ /* a fragment sweep's close of a ticket a chunk still waits on settles nothing */
+ held_object=retained.object;probe_state=EFS_PUT_TICKET_PUBLISHED;
+ assert(efs_client_put_terminal(4097,retained.inode_gen,48,retained.object)==EFS_ERR_BUSY&&settles==settles_before);
+ held_object=0;probe_state=EFS_PUT_TICKET_REJECTED;
  /* a done ticket whose verdict is awaited is not settled by a pass */
  held_object=retained.object;assert(!efs_client_put_settle()&&settles==settles_before&&efs_client_put_outstanding()==1);
  /* rejected: it reads back as rejected or, if the record was applied first, published; a failed reject is no verdict */
