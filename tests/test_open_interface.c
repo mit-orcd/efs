@@ -83,15 +83,27 @@ void efs_client_opid_wait_changed(uint64_t sig, unsigned max_ms)
 /* These lease-interface cases create no advisory-lock owner. Keep the new
  * owner dependency explicit and fail if a lease test unexpectedly invokes it;
  * the actual WAIT owner/wire/close bodies are exercised by the U4 controls. */
+static unsigned wait_seq;
+static int lock_hold, lock_entered;      /* a WAIT request stays in flight at the member until lock_hold is cleared */
 int efs_client_wait_begin(struct efs_client_wait_request *r,efs_export_id_t ex,
     efs_ino_t ino,uint64_t gen,uint32_t op,uint64_t who,uint64_t a,uint64_t b)
-{(void)r;(void)ex;(void)ino;(void)gen;(void)op;(void)who;(void)a;(void)b;assert(0);return EFS_ERR_INVAL;}
+{
+    memset(r,0,sizeof(*r));r->export_id=ex;r->ino=ino;r->generation=gen;r->op=op;r->owner=who;r->start=a;r->end=b;
+    r->q.id.seq=++wait_seq;r->active=1;return EFS_OK;
+}
 int efs_client_wait_resume(struct efs_client_wait_request*r,efs_client_wait_submit_fn f,void*c)
-{(void)r;(void)f;(void)c;assert(0);return EFS_ERR_INVAL;}
+{
+    (void)f;(void)c;
+    pthread_mutex_lock(&gate_mu);
+    lock_entered=1;pthread_cond_broadcast(&gate_cv);
+    while(lock_hold)pthread_cond_wait(&gate_cv,&gate_mu);
+    pthread_mutex_unlock(&gate_mu);
+    r->complete=1;r->result=EFS_OK;return EFS_OK;
+}
 int efs_client_wait_cancel(struct efs_client_wait_request*r,efs_client_wait_submit_fn f,void*c)
-{(void)r;(void)f;(void)c;assert(0);return EFS_ERR_INVAL;}
+{(void)f;(void)c;if(r){r->complete=1;r->result=EFS_ERR_AGAIN;}return EFS_OK;}
 int efs_client_wait_reset(struct efs_client_wait_request*r)
-{(void)r;assert(0);return EFS_ERR_INVAL;}
+{memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_client_wait_submit_rpc(void*c,const struct efs_client_wait_request*r,int cancel,int*known)
 {(void)c;(void)r;(void)cancel;(void)known;assert(0);return EFS_ERR_INVAL;}
 int efs_client_wait_interrupt(const struct efs_client_wait_request*r)
@@ -309,6 +321,39 @@ static void gate_open(void)
     unblock = 1;
     pthread_cond_broadcast(&gate_cv);
     pthread_mutex_unlock(&gate_mu);
+}
+
+/* K228: a lock request in flight at the member (a process waiting in F_SETLKW) is no reason for the sweep of an open()
+ * or of a close that is not the last to answer BUSY; a last close that is pending still waits for it. */
+static void *locker42(void *arg)
+{
+    (void)arg;
+    assert(efs_open_lock_call(1, 42, EFS_FLOCK_FCNTL | EFS_FLOCK_WAIT | EFS_FLOCK_EX, 5, 0, 10, NULL) == EFS_OK);
+    return NULL;
+}
+static void open_waiter_beside_open(void)
+{
+    pthread_t t;
+    reset_stub();
+    lock_hold = 1;lock_entered = 0;
+    assert(efs_open_acquire_fileid(42, 99) == EFS_OK);
+    assert(!pthread_create(&t, NULL, locker42, NULL));
+    pthread_mutex_lock(&gate_mu);
+    while (!lock_entered)
+        pthread_cond_wait(&gate_cv, &gate_mu);
+    pthread_mutex_unlock(&gate_mu);
+    assert(release_pending(42) == EFS_OK && "a waiting F_SETLKW held up the sweep of an open()");
+    assert(efs_open_acquire_fileid(42, 99) == EFS_OK);
+    assert(!last_close(42)); /* one descriptor remains */
+    assert(release_pending(42) == EFS_OK);
+    assert(last_close(42));
+    assert(release_pending(42) == EFS_ERR_BUSY && "a pending last close did not wait for the request in flight");
+    pthread_mutex_lock(&gate_mu);
+    lock_hold = 0;
+    pthread_cond_broadcast(&gate_cv);
+    pthread_mutex_unlock(&gate_mu);
+    pthread_join(t, NULL);
+    assert(release_pending(42) == EFS_OK && !efs_client_ino_is_open(42));
 }
 
 /* From test_open_lease.py: shared opens take one HOLD and one FileID fetch (none
@@ -933,6 +978,7 @@ int main(int argc, char **argv)
     RUN(test_append_burst);
     RUN(test_append_idle);
     RUN(test_retained_rows);
+    RUN(open_waiter_beside_open);
     RUN(open_lease_shared_and_failed_hold);
     RUN(open_lease_edge_serialization);
     RUN(open_lease_hashed_rows);

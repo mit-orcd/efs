@@ -8,7 +8,9 @@ is seen queued at a member. Meanwhile a third process C on mount a, beside W's w
 and each returns at once (the limit is a few seconds; the defect was open() = EBUSY after 30 s). Then
   case unlock  H unlocks: W gets the lock;
   case signal  W gets a signal with a handler: its fcntl() returns EINTR, and the lock it asked for is never granted
-               to it afterwards: H unlocks and a lock request of a process on mount b is granted;
+               to it afterwards: H unlocks and a lock request of a process on mount b and one on mount a are granted;
+  case kill    W gets SIGKILL while it waits: after H unlocks, a lock request of a process on mount b and one on mount
+               a are granted at once (the member did not keep the dead waiter in front);
   case flock   the same as unlock with flock(LOCK_EX) in place of record locks (it shares the open() path).
 Environment: EFS_K228_ROUNDS (rounds per case; 1).
 """
@@ -105,7 +107,7 @@ def main():
             c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
             a = k.Mount(c, 1, 'a', env=c.env)
             b = k.Mount(c, 2, 'b', env=c.env)
-            for case in ('unlock', 'signal', 'flock'):
+            for case in ('unlock', 'signal', 'kill', 'flock'):
                 took_all, figures = [], []
                 for r in range(rounds):
                     name = f'{case}-{r}'
@@ -145,24 +147,30 @@ def main():
                         got = line(p, limit)
                         assert got == 'granted', f'W after the unlock: {got!r}'
                     else:
-                        p.send_signal(signal.SIGUSR1)
-                        got = line(p, limit)
-                        assert got == 'EINTR', f'W after SIGUSR1: {got!r}'
+                        if case == 'kill':
+                            p.send_signal(signal.SIGKILL)
+                            p.wait(timeout=limit)
+                            got = 'EINTR'  # the process is gone; its request must not outlive it
+                        else:
+                            p.send_signal(signal.SIGUSR1)
+                            got = line(p, limit)
+                        assert got == 'EINTR', f'W after {case}: {got!r}'
                         h.stdin.write('go\n')
                         h.stdin.flush()
                         assert line(h, limit) == 'unlocked'
-                        # W's request must not be granted later: a process on mount b gets the byte, and so does a
-                        # process on mount a once W is gone.
-                        fdb = os.open(b.path / name, os.O_RDWR)
-                        pid = os.fork()
-                        if not pid:
-                            try:
-                                fcntl.lockf(fdb, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0)
-                                os._exit(0)
-                            except OSError:
-                                os._exit(1)
-                        assert os.waitpid(pid, 0)[1] == 0, 'the interrupted request took effect: the byte is held'
-                        os.close(fdb)
+                        # W's request must not be granted later: a process on mount b gets the byte at once, and so
+                        # does a process on mount a.
+                        for where in (b, a):
+                            fdb = os.open(where.path / name, os.O_RDWR)
+                            pid = os.fork()
+                            if not pid:
+                                try:
+                                    fcntl.lockf(fdb, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0)
+                                    os._exit(0)
+                                except OSError:
+                                    os._exit(1)
+                            assert os.waitpid(pid, 0)[1] == 0, f'the {case} request took effect: the byte is held ({where.path.name})'
+                            os.close(fdb)
                     took_all.append(time.monotonic() - began)
                     os.close(before_fd)
                     end(p)
