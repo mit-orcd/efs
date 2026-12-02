@@ -118,3 +118,27 @@ Since the first measurements the four sequential cases (rename, unlink, hardlink
 `cases`, on one cluster start: 2.7 to 4.2 s at 8 jobs on amd (24 runs, six of the eight jobs this command), one row of
 10 s instead of four of 5 s. Each failure names its case (`K231 case rename: ...`). On devel `55df57d87` the command is red
 at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-driver` 2.9 to 4.5 s in the same load.
+
+## Piece 3 (Dec 2): the report builder, the ghost of an unlinked file, st_nlink 0 and ftruncate
+
+- **A chunk record never leaves without its size record.** `report_hold_unsized` (before both claims in
+  `report_dirty_ino_run`) holds the records of a file that has no size record in the REPORT; the other files' records go.
+  A dirty inode without a staged row now goes to the repair list when it has chunk records (before, its records
+  left unsized); the repair pass notes a NOT_FOUND answer (the file is gone: its records ship, the member skips them),
+  and a full repair list or a GETATTR failure of another kind leaves the file unsized, so it is held. Unit:
+  `tests/test_k231_unsized_records.py` (one case per path, the order and sequence numbers of the rest kept) and the
+  sliced harnesses of the report loop (`test_k122_report_loop`, `test_report_retry_eof`; a GETATTR failure now holds
+  the records where it used to ship them).
+- **The ghost of an unlinked file.** `efs_client_unlink` calls `efs_client_stage_evict_ino(victim)` after the commit, as
+  `rename_at` does (it takes a nameless row that is not dirty, pinned, open or locked). 10,000 times write `v`, unlink
+  it, one mount, amd, a build that prints the files table's `inode_count` every 1000 calls (`rows_patch.py`,
+  `unlink_rows.py`): devel `58d72fbe0` 1,001 ... 10,001 rows; this change 1 throughout.
+- **The rename loop is not a ghost.** `rename_rows.py` (10,000 rename-overs of a closed file): 1,001 ... 10,001 rows
+  on devel and with this change alike. Debug prints at `rename_at` show the cause: after the first round the local
+  table does not find the name `v` before the next rename (`lookup` -3), though it finds it right after the previous
+  rename, so there is no victim by name, the previous file's row is not a ghost and stays as a cached row until the
+  staging evictor (cap `EFS_CLIENT_META_MB`) takes it. What removes the name between the two renames (the
+  `open(O_TRUNC)` or the create that follows) was not found; the growth is bounded by the cap, not measured here.
+- **st_nlink 0 and ftruncate through the descriptor** are asserted in the `cases` command: after the unlink or the
+  rename-over, `fstat(fd).st_nlink` is 0; after the write and read-back, `ftruncate(fd, 5000)` returns 0, the size is
+  5,000 and the first 5,000 bytes read back exact. Both held on the first run (no code change was needed for them).
