@@ -4,7 +4,7 @@
 The cluster and environment of scripts/evidence/k205/rates.py (six members, one mount). Each minute prints the calls
 that returned 0, the failures, and for every member the flushes slower than 100 ms and the compactions it logged in
 that minute, as range/l0only x count (l0only=1 keeps deleted records, l0only=0 rewrites L1 and drops them), then its
-last L0 and L1 file counts. EFS_K218_STOP=<path>: stop after the minute in which the path exists."""
+last L0 and L1 file counts; stores_mib is each member directory's file bytes. EFS_K218_STOP=<path>: stop after the minute in which the path exists."""
 from pathlib import Path
 
 rates = Path(__file__).resolve().parent.parent / 'k205' / 'rates.py'
@@ -35,7 +35,16 @@ for minute in range(1, minutes + 1):
     for line in p.stdout:
         minute, done, failed, errs = line.split()
         said = []
+        sizes = []
         for i in IDS:
+            total = 0
+            for d, _, names in os.walk(c.dir / f'n{i}'):
+                for name in names:
+                    try:
+                        total += os.path.getsize(os.path.join(d, name))
+                    except OSError:
+                        pass
+            sizes.append(f'{total / 2**20:.0f}')
             with open(c.dir / f'n{i}.log', 'rb') as h:
                 h.seek(at[i])
                 new = h.read()
@@ -48,7 +57,8 @@ for minute in range(1, minutes + 1):
             if runs or slow:
                 said.append(f'n{i}[flush>=100ms {slow}; ' + ' '.join(f'r{r}/{o}x{x}' for (r, o), x in sorted(runs.items()))
                             + (f'; l0={last[-1][0]} l1={last[-1][1]}' if last else '') + ']')
-        print(f'LONG minute={minute} per_s={int(done) / 60:.1f} failed={failed} {errs} ' + ' '.join(said), flush=True)
+        print(f'LONG minute={minute} per_s={int(done) / 60:.1f} failed={failed} {errs} stores_mib={",".join(sizes)} '
+              + ' '.join(said), flush=True)
     assert p.wait() == 0, 'the worker failed'
 """
 source = rates.read_text()

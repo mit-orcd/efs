@@ -2,6 +2,8 @@
 #include "efs/txn.h"
 #include "efs/session.h"
 #include "efs/kv.h"
+#include "efs/kv_snap.h"
+#include "efs/kv_lsm.h"
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
 #include "efs/raft.h"
@@ -9,6 +11,10 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include "test_tmpdir.h"
 
 static int failures = 0;
 
@@ -55,6 +61,53 @@ static int coord_ok(void *user, const struct efs_txid *t, uint32_t shard,
     if (k->fail)
         return k->fail == 2 ? EFS_ERR_BUSY : k->fail == 3 ? EFS_ERR_NOT_PRIMARY : EFS_ERR_IO;
     return efs_txn_decision_get(k->kv, shard, t, dec);
+}
+
+/* K218: the pending row of an op-id window (key kind 65, the window key): [txid:16][seq:8][ack:8] per record. */
+#define PENDING_KIND 65
+#define PEND_ENTRY 32u
+static uint32_t pending_key(uint8_t *out, const uint8_t *window, uint32_t wl)
+{
+    memcpy(out, window, wl);
+    out[2] = PENDING_KIND;
+    return wl;
+}
+
+/* Every pending receipt record on an op-id window has its one entry (its txid, sequence and acknowledgement) and
+ * every entry its record. Returns the number of pairs, or -1. */
+struct pairs { struct efs_kv *kv; int records, entries, bad; };
+static int pairs_cb(void *user, const uint8_t *key, uint32_t kl, const uint8_t *val, uint32_t vl)
+{
+    struct pairs *s = user;
+    uint8_t window[EFS_KV_KEY_MAX], row[EFS_KV_KEY_MAX], got[(EFS_OPID_BITMAP_BITS + 1) * PEND_ENTRY];
+    uint32_t wl = 0, rl, gn = sizeof(got), at;
+
+    if (kl > 2 && key[2] == PENDING_KIND) {
+        s->entries += (int)(vl / PEND_ENTRY);
+        s->bad += !vl || vl % PEND_ENTRY;
+    }
+    if (kl < 19 || key[2] != EFS_KV_KIND_REDUCE || efs_kv_key_unwrap(key, kl - 16, window, &wl) != EFS_OK ||
+        window[2] != EFS_KV_KIND_OPID)
+        return 0;
+    s->records++;
+    rl = pending_key(row, window, wl);
+    if (efs_kv_get(s->kv, row, rl, got, &gn) != EFS_OK) {
+        s->bad++;
+        return 0;
+    }
+    const uint8_t *receipt = val + vl - EFS_TXN_REDUCE_OPID_WIRE;
+    for (at = 0; at + PEND_ENTRY <= gn; at += PEND_ENTRY)
+        if (!memcmp(got + at, key + kl - 16, 16))
+            break;
+    s->bad += at + PEND_ENTRY > gn || memcmp(got + at + 16, receipt, 8) || memcmp(got + at + 24, receipt + 28, 8);
+    return 0;
+}
+static int pending_pairs(struct efs_kv *kv)
+{
+    struct pairs s = {.kv = kv};
+    if (efs_kv_scan(kv, pairs_cb, &s) != EFS_OK || s.bad || s.records != s.entries)
+        return -1;
+    return s.records;
 }
 
 /* The directory entry, inode length and full target share one decision,
@@ -1012,7 +1065,7 @@ static void test_opid_pending_bounds(void)
     struct efs_opid_req q={.id={.client_uuid={99},.session_epoch=1,.seq=2}};
     struct efs_opid_reply rep={.rc=EFS_OK,.ino=42};
     struct efs_txid t;
-    uint8_t key[EFS_KV_KEY_MAX],rk[EFS_KV_KEY_MAX];uint32_t kl=0,rl=0;
+    uint8_t key[EFS_KV_KEY_MAX],row[EFS_KV_KEY_MAX],rk[EFS_KV_KEY_MAX];uint32_t kl=0,rl=0,wl;
     struct kvs ctx={kv,0};struct efs_opid_reply got;
     CHECK(kv!=NULL,"pending bounds kv");
     CHECK(efs_session_establish(kv,1,q.id.client_uuid,1)==EFS_OK,"pending bounds session");
@@ -1026,19 +1079,410 @@ static void test_opid_pending_bounds(void)
         CHECK(efs_txn_opid_replay(kv,key,kl,1000,coord_ok,&ctx,&got)==
                   (i<EFS_OPID_BITMAP_BITS?0:EFS_ERR_BUSY),"committed receipt scan has the same bound");
     }
+    tid(&t,200);q.id.seq=500;
+    CHECK(efs_txn_prepare_opid(kv,&t,&p,key,kl,&q,&rep)==EFS_ERR_BUSY &&
+          pending_pairs(kv)==EFS_OPID_BITMAP_BITS+1,"no entry past one over the bound, and nothing written");
     efs_kv_mem_free(kv);kv=efs_kv_mem_create();ctx.kv=kv;
-    CHECK(kv!=NULL,"malformed receipt kv");
-    CHECK(efs_kv_key_reduce(key,kl,t.bytes,rk,&rl)==EFS_OK &&
-          efs_kv_put(kv,rk,rl,(const uint8_t *)"bad",3)==EFS_OK,"malformed pending receipt");
-    CHECK(efs_txn_opid_busy(kv,key,kl,1000)==EFS_ERR_PROTO,"malformed receipt is never a free identity");
-    CHECK(efs_txn_opid_replay(kv,key,kl,1000,coord_ok,&ctx,&got)==EFS_ERR_PROTO,"malformed committed receipt refused");
-    CHECK(efs_kv_del(kv,rk,rl)==EFS_OK,"remove malformed receipt");
+    CHECK(kv!=NULL && efs_session_establish(kv,1,q.id.client_uuid,1)==EFS_OK,"malformed row kv");
+    wl=pending_key(row,key,kl);
+    /* short; not a multiple; sequence 0; an ACK that covers its own sequence; longer than any row */
+    static uint8_t bad[(EFS_OPID_BITMAP_BITS+2)*PEND_ENTRY];
+    const uint32_t sizes[5]={3,PEND_ENTRY+1,PEND_ENTRY,PEND_ENTRY,sizeof(bad)};
+    for(int i=0;i<5;i++) {
+        memset(bad,0,sizeof(bad));
+        if(i!=2){bad[23]=5;bad[31]=i==3?5:1;}
+        if(i==4)for(uint32_t at=PEND_ENTRY;at<sizeof(bad);at+=PEND_ENTRY)memcpy(bad+at,bad,PEND_ENTRY);
+        CHECK(efs_kv_put(kv,row,wl,bad,sizes[i])==EFS_OK &&
+              efs_txn_opid_busy(kv,key,kl,1000)==EFS_ERR_PROTO &&
+              efs_txn_opid_replay(kv,key,kl,1000,coord_ok,&ctx,&got)==EFS_ERR_PROTO &&
+              efs_txn_prepare_opid(kv,&t,&p,key,kl,&q,&rep)==EFS_ERR_PROTO,"a malformed row is never a free identity");
+    }
+    CHECK(efs_kv_del(kv,row,wl)==EFS_OK,"remove malformed row");
+    /* the replay's record: gone is busy, malformed is refused */
+    CHECK(efs_txn_prepare_opid(kv,&t,&p,key,kl,&q,&rep)==EFS_OK &&
+          efs_kv_key_reduce(key,kl,t.bytes,rk,&rl)==EFS_OK &&
+          efs_kv_put(kv,rk,rl,(const uint8_t *)"bad",3)==EFS_OK &&
+          efs_txn_opid_replay(kv,key,kl,500,coord_ok,&ctx,&got)==EFS_ERR_PROTO,"malformed committed receipt refused");
+    CHECK(efs_kv_del(kv,rk,rl)==EFS_OK &&
+          efs_txn_opid_replay(kv,key,kl,500,coord_ok,&ctx,&got)==EFS_ERR_BUSY,"a record gone under its entry is busy");
+    CHECK(efs_kv_del(kv,row,wl)==EFS_OK,"clear the window");
     CHECK(efs_txn_prepare_excl(kv,&t,&p,key,kl,0,EFS_TXN_PUT,
                               (const uint8_t *)"held",4)==EFS_OK,"exclusive window intent");
     CHECK(efs_txn_opid_busy(kv,key,kl,1000)==EFS_ERR_BUSY,"exclusive window replacement blocks every identity");
     CHECK(efs_txn_opid_busy(kv,key,kl,0)==EFS_ERR_INVAL,"invalid identity refused");
     CHECK(efs_txn_opid_replay(kv,key,kl,1,coord_ok,&ctx,&got)==EFS_ERR_BUSY,"exclusive window blocks committed-read path");
     efs_kv_mem_free(kv);
+}
+
+/* A KV that checks the invariant after every mutation call: a record and its row leave and arrive in one batch. */
+static struct efs_kv *paired_real;
+static int paired_splits;
+static void paired_check(void) { if (pending_pairs(paired_real) < 0) paired_splits++; }
+static int paired_put(void *ctx, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    int rc = paired_real->ops->put(ctx, k, kl, v, vl);
+    paired_check();
+    return rc;
+}
+static int paired_del(void *ctx, const uint8_t *k, uint32_t kl)
+{
+    int rc = paired_real->ops->del(ctx, k, kl);
+    paired_check();
+    return rc;
+}
+static int paired_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
+{
+    int rc = paired_real->ops->batch(ctx, items, n);
+    paired_check();
+    return rc;
+}
+
+struct dump { uint8_t *p; size_t n, cap; };
+static int dump_cb(void *user, const uint8_t *key, uint32_t kl, const uint8_t *val, uint32_t vl)
+{
+    struct dump *d = user;
+    if (d->n + kl + vl + 8 > d->cap)
+        return 1;
+    memcpy(d->p + d->n, &kl, 4); d->n += 4;
+    memcpy(d->p + d->n, key, kl); d->n += kl;
+    memcpy(d->p + d->n, &vl, 4); d->n += 4;
+    memcpy(d->p + d->n, val, vl); d->n += vl;
+    return 0;
+}
+
+/* RESOLVE (both verdicts) and DROP, at every position of a DROP page boundary: G guards of the same transaction sit
+ * in front of its three receipts. Another transaction holds an entry beside one of them. */
+static void test_k218_row_with_record(void)
+{
+    for (int mode = 0; mode < 3; mode++)
+        for (uint32_t guards = 0; guards < (mode == 2 ? 70u : 1u); guards++) {
+            struct efs_kv *real = efs_kv_mem_create(), view;
+            struct efs_kv_ops ops;
+            struct efs_txid t, keep;
+            struct efs_txn_parts p = two(1, 2);
+            uint8_t key[4][EFS_KV_KEY_MAX], k[EFS_KV_KEY_MAX];
+            uint32_t kl[4], n = 0;
+
+            tid(&t, 30); tid(&keep, 31);
+            paired_real = real; paired_splits = 0;
+            ops = *real->ops; ops.put = paired_put; ops.del = paired_del; ops.batch = paired_batch;
+            view = (struct efs_kv){.ops = &ops, .ctx = real->ctx};
+            for (int w = 0; w < 5; w++) { /* t: windows 0 to 2; keep: window 3, and window 0 as sequence 8, ACK 6 */
+                int at = w < 4 ? w : 0;
+                struct efs_opid_req q = {.id = {.client_uuid = {(uint8_t)(at + 1)}, .session_epoch = 1,
+                                                .seq = w == 4 ? 8 : 7}, .ack = w == 4 ? 6 : 0};
+                struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42};
+                CHECK((w == 4 || efs_session_establish(&view, 1, q.id.client_uuid, 1) == EFS_OK) &&
+                          efs_kv_key_opid(1, q.id.client_uuid, 1, key[at], &kl[at]) == EFS_OK &&
+                          efs_txn_prepare_opid(&view, w < 3 ? &t : &keep, &p, key[at], kl[at], &q, &rep) == EFS_OK,
+                      "receipt");
+            }
+            for (uint32_t i = 0; i < guards; i++)
+                CHECK(efs_kv_key_inode(1, 900 + i, k, &n) == EFS_OK &&
+                          efs_txn_prepare_guard(&view, &t, &p, k, n, 0) == EFS_OK, "guard");
+            CHECK(pending_pairs(real) == 5, "five pending");
+            if (mode == 2)
+                CHECK(efs_txn_drop(&view, &t, 1) == EFS_OK, "drop");
+            else
+                CHECK(efs_txn_resolve(&view, &t, 1, mode ? EFS_TXN_ABORT : EFS_TXN_COMMIT) == EFS_OK, "resolve");
+            CHECK(pending_pairs(real) == 2 && !paired_splits, "records and entries leave together");
+            for (int w = 1; w < 3; w++)
+                CHECK(efs_txn_opid_busy(real, key[w], kl[w], 7) == EFS_OK, "the sequence is free");
+            CHECK(efs_txn_opid_busy(real, key[0], kl[0], 7) == EFS_OK &&
+                      efs_txn_opid_busy(real, key[0], kl[0], 8) == EFS_ERR_BUSY &&
+                      efs_txn_opid_busy(real, key[0], kl[0], 6) == EFS_ERR_BUSY &&
+                      efs_txn_opid_busy(real, key[3], kl[3], 7) == EFS_ERR_BUSY, "another transaction's stay");
+            efs_kv_mem_free(real);
+        }
+}
+
+/* A record without its entry (never written by this build): RESOLVE and DROP refuse and leave the record. */
+static void test_k218_record_without_entry(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t;
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_opid_req q = {.id = {.client_uuid = {4}, .session_epoch = 1, .seq = 2}};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42};
+    uint8_t key[EFS_KV_KEY_MAX], row[EFS_KV_KEY_MAX], rk[EFS_KV_KEY_MAX], v[256];
+    uint32_t kl = 0, rl = 0, vn = sizeof(v);
+
+    tid(&t, 32);
+    CHECK(efs_session_establish(kv, 1, q.id.client_uuid, 1) == EFS_OK &&
+              efs_kv_key_opid(1, q.id.client_uuid, 1, key, &kl) == EFS_OK &&
+              efs_txn_prepare_opid(kv, &t, &p, key, kl, &q, &rep) == EFS_OK &&
+              efs_kv_del(kv, row, pending_key(row, key, kl)) == EFS_OK &&
+              efs_kv_key_reduce(key, kl, t.bytes, rk, &rl) == EFS_OK, "a record alone");
+    CHECK(efs_txn_resolve(kv, &t, 1, EFS_TXN_COMMIT) == EFS_ERR_PROTO &&
+              efs_txn_drop(kv, &t, 1) == EFS_ERR_PROTO && efs_kv_get(kv, rk, rl, v, &vn) == EFS_OK, "refused");
+    efs_kv_mem_free(kv);
+}
+
+/* Several receipts of one window inside one apply scope of the on-disk store (each must see the one before): two of
+ * one identity and one that covers an older sequence. Each leaves alone; the last takes the row with it. */
+static void test_k218_one_scope(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir, sizeof(dir), "efs-k218-scope-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "dir");
+    struct efs_kv *kv = efs_kv_lsm_open(dir, NULL);
+    struct efs_txid t[3];
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42};
+    uint8_t key[EFS_KV_KEY_MAX], uuid[EFS_OPID_UUID_LEN] = {5}, pay[3][EFS_TXN_REDUCE_OPID_WIRE], row[EFS_KV_KEY_MAX];
+    uint8_t cursor[6] = {0xff, 0xff, 'r', 'a', 'f', 't'}, v[256];
+    uint32_t kl = 0, vn = sizeof(v);
+    struct efs_kv_item cur = {EFS_KV_PUT, cursor, sizeof(cursor), cursor, 1};
+    static uint8_t one[8192], two_[8192];
+    struct dump before = {one, 0, sizeof(one)}, after = {two_, 0, sizeof(two_)};
+
+    CHECK(kv && efs_session_establish(kv, 1, uuid, 1) == EFS_OK &&
+              efs_kv_key_opid(1, uuid, 1, key, &kl) == EFS_OK, "session");
+    CHECK(efs_kv_lsm_apply_begin(kv) == EFS_OK, "scope");
+    for (int i = 0; i < 3; i++) { /* sequence 5, sequence 5 again, sequence 9 with ACK 4 */
+        struct efs_opid_req q = {.id = {.client_uuid = {5}, .session_epoch = 1, .seq = i < 2 ? 5 : 9},
+                                 .ack = i < 2 ? 0 : 4};
+        tid(&t[i], (uint8_t)(40 + i));
+        efs_txn_encode_opid(pay[i], &q, &rep);
+        CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID, &t[i], &p, key, kl, pay[i], sizeof(pay[i])) == EFS_OK,
+              "prepare");
+    }
+    CHECK(efs_kv_lsm_apply_end(kv, &cur) == EFS_OK && pending_pairs(kv) == 3, "three entries");
+    CHECK(efs_kv_scan(kv, dump_cb, &before) == EFS_OK &&
+              efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID, &t[1], &p, key, kl, pay[1], sizeof(pay[1])) == EFS_OK &&
+              pending_pairs(kv) == 3, "the same transaction again keeps one entry");
+    CHECK(efs_txn_resolve(kv, &t[1], 1, EFS_TXN_ABORT) == EFS_OK && pending_pairs(kv) == 2 &&
+              efs_txn_opid_busy(kv, key, kl, 5) == EFS_ERR_BUSY && efs_txn_opid_busy(kv, key, kl, 4) == EFS_ERR_BUSY,
+          "the middle one leaves alone");
+    CHECK(efs_kv_scan(kv, dump_cb, &after) == EFS_OK, "dump");
+    CHECK(efs_kv_lsm_apply_begin(kv) == EFS_OK &&
+              efs_txn_resolve(kv, &t[0], 1, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_resolve(kv, &t[2], 1, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_kv_lsm_apply_end(kv, &cur) == EFS_OK, "two RESOLVEs in one scope");
+    CHECK(pending_pairs(kv) == 0 && efs_kv_get(kv, row, pending_key(row, key, kl), v, &vn) == EFS_ERR_NOT_FOUND &&
+              efs_txn_opid_busy(kv, key, kl, 4) == EFS_OK, "no row left");
+    efs_kv_lsm_close(kv);
+}
+
+/* The walk the two per-call lookups make after 1,000 resolved receipts, on the on-disk store. */
+static void test_k218_resolved_walk(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir, sizeof(dir), "efs-k218-walk-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "dir");
+    struct efs_kv *kv = efs_kv_lsm_open(dir, NULL);
+    struct efs_txid t;
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_opid_req q = {.id = {.client_uuid = {6}, .session_epoch = 1}};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42}, got;
+    struct kvs ctx = {kv, 0};
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    int ok = 1;
+
+    CHECK(kv && efs_session_establish(kv, 1, q.id.client_uuid, 1) == EFS_OK &&
+              efs_kv_key_opid(1, q.id.client_uuid, 1, key, &kl) == EFS_OK, "session");
+    CHECK(efs_kv_lsm_sync_hold(kv) == EFS_OK, "hold");
+    for (uint64_t seq = 1; seq <= 1001 && ok; seq++) {
+        tid(&t, (uint8_t)seq); t.bytes[1] = (uint8_t)(seq >> 8);
+        q.id.seq = seq; q.ack = seq - 1;
+        ok = efs_txn_prepare_opid(kv, &t, &p, key, kl, &q, &rep) == EFS_OK;
+        if (ok && seq <= 1000)
+            ok = efs_txn_decide(kv, efs_txn_coordinator(&t, &p), &t, EFS_TXN_COMMIT) == EFS_OK &&
+                 efs_txn_resolve(kv, &t, 1, EFS_TXN_COMMIT) == EFS_OK;
+    }
+    CHECK(ok && efs_kv_lsm_sync_release(kv) == EFS_OK, "1000 resolved receipts and one pending");
+    struct efs_kv_scan_stats s;
+    efs_kv_lsm_scan_stats(NULL, 1);
+    CHECK(efs_txn_opid_busy(kv, key, kl, 1001) == EFS_ERR_BUSY && efs_txn_opid_busy(kv, key, kl, 1002) == EFS_OK &&
+              efs_txn_opid_busy(kv, key, kl, 500) == EFS_ERR_BUSY &&
+              efs_txn_opid_replay(kv, key, kl, 1001, coord_ok, &ctx, &got) == EFS_ERR_BUSY &&
+              efs_txn_opid_replay(kv, key, kl, 1002, coord_ok, &ctx, &got) == 0, "answers");
+    efs_kv_lsm_scan_stats(&s, 1);
+    if (s.scans || s.keys || s.tombstones)
+        fprintf(stderr, "the lookups walked: scans=%llu keys=%llu deleted=%llu\n", (unsigned long long)s.scans,
+                (unsigned long long)s.keys, (unsigned long long)s.tombstones);
+    CHECK(!s.scans && !s.keys && !s.tombstones, "no deleted row is walked");
+    efs_kv_lsm_close(kv);
+}
+
+/* A receipt that finds no room in its window (a mount more than 16 ids past its acknowledgement) is logged. */
+static void test_k218_dropped_receipt_logged(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txid t[17];
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_opid_req q = {.id = {.client_uuid = {0xab, 0xcd}, .session_epoch = 1}};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42};
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    char path[EFS_TEST_PATH], said[1024] = "";
+
+    CHECK(efs_session_establish(kv, 1, q.id.client_uuid, 1) == EFS_OK &&
+              efs_kv_key_opid(1, q.id.client_uuid, 1, key, &kl) == EFS_OK, "session");
+    for (int i = 0; i < 17; i++) {
+        tid(&t[i], (uint8_t)(60 + i));
+        q.id.seq = (uint64_t)i + 1;
+        CHECK(efs_txn_prepare_opid(kv, &t[i], &p, key, kl, &q, &rep) == EFS_OK, "receipt");
+    }
+    for (int i = 0; i < 16; i++)
+        CHECK(efs_txn_resolve(kv, &t[i], 1, EFS_TXN_COMMIT) == EFS_OK, "recorded");
+    efs_test_path(path, sizeof(path), "efs-k218-log-XXXXXX");
+    int fd = efs_test_mkstemp(path), saved = dup(2);
+    CHECK(fd >= 0 && saved >= 0, "capture");
+    fflush(stderr);
+    dup2(fd, 2);
+    int rc = efs_txn_resolve(kv, &t[16], 1, EFS_TXN_COMMIT);
+    fflush(stderr);
+    dup2(saved, 2);
+    ssize_t n = pread(fd, said, sizeof(said) - 1, 0);
+    close(fd); close(saved); unlink(path);
+    CHECK(rc == EFS_OK && n > 0 && strstr(said, "receipt not recorded: shard=1 client=abcd0000/1 seq=17"),
+          "the dropped receipt names the mount and the sequence");
+    CHECK(efs_txn_opid_busy(kv, key, kl, 17) == EFS_OK, "and its entry is gone");
+    efs_kv_mem_free(kv);
+}
+
+/* A leader change between PREPARE and RESOLVE: the row is written by the log entry, so the replica that takes over, a
+ * restarted one and one built from a snapshot all hold it, and RESOLVE or DROP on any of them removes it. */
+/* A plain REDUCE on a receipt window would write a record that has no pending entry, which RESOLVE and DROP then
+ * refuse for good (PROTO): it is refused at PREPARE, with nothing written. */
+static void test_k218_reduce_on_window(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t;
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_WIRE];
+    uint32_t kl = 0;
+    uint8_t uuid[EFS_OPID_UUID_LEN] = {97};
+
+    tid(&t, 61);
+    CHECK(kv != NULL && efs_session_establish(kv, 1, uuid, 1) == EFS_OK, "reduce on window kv");
+    CHECK(efs_kv_key_opid(1, uuid, 1, key, &kl) == EFS_OK, "reduce on window key");
+    memset(pay, 0, sizeof(pay));
+    pay[7] = 5;
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE, &t, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_PROTO &&
+          pending_pairs(kv) == 0, "a REDUCE on a receipt window is refused and writes no record");
+    efs_kv_mem_free(kv);
+}
+
+static void tid_on(struct efs_txid *t, uint8_t from, const struct efs_txn_parts *p, uint32_t shard)
+{
+    for (uint8_t n = from;; n++) {
+        tid(t, n);
+        if (efs_txn_coordinator(t, p) == shard)
+            return;
+    }
+}
+
+/* The late copies of a "once" receipt PREPARE (EFS_TXN_REDUCE_OPID_ONCE) through efs_txn_apply_prepare, on the
+ * coordinator's own group: after COMMIT and after ABORT it is STALE and adds no entry; with no decision row it is
+ * written with its entry and a DROP removes both; past 65 pending entries it is BUSY with nothing written. */
+static void test_k218_once_late_copy(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t, c, a, g;
+    struct efs_opid_req q = {.id = {.client_uuid = {96}, .session_epoch = 1, .seq = 1}};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 7};
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_OPID_WIRE];
+    uint32_t kl = 0, shard;
+
+    shard = 1;
+    /* the once check reads the decision row only of a transaction coordinated on the key's own group */
+    tid_on(&t, 62, &p, shard); tid_on(&a, 80, &p, shard); tid_on(&g, 100, &p, shard);
+    (void)c;
+    CHECK(kv != NULL && efs_session_establish(kv, shard, q.id.client_uuid, 1) == EFS_OK, "late copy kv");
+    CHECK(efs_kv_key_opid(shard, q.id.client_uuid, 1, key, &kl) == EFS_OK, "late copy key");
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &t, &p, key, kl, pay, sizeof(pay)) == EFS_OK &&
+          pending_pairs(kv) == 1, "the first copy is written with its entry");
+    CHECK(efs_txn_decide(kv, shard, &t, EFS_TXN_COMMIT) == EFS_OK, "commit");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &t, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_STALE &&
+          pending_pairs(kv) == 1, "a copy after COMMIT is stale and adds no entry");
+    CHECK(efs_txn_resolve(kv, &t, shard, EFS_TXN_COMMIT) == EFS_OK && pending_pairs(kv) == 0, "resolve removes both");
+    /* ABORT: the record and the entry never stay */
+    q.id.seq = 2;
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, key, kl, pay, sizeof(pay)) == EFS_OK, "copy before ABORT");
+    CHECK(efs_txn_decide(kv, shard, &a, EFS_TXN_ABORT) == EFS_OK, "abort");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_STALE &&
+          pending_pairs(kv) == 1, "a copy after ABORT is stale and adds no entry");
+    CHECK(efs_txn_resolve(kv, &a, shard, EFS_TXN_ABORT) == EFS_OK && pending_pairs(kv) == 0, "resolve abort");
+    /* no decision row: the copy is written; recovery's DROP removes the record and the entry */
+    q.id.seq = 3;
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &g, &p, key, kl, pay, sizeof(pay)) == EFS_OK &&
+          pending_pairs(kv) == 1, "with no decision row the copy writes a record and its entry");
+    CHECK(efs_txn_drop(kv, &g, shard) == EFS_OK && pending_pairs(kv) == 0, "recovery drops both");
+    /* past the bound: 65 pending, then the copy */
+    for (unsigned i = 0; i < EFS_OPID_BITMAP_BITS + 1; i++) {
+        struct efs_txid x;
+        memset(&x, 0, sizeof(x));
+        x.bytes[0] = 70; x.bytes[1] = (uint8_t)i;
+        q.id.seq = 10 + i;
+        efs_txn_encode_opid(pay, &q, &rep);
+        CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID, &x, &p, key, kl, pay, sizeof(pay)) == EFS_OK, "pending to the bound");
+    }
+    q.id.seq = 500;
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &g, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_BUSY &&
+          pending_pairs(kv) == (int)(EFS_OPID_BITMAP_BITS + 1), "the 66th once copy is busy and writes nothing");
+    efs_kv_mem_free(kv);
+}
+
+static void test_k218_member_change(void)
+{
+    char dir[2][EFS_TEST_PATH];
+    struct efs_kv *lsm[2];
+    for (int i = 0; i < 2; i++) {
+        efs_test_path(dir[i], sizeof(dir[i]), "efs-k218-member-XXXXXX");
+        CHECK(efs_test_mkdtemp(dir[i]) != NULL, "dir");
+        lsm[i] = efs_kv_lsm_open(dir[i], NULL);
+        CHECK(lsm[i] != NULL, "store");
+    }
+    struct efs_kv *old = lsm[0], *next = efs_kv_mem_create();
+    struct efs_txid t;
+    struct efs_txn_parts p = two(1, 1);
+    struct efs_opid_req q = {.id = {.client_uuid = {8}, .session_epoch = 1, .seq = 3}, .ack = 2};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 42}, got;
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_OPID_WIRE];
+    uint32_t kl = 0;
+
+    tid(&t, 50);
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_kv_key_opid(1, q.id.client_uuid, 1, key, &kl) == EFS_OK, "key");
+    struct efs_kv *replica[2] = {old, next};
+    for (int i = 0; i < 2; i++) /* the same entries on both */
+        CHECK(efs_session_establish(replica[i], 1, q.id.client_uuid, 1) == EFS_OK &&
+                  efs_txn_apply_prepare(replica[i], EFS_TXN_REDUCE_OPID_ONCE, &t, &p, key, kl, pay, sizeof(pay)) ==
+                      EFS_OK, "PREPARE applied");
+    struct kvs ctx = {next, 0};
+    CHECK(pending_pairs(next) == 1 && efs_txn_opid_busy(next, key, kl, 3) == EFS_ERR_BUSY &&
+              efs_txn_opid_replay(next, key, kl, 3, coord_ok, &ctx, &got) == EFS_ERR_BUSY &&
+              efs_txn_opid_busy(next, key, kl, 2) == EFS_ERR_BUSY,
+          "the new leader refuses a resend while undecided, and the sequence it covers");
+    CHECK(efs_txn_decide(next, 1, &t, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_txn_opid_replay(next, key, kl, 3, coord_ok, &ctx, &got) == 1 && got.ino == 42,
+          "and replays the committed verdict");
+    CHECK(efs_txn_resolve(next, &t, 1, EFS_TXN_COMMIT) == EFS_OK && pending_pairs(next) == 0 &&
+              efs_txn_opid_busy(next, key, kl, 3) == EFS_OK &&
+              efs_meta_apply_opid_probe(next, 1, &q.id, &got) == 1, "its RESOLVE removes the entry");
+
+    efs_kv_lsm_close(old);
+    old = efs_kv_lsm_open(dir[0], NULL);
+    CHECK(old && pending_pairs(old) == 1 && efs_txn_opid_busy(old, key, kl, 2) == EFS_ERR_BUSY, "after a restart");
+    uint8_t *data = NULL;
+    uint32_t len = 0;
+    CHECK(efs_kv_group_export(old, (uint8_t)efs_raft_shard_group(1), 1u << 20, &data, &len) == EFS_OK &&
+              efs_kv_group_import(lsm[1], (uint8_t)efs_raft_shard_group(1), data, len) == EFS_OK, "snapshot");
+    free(data);
+    CHECK(pending_pairs(lsm[1]) == 1 && efs_txn_opid_busy(lsm[1], key, kl, 2) == EFS_ERR_BUSY, "snapshot holds both");
+    CHECK(efs_txn_drop(lsm[1], &t, 1) == EFS_OK && pending_pairs(lsm[1]) == 0 &&
+              efs_txn_opid_busy(lsm[1], key, kl, 3) == EFS_OK, "recovery drops both");
+    efs_kv_lsm_close(old);
+    efs_kv_lsm_close(lsm[1]);
+    efs_kv_mem_free(next);
 }
 
 static int fail_pair_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
@@ -1894,6 +2338,14 @@ int main(int argc, char **argv)
     RUN(test_opid_floor_reduce);
     RUN(test_opid_reduce);
     RUN(test_opid_pending_bounds);
+    RUN(test_k218_row_with_record);
+    RUN(test_k218_record_without_entry);
+    RUN(test_k218_one_scope);
+    RUN(test_k218_resolved_walk);
+    RUN(test_k218_member_change);
+    RUN(test_k218_reduce_on_window);
+    RUN(test_k218_once_late_copy);
+    RUN(test_k218_dropped_receipt_logged);
     RUN(test_committed_pending_receipt);
     RUN(test_scan_pending);
     RUN(test_excl_conflict_i16);

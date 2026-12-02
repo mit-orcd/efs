@@ -63,6 +63,7 @@ static int efs_client_rpc_past_deadline(void){return 0;}
 static uint64_t call_deadline;static uint64_t efs_client_rpc_deadline_ms(void){return call_deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t value){call_deadline=value;}
 static void efs_client_stage_pin(efs_ino_t ino){(void)ino;}
 static void efs_client_stage_unpin(efs_ino_t ino){(void)ino;}
+static void efs_client_stage_evict_ino(efs_ino_t ino){(void)ino;}
 int efs_export_lookup(struct efs_export *e,efs_ino_t p,const char *name,struct efs_inode *out){(void)e;(void)p;(void)name;*out=staged;return EFS_OK;}
 int efs_export_dir_empty(struct efs_export *e,efs_ino_t ino){(void)e;(void)ino;return 1;}
 static int first_child_name_cb(struct efs_export *e,uint64_t slot,void *arg){(void)e;(void)slot;(void)arg;return 0;}

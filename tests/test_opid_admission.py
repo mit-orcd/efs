@@ -57,6 +57,7 @@ static void create_stage_inode(efs_ino_t p,const char *n,uint32_t m,uid_t u,gid_
 static unsigned pins,dir_locks;
 void efs_client_stage_pin(efs_ino_t ino) {(void)ino;pins++;}
 void efs_client_stage_unpin(efs_ino_t ino) {(void)ino;assert(pins);pins--;}
+void efs_client_stage_evict_ino(efs_ino_t ino) {(void)ino;}
 void efs_client_stage_touch(efs_ino_t ino) {(void)ino;}
 void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 void efs_client_lock_dir(efs_ino_t ino) {(void)ino;dir_locks++;}

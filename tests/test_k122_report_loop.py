@@ -50,8 +50,8 @@ if 'report_claim_sizes(' in src:
         claim += src[a:src.index('};', a) + 3]
     claim += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_add', 'report_owed_end', 'report_owed_under',
                                       'report_owed_published', 'report_owed_claim', 'report_written_end',
-                                      'cut_carried_cmp', 'report_hold_file', 'report_cut_files', 'report_size_hash',
-                                      'report_claim_sizes')
+                                      'cut_carried_cmp', 'report_hold_file', 'report_ino_cmp', 'report_hold_unsized',
+                                      'report_cut_files', 'report_size_hash', 'report_claim_sizes')
                       if n + '(' in src)
 # After the adapters: it reads pub_wanted.
 yields = fn('report_yields') if 'report_yields(' in src else ''
@@ -201,6 +201,7 @@ static void report_drain_again(unsigned ms){assert(!asked && !lock_depth && rele
 static unsigned asked_failed;
 static void report_ask_failed(void){assert(!asked_failed && !lock_depth && releases);asked_failed=1;}
 ''' + claim + yields + r'''
+static uint32_t t_report_unsized;
 static int run_loop(void);
 static int run(void){asked=asked_failed=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));
  assert(asked_failed==(rc==EFS_OK));return rc;}
@@ -217,7 +218,7 @@ static int run_loop(void){
  for(uint32_t k=0;k<cn;k++){crecs[k].ino=7;crecs[k].chunk_index=k;crecs[k].chunk_generation=20;crecs[k].put_seq=30;
   crecs[k].base_gen=EFS_CHUNK_BASE_UNCOND;cseq[k]=30;}
  irecs[0].ino=7;
- struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;
+ struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;efs_ino_t gone[1]={0};uint32_t n_gone=0;(void)gone;(void)n_gone;
  if(holds){uheld=calloc(1,sizeof(*uheld));uheld->ino=9;nuheld=1;}
  struct efs_report_pubid pubid={0};uint64_t report_sent=0;int shape_rc;uint64_t slot_waited=waited_ms;(void)slot_waited;
 ''' + loop + r'''
