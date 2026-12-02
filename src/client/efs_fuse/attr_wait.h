@@ -11,7 +11,6 @@ struct attr_call {
     fuse_req_t req;
     fuse_ino_t ino;
     const char *name;
-    const struct fuse_file_info *fi;
     struct pending_attr *pending;
 };
 

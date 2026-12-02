@@ -566,7 +566,7 @@ void efs_delegation_leave(struct efs_delegation_use *use)
     pthread_mutex_unlock(&mu);
 }
 
-void efs_delegation_stop_callbacks(void)
+static void stop_callbacks(void)
 {
     pthread_mutex_lock(&mu);
     stopping = 1;
@@ -585,6 +585,14 @@ void efs_delegation_stop_callbacks(void)
         pthread_join(watcher, NULL);
     for (unsigned i = 0; i < drain_workers; ++i)
         pthread_join(drain_threads[i], NULL);
+}
+
+/* FUSE_DESTROY may arrive inside the request loop. The normal loop-exit
+ * path also needs all asynchronous replies joined before closing the fd. */
+void efs_delegation_stop_callbacks(void)
+{
+    static pthread_once_t stop_once = PTHREAD_ONCE_INIT;
+    pthread_once(&stop_once, stop_callbacks);
 }
 
 /* The FUSE session has stopped accepting callbacks and its data drain
@@ -700,8 +708,7 @@ struct pending_attr {
     fuse_req_t req;
     fuse_ino_t ino;
     char name[EFS_MAX_NAME + 1];
-    int lookup, have_fi;
-    struct fuse_file_info fi;
+    int lookup;
     struct efs_metadata_barrier barrier;
     struct recall_wait seen;
     uint64_t from, moved, last, absolute, retry_at;
@@ -780,7 +787,7 @@ static void run_attr_step(struct pending_attr *p, int stop)
         if (p->lookup)
             ll_lookup(p->req, p->ino, p->name);
         else
-            ll_getattr(p->req, p->ino, p->have_fi ? &p->fi : NULL);
+            ll_getattr(p->req, p->ino, NULL);
         efs_client_rpc_set_deadline_ms(previous);
         resuming_attr = NULL;
     } else
@@ -862,10 +869,6 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
         p->lookup = 1;
         /* Ordinary lookup validated this component before asking for a barrier. */
         snprintf(p->name, sizeof(p->name), "%s", attr_call->name);
-    }
-    if (attr_call->fi) {
-        p->have_fi = 1;
-        p->fi = *attr_call->fi;
     }
     p->barrier = *b;
     *b = (struct efs_metadata_barrier){0};
@@ -955,7 +958,10 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         }
         if (rc != METADATA_WAIT)
             break;
-        if (reading && attr_call && !attr_call->pending && attr_call->req == t_req) {
+        /* Regular GETATTR uses the inode number alone. Virtual GETATTR
+         * may dereference handle-owned snapshot data and stays synchronous. */
+        if (reading && attr_call && !attr_call->pending && attr_call->req == t_req &&
+            (attr_call->name || !virt_kind(attr_call->ino))) {
             rc = park_attr(b, &seen, &w, last);
             break;
         }

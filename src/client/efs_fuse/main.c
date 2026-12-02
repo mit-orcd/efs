@@ -1199,6 +1199,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     (void)ll_inval_start();
     ret = fuse_session_loop_mt(g_fuse_se, config);
+    efs_delegation_stop_callbacks();
     fuse_loop_cfg_destroy(config);
     efs_stop_detach();
     ll_inval_stop();

@@ -66,7 +66,7 @@ void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     struct stat st;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
-    struct attr_call call = {.req = req, .ino = ino, .fi = fi};
+    struct attr_call call = {.req = req, .ino = ino};
     efs_attr_call_begin(&call);
     t_req = req;
     rc = efs_fuse_getattr_ino(ino, &st, fi);
