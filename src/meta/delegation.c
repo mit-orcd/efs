@@ -540,9 +540,13 @@ int efs_delegation_apply_attrs(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     default:
         return EFS_ERR_INVAL;
     }
+    /* PAUSING can become RECALL on cancellation before the owner finishes.
+     * Preserve the publication marker for that grant. A phase change alone
+     * must never look like a completed publication to an outstanding caller. */
+    if (s.grant != old.grant)
+        s.published = 0;
     if (s.phase != old.phase) {
         s.has_quota_attrs = 0;
-        s.published = 0;
         s.error = 0;
     }
     if (!s.has_quota_attrs) {

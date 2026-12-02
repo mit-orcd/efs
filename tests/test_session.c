@@ -2012,6 +2012,20 @@ static void test_delegation(void)
     CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "observation ends");
     CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_RECALL &&
           s.grant == 1 && !s.has_quota_attrs, "new observer cannot reuse expired snapshot");
+    CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_PROGRESS, s.revision, 23),
+          "owner made progress during recall");
+    CHECK(!efs_delegation_get(kv, full, 1, &s) && s.published == 23, "current progress");
+    CHECK(!efs_delegation_apply_attrs(kv, full, 1, &a, EFS_DELEG_QUOTA_ATTRS,
+                                      s.revision, 123, 78, 45), "failed owner supplies new snapshot");
+    CHECK(!efs_delegation_get(kv, full, 1, &s), "snapshot revision");
+    CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_BEGIN, s.revision, 1),
+          "new quota observer");
+    CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_PAUSING &&
+          s.grant == 1 && s.published == 23, "begin cannot generate progress");
+    CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_CANCEL, s.revision, 0),
+          "cancel this observer");
+    CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_RECALL &&
+          s.grant == 1 && s.published == 23, "cancel cannot generate progress");
     efs_ino_t idle;
     CHECK(!efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG|0600, "idle", &idle), "idle file");
     uint32_t idle_shard = efs_kv_inode_shard(idle);
