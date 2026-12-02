@@ -1,0 +1,428 @@
+#include "delegation.h"
+#include "efs/delegation.h"
+#include "append.h"
+#include "open.h"
+#include "../progress.h"
+
+/* The table pins each FileID while it has local descriptions, an RPC or
+ * an outstanding grant. No table lock or lease-edge stripe spans an RPC.
+ * transition serializes callback/grant replies for this FileID only. */
+struct efs_file_delegation {
+    struct efs_file_delegation *next;
+    efs_ino_t ino;
+    uint64_t gen;
+    unsigned references, handles, admitted;
+    int exclusive, blocked, retain;
+    pthread_mutex_t transition;
+    struct efs_cv changed;
+};
+
+#define DELEG_BUCKETS 257u
+static struct efs_file_delegation *files[DELEG_BUCKETS];
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
+static pthread_t watcher;
+static int started, stopping;
+static unsigned live;
+static uint64_t sequence;
+
+static int identity(struct efs_opid *id)
+{
+    return efs_client_publication_id(__atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED), id);
+}
+
+static struct efs_file_delegation *file_get(efs_ino_t ino, uint64_t gen)
+{
+    struct efs_file_delegation **list = &files[ino % DELEG_BUCKETS];
+    pthread_mutex_lock(&mu);
+    struct efs_file_delegation *f = *list;
+    while (f && (f->ino != ino || f->gen != gen))
+        f = f->next;
+    if (!f) {
+        f = calloc(1, sizeof(*f));
+        if (f) {
+            f->ino = ino;
+            f->gen = gen;
+            pthread_mutex_init(&f->transition, NULL);
+            efs_cv_init(&f->changed);
+            f->next = *list;
+            *list = f;
+            live++;
+            pthread_cond_signal(&work);
+        }
+    }
+    if (f)
+        f->references++;
+    pthread_mutex_unlock(&mu);
+    return f;
+}
+
+static void file_put(struct efs_file_delegation *f)
+{
+    pthread_mutex_lock(&mu);
+    if (--f->references || f->retain) {
+        pthread_mutex_unlock(&mu);
+        return;
+    }
+    struct efs_file_delegation **at = &files[f->ino % DELEG_BUCKETS];
+    while (*at != f)
+        at = &(*at)->next;
+    *at = f->next;
+    live--;
+    pthread_mutex_unlock(&mu);
+    pthread_mutex_destroy(&f->transition);
+    free(f);
+}
+
+static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
+{
+    pthread_mutex_lock(&mu);
+    f->exclusive = exclusive;
+    f->blocked = blocked;
+    f->retain = retain;
+    efs_cv_broadcast(&f->changed);
+    pthread_mutex_unlock(&mu);
+}
+
+static int quiesce(struct efs_file_delegation *f)
+{
+    pthread_mutex_lock(&mu);
+    f->blocked = 1;
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    unsigned previous = f->admitted;
+    int rc = EFS_OK;
+    while (f->admitted && rc == EFS_OK) {
+        if (f->admitted < previous)
+            efs_wait_moved(&w, efs_wait_now_ms());
+        previous = f->admitted;
+        rc = efs_wait_cond(&w, &f->changed, &mu, NULL, 0);
+    }
+    efs_wait_end(&w, NULL);
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+/* The caller owns transition. An uncertain surrender leaves admission
+ * closed. A fresh read of the durable state resolves that uncertainty. */
+static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
+                  const struct efs_delegation_view *v, int closing)
+{
+    int rc = quiesce(f);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_append_flush_report("delegation", f->ino);
+    if (rc != EFS_OK) {
+        if (v->phase == EFS_DELEG_RECALL || v->phase == EFS_DELEG_PAUSING)
+            (void)efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_FLUSH_FAILED,
+                                              v->revision, (uint64_t)-rc);
+        return rc;
+    }
+    efs_client_map_opened(f->ino);
+    unsigned action = v->phase == EFS_DELEG_OFFER && !closing ?
+                      EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER;
+    return efs_client_delegation_apply(f->ino, f->gen, id, action, v->revision, 0);
+}
+
+static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
+                   int opening, int closing, int *waiting, uint64_t *revision)
+{
+    struct efs_delegation_view v;
+    *waiting = 0;
+    int rc = efs_client_delegation_view(f->ino, f->gen, id, &v);
+    if (rc != EFS_OK)
+        return rc;
+    if (efs_dcache_trace_on())
+        fprintf(stderr, "delegation observe ino=%llu rev=%llu phase=%d owner=%d open=%d close=%d\n",
+                (unsigned long long)f->ino, (unsigned long long)v.revision, v.phase, v.owner, opening, closing);
+    *revision = v.revision;
+    if (opening && (v.owner_fenced || v.barrier_fenced)) {
+        *waiting = 1;
+        return efs_client_delegation_apply(f->ino, f->gen, id, v.owner_fenced ?
+            EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
+    }
+    if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
+                    v.phase == EFS_DELEG_PAUSING || (closing && v.phase == EFS_DELEG_EXCLUSIVE))) {
+        *waiting = 2;
+        return answer(f, id, &v, closing);
+    }
+    if (v.phase == EFS_DELEG_EXCLUSIVE && v.owner) {
+        set_mode(f, 1, 0, 1);
+        return EFS_OK;
+    }
+    if (v.phase == EFS_DELEG_SHARED || (closing && !v.owner)) {
+        set_mode(f, 0, 0, 0);
+        if (!opening)
+            return EFS_OK;
+        rc = efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_ACCESS, v.revision, 0);
+        if (rc != EFS_OK)
+            return rc;
+        struct efs_delegation_view after;
+        rc = efs_client_delegation_view(f->ino, f->gen, id, &after);
+        if (rc == EFS_OK)
+            *waiting = after.phase != EFS_DELEG_SHARED;
+        return rc;
+    }
+    set_mode(f, 0, v.owner, v.owner);
+    if (v.error)
+        return v.error;
+    *waiting = opening;
+    if (opening && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_EXCLUSIVE))
+        return efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_ACCESS, v.revision, 0);
+    return EFS_OK;
+}
+
+static int reconcile(struct efs_file_delegation *f, int opening, int closing)
+{
+    struct efs_opid id;
+    int rc = identity(&id);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    uint64_t last = UINT64_MAX;
+    for (;;) {
+        int waiting;
+        uint64_t revision = last;
+        rc = wb_lock_budget(&f->transition);
+        if (rc != EFS_OK)
+            break;
+        rc = observe(f, &id, opening, closing, &waiting, &revision);
+        pthread_mutex_unlock(&f->transition);
+        if (rc == EFS_OK && !waiting)
+            break;
+        if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
+            break;
+        if (last != UINT64_MAX && revision != last)
+            efs_wait_moved(&w, efs_wait_now_ms());
+        last = revision;
+        if (rc == EFS_OK && waiting == 2)
+            continue;
+        pthread_mutex_lock(&mu);
+        rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        pthread_mutex_unlock(&mu);
+        if (rc != EFS_OK)
+            break;
+    }
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    return rc;
+}
+
+static void *callbacks(void *ignored)
+{
+    (void)ignored;
+    struct efs_opid id;
+    if (identity(&id) != EFS_OK)
+        return NULL;
+    efs_ino_t cursor[2] = {0};
+    uint64_t gen[2] = {0};
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        while (!stopping && !live)
+            pthread_cond_wait(&work, &mu);
+        int done = stopping;
+        pthread_mutex_unlock(&mu);
+        if (done)
+            break;
+        int found = 0;
+        for (unsigned g = 0; g < 2; g++) {
+            int rc = efs_client_delegation_next(g + 1, &id, &cursor[g], &gen[g]);
+            if (rc == EFS_OK && cursor[g]) {
+                struct efs_file_delegation *f = file_get(cursor[g], gen[g]);
+                if (!f)
+                    continue;
+                pthread_mutex_lock(&mu);
+                int closing = !f->handles;
+                pthread_mutex_unlock(&mu);
+                (void)reconcile(f, 0, closing);
+                file_put(f);
+                found = 1;
+            }
+        }
+        if (!found) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_nsec += 50000000;
+            if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+            pthread_mutex_lock(&mu);
+            if (!stopping)
+                pthread_cond_timedwait(&work, &mu, &until);
+            pthread_mutex_unlock(&mu);
+        }
+    }
+    return NULL;
+}
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !gen)
+        return EFS_ERR_INVAL;
+    struct efs_file_delegation *f = file_get(ino, gen);
+    if (!f)
+        return EFS_ERR_NOMEM;
+    pthread_mutex_lock(&mu);
+    if (!started)
+        started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
+    int ok = started;
+    f->handles++;
+    pthread_mutex_unlock(&mu);
+    int rc = ok ? reconcile(f, 1, 0) : EFS_ERR_IO;
+    if (rc == EFS_OK) {
+        h->delegation = f;
+        return EFS_OK;
+    }
+    pthread_mutex_lock(&mu);
+    f->handles--;
+    pthread_mutex_unlock(&mu);
+    file_put(f);
+    return rc;
+}
+
+int efs_delegation_detach(struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return EFS_OK;
+    struct efs_file_delegation *f = h->delegation;
+    h->delegation = NULL;
+    pthread_mutex_lock(&mu);
+    int surrender = !--f->handles && f->retain;
+    pthread_mutex_unlock(&mu);
+    int rc = surrender ? reconcile(f, 0, 1) : EFS_OK;
+    file_put(f);
+    return rc;
+}
+
+int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return EFS_OK;
+    struct efs_file_delegation *f = h->delegation;
+    pthread_mutex_lock(&mu);
+    int rc = EFS_OK;
+    /* A competing open can cancel an unacknowledged offer while the
+     * receiver is paused. Re-read the replicated state on a missed edge. */
+    if (f->blocked) {
+        struct efs_wait_scope scope;
+        struct efs_wait w;
+        efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+        efs_wait_begin(&w);
+        while (rc == EFS_OK && f->blocked) {
+            pthread_mutex_unlock(&mu);
+            rc = reconcile(f, 0, 0);
+            pthread_mutex_lock(&mu);
+            if (rc == EFS_OK && f->blocked)
+                rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        }
+        efs_wait_end(&w, NULL);
+        efs_wait_scope_leave(&scope);
+    }
+    if (rc == EFS_OK) {
+        f->admitted++;
+        use->file = f;
+        use->shared = !f->exclusive;
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+void efs_delegation_leave(struct efs_delegation_use *use)
+{
+    if (!use->file)
+        return;
+    pthread_mutex_lock(&mu);
+    if (!--use->file->admitted)
+        efs_cv_broadcast(&use->file->changed);
+    pthread_mutex_unlock(&mu);
+}
+
+void efs_delegation_stop_callbacks(void)
+{
+    pthread_mutex_lock(&mu);
+    stopping = 1;
+    int join = started;
+    pthread_cond_broadcast(&work);
+    pthread_mutex_unlock(&mu);
+    if (join)
+        pthread_join(watcher, NULL);
+}
+
+/* One barrier id spans BEGIN, the metadata operation and END. A successful
+ * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
+int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row)
+{
+    if (!S_ISREG(row->mode))
+        return EFS_OK;
+    b->ino = row->ino;
+    b->generation = row->generation;
+    int rc = identity(&b->id);
+    if (rc == EFS_OK)
+        rc = efs_client_session_admit(efs_kv_inode_shard(b->ino), &b->id);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    efs_wait_begin(&w);
+    uint64_t last = UINT64_MAX;
+    struct efs_file_delegation *f = file_get(b->ino, b->generation);
+    if (!f)
+        rc = EFS_ERR_NOMEM;
+    while (rc == EFS_OK) {
+        struct efs_delegation_view v;
+        rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+        if (rc != EFS_OK)
+            break;
+        if (efs_dcache_trace_on() && last != v.revision)
+            fprintf(stderr, "delegation metadata ino=%llu rev=%llu phase=%d barrier=%d owner=%d\n",
+                    (unsigned long long)b->ino, (unsigned long long)v.revision, v.phase, v.barrier, v.owner);
+        if (v.barrier && v.phase == EFS_DELEG_PAUSED)
+            break;
+        if (v.barrier && v.error) {
+            rc = v.error;
+            break;
+        }
+        if (last != UINT64_MAX && last != v.revision)
+            efs_wait_moved(&w, efs_wait_now_ms());
+        last = v.revision;
+        if (v.owner_fenced || v.barrier_fenced) {
+            rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?
+                EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
+            if (rc != EFS_OK && rc != EFS_ERR_BUSY && rc != EFS_ERR_STALE)
+                break;
+        } else if (!v.barrier) {
+            b->issued = 1;
+            rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,
+                                             EFS_DELEG_BARRIER_BEGIN, v.revision, 0);
+            if (rc == EFS_OK)
+                continue;
+            if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
+                break;
+        }
+        pthread_mutex_lock(&mu);
+        rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        pthread_mutex_unlock(&mu);
+    }
+    if (f)
+        file_put(f);
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    return rc;
+}
+
+int efs_metadata_end(struct efs_metadata_barrier *b)
+{
+    if (!b->issued)
+        return EFS_OK;
+    struct efs_delegation_view v;
+    int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+    if (rc != EFS_OK || !v.barrier)
+        return rc;
+    return efs_client_delegation_apply(b->ino, b->generation, &b->id,
+                                       EFS_DELEG_BARRIER_END, v.revision, 0);
+}

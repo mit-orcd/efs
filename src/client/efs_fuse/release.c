@@ -1,4 +1,5 @@
 /* efs-fuse: release, control drain, destroy, rename, lseek. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "release.h"
 #include "plock_init.h"
@@ -15,6 +16,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_client_note_meta_change(0);
     if (!fh) { efs_file_close(fi); return 0; }
     efs_fuse_plock_release_desc(ino, fi); /* K235: open file description locks go with the description */
+    int deleg_rc = efs_delegation_detach(fi);
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
     /* Keep the recorded owner even when a failed FLOCK left the kernel's
@@ -50,7 +52,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
         efs_client_stage_evict_ino(fh);
     }
     pthread_mutex_unlock(edge);
-    return efs_rc_to_errno(lock_rc);
+    return efs_rc_to_errno(deleg_rc != EFS_OK ? deleg_rc : lock_rc);
 }
 
 /* Runs before unmount with mutations quiesced. Timeout of the control
@@ -219,15 +221,37 @@ off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
 {
     efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
     struct efs_inode row;
-    int rc;
-    efs_client_lock_dir(inum);
-    pthread_mutex_lock(&g_client.idx_mu);
-    rc = efs_export_get_inode(&g_client.export, inum, &row);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(inum);
-    if (rc != 0)
-        return -ENOENT;
     if (whence != SEEK_DATA && whence != SEEK_HOLE)
         return -EINVAL;
-    return inode_seek_data_hole(&row, off, whence);
+    struct efs_delegation_use use = {0};
+    int rc = efs_delegation_enter(fi, &use);
+    if (rc != EFS_OK)
+        return efs_rc_to_errno(rc);
+    if (use.shared) {
+        rc = efs_client_stat_refresh(inum, &row);
+        uint32_t cs = fuse_chunk_size();
+        if (rc == EFS_OK && off >= 0 && cs && (uint64_t)off < row.size) {
+            uint64_t nci = (row.size - 1) / cs + 1;
+            for (uint64_t ci = (uint64_t)off / cs; ci < nci && rc == EFS_OK;) {
+                uint64_t end = ci + EFS_CHUNK_GROUP_SIZE;
+                if (end > nci)
+                    end = nci;
+                if (end > UINT32_MAX) {
+                    rc = EFS_ERR_OVERFLOW;
+                    break;
+                }
+                rc = efs_client_pull_chunks_range(inum, ci, end);
+                ci = end;
+            }
+        }
+    } else {
+        efs_client_lock_dir(inum);
+        pthread_mutex_lock(&g_client.idx_mu);
+        rc = efs_export_get_inode(&g_client.export, inum, &row);
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(inum);
+    }
+    off_t result = rc == EFS_OK ? inode_seek_data_hole(&row, off, whence) : efs_rc_to_errno(rc);
+    efs_delegation_leave(&use);
+    return result;
 }

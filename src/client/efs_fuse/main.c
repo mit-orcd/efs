@@ -1,3 +1,4 @@
+#include "delegation.h"
 #include "efs/metrics.h"
 /* efs-fuse: mutation-gated operation wrappers, the operation table, destroy, startup and main. */
 #include "fuse_internal.h"
@@ -47,6 +48,7 @@ static void unmount_unclean(const char *reason)
 static void efs_fuse_destroy(void *userdata)
 {
     (void)userdata;
+    efs_delegation_stop_callbacks();
     efs_stop_detach();
     lookup_pin_drop_all();
     efs_client_set_stop_observer(efs_stop_phase);

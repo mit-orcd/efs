@@ -216,6 +216,37 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         } else
             shared(&s);
         break;
+    case EFS_DELEG_RECOVER_OWNER:
+    case EFS_DELEG_RECOVER_BARRIER: {
+        /* Submit proves the immutable operator receipt on the session group.
+         * The durable file revision binds that proof to this exact victim.
+         * Replay independently requires the local fence and resolved pins. */
+        const struct efs_opid *victim = op == EFS_DELEG_RECOVER_OWNER ? &s.owner : &s.barrier;
+        if (!victim->session_epoch)
+            return EFS_ERR_STALE;
+        rc = efs_session_cleanup_floor(kv, efs_kv_inode_shard(ino), victim->client_uuid,
+                                       victim->session_epoch);
+        if (rc != EFS_OK)
+            return rc;
+        rc = efs_meta_pub_pinned(kv, ino, gen);
+        if (rc != EFS_OK)
+            return rc;
+        if (op == EFS_DELEG_RECOVER_OWNER && s.barrier.seq) {
+            memset(&s.owner, 0, sizeof(s.owner));
+            s.grant = 0;
+            s.phase = EFS_DELEG_PAUSED;
+        } else if (op == EFS_DELEG_RECOVER_BARRIER && s.owner.session_epoch) {
+            memset(&s.barrier, 0, sizeof(s.barrier));
+            if (s.phase == EFS_DELEG_PAUSING)
+                s.phase = EFS_DELEG_RECALL;
+            else {
+                s.grant = expected + 1;
+                s.phase = EFS_DELEG_OFFER;
+            }
+        } else
+            shared(&s);
+        break;
+    }
     case EFS_DELEG_FLUSH_FAILED:
     case EFS_DELEG_PROGRESS:
         if (!self || (s.phase != EFS_DELEG_RECALL && s.phase != EFS_DELEG_PAUSING))
@@ -227,6 +258,8 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         } else {
             if (!detail || detail > INT32_MAX)
                 return EFS_ERR_INVAL;
+            if (s.error == -(int)detail)
+                return EFS_OK;
             s.error = -(int)detail;
         }
         break;

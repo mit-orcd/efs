@@ -1,4 +1,5 @@
 /* efs-fuse: write admission, store, buf, fsync and flush. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "write.h"
 #include "support.h"
@@ -620,12 +621,21 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
-    int rc = efs_client_rpc_past_deadline() ?
+    struct efs_delegation_use use = {0};
+    int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
+    if (!rc)
+        rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
         fuse_write_remove_privileges(ino, fi, size, offset);
     if (rc == 0)
         rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
+    if (rc > 0 && use.shared) {
+        int flush = efs_append_flush_report("shared-write", ino);
+        if (flush != EFS_OK)
+            rc = efs_rc_to_errno(flush);
+    }
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
+    efs_delegation_leave(&use);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
     return rc;
@@ -877,12 +887,21 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
-    int rc = efs_client_rpc_past_deadline() ?
+    struct efs_delegation_use use = {0};
+    int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
+    if (!rc)
+        rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
     if (rc == 0)
         rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
+    if (rc > 0 && use.shared) {
+        int flush = efs_append_flush_report("shared-write", ino);
+        if (flush != EFS_OK)
+            rc = efs_rc_to_errno(flush);
+    }
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
+    efs_delegation_leave(&use);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
     return rc;

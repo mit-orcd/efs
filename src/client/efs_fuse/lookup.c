@@ -1,5 +1,6 @@
 /* efs-fuse: lookup, setattr and deep-callback sampling. */
 #include "fuse_internal.h"
+#include "delegation.h"
 #include "lookup.h"
 #include "support.h"
 #include "find_res.h"
@@ -368,6 +369,23 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     }
     if (rc != EFS_OK)
         return fuse_stat_errno_create(rc, "lookup", (efs_ino_t)parent, name);
+    if (S_ISREG(row.mode)) {
+        struct efs_metadata_barrier barrier = {0};
+        int brc = efs_metadata_begin(&barrier, &row);
+        if (brc == EFS_OK) {
+            brc = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, &row, &prow);
+            if (brc == EFS_OK && (row.ino != barrier.ino || row.generation != barrier.generation))
+                brc = EFS_ERR_STALE;
+        }
+        int end = efs_metadata_end(&barrier);
+        if (brc != EFS_OK || end != EFS_OK)
+            return fuse_stat_errno(brc != EFS_OK ? brc : end);
+        if (prow.ino != parent || !efs_mode_is_dir(prow.mode))
+            return -ESTALE;
+        rc = check_dir_x(&prow);
+        if (rc)
+            return rc;
+    }
     /* Adopt the LOOKUP row (full resolved inode) instead of throwing it
      * away and re-statting locally — that hid peer size/nlink growth. */
     efs_client_lookup_note(&row);

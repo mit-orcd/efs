@@ -2643,7 +2643,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                      * K185: on a file that was ever truncated any other
                      * failure fails the read: the cached map may hold
                      * the discarded bytes. */
-                    int cached = prc == EFS_ERR_NOT_FOUND || !inode.content_epoch;
+                    int cached = ino != efs_client_strict_ino &&
+                                 (prc == EFS_ERR_NOT_FOUND || !inode.content_epoch);
 
                     for (uint32_t i = 0; i < batch; i++) {
                         if (jobs[i].have_ce)

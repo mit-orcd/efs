@@ -1,4 +1,5 @@
 /* efs-fuse: create, mkdir, unlink, statfs, attributes, symlink, link, truncate. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "namespace.h"
 #include "support.h"
@@ -222,6 +223,11 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                 (void)efs_fuse_release_ino(ino,fi);
                 return fuse_stat_errno_create(stage_rc, "stage-open", parent.ino, name);
             }
+        }
+        hrc = efs_open_attach_delegation(ino, fi);
+        if (hrc != EFS_OK) {
+            (void)efs_fuse_release_ino(ino, fi);
+            return fuse_stat_errno_create(hrc, "delegation", parent.ino, name);
         }
     } else if(pending_create)efs_pending_create_settle(pending_create,end);
     if (out_ino)
@@ -739,7 +745,18 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
         deadline = previous;
     /* Include access discovery and flushing without extending a caller budget. */
     efs_client_rpc_set_deadline_ms(deadline);
-    int rc = efs_fuse_truncate_run(ino, size, fi);
+    struct efs_metadata_barrier barrier = {0};
+    struct efs_inode row;
+    int rc = efs_client_stat_refresh(ino, &row);
+    if (rc == EFS_OK)
+        rc = efs_metadata_begin(&barrier, &row);
+    if (rc == EFS_OK)
+        rc = efs_fuse_truncate_run(ino, size, fi);
+    else
+        rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);
+    int end = efs_metadata_end(&barrier);
+    if (!rc && end != EFS_OK)
+        rc = efs_rc_to_errno(end);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

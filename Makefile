@@ -199,6 +199,7 @@ SERVER_OBJS = $(SERVER_SRCS:.c=.o)
 CLIENT_SRCS = src/client/efs_fuse/support.c \
               src/client/efs_fuse/find_res.c \
               src/client/efs_fuse/getattr.c \
+              src/client/efs_fuse/delegation.c \
               src/client/efs_fuse/open.c \
               src/client/efs_fuse/writeback.c \
               src/client/efs_fuse/append.c \

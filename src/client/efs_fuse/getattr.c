@@ -1,5 +1,6 @@
 /* efs-fuse: lookup memo, getattr and readdir collection. */
 #include "fuse_internal.h"
+#include "delegation.h"
 #include "getattr.h"
 #include "support.h"
 #include "find_res.h"
@@ -252,41 +253,24 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
         return rc;
     }
 
-    /* Open-fd size stays local: a full adopt pulls a peer REPORT over
-     * unflushed bytes (posix2 overlap pwrite) and a missing ghost is
-     * ENOENT (nlink_after_unlink_open). nlink is not local — the peer
-     * that unlinks the last name is the one that commits 0.
-     * fi->fh resolves to the ino for files; opendir stores a dirh pointer, so
-     * only trust fh when it names an open file. */
-    {
-        efs_ino_t id = (efs_ino_t)ino;
-        if (fi && fi->fh && efs_client_ino_is_open(efs_file_ino(fi, 0)))
-            id = efs_file_ino(fi, 0);
-        if (id && efs_client_ino_is_open(id)) {
-            struct efs_inode row;
-            if (efs_client_stat_open(id, &row) == EFS_OK) {
-                getattr_note_row(&row);
-                fill_stat_from_inode(stbuf, &row);
-                return 0;
-            }
-        }
-    }
-
-    {
-        struct efs_inode row;
-        if (lookup_memo_take((efs_ino_t)ino, &row)) {
-            getattr_note_row(&row);
-            fill_stat_from_inode(stbuf, &row);
-            return 0;
-        }
-    }
-
     struct efs_inode row;
-    rc = efs_client_stat_refresh((efs_ino_t)ino, &row);
-    if (rc == EFS_ERR_ACCES)
-        return -EACCES;
+    if (lookup_memo_take(ino, &row) && !S_ISREG(row.mode)) {
+        getattr_note_row(&row);
+        fill_stat_from_inode(stbuf, &row);
+        return 0;
+    }
+    rc = efs_client_stat_refresh(ino, &row);
     if (rc != EFS_OK)
         return fuse_stat_errno(rc);
+    if (S_ISREG(row.mode)) {
+        struct efs_metadata_barrier barrier = {0};
+        rc = efs_metadata_begin(&barrier, &row);
+        if (rc == EFS_OK)
+            rc = efs_client_stat_refresh(ino, &row);
+        int end = efs_metadata_end(&barrier);
+        if (rc != EFS_OK || end != EFS_OK)
+            return fuse_stat_errno(rc != EFS_OK ? rc : end);
+    }
     getattr_note_row(&row);
     fill_stat_from_inode(stbuf, &row);
     return 0;

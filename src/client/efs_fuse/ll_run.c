@@ -1,3 +1,4 @@
+#include "delegation.h"
 #include "efs/metrics.h"
 /* efs-fuse: low-level operation bodies (the *_run functions, read, readdir and friends). */
 #include "fuse_internal.h"
@@ -269,7 +270,7 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 #define LL_READ_BUF_MAX (16u << 20)
 
 #define LL_READ_REFS_MAX 32
-void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                     struct fuse_file_info *fi)
 {
     EFS_METRIC_SCOPE(EM_FUSE_READ);
@@ -282,7 +283,7 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
      * into a fresh allocation in libfuse 3.10). Anything else — a
      * partial chunk, a miss, a dirty overlay, a span — takes the copy
      * path below. */
-    if (virt_kind(ino) == 0 && size <= LL_READ_BUF_MAX &&
+    if (efs_client_strict_ino != ino && virt_kind(ino) == 0 && size <= LL_READ_BUF_MAX &&
         !fuse_odirect_unaligned(fi, off, size)) {
         efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);
         struct efs_read_ref refs[LL_READ_REFS_MAX];
@@ -325,6 +326,24 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         fuse_reply_buf(req, buf, (size_t)n);
     if (owned)
         free(buf);
+}
+
+void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+             struct fuse_file_info *fi)
+{
+    struct efs_delegation_use use = {0};
+    int rc = efs_delegation_enter(fi, &use);
+    if (rc == EFS_OK && use.shared) {
+        struct efs_inode row;
+        efs_client_strict_ino = ino;
+        rc = efs_client_stat_refresh(ino, &row);
+    }
+    if (rc == EFS_OK)
+        ll_read_body(req, ino, size, off, fi);
+    else
+        fuse_reply_err(req, -efs_rc_to_errno(rc));
+    efs_client_strict_ino = 0;
+    efs_delegation_leave(&use);
 }
 
 void ll_write_run(fuse_req_t req, fuse_ino_t ino, const char *buf,

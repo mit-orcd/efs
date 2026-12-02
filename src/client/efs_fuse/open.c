@@ -1,4 +1,5 @@
 /* efs-fuse: open references, lease acquire and retry, open and read. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "open.h"
 #include "lookup.h"
@@ -858,6 +859,20 @@ static int efs_open_acquire_fileid_mode(efs_ino_t ino, uint64_t create_generatio
     return rc;
 }
 
+int efs_open_attach_delegation(efs_ino_t ino, struct fuse_file_info *fi)
+{
+    pthread_mutex_t *edge = open_edge_mu(ino);
+    int rc = wb_lock_budget(edge);
+    if (rc != EFS_OK)
+        return rc;
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *owner = open_ref_find(ino);
+    uint64_t generation = owner && owner->leased ? owner->lease_generation : 0;
+    pthread_mutex_unlock(&g_open_mu);
+    pthread_mutex_unlock(edge);
+    return efs_delegation_attach(ino, generation, fi);
+}
+
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation)
 {
     int handed_off = 0;
@@ -1579,6 +1594,13 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         if (hrc != EFS_OK) {
             efs_file_close(fi);
             return open_gone_errno(hrc);
+        }
+        if (S_ISREG(row.mode)) {
+            hrc = efs_open_attach_delegation(row.ino, fi);
+            if (hrc != EFS_OK) {
+                (void)efs_fuse_release_ino(row.ino, fi);
+                return open_gone_errno(hrc);
+            }
         }
     }
     return 0;

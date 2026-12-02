@@ -17255,6 +17255,43 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(!rc)rc=efs_query_policy_get(h->kv,&version,&mask);
         out->rc=rc;out->leader_hint=hint;out->index=version;out->salt=mask;return;
     }
+    if (clen == EFS_MD_DELEGATE_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+        cmd[1] == EFS_MD_SESS_DELEGATE &&
+        (cmd[46] == EFS_DELEG_RECOVER_OWNER || cmd[46] == EFS_DELEG_RECOVER_BARRIER)) {
+        if (!efs_delegation_command_valid(group, cmd, clen)) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        rc = host_read_index(h, group, &hint);
+        struct efs_delegation state;
+        efs_ino_t ino = rd64be(cmd + 30);
+        if (rc == EFS_OK)
+            rc = efs_delegation_get(h->kv, ino, rd64be(cmd + 38), &state);
+        const struct efs_opid *victim = cmd[46] == EFS_DELEG_RECOVER_OWNER ?
+                                        &state.owner : &state.barrier;
+        if (rc == EFS_OK && (state.revision != rd64be(cmd + 47) || !victim->session_epoch))
+            rc = EFS_ERR_STALE;
+        if (rc == EFS_OK)
+            rc = efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(ino),
+                                           victim->client_uuid, victim->session_epoch);
+        if (rc == EFS_OK) {
+            uint8_t query[22];
+            query[0] = efs_raft_shard_group(efs_kv_session_shard(victim->client_uuid));
+            query[1] = EFS_MD_REQ_SESSION_TERMINATED;
+            memcpy(query + 2, victim->client_uuid, 16);
+            wr32be(query + 18, victim->session_epoch);
+            struct efs_msg_raft_mkfs_reply proof;
+            server_raft_host_submit(query, sizeof(query), &proof);
+            rc = proof.rc;
+            if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_STALE)
+                rc = EFS_ERR_BUSY;
+        }
+        if (rc != EFS_OK) {
+            out->rc = rc;
+            out->leader_hint = hint;
+            return;
+        }
+    }
     if(clen>=2 && cmd[0]==EFS_MD_CMD_SESSION &&
        (cmd[1]==EFS_MD_SESS_STORAGE_FENCE || cmd[1]==EFS_MD_SESS_FINISH)) {
         if(clen!=HOST_SESS_CREATE_LEN && !(cmd[1]==EFS_MD_SESS_FINISH && clen==HOST_SESS_HDR_LEN)){
@@ -17505,6 +17542,12 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                 out->index = state.revision;
                 out->salt = state.phase | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
                             ((uint64_t)(uint32_t)(-state.error) << 32);
+                if (state.owner.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
+                        state.owner.client_uuid, state.owner.session_epoch) == EFS_OK)
+                    out->salt |= 1u << 10;
+                if (state.barrier.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
+                        state.barrier.client_uuid, state.barrier.session_epoch) == EFS_OK)
+                    out->salt |= 1u << 11;
                 out->term = state.grant;
             }
         }

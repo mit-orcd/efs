@@ -735,8 +735,12 @@ void efs_client_map_opened(efs_ino_t ino)
     __atomic_store_n(map_open_slot(ino), map_fresh_now_us(), __ATOMIC_RELEASE);
 }
 
+__thread efs_ino_t efs_client_strict_ino;
+
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
 {
+    if (ino && ino == efs_client_strict_ino)
+        return 0;
     pthread_once(&map_fresh_once, map_fresh_init);
     if (ci0 >= ci1)
         return 0;
@@ -1128,7 +1132,7 @@ int efs_client_pull_layout_miss(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
      * 1 MiB read issued a GETCHUNKS (Oct 1 dd). Extend only when the
      * covered range ends within `win` of ci1; pull [seen.ci1, ci1+2*win)
      * then, not the range we already have. */
-    int covered = slot >= 0 && seen[slot].ns &&
+    int covered = ino != efs_client_strict_ino && slot >= 0 && seen[slot].ns &&
                   now - seen[slot].ns < 200000000ull &&
                   seen[slot].ci0 <= ci0 && seen[slot].ci1 >= ci1;
     uint32_t win = META_WIN_MIN;

@@ -5053,11 +5053,12 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
     int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
     if (rc != EFS_OK)
         return rc;
-    if ((r.salt & 255) > EFS_DELEG_PAUSED || (r.salt & UINT32_C(0xfffffc00)) ||
+    if ((r.salt & 255) > EFS_DELEG_PAUSED || (r.salt & UINT32_C(0xfffff000)) ||
         (r.salt >> 32) > INT32_MAX)
         return EFS_ERR_PROTO;
     *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 255,
-        .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1, .error=-(int)(r.salt >> 32)};
+        .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
+        .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
     return EFS_OK;
 }
 

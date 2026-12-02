@@ -373,7 +373,7 @@ int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
 struct efs_delegation_view {
     uint64_t revision, grant;
-    int phase, owner, barrier, error;
+    int phase, owner, barrier, error, owner_fenced, barrier_fenced;
 };
 int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
 int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
@@ -1134,6 +1134,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
                                  uint32_t ci, uint32_t fi, efs_node_id_t node);
 
 /* Read-mapping freshness (ops.c, 200 ms). */
+extern __thread efs_ino_t efs_client_strict_ino;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
