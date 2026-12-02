@@ -42,6 +42,7 @@ static __thread uint32_t tls_payload_cap;
 static __thread uint8_t *tls_reply;
 static __thread uint32_t tls_reply_cap;
 __thread const struct efs_conn *efs_tls_req_conn;
+__thread struct efs_append_hint efs_tls_append;
 
 /* Optional op-id suffix on a directory RPC (protocol.h EFS_DIROP_OPID_LEN):
  * present iff the payload is exactly struct + suffix and names a real
@@ -1216,8 +1217,10 @@ void server_handle_conn(struct efs_conn *conn)
                         if (payload_len == sizeof(*req) + EFS_APPEND_ACK_LEN) {
                             memcpy(&ack, su + EFS_APPEND_OPID_LEN, 8); ap = &ack;
                         }
+                        efs_tls_append = (struct efs_append_hint){req->remaining_ms, req->flags, decl.server};
                         server_raft_host_append(req->ino, req->len, su, se, seq, ap,
                                                 &r);
+                        efs_tls_append = (struct efs_append_hint){0, 0, 0};
                     } else if (payload_len == sizeof(*req)) {
                         server_raft_host_append(req->ino, req->len, NULL, 0, 0, NULL,
                                                 &r);

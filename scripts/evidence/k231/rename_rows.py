@@ -28,8 +28,14 @@ try:
         (d / 'v').write_bytes(b'v')
         (d / 'm').write_bytes(b'm')
         os.rename(d / 'm', d / 'v')
-    rows = [int(x.split('k231-rows ')[1]) for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
+    rows = [x.split('k231-rows ')[1] for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
     print('RENAME-ROWS', N, rows)
+    for x in a.logp.read_text(errors='replace').splitlines():
+        if 'k231-vic ' in x or 'k231-at ' in x:
+            print(x[x.index('k231-'):])  # patch 'vic' variant only
 finally:
     c.stop_all()
-    subprocess.run(['rm', '-rf', str(work)])
+    if os.environ.get('K231_KEEP'):
+        print('kept', work)  # the patch 'vic' variant: the mount log holds the backtraces
+    else:
+        subprocess.run(['rm', '-rf', str(work)])

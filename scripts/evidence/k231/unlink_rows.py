@@ -18,7 +18,7 @@ try:
     a=k.Mount(c,1,'mntA'); d=a.path/'d'; d.mkdir()
     for i in range(N):
         (d/'v').write_bytes(b'v'); os.unlink(d/'v')
-    rows=[int(x.split('k231-rows ')[1]) for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
+    rows=[x.split('k231-rows ')[1] for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
     print('UNLINK-ROWS',N,rows)
 finally:
     c.stop_all(); subprocess.run(['rm','-rf',str(work)])

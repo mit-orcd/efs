@@ -109,6 +109,41 @@ def case_hardlink(d, other_held):
         assert os.stat(d / 'b').st_nlink == 1, os.stat(d / 'b').st_nlink
 
 
+def case_last_link(d):
+    # link(a, b); unlink(a): b is the file's last link, in another directory (another shard table: its dentry is not the
+    # canonical row). A descriptor on b writes; a file is renamed over b: the nameless file stays whole through the
+    # descriptor until its close (K231 piece 4). Every ordered pair of two directories, so the shard tables differ.
+    dirs = [d / ('d%d' % i) for i in range(2)]
+    for x in dirs:
+        x.mkdir()
+    blk = [('%04d' % j).encode() * 256 for j in range(64)]
+    for da in dirs:
+        for db in dirs:
+            tag = '%s>%s' % (da.name, db.name)
+            try:
+                for p in (da / 'a', db / 'b', db / 'o'):
+                    p.unlink(missing_ok=True)
+                (da / 'a').write_bytes(b'x' * 4096)
+                os.link(da / 'a', db / 'b')
+                os.unlink(da / 'a')
+                assert os.stat(db / 'b').st_nlink == 1
+                fd = os.open(db / 'b', os.O_RDWR)
+                for j in range(8):
+                    assert os.pwrite(fd, blk[j], j * 1024) == 1024
+                (db / 'o').write_bytes(b'n' * 10)
+                os.rename(db / 'o', db / 'b')
+                assert os.fstat(fd).st_nlink == 0, os.fstat(fd).st_nlink
+                for j in range(8, 64):
+                    assert os.pwrite(fd, blk[j], j * 1024) == 1024
+                os.fsync(fd)
+                assert os.fstat(fd).st_size == 65536, os.fstat(fd).st_size
+                assert os.pread(fd, 65536, 0) == b''.join(blk)
+                os.close(fd)
+                assert (db / 'b').read_bytes() == b'n' * 10
+            except (AssertionError, OSError) as e:
+                raise AssertionError('directories %s: %r' % (tag, e)) from e
+
+
 def cases():
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE')
@@ -124,11 +159,12 @@ def cases():
         k.place_leaders(c, 3, groups=(0, 2), timeout=30)
         a = k.Mount(c, 1, 'mntA')
         for name, fn, arg in (('rename', case_rename_unlink, 'rename'), ('unlink', case_rename_unlink, 'unlink'),
-                              ('hardlink', case_hardlink, False), ('hardlink-other', case_hardlink, True)):
+                              ('hardlink', case_hardlink, False), ('hardlink-other', case_hardlink, True),
+                              ('last-link', case_last_link, None)):
             d = a.path / name
             d.mkdir()
             try:
-                fn(d, arg)
+                fn(d, arg) if arg is not None else fn(d)
                 bad = [x for x in a.logp.read_text(errors='replace').splitlines()
                        if 'efs_rc=-5' in x or 'report-sync-fail' in x]
                 assert not bad, bad[:3]
