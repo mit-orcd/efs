@@ -6150,7 +6150,7 @@ static int host_admit(struct efs_raft_host *h, struct efs_raft *r,
                         (cmd[0] == EFS_MD_CMD_SESSION && clen == HOST_SESS_HDR_LEN &&
                          cmd[1] == EFS_MD_SESS_BEGIN) ||
                         (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 &&
-                         (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP))))
+                         (cmd[1] == EFS_MD_CMD_DECIDE || cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP))))
         return EFS_OK;
     if (host_kv_pressure(h))
         goto busy;
@@ -29111,7 +29111,12 @@ static int host_pub_wave_joins(struct efs_raft_host *h, const struct host_pub_un
 
     int rc = efs_meta_apply_append_state(h->kv, u->ino, &wm, NULL, &open);
 
-    return rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && !wm); /* NOT_FOUND: the file was never appended to */
+    if (rc == EFS_ERR_NOT_FOUND) { /* no append row: join only a file that still exists (a deleted one forces the fallback) */
+        struct efs_meta_row row;
+
+        return efs_meta_apply_get_inode(h->kv, u->ino, &row) == EFS_OK;
+    }
+    return rc == EFS_OK && !wm;
 }
 
 /* Sets w[0..n) in one wave. EFS_OK with *fast = 1: every set is committed and resolved. EFS_OK with *fast = 0: nothing
@@ -29218,6 +29223,8 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
     }
     if (rc == EFS_OK)
         *fast = 1;
+    else if (rc == EFS_ERR_PROTO) /* the one-set path's answer (host_pub_set_settled): an ABORT stands first */
+        rc = EFS_ERR_STALE;
     return rc;
 }
 
@@ -29238,7 +29245,7 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
     /* K211: a new id for the whole REPORT is safe to ask for only when every one of its `count` records is in a set
      * (none skipped as published, lost at packing, or published on its own before the sets), and only by the first set. */
     int again = staged == count;
-    struct host_pub_wave_set wv[HOST_PUB_WAVE_SETS];
+    struct host_pub_wave_set *wv = NULL; /* 48 sets: off the stack, taken at the first wave */
     uint32_t wn = 0, wat = 0; /* a wave that went one by one: its sets, and how many are done */
     int wprepared = 0;
 
@@ -29255,7 +29262,9 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
 #if EFS_FAULTS
             cur = host_wave_hooks_armed() ? NULL : cur;
 #endif
-            while (cur && n < HOST_PUB_WAVE_SETS && host_pub_wave_joins(h, cur)) {
+            if (cur && !wv)
+                wv = malloc(HOST_PUB_WAVE_SETS * sizeof(*wv));
+            while (cur && wv && n < HOST_PUB_WAVE_SETS && host_pub_wave_joins(h, cur)) {
                 uint32_t len = host_pub_set_len(cur), c = 1, q;
                 struct host_pub_unit *e = cur;
 
@@ -29290,6 +29299,7 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
                         ++*lost;
                     else if (wrc != EFS_OK)
                         rc = wrc;
+                    again = 0; /* K211: a new id is for the first set only; the wave's sets are decided under this one */
                     continue;
                 }
                 wn = n; /* nothing decided: one by one, the PREPAREs staged here repeat or abort */
@@ -29331,6 +29341,7 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
                 if (wv[wat].s.began)
                     host_fin_add(h, &wv[wat].s.t, &wv[wat].s.parts, wv[wat].s.ish, HOST_FIN_ABORT);
     }
+    free(wv);
     return rc;
 }
 

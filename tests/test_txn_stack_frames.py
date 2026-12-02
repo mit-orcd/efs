@@ -65,6 +65,8 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'server_raft_host_lane_bootstrap': (12752, 14336),
         'host_ug_pin': (12128, 13312),
         'host_pub_unit_commit': (11808, 13312),
+        'host_pub_unit_stage': (10624, 12288),
+        'host_pub_wave': (26512, 28672),
         'host_append_prepare_ref.constprop': (10320, 12288),
         'host_append_reserve_prepare': (10320, 12288),
         'host_mtime_prepare': (10320, 12288),

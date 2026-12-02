@@ -60,7 +60,7 @@ int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8
   if(host_submit_read_only(c,2))continue;
   assert(!host_remote_cmd(&h,2,c,2,&reply,3));
   int want=tag==EFS_MD_CMD_DECIDE||tag==EFS_MD_CMD_RESOLVE||tag==EFS_MD_CMD_DROP||tag==EFS_MD_CMD_TXN_RETIRE||
-   (tag==EFS_MD_CMD_TXN_BATCH&&(sub==EFS_MD_CMD_RESOLVE||sub==EFS_MD_CMD_DROP||sub==EFS_MD_CMD_TXN_RETIRE))||
+   (tag==EFS_MD_CMD_TXN_BATCH&&(sub==EFS_MD_CMD_DECIDE||sub==EFS_MD_CMD_RESOLVE||sub==EFS_MD_CMD_DROP||sub==EFS_MD_CMD_TXN_RETIRE))||
    (tag==EFS_MD_CMD_SESSION&&sub==HOST_SESS_GET);
   assert(resends==before+(unsigned)want);
  }
