@@ -179,7 +179,7 @@ def forward_decls():
 
     h = module('group_view')
     d = h.index('#define HOST_WAIT_NO_GROUP')
-    defines = h[d:h.index('\n', h.index('#define HOST_CUT_MARK')) + 1]
+    defines = h[d:h.index('\n', h.index('#define HOST_CUT_MISS')) + 1]
 
     b = r.index('struct host_fwd {')
     end = 'static __thread struct host_fwd *host_submit_fwd;\n'
