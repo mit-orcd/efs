@@ -29057,6 +29057,8 @@ struct host_pub_wave_set {
  * wave waits between its PREPAREs and its DECIDEs until the file is removed. */
 static int host_wave_fault(const char *step)
 {
+    int answer = EFS_ERR_BUSY;
+
     const char *path = getenv("EFS_FAULT_PUB_WAVE_FILE");
     char word[16] = "";
     FILE *f = path ? fopen(path, "r") : NULL; /* sync: test-only fault or debug hook */
@@ -29083,11 +29085,16 @@ static int host_wave_fault(const char *step)
         unlink(ready);
         return 0;
     }
-    if (strcmp(word, step) || unlink(path) != 0)
+    if (!strcmp(word, "resolve-proto") && !strcmp(step, "resolve"))
+        answer = EFS_ERR_PROTO; /* an ABORT stood first: the answer the one-set path maps to STALE */
+    else if (strcmp(word, step))
+        return 0;
+    if (unlink(path) != 0)
         return 0;
     /* sync: test-only fault or debug hook */
-    fprintf(stderr, "raft-host: K190 wave fault: %s answered BUSY after it applied\n", step);
-    return 1;
+    fprintf(stderr, "raft-host: K190 wave fault: %s answered %s after it applied\n", step,
+            answer == EFS_ERR_PROTO ? "PROTO" : "BUSY");
+    return answer;
 }
 
 /* The one-set fault hooks of host_pub_unit_commit act on a set alone: while one is armed, no wave. */
@@ -29160,11 +29167,21 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
     /* DECIDE: one entry per coordinator group. */
     k = 0;
     host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &k, HOST_PUB_WAVE_REFS);
+#if EFS_FAULTS
+    uint32_t ndec = 0;
+#endif
     for (i = 0; i < n && rc == EFS_OK; i++) {
         uint32_t len = pack_decide(cmd, &w[i].s.t, w[i].s.ish, EFS_TXN_COMMIT, &w[i].s.parts);
 
         rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(w[i].s.ish), cmd, len, hint);
+#if EFS_FAULTS
+        ndec++;
+#endif
     }
+#if EFS_FAULTS
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "raft-host: K190 wave decide=%u sets=%u\n", ndec, n);
+#endif
     if (rc == EFS_OK)
         rc = host_txn_batch_flush(h, &batch, hint);
     host_txn_batch_drop(&batch);
@@ -29210,8 +29227,8 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
     if (rc == EFS_OK)
         rc = host_wait_refs(h, rrefs, nr, hint);
 #if EFS_FAULTS
-    if (rc == EFS_OK && host_wave_fault("resolve"))
-        rc = EFS_ERR_BUSY;
+    if (rc == EFS_OK)
+        rc = host_wave_fault("resolve");
 #endif
     /* Every RESOLVE verdict OK: the decisions are retirable, off the client's path (the finisher). Else it re-drives. */
     for (i = 0; i < n; i++) {

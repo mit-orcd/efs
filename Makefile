@@ -519,6 +519,7 @@ test-wb-runtime:
 	python3 tests/test_report_zero_eof.py
 	python3 tests/test_report_retry_eof.py
 	python3 tests/test_k188_written_end.py
+	python3 tests/test_k190_wave_again.py
 	python3 tests/test_k231_unsized_records.py
 	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
@@ -1708,6 +1709,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k190_wave.py decide
 	python3 tests/test_k190_wave.py resolve
 	python3 tests/test_k190_wave.py park
+	python3 tests/test_k190_wave.py proto
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

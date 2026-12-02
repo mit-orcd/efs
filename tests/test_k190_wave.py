@@ -10,6 +10,7 @@ unmount drain publishes the whole set in one REPORT. Fault build (tests/faults/e
            (decide-once) and resolved.
   resolve  the RESOLVEs applied and their answer is BUSY: the finisher re-drives; the REPORT is answered BUSY and the
            mount sends it again.
+  proto    the RESOLVEs applied and their answer is PROTO: the REPORT is answered STALE as one set's would be, not PROTO.
   park     the wave waits between its PREPAREs and DECIDEs while the leaders of both groups move to another member.
 Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
 replicas identical, the hook fired once (not in none). Skipped (NOTRUN) without FUSE.
@@ -27,7 +28,7 @@ if not fuse_ok():
     print('K190 wave: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
 mode = sys.argv[1] if len(sys.argv) > 1 else 'none'
-assert mode in ('none', 'prepare', 'decide', 'resolve', 'park'), mode
+assert mode in ('none', 'prepare', 'decide', 'resolve', 'park', 'proto'), mode
 FILES, CHUNK = 48, 128 * 1024
 work = Path(tempfile.mkdtemp(prefix='efs-wave-', dir=os.environ.get('TMPDIR')))
 hook = work / 'wave-hook'
@@ -45,7 +46,10 @@ try:
     c.wait_members([1, 2, 3], 3)
     place_leaders(c, 1)
     budget = {k: str(1 << 30) for k in ('EFS_DCACHE_BYTES', 'EFS_DCACHE_HARD_BYTES', 'EFS_DCACHE_DRAIN_BYTES')}
-    w = Mount(c, 1, 'w', env=dict(c.env, **budget))  # the files stay cached: no background REPORT takes them
+    # The mount stops with 48 files open, as the test needs: their handles are the kernel's to release once the mount is
+    # gone, so LeakSanitizer (asan-check) is off for this one process, not for the daemons.
+    leaks = (c.env.get('ASAN_OPTIONS', '') + ':detect_leaks=0').lstrip(':')
+    w = Mount(c, 1, 'w', env=dict(c.env, ASAN_OPTIONS=leaks, **budget))  # the files stay cached: no background REPORT takes them
     r = Mount(c, 2, 'r')
     names = [f'f{k:03d}' for k in range(FILES)]
     for n in names:
@@ -53,7 +57,7 @@ try:
     for n, fd in zip(names, fds):
         os.write(fd, payload(n, 3 * CHUNK))
     if mode != 'none':
-        hook.write_text(mode + '\n')
+        hook.write_text(('resolve-proto' if mode == 'proto' else mode) + '\n')
     # The unmount drain is the whole-set REPORT: SIGTERM with every file open.
     w.p.send_signal(signal.SIGTERM)
     if mode == 'park':
@@ -74,11 +78,15 @@ try:
     w.close()
     logs = ''.join(c.log(i) for i in (1, 2, 3))
     waves = re.findall(r'K190 wave sets=(\d+) cmds=(\d+) fast=(\d) rc=(-?\d+)', logs)
+    for got, sets in re.findall(r'K190 wave decide=(\d+) sets=(\d+)', logs):  # one DECIDE per set, none left out
+        assert got == sets, ('a wave decided %s of %s sets' % (got, sets))
     fired = len(re.findall(r'K190 wave fault: ', logs))
     if mode == 'none':
         assert waves and all(f == '1' for _, _, f, _ in waves) and not fired, (waves, fired)
     else:
         assert waves and fired == 1, (waves, fired)
+    if mode == 'proto':  # the RESOLVE answered PROTO: the REPORT is answered as the one-set path does (STALE, -14)
+        assert any(rc == '-14' for _, _, _, rc in waves) and not any(rc == '-7' for _, _, _, rc in waves), waves
     if mode == 'prepare':
         assert any(f == '0' for _, _, f, _ in waves), waves
     bad = []
