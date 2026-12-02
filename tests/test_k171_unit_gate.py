@@ -38,6 +38,7 @@ code = r'''
 #include <time.h>
 ''' + linehooks.C + r'''
 static __thread uint64_t deadline;
+static uint32_t t_report_unsized;
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
