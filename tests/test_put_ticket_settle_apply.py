@@ -46,6 +46,9 @@ static int host_unpack_settle(const uint8_t *cmd, uint32_t clen,
     *n = count;
     return EFS_OK;
 }
+static unsigned reject_flag, rejects; /* the count byte says reject-only; the number of rejects done */
+int efs_put_ticket_settle_reject_only(const uint8_t *cmd){(void)cmd;return (int)reject_flag;}
+int efs_put_ticket_reject_only(struct efs_kv *kv, const struct efs_put_ticket *t){assert(kv==(struct efs_kv *)command&&t->id.seq==1);rejects++;return EFS_OK;}
 int efs_put_ticket_settle(struct efs_kv *kv, const struct efs_put_ticket *t)
 {
     assert(kv == (struct efs_kv *)command);
@@ -82,6 +85,10 @@ int main(void)
             }
         }
     }
+    /* K225: the reject-only form rejects its one ticket and never settles (retires) */
+    reject_flag = 1; count = 1; stop_at = 0; calls = decode_calls = rejects = 0;
+    assert(apply_put_ticket_settle_cmd(&h, command, sizeof(command), group) == EFS_OK);
+    assert(!calls && rejects == 1 && decode_calls == 1);
     return 0;
 }
 '''
