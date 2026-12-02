@@ -242,6 +242,8 @@ k122_report_loop|tests/test_k122_report_loop.py
 # K224: table readers against a writer that grows the table.
 k224_table_race|tests/test_k224_table_race.py
 k211_turn|tests/test_k211_turn.py
+k190_wave|tests/test_k190_wave.py none
+k190_wave_park|tests/test_k190_wave.py park
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF
@@ -278,6 +280,8 @@ inode_lock_stripes|tests/test_inode_lock_stripes.py
 k206_namespace_size|tests/test_k206_namespace_size.py
 k224_table_race|tests/test_k224_table_race.py
 k211_turn|tests/test_k211_turn.py
+k190_wave|tests/test_k190_wave.py none
+k190_wave_park|tests/test_k190_wave.py park
 opendir_authority_errno|tests/test_opendir_authority_errno.py
 permission_groups|tests/test_permission_groups.py
 recorder_start|tests/test_recorder_start.py

@@ -29123,9 +29123,10 @@ static int host_pub_wave_joins(struct efs_raft_host *h, const struct host_pub_un
  * is decided; the caller publishes the sets one by one, and the PREPAREs staged here are theirs to repeat or abort
  * (*prepared: they may have applied). Else the error of a shared step after the COMMITs were decided: the sets are
  * left to the finisher as the one-set path leaves them, and the REPORT ends. */
-static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, uint32_t n,
+static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *w, uint32_t n,
                          const struct efs_opid *session, const struct efs_report_pubid *pubid,
-                         int *fast, int *prepared, int *hint)
+                         int *fast, int *prepared, int *hint,
+                             struct host_command_cohort *cohort)
 {
     struct host_idx_ref refs[HOST_PUB_WAVE_REFS];
     int rcs[HOST_PUB_WAVE_REFS];
@@ -29192,11 +29193,10 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
         return EFS_OK;
     }
     /* RESOLVE: every participant of every set, one entry per group, one wait; the sets share the cohort's fsync. */
-    struct host_command_cohort cohort;
     struct host_idx_ref rrefs[4 * HOST_PUB_WAVE_REFS];
     int nr = 0;
 
-    host_command_cohort_begin(&cohort, h);
+    host_command_cohort_begin(cohort, h);
     host_txn_batch_init(&batch, EFS_TXN_PREPARE_MAX, 1, rrefs, &nr, (int)(sizeof(rrefs) / sizeof(rrefs[0])));
     for (i = 0; i < n && rc == EFS_OK; i++)
         for (j = 0; j < w[i].s.parts.n && rc == EFS_OK; j++) {
@@ -29206,7 +29206,7 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
     if (rc == EFS_OK)
         rc = host_txn_batch_flush(h, &batch, hint);
     host_txn_batch_drop(&batch);
-    rc = host_command_cohort_end(&cohort, rc, hint);
+    rc = host_command_cohort_end(cohort, rc, hint);
     if (rc == EFS_OK)
         rc = host_wait_refs(h, rrefs, nr, hint);
 #if EFS_FAULTS
@@ -29225,6 +29225,24 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
         *fast = 1;
     else if (rc == EFS_ERR_PROTO) /* the one-set path's answer (host_pub_set_settled): an ABORT stands first */
         rc = EFS_ERR_STALE;
+    return rc;
+}
+
+/* The RESOLVE cohort is eight commands of the largest size: off the stack (the frame limit), taken before anything is
+ * staged, so that a failed allocation is the one-set path with nothing prepared. */
+static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, uint32_t n,
+                         const struct efs_opid *session, const struct efs_report_pubid *pubid,
+                         int *fast, int *prepared, int *hint)
+{
+    struct host_command_cohort *cohort = malloc(sizeof(*cohort));
+    int rc;
+
+    *fast = 0;
+    *prepared = 0;
+    if (!cohort)
+        return EFS_OK;
+    rc = host_pub_wave_run(h, w, n, session, pubid, fast, prepared, hint, cohort);
+    free(cohort);
     return rc;
 }
 

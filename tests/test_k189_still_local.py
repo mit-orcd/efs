@@ -190,7 +190,7 @@ OTHER_COMMITTERS = {
     'host_expiry_update_txn': 'expiry record and index keys',
     'host_expiry_policy_txn': 'expiry policy keys',
     'host_pub_unit_commit': 'publication of a file: no directory-entry key',
-    'host_pub_wave': 'publication of the files of one REPORT: no directory-entry key',
+    'host_pub_wave_run': 'publication of the files of one REPORT: no directory-entry key',
 }
 # who builds a DECIDE, and with what verdict
 DECIDERS = {
@@ -198,7 +198,7 @@ DECIDERS = {
     'host_fin_one': {'EFS_TXN_ABORT'},          # the finisher: aborts, or learns a COMMIT already decided
     'host_txn_recover_one': {'EFS_TXN_ABORT'},  # the recovery scan: the same
     'host_pub_unit_abort': {'EFS_TXN_ABORT'},
-    'host_pub_wave': {'EFS_TXN_COMMIT'},        # K190: the files of one REPORT decided in one batch; a refused batch is decided again alone (decide-once)
+    'host_pub_wave_run': {'EFS_TXN_COMMIT'},        # K190: the files of one REPORT decided in one batch; a refused batch is decided again alone (decide-once)
     'host_resize_decide': {'decision'},         # truncate and append plans: no directory-entry key
 }
 
