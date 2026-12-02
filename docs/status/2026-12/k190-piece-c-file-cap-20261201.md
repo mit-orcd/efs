@@ -154,10 +154,12 @@ short at `read()` back 0 of 6 and 0 of 6; client send budget expired 4 of 6 on d
 2,166 to 2,793 records on devel, 768 on the head; drain 10.3 to 19.1 s on devel, 12.5 to 21.6 s on the head (not faster).
 Raw: `~/efs-artifacts/k190-20261130/drain-final.tar.gz`, sha256 in the hand-over note.
 
-Merged head `7cf8ce74c` (devel `fde2d658a` merged), intel2: build rc 0, `make -k test` rc 0, the mounted case
-(`tests/test_k190_unmount_hold.py`) PASS, `make tsan-check` VERDICT PASS (103 run, 0 failed, 769 s). Three source-count tests had to follow
-the change (`test_k171_report_wait`, `test_report_snapshot_locks`, `test_wb_fault` slice), the settings table and the
-generated diagnostics.
+Head `3f177d4db` (devel `dbe85425c` merged, the three review fixes in), intel2, one run each: build rc 0; the mounted
+cases `hold`, `slow`, `loss` PASS; `make -k test` rc 0; `make tsan-check` VERDICT PASS (103 run, 0 failed, 780 s);
+`make asan-check` VERDICT PASS (118 run, 0 failed, 603 s). Raw logs outside Git: `~/efs-artifacts/k190-20261130/k190-final-logs.tar.gz`
+(sha256 5e93a8d9e7ab1014c431e3e12e7b3df91345c8df12317b0f94ed002b20123a39). Earlier heads: `7cf8ce74c` passed the same set except ASan and the review fixes.
+Independent witness (facts session, K234, intel2): devel with only the hold hooks read short in 5 of 11 runs (213, 818,
+682, 850, 837 of 1,024 files short, no loss line); `a0028bc2a` 0 of 11; a rerun on `3f177d4db` is theirs to report.
 
 ## Stale text for the lead
 
