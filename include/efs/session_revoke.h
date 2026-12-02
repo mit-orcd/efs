@@ -100,7 +100,7 @@ int efs_session_cleanup_bounded(const struct efs_session_rpc *,
                                 uint64_t *last_wait_reason);
 struct efs_session_revoke_result {
     uint32_t epoch, state, ntouch; /* the owner's view at the end */
-    uint32_t old_epoch, shard;     /* the revoked epoch; shard where cleanup stopped */
+    uint32_t old_epoch, shard;     /* the epoch where cleanup stopped (can be older than the revoked one), else the newest epoch cleaned; shard where cleanup stopped */
     const char *phase;             /* where an incomplete barrier stopped */
     struct efs_msg_raft_mkfs_reply last;
     uint64_t fence_ms, cleanup_ms, total_ms; /* wall time of the stages */
@@ -117,8 +117,8 @@ struct efs_session_revoke_result {
 /* The whole barrier. OK only when the owner reads ACTIVE at the new epoch
  * after FINISH and every cleanup phase (it never reports a partial one as
  * done). A stop before FINISH is resumed by a later fence. A stop in cleanup
- * is not: a later fence cleans its own old epoch only, and the rows left are
- * resumed per shard (cleanup-leases, cleanup-appends) with old_epoch. */
+ * is resumed too: a later fence cleans every epoch from 1 to its old_epoch (oldest first, the first that stops ends the
+ * loop); the rows left are named and can also be resumed per shard (cleanup-leases, cleanup-appends) with old_epoch. */
 /* K150: raise the acknowledgement floor of every shard the session touched to the client's contiguous
  * acks and delete the receipt windows below it. One GET per bitmap word, one COLLECT per (word, group).
  * *skipped counts shards the server left alone (a reply above the ack, or a transaction on the session's

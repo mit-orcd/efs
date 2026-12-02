@@ -143,8 +143,9 @@ lane rows compare that row too, so a bar-only change is not one a real transacti
 
 ## Left as found (not changed)
 
-* A later `fence` reports success while rows of an earlier epoch remain (measured above): it cleans only the epoch it
-  has just ended. The header and a code comment said a later fence resumes a failed cleanup; they and the runbook are
+* (Fixed Dec 2, [K233](k233-fence-earlier-epochs-20261202.md): a later fence now cleans every earlier epoch.) A later
+  `fence` reported success while rows of an earlier epoch remained (measured above): it cleaned only the epoch it
+  had just ended. The header and a code comment said a later fence resumes a failed cleanup; they and the runbook are
   corrected. `test_k42_peer_stop_open.py` round 2 says the operator's fence "completes" the cleanup and asserts only
   its exit status.
 * By reading: within one shard, if the release of one file's open reservation is refused, the shard's other files are
