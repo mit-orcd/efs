@@ -30140,25 +30140,6 @@ void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
     }
 }
 
-/* K237: a REPORT answered BUSY names where it stopped: the phase (host_report_once's `fail_phase`, `wait` an intent that
- * outlived the rerun bound, `read-index/admit` before any proposal, `forward` the other member's answer, none: an exit
- * before a phase was set, such as a stopping member or a lane or admission refusal) and what failed in it. One line
- * per BUSY answer, the failing path only (the client's retry is the common one under load). */
-static void host_report_logged(const struct efs_chunk_rec *recs, uint32_t count,
-                               const struct efs_ino_size_rec *irecs,
-                               uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
-                               const struct efs_report_pubid *pubid,
-                               struct efs_msg_inode_reply *out)
-{
-    host_report_note.fail_rc = 0;
-    server_raft_host_report(recs, count, irecs, ino_count, flags, session, pubid, out);
-    if (out->status == EFS_INODE_RPC_BUSY && recs && count)
-        efs_telemetry_log(0, "report-busy ino=%llu nrec=%u phase=%s fail_rc=%d proposed=%d pub=%llx:%llu\n",
-                (unsigned long long)recs[0].ino, count, host_report_note.phase ? host_report_note.phase : "none",
-                host_report_note.fail_rc, host_report_note.proposed,
-                (unsigned long long)(pubid ? pubid->mint_ns : 0), (unsigned long long)(pubid ? pubid->seq : 0));
-}
-
 /* ---- W155 · REPORT receipts (include/efs/request_receipt.h) ----
  * Every REPORT that names a publication id runs under a receipt keyed by
  * (session, publication id) on the host that received it. A duplicate of an
@@ -30230,9 +30211,19 @@ static int host_report_exec(void *ctx, int *proposed, const char **phase,
 
     host_report_note.proposed = 0;
     host_report_note.phase = NULL;
+    host_report_note.fail_rc = 0;
     memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
-    host_report_logged(c->recs, c->count, c->irecs, c->ino_count, c->flags,
+    server_raft_host_report(c->recs, c->count, c->irecs, c->ino_count, c->flags,
                             c->session, c->pubid, c->out);
+    /* K237: a REPORT answered BUSY names where it stopped: the phase (host_report_once's `fail_phase`; `wait`: an intent
+     * that outlived the K165 rerun bound; `read-index/admit`: before any proposal; `forward`: the other member's answer;
+     * none: an exit before a phase was set, a stopping member or a refusal at the gate) and what failed in it. One line
+     * per BUSY answer, the failing path only (the client's retry is the common outcome under load). */
+    if (c->out->status == EFS_INODE_RPC_BUSY && c->count)
+        efs_telemetry_log(0, "report-busy ino=%llu nrec=%u phase=%s fail_rc=%d proposed=%d pub=%llx:%llu\n",
+                (unsigned long long)c->recs[0].ino, c->count, host_report_note.phase ? host_report_note.phase : "none",
+                host_report_note.fail_rc, host_report_note.proposed,
+                (unsigned long long)(c->pubid ? c->pubid->mint_ns : 0), (unsigned long long)(c->pubid ? c->pubid->seq : 0));
     *proposed = host_report_note.proposed;
     *phase = host_report_note.phase;
     *stale = host_report_note.stale;
@@ -30261,7 +30252,7 @@ void server_raft_host_report_receipted(const struct efs_chunk_rec *recs, uint32_
 
     pthread_once(&g_report_receipts_once, host_report_receipts_init);
     if (!session || !pubid || !count || !recs || !g_report_receipts_ok) {
-        host_report_logged(recs, count, irecs, ino_count, flags, session, pubid, out);
+        server_raft_host_report(recs, count, irecs, ino_count, flags, session, pubid, out);
         return;
     }
     host_report_receipt_key(session, pubid, &k);

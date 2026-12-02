@@ -51,7 +51,7 @@ for field in ('answer_member=', 'answer_status=', 'applied=', 'scope=', 'scope_s
     assert field in comp[i:i + 600], field
 host = (root / 'src/server/raft_host.c').read_text()
 j = host.index('"report-busy ino=')
-assert 'if (out->status == EFS_INODE_RPC_BUSY && recs && count)' in host[j - 200:j], 'member line: a BUSY answer only'
+assert 'if (c->out->status == EFS_INODE_RPC_BUSY && c->count)' in host[j - 200:j], 'member line: a BUSY answer only'
 for field in ('phase=', 'fail_rc=', 'proposed='):
     assert field in host[j:j + 300], field
 print('PASS: one BUSY names its step; OK, IO and STALE print nothing')

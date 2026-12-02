@@ -180,7 +180,7 @@ static pthread_t bg;
 static pthread_mutex_t bg_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t bg_cv=PTHREAD_COND_INITIALIZER;
 static int bg_release, bg_started;
-static __thread struct { int proposed; const char *phase; struct efs_receipt_stale stale; } host_report_note;
+static __thread struct { int proposed; const char *phase; int fail_rc; struct efs_receipt_stale stale; } host_report_note;
 static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){
  (void)hint;out->primary_id=0;
  out->status=rc==EFS_OK?EFS_INODE_RPC_OK:rc==EFS_ERR_BUSY?EFS_INODE_RPC_BUSY:rc==EFS_ERR_STALE?EFS_INODE_RPC_STALE:

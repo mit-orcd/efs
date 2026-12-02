@@ -339,7 +339,7 @@ Found: 140 diagnostic keys in 339 (key, function) rows, 35 error codes; 413 `fpr
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_event` | `client/reply_buffers` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_fault` | `client/reply_buffers` |
 | `report-admission` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
-| `report-busy` | `src/server/raft_host.c` | `server_raft_host_report` | `server/raft_host` |
+| `report-busy` | `src/server/raft_host.c` | `host_report_exec` | `server/raft_host` |
 | `report-drop` | `src/client/write.c` | `report_units_remark` | `client/write` |
 | `report-giveup` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
 | `report-irec` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
