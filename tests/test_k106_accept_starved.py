@@ -134,7 +134,8 @@ class Writers:
         n = 0
         while not self.stop.is_set():
             n += 1
-            path = f'{self.m.path}/w{t}-{n}'
+            # One export root for every scenario: a name another Writers made earlier answers O_EXCL with EEXIST (K12).
+            path = f'{self.m.path}/{self.m.path.name}-w{t}-{n}'
             fd = None
             for name in ('open', 'write', 'fsync', 'close'):
                 t0 = time.time()
