@@ -2707,8 +2707,8 @@ static size_t report_size_hash(efs_ino_t ino)
 
 #if EFS_FAULTS /* tests/faults/fullwait-client */
 /* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n> [<slow>]": the first background whole-set REPORT with something to
- * carry keeps its slot and snapshot for ms, then fails and re-marks everything; the first n synchronous ones after it
- * that have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT.
+ * carry keeps its slot and snapshot for ms, then fails and re-marks everything; the first n REPORTs after it
+ * (background or synchronous) that have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT.
  * slow: every synchronous whole-set REPORT with records takes slow ms for each before it is sent, as on a slow store. */
 static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms, unsigned *slow_ms)
 {
@@ -2737,7 +2737,7 @@ static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsig
         held = 1;
         hold = ms;
         fail = 1;
-    } else if (sync && held && fail_sync) {
+    } else if (held && fail_sync) {
         fail_sync--;
         fail = 1;
     }

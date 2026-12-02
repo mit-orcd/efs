@@ -91,6 +91,7 @@ Look up any other key in [the diagnostics index](diagnostics.md). A statement is
 - Establishes: after the drain (a wait scope that gives up 30 s after the last record the store acknowledged) and that last REPORT, files are still dirty or in a REPORT's snapshot, metadata was not published, or chunks were never PUT; the unmount is recorded unclean, exit status 1 when the mount is stopped through `umount(2)` or `fusermount`. After `SIGTERM` the exit status is 15 whether or not data was lost; the line is the signal. `umount(2)` itself returns 0: the kernel unmounted before destroy ran. If the drain gave up and the last REPORT stored the rest, `efs-fuse: unmount: the drain gave up (...); the last REPORT stored what was left` is printed instead and the stop is clean.
 - Does not establish: which files; the line names none. A QUOTA drain prints a different line (`ENOSPC` with `force-discard` lines naming the chunks), and a fenced session prints `mount session fenced`.
 - Next check: look for `dcache-flush-fail` and `report-sync-fail` earlier in the same log for the failing stage; `data rc` and `metadata rc` in the give-up text say which of the two drains failed.
+- Seen in: [K90](../status/k/K090.md), [K230](../status/k/K230.md).
 
 ## `create-eio`
 
