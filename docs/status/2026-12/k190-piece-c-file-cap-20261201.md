@@ -164,6 +164,10 @@ declarations of the sliced harnesses and the concern map; no source line of eith
 
 ## Checks on the final head
 
+Merged with devel `ec752fca7` (head `ab1284bb2`), intel2: build rc 0, `make -k test` rc 0, `hold` PASS, `make tsan-check` VERDICT PASS
+(103 run, 0 failed, 781 s), `make asan-check` VERDICT PASS (118 run, 0 failed, 598 s). Mac: docs-check, gen_settings,
+gen_diagnostics, code graph rebuild and `tests/test_code_graph.py` pass. The paragraphs below are from earlier heads.
+
 Drain series on the merged head (intel2, 3 runs of 1,024 and 1,300 files, 3 chunks, devel `fde2d658a` against head): files
 short at `read()` back 0 of 6 and 0 of 6; client send budget expired 4 of 6 on devel, 0 of 6 on the head; largest REPORT
 2,166 to 2,793 records on devel, 768 on the head; drain 10.3 to 19.1 s on devel, 12.5 to 21.6 s on the head (not faster).
