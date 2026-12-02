@@ -429,9 +429,13 @@ static void *callbacks(void *ignored)
             break;
         if (c) {
             int rc = cancel_barrier(c);
-            if (rc == EFS_OK)
-                free(c);
-            else
+            if (rc == EFS_OK) {
+                if (efs_dcache_trace_on())
+                    fprintf(stderr, "delegation cancel complete ino=%llu gen=%llu seq=%llu\n",
+                            (unsigned long long)c->ino, (unsigned long long)c->generation,
+                            (unsigned long long)c->id.seq);
+                efs_buf_metadata_free(c, sizeof(*c));
+            } else
                 cleanup_add(c);
         }
         int found = 0;
@@ -610,7 +614,7 @@ int efs_delegation_surrender_all(void)
         int rc = cancel_barrier(c);
         if (rc != EFS_OK && result == EFS_OK)
             result = rc;
-        free(c);
+        efs_buf_metadata_free(c, sizeof(*c));
         c = next;
     }
     for (unsigned i = 0; i < n; ++i) {
@@ -735,7 +739,7 @@ static void abandon_attr(struct pending_attr *p)
     if (c && c->issued)
         cleanup_add(c);
     else
-        free(c);
+        efs_buf_metadata_free(c, sizeof(*c));
 }
 
 static void run_attr_step(struct pending_attr *p, int stop)
@@ -750,7 +754,8 @@ static void run_attr_step(struct pending_attr *p, int stop)
     uint64_t until = efs_wait_until(&w, NULL);
     efs_client_rpc_set_deadline_ms(until);
     int rc;
-    if (stop || efs_wait_now_ms() >= until)
+    int interrupted = !stop && fuse_req_interrupted(p->req);
+    if (stop || interrupted || efs_wait_now_ms() >= until)
         rc = EFS_ERR_NO_QUORUM;
     else
         rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
@@ -778,10 +783,10 @@ static void run_attr_step(struct pending_attr *p, int stop)
         efs_client_rpc_set_deadline_ms(previous);
         resuming_attr = NULL;
     } else
-        fuse_reply_err(p->req, -fuse_stat_errno(rc));
+        fuse_reply_err(p->req, interrupted ? EINTR : -fuse_stat_errno(rc));
     /* The name may have been removed or redirected during the recall. */
     abandon_attr(p);
-    free(p);
+    efs_buf_metadata_free(p, sizeof(*p));
 }
 
 static void *attr_events(void *unused)
@@ -835,7 +840,9 @@ static int start_attr_events(void)
 static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *seen,
                      const struct efs_wait *w, uint64_t last)
 {
-    struct pending_attr *p = calloc(1, sizeof(*p));
+    /* Parked requests and retained CANCEL obligations share the existing
+     * client metadata budget, including its outstanding reservations. */
+    struct pending_attr *p = efs_buf_metadata_alloc(sizeof(*p));
     if (!p)
         return EFS_ERR_NOMEM;
     pthread_mutex_lock(&mu);
@@ -843,7 +850,7 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
         attr_started = start_attr_events();
     if (stopping || !attr_started) {
         pthread_mutex_unlock(&mu);
-        free(p);
+        efs_buf_metadata_free(p, sizeof(*p));
         return EFS_ERR_IO;
     }
     attr_handoffs++;
@@ -930,7 +937,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     struct efs_file_delegation *f = file_get(b->ino, b->generation);
     if (!f)
         rc = EFS_ERR_NOMEM;
-    b->cleanup = calloc(1, sizeof(*b->cleanup));
+    b->cleanup = efs_buf_metadata_alloc(sizeof(*b->cleanup));
     if (!b->cleanup)
         rc = EFS_ERR_NOMEM;
     else {
@@ -978,7 +985,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
     b->cleanup = NULL;
     if (b->observing_shared) {
         struct efs_delegation_view v;
-        free(c);
+        efs_buf_metadata_free(c, sizeof(*c));
 #if EFS_FAULTS
         int held = efs_fault_delegation_hold("metadata-read", b->ino);
         if (held != EFS_OK)
@@ -992,7 +999,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
     }
     int rc = c->issued ? cancel_barrier(c) : EFS_OK;
     if (rc == EFS_OK)
-        free(c);
+        efs_buf_metadata_free(c, sizeof(*c));
     else
         cleanup_add(c);
     return rc;

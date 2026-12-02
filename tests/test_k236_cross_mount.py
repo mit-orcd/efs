@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 import shutil
@@ -372,6 +373,49 @@ def worker_pressure(cluster):
     print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
 
 
+def cancel_stat(cluster):
+    """Interrupt a parked lookup. Its durable cancellation leaves A's bytes protected."""
+    owner = k.Mount(cluster, 1, 'owner')
+    peer = k.Mount(cluster, 2, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    path = peer.path / 'cancel-stat'
+    with ExitStack() as files:
+        fd = opened(files, owner.path / path.name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        data = b'Q' * PART
+        assert os.write(fd, data) == PART
+        ino = os.fstat(fd).st_ino
+        def committed_size():
+            for member in sorted(cluster.procs):
+                rc, reply = k.mgmt(cluster.env, 'raft-getattr', cluster.ep(member), str(ino))
+                value = re.search(r'\bsize=(\d+)\b', reply)
+                if not rc and 'status=0 ' in reply and value:
+                    return int(value.group(1))
+            raise AssertionError(f'no authoritative inode reply for {ino}')
+
+        owner.p.send_signal(signal.SIGSTOP)
+        child = None
+        try:
+            pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
+            assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            assert committed_size() == 0, 'setup: dirty bytes already published'
+            child = subprocess.Popen([sys.executable, '-c', 'import os,sys;os.stat(sys.argv[1])', str(path)],
+                                     close_fds=True)
+            peer.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=4 barrier=1')
+            assert child.poll() is None
+            child.kill()
+            assert child.wait(timeout=8) == -signal.SIGKILL
+            peer.wait_log(rf'delegation cancel complete ino={ino} gen=\d+ seq=\d+')
+            # Neither the kill nor the cancellation can relinquish A's grant.
+            assert committed_size() == 0
+        finally:
+            owner.p.send_signal(signal.SIGCONT)
+            if child is not None and child.poll() is None:
+                child.kill()
+                child.wait(timeout=8)
+        assert path.read_bytes() == data
+        assert os.pread(fd, PART, 0) == data
+    print('PASS interrupted stat retired its barrier before the owner resumed', flush=True)
+
+
 def lost_access_reply(cluster, work):
     """A fresh view resolves an ambiguous ACCESS after a leader handoff."""
     first = k.Mount(cluster, 1, 'first')
@@ -612,6 +656,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
@@ -649,7 +694,9 @@ def main():
         if args.split_leaders:
             k.place_leaders(cluster, 1, groups=(0,))
             k.place_leaders(cluster, 2, groups=(2,))
-        if args.worker_pressure:
+        if args.cancel_stat:
+            cancel_stat(cluster)
+        elif args.worker_pressure:
             worker_pressure(cluster)
         elif args.lost_access_reply:
             lost_access_reply(cluster, work)
