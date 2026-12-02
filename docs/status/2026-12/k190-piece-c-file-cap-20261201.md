@@ -81,8 +81,8 @@ exit status is 1 when the unmount was unclean only if efs-fuse is stopped throug
 - **Starvation:** files are taken in inode order, so under writes that re-dirty more than 768 records of low inodes
   between REPORTs, the highest inodes of the background path wait. Bounded only by fsync(), close(), the 4,096-operation
   kick and the unmount, which all take the file whatever its position. Not fixed here; a cursor would.
-- **Mounted cases** (`tests/test_k190_unmount_hold.py hold|slow|loss`, three budgets rows; intel2 alone 21.8, 56.7 and
-  37.8 s, the budgets 30, 75 and 50 s; at 8 jobs not measured). The fault client (`tests/faults/fullwait-client`) takes
+- **Mounted cases** (`tests/test_k190_unmount_hold.py hold|slow|loss`; only `hold` is in `make test-long`, with one
+  budgets row; `slow` and `loss` are run by hand, alone on intel2 56.7 and 37.8 s, and this page is their record). The fault client (`tests/faults/fullwait-client`) takes
   `EFS_FAULT_REPORT_HOLD` `<ms> <n> [<slow>]`.
   - `hold`: the first background whole-set REPORT keeps 800 files (one 3-chunk `write()` each) for 2.5 s and fails, the
     first REPORT after it fails; SIGTERM follows the hold line at once. Head: all 800 read back whole, no loss line, the

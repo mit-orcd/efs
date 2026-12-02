@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K190 piece C, mounted: the unmount waits for REPORTs, and its own are not cut at 8 s.
 
-tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD). Three cases (argument `hold` by default, `slow`, `loss`) of 800, 1,024 and 256 files, each one write() of three chunks, a
+tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD). Three cases, `hold` (the default) in `make test-long`, `slow` and `loss` by hand (57 and 38 s alone on intel2, results on the page) of 800, 1,024 and 256 files, each one write() of three chunks, a
 mount that gets SIGTERM:
   hold   the first background whole-set REPORT keeps the files for 2.5 s and fails; the first synchronous REPORT after it
          with files fails too; SIGTERM arrives during the hold. The unmount's own first REPORT finds every file in the
