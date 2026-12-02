@@ -48,6 +48,9 @@ struct efs_delegation_offer {
 };
 int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                          struct efs_delegation_offer *, struct efs_kv_item *, uint32_t *);
+struct efs_meta_mtime_image;
+int efs_delegation_metadata(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
+                            uint64_t seq, struct efs_meta_mtime_image *guard);
 int efs_delegation_publish(struct efs_kv *, efs_ino_t, uint64_t gen,
                            const struct efs_opid *, uint64_t grant);
 /* The home freezes the new rights until the foreign group has applied the

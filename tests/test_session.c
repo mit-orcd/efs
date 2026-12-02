@@ -1945,6 +1945,11 @@ static void test_delegation(void)
     CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "receipt survives END");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER &&
           s.owner.client_uuid[15] == 91, "offer preserved across stat");
+    struct efs_meta_setattr change = {.mask=EFS_META_SET_MODE, .mode=0641, .barrier_seq=b.seq,
+                                      .request={.id=b}};
+    change.request.id.seq = 25;
+    CHECK(efs_meta_apply_setattr(kv, ino, T0, &change) == EFS_ERR_STALE,
+          "chmod that arrives after the stat barrier ended fails closed");
     uint64_t delayed = s.revision;
     CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_CANCEL, delayed, 0), "cancel before BEGIN");
     CHECK(delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, delayed, 0) == EFS_ERR_STALE,

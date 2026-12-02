@@ -3741,8 +3741,8 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     req.mtime_nsec = mtime_nsec;
     req.atime = atime;
     req.atime_nsec = atime_nsec;
+    req.barrier_seq = efs_client_metadata_seq;
     if (expect) {
-        req.barrier_seq = efs_client_metadata_seq;
         req.expect_revision = expect[0];
         req.expect_epoch = expect[1];
         req.expect_size = expect[2];
@@ -5057,10 +5057,11 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
     int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
     if (rc != EFS_OK)
         return rc;
-    if ((r.salt & 255) > EFS_DELEG_PAUSED || (r.salt & UINT32_C(0xfffff000)) ||
+    if ((r.salt & 255) > EFS_DELEG_PAUSED ||
         (r.salt >> 32) > INT32_MAX)
         return EFS_ERR_PROTO;
     *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 255,
+        .published=(r.salt >> 12) & UINT64_C(0xfffff),
         .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
         .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
     return EFS_OK;

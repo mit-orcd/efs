@@ -1,3 +1,4 @@
+#include "efs/delegation.h"
 /* meta_apply/attr.c: GETATTR, the epoch fence, UTIMENS. */
 
 #include "apply_internal.h"
@@ -465,6 +466,11 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     if (rc != EFS_OK)return rc;
     if (u->expect_gen != 0 && u->expect_gen != row.generation)
         return EFS_ERR_STALE; /* another inode: never an answer, identified or not */
+    if (u->barrier_seq) {
+        rc = efs_delegation_metadata(kv, ino, row.generation, &u->request.id, u->barrier_seq, NULL);
+        if (rc != EFS_OK)
+            return rc;
+    }
     if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen) {
         /* A newer stamp of this inode already landed: POSIX keeps it (W45),
          * so an identified caller is answered OK. An ATIME that came with it

@@ -24,4 +24,5 @@ struct efs_metadata_barrier {
 int efs_metadata_begin(struct efs_metadata_barrier *, const struct efs_inode *, int reading);
 int efs_metadata_end(struct efs_metadata_barrier *);
 void efs_delegation_stop_callbacks(void);
+int efs_delegation_surrender_all(void);
 #endif

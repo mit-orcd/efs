@@ -1,3 +1,4 @@
+#include "efs/delegation.h"
 /* meta_apply/namespace.c: UNLINK, expiry, LINK, RENAME, SETATTR. */
 
 #include "apply_internal.h"
@@ -1077,6 +1078,8 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     rc = efs_meta_apply_get_parent_row(kv, ino, &row);
     if (rc == EFS_OK && sa->expect_gen && sa->expect_gen != row.generation)
         rc = EFS_ERR_STALE;
+    if (rc == EFS_OK && sa->barrier_seq)
+        rc = efs_delegation_metadata(kv, ino, row.generation, &sa->request.id, sa->barrier_seq, NULL);
     if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
         return rc; /* storage/intent failure is retryable, never receipted */
     reply.rc = rc;

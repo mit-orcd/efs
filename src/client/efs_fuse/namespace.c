@@ -739,6 +739,8 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
 int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
                                  struct fuse_file_info *fi)
 {
+    if (efs_client_metadata_seq)
+        return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
     uint64_t previous = efs_client_rpc_deadline_ms();
     uint64_t deadline = stats_now_ms() + 8000;
     if (previous && previous < deadline)

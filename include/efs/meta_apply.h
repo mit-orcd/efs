@@ -900,6 +900,7 @@ int efs_meta_apply_rmdir(struct efs_kv *kv, efs_ino_t parent, const char *name,
 #define EFS_META_SET_GID  0x4u
 
 struct efs_meta_setattr {
+    uint64_t barrier_seq;
     /* Zero only for trusted internal apply. Client commands must carry the
      * complete request; effect and receipt share one atomic batch. */
     struct efs_opid_req request;
@@ -957,6 +958,7 @@ int efs_meta_xattr_list(struct efs_kv *kv, efs_ino_t ino, uint8_t *buf,
 #define EFS_META_SET_ATIME 0x20u
 
 struct efs_meta_utimens {
+    uint64_t barrier_seq;
     struct efs_opid_req request; /* mandatory on client home entries */
     int refusal; /* explicit replicated terminal NOT_FOUND/INVAL, no effect */
     uint32_t mask;

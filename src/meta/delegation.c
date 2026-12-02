@@ -98,6 +98,32 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return EFS_OK;
 }
 
+/* Supply the exact PAUSED FileID image for a cross-group mtime transaction.
+ * END/CANCEL cannot change this row under a prepared transaction. A late
+ * PREPARE after END in turn fails its original byte-for-byte comparison. */
+int efs_delegation_metadata(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                            const struct efs_opid *id, uint64_t seq,
+                            struct efs_meta_mtime_image *guard)
+{
+    struct efs_delegation s;
+    int rc = efs_delegation_get(kv, ino, gen, &s);
+    if (rc != EFS_OK)
+        return rc;
+    if (!seq || !id || s.phase != EFS_DELEG_PAUSED || s.mirror_pending ||
+        s.barrier.seq != seq || !same_mount(&s.barrier, id))
+        return EFS_ERR_STALE;
+    if (guard) {
+        rc = row_key(ino, gen, guard->key, &guard->klen);
+        if (rc != EFS_OK)
+            return rc;
+        guard->reduce = 0;
+        guard->expected_len = guard->new_len = ROW_LEN;
+        pack(&s, guard->expected);
+        memcpy(guard->value, guard->expected, ROW_LEN);
+    }
+    return EFS_OK;
+}
+
 /* The same publication right has the same bytes on either group. An
  * exclusive owner drains its old grant throughout RECALL and PAUSING.
  * An OFFER grants nothing until its receiver has acknowledged it. */
@@ -226,6 +252,9 @@ static int put(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     int rc = row_key(ino, gen, key, &len);
     if (rc != EFS_OK)
         return rc;
+    rc = efs_txn_key_exclusive(kv, key, len);
+    if (rc != EFS_OK)
+        return rc;
     pack(s, v);
     items[n++] = (struct efs_kv_item){EFS_KV_PUT, key, len, v, sizeof(v)};
     if (callback(old) && (!callback(s) || !same_mount(&old->owner, &s->owner))) {
@@ -279,6 +308,9 @@ int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const s
         return EFS_ERR_OVERFLOW;
     uint32_t len;
     rc = row_key(ino, gen, storage->file, &len);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_txn_key_exclusive(kv, storage->file, len);
     if (rc != EFS_OK)
         return rc;
     /* A last-peer close can race a mirror acknowledgement. OFFER has
@@ -353,12 +385,18 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         break;
     case EFS_DELEG_SURRENDER:
         if (!self || (s.phase != EFS_DELEG_RECALL && s.phase != EFS_DELEG_PAUSING &&
-                      s.phase != EFS_DELEG_EXCLUSIVE && s.phase != EFS_DELEG_OFFER))
+                      s.phase != EFS_DELEG_EXCLUSIVE && s.phase != EFS_DELEG_OFFER &&
+                      s.phase != EFS_DELEG_PAUSED))
             return EFS_ERR_STALE;
         rc = efs_meta_pub_pinned(kv, ino, gen);
         if (rc != 0)
             return rc;
-        if (s.phase == EFS_DELEG_PAUSING) {
+        if (s.phase == EFS_DELEG_PAUSED) {
+            /* The old holder closed during someone else's barrier. Keep
+             * that operation protected, but do not offer this mount a grant. */
+            memset(&s.owner, 0, sizeof(s.owner));
+            s.grant = 0;
+        } else if (s.phase == EFS_DELEG_PAUSING) {
             s.phase = EFS_DELEG_PAUSED;
             s.error = 0;
         } else

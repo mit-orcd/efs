@@ -149,6 +149,9 @@ static void efs_fuse_destroy(void *userdata)
                      (unsigned long long)dw.files);
         }
     }
+    if (!g_unmount_unclean && !g_drain_gave_up[0] && !efs_client_session_fenced() &&
+        efs_delegation_surrender_all() != EFS_OK)
+        unmount_unclean("file delegation surrender incomplete");
     find_res_clear();
     efs_open_retry_stop();
     /* Diagnostic only, not unclean: efs_wb_stop finished those jobs (their

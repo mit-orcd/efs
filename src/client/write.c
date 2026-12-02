@@ -3031,8 +3031,12 @@ static uint64_t report_snap_live(const struct dirty_snap *ds)
  * and renews a sync REPORT's own wait (NULL without a wait scope). Each record
  * applies once, so the renewals end. Nothing else renews that wait: not a
  * replay's PUT acknowledgement, not a host view another writer moved. */
-static void report_applied(struct efs_wait *applied)
+__thread void (*efs_client_recall_progress)(efs_ino_t);
+
+static void report_applied(struct efs_wait *applied, efs_ino_t ino)
 {
+    if (ino && efs_client_recall_progress)
+        efs_client_recall_progress(ino);
     efs_wait_event();
     if (applied)
         efs_wait_moved(applied, efs_wait_now_ms());
@@ -3787,7 +3791,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
                 /* Only a record found applied leaves the snapshot there. */
                 if (report_snap_live(&ds) < live)
-                    report_applied(applied);
+                    report_applied(applied, only_ino);
                 if (replay_rc != EFS_OK) {
                     rc = replay_rc;
                     break;
@@ -3960,7 +3964,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 report_replay_snapshot(&ds,only_ino,crecs,cseq,cn,irecs,in);
             t_replay_ms+=report_mono_ms()-before;
             if (report_snap_live(&ds) < live)
-                report_applied(applied);
+                report_applied(applied, only_ino);
             if (replay_rc==EFS_OK) *resolved_stale=1;
             else rc=replay_rc;
         }
@@ -3999,7 +4003,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * waits for them (efs_client_report_dirty_ino). */
         nuheld = report_units_remark(uheld, nuheld);
         if (cn)
-            report_applied(applied);
+            report_applied(applied, only_ino);
         t_run_progress = cn;
         if (nuheld)
             rc = EFS_ERR_AGAIN;

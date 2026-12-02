@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """D74 syscall ordering on mounts of one cluster, with descriptors held open."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import errno
 import os
@@ -11,6 +12,7 @@ import time
 from pathlib import Path
 import shutil
 import tempfile
+import threading
 
 import k33_daemons as k
 
@@ -233,6 +235,51 @@ def recovery(cluster, a, b):
         verify(peer, b'B' * PART)
 
 
+def contended_recall(cluster, a, b, c):
+    """Hold the owner at a real stop, restart the leader, then release all callers."""
+    with ExitStack() as fds:
+        fd = opened(fds, a.path / 'concurrent', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        first = b'A' * PART
+        assert os.pwrite(fd, first, 0) == PART
+        ino = os.fstat(fd).st_ino
+        k.place_leaders(cluster, 2)
+        a.p.send_signal(signal.SIGSTOP)
+        pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
+        assert pid == a.p.pid and os.WIFSTOPPED(status)
+        with ThreadPoolExecutor(3) as pool:
+            try:
+                peer = pool.submit(os.open, b.path / 'concurrent', os.O_RDWR)
+                # Path lookup cannot pass PAUSING until the old mount answers.
+                b.wait_log(rf'delegation metadata ino={ino} .*phase=4 barrier=1')
+                third = pool.submit(os.open, c.path / 'concurrent', os.O_RDONLY)
+                c.wait_log(rf'delegation metadata ino={ino} .*phase=4 barrier=0')
+                entered = threading.Event()
+                def writer():
+                    entered.set()
+                    return os.pwrite(fd, b'C' * PART, PART)
+                concurrent = pool.submit(writer)
+                assert entered.wait(5) and not concurrent.done()
+                cluster.stop(2, signal.SIGKILL)
+                cluster.restart(2)
+                cluster.wait_log(2, r'node \d+ listening on ')
+                k.place_leaders(cluster, 3)
+                assert not peer.done() and not third.done()
+            finally:
+                a.p.send_signal(signal.SIGCONT)
+            assert concurrent.result(timeout=30) == PART
+            pfd = peer.result(timeout=30)
+            fds.callback(os.close, pfd)
+            tfd = third.result(timeout=30)
+            fds.callback(os.close, tfd)
+        want = first + b'C' * PART
+        for held in (fd, pfd, tfd):
+            verify(held, want)
+        assert os.pwrite(pfd, b'B' * PART, 0) == PART
+        os.fsync(fd)
+        for held in (fd, pfd, tfd):
+            verify(held, b'B' * PART + b'C' * PART)
+
+
 def attestation(cluster, mount, other, restart=False):
     path = mount.path / 'attest'
     with path.open('wb') as handle:
@@ -288,6 +335,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     count = args.members
@@ -297,6 +345,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
     nodes = list(range(1, count + 1))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
+    if args.contended_recall:
+        env['EFS_DCACHE_TRACE'] = '1'
     cluster = k.Cluster(work, 'cluster', nodes, env)
     try:
         for node in nodes[:3]:
@@ -315,7 +365,9 @@ def main():
             attestation(cluster, k.Mount(cluster, 1, 'owner'), count, args.attestation_restart)
         else:
             mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
-            if args.recovery:
+            if args.contended_recall:
+                contended_recall(cluster, *mounts)
+            elif args.recovery:
                 recovery(cluster, mounts[0], mounts[1])
             else:
                 exercise(*(mount.path for mount in mounts))

@@ -1943,6 +1943,32 @@ static void case_merge(void)
     done(&A);
 }
 
+#include "delegation_wait.h"
+static void case_recall_progress(void)
+{
+    reset();
+    struct efs_wait_scope me;
+    ENTER(me);
+    struct efs_wait w;
+    struct recall_wait seen = {0};
+    efs_wait_begin(&w);
+    uint64_t t = now;
+    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 0);
+    now += B - 1;
+    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 0);
+    recall_wait_observe(&w, &seen, 3, EFS_DELEG_RECALL, 1);
+    recall_wait_observe(&w, &seen, 2, EFS_DELEG_OFFER, 1);
+    assert(efs_wait_until(&w, NULL) == t + B);
+    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 1);
+    assert(efs_wait_until(&w, NULL) == now + B);
+    uint64_t end = now + B;
+    now += B;
+    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 1);
+    assert(efs_wait_until(&w, NULL) == end);
+    efs_wait_end(&w, NULL);
+    LEAVE(me);
+}
+
 static void case_moved(void)
 {
     reset();
@@ -2456,7 +2482,7 @@ int main(int argc, char **argv)
     }
     static const struct { const char *name; void (*fn)(void); } cases[] = {
 #define K(n) { #n, case_##n }
-        K(free_lock), K(no_scope), K(silent_holder), K(holder_progress),
+        K(recall_progress), K(free_lock), K(no_scope), K(silent_holder), K(holder_progress),
         K(events_stop), K(unrelated_events), K(own_record), K(absolute),
         K(thread_deadline_clips_scope), K(retry_loop_end), K(inherited_time), K(older_event),
         K(cycle), K(step_extends), K(step_ended_silently), K(step_once),
@@ -2852,7 +2878,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 67\n' in r.stdout, r.stdout
+        assert 'RAN 68\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

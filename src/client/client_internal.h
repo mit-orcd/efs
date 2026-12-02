@@ -374,6 +374,7 @@ int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
 struct efs_delegation_view {
     uint64_t revision, grant;
+    uint32_t published;
     int phase, owner, barrier, error, owner_fenced, barrier_fenced;
 };
 int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
@@ -722,6 +723,7 @@ void efs_client_unit_gate_end(struct efs_wait *w);
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);
 int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync);
+extern __thread void (*efs_client_recall_progress)(efs_ino_t);
 struct efs_drain_wait { int started; uint64_t last_ms, min_files, min_data, files; };
 int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int failed, uint64_t budget_ms,
                           uint64_t retry_ms);

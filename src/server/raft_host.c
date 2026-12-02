@@ -2449,7 +2449,8 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     u.mtime_gen = rd64be(cmd + 45);
     u.lane_bits = rd64be(cmd + 53);
     u.refusal=(int32_t)rd32be(cmd+61);
-    for(unsigned i=65;i<73;i++)if(cmd[i])return EFS_ERR_UNSUPPORTED;
+    u.barrier_seq = rd64be(cmd + 65);
+    if (u.barrier_seq && u.lane_bits) return EFS_ERR_UNSUPPORTED;
     if(u.refusal && (u.lane_bits || (u.refusal!=EFS_ERR_INVAL && u.refusal!=EFS_ERR_NOT_FOUND)))
         return EFS_ERR_UNSUPPORTED;
     u.group_set = 1;
@@ -4263,7 +4264,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         ret = EFS_OK;
     if (clen == EFS_MD_DELEG_MIRROR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC) &&
-        rc == EFS_ERR_STALE)
+        (rc == EFS_ERR_STALE || rc == EFS_ERR_BUSY))
         ret = EFS_OK;
     if (clen >= HOST_SESS_HDR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_BEGIN && rc == EFS_ERR_OVERFLOW)
@@ -7478,7 +7479,7 @@ static void host_fwd_setattr(struct efs_raft_host *h, efs_ino_t ino,
                              uint32_t mask, uint32_t mode, uint32_t uid,
                              uint32_t gid, uint64_t size, uint64_t mtime,
                              uint32_t mtime_nsec, uint64_t atime,
-                             uint32_t atime_nsec, const struct efs_opid_req *q,
+                             uint32_t atime_nsec, uint64_t barrier_seq, const struct efs_opid_req *q,
                              struct efs_msg_inode_reply *out,
                              const uint8_t *groups, int ng)
 {
@@ -7488,6 +7489,7 @@ static void host_fwd_setattr(struct efs_raft_host *h, efs_ino_t ino,
     memset(buf, 0, sizeof(buf));
     req->ino = ino;
     req->mask = mask;
+    req->barrier_seq = barrier_seq;
     req->mode = mode;
     req->uid = uid;
     req->gid = gid;
@@ -7777,6 +7779,7 @@ static int pack_utimens_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
     memset(out + 53, 0, EFS_OPID_UUID_LEN + 4);
     wr64be(out + 53, u->lane_bits);
     wr32be(out+61,(uint32_t)u->refusal);
+    wr64be(out + 65, u->barrier_seq);
     memcpy(out + 73, q->id.client_uuid, EFS_OPID_UUID_LEN);
     wr32be(out + 73 + EFS_OPID_UUID_LEN, q->id.session_epoch);
     wr64be(out+93,q->id.seq);wr64be(out+101,q->ack);
@@ -17643,6 +17646,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                     !memcmp(state.barrier.client_uuid, id.client_uuid, sizeof(id.client_uuid));
                 out->index = state.revision;
                 out->salt = state.phase | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
+                            ((state.published & UINT64_C(0xfffff)) << 12) |
                             ((uint64_t)(uint32_t)(-state.error) << 32);
                 if (state.phase != EFS_DELEG_OFFER && state.owner.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
                         state.owner.client_uuid, state.owner.session_epoch) == EFS_OK)
@@ -23147,6 +23151,12 @@ static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
         /* K205: the coordinator is the inode's shard: the inode row, the receipt and the session row are there. */
         rc = host_txid_on(h, &plan->parts, efs_kv_inode_shard(ino), &t);
         ctx.once = 1;
+        if (rc == EFS_OK && u->barrier_seq) {
+            struct efs_meta_mtime_image guard;
+            rc = efs_delegation_metadata(h->kv, ino, u->expect_gen, &q->id, u->barrier_seq, &guard);
+            if (rc == EFS_OK)
+                rc = host_mtime_prepare(&ctx, &t, &plan->parts, &guard);
+        }
         if (rc == EFS_OK)
             rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
     }
@@ -25783,7 +25793,7 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
  * mode+time classes are INVAL — the §6 matrix splits them. */
 static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
                          uint32_t mtime_nsec, uint64_t atime,
-                         uint32_t atime_nsec, const struct efs_opid_req *q,
+                         uint32_t atime_nsec, uint64_t barrier_seq, const struct efs_opid_req *q,
                          struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
@@ -25822,6 +25832,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
         u.mask |= EFS_META_SET_ATIME;
         u.atime = atime * 1000000000ull + (uint64_t)atime_nsec;
     }
+    u.barrier_seq = barrier_seq;
     u.expect_gen = 0;
     g = efs_raft_shard_group(efs_kv_inode_shard(ino));
     rc = host_read_index(h, g, &hint);
@@ -25860,7 +25871,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
         uint8_t need[2]; host_need_both(need);
         if (!host_hosts(h, need[0]) || !host_hosts(h, need[1])) {
             host_fwd_setattr(h, ino, mask, 0, 0, 0, 0, mtime, mtime_nsec,
-                             atime, atime_nsec, q, out, need, 2);
+                             atime, atime_nsec, barrier_seq, q, out, need, 2);
             return;
         }
         rc = host_regular_mtime(h, ino, &u, q, &hint);
@@ -25898,7 +25909,7 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
                 uint8_t need[2];
                 host_need_both(need);
                 host_fwd_setattr(h, ino, mask, 0, 0, 0, 0, mtime, mtime_nsec,
-                                 atime, atime_nsec, q, out, need, 2);
+                                 atime, atime_nsec, barrier_seq, q, out, need, 2);
                 return;
             }
             u.expect_gen = row.generation;
@@ -25906,7 +25917,8 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
             rc = pack_utimens_cmd(cmd, &clen, ino, now_ns(), &u, q);
             if (rc == EFS_OK)
                 rc = host_propose_wait(h, fg, cmd, clen, &hint);
-            u.expect_gen = 0;
+            u.barrier_seq = barrier_seq;
+    u.expect_gen = 0;
             u.lane_bits = 0;
         }
     }
@@ -26367,7 +26379,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
         return;
     }
     if (times) {
-        host_utimens(ino, times, mtime, mtime_nsec, atime, atime_nsec, q, out);
+        host_utimens(ino, times, mtime, mtime_nsec, atime, atime_nsec, ex ? ex->barrier_seq : 0, q, out);
         return;
     }
     if (own == 0 || (mask & ~(EFS_SETATTR_MODE | EFS_SETATTR_UID |
@@ -26382,6 +26394,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
     sa.gid = gid;
     sa.expect_gen = 0;
     sa.request = *q;
+    sa.barrier_seq = ex ? ex->barrier_seq : 0;
     rc = pack_setattr_cmd(cmd, &clen, ino, now_ns(), &sa, &q->id);
     if (rc != EFS_OK) {
         set_inode_rc(out, rc, -1);
@@ -26431,7 +26444,7 @@ void server_raft_host_setattr(efs_ino_t ino, uint32_t mask, uint32_t mode,
 
         host_need_both(need);
         host_fwd_setattr(h, ino, mask, mode, uid, gid, size, mtime,
-                         mtime_nsec, atime, atime_nsec, q, out, need, 2);
+                         mtime_nsec, atime, atime_nsec, ex ? ex->barrier_seq : 0, q, out, need, 2);
         return;
     }
     if (rc == EFS_OK)

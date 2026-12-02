@@ -2,7 +2,7 @@
 #include "efs/delegation.h"
 #include "append.h"
 #include "open.h"
-#include "../progress.h"
+#include "../delegation_wait.h"
 
 /* The table pins each FileID while it has local descriptions, an RPC or
  * an outstanding grant. No table lock or lease-edge stripe spans an RPC.
@@ -134,6 +134,29 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, 
     pthread_mutex_unlock(&mu);
 }
 
+/* Only this thread's drain of this exact file may publish progress.
+ * Coalesce updates to avoid a consensus operation per completed chunk. */
+struct recall_progress {
+    struct efs_file_delegation *file;
+    const struct efs_opid *id;
+    uint64_t revision, last_ms;
+};
+static __thread struct recall_progress *draining;
+
+static void note_recall_progress(efs_ino_t ino)
+{
+    struct recall_progress *p = draining;
+    if (!p || p->file->ino != ino)
+        return;
+    uint64_t now = efs_wait_now_ms();
+    if (now - p->last_ms < EFS_IO_TIMEOUT_MS / 4)
+        return;
+    p->last_ms = now;
+    if (efs_client_delegation_apply(ino, p->file->gen, p->id, EFS_DELEG_PROGRESS,
+                                    p->revision, p->revision + 1) == EFS_OK)
+        p->revision++;
+}
+
 static int quiesce(struct efs_file_delegation *f)
 {
     pthread_mutex_lock(&mu);
@@ -143,8 +166,14 @@ static int quiesce(struct efs_file_delegation *f)
     unsigned previous = f->admitted;
     int rc = EFS_OK;
     while (f->admitted && rc == EFS_OK) {
-        if (f->admitted < previous)
+        if (f->admitted < previous) {
             efs_wait_moved(&w, efs_wait_now_ms());
+            pthread_mutex_unlock(&mu);
+            note_recall_progress(f->ino);
+            pthread_mutex_lock(&mu);
+            if (!f->admitted)
+                break;
+        }
         previous = f->admitted;
         rc = efs_wait_cond(&w, &f->changed, &mu, NULL, 0);
     }
@@ -158,14 +187,21 @@ static int quiesce(struct efs_file_delegation *f)
 static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
                   const struct efs_delegation_view *v, int closing)
 {
+    struct recall_progress p = {f, id, v->revision, efs_wait_now_ms()};
+    int recall = v->phase == EFS_DELEG_RECALL || v->phase == EFS_DELEG_PAUSING;
+    if (recall) {
+        draining = &p;
+        efs_client_recall_progress = note_recall_progress;
+    }
     int rc = quiesce(f);
-    if (rc != EFS_OK)
-        return rc;
-    rc = efs_append_flush_report("delegation", f->ino);
+    if (rc == EFS_OK)
+        rc = efs_append_flush_report("delegation", f->ino);
+    efs_client_recall_progress = NULL;
+    draining = NULL;
     if (rc != EFS_OK) {
-        if (v->phase == EFS_DELEG_RECALL || v->phase == EFS_DELEG_PAUSING)
+        if (recall)
             (void)efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_FLUSH_FAILED,
-                                              v->revision, (uint64_t)-rc);
+                                              p.revision, (uint64_t)-rc);
         return rc;
     }
     efs_client_map_opened(f->ino);
@@ -177,11 +213,11 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     pthread_mutex_unlock(&mu);
     unsigned action = v->phase == EFS_DELEG_OFFER && !closing ?
                       EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER;
-    return efs_client_delegation_apply(f->ino, f->gen, id, action, v->revision, 0);
+    return efs_client_delegation_apply(f->ino, f->gen, id, action, p.revision, 0);
 }
 
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
-                   int opening, int closing, int *waiting, uint64_t *revision)
+                   int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen)
 {
     struct efs_delegation_view v;
     *waiting = 0;
@@ -191,14 +227,14 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     if (efs_dcache_trace_on())
         fprintf(stderr, "delegation observe ino=%llu rev=%llu phase=%d owner=%d open=%d close=%d\n",
                 (unsigned long long)f->ino, (unsigned long long)v.revision, v.phase, v.owner, opening, closing);
-    *revision = v.revision;
+    recall_wait_observe(w, seen, v.grant, v.phase, v.published);
     if (opening && (v.owner_fenced || v.barrier_fenced)) {
         *waiting = 1;
         return efs_client_delegation_apply(f->ino, f->gen, id, v.owner_fenced ?
             EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
     }
     if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
-                    v.phase == EFS_DELEG_PAUSING || (closing && v.phase == EFS_DELEG_EXCLUSIVE))) {
+                    v.phase == EFS_DELEG_PAUSING || (closing && (v.phase == EFS_DELEG_EXCLUSIVE || v.phase == EFS_DELEG_PAUSED)))) {
         *waiting = 2;
         return answer(f, id, &v, closing);
     }
@@ -241,22 +277,18 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
     struct efs_wait w;
     efs_wait_begin(&w);
-    uint64_t last = UINT64_MAX;
+    struct recall_wait seen = {0};
     for (;;) {
         int waiting;
-        uint64_t revision = last;
         rc = wb_lock_budget(&f->transition);
         if (rc != EFS_OK)
             break;
-        rc = observe(f, &id, opening, closing, &waiting, &revision);
+        rc = observe(f, &id, opening, closing, &waiting, &w, &seen);
         pthread_mutex_unlock(&f->transition);
         if (rc == EFS_OK && !waiting)
             break;
         if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             break;
-        if (last != UINT64_MAX && revision != last)
-            efs_wait_moved(&w, efs_wait_now_ms());
-        last = revision;
         if (rc == EFS_OK && waiting == 2)
             continue;
         pthread_mutex_lock(&mu);
@@ -428,6 +460,46 @@ void efs_delegation_stop_callbacks(void)
         pthread_join(watcher, NULL);
 }
 
+/* The FUSE session has stopped accepting callbacks and its data drain
+ * completed. Some kernels can skip RELEASE during teardown. Enumerate
+ * the retained file objects once while the session can still surrender. */
+int efs_delegation_surrender_all(void)
+{
+    pthread_mutex_lock(&mu);
+    unsigned n = 0;
+    struct efs_file_delegation **held = live ? calloc(live, sizeof(*held)) : NULL;
+    if (live && !held) {
+        pthread_mutex_unlock(&mu);
+        return EFS_ERR_NOMEM;
+    }
+    for (unsigned b = 0; b < DELEG_BUCKETS; ++b)
+        for (struct efs_file_delegation *f = files[b]; f; f = f->next) {
+            f->references++;
+            held[n++] = f;
+        }
+    struct barrier_cleanup *c = cleanups;
+    cleanups = NULL;
+    cleanup_tail = &cleanups;
+    pthread_mutex_unlock(&mu);
+    int result = EFS_OK;
+    while (c) {
+        struct barrier_cleanup *next = c->next;
+        int rc = cancel_barrier(c);
+        if (rc != EFS_OK && result == EFS_OK)
+            result = rc;
+        free(c);
+        c = next;
+    }
+    for (unsigned i = 0; i < n; ++i) {
+        int rc = reconcile(held[i], 0, 1);
+        if (rc != EFS_OK && result == EFS_OK)
+            result = rc;
+        file_put(held[i]);
+    }
+    free(held);
+    return result;
+}
+
 /* One barrier id spans BEGIN, the metadata operation and END. A successful
  * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
@@ -459,6 +531,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     struct efs_wait w;
     efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
     efs_wait_begin(&w);
+    struct recall_wait seen = {0};
     uint64_t last = UINT64_MAX;
     struct efs_file_delegation *f = file_get(b->ino, b->generation);
     if (!f)
@@ -491,8 +564,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
             rc = v.error;
             break;
         }
-        if (last != UINT64_MAX && last != v.revision)
-            efs_wait_moved(&w, efs_wait_now_ms());
+        recall_wait_observe(&w, &seen, v.grant, v.phase, v.published);
         last = v.revision;
         if (v.owner_fenced || v.barrier_fenced) {
             rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?

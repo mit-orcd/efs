@@ -431,7 +431,7 @@ static int setattr_gone_by_path(int rc, const struct fuse_file_info *fi)
     return rc == -ENOENT && !(fi && fi->fh) ? -ESTALE : rc;
 }
 
-int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
+static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi)
 {
     int rc = 0;
@@ -483,6 +483,29 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
             return rc;
     }
     return 0;
+}
+
+int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
+                         struct fuse_file_info *fi)
+{
+    if (virt_kind(ino) || !(to_set & (FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID |
+                                      FUSE_SET_ATTR_ATIME | FUSE_SET_ATTR_MTIME |
+                                      FUSE_SET_ATTR_ATIME_NOW | FUSE_SET_ATTR_MTIME_NOW)))
+        return fuse_setattr_apply(ino, attr, to_set, fi);
+    struct efs_inode row;
+    int rc = efs_client_stat_refresh(ino, &row);
+    if (rc != EFS_OK)
+        return setattr_gone_by_path(efs_rc_to_errno(rc), fi);
+    struct efs_metadata_barrier barrier = {0};
+    rc = efs_metadata_begin(&barrier, &row, 0);
+    if (rc == EFS_OK) {
+        efs_client_metadata_seq = barrier.id.seq;
+        rc = fuse_setattr_apply(ino, attr, to_set, fi);
+        efs_client_metadata_seq = 0;
+    } else
+        rc = efs_rc_to_errno(rc);
+    int end = efs_metadata_end(&barrier);
+    return rc ? rc : efs_rc_to_errno(end);
 }
 
 int dirbuf_add(fuse_req_t req, char *buf, size_t bufsize, size_t *used,
