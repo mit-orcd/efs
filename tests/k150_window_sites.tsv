@@ -1,7 +1,7 @@
 # file	matches	digest of the matching lines	treatment of the acknowledgement floor (K150); a changed line in a listed file changes the digest and needs its treatment re-read
 src/meta/session.c	16	d032b2710159	fence deletes whole windows (no seq); edge_window_key users (lease_guarded_edge, edge probe, collect) compare shard_floor; collect_* write the floor
 src/meta/append_plan.c	2	beb8ce114842	utimens: efs_txn_opid_busy first (answers BUSY only), then efs_meta_apply_opid_probe (STALE at the floor); the receipt record is prepared only after a miss and the resolve drops a covered one
-src/meta/txn.c	5	85acd7bd84b7	prepare keeps no floor check by design; fold_reduce drops a covered put and never aborts; opid_pend_without reads no window, it names the window of a record RESOLVE or DROP removes (K218)
+src/meta/txn.c	6	86f2779837a8	prepare keeps no floor check by design; a plain REDUCE on a window key is refused PROTO (the receipt record is prepared only by efs_txn_prepare_opid); fold_reduce drops a covered put and never aborts; opid_pend_without reads no window, it names the window of a record RESOLVE or DROP removes (K218)
 src/meta/lock.c	4	ea5f44e1534f	lock_complete: efs_session_floor_covers drops the receipt put and the verdict still returns; the probe helpers go through the floored probes
 src/meta/meta_apply/xattr.c	1	a285ff44855a	caller of efs_meta_apply_opid_probe: STALE at the floor
 src/meta/meta_apply/init.c	9	0111da26a8a6	opid_get/opid_probe answer STALE at the floor; opid_item records nothing for a covered seq
