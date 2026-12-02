@@ -228,9 +228,10 @@ assert 'if (rc == EFS_ERR_AGAIN && !sync && t_shape_capped)\n            meta_fl
 # gives up after no progress (source check; the mounted proof is tests/test_k190_unmount_hold.py).
 m = (root / 'src/client/efs_fuse/main.c').read_text()
 assert 'efs_client_drain_wait(&dw, data_left,' in m and 'usleep' not in m.split('efs_stop_phase("draining"')[1][:2500]
-assert 'efs_client_shutdown_unstored()' in m and 'UNMOUNT DATA LOSS: %llu files not stored' in m
+assert 'efs_client_shutdown_unstored()' in m and 'efs_wait_scope_enter(&scope, 0);' in m.split('efs_stop_phase("draining"')[1][:600]
+assert 'UNMOUNT DATA LOSS: %s (%s)' in m and 'efs_client_shutdown_meta_unstored()' in m and 'unmount_unclean(g_drain_gave_up)' not in m
 assert 'if (!inflight && !g_idirty_n && !g_client.meta_dirty && !failed) {' in s and 'efs_wait_cond(&w, &pub_cv,' in s.split('int efs_client_drain_wait')[1]
-assert 'g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&inflight);' in s
+assert 'g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&inflight);' in s and 'int left = g_idirty_n > 0 || g_client.meta_dirty;' in s
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)

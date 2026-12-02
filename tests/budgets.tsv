@@ -439,6 +439,7 @@ python3 tests/test_inode_writer_view_budget.py	30	1	fast suite, 30 s ceiling	tes
 python3 tests/test_readdir_reply_boundary.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,server/raft_host	Actual readdir RPC rejects over-counts, broken cursors and late replies
 python3 tests/test_report_frame_boundary.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Production REPORT rejects impossible wire counts before allocation/array walks
 python3 tests/test_pub_units.py	30	1	fast suite, 30 s ceiling	test	client/write	W77 client publication units: the production unit tracker and REPORT shaping (src/client/write.c) compiled
+python3 tests/test_k190_drain_wait.py	30	1	fast suite, 30 s ceiling	test	client/write	K190 piece C: the unmount drain wait (efs_client_drain_wait) against the real progress.c: one REPORT per wake after a failure, return at a slot release, BUSY at the budget
 python3 tests/test_report_units_fast.py	30	1	fast suite, 30 s ceiling	test	client/write	E2 no-unit REPORT skips allocation sorting and copy; synchronized writer creation, gates and NOMEM retained
 python3 tests/test_report_forward.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Exercise production REPORT forwarding with unequal delta chains
 python3 tests/test_report_zero_eof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.report	Execute the production REPORT size-selection block
