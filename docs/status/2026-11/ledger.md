@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 251 merge (documents)](ledger/20261202-013-wave-251.md): **merged into devel Dec 2, documents and one evidence driver only, no gate**
 - [Wave 249 merge](ledger/20261202-012-wave-249.md): **merged into devel Dec 2 (gate `76ca9e1a9`)**
 - [Wave 248 merge](ledger/20261202-011-wave-248.md): **merged into devel Dec 2 (gate `7f4481947`)**
 - [Wave 246 merge](ledger/20261202-010-wave-246.md): **merged into devel Dec 2 (gate `46dc8f61e`)**
