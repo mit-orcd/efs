@@ -37,6 +37,8 @@ static int runs, flushes;
 /* The unit gate as complete drives it (test_k171_unit_gate.py runs the real one). */
 struct unit_gate { int up; };
 static __thread struct unit_gate *t_unit_gate;
+static __thread __attribute__((unused)) uint32_t t_run_progress;
+static __thread __attribute__((unused)) int t_shape_capped;
 static uint32_t t_report_unsized;
 static int raises, drops_up, shaping[4], gate_up[4];
 static __attribute__((unused)) void unit_gate_raise(struct unit_gate *g,uint64_t i){assert(i==7&&!g->up);g->up=1;raises++;}
@@ -71,8 +73,9 @@ static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 5;}
 static __attribute__((unused)) int efs_client_put_cluster_full(void){return full_now;}
 static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){assert(mark==5);return full_since;}
 static __attribute__((unused)) int efs_client_session_fenced(void){return fenced;}
+static int no_progress;
 static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){
- (void)ino;(void)sync;assert(runs<4);
+ (void)ino;(void)sync;assert(runs<4);t_run_progress=!no_progress;
  seen_deadline[runs]=deadline;seen_end[runs]=end;
  seen_wait[runs]=applied;seen_since[runs]=applied?applied->since_ms:0;
  shaping[runs]=t_unit_gate!=0;gate_up[runs]=t_unit_gate&&t_unit_gate->up;
@@ -81,7 +84,7 @@ static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolve
 }
 ''' + extract('report_dirty_ino_complete') + r'''
 static void reset(uint64_t outer){
- memset(plan,0,sizeof(plan));runs=flushes=0;now=1000;deadline=outer;
+ no_progress=0;memset(plan,0,sizeof(plan));runs=flushes=0;now=1000;deadline=outer;
  flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;raises=drops_up=0;
 }
 #define HELD (struct run){EFS_ERR_AGAIN,0,20}
@@ -107,6 +110,12 @@ int main(void){
  assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_BUSY && runs==1 && now==9000 && deadline==0);
  reset(0);plan[0]=HELD;plan[1]=DONE;flush_takes=100;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && seen_deadline[1]==9000 && seen_end[1]==17000);
+ /* K190 piece C: a whole-mount REPORT with no deadline (the unmount drain) gets 8 s for each REPORT. */
+ reset(0);plan[0]=HELD;plan[1]=HELD;plan[2]=DONE;flush_takes=7000;
+ assert(report_dirty_ino_complete(0,1,1)==EFS_OK && runs==3 && seen_deadline[1]==16020 && seen_deadline[2]==23040);
+ /* K190 piece C (D64): a whole-mount round that applied nothing ends the attempt: no wait, no flush, no second REPORT. */
+ reset(0);plan[0]=HELD;plan[1]=DONE;no_progress=1;flush_takes=100;
+ assert(report_dirty_ino_complete(0,1,1)==EFS_ERR_BUSY && runs==1 && flushes==0);
  /* K38/K45: recovery of a PARTIAL receipt renews nothing, also after a held round. */
  reset(31000);plan[0]=HELD;plan[1]=PARTIAL(9000);plan[2]=DONE;flush_takes=11000;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && flushes==1);

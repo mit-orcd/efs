@@ -86,12 +86,12 @@ Look up any other key in [the diagnostics index](diagnostics.md). A statement is
 
 ## `efs-fuse`
 
-- Line: `efs-fuse: UNMOUNT DATA LOSS: flush still failing (data rc=%d, metadata rc=%d) after %lds; writes that were never reported are gone` (the prefix `efs-fuse:` is shared by many other lines; this one is the unmount drain failure).
-- Emitted by: `efs_fuse_destroy` in `src/client/efs_fuse/main.c` (component `client/efs_fuse.main`), the FUSE destroy callback, during unmount after `efs_wb_sync`, while draining the dirty set for up to 60 s.
-- Establishes: the drain loop gave up with `data rc` (from `efs_dcache_drain_pending`) or `metadata rc` (from `efs_client_note_meta_change`) not OK, neither being QUOTA, and the unmount is recorded unclean. The comment in `efs_fuse_destroy` says writes not reported by this point are gone once shutdown frees the table.
-- Does not establish: which files or how many bytes: the line names none. A QUOTA drain prints a different line (`ENOSPC` with `force-discard` lines naming the chunks), and a fenced session prints `mount session fenced`; this branch prints no `force-discard` lines.
-- Next check: look for `dcache-flush-fail` and `report-sync-fail` earlier in the same log for the failing stage; `data rc` and `metadata rc` on the line say which of the two drains failed.
-- Seen in: [K90](../status/k/K090.md).
+- Line: `efs-fuse: UNMOUNT DATA LOSS: %s (%s); writes that were never reported are gone`, the first `%s` a list of `N files not stored after the last REPORT`, `K chunks never put` and `metadata not published`, the second the drain's give-up (`no progress for 30 s: data rc=.. (K chunks not put), metadata rc=.. (M files not published)`) or `the shutdown REPORT failed` (the prefix `efs-fuse:` is shared by many other lines; this one is the unmount losing data).
+- Emitted by: `efs_fuse_destroy` in `src/client/efs_fuse/main.c` (component `client/efs_fuse.main`), the FUSE destroy callback, once, after `efs_client_shutdown()`, whose last whole-mount REPORT (`efs_client_stop_meta_flush`) is the final attempt.
+- Establishes: after the drain (a wait scope that gives up 30 s after the last record the store acknowledged) and that last REPORT, files are still dirty or in a REPORT's snapshot, metadata was not published, or chunks were never PUT; the unmount is recorded unclean, exit status 1 when the mount is stopped through `umount(2)` or `fusermount`. After `SIGTERM` the exit status is 15 whether or not data was lost; the line is the signal. `umount(2)` itself returns 0: the kernel unmounted before destroy ran. If the drain gave up and the last REPORT stored the rest, `efs-fuse: unmount: the drain gave up (...); the last REPORT stored what was left` is printed instead and the stop is clean.
+- Does not establish: which files; the line names none. A QUOTA drain prints a different line (`ENOSPC` with `force-discard` lines naming the chunks), and a fenced session prints `mount session fenced`.
+- Next check: look for `dcache-flush-fail` and `report-sync-fail` earlier in the same log for the failing stage; `data rc` and `metadata rc` in the give-up text say which of the two drains failed.
+- Seen in: [K90](../status/k/K090.md), [K230](../status/k/K230.md).
 
 ## `create-eio`
 
