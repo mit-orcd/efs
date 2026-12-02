@@ -4893,3 +4893,20 @@ The store was not silent: every fragment `PUT` was answered after 8 s, so upload
 
 ### Reproduce
 `python3 tests/test_k171_cap_removed.py stopped`; `python3 tests/test_write_gate_refusal.py`; `scripts/evidence/k171/parked_workers.py <tree> 192 100` on a head and on a devel tree. `make test`, TSan and ASan on `c2905c544` (`intel2`, 8 jobs): `make test` 1005 commands, FAIL 1 (1157 s): `test_u4_wait_queue.py` with the run's `TMPDIR` (PASS alone, default `TMPDIR`; the same as in section 54), NOTRUN 11 (RDMA and valgrind, host limits); TSan PASS (103 run, 0 failed, 777 s); ASan/UBSan PASS (117 run, 0 failed, 605 s). `SHA256SUMS` prefix is `76c5247d0446e8dd` (the sums file covers the `intel2` outputs too).
+
+## 56. Follow-ups on devel `fde2d658a` (Dec 1)
+
+**Verdict: PASS for what ran (Mac sliced harnesses, `xorinox` `stopped`); `make test` on `intel2` below. Not built: the mounted case that takes the prefix path.** Branch `claude/k171-followups`, source `868fe7044`.
+
+| Item | Change |
+|---|---|
+| 1. `EBUSY` at a client stop | `ll_write`, `ll_write_buf`, `ll_flush` reply `EIO` when `efs_stop_mutation_enter()` fails. `write()` and `close()` have no `EBUSY`; `ENOTCONN` is a socket error and not listed for a regular file. Nothing was cached at that point. |
+| 2. `O_SYNC`/`O_DSYNC` and D53 | `efs_fuse_sync_write_result` returns the count when the sync fails (and logs `sync-write ... rc`). Taking the bytes back is not possible: they overlap earlier unsynced writes and published chunks cannot be retracted. POSIX leaves the file's state unspecified after `EIO`, so neither answer is forbidden; D53 (an error leaves no later effect) forces the count. **Caveat: an `O_SYNC` return no longer proves durability when the sync failed;** the next `fsync()` or `close()` retries the publication and reports `EIO` if it still fails. Unit case: `test_write_budget.py` (failing sync returns 4096; an interrupted sync too). |
+| 3. U1 callback | `efs_fuse_write_store` is the ordinary write callback, selected by `main.c` only under `EFS_FAULT_U1_PATCH_REFUSE`: fault-test only; its multi-chunk failure can leave cached chunks, the production callback reports the prefix. Stated in its comment. |
+| 4. `stopped` test | Asserts the failing call's own time (`last`, not the loop), that one `fsync()` succeeded, that every returned write is on the second mount (pieces 0 to done-1 equal their markers) and that nothing of the failed call is; docstring corrected. |
+| 5. Clean-up | `append` parameter and its dead branches removed from both stores (`fuse_append_prepared` takes `O_APPEND` earlier); the stale bounce-the-rest comments removed; a short write is logged (`short write: the stored prefix is the count`). Harnesses `test_write_gate_refusal.py` (13 controls, no append leg), `test_k122_flush_direct.py`, `test_append_prepared.py`, `test_k170_open_flush.py` follow the new signatures. |
+| K191 comment (`append.c`) | The member's `append_release` takes back an applied tail reservation (row deleted, size not grown); a hole only when a higher reservation is open or something is published past it. Comment only. |
+
+**Measured** (`xorinox`, members `SIGSTOP`ped, 32 MiB cache, one run): `O_NONBLOCK` write `EAGAIN` 30.01 s; blocking write `EIO` 30.36 s; `fsync()` and `close()` 30.75 s; `O_APPEND` write 30.00 s; `close()` behind a drain 30.69 s; killed writer gone 57.16 s; 71 calls returned, the second mount reads 9,306,112 bytes, all returned pieces equal, none of the failed call. Log (text, outside Git): `/Users/mike/efs-artifacts/k171-change1-20261127/followups/` (`SHA256SUMS` sha256 `bac4f5d652ce9697`); the host tree is removed.
+
+**Not built:** a mounted case where a multi-chunk `pwrite()` stores its first pieces and a later enqueue is refused. It needs room to vanish between pieces on a running mount; the unit harness (cases 2, 6, 8, 12) is the test of the prefix return. Reproduce: `python3 tests/test_k171_cap_removed.py stopped`, `python3 tests/test_write_gate_refusal.py`, `python3 tests/test_write_budget.py`.
