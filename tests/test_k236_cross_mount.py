@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""D74 syscall ordering on mounts of one cluster, with descriptors held open."""
+import argparse
+from contextlib import ExitStack
+import errno
+import os
+import re
+import signal
+import subprocess
+import time
+from pathlib import Path
+import shutil
+import tempfile
+
+import k33_daemons as k
+
+CHUNK = 128 * 1024
+PART = 4096
+
+
+def opened(stack, path, flags):
+    fd = os.open(path, flags, 0o600)
+    stack.callback(os.close, fd)
+    return fd
+
+
+def overwrite(fd, contents, payload, offset):
+    count = os.pwrite(fd, payload, offset)
+    assert count == len(payload), f'short pwrite at {offset}: {count}'
+    contents[offset:offset + count] = payload
+
+
+def verify(fd, contents):
+    actual = os.pread(fd, len(contents) + 1, 0)
+    if actual != contents:
+        pos = next((i for i, (x, y) in enumerate(zip(actual, contents)) if x != y),
+                   min(len(actual), len(contents)))
+        raise AssertionError(f'first difference at {pos}, sizes {len(actual)}/{len(contents)}, '
+                             f'actual={actual[pos:pos+8]!r}, expected={contents[pos:pos+8]!r}')
+
+
+def ordered(a, b, name, first, second, disjoint=False):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        contents = bytearray(b'0' * (2 * CHUNK))
+        overwrite(owner, contents, bytes(contents), 0)
+        os.fsync(owner)
+        peer = opened(stack, b / name, os.O_RDWR)
+        overwrite(owner, contents, b'A' * first, 0 if first == CHUNK else 2048)
+        offset = 0 if second == CHUNK else 4096
+        if disjoint:
+            offset = CHUNK
+        overwrite(peer, contents, b'B' * second, offset)
+        os.fsync(peer)
+        os.fsync(owner)
+        verify(peer, contents)
+        verify(owner, contents)
+
+
+def existing_readers(a, b, c, name):
+    path = a / name
+    path.write_bytes(b'0' * PART)
+    with ExitStack() as stack:
+        readers = [opened(stack, root / name, os.O_RDONLY) for root in (a, b)]
+        for reader in readers:
+            verify(reader, b'0' * PART)
+        writer = opened(stack, c / name, os.O_RDWR)
+        contents = bytearray(b'0' * PART)
+        overwrite(writer, contents, b'X' * (2 * PART), 0)
+        for reader in readers:
+            verify(reader, contents)
+            assert os.fstat(reader).st_size == len(contents)
+
+
+def before_open(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        contents = bytearray()
+        overwrite(owner, contents, b'V' * PART, 0)
+        peer = opened(stack, b / name, os.O_RDWR)
+        verify(peer, contents)
+        overwrite(peer, contents, b'W' * PART, 0)
+        verify(owner, contents)
+
+
+def append_order(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_APPEND)
+        peer = opened(stack, b / name, os.O_RDWR)
+        assert os.write(owner, b'A' * CHUNK) == CHUNK
+        assert os.write(owner, b'B' * PART) == PART
+        contents = bytearray(b'A' * CHUNK + b'B' * PART)
+        overwrite(peer, contents, b'E' * PART, CHUNK)
+        os.fsync(peer)
+        os.fsync(owner)
+        verify(owner, contents)
+        verify(peer, contents)
+
+
+def sparse(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        os.ftruncate(owner, 3 * CHUNK)
+        os.fsync(owner)
+        peer = opened(stack, b / name, os.O_RDONLY)
+        assert os.lseek(peer, 0, os.SEEK_HOLE) == 0
+        assert os.pwrite(owner, b'X' * CHUNK, CHUNK) == CHUNK
+        assert os.lseek(peer, 0, os.SEEK_DATA) == CHUNK
+        assert os.lseek(peer, CHUNK, os.SEEK_HOLE) == 2 * CHUNK
+        os.ftruncate(owner, CHUNK)
+        assert os.pread(peer, PART, CHUNK) == b''
+        try:
+            os.lseek(peer, 0, os.SEEK_DATA)
+        except OSError as exc:
+            assert exc.errno == errno.ENXIO, exc
+        else:
+            raise AssertionError('truncated extent remained visible via SEEK_DATA')
+
+
+def metadata(a, b, name, truncate):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(owner, b'T' * PART, CHUNK) == PART
+        if not truncate:
+            assert os.stat(b / name).st_size == CHUNK + PART
+            return
+        os.truncate(b / name, 0)
+        os.fsync(owner)
+        assert os.fstat(owner).st_size == 0
+        verify(owner, b'')
+
+
+def exercise(a, b, c):
+    cases = []
+    for direction, (first, second) in enumerate(((a, b), (b, a))):
+        for left, right in ((PART, PART), (PART, CHUNK), (CHUNK, PART), (CHUNK, CHUNK)):
+            name = f'order-{direction}-{left}-{right}'
+            cases.append((name, ordered, (first, second, name, left, right)))
+        name = f'disjoint-{direction}'
+        cases.append((name, ordered, (first, second, name, PART, PART, True)))
+        name = f'before-open-{direction}'
+        cases.append((name, before_open, (first, second, name)))
+    cases.extend([('readers', existing_readers, (a, b, c, 'readers')),
+                  ('append', append_order, (a, b, 'append')),
+                  ('upgrade', existing_readers, (a, b, a, 'upgrade')),
+                  ('stat', metadata, (a, b, 'stat', False)),
+                  ('truncate', metadata, (a, b, 'truncate', True)),
+                  ('sparse', sparse, (a, b, 'sparse'))])
+    failures = []
+    for name, fn, args in cases:
+        try:
+            fn(*args)
+        except (AssertionError, OSError) as error:
+            failures.append(name)
+            print(f'FAIL {name} {error!r}', flush=True)
+        else:
+            print(f'PASS {name}', flush=True)
+    if failures:
+        raise AssertionError(', '.join(failures))
+
+
+def recovery(cluster, a, b):
+    """Production no-progress waits. SIGSTOP is reversible; SIGKILL plus wait proves death."""
+    path = 'recovery'
+    stable = b'S' * PART
+    with ExitStack() as stack:
+        a_fd = opened(stack, a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.write(a_fd, stable) == PART
+        os.fsync(a_fd)
+        assert os.pwrite(a_fd, b'P' * PART, 0) == PART
+        match = re.search(r'session uuid=([0-9a-f]{32})', a.text())
+        assert match, 'missing mount session identity'
+        constants = (k.root / 'include/efs/common.h').read_text()
+        budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
+
+        def refused(label):
+            start = time.monotonic()
+            try:
+                fd = os.open(b.path / path, os.O_RDWR)
+            except OSError as exc:
+                assert exc.errno == errno.EIO, (label, exc)
+            else:
+                os.close(fd)
+                raise AssertionError(f'{label}: foreign open admitted without surrender or recovery')
+            elapsed = time.monotonic() - start
+            print(f'{label} refused in {elapsed:.3f}s', flush=True)
+            assert budget * 0.9 <= elapsed < budget * 2, (label, elapsed)
+
+        a.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
+            assert pid == a.p.pid and os.WIFSTOPPED(status)
+            refused('paused')
+        finally:
+            a.p.send_signal(signal.SIGCONT)
+        verify(a_fd, b'P' * PART)
+        # A may have answered a pending recall after resuming. Use a new inode
+        # so the crash is exercised on an undisputed sole-writer delegation.
+        path = 'crash'
+        crash_fd = opened(stack, a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.write(crash_fd, stable) == PART
+        os.fsync(crash_fd)
+        a.closing = True
+        a.p.kill()
+        assert a.p.wait() == -signal.SIGKILL
+        refused('terminated before fence')
+        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'fence', match[1]],
+                       env=cluster.env, check=True, timeout=120)
+        peer = opened(stack, b.path / path, os.O_RDWR)
+        verify(peer, stable)
+        assert os.pwrite(peer, b'B' * PART, 0) == PART
+        os.fsync(peer)
+        verify(peer, b'B' * PART)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--members', type=int, choices=(3, 6), default=3)
+    parser.add_argument('--recovery', action='store_true', help='exercise two real no-progress waits and operator recovery')
+    args = parser.parse_args()
+    count = args.members
+    if not k.fuse_ok():
+        print('NOTRUN: needs /dev/fuse, fusermount3 and efs-fuse')
+        return 77
+    work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
+    nodes = list(range(1, count + 1))
+    env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
+    cluster = k.Cluster(work, 'cluster', nodes, env)
+    try:
+        for node in nodes:
+            cluster.start(node, join=None if node == 1 else 1)
+        cluster.wait_members(nodes, count)
+        if count == 6:
+            cluster.wait_voters([1, 2, 3], lambda i, v: v[0] == (1, 7))
+            cluster.wait_voters([2, 3, 4], lambda i, v: v[2] == (1, 14))
+        mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
+        if args.recovery:
+            recovery(cluster, mounts[0], mounts[1])
+        else:
+            exercise(*(mount.path for mount in mounts))
+    finally:
+        cluster.stop_all()
+        print(f'run directory {work}', flush=True)
+    shutil.rmtree(work)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
