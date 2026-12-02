@@ -1,7 +1,7 @@
 # K226 piece 2: a record-lock release that no member answered is sent again
 
-Date: Dec 1 2026. Row: [K226](../k/K226.md), second piece. Branch `claude/k226-piece2` from devel `05aab9b0c` (devel merged,
-see the hand-over note for the head). First piece: [k226-record-lock-release-20261201.md](k226-record-lock-release-20261201.md).
+Date: Dec 1 2026. Row: [K226](../k/K226.md), second piece. Branch `claude/k226-piece2`, stacked on `claude/k228-setlkw-open`, which is stacked on `claude/k227-partial-unlock`
+(see the hand-over note for the heads). First piece: [k226-record-lock-release-20261201.md](k226-record-lock-release-20261201.md).
 Release gate: the mounted case below, PASS on the change, FAIL on devel (1 of 1).
 
 **Verdict: PASS. `close()` (or the exit or kill of a process) with every member down still returns after the release's own
@@ -42,6 +42,26 @@ that (`rc=-14`, the lock stayed) until the owed release was sent with `efs_clien
 Review list of the coordinator: item 1 (busy/asked race) by the row numbers; 2 (rows kept when the release fails) and 3
 (ordering against a later grant) by the owed list and `plock_owed_settle`; 4 (edge stripe) as above, K228 does not need
 it; 5 (`held[EFS_LOCK_CAP]`) by the owed rule. K171's notes (`k226-piece2-review-notes.md`) were the starting list.
+
+## Found in the K227 and K228 reviews (Dec 1), done here
+
+- **A failed call must change nothing (K227 review a).** `plock_grant` made the member's grant and then checked the
+  mount's rows for a conflict; on one, or when `calloc` failed, it undid the grant with `F_UNLCK` of the request's range,
+  which with K227's cut also frees the bytes of the owner's older lock there (A holds write 0-99, asks write 10-19, the
+  call fails: bytes 10-19 free for B). The row is now allocated before the member is asked (no `ENOMEM` after a grant),
+  and the post-grant conflict check is gone: the member's record is the lock, and a row of another owner still in the
+  table at that point belongs to an unlock the member has applied and this mount has not yet noted. Unit case
+  (`before_grant` puts such a row in): red on the old code (the older lock lost its bytes), green now.
+- **A failed `F_UNLCK` keeps the mount's rows (K227 review b).** `efs_fuse_setlk_ino` dropped the rows whatever the
+  member answered; the release at `close()` then missed those bytes until the last close. Rows are dropped only on
+  success; unit case (an unlock that fails, the lock still held at `close()`, released there).
+- **An unknown cancel outcome (K228 review b).** `fcntl(F_SETLKW)` can return `EIO` while its ledger is still open at the
+  member and later resolves to a grant the mount never recorded. The owner's mark was set when it asked, so the release at
+  its next `close()` (and the owed release when that fails) removes the lock; until then the lock is held for a
+  process that has been told `EIO`. Not shortened here.
+- **Daemon death or lazy unmount (K228 review c).** No interrupt is sent; the member keeps the waiter, and a lock granted to
+  it, until the session is fenced (`EFS_SESSION_CLEANUP_BUDGET_MS` is the cleanup budget, 20 s; how long a silent mount
+  takes to be fenced is not measured here). The owed list is lost with the mount.
 
 ## Results
 

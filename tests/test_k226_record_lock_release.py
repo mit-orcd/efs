@@ -79,6 +79,21 @@ static int overlap(uint64_t a,uint64_t b,uint64_t c,uint64_t d){return a<d && c<
 static unsigned held(efs_ino_t ino,uint64_t owner){unsigned n=0;pthread_mutex_lock(&srv);
  for(int i=0;i<NREC;i++)n+=rec[i].used && rec[i].ino==ino && rec[i].owner==(g_client.flock_token^owner);
  pthread_mutex_unlock(&srv);return n;}
+/* K227: the member cuts the range out of each record of the owner it overlaps; the parts outside stay. srv held. */
+static void cut(efs_ino_t ino,uint64_t owner,uint64_t start,uint64_t end){
+ for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner && overlap(start,end,rec[i].start,rec[i].end)){
+  uint64_t rs=rec[i].start,re=rec[i].end;int ex=rec[i].ex;rec[i].used=0;
+  for(int part=0;part<2;part++){
+   uint64_t ps=part?end:rs,pe=part?re:start;if(part?end>=re:rs>=start)continue;
+   for(int j=0;j<NREC;j++)if(!rec[j].used){rec[j]=(struct rec_s){.used=1,.ino=ino,.owner=owner,.start=ps,.end=pe,.ex=ex};break;}}}}
+/* The bytes [s,e) are all covered by the owner's records. */
+static int covered(efs_ino_t ino,uint64_t owner,uint64_t s,uint64_t e){
+ pthread_mutex_lock(&srv);int ok=1;
+ for(uint64_t b=s;b<e && ok;b++){int in=0;
+  for(int i=0;i<NREC;i++)in|=rec[i].used && rec[i].ino==ino && rec[i].owner==(g_client.flock_token^owner) && rec[i].start<=b && b<rec[i].end;
+  ok=in;}
+ pthread_mutex_unlock(&srv);return ok;}
+static void (*before_grant)(void);       /* runs once, before the next grant is applied (outside the lock) */
 static int srv_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t start,uint64_t end,
                     struct efs_msg_inode_reply *out)
 {
@@ -90,17 +105,13 @@ static int srv_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,
   for(int i=0;i<NREC;i++)if(flight[i].used && flight[i].ino==ino && flight[i].owner==owner &&
      overlap(start,end,flight[i].start,flight[i].end)){pthread_mutex_unlock(&srv);return EFS_ERR_BUSY;}
   if(fail_count){fail_count--;int rc=fail_rc;pthread_mutex_unlock(&srv);return rc;}
-  /* K227: the member cuts the range out of each record it overlaps; the parts outside stay */
-  for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner && overlap(start,end,rec[i].start,rec[i].end)){
-    uint64_t rs=rec[i].start,re=rec[i].end;int ex=rec[i].ex;rec[i].used=0;
-    for(int part=0;part<2;part++){
-      uint64_t ps=part?end:rs,pe=part?re:start;if(part?end>=re:rs>=start)continue;
-      for(int j=0;j<NREC;j++)if(!rec[j].used){rec[j]=(struct rec_s){.used=1,.ino=ino,.owner=owner,.start=ps,.end=pe,.ex=ex};break;}}}
+  cut(ino,owner,start,end);
   pthread_cond_broadcast(&srv_cv);pthread_mutex_unlock(&srv);
   if(after_release){void (*h)(void)=after_release;after_release=NULL;h();}
   if(after_part && (start || end!=UINT64_MAX)){void (*h)(void)=after_part;after_part=NULL;h();}
   return EFS_OK;
  }
+ if(before_grant){void (*h)(void)=before_grant;before_grant=NULL;pthread_mutex_unlock(&srv);h();pthread_mutex_lock(&srv);}
  if(gate_on){__atomic_store_n(&gate_entered,1,__ATOMIC_RELEASE);pthread_cond_broadcast(&srv_cv);while(gate_on)pthread_cond_wait(&srv_cv,&srv);}
  int ex_lock=!!(op&EFS_FLOCK_EX),slot=-1;
  if(op&EFS_FLOCK_WAIT)for(int i=0;i<NREC;i++)if(!flight[i].used){slot=i;flight[i].used=1;flight[i].ino=ino;
@@ -113,8 +124,7 @@ static int srv_call(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,
   if(slot<0){pthread_mutex_unlock(&srv);return EFS_ERR_AGAIN;}
   pthread_cond_wait(&srv_cv,&srv);
  }
- for(int i=0;i<NREC;i++)if(rec[i].used && rec[i].ino==ino && rec[i].owner==owner &&
-    overlap(start,end,rec[i].start,rec[i].end))rec[i].used=0;
+ cut(ino,owner,start,end);
  for(int i=0;;i++){assert(i<NREC);if(!rec[i].used){rec[i].used=1;rec[i].ino=ino;rec[i].owner=owner;rec[i].start=start;
    rec[i].end=end;rec[i].ex=ex_lock;break;}}
  if(slot>=0)flight[slot].used=0;
@@ -168,6 +178,12 @@ static void reset(void){memset(rec,0,sizeof(rec));releases=whole_releases=waits=
 struct waiter {efs_ino_t ino;uint64_t owner;off_t start,len;int rc,done;};
 static void *wait_run(void *p){struct waiter *w=p;w->rc=setlk(w->ino,w->owner,F_WRLCK,w->start,w->len,1);
  __atomic_store_n(&w->done,1,__ATOMIC_RELEASE);return NULL;}
+static struct efs_plock *stale;
+static void stale_row(void){struct efs_plock *n=calloc(1,sizeof(*n));pthread_mutex_lock(&g_plock_mu);
+ n->ino=4097;n->owner=B;n->start=10;n->end=20;n->type=F_WRLCK;n->next=g_plocks;g_plocks=n;stale=n;pthread_mutex_unlock(&g_plock_mu);}
+static void remove_stale_row(void){pthread_mutex_lock(&g_plock_mu);
+ for(struct efs_plock **pp=&g_plocks;*pp;pp=&(*pp)->next)if(*pp==stale){*pp=stale->next;free(stale);break;}
+ stale=NULL;pthread_mutex_unlock(&g_plock_mu);}
 static void settle(void){struct timespec t={0,20000000};nanosleep(&t,NULL);}
 static struct waiter *parked;
 static struct waiter *late;static pthread_t late_t;
@@ -275,6 +291,16 @@ int main(void){
   flush_of(f,A);assert(held(f,A)>=1 && efs_client_ino_has_plock(f) && "ranges past the array were forgotten");
   foreign_end();finish(&w,t);}
  assert(efs_fuse_plock_owed_pass()==EFS_OK);flush_of(f,A);assert(held(f,A)==0);
+
+ /* A failed call changes nothing: the member granted a request, and a row of another owner that is not yet dropped (its
+  * unlock was applied, this mount has not noted it) does not undo the grant, which would free A's older bytes. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));before_grant=stale_row;
+ assert(setlk(f,A,F_WRLCK,10,10,0)==0 && covered(f,A,0,100) && "the older lock lost bytes to a rollback");
+ remove_stale_row();flush_of(f,A);assert(held(f,A)==0);
+ /* A failed F_UNLCK leaves the mount's rows: close() names them. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;fail_count=1;assert(setlk(f,A,F_UNLCK,10,10,0)==-EIO);
+ assert(efs_client_ino_has_plock(f) && setlk(f,B,F_WRLCK,0,5,0)==-EAGAIN);
+ flush_of(f,A);assert(held(f,A)==0 && !efs_client_ino_has_plock(f));
  /* The release carries a deadline of its own and gives the caller's back. */
  reset();assert(!setlk(f,A,F_WRLCK,0,0,0));flush_of(f,A);
  assert(deadline_seen==stats_now_ms()+EFS_IO_TIMEOUT_MS && efs_client_rpc_deadline_ms()==0);

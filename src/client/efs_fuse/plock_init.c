@@ -269,15 +269,22 @@ static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
     /* F_SETLKW must block in the daemon. Returning EAGAIN here made the
      * kernel fail the syscall at once (fcntl_byte_range_lock: the waiter
      * never acquired after unlock). A non-blocking lock still fails fast. */
+    /* The row is made before the member is asked: a failure after its grant would have to be undone, and the only undo
+     * is an unlock of the range, which also removes the owner's older lock there. */
+    struct efs_plock *n = calloc(1, sizeof(*n));
+    if (!n)
+        return -ENOMEM;
     for (;;) {
         pthread_mutex_lock(&g_plock_mu);
         while (plock_find_conflict(inum, start, end, lock->l_type, owner)) {
             if (!sleep) {
                 pthread_mutex_unlock(&g_plock_mu);
+                free(n);
                 return -EAGAIN;
             }
             if (in && efs_open_intr_fired(in)) {
                 pthread_mutex_unlock(&g_plock_mu);
+                free(n);
                 return -EINTR;
             }
             pthread_cond_wait(&g_plock_cv, &g_plock_mu);
@@ -290,37 +297,26 @@ static int plock_grant(efs_ino_t inum, struct fuse_file_info *fi,
         rc = efs_open_lock_call(g_client.export_id, inum, op,
                                         plock_rpc_owner(fi), rs, re, NULL);
         if (rc == EFS_ERR_BUSY || rc == EFS_ERR_AGAIN) {
-            if (!sleep)
+            if (!sleep) {
+                free(n);
                 return -EAGAIN;
-            if (in && efs_open_intr_fired(in))
+            }
+            if (in && efs_open_intr_fired(in)) {
+                free(n);
                 return -EINTR; /* the request ended unsent or cancelled at its member: it took no effect */
-            if(efs_client_rpc_past_deadline())return efs_rc_to_errno(EFS_ERR_NET);
+            }
+            if(efs_client_rpc_past_deadline()){free(n);return efs_rc_to_errno(EFS_ERR_NET);}
             usleep(2000);
             continue;
         }
-        if (rc != EFS_OK)
+        if (rc != EFS_OK) {
+            free(n);
             return efs_rc_to_errno(rc);
+        }
 
+        /* The member granted it: its record is the lock. A row of another owner that is still here belongs to an
+         * unlock the member has applied and this mount has not yet noted. */
         pthread_mutex_lock(&g_plock_mu);
-        if (plock_find_conflict(inum, start, end, lock->l_type, owner)) {
-            pthread_mutex_unlock(&g_plock_mu);
-            (void)efs_open_lock_call(g_client.export_id, inum,
-                                             EFS_FLOCK_UN | EFS_FLOCK_FCNTL,
-                                             plock_rpc_owner(fi), rs, re,
-                                             NULL);
-            if (!sleep)
-                return -EAGAIN;
-            continue;
-        }
-        struct efs_plock *n = calloc(1, sizeof(*n));
-        if (!n) {
-            pthread_mutex_unlock(&g_plock_mu);
-            (void)efs_open_lock_call(g_client.export_id, inum,
-                                             EFS_FLOCK_UN | EFS_FLOCK_FCNTL,
-                                             plock_rpc_owner(fi), rs, re,
-                                             NULL);
-            return -ENOMEM;
-        }
         plock_rows_drop(inum, owner, start, end); /* the request replaces the owner's rows over its range */
         n->ino = inum;
         n->owner = owner;
@@ -360,7 +356,8 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
         rc = efs_open_lock_call(g_client.export_id, inum, op,
                                         plock_rpc_owner(fi), rs, re, NULL);
         pthread_mutex_lock(&g_plock_mu);
-        plock_rows_drop(inum, owner, start, end);
+        if (rc == EFS_OK) /* a failed unlock may not have been applied: the rows stay, and the release at close() names them */
+            plock_rows_drop(inum, owner, start, end);
         if (rc == EFS_OK && !rs && re == ~(uint64_t)0)
             plock_mark_drop(inum, owner, asked);
         /* Blocking setlk waits on this cond instead of returning EAGAIN.
