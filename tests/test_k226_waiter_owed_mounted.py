@@ -160,14 +160,14 @@ def main():
             assert got == 'got', f'the lock of the ended process stayed held ({got})'
             print(f'K226 waiter and owed release: PASS (free {time.monotonic() - began:.1f} s after P was killed)')
         finally:
-            c.stop_all()
-            for q in procs:
+            for q in procs:  # first: a process that still holds a file keeps its mount busy and the unmount waits
                 if q.poll() is None:
                     q.kill()
                     try:
                         q.wait(timeout=60)
                     except Exception:
                         pass
+            c.stop_all()
 
 
 if __name__ == '__main__':
