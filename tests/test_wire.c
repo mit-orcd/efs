@@ -197,6 +197,19 @@ static void test_raft_codec(void)
               b.last_log_index == a.last_log_index &&
               b.last_log_term == a.last_log_term && b.nentries == 0,
           "vote fields");
+    a.type = EFS_RAFT_MSG_AE_REP;
+    a.success = 1;
+    a.starved = 1;
+    CHECK(efs_wire_raft_encode(&a, buf, sizeof(buf), &len) == EFS_OK &&
+              efs_wire_raft_decode(buf, len, &b, cmd_out, sizeof(cmd_out)) == EFS_OK &&
+              b.success && b.starved && !b.busy,
+          "K106 starved bit round-trips");
+    a.starved = 0;
+    CHECK(efs_wire_raft_encode(&a, buf, sizeof(buf), &len) == EFS_OK &&
+              efs_wire_raft_decode(buf, len, &b, cmd_out, sizeof(cmd_out)) == EFS_OK && !b.starved,
+          "K106 starved bit clear");
+    a.type = EFS_RAFT_MSG_VOTE_REQ;
+    a.success = 0;
 
     a.type = EFS_RAFT_MSG_TIMEOUT_NOW;
     a.prev_index = 0xf;
