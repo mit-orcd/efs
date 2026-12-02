@@ -1275,3 +1275,73 @@ EFS_SAN_ONLY="$C identified_resolve report_resolve wire" bash tests/sanitizer_ch
 
 Captures (outside Git): `~/efs-artifacts/k211-wire-20261201/` on the coordinating Mac (host logs, summaries, the scripts as
 run); `SHA256SUMS` sha256 `a68aecb81dad065af9b4d69ebddecb356ee534b27d1085e6041883465cb2d248`.
+
+## Option A, piece 2: the writer's turn and the park (December 1)
+
+**Verdict: the target defect is gone in the measured shapes (PASS for `past` and `below`, N = 1, 4, 16); the rate rule of the
+brief is NOT met for the appender (FAIL as written), see Rates.** Tested commit `f7fe56b1e` (branch `claude/k211-piece2`: devel
+`fde2d658a` plus the turn, the park, the redirect and the bar retirer). Not merged. Binaries (first 16 of sha256, fcstor005,
+head before the two test-only commits): `efsd` `7108cabcfdb7309c`, `efs-fuse` `1b97d788a083c47a`, `efs-mgmt` `a791a94c21d6974c`.
+
+What it does, by the POSIX call:
+- **`fsync()` of a writer (A) on a file another mount appends to (B).** The server that takes A's REPORT (T: the leader of both
+  metadata groups, else the lowest member voting in both) takes a *turn* on the inode for the length of A's publication unit.
+  It first waits, at most `HOST_APPLY_WAIT_CAP_US` (2 s, existing), for the file's open reservations to close; then retires
+  the append bar the last REPORT of B left behind (retirer (c); the bar was what refused A's PREPARE with BUSY, `publish.c:385`,
+  278 of 278 refusals in the traced run), then runs the unit as before. Nothing is replicated; no errno is new.
+- **`write()` on an `O_APPEND` descriptor (B).** A reservation or probe that arrives at T while a turn stands on its file parks
+  on the turn's release (a timed condition wait, never a poll), at most `min(2 s, remaining_ms - 1000 ms)`, then is admitted as
+  before. Fairness yields: no errno. Exempt (admitted at once): an abandon, a server connection, `remaining_ms <= 1000` (a
+  forwarded reservation stamps 0 on purpose: `host_fwd_append` is never parked), a session that holds its own OPEN rows (its
+  REPORT is what the turn waits for), a full table (64 turns) or a full park room (256).
+- **Routing.** A member that hosts the inode group but is not T redirects the first send (NOT_PRIMARY, hint T). A request that
+  followed a hint (`EFS_APPEND_F_HINTED`), a daemon connection, an abandon, or a T believed down is admitted where it is.
+- `remaining_ms` only *shortens* a park. After K171 step 3 it means "until the no-progress end", not a write deadline: values
+  30000, 600000 and `UINT32_MAX` all cap at 2 s (unit case). The server bit switches parking and redirect off for its
+  connection and grants nothing.
+
+**Parked server threads, in numbers.** One handler thread per parked request. A mount holds at most one reservation per file
+at a time, so 16 mounts appending to one file park at most 16 threads on that file; the global room is 256 of
+`EFS_SERVER_MAX_CONNS` 4096. The 17th request on the same file also parks (bounded by 2 s and by the turn's end). A request
+that finds 256 parked, or 64 turns standing, is admitted at once, never refused.
+
+**What the first build got wrong (found by measurement).** With the turn and park alone, 0 of 420 turn-begins ever parked a
+request (the appender's reservation was exempt: its own session held open rows), and the writer's `fsync()` was still 8 to 17 s:
+every unit was refused by the append bar. The park is a fairness device for the window after the bar is clear; the bar
+retirement is what ends the stuck state.
+
+**Rates (fcstor005, split leaders `K204_LEADERS=1,3`, 3 runs a cell, 60 s, dev = devel `8b6744d0a`, fix = pre-merge head
+`284b8452e`; means of `B write()` and `A pwrite()` counts, longest A `fsync()`):**
+
+| shape, N | devel B / A / A fsync | fix B / A / A fsync | B ratio |
+|---|---|---|---|
+| past 1 | 4178 / 197 / 8.0 s | 2226 / 827 / 1.6 s | 0.53 |
+| past 4 | 5356 / 323 / 13.0 s | 3945 / 909 / 0.8 s | 0.74 |
+| past 16 | 6971 / 523 / 5.7 s | 5979 / 997 / 0.2 s | 0.86 |
+| below 1 | 1846 / 797 / 2.4 s | 1372 / 1144 / 0.8 s | 0.74 |
+| below 4 | 3407 / 760 / 0.8 s | 2820 / 1021 / 0.9 s | 0.83 |
+| below 16 | 4736 / 728 / 0.9 s | 4603 / 752 / 1.0 s | 0.97 |
+
+Every cell: 0 bad files, exit 0. On the merged head `f7fe56b1e`'s build, one run each: past 4 B 4036 / A 984, A fsync 0.43 s;
+past 16 B 6000 / A 968, 1.57 s; below 4 B 3004 / A 960, 0.27 s; below 16 B 4784 / A 784, 0.60 s. **Reading:** the writer
+completes 1.2 to 4.2 times as many `pwrite()`+`fsync()` units; the appender completes fewer 4 KiB `write()`s in the same 60 s
+(0.53 to 0.97 of devel) because the writer no longer loses its turns. Appender N=4 and N=16 against devel's own N=1: past
+3945 and 5979 against 4178 (0.94 at N=4, above at N=16), below 2820 and 4603 against 1846 (above). The rule "no writer below
+0.97 of devel" is therefore **not met** for the appender in the competing shapes; whether that trade is acceptable is the
+lead's call. Not measured: the appender with no competing writer (the harness has no such shape), 20 runs a cell, the longest
+appender `write()` beyond the 0.11 to 0.19 s the table runs show (all cells under 0.2 s).
+
+**Checks.** Unit `test_k211_turn.py` (about 6 s; 19 source mutants killed; also under TSan and ASan/UBSan flags, the harness is
+single-threaded so TSan adds little); `test_k168_hint_writers` (sink count 235), `test_append_prepare_batch` and
+`test_k32_entry_count` updated for the new call site. `make test` (netns route, `5bab1a69f`): 776 commands, 16 FAIL of which
+2 were my breakages (fixed in `f7fe56b1e`, re-run PASS), 6 passed on rerun on the host network, 8 RDMA tests need hardware
+(NOTRUN-class here); the `f7fe56b1e` tree was not run as a whole again. `k211_append_beside` PASS. **Not run:** the full
+`make test` of the final head, the sanitizer lists, a mounted test of the park itself (no case in which a request is observed
+parked: the traces show 0 parks with `own=0`; the park is unit-tested only), RDMA, the old-wording 20-run acceptance, the
+"member 3 leads the inode group and not both" split, piece 3.
+
+Reproduce: tree of `f7fe56b1e` (and devel `8b6744d0a` for the baseline) on a Linux host with FUSE, `make -j16 test-bins
+tests/faults/efsd efsd efs-fuse efs-mgmt libefs.a`, then [`scripts/evidence/k211/rate.sh`](../../../scripts/evidence/k211/rate.sh) (the tree of the commit as `src`, devel as `dev`,
+both built, in one run directory) runs `K204_LEADERS=1,3 K211_B_WRITES=N python3 scripts/evidence/k190/append_beside.py 60 SHAPE` for SHAPE past and below, N 1, 4, 16, the two trees alternating. Captures (outside Git): `~/efs-artifacts/k211-piece2-20261201/` on the coordinating Mac, `SHA256SUMS`
+sha256 `fd1f52d470304a9ed8da9e935f38a92144ce5e1ec34a3cc51547b72ecef4c71d`. The host tree was removed; no process, mount or
+listener of mine is left.
