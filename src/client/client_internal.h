@@ -64,6 +64,7 @@ int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope *
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
 void efs_buf_pressure_unlock(struct efs_qlock *stripe);
 void efs_buf_pressure_progress(void);
+void efs_buf_pressure_renew(void); /* a body's first PUT was acknowledged, or its room came back */
 /* In a wait scope: has the wait below ended? Asked without sleeping, between the drains a write() runs. */
 int efs_buf_pressure_overdue(void);
 /* Sleep until this waiter's notification. EFS_ERR_BUSY: at end_ms (0 none) or

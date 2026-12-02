@@ -24,7 +24,7 @@ static void fuse_loop_cfg_set_clone_fd(struct fuse_loop_config *c,unsigned n) {c
 int main(void) {
     struct fuse_cmdline_opts o={0};
     struct fuse_loop_config *c=efs_fuse_worker_config(&o);
-    assert(c&&c->max==32&&c->idle==8&&!c->clone);free(c);
+    assert(c&&c->max==128&&c->idle==8&&!c->clone);free(c);
     o=(struct fuse_cmdline_opts){4,64,1};c=efs_fuse_worker_config(&o);
     assert(c&&c->max==4&&c->idle==4&&c->clone);free(c);
     o=(struct fuse_cmdline_opts){128,16,0};c=efs_fuse_worker_config(&o);
