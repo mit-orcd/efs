@@ -39,7 +39,7 @@ AUDITED = frozenset([
     'raft|tests/test_raft',
 ] + [f'put_window_callers_{case}|tests/test_put_window_callers.py {case}'
      for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired')])
-EXPECTED = {'asan': 119, 'tsan': 103}
+EXPECTED = {'asan': 119, 'tsan': 104}
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 NOTRUN = re.compile(rb'^(?:[^:\r\n]+: )?NOTRUN(?=[: \t(]|$)')
 OPTIONAL_LEAK_PROBE = (b'NOTRUN: independent ASan/LSan runtime probe: host refuses '
