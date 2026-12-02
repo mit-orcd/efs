@@ -1585,7 +1585,11 @@ tests/faults/mapttl-client: tests/faults/mapttl_ops.o $(filter-out src/client/op
 tests/faults/fullwait_write.o: src/client/write.c $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -Isrc/client -c -o $@ $<
-tests/faults/fullwait-client: tests/faults/fullwait_write.o $(filter-out src/client/write.o,$(CLIENT_OBJS)) $(LIB)
+# The metadata-read hold spans write.c and the second shared-view check.
+tests/faults/fullwait_delegation.o: src/client/efs_fuse/delegation.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
+tests/faults/fullwait-client: tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o $(filter-out src/client/write.o src/client/efs_fuse/delegation.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)

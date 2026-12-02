@@ -12,7 +12,6 @@ code=r'''
 #include "efs/protocol.h"
 #include "efs/meta_apply.h"
 #include "efs/meta_cmd.h"
-#include "efs/delegation.h"
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
