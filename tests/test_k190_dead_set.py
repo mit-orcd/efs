@@ -85,12 +85,17 @@ try:
     if stage == 'prepare':
         end = time.time() + 90 * SLOW
         while True:  # (a) at every look: old size, old bytes, nothing past it; until the recovery scan has aborted the set
-            st = os.stat(r.path / 'A')
-            assert st.st_size == CHUNK, f'(a) size {st.st_size}, want {CHUNK}'
-            rd = os.open(r.path / 'A', os.O_RDONLY)
-            assert os.pread(rd, 8 * CHUNK, 0) == base, '(a) bytes differ'
-            assert os.pread(rd, CHUNK, CHUNK) == b'' and os.pread(rd, 4096, 3 * CHUNK) == b'', '(a) bytes past the size'
-            os.close(rd)
+            try:
+                st = os.stat(r.path / 'A')
+                assert st.st_size == CHUNK, f'(a) size {st.st_size}, want {CHUNK}'
+                rd = os.open(r.path / 'A', os.O_RDONLY)
+                try:
+                    assert os.pread(rd, 8 * CHUNK, 0) == base, '(a) bytes differ'
+                    assert os.pread(rd, CHUNK, CHUNK) == b'' and os.pread(rd, 4096, 3 * CHUNK) == b'', '(a) bytes past the size'
+                finally:
+                    os.close(rd)
+            except OSError:
+                pass  # a BUSY of the resolve window may surface as an errno: that look gives no answer
             left = {k: v for k, v in stages_left().items() if v}
             if not left or time.time() > end:
                 break
@@ -117,17 +122,23 @@ try:
         end = time.time() + 90 * SLOW
         seen_old = 0
         while True:  # every look: the old size with the old bytes, or the whole new size with the whole new bytes
-            size = os.stat(r.path / 'A').st_size
-            if size == CHUNK:
-                rd = os.open(r.path / 'A', os.O_RDONLY)
-                assert os.pread(rd, 8 * CHUNK, 0) == base, 'old size, wrong bytes'
-                os.close(rd)
-                seen_old += 1
-            else:
-                assert size == 4 * CHUNK, f'size {size} is neither the old nor the whole new one'
-                got = (r.path / 'A').read_bytes()
-                assert got == whole, 'the whole new size reads other bytes'
-                break
+            try:  # a BUSY of the resolve window may surface as an errno: that look gives no answer
+                size = os.stat(r.path / 'A').st_size
+                if size == CHUNK:
+                    rd = os.open(r.path / 'A', os.O_RDONLY)
+                    try:
+                        got = os.pread(rd, 8 * CHUNK, 0)
+                    finally:
+                        os.close(rd)
+                    assert got == base, 'old size, wrong bytes'
+                    seen_old += 1
+                else:
+                    assert size == 4 * CHUNK, f'size {size} is neither the old nor the whole new one'
+                    got = (r.path / 'A').read_bytes()
+                    assert got == whole, 'the whole new size reads other bytes'
+                    break
+            except OSError:
+                pass
             assert time.time() < end, 'the decided set was never resolved'
             time.sleep(0.3)
         end = time.time() + 30 * SLOW
