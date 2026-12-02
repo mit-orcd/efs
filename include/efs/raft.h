@@ -129,6 +129,9 @@ struct efs_raft_msg {
      * advisory: send heartbeats only until a reply clears it. Wire: bit 1
      * of the success byte. */
     int busy;
+    /* K106, AE_REP only: this follower's listener cannot take a new connection, so it cannot be a leader anyone can
+     * dial: a leader that cannot accept either does not hand over to it. Wire: bit 2 of the success byte. */
+    int starved;
     uint32_t nentries;
     struct efs_raft_entry entries[EFS_RAFT_AE_MAX]; /* batched AE payloads */
     /* W19: entry bytes already sit in this buffer at EFS_WIRE_RAFT_HDR_LEN.
@@ -371,6 +374,8 @@ uint64_t efs_raft_unapplied_cap(uint64_t mem_budget);
  * host) still counts the whole tail until it is committed and applied.
  * Votes are unaffected; a solo voter never steps down. */
 void efs_raft_set_pressure(struct efs_raft *r, int over);
+void efs_raft_set_listener_starved(struct efs_raft *r, int on);
+int efs_raft_starved_peers_known(const struct efs_raft *r);
 /* W145 repair, operator-triggered only: this follower's committed log
  * disagrees with the leader (a conflict at or below commit). While set,
  * such a conflict is answered with match_index 0 instead of refused

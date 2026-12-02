@@ -64,7 +64,7 @@ with the record, and a release says which records it covers.**
 | Request while owed | Not held back: its number is above the owed release's, and the member cuts, never merges, records of another number. |
 | No cap | Owed entries are a chained list and a counter. A release that cannot be owed (no memory) fails `close()` with `EIO` and one log line. The in-flight waiter ledger holds 16 `F_SETLKW` per owner and file: the 17th gets `ENOLCK` (it cannot be named in `exc`). |
 | Controlled stop | A refused stop names `record-lock-releases-owed=N`. |
-| Versions | `EFS_PROTOCOL_VERSION` 11 to 12 (devel is on 11; K106 takes the next number) and the member store `IDENT_VERSION` 5 (devel has 4 since K218 piece B; lock record values are 9 bytes; a version 3 or 4 store is refused with "another version", no migration). |
+| Versions | `EFS_PROTOCOL_VERSION` 11 to 13 (devel is on 11; K106 keeps 12, this branch takes 13) and the member store `IDENT_VERSION` 5 (devel has 4 since K218 piece B; lock record values are 9 bytes; a version 3 or 4 store is refused with "another version", no migration). |
 | Edge stripe (review item 6) | Covered by the member-side order: a late release of an older number cannot remove a later grant whichever stripe it travels on. Unit case in `tests/test_lock.c` (`test_release_order`). |
 
 Wire: the order block is 144 bytes; the Raft ident command is 81 + 144 = 225 bytes (`HOST_LOCK_ORDER_AT`).

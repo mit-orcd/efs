@@ -79,7 +79,7 @@ K102	a	OT	-	-	OT=k102-removed-inode	tcp	3	73
 K103	b	G	test_raft	-	-	tcp	3	30
 K104	b	G	test_ao_readdir_live,test_client_leader_forget,test_remote_cmd_halted_peer	-	-	tcp	3	30
 K105	b	G	test_pack_candidate_alive,test_d4_progress	-	-	tcp	3	30
-K106	a	G,K106	test_k106_inflight_live	-	-	tcp	3	30
+K106	a	G,K106	test_k106_inflight_live,test_k106_accept_starved	-	-	tcp	3	30
 K107	b	G	test_k96_status_slots_live	-	-	tcp	3	30
 K108	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K109	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
@@ -184,3 +184,8 @@ K221	b	G	test_k221_rename_unlinked_dest	-	-	tcp	3	30
 K171	b	G	test_k171_exit_overwrite	-	-	either	3	30
 K211	b	G	test_k211_append_beside	-	-	tcp	3	30
 K225	b	G	test_k225_patched_image	-	-	tcp	3	30
+K234	b	G	test_k190_unmount_hold	-	-	tcp	3	30
+K233	b	G	test_session_revoke_parallel	-	-	tcp	3	30
+K205	b	G	test_k205_prepare_stopped	-	-	tcp	3	30
+K217	b	G	test_k217_dropped_read	-	-	tcp	3	30
+K218	b	G	test_k218_utimens_concurrent	-	-	tcp	3	30

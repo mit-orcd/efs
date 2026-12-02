@@ -208,8 +208,8 @@ struct sess_unit {
  * BUSY) is not such a failure: the other shards are still cleaned, so one of
  * them does not keep a dead session's OPEN reservations. After the first
  * refusal a later one is not waited for. The shards left are reported; a
- * later fence cleans only its own old epoch, so they are resumed with
- * cleanup-leases and cleanup-appends. */
+ * later fence cleans them again (K233: every epoch before it), and cleanup-leases
+ * and cleanup-appends resume them one shard at a time. */
 struct sess_stage {
     const struct efs_session_rpc *rpc;
     const uint8_t *uuid;
@@ -539,17 +539,27 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
     if (rc != EFS_OK)
         goto out;
     phase = "cleanup";
-    memset(&stage, 0, sizeof(stage));
-    stage.rpc = rpc; stage.uuid = uuid; stage.units = units; stage.n = nunit;
-    stage.total = ntouch;
-    stage.ssh = ssh; stage.epoch = epoch; stage.old_epoch = old_epoch;
-    stage.cleanup = 1; stage.label = "cleanup"; stage.last = r;
-    mark = sess_now_ms();
-    rc = sess_stage_run(&stage);
-    t_cleanup = sess_now_ms() - mark;
-    r = stage.last;
-    cleaned = stage.pending;
-    probe_failed = stage.probe_failed;
+    /* K233: a fence cleans the epoch it ends, and the epochs before it too: an earlier fence that stopped (a refused
+     * shard) left its rows under its own epoch, and nothing else would take them. Oldest first; the first epoch that
+     * stops or has a refused shard ends the loop and is the one reported (resume it with cleanup-*). A clean
+     * epoch costs one probe per word and group. */
+    for (uint32_t e = 1; e <= old_epoch; e++) {
+        memset(&stage, 0, sizeof(stage));
+        stage.rpc = rpc; stage.uuid = uuid; stage.units = units; stage.n = nunit;
+        stage.total = ntouch;
+        stage.ssh = ssh; stage.epoch = epoch; stage.old_epoch = e;
+        stage.cleanup = 1; stage.label = "cleanup"; stage.last = r;
+        mark = sess_now_ms();
+        rc = sess_stage_run(&stage);
+        t_cleanup += sess_now_ms() - mark;
+        r = stage.last;
+        cleaned += stage.pending;
+        probe_failed += stage.probe_failed;
+        if (rc != EFS_OK) { /* a refused shard answers BUSY too */
+            old_epoch = e; /* the epochs e+1..old are not visited */
+            break;
+        }
+    }
     if (rc != EFS_OK) {
         stopped = stage.failed;
         reason = stage.waited ? "outcome-unknown" : efs_session_cleanup_reason(stage.reason, rc);
@@ -609,7 +619,7 @@ void efs_session_revoke_report(FILE *f, const char *pfx, const uint8_t uuid[EFS_
     /* The first refused shard is the one the stop line names. */
     for (uint32_t sh = 0; sh < EFS_SESSION_BITS; sh++)
         if ((res->left[sh / 64] >> (sh % 64) & 1) && sh != res->shard)
-            fprintf(f, "%ssession cleanup refused: uuid=%s epoch=%u shard=%u (another fence does not clean it)\n",
+            fprintf(f, "%ssession cleanup refused: uuid=%s epoch=%u shard=%u (a later fence cleans it again)\n",
                     pfx, hex, res->old_epoch, sh);
     if (!res->unfinished) {
         funlockfile(f);
