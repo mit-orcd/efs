@@ -248,6 +248,21 @@ int main(void)
         assert(efs_export_upsert_inode(&ex, &r) == EFS_OK);
         assert(efs_export_lookup(&ex, TROOT, "ra", &m) == EFS_OK && m.ino == H + 43 && m.size == 777);
         assert(efs_export_lookup(&ex, TROOT, "rb2", &m) == EFS_OK && m.ino == H + 43 && m.size == 777);
+        /* the other name goes: the survivor keeps the size and resolves */
+        assert(efs_export_unlink_name_ex(&ex, TROOT, "ra", 0) == EFS_OK);
+        assert(efs_export_lookup(&ex, TROOT, "rb2", &m) == EFS_OK && m.ino == H + 43 && m.size == 777);
+        /* parent-0 upserts never allocate a child vector (idx_put rejects key 0, so each call would leak one) */
+        {
+            uint64_t vecs = ex.child_vec_count;
+            struct efs_inode nu = r;
+            nu.ino = H + 44; nu.parent = 0; nu.name[0] = 0;
+            assert(efs_export_upsert_inode(&ex, &nu) == EFS_OK);
+            nu.size += 1;
+            assert(efs_export_upsert_inode(&ex, &nu) == EFS_OK);
+            d.parent = 0; d.name[0] = 0; d.mtime += 1;
+            assert(efs_export_upsert_inode(&ex, &d) == EFS_OK);
+            assert(ex.child_vec_count == vecs);
+        }
         /* a reply that names a binding still moves the row (a rename between the base fetch and the reply) */
         assert(efs_export_get_inode(&ex, b, &r) == EFS_OK);
         r.parent = TROOT;

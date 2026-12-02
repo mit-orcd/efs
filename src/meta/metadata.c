@@ -1375,6 +1375,8 @@ static int child_pos_rehash(struct efs_export *ex, struct efs_child_vec *v,
 
 static int child_idx_add(struct efs_export *ex, efs_ino_t parent, uint64_t slot)
 {
+    if (parent == 0)
+        return 0; /* idx_put/idx_get reject key 0: a vector for parent 0 would be allocated anew on every call (K231) */
     if (parent == inode_at(ex, slot)->ino && parent == EFS_ROOT_INO)
         return 0; /* root is not a child of itself for listing */
     struct efs_child_vec *v = child_vec_get(ex, parent, 1);

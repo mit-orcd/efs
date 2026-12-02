@@ -158,6 +158,7 @@ def case_rebind(d, bd):
             os.unlink(bd / g)
         os.ftruncate(fd, 10)
         assert os.fstat(fd).st_size == 10
+        assert os.fstat(fd).st_nlink == (0 if rnd else 1), 'round %d: st_nlink %d' % (rnd, os.fstat(fd).st_nlink)
         try:
             os.stat(d / f)
             raise AssertionError('round %d: the old name %s still resolves' % (rnd, f))
@@ -171,6 +172,36 @@ def case_rebind(d, bd):
                 pass
         else:
             assert os.stat(d / g).st_ino == ino, 'the new name does not resolve to the inode'
+        os.close(fd)
+    # A writes through its descriptor after B moved or replaced the name, then acts on the name itself
+    for var in range(2):
+        f, g, x = 'wf%d' % var, 'wg%d' % var, 'wx%d' % var
+        (d / f).write_bytes(b'a' * 64)
+        fd = os.open(d / f, os.O_RDWR)
+        os.rename(bd / f, bd / g)
+        if var:
+            (bd / f).write_bytes(b'y' * 8)          # Y takes the name
+            yino = (bd / f).stat().st_ino
+        os.pwrite(fd, b'B' * 64, 0)
+        os.fsync(fd)
+        assert os.pread(fd, 64, 0) == b'B' * 64
+        assert os.fstat(fd).st_nlink == 1
+        if var:
+            assert (d / f).stat().st_ino == yino, 'the name does not resolve to Y'
+            (d / x).write_bytes(b'x')
+            os.rename(d / x, d / f)                  # replaces Y
+            os.pwrite(fd, b'C' * 64, 0)
+            os.fsync(fd)
+            assert (d / f).read_bytes() == b'x'
+        else:
+            try:
+                os.unlink(d / f)
+                raise AssertionError('unlink of the moved name %s succeeded' % f)
+            except FileNotFoundError:
+                pass
+        os.pwrite(fd, b'D' * 64, 0)
+        os.fsync(fd)
+        assert (bd / g).read_bytes() == b'D' * 64, 'the moved file lost the write'
         os.close(fd)
 
 
