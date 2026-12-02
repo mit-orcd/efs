@@ -15,7 +15,8 @@ unmount drain publishes the whole set in one REPORT. Fault build (tests/faults/e
   skew     the wave falls back (prepare) with the REPORT's clock a minute off: each set keeps its txid (no BUSY on its own
            intents, nothing waits for the 5 s recovery scan).
   park     the wave waits between its PREPAREs and DECIDEs while the leaders of both groups move to another member.
-Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
+The mount's background REPORTs are held (EFS_FAULT_BG_REPORT_HOLD, fullwait-client), so the drain's REPORT carries all 48 files
+and every one of them goes in a wave. Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
 replicas identical, the hook fired once (not in none). Skipped (NOTRUN) without FUSE.
 """
 import os, re, shutil, signal, sys, tempfile, time
@@ -24,7 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, assert_replicas_identical, fuse_ok,  # noqa: E402
                          kv_digest, payload, place_leaders)
 
-for b in (EFSD, MGMT):
+import k33_daemons  # noqa: E402
+k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'  # write.c's hook EFS_FAULT_BG_REPORT_HOLD
+for b in (EFSD, MGMT, k33_daemons.FUSE):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 if not fuse_ok():
@@ -39,8 +42,6 @@ env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_FAULT_PUB_WAVE_FILE'] = str(hook)
 if mode == 'skew':
     env['EFS_FAULT_PUBID_SKEW_S'] = '60'
-attempt = int(os.environ.get('K190_WAVE_ATTEMPT', '1'))
-retry = False
 t0 = time.time()
 c = Cluster(work, 'c', [1, 2, 3], env)
 fds = []
@@ -56,7 +57,9 @@ try:
     # The mount stops with 48 files open, as the test needs: their handles are the kernel's to release once the mount is
     # gone, so LeakSanitizer (asan-check) is off for this one process, not for the daemons.
     leaks = (c.env.get('ASAN_OPTIONS', '') + ':detect_leaks=0').lstrip(':')
-    w = Mount(c, 1, 'w', env=dict(c.env, ASAN_OPTIONS=leaks, **budget))  # the files stay cached: no background REPORT takes them
+    w = Mount(c, 1, 'w', env=dict(c.env, ASAN_OPTIONS=leaks, EFS_FAULT_BG_REPORT_HOLD='1', **budget))
+    # the files stay cached, and no background REPORT (an idle file asks for its own when its PUTs have landed) takes any of
+    # them: the drain's REPORT carries all 48
     r = Mount(c, 2, 'r')
     names = [f'f{k:03d}' for k in range(FILES)]
     for n in names:
@@ -90,14 +93,10 @@ try:
     for got, sets in re.findall(r'K190 wave decide=(\d+) sets=(\d+)', logs):  # one DECIDE per set, none left out
         assert got == sets, ('a wave decided %s of %s sets' % (got, sets))
     fired = len(re.findall(r'K190 wave fault: ', logs))
-    if not waves and not fired and attempt < 5:
-        # A file can be published by a path of its own before the drain's REPORT carries two or more (about 1 run in 200 on
-        # a busy host), and then no wave forms; the fault cases need one. Every file must still be whole; run again.
-        got = [n for n in names if (r.path / n).read_bytes() != payload(n, 3 * CHUNK)]
-        assert not got, f'files not whole: {got[:5]}'
-        print(f'K190 wave {mode}: no wave formed in attempt {attempt}: again')
-        retry = True
-        raise SystemExit(0)
+    # With the background REPORTs held every file leaves in a wave (a REPORT round carries the units that are whole, so
+    # one drain makes one to three waves); a set lost at the shared DECIDE is not in one.
+    through = sum(int(n) for n, _, _, _ in waves)
+    assert through >= FILES - (1 if mode == 'lost' else 0), f'only {through} of {FILES} files went in a wave: {waves}'
     if mode == 'none':
         assert waves and all(f == '1' for _, _, f, _ in waves) and not fired, (waves, fired)
     else:
@@ -131,9 +130,6 @@ try:
     assert_replicas_identical(c)
     print(f'K190 wave {mode}: {len(waves)} waves {waves[:3]}, hook fired {fired}, {FILES} files whole, nothing left PASS '
           f'({time.time() - t0:.1f} s)')
-except SystemExit:
-    if not retry:
-        raise
 finally:
     for fd in fds:
         try:
@@ -145,6 +141,3 @@ finally:
         print('kept', work)
     else:
         shutil.rmtree(work, ignore_errors=True)
-if retry:
-    os.environ['K190_WAVE_ATTEMPT'] = str(attempt + 1)
-    os.execv(sys.executable, [sys.executable] + sys.argv)

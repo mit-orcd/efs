@@ -4364,6 +4364,14 @@ static void *meta_flush_main(void *arg)
         g_client.meta_flush_qn--;
         pthread_mutex_unlock(&g_client.meta_flush_mu);
         /* Phase 2b: background flush reports dirty state via RPC. */
+#if EFS_FAULTS
+        /* K190 C step 2 test hook: $EFS_FAULT_BG_REPORT_HOLD set: a background REPORT is not sent (the marks stay), so that
+         * the unmount drain's REPORT carries every file and a wave is certain. */
+        if (getenv("EFS_FAULT_BG_REPORT_HOLD")) {
+            pthread_mutex_lock(&g_client.meta_flush_mu);
+            continue;
+        }
+#endif
         (void)efs_client_report_dirty_ino(ino, 0);
         pthread_mutex_lock(&g_client.meta_flush_mu);
     }
