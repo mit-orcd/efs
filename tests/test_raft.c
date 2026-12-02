@@ -1714,10 +1714,9 @@ static void test_listener_starved(void)
     CHECK(efs_raft_recv(n.r[target], n.transfer) == EFS_OK &&
           efs_raft_role(n.r[target]) == EFS_RAFT_FOLLOWER && efs_raft_term(n.r[target]) == term,
           "a starved member refuses the hand-over and does not campaign");
-    n.isolate[target] = 1;
     for (int tick = 0; tick < 400; tick++)
         CHECK(efs_raft_tick(n.r[target]) == EFS_OK, "starved election timer");
-    CHECK(efs_raft_term(n.r[target]) > term || efs_raft_role(n.r[target]) != EFS_RAFT_FOLLOWER,
+    CHECK(efs_raft_term(n.r[target]) > term,
           "a starved member campaigns on its own timer when no leader is heard");
     free_n(&n, st, 3);
 }

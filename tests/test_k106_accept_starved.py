@@ -11,7 +11,7 @@ campaigns on its own timer.
                  `ended` is not logged (it handed over); an operator transfer back to member 3 succeeds, so it
                  campaigns and leads again with no restart;
  all_starved     all three starved: a leader exists again within 20 s of each hand-over, at most one hand-over per
-                 voter and group, the last leader says `ended: stayed leader` when the flag clears, both groups have
+                 ordered pair of voters (each member marks the targets that did not take over) and group, the last leader says `ended: stayed leader` when the flag clears, both groups have
                  a leader afterwards;
  two_starved     members 2 and 3 starved, 1 stopped (SIGSTOP): the same, with the quorum of two;
  toggle          member 3's flag file toggles 100 times a second for 5 s under a stream of dials: one hand-over per
@@ -121,7 +121,7 @@ try:
         clear_all()
         wait(lambda: all(count(i, r'accept-starved: cleared') >= count(i, r'accept-starved: set') for i in (1, 2, 3)), 'quiet', 10)
         k.place_leaders(c, 3)
-        h0, e0 = total(r'leadership handed to member'), total(r'became leader')
+        h0, e0, c0 = total(r'leadership handed to member'), total(r'ended: stayed leader'), total(r'accept-starved: cleared')
         if s == 'handover':
             t0 = time.time()
             flags[3].touch()
@@ -149,19 +149,23 @@ try:
                 for i in ids:
                     poke(i, 3, 0.2)
                 wait(lambda: total(r'leadership handed to member') - h0 >= 2, 'a first hand-over')
-                time.sleep(8 * k.SLOW)  # the hand-overs and the elections after them play out; refused ones end
-                gap_ok = total(r'became leader') - e0 >= 2
+                last, since = -1, time.time()  # the chain of refused hand-overs ends when the count stops moving
+                while time.time() - since < 3 * k.SLOW:
+                    now = total(r'leadership handed to member')
+                    if now != last:
+                        last, since = now, time.time()
+                    assert time.time() - since < 60, 'hand-overs never settled'
+                    time.sleep(0.2)
                 n_hand = total(r'leadership handed to member') - h0
-                assert n_hand <= 2 * len(ids), f'{n_hand} hand-overs: more than one per voter and group'
+                assert n_hand <= 2 * len(ids) * (len(ids) - 1), f'{n_hand} hand-overs: more than one per ordered pair of voters and group'
             finally:
                 clear_all()
-                wait(lambda: total(r'accept-starved: cleared') >= len(ids), 'the flags clearing', 10)
+                wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
             wait(lambda: len(leaders(2)) == 2, 'a leader for both groups after the flags cleared')
-            assert gap_ok, 'no new leader was elected after the hand-overs while every voter was starved'
-            print(f'K106 accept starved: {s}: {n_hand} hand-overs, {total(r"became leader") - e0} elections, '
-                  f'{total(r"ended: stayed leader")} stayed-leader endings PASS', flush=True)
+            assert total(r'ended: stayed leader') - e0 >= 2, 'a leader did not return while every voter was starved: no group ended as stayed-leader'
+            print(f'K106 accept starved: {s}: {n_hand} hand-overs, {total(r"ended: stayed leader") - e0} groups ended as stayed-leader PASS', flush=True)
         elif s == 'toggle':
             before = {g: v[1] for g, v in raft_status(1).items()}
             stop = threading.Event()
