@@ -23,7 +23,7 @@ if 'struct size_owed {' in s:
     i=s.index('struct size_owed {');claim=s[i:s.index('static struct size_owed **report_owed_find',i)]
     if 'struct cut_carried {' in s:
         i=s.index('struct cut_carried {');claim+=s[i:s.index('};',i)+3]
-    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','cut_carried_cmp','report_hold_file','report_cut_files','report_size_hash','report_claim_sizes'))
+    claim+='\n'.join(fn(n) for n in ('report_owed_find','report_owed_claim','report_written_end','cut_carried_cmp','report_hold_file','report_ino_cmp','report_hold_unsized','report_cut_files','report_size_hash','report_claim_sizes'))
     claim+='\nstatic __attribute__((unused)) size_t *owed_n(void){return &g_size_owed_n;}\n'
 code=r'''
 #include "efs/protocol.h"
@@ -31,6 +31,7 @@ code=r'''
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#define EFS_REPORT_REPAIR_MAX 1
 struct {struct efs_export export;efs_export_id_t export_id;} g_client;
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 static int present,rpc_error;
@@ -62,14 +63,14 @@ static uint64_t attempt(void) {
 struct efs_chunk_rec crecs[1]={{.ino=42,.chunk_index=64}};
 struct efs_ino_size_rec irecs[1]={{0}};
 uint64_t caps[1]={0},*icap=caps;(void)icap;
-efs_ino_t repair[1]={42};uint32_t n_repair=1,cn=1,in=0;
+efs_ino_t repair[1]={42};uint32_t n_repair=1,cn=1,in=0;efs_ino_t gone[1];uint32_t n_gone=0;
 uint64_t cseq[1]={0};struct unit_sent *usent=NULL;struct report_held *uheld=NULL;uint32_t nusent=0,nuheld=0;
 /* Ordinary retry snapshot runs before repair. */
 uint64_t keys[1]={42};struct {uint64_t ino_mask,*ino_keys;} ds={0,keys};efs_ino_t only_ino=42;
 '''+snapshot+r'''
 if(in)n_repair=0;
 '''+repair+r'''
-if(!cn)assert(nuheld==1&&uheld[0].ino==42&&uheld[0].ci==64&&in==1&&!irecs[0].size);
+if(!cn)assert(nuheld==1&&uheld[0].ino==42&&uheld[0].ci==64&&(rpc_error?!in:in==1&&!irecs[0].size)); /* K231: no size record, no chunk record */
 free(uheld);
 return in && cn ? irecs[0].size : NONE;
 }
@@ -78,7 +79,7 @@ int main(void){
  /* A missing row: the claim is the written end whatever the server's EOF, and nothing is adopted. */
  server_eof=0;assert(attempt()==8388609);assert(attempt()==8388609);assert(!present);
  server_eof=8519680;assert(attempt()==8388609);assert(!present);
- /* Transient RPC failure ships no size. */
+ /* Transient RPC failure: no size record, so the records are held (K231), none ships. */
  rpc_error=EFS_ERR_BUSY;assert(attempt()==NONE);assert(!present);rpc_error=0;
  /* No written end known: the file's records are held back; never the server's EOF. */
  own_end=0;assert(attempt()==NONE);assert(attempt()==NONE);assert(!present);
