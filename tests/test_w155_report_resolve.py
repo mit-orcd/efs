@@ -133,6 +133,7 @@ static int efs_wait_cancelled(void){return scope_end && cancel_at && now>=cancel
 #undef efs_wait_over
 #define efs_wait_over(w) ((void)(w), fake_scope ? efs_wait_cancelled() || fake_stalled() : efs_client_rpc_past_deadline())
 struct efs_step { int unused; };
+#undef efs_wait_until
 #define efs_wait_until(w,source) ((void)(w), assert(!(source)), deadline && deadline<scope_end ? deadline : scope_end)
 #define efs_step_begin(s,b) ((void)(s), assert((b)==EFS_WAIT_B_MS), steps_begun++)
 #define efs_step_end(s) ((void)(s), steps_ended++)

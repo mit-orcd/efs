@@ -276,6 +276,30 @@ int main(void){
  assert(landed_at && now>=landed_at+1000 && now<landed_at+1500 && sends==5 && remarks==1);
  /* The caller's deadline still clips it. */
  reset(1,6);replay_ms=800;land=31;assert(run_scoped(2500)==EFS_ERR_STALE && sends==2 && now<3500);
+ /* K171 step 3: only a record of this REPORT found applied buys more time, never the length of a round.
+  * A round that outlasts B and applied one: exactly one more REPORT, which here finds the rest applied ... */
+ reset(1,2);replay_ms=2000;land=1;reply_at=2;assert(run_scoped(0)==EFS_OK && sends==2 && replays==1 && commits==1);
+ /* ... or, STALE with its own long round applying nothing, was the last. */
+ reset(1,2);replay_ms=2000;land=1;assert(run_scoped(0)==EFS_ERR_STALE && sends==2 && replays==2 && !commits);
+ /* A long round that applied nothing, its PUTs acknowledged, ends the call: nothing more is sent. */
+ reset(1,1);replay_ms=2000;reply_at=2;assert(run_scoped(0)==EFS_ERR_STALE && sends==1 && replays==1 && remarks==1 && !commits);
+ /* A writer that wins every round buys nothing: two rounds applied a record, so three sends. */
+ reset(1,4);replay_ms=2000;land=3;assert(run_scoped(0)==EFS_ERR_STALE && sends==3 && replays==3 && remarks==1 && !commits);
+ /* A caller's deadline that the replay passed still ends it. */
+ reset(1,2);replay_ms=2000;land=1;reply_at=2;assert(run_scoped(2500)==EFS_ERR_STALE && sends==1 && !commits);
+ /* A recovery run whose wait is over sends nothing, however the run before it ended: no bound is
+  * counted per run. */
+ {reset(1,1);reply_at=1;
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);scoped=1;efs_wait_begin(&own_wait);now+=1000;
+  assert(run()!=EFS_OK && !sends && remarks==1);
+  efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);}
+ /* The long replay of a resolved PARTIAL leaves the wait running only if it found a record applied: what
+  * report_dirty_ino_complete asks before the recovery run. */
+ for(int landed=0;landed<2;landed++){
+  reset(6,2);send_ms=400;replay_ms=2000;land=landed;resolve_rc=EFS_ERR_STALE;
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);scoped=1;
+  assert(run()==EFS_ERR_STALE && resolves==1 && replays==1 && own_wait_expired(&own_wait)==!landed);
+  efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);}
  /* After 1 s behind another REPORT and with less than 1 s left no new
   * publication is sent, a first or a rebuilt one; the records stay marked. */
  reset(1,6);replay_ms=800;land=31;waited_ms=1000;assert(run_scoped(4500)==EFS_ERR_BUSY && sends==4 && now<4500);
@@ -283,18 +307,23 @@ int main(void){
  assert(remarks==1 && releases==1 && !resolves && !commits);
  reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(1999)==EFS_ERR_BUSY && !sends && !resolves && remarks==1 && releases==1);
  reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(2000)==EFS_OK && sends==1 && commits==1);
+ /* No deadline is not "no time left". */
+ reset(1,1);reply_at=1;waited_ms=1000;assert(run_scoped(0)==EFS_OK && sends==1 && commits==1);
  /* One that did not wait that long sends: its short deadline is its own. */
  reset(1,1);reply_at=1;waited_ms=999;assert(run_scoped(1999)==EFS_OK && sends==1);
  /* A publication already sent is re-sent with less than that: its outcome is
   * learned that way. Sends at 1000, 1401, 1802 and 2203 of an end at 2500. */
  reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;waited_ms=1000;deadline=caller_deadline=2500;
  assert(run()==EFS_ERR_IO && sends==4 && resolves==1);
- /* In a scope the lookup gets the caller's deadline as it is, here none: it
-  * bounds itself (test_w155_report_resolve.py, cases M and N) ... */
+ /* In a scope the lookup gets no wait of its own: it ends where the run's does, B after the start. Sends that
+  * used all of B leave it nothing ... */
  reset(3,1);send_ms=400;resolve_rc=EFS_ERR_IO;assert(run_scoped(0)==EFS_ERR_IO);
- assert(resolves==1 && resolve_at>1000 && !resolve_deadline);
- /* ... inside the caller's deadline. */
- reset(3,1);send_ms=400;assert(run_scoped(4000)==EFS_OK && resolves==1 && resolve_deadline==4000);
+ assert(resolves==1 && resolve_deadline==began+1000 && resolve_at>=resolve_deadline);
+ /* ... one that failed early leaves it the rest, under a caller's deadline far past it ... */
+ reset(4,1);send_ms=100;assert(run_scoped(60000)==EFS_ERR_IO);
+ assert(resolves==1 && resolve_at<began+500 && resolve_deadline==began+1000);
+ /* ... and a nearer deadline of the caller clips it. */
+ reset(4,1);send_ms=100;assert(run_scoped(1700)==EFS_ERR_IO && resolves==1 && resolve_deadline==1700);
  /* A record found applied by the replay of a resolved PARTIAL renews the wait. */
  reset(6,2);send_ms=400;land=1;resolve_rc=EFS_ERR_STALE;assert(run_scoped(0)==EFS_ERR_STALE);
  assert(resolves==1 && replays==1 && own_wait.seen_ms==landed_at && landed_at);

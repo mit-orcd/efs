@@ -136,7 +136,10 @@ static uint64_t deadline,now;
 static uint64_t run_outer=9000,expect_deadline=17000;
 struct efs_wait {int unused;};
 static struct efs_wait *scope_wait;
-static uint64_t live_records;
+/* K171: in a scope the receipt lookup ends where the REPORT's wait does. */
+static uint64_t wait_end=61000;
+static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){assert(w&&w==scope_wait&&!s);return wait_end;}
+static uint64_t live_records,replay_takes=50;
 static int lands,renewed;
 static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
 static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
@@ -155,12 +158,12 @@ static __attribute__((unused)) int stale_repull_replay(struct dirty_snap *ds,efs
  const struct efs_chunk_rec *rec,const uint64_t *seq,uint32_t count){
  assert(ds==&expected_ds&&ds->owned&&ino==7&&rec==expected_rec&&seq==expected_seq&&count==2);
  assert(rec[0].generation==19&&rec[1].generation==23&&seq[0]==29&&seq[1]==31);
- assert(deadline==expect_deadline);replayed++;now+=50;live_records-=lands;return replay_rc;
+ assert(deadline==expect_deadline);replayed++;now+=replay_takes;live_records-=lands;return replay_rc;
 }
 static int efs_client_rpc_report_resolve(int export_id,const struct efs_chunk_rec *rec,uint32_t cn,
  const struct efs_ino_size_rec *ir,uint32_t in,int sync,const void *pub,uint64_t sent,int rc,efs_ino_t ino){
  (void)export_id;(void)ir;(void)in;(void)pub;assert(expected_ds.owned&&rec==expected_rec&&cn==2&&sync&&sent==1&&ino==7&&rc==EFS_ERR_NET);
- assert(deadline==expect_deadline);return resolved_rc;
+ assert(deadline==(scope_wait?wait_end:expect_deadline));return resolved_rc;
 }
 '''+helper+r'''
 static int run(int *resolved_stale){
@@ -191,8 +194,8 @@ int main(void){
  now=12000;replay_rc=-1000;resolved=1;
  assert(run(&resolved)==-1000&&!resolved&&replayed==1&&expected_ds.owned);
  assert(!renewed && !owed);
- /* K171, wait scope: the lookup and its replay get the caller's end as it is
-  * (0 none), no allowance of their own: the lookup bounds itself and the replay
+ /* K171, wait scope: no allowance of their own. The lookup gets what is left
+  * of the REPORT's wait, the replay the caller's end as it is (0 none) and
   * follows the scope. A replay that finds records applied renews the REPORT's
   * wait. */
  struct efs_wait mine;scope_wait=&mine;resolved_rc=EFS_ERR_STALE;replay_rc=0;
@@ -202,7 +205,10 @@ int main(void){
  now=40000;run_outer=42000;expect_deadline=42000;live_records=2;lands=0;replayed=0;
  assert(run(&resolved)==EFS_ERR_STALE&&resolved&&replayed==1&&renewed==1);
  now=40000;run_outer=90000;expect_deadline=90000;replayed=0;
- assert(run(&resolved)==EFS_ERR_STALE&&replayed==1);
+ assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==1);
+ /* K171: how long that replay took changes nothing: the recovery has the wait's time and no more. */
+ now=40000;run_outer=0;expect_deadline=0;replayed=0;replay_takes=30000;
+ assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==1&&renewed==1);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''

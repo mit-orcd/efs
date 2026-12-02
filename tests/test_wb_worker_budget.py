@@ -55,7 +55,7 @@ int efs_client_write_no_replicate(efs_ino_t i,uint64_t o,size_t n,const char *p)
 static void efs_fuse_log_err(const char *op,int rc,efs_ino_t i,uint64_t off,size_t n,const char *p) {(void)op;(void)rc;(void)i;(void)off;(void)n;(void)p;}
 const char *efs_strerror(int rc) {(void)rc;return "error";}
 '''
-for name in ['wb_ranges_overlap','wb_claim_span','wb_overlap_inflight','wb_wait_idle_budget','efs_wb_thread']: code+=fn(name)
+for name in ['wb_ranges_overlap','wb_claim_span','wb_overlap_inflight','efs_wb_thread']: code+=fn(name)
 code+=r'''
 static void run(int overlap,int locked,int expired) {
  int done=0,rc=EFS_OK;pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
@@ -96,6 +96,45 @@ static void *in_line(void *a) {
  assert(!efs_line_wait(&g_wb.room,&g_wb.mu,queue_empty,NULL,0));
  pthread_mutex_unlock(&g_wb.mu);return a;
 }
+/* K171: a job with no deadline, behind an overlapping job that never ends: it ends BUSY B after that job's last
+ * progress, never starting its I/O. An event of the job ahead renews it. The clock is stopped and moved. */
+static int behind_rc,behind_done;
+static void *behind(void *arg) {
+ pthread_cond_t cv=PTHREAD_COND_INITIALIZER;char *p=malloc(1);*p='X';
+ pthread_mutex_lock(&g_wb.mu);
+ g_wb.head=0;g_wb.count=1;g_wb.shutdown=1;g_wb.nworkers=2;g_wb.err=0;g_wb.err_ino=0;
+ g_wb.q[0]=(struct efs_wb_job){.ino=42,.size=1,.buf=p,.done=&behind_done,.done_rc=&behind_rc,.done_cv=&cv,.rec=submitter,.seq=5};
+ efs_watch_set(&g_wb.queued[0],submitter,&g_wb.left);g_wb.queued_bytes=1;
+ pthread_mutex_unlock(&g_wb.mu);
+ efs_wb_thread(NULL);pthread_cond_destroy(&cv);return arg;
+}
+static struct efs_progress other; /* the record of the job ahead */
+static void *advances(void *arg) {struct efs_wait_scope j;efs_wait_scope_join(&j,&other,0);efs_wait_event();efs_wait_scope_leave(&j);return arg;}
+static void job_ahead(void) {
+ struct efs_wait_scope s;efs_wait_scope_enter(&s,0);submitter=efs_wait_record();
+ __atomic_store_n(&fake_now,1000,__ATOMIC_RELEASE);
+ efs_watch_set(&g_wb.running[1],&other,&g_wb.left);
+ g_wb.busy_ino[1]=42;g_wb.busy_off[1]=0;g_wb.busy_len[1]=131072;behind_done=0;
+ unsigned before=writes,sleeps=SLEPT();pthread_t t;assert(!pthread_create(&t,NULL,behind,NULL));
+ UNTIL(SLEPT()>sleeps);
+ /* The job ahead advances at B-1: the waiter stays another B. */
+ advance_line(&g_wb.mu,&g_wb.left,EFS_WAIT_B_MS-1,1);
+ pthread_t e;assert(!pthread_create(&e,NULL,advances,NULL)&&!pthread_join(e,NULL));
+ advance_line(&g_wb.mu,&g_wb.left,EFS_WAIT_B_MS-1,1);
+ assert(!__atomic_load_n(&behind_done,__ATOMIC_ACQUIRE));
+ pthread_mutex_lock(&g_wb.mu);__atomic_add_fetch(&fake_now,2,__ATOMIC_ACQ_REL);efs_cv_broadcast(&g_wb.left);pthread_mutex_unlock(&g_wb.mu);
+ assert(!pthread_join(t,NULL));
+ assert(behind_done&&behind_rc==EFS_ERR_BUSY&&writes==before&&g_wb.err==EFS_ERR_BUSY);
+ efs_watch_drop(&g_wb.running[1]);g_wb.busy_ino[1]=0;g_wb.busy_len[1]=0;
+ efs_wait_scope_leave(&s);__atomic_store_n(&fake_now,0,__ATOMIC_RELEASE);
+}
+/* A job whose call was killed while it was queued is not started, and leaves no sticky error. */
+static void killed_before_start(void) {
+ struct efs_wait_scope s;efs_wait_scope_enter(&s,0);submitter=efs_wait_record();efs_wait_cancel(submitter);
+ unsigned before=writes;behind_done=0;pthread_t t;assert(!pthread_create(&t,NULL,behind,NULL)&&!pthread_join(t,NULL));
+ assert(behind_done&&behind_rc==EFS_ERR_BUSY&&writes==before&&g_wb.err==EFS_OK);
+ efs_wait_scope_leave(&s);
+}
 static void *scoped_run(void *arg) {(void)arg;run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);return NULL;}
 int main(void) {assert(!efs_qlock_init(&stripe));run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&writes==1&&begins==1&&ends==1);
  /* A job of an operation in a scope, on a worker's own thread. Leaving the
@@ -108,6 +147,7 @@ int main(void) {assert(!efs_qlock_init(&stripe));run(1,0,0);run(0,1,0);run(0,0,1
  cancelled_job(EFS_ERR_BUSY,0,1,EFS_OK);
  cancelled_job(EFS_ERR_BUSY,0,0,EFS_ERR_BUSY);
  cancelled_job(EFS_ERR_IO,1,0,EFS_ERR_IO);
+ job_ahead();killed_before_start();
  pthread_t waiter;g_wb.count=1;unsigned sleeps=SLEPT();
  assert(!pthread_create(&waiter,NULL,in_line,NULL));
  UNTIL(SLEPT()>sleeps); /* asleep in line */
@@ -118,4 +158,4 @@ with tempfile.TemporaryDirectory(prefix='efs-wb-budget-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-DEFS_WAIT_HOOKS','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('WB worker: overlap/stripe/expired budgets, inherited TLS, exact completion cleanup and a cancelled job without a sticky error PASS')
+print('WB worker: overlap/stripe/expired budgets, inherited TLS, exact completion cleanup, a job behind a silent one ending for lack of its progress, and a cancelled job without a sticky error PASS')

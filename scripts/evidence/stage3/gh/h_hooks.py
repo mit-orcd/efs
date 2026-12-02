@@ -77,8 +77,8 @@ def instrument(files):
     result[p]=s
     p='src/client/efs_fuse/write.c';s=result[p]
     for name,args,kind,ino in [
-        ('efs_fuse_write','path, buf, size, offset, fi','GHH_WRITE','efs_file_ino(fi, 0)'),
-        ('efs_fuse_write_buf','path, buf, offset, fi','GHH_WRITE','efs_file_ino(fi, 0)'),
+        ('efs_fuse_write','ino, buf, size, offset, fi','GHH_WRITE','efs_file_ino(fi, 0)'),
+        ('efs_fuse_write_buf','ino, buf, offset, fi','GHH_WRITE','efs_file_ino(fi, 0)'),
         ('efs_fuse_fsync_ino','ino, isdatasync, fi','GHH_FSYNC','efs_file_ino(fi, (efs_ino_t)ino)'),
         ('efs_fuse_flush_ino','ino, fi','GHH_FSYNC','efs_file_ino(fi, (efs_ino_t)ino)')]:
         s=scope(s,name,args,kind,ino)

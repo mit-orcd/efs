@@ -278,7 +278,8 @@ with tempfile.TemporaryDirectory(prefix='efs-pressure-signals-') as d:
 w = (root / 'src/client/write.c').read_text()
 m = re.search(r"^static int dcache_note_committed\([^;]+?\)\n\{", w, re.M)
 body = w[m.start():w.index("\n}\n", m.end())]
-assert 'if (hit)\n        efs_buf_pressure_progress();' in body, 'a commit must signal pressure waiters'
+assert 'if (returned)\n        efs_buf_pressure_renew();\n    else if (hit)\n        efs_buf_pressure_progress();' in body, \
+    'a commit must signal pressure waiters'
 i = open(root / 'src/client/inode_rpc.c').read()
 for latch in ('__atomic_exchange_n(&g_client.session_fenced,1,__ATOMIC_ACQ_REL);',
               '__atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);'):

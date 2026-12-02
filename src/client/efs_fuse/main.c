@@ -510,7 +510,7 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
     struct fuse_loop_config *config = fuse_loop_cfg_create();
     if (!config)
         return NULL;
-    unsigned max_threads = opts->max_threads ? opts->max_threads : 32;
+    unsigned max_threads = opts->max_threads ? opts->max_threads : 128;
     unsigned idle_threads = opts->max_idle_threads ? opts->max_idle_threads : 8;
     if (idle_threads > max_threads)
         idle_threads = max_threads;
@@ -958,7 +958,7 @@ static int efs_fuse_parse_cmdline(struct fuse_args *args,
          * and divide ordinary 1 MiB reads into chunk-aligned requests.
          * max_read is a mount option and must match conn->max_read in init. */
         if(i==0 && fuse_opt_add_arg(&configured,
-            "-omax_read=524288,max_threads=32,max_idle_threads=8")!=0)goto failed;
+            "-omax_read=524288,max_threads=128,max_idle_threads=8")!=0)goto failed;
     }
     fuse_opt_free_args(args);
     *args=configured;

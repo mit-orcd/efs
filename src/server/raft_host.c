@@ -27950,8 +27950,10 @@ static int host_pub_pack(struct efs_raft_host *h, const struct efs_chunk_rec *re
         /* The mapping names this object. The apply writes it and the PUBLISHED ticket in one batch and may have landed
          * since the read above (a unit's RESOLVE under a resend, K211): read the ticket again. */
         rc = efs_put_ticket_state(h->kv, &ticket, &state);
+        /* A REJECTED ticket beside a mapping that names its object cannot be: STALE would let the mount count the
+         * record committed (fsync() 0) while the body goes to the orphan collection. Refused like ADMITTED below. */
         if (rc == EFS_OK && state == EFS_PUT_TICKET_PUBLISHED) return EFS_OK;
-        if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED) {
+        if (rc == EFS_OK && state != EFS_PUT_TICKET_ADMITTED && state != EFS_PUT_TICKET_REJECTED) {
             host_pub_stale_note("ticket-settled", rec, state, 0);
             return EFS_ERR_STALE;
         }

@@ -5,6 +5,7 @@
 #include "open.h"
 #include "writeback.h"
 #include "append.h"
+#include "namespace.h"
 #include "../put_full.h"
 
 /* Reserve worst-case chunk capacity before any append range is accepted.
@@ -220,6 +221,9 @@ static int fuse_write_admit_run(size_t size, struct efs_buf_pressure_waiter *wai
                 if (!first_held) first_held = ino;
                 continue;
             }
+            /* K171: an exchange cut because this writer's own wait is over is that wait's refusal. */
+            if (rc == EFS_ERR_NET && !efs_client_rpc_past_deadline() && efs_buf_pressure_overdue())
+                goto pressure_exhausted;
             if (rc != EFS_OK)
                 return rc == EFS_ERR_QUOTA ? -ENOSPC :
                        rc == EFS_ERR_NOMEM ? -ENOMEM :
@@ -545,6 +549,16 @@ static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
     return rc ? rc : written;
 }
 
+/* D64: EAGAIN is the answer of a write() on an O_NONBLOCK descriptor alone. A
+ * blocking one that got no room and no progress is EIO. The inner sites keep
+ * -EAGAIN: K176's ENOSPC and quota mappings read it. */
+static int fuse_write_errno(int rc, const struct fuse_file_info *fi)
+{
+    if (rc == -EBUSY) /* write() has no EBUSY: the refusal of a wait is "not now" */
+        rc = -EAGAIN;
+    return rc == -EAGAIN && !(fi && (fi->flags & O_NONBLOCK)) ? -EIO : rc;
+}
+
 /* K171: a signal pending on the thread, from its /proc status file. */
 static int status_sigkill_pending(FILE *status)
 {
@@ -594,25 +608,33 @@ static int fuse_interrupt_end(int rc)
     return rc < 0 && efs_wait_cancelled() ? -EINTR : rc;
 }
 
-int efs_fuse_write(const char *path, const char *buf, size_t size,
+/* A write() by a non-root caller clears set-user-ID and set-group-ID before a byte is
+ * accepted, inside the call's wait scope and interrupt watch. "Not now" is EAGAIN
+ * here, for fuse_write_errno: the namespace calls also answer EBUSY. */
+static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
+                                        size_t size, off_t offset)
+{
+    int rc = fuse_kill_write_privileges(ino, fi, size, offset);
+    return rc == -EBUSY ? -EAGAIN : rc;
+}
+
+int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    /* K171: waits of this thread and its jobs end by lack of progress; the
-     * scope still ends where the deadline does. */
+    /* K171: no total of its own: waits of this thread and its jobs end by lack of
+     * progress; a caller's deadline is still the scope's end. */
     struct efs_wait_scope scope;
-    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
-        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) : efs_fuse_write_run(path, buf, size, offset, fi);
-    rc = efs_fuse_sync_write_result(rc, fi);
+        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
+        fuse_write_remove_privileges(ino, fi, size, offset);
+    if (rc == 0)
+        rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
+    rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
-    efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
 
@@ -756,47 +778,6 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                 efs_buf_free(chunk, cs);
                 pos += n;
                 left -= n;
-                if (left) {
-                    size_t cap = 0;
-                    char *copy = bounce_alloc(left, &cap);
-                    struct fuse_bufvec rest = FUSE_BUFVEC_INIT(left);
-
-                    if (!copy) {
-                        failed = 1;
-                        rc = -ENOMEM;
-                        break;
-                    }
-                    rest.buf[0].mem = copy;
-                    if (fuse_buf_copy(&rest, buf, FUSE_BUF_NO_SPLICE) < 0) {
-                        bounce_release(copy, cap);
-                        failed = 1;
-                        rc = -EIO;
-                        break;
-                    }
-                    patch_rc = (append ? efs_dcache_try_patch_sparse
-                                : efs_dcache_try_patch)(ino, pos, (uint32_t)left,
-                                                       (const uint8_t *)copy);
-                    if (!append && patch_rc == -EAGAIN) {
-                        bounce_release(copy, cap);
-                        failed = gate_refused = 1;
-                        rc = -EAGAIN;
-                        break;
-                    }
-                    if (patch_rc == 0) {
-                        bounce_release(copy, cap);
-                    } else {
-                        rc = efs_wb_enqueue_owned(ino, pos, left, copy, NULL,
-                                                  cap);
-                        if (rc != 0) {
-                            failed = 1;
-                            if (rc == EFS_ERR_QUOTA)
-                                rc = -ENOSPC;
-                            else
-                                rc = fuse_stat_errno(rc);
-                        }
-                    }
-                    left = 0;
-                }
                 continue;
             }
 
@@ -847,9 +828,10 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
                 efs_client_stage_unpin(ino);
                 efs_buf_pressure_unlock(append_mu(ino));
             }
-            /* Nonappend only: earlier pieces are already accepted. Refusal accepted
-             * none of this piece: acknowledge only the exact prior prefix. */
-            if (gate_refused && left < size)
+            /* D53: a write() that returns an error has no effect, later either. The pieces before the
+             * failing one are in the cache and will be stored, so they are reported: the exact prefix
+             * (every piece is one chunk at most, so a refused piece accepted none of its bytes). */
+            if (left < size)
                 return (int)(size - left);
             /* rc here is a negative POSIX errno, not an EFS verdict. */
             fprintf(stderr, "efs-fuse write_buf: %s (errno=%d) "
@@ -917,25 +899,23 @@ static int efs_fuse_write_buf_run(const char *path, struct fuse_bufvec *buf,
     return rc;
 }
 
-int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
+int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
                               off_t offset, struct fuse_file_info *fi)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline)
-        deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    /* K171: waits of this thread and its jobs end by lack of progress; the
-     * scope still ends where the deadline does. */
+    /* K171: no total of its own: waits of this thread and its jobs end by lack of
+     * progress; a caller's deadline is still the scope's end. */
     struct efs_wait_scope scope;
-    efs_wait_scope_enter(&scope, deadline);
+    efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     int rc = efs_client_rpc_past_deadline() ?
-        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) : efs_fuse_write_buf_run(path, buf, offset, fi);
-    rc = efs_fuse_sync_write_result(rc, fi);
+        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
+        fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+    if (rc == 0)
+        rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
+    rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     efs_wait_scope_leave(&scope);
-    efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
 
