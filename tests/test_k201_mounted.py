@@ -210,9 +210,9 @@ def see(mount, name):
 
 def observe_held(w, peer, name, ino, release):
     """Check what reached storage while a real peer waits for the held write."""
-    image = work / f'{name}.committed'
-    subprocess.run([k33_daemons.root / 'tests/live/k201_committed_read', c.ep(1),
-                    str(ino), image], check=True, env=env, **k33_daemons.NO_COPY)
+    observer.stdin.write(f'{ino}\n')
+    observer.stdin.flush()
+    assert observer.stdout.readline() == 'read complete\n', (name, 'committed observation failed')
     stored = image.read_bytes()
     mark = len(peer.text())
     with ThreadPoolExecutor(1) as pool:
@@ -237,11 +237,16 @@ def still_held(m):
     assert not re.search(r'u1-released phase=detached', m.text()), 'the hold ended during the look'
 
 
+observer = None
+image = work / "committed-image"
 try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1)
     c.wait_members([1, 2, 3], 3)
     other = Mount(c, 1, 'other', env=dict(env, EFS_DCACHE_TRACE='1'))
+    if set(CASES) & {'new', 'overwrite', 'hole', 'rewrite'}:
+        observer = subprocess.Popen([k33_daemons.root / 'tests/live/k201_committed_read', c.ep(1), image],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     new = payload('new', SIZE)
 
     if 'new' in CASES:
@@ -523,4 +528,10 @@ try:
     other.close()
     print('K201 mounted PASS:', ' '.join(CASES))
 finally:
-    c.stop_all()
+    try:
+        if observer:
+            observer.stdin.close()
+            observer.stdout.close()
+            observer.wait()
+    finally:
+        c.stop_all()
