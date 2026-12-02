@@ -422,6 +422,8 @@ int efs_client_wait_resume(struct efs_client_wait_request *,efs_client_wait_subm
 int efs_client_wait_cancel(struct efs_client_wait_request *,efs_client_wait_submit_fn,void *);
 int efs_client_wait_reset(struct efs_client_wait_request *);
 int efs_client_wait_submit_rpc(void *,const struct efs_client_wait_request *,int,int *);
+/* K228: cancel a blocking WAIT at its member from another thread than the one blocked in its SUBMIT (a signal). */
+int efs_client_wait_interrupt(const struct efs_client_wait_request *);
 /* Retained namespace identity and immutable pending-CREATE body. Discovery
  * and result probes do not admit sessions or mutate namespace state. */
 struct efs_client_create_request {
@@ -494,6 +496,9 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object);
 /* 1: exact owned ticket is freshly ADMITTED; 0: no longer reusable;
  * negative: authority unavailable, keep the body rather than abandon it. */
 int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq);
+int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
+int efs_client_put_published(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
+int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object);
 /* One settle pass: retire PUBLISHED, abandon unreported tickets, in
  * per-stream sequence order. Background thread: kick after a REPORT. */
 int efs_client_put_settle(void);
@@ -503,6 +508,7 @@ void efs_client_put_settle_stop(void);
 uint32_t efs_client_put_outstanding(void);
 /* STATUS does not establish a session; state is not a PUT permit. */
 int efs_client_rpc_put_ticket(const struct efs_put_ticket *,int probe_only,uint32_t *state);
+int efs_client_rpc_put_ticket_reject(const struct efs_put_ticket *ticket);
 int efs_client_rpc_put_ticket_settle(const struct efs_put_ticket *,uint32_t n,uint32_t *retired);
 /* K32: ADMIT_BATCH (settle 0) or SETTLE_BATCH (settle 1) of 2..
  * EFS_PUT_TICKET_BATCH_MAX tickets on one Raft group; *mask bit i set when

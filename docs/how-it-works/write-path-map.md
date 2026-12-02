@@ -150,9 +150,9 @@ Does: Keeps one record per (ino, chunk) of the last PUT that is not yet publishe
 
 State: `g_putid`, `g_putid_mask`/`live`/`used` and `g_cbase[]`, all under `g_putid_mu`.
 
-Entry points: `efs_client_putid_owns`, `efs_client_put_referenced`.
+Entry points: `efs_client_putid_owns`, `efs_client_put_referenced`, `efs_client_put_held`.
 
-Functions: `putid_hash` `putid_find` `putid_rehash` `putid_insert_slot` `putid_note` `rec_ticket` `putid_fill` `efs_client_putid_owns` `putid_drop` `putid_drop_snapshot` `putid_miss_note` `report_fill_owned` `cbase_slot` `cbase_note` `cbase_apply` `cbase_reconcile` `cbase_hint` `efs_client_put_referenced`
+Functions: `putid_hash` `putid_find` `putid_rehash` `putid_insert_slot` `putid_note` `rec_ticket` `putid_fill` `efs_client_putid_owns` `putid_drop` `putid_drop_snapshot` `putid_miss_note` `report_fill_owned` `cbase_slot` `cbase_note` `cbase_apply` `cbase_reconcile` `cbase_hint` `efs_client_put_referenced` `efs_client_put_held`
 
 Logs: `efs: putid table NOMEM`, `efs: report rec ... rejected unowned staging observation`.
 
@@ -216,13 +216,13 @@ Tests: `tests/test_k38_report_bound.py` `tests/test_k122_report_loop.py` `tests/
 
 ## Stale replay
 
-Does: When the server answers STALE, the chunk is re-pulled and this client's ranges are replayed onto the committed base (`dcache_replay_stale_ex*`, in parallel by `replay_fan_*`); `stale_*` decide which records to resend and `replay_span_without_body` handles a span whose body is gone.
+Does: When the server answers STALE, the chunk is re-pulled and this client's ranges are replayed onto the committed base (`dcache_replay_stale_ex*`, in parallel by `replay_fan_*`); `stale_*` decide which records to resend and `replay_span_without_body` handles a span whose body is gone. Before a whole body is stored again, `replay_unheard` reads the PUT ticket verdict of the image sent and not accepted (records that its REPORT was answered).
 
 State: slot fields under `shard_io` then `dcache_mu`; `replay_fan` has a per-run mutex.
 
 Entry points: `report_replay_stale`, `dcache_replay_stale_ex`.
 
-Functions: `stale_pair_cmp` `report_mono_ms` `replay_fan_thread` `replay_fan_run` `stale_sent_cmp` `span_refused` `stale_retry_owned` `stale_repull_replay` `report_replay_snapshot` `report_replay_stale` `replay_span_without_body` `dcache_replay_stale_ex_budgeted` `dcache_replay_stale_ex`
+Functions: `stale_pair_cmp` `report_mono_ms` `replay_fan_thread` `replay_fan_run` `stale_sent_cmp` `span_refused` `stale_retry_owned` `stale_repull_replay` `report_replay_snapshot` `report_replay_stale` `replay_span_without_body` `replay_unheard` `dcache_replay_stale_ex_budgeted` `dcache_replay_stale_ex`
 
 Logs: `dcache ... stale-class`, `report-stale`, `report-replay`, `report-span-lost`, `dcache ... replay-span`, `dcache ... replay committed=`.
 

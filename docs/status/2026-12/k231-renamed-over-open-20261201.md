@@ -36,7 +36,7 @@ no descriptor and no dirty data is left. The member's check is not relaxed.
 
 ## Victims with two links, and victims nobody has open
 
-- Hard-linked victim, mounted (`test_k231_open_unlinked.py hardlink`, amd): a file with links `a` and `b`, a descriptor
+- Hard-linked victim, mounted (`test_k231_open_unlinked.py cases`, the hardlink cases, amd; in the first version `hardlink`): a file with links `a` and `b`, a descriptor
   open on `b` and then (second round) on `a`, the first name and the table's canonical row; a file is renamed over
   that name. PASS both rounds: `fstat(fd).st_nlink` is 1, a write of 200 bytes past the old end, `fsync()` 0, exact
   read back through the descriptor and through the other link, `close()` 0, no refused REPORT in the log. (A victim
@@ -92,7 +92,7 @@ test asserts errors only.
 ```
 make tests/faults/efsd efs-fuse efs-mgmt tests/test_hardlink_alias
 ./tests/test_hardlink_alias
-EFS_EVIDENCE_PORTS=19900-19999 TMPDIR=/tmp/<run dir> python3 tests/test_k231_open_unlinked.py rename   # also: unlink, driver
+EFS_EVIDENCE_PORTS=19900-19999 TMPDIR=/tmp/<run dir> python3 tests/test_k231_open_unlinked.py cases   # rename, unlink, hardlink, hardlink-other on one cluster; also: driver, hardlink-driver
 EFS_EVIDENCE_PORTS=... K126_KEEP=1 K126_ROUNDS=500 K131_WRITE=1 K131_MODES=rdonly,wronly,trunc,creat \
   python3 scripts/evidence/k126/rename_open.py same        # names the failing call; grep the logs for the counts above
 ```
@@ -103,3 +103,18 @@ a tree with `src/meta/metadata.c` from `05aab9b0c`. Tests are in the `make test-
 ## Limits
 
 One host, loopback TCP. Not run: other mounts renaming over (K167's case), `make test-long`, RDMA. Raw outputs: Mac `/Users/mike/efs-artifacts/k231-20261201/` (`SHA256SUMS`); not in Git.
+
+## Piece 2, item 1: a victim with another link (Dec 1)
+
+`efs_export_rename` removed a victim that had another link with `efs_export_unlink`, which drops every alias row and the
+chunks: the other name then lost its size and data (fsync EIO, st_size 4,096, wrong blocks). It now removes only the
+victim's name through `efs_export_unlink_name_ex(.., keep_last=1)`, as `unlink()` does; the other link keeps its row,
+size and chunks with a link count of one. Unit: `tests/test_hardlink_alias.c`. Acceptance: the Facts witness driver
+`scripts/evidence/k231/rename_open.py` (from `claude/k231-witness-facts`, f66fa8a55), 100 rounds per cell on amd, three
+loopback members, FUSE, `EFS_EVIDENCE_PORTS=19500-19599`: `link one`, `link two`, `rename two`, `unlink one`: 0 of 100
+rounds fail in each (devel and piece 1: `link` 100 of 100). Report-builder and ghost-lifetime items are not done.
+
+Since the first measurements the four sequential cases (rename, unlink, hardlink, hardlink-other) run as one command,
+`cases`, on one cluster start: 2.7 to 4.2 s at 8 jobs on amd (24 runs, six of the eight jobs this command), one row of
+10 s instead of four of 5 s. Each failure names its case (`K231 case rename: ...`). On devel `55df57d87` the command is red
+at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-driver` 2.9 to 4.5 s in the same load.

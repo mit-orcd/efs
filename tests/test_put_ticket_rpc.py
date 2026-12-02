@@ -42,6 +42,7 @@ static void rpc_retry_peer(uint32_t shard,efs_node_id_t nid,efs_node_id_t *targe
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+static unsigned rejflag; /* the SETTLE count's high byte: 1 = reject one ticket, retire nothing (K225) */
 static unsigned full; /* the owner says the ticket's stream may be full */
 static int efs_client_put_stream_full(const struct efs_put_ticket *t){assert(t);return (int)full;}
 static int rpc_writer_retry_pause(unsigned n){(void)n;if(deadline){clock_ms+=10;if(clock_ms>deadline)clock_ms=deadline;}return efs_client_rpc_past_deadline()?EFS_ERR_BUSY:EFS_OK;}
@@ -56,7 +57,7 @@ int efs_conn_send_msg(struct efs_conn *c,uint8_t type,const void *data,uint32_t 
  static const uint8_t tag[5]={EFS_MD_CMD_PUT_TICKET_ADMIT,EFS_MD_REQ_PUT_TICKET_STATUS,EFS_MD_CMD_PUT_TICKET_SETTLE,
   EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH,EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH};
  assert(p[0]==efs_raft_shard_group(1) && p[1]==tag[query]);
- if(query>=2)assert(p[2]==0 && p[3]==sent);
+ if(query>=2)assert(p[2]==rejflag && p[3]==sent);
  if(calls)assert(!memcmp(original,p,bytes));else memcpy(original,p,bytes);calls++;return 0;
 }
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *bytes) {
@@ -136,6 +137,9 @@ int main(void) {
  reset();query=2;sent=1;salt=1;fail_receive=99;assert(efs_client_rpc_put_ticket_settle(two,1,&done)==EFS_ERR_NET && drops==8);
  reset();deadline=30000;query=2;sent=1;hint_cycles=5;
  assert(!efs_client_rpc_put_ticket_settle(two,1,&done) && done==1 && calls==11);
+ /* K225: the reject-only SETTLE carries count byte 1 and is never a batch */
+ reset();query=2;sent=1;salt=0;rejflag=1;assert(!efs_client_rpc_put_ticket_reject(two) && calls==1);rejflag=0;
+ reset();query=2;sent=1;salt=0;assert(!efs_client_rpc_put_ticket_settle(two,1,&done) && calls==1); /* a plain settle keeps 0 */
  reset();assert(efs_client_rpc_put_ticket_settle(two,0,&done)==EFS_ERR_INVAL && !calls);
  reset();assert(efs_client_rpc_put_ticket_settle(two,EFS_PUT_TICKET_SETTLE_MAX+1,&done)==EFS_ERR_INVAL && !calls);
  reset();session_ready=EFS_ERR_FENCED;query=2;sent=1;assert(efs_client_rpc_put_ticket_settle(two,1,&done)==EFS_ERR_FENCED && !calls);

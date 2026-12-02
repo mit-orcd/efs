@@ -648,11 +648,9 @@ void efs_client_put_done(efs_ino_t ino, uint32_t ci, uint64_t object)
     if (kick) efs_client_put_settle_kick();
 }
 
-/* A repeated definite publication refusal need not manufacture another
- * physical body. Require the exact still-owned ticket to remain ADMITTED
- * at fresh server authority; unknown status retains ownership as an error.
- * Never hold table/ledger locks across the status RPC. */
-int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+/* The state the host holds for the ticket of an image this client still owns (not putting, not done): 1 with *state
+ * set; 0 when it is not owned or the host does not know it; else the error. Never holds a lock across the RPC. */
+static int own_ticket_state(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq,uint32_t *state)
 {
     struct efs_put_ticket ticket;
     pthread_mutex_lock(&g_ledger.mu);
@@ -662,16 +660,36 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
     if (owned) ticket=e->ticket;
     pthread_mutex_unlock(&g_ledger.mu);
     if (!owned) return 0;
-    uint32_t state=0;
-    int rc=efs_client_rpc_put_ticket(&ticket,1,&state);
+    int rc=efs_client_rpc_put_ticket(&ticket,1,state);
     if (rc!=EFS_OK) return rc==EFS_ERR_NOT_FOUND?0:rc;
+    return 1;
+}
+
+/* A repeated definite publication refusal need not manufacture another
+ * physical body. Require the exact still-owned ticket to remain ADMITTED
+ * at fresh server authority; unknown status retains ownership as an error.
+ * Never hold table/ledger locks across the status RPC. */
+int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+{
+    uint32_t state=0;
+    int rc=own_ticket_state(ino,ci,object,seq,&state);
+    if (rc<=0) return rc;
     if (state!=EFS_PUT_TICKET_ADMITTED) return 0;
     pthread_mutex_lock(&g_ledger.mu);
-    e=ledger_find(seq);
-    owned=e && !e->putting && !e->done && e->ticket.ino==ino &&
+    struct ledger_entry *e=ledger_find(seq);
+    int owned=e && !e->putting && !e->done && e->ticket.ino==ino &&
           e->ticket.ci==ci && e->ticket.object==object;
     pthread_mutex_unlock(&g_ledger.mu);
     return owned;
+}
+
+/* K225: 1 when the host holds the image as stored: its ticket reads PUBLISHED, whatever the chunk row shows now
+ * (another mount may have replaced it). 0: not stored, not owned, or unknown to the host. Else the error. */
+int efs_client_put_published(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+{
+    uint32_t state=0;
+    int rc=own_ticket_state(ino,ci,object,seq,&state);
+    return rc>0 ? state==EFS_PUT_TICKET_PUBLISHED : rc;
 }
 
 uint32_t efs_client_put_outstanding(void)
@@ -704,6 +722,9 @@ static uint32_t settle_tickets(const uint64_t *seq, uint32_t n, struct efs_put_t
         t[got++] = e->ticket;
     }
     pthread_mutex_unlock(&g_ledger.mu);
+    /* K225: re-read right before the send: a chunk may have started waiting for a verdict since the pass chose it. */
+    for (uint32_t j = 0; j < got; j++)
+        if (efs_client_put_held(t[j].ino, t[j].ci, t[j].object)) return j;
     return got;
 }
 
@@ -756,6 +777,8 @@ int efs_client_put_terminal(efs_ino_t ino, uint64_t generation, uint32_t ci,
     }
     pthread_mutex_unlock(&g_ledger.mu);
     if (!found) return EFS_ERR_NOT_FOUND; /* never infer a verdict from absence */
+    /* K225: a chunk still waits to read this ticket's verdict: a settle would retire it (a state no read shows). */
+    if (efs_client_put_held(ticket.ino, ticket.ci, ticket.object)) return EFS_ERR_BUSY;
     uint32_t retired = 0, state = 0;
     int rc = efs_client_rpc_put_ticket_settle(&ticket, 1, &retired);
     if (rc == EFS_OK && retired == 1) {
@@ -781,6 +804,40 @@ static int settle_stream_cmp(const void *x, const void *y)
     uint32_t ga = efs_raft_shard_group(a->shard), gb = efs_raft_shard_group(b->shard);
     if (ga != gb) return ga < gb ? -1 : 1;
     return a->shard < b->shard ? -1 : a->shard > b->shard;
+}
+
+/* K225: the final verdict of an object a REPORT carried without an accepted answer, once-given-up ones included.
+ * 1: published. 0: not published, and an admitted ticket is rejected on the host, so it never will be. Else the
+ * error: no verdict. The reject retires nothing, so the verdict reads back as REJECTED or PUBLISHED: whichever was
+ * applied first on the host. */
+int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
+{
+    struct efs_put_ticket t;
+    pthread_mutex_lock(&g_ledger.mu);
+    const struct ledger_entry *e = ledger_find(seq);
+    int owned = e && !e->putting && e->ticket.ino == ino && e->ticket.ci == ci && e->ticket.object == object;
+    if (owned) t = e->ticket;
+    pthread_mutex_unlock(&g_ledger.mu);
+    if (!owned) return EFS_ERR_IO; /* never infer a verdict from absence */
+    uint32_t state = 0;
+    int rc = efs_client_rpc_put_ticket(&t, 1, &state);
+    /* The host refuses to reject a ticket while a staged multi-chunk publication of the chunk may still publish
+     * it (BUSY inside the apply, so it reads ADMITTED again): that is another record in flight, not a verdict. Ask
+     * again, one consensus round per ask, until it resolves or the call's own deadline ends the wait; with no deadline
+     * at all nothing would end it, so one refusal is the end (the REPORT's records stay dirty and go again). */
+    while (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED) {
+        efs_client_put_done(ino, ci, object);
+        rc = efs_client_rpc_put_ticket_reject(&t);
+        if (rc == EFS_OK) rc = efs_client_rpc_put_ticket(&t, 1, &state);
+        if (rc == EFS_OK && state == EFS_PUT_TICKET_ADMITTED &&
+            (!efs_client_rpc_deadline_ms() || efs_client_rpc_past_deadline() || efs_wait_cancelled()))
+            rc = EFS_ERR_BUSY;
+    }
+    if (rc != EFS_OK) return rc;
+    /* Only PUBLISHED and REJECTED are verdicts. RETIRED (a settle passed it; no read shows what it was) or a ticket
+     * the host does not know proves nothing: the round fails, the whole body is never stored on a guess. */
+    if (state != EFS_PUT_TICKET_PUBLISHED && state != EFS_PUT_TICKET_REJECTED) return EFS_ERR_IO;
+    return state == EFS_PUT_TICKET_PUBLISHED;
 }
 
 /* One stream, one SETTLE (*state = leading retired count). */
@@ -844,6 +901,8 @@ static int settle_pass(int *progress)
             g_pass[nb].shard = shard; g_pass[nb].n = 0; g_pass[nb].closed = 0; nb++;
         }
         if (g_pass[k].closed || g_pass[k].n == EFS_PUT_TICKET_SETTLE_MAX) continue;
+        /* K225: a chunk still waits to read this ticket's verdict. */
+        if (done && !putting && efs_client_put_held(t.ino, t.ci, t.object)) { g_pass[k].closed = 1; continue; }
         /* A ticket no table names any more will never be reported again.
          * Checked without the ledger lock: the tables take their own locks
          * and call efs_client_put_done under them. A landed object is in
