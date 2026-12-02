@@ -27669,7 +27669,7 @@ static void host_turn_retire(struct efs_raft_host *h, efs_ino_t ino, const struc
     for (int again = 0;; again++) {
         struct efs_txid tx;
         fill_txid(h, &tx);
-        struct host_append_reserve_ctx batch = {.base = {h, &hint}, .leading = 2, .retire = 1};
+        struct host_append_reserve_ctx batch = {.base = {h, &hint}, .leading = 2, .retire=1};
         int rc = efs_meta_retire_append_barriers(h->kv, ino, session, &tx, &host_append_reserve_ops, &batch);
 
         if ((rc != EFS_ERR_BUSY && rc != EFS_ERR_STALE) || again ||
