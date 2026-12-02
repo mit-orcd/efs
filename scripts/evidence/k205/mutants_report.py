@@ -4,7 +4,8 @@ python3 scripts/evidence/k205/mutants_report.py
 Each mutant edits one source line, runs one unit test (rebuilding a C one) and must make it fail; the source is
 restored after. No mutant for the report handler's own lines around host_report_submit() (no test runs the handler).
 None for publish_ticketed()'s refusal of a ticket that is not ADMITTED: efs_put_ticket_publish_item() refuses the same
-ticket inside the publication, so removing one of the two changes no verdict."""
+ticket inside the publication, so removing one of the two changes no verdict. None for the last STALE of
+efs_meta_apply_publish_reject(): a stored ticket is ADMITTED, PUBLISHED or REJECTED, so the line is unreachable."""
 import pathlib
 import subprocess
 import sys
@@ -19,13 +20,13 @@ MUTANTS = [
     ("a report is never sent again", HOST, "return host_report_resendable(cmd, clen);", "return host_report_resendable(cmd, clen) && 0;", RULE),
     ("an empty report qualifies", HOST, "if (clen <= HOST_REPORT_PREFIX_LEN || (clen", "if (clen < HOST_REPORT_PREFIX_LEN || (clen", RULE),
     ("a part record qualifies", HOST, " || (clen - HOST_REPORT_PREFIX_LEN) % HOST_REPORT_REC_LEN)\n        return 0;\n    for", ")\n        return 0;\n    if ((clen - HOST_REPORT_PREFIX_LEN) / HOST_REPORT_REC_LEN == 0)\n        return 0;\n    clen -= (clen - HOST_REPORT_PREFIX_LEN) % HOST_REPORT_REC_LEN;\n    for", RULE),
-    ("only the first record is read", HOST, "(flags & HOST_PUB_F_REJECT_GONE))\n            return 0;\n    }", "(flags & HOST_PUB_F_REJECT_GONE))\n            return 0;\n        break;\n    }", RULE),
-    ("any record kind", HOST, "if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED) ||", "if (!(flags & HOST_PUB_F_TICKETED) ||", RULE),
-    ("a record without a ticket", HOST, "!(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))", "(flags & HOST_PUB_F_REJECT_GONE))", RULE),
-    ("a settling record", HOST, "!(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))", "!(flags & HOST_PUB_F_TICKETED))", RULE),
+    ("only the first record is read", HOST, "!(flags & HOST_PUB_F_TICKETED))\n            return 0;\n    }", "!(flags & HOST_PUB_F_TICKETED))\n            return 0;\n        break;\n    }", RULE),
+    ("any record kind", HOST, "if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED))", "if (!(flags & HOST_PUB_F_TICKETED))", RULE),
+    ("a record without a ticket", HOST, "!(flags & HOST_PUB_F_TICKETED))", "(flags & 0))", RULE),
+    ("a settling record is refused again", HOST, "!(flags & HOST_PUB_F_TICKETED))", "!(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))", RULE),
     ("a published ticket refused", PUB, "        return rc;\n    if (state == EFS_PUT_TICKET_PUBLISHED)\n        return EFS_OK;\n    if (state != EFS_PUT_TICKET_ADMITTED)", "        return rc;\n    if (state != EFS_PUT_TICKET_ADMITTED)", APPLY),
     ("a settled ticket answers as a published one", PUB, "    if (state == EFS_PUT_TICKET_PUBLISHED)\n        return EFS_OK;\n    if (state != EFS_PUT_TICKET_ADMITTED)", "    if (state == EFS_PUT_TICKET_PUBLISHED || state == EFS_PUT_TICKET_RETIRED)\n        return EFS_OK;\n    if (state != EFS_PUT_TICKET_ADMITTED)", APPLY),
-    ("a second reject answers like the first", PUB, "        return verdict;\n    }\n    return EFS_ERR_STALE;\n}", "        return verdict;\n    }\n    return verdict;\n}", APPLY),
+    ("a rejected ticket answers STALE to a second reject", PUB, "    if (state == EFS_PUT_TICKET_REJECTED) return verdict;\n", "", APPLY),
     ("no release before a forward", HOST, "if (pass && away) {", "if (pass && away && 0) {", SUBMIT),
     ("the leader test inverted", HOST, "!= h->raft_id) << bi;", "== h->raft_id) << bi;", SUBMIT),
     ("an empty batch releases", HOST, "away |= (unsigned)(bat[bi].len && ", "away |= (unsigned)(", SUBMIT),

@@ -29,8 +29,8 @@ tree below. An earlier version of this page named the fragment `PUT`; that was w
 
 * `host_report_resendable`: a member that forwards a size report, and sees the receiver stop leading, sends the same
   frame to the new leader, as it already does for the other commands that may go in twice. Every record must be
-  ticketed and none may be one that settles a deleted file's ticket: the second apply of such a record answers `STALE`
-  where the first answered `OK`.
+  ticketed. A record that settles a deleted file's ticket (`REJECT_GONE`) qualifies since Dec 2 (see "Deleted file's
+  ticket", below).
 * `host_report_submit`: a report of more than one record holds this member's log write while it proposes. The batches
   the member leads now go in first, then the log is written and the hold released, then the batches it forwards.
   Before, a forwarded batch that came back to this member (it became the leader) waited for a commit that needed this
@@ -58,7 +58,7 @@ orders, each now ending with a second apply and a comparison of every row):
 | refused: a later image is there (ticket rejected) | `STALE` | unchanged |
 | refused: the other group's lane has no stamp yet | `BUSY` | unchanged |
 | refused: below a truncate, chunk row absent | `STALE` (content epoch) | unchanged |
-| a deleted file's ticket settled | `STALE` where the first answered `OK`: not sent twice | |
+| a deleted file's ticket settled (`REJECT_GONE`) | `OK` for the second copy too (ticket already `REJECTED`) | was `STALE`; the report was not sent twice |
 
 The two conditions set for this change:
 
@@ -196,9 +196,6 @@ On `c97326bd7` only, not repeated on the head:
 
 ## Not covered
 
-* A report holding a record that settles a deleted file's ticket is still not sent again. By reading, `fsync()` of a
-  file in that report (the deleted one, or another sharing the frame) can still return -1 `EIO` after 30 s when the
-  member holding it stops, as on devel. Not forced.
 * The order "the first copy committed, then the resend" is covered by the apply test only (`published`, second apply
   `OK`); no mounted run forces it.
 * Gate hosts, `make test-all`, rates; RDMA on the merged head, and the follower release order on RDMA.
@@ -240,3 +237,32 @@ scripts/evidence/k205/mutants_report.py`.
 Raw logs are outside Git under `/Users/mike/efs-artifacts/k205-20261129/report/` with `SHA256SUMS` (the merged
 head: `forced-merged-head-965db23f9.tar.gz`; the combined tree: `combined-8398c8f2e.tar.gz`; the stacks:
 `fsync-wait-stacks-8398c8f2e.tar.gz`).
+
+## Deleted file's ticket (Dec 2, branch `claude/k205-gone-resend`)
+
+**What the change is.** `efs_meta_apply_publish_reject` answers the caller's verdict (`OK`) for a ticket that is already
+`REJECTED`, as it does for the first copy that rejects it, and `host_report_resendable` no longer refuses a
+`REJECT_GONE` record. Idempotence: the record is packed only when the ticket was `ADMITTED` at the pack; a second copy
+finds `REJECTED` and writes nothing (the reject is a single state change, `efs_put_ticket_reject`); a `PUBLISHED` ticket
+still answers `OK`; a later `PUBLISH` copy of the same ticket still answers `STALE` (the ticket is terminal).
+Stored ticket states are `ADMITTED`, `PUBLISHED`, `REJECTED`; a ticket that is gone (retired) answers `STALE` as before to
+either copy. One verdict moves: a ticket `REJECTED` by a lost admission (`settle`) between the pack and the apply now
+answers `OK` to the `GONE` copy where it answered `STALE`; in both cases the file is deleted and nothing is published.
+
+**Tests.** `test_k122_late_report` `report_copy` (first reject `OK`, second `OK`, publish copy after the reject `STALE`,
+reject copy after that `OK`); `test_txn_batch_apply` rule (a `GONE` record qualifies); `test_host_read_deadline` route
+(a `GONE` report goes through the real `host_remote_cmd` loop after a mark cut: 2 copies, one `forward-cut` line).
+Before the change (devel sources, these tests): `test_k122_late_report` FAIL (`second reject`), `test_txn_batch_apply`
+FAIL, `test_host_read_deadline` FAIL (abort); after: all PASS (intel1, gcc 14). Mutants: `mutants_report.py` 16 of 16
+killed (the last-line mutant of `publish_reject` is equivalent: no other stored state, noted in the script).
+
+**Live reproduction: NOTRUN, and why.** A mounted run did not reach a `REJECT_GONE` record. With the file open on the
+writing mount, an unlink from another mount (and a rename over it) leaves the row (the open's lease holds it: `nlink` 0
+until the last close, `efs_lease_any` in the unlink apply), so the pack finds the inode and the report is an ordinary
+resendable one: `fsync()` returned 0 after 6.7 s (unlink) and 6.8 s (rename over) with the forwarded `REPORT` held on the
+stopped leader (`forward-cut ... why=leader`, resend to the new leader), as for any report. Fencing the writer's
+session after the unlink (`raft-session fence`) reclaims the row, but the revoked mount then does not send the report:
+no `REPORT` reached the gate and the run ended with "put tickets outstanding at unmount: 2". So the `fsync()` EIO after
+30 s named by reading was **not** shown for a deleted file; a `REJECT_GONE` record needs a deleted row and a ticket still
+`ADMITTED`, which an open descriptor's lease prevents. The change is therefore proven at the apply, the classification
+and the real resend loop only; the live driver for it was dropped (it did not reproduce, so it is not committed).

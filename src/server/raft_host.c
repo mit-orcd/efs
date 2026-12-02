@@ -5585,15 +5585,15 @@ void server_fault_hold_prepare(const char *env, const uint8_t *txid)
 #endif
 
 /* K205: a size report may be sent again: every record is ticketed, and a second apply of a ticketed record writes
- * nothing, whichever copy came first (tests/test_k122_late_report.c report_copy). Not one that settles a deleted
- * file's ticket: its second apply answers STALE where the first answered OK. */
+ * nothing, whichever copy came first (tests/test_k122_late_report.c report_copy). A record that settles a deleted
+ * file's ticket (REJECT_GONE) answers OK again from a REJECTED ticket, so it qualifies too. */
 static int host_report_resendable(const uint8_t *cmd, uint32_t clen)
 {
     if (clen <= HOST_REPORT_PREFIX_LEN || (clen - HOST_REPORT_PREFIX_LEN) % HOST_REPORT_REC_LEN)
         return 0;
     for (uint32_t off = HOST_REPORT_PREFIX_LEN; off < clen; off += HOST_REPORT_REC_LEN) {
         uint8_t flags = cmd[off + HOST_PUBLISH_LEN - 1];
-        if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED) || (flags & HOST_PUB_F_REJECT_GONE))
+        if (cmd[off] != EFS_MD_CMD_PUBLISH || !(flags & HOST_PUB_F_TICKETED))
             return 0;
     }
     return 1;
