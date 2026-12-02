@@ -2242,6 +2242,11 @@ static int cmd_raft_session(int argc, char **argv)
         st = 1;
     else if (r->rc != EFS_OK)
         st = 3;
+    if (sub == EFS_MD_SESS_ATTEST_TERMINATED) {
+        printf("raft-session op=%s uuid=%s old_epoch=%u rc=%d index=%llu\n",
+               op, argv[2], epoch, r->rc, (unsigned long long)r->index);
+        return r->rc == EFS_OK ? 0 : 1;
+    }
     touched = (uint32_t)((r->salt >> 40) & 1ull);
     printf("raft-session status=%u rc=%d primary=%d op=%s ssh=%u shard=%u "
            "epoch=%u state=%u touched=%u index=%llu\n",

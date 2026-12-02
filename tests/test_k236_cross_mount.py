@@ -216,10 +216,45 @@ def recovery(cluster, a, b):
         verify(peer, b'B' * PART)
 
 
+def attestation(cluster, mount, other):
+    path = mount.path / 'attest'
+    with path.open('wb') as handle:
+        handle.write(b'durable')
+        handle.flush()
+        os.fsync(handle.fileno())
+    match = re.search(r'session uuid=([0-9a-f]{32}) epoch=([0-9]+)', mount.text())
+    assert match, 'missing mount identity'
+    uuid, old = match.groups()
+
+    def check(node, op, epoch, expected):
+        args = [epoch] if epoch else []
+        status, output = k.mgmt(cluster.env, 'raft-session', cluster.ep(node), op, uuid, *args)
+        print(f'node={node} {output.strip()}', flush=True)
+        assert status == (0 if expected == 0 else 1), (op, status, output)
+        assert f'rc={expected} ' in output, (op, output)
+        if epoch:
+            assert f'uuid={uuid} old_epoch={epoch} ' in output, output
+
+    check(other, 'termination-status', old, -3)
+    mount.closing = True
+    mount.p.kill()
+    assert mount.p.wait() == -signal.SIGKILL
+    check(1, 'attest-terminated', old, -3)
+    check(1, 'fence', None, 0)
+    check(other, 'termination-status', old, -13)
+    check(other, 'attest-terminated', str(int(old) + 1), -3)
+    check(1, 'attest-terminated', old, 0)
+    check(other, 'attest-terminated', old, 0)
+    check(other, 'termination-status', old, 0)
+    check(1, 'termination-status', str(int(old) + 1), -3)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--members', type=int, choices=(3, 6), default=3)
-    parser.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     count = args.members
     if not k.fuse_ok():
@@ -230,17 +265,23 @@ def main():
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
     cluster = k.Cluster(work, 'cluster', nodes, env)
     try:
-        for node in nodes:
+        for node in nodes[:3]:
             cluster.start(node, join=None if node == 1 else 1)
-        cluster.wait_members(nodes, count)
+        cluster.wait_members(nodes[:3], 3)
+        for node in nodes[3:]:
+            cluster.start(node, join=1)
+            cluster.wait_members(nodes[:node], node)
         if count == 6:
             cluster.wait_voters([1, 2, 3], lambda i, v: v[0] == (1, 7))
             cluster.wait_voters([2, 3, 4], lambda i, v: v[2] == (1, 14))
-        mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
-        if args.recovery:
-            recovery(cluster, mounts[0], mounts[1])
+        if args.attestation:
+            attestation(cluster, k.Mount(cluster, 1, 'owner'), count)
         else:
-            exercise(*(mount.path for mount in mounts))
+            mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
+            if args.recovery:
+                recovery(cluster, mounts[0], mounts[1])
+            else:
+                exercise(*(mount.path for mount in mounts))
     finally:
         cluster.stop_all()
         print(f'run directory {work}', flush=True)
