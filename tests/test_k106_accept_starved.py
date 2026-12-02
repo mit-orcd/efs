@@ -27,7 +27,7 @@ In the starved scenarios a mount writes and fsyncs throughout (it holds its conn
 every call started after the last hand-over returns within BOUND s (the calls in flight while leadership moved are
 reported: they wait for the next election, longer when the new leader needs a connection) in one_healthy (in six they are reported only: the stripes also live on the starved members and wait for their hellos); with every voter starved no call needing
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
-test_k106_accept_starved.py [scenario...] (no argument runs all but `six`, which is its own command). make test-long. Linux, cc for the shim."""
+test_k106_accept_starved.py [scenario...] (no argument runs all but `six` and `calls`/`sixcalls`, which are their own commands). The gate runs `handover` alone (make test-long); the other scenarios are run by hand. Linux, cc for the shim."""
 import os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -68,15 +68,19 @@ c = k.Cluster(work, 'c', IDS, env)
 ok = False
 
 
-def poke(i, n=1, hold=0.0):
-    """n connections to member i: TCP completes in the backlog, accept() is called and refused while it is starved."""
+def poke(i, n=1, starved=False):
+    """n connections to member i: TCP completes in the backlog, accept() is called and refused while it is starved.
+    With `starved` they stay open until the member's log says its flag is up (set lines exceed cleared lines)."""
     socks = []
     for _ in range(n):
         s = socket.socket()
         s.settimeout(2)
         s.connect(('127.0.0.1', c.ports[i]))
         socks.append(s)
-    time.sleep(hold)
+    if starved and os.environ.get('K106_POKE_HOLD'):  # a build without the log line (devel): hold the dials a fixed time instead
+        time.sleep(float(os.environ['K106_POKE_HOLD']))
+    elif starved:
+        wait(lambda: count(i, r'accept-starved: set') > count(i, r'accept-starved: cleared'), f'member {i} raising its flag', 10)
     for s in socks:
         s.close()
 
@@ -198,7 +202,7 @@ try:
         if s == 'handover':
             t0 = time.time()
             flags[3].touch()
-            poke(3, 3, 0.3)
+            poke(3, 3, True)
             wait(lambda: nid3 not in leaders().values(), 'the hand-over')
             took = time.time() - t0
             assert total(r'leadership handed to member') - h0 == 2, 'one hand-over per group'
@@ -230,7 +234,7 @@ try:
                 for i in ids:
                     flags[i].touch()
                 for i in ids:
-                    poke(i, 3, 0.2)
+                    poke(i, 3, True)
                 if reach:
                     wait(lambda: total(r'leadership handed to member') - h0 >= 2, 'a first hand-over')
                 # The chain of hand-overs ends when the count stops moving across 30 more committed fsync() of the mount (each is a
@@ -248,7 +252,7 @@ try:
                     if (wr.done() - mark >= 30) if prog else (time.time() - since >= 3 * k.SLOW):
                         break
                     assert time.time() - (stall if prog else since) < 60, 'hand-overs never settled'
-                    time.sleep(0.05 if prog else 0.2)
+                    time.sleep(0.05 if prog else 0.2)  # a polling step; the 3 s of no hand-over is the quiet the chain is judged by
                 n_hand = total(r'leadership handed to member') - h0
                 settled = time.time()
                 if prog:  # an observation window: 100 calls started now meet the settled leaders
@@ -290,8 +294,8 @@ try:
             for i in ((2, 3) if s == 'sixcalls' else IDS):
                 flags[i].touch()
             for i in ((2, 3) if s == 'sixcalls' else IDS):
-                poke(i, 3, 0.2)
-            time.sleep(CALLS)
+                poke(i, 3, True)
+            time.sleep(CALLS)  # a fixed time is the thing measured here: how long calls fare while every voter stays starved
             for i in ((2, 3) if s == 'sixcalls' else IDS):
                 flags[i].unlink(missing_ok=True)
             end = time.time()
@@ -345,7 +349,7 @@ try:
             low = next(i for i in range(len(used) + 1) if i not in used)
             resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
             try:
-                poke(3, 3, 0.3)
+                poke(3, 3, True)
                 wait(lambda: count(3, r'accept-starved: set \(Too many open files') >= 1, 'the real EMFILE raising the flag')
                 wait(lambda: nid3 not in leaders().values(), 'the hand-over')
             finally:
