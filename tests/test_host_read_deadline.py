@@ -66,6 +66,13 @@ int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8
  }
  {uint8_t c=EFS_MD_CMD_TXN_BATCH;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before);}
  {uint8_t c=EFS_MD_CMD_SESSION;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before);}
+ /* K205: the append catch-up is re-sent when it is the 58-byte form naming the writer: a second copy completes nothing
+  * that is not already done (test_append_transaction). */
+ {uint8_t c[58]={EFS_MD_CMD_APPEND_CATCHUP};c[37]=1;unsigned before=resends;
+  assert(!host_remote_cmd(&h,2,c,58,&reply,3) && resends==before+1);
+  assert(!host_remote_cmd(&h,2,c,57,&reply,3) && resends==before+1);
+  assert(!host_remote_cmd(&h,2,c,59,&reply,3) && resends==before+1);
+  c[37]=0;assert(!host_remote_cmd(&h,2,c,58,&reply,3) && resends==before+1);}
  /* the expiry-policy read is one byte long */
  {uint8_t c=EFS_MD_REQ_EXPIRY_SWITCH;unsigned before=resends;assert(!host_remote_cmd(&h,2,&c,1,&reply,3) && resends==before+1);}
  puts("read scope: one absolute400ms budget, shorter inherited/expired budgets, restoration, semantic/hard refusal and unchanged mutation uncertainty PASS");}
@@ -219,6 +226,13 @@ int main(void)
  assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,0,0,2})==EFS_ERR_IO);
  assert(RUN(1,1,CUT(2),{EFS_ERR_STALE,0,1,0,2})==EFS_ERR_STALE);
  assert(RUN(1,1,{EFS_ERR_NOT_PRIMARY,0,1,1,2})==EFS_ERR_IO && calls==1); /* cut inside one routing call */
+ /* K205: the append catch-up through the same loop: a copy cut when the receiving member stops leading goes to the
+  * new leader once, whose verdict is the answer */
+ cmd[0]=EFS_MD_CMD_APPEND_CATCHUP;cmd_len=58;cmd[37]=1;
+ assert(!RUN(1,1,CUT(2),{EFS_OK,0,1,0,2}) && calls==2 && begins==2 && logs==1 && prefers[1]==2);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,0,0,2})==EFS_ERR_IO);
+ assert(RUN(1,1,CUT(2),{EFS_ERR_BUSY,0,1,0,2})==EFS_ERR_BUSY);
+ cmd[0]=EFS_MD_CMD_DECIDE;cmd_len=27;
  /* this member leads: the command is submitted here, no exchange */
  self_rc=EFS_OK;self_leader_after=0;
  assert(!RUN(0,1,{0}) && !calls && selfs==1 && rep.index==77);

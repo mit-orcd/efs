@@ -80,6 +80,9 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
 static struct put_id *putid_find(efs_ino_t ino,uint32_t ci) {return owner.ino==ino&&owner.ci==ci?&owner:NULL;}
 static int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
 {assert((ino==1||ino==2)&&ci<2&&gen==22);attr_reads++;*out=authority;return attr_error;}
+static uint64_t pub_obj;static int pub_rc;static unsigned pub_reads;
+int efs_client_put_published(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t seq)
+{(void)ino;(void)ci;(void)seq;pub_reads++;return pub_rc?pub_rc:object==pub_obj;}
 '''+(function('span_refused',current)+'\n' if 'static int span_refused(' in current else '')+function('stale_retry_owned',current)+'\n'+function('stale_pair_cmp')+'\n'+function('stale_sent_cmp')+'\n'+function('stale_repull_replay')+r'''
 static void reset(void) {
     memset(&map,0,sizeof(map));map.generation=7;
@@ -242,6 +245,21 @@ int main(void) {
     inos[0]=inos[1]=1;sent[0].delta_len=0;
     reset();map.generation=10;sent[0].ino=2;
     assert(!stale_repull_replay(&ds,1,sent,sent_seq,nsent)&&!commits&&!verdicts&&!replays&&inos[0]);
+    /* K225: the row does not show the record, but its ticket reads PUBLISHED: another mount replaced it after it was
+     * stored. It is committed and not replayed, whatever the row holds. A record whose base is still the row's was
+     * refused: its ticket is not read. A ticket that cannot be read ends the round, with nothing replayed. */
+    sent[0]=(struct efs_chunk_rec){.ino=1,.chunk_index=0,.chunk_generation=10,.base_gen=7,.put_seq=91};
+    inos[0]=inos[1]=1;reset();map.generation=12;pub_reads=0;pub_obj=10;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,nsent)&&commits==1&&!replays&&!verdicts&&!inos[0]&&!inos[1]&&pub_reads==1);
+    inos[0]=inos[1]=1;reset();map.generation=12;pub_obj=0;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,nsent)&&!commits&&replays==1&&inos[0]&&pub_reads==2);
+    inos[0]=inos[1]=1;reset();map.generation=7;pub_reads=0;pub_obj=10;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,nsent)&&!commits&&replays==1&&!pub_reads);
+    inos[0]=inos[1]=1;reset();map.generation=12;pub_rc=EFS_ERR_NET;
+    assert(stale_repull_replay(&ds,1,sent,sent_seq,nsent)==EFS_ERR_NET&&!commits&&!replays&&!verdicts&&inos[0]);
+    pub_rc=0;sent[0].base_gen=EFS_CHUNK_BASE_UNCOND;inos[0]=inos[1]=1;reset();map.generation=7;pub_reads=0;
+    assert(!stale_repull_replay(&ds,1,sent,sent_seq,nsent)&&commits==1&&!replays&&pub_reads==1);
+    pub_obj=0;
     /* A transiently aborted atomic unit is not proof that its bytes moved.
      * Its fresh mapping and FileID/epoch still match: retain the exact PUT
      * for one new publication, without ACK, release, or physical re-upload. */

@@ -474,8 +474,11 @@ struct efs_msg_pack_compact_reply {
  * 7 = the REPORT size record carries the owed append end and its epoch (K194);
  * 8 = the PUT reply carries whether room can come back and what was reclaimed (K176);
  * 9 = metadata replies carry "is a directory" and "not a directory" (K193);
- * 10 = the reservation request carries the time its caller has left, and flags (K211). */
-#define EFS_PROTOCOL_VERSION 11u /* a lock request carries the request order of the mount, a lock record stores it */
+ * 10 = the reservation request carries the time its caller has left, and flags (K211);
+ * 11 = PUT_TICKET_SETTLE carries a reject-only form, byte 1 = 1 with one ticket (K225): an older member reads that
+ *      byte as the high half of a count of 257, answers INVAL and halts its apply of the log;
+ * 12 = a lock request carries the mount's request order, a lock record stores it (K226). */
+#define EFS_PROTOCOL_VERSION 12u /* a lock request carries the request order of the mount, a lock record stores it */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
