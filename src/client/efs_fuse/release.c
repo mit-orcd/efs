@@ -14,6 +14,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     int lock_rc = EFS_OK;
     efs_client_note_meta_change(0);
     if (!fh) { efs_file_close(fi); return 0; }
+    efs_fuse_plock_release_desc(ino, fi); /* K235: open file description locks go with the description */
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
     /* Keep the recorded owner even when a failed FLOCK left the kernel's

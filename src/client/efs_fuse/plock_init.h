@@ -38,6 +38,8 @@ int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op);
 /* K226: remove the closing owner's record locks on the file (FLUSH), after the data flush. */
 int efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi);
+/* K235: RELEASE of an open file description: releases the open file description locks taken through it. */
+void efs_fuse_plock_release_desc(fuse_ino_t ino, struct fuse_file_info *fi);
 /* K226, second piece: the retry worker's visit to the releases no member answered. BUSY while any is owed. */
 int efs_fuse_plock_owed_pass(void);
 /* How many are owed now: a refused controlled stop names them. */

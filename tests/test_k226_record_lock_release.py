@@ -57,7 +57,7 @@ static void efs_open_intr_fire(struct efs_open_intr*in){(void)in;}
 static int efs_open_intr_fired(struct efs_open_intr*in){(void)in;return 0;}
 static void fuse_req_interrupt_func(fuse_req_t r,void(*f)(fuse_req_t,void*),void*d){(void)r;(void)f;(void)d;}
 static struct {unsigned export_id;uint64_t flock_token;} g_client={1,1234};
-static efs_ino_t efs_file_ino(const struct fuse_file_info*f,efs_ino_t fallback){return f?f->fh:fallback;}
+static efs_ino_t efs_file_ino(const struct fuse_file_info*f,efs_ino_t fallback){return f?(f->fh&0xffffffffu):fallback;} /* fh: the open file description in the high half */
 static uint64_t append_end_offset(efs_ino_t i){(void)i;return 0;}
 static int efs_rc_to_errno(int rc){return rc==EFS_OK?0:rc==EFS_ERR_AGAIN?-EAGAIN:rc==EFS_ERR_NOLCK?-ENOLCK:-EIO;}
 
@@ -182,6 +182,12 @@ static int setlk(efs_ino_t ino,uint64_t owner,int type,off_t start,off_t len,int
  struct fuse_file_info f={.fh=ino,.lock_owner=owner};
  struct flock l={.l_type=type,.l_whence=SEEK_SET,.l_start=start,.l_len=len};
  return efs_fuse_setlk_ino(ino,&f,&l,sleep);}
+static int setlk_d(efs_ino_t ino,uint64_t owner,uint64_t desc,int type,off_t start,off_t len,int sleep){
+ struct fuse_file_info f={.fh=ino|(desc<<32),.lock_owner=owner};
+ struct flock l={.l_type=type,.l_whence=SEEK_SET,.l_start=start,.l_len=len};
+ return efs_fuse_setlk_ino(ino,&f,&l,sleep);}
+static void release_of(efs_ino_t ino,uint64_t desc){struct fuse_file_info f={.fh=ino|(desc<<32),.lock_owner=0};
+ efs_fuse_plock_release_desc(ino,&f);}
 static void flush_of(efs_ino_t ino,uint64_t owner){struct fuse_file_info f={.fh=ino,.lock_owner=owner};
  ll_flush_run(NULL,ino,&f);}
 static void foreign(efs_ino_t ino,uint64_t s,uint64_t e){pthread_mutex_lock(&srv);assert(!rec[NREC-1].used);
@@ -383,6 +389,22 @@ int main(void){
   assert(nsent<=48);for(int i=0;i<40;i++)assert(seen[i]>=1 && "an owed release never got a turn");}
  SETFC(0);
  while(efs_fuse_plock_owed_pass()!=EFS_OK){}
+ /* K235: an open file description lock has an owner of its own (the description's), not the closing process's: FLUSH
+  * never finds it; the RELEASE of the description does, once, and only for the description. */
+ reset();
+ {enum{D1=7001,D2=7002};
+  assert(!setlk_d(f,900,D1,F_WRLCK,0,100,0) && !setlk_d(f,901,D2,F_WRLCK,200,100,0));
+  flush_of(f,5);
+  assert(held(f,900)==1 && held(f,901)==1 && "FLUSH of the closing process released an open file description lock");
+  release_of(f,D1);
+  assert(held(f,900)==0 && held(f,901)==1 && "the RELEASE of a description did not release its lock, or released another's");
+  release_of(f,D1);assert(held(f,901)==1);
+  release_of(f,D2);assert(held(f,901)==0);}
+ /* A classic lock the process took through another description after its FLUSH is not taken by the earlier one's RELEASE. */
+ reset();
+ {assert(!setlk_d(f,5,7003,F_WRLCK,0,100,0));flush_of(f,5);assert(held(f,5)==0);
+  assert(!setlk_d(f,5,7004,F_WRLCK,300,10,0));release_of(f,7003);
+  assert(held(f,5)==1 && "the RELEASE of an old description removed a later lock of the process");release_of(f,7004);}
  /* Nothing owed: the worker sends nothing. */
  {unsigned n=releases;assert(efs_fuse_plock_owed_pass()==EFS_OK && releases==n);}
  puts("K226 record locks at close: PASS");
@@ -422,6 +444,8 @@ MUTANTS = {
     'release for every owner': (0, '    if (!m) {\n        pthread_mutex_unlock(&g_plock_mu);\n        return 0;\n    }\n'
                                    '    asked = m->asked;', '    asked = m ? m->asked : 0;'),
     'flock domain': (0, UN, '    const uint32_t op = EFS_FLOCK_UN;\n'),
+    'RELEASE of a description releases nothing': (0, 'if (m->ino == inum && m->desc == fi->fh && fi->fh) {', 'if (0) {'),
+    'RELEASE takes every mark of the file': (0, 'm->ino == inum && m->desc == fi->fh && fi->fh', 'm->ino == inum && fi->fh'),
     'wrong owner': (0, 'rc = plock_call(owed, inum, op, rpc_owner, 0, ~(uint64_t)0, ord);',
                     'rc = plock_call(owed, inum, op, owner, 0, ~(uint64_t)0, ord);'),
     'BUSY not asked again': (0, '        if (rc != EFS_ERR_BUSY)\n            break;\n', '        break;\n'),

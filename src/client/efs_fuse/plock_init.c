@@ -31,6 +31,7 @@ struct efs_plock_mark {
     efs_ino_t ino;
     uint64_t owner;
     uint64_t asked; /* g_plock_asked at the owner's latest request */
+    uint64_t desc;  /* fi->fh of the open file description of the latest request (K235); 0 once RELEASE took it */
     unsigned busy;  /* requests of the owner not yet returned */
     struct efs_plock_mark *next;
 };
@@ -422,6 +423,7 @@ static int plock_request(efs_ino_t inum, struct fuse_file_info *fi, struct flock
         }
     }
     m->asked = ++g_plock_asked;
+    m->desc = fi ? fi->fh : 0;
     m->busy++;
     wait.ord = ++g_plock_ord;
     if (sleep) {
@@ -696,12 +698,9 @@ static int plock_owed_settle(efs_ino_t inum, uint64_t owner)
  * the open file description and wait for RELEASE. A release no member answered is owed and sent again by the retry
  * worker: the rows stay, the inode stays pinned, and the owner's next lock request waits for it. -EIO when it could not
  * even be owed (no memory): the close() reports it. */
-int efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
+static int plock_flush_owner(efs_ino_t inum, uint64_t owner)
 {
-    if (!fi || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
-        return 0;
-    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
-    uint64_t owner = fi->lock_owner, rpc_owner = plock_rpc_owner(fi), asked, snap;
+    uint64_t rpc_owner = g_client.flock_token ^ (owner ? owner : 1ull), asked, snap;
     struct efs_lock_order ord;
     int parts, owed = 0;
 
@@ -727,6 +726,42 @@ int efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
         fprintf(stderr, "flush-lock ino=%llu rc=%d: record locks of a closed descriptor %s\n",
                 (unsigned long long)inum, rc, owed ? "are owed, sent again until answered" : "may stay held (no memory to owe them)");
     return rc == EFS_OK || owed ? 0 : -EIO;
+}
+
+int efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    if (!fi || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
+        return 0;
+    return plock_flush_owner(efs_file_ino(fi, (efs_ino_t)ino), fi->lock_owner);
+}
+
+/* K235: RELEASE, once per open file description when its last descriptor is closed. An open file description lock
+ * (F_OFD_SETLK) is owned by the description: its owner is not the closing process's, so the FLUSH above never finds
+ * it, and the kernel skips the unlock at the close of an open file description lock (fuse_setlk: "handled by flush").
+ * Every owner whose latest request came through this description is released now. A process's own (classic) locks of the
+ * description were released by the FLUSH of the same close, or are owed; a later classic request of that process went
+ * through another description or its mark names it, so it is not taken here. */
+void efs_fuse_plock_release_desc(fuse_ino_t ino, struct fuse_file_info *fi)
+{
+    if (!fi || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
+        return;
+    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
+    for (;;) {
+        uint64_t owner = 0;
+        int found = 0;
+        pthread_mutex_lock(&g_plock_mu);
+        for (struct efs_plock_mark *m = g_plock_marks; m; m = m->next)
+            if (m->ino == inum && m->desc == fi->fh && fi->fh) {
+                m->desc = 0; /* taken: once */
+                owner = m->owner;
+                found = 1;
+                break;
+            }
+        pthread_mutex_unlock(&g_plock_mu);
+        if (!found)
+            return;
+        (void)plock_flush_owner(inum, owner);
+    }
 }
 
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)
