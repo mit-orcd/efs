@@ -1,4 +1,7 @@
 #include "delegation.h"
+#include "attr_wait.h"
+#include "ll_run.h"
+#include "support.h"
 #include "efs/delegation.h"
 #include "append.h"
 #include "open.h"
@@ -24,6 +27,10 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
 static pthread_t watcher;
 static int started, stopping;
+static pthread_cond_t attr_ready;
+static pthread_t attr_thread;
+static unsigned attr_handoffs;
+static int attr_started;
 static unsigned live;
 static uint64_t sequence;
 
@@ -552,9 +559,16 @@ void efs_delegation_stop_callbacks(void)
     pthread_mutex_lock(&mu);
     stopping = 1;
     int join = started;
+    int join_attrs = attr_started;
+    if (join_attrs)
+        pthread_cond_broadcast(&attr_ready);
     pthread_cond_broadcast(&work);
     pthread_cond_broadcast(&drain_ready);
     pthread_mutex_unlock(&mu);
+    if (join_attrs) {
+        pthread_join(attr_thread, NULL);
+        pthread_cond_destroy(&attr_ready);
+    }
     if (join)
         pthread_join(watcher, NULL);
     for (unsigned i = 0; i < drain_workers; ++i)
@@ -601,10 +615,281 @@ int efs_delegation_surrender_all(void)
     return result;
 }
 
+/* WAIT requires a later authoritative view, including after an ambiguous
+ * command. RECHECK follows a confirmed BEGIN and can run immediately. */
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2 };
+static int metadata_step(struct efs_metadata_barrier *b, int reading, struct recall_wait *seen,
+                         struct efs_wait *w, uint64_t *last)
+{
+    struct efs_delegation_view v;
+    int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+    if (election_in_progress(rc))
+        return METADATA_WAIT;
+    if (rc != EFS_OK)
+        return rc;
+    if (efs_dcache_trace_on() && *last != v.revision)
+        fprintf(stderr, "delegation metadata ino=%llu rev=%llu phase=%d barrier=%d owner=%d\n",
+                (unsigned long long)b->ino, (unsigned long long)v.revision, v.phase, v.barrier, v.owner);
+    /* A read bracketed by the same persistent shared revision has
+     * no overlapping cache grant. Validate after the metadata RPC.
+     * Mutations always hold a barrier through their commit. */
+    if (reading && b->allow_shared_observation && !b->cleanup->issued &&
+        v.phase == EFS_DELEG_SHARED) {
+        b->shared_revision = v.revision;
+        b->observing_shared = 1;
+        return rc;
+    }
+    if (v.barrier && v.phase == EFS_DELEG_PAUSED)
+        return rc;
+    if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
+        struct efs_inode attrs;
+        rc = efs_client_delegation_read_attrs(b->ino, b->generation, &b->id, &attrs);
+        if (rc == EFS_ERR_STALE || election_in_progress(rc))
+            return METADATA_WAIT;
+        if (rc == EFS_OK) {
+            b->has_quota_attrs = 1;
+            b->quota_size = attrs.size;
+            b->quota_mtime = attrs.mtime;
+            b->quota_nsec = attrs.mtime_nsec;
+        }
+        return rc;
+    }
+    if (v.barrier && v.error)
+        return v.error;
+    recall_wait_observe(w, seen, v.grant, v.phase, v.published);
+    *last = v.revision;
+    if (v.owner_fenced || v.barrier_fenced) {
+        rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?
+            EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
+        if (rc != EFS_OK && !election_in_progress(rc) && rc != EFS_ERR_STALE)
+            return rc;
+    } else if (!v.barrier && v.phase != EFS_DELEG_PAUSING &&
+               v.phase != EFS_DELEG_PAUSED && (v.phase != EFS_DELEG_RECALL ||
+               (reading && v.has_quota_attrs))) {
+        /* A competing barrier or an outstanding recall already excludes
+         * BEGIN at this revision. Wait on the same operation budget. */
+        b->cleanup->issued = 1;
+        b->cleanup->sent_revision = v.revision;
+        rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,
+                                         EFS_DELEG_BARRIER_BEGIN, v.revision, !!reading);
+        if (rc == EFS_OK)
+            return METADATA_RECHECK;
+        if (rc != EFS_ERR_STALE && !election_in_progress(rc))
+            return rc;
+    }
+    return METADATA_WAIT;
+}
+
+/* The FUSE request owns this memory until its reply. The event worker
+ * advances one ReadIndex/command step per turn. A silent owner never holds
+ * the worker waiting on a condition, or consumes another FUSE worker. */
+struct pending_attr {
+    struct pending_attr *next;
+    fuse_req_t req;
+    fuse_ino_t ino;
+    char name[EFS_MAX_NAME + 1];
+    int lookup, have_fi;
+    struct fuse_file_info fi;
+    struct efs_metadata_barrier barrier;
+    struct recall_wait seen;
+    uint64_t from, moved, last, absolute, retry_at;
+};
+
+static __thread struct attr_call *attr_call;
+static __thread struct pending_attr *resuming_attr;
+static struct pending_attr *attrs, **attr_tail = &attrs;
+
+void efs_attr_call_begin(struct attr_call *call)
+{
+    attr_call = call;
+}
+
+/* Publish the continuation only after the original callback has unwound
+ * its permissions, TLS and lookup memo state. The kernel retains req. */
+int efs_attr_call_parked(struct attr_call *call)
+{
+    attr_call = NULL;
+    if (!call->pending)
+        return 0;
+    pthread_mutex_lock(&mu);
+    *attr_tail = call->pending;
+    attr_tail = &call->pending->next;
+    attr_handoffs--;
+    pthread_cond_signal(&attr_ready);
+    pthread_mutex_unlock(&mu);
+    return 1;
+}
+
+static void abandon_attr(struct pending_attr *p)
+{
+    struct barrier_cleanup *c = p->barrier.cleanup;
+    p->barrier.cleanup = NULL;
+    if (c && c->issued)
+        cleanup_add(c);
+    else
+        free(c);
+}
+
+static void run_attr_step(struct pending_attr *p, int stop)
+{
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, p->absolute);
+    efs_wait_begin(&w);
+    w.from_ms = p->from;
+    efs_wait_moved(&w, p->moved);
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t until = efs_wait_until(&w, NULL);
+    efs_client_rpc_set_deadline_ms(until);
+    int rc;
+    if (stop || efs_wait_now_ms() >= until)
+        rc = EFS_ERR_NO_QUORUM;
+    else
+        rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
+    p->moved = w.seen_ms;
+    efs_client_rpc_set_deadline_ms(previous);
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    if (rc == METADATA_WAIT || rc == METADATA_RECHECK) {
+        p->retry_at = efs_wait_now_ms() + (rc == METADATA_WAIT ? 20 : 0);
+        pthread_mutex_lock(&mu);
+        *attr_tail = p;
+        attr_tail = &p->next;
+        pthread_mutex_unlock(&mu);
+        return;
+    }
+    if (rc == EFS_OK) {
+        /* Revalidate the name, permissions, FileID and attributes at the
+         * normal entry point. Only this syscall may consume this barrier. */
+        resuming_attr = p;
+        efs_client_rpc_set_deadline_ms(p->absolute);
+        if (p->lookup)
+            ll_lookup(p->req, p->ino, p->name);
+        else
+            ll_getattr(p->req, p->ino, p->have_fi ? &p->fi : NULL);
+        efs_client_rpc_set_deadline_ms(previous);
+        resuming_attr = NULL;
+    } else
+        fuse_reply_err(p->req, -fuse_stat_errno(rc));
+    /* The name may have been removed or redirected during the recall. */
+    abandon_attr(p);
+    free(p);
+}
+
+static void *attr_events(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&mu);
+    for (;;) {
+        while (!attrs && (!stopping || attr_handoffs))
+            pthread_cond_wait(&attr_ready, &mu);
+        if (!attrs)
+            break;
+        struct pending_attr *p = attrs;
+        uint64_t now = efs_wait_now_ms();
+        if (!stopping && p->retry_at > now) {
+            struct timespec end = {(time_t)(p->retry_at / 1000),
+                                   (long)(p->retry_at % 1000) * 1000000L};
+            pthread_cond_timedwait(&attr_ready, &mu, &end);
+            continue;
+        }
+        attrs = p->next;
+        p->next = NULL;
+        if (!attrs)
+            attr_tail = &attrs;
+        int stop = stopping;
+        pthread_mutex_unlock(&mu);
+        run_attr_step(p, stop);
+        pthread_mutex_lock(&mu);
+    }
+    pthread_mutex_unlock(&mu);
+    return NULL;
+}
+
+/* mu held. Use the same monotonic clock as the request budget. */
+static int start_attr_events(void)
+{
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr))
+        return 0;
+    int rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (!rc)
+        rc = pthread_cond_init(&attr_ready, &attr);
+    pthread_condattr_destroy(&attr);
+    if (rc)
+        return 0;
+    if (!pthread_create(&attr_thread, NULL, attr_events, NULL))
+        return 1;
+    pthread_cond_destroy(&attr_ready);
+    return 0;
+}
+
+static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *seen,
+                     const struct efs_wait *w, uint64_t last)
+{
+    struct pending_attr *p = calloc(1, sizeof(*p));
+    if (!p)
+        return EFS_ERR_NOMEM;
+    pthread_mutex_lock(&mu);
+    if (!stopping && !attr_started)
+        attr_started = start_attr_events();
+    if (stopping || !attr_started) {
+        pthread_mutex_unlock(&mu);
+        free(p);
+        return EFS_ERR_IO;
+    }
+    attr_handoffs++;
+    pthread_mutex_unlock(&mu);
+    p->req = attr_call->req;
+    p->ino = attr_call->ino;
+    if (attr_call->name) {
+        p->lookup = 1;
+        /* Ordinary lookup validated this component before asking for a barrier. */
+        snprintf(p->name, sizeof(p->name), "%s", attr_call->name);
+    }
+    if (attr_call->fi) {
+        p->have_fi = 1;
+        p->fi = *attr_call->fi;
+    }
+    p->barrier = *b;
+    *b = (struct efs_metadata_barrier){0};
+    p->from = w->from_ms;
+    p->moved = w->seen_ms;
+    p->seen = *seen;
+    p->last = last;
+    p->absolute = efs_client_rpc_deadline_ms();
+    if (resuming_attr) {
+        /* Rewalking a replaced name still belongs to the same syscall.
+         * Churn and new grants do not renew its initial wait budget. */
+        p->from = resuming_attr->from;
+        if (resuming_attr->seen.grant && p->seen.grant != resuming_attr->seen.grant) {
+            p->seen = resuming_attr->seen;
+            p->moved = resuming_attr->moved;
+        } else if (resuming_attr->moved > p->moved)
+            p->moved = resuming_attr->moved;
+    }
+    p->retry_at = efs_wait_now_ms() + 20;
+    attr_call->pending = p;
+    /* The installed continuation consumes the internal refusal before reply. */
+    return EFS_ERR_AGAIN;
+}
+
 /* One barrier id spans BEGIN, the metadata operation and END. A successful
  * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
+    if (reading && attr_call && attr_call->pending)
+        return EFS_ERR_AGAIN;
+    if (reading && resuming_attr && resuming_attr->barrier.cleanup) {
+        struct efs_metadata_barrier *ready = &resuming_attr->barrier;
+        if (ready->ino == row->ino && ready->generation == row->generation &&
+            resuming_attr->req == t_req) {
+            *b = *ready;
+            ready->cleanup = NULL;
+            return EFS_OK;
+        }
+        abandon_attr(resuming_attr);
+    }
     if (!S_ISREG(row->mode))
         return EFS_OK;
     b->ino = row->ino;
@@ -650,65 +935,17 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         pthread_mutex_unlock(&mu);
     }
     while (rc == EFS_OK) {
-        struct efs_delegation_view v;
-        rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
-        if (election_in_progress(rc))
-            goto wait_for_change;
-        if (rc != EFS_OK)
+        rc = metadata_step(b, reading, &seen, &w, &last);
+        if (rc == METADATA_RECHECK) {
+            rc = EFS_OK;
+            continue;
+        }
+        if (rc != METADATA_WAIT)
             break;
-        if (efs_dcache_trace_on() && last != v.revision)
-            fprintf(stderr, "delegation metadata ino=%llu rev=%llu phase=%d barrier=%d owner=%d\n",
-                    (unsigned long long)b->ino, (unsigned long long)v.revision, v.phase, v.barrier, v.owner);
-        /* A read bracketed by the same persistent shared revision has
-         * no overlapping cache grant. Validate after the metadata RPC.
-         * Mutations always hold a barrier through their commit. */
-        if (reading && b->allow_shared_observation && !b->cleanup->issued &&
-            v.phase == EFS_DELEG_SHARED) {
-            b->shared_revision = v.revision;
-            b->observing_shared = 1;
+        if (reading && attr_call && !attr_call->pending && attr_call->req == t_req) {
+            rc = park_attr(b, &seen, &w, last);
             break;
         }
-        if (v.barrier && v.phase == EFS_DELEG_PAUSED)
-            break;
-        if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
-            struct efs_inode attrs;
-            rc = efs_client_delegation_read_attrs(b->ino, b->generation, &b->id, &attrs);
-            if (rc == EFS_ERR_STALE || election_in_progress(rc))
-                goto wait_for_change;
-            if (rc == EFS_OK) {
-                b->has_quota_attrs = 1;
-                b->quota_size = attrs.size;
-                b->quota_mtime = attrs.mtime;
-                b->quota_nsec = attrs.mtime_nsec;
-            }
-            break;
-        }
-        if (v.barrier && v.error) {
-            rc = v.error;
-            break;
-        }
-        recall_wait_observe(&w, &seen, v.grant, v.phase, v.published);
-        last = v.revision;
-        if (v.owner_fenced || v.barrier_fenced) {
-            rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?
-                EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
-            if (rc != EFS_OK && !election_in_progress(rc) && rc != EFS_ERR_STALE)
-                break;
-        } else if (!v.barrier && v.phase != EFS_DELEG_PAUSING &&
-                   v.phase != EFS_DELEG_PAUSED && (v.phase != EFS_DELEG_RECALL ||
-                   (reading && v.has_quota_attrs))) {
-            /* A competing barrier or an outstanding recall already excludes
-             * BEGIN at this revision. Wait on the same operation budget. */
-            b->cleanup->issued = 1;
-            b->cleanup->sent_revision = v.revision;
-            rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,
-                                             EFS_DELEG_BARRIER_BEGIN, v.revision, !!reading);
-            if (rc == EFS_OK)
-                continue;
-            if (rc != EFS_ERR_STALE && !election_in_progress(rc))
-                break;
-        }
-wait_for_change:
         pthread_mutex_lock(&mu);
         rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
         pthread_mutex_unlock(&mu);

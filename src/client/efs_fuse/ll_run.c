@@ -1,4 +1,5 @@
 #include "delegation.h"
+#include "attr_wait.h"
 #include "efs/metrics.h"
 /* efs-fuse: low-level operation bodies (the *_run functions, read, readdir and friends). */
 #include "fuse_internal.h"
@@ -19,11 +20,15 @@ void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
     struct fuse_entry_param e;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
+    struct attr_call call = {.req = req, .ino = parent, .name = name};
+    efs_attr_call_begin(&call);
     t_lookup_memo_serial = lookup_memo_start();
     t_req = req;
     rc = efs_fuse_lookup_at(parent, name, &e);
     t_lookup_memo_serial = 0;
     t_req = NULL;
+    if (efs_attr_call_parked(&call))
+        return;
     deep_callback_reply_begin(&path_sample);
     if (rc)
         fuse_reply_err(req, -rc);
@@ -61,9 +66,13 @@ void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     struct stat st;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
+    struct attr_call call = {.req = req, .ino = ino, .fi = fi};
+    efs_attr_call_begin(&call);
     t_req = req;
     rc = efs_fuse_getattr_ino(ino, &st, fi);
     t_req = NULL;
+    if (efs_attr_call_parked(&call))
+        return;
     deep_callback_reply_begin(&path_sample);
     if (rc)
         fuse_reply_err(req, -rc);
