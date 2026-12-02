@@ -50,7 +50,8 @@ MUTANTS = {
         '            u->span[k].hi >= offset / cs)\n            return 1;',
         '            u->span[k].hi >= offset / cs)\n            return 0;', GATE),
     'gate: single-chunk writes are not asked': (
-        'if (!unit && !__atomic_load_n(&g_unit_gates, __ATOMIC_ACQUIRE))', 'if (!unit)', GATE),
+        'if (!unit && !__atomic_load_n(&g_unit_gates, __ATOMIC_ACQUIRE) &&\n'
+        '        !__atomic_load_n(&g_unit_dead, __ATOMIC_ACQUIRE))', 'if (!unit)', GATE),
     'gate: its drop wakes nobody': (
         '    g->up = 0;\n    unit_wake();', '    g->up = 0;', GATE),
     'gate: a refused write follows nobody': (

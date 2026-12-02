@@ -63,6 +63,8 @@ int efs_client_publication_id(uint64_t seq,struct efs_opid *out) {
 #define DCACHE_SLOTS 65536
 #define DCACHE_SHARDS 64
 #define DTRACE(...) ((void)0)
+static __thread int t_report_idx; /* K224 */
+#define idx_mu_not_mine() ((void)0) /* K224 */
 '''+block(w, 'struct dcache_ent {')+r'''
 static struct { struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS]; uint64_t pressure_slots[DCACHE_SHARDS][16], chain_slots[DCACHE_SHARDS][16]; } g_dcache;
 static uint64_t dirty_bytes;
@@ -91,7 +93,7 @@ source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
 source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
-for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
+for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_uncount_extra','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
 source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''
@@ -117,8 +119,9 @@ static int dcache_store_owned(efs_ino_t ino, uint32_t ci, uint8_t *p, uint32_t l
     if (!rc) dcache_account_extra(ino,ci);
     return rc;
 }
-static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len) { (void)ino;(void)ci;efs_buf_free(img,len); }
-'''+function(w,'dcache_note_committed')+'\n'+function(w,'efs_dcache_pressure_ino')
+static unsigned rd_images; /* bodies handed to the read cache */
+static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len) { (void)ino;(void)ci;rd_images+=img!=NULL;efs_buf_free(img,len); }
+'''+function(w,'dcache_note_committed')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'efs_dcache_pressure_ino')
 source += r'''
 static uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
@@ -238,7 +241,38 @@ int main(void) {
     e->object_gen=10;e->object_seq=7;e->stored_end=110;
     assert(!dcache_note_committed(1,0,0,9,6) && e->data==p);
     assert(e->wend==110);
+    /* K171: a queued writer's wait is renewed by a commit that returns the body (above, the re-dirtied slot returned
+     * none), so PUTs whose REPORT fails renew nothing. Its request fits: no new low of what it is short of. */
+    struct efs_buf_pressure_waiter queued={0};
+    efs_buf_pressure_begin(&queued);efs_buf_pressure_need(EFS_CHUNK_SIZE,0);
+    {   /* A completed PUT returns no room (the first upload renews inside the PUT: test_fold_observation.py). */
+        uint8_t *body=efs_buf_alloc(EFS_CHUNK_SIZE);assert(body);
+        assert(!dcache_store_owned(1,401,body,EFS_CHUNK_SIZE,&in));
+        for(int again=0;again<2;again++) {
+            entry(401)->dirty=0;entry(401)->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;
+            uint8_t *copy=efs_buf_alloc(EFS_CHUNK_SIZE);assert(copy);
+            struct chunk_put_job acked={.ino=1,.ci=401,.rc=EFS_OK,.flush_seq=7};
+            assert(dcache_flush_complete(&acked,&copy,EFS_CHUNK_SIZE)==EFS_OK && !copy);
+            assert(!queued.moved_ms && entry(401)->data==body);
+            entry(401)->dirty=1;dirty_bytes+=EFS_CHUNK_SIZE;
+        }
+        /* K171: a new body in the entry may renew once again; a replacement of the one it holds may not. */
+        entry(401)->room_noted=1;
+        uint8_t *next=efs_buf_alloc(EFS_CHUNK_SIZE);assert(next);
+        assert(!dcache_store_owned(1,401,next,EFS_CHUNK_SIZE,&in)&&entry(401)->data==next&&entry(401)->room_noted);
+        efs_buf_free(entry(401)->data,entry(401)->len);entry(401)->data=NULL;dirty_bytes-=EFS_CHUNK_SIZE;entry(401)->dirty=0;
+        entry(401)->on_dirty=0;
+        next=efs_buf_alloc(EFS_CHUNK_SIZE);assert(next);
+        assert(!dcache_store_owned(1,401,next,EFS_CHUNK_SIZE,&in)&&!entry(401)->room_noted);
+        entry(401)->pin_held=0;dcache_drop_locked(1,401,0);
+    }
+    e->dirty=1;assert(!queued.moved_ms&&dcache_note_committed(1,0,0,10,7)&&!queued.moved_ms&&e->data);
+    e->dirty=0;
     assert(dcache_note_committed(1,0,0,10,7));
+    assert(queued.moved_ms);
+    assert(dcache_note_committed(1,0,0,10,7));queued.moved_ms=0;
+    assert(dcache_note_committed(1,0,0,10,7)&&!queued.moved_ms); /* and a body returns once */
+    efs_buf_pressure_end(&queued);
     assert(!e->data && !e->nrange && !dcache_keep_on_drop(e) && !g_live);
     assert(!e->wend); /* K188: applied, and the slot holds nothing newer */
     assert(!e->stored_end); /* K201: and no end of what it held */
@@ -268,21 +302,86 @@ int main(void) {
     struct dcache_init full={.full=1};
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
     e=entry(0);e->dirty=0;e->on_dirty=0;e->object_gen=12;e->object_seq=20;
+    /* K225: the whole write() is in snapshots from the next sequence on; only an accepted one of those ends that. */
+    assert(e->whole_seq==dcache_seq_now()+1);e->whole_seq=20;
     assert(e->wend==EFS_CHUNK_SIZE);
     dcache_flush_keep(1,0,p,EFS_CHUNK_SIZE,1,20);
     assert(e->data==p&&e->data[0]==77&&e->pin_held&&dcache_keep_on_drop(e));
     e->stalled=1;
     dcache_drop_locked(1,0,0);assert(e->data==p); /* even explicit cache drop */
     e->stalled=0;
-    assert(!dcache_note_committed(1,0,12,12,19));assert(e->data==p);
+    assert(!dcache_note_committed(1,0,12,12,19));assert(e->data==p&&e->whole_seq==20);
     e->writer=efs_writer_state_alloc(EFS_CHUNK_SIZE);assert(e->writer);
     e->writer->ranges.bytes.count=1;
     assert(dcache_note_committed(1,0,12,12,20));
-    assert(e->data==p && e->writer && dcache_keep_on_drop(e));
+    assert(e->data==p && e->writer && dcache_keep_on_drop(e) && !e->whole_seq);
     e->writer->ranges.bytes.count=0;
     assert(efs_writer_state_free(e->writer)==EFS_OK);e->writer=NULL;
     assert(dcache_note_committed(1,0,12,12,20));
     assert(!e->data&&!g_live&&!e->wend);
+    /* K225: only the first object of a whole write() is UNCOND. A later image of the entry is a compare-and-swap on an
+     * object of this client that claims no span: the first one, until a verdict names a newer one. A replay's object goes
+     * on the base it was built on, with its view. */
+    {
+        p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
+        assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
+        e=entry(0);e->whole_seq=30;
+        struct efs_chunk_rec r={.ino=1,.chunk_index=0};
+/* as the REPORT builds it: the entry's base, the view stored with the object */
+#define SENT(object,made_on,seq) (e->object_gen=(object),e->object_seq=(seq),e->object_span_base_gen=(made_on), \
+        r.chunk_generation=(object),r.base_gen=e->base_gen,r.delta_len=0,r.delta_base_n=1,r.delta_base_seq=9, \
+        dcache_cycle_sent(&r,(seq)))
+#define IS(base,n) assert(r.base_gen==(base)&&r.delta_base_n==(n)&&r.delta_base_seq==((n)?9u:0u))
+#define WHOLE(object,seq) SENT(object,EFS_CHUNK_BASE_UNCOND,seq)
+        WHOLE(20,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* before the write() */
+        SENT(18,77,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* an older one on a base, too */
+        r.delta_len=4;r.base_gen=EFS_CHUNK_BASE_UNCOND;r.chunk_generation=19;dcache_cycle_sent(&r,31);
+        assert(!e->sent_whole&&r.base_gen==EFS_CHUNK_BASE_UNCOND);       /* a span is no image of it */
+        WHOLE(21,30);IS(EFS_CHUNK_BASE_UNCOND,1);assert(e->sent_whole==21);
+        WHOLE(21,30);IS(EFS_CHUNK_BASE_UNCOND,1);                        /* the same one again */
+        /* the one before is given up, or stored with no answer: the next rests on it either way */
+        WHOLE(22,31);IS(21,0);
+        WHOLE(22,31);IS(21,0);assert(e->sent_whole==21);
+        assert(!dcache_note_committed(1,0,18,18,29));assert(e->sent_whole==21&&e->whole_seq==30); /* an older verdict */
+        /* committed and known, the patch waits: the entry stays UNCOND and keeps its range */
+        e->nrange=1;e->roff[0]=4;e->rlen[0]=4;e->snap_seq=31;
+        assert(!dcache_note_committed(1,0,21,21,30));
+        assert(!e->whole_seq&&e->sent_whole==21&&e->base_gen==EFS_CHUNK_BASE_UNCOND&&e->nrange==1&&e->data);
+        WHOLE(22,31);IS(21,0);
+        WHOLE(23,32);IS(21,0);assert(e->sent_whole==21);                 /* no verdict for 22 yet */
+        e->snap_seq=32;assert(!dcache_note_committed(1,0,22,22,31));assert(e->sent_whole==22);
+        assert(!dcache_note_committed(1,0,0,22,31));assert(e->sent_whole==22); /* no object named: unchanged */
+        assert(!dcache_note_committed(1,0,55,22,31));assert(e->sent_whole==22); /* a span's base is not our object */
+        WHOLE(24,33);IS(22,0);
+        /* a replay's object, built on a fetched base, keeps that base and view, and the next rests on it */
+        SENT(25,77,34);IS(77,1);assert(e->sent_whole==25);
+        SENT(25,77,34);IS(77,1);
+        WHOLE(26,35);IS(25,0);
+        e->object_gen=99;r.chunk_generation=26;r.base_gen=e->base_gen;r.delta_base_n=1;r.delta_base_seq=9;
+        e->object_span_base_gen=77;dcache_cycle_sent(&r,35);IS(25,0);    /* another object's base is not this one's */
+        /* no chain: an unconditional entry with no whole write() is sent as before */
+        e->sent_whole=0;WHOLE(24,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
+        SENT(24,77,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
+        /* a new whole write() starts again, and its replay's object counts while it is pending */
+        e->sent_whole=5;dcache_apply_init(e,&full);assert(!e->sent_whole&&e->whole_seq);e->whole_seq=36;
+        SENT(27,77,36);IS(77,1);assert(e->sent_whole==27);
+        WHOLE(28,37);IS(27,0);
+        SENT(29,0,38);IS(0,1);assert(e->sent_whole==29);                 /* a replay on an empty row */
+        /* committed with nothing waiting: the chain ends and the body goes; a later patch is not an UNCOND image */
+        e->whole_seq=40;e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;e->nrange=0;
+        e->object_gen=31;e->object_seq=40;e->snap_seq=40;
+        unsigned kept=rd_images;
+        assert(dcache_note_committed(1,0,31,31,40));assert(!e->data&&!g_live&&rd_images==kept&&!e->sent_whole);
+        p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
+        assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));e=entry(0);
+        assert(e->base_gen!=EFS_CHUNK_BASE_UNCOND&&!e->sent_whole&&!e->whole_seq);
+        e->sent_whole=5;SENT(30,e->base_gen,41);IS(e->base_gen,1);assert(e->sent_whole==5); /* on a base: no chain */
+        e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;dcache_pin_release(e);
+        efs_buf_free(e->data,EFS_CHUNK_SIZE);e->data=NULL;e->len=0;e->have_base=0;e->object_gen=0;
+#undef WHOLE
+#undef SENT
+#undef IS
+    }
     /* Failed PUT re-dirties the retained body; caller frees its snapshot. */
     p=efs_buf_alloc(EFS_CHUNK_SIZE); assert(p); p[0]=44;
     assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&in));
@@ -335,10 +434,10 @@ int main(void) {
     uint32_t owned_slot=dcache_slot(1,0);
     struct dcache_ent *owned=&g_dcache.e[owned_slot];
     /* K201: a slot taken for another chunk keeps no end of the one it held. */
-    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;
+    owned->ino=7;owned->ci=1;owned->wend=owned->stored_end=5;owned->whole_seq=owned->sent_whole=3;
     p=efs_buf_alloc(EFS_CHUNK_SIZE);assert(p);
     assert(dcache_take(owned,1,0,p,EFS_CHUNK_SIZE)==EFS_OK);
-    assert(!owned->wend && !owned->stored_end);
+    assert(!owned->wend && !owned->stored_end && !owned->whole_seq && !owned->sent_whole);
     owned->dirty=0;owned->on_dirty=0;dcache_pin_release(owned);dcache_note_dirty_bytes(-(int64_t)EFS_CHUNK_SIZE);
     efs_buf_free(owned->data,EFS_CHUNK_SIZE);owned->data=NULL;owned->len=0;owned->have_base=0;
     owned->ino=1;owned->ci=0;

@@ -22,6 +22,24 @@ READERS = int(os.environ.get('K131_READERS', '1'))
 WRITE = os.environ.get('K131_WRITE') == '1'
 
 
+def write_file(path, data):
+    """path.write_bytes(data) with the failing call named: open(), write() or close() (K231 pinned which one got EIO)."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+    except OSError as e:
+        raise OSError(e.errno, 'open(%s): %s' % (path, e.strerror))
+    try:
+        if os.write(fd, data) != len(data):
+            raise OSError(errno.EIO, 'short write(%s)' % path)
+    except OSError as e:
+        os.close(fd)
+        raise OSError(e.errno, 'write(%s): %s' % (path, e.strerror))
+    try:
+        os.close(fd)
+    except OSError as e:
+        raise OSError(e.errno, 'close(%s): %s' % (path, e.strerror))
+
+
 def body(i):
     return (b'%06d' % i) * (TAGLEN // 6)
 
@@ -105,7 +123,8 @@ def main():
                             cnt['close_call'] = cnt.get('close_call', 0) + 1
                     with lock:
                         cnt['wc_hist'][bucket((time.time() - t_wc) * 1000)] += 1
-        ths = [threading.Thread(target=reader, args=(m,)) for m in MODES for _ in range(READERS)]
+        # daemon: a rename() or write() that raises below must end the run, not leave the readers looping
+        ths = [threading.Thread(target=reader, args=(m,), daemon=True) for m in MODES for _ in range(READERS)]
         for th in ths:
             th.start()
         t0 = time.monotonic()
@@ -113,10 +132,10 @@ def main():
             tmp = da / 'tmp'
             with lock:
                 valid.add(body(i))
-            tmp.write_bytes(body(i))
+            write_file(tmp, body(i))
             os.rename(tmp, f)
             if 'trunc' in MODES:  # g: only the O_TRUNC reader opens it
-                tmp.write_bytes(body(i))
+                write_file(tmp, body(i))
                 os.rename(tmp, da / 'g')
         dt = time.monotonic() - t0
         time.sleep(0.5)
@@ -138,6 +157,8 @@ def main():
             print('kept', work)
             return 0
     finally:
+        if 'stop' in locals():
+            stop.set()
         c.stop_all()
     subprocess.run(['rm', '-rf', str(work)])
     return 0

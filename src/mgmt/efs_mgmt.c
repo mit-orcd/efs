@@ -2058,7 +2058,9 @@ static int cmd_raft_session_fence(const char *host, uint16_t port,
     struct efs_session_revoke_result res;
     int rc = efs_session_revoke(&rpc, uuid, &res), st;
     if (rc != EFS_OK && !strcmp(res.phase, "cleanup"))
-        fprintf(stderr,"session cleanup incomplete: epoch=%u shard=%u rc=%d reason=%s; resume cleanup-leases and cleanup-appends for that epoch/shard\n",res.old_epoch,res.shard,rc,res.reason);
+        fprintf(stderr,"session cleanup incomplete: epoch=%u shard=%u rc=%d reason=%s%s%s; resume cleanup-leases and cleanup-appends for that epoch/shard\n",
+                res.old_epoch,res.shard,rc,res.reason,*res.waited?" waited=":"",res.waited);
+    if (rc != EFS_OK) efs_session_revoke_report(stderr,"",uuid,&res);
     if (rc != EFS_OK) fprintf(stderr,"session fence incomplete: phase=%s epoch=%u rc=%d%s\n",res.phase,res.epoch,rc,
                               rc==EFS_ERR_NOT_PRIMARY?" (no member admitted the request: members were down, or refused the protocol declaration)":"");
     st = 0;
@@ -2142,7 +2144,7 @@ static int cmd_raft_session(int argc, char **argv)
         struct sess_seed seed = {host, port};
         const struct efs_session_rpc rpc = {&seed, sess_seed_submit, 0, NULL};
         int rc = efs_session_cleanup_bounded(&rpc, uuid, (uint32_t)old,
-                                      (uint32_t)target, !strcmp(op,"cleanup-appends"), &reply, NULL);
+                                      (uint32_t)target, !strcmp(op,"cleanup-appends"), 0, &reply, NULL);
         printf("raft-session op=%s epoch=%lu shard=%lu rc=%d index=%llu salt=%llu\n",
                op, old, target, rc, (unsigned long long)reply.index,
                (unsigned long long)reply.salt);

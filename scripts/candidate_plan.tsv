@@ -176,3 +176,5 @@ K212	b	G	test_k212_append_read	-	-	tcp	3	30
 K219	b	G	test_append_prepare_batch	-	-	tcp	3	30
 K220	b	G	test_write_privileges	-	-	tcp	3	30
 K223	b	G	test_k109_stalled_member_unmount	-	-	tcp	3	30
+K224	b	G	test_k224_table_race	-	-	tcp	3	30
+K227	b	G	test_k227_partial_unlock_mounted	-	-	tcp	3	30

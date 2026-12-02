@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """python3 forced_prepare.py <built tree> after-abort-write | after-abort-truncate | after-abort-utimens |
-after-abort-append | after-commit-write | stopped-write | stopped-truncate | stopped-utimens | stopped-append | list-utimens | list-append [second | held]
+after-abort-append | after-commit-write | stopped-write | stopped-truncate | stopped-utimens | stopped-append | stopped-scatter | list-utimens
+| list-append [second | held]
 
 K205: the two orders of a PREPARE sent twice, forced on six members (group 0 votes on 1,2,3 and group 2 on 2,3,4),
 on one host, two mounts through member 1. Group 0 is led by member 2, which coordinates a REPORT and a truncate of
@@ -29,9 +30,12 @@ on is read from the forward-slow lines (a tree patched by trace_forward.py). Wit
 same call (utimens(), or a 4 KiB append and fsync()) again and again, 0.25 s apart, from the stop until the first call
 has returned; every sample's start, errno and duration is printed. `held` is `second` with the other mount's
 descriptor opened before the stop (futimens(); an O_APPEND descriptor), so no sample waits on a name lookup. list-*: the same call with no member stopped.
+stopped-scatter: 4 KiB pwrite()s into chunks 0, 1 and 3 and one fsync(): a size report of three records, one for the
+coordinator's group and two in one forwarded command.
+EFS_K205_EVEN_INODE=1 makes f a file whose inode shard is even, so its append state is in group 2 (TARGET's).
 EFS_K205_LATE=follower|leader (stopped-*) releases the held request later than the resume; EFS_K205_AFTER=<regex>
 waits for a line member 3 logs after the release.
-EFS_K205_HOLD=<offset>:<byte> (stopped-utimens, stopped-append) holds another forwarded request than the first batch:
+EFS_K205_HOLD=<offset>:<byte> (stopped-utimens, stopped-append, stopped-scatter) holds another forwarded request than the first batch:
 1:41 REPORT_PUBLISH, 1:6 DECIDE, 2:7 a RESOLVE batch, 8:11 a publication PREPARE batch; the run is only that case if the
 coordinator's forward-slow or forward-any line names that command, because another request can carry the byte.
 The append cases' 1 MiB goes out as one request; EFS_K205_UNALIGNED=1 leaves the buffer as Python allocates it.
@@ -52,7 +56,7 @@ tree = Path(sys.argv[1]).resolve()
 case = sys.argv[2]
 assert case in ('after-abort-write', 'after-abort-truncate', 'after-abort-utimens', 'after-abort-append',
                 'after-commit-write', 'stopped-write', 'stopped-truncate',
-                'stopped-utimens', 'stopped-append', 'list-utimens', 'list-append')
+                'stopped-utimens', 'stopped-append', 'list-utimens', 'list-append', 'stopped-scatter')
 HELD = sys.argv[3:] == ['held']
 SECOND = HELD or sys.argv[3:] == ['second']
 assert not sys.argv[3:] or SECOND and case in ('stopped-utimens', 'stopped-append')
@@ -80,6 +84,7 @@ assert k.fuse_ok(), 'FUSE unavailable'
 IDS = (1, 2, 3, 4, 5, 6)
 COORD, TARGET, THIRD = 2, 3, 4
 MB, SIZE = 1 << 20, 8 << 20
+SCATTER = tuple(i * MB // 8 + 4096 for i in (0, 1, 3))  # stopped-scatter's pwrite()s: chunk 0 in group 0, 1 and 3 in group 2
 REPLY, RESEND = 'EFS_FAULT_PREPARE_HOLD_REPLY_FILE', 'EFS_FAULT_FWD_HOLD_RESEND_FILE'
 MKFS_TYPE = 95  # EFS_MSG_RAFT_MKFS
 SET_NS, SAMPLE_NS, REC = 1700000000000000001, 1600000000000000000, 4096
@@ -166,8 +171,8 @@ def lead(g, node, running):
 CHILD = r'''
 import errno, hashlib, json, mmap, os, sys, time
 path, op, arg = sys.argv[1], sys.argv[2], sys.argv[3]
-data = op in ('write', 'append')
-body = hashlib.shake_256(arg.encode()).digest(SIZE if op == 'write' else 1 << 20) if data else b''
+data = op in ('write', 'append', 'scatter')
+body = hashlib.shake_256(arg.encode()).digest({'write': SIZE, 'scatter': REC}.get(op, 1 << 20)) if data else b''
 # An unaligned 1 MiB buffer reaches the mount as two requests, so two appends, and another mount's record can land
 # between them (one request is the atomicity unit). The append cases write from a page-aligned one.
 if op == 'append' and not os.environ.get('EFS_K205_UNALIGNED'):
@@ -181,7 +186,10 @@ r['open_s'] = round(time.monotonic() - t, 3)
 t = time.monotonic()
 try:
     if data:
-        r['write'] = os.write(fd, body) if op == 'append' else os.pwrite(fd, body, 0)
+        if op == 'scatter':
+            r['write'] = sum(os.pwrite(fd, body, at) for at in SCATTER)
+        else:
+            r['write'] = os.write(fd, body) if op == 'append' else os.pwrite(fd, body, 0)
         r['write_s'] = round(time.monotonic() - t, 3)
         os.fsync(fd)
         r['fsync'] = 0
@@ -200,7 +208,7 @@ try:
 except OSError as e:
     r['close_errno'] = errno.errorcode.get(e.errno, e.errno)
 print(json.dumps(r))
-'''.replace('SIZE', str(SIZE))
+'''.replace('SIZE', str(SIZE)).replace('REC', str(REC)).replace('SCATTER', str(SCATTER))
 
 # The second mount's calls while the first one waits, until `stop` exists; one JSON line each.
 SAMPLER = r'''
@@ -262,9 +270,9 @@ op_key = {'truncate': 'ftruncate', 'utimens': 'utimens'}
 
 def full(name, op, want):
     r = out[name]
-    ok = 'errno' not in r and 'close_errno' not in r and (r.get('write') == (want if op == 'write' else MB)
-                                                          and r.get('fsync') == 0
-                                                          if op in ('write', 'append') else r.get(op_key[op]) == 0)
+    count = {'write': want, 'append': MB, 'scatter': len(SCATTER) * REC}.get(op)
+    ok = 'errno' not in r and 'close_errno' not in r and (r.get('write') == count and r.get('fsync') == 0
+                                                          if count else r.get(op_key[op]) == 0)
     if not ok:
         bad.append(f'{name}: {r}')
 
@@ -322,6 +330,15 @@ try:
     k.place_leaders(c, TARGET, groups=(2,))
     a, b = k.Mount(c, 1, 'mnt'), k.Mount(c, 1, 'mnt2')
     first_body, base, second_body = k.payload('a', SIZE), k.payload('b', SIZE), k.payload('c', SIZE)
+    if os.environ.get('EFS_K205_EVEN_INODE'):  # f is a symlink to a file in an even inode shard: group 2, led by TARGET
+        for n in range(64):
+            (a.path / f'd{n}').mkdir()
+            (a.path / f'd{n}' / 'f').write_bytes(b'')
+            if os.stat(a.path / f'd{n}' / 'f').st_ino & 1 == 0:
+                os.symlink(f'd{n}/f', a.path / 'f')
+                break
+        else:
+            raise AssertionError('no even inode in 64 directories')
     with open(a.path / 'f', 'wb') as f:
         f.write(base)
         f.flush()
@@ -330,7 +347,7 @@ try:
     placed = c.leader_placement(1)
     assert placed == {0: COORD, 2: TARGET}, placed
     op = case.rsplit('-', 1)[1]
-    first_arg = {'write': 'a', 'append': 'a', 'truncate': 100, 'utimens': SET_NS}[op]
+    first_arg = {'write': 'a', 'append': 'a', 'scatter': 'a', 'truncate': 100, 'utimens': SET_NS}[op]
     base_mtime = os.stat(a.path / 'f').st_mtime_ns
     seen = {i: len(c.last_run(i)) for i in IDS}
 
@@ -372,7 +389,7 @@ try:
         os.mkfifo(gate_fifo)
         # Byte 1 is the command tag, 88 for a batch. Not byte 2 (the inner tag 5): in a mount's own PUT-ticket
         # admission to this member it is the first byte of the session id, so one mount in 128 was held there.
-        held = os.environ.get('EFS_K205_HOLD') if op in ('utimens', 'append') else None
+        held = os.environ.get('EFS_K205_HOLD') if op in ('utimens', 'append', 'scatter') else None
         offset, byte = (held or '1:88').split(':')
         out['hold'] = f'{offset}:{byte}'
         if SECOND:
@@ -390,6 +407,8 @@ try:
         line(TARGET, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE)
         armed.append(gate_fifo)
         c.procs[TARGET].send_signal(signal.SIGSTOP)
+        if os.environ.get('EFS_K205_NO_QUORUM'):  # the second group-2 member too: no quorum, resumed after the call
+            c.procs[THIRD].send_signal(signal.SIGSTOP)
         if HELD:
             go.touch()
         elif SECOND:
@@ -407,6 +426,8 @@ try:
             if op in ('write', 'truncate', 'utimens') and not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
                 bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
+        if os.environ.get('EFS_K205_NO_QUORUM'):
+            c.procs[THIRD].send_signal(signal.SIGCONT)
     if case.startswith('stopped'):
         late = os.environ.get('EFS_K205_LATE')
         if late:  # release only once member 3 applied what group 2 committed; `leader`: and leads group 2 again
@@ -506,6 +527,23 @@ try:
         if data[:SIZE] != base or any(found.count(x) != 1 for x in must) or \
                 any(str(x).startswith(('zeros', 'unknown')) or found.count(x) > 1 for x in found):
             bad.append(f'read-back: size {len(data)}, appended {found}, acknowledged {must}')
+        # What the call stored beyond base: whether it is the head of what was written, and whether it changes once the
+        # writer's mount has revoked its session (a failed part of the call taking effect later, D53).
+        out['stored_beyond_base'] = len(data) - SIZE
+        out['stored_is_head_of_first'] = k.payload('a', MB).startswith(data[SIZE:])
+        if case.startswith('stopped'):
+            a.close()
+            b.close()
+            later = (check.path / 'f').read_bytes()
+            out['size_after_unmount'] = len(later)
+            if later != data:
+                bad.append(f'read-back: the file changed after the writer unmounted: {len(data)} -> {len(later)} bytes')
+    elif op == 'scatter':
+        want = bytearray(base)
+        for at in SCATTER:
+            want[at:at + REC] = k.payload('a', REC)
+        if data != want and (out['first'].get('fsync') == 0 or len(data) != SIZE):
+            bad.append(f'read-back: size {len(data)}, differs from every pwrite() applied')
     elif op == 'write':
         wrong = [n for n in range(len(data) // MB) if data[n * MB:(n + 1) * MB] not in
                  (first_body[n * MB:(n + 1) * MB], second_body[n * MB:(n + 1) * MB])]

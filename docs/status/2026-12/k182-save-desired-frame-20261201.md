@@ -46,8 +46,10 @@ its two mutants (the transaction accumulator back on the stack, full-size cohort
 
 `intel1`, [`save_desired_check.py`](../../../scripts/evidence/k182/save_desired_check.py) (the function cut from the
 source, ASan, UBSan, LSan): success writes the four bytes and leaves no `.tmp`; a failed allocation, `open()`, `write()`
-(`ENOSPC`) or `rename()`, and a missing directory, return the error with the old file unchanged and no leak: PASS. Two
-mutants are refused: no `unlink()` after a failed write or rename (assertion), no `free()` (LeakSanitizer).
+(`ENOSPC`), `fsync()` (`EINVAL` on `/dev/null`) or `rename()`, and a missing directory, return the error with the old
+file unchanged and no leak: PASS. The script holds the two mutants and runs them: no `unlink()` after a failed write or
+rename and no `free()` are each refused (2 of 2; on `intel1`, Dec 1, from a tree of devel `05aab9b0c`'s `raft_host.c`).
+Not covered: a short `write()` (fewer than four bytes), which no device here produces.
 
 ## Reproduce
 

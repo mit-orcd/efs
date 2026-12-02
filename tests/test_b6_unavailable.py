@@ -131,6 +131,20 @@ def node3_reclaimed(c):
     return int(m.group(1))
 
 
+def node3_still(c, what):
+    """Node 3's `used` once it has not moved for FULL_QUIET_S."""
+    used = node3_usage(c)[0]
+    quiet = time.monotonic()
+    end = quiet + 30
+    while time.monotonic() - quiet < FULL_QUIET_S:
+        assert time.monotonic() < end, f'{what}: node 3 ledger never settled: {used}'
+        time.sleep(0.25)
+        now = node3_usage(c)[0]
+        if now != used:
+            used, quiet = now, time.monotonic()
+    return used
+
+
 def mark(r, label):
     """Sample node 3's ledger into the ordered trail kept in b6-result.json."""
     used, quota, _ = node3_usage(r.c)
@@ -385,16 +399,12 @@ def room_scenario(r):
     r.out['room_held'] = give_up_held(old)
     r.mounts.remove(old)
     r.a = a = r.mount('mnt-a-room')
+    # Anything the old mount's end frees late would be counted as the unlink's: wait it out first.
+    node3_still(r.c, 'room: before the unlink')
     used0 = mark(r, 'room: before unlink')
     os.unlink(a.path / 'fill-0-0')
     r.acked.pop('fill-0-0')
-    quiet, used = time.monotonic(), used0
-    while time.monotonic() - quiet < FULL_QUIET_S:
-        assert time.monotonic() - quiet < 30, 'room: ledger never settled after the unlink'
-        time.sleep(0.25)
-        now, _, _ = node3_usage(r.c)
-        if now != used:
-            used, quiet = now, time.monotonic()
+    used = node3_still(r.c, 'room: after the unlink')
     assert used0 - used == 65536, f'room: unlink freed {used0 - used} B, not one fragment'
     first = r.write(a, 'room-0', 128 * 1024)[0]
     second = r.write(a, 'room-1', 128 * 1024)[0]

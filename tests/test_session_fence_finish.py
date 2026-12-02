@@ -43,8 +43,9 @@ int efs_session_storage_barrier(const struct efs_session_rpc *rpc,const uint8_t 
  if(mode==3)return EFS_ERR_STALE;
  finished=1;return 0;
 }
-int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,int app,struct efs_msg_raft_mkfs_reply *r,uint64_t *reason){
+int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,int app,int once,struct efs_msg_raft_mkfs_reply *r,uint64_t *reason){
  if(reason)*reason=0;
+ assert(!once);
  (void)r;assert(rpc->ctx==&owned&&uuid[0]==42&&epoch==1&&shard==7&&finished);assert(app==(int)cleanups);cleanups++;
  if(app && (mode==4 || mode==5)){
   r->rc=EFS_ERR_NET;if(mode==4 && reason)*reason=EFS_MD_SESSION_APPEND_WAIT_OPEN;
@@ -62,7 +63,9 @@ int main(void){uint8_t uuid[16]={42};const struct efs_session_rpc rpc={&owned,NU
   barriers=cleanups=finished=0;
   assert(efs_session_revoke(&rpc,uuid,&res)==EFS_ERR_BUSY && finished && cleanups==2);
   assert(!strcmp(res.phase,"cleanup")&&res.shard==7&&res.last.rc==EFS_ERR_NET);
-  assert(!strcmp(res.reason,mode==4?"append-open-by-other-session":"uncertified-busy"));
+  /* mode 4 stops after a certified wait with no answer: the outcome is unknown, the wait is named apart */
+  assert(!strcmp(res.reason,mode==4?"outcome-unknown":"uncertified-busy"));
+  assert(!strcmp(res.waited,mode==4?"append-open-by-other-session":"")&&!res.unfinished&&!res.refused);
  }
  puts("Session fence CLI: exact epoch participant and FINISH barriers; BUSY/STALE never report completion or start cleanup PASS");}
 '''

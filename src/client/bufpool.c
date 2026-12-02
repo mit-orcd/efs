@@ -273,6 +273,26 @@ void efs_buf_pressure_progress(void)
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
 }
+/* K171/D64: a cached body's bytes reached the members (its first acknowledged
+ * PUT), or its record committed and its room came back. A queued head keeps
+ * every other reservation out, so what can still be cached is bounded (the
+ * calls admitted before it and those queued ahead): each is progress toward the
+ * head's turn and toward those queued behind it. A body renews once for its PUT
+ * (dcache_ent.room_noted) and its room returns once per commit, so PUTs and
+ * REPORTs that go on failing run out of renewals. The head's new low alone misses
+ * both: its mark can be older than the drain copies that raised the use. A
+ * request that never fits is no head and holds nobody out, so one ahead of the
+ * head is not renewed. */
+void efs_buf_pressure_renew(void)
+{
+    if (!pressure_waiters()) return;
+    pthread_mutex_lock(&g_bp_mu);
+    uint64_t now = efs_wait_now_ms();
+    for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)
+        r->moved_ms = now;
+    pressure_changed_locked(1);
+    pthread_mutex_unlock(&g_bp_mu);
+}
 int efs_buf_pressure_wait(uint64_t end_ms)
 {
     struct efs_buf_pressure_waiter *w = t_pressure_waiter;
@@ -282,6 +302,7 @@ int efs_buf_pressure_wait(uint64_t end_ms)
     pthread_mutex_lock(&g_bp_mu);
     for (;;) {
         efs_wait_moved(&w->wait, w->moved_ms);
+        efs_wait_operation_moved(w->moved_ms); /* room came nearer */
         /* In a scope the wait ends without movement, notified or not. The
          * condition comes first: the head whose room is there is not refused. */
         if (efs_wait_current()) {
@@ -302,6 +323,8 @@ int efs_buf_pressure_wait(uint64_t end_ms)
         if (rc != EFS_OK)
             break;
     }
+    /* Queued with the room no nearer: the drains this writer runs next share the wait's B. */
+    efs_wait_operation_stalled(&w->wait);
     pthread_mutex_unlock(&g_bp_mu);
     return rc;
 }
@@ -314,6 +337,8 @@ int efs_buf_pressure_overdue(void)
         return 0;
     pthread_mutex_lock(&g_bp_mu);
     efs_wait_moved(&w->wait, w->moved_ms);
+    efs_wait_operation_moved(w->moved_ms);
+    efs_wait_operation_stalled(&w->wait); /* asked before a drain: it shares this B */
     uint64_t until = efs_wait_until(&w->wait, NULL);
     int over = until && efs_wait_now_ms() >= until &&
                (pressure_head_locked() != w || !room_for_locked(w->bytes, w->metadata));

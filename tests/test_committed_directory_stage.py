@@ -29,6 +29,7 @@ int efs_client_stat_local(efs_ino_t ino,struct efs_inode *out){assert(ino==2);me
 static uint64_t now(void){return 42;}
 void efs_client_stage_pin(efs_ino_t ino){(void)ino;pins++;}
 void efs_client_stage_unpin(efs_ino_t ino){(void)ino;pins--;}
+void efs_client_stage_evict_ino(efs_ino_t ino){(void)ino;} /* K231 */
 void efs_client_stage_touch(efs_ino_t ino){(void)ino;}
 void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 void efs_client_lock_dir(efs_ino_t ino){(void)ino;locks++;}
@@ -67,6 +68,7 @@ int efs_client_rpc_rename_at(efs_export_id_t ex,efs_ino_t parent,const char *nam
 }
 void efs_client_lock_dirs2(efs_ino_t a,efs_ino_t b){(void)a;(void)b;locks++;}
 void efs_client_unlock_dirs2(efs_ino_t a,efs_ino_t b){(void)a;(void)b;locks--;}
+int efs_export_lookup(struct efs_export *ex,efs_ino_t parent,const char *name,struct efs_inode *out){(void)ex;(void)parent;(void)name;(void)out;return EFS_ERR_NOT_FOUND;} /* K231 */
 int efs_export_rename_at(struct efs_export *ex,efs_ino_t parent,const char *name,
  efs_ino_t dest,const char *newname){
  (void)ex;(void)parent;(void)dest;(void)name;(void)newname;assert(pins==3&&locks==1);

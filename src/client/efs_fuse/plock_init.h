@@ -9,6 +9,9 @@
  *   the lock table     struct efs_plock rows under a private mutex and
  *                      condition variable; a row pins its inode in the
  *                      client cache until unlocked.
+ *   the owner marks    one per (inode, lock owner) that asked for a record
+ *                      lock; FLUSH releases for a marked owner only, so a
+ *                      close() of a file never locked sends nothing.
  *   efs_fuse_init      FUSE_INIT: negotiates the connection, starts the
  *                      open retry thread (open.h) and signals readiness.
  *   g_fuse_ready_wr    the write end of the daemonize readiness pipe:
@@ -33,6 +36,8 @@ int efs_fuse_getlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
 int efs_fuse_setlk_ino(fuse_ino_t ino, struct fuse_file_info *fi,
                               struct flock *lock, int sleep);
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op);
+/* K226: remove the closing owner's record locks on the file (FLUSH), after the data flush. */
+void efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi);
 extern int g_fuse_ready_wr;
 int efs_fuse_wait_ready(int rfd, pid_t child, int timeout_ms);
 void efs_fuse_init(void *userdata, struct fuse_conn_info *conn);

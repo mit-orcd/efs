@@ -3,13 +3,16 @@
 (the kernel completes TCP, nothing accepts). Three loopback members, one mount, K106_THREADS (16) steady writers
 (create, 256 KiB write, fsync, close); every K106_EVERY (10) s of the window K106_BURST (0) more writers run for 2 s,
 which makes the mount dial. After K106_WARM (10) s member 3 stops accepting for K106_WINDOW (60) s, then accepts
-again and the degraded count is polled to 0. K106_LEAD (1) is the member leading both metadata groups.
+again and the degraded count is polled to 0. K106_LEAD (1) is the member leading both metadata groups. K106_MEMBERS (3) is the cluster size; with 6, groups 0 and 2
+vote on 1,2,3 and 2,3,4, the starved member is 3 and the mount goes through member 1. K106_IDLE (0): the steady writers pause that many s from the start
+of the window (the daemons' pooled connections idle out after 30 s) and then all resume at once.
 
 K106_MODE=shim (default): an LD_PRELOAD accept() answers EMFILE while a flag file exists; nothing else changes, on
 any build. K106_MODE=prlimit: the real thing, member 3's descriptor limit lowered to what it has open, so its opens
 and outbound connects fail too.
 
-K106_LOGS=<dir> keeps the daemon and mount logs there. Stripes: distinct object generations in the members' `raft-host: rebuilt` lines plus marks still pending (the clients'
+K106_LOGS=<dir> keeps the daemon and mount logs there. K106_STACKS=<s,s> keeps eu-stack of members 1, 2 and the
+mount at those seconds of the window (stack-<name>-<s>.log). Stripes: distinct object generations in the members' `raft-host: rebuilt` lines plus marks still pending (the clients'
 lines are capped at 100/s). Dials: member 3's listen queue (/proc/net/tcp), which holds every connection made and not accepted,
 whatever the client build; it stops near the backlog (512). Linux, FUSE, no root. From the repository root:
   TMPDIR=<dir> [EFS_EVIDENCE_PORTS=20000-20099 EFS_EVIDENCE_REUSE=1] python3 scripts/evidence/k106/emfile.py"""
@@ -24,6 +27,9 @@ num = lambda name, d: int(os.environ.get(name, d))
 THREADS, BURST, EVERY = num('K106_THREADS', 16), num('K106_BURST', 0), num('K106_EVERY', 10)
 WARM, WINDOW, LEAD = num('K106_WARM', 10), num('K106_WINDOW', 60), num('K106_LEAD', 1)
 MODE = os.environ.get('K106_MODE', 'shim')
+IDS = tuple(range(1, num('K106_MEMBERS', 3) + 1))
+IDLE = num('K106_IDLE', 0)  # the steady writers stop for this many s from the start of the window, then all resume at once
+gate = threading.Event(); gate.set()
 SIZE = 256 * 1024
 SHIM = r'''#define _GNU_SOURCE
 #include <dlfcn.h>
@@ -51,7 +57,7 @@ if MODE == 'shim':
     extra = {'LD_PRELOAD': str(work / 'noaccept.so'), 'K106_NOACCEPT': str(flag)}
 else:
     assert MODE == 'prlimit', MODE
-c = k.Cluster(work, 'c', (1, 2, 3), env)
+c = k.Cluster(work, 'c', IDS, env)
 stopping = threading.Event()
 
 
@@ -79,10 +85,21 @@ def mount_conns(pid):
             pass
     return sum(1 for _, rp, st, _, ino in sockets() if rp == c.ports[3] and st == '01' and f'socket:[{ino}]' in mine)
 
+def steps(at):
+    """(second into the window, sleep before it) for each requested second; the window starts WARM s from now."""
+    return [(t, t - p) for t, p in zip(at, [-WARM] + at)]
+
+
 try:
-    for i in (1, 2, 3):
+    for i in IDS:
         c.start(i, join=None if i == 1 else 1, quota='32G', extra_env=extra if i == 3 else None)
-    c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        if i == 3:
+            c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=120)
+        if i > 3:
+            c.wait_log(i, r'raft-host: up raft_id=%d n=%d formed' % (i - 1, i), timeout=60)
+    if len(IDS) > 3:
+        c.wait_members(IDS, len(IDS), timeout=120)
+        c.wait_voters(IDS, lambda i, v: k.voters_ok(i, v, len(IDS)), timeout=90)
     k.place_leaders(c, LEAD, groups=(0, 2), timeout=15)
     m = k.Mount(c, 1, 'mnt')
     root = m.path / 'load'; root.mkdir()
@@ -113,12 +130,19 @@ try:
     def run(t, until):
         d = root / f't{t}'; d.mkdir(exist_ok=True); n = 0
         while not stopping.is_set() and time.monotonic() < until():
+            gate.wait()
             n += 1
             try:
                 one(d / f'f{time.monotonic_ns()}-{n}')
             except OSError:
                 pass
 
+    if os.environ.get('K106_STACKS'):  # seconds into the window; started now, before any writer holds a file open
+        pids = [('n1', c.procs[1].pid), ('n2', c.procs[2].pid), ('mnt', m.p.pid)]
+        script = ''.join(f'sleep {s}; ' + ''.join(
+            f'eu-stack -p {p} > {c.dir}/stack-{n}-{at}.log 2>&1; ' for n, p in pids)
+            for at, s in steps([int(x) for x in os.environ['K106_STACKS'].split(',')]))
+        stacker = subprocess.Popen(['sh', '-c', script])
     steady = [threading.Thread(target=run, args=(i, lambda: float('inf'))) for i in range(THREADS)]
     [t.start() for t in steady]
     time.sleep(WARM)
@@ -134,6 +158,9 @@ try:
         resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
         print(f'  prlimit: member 3 had {len(used)} descriptors, soft limit {old[0]} -> {low}')
     begin, wall = time.monotonic(), time.time()
+    idle_left = bool(IDLE)
+    if IDLE:
+        gate.clear()
     rows = []  # (s into the window, mount connections to member 3, listen queue)
 
     def sample():
@@ -144,6 +171,8 @@ try:
     sampler = threading.Thread(target=sample); sampler.start()
     extra_threads, queue, full, next_burst, burst_no = [], [], None, begin + 1, 0
     while (now := time.monotonic()) < begin + WINDOW:
+        if idle_left and now >= begin + IDLE:
+            gate.set(); idle_left = False
         if BURST and now >= next_burst:
             until = now + 2
             ts = [threading.Thread(target=run, args=(1000 + i, lambda u=until: u)) for i in range(BURST)]
@@ -164,7 +193,7 @@ try:
     starved = time.monotonic() - begin
     assert starved < WINDOW + 5, f'member 3 was starved for {starved:.0f} s, not {WINDOW}'
     sampler.join(30)
-    stopping.set()
+    stopping.set(); gate.set()
     [t.join(120) for t in steady + extra_threads]
     hung = sum(t.is_alive() for t in steady + extra_threads)
     drained, t0 = None, time.monotonic()
@@ -188,7 +217,7 @@ try:
         for f in c.dir.glob('*.log'):
             shutil.copy(f, keep / f.name)
         print(f'  logs: {keep}')
-    logs = [(c.dir / f'n{i}.log').read_text(errors='replace') for i in (1, 2, 3)]
+    logs = [(c.dir / f'n{i}.log').read_text(errors='replace') for i in IDS]
     gens = {g for x in logs for g in re.findall(r'raft-host: rebuilt ino=\d+ ci=\d+ gen=([0-9a-f]+)', x)}
     stripes = len(gens) + (last[0] or 0)
     why = {}

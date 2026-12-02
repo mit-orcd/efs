@@ -13,6 +13,18 @@
 #include "../stop_control.h"
 #include "../put_phase.h"
 
+#ifdef EFS_TABLE_CHECK
+#include <sys/syscall.h>
+/* K224: does this thread hold idx_mu? glibc keeps the owner's thread id in the mutex. */
+static int idx_mu_held(void)
+{
+    static __thread int tid;
+    if (!tid)
+        tid = (int)syscall(SYS_gettid);
+    return __atomic_load_n(&g_client.idx_mu.__data.__owner, __ATOMIC_RELAXED) == tid;
+}
+#endif
+
 /* Canonical absolute mountpoint, set once in main and logged at startup. */
 static char g_mountpoint[EFS_MAX_PATH] = "/";
 
@@ -477,7 +489,7 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
     struct fuse_loop_config *config = fuse_loop_cfg_create();
     if (!config)
         return NULL;
-    unsigned max_threads = opts->max_threads ? opts->max_threads : 32;
+    unsigned max_threads = opts->max_threads ? opts->max_threads : 128;
     unsigned idle_threads = opts->max_idle_threads ? opts->max_idle_threads : 8;
     if (idle_threads > max_threads)
         idle_threads = max_threads;
@@ -925,7 +937,7 @@ static int efs_fuse_parse_cmdline(struct fuse_args *args,
          * and divide ordinary 1 MiB reads into chunk-aligned requests.
          * max_read is a mount option and must match conn->max_read in init. */
         if(i==0 && fuse_opt_add_arg(&configured,
-            "-omax_read=524288,max_threads=32,max_idle_threads=8")!=0)goto failed;
+            "-omax_read=524288,max_threads=128,max_idle_threads=8")!=0)goto failed;
     }
     fuse_opt_free_args(args);
     *args=configured;
@@ -1011,6 +1023,10 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         ret = 1;
         goto out;
     }
+#ifdef EFS_TABLE_CHECK
+    /* K224: other threads run from here on, so whoever reads or writes the table holds idx_mu. */
+    efs_export_watch(&g_client.export, idx_mu_held);
+#endif
     /* K5/I23: one session per mount, committed on its owner shard before
      * the first mutation. Without it every mutation would be refused, so
      * fail the mount instead of serving a read-only surprise. K31: here,

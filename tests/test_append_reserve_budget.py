@@ -74,13 +74,29 @@ static struct efs_open_ref *open_ref_find(efs_ino_t ino){for(struct efs_open_ref
 static int inflight,wired;static unsigned id_waits,last_wait,full_from,full_to;
 #define NO_UNSENT_IDENTITY assert(!inflight||wired)
 struct efs_append_stage {int unused;};
-static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return EFS_OK;}
+static int stage_again; /* the file's publication units are taken: every admission is refused */
+static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return stage_again?-99:EFS_OK;}
 static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}
 #define EFS_ERR_AGAIN -99
 static uint64_t cached_size;
 static int flush_calls,flush_rc,clear_publish_on_wait,unit_rc;static unsigned pub_waits,unit_waits;
 static uint64_t now,deadline;static unsigned calls,begins,ends,sleeps,last_sleep;
 static unsigned rpc_takes; /* how long a reservation's answer takes */
+static unsigned probe_takes; /* and a probe's */
+/* K171: the reservation loop's wait on this clock (in a scope B after its latest move, clipped by the thread deadline;
+ * the expiry rules are test_k171_progress.py's), and what it hands to the reservation's RPC and to the last abandon. */
+static uint64_t rsv_deadline,cut_end;
+#undef efs_wait_begin
+#undef efs_wait_moved
+#undef efs_wait_until
+#undef efs_wait_scope_enter
+#define efs_wait_begin(w) ((w)->unused=(int)now)
+#define efs_wait_moved(w,at) ((void)fake_moves++,(w)->unused=(int)(at)>(w)->unused?(int)(at):(w)->unused)
+/* ev_at: the operation's last event (a record of its flush applied); flushes make one until adv_until. */
+static uint64_t ev_at,adv_until;static unsigned flush_takes;
+static uint64_t fake_until(const struct efs_wait *w){uint64_t from=(uint64_t)w->unused>ev_at?(uint64_t)w->unused:ev_at,u=fake_scope?from+EFS_WAIT_B_MS:0;return deadline&&(!u||deadline<u)?deadline:u;}
+#define efs_wait_until(w,source) ((void)(source),fake_until(w))
+#define efs_wait_scope_enter(s,end) ((void)(s),cut_end=(end))
 static unsigned owed_now,pub_after,owed_waits,owes,owed_kept,owe_held,holds;static int owed_wait_rc,file_held,settling;
 static int accept_after,rpc_expires,contend,begin_failure,begin_release_after,extent_failure,other_held;
 /* other_held: the writer this harness plays holds it, so the code under test does not. */
@@ -186,7 +202,7 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
  if(cancel_in_rpc)cancelled=1;
  if(calls==pub_after){open_ref.append_pub=&other_pub;clear_publish_on_wait=1;}
  if(rpc_expires)now=deadline;
- now+=rpc_takes;last_foreign=0;
+ rsv_deadline=deadline;now+=rpc_takes;last_foreign=0;
  if(foreign_calls&&calls<=(unsigned)foreign_calls){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  if(rpc_fail)return rpc_fail;
  if(accept_after && calls==(unsigned)accept_after){*start=100;*end=100+len;*epoch=9;return EFS_OK;}
@@ -197,7 +213,7 @@ static int efs_client_rpc_append_reserve(uint32_t export,efs_ino_t ino,uint64_t 
 static int efs_client_rpc_append_probe(uint32_t export,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q) {
  (void)export;(void)ino;(void)len;assert(q->id.seq==42 && inflight==1 && !wired && !file_held);
  if(rpc_expires)now=deadline;
- probes++;last_foreign=0;
+ probes++;now+=probe_takes;last_foreign=0;
  if(probes<=(unsigned)probe_foreign){last_foreign=1;return EFS_ERR_FOREIGN_OPEN;}
  return probe_rc;
 }
@@ -237,7 +253,7 @@ static void efs_client_lock_dir(efs_ino_t ino) {(void)ino;}
 static void efs_client_unlock_dir(efs_ino_t ino) {(void)ino;}
 static int efs_export_get_inode(struct test_export *e,efs_ino_t ino,struct efs_inode *row) {(void)e;(void)ino;row->size=cached_size;return 0;}
 static void efs_export_set_size(struct test_export *e,efs_ino_t ino,uint64_t size) {(void)e;(void)ino;cached_size=size;}
-static int efs_append_flush_report(const char *c,efs_ino_t ino) {NO_UNSENT_IDENTITY;(void)c;(void)ino;flush_calls++;assert(open_ref.append_pub);assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
+static int efs_append_flush_report(const char *c,efs_ino_t ino) {NO_UNSENT_IDENTITY;(void)ino;flush_calls++;assert(stage_again?!strcmp(c,"reserve"):!!open_ref.append_pub);now+=flush_takes;if(now<=adv_until)ev_at=now;assert(!pthread_mutex_trylock(&stripe.m));pthread_mutex_unlock(&stripe.m);return flush_rc;}
 static __attribute__((unused)) int efs_open_append_published_wait(efs_ino_t ino, struct efs_wait *w) {
  (void)w;
  NO_UNSENT_IDENTITY;
@@ -251,8 +267,8 @@ static __attribute__((unused)) int efs_client_unit_wait_writers(efs_ino_t ino) {
 }
 '''+fn('append_pub_start')+fn('append_pub_end')+fn('efs_open_append_handoff')+fn('efs_open_append_burst_note')+fn('efs_open_append_burst_begin')+fn('efs_open_append_burst_published')+fn('append_lock')+fn('append_retry_wait')+fn('append_holder_query')+sent_decls()+fn('append_publication_wait')+fn('append_identity_take')+too_late()+fn('append_release_sent')+reserve()+fn('append_publish_burst')+r'''
 static void reset(void) {
- now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=0;
- cancelled=cancel_in_rpc=0;
+ now=1000;deadline=2100;calls=begins=ends=sleeps=last_sleep=rpc_takes=probe_takes=0;
+ cancelled=cancel_in_rpc=0;stage_again=0;ev_at=adv_until=flush_takes=0;
  accept_after=rpc_expires=contend=begin_failure=begin_release_after=extent_failure=other_held=0;
  fake_scope=fake_stall=0;rpc_fail=fenced=foreign_calls=inflight=probe_foreign=probe_rc=last_foreign=wired=0;id_waits=last_wait=full_from=full_to=0;abandon_ok=1;abandons=bounded_abandons=probes=holder_asks=passes=0;
  assert(!file_held||owed_kept); /* the case before left no hold behind */
@@ -314,6 +330,15 @@ int main(void) {
  reset();fake_scope=1;begin_failure=1;deadline=0;begin_release_after=60;accept_after=1;
  assert(!append_reserve_offset(1,8,&off,NULL) && begins==60 && id_waits==59 && calls==1 && now>EFS_WAIT_B_MS+1000);pthread_mutex_unlock(&stripe.m);
  reset();begin_failure=2;assert(append_reserve_offset(1,8,&off,NULL)==-EAGAIN && begins==1 && !id_waits && !calls && !ends && identity_lines==1);free_stripe();
+ /* K171 step 3: no caller deadline. A reservation answered BUSY only after B is waited for once: what ends the
+  * write() is the lack of progress, not the count of 400 rounds; the sent reservation is abandoned. */
+ reset();fake_scope=1;deadline=0;rpc_takes=EFS_WAIT_B_MS;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && !inflight);free_stripe();
+ /* The reservation and the abandon after it both end where the loop does, and the thread deadline is restored. */
+ assert(rsv_deadline==1000+EFS_WAIT_B_MS && cut_end==1000+EFS_WAIT_B_MS && !deadline);
+ /* No reservation goes out with less than one answer time left before that end. */
+ reset();fake_scope=1;deadline=0;rpc_takes=EFS_WAIT_B_MS-EFS_RPC_ANSWER_MS+1;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && !inflight);free_stripe();
  reset();accept_after=1;extent_failure=1;
  granted=0;assert(append_reserve_offset(1,8,&off,NULL)==-EFBIG && calls==1 && ends==1);assert(open_ref.append_burst_ms==1000);free_stripe();
  /* K191: nobody will write that range: it is abandoned, owed from under the stripe. */
@@ -355,6 +380,21 @@ int main(void) {
  assert(stripe_free_at_query && deadline_at_query==now+1000 && deadline==0);free_stripe();
  reset();deadline=0;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && abandons==1 && probes>=300 && probes<=400 && begins==ends && !inflight);free_stripe();
+ /* K171: in a scope a refusal renews nothing. Probes that never reach a send still end B after the write() last
+  * moved: here after one B of them, not after 400. */
+ reset();fake_scope=1;deadline=0;foreign_calls=1;probe_foreign=100000;probe_takes=1000;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && probes>=20 && probes<=31 && begins==ends && !inflight);free_stripe();
+ /* Quick probes: past 400 rounds, and B after it last moved. */
+ reset();fake_scope=1;deadline=0;foreign_calls=1;probe_foreign=100000;
+ assert(append_reserve_offset(1,8,&off,NULL)==-EIO && calls==1 && probes>400 && probes<=700 && now>=1000+EFS_WAIT_B_MS-EFS_RPC_ANSWER_MS && begins==ends && !inflight);free_stripe();
+ /* K171: other descriptors keep taking the file's units. No count of rounds: while the flushes advance the
+  * write() goes on, and it ends B after the last advance. Nothing was sent. */
+ {struct efs_append_stage st;
+ reset();fake_scope=1;deadline=0;stage_again=1;flush_takes=100;adv_until=1000+3*EFS_WAIT_B_MS;
+ assert(append_reserve_offset(1,8,&off,&st)==-EAGAIN && !calls && !begins && flush_calls>400 && now>=adv_until+EFS_WAIT_B_MS-flush_takes && now<=adv_until+EFS_WAIT_B_MS+flush_takes);free_stripe();
+ /* Nothing advances: B from the start. */
+ reset();fake_scope=1;deadline=0;stage_again=1;flush_takes=100;
+ assert(append_reserve_offset(1,8,&off,&st)==-EAGAIN && !calls && now>=1000+EFS_WAIT_B_MS && now<=1000+EFS_WAIT_B_MS+flush_takes);free_stripe();}
  /* The budget ends while probing: no final abandon, nothing left to end. */
  reset();deadline=2050;foreign_calls=1;probe_foreign=100000;
  assert(append_reserve_offset(1,8,&off,NULL)==-EIO && abandons==1 && begins==ends && !inflight && holder_asks==1);free_stripe();

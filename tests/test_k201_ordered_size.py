@@ -75,12 +75,12 @@ units += '\n'.join(fn(n) for n in ('unit_ord_cmp', 'unit_rec_find'))
 shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published', 'unit_gate_cut'))
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
-product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
+product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
 a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
 product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
             'static void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n'
-            'uint64_t superseded = 0; uint32_t sl = dcache_slot(de->ino, de->ci);\n' +
-            src[a:src.index('de->object_span_base_gen', a)] + '}\n(void)superseded; (void)sl;\n}\n')
+            'uint64_t superseded = 0; int first = 0; uint32_t sl = dcache_slot(de->ino, de->ci);\n' +
+            src[a:src.index('de->object_span_base_gen', a)] + '}\n(void)superseded; (void)sl; (void)first;\n}\n')
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -94,6 +94,7 @@ code = r'''
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
+ uint8_t room_noted;
  uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
@@ -668,6 +669,25 @@ int main(void){
   filled(&r);CHECK(r.n==(unsigned)!none&&r.ir[0].size==size&&r.nheld==held&&gone(&r)==marked);
   (void)remark(&r);CHECK(cached(7)==(unsigned)!none);
  }
+ /* K217: write() W1 stored past the published size (100) and unreported, then W2 past it too, stored with W1's bytes
+  * and given up while an older copy is in flight. Naming W1's object notes no byte and W2's is carried; giving up W2's
+  * marks it done in the same call. Dirty again, nothing is left below the byte: no record, nothing claimed. */
+ begin("given-up-above");efs_client_published_note(7,2,100);
+ {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,150);e->data=image;e->len=CS;e->pin_held=1;
+  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;e->wend=e->stored_end=200;e->object_gen=101;e->object_seq=e->snap_seq=2;e->snapshots=1;
+  dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX);
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==200);
+  dcache_identity_abandon(7,0,101,2);CHECK(efs_client_lost_byte(7)==100&&e->committed_object==101&&e->committed_seq==2);
+  e->snapshots=0;e->dirty=1;filled(&r);CHECK(!r.n&&!r.ir[0].size);
+  CHECK(!dcache_cut_at_lost(e,0)&&!e->dirty&&e->committed_object==101&&e->committed_seq==2);
+  filled(&r);CHECK(!r.n&&!r.ir[0].size);(void)remark(&r);CHECK(!cached(7));}
+ /* The state no call above leaves, made by hand: the object unreported beside the byte. Before the cut its record is
+  * carried with a claim at the published size; after it, no record and nothing claimed. */
+ begin("above-unreported");efs_client_published_note(7,2,100);
+ {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,200);e->data=image;e->len=CS;e->pin_held=1;e->dirty=1;
+  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;CHECK(efs_client_lost_note(7,0,200));
+  filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.ir[0].size==100);
+  CHECK(!dcache_cut_at_lost(e,0));filled(&r);CHECK(!r.n&&!r.ir[0].size);(void)remark(&r);CHECK(!cached(7));}
  begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */
  {pthread_t other[2];CHECK(!pthread_create(&other[0],NULL,replies,NULL));CHECK(!pthread_create(&other[1],NULL,discards,NULL));
   for(int k=0;k<2000;k++)report(&r,ends,2);

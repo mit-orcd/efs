@@ -165,12 +165,14 @@ session_latch|tests/test_session_latch_tsan.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (the tests build with -Wno-tsan: the fences are K153's).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py
+k226_record_lock_release|tests/test_k226_record_lock_release.py
 k170_replay_refusal|tests/test_k170_replay_refusal.py
 write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
 k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
+k171_setattr_wait|tests/test_k171_setattr_wait.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -235,6 +237,8 @@ member_limit|tests/test_member_limit.py
 pump_logging|tests/test_pump_logging.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+# K224: table readers against a writer that grows the table.
+k224_table_race|tests/test_k224_table_race.py
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF
@@ -269,6 +273,7 @@ cursor_checkpoint|tests/test_cursor_checkpoint.py
 host_inbox|tests/test_host_inbox.py
 inode_lock_stripes|tests/test_inode_lock_stripes.py
 k206_namespace_size|tests/test_k206_namespace_size.py
+k224_table_race|tests/test_k224_table_race.py
 opendir_authority_errno|tests/test_opendir_authority_errno.py
 permission_groups|tests/test_permission_groups.py
 recorder_start|tests/test_recorder_start.py
@@ -302,12 +307,14 @@ u1_owned_write|tests/test_u1_owned_write.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (16 writers).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py
+k226_record_lock_release|tests/test_k226_record_lock_release.py
 k170_replay_refusal|tests/test_k170_replay_refusal.py
 write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
 k171_progress|tests/test_k171_progress.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
+k171_setattr_wait|tests/test_k171_setattr_wait.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -367,6 +374,8 @@ append_transaction|tests/test_append_transaction
 sim|tests/test_sim
 txn|tests/test_txn
 session|tests/test_session
+# K227: lock_cut/lock_grant keep fixed-size stack arrays sized from counts (ASan and UBSan).
+lock|tests/test_lock
 # Daemons: the removed-settings refusal (A6), K36 recovery scan pages, the
 # K37 segment audit and rebuild, and the D4 load (efsd and efs-fuse; LSan
 # at their clean exits).

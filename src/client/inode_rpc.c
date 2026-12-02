@@ -1214,13 +1214,18 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     uint64_t read_key = read_route ? efs_meta_read_route_key(type,req,req_len) : 0;
     unsigned long long t_start = rpc_prof_now_us();
     union { struct efs_msg_inode_create create; struct efs_msg_inode_unlink unlink;
-            struct efs_msg_inode_link link; struct efs_msg_inode_rename_at rename; } mutation;
+            struct efs_msg_inode_link link; struct efs_msg_inode_rename_at rename;
+            struct efs_msg_inode_append append; } mutation;
     uint8_t create_retry[sizeof(mutation)+EFS_OPID_WIRE_LEN];
     int identified_create=(type==EFS_MSG_INODE_CREATE && req_len==sizeof(mutation.create)+EFS_OPID_WIRE_LEN) ||
         (type==EFS_MSG_INODE_UNLINK && req_len==sizeof(mutation.unlink)+EFS_OPID_WIRE_LEN) ||
         (type==EFS_MSG_INODE_LINK && req_len==sizeof(mutation.link)+EFS_OPID_WIRE_LEN) ||
         (type==EFS_MSG_INODE_RENAME_AT && req_len==sizeof(mutation.rename)+EFS_OPID_WIRE_LEN);
-    if (identified_create) { memcpy(create_retry,req,req_len);req=create_retry; }
+    /* K211: before each send an append request is re-stamped with the time left, and says once this call has followed a hint. */
+    int stamped_append = type == EFS_MSG_INODE_APPEND &&
+        req_len == sizeof(mutation.append) + EFS_APPEND_ACK_LEN;
+    int hinted = 0; /* this call has followed a NOT_PRIMARY hint */
+    if (identified_create || stamped_append) { memcpy(create_retry,req,req_len);req=create_retry; }
     /* A caller deadline bounds transient admission/routing refusals. A
      * fixed attempt count can expire first while the quorum is progressing.
      * Deadline-less library callers retain the existing finite cap. */
@@ -1249,6 +1254,18 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         }
         efs_metric_end(&pool_metric);
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
+        if (stamped_append) { /* after the connection: a dial spends the caller's time */
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            uint64_t now = (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+            uint64_t end = efs_client_rpc_deadline_ms(), left = end > now ? end - now : 0;
+            struct efs_msg_inode_append a;
+            memcpy(&a, create_retry, sizeof(a));
+            a.remaining_ms = left > UINT32_MAX ? UINT32_MAX : (uint32_t)left;
+            if (hinted)
+                a.flags |= EFS_APPEND_F_HINTED;
+            memcpy(create_retry, &a, sizeof(a));
+        }
         struct efs_metric_scope send_metric = efs_metric_begin(EM_RPC_SEND);
         int metric_send_rc = conn ? efs_conn_send_msg(conn, type, req, req_len) : -1;
         efs_metric_end(&send_metric);
@@ -1464,6 +1481,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             bypass_read_cache = 1;
             continue;
         }
+        hinted = 1;
         rpc_forget_leader(efs_raft_shard_group(shard), nid, r->primary_id);
         target = r->primary_id;
     }
@@ -2431,6 +2449,11 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
             rpc_forget_leader(body[0],nid,reply.leader_hint>=0?(efs_node_id_t)(reply.leader_hint+1):0);
             target=reply.leader_hint>=0 && (efs_node_id_t)(reply.leader_hint+1)!=nid ?
                 (efs_node_id_t)(reply.leader_hint+1):0;
+            /* K232: a caller with a deadline or wait scope follows a hint naming another member at once; past the
+             * 16 attempts it is paused on too (K171: two members naming each other). One without (mount startup)
+             * keeps all eight paced attempts: against a stale hint to a stopped member every second attempt is a
+             * lost exchange, and unpaused refusals would halve the wait it has for the election. */
+            if (bounded && target && attempt < 15) continue;
         } else if (reply.rc!=EFS_ERR_BUSY && reply.rc!=EFS_ERR_NO_QUORUM) {
             if (reply.rc==EFS_ERR_FENCED) efs_client_session_fence(reply.rc);
             return reply.rc;
@@ -3707,7 +3730,13 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
         if (slot < 0)
             return EFS_ERR_BUSY;
         rc = EFS_ERR_BUSY;
-        for (int t = 0; t < 8 && !efs_client_rpc_past_deadline(); t++) {
+        /* K171: one wait over the resends. Each send begins its own, so in a
+         * wait scope, where no thread deadline ends the loop, each of the eight
+         * could take a full B. Without a scope this ends at the thread deadline
+         * only, as before. */
+        struct efs_wait w __attribute__((cleanup(efs_wait_done)));
+        efs_wait_begin(&w);
+        for (int t = 0; t < 8 && !efs_wait_over(&w); t++) {
             if (t)
                 usleep(2000u << (unsigned)(t < 4 ? t : 4));
             opid_refresh_ack(&q);
@@ -4949,7 +4978,7 @@ static void session_revoke_progress(void *ctx,const char *stage,uint32_t done,ui
                           2ull*total);
 }
 
-static char g_session_end_reason[128];
+static char g_session_end_reason[192];
 
 const char *efs_client_session_end_reason(void)
 {
@@ -5163,9 +5192,11 @@ int efs_client_session_end(void)
     __atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);
     efs_buf_pressure_progress();
     /* K42: a cleanup stop names its shard and the server's reason. */
-    char stop[96]="";
+    char stop[128]="";
     if (rc!=EFS_OK && !strcmp(res.phase,"cleanup"))
-        snprintf(stop,sizeof(stop)," shard=%u reason=%s",res.shard,res.reason);
+        snprintf(stop,sizeof(stop)," shard=%u reason=%s%s%s refused=%u unfinished=%u",res.shard,res.reason,
+                 *res.waited?" waited=":"",res.waited,res.refused,res.unfinished);
+    if (rc!=EFS_OK) efs_session_revoke_report(stderr,"efs: ",id.client_uuid,&res);
     fprintf(stderr,"efs: session revoked at unmount: epoch=%u touched=%u rc=%d "
             "ms=%llu fence_ms=%llu cleanup_ms=%llu cleaned=%u probe_failed=%u%s%s%s\n",
             id.session_epoch,res.ntouch,rc,(unsigned long long)res.total_ms,
@@ -5174,7 +5205,8 @@ int efs_client_session_end(void)
             rc==EFS_OK?"":" phase=",rc==EFS_OK?"":res.phase,stop);
     if (rc!=EFS_OK)
         snprintf(g_session_end_reason,sizeof(g_session_end_reason),
-                 "revoke rc=%d phase=%s shard=%u touched=%u%s%s",rc,res.phase,res.shard,
-                 res.ntouch,*stop?" reason=":"",*stop?res.reason:"");
+                 "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,
+                 res.ntouch,*stop?" reason=":"",*stop?res.reason:"",
+                 *stop&&*res.waited?" waited=":"",*stop?res.waited:"");
     return rc;
 }

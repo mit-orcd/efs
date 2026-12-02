@@ -4,6 +4,17 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 227 merge](ledger/20261201-034-wave-227.md): **merged into devel Dec 1 (gate `ea5ea3a2c`)**
+- [Wave 226 merge](ledger/20261201-033-wave-226.md): **merged into devel Dec 1 (gate `22e501230`)**
+- [Wave 225 merge](ledger/20261201-032-wave-225.md): **merged into devel Dec 1 (gate `1797cb656`)**
+- [Waves 223 and 224 merge](ledger/20261201-031-wave-224.md): **merged into devel Dec 1 (gate `1e409b60e`)**
+- [Wave 222 merge (wave 221 withdrawn)](ledger/20261201-030-wave-222.md): **merged into devel Dec 1 (gate `c11aa1427`)**
+- [Wave 220 merge](ledger/20261201-029-wave-220.md): **merged into devel Dec 1 (gate `895945784`)**
+- [Wave 219 merge](ledger/20261201-028-wave-219.md): **merged into devel Dec 1 (gate `82bad47de`)**
+- [Wave 218 merge](ledger/20261201-027-wave-218.md): **merged into devel Dec 1 (gate `021d6d4c0`)**
+- [Documents merge 192: a regression of wave 214](ledger/20261201-026-docs-192.md): **merged into devel Dec 1**
+- [Wave 214 merge](ledger/20261201-025-wave-214.md): **merged into devel Dec 1 (gate `63c28eeeb`)**
+- [Wave 213 merge](ledger/20261201-024-wave-213.md): **merged into devel Dec 1 (gate `f2e41b957`)**
 - [Documents merge 191](ledger/20261201-023-docs-191.md): **merged into devel Dec 1**
 - [Test and documents merge 190](ledger/20261201-022-docs-190.md): **merged into devel Dec 1**
 - [Stage 2 rehearsal on `af2ca471a`](ledger/20261201-021-stage2-rehearsal.md): **finished Dec 1; not qualification, no row moves on it.**

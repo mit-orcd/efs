@@ -1332,6 +1332,8 @@ static void adopt_rpc_inode(const struct efs_inode *rpc)
     }
 }
 
+/* K224: a read of the table needs idx_mu: another thread's insert, under another directory's stripe, moves the slab
+ * directory and the indexes. A stripe alone only keeps the evictor out. */
 int efs_client_stat_local(efs_ino_t ino, struct efs_inode *out)
 {
     if (!out || !ino)
@@ -1612,12 +1614,8 @@ static int lookup_walk(const char *path, struct efs_inode *out)
     if (!path || path[0] != '/')
         return EFS_ERR_INVAL;
 
-    if (strcmp(path, "/") == 0) {
-        efs_client_lock_dir(EFS_ROOT_INO);
-        int rc = efs_export_get_inode(&g_client.export, EFS_ROOT_INO, out);
-        efs_client_unlock_dir(EFS_ROOT_INO);
-        return rc;
-    }
+    if (strcmp(path, "/") == 0)
+        return efs_client_stat_local(EFS_ROOT_INO, out);
 
     /* Cut 4: names/nlink always from the owner. The local table is not a
      * metadata replica — dir short-circuit, created_recent, and lookup_cache
@@ -1964,10 +1962,8 @@ int efs_client_utimens_both(efs_ino_t ino, uint64_t mtime, uint32_t mtime_nsec,
 
 int efs_client_truncate(efs_ino_t ino, uint64_t size)
 {
-    efs_client_lock_dir(ino);
     struct efs_inode inode;
-    int cached = efs_export_get_inode(&g_client.export, ino, &inode) == 0;
-    efs_client_unlock_dir(ino);
+    int cached = efs_client_stat_local(ino, &inode) == EFS_OK;
     if (!cached) {
         /* Eviction is not namespace absence. Refill from authority within
          * the inherited budget; never invent ENOENT from a cache miss. */
@@ -2161,6 +2157,15 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
     }
     efs_client_lock_dirs2(ino, new_parent);
     pthread_mutex_lock(&g_client.idx_mu);
+    /* K231: a renamed-over file leaves a ghost row for descriptors still open on it; one that nobody has open is
+     * reclaimed below, an open one at its last close. */
+    efs_ino_t victim = 0;
+    {
+        struct efs_inode vi;
+        if (efs_export_lookup(&g_client.export, new_parent, new_name, &vi) == 0 && vi.ino != ino &&
+            !efs_mode_is_dir(vi.mode))
+            victim = vi.ino;
+    }
     if (efs_export_rename_at(&g_client.export, old_parent, old_name,
                              new_parent, new_name) != EFS_OK &&
         efs_export_rename(&g_client.export, ino, new_parent, new_name) != EFS_OK &&
@@ -2179,6 +2184,8 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
      * mtime over another mount's change. Existing marks stay. */
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dirs2(ino, new_parent);
+    if (victim)
+        efs_client_stage_evict_ino(victim);
     /* Both parent times changed on the server. Refresh their cached attrs
      * before the directory LOOKUP shortcut can return the pre-rename row.
      * Failure cannot undo the committed rename or turn it into a failure. */

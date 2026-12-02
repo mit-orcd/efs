@@ -19,6 +19,9 @@ span's PUT based on c289, the span's dcache body gone):
   transient   the committed image fetch is BUSY: retained, retried later
   given up    (D71) the body is there and a byte of the chunk was given up: the replayed PUT carries nothing at or
               past it, the published bytes there come from the fetched image; nothing below it, nothing is stored
+  whole       (K225) a whole write() no accepted REPORT covers owns every byte of the chunk, also after a patch and
+              beside an older span object, on a fetched base and on an empty row; the REPORT of an older snapshot does
+              not end that; once a snapshot holding it is committed, only the later patch is replayed
 """
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
@@ -63,6 +66,7 @@ struct dirty_snap {uint64_t chunk_count;efs_ino_t *chunk_inos;uint32_t *chunk_id
 #define OLD_BASE 0xc28987f070b5f01aull
 #define NEW_BASE 0x244b546dfa67ace7ull
 #define SPAN_A 0xa5ull
+''' + ('#define OWN_WHOLE() (slot.whole_seq=1)' if 'whole_seq' in src else '#define OWN_WHOLE() ((void)0)') + r'''
 int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out)
 {(void)ino;(void)gen;(void)ci;(void)out;return EFS_ERR_BUSY;}
 static struct dcache_ent slot;
@@ -91,6 +95,11 @@ static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t ino,uint32_t ci)
 static void dcache_pin_release(struct dcache_ent *e){e->pin_held=0;}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
 static void dcache_note_dirty_bytes(int64_t n){(void)n;}
+static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
+static void dcache_pin_add(struct dcache_ent *e){e->pin_held=1;}
+void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
+static int dcache_body_to_rdcache(struct dcache_ent *e,uint8_t **img,uint32_t *len){(void)e;*img=NULL;*len=0;return 0;}
+static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len){(void)ino;(void)ci;(void)img;(void)len;}
 static uint64_t loss_at,loss_end;
 static void wb_error_given_up(efs_ino_t ino){(void)ino;}
 static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -108,6 +117,7 @@ void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
 void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 static uint64_t dcache_seq_next(struct dcache_ent *e){e->snap_seq=++seqctr;return seqctr;}
+static uint64_t dcache_seq_now(void){return seqctr;}
 static void export_forget_unreported(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out)
 {(void)ino;(void)ci;*out=row;return 0;}
@@ -173,7 +183,12 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
     fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
-     'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + r'''
+     'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + \
+    fn('dcache_add_range') + fn('dcache_patch_full') + fn('dcache_patch') + fn('dcache_cycle_sent', True) + \
+    re.sub(r'if \(e->writer && e->writer->has_publication\)\s*\(void\)efs_writer_state_report\([^;]*;', '',
+           fn('dcache_note_committed').replace('efs_buf_pressure_progress();', '(void)0;').replace(
+               'efs_buf_pressure_renew();', '(void)0;')).replace(  # no waiter here
+               'dcache_note_committed(', 'real_note_committed(') + r'''
 static void reset(void)
 {
  for(uint64_t i=0;g_putid&&i<=g_putid_mask;i++)g_putid[i].ino=0;
@@ -284,7 +299,7 @@ int main(void)
 
  /* K208: a rebase on an absent row is noted under the epoch a reply showed, not the row's 0. */
  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.have_base=1;
- slot.base_gen=EFS_CHUNK_BASE_UNCOND;shown=7;
+ slot.base_gen=EFS_CHUNK_BASE_UNCOND;shown=7;OWN_WHOLE();
  assert(dcache_replay_stale_ex_budgeted(INO,CI,1)==EFS_OK&&nput==1);
  if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7&&!slot.pending_cycle.generation);
  free(slot.data);
@@ -293,13 +308,15 @@ int main(void)
  for(int absent=1;absent>=0;absent--) { /* an absent row, and a fetched one */
   reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.have_base=1;
   slot.base_gen=EFS_CHUNK_BASE_UNCOND;shown=7;shown_by_put=9;if(!absent){row.read_view.count=1;}
+  OWN_WHOLE();
   assert(dcache_replay_stale_ex_budgeted(INO,CI,absent)==EFS_OK&&nput==1&&shown==9);
   if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7);
   free(slot.data);shown=shown_by_put=0;
  }
  /* D71: a re-dirtied body holds bytes of a given-up write() from byte 600 on. 0: two ranges, 1: a whole image,
-  * 2: nothing of this client's below the byte, 3: a whole image that was patched. */
- for(int shape=0;shape<4;shape++){
+  * 2: nothing of this client's below the byte, 3: a whole image that was patched (K225: still all its own),
+  * 4: a patched one whose whole write() is committed (only the patch is this client's). */
+ for(int shape=0;shape<5;shape++){
   reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.dirty=1;
   memset((uint8_t *)slot.data+550,'F',150);lost_byte=(uint64_t)CI*LEN+600;slot.wend=700;
   slot.object_gen=SPAN_A;slot.object_seq=slot.snap_seq=5;
@@ -307,20 +324,54 @@ int main(void)
   else{slot.base_gen=OLD_BASE;slot.nrange=1;slot.roff[0]=550;slot.rlen[0]=150;}
   if(shape==0){slot.nrange=2;slot.roff[1]=100;slot.rlen[1]=4;}
   if(shape==2){slot.roff[0]=600;slot.rlen[0]=100;}
-  if(shape==3){slot.have_base=1;slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.wend=LEN;}
+  if(shape>=3){slot.have_base=1;slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.wend=LEN;}
+  if(shape==1||shape==3){OWN_WHOLE();}
   assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK);
   if(shape==2){assert(!nput&&!fetches&&!slot.dirty&&!dcache_unpublished(&slot));}
   else{
    assert(nput==1);
    for(uint32_t i=0;i<LEN;i++){
-    int own=shape==1?i<600:(i>=100&&i<104&&!shape)||(i>=550&&i<600);
-    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):shape==1?0:'P'));
+    int all=shape==1||shape==3,own=all?i<600:(i>=100&&i<104&&!shape)||(i>=550&&i<600);
+    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):all?0:'P'));
    }
    assert(put_end==600&&put_bg==NEW_BASE);
   }
   free(slot.data);
  }
  lost_byte=UINT64_MAX;
+ /* K225, through the real write(), patch and commit paths. A 4-byte span's PUT (snapshot s1) is not yet committed; a
+  * whole write() 'C' follows. 0: patched, 1: patched after the span's REPORT is accepted, 2: not patched,
+  * 3: the whole write()'s own snapshot is committed while the patch waits,
+  * 4: as 3, then the patch's image is sent with no answer and a second patch follows: the ranges are all that was
+  * written since the committed object, not since the last send. */
+ for(int absent=0;absent<2;absent++)for(int step=0;step<5;step++){
+  reset();slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
+  slot.nrange=1;slot.rlen[0]=4;slot.dirty=1;slot.wend=4;
+  uint64_t s1=dcache_seq_next(&slot);
+  slot.object_gen=SPAN_A;slot.object_seq=s1;slot.object_delta_len=4;slot.object_span_base_gen=OLD_BASE;
+  uint8_t c[LEN],d[50];memset(c,'C',LEN);memset(d,'D',sizeof(d));
+  slot.sent_whole=77;assert(dcache_patch_full(INO,CI,c,LEN)==0&&!slot.sent_whole);
+  if(step>=3){uint64_t s2=dcache_seq_next(&slot);slot.object_gen=0xc0;slot.object_seq=s2;slot.object_delta_len=0;}
+  if(step!=2){assert(dcache_patch(INO,CI,200,d,sizeof(d))==0);}
+  if(step==1){assert(!real_note_committed(INO,CI,0,SPAN_A,s1)||slot.committed_seq==s1);}
+  if(step>=3){(void)real_note_committed(INO,CI,0xc0,0xc0,slot.object_seq);assert(slot.sent_whole==0xc0);}
+  if(step==4){
+   uint64_t s3=dcache_seq_next(&slot);slot.object_gen=0xd0;slot.object_seq=s3;slot.object_span_base_gen=EFS_CHUNK_BASE_UNCOND;
+   struct efs_chunk_rec sent={.ino=INO,.chunk_index=CI,.chunk_generation=0xd0,.base_gen=EFS_CHUNK_BASE_UNCOND};
+   dcache_cycle_sent(&sent,s3);assert(sent.base_gen==0xc0);
+   uint8_t e2[50];memset(e2,'E',sizeof(e2));assert(dcache_patch(INO,CI,400,e2,sizeof(e2))==0);
+  }
+  assert(slot.data);
+  assert(dcache_replay_stale_ex_budgeted(INO,CI,absent)==EFS_OK&&nput==1);
+  for(uint32_t i=0;i<LEN;i++){
+   int patched=step!=2&&i>=200&&i<250,second=step==4&&i>=400&&i<450;
+   int want=patched?'D':second?'E':step<3?'C':absent?0:'P';
+   if(put_img[i]!=want){fprintf(stderr,"K225 absent=%d step=%d: byte %u stored %d, want %d\n",absent,step,i,put_img[i],want);exit(1);}
+  }
+  assert(put_bg==(absent?0:NEW_BASE));
+  assert(slot.sent_whole==(step<3?0u:0xc0u)); /* until its own record is sent, the next rests there */
+  free(slot.data);
+ }
  /* transient: the committed image fetch is BUSY. Retain, no verdict. */
  reset();land_span_a();fetch_rc=EFS_ERR_BUSY;
  built=round_after_stale(&rc,&rec);

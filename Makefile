@@ -261,6 +261,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
+	python3 tests/test_k171_setattr_wait.py
 	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
@@ -310,6 +311,10 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_first
 	python3 tests/test_node_waiter_cut.py dial_answered
 	python3 tests/test_node_waiter_cut.py dial_answered_silent
+	python3 tests/test_node_waiter_cut.py dial_cuts_waits
+	python3 tests/test_node_waiter_cut.py answers_dial
+	python3 tests/test_node_waiter_cut.py answers_exchange
+	python3 tests/test_node_waiter_cut.py answers_probe
 	python3 tests/test_node_waiter_cut.py rdma
 	python3 tests/test_report_inode_only.py
 	python3 tests/test_k190_cut.py
@@ -859,6 +864,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_write_gate_refusal.py
 	python3 tests/test_mount_identity_rpc.py
 	python3 tests/test_flock_description_release.py
+	python3 tests/test_k226_record_lock_release.py
 	python3 tests/test_readdir_permission_authority.py
 	python3 tests/test_pending_create_command.py
 	python3 tests/test_symlink_read_rpc.py
@@ -1122,6 +1128,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_files_vanish.py
 	python3 tests/test_rename_budget.py
 	python3 tests/test_k206_namespace_size.py
+	python3 tests/test_k224_table_race.py
 	./tests/test_namespace_session
 	./tests/test_session
 	./tests/test_erasure
@@ -1628,6 +1635,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
+	python3 tests/test_k218_utimens_concurrent.py
+	python3 tests/test_k201_mounted.py window tail
 	python3 tests/test_k217_dropped_read.py
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
@@ -1660,6 +1669,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
 	python3 tests/test_k171_halted_leader_abandon.py
+	python3 tests/test_k171_cap_removed.py slow
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
@@ -1684,6 +1694,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k120_flock_resend.py leader
 	python3 tests/test_k146_flock_release_retry.py
 	python3 tests/test_k21_flock_admission.py
+	python3 tests/test_k226_lock_release_mounted.py
+	python3 tests/test_k171_exit_overwrite.py
+	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
@@ -1712,6 +1725,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k126_rename_guard.py
 	python3 tests/test_k149_rename_stale_victim.py
 	python3 tests/test_k131_rename_open.py
+	python3 tests/test_k231_open_unlinked.py rename
+	python3 tests/test_k231_open_unlinked.py unlink
+	python3 tests/test_k231_open_unlinked.py driver
+	python3 tests/test_k231_open_unlinked.py hardlink
 	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
 	python3 tests/test_renamed_truncate_live.py
@@ -1723,6 +1740,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py report
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py reportrewrite
 	python3 tests/test_k130_rewrite_after_span.py
+	python3 tests/test_k225_patched_image.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
 	python3 tests/test_k42_reap_owed.py

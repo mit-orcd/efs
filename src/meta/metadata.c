@@ -30,6 +30,34 @@ static void inode_bump_ctime(struct efs_inode_mem *p)
     p->ctime_nsec = 0;
 }
 
+#ifdef EFS_TABLE_CHECK
+#include <execinfo.h>
+static const struct efs_export *watched;
+static int (*watched_held)(void);
+
+void efs_export_watch(const struct efs_export *ex, int (*held)(void))
+{
+    watched_held = held;
+    __atomic_store_n(&watched, ex, __ATOMIC_RELEASE);
+}
+
+static void table_check(const struct efs_export *ex, const char *where)
+{
+    const struct efs_export *w = __atomic_load_n(&watched, __ATOMIC_ACQUIRE);
+    void *bt[24];
+
+    if (!w || !ex || (ex->owner ? ex->owner : ex) != w || watched_held())
+        return;
+    fprintf(stderr, "efs: table used without its lock in %s; callers (addr2line -f -i -e <this binary>):\n", where);
+    backtrace_symbols_fd(bt, backtrace(bt, 24), 2);
+    abort();
+}
+/* Where a row, name arena or index array of a table is used. */
+#define TABLE_CHECK(ex) table_check((ex), __func__)
+#else
+#define TABLE_CHECK(ex) ((void)0)
+#endif
+
 static struct efs_inode_mem *inode_ptr(struct efs_export *ex, efs_ino_t ino);
 static struct efs_inode_mem *inode_at(struct efs_export *ex, uint64_t slot);
 static uint32_t alias_slots(struct efs_export *ex, efs_ino_t ino,
@@ -143,6 +171,7 @@ static void slab_names_compact(struct efs_export *ex, uint32_t si)
 static int inode_ensure_cap(struct efs_export *ex, uint64_t need)
 {
     uint32_t want;
+    TABLE_CHECK(ex);
     if (!ex)
         return EFS_ERR_INVAL;
     if (need < 1)
@@ -212,6 +241,7 @@ static int inode_slab_ensure(struct efs_export *ex, uint32_t si)
 static struct efs_inode_mem *inode_at(struct efs_export *ex, uint64_t slot)
 {
     uint32_t si, off;
+    TABLE_CHECK(ex);
     if (!ex)
         return NULL;
     if (ex->inodes) {
@@ -264,6 +294,7 @@ static uint32_t slab_of_row(const struct efs_export *ex,
                             const struct efs_inode_mem *p)
 {
     uint32_t si;
+    TABLE_CHECK(ex);
     if (!ex || !p || !ex->ino_slabs)
         return (uint32_t)-1;
     si = p->slab_idx;
@@ -673,6 +704,7 @@ static size_t alias_vec_bytes(uint32_t cap)
 static struct efs_alias_vec *alias_get(const struct efs_export *ex, efs_ino_t ino)
 {
     uint64_t v;
+    TABLE_CHECK(ex);
     if (!ex->alias_keys ||
         idx_get(ex->alias_keys, ex->alias_vals, ex->alias_mask, ino, &v) != 0)
         return NULL;
@@ -691,6 +723,7 @@ static void alias_free_all(struct efs_export *ex)
 
 static int alias_map_room(struct efs_export *ex)
 {
+    TABLE_CHECK(ex);
     if (ex->alias_keys && (ex->alias_inos + 1) * 2 <= ex->alias_mask + 1)
         return 0;
     uint64_t *k = NULL, *v = NULL, m = 0;
@@ -803,6 +836,7 @@ static uint32_t alias_slots(struct efs_export *ex, efs_ino_t ino,
 static int name_idx_put(struct efs_export *ex, efs_ino_t parent, const char *name,
                         uint64_t pos)
 {
+    TABLE_CHECK(ex);
     /* nlink=0 open-fd ghosts keep the inode row but have no directory name. */
     if (!name || !name[0] || parent == 0)
         return -1;
@@ -833,6 +867,7 @@ static int name_idx_put(struct efs_export *ex, efs_ino_t parent, const char *nam
 static int name_idx_get(struct efs_export *ex, efs_ino_t parent, const char *name,
                         uint64_t *pos)
 {
+    TABLE_CHECK(ex);
     if (!ex->name_keys || ex->name_mask == 0)
         return -1;
     uint64_t key = hash_name_key(parent, name);
@@ -856,6 +891,7 @@ static int name_idx_get(struct efs_export *ex, efs_ino_t parent, const char *nam
 
 static void name_idx_del(struct efs_export *ex, efs_ino_t parent, const char *name)
 {
+    TABLE_CHECK(ex);
     if (!ex->name_keys || ex->name_mask == 0)
         return;
     uint64_t key = hash_name_key(parent, name);
@@ -901,6 +937,7 @@ static void name_idx_del(struct efs_export *ex, efs_ino_t parent, const char *na
 static int chunk_idx_put(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
                          uint64_t pos)
 {
+    TABLE_CHECK(ex);
     if (!ex->chunk_keys || ex->chunk_mask == 0)
         return -1;
     uint64_t key = hash_chunk_key(ino, chunk_index);
@@ -928,6 +965,7 @@ static int chunk_idx_put(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_in
 static int chunk_idx_get(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
                          uint64_t *pos)
 {
+    TABLE_CHECK(ex);
     if (!ex->chunk_keys || !ex->chunk_vals || !ex->chunks || ex->chunk_mask == 0)
         return -1;
     uint64_t key = hash_chunk_key(ino, chunk_index);
@@ -952,6 +990,7 @@ static int chunk_idx_get(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_in
 /* --- per-ino live chunk count (ino -> count in this table) --- */
 static uint32_t icnt_get(const struct efs_export *ex, efs_ino_t ino)
 {
+    TABLE_CHECK(ex);
     if (!ex->icnt_keys || ex->icnt_mask == 0 || ino == 0)
         return 0;
     uint64_t i = idx_slot(ino, ex->icnt_mask);
@@ -980,6 +1019,7 @@ static void icnt_put(struct efs_export *ex, efs_ino_t ino, uint32_t count)
 
 static void icnt_inc(struct efs_export *ex, efs_ino_t ino)
 {
+    TABLE_CHECK(ex);
     if (!ex->icnt_keys || ex->icnt_mask == 0 || ino == 0)
         return;
     uint64_t i = idx_slot(ino, ex->icnt_mask);
@@ -999,6 +1039,7 @@ static void icnt_inc(struct efs_export *ex, efs_ino_t ino)
 
 static void icnt_dec(struct efs_export *ex, efs_ino_t ino)
 {
+    TABLE_CHECK(ex);
     if (!ex->icnt_keys || ex->icnt_mask == 0 || ino == 0)
         return;
     uint64_t i = idx_slot(ino, ex->icnt_mask);
@@ -1061,6 +1102,7 @@ static void icnt_free(struct efs_export *ex)
 
 static void chunk_idx_del(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index)
 {
+    TABLE_CHECK(ex);
     if (!ex->chunk_keys || ex->chunk_mask == 0)
         return;
     uint64_t key = hash_chunk_key(ino, chunk_index);
@@ -1119,6 +1161,7 @@ static uint64_t chunk_idx_hint(const struct efs_export *ex)
 
 static int export_reindex_inodes(struct efs_export *ex)
 {
+    TABLE_CHECK(ex);
     alias_free_all(ex);
     if (idx_init(&ex->ino_keys, &ex->ino_vals, &ex->ino_mask,
                  inode_idx_hint(ex)) != 0)
@@ -1145,6 +1188,7 @@ static int export_reindex_inodes(struct efs_export *ex)
 
 static int export_reindex_chunks(struct efs_export *ex)
 {
+    TABLE_CHECK(ex);
     if (idx_init(&ex->chunk_keys, &ex->chunk_vals, &ex->chunk_mask,
                  chunk_idx_hint(ex)) != 0)
         return -1;
@@ -1183,6 +1227,7 @@ static int export_ensure_chunk_idx(struct efs_export *ex)
 static struct efs_inode_mem *inode_ptr(struct efs_export *ex, efs_ino_t ino)
 {
     uint64_t pos = 0;
+    TABLE_CHECK(ex);
     if (!ex)
         return NULL;
     if (ex->ino_keys) {
@@ -1259,6 +1304,7 @@ static int child_idx_rehash(struct efs_export *ex, uint64_t n_hint)
 static struct efs_child_vec *child_vec_get(struct efs_export *ex, efs_ino_t parent,
                                           int create)
 {
+    TABLE_CHECK(ex);
     if (!ex->child_keys || ex->child_mask == 0) {
         if (!create)
             return NULL;
@@ -1974,6 +2020,7 @@ static void remove_chunk_at(struct efs_export *ex, uint64_t j)
 static void drop_chunks_scan(struct efs_export *ex, efs_ino_t ino,
                              uint32_t first_chunk)
 {
+    TABLE_CHECK(ex);
     /* efs_export_drop_chunks_from fans this over the main table AND every
      * loaded shard tab, but an ino's chunks live in only one or a few of them.
      * For every other table icnt_get() is 0, the fast path below is skipped
@@ -2350,6 +2397,11 @@ void efs_export_free(struct efs_export *ex)
 {
     if (!ex)
         return;
+#ifdef EFS_TABLE_CHECK
+    if (ex == __atomic_load_n(&watched, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&watched, (const struct efs_export *)NULL, __ATOMIC_RELEASE);
+#endif
+    TABLE_CHECK(ex); /* a shard tab dropped from a live table */
     /* Leave the root's total first; the frees below refresh this
      * table's own (soon zeroed) total, not the root's. */
     if (ex->owner) {
@@ -3377,13 +3429,11 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
 
     struct efs_inode_mem dst_copy;
     int have_dst = 0;
-    {
-        uint64_t dpos = 0;
-        if (name_idx_get(ex, new_parent, new_name, &dpos) == 0 &&
-            inode_at(ex, dpos)->ino != ino) {
-            dst_copy = (*inode_at(ex, dpos));
-            have_dst = 1;
-        }
+    uint64_t dpos = 0;
+    if (name_idx_get(ex, new_parent, new_name, &dpos) == 0 &&
+        inode_at(ex, dpos)->ino != ino) {
+        dst_copy = (*inode_at(ex, dpos));
+        have_dst = 1;
     }
 
     if (have_dst) {
@@ -3398,9 +3448,23 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
             if (cv && cv->count > 0)
                 return EFS_ERR_NOT_EMPTY;
         }
-        /* efs_export_unlink swap-removes the destination entry, which can
-         * move or overwrite the entry `src` points to. Re-find it after. */
-        efs_export_unlink(ex, dst_copy.ino);
+        /* K231: the last link of a non-directory (file, symlink, device) that is renamed over stays as a nameless ghost row (as unlink keeps it), so a
+         * descriptor still open on it keeps its size and chunks until its last close; removing the row left that file's
+         * dirty chunks without a size record and the member refused every REPORT that carried them. */
+        if (!dst_dir && dst_copy.nlink <= 1 && inode_ptr(ex, dst_copy.ino) == inode_at(ex, dpos)) {
+            struct efs_inode_mem *v = inode_at(ex, dpos);
+            rollup_sub_under(ex, new_parent, &dst_copy);
+            child_idx_del(ex, new_parent, dpos);
+            parent_touch(ex, new_parent);
+            name_idx_del(ex, new_parent, inamep(ex, v));
+            v->nlink = 0;
+            inode_set_name(ex, v, "");
+            v->parent = 0;
+        } else {
+            /* efs_export_unlink swap-removes the destination entry, which can
+             * move or overwrite the entry `src` points to. Re-find it after. */
+            efs_export_unlink(ex, dst_copy.ino);
+        }
         src = inode_ptr(ex, ino);
         if (!src)
             return EFS_ERR_NOT_FOUND;
@@ -3897,6 +3961,7 @@ uint64_t efs_export_staged_bytes(const struct efs_export *ex)
  * the RSS floor is the walk's high-water mark, not the cap. */
 static void compact_one_tab(struct efs_export *ex)
 {
+    TABLE_CHECK(ex);
     if (!ex)
         return;
     /* 1. Free tail slabs above the live prefix. */

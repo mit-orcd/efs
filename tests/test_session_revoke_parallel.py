@@ -13,7 +13,12 @@ Compiles src/common/session_revoke.c against a thread-safe fake owner with
 - cleanup asks one probe per word and group and cleans only the shards
   it does not prove empty; a failed probe cleans every shard;
 - a failed FENCE_LOC stops the stage (no FINISH, phase participant-floor), a
-  failed cleanup names its shard (phase cleanup), never a completed revoke.
+  failed cleanup names its shard (phase cleanup), never a completed revoke;
+  after either, and after an unknown outcome (also one that ends the budget
+  after a certified wait), no further unit starts;
+- K205: a cleanup shard the server keeps refusing (certified BUSY) does not
+  stop the others: every other shard is cleaned, the first refused shard is
+  named, all of them are reported, and only the first is waited for.
 """
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
@@ -33,15 +38,21 @@ code = r'''
 #include <time.h>
 #include <unistd.h>
 static __thread uint64_t deadline;
-void efs_net_set_deadline_ms(uint64_t d){deadline=d;}
+static __thread int spent; /* the running cleanup call has used its budget */
+void efs_net_set_deadline_ms(uint64_t d){deadline=d;spent=0;}
 uint64_t efs_net_deadline_ms(void){return deadline;}
-int efs_net_remaining_ms(int cap){(void)cap;return 1000;}
+int efs_net_remaining_ms(int cap){(void)cap;return spent?0:1000;}
 uint32_t efs_kv_session_shard(const uint8_t *u){(void)u;return 3;}
 #define N 600
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_t caller;
 static unsigned fenced[EFS_SESSION_BITS],acked[EFS_SESSION_BITS],cleaned[EFS_SESSION_BITS][2];
 static unsigned probe_fail,probes,inflight,maxflight,finished,foreign,step_us=10,fail_fence,fail_clean,progress_fence,progress_clean;
+static unsigned refuse_all,refused_calls[EFS_SESSION_BITS],failed_once,after_fail,uncertified;
+static unsigned late; /* the second attempt, at the end of the budget: 1 gets no answer, 2 an uncertified BUSY */
+static uint32_t refuse[2]={EFS_SESSION_BITS,EFS_SESSION_BITS};
+static int refusing(uint32_t sh){return refuse_all||sh==refuse[0]||sh==refuse[1];}
+static unsigned res_refused;
 static uint32_t shard_of(unsigned i){return (i*7u)%EFS_SESSION_BITS;}
 static int touched(uint32_t sh){for(unsigned i=0;i<N;i++)if(shard_of(i)==sh)return 1;return 0;}
 static uint32_t rd32(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
@@ -68,7 +79,18 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
     }
     if(p[1]==EFS_MD_REQ_SESSION_APPEND_NEXT) {
         uint32_t sh=rd32(p+22);enter();pthread_mutex_lock(&mu);
-        assert(finished&&touched(sh)&&cleaned[sh][0]==1&&!cleaned[sh][1]);cleaned[sh][1]++;
+        assert(finished&&touched(sh)&&cleaned[sh][0]==1&&!cleaned[sh][1]);
+        after_fail+=failed_once;
+        if(refusing(sh)) {
+            /* Another session's OPEN append, certified a no-op; the budget ends on the second attempt. */
+            if(++refused_calls[sh]>=2)spent=1;
+            if(uncertified||(late==2&&refused_calls[sh]==2)){r->index=5;failed_once=1;}
+            if(late==1&&refused_calls[sh]==2){failed_once=1;pthread_mutex_unlock(&mu);leave();return r->rc=EFS_ERR_NET;}
+            pthread_mutex_unlock(&mu);leave();
+            r->salt=EFS_MD_SESSION_APPEND_WAIT_OPEN; /* even an uncertified BUSY may carry a certified-looking salt */
+            return r->rc=EFS_ERR_BUSY;
+        }
+        cleaned[sh][1]++;
         pthread_mutex_unlock(&mu);leave();r->salt=1;return r->rc=EFS_OK;
     }
     assert(p[1]==EFS_MD_CMD_SESSION);
@@ -88,10 +110,12 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
         /* One group per FENCE_LOC: only odd or only even shards. */
         assert(!(mask&0x5555555555555555ull)||!(mask&0xaaaaaaaaaaaaaaaaull));
         enter();pthread_mutex_lock(&mu);int fail=0;
+        after_fail+=failed_once;
         for(unsigned b=0;b<64;b++)if(mask>>b&1){
             uint32_t sh=word*64+b;assert(touched(sh)&&!fenced[sh]&&!finished);fenced[sh]++;
             fail|=fail_fence&&sh==shard_of(N/2);
         }
+        failed_once|=fail;
         pthread_mutex_unlock(&mu);leave();
         return r->rc=fail?EFS_ERR_IO:EFS_OK;
     }
@@ -111,8 +135,10 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
         assert(!inflight);finished=1;pthread_mutex_unlock(&mu);return r->rc=EFS_OK;
     case EFS_MD_SESS_LEASE_LOCK_NEXT: {
         uint32_t sh=rd32(p+23);enter();pthread_mutex_lock(&mu);
-        assert(finished&&touched(sh)&&!cleaned[sh][0]);cleaned[sh][0]++;pthread_mutex_unlock(&mu);leave();
-        if(fail_clean&&sh==shard_of(N/3))return r->rc=EFS_ERR_NET;
+        assert(finished&&touched(sh)&&!cleaned[sh][0]);cleaned[sh][0]++;
+        int fail=fail_clean&&sh==shard_of(N/3);after_fail+=failed_once;failed_once|=fail;
+        pthread_mutex_unlock(&mu);leave();
+        if(fail)return r->rc=EFS_ERR_NET;
         r->salt=1;return r->rc=EFS_OK;
     }
     }
@@ -126,10 +152,21 @@ static void progress(void *ctx,const char *stage,uint32_t done,uint32_t total)
     if(done>*top)*top=done;
     pthread_mutex_unlock(&mu);
 }
+static struct efs_session_revoke_result lr;
+static int todo_has(uint32_t sh){return lr.todo[sh/64]>>(sh%64)&1;}
+static const char *report_text(void)
+{
+    static char text[16384];uint8_t uuid[16]={9};
+    FILE *f=tmpfile();assert(f);
+    efs_session_revoke_report(f,"efs: ",uuid,&lr);
+    fflush(f);rewind(f);size_t n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
+    return text;
+}
 static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
 {
     memset(fenced,0,sizeof(fenced));memset(acked,0,sizeof(acked));memset(cleaned,0,sizeof(cleaned));
     inflight=maxflight=finished=foreign=progress_fence=progress_clean=probes=0;caller=pthread_self();
+    failed_once=after_fail=0;memset(refused_calls,0,sizeof(refused_calls));
     uint8_t uuid[16]={9};
     const struct efs_session_rpc rpc={NULL,submit,parallel,progress};
     struct efs_session_revoke_result res;
@@ -138,8 +175,36 @@ static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
     clock_gettime(CLOCK_MONOTONIC,&b);
     if(rc!=expect)fprintf(stderr,"rc=%d phase=%s\n",rc,res.phase);
     assert(rc==expect&&res.ntouch==N);
-    if(expect)assert(res.last.rc==expect); /* later workers must not overwrite the failing reply */
-    if(phase)assert(!strcmp(res.phase,phase)&&res.shard==shard);
+    if(expect)assert(res.last.rc==(late==1?EFS_ERR_NET:expect)); /* later workers must not overwrite the failing reply */
+    if(phase)assert(!strcmp(res.phase,phase)&&(shard==EFS_SESSION_BITS||res.shard==shard));
+    if(parallel<=1)assert(!after_fail); /* a stop takes no further step */
+    unsigned want_left=0,waited=0;
+    for(unsigned i=0;i<N;i++) {
+        uint32_t sh=shard_of(i);
+        int left=!uncertified&&!late&&refusing(sh);
+        assert((res.left[sh/64]>>(sh%64)&1)==(unsigned)left);
+        if(!left)continue;
+        want_left++;waited+=refused_calls[sh]==2;
+        assert(cleaned[sh][0]==1&&!cleaned[sh][1]&&refused_calls[sh]>=1&&refused_calls[sh]<=2);
+    }
+    assert(res.refused==want_left);res_refused=res.refused;lr=res;
+    /* K205: a shard the stopped stage left unfinished (never taken, or stopped at by another worker) is listed, never the stop's shard or a refused one. */
+    unsigned nu=0;
+    for(unsigned w=0;w<EFS_SESSION_BITS/64;w++)nu+=__builtin_popcountll(res.todo[w]);
+    assert(res.unfinished==nu&&(!nu||!strcmp(res.phase,"cleanup")));
+    for(unsigned i=0;i<N;i++)if(todo_has(shard_of(i)))assert(shard_of(i)!=res.shard&&!(res.left[shard_of(i)/64]>>(shard_of(i)%64)&1));
+    if(expect&&!strcmp(res.phase,"cleanup")) {
+        /* no answer after a certified wait says outcome-unknown and names the wait; an uncertified BUSY names itself */
+        assert(late==1?!strcmp(res.reason,"outcome-unknown")&&!strcmp(res.waited,"append-open-by-other-session"):!*res.waited);
+        if(late==2||uncertified)assert(!strcmp(res.reason,"uncertified-busy"));
+    } else assert(!*res.waited&&!nu);
+    if(want_left&&!fail_clean) {
+        /* Every other shard is clean; at one worker only the first refusal is waited for. */
+        for(unsigned i=0;i<N;i++)if(!refusing(shard_of(i)))assert(cleaned[shard_of(i)][0]==1&&cleaned[shard_of(i)][1]==1);
+        assert(!strcmp(res.reason,"append-open-by-other-session")&&progress_clean<N);
+        assert(waited>=1&&waited<=(parallel<=1?1:parallel));
+        if(parallel<=1)assert(refused_calls[res.shard]==2);
+    }
     if(!expect) {
         assert(res.state==EFS_SESSION_ACTIVE&&progress_fence==N&&progress_clean==N);
         for(unsigned i=0;i<N;i++) {
@@ -163,7 +228,38 @@ int main(void)
     run(0,EFS_ERR_IO,"participant-floor",0);assert(!finished);fail_fence=0;
     probe_fail=1;run(16,EFS_OK,NULL,0);run(0,EFS_OK,NULL,0);
     fail_clean=1;run(16,EFS_ERR_NET,"cleanup",shard_of(N/3));
-    run(0,EFS_ERR_NET,"cleanup",shard_of(N/3));fail_clean=0;probe_fail=0;
+    run(0,EFS_ERR_NET,"cleanup",shard_of(N/3));fail_clean=0;
+    /* K205: shard 21 is the second of five in the first unit (word 0, odd); shard_of(N/3) is in a far later one. */
+    assert(touched(7)&&touched(21)&&touched(35));
+    refuse[0]=21;refuse[1]=shard_of(N/3);
+    run(0,EFS_ERR_BUSY,"cleanup",21);assert(refused_calls[21]==2&&refused_calls[refuse[1]]==1&&!lr.unfinished);
+    {   /* the stop line names the first refused shard: the lines name the uuid and the other shard once */
+        const char *t=report_text();char want[192];
+        assert(!strstr(t,"shard=21 (")&&!strstr(t,"unfinished"));
+        snprintf(want,sizeof(want),"efs: session cleanup refused: uuid=09000000000000000000000000000000 epoch=%u shard=%u (",lr.old_epoch,refuse[1]);
+        assert(strstr(t,want));
+    }
+    run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);
+    refuse_all=1;run(0,EFS_ERR_BUSY,"cleanup",7);run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);refuse_all=0;
+    /* A failure that stops the stage is what is reported, with the refused shard still listed. */
+    refuse[1]=EFS_SESSION_BITS;
+    fail_clean=1;run(0,EFS_ERR_NET,"cleanup",shard_of(N/3));assert(res_refused==1);fail_clean=0;
+    /* A BUSY that is no certificate may have changed something: it stops the stage. */
+    uncertified=1;
+    run(0,EFS_ERR_BUSY,"cleanup",21);run(16,EFS_ERR_BUSY,"cleanup",21);
+    uncertified=0;
+    /* So does a budget that ends on either after a certified wait: the first of two such shards stops the stage. */
+    refuse[1]=shard_of(N/3);
+    for(late=1;late<=2;late++) {
+        run(0,EFS_ERR_BUSY,"cleanup",21);assert(!res_refused&&refused_calls[21]==2&&!refused_calls[refuse[1]]);
+        assert(todo_has(refuse[1])&&todo_has(35)&&!todo_has(21)&&lr.unfinished>1); /* one worker: the shards after 21 */
+        {   char want[192];const char *t=report_text();
+            snprintf(want,sizeof(want),"session cleanup unfinished: uuid=09000000000000000000000000000000 epoch=%u shards=%u list=",lr.old_epoch,lr.unfinished);
+            assert(strstr(t,want)&&strstr(t,",35,")&&strstr(t,"; resume each with cleanup-leases and cleanup-appends"));
+        }
+        run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);assert(!res_refused);
+    }
+    late=0;refuse[0]=refuse[1]=EFS_SESSION_BITS;probe_fail=0;
     /* One commit latency per step: 100 us x 4 steps x 600 shards. */
     step_us=100;
     probe_fail=1;double serial=run(1,EFS_OK,NULL,0),parallel=run(16,EFS_OK,NULL,0);probe_fail=0;
@@ -191,4 +287,4 @@ with tempfile.TemporaryDirectory(prefix='efs-revoke-parallel-') as d:
     out = r.stdout
 print(out.strip())
 print('session revoke: parallel per-shard stages keep FENCE_LOC<ACK<FINISH<cleanup, '
-      'stop on the first failure and report progress PASS')
+      'stop on the first failure, go on past a refused cleanup shard and report progress PASS')
