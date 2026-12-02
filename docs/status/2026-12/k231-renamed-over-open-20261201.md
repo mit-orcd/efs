@@ -167,3 +167,43 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
 - **Cost of the scan for a dirty file without a row** (under the snapshot lock, in the first loop): one REPORT with 768
   records and 100 dirty inodes with no row and no record of their own (a full scan each): 26 microseconds on amd
   (1,552-byte records, one cache line read per record).
+
+## Piece 4: the last link renamed over (Dec 2), not reproduced
+
+- **What the branch would need.** The `else` branch of `efs_export_rename` (`efs_export_unlink` of the victim) runs for a
+  non-directory victim with `nlink <= 1` only when two rows of the inode exist and `inode_ptr()` resolves to the other
+  one, not to the row of the name renamed over; the file's row and chunks then go.
+- **What was run** (piece 3's code, amd): `link(a, b); unlink(a)` and the reverse, then a descriptor on the surviving
+  name, writes, a rename over it, a write past the old end, `fsync()`, read back, `close()`: the same directory, every
+  ordered pair of two directories, and every pair of four (once): `fsync()` 0, `st_size` exact, `st_nlink` 0, exact
+  read back. The unit `tests/test_hardlink_alias.c` does both unlink orders on a plain export: the surviving name's row is
+  the canonical one, so the ghost branch is taken and the row keeps `nlink` 0 and its size. Both are kept as guards
+  (the `last-link` case of `cases` and the unit case).
+- **Not shown.** The sharded export (the client's, `EFS_KV_SHARD_BITS`) with the name and the inode on different
+  shard tables: a sharded unit did not get a faithful setup (`rename_at` answered INVAL, the root row not in the
+  shard table chosen). No change was made to the branch.
+
+## Rename-over row growth (Dec 2): cause, bound, proposed fix (no code yet)
+
+- **Symptom.** 10,000 rounds of `write v; create m; rename(m, v)` in one directory (`scripts/evidence/k231/rename_rows.py`)
+  leave 10,001 rows in the mount's table: the closed victim of every rename is not reclaimed.
+- **Cause.** The reclaim in `efs_client_rename_at` finds the victim by the local name `v` after the RPC. From round 2 on
+  the name is not in the local table (probe: `local=0` while the request names the right victim). It is present at the end
+  of every rename and gone at the next one: `open(v, O_TRUNC)` ends in `efs_client_truncate`, which upserts the SETATTR
+  reply (`ops.c:2056`). The reply has parent 0 and no name; `efs_export_upsert_inode` reads a different parent as a rename
+  and rebinds the row to parent 0, dropping its dentry (backtrace: `efs_fuse_truncate_run`, `efs_client_truncate`,
+  `efs_export_upsert_inode`; `k231-rebind ino=9298 from=1106/v to=0/`). The same upsert is in `efs_client_setattr`
+  (`ops.c:1910`, size-only); the unlink path's local lookup misses the same way for a file truncated before its unlink
+  (not measured).
+- **Bound.** About 4.7 KB per leaked row (47.3 MB for 10,001 rows, table slabs included). The row LRU evicts them at
+  `EFS_CLIENT_META_MB`: at 16 MiB the table saw-tooths between 0.9 and 22 MB over 40,000 rounds (rows 176 to 4,302), no
+  growth. At the default 256 MiB the leak therefore holds up to 256 MiB (about 55,000 such rows) before eviction starts;
+  nothing is lost, the rows are re-fetchable. A mount that truncates and renames over files all day sits at its cap.
+- **Proposed fix (needs the lead's go).** In `efs_client_truncate` and `efs_client_setattr`, give the reply the held
+  row's parent and name before the upsert, as the K220 line already does for set-ID bits (`efs_export_get_inode` is
+  there). Not in `efs_export_upsert_inode`: a nameless row from the server may be meant (ghost). Test: the
+  `rename_rows.py` count falls to 1, plus a unit that upserts a parent-0 reply over a bound row. Also grep the other
+  upserts of server replies for the same parent-0 shape.
+- **Method.** Measurement build: `python3 scripts/evidence/k231/rows_patch.py <tree> [vic]` on a copy (`vic` adds the
+  lookup and rebind probes; keep with `K231_KEEP=1`). amd, 3 loopback members, FUSE, `EFS_EVIDENCE_PORTS`, run at
+  `EFS_CLIENT_META_MB=256` (10,000 rounds) and `=16` (40,000 rounds). Raw logs not committed.

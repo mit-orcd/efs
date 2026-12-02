@@ -447,6 +447,7 @@ python3 tests/test_report_retry_eof.py	30	1	fast suite, 30 s ceiling	test	client
 python3 tests/test_k188_written_end.py	30	1	fast suite, 30 s ceiling	test	client/write	K188: a REPORT claims this client's own written end and keeps claiming it until a REPORT applies it
 python3 tests/test_k231_unsized_records.py	30	1	fast suite, 30 s ceiling	test	client/write	K231: a chunk record leaves a REPORT only with its file's size record: a file without one is held, NOT_FOUND ships, the rest goes
 python3 tests/test_k194_report_resolve.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K194: a STALE report completes the appends of files whose records are all published, and answers BUSY when that fails
+python3 tests/test_k211_turn.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K211 piece 2: a writer's turn at the report site, the bounded park behind it, and the redirect to that site
 python3 tests/test_w155_receipt_table.py	30	1	fast suite, 30 s ceiling	test	common/request_receipt	W155 receipt table (src/common/request_receipt.c): replay, join, re-run, eviction
 python3 tests/test_receipt_pending_pressure.py	30	1	fast suite, 30 s ceiling	test	common/request_receipt	A full pending probe window refuses new work without losing its owners
 python3 tests/test_w155_report_resolve.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,client/write,common/request_receipt,server/raft_host	W155: a sync REPORT whose reply was lost resolves against its receipt
