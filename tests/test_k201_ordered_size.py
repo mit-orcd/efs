@@ -83,6 +83,7 @@ product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
             src[a:src.index('de->object_span_base_gen', a)] + '}\n(void)superseded; (void)sl; (void)first;\n}\n')
 code = r'''
 #include "efs/protocol.h"
+#define unit_wake() ((void)0) /* K237: the PUT landing wakes a held unit (write.c) */
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>

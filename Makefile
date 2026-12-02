@@ -520,6 +520,7 @@ test-wb-runtime:
 	python3 tests/test_report_retry_eof.py
 	python3 tests/test_k188_written_end.py
 	python3 tests/test_k190_replay_busy_step.py
+	python3 tests/test_k190_wave_again.py
 	python3 tests/test_k231_unsized_records.py
 	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
@@ -1706,7 +1707,16 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k235_ofd_release_mounted.py
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
+	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k171_exit_overwrite.py
+	python3 tests/test_k190_wave.py none
+	python3 tests/test_k190_wave.py prepare
+	python3 tests/test_k190_wave.py decide
+	python3 tests/test_k190_wave.py resolve
+	python3 tests/test_k190_wave.py park
+	python3 tests/test_k190_wave.py proto
+	python3 tests/test_k190_wave.py lost
+	python3 tests/test_k190_wave.py skew
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

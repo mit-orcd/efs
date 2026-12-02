@@ -384,6 +384,9 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
                              struct report_held **held, uint32_t *nheld);
 static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept);
 static int unit_wait_idle(efs_ino_t ino);
+static void unit_wake(void);
+static uint64_t unit_change_gen(void);
+static int unit_wait_change(uint64_t seen, struct efs_wait *w, int *slept);
 /* While up, unit_begin refuses the writes that could keep a unit of ino from
  * becoming whole, and after unit_gate_cut every write that ends past floor.
  * On the stack of the REPORT's thread, whose record rec is. */
@@ -4037,7 +4040,9 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     }
     int resolved_stale = 0, unsized_rounds = 0, unsized_end = 0;
     struct unit_gate gate = {0};
+    struct efs_wait idle = {0}; /* K237: the held-unit rounds that applied nothing wait for a change on this */
     uint64_t refused = efs_client_put_refused();
+    uint64_t seen = unit_change_gen(); /* read before each run: a change during it ends the next wait at once */
     t_unit_gate = only_ino ? &gate : NULL; /* a first run may cut (K201) */
     int rc = report_dirty_ino_run(only_ino, sync,
                                   completion_deadline, &resolved_stale, applied);
@@ -4057,6 +4062,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
      * shares the old one: it renews only by records its replay found applied. */
     for (unsigned round = 0; sync &&
          ((wait_held && rc == EFS_ERR_AGAIN) || resolved_stale) && round < 16; round++) {
+        int idle_round = 0; /* K237: a held-unit round that applied nothing: it waits for a change below */
         /* K231: records held for want of a size record wait for no unit or writer, so a second round with them is the
          * last: each round asks the server again, and a stack of rounds would stack their timeouts. The records stay
          * dirty; the next flush tries again. */
@@ -4092,6 +4098,15 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 rc = only_ino ? efs_dcache_flush_ino(only_ino) : efs_dcache_flush_all();
                 flush_ms += report_clock_ms() - before;
             }
+            if (rc == EFS_OK && !t_run_progress) {
+                /* K237 (D64): the last run applied nothing, and the writers are gone and the data flushed: the unit is
+                 * held by something else. Go round again only after something has changed, so that sixteen rounds
+                 * cannot pass in a few ms and end in BUSY; a round that waited is not counted against the sixteen. */
+                stage = "held-unit-change";
+                before = report_clock_ms();
+                rc = unit_wait_change(seen, &idle, &idle_round);
+                wait_ms += report_clock_ms() - before;
+            }
             if (rc == EFS_OK && applied) {
                 efs_wait_end(applied, NULL);
                 applied->since_ms = 0; /* the next run begins its own */
@@ -4111,11 +4126,16 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         if (rc == EFS_OK) {
             stage = "report-retry";
             t_unit_gate = &gate;
+            seen = unit_change_gen();
             rc = report_dirty_ino_run(only_ino, sync,
                                       completion_deadline, &resolved_stale, applied);
             t_unit_gate = NULL;
         }
+        if (idle_round)
+            round--; /* K237: it waited; the budget of the wait, not the count, bounds these */
     }
+    if (idle.since_ms)
+        efs_wait_end(&idle, NULL);
     unit_gate_drop(&gate);
     uint64_t scope_since = applied ? applied->since_ms : 0; /* K237: for report-giveup */
     int was_again = rc == EFS_ERR_AGAIN;
@@ -4346,6 +4366,14 @@ static void *meta_flush_main(void *arg)
         g_client.meta_flush_qn--;
         pthread_mutex_unlock(&g_client.meta_flush_mu);
         /* Phase 2b: background flush reports dirty state via RPC. */
+#if EFS_FAULTS
+        /* K190 C step 2 test hook: $EFS_FAULT_BG_REPORT_HOLD set: a background REPORT is not sent (the marks stay), so that
+         * the unmount drain's REPORT carries every file and a wave is certain. */
+        if (getenv("EFS_FAULT_BG_REPORT_HOLD")) {
+            pthread_mutex_lock(&g_client.meta_flush_mu);
+            continue;
+        }
+#endif
         (void)efs_client_report_dirty_ino(ino, 0);
         pthread_mutex_lock(&g_client.meta_flush_mu);
     }
@@ -6953,6 +6981,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             de->object_gen = obj;
             de->object_seq = snap_seq;
             de->stored_end = snap_end;
+            unit_wake(); /* K237: a held unit may be whole now */
             de->object_span_base_gen = base_gen;
             memcpy(de->object_nodes, nodes, sizeof(de->object_nodes));
             memcpy(de->object_cks, checksums, sizeof(de->object_cks));
@@ -9987,6 +10016,7 @@ static pthread_mutex_t g_unit_mu = PTHREAD_MUTEX_INITIALIZER;
  * all under g_unit_mu. */
 static struct efs_cv g_unit_cv = EFS_CV_INIT;
 static unsigned g_unit_sleepers;
+static uint64_t g_unit_gen; /* K237: bumped by whatever may make a held unit whole; see unit_wait_change */
 static struct efs_unit_writer *g_unit_writers;
 static uint64_t g_unit_writer_seq;
 static struct unit_gate *g_unit_gates;
@@ -10054,6 +10084,7 @@ static int unit_gated(efs_ino_t ino, uint64_t offset, uint64_t len)
 
 static void unit_wake(void)
 {
+    __atomic_add_fetch(&g_unit_gen, 1, __ATOMIC_RELAXED);
     if (g_unit_sleepers)
         efs_cv_broadcast(&g_unit_cv);
 }
@@ -10320,6 +10351,39 @@ static int unit_wait_idle(efs_ino_t ino)
     return rc;
 }
 
+static uint64_t unit_change_gen(void)
+{
+    return __atomic_load_n(&g_unit_gen, __ATOMIC_RELAXED);
+}
+
+/* K237: the held-unit round of a sync REPORT that applied nothing waits here, with no fixed pause: until something that
+ * can make a unit whole has happened since `seen` (read before that round's run): a writer ended, a chunk's object
+ * landed, a REPORT published a unit, a gate dropped. Returns EFS_OK at once when one already has; EFS_ERR_BUSY only when
+ * the wait's own budget is over (the scope's no-progress end, or the thread's deadline): a round that neither waited nor
+ * changed anything is not a way out. *w is the caller's, ended by it. */
+static int unit_wait_change(uint64_t seen, struct efs_wait *w, int *slept)
+{
+    int rc = EFS_OK;
+
+    *slept = 0;
+    struct efs_progress none;
+
+    pthread_mutex_lock(&g_unit_mu);
+    while (rc == EFS_OK && unit_change_gen() == seen) {
+        if (!w->since_ms)
+            efs_wait_begin(w);
+        efs_progress_set(&none, &g_unit_cv);
+        g_unit_sleepers++;
+        rc = efs_wait_cond(w, &g_unit_cv, &g_unit_mu, &none, 0);
+        g_unit_sleepers--;
+        *slept = 1;
+    }
+    if (rc == EFS_OK && w->since_ms)
+        efs_wait_moved(w, efs_wait_now_ms()); /* a change is progress: the no-progress budget starts again */
+    pthread_mutex_unlock(&g_unit_mu);
+    return rc;
+}
+
 int efs_client_unit_wait_writers(efs_ino_t ino)
 {
     return unit_wait_idle(ino);
@@ -10556,6 +10620,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
 static void report_units_published(const struct unit_sent *sent, uint32_t nsent)
 {
     pthread_mutex_lock(&g_unit_mu);
+    unit_wake();
     for (uint32_t i = 0; i < nsent; i++) {
         struct unit_ino *u = unit_find(sent[i].ino, 0);
         for (uint32_t k = 0; u && k < u->n; k++)

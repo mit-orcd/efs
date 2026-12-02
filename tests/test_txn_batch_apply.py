@@ -147,6 +147,29 @@ int main(void){
         uint8_t key[EFS_KV_KEY_MAX],v[8];uint32_t vl=sizeof(v),kl=key_for(parts.shard[i%3],i,key);
         assert(efs_kv_get(many,key,kl,v,&vl)==EFS_OK && vl==1 && v[0]==10+i);
     }
+    /* K190: the DECIDEs of several transactions as one entry apply as the same DECIDEs alone, a repeat is OK, and a
+     * refused one (decided ABORT before) gives its verdict while the others in the entry still apply. */
+    struct efs_txid dt[3]={{{4}},{{5}},{{6}}};
+    for(unsigned x=0;x<3;x++)
+        for(unsigned i=0;i<3;i++){
+            len=prepare(cmd,&dt[x],&parts,parts.shard[i],100+10*x+i,NULL,EFS_TXN_ABSENT,5);
+            assert(apply_txn_cmd(&h1,cmd,len)==EFS_OK && apply_txn_cmd(&hb,cmd,len)==EFS_OK);
+        }
+    len=pack_decide(cmd,&dt[2],efs_txn_coordinator(&dt[2],&parts),EFS_TXN_ABORT,&parts); /* dt[2] is lost */
+    assert(apply_txn_cmd(&h1,cmd,len)==EFS_OK && apply_txn_cmd(&hb,cmd,len)==EFS_OK);
+    batch_begin(&b,EFS_MD_CMD_DECIDE);
+    int single[3];
+    for(unsigned x=0;x<3;x++){
+        len=pack_decide(cmd,&dt[x],efs_txn_coordinator(&dt[x],&parts),EFS_TXN_COMMIT,&parts);
+        single[x]=apply_txn_cmd(&h1,cmd,len);batch_add(&b,cmd,len);
+    }
+    assert(single[0]==EFS_OK && single[1]==EFS_OK && single[2]!=EFS_OK);
+    assert(apply_txn_batch_cmd(&hb,b.cmd,b.len,0)==single[2]);same(one,many);
+    assert(apply_txn_batch_cmd(&hb,b.cmd,b.len,0)==single[2]);same(one,many); /* again: the same verdicts */
+    {uint32_t before;uint8_t foreign[64];struct efs_txn_parts fp={0};fp.n=2;fp.shard[0]=2;fp.shard[1]=4; /* coordinator in group 2 */
+     batch_begin(&b,EFS_MD_CMD_DECIDE);len=pack_decide(foreign,&dt[0],2,EFS_TXN_COMMIT,&fp);batch_add(&b,foreign,len);
+     batch_add(&b,foreign,len);assert(efs_raft_shard_group(2)!=0);
+     before=snapshot(many);assert(apply_txn_batch_cmd(&hb,b.cmd,b.len,0)==EFS_ERR_INVAL && snapshot(many)==before);}
     /* Storage failure: IO at once, no later command is attempted (the host
      * drops the entry's scope and the whole entry retries). */
     struct efs_txid w={{3}};batch_begin(&b,EFS_MD_CMD_PREPARE);

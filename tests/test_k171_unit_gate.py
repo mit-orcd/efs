@@ -113,6 +113,7 @@ static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *reso
     if (applied && !applied->since_ms)
         efs_wait_begin(applied);
     runs++;
+    t_run_progress = 1; /* K237: the stand-in applied records, so its held rounds do not wait for a change */
     memset(r, 0, sizeof(r));
     for (uint32_t ci = 0; ci < 2; ci++) {
         r[ci].ino = 7; r[ci].chunk_index = ci; r[ci].chunk_generation = ci + 1;

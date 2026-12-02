@@ -38,6 +38,8 @@ static void *efs_wait_current(void){return 0;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
 static __attribute__((unused)) void efs_wait_end(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);}
 static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
+static __attribute__((unused)) uint64_t unit_change_gen(void){return 0;} /* K237 */
+static __attribute__((unused)) int unit_wait_change(uint64_t seen,struct efs_wait *w,int *slept){(void)seen;(void)w;*slept=0;return EFS_OK;}
 #define REPAIR_SCOPE_ARGS uint64_t end, int *resolved, struct efs_wait *applied
 static uint64_t report_clock_ms(void){return now;}
 uint64_t efs_client_rpc_resolve_budget_ms(void){return allowance;}

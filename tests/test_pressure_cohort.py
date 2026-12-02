@@ -73,6 +73,8 @@ static void *efs_wait_current(void){return scope_now;}
 static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const void *s){(void)w;(void)s;assert(0);return 0;}
 static void efs_wait_end(struct efs_wait *w,const void *s){assert(w&&!s);wait_ends++;}
 static __attribute__((unused)) int own_wait_expired(struct efs_wait *w){(void)w;assert(0);return 0;}
+static __attribute__((unused)) uint64_t unit_change_gen(void){return 0;} /* K237 */
+static __attribute__((unused)) int unit_wait_change(uint64_t seen,struct efs_wait *w,int *slept){(void)seen;(void)w;*slept=0;return EFS_OK;}
 static __attribute__((unused)) uint64_t efs_client_put_refused(void){return 0;}
 static __attribute__((unused)) int efs_client_put_cluster_full(void){return 0;}
 static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){(void)mark;return 0;}
