@@ -307,6 +307,40 @@ def contended_recall(cluster, a, b, c):
             verify(held, b'B' * PART + b'C' * PART)
 
 
+def cancel_regrant(cluster, a, b, c):
+    """Cancel an unacknowledged sole-owner offer across an inode leader change."""
+    k.place_leaders(cluster, 2)
+    with ExitStack() as fds:
+        fa = opened(fds, a.path / 'cancel-offer', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        fb = os.open(b.path / 'cancel-offer', os.O_RDWR)
+        ino = os.fstat(fa).st_ino
+        assert os.pwrite(fa, b'A' * PART, 0) == PART
+        verify(fb, b'A' * PART)
+        a.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
+            assert pid == a.p.pid and os.WIFSTOPPED(status)
+            os.close(fb)
+            b.wait_log(rf'release ino={ino} rc=0')
+            # The replicated last-peer close offers A a grant. Its process
+            # cannot acknowledge while stopped. Elect a new leader before
+            # C observes that same offer and opens a writable description.
+            cluster.stop(2, signal.SIGKILL)
+            fc = opened(fds, c.path / 'cancel-offer', os.O_RDWR)
+            c.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=1 barrier=0')
+            assert os.pwrite(fc, b'C' * PART, 0) == PART
+        finally:
+            a.p.send_signal(signal.SIGCONT)
+        verify(fa, b'C' * PART)
+        assert os.pwrite(fa, b'D' * PART, PART) == PART
+        verify(fc, b'C' * PART + b'D' * PART)
+        cluster.restart(2)
+        cluster.wait_log(2, r'node \d+ listening on ')
+        os.fsync(fa)
+        verify(fc, b'C' * PART + b'D' * PART)
+    print('PASS cancelled offer across inode leader loss and owner resume', flush=True)
+
+
 def quota_observation(cluster):
     """A failed owner's logical EOF is observable without handing over its data."""
     quota = 4 << 20
@@ -471,6 +505,7 @@ def main():
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
+    mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     count = args.members
@@ -484,7 +519,7 @@ def main():
         if count != 3:
             parser.error('quota-observation requires three members')
         env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
-    if args.contended_recall:
+    if args.contended_recall or args.cancel_regrant:
         env['EFS_DCACHE_TRACE'] = '1'
     cluster = k.Cluster(work, 'cluster', nodes, env)
     try:
@@ -511,6 +546,8 @@ def main():
             mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
             if args.contended_recall:
                 contended_recall(cluster, *mounts)
+            elif args.cancel_regrant:
+                cancel_regrant(cluster, *mounts)
             elif args.recovery:
                 recovery(cluster, mounts[0], mounts[1])
             else:
