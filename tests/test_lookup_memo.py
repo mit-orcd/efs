@@ -28,7 +28,7 @@ memo = fuse[fuse.index("#define LOOKUP_MEMO_N"):fuse.index("static void getattr_
 callbacks = ["ll_write", "ll_write_buf", "ll_setattr", "ll_link", "ll_unlink",
              "ll_rename", "ll_open", "ll_fallocate"]
 source = r'''
-#include "efs/metadata.h"
+#include "efs_fuse/delegation.h"
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -104,8 +104,27 @@ static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *out) {
     (void)ino;*out=current;return stat_failure ? EFS_ERR_IO : EFS_OK;
 }
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *out) {return efs_client_stat_ino(ino,out);}
-static int efs_fuse_truncate_ino(fuse_ino_t ino,off_t size,struct fuse_file_info *fi) {
-    (void)ino;(void)fi;check_active();current.size=size;return 0;
+static struct { uint64_t export_id; } g_client;
+static uint64_t deadline, efs_client_metadata_seq;
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+static uint64_t stats_now_ms(void) { return 1000; }
+static void efs_client_rpc_set_deadline_ms(uint64_t end) { deadline=end; }
+int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading) {
+    check_active();assert(!reading && row->ino==current.ino);
+    b->id.seq=1;return EFS_OK;
+}
+int efs_metadata_end(struct efs_metadata_barrier *b) {
+    (void)b;check_active();assert(!efs_client_metadata_seq && !deadline);return EFS_OK;
+}
+static int efs_client_rpc_getattr(uint64_t export_id,efs_ino_t ino,struct efs_inode *out) {
+    assert(export_id==g_client.export_id);return efs_client_stat_ino(ino,out);
+}
+static int fuse_kill_privileges(efs_ino_t ino) {
+    check_active();assert(ino==current.ino && efs_client_metadata_seq);return 0;
+}
+static int efs_client_extend(efs_ino_t ino,uint64_t size) {
+    check_active();assert(ino==current.ino && efs_client_metadata_seq && size>current.size);
+    current.size=size;return EFS_OK;
 }
 static int efs_rc_to_errno(int rc) { return rc==EFS_OK ? 0 : -EIO; }
 static void ll_inval_inode(fuse_ino_t ino,off_t off,off_t len) { (void)ino;(void)off;(void)len; }
@@ -199,7 +218,7 @@ with tempfile.TemporaryDirectory(prefix="efs-memo-") as directory:
     path.write_text(source)
     command = shlex.split(os.environ.get("CC", "cc"))
     command += ["-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-                "-Wno-unused-variable", "-pthread", "-I" + str(root / "include")]
+                "-Wno-unused-variable", "-pthread", "-I" + str(root / "include"), "-I" + str(root / "src/client")]
     command += shlex.split(os.environ.get("MEMO_TEST_CFLAGS", ""))
     subprocess.run(command + [str(path), "-o", str(path.with_suffix(""))], check=True)
     subprocess.run([str(path.with_suffix(""))], check=True)
