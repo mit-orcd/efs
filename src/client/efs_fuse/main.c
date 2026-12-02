@@ -244,7 +244,9 @@ static void ll_write(fuse_req_t req, fuse_ino_t ino, const char *buf,
 {
     EFS_METRIC_SCOPE(EM_FUSE_WRITE);
     if (!efs_stop_mutation_enter()) {
-        fuse_reply_err(req, EBUSY);
+        /* a stopping client refuses new mutations; write() and close() have no EBUSY, and ENOTCONN is a
+         * socket error, not listed for a regular file: EIO */
+        fuse_reply_err(req, EIO);
         return;
     }
     ll_write_run(req, ino, buf, size, off, fi);
@@ -256,7 +258,9 @@ static void ll_write_buf(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *buf
 {
     EFS_METRIC_SCOPE(EM_FUSE_WRITE);
     if (!efs_stop_mutation_enter()) {
-        fuse_reply_err(req, EBUSY);
+        /* a stopping client refuses new mutations; write() and close() have no EBUSY, and ENOTCONN is a
+         * socket error, not listed for a regular file: EIO */
+        fuse_reply_err(req, EIO);
         return;
     }
     ll_write_buf_run(req, ino, bufv, off, fi);
@@ -266,7 +270,9 @@ static void ll_write_buf(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *buf
 static void ll_flush(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     if (!efs_stop_mutation_enter()) {
-        fuse_reply_err(req, EBUSY);
+        /* a stopping client refuses new mutations; write() and close() have no EBUSY, and ENOTCONN is a
+         * socket error, not listed for a regular file: EIO */
+        fuse_reply_err(req, EIO);
         return;
     }
     ll_flush_run(req, ino, fi);
