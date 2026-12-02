@@ -27362,6 +27362,29 @@ static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch
     return s->owed_epoch == epoch && s->owed_end > s->size ? s->owed_end : s->size;
 }
 
+/* Only a handled same-shard atomic completion may omit the full pair proof.
+ * Declines/errors before submission are speculative and must rejoin that proof
+ * and reload all row/state/claim inputs. Both groups must still be hosted. */
+static int host_try_single_append_inode(struct efs_raft_host *h,
+    const struct efs_ino_size_rec *size,const struct efs_opid *session,
+    int *hint,int *handled)
+{
+    *handled=0;
+    uint8_t groups[2];host_need_both(groups);
+    for(unsigned i=0;i<2;i++)if(!host_hosts(h,groups[i]))return EFS_OK;
+    efs_ino_t ino=size->ino;
+    int rc=host_read_index(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),hint);
+    if(rc!=EFS_OK)return rc;
+    struct efs_meta_row row;
+    rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+    if(rc!=EFS_OK)return rc;
+    uint64_t watermark=0;uint32_t open=0;
+    rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
+    if(rc!=EFS_OK || !watermark || open!=1)return rc;
+    return host_complete_single_append(h,ino,host_size_claim(size,row.content_epoch),
+                                        &row,session,hint,handled);
+}
+
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
                                   const struct efs_opid *session, int *hint)
 {
@@ -27374,6 +27397,12 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     int rc=efs_meta_apply_append_state(h->kv,ino,&watermark,NULL,&open);
     if(rc==EFS_ERR_NOT_FOUND)return EFS_OK;
     if(rc!=EFS_OK || !watermark)return rc;
+    /* Cheap count/session are hints only; the fast attempt reloads after proof. */
+    if(open==1 && session && session->session_epoch){
+        int fast_hint=-1,handled=0;
+        int fast_rc=host_try_single_append_inode(h,size,session,&fast_hint,&handled);
+        if(handled){host_resolve_why="complete";if(hint)*hint=fast_hint;return fast_rc;}
+    }
     host_resolve_why="authority";
     rc=host_append_authority(h,hint);
     if(rc!=EFS_OK)return rc;

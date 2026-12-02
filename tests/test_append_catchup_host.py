@@ -100,6 +100,7 @@ static int efs_meta_apply_append_owns(void *kv,efs_ino_t ino,const struct efs_op
  (void)kv;assert(ino==11&&owner&&owner->client_uuid[0]==42&&owner->session_epoch==3&&authorities);return owns;
 }
 static __thread const char *host_resolve_why;
+static int host_try_single_append_inode(struct efs_raft_host*h,const struct efs_ino_size_rec*s,const struct efs_opid*o,int*hint,int*handled){(void)h;(void)s;(void)o;(void)hint;*handled=0;return 0;}
 ''' + function('host_size_claim') + '\n' + function('host_resolve_caught_up') + '\n' + function('apply_append_catchup_cmd') + r'''
 static void reset(void){
  single_handled=single_rc=0;
