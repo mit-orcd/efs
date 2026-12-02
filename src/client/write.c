@@ -4115,7 +4115,8 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
         }
     }
     unit_gate_drop(&gate);
-    int scope_expired = applied ? own_wait_expired(applied) : -1, was_again = rc == EFS_ERR_AGAIN; /* K237: for report-giveup */
+    uint64_t scope_since = applied ? applied->since_ms : 0; /* K237: for report-giveup */
+    int was_again = rc == EFS_ERR_AGAIN;
     if (applied)
         efs_wait_end(applied, NULL);
     if (rc == EFS_ERR_AGAIN) {
@@ -4137,9 +4138,9 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
 
         efs_client_rpc_last_answer(&nid, &status);
         fprintf(stderr, "report-giveup ino=%llu stage=%s answer_member=%u answer_status=%u applied=%d scope=%d "
-                "scope_expired=%d run_ended_again=%d resolved_stale=%d held_wait=%d deadline_left_ms=%lld\n",
+                "scope_since_ms=%llu run_ended_again=%d resolved_stale=%d held_wait=%d deadline_left_ms=%lld\n",
                 (unsigned long long)only_ino, stage, nid, status, t_run_progress != 0, applied != NULL,
-                scope_expired, was_again, resolved_stale, wait_held, dl ? (long long)(dl - now) : -1ll);
+                (unsigned long long)scope_since, was_again, resolved_stale, wait_held, dl ? (long long)(dl - now) : -1ll);
     }
     if (sync)
         efs_client_rpc_set_deadline_ms(outer);

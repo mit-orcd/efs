@@ -47,7 +47,7 @@ cs = src.index('static int report_dirty_ino_complete(')
 comp = src[cs:src.index('\n}\n', cs)]
 i = comp.index('"report-giveup ')
 assert 'if (sync && rc == EFS_ERR_BUSY) {' in comp[:i] and comp[:i].rindex('if (sync && rc == EFS_ERR_BUSY) {') > comp.index('report-sync-fail'), 'give-up line: sync BUSY only, after the sync-fail line'
-for field in ('answer_member=', 'answer_status=', 'applied=', 'scope=', 'scope_expired=', 'run_ended_again='):
+for field in ('answer_member=', 'answer_status=', 'applied=', 'scope=', 'scope_since_ms=', 'run_ended_again='):
     assert field in comp[i:i + 600], field
 host = (root / 'src/server/raft_host.c').read_text()
 j = host.index('"report-busy ino=')
