@@ -16,7 +16,8 @@ unmount drain publishes the whole set in one REPORT. Fault build (tests/faults/e
            intents, nothing waits for the 5 s recovery scan).
   park     the wave waits between its PREPAREs and DECIDEs while the leaders of both groups move to another member.
 The mount's background REPORTs are held (EFS_FAULT_BG_REPORT_HOLD, fullwait-client), so the drain's REPORT carries all 48 files
-and every one of them goes in a wave. Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
+and every one of them goes in a wave. K190_WAVE_NOHOLD=1 leaves the background REPORTs alone and prints how many waves the drain formed (by hand, mode none).
+Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
 replicas identical, the hook fired once (not in none). Skipped (NOTRUN) without FUSE.
 """
 import os, re, shutil, signal, sys, tempfile, time
@@ -57,7 +58,7 @@ try:
     # The mount stops with 48 files open, as the test needs: their handles are the kernel's to release once the mount is
     # gone, so LeakSanitizer (asan-check) is off for this one process, not for the daemons.
     leaks = (c.env.get('ASAN_OPTIONS', '') + ':detect_leaks=0').lstrip(':')
-    w = Mount(c, 1, 'w', env=dict(c.env, ASAN_OPTIONS=leaks, EFS_FAULT_BG_REPORT_HOLD='1', **budget))
+    w = Mount(c, 1, 'w', env=dict(c.env, ASAN_OPTIONS=leaks, **({} if os.environ.get('K190_WAVE_NOHOLD') else {'EFS_FAULT_BG_REPORT_HOLD': '1'}), **budget))
     # the files stay cached, and no background REPORT (an idle file asks for its own when its PUTs have landed) takes any of
     # them: the drain's REPORT carries all 48
     r = Mount(c, 2, 'r')
@@ -96,6 +97,9 @@ try:
     # With the background REPORTs held every file leaves in a wave (a REPORT round carries the units that are whole, so
     # one drain makes one to three waves); a set lost at the shared DECIDE is not in one.
     through = sum(int(n) for n, _, _, _ in waves)
+    if os.environ.get('K190_WAVE_NOHOLD'):  # measurement by hand (mode none): how often a drain with nothing held forms a wave
+        print(f'K190 wave-rate waves={len(waves)} sets={through} of {FILES} drain_s={t_stopped:.2f}')
+        sys.exit(0)
     assert through >= FILES - (1 if mode == 'lost' else 0), f'only {through} of {FILES} files went in a wave: {waves}'
     if mode == 'none':
         assert waves and all(f == '1' for _, _, f, _ in waves) and not fired, (waves, fired)
