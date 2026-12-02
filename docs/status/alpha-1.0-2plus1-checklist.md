@@ -135,7 +135,7 @@ Historical October 22 legend (retained):
 | K9 | W87 buffered concurrent append loses records under load | data correctness | CLOSED | unstated | [K009](k/K009.md) |
 | K10 | W121 a fork racing another thread's FUSE direct-I/O read can leave stale bytes in the caller's buffe | data correctness | DECIDED | unstated | [K010](k/K010.md) |
 | K11 | Span committed but fragment PUTs never landed (W55) | data correctness | VERIFY | unstated | [K011](k/K011.md) |
-| K12 | O_EXCL create answered EEXIST | correctness | OPEN | yes | [K012](k/K012.md) |
+| K12 | O_EXCL create answered EEXIST | correctness | VERIFY | unstated | [K012](k/K012.md) |
 | K13 | Folded span retry resurrects after history eviction (W88, W86) | publication correctness | VERIFY | unstated | [K013](k/K013.md) |
 | K14 | Multi-chunk publication is not atomic (torn reads, W77) | integration gap | VERIFY | unstated | [K014](k/K014.md) |
 | K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | VERIFY | yes | [K015](k/K015.md) |
@@ -362,7 +362,7 @@ Historical October 22 legend (retained):
 | K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | OPEN | yes | [K237](k/K237.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 110 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (237 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 111 VERIFY / 6 CLOSED / 6 DECIDED / 14 OPEN (237 rows).
 <!-- K-REGISTER:END -->
 
 
