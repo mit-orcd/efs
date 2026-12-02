@@ -450,6 +450,22 @@ static void test_release_order(void)
     RELEASE(100);
     fill_req(&rel, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 400, 410, EFS_LOCK_PROC, 1, 1);
     CHECK(efs_lock_blocked(kv, &rel, NULL) == 1, "B untouched by A's release");
+    /* the same owner id in another session (a remount restarts the numbers, a fence changes the epoch) is another owner */
+    CHECK(establish(kv, ino, 3) == EFS_OK, "session C");
+    {uint8_t u4[EFS_OPID_UUID_LEN];uuid_of(u4, 4);CHECK(efs_session_establish(kv, efs_kv_inode_shard(ino), u4, 2) == EFS_OK, "session D, epoch 2");}
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 600, 610, EFS_LOCK_PROC, 1, 3);
+    a.order.seq = 1;
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "C: same id, other session uuid");
+    fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 700, 710, EFS_LOCK_PROC, 1, 4);
+    a.owner.epoch = 2;
+    a.order.seq = 1;
+    CHECK(efs_lock_grant(kv, &a) == EFS_OK, "D: same id, epoch 2");
+    RELEASE(100);
+    fill_req(&rel, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 600, 610, EFS_LOCK_PROC, 1, 1);
+    CHECK(efs_lock_blocked(kv, &rel, NULL) == 1, "an old session's release does not remove another session's lock (uuid)");
+    rel.start = 700;
+    rel.end = 710;
+    CHECK(efs_lock_blocked(kv, &rel, NULL) == 1, "nor a session of epoch 2's");
     /* a partial release cuts only what it covers: pieces keep their numbers */
     GRANT(0, 100, 20);
     GRANT(200, 300, 30);

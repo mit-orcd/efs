@@ -2757,10 +2757,10 @@ int efs_client_busy_retry_take(void){int v=t_busy_retry;t_busy_retry=0;return v;
 #if EFS_FAULTS
 /* K21 test hook: the file named by EFS_FAULT_FLOCK_ADMIT_BUSY_FILE holds a count; while it is above zero every
  * non-WAIT admission is refused with BUSY (a full identity window) and the count goes down. */
-static int flock_admit_fault(void)
+static int fault_count_take(const char *env)
 {
     static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
-    const char *f=getenv("EFS_FAULT_FLOCK_ADMIT_BUSY_FILE");
+    const char *f=getenv(env);
     if(!f)return 0;
     int hit=0;
     pthread_mutex_lock(&mu);
@@ -2776,8 +2776,15 @@ static int flock_admit_fault(void)
     pthread_mutex_unlock(&mu);
     return hit;
 }
+#define flock_admit_fault() fault_count_take("EFS_FAULT_FLOCK_ADMIT_BUSY_FILE")
+/* K226 test hook: while the file named by EFS_FAULT_PLOCK_RELEASE_NET_FILE holds a count above zero, a record-lock
+ * unlock (what close() sends, whole file or by ranges) answers a network error without leaving the mount: the release
+ * is unanswered, at once, with every member up. */
+#define plock_release_fault(op) (((op)&EFS_FLOCK_UN) && (op)&EFS_FLOCK_FCNTL && \
+                                 fault_count_take("EFS_FAULT_PLOCK_RELEASE_NET_FILE"))
 #else
 #define flock_admit_fault() 0
+#define plock_release_fault(op) 0
 #endif
 
 /* This owner uses the same admission/ACK lifetime as retained lease edges.
@@ -4048,6 +4055,7 @@ int efs_client_rpc_flock_ordered(efs_export_id_t export_id, efs_ino_t ino,
     /* Blocking callers must retain a request owner; this stateless API is
      * only for nonblocking mutation and GETLK. */
     if(op&EFS_FLOCK_WAIT)return EFS_ERR_INVAL;
+    if(plock_release_fault(op))return EFS_ERR_NET;
     struct efs_opid identity;
     struct efs_opid_req q;
     int slot=-1;
