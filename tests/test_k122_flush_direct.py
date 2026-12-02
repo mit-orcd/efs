@@ -84,13 +84,8 @@ static int dcache_load_and_patch(efs_ino_t i,uint32_t c,uint32_t o,const uint8_t
 static void dcache_note_size(efs_ino_t i,uint64_t n){assert(i==7 && n==CS);}
 ''' + fn('src/client/write.c','dcache_try_patch_run') + r'''
 static int efs_dcache_try_patch(efs_ino_t i,uint64_t o,uint32_t n,const uint8_t *p){return dcache_try_patch_run(i,o,n,p);}
-static int efs_dcache_try_patch_sparse(efs_ino_t i,uint64_t o,uint32_t n,const uint8_t *p){(void)i;(void)o;(void)n;(void)p;assert(0);return -1;}
 static void efs_dcache_maybe_reclaim(void){assert(0);}
-static void efs_client_stage_unpin(efs_ino_t i){(void)i;assert(0);}
-static pthread_mutex_t unused_mu=PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t *append_mu(efs_ino_t i){(void)i;assert(0);return &unused_mu;}
 static char *bounce_alloc(size_t n,size_t *cap){*cap=n;return malloc(n);}
-static int efs_wb_sync_ino(efs_ino_t i){(void)i;assert(0);return 0;}
 static void efs_fuse_log_err(const char *a,int r,efs_ino_t i,uint64_t o,size_t n,const char *p){(void)a;(void)r;(void)i;(void)o;(void)n;(void)p;assert(0);}
 static int fuse_stat_errno(int rc){return rc;}
 static __attribute__((unused)) uint32_t data_frag_size(void){return CS/2;}
