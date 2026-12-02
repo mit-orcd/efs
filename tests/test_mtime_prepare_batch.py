@@ -64,9 +64,13 @@ if os.environ.get('EFS_MTIME_OWNER_SKIP')=='1':
  assert KIND in mtime
  mtime=mtime.replace(KIND,KIND+'\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
 rstubs=r'''typedef uint64_t efs_ino_t;
-struct efs_opid_req {int x;};
+struct efs_opid_req {int id;};
 struct efs_kv {int x;};
-struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
+struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime,expect_gen,barrier_seq;};
+/* These batch/STALE cases have no enclosing mounted metadata operation. */
+static int efs_delegation_metadata(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
+                                   const int *id,uint64_t seq,struct efs_meta_mtime_image *image)
+{ (void)kv;(void)ino;(void)gen;(void)id;(void)seq;(void)image;assert(0);return EFS_ERR_INVAL; }
 struct efs_meta_mtime_plan {struct efs_txn_parts parts;uint64_t mtime,saw;};
 /* K189 model of one file for the rerun case: the time on it and what each attempt's capture saw. */
 static int model;static uint64_t file_mtime,saw_mtime[2];
@@ -342,7 +346,7 @@ int main(void) {
  prepare_n(&c,2,0);c.once=1;decide_error=EFS_ERR_PROTO;resolve_error=EFS_ERR_IO;
  assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_IO&&resolutions==1);
  /* host_regular_mtime itself: a refused member (the executor returns STALE) is run again once (K134), then BUSY to the caller, never EIO */
- {struct efs_meta_utimens u={0,0,0};struct efs_opid_req id={0};int h2=-1;
+ {struct efs_meta_utimens u={0};struct efs_opid_req id={0};int h2=-1;
   exec_rc=EFS_ERR_STALE;exec_calls=0;capture_rc=read_rc=0;
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&exec_calls==2);
   exec_rc=EFS_OK;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK);

@@ -132,8 +132,17 @@ code=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "efs/delegation.h"
+/* These snapshot records were created in shared mode. None may ask
+ * for an exclusive holder or silently acquire a new grant on replay. */
+struct efs_delegation_view { int owner, phase; uint64_t grant; };
+static int efs_client_publication_id(uint64_t seq, struct efs_opid *id)
+{ (void)seq; (void)id; assert(0); return EFS_ERR_INVAL; }
+static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                      struct efs_delegation_view *view)
+{ (void)ino; (void)gen; (void)id; (void)view; assert(0); return EFS_ERR_INVAL; }
 struct dirty_snap {int owned;};
-struct efs_chunk_rec {uint64_t generation;};
+struct efs_chunk_rec {uint64_t generation, delegation_grant, file_generation; efs_ino_t ino;};
 struct efs_ino_size_rec {efs_ino_t ino;uint64_t size;};
 struct client {int export_id;} g_client;
 static uint64_t deadline,now;
@@ -152,7 +161,7 @@ static int owed;
 static __attribute__((unused)) void report_owed_keep(efs_ino_t ino){assert(ino==7);owed=1;}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
-static struct efs_chunk_rec expected_rec[2]={{19},{23}};
+static struct efs_chunk_rec expected_rec[2]={{.generation=19},{.generation=23}};
 static uint64_t expected_seq[2]={29,31};
 static __attribute__((unused)) uint64_t report_mono_ms(void){return now;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
