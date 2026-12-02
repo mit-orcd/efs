@@ -3,7 +3,7 @@
 
 tests/faults/fullwait-client (EFS_FAULT_REPORT_HOLD). Three cases, `hold` (the default) in `make test-long`, `slow` and `loss` by hand (57 and 38 s alone on intel2, results on the page) of 800, 1,024 and 256 files, each one write() of three chunks, a
 mount that gets SIGTERM:
-  hold   the first background whole-set REPORT keeps the files for 2.5 s and fails; the first synchronous REPORT after it
+  hold   the first background whole-set REPORT keeps the files for 4 s and fails; the first synchronous REPORT after it
          with files fails too; SIGTERM arrives during the hold. The unmount's own first REPORT finds every file in the
          other REPORT's hands and returns OK at once. Expected: it keeps draining, a fresh mount reads every file whole,
          no loss line, the drain did not give up. On a tree whose unmount treats that first OK as done (devel's main.c)
@@ -50,6 +50,6 @@ elif mode == 'slow':
     print('K190 unmount, slow store: 1,024 files read back whole, no loss line PASS')
 else:
     assert mode == 'hold', mode
-    line, read = run('hold', 800, K190_HOLD_MS='2500')
+    line, read = run('hold', 800, K190_HOLD_MS='4000')
     assert read == "{'ok': 800}" and 'data-loss=0' in line and 'gave-up=0' in line, line
     print('K190 unmount hold: 800 files read back whole, no loss line PASS')

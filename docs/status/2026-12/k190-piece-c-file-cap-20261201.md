@@ -84,11 +84,16 @@ exit status is 1 when the unmount was unclean only if efs-fuse is stopped throug
 - **Mounted cases** (`tests/test_k190_unmount_hold.py hold|slow|loss`; only `hold` is in `make test-long`, with one
   budgets row; `slow` and `loss` are run by hand, alone on intel2 56.7 and 37.8 s, and this page is their record). The fault client (`tests/faults/fullwait-client`) takes
   `EFS_FAULT_REPORT_HOLD` `<ms> <n> [<slow>]`.
-  - `hold`: the first background whole-set REPORT keeps 800 files (one 3-chunk `write()` each) for 2.5 s and fails, the
-    first REPORT after it fails; SIGTERM follows the hold line at once. Head: all 800 read back whole, no loss line, the
-    drain did not give up. It is red on devel's `main.c` for the right reason (the unmount takes the first OK as done:
-    68 of 1,024 files short, no loss line, run before the hold was shortened); on plain devel's whole tree the hook does
-    not exist and the driver stops with "no background REPORT took the files", which proves nothing.
+  - `hold`: the first background whole-set REPORT keeps 800 files (one 3-chunk `write()` each) for 4 s and fails, the
+    first synchronous REPORT after it fails; SIGTERM follows the hold line at once. Head: all 800 read back whole, no
+    loss line, the drain did not give up; 8 copies at once on intel2 42.6 to 51.1 s (budgets row 65 s). Red on the old
+    unmount (devel `fde2d658a`'s `main.c`, the same hooks): 3 of 3 runs short (471, 619, 361 of 800); 2 of 4 at 500 files and
+    4 s were whole, and a 2.5 s hold at 500 files was whole 3 of 3, so 800 files and 4 s are the least that is red. On
+    plain devel's whole tree the hook does not exist and the driver stops with "no background REPORT took the files".
+    Independent witness (facts session, 1,024 files, 10 s hold): devel `fde2d658a` with the hooks short in 5 of 11 runs,
+    `a0028bc2a` 0 of 11, `b28cf6bf1` 0 of 11; throttled members (768 records in 11 to 16 s): devel `dbe85425c` 4 of 8
+    short, `b28cf6bf1` 0 of 8. Their forced hold on devel `dbe85425c` itself was whole 0 of 22: the unmount of devel
+    changed since `fde2d658a` or their hook differs; the red proof above is the old `main.c`.
   - `slow`: every synchronous whole-mount REPORT takes 14 ms for each record before it is sent (a REPORT of 768 records
     takes 10.7 s, over 8 s). Head: 1,024 files read back whole, no loss line, the drain did not give up. The same head with
     the wait scope removed from `main.c`: 313 of 1,024 short, `UNMOUNT DATA LOSS` once, 84.6 s (4 REPORTs of over 8 s
