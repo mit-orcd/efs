@@ -1079,6 +1079,16 @@ static int rpc_fault_create_reply(uint8_t type, const void *req, uint32_t len,
         }
     }
     pthread_mutex_unlock(&mu);
+    /* W58 mounted gate: let the fixture transfer leadership after the
+     * committed reply and before a retry of this identity can be sent. */
+    const char *fifo = getenv("EFS_FAULT_CREATE_REPLAY_FIFO");
+    if (current == 0 && fifo) {
+        FILE *release = fopen(fifo, "r");
+        if (!release || fgetc(release) != 'R') abort();
+        fclose(release);
+        fprintf(stderr, "test-create-retry: transfer released seq=%llu\n",
+                (unsigned long long)q.id.seq);
+    }
     return current == 0 ? -1 : 0;
 }
 #endif
