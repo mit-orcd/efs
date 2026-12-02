@@ -131,8 +131,8 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
   the records where it used to ship them).
 - **The ghost of an unlinked file.** `efs_client_unlink` calls `efs_client_stage_evict_ino(victim)` after the commit, as
   `rename_at` does (it takes a nameless row that is not dirty, pinned, open or locked). 10,000 times write `v`, unlink
-  it, one mount, amd, a build that prints the files table's `inode_count` every 1000 calls (`rows_patch.py`,
-  `unlink_rows.py`): devel `58d72fbe0` 1,001 ... 10,001 rows; this change 1 throughout.
+  it, one mount, amd, a build that prints the files table's `inode_count` every 1000 calls (`scripts/evidence/k231/rows_patch.py`,
+  `scripts/evidence/k231/unlink_rows.py`): devel `58d72fbe0` 1,001 ... 10,001 rows; this change 1 throughout.
 - **The rename loop is not a ghost.** `rename_rows.py` (10,000 rename-overs of a closed file): 1,001 ... 10,001 rows
   on devel and with this change alike. Debug prints at `rename_at` show the cause: after the first round the local
   table does not find the name `v` before the next rename (`lookup` -3), though it finds it right after the previous
