@@ -208,9 +208,9 @@ SHA-256 `0c53de750d8b957c8b80d3387589d76e50eff28a71c0b46ae14e50520faa6419`.
 
 By reading unless a run is named.
 
-- A's `REPORT` is accepted and the answer is lost for good (its `fsync()` already failed at the deadline), B then writes
-  the chunk, A patches it and calls `fsync()`: the image is refused and the replay stores A's whole image over B's
-  `write()`, as on devel. A resend of the same `REPORT` normally brings the answer.
+- With this change alone, a lost answer to a stored whole image let the replay store it again over another mount's
+  later `write()`. This page first said devel did the same; that was wrong, the tree before this change got it right.
+  Fixed in the [second piece](k225-lost-answer-20261201.md).
 - A chunk that ever carried a span keeps a record of it, and the store refuses a conditional image that does not list
   it. A later image of a whole `write()` on such a chunk costs one refused round and is then stored. Rate above.
 - Another mount that stores the chunk between a replay's fetch and its `REPORT` now costs a further refused round;

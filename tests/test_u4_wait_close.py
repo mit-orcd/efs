@@ -22,6 +22,9 @@ static void*counted_calloc(size_t n,size_t size){allocations++;return calloc(n,s
 static pthread_mutex_t g_open_mu=PTHREAD_MUTEX_INITIALIZER,edge=PTHREAD_MUTEX_INITIALIZER;
 static struct efs_open_ref *row;
 static unsigned g_open_wait_nodes;
+struct efs_open_intr{pthread_mutex_t mu;int have,fired;struct efs_client_wait_request snap;};
+static __thread struct efs_open_intr*t_intr; /* K228: no signal here: the mounted test's */
+int efs_client_wait_interrupt(const struct efs_client_wait_request*r){(void)r;assert(0);return EFS_ERR_INVAL;}
 static struct efs_open_ref*open_ref_find(efs_ino_t ino){return row&&row->ino==ino?row:NULL;}
 static void open_ref_unlink(struct efs_open_ref*r){assert(row==r);row=NULL;}
 static pthread_mutex_t*open_edge_mu(efs_ino_t ino){assert(ino==42);return &edge;}

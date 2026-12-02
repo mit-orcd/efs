@@ -4748,7 +4748,8 @@ static int apply_put_ticket_settle_cmd(struct efs_raft_host *h,
     /* In sequence order; the first ticket that cannot retire stops the
      * batch (its reject, if any, persists). The RPC reads the outcome. */
     for(uint32_t i=0;i<n;i++){
-        rc=efs_put_ticket_settle(h->kv,&tickets[i]);
+        rc=efs_put_ticket_settle_reject_only(cmd)?efs_put_ticket_reject_only(h->kv,&tickets[i]):
+            efs_put_ticket_settle(h->kv,&tickets[i]);
         if(rc==EFS_ERR_IO || rc==EFS_ERR_NOMEM)return rc;
         if(rc!=EFS_OK)break;
     }
@@ -5607,6 +5608,13 @@ static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
         return host_report_resendable(cmd, clen);
     if (cmd[0] == EFS_MD_CMD_PREPARE)
         return host_prepare_resendable(cmd, clen);
+    /* K205: a copy completes the requester's rows still OPEN that end at or below its published end, and no other.
+     * A second one finds nothing left (rows DONE, or the cursor retired) and writes nothing; its answer is a verdict,
+     * OK, or BUSY when more rows are open than the copy counted, STALE when the generation or epoch moved, FENCED for
+     * a fenced session. Any of them ends the loop (efs_meta_apply_append_catchup, late_catchup in
+     * tests/test_append_transaction.c). */
+    if (cmd[0] == EFS_MD_CMD_APPEND_CATCHUP)
+        return clen == 58 && cmd[37] == 1;
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH && clen >= 4 && cmd[1] == EFS_MD_CMD_PREPARE) {
         /* every member qualifies, and the frame holds exactly them */
         uint32_t n = (uint32_t)cmd[2] << 8 | cmd[3], at = 4, i, len;

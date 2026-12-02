@@ -407,6 +407,8 @@ try:
         line(TARGET, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE)
         armed.append(gate_fifo)
         c.procs[TARGET].send_signal(signal.SIGSTOP)
+        if os.environ.get('EFS_K205_NO_QUORUM'):  # the second group-2 member too: no quorum, resumed after the call
+            c.procs[THIRD].send_signal(signal.SIGSTOP)
         if HELD:
             go.touch()
         elif SECOND:
@@ -424,6 +426,8 @@ try:
             if op in ('write', 'truncate', 'utimens') and not any(f'forward-cut cmd=88 sub=5 group=2 to={TARGET - 1} ' in x for x in out['cuts']):
                 bad.append('no forward of a held batch was cut: nothing shows the call waited on it')
         c.procs[TARGET].send_signal(signal.SIGCONT)
+        if os.environ.get('EFS_K205_NO_QUORUM'):
+            c.procs[THIRD].send_signal(signal.SIGCONT)
     if case.startswith('stopped'):
         late = os.environ.get('EFS_K205_LATE')
         if late:  # release only once member 3 applied what group 2 committed; `leader`: and leads group 2 again
@@ -523,6 +527,17 @@ try:
         if data[:SIZE] != base or any(found.count(x) != 1 for x in must) or \
                 any(str(x).startswith(('zeros', 'unknown')) or found.count(x) > 1 for x in found):
             bad.append(f'read-back: size {len(data)}, appended {found}, acknowledged {must}')
+        # What the call stored beyond base: whether it is the head of what was written, and whether it changes once the
+        # writer's mount has revoked its session (a failed part of the call taking effect later, D53).
+        out['stored_beyond_base'] = len(data) - SIZE
+        out['stored_is_head_of_first'] = k.payload('a', MB).startswith(data[SIZE:])
+        if case.startswith('stopped'):
+            a.close()
+            b.close()
+            later = (check.path / 'f').read_bytes()
+            out['size_after_unmount'] = len(later)
+            if later != data:
+                bad.append(f'read-back: the file changed after the writer unmounted: {len(data)} -> {len(later)} bytes')
     elif op == 'scatter':
         want = bytearray(base)
         for at in SCATTER:
