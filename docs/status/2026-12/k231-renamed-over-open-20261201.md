@@ -240,7 +240,7 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
   now returns for parent 0 as `name_idx_put` does, and the unit asserts `child_vec_count` is unchanged after parent-0 upserts. The two rows left
   after 10,000 rename-overs are the directory `d` (parent 1) and the live file `v` (parent `d`, nlink 1, the last
   round's file); the temporary names' files are gone. Member lookups of 10,000 `open(O_TRUNC)`, write, close, `stat` rounds
-  (`lookups.py`): 40,000 `efs_client_rpc_lookup_parent` calls before and after, so no lookups are saved in that
+  (`scripts/evidence/k231/lookups.py`): 40,000 `efs_client_rpc_lookup_parent` calls before and after, so no lookups are saved in that
   loop: the cost removed is the missed victim in rename and unlink, not a member lookup per open.
 - **Owed.** The growth was bounded by `EFS_CLIENT_META_MB` (256 MiB default, about 55,000 such rows, nothing lost, rows
   re-fetched); the fix removes the cause for the truncate, setattr and attribute-reply shapes above.
