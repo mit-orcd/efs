@@ -7,8 +7,7 @@ since before the call and stat() on a, fsync(), size and bytes on a and on b, cl
 old name must be gone on both. Placements: the root, a subdirectory, across both; a live target; a stale name (a made
 it, b removed or renamed it) for link() and, as a directory, for rename(); controls that the mount's table replays.
 Cells where b changes the file meanwhile and a has nothing newer: b appends (a must see the longer file at once) or
-b truncates (the file is b's length). Where b truncates beside a's unflushed bytes, those stay beyond the cut, as on a
-replayed rename.
+b truncates (the file is b's length). Where b truncates before a writes its tail, the hole and acknowledged tail survive the rename.
 Exit 0 on pass, 1 on a failed cell; NOTRUN (exit 0) without FUSE."""
 import os, shutil, sys, tempfile, time
 from pathlib import Path
@@ -72,7 +71,11 @@ def cell(a, b, name, failed):
             assert time.monotonic() < end, name + ': a still sees the removed name'
             time.sleep(0.05)
     want = BASE + TAIL
-    if extra == 'cut-synced':
+    if extra == 'cut':
+        os.truncate(b / df / f.name, 4096)
+        assert os.pwrite(fd, TAIL, len(BASE)) == len(TAIL)
+        want = BASE[:4096] + bytes(len(BASE) - 4096) + TAIL
+    elif extra == 'cut-synced':
         want = BASE[:4096]
     elif extra == 'grown':
         bfd = os.open(b / df / f.name, os.O_WRONLY)
@@ -81,10 +84,8 @@ def cell(a, b, name, failed):
         os.close(bfd)
     else:
         os.pwrite(fd, TAIL, len(BASE))
-    if extra.startswith('cut'):
+    if extra == 'cut-synced':
         os.truncate(b / df / f.name, 4096)
-        if extra == 'cut':
-            want = BASE[:4096] + bytes(len(BASE) - 4096) + TAIL
     call(f, g)
     now = g if call is os.rename else f
     seen = {}
@@ -104,9 +105,6 @@ def cell(a, b, name, failed):
         bad += ['%s still has the old name' % who for who, old in (('a', f), ('b', b / df / f.name)) if os.path.lexists(old)]
     for where, (size, data) in seen.items():
 
-        # before the fsync() another mount's cut may not have reached this mount's own view
-        if where in ('a open fd', 'a before fsync') and extra == 'cut':
-            continue
         if size != len(want) or data != want:
             bad.append('%s: size %d, %d bytes read, %s' % (where, size, len(data),
                                                            'as written' if data == want[:len(data)] else 'differ'))

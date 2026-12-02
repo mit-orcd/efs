@@ -5,8 +5,8 @@ overwrites and holes below the published size are published as before.
 Three private daemons. The writing mount is tests/faults/fullwait-client, which holds one chunk's flush (chunk 0
 unless said; EFS_FAULT_U1_HOLD, at most 8 s) until the test releases it; the other chunks are written meanwhile and
 their PUTs land (waited for above the held chunk; one below it can queue behind the held one).
-Every look happens inside the hold, after the writer logged those PUTs, wrote one byte past the end and logged the
-REPORT that write() asked for.
+The committed-image observation happens inside the hold after the requested REPORT. The mounted reader enters
+recall inside that same fault and checks every acknowledged byte after release.
 - new: a new file. The second mount sees size 0, and all of it after the release and close(). Without the rule: size
   1 MiB with zeros below it.
 - killed: the same, then the writer is killed. A fresh mount sees size 0.
@@ -48,6 +48,8 @@ the rule: scripts/evidence/k201/repro.py late).
 Arguments: the cases to run (default all but dropped, window and tail). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
 """
+from concurrent.futures import ThreadPoolExecutor, wait
+import subprocess
 import errno, itertools, os, re, resource, signal, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -206,6 +208,31 @@ def see(mount, name):
         os.close(fd)
 
 
+def observe_held(w, peer, name, ino, release):
+    """Check what reached storage while a real peer waits for the held write."""
+    image = work / f'{name}.committed'
+    subprocess.run([k33_daemons.root / 'tests/live/k201_committed_read', c.ep(1),
+                    str(ino), image], check=True, env=env, **k33_daemons.NO_COPY)
+    stored = image.read_bytes()
+    mark = len(peer.text())
+    with ThreadPoolExecutor(1) as pool:
+        reader = pool.submit(see, peer, name)
+        try:
+            # Wait for evidence the syscall reached the mount or completed.
+            # An immediate exact answer also satisfies D74.
+            deadline = time.monotonic() + 5 * k33_daemons.SLOW
+            while not reader.done() and not re.search(
+                    rf'delegation metadata ino={ino} .*phase=4 barrier=1', peer.text()[mark:]):
+                remaining = deadline - time.monotonic()
+                assert remaining > 0, (name, 'missing mounted access inside the fault')
+                wait([reader], timeout=min(remaining, 0.05))
+            still_held(w)
+        finally:
+            os.write(release, b'R')
+        assert reader.result() == (SIZE + 1, new + TAIL), (name, 'mounted read across recall')
+    return len(stored), stored
+
+
 def still_held(m):
     assert not re.search(r'u1-released phase=detached', m.text()), 'the hold ended during the look'
 
@@ -214,17 +241,15 @@ try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1)
     c.wait_members([1, 2, 3], 3)
-    other = Mount(c, 1, 'other', env=env)
+    other = Mount(c, 1, 'other', env=dict(env, EFS_DCACHE_TRACE='1'))
     new = payload('new', SIZE)
 
     if 'new' in CASES:
         w, hold, fifo, release = held_writer('w-new')
         fd = os.open(w.path / 'new', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        write_held(w, hold, fifo, fd, new)
-        got = see(other, 'new')
-        still_held(w)
+        ino = write_held(w, hold, fifo, fd, new)
+        got = observe_held(w, other, 'new', ino, release)
         assert got == (0, b''), ('new, held', got[0])
-        os.write(release, b'R')
         os.close(fd)
         got = see(other, 'new')
         assert got == (SIZE + 1, new + TAIL), ('new, after close', got[0])
@@ -243,6 +268,7 @@ try:
             pass  # the mount is gone
         os.close(release)
         w.close()
+        k33_daemons.attest_exited_mount(c, w)
         fresh = Mount(c, 1, 'fresh', env=env)
         got = see(fresh, 'killed')
         assert got == (0, b''), ('killed', got[0])
@@ -260,12 +286,10 @@ try:
             os.ftruncate(fd, SIZE)
         else:
             fd = os.open(w.path / name, os.O_WRONLY)
-        write_held(w, hold, fifo, fd, new)
-        got = see(other, name)
-        still_held(w)
+        ino = write_held(w, hold, fifo, fd, new)
+        got = observe_held(w, other, name, ino, release)
         assert got == (SIZE, want_first + new[BLK:]), (
             name, got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
-        os.write(release, b'R')
         os.close(fd)
         assert see(other, name) == (SIZE + 1, new + TAIL), (name, 'after close')
         os.close(release)
@@ -276,13 +300,11 @@ try:
             f.write(old)
         w, hold, fifo, release = held_writer('w-rewrite')
         fd = os.open(w.path / 'rewrite', os.O_WRONLY | os.O_TRUNC)
-        write_held(w, hold, fifo, fd, new, 3)
-        got = see(other, 'rewrite')
-        still_held(w)
+        ino = write_held(w, hold, fifo, fd, new, 3)
+        got = observe_held(w, other, 'rewrite', ino, release)
         assert got[0] <= 3 * BLK and got[1] == new[:got[0]], (
             'rewrite', got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
         print(f'K201 rewrite: size {got[0]} while chunk 3 was held')
-        os.write(release, b'R')
         os.close(fd)
         assert see(other, 'rewrite') == (SIZE + 1, new + TAIL), ('rewrite', 'after close')
         os.close(release)
