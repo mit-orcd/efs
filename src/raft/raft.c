@@ -3605,6 +3605,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
     if (accounted) {
         r->peer_ack_bits|=1u<<in->from;
         r->peer_ack_tick[in->from]=r->ticks;
+        r->peer_starved_until[in->from]=in->starved ? r->ticks+2u*(uint64_t)r->heartbeat_ticks : 0;
     }
     if (current) {
         r->read_acks|=1u<<in->from;
