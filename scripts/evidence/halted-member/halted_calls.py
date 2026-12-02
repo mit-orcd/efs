@@ -32,6 +32,7 @@ Per call: start (seconds after the SIGSTOP), seconds, errno, a check of what it 
 while it ran and, when it was still running after 3.5 s and 12 s, its threads' stacks (eu-stack).
 EFS_HALT_MEMBER_STACKS=1 samples the running members at the same moments (a control run, not a timed one).
 EFS_HALT_SAMPLE_AT=a,b,... moves those moments (default 3.5,12).
+EFS_HALT_ALSO=<2|3> halts that member too (3 members, not member 1): no quorum, the calls on member 1's mount.
 EFS_HALT_LOOKUP_BYTES sets the size of the files open() and stat() are timed on (default 4096).
 EFS_EVIDENCE_PORTS=lo-hi, EFS_TRANSPORT=tcp|rdma and EFS_RDMA_DEV are required. Linux, FUSE.
 Build first: make all. The store tree (`work` in result.json) is left for the caller to delete.
@@ -64,6 +65,8 @@ else:
 # leader of group 0, of group 2
 LEADERS = {'N': (a, b), 'I': (HALT, b), 'O': (a, HALT), 'D': (1, 3)}[ROLE]
 TRANSPORT = os.environ['EFS_TRANSPORT']
+ALSO = int(os.environ.get('EFS_HALT_ALSO', '0'))  # a second member halted with the first: no quorum
+assert not ALSO or (N == 3 and ALSO not in (HALT, 1))
 assert TRANSPORT in ('tcp', 'rdma') and 'EFS_EVIDENCE_PORTS' in os.environ
 assert fuse_ok(), 'FUSE unavailable'
 
@@ -343,6 +346,8 @@ def resume(why):
     global stopped
     if stopped:
         os.kill(stopped, signal.SIGCONT)
+        if ALSO:
+            os.kill(c.procs[ALSO].pid, signal.SIGCONT)
         res['resumed'] = {'why': why, 'wall': time.time()}
         stopped = None
 
@@ -392,6 +397,8 @@ try:
         assert {g: i for g, (i, t) in before.items()} == placed, before
     stopped = c.procs[HALT].pid
     os.kill(stopped, signal.SIGSTOP)
+    if ALSO:  # K204: a second member too, so that no quorum runs (3 members: the voters left are one of three)
+        os.kill(c.procs[ALSO].pid, signal.SIGSTOP)
     halted_at = time.monotonic()
     res['stop_wall'] = time.time()
     res['halted_state'] = Path('/proc/%d/stat' % stopped).read_text().rsplit(')', 1)[1].split()[0]

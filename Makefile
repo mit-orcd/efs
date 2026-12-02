@@ -717,6 +717,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_five_permissions.py
 	python3 tests/test_write_privileges.py
 	python3 tests/test_permission_metadata_question.py
+	python3 tests/test_k204_getattr_eio.py
+	python3 tests/test_k204_lookup_eio.py
 	python3 tests/test_posix_identity.py
 	python3 tests/test_rename_flags.py
 	python3 tests/test_attribute_authority_errno.py
