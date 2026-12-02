@@ -185,3 +185,7 @@ K171	b	G	test_k171_exit_overwrite	-	-	either	3	30
 K211	b	G	test_k211_append_beside	-	-	tcp	3	30
 K225	b	G	test_k225_patched_image	-	-	tcp	3	30
 K234	b	G	test_k190_unmount_hold	-	-	tcp	3	30
+K233	b	G	test_session_revoke_parallel	-	-	tcp	3	30
+K205	b	G	test_k205_prepare_stopped	-	-	tcp	3	30
+K217	b	G	test_k217_dropped_read	-	-	tcp	3	30
+K218	b	G	test_k218_utimens_concurrent	-	-	tcp	3	30
