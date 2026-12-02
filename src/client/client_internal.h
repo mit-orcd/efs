@@ -896,11 +896,6 @@ int efs_dcache_store_full_owned(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
                                 uint32_t cs);
 /* Clear a dcache present_extra count before the chunk enters the table. */
 void efs_dcache_yield_extra(efs_ino_t ino, uint32_t ci);
-/* O_APPEND: range-track until the first PUT, then keep have_base=1.
- * Flush merge-base is efs_client_fetch_published_chunk (not size-clamped
- * efs_client_read). -EAGAIN refuses the whole patch at the acceptance gate. */
-int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
-                                const uint8_t *src);
 /* If dirty assembled chunks exceed the cap, PUT them now. */
 void efs_dcache_init(void);
 void efs_dcache_maybe_reclaim(void);
@@ -938,6 +933,8 @@ struct efs_wb_description;
 struct efs_wb_description *efs_wb_description_open(efs_ino_t ino);
 void efs_wb_description_close(struct efs_wb_description *d);
 int efs_wb_description_sync(struct efs_wb_description *d, int recovered_here);
+uint64_t efs_wb_description_cursor(struct efs_wb_description *d);
+void efs_wb_description_rearm(struct efs_wb_description *d, uint64_t cursor);
 int efs_wb_inode_stalled(efs_ino_t ino);
 uint64_t efs_dcache_pending_records(const char *discard_cause);
 void efs_dcache_discard_dirty(const char *cause);

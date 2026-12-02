@@ -207,6 +207,28 @@ int efs_wb_description_sync(struct efs_wb_description *d, int recovered_here)
     return error;
 }
 
+/* An O_SYNC write() whose sync failed returns its count (D53); the description's one-time error must
+ * still reach the next fsync() or close(), so that sync's read of it is taken back. */
+uint64_t efs_wb_description_cursor(struct efs_wb_description *d)
+{
+    if (!d)
+        return 0;
+    pthread_mutex_lock(&g_wb_error_mu);
+    uint64_t c = d->cursor;
+    pthread_mutex_unlock(&g_wb_error_mu);
+    return c;
+}
+
+void efs_wb_description_rearm(struct efs_wb_description *d, uint64_t cursor)
+{
+    if (!d)
+        return;
+    pthread_mutex_lock(&g_wb_error_mu);
+    if (cursor < d->cursor)
+        d->cursor = cursor;
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 int efs_wb_inode_stalled(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -8177,102 +8199,6 @@ static int dcache_patch_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
     pthread_mutex_unlock(mu);
     return -1;
 }
-
-static int dcache_load_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
-                              const uint8_t *src, uint32_t len, uint32_t cs)
-{
-    uint8_t *chunk;
-    int have_base = 0;
-    uint64_t bg = 0;
-    struct efs_chunk_entry ce;
-
-    if (dcache_patch_sparse(ino, ci, off, src, len) == 0)
-        return 0;
-
-    chunk = efs_buf_alloc(cs);
-    if (!chunk)
-        return -1;
-    /* Same as load_and_patch: if this chunk is already published, RMW
-     * onto those bytes. Zeros+range was only correct for a brand-new
-     * chunk. After close, adopt can drop the have_base=1 slot; the next
-     * O_APPEND then missed the prefix and PUT NULs + new bytes
-     * (basic_terminal_cp_cat). Skip GET when there is no mapping — a
-     * peer leftover name is the W1 first-fsync DECODE. */
-    if (export_chunk_copy(ino, ci, &ce) == 0) {
-        bg = ce.generation;
-        int frc;
-        BASE_STEP(frc, /* twice, in one step */
-                  efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ||
-                  efs_client_fetch_published_chunk(ino, ci, chunk, cs) == EFS_OK ?
-                  EFS_OK : EFS_ERR_IO);
-        if (frc == EFS_OK)
-            have_base = 1;
-        else {
-            /* A published chunk we could not read. Zeros plus this range
-             * would PUT over the prefix (concurrent_appends). */
-            efs_buf_free(chunk, cs);
-            return -1;
-        }
-    }
-    if (!have_base)
-        memset(chunk, 0, cs);
-    memcpy(chunk + off, src, len);
-    {
-        struct dcache_init in = { have_base, bg, 0, off, len };
-        int folded = dcache_merge_owned(ino, ci, off, src, len, chunk, cs,
-                                        &in);
-
-        if (folded < 0) {
-            efs_buf_free(chunk, cs);
-            return -1;
-        }
-        /* Folded into a slot another writer already dirtied. That slot
-         * owns the bytes and the ranges. Clearing nrange here kept only
-         * this write; the next flush then published the rest as zeros.
-         * Otherwise the store installed have_base/base_gen/range with
-         * the buffer (dcache_init). */
-    }
-    return 0;
-}
-
-static int dcache_try_patch_sparse_run(efs_ino_t ino, uint64_t offset, uint32_t len,
-                                const uint8_t *src)
-{
-    if (!src || !len)
-        return -1;
-    uint32_t cs = data_chunk_size();
-    if (efs_write_extent_valid(offset, len, cs) != EFS_OK)
-        return -1;
-    uint64_t remaining = len;
-    uint64_t pos = offset;
-    const uint8_t *p = src;
-    while (remaining) {
-        uint32_t ci = (uint32_t)(pos / cs);
-        uint32_t off = (uint32_t)(pos % cs);
-        uint32_t n = cs - off;
-        if ((uint64_t)n > remaining)
-            n = (uint32_t)remaining;
-        if (dcache_load_sparse(ino, ci, off, p, n, cs) != 0)
-            return -1;
-        dcache_note_size(ino, pos + n);
-        pos += n;
-        p += n;
-        remaining -= n;
-    }
-    return 0;
-}
-
-int efs_dcache_try_patch_sparse(efs_ino_t ino, uint64_t offset, uint32_t len,
-                                const uint8_t *src)
-{
-    int slot = write_accept_begin(ino);
-    if (slot < 0)
-        return slot;
-    int rc = dcache_try_patch_sparse_run(ino, offset, len, src);
-    write_accept_end(slot);
-    return rc;
-}
-
 
 /* Take ownership of a pool-allocated assemble buffer. Caller must not free
  * `chunk` after success. */
