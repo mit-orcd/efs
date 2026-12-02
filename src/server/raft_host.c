@@ -21176,8 +21176,19 @@ static int host_pub_fault(struct efs_raft_host *h, const char *stage)
         fprintf(stderr, "raft-host: W77 fault: publication unit aborted after PREPARE\n");
         return 1;
     }
+    /* "<stage>:<n>" parks only the n-th time this member reaches the stage (tests/test_k190_split.py: the second set) */
+    static int seen[2];
+    long nth = 0;
+    char *colon = strchr(wanted, ':');
+
+    if (colon) {
+        *colon = 0;
+        nth = atol(colon + 1);
+    }
     if (strcmp(wanted, stage) ||
         snprintf(ready, sizeof(ready), "%s.ready", path) >= (int)sizeof(ready))
+        return 0;
+    if (nth && __atomic_add_fetch(&seen[strcmp(stage, "commit") == 0], 1, __ATOMIC_SEQ_CST) != nth)
         return 0;
     fd = open(ready, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd >= 0)
@@ -21188,6 +21199,43 @@ static int host_pub_fault(struct efs_raft_host *h, const char *stage)
     while (__atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && __atomic_load_n(&h->s->running, __ATOMIC_ACQUIRE) && access(path, F_OK) == 0 && now_us_() < end)
         usleep(1000);
     unlink(ready);
+    return 0;
+}
+
+/* Test hook (tests/test_k190_split.py): EFS_FAULT_PUB_BARRIER holding "stale-split": the first set of more than one unit
+ * is answered STALE after its PREPAREs, and so is the second unit committed on its own after that (one record of the set
+ * lost to another mount's newer publication, as the fallback finds it), after it waited for the file to be removed
+ * (<file>.ready says it waits). Once each. */
+static int host_pub_fault_stale(uint32_t nunits)
+{
+    const char *path = getenv("EFS_FAULT_PUB_BARRIER");
+    static int set_done, unit_seen;
+    char word[16] = {0};
+    int fd = path ? open(path, O_RDONLY) : -1;
+
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, word, sizeof(word) - 1);
+    close(fd);
+    if (n < 11 || strncmp(word, "stale-split", 11))
+        return 0;
+    if (nunits > 1 && !__atomic_exchange_n(&set_done, 1, __ATOMIC_SEQ_CST)) {
+        fprintf(stderr, "raft-host: K190 fault: set of %u units answered STALE\n", nunits); /* sync: test-only fault or debug hook */
+        return EFS_ERR_STALE;
+    }
+    if (nunits == 1 && __atomic_load_n(&set_done, __ATOMIC_SEQ_CST) && __atomic_add_fetch(&unit_seen, 1, __ATOMIC_SEQ_CST) == 2) {
+        char ready[4096];
+
+        if (snprintf(ready, sizeof(ready), "%s.ready", path) < (int)sizeof(ready) &&
+            (fd = open(ready, O_WRONLY | O_CREAT | O_TRUNC, 0600)) >= 0) { /* parked until the file is removed: a test kills the writer */
+            close(fd);
+            for (int i = 0; i < 15000 && access(path, F_OK) == 0; i++)
+                usleep(1000); /* sync: test-only fault or debug hook */
+            unlink(ready);
+        }
+        fprintf(stderr, "raft-host: K190 fault: second single unit answered STALE\n"); /* sync: test-only fault or debug hook */
+        return EFS_ERR_STALE;
+    }
     return 0;
 }
 
@@ -29094,15 +29142,19 @@ struct host_pub_unit {
 /* K32: how many units from u on publish as one set (at least one). */
 static uint32_t host_pub_set_len(const struct host_pub_unit *u)
 {
-    uint32_t ci[HOST_PUB_SET_MAX], n = 0, units = 0;
+    uint32_t ci[HOST_PUB_SET_MAX], n = 0, units = 0, cap = HOST_PUB_SET_MAX;
     uint8_t lane_n[EFS_META_LANES];
     const struct host_pub_unit *x;
 
     memset(lane_n, 0, sizeof(lane_n));
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_PUB_SET_MAX") && atoi(getenv("EFS_FAULT_PUB_SET_MAX")) > 0 && (uint32_t)atoi(getenv("EFS_FAULT_PUB_SET_MAX")) < cap)
+        cap = (uint32_t)atoi(getenv("EFS_FAULT_PUB_SET_MAX")); /* sync: test-only fault or debug hook */
+#endif
     for (x = u; x; x = x->next, units++) {
         uint8_t add[EFS_META_LANES];
         uint32_t i, j;
-        int fits = x->ino == u->ino && n + x->n <= HOST_PUB_SET_MAX;
+        int fits = x->ino == u->ino && n + x->n <= cap;
 
         memset(add, 0, sizeof(add));
         for (i = 0; fits && i < x->n; i++) {
@@ -29458,6 +29510,8 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     host_pub_unit_ino = u->ino;
     if (rc == EFS_OK && verdict == EFS_OK && host_pub_fault(h, "prepare"))
         verdict = EFS_ERR_BUSY;
+    if (rc == EFS_OK && verdict == EFS_OK)
+        verdict = host_pub_fault_stale(nunits);
 #endif
     if (rc == EFS_OK && verdict == EFS_OK) {
         rc = host_txn_commit(h, &t, &parts, ish, hint);
@@ -29777,6 +29831,30 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
  * member publishes unit by unit, so only the loser retries (a set never
  * weakens progress). *lost counts STALE units; any other error stops the
  * rest. Nothing is published unless go; the list is freed either way. */
+/* K190 D: a file's units that do not fit one set (the cap, a repeated chunk) publish as several sets, one after the
+ * other. Every record carries the file's whole size claim, so the first set's RESOLVE would raise the size over chunks
+ * the later sets have not staged. Each set but the file's last is cut to what its own units reach (never raised), so a
+ * reader sees the size grow set by set over published chunks only, and a set that fails or a writer that dies leaves
+ * the size at the last whole set. cs: the export's chunk size. */
+static uint64_t host_pub_reach(const struct host_pub_unit *u, uint32_t n, uint32_t cs);
+static void host_pub_cut_units(struct host_pub_unit *u, uint32_t n, uint64_t end);
+static uint32_t host_report_chunk_size(struct efs_raft_host *h);
+static void host_pub_cap_claims(struct host_pub_unit *units, uint32_t cs)
+{
+    struct host_pub_unit *u = units;
+
+    while (u) {
+        uint32_t nset = host_pub_set_len(u), m;
+        struct host_pub_unit *last = u;
+
+        for (m = 1; m < nset && last->next; m++)
+            last = last->next;
+        if (last->next && last->next->ino == u->ino)
+            host_pub_cut_units(u, nset, host_pub_reach(u, nset, cs));
+        u = last->next;
+    }
+}
+
 static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit *units,
                                   int go, uint32_t count, const struct efs_opid *session,
                                   const struct efs_report_pubid *pubid_in, uint32_t *lost,
@@ -29801,6 +29879,12 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
 
     for (const struct host_pub_unit *w = units; w; w = w->next)
         staged += w->n;
+    for (struct host_pub_unit *w = units; w && w->next; w = w->next)
+        if (w->ino == w->next->ino) { /* a file in more than one unit: its sets may split (the cap, a repeated chunk) */
+            host_pub_cap_claims(units, host_report_chunk_size(h));
+            break;
+        }
+    efs_ino_t skip_ino = 0; /* a keep set of this file was lost: its later sets wait for the client's resend */
     /* K211: a new id for the whole REPORT is safe to ask for only when every one of its `count` records is in a set
      * (none skipped as published, lost at packing, or published on its own before the sets), and only by the first set. */
     int again = staged == count;
@@ -29869,22 +29953,39 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
             host_turn_begin(h, u->ino, session); /* K211: appenders of this file park until the verdicts */
             host_turn_retire(h, u->ino, session); /* K211: a bar left by a failed inline retirement */
         }
-        int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, again, hint)
-                                     : EFS_OK;
+        int skip = go && rc == EFS_OK && u->keep && skip_ino && u->ino == skip_ino;
+        int urc = skip ? EFS_ERR_STALE
+                       : go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, again, hint) : EFS_OK;
 
         again = 0;
 
         if (go && rc == EFS_OK && urc == EFS_ERR_STALE && nset > 1) {
             __atomic_fetch_add(&h->obs_pub_set_splits, 1, __ATOMIC_RELAXED);
             urc = EFS_OK;
+            uint32_t cs = host_report_chunk_size(h);
+            int dropped = 0;
+
             for (x = u, m = 0; m < nset && urc == EFS_OK; x = x->next, m++) {
-                int one = host_pub_unit_commit(h, x, 1, session, pubid, 0, hint);
-                if (one == EFS_ERR_STALE)
+                int one;
+
+                if (dropped) { /* one record of a keep set is lost: a later one must not raise the size over it */
                     ++*lost;
-                else
+                    continue;
+                }
+                if (m + 1 < nset && x->keep)
+                    host_pub_cut_units(x, 1, host_pub_reach(x, 1, cs)); /* alone, a unit claims what it reaches */
+                one = host_pub_unit_commit(h, x, 1, session, pubid, 0, hint);
+                if (one == EFS_ERR_STALE) {
+                    ++*lost;
+                    dropped = x->keep;
+                } else
                     urc = one;
             }
+            if (dropped)
+                skip_ino = u->ino;
         }
+        if (urc == EFS_ERR_STALE && u->keep)
+            skip_ino = u->ino;
         host_turn_release_mine();
         if (urc == EFS_ERR_STALE)
             ++*lost;
@@ -30074,6 +30175,30 @@ static uint64_t host_pub_far_end(uint64_t far, uint32_t cs)
     uint32_t len = (uint32_t)far;
 
     return far == UINT64_MAX ? UINT64_MAX : (far >> 32) * cs + (len < cs ? len : cs);
+}
+
+/* How far the n units from u on reach in the file: the end of the bytes of each one's furthest record, or of its last
+ * chunk when that is not known. */
+static uint64_t host_pub_reach(const struct host_pub_unit *u, uint32_t n, uint32_t cs)
+{
+    uint64_t r = 0;
+
+    for (; u && n; u = u->next, n--) {
+        uint64_t e = host_pub_far_end(u->far, cs);
+
+        if (e == UINT64_MAX) {
+            e = 0;
+            for (uint32_t i = 0; i < u->n; i++) {
+                uint64_t c = ((uint64_t)rd32be(u->cmd[i] + 9) + 1) * cs;
+
+                if (c > e)
+                    e = c;
+            }
+        }
+        if (e > r)
+            r = e;
+    }
+    return r;
 }
 
 /* This REPORT does not publish chunk of ino; far: how far what is lost with it reaches, UINT64_MAX to cut whatever

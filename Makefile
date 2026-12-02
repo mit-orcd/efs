@@ -1720,6 +1720,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k190_dead_set.py prepare-truncate
 	python3 tests/test_k190_dead_set.py prepare-pwrite
 	python3 tests/test_k190_dead_set.py commit
+	python3 tests/test_k190_split.py split-live
+	python3 tests/test_k190_split.py split-dead
+	python3 tests/test_k190_split.py stale-live
+	python3 tests/test_k190_split.py stale-dead
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
