@@ -26,6 +26,7 @@ NOT_WIRED = {
     'tests/test_k208_shrink_beside_fsync.py': 'K208 live reproducer, run by hand: its latency bound fails under load (10 of 18 runs, six at a time, no errno); see docs/status/k/K208.md',
     'tests/test_k171_close_slow_put.py': 'K171 live reproducer (close behind a slow fragment PUT and a held unit): not yet run on a Linux host, no budget measured; run by hand, see docs/status/2026-11/k171-close-flush-deadline-20261125.md',
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
+    'tests/test_k211_turn_content.py': 'K211 piece 2 mounted content check (writer turns taken, both writers\' bytes intact; three members, 30 s): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_k211_pack_apply_race.py': 'K211 mounted case (a unit\'s RESOLVE applies while its resend is packed; three members): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
