@@ -2833,7 +2833,20 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
                 dst = scratch;
             }
             rc = fetch_mapping(ino, first + i, dst, cs, &maps[i], 1);
-            if (rc == EFS_OK && take != cs)
+            if (rc == EFS_ERR_NOT_FOUND) {
+                /* Reclamation can overtake the fragment fetch. Retry only
+                 * after authority proves this particular mapping changed. */
+                struct efs_chunk_entry current;
+                int probe = shared_maps(ino, before.generation, first + i, 1, &current);
+                if (probe != EFS_OK)
+                    rc = probe;
+                else if (current.ino != maps[i].ino ||
+                         efs_chunk_read_key(&current) != efs_chunk_read_key(&maps[i])) {
+                    *moved = 1;
+                    rc = EFS_OK;
+                }
+            }
+            if (rc == EFS_OK && !*moved && take != cs)
                 memcpy(buf + done, dst + off, take);
         }
         done += take;

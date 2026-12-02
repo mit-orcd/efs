@@ -260,9 +260,8 @@ def contended_recall(cluster, a, b, c):
                 concurrent = pool.submit(writer)
                 assert entered.wait(5) and not concurrent.done()
                 cluster.stop(2, signal.SIGKILL)
-                cluster.restart(2)
-                cluster.wait_log(2, r'node \d+ listening on ')
-                k.place_leaders(cluster, 3)
+                # Complete the recall against surviving voters. Restarting the
+                # killed member here would let it win its old leadership back.
                 assert not peer.done() and not third.done()
             finally:
                 a.p.send_signal(signal.SIGCONT)
@@ -271,6 +270,9 @@ def contended_recall(cluster, a, b, c):
             fds.callback(os.close, pfd)
             tfd = third.result(timeout=30)
             fds.callback(os.close, tfd)
+        cluster.restart(2)
+        cluster.wait_log(2, r'node \d+ listening on ')
+        k.place_leaders(cluster, 3)
         want = first + b'C' * PART
         for held in (fd, pfd, tfd):
             verify(held, want)
