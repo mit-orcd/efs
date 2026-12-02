@@ -130,6 +130,8 @@ struct efs_pending_create {
     struct efs_pending_create *next;
 };
 
+/* K226: one more visit the retry worker's pass makes (plock_init.c's owed releases); EFS_OK, or BUSY while owed. */
+void efs_open_set_retry_hook(int (*hook)(void));
 /* K228: a blocking record-lock request (F_SETLKW) that a signal may end. The thread serving it sets `in` as its own
  * (efs_open_intr_set); efs_open_lock_call publishes the request's identity there while it waits at a member. Any thread
  * may fire it: the member is asked to cancel that request, which answers the blocked SUBMIT with AGAIN (or with the
@@ -173,7 +175,7 @@ int wb_lock_budget(pthread_mutex_t *mu);
  * cap) without retaining an ACK slot after proof. Explicit RELEASE can turn
  * that ledger into an unissued release obligation without allocating memory. */
 int efs_open_lock_call(efs_export_id_t,efs_ino_t,uint32_t,uint64_t,uint64_t,uint64_t,
-                        struct efs_msg_inode_reply *);
+                        const struct efs_lock_order *,struct efs_msg_inode_reply *);
 /* release.c already owns the edge stripe; never reacquire it here. */
 int efs_open_flock_release_locked(efs_ino_t,uint64_t);
 int efs_open_flock_call(efs_ino_t,uint32_t,uint64_t,struct efs_file_handle *);

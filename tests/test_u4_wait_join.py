@@ -25,7 +25,8 @@ code=r'''
 #include <limits.h>
 #include <unistd.h>
 #define HOST_LOCK_WAIT_MS 50
-#define HOST_LOCK_IDENT_LEN 81
+#define HOST_LOCK_ORDER_AT 81
+#define HOST_LOCK_IDENT_LEN (HOST_LOCK_ORDER_AT + 16 + 8 * EFS_LOCK_EXC_MAX)
 struct efs_kv;
 '''+cut('struct host_lock_wait {','\n};\n')+r'''
 struct efs_raft_host {pthread_mutex_t wait_mu;struct host_lock_wait *wait_head,*wait_tail;uint64_t wait_grants;int running,leader;struct efs_kv*kv;};
