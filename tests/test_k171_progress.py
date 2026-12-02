@@ -2872,8 +2872,108 @@ def between(text, name):
     return text.split(f'BEGIN {name}\n')[1].split(f'END {name}\n')[0].splitlines()
 
 
+# The real admission loop and real wait implementation. Only the RPC boundary
+# and clock are substituted. Every retry must retain the same FileID and caller.
+delegation = (root / 'src/client/efs_fuse/delegation.c').read_text()
+client = (root / 'src/client/client_internal.h').read_text()
+
+def structure(text, name):
+    start = text.index('struct ' + name + ' {')
+    return text[start:text.index('\n};', start) + 3]
+
+ACCESS = r'''
+#include "delegation_wait.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+''' + structure(delegation, 'efs_file_delegation') + '\n' + structure(client, 'efs_delegation_view') + r'''
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t now, revision;
+static unsigned views, applies, scenario;
+static int after_access;
+static struct efs_opid caller = {.client_uuid={1}, .session_epoch=7, .seq=19};
+uint64_t efs_net_deadline_ms(void) { return 0; }
+uint64_t efs_wait_now_ms(void) { return now; }
+int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *lock, uint64_t until)
+{
+    (void)cv; (void)lock;
+    assert(until > now && until - now <= EFS_WAIT_B_MS);
+    now = until;
+    return ETIMEDOUT;
+}
+static int identity(struct efs_opid *id) { *id = caller; return EFS_OK; }
+static int efs_dcache_trace_on(void) { return 0; }
+static uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
+static int wb_lock_budget(pthread_mutex_t *lock) { return pthread_mutex_lock(lock); }
+static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
+{
+    f->exclusive = exclusive;
+    f->blocked = blocked;
+    f->retain = retain;
+}
+static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
+                  const struct efs_delegation_view *v, int closing)
+{
+    (void)f; (void)id; (void)v; (void)closing;
+    assert(0 && "no grant is offered in this fixture");
+    return EFS_ERR_IO;
+}
+static void check_id(efs_ino_t ino, uint64_t gen, const struct efs_opid *id)
+{
+    assert(ino == 4097 && gen == 3 && !memcmp(id, &caller, sizeof(caller)));
+}
+static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                      struct efs_delegation_view *v)
+{
+    check_id(ino, gen, id);
+    ++views;
+    if (after_access) {
+        after_access = 0;
+        if (scenario == 1)
+            return EFS_ERR_NOT_PRIMARY;
+    }
+    *v = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=++revision};
+    return EFS_OK;
+}
+static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                       unsigned op, uint64_t expected, uint64_t detail)
+{
+    check_id(ino, gen, id);
+    assert(op == EFS_DELEG_ACCESS && expected == revision && !detail);
+    ++applies;
+    if (scenario == 0 || (scenario == 2 && applies == 1))
+        return EFS_ERR_NET;
+    after_access = 1;
+    return EFS_OK;
+}
+''' + delegation[delegation.index('static int election_in_progress('):
+                 delegation.index('static void *drain_callbacks(')] + r'''
+int main(void)
+{
+    struct efs_file_delegation f = {.ino=4097, .gen=3, .transition=PTHREAD_MUTEX_INITIALIZER};
+    efs_cv_init(&f.changed);
+    for (scenario = 0; scenario < 3; ++scenario) {
+        now = 100000;
+        views = applies = after_access = 0;
+        int rc = reconcile(&f, 1, 0);
+        if (scenario < 2) {
+            assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS);
+            assert(applies > 1 && views >= applies && !f.exclusive);
+        } else {
+            assert(rc == EFS_OK && applies == 2 && !f.exclusive);
+        }
+    }
+    pthread_mutex_destroy(&f.transition);
+    return 0;
+}
+'''
+
+
 with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     d = Path(d)
+    if not sys.argv[1:]:
+        passed(run(build(d, 'shared-access', ACCESS, ['-DEFS_WAIT_HOOKS'])), 'shared ACCESS budget')
     exe = build(d, 'stepped', STEPPED, ['-DEFS_WAIT_HOOKS'])
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
