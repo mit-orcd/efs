@@ -292,37 +292,44 @@ static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct ef
         efs_client_adopt_lookup(row, row);
         return 0;
     }
-    struct efs_metadata_barrier barrier = {0};
-    struct efs_inode directory = {0};
-    int status = efs_metadata_begin(&barrier, row, 1);
-    int result = fuse_stat_errno(status);
-    if (status == EFS_OK) {
-        status = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, row, &directory);
-        if (status == EFS_ERR_BUSY || status == EFS_ERR_NOT_PRIMARY)
-            status = EFS_ERR_NO_QUORUM;
-        result = fuse_stat_errno(status);
-        if (directory.ino) {
-            if (directory.ino != parent || !efs_mode_is_dir(directory.mode))
+    const struct efs_inode identified = *row;
+    for (int optimistic = 1; ; optimistic = 0) {
+        struct efs_metadata_barrier barrier = {.allow_shared_observation = optimistic};
+        struct efs_inode directory = {0};
+        int status = efs_metadata_begin(&barrier, &identified, 1);
+        int result = fuse_stat_errno(status);
+        if (status == EFS_OK) {
+            status = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, row, &directory);
+            if (status == EFS_ERR_BUSY || status == EFS_ERR_NOT_PRIMARY)
+                status = EFS_ERR_NO_QUORUM;
+            result = fuse_stat_errno(status);
+            if (directory.ino) {
+                if (directory.ino != parent || !efs_mode_is_dir(directory.mode))
+                    result = -ESTALE;
+                else {
+                    int access = check_dir_x(&directory);
+                    if (access)
+                        result = access;
+                }
+            } else if (!result)
+                result = -EIO;
+            if (!result && (row->ino != barrier.ino || row->generation != barrier.generation))
                 result = -ESTALE;
-            else {
-                int access = check_dir_x(&directory);
-                if (access)
-                    result = access;
-            }
-        } else if (!result)
-            result = -EIO;
-        if (!result && (row->ino != barrier.ino || row->generation != barrier.generation))
-            result = -ESTALE;
+        }
+        int end = barrier.observing_shared ? efs_metadata_end(&barrier) : EFS_OK;
+        if (barrier.observing_shared && end == EFS_ERR_STALE)
+            continue;
+        if (!result && end == EFS_OK) {
+            efs_client_lookup_note(row);
+            /* The sole owner can expose its own accepted EOF. Shared readers see
+             * exactly the row returned inside the barrier, even after a failed PUT. */
+            efs_client_adopt_lookup(row, barrier.local.file ? row : NULL);
+            efs_metadata_read_attrs(&barrier, row);
+        }
+        if (!barrier.observing_shared)
+            end = efs_metadata_end(&barrier);
+        return result ? result : fuse_stat_errno(end);
     }
-    if (!result) {
-        efs_client_lookup_note(row);
-        /* The sole owner can expose its own accepted EOF. Shared readers see
-         * exactly the row returned inside the barrier, even after a failed PUT. */
-        efs_client_adopt_lookup(row, barrier.local.file ? row : NULL);
-        efs_metadata_read_attrs(&barrier, row);
-    }
-    int end = efs_metadata_end(&barrier);
-    return result ? result : fuse_stat_errno(end);
 }
 
 int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,

@@ -22,6 +22,8 @@ struct efs_metadata_barrier {
     struct efs_opid id;
     struct barrier_cleanup *cleanup;
     struct efs_delegation_use local;
+    int allow_shared_observation, observing_shared;
+    uint64_t shared_revision;
     int has_quota_attrs;
     uint64_t quota_size, quota_mtime;
     uint32_t quota_nsec;

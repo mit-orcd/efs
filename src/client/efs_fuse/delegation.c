@@ -648,6 +648,15 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         if (efs_dcache_trace_on() && last != v.revision)
             fprintf(stderr, "delegation metadata ino=%llu rev=%llu phase=%d barrier=%d owner=%d\n",
                     (unsigned long long)b->ino, (unsigned long long)v.revision, v.phase, v.barrier, v.owner);
+        /* A read bracketed by the same persistent shared revision has
+         * no overlapping cache grant. Validate after the metadata RPC.
+         * Mutations always hold a barrier through their commit. */
+        if (reading && b->allow_shared_observation && !b->cleanup->issued &&
+            v.phase == EFS_DELEG_SHARED) {
+            b->shared_revision = v.revision;
+            b->observing_shared = 1;
+            break;
+        }
         if (v.barrier && v.phase == EFS_DELEG_PAUSED)
             break;
         if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
@@ -711,6 +720,15 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
     if (!c)
         return EFS_OK;
     b->cleanup = NULL;
+    if (b->observing_shared) {
+        struct efs_delegation_view v;
+        free(c);
+        int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+        if (rc != EFS_OK)
+            return rc;
+        return v.phase == EFS_DELEG_SHARED && v.revision == b->shared_revision ?
+            EFS_OK : EFS_ERR_STALE;
+    }
     int rc = c->issued ? cancel_barrier(c) : EFS_OK;
     if (rc == EFS_OK)
         free(c);
