@@ -16,6 +16,9 @@ struct efs_inode{unsigned content_epoch,mode,uid,gid;};
 struct efs_msg_inode_getattr{uint64_t export_id,ino;};
 struct efs_msg_inode_reply{int status;struct efs_inode inode;};
 #define EFS_OK 0
+#define EFS_ERR_BUSY 5
+#define EFS_ERR_NOT_PRIMARY 6
+#define EFS_ERR_NO_QUORUM 7
 #define EFS_INODE_RPC_OK 0
 #define EFS_MSG_INODE_GETATTR 1
 #define EFS_MSG_INODE_GETATTR_REPLY 2
@@ -43,10 +46,11 @@ int main(void){
  return 0;
 }
 '''
+exh=re.search(r'^static int getattr_exhausted\([^;]+?\)\n\{.*?\n\}\n',s,re.M|re.S).group(0).replace('static int','static __attribute__((unused)) int')
 normal=fn('efs_client_rpc_getattr');dac=fn('efs_client_rpc_getattr_permissions')
 def run(dac):
  with tempfile.TemporaryDirectory(prefix='efs-permission-question-') as d:
-  p=pathlib.Path(d)/'a.c';p.write_text(pre+normal+dac+main)
+  p=pathlib.Path(d)/'a.c';p.write_text(pre+exh+normal+dac+main)
   c=subprocess.run([os.environ.get('CC','cc')]+cflags()+['-O1','-g','-Wall','-Wextra','-Werror',str(p),'-o',d+'/a'],capture_output=True,text=True)
   assert c.returncode==0,c.stderr
   return subprocess.run(wrap()+[d+'/a'],stderr=subprocess.DEVNULL,timeout=10).returncode

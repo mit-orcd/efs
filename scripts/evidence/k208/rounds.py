@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""K208 rate: how often does fsync() fail, and after how long, beside another mount's shrinks on a healthy cluster?
+
+Run from the root of a built tree: python3 scripts/evidence/k208/rounds.py ROUNDS [CELLS]   (CELLS default "burst,storm")
+Three members on loopback, TCP, no fault hook. Mount A: a 1 GiB file, pwrite() of 1 MiB at one of 8 places, fsync().
+Mount B ftruncate()s 4 KiB off the far end of that file, cutting none of A's bytes.
+  burst  one round = B shrinks 30 times, 0.2 s apart (K208_GAP_S), while A writes and fsyncs 1 MiB blocks until B is done.
+  storm  one round = B shrinks back to back for K208_STORM_S seconds (default 30), while A writes and fsyncs.
+Every call is timed and its errno kept. Prints one line per round ("round N cell: calls, longest fsync, errors") and a total
+("TOTAL cell: rounds, fsync calls, EIO count, longest, errno counts"). A call that fails does not end the run.
+"""
+import collections, errno, hashlib, os, shutil, sys, tempfile, threading, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path.cwd() / 'tests'))
+from k33_daemons import Cluster, Mount, fuse_ok  # noqa: E402
+
+ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+CELLS = (sys.argv[2] if len(sys.argv) > 2 else 'burst,storm').split(',')
+GAP_S = float(os.environ.get('K208_GAP_S', 0.2))
+STORM_S = float(os.environ.get('K208_STORM_S', 30))
+STORM_ROUNDS = int(os.environ.get('K208_STORM_ROUNDS', 10))  # a storm cuts thousands of 4 KiB: 100 rounds would outrun the 1 GiB file
+MIB, TOP, CUT, SHRINKS, SPOTS = 1 << 20, 1 << 30, 4096, 30, 8
+if not fuse_ok():
+    sys.exit('NOTRUN: no /dev/fuse, fusermount3 or efs-fuse')
+
+
+def main(c):
+    A, B, C = Mount(c, 1, 'a', env=dict(c.env, EFS_REPORT_DBG='1')), Mount(c, 2, 'b'), Mount(c, 3, 'c')
+    last = {}  # k: (offset, data) of the pwrite() whose fsync() failed
+    (A.path / 'f').touch()
+    fd, cut = os.open(A.path / 'f', os.O_WRONLY), os.open(B.path / 'f', os.O_WRONLY)
+    os.ftruncate(fd, TOP)
+    state = {'size': TOP, 'k': 0}
+    total = {x: {'fsync': 0, 'pwrite': 0, 'shrink': 0, 'longest': 0.0, 'err': collections.Counter(), 'slow': []} for x in CELLS}
+
+    def shrink(t):
+        state['size'] -= CUT
+        try:
+            os.ftruncate(cut, state['size'])
+            t['shrink'] += 1
+        except OSError as e:
+            t['err'][('ftruncate', errno.errorcode[e.errno])] += 1
+
+    def put(t):
+        k = state['k'] = state['k'] + 1
+        data = hashlib.shake_256(b'k208r-%d' % k).digest(MIB)
+        s = time.monotonic()
+        try:
+            os.pwrite(fd, data, k % SPOTS * MIB)
+            t['pwrite'] += 1
+        except OSError as e:
+            t['err'][('pwrite', errno.errorcode[e.errno])] += 1
+            return 0
+        s = time.monotonic()
+        try:
+            os.fsync(fd)
+        except OSError as e:
+            t['err'][('fsync', errno.errorcode[e.errno])] += 1
+            last['bad'] = (k % SPOTS * MIB, data)
+            t['slow'].append(('EIO', time.monotonic() - s))
+        t['fsync'] += 1
+        d = time.monotonic() - s
+        t['longest'] = max(t['longest'], d)
+        if d >= 2:
+            t['slow'].append(('ok', d))
+        return d
+
+    for cell in CELLS:
+        t = total[cell]
+        rounds = STORM_ROUNDS if cell == 'storm' else ROUNDS
+        for r in range(1, rounds + 1):
+            stop, made = threading.Event(), [0]
+
+            def shrinker():
+                end = time.monotonic() + STORM_S
+                while not stop.is_set():
+                    if cell == 'storm':
+                        if time.monotonic() >= end:
+                            break
+                    elif made[0] >= SHRINKS or stop.wait(GAP_S):
+                        break
+                    shrink(t)
+                    made[0] += 1
+            n0, e0, l0 = t['fsync'], sum(t['err'].values()), 0.0
+            th = threading.Thread(target=shrinker)
+            th.start()
+            try:
+                while th.is_alive():
+                    l0 = max(l0, put(t))
+            finally:
+                stop.set()
+                th.join()
+            if 'bad' in last:  # POSIX view after the EIO: the next fsync(), a third mount's read(), close()
+                off, data = last.pop('bad')
+                s = time.monotonic()
+                if os.environ.get('K208_NORETRY'):  # no second fsync(): close() first, then the third mount reads
+                    nxt = 'no second fsync()'
+                else:
+                    try:
+                        os.fsync(fd)
+                        nxt = f'next fsync() 0 after {time.monotonic() - s:.2f} s'
+                    except OSError as e:
+                        nxt = f'next fsync() {errno.errorcode[e.errno]} after {time.monotonic() - s:.2f} s'
+                try:
+                    os.close(fd)
+                    cl = 'close() 0'
+                except OSError as e:
+                    cl = f'close() {errno.errorcode[e.errno]}'
+                r3 = os.open(C.path / 'f', os.O_RDONLY)
+                got = os.pread(r3, MIB, off)
+                os.close(r3)
+                same = sum(a == b for a, b in zip(got, data))
+                fd = os.open(A.path / 'f', os.O_WRONLY)
+                print(f'  after EIO at {off}: {nxt}; third mount read {len(got)} bytes, {same} equal to the pwrite(); {cl}', flush=True)
+            print(f'round {r} {cell}: {t["fsync"] - n0} fsync, longest {l0:.3f} s, {made[0]} shrinks, '
+                  f'errors {sum(t["err"].values()) - e0}', flush=True)
+    for cell in CELLS:
+        t = total[cell]
+        print(f'TOTAL {cell}: rounds {STORM_ROUNDS if cell == "storm" else ROUNDS}, fsync {t["fsync"]}, pwrite {t["pwrite"]}, shrinks {t["shrink"]}, longest fsync '
+              f'{t["longest"]:.3f} s, errors {dict(t["err"])}, fsync of 2 s or more {[(a, round(b, 2)) for a, b in t["slow"]][:20]}', flush=True)
+    for f in (fd, cut):
+        try:
+            os.close(f)
+        except OSError as e:
+            print(f'close(): {e.strerror}')
+
+
+work = Path(tempfile.mkdtemp(prefix='efs-k208r-', dir=os.environ.get('TMPDIR')))
+env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
+env['EFS_TRANSPORT'] = 'tcp'
+c = Cluster(work, 'k208r', [1, 2, 3], env)
+try:
+    for i in (1, 2, 3):
+        c.start(i, join=None if i == 1 else 1)
+    c.wait_members([1, 2, 3], 3)
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: formed: 3 members')
+    main(c)
+finally:
+    c.stop_all()
+    print(f'logs in {work}', flush=True)

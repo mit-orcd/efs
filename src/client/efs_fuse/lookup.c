@@ -343,6 +343,8 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
      * child; this is request-local evidence, never a staging/TTL shortcut. */
     memset(&prow,0,sizeof(prow));
     int lookup_rc=efs_client_rpc_lookup_parent(g_client.export_id,(efs_ino_t)parent,name,&row,&prow);
+    /* K204: the retry budget ran out with no answer: stat() and open() have no EBUSY for it, EIO. */
+    if(lookup_rc==EFS_ERR_BUSY||lookup_rc==EFS_ERR_NOT_PRIMARY)lookup_rc=EFS_ERR_NO_QUORUM;
     if(!prow.ino)return fuse_stat_errno_create(lookup_rc==EFS_OK?EFS_ERR_PROTO:lookup_rc,"lookup-no-parent-row",(efs_ino_t)parent,name);
     if(prow.ino!=(efs_ino_t)parent)return fuse_stat_errno_create(EFS_ERR_PROTO,"lookup-wrong-parent-row",(efs_ino_t)parent,name);
     if (!efs_mode_is_dir(prow.mode))

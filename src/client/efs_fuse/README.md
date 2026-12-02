@@ -32,10 +32,10 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 | The `ll_*_run` operation bodies (xattr, opendir, read/readdir dispatch) | `ll_run.c` | `ll_run.h` | — | `.ll_run` (5) |
 | `efs_fuse_destroy`, the mutation-gated `ll_*` wrappers, the operation table, option parsing, startup, `main` | `main.c` | — | `g_mountpoint` and the stop-control state (`static`) | `.main` (12) |
 
-Six catalogue rows span files and keep the bare `client/efs_fuse` tag
+Seven catalogue rows span files and keep the bare `client/efs_fuse` tag
 (`opendir_authority_errno`, `fallocate_errno`, `inode_lock_stripes`,
-`create_admission_wait`, `command_policy_mount`, the stop-control standalone
-compile).
+`create_admission_wait`, `command_policy_mount`, `k204_lookup_eio`, the
+stop-control standalone compile).
 
 ## Contract
 
@@ -86,7 +86,7 @@ compile).
 
 ## Tests
 
-- `python3 scripts/tests_for.py client/efs_fuse` lists all 106 rows; the dotted
+- `python3 scripts/tests_for.py client/efs_fuse` lists all 107 rows; the dotted
   forms above select one file's rows (add `--run` after `make all`).
 - Contract → case maps (Task EU): one row per operation or invariant the
   owner's header states, the case that proves it and the command that runs

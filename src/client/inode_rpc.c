@@ -1714,6 +1714,14 @@ int efs_client_victim_lookup(efs_ino_t parent, const char *name, struct efs_vict
     return EFS_OK;
 }
 
+/* K204: an attribute read whose retry budget ran out is not "busy": stat(), fstat(), open() and ftruncate() have no EBUSY for it
+ * in POSIX, the caller's errno is EIO (NO_QUORUM maps to it). The name lookup keeps BUSY here: unlink(), rmdir() and rename() list
+ * EBUSY (K126: the victim kept moving), and only the FUSE lookup op maps it. */
+static int getattr_exhausted(int rc)
+{
+    return rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY ? EFS_ERR_NO_QUORUM : rc;
+}
+
 int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
     const char *name, struct efs_inode *out, struct efs_inode *parent_out)
 {
@@ -2062,7 +2070,7 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
     int rc = rpc_send_recv_owner(ino, EFS_MSG_INODE_GETATTR, &req, sizeof(req),
                                  EFS_MSG_INODE_GETATTR_REPLY, &r, sizeof(r));
     if (rc != EFS_OK)
-        return rc;
+        return getattr_exhausted(rc);
     if (r.status != EFS_INODE_RPC_OK)
         return rpc_status_to_efs(r.status);
     rpc_learn_leader(&r);
@@ -2087,7 +2095,7 @@ int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
     int rc = rpc_send_recv_owner(ino, EFS_MSG_INODE_GETATTR, &req, sizeof(req),
                                  EFS_MSG_INODE_GETATTR_REPLY, &r, sizeof(r));
     if (rc != EFS_OK)
-        return rc;
+        return getattr_exhausted(rc);
     if (r.status != EFS_INODE_RPC_OK)
         return rpc_status_to_efs(r.status);
     rpc_learn_leader(&r);
