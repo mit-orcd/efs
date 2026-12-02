@@ -199,6 +199,79 @@ int main(void)
         gone(&ex, drop);
     }
 
+    /* K231: a reply with parent 0 and no name (SETATTR, truncate, a directory's attributes, a link count) keeps the
+     * binding the row has; it never writes one back. One case per shape of reply, then the rows that must stay
+     * unbound, the alias rows of a hard link, and a reply that does name a new binding. */
+    {
+        efs_ino_t b = H + 40;
+        struct efs_inode r;
+        file(&ex, b, "rb");
+        assert(efs_export_get_inode(&ex, b, &r) == EFS_OK);
+        for (int shape = 0; shape < 5; shape++) {
+            struct efs_inode rep = r;
+            rep.parent = 0;
+            rep.name[0] = 0;
+            if (shape == 0) rep.size = 4096;                 /* truncate / size-only SETATTR */
+            if (shape == 1) { rep.mtime += 5; rep.ctime += 5; } /* utimens-shaped */
+            if (shape == 2) rep.nlink = 3;                   /* link count */
+            if (shape == 3) rep.mode |= S_ISUID;             /* the K220 set-ID line */
+            if (shape == 4) rep.content_epoch += 1;          /* fallocate-shaped: a new content epoch */
+            assert(efs_export_upsert_inode(&ex, &rep) == EFS_OK);
+            struct efs_inode got;
+            if (efs_export_lookup(&ex, TROOT, "rb", &got) != EFS_OK || got.ino != b || got.parent != TROOT) {
+                fprintf(stderr, "K231 reply shape %d unbound the row\n", shape);
+                assert(0);
+            }
+            assert(efs_export_get_inode(&ex, b, &r) == EFS_OK && r.parent == TROOT && !strcmp(r.name, "rb"));
+        }
+        assert(r.size == 4096 && r.nlink == 3 && (r.mode & S_ISUID));
+        /* a directory's attributes */
+        assert(efs_export_create_with_ino(&ex, H + 41, TROOT, S_IFDIR | 0755, 0, 0, "rd") == H + 41);
+        struct efs_inode d;
+        assert(efs_export_get_inode(&ex, H + 41, &d) == EFS_OK);
+        d.parent = 0; d.name[0] = 0; d.mtime += 9;
+        assert(efs_export_upsert_inode(&ex, &d) == EFS_OK);
+        assert(efs_export_lookup(&ex, TROOT, "rd", &m) == EFS_OK && m.ino == H + 41 && m.mtime == d.mtime);
+        /* an unbound row (a ghost) stays unbound: nothing is written back */
+        file(&ex, H + 42, "rg");
+        assert(efs_export_unlink_name_ex(&ex, TROOT, "rg", 1) == EFS_OK);
+        assert(efs_export_get_inode(&ex, H + 42, &g) == EFS_OK && g.parent == 0);
+        g.size = 123;
+        assert(efs_export_upsert_inode(&ex, &g) == EFS_OK);
+        gone(&ex, "rg");
+        assert(efs_export_get_inode(&ex, H + 42, &g) == EFS_OK && g.parent == 0 && g.size == 123);
+        /* hard link: the reply is applied to the row of the ino; both names keep their binding and show the size */
+        file(&ex, H + 43, "ra");
+        assert(efs_export_link(&ex, H + 43, TROOT, "rb2") == EFS_OK);
+        assert(efs_export_get_inode(&ex, H + 43, &r) == EFS_OK);
+        r.parent = 0; r.name[0] = 0; r.size = 777;
+        assert(efs_export_upsert_inode(&ex, &r) == EFS_OK);
+        assert(efs_export_lookup(&ex, TROOT, "ra", &m) == EFS_OK && m.ino == H + 43 && m.size == 777);
+        assert(efs_export_lookup(&ex, TROOT, "rb2", &m) == EFS_OK && m.ino == H + 43 && m.size == 777);
+        /* the other name goes: the survivor keeps the size and resolves */
+        assert(efs_export_unlink_name_ex(&ex, TROOT, "ra", 0) == EFS_OK);
+        assert(efs_export_lookup(&ex, TROOT, "rb2", &m) == EFS_OK && m.ino == H + 43 && m.size == 777);
+        /* parent-0 upserts never allocate a child vector (idx_put rejects key 0, so each call would leak one) */
+        {
+            uint64_t vecs = ex.child_vec_count;
+            struct efs_inode nu = r;
+            nu.ino = H + 44; nu.parent = 0; nu.name[0] = 0;
+            assert(efs_export_upsert_inode(&ex, &nu) == EFS_OK);
+            nu.size += 1;
+            assert(efs_export_upsert_inode(&ex, &nu) == EFS_OK);
+            d.parent = 0; d.name[0] = 0; d.mtime += 1;
+            assert(efs_export_upsert_inode(&ex, &d) == EFS_OK);
+            assert(ex.child_vec_count == vecs);
+        }
+        /* a reply that names a binding still moves the row (a rename between the base fetch and the reply) */
+        assert(efs_export_get_inode(&ex, b, &r) == EFS_OK);
+        r.parent = TROOT;
+        snprintf(r.name, sizeof(r.name), "rb-moved");
+        assert(efs_export_upsert_inode(&ex, &r) == EFS_OK);
+        gone(&ex, "rb");
+        assert(efs_export_lookup(&ex, TROOT, "rb-moved", &m) == EFS_OK && m.ino == b);
+    }
+
     efs_export_free(&ex);
     puts("test_hardlink_alias: ok");
     return 0;
