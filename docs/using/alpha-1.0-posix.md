@@ -114,7 +114,7 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
   on one mount are seen on the other without a remount; races on `O_EXCL`,
   rename, unlink and hard links end with one winner and consistent state;
   overlapping and extending writes from both sides give the bytes POSIX
-  requires (all 72 `peer_*` cases; 68 in the dated runs). Known exception: `rename()` onto a name that another client is unlinking at that moment can fail with `ENOENT` and leave the source in place (K221).
+  requires (all 72 `peer_*` cases; 68 in the dated runs). Known exception: `rename()` onto a name that another client is unlinking at that moment can fail with `ENOENT` and leave the source in place (K221). Open defect, not a limit (K236, D74): the suite closes the file after every step; while a descriptor stays open, a `write()` is not seen by the other mount until `fsync()`, `close()` or memory pressure, and an unsynced `write()` can be stored over the other mount's later write. To be fixed before alpha.
 - **Durability across an orderly remount:** closed files with or without
   `fsync`, multi-chunk and sparse files, truncates, renames, unlinks, hard
   links, symlinks, modes, setgid inheritance, sizes and `mtime` (all 27
@@ -147,6 +147,7 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
 | P18 | K134 (open): a writer beside a continuous `utimensat` loop on its file | The writer runs at 0.00 to 0.35 of its alone rate; no error, no loss | `tests/test_k128_writer_stall.py` (not wired, run by hand) | Open; the user decides: a known limit for alpha or a larger change |
 | P19 | K158 (open, not reproduced): `link()` of a symlink followed the target once | One failure in nine runs of `qualify_ao_readdir.py --posix`, then none in 15 runs and about 19,200 loop executions | the `link_of_symlink` case of the core suite | Open until a second sighting; the suite case does not yet print inode and mode |
 | P20 | K150 (open): per-session receipt rows are never collected until the session is fenced | Not visible to applications; about 160 KB per never-fenced session typically, 8.3 MB worst case; a clean unmount or an operator fence collects them | `./tests/test_session test_k150_window_growth` (apply level) | Open; the user decides: publish as a limit or build the ack floor |
+| P21 | K236 (open, blocks alpha): order and visibility of `write()` between two mounts | With a file open on two mounts, a `write()` is not seen by the other mount until `fsync()`, `close()` or memory pressure (100 s measured), and an unsynced `pwrite()` is stored over the other mount's later, `fsync()`ed write to the same chunk (20 of 20 runs); every call returns 0 | `scripts/evidence/k225/older_range.py` (branch, by hand); no suite case | Open defect: the user decided strict POSIX order (D74); fixed before alpha, not a limit |
 
 These requirements are **not waived as alpha limitations**: no unexplained
 loss of acknowledged bytes or directory names, and no EIO from ordinary

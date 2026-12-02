@@ -359,8 +359,9 @@ Historical October 22 legend (retained):
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | OPEN | no | [K233](k/K233.md) |
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | OPEN | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | OPEN | yes | [K235](k/K235.md) |
+| K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 101 VERIFY / 5 CLOSED / 6 DECIDED / 23 OPEN (235 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 101 VERIFY / 5 CLOSED / 6 DECIDED / 24 OPEN (236 rows).
 <!-- K-REGISTER:END -->
 
 
