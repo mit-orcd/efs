@@ -251,6 +251,7 @@ struct host_group {
     uint8_t group;
     uint8_t hosted;
     uint8_t accept_handed; /* K106: member id + 1 this group's leadership was handed to while the listener could not accept */
+    uint64_t accept_handed_ns; /* K106: when */
     uint8_t accept_stayed; /* K106: leader, starved, and no voter could take over (said once, when the flag clears) */
     uint32_t accept_bad;   /* K106: voters that did not take over a hand-over this rise */
     uint32_t voters;
@@ -9392,8 +9393,12 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
         if (starved) {
             if (efs_raft_role(g->r) != EFS_RAFT_LEADER) {
                 g->accept_stayed = 0; /* it does not lead: nothing to report as stayed */
-                if (g->accept_handed && efs_raft_leader(g->r) == g->accept_handed - 1)
-                    g->accept_handed = 0; /* that member took over */
+                /* A hand-over that works elects the target within a round trip; a refused one is followed by a timer
+                 * election, so only a target seen leading within two heartbeat intervals (the liveness bound the
+                 * transfer itself uses) took over. Later changes of leader are not this member's doing. */
+                if (g->accept_handed && efs_raft_leader(g->r) == g->accept_handed - 1 &&
+                    now_ns() - g->accept_handed_ns <= 2ull * HOST_HB_TICKS * HOST_TICK_US * 1000ull)
+                    g->accept_handed = 0;
                 continue;
             }
             if (g->accept_handed) { /* handed over, and leading again: that member did not take over */
@@ -9412,6 +9417,7 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
                 efs_telemetry_log(0, "raft-host: group=%u accept-starved: leadership handed to member %d%s\n",
                         g->group, id + 1, rc == EFS_OK ? "" : " (send failed after stepping down)");
                 g->accept_handed = (uint8_t)(id + 1);
+                g->accept_handed_ns = now_ns();
                 g->accept_stayed = 0;
                 moved = 1;
                 host_publish_group(h, g->group);
