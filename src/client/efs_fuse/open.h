@@ -132,6 +132,20 @@ struct efs_pending_create {
 
 /* K226: one more visit the retry worker's pass makes (plock_init.c's owed releases); EFS_OK, or BUSY while owed. */
 void efs_open_set_retry_hook(int (*hook)(void));
+/* K228: a blocking record-lock request (F_SETLKW) that a signal may end. The thread serving it sets `in` as its own
+ * (efs_open_intr_set); efs_open_lock_call publishes the request's identity there while it waits at a member. Any thread
+ * may fire it: the member is asked to cancel that request, which answers the blocked SUBMIT with AGAIN (or with the
+ * grant, if that came first). A fire before the request is published makes the request end without being sent. */
+struct efs_open_intr {
+    pthread_mutex_t mu;
+    int have, fired;
+    struct efs_client_wait_request snap;
+};
+void efs_open_intr_init(struct efs_open_intr *in);
+void efs_open_intr_set(struct efs_open_intr *in); /* this thread's; NULL ends it */
+void efs_open_intr_fire(struct efs_open_intr *in);
+int efs_open_intr_fired(struct efs_open_intr *in);
+
 pthread_mutex_t *open_edge_mu(efs_ino_t ino);
 int efs_close_note(efs_ino_t ino, int *leased);
 int efs_open_release_pending(efs_ino_t ino);

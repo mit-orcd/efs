@@ -1694,6 +1694,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k21_flock_admission.py
 	python3 tests/test_k226_lock_release_mounted.py
 	python3 tests/test_k226_owed_release_mounted.py
+	python3 tests/test_k228_setlkw_open.py
+	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

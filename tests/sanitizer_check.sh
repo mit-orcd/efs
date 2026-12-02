@@ -372,6 +372,8 @@ append_transaction|tests/test_append_transaction
 sim|tests/test_sim
 txn|tests/test_txn
 session|tests/test_session
+# K227: lock_cut/lock_grant keep fixed-size stack arrays sized from counts (ASan and UBSan).
+lock|tests/test_lock
 # Daemons: the removed-settings refusal (A6), K36 recovery scan pages, the
 # K37 segment audit and rebuild, and the D4 load (efsd and efs-fuse; LSan
 # at their clean exits).
