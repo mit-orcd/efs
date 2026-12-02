@@ -24,7 +24,7 @@ campaigns on its own timer.
                  path (EMFILE from accept), both groups hand over, the limit restored: it clears and leads again.
 In the starved scenarios a mount writes and fsyncs throughout (it holds its connections, so it needs no new one): no error, and
 every call started after the last hand-over returns within BOUND s (the calls in flight while leadership moved are
-reported: they wait for the next election, longer when the new leader needs a connection) where a healthy member can be dialed (one_healthy, six); with every voter starved no call needing
+reported: they wait for the next election, longer when the new leader needs a connection) in one_healthy (in six they are reported only: the stripes also live on the starved members and wait for their hellos); with every voter starved no call needing
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
 test_k106_accept_starved.py [scenario...] (no argument runs all but `six`, which is its own command). make test-long. Linux, cc for the shim."""
 import os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
@@ -242,7 +242,7 @@ try:
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
-            if wr:
+            if wr and s == 'one_healthy':  # in `six` the stripes also live on the starved members: calls are reported, not asserted
                 assert nerr == 0, f'{nerr} of {nops} calls failed during the starved window: (start s, duration s, errno) {wr.errs}'
                 assert longest <= BOUND * k.SLOW, f'a call started after the last hand-over took {longest:.1f} s (bound {BOUND} s)'
             wait(lambda: len(leaders_of((1, 4) if len(IDS) > 3 else (2,))) == 2, 'a leader for both groups after the flags cleared')

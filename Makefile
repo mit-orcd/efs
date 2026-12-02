@@ -1756,6 +1756,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py
+	python3 tests/test_k106_accept_starved.py six
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_stop_progress.py
