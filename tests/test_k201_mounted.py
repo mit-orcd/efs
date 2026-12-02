@@ -212,7 +212,8 @@ def observe_held(w, peer, name, ino, release):
     """Check what reached storage while a real peer waits for the held write."""
     observer.stdin.write(f'{ino}\n')
     observer.stdin.flush()
-    assert observer.stdout.readline() == 'read complete\n', (name, 'committed observation failed')
+    reply = observer.stdout.readline()
+    assert reply == 'read complete\n', (name, 'committed observation failed', reply, observer.poll())
     stored = image.read_bytes()
     mark = len(peer.text())
     with ThreadPoolExecutor(1) as pool:
@@ -247,6 +248,9 @@ try:
     if set(CASES) & {'new', 'overwrite', 'hole', 'rewrite'}:
         observer = subprocess.Popen([k33_daemons.root / 'tests/live/k201_committed_read', c.ep(1), image],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+        ready = observer.stdout.readline()
+        assert ready == 'observer ready\n', ('observer start', ready, observer.poll())
+        print(f'committed observer ready pid={observer.pid}', flush=True)
     new = payload('new', SIZE)
 
     if 'new' in CASES:
