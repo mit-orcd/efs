@@ -37,7 +37,7 @@ def commit(helper, c):
 
 def settle(helper, c, idle_per_s, deadline=12.0):
     """Poll the commit index until two successive 1 s windows grow by no more than the idle rate allows (the
-    waiters' fences are done); gives up at the deadline (well inside the 25.6 s a write waits), and the measurement that follows then fails."""
+    waiters' fences are done); gives up at the deadline (well inside the 30 s a write waits), and the measurement that follows then fails."""
     limit = int(idle_per_s) + 3
     last = commit(helper, c); quiet = 0; end = time.time() + deadline
     while time.time() < end:

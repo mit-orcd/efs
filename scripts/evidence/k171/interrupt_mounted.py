@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K171 step 2: SIGKILL a process blocked in write() or fsync() on a mount whose cluster cannot answer.
 
-    python3 interrupt_mounted.py <built tree> <down|silent|slow>[-usr1]|signal <op> [<op> ...]   op: osync fsync append
+    python3 interrupt_mounted.py <built tree> <down|silent|slow>[-usr1]|signal <op> [<op> ...]   op: osync fsync append setid
 
 Three loopback daemons and one efs-fuse mount (the tree's tests/k33_daemons.py; TCP). For each op a writer
 process makes the call on its own thread after the cluster stopped answering: `down` SIGKILLs members 2 and 3
@@ -9,9 +9,13 @@ process makes the call on its own thread after the cluster stopped answering: `d
 member answer a fragment PUT only after 20 s (EFS_FAULT_DEST_FILE). 2 s later the writer gets SIGKILL. Printed,
 from that signal: `call_ended`, when the writing thread left the kernel's wait for the reply (its memory is
 released, seen as VmSize gone from its status file), and `reaped`, which also holds the exit's close().
+`setid` is a write() by a non-root user to a file with the set-user-ID bit: the mount reads the file's attributes
+before it takes a byte (run it as a non-root user, else nothing is read).
 With `-usr1` the thread in the call first gets a handled SIGUSR1, 1 s after the call began (its request is
-interrupted then, once, and not again); the SIGKILL follows at 2 s. Asserted for these: the call has ended 30 s
-and the process is reaped 60 s after the SIGKILL (each of the two calls ends by its own 30 s cap).
+interrupted then, once, and not again); the SIGKILL follows at 2 s. Asserted for these on a cluster that cannot
+answer (`down`, `silent`): the call has ended 30 s and the process is reaped 60 s after the SIGKILL (each of the two
+calls ends B without progress). With `slow` nothing is asserted but the 220 s limit of every case: the exit's close()
+has no total (step 3) and runs while uploads progress.
 `signal` instead sends SIGUSR1 (handled) at 1 s to a thread in the call, resumes the members at 5 s and wants
 the call to succeed. After each case the members are brought back, a new file is written, synced and read, and then
 another process opens the writer's own file, writes more (appends, for `append`), calls fsync() and reads: what the
@@ -33,17 +37,20 @@ import time
 from pathlib import Path
 
 LEN = 1 << 20
-LIMIT_S = 100
+LIMIT_S = 220
 TRIES = 5
 WHY = ('peers live', 'durable; need', 'sync-fail', 'sync-error', 'flush-meta', 'I/O error', 'report-resolve',
        'dcache-flush-fail')
 # What the writer writes before the cluster stops answering, in calls that return.
-FIRST = {'osync': b'', 'fsync': bytes(range(251)) * (4 * LEN // 251), 'append': b'first'}
+FIRST = {'osync': b'', 'fsync': bytes(range(251)) * (4 * LEN // 251), 'append': b'first', 'setid': b''}
 
 
 def writer(path, op):
-    flags = os.O_WRONLY | os.O_CREAT | {'osync': os.O_SYNC, 'fsync': 0, 'append': os.O_APPEND}[op]
+    flags = os.O_WRONLY | os.O_CREAT | {'osync': os.O_SYNC, 'fsync': 0, 'append': os.O_APPEND, 'setid': 0}[op]
     fd = os.open(path, flags, 0o644)
+    if op == 'setid':
+        assert os.getuid() != 0, 'setid needs a non-root user'
+        os.fchmod(fd, 0o4755)
     if FIRST[op]:
         assert os.write(fd, FIRST[op]) == len(FIRST[op])
     signal.signal(signal.SIGUSR1, lambda *_: None)
@@ -167,7 +174,7 @@ def main():
                 ended = reaped if ended is None else ended
                 print(f'{mode}{"-usr1" if handled else ""} {op}: call_ended={ended:.2f} reaped={reaped:.2f} '
                       f'exit {p.returncode} said {p.stdout.read().strip()!r}', flush=True)
-                assert not handled or ended <= 30 and reaped <= 60, 'not reaped in the stated time'
+                assert not handled or mode == 'slow' or ended <= 30 and reaped <= 60, 'not reaped in the stated time'
                 resume()
                 # What the mount said about the call, until it was reaped.
                 for line in [x for x in said.splitlines() if 'retry-stop' in x or 'write-admission-fail' in x][:8]:

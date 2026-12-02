@@ -242,8 +242,8 @@ static int lock_complete(struct efs_kv *kv,const struct efs_lock_req *r,int wait
                      &r->request,&reply,value,&vn);
     if(rc==EFS_ERR_NOMEM)return EFS_ERR_BUSY;
     if(rc!=EFS_OK)return rc;
-    if(count>SCAN_MAX+1)return EFS_ERR_OVERFLOW;
-    struct efs_kv_item items[SCAN_MAX+2];
+    if(count>SCAN_MAX+3)return EFS_ERR_OVERFLOW;
+    struct efs_kv_item items[SCAN_MAX+4];
     if(count)memcpy(items,effect,count*sizeof(*effect));
     items[count]=(struct efs_kv_item){EFS_KV_PUT,key,kn,value,vn};
     rc=efs_kv_batch(kv,items,count+1);
@@ -263,13 +263,66 @@ int efs_lock_refuse(struct efs_kv *kv,const struct efs_lock_req *r)
     return lock_refuse(kv,r,0);
 }
 
+/* K227: the records of one owner never overlap. A request replaces the owner's records over its own range: the parts
+ * of an old record outside the range stay (as records of the old type), same-type records it overlaps are united
+ * with it. Piece builder: one PUT of [s, e) of `type`. */
+struct lock_piece {
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint8_t type;
+};
+static int lock_put(struct efs_kv_item *it, struct lock_piece *p, const struct efs_lock_req *req,
+                    uint64_t s, uint64_t e, uint8_t type)
+{
+    uint32_t klen = 0;
+    int rc = efs_kv_key_lock(efs_kv_inode_shard(req->ino), req->ino, req->generation, req->domain, s, e,
+                             req->owner.kind, req->owner.id, req->owner.uuid, req->owner.epoch, p->key, &klen);
+    if (rc != EFS_OK)
+        return rc;
+    p->type = type;
+    *it = (struct efs_kv_item){EFS_KV_PUT, p->key, klen, &p->type, 1};
+    return EFS_OK;
+}
+
+/* The owner's records that overlap [req->start, req->end) go; the parts outside it come back as PUTs. `ns`/`ne`
+ * (grant only) is the range of the one PUT that follows, so a record with exactly that key is not deleted. Returns
+ * the number of items in `it`, or -1 when they do not fit. */
+static int lock_cut(const struct scan_acc *a, const struct efs_lock_req *req, struct efs_kv_item *it, int room,
+                    struct lock_piece *pieces, uint64_t ns, uint64_t ne, int keep_exact)
+{
+    int n = 0, np = 0;
+
+    for (int i = 0; i < a->n; i++) {
+        const struct efs_lock_req *r = &a->recs[i];
+        if (!owner_eq(&req->owner, &r->owner) || !overlap(req->start, req->end, r->start, r->end))
+            continue;
+        if (n >= room)
+            return -1;
+        if (!(keep_exact && r->start == ns && r->end == ne))
+            it[n++] = (struct efs_kv_item){EFS_KV_DEL, a->keys[i], a->klen[i], NULL, 0};
+        if (r->type == req->type && keep_exact)
+            continue; /* united with the request */
+        if (r->start < req->start) {
+            if (n >= room || lock_put(&it[n], &pieces[np], req, r->start, req->start, r->type) != EFS_OK)
+                return -1;
+            n++, np++;
+        }
+        if (req->end < r->end) {
+            if (n >= room || lock_put(&it[n], &pieces[np], req, req->end, r->end, r->type) != EFS_OK)
+                return -1;
+            n++, np++;
+        }
+    }
+    return n;
+}
+
+#define LOCK_ITEMS (SCAN_MAX + 3)
 static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int waiting)
 {
     struct scan_acc a;
-    struct efs_kv_item it[SCAN_MAX + 1];
-    uint8_t key[EFS_KV_KEY_MAX], one;
-    uint32_t klen = 0, n = 0;
-    int i, ndel = 0, rc;
+    struct efs_kv_item it[LOCK_ITEMS];
+    struct lock_piece pieces[LOCK_ITEMS];
+    uint64_t ns, ne;
+    int i, n, rc, exact = 0, over = 0, rem = 0;
 
     if (!kv || !req || req->ino == 0 ||
         (req->type != EFS_LOCK_SH && req->type != EFS_LOCK_EX))
@@ -289,45 +342,43 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     rc = load_domain(kv, req, &a);
     if (rc != EFS_OK)
         return lock_complete(kv,req,waiting,rc,NULL,0);
+    ns = req->start;
+    ne = req->end;
     for (i = 0; i < a.n; i++) {
         if (conflicts(req, &a.recs[i]))
             return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,waiting,EFS_ERR_AGAIN,NULL,0);
         if (owner_eq(&req->owner, &a.recs[i].owner) &&
-            overlap(req->start, req->end, a.recs[i].start, a.recs[i].end)) {
-            if (a.recs[i].start == req->start && a.recs[i].end == req->end &&
-                a.recs[i].type == req->type)
-                return lock_complete(kv,req,waiting,EFS_OK,NULL,0);
-            ndel++;
-        }
-    }
-    if ((uint32_t)(a.n - ndel + 1) > EFS_LOCK_CAP)
-        return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
-    rc = efs_kv_key_lock(efs_kv_inode_shard(req->ino), req->ino, req->generation,
-                         req->domain, req->start, req->end, req->owner.kind,
-                         req->owner.id, req->owner.uuid, req->owner.epoch, key,
-                         &klen);
-    if (rc != EFS_OK)
-        return rc;
-    memset(it, 0, sizeof(it));
-    for (i = 0; i < a.n; i++) {
-        if (owner_eq(&req->owner, &a.recs[i].owner) &&
             overlap(req->start, req->end, a.recs[i].start, a.recs[i].end) &&
-            !(a.recs[i].start == req->start && a.recs[i].end == req->end &&
-              a.recs[i].type == req->type)) {
-            it[n].op = EFS_KV_DEL;
-            it[n].key = a.keys[i];
-            it[n].klen = a.klen[i];
-            n++;
+            a.recs[i].type == req->type) {
+            if (a.recs[i].start < ns)
+                ns = a.recs[i].start;
+            if (a.recs[i].end > ne)
+                ne = a.recs[i].end;
         }
     }
-    one = req->type;
-    it[n].op = EFS_KV_PUT;
-    it[n].key = key;
-    it[n].klen = klen;
-    it[n].val = &one;
-    it[n].vlen = 1;
+    for (i = 0; i < a.n; i++)
+        if (owner_eq(&req->owner, &a.recs[i].owner) && a.recs[i].start == ns && a.recs[i].end == ne) {
+            over = 1; /* the new record has this key: it takes the old one's slot, of whatever type */
+            if (a.recs[i].type == req->type)
+                exact = 1;
+        }
+    n = lock_cut(&a, req, it, LOCK_ITEMS - 1, pieces, ns, ne, 1);
+    if (n < 0)
+        return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
+    for (i = 0; i < n; i++)
+        if (it[i].op == EFS_KV_PUT)
+            rem++;
+    if (exact && n == 0)
+        return lock_complete(kv,req,waiting,EFS_OK,NULL,0);
+    {
+        int dels = n - rem;
+        if ((uint32_t)(a.n - dels + rem + 1 - over) > EFS_LOCK_CAP)
+            return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
+    }
+    if (lock_put(&it[n], &pieces[LOCK_ITEMS - 1], req, ns, ne, req->type) != EFS_OK)
+        return EFS_ERR_PROTO;
     n++;
-    return lock_complete(kv,req,waiting,EFS_OK,it,n);
+    return lock_complete(kv,req,waiting,EFS_OK,it,(uint32_t)n);
 }
 
 int efs_lock_grant(struct efs_kv *kv, const struct efs_lock_req *req)
@@ -355,9 +406,9 @@ int efs_lock_wait_cancel(struct efs_kv *kv, const struct efs_lock_req *req)
 int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req)
 {
     struct scan_acc a;
-    struct efs_kv_item it[SCAN_MAX];
-    uint32_t n = 0;
-    int i, rc;
+    struct efs_kv_item it[LOCK_ITEMS];
+    struct lock_piece pieces[LOCK_ITEMS];
+    int i, n, dels = 0, rc;
 
     if (!kv || !req || req->ino == 0)
         return EFS_ERR_INVAL;
@@ -371,27 +422,17 @@ int efs_lock_release(struct efs_kv *kv, const struct efs_lock_req *req)
     rc = load_domain(kv, req, &a);
     if (rc != EFS_OK)
         return lock_complete(kv,req,0,rc,NULL,0);
-    memset(it, 0, sizeof(it));
-    for (i = 0; i < a.n; i++) {
-        if (!owner_eq(&req->owner, &a.recs[i].owner))
-            continue;
-        if (req->start == 0 && req->end == ~(uint64_t)0) {
-            it[n].op = EFS_KV_DEL;
-            it[n].key = a.keys[i];
-            it[n].klen = a.klen[i];
-            n++;
-            continue;
-        }
-        if (a.recs[i].start == req->start && a.recs[i].end == req->end) {
-            it[n].op = EFS_KV_DEL;
-            it[n].key = a.keys[i];
-            it[n].klen = a.klen[i];
-            n++;
-        }
-    }
+    n = lock_cut(&a, req, it, LOCK_ITEMS, pieces, 0, 0, 0);
+    if (n < 0)
+        return lock_complete(kv,req,0,EFS_ERR_NOLCK,NULL,0);
+    for (i = 0; i < n; i++)
+        dels += it[i].op == EFS_KV_DEL;
     if (n == 0)
         return lock_complete(kv,req,0,EFS_OK,NULL,0);
-    return lock_complete(kv,req,0,EFS_OK,it,n);
+    /* Cutting the middle out of a record leaves two: the count can rise. */
+    if ((uint32_t)(a.n - dels + (n - dels)) > EFS_LOCK_CAP)
+        return lock_complete(kv,req,0,EFS_ERR_NOLCK,NULL,0);
+    return lock_complete(kv,req,0,EFS_OK,it,(uint32_t)n);
 }
 
 int efs_lock_count(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)

@@ -23,9 +23,9 @@
  *             folds the per-description error and the stalled check of
  *             ../write.c. */
 
-int efs_fuse_write(const char *path, const char *buf, size_t size,
+int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi);
-int efs_fuse_write_buf(const char *path, struct fuse_bufvec *buf,
+int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
                               off_t offset, struct fuse_file_info *fi);
 int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
                               struct fuse_file_info *fi);
