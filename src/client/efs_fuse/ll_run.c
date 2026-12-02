@@ -333,11 +333,8 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 {
     struct efs_delegation_use use = {0};
     int rc = efs_delegation_enter(fi, &use);
-    if (rc == EFS_OK && use.shared) {
-        struct efs_inode row;
+    if (rc == EFS_OK && use.shared)
         efs_client_strict_ino = ino;
-        rc = efs_client_stat_refresh(ino, &row);
-    }
     if (rc == EFS_OK)
         ll_read_body(req, ino, size, off, fi);
     else

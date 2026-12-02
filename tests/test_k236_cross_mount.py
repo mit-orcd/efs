@@ -283,6 +283,8 @@ def attestation(cluster, mount, other, restart=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--members', type=int, choices=(3, 6), default=3)
+    parser.add_argument('--split-leaders', action='store_true',
+                        help='place the inode and foreign lane leaders on distinct members')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
@@ -306,6 +308,9 @@ def main():
         if count == 6:
             cluster.wait_voters([1, 2, 3], lambda i, v: v[0] == (1, 7))
             cluster.wait_voters([2, 3, 4], lambda i, v: v[2] == (1, 14))
+        if args.split_leaders:
+            k.place_leaders(cluster, 1, groups=(0,))
+            k.place_leaders(cluster, 2, groups=(2,))
         if args.attestation or args.attestation_restart:
             attestation(cluster, k.Mount(cluster, 1, 'owner'), count, args.attestation_restart)
         else:

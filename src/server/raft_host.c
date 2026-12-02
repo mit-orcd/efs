@@ -17044,8 +17044,13 @@ static void host_serving_forward_restore(const int *previous)
 static int host_delegation_step(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd)
 {
     struct efs_msg_raft_mkfs_reply rep;
-    if (!host_hosts(h, group)) {
-        int rc = host_remote_cmd(h, group, cmd, EFS_MD_DELEG_MIRROR_LEN, &rep, -1);
+    /* A follower ReadIndex may itself forward. If a forwarded mutation
+     * asks that follower for its source proof while the peer connection
+     * is serving the mutation, the two can wait on each other. Route
+     * each leg straight to its own leader, including source proofs. */
+    int leader = host_local_leader(h, group);
+    if (!host_hosts(h, group) || leader != h->raft_id) {
+        int rc = host_remote_cmd(h, group, cmd, EFS_MD_DELEG_MIRROR_LEN, &rep, leader);
         return rc == EFS_OK ? rep.rc : rc;
     }
     uint8_t payload[1 + EFS_MD_DELEG_MIRROR_LEN];
@@ -17316,6 +17321,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
     if (clen && cmd[0] == EFS_MD_REQ_DELEG_PROOF) {
         if (!efs_delegation_mirror_valid(group ^ 2u, cmd, clen)) {
             out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        if (host_local_leader(h, group) != h->raft_id) {
+            out->rc = EFS_ERR_NOT_PRIMARY;
+            out->leader_hint = host_hint_leader(h, group);
             return;
         }
         rc = host_read_index(h, group, &hint);
