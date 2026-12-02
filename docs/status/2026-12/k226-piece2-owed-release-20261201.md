@@ -115,7 +115,7 @@ Host `fcstor006` (RHEL, libfuse from `$HOME/efs-deps`, TCP, three members, two m
 | TSan and ASan, `open_interface k170_open_flush k226_record_lock_release` (ASan also `lock`) | not run | TSan 3 PASS, ASan 4 PASS (rework head) |
 | sliced harnesses (stub of `g_owed_hook` added): `test_k21_retry_fairness`, `test_open_retry_fairness`, `test_stop_dirty_drain`, `test_fuse_lease_retention`, `test_u4_wait_close`, `test_open_lease`, `test_flock_description_release` | | PASS |
 
-Rework head (Dec 2, `fcstor006`, tree built from the worktree, `efsd efs-fuse efs-mgmt tests/faults/efsd` rc 0):
+Rework head (Dec 2, `fcstor006`, source commit `e38f02b22` (this page and the regenerated diagnostics table are the only later edits), tree built from it, `efsd efs-fuse efs-mgmt tests/faults/efsd` rc 0):
 
 | Check | Result |
 |---|---|
