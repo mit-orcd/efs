@@ -614,11 +614,12 @@ static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *f
 
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size)
 {
-    struct efs_inode row;
-    int rc = efs_client_rpc_getattr(g_client.export_id, ino, &row);
-    if (rc != EFS_OK || !size || offset < 0)
-        return efs_rc_to_errno(rc);
-    uint64_t start = fi && (fi->flags & O_APPEND) ? row.size : (uint64_t)offset;
+    /* Only the reservation establishes an append offset. GETATTR here can
+     * wait on an undecided or unapplied publication before the reservation
+     * gets to check its pin. Append staging refreshes the actual range. */
+    if (!size || offset < 0 || (fi && (fi->flags & O_APPEND)))
+        return 0;
+    uint64_t start = (uint64_t)offset;
     uint32_t cs = fuse_chunk_size();
     if (!cs || start > UINT64_MAX - size || (start + size - 1) / cs >= UINT32_MAX)
         return -EOVERFLOW;

@@ -10881,6 +10881,11 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     for (uint32_t i = 0; left; ++i) {
         uint32_t ci = (uint32_t)(pos / p->cs), off = (uint32_t)(pos % p->cs);
         uint32_t n = left < p->cs - off ? (uint32_t)left : p->cs - off;
+        /* A peer can change EOF up to the successful reserve. Discard clean
+         * bytes at the granted offset before adopting the staged range.
+         * Preserve unpublished data. Partial publication reads its merge
+         * base under fresh lane authority in dcache_fetch_merge_base. */
+        efs_dcache_drop_if_clean(p->ino, ci);
         uint32_t s = dcache_slot(p->ino, ci);
         pthread_mutex_t *mu = dcache_mu(s);
         pthread_mutex_lock(mu);
