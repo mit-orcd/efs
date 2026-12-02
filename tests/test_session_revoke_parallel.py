@@ -79,7 +79,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
         return r->rc=EFS_OK;
     }
     if(p[1]==EFS_MD_REQ_SESSION_APPEND_NEXT) {
-        uint32_t sh=rd32(p+22);enter();pthread_mutex_lock(&mu);
+        uint32_t sh=rd32(p+22);assert(rd32(p+18)>=1&&rd32(p+18)<cur_epoch);enter();pthread_mutex_lock(&mu);
         assert(finished&&touched(sh)&&cleaned[sh][0]==1&&!cleaned[sh][1]);
         after_fail+=failed_once;
         if(refusing(sh)) {
@@ -135,7 +135,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
         for(unsigned i=0;i<N;i++)assert(acked[shard_of(i)]==1);
         assert(!inflight);finished=1;pthread_mutex_unlock(&mu);return r->rc=EFS_OK;
     case EFS_MD_SESS_LEASE_LOCK_NEXT: {
-        uint32_t sh=rd32(p+23);enter();pthread_mutex_lock(&mu);
+        uint32_t sh=rd32(p+23);assert(rd32(p+19)>=1&&rd32(p+19)<cur_epoch);enter();pthread_mutex_lock(&mu);
         assert(finished&&touched(sh)&&!cleaned[sh][0]);cleaned[sh][0]++;
         int fail=fail_clean&&sh==shard_of(N/3);after_fail+=failed_once;failed_once|=fail;
         pthread_mutex_unlock(&mu);leave();

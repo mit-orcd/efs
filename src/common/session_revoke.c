@@ -556,7 +556,7 @@ int efs_session_revoke(const struct efs_session_rpc *rpc,
         cleaned += stage.pending;
         probe_failed += stage.probe_failed;
         if (rc != EFS_OK) { /* a refused shard answers BUSY too */
-            old_epoch = e;
+            old_epoch = e; /* the epochs e+1..old are not visited */
             break;
         }
     }
