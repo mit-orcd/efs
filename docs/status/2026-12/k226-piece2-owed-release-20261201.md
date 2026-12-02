@@ -64,7 +64,7 @@ with the record, and a release says which records it covers.**
 | Waiting while owed | `F_SETLKW` of the owner waits for the owed release (never `EAGAIN`); `F_SETLK` gets `ENOLCK`. |
 | No cap | Owed entries are a chained list and a counter. A release that cannot be owed (no memory) fails `close()` with `EIO` and one log line. The in-flight waiter ledger holds 16 `F_SETLKW` per owner and file: the 17th gets `ENOLCK` (it cannot be named in `exc`). |
 | Controlled stop | A refused stop names `record-lock-releases-owed=N`. |
-| Versions | `EFS_PROTOCOL_VERSION` 10 to 11 and the member store `IDENT_VERSION` 3 to 4 (old records refused, no migration; the numbers are taken at merge after devel's and K218's). |
+| Versions | `EFS_PROTOCOL_VERSION` 11 to 12 (devel `dbe85425c` is on 11 since K225) and the member store `IDENT_VERSION` 3 to 4 (old records refused, no migration; K218's piece also wants 4: the next free number is taken at merge). |
 | Edge stripe (review item 6) | Covered by the member-side order: a late release of an older number cannot remove a later grant whichever stripe it travels on. Unit case in `tests/test_lock.c` (`test_release_order`). |
 
 Wire: the order block is 144 bytes; the Raft ident command is 81 + 144 = 225 bytes (`HOST_LOCK_ORDER_AT`).
@@ -115,6 +115,8 @@ Host `fcstor006` (RHEL, libfuse from `$HOME/efs-deps`, TCP, three members, two m
 | TSan and ASan, `open_interface k170_open_flush k226_record_lock_release` (ASan also `lock`) | not run | TSan 3 PASS, ASan 4 PASS (rework head) |
 | sliced harnesses (stub of `g_owed_hook` added): `test_k21_retry_fairness`, `test_open_retry_fairness`, `test_stop_dirty_drain`, `test_fuse_lease_retention`, `test_u4_wait_close`, `test_open_lease`, `test_flock_description_release` | | PASS |
 
+Merged with devel `dbe85425c` (protocol 12): the same checks again on the merge `a3f327793`: `make -k test` rc 0, mounted cases (lock_release 4 s, owed 35 s, waiter 46 s, K227, K228) PASS, TSan 3 and ASan 4 PASS; the first-head figures below are from `e38f02b22`.
+
 Rework head (Dec 2, `fcstor006`, source commit `e38f02b22` (this page and the regenerated diagnostics table are the only later edits), tree built from it, `efsd efs-fuse efs-mgmt tests/faults/efsd` rc 0):
 
 | Check | Result |
@@ -143,7 +145,7 @@ process of mount A touches the file again; mount B retries `F_SETLK` until it ge
 - K226 piece 2: "A record-lock release that no member answered is owed: kept with its rows, sent again by the retry
   worker every 100 ms, ahead of the owner's next request. Fixed on `claude/k226-piece2`; mounted case 24 of 24, devel FAIL 1 of 1."
 - Rework: "A lock request carries a mount-wide number; the member stores it with the record; a release removes only the
-  owner's records up to its own number except the F_SETLKW still waiting when it was made. Protocol 11, member store 4.
+  owner's records up to its own number except the F_SETLKW still waiting when it was made. Protocol 12, member store 4.
   Mounted waiter case PASS 1 of 1 (mutant FAIL)."
 - Found: `efs_open_lock_call` answers `STALE` for a file the mount no longer holds open and the unlock callers took that for
   "nothing to release"; that holds for a release made at `FLUSH`, not for one made later. The owed release does not use it.
@@ -154,7 +156,7 @@ process of mount A touches the file again; mount B retries `F_SETLK` until it ge
 - A `F_SETLKW` that was waiting when a release was made is spared by it; if that wait is then interrupted and the
   member still grants it (the K228 unknown cancel outcome), the lock belongs to a process that was told `EIO` and is
   removed by its next `close()` release, not before.
-- Protocol 11 and `IDENT_VERSION` 4 are placeholders for the next free numbers at merge; records written by older builds
+- Protocol 12 and `IDENT_VERSION` 4 are placeholders for the next free numbers at merge; records written by older builds
   are refused (no migration, fresh format).
 - Not measured: 256 owed files mounted (see the cost table, derived), leader change during the retry.
 
