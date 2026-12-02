@@ -4,8 +4,10 @@
 One write() of three chunks is one unit. The PUT of its middle chunk is held (client hook EFS_FAULT_U1_HOLD, phase
 `detached`, the same hold test_u1_flush_direct_mounted.py uses) for HOLD_S seconds, then released: for that time the unit
 is not whole and no writer of the file is in a write(). fsync() from another thread must wait for the unit and return 0
-once it is whole. Before the fix the sync REPORT's held-unit round went round sixteen times in a few ms without waiting
-and fsync() returned EBUSY (`report-giveup ... run_ended_again=1 answer_member=0 applied=0`).
+once it is whole, with no `report-giveup` line. This shape is NOT red before the K237 fix (devel waits for an in-flight PUT
+too, 1.03 s measured); it guards the wait. The spin the fix removes (a held unit, no writer, nothing flushing: sixteen
+rounds in a few ms, then EBUSY) is not forceable with an existing hook; its red-before is the unit case in
+tests/test_k171_held_unit_deadline.py (devel: change_slept 0, assertion fails).
 Fault build (tests/faults/efsd, efs-fuse). Skipped (NOTRUN) without FUSE.
 """
 import os, re, shutil, sys, tempfile, threading, time
@@ -45,7 +47,7 @@ try:
     end = time.time() + 20 * SLOW
     while not ready.exists() and time.time() < end:
         time.sleep(0.02)
-    print('held:', ready.exists())
+    assert ready.exists(), 'the PUT of the middle chunk was never held'
     res = {}
 
     def sync():
@@ -63,9 +65,11 @@ try:
     rfd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
     os.write(rfd, b'R')
     th.join(30 * SLOW)
-    print('fsync', res)
     log = w.text()
-    print('\n'.join(l for l in log.splitlines() if re.search(r'report-giveup|report-sync-fail|u1-', l)))
+    assert res.get('rc') == 0, (res, [l for l in log.splitlines() if 'report-giveup' in l])
+    assert res['ms'] >= HOLD_S * 1000 * 0.8, f'fsync returned before the unit was whole: {res}'
+    assert 'report-giveup' not in log, 'a sync REPORT gave up'
+    print(f"K237 again-wait: fsync waited {res['ms']:.0f} ms for the held unit and returned 0 PASS")
 finally:
     if fd is not None:
         try:

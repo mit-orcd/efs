@@ -30,7 +30,7 @@ code = r'''
 #include <string.h>
 static uint64_t now, deadline;
 /* One entry per REPORT run: its answer, how long it takes, and the two deadlines it was given. */
-struct run { int rc, resolved; uint64_t takes; };
+struct run { int rc, resolved; uint64_t takes; int noprog; };
 static struct run plan[4];
 static uint64_t seen_deadline[4], seen_end[4], flush_deadline, flush_takes, wait_takes;
 static int runs, flushes;
@@ -75,8 +75,20 @@ static __attribute__((unused)) int efs_client_put_cluster_full(void){return full
 static __attribute__((unused)) int efs_client_put_full_since(uint64_t mark){assert(mark==5);return full_since;}
 static __attribute__((unused)) int efs_client_session_fenced(void){return fenced;}
 static int no_progress;
+/* K237: the held-unit round that applied nothing waits for a change; the change comes change_in ms into the wait
+ * (0: it never comes, and the wait lasts to the caller's deadline). */
+static uint64_t gen_now, change_in;
+static int change_waits, change_slept;
+static __attribute__((unused)) uint64_t unit_change_gen(void){return gen_now;}
+static __attribute__((unused)) int unit_wait_change(uint64_t seen,struct efs_wait *w,int *slept){
+ (void)w;*slept=0;change_waits++;
+ if(gen_now!=seen)return EFS_OK;
+ *slept=1;change_slept++;
+ if(change_in){int rc=spend(change_in);if(rc==EFS_OK)gen_now++;return rc;}
+ return spend(1ull<<40);
+}
 static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolved,struct efs_wait *applied){
- (void)ino;(void)sync;assert(runs<4);t_run_progress=!no_progress;
+ (void)ino;(void)sync;assert(runs<4);t_run_progress=!(no_progress||plan[runs].noprog);
  seen_deadline[runs]=deadline;seen_end[runs]=end;
  seen_wait[runs]=applied;seen_since[runs]=applied?applied->since_ms:0;
  shaping[runs]=t_unit_gate!=0;gate_up[runs]=t_unit_gate&&t_unit_gate->up;
@@ -86,11 +98,12 @@ static int report_dirty_ino_run(efs_ino_t ino,int sync,uint64_t end,int *resolve
 ''' + extract('report_dirty_ino_complete') + r'''
 static void reset(uint64_t outer){
  no_progress=0;memset(plan,0,sizeof(plan));runs=flushes=0;now=1000;deadline=outer;
- flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;raises=drops_up=0;
+ flush_takes=wait_takes=flush_deadline=0;scoped=ended=0;raises=drops_up=0;change_in=0;change_waits=change_slept=0;
 }
-#define HELD (struct run){EFS_ERR_AGAIN,0,20}
-#define DONE (struct run){EFS_OK,0,20}
-#define PARTIAL(ms) (struct run){EFS_ERR_STALE,1,ms}
+#define HELD (struct run){EFS_ERR_AGAIN,0,20,0}
+#define DONE (struct run){EFS_OK,0,20,0}
+#define IDLE (struct run){EFS_ERR_AGAIN,0,2,1} /* applied nothing: a few ms, as the sixteen rounds of K237 took */
+#define PARTIAL(ms) (struct run){EFS_ERR_STALE,1,ms,0}
 int main(void){
  /* close (30 s): the held unit's data takes 11 s. */
  reset(31000);plan[0]=HELD;plan[1]=DONE;flush_takes=11000;
@@ -117,6 +130,19 @@ int main(void){
  /* K190 piece C (D64): a whole-mount round that applied nothing ends the attempt: no wait, no flush, no second REPORT. */
  reset(0);plan[0]=HELD;plan[1]=DONE;no_progress=1;flush_takes=100;
  assert(report_dirty_ino_complete(0,1,1)==EFS_ERR_BUSY && runs==1 && flushes==0);
+ /* K237 (D64): rounds that applied nothing wait for a change, not for sixteen spins. Twice IDLE, the state moves
+  * 300 ms into each wait: the caller waited, and returned 0. Before the fix: no wait, 16 rounds, BUSY. */
+ reset(31000);plan[0]=IDLE;plan[1]=IDLE;plan[2]=DONE;change_in=300;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && change_slept==2 && now>=1000+2*300);
+ /* More idle rounds than the old cap of sixteen, each ended by a change: the count is not the bound. */
+ reset(60000);change_in=50;for(int k=0;k<3;k++)plan[k]=IDLE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK);
+ /* A change that never comes: the caller's error only when its own budget ends, not after a few ms. */
+ reset(31000);plan[0]=IDLE;plan[1]=DONE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_ERR_BUSY && runs==1 && now==31000 && change_slept==1);
+ /* A round that applied something does not wait. */
+ reset(31000);plan[0]=HELD;plan[1]=HELD;plan[2]=DONE;
+ assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && change_waits==0);
  /* K38/K45: recovery of a PARTIAL receipt renews nothing, also after a held round. */
  reset(31000);plan[0]=HELD;plan[1]=PARTIAL(9000);plan[2]=DONE;flush_takes=11000;
  assert(report_dirty_ino_complete(7,1,1)==EFS_OK && runs==3 && flushes==1);
@@ -130,7 +156,7 @@ int main(void){
  const struct { int now_, since_, fenced_, want; } full[] = {
   {0,0,0,EFS_ERR_BUSY},{1,0,0,EFS_ERR_QUOTA},{0,1,0,EFS_ERR_QUOTA},{1,1,1,EFS_ERR_BUSY}};
  for(int k=0;k<4;k++){
-  reset(31000);plan[0]=(struct run){EFS_ERR_AGAIN,0,31000};
+  reset(31000);plan[0]=(struct run){EFS_ERR_AGAIN,0,31000,0};
   full_now=full[k].now_;full_since=full[k].since_;fenced=full[k].fenced_;
   assert(report_dirty_ino_complete(7,1,1)==full[k].want && runs==1);
  }
