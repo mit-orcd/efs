@@ -1694,6 +1694,34 @@ static void test_resync_fences_elections(void)
     }
 }
 
+/* K106: a member whose listener cannot accept refuses the leader's hand-over, and still campaigns on its own timer. */
+static void test_listener_starved(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "starved fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    int target = (lid + 1) % 3;
+    n.hold_transfer = 1;
+    CHECK(efs_raft_transfer(n.r[lid], target) == EFS_OK && n.transfer, "starved fixture captured the hand-over");
+    if (!n.transfer) { free_n(&n, st, 3); return; }
+    uint64_t term = efs_raft_term(n.r[target]);
+    efs_raft_set_listener_starved(n.r[target], 1);
+    CHECK(efs_raft_recv(n.r[target], n.transfer) == EFS_OK &&
+          efs_raft_role(n.r[target]) == EFS_RAFT_FOLLOWER && efs_raft_term(n.r[target]) == term,
+          "a starved member refuses the hand-over and does not campaign");
+    n.isolate[target] = 1;
+    for (int tick = 0; tick < 400; tick++)
+        CHECK(efs_raft_tick(n.r[target]) == EFS_OK, "starved election timer");
+    CHECK(efs_raft_term(n.r[target]) > term || efs_raft_role(n.r[target]) != EFS_RAFT_FOLLOWER,
+          "a starved member campaigns on its own timer when no leader is heard");
+    free_n(&n, st, 3);
+}
+
 static void test_leadership_transfer(void)
 {
     for (int count = 3; count <= 4; count++) {
@@ -4342,6 +4370,7 @@ int main(int argc, char **argv)
         RUN(test_four_voters);
         RUN(test_membership_persistence);
         RUN(test_leadership_transfer);
+        RUN(test_listener_starved);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);
