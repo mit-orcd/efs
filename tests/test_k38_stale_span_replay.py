@@ -198,7 +198,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     (fn('stale_sent_cmp') if SENT else '') + \
     fn('replay_unheard', True) + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
-    fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('dcache_replay_stale_ex_budgeted') + \
+    fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('replay_busy_step') + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
      'static uint64_t dcache_object_seq_of(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}') + \
     block('int efs_client_put_referenced(', '\n}') + '\n' + (block('int efs_client_put_held(', '\n}') if 'int efs_client_put_held(' in src else

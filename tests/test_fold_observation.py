@@ -168,7 +168,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;r
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
 ''' + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
-    "dcache_snapshot_superseded", "dcache_install_image", "dcache_flush_keep", "dcache_replay_stale_ex_budgeted",
+    "dcache_snapshot_superseded", "dcache_install_image", "dcache_flush_keep", "replay_busy_step", "dcache_replay_stale_ex_budgeted",
     "dcache_body_first_put",
     "dcache_put_now_budgeted"]) + r'''
 static void reset(void) {
