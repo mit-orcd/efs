@@ -86,6 +86,7 @@ struct efs_raft {
     uint64_t peer_busy[EFS_RAFT_MAX_PEERS];
     uint64_t peer_busy_until[EFS_RAFT_MAX_PEERS];
     int pressure;              /* host: state machine at its watermark */
+    int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -2601,7 +2602,7 @@ static int on_timeout_now(struct efs_raft *r, const struct efs_raft_msg *m)
     /* A stale/nonleader trigger cannot even bump the term. Tail and config
      * checks protect against delayed transfer across append/reconfiguration. */
     if (m->group != r->group || m->term != r->current_term ||
-        r->role != EFS_RAFT_FOLLOWER || m->from != r->leader ||
+        r->role != EFS_RAFT_FOLLOWER || m->from != r->leader || r->listener_starved ||
         !is_voter(r, m->from) || !is_voter(r, r->id) ||
         r->log_new || r->app_new || r->log_old != r->app_old ||
         m->prev_index != r->log_old || m->prev_term || m->nentries)
@@ -2928,6 +2929,14 @@ void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max)
 void efs_raft_set_pressure(struct efs_raft *r, int over)
 {
     if (r) r->pressure = over ? 1 : 0;
+}
+
+/* K106: a member that cannot accept a connection is a bad leader but a fine candidate once its leader is gone: it
+ * refuses only the leader's hand-over (TimeoutNow), never its own election timer, so with every voter starved the
+ * leader is back within one election timeout instead of never. */
+void efs_raft_set_listener_starved(struct efs_raft *r, int on)
+{
+    if (r) r->listener_starved = on ? 1 : 0;
 }
 
 uint64_t efs_raft_unapplied_cap(uint64_t mem_budget)

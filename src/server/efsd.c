@@ -191,16 +191,19 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
 
 /* Live handler threads (accept path). Used to cap concurrent conns. */
 static volatile int g_live_conns;
-/* K106: 1 while the listener cannot take a new connection (descriptors, memory or the connection cap): the leader of a
- * group that cannot be dialed is reachable only over connections already held, and heartbeats keep the followers from
- * electing another. Set where accept() is refused; cleared by an accept that succeeds and by a probe that finds a
- * descriptor free (the listener's own poll timeout), so it never outlives the cause for want of traffic. */
+/* K106: nonzero while the listener cannot take a new connection: the leader of a group that cannot be dialed is
+ * reachable only over connections already held, and heartbeats keep the followers from electing another. The value
+ * is the cause, and each cause clears on the event that ends it: any accept that succeeds (all causes); the
+ * listener's own 250 ms poll timeout finding a descriptor free (descriptors only); a live count under the cap
+ * (the cap only); buffers and memory only by an accept, as nothing else shows them freed. */
+enum { STARVED_NONE, STARVED_FDS, STARVED_MEM, STARVED_CAP };
 static volatile int g_accept_starved;
-int server_accept_starved(void) { return __atomic_load_n(&g_accept_starved, __ATOMIC_ACQUIRE); }
-static void accept_starved_set(int on, const char *why)
+int server_accept_starved(void) { return __atomic_load_n(&g_accept_starved, __ATOMIC_ACQUIRE) != STARVED_NONE; }
+static void accept_starved_set(int cause, const char *why)
 {
-    if (__atomic_exchange_n(&g_accept_starved, on, __ATOMIC_ACQ_REL) != on)
-        efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d)\n", on ? "set" : "cleared", why, __sync_add_and_fetch(&g_live_conns, 0));
+    if (__atomic_exchange_n(&g_accept_starved, cause, __ATOMIC_ACQ_REL) != cause)
+        efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d)\n", cause ? "set" : "cleared", why,
+                __sync_add_and_fetch(&g_live_conns, 0));
 }
 /* Registered before thread creation, removed before close. Shutdown never
  * operates on a stale descriptor that another thread may have reused. */
@@ -1636,12 +1639,15 @@ int main(int argc, char **argv)
             break;
         }
         if (!ready) {
-            if (server_accept_starved()) { /* nobody is dialing: is a descriptor free? */
+            int cause = __atomic_load_n(&g_accept_starved, __ATOMIC_ACQUIRE); /* nobody is dialing: has the cause ended? */
+            if (cause == STARVED_FDS) {
                 int probe = dup(server.listen_fd);
                 if (probe >= 0) {
                     close(probe);
-                    accept_starved_set(0, "descriptor free");
+                    accept_starved_set(STARVED_NONE, "descriptor free");
                 }
+            } else if (cause == STARVED_CAP && __sync_add_and_fetch(&g_live_conns, 0) < EFS_SERVER_MAX_CONNS) {
+                accept_starved_set(STARVED_NONE, "under the connection cap");
             }
             continue;
         }
@@ -1665,7 +1671,7 @@ int main(int argc, char **argv)
                 efs_telemetry_log(0,
                         "accept: %s (live_conns=%d); backing off\n",
                         strerror(errno), __sync_add_and_fetch(&g_live_conns, 0));
-                accept_starved_set(1, strerror(errno));
+                accept_starved_set(errno == EMFILE || errno == ENFILE ? STARVED_FDS : STARVED_MEM, strerror(errno));
                 usleep(10 * 1000);
                 continue;
             }
@@ -1687,13 +1693,13 @@ int main(int argc, char **argv)
         if (live > EFS_SERVER_MAX_CONNS) {
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);
-            accept_starved_set(1, "connection cap");
+            accept_starved_set(STARVED_CAP, "connection cap");
             /* Over-cap: back off like EMFILE so a conn storm doesn't spin. */
             usleep(10 * 1000);
             continue;
         }
 
-        accept_starved_set(0, "accepted");
+        accept_starved_set(STARVED_NONE, "accepted");
         if (!conn_register(fd)) {
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);

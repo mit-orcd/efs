@@ -371,6 +371,7 @@ uint64_t efs_raft_unapplied_cap(uint64_t mem_budget);
  * host) still counts the whole tail until it is committed and applied.
  * Votes are unaffected; a solo voter never steps down. */
 void efs_raft_set_pressure(struct efs_raft *r, int over);
+void efs_raft_set_listener_starved(struct efs_raft *r, int on);
 /* W145 repair, operator-triggered only: this follower's committed log
  * disagrees with the leader (a conflict at or below commit). While set,
  * such a conflict is answered with match_index 0 instead of refused
