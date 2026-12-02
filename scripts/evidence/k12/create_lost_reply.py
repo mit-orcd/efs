@@ -10,6 +10,8 @@ Per repetition: open(O_CREAT|O_EXCL) returns a descriptor; the mount log shows s
 `identical=1`; the directory holds exactly one `w58-live-retry`; a second O_EXCL create is EEXIST (control);
 a cold mount through another member reads the written bytes from the same inode.
 Needs an EFS_FAULTS client: `make EFS_FAULTS=1 efs-fuse` (own_runs.sh passes that tree as FAULTS).
+With --transfer, a FIFO holds the first successful reply before the client retries. Both formed groups
+move from the source to the next voter, with placement checked while the request is held.
 Proves: the lost-reply retry of an exclusive create on a live 3-member cluster, TCP or RDMA.
 Does not prove: the historical W58 trigger (never isolated); a reply lost by a real network; creates by
 several clients of one name at once (tests/live/exclusive_create_visibility.py covers the two-process race).
@@ -29,6 +31,8 @@ def options(p):
 
 
 a = h.parse(__doc__, options)
+if a.reps < 1:
+    sys.exit('--reps must be positive')
 v = h.Verdicts()
 env = h.base_env(a)
 c = h.cluster(a, 'k12', [1, 2, 3], env)
@@ -103,13 +107,17 @@ def body():
         except OSError as e:
             if e.errno != errno.EEXIST:
                 why.append(f'second create errno={e.errno}')
-        ino = os.stat(d / NAME).st_ino if not why else 0
+        try:
+            ino = os.stat(d / NAME).st_ino
+        except OSError as e:
+            ino = None
+            why.append(f'warm stat errno={e.errno}')
         m.close()
         cold = h.Mount(c, 1 + (r + 1) % 3, f'c{r}')
         try:
             if (cold.path / f'r{r}' / NAME).read_bytes() != b'k12-%d' % r:
                 why.append('cold read differs')
-            elif os.stat(cold.path / f'r{r}' / NAME).st_ino != ino:
+            elif ino is not None and os.stat(cold.path / f'r{r}' / NAME).st_ino != ino:
                 why.append('cold inode differs')
         except OSError as e:
             why.append(f'cold read errno={e.errno}')
