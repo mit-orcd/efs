@@ -3719,6 +3719,8 @@ int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
     return EFS_OK;
 }
 
+__thread uint64_t efs_client_metadata_seq;
+
 int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,
@@ -3740,6 +3742,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     req.atime = atime;
     req.atime_nsec = atime_nsec;
     if (expect) {
+        req.barrier_seq = efs_client_metadata_seq;
         req.expect_revision = expect[0];
         req.expect_epoch = expect[1];
         req.expect_size = expect[2];

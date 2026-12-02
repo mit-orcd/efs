@@ -19,6 +19,7 @@
 #include "efs/put_ticket.h"
 #include "efs/put_upload.h"
 #include "efs/write_extent.h"
+#include "efs/delegation.h"
 #include "efs/pack_mapping.h"
 #include <assert.h>
 #include <errno.h>
@@ -2990,6 +2991,23 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
     const struct efs_chunk_rec *crecs, const uint64_t *cseq, uint32_t cn,
     const struct efs_ino_size_rec *irecs, uint32_t in)
 {
+    /* A stale range may be rebased only under the same file grant. This
+     * also covers a partial verdict from a different member of the set. */
+    for (uint32_t k = 0; k < cn; k++) {
+        if (!crecs[k].delegation_grant)
+            continue;
+        struct efs_opid id;
+        struct efs_delegation_view view;
+        int status = efs_client_publication_id(1, &id);
+        if (status == EFS_OK)
+            status = efs_client_delegation_view(crecs[k].ino, crecs[k].file_generation, &id, &view);
+        if (status != EFS_OK)
+            return status;
+        if (!view.owner || view.grant != crecs[k].delegation_grant ||
+            (view.phase != EFS_DELEG_EXCLUSIVE && view.phase != EFS_DELEG_RECALL &&
+             view.phase != EFS_DELEG_PAUSING))
+            return EFS_ERR_DELEGATION;
+    }
     for (uint32_t k=0;k<in;k++)
         if (irecs[k].ino) (void)report_replay_stale(irecs[k].ino);
     uint64_t live=report_snap_live(ds);

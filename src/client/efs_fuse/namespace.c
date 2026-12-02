@@ -750,9 +750,11 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     int rc = efs_client_stat_refresh(ino, &row);
     if (rc == EFS_OK)
         rc = efs_metadata_begin(&barrier, &row, 0);
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
+        efs_client_metadata_seq = barrier.id.seq;
         rc = efs_fuse_truncate_run(ino, size, fi);
-    else
+        efs_client_metadata_seq = 0;
+    } else
         rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
     if (!rc && end != EFS_OK)

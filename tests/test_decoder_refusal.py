@@ -32,12 +32,12 @@ def exact(s,n):
 def recv(s):
     n,=struct.unpack('!I',exact(s,4)); assert 1<=n<=65536
     body=exact(s,n);return body[0],body[1:]
-def connect(i,version=15):
+def connect(i,version=16):
     s=socket.create_connection((fixture.HOST,c.ports[i]),timeout=5)
     # Native structure ABI, exactly as efs_msg_client_hello on this host.
     frame(s,165,struct.pack('@4sIQ',b'EFSP',version,0))
     tag,body=recv(s);assert tag==166
-    rc,served=struct.unpack('@iI',body);assert served==15
+    rc,served=struct.unpack('@iI',body);assert served==16
     return s,rc
 def status(i):
     rc,text=fixture.mgmt(env,'raft-status',c.ep(i));assert not rc,text

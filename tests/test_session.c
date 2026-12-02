@@ -1859,11 +1859,23 @@ static void test_delegation(void)
     CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, 0, 0), "offer");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER, "await receiver");
     CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "A accepts");
+    CHECK(!efs_delegation_publish(kv, ino, 1, &a, 1), "owner publishes exact grant");
+    CHECK(efs_delegation_publish(kv, ino, 1, &b, 1) == EFS_ERR_DELEGATION, "different mount");
     CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 0), "path request");
     CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0), "quiesced");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_PAUSED, "paused through commit");
     CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_BARRIER_END, 4, 0)==EFS_ERR_STALE, "wrong caller");
     CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "operation completed");
+    struct efs_meta_truncate_lazy cut = {
+        .ino = ino, .inode_gen = 1, .expect_epoch = 1, .size = 1,
+        .kind = EFS_META_TRUNCATE_EXTEND, .barrier_seq = b.seq, .q.id = b
+    };
+    struct efs_meta_row before_cut;
+    CHECK(!efs_meta_apply_get_inode(kv, ino, &before_cut), "read initial epoch");
+    cut.expect_epoch = before_cut.content_epoch;
+    uint64_t epoch;
+    CHECK(efs_meta_apply_truncate_lazy(kv, &cut, &epoch) == EFS_ERR_STALE, "late resize after END");
+    CHECK(efs_delegation_publish(kv, ino, 1, &a, 1) == EFS_ERR_DELEGATION, "old grant refused");
     CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 5, 0), "regrant");
     CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B lease");
     CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_ACCESS, 6, 0), "recall");
@@ -1880,6 +1892,22 @@ static void test_delegation(void)
     CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0), "recheck members");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "offer cancelled");
     CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0)==EFS_ERR_STALE, "delayed ACK");
+    CHECK(!efs_lease_close(kv, ino, 1, b.client_uuid, 1), "only A remains");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s), "current revision");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_ACCESS, s.revision, 0), "offer A");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER, "A offered");
+    uint64_t offer = s.revision;
+    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, offer, 0), "stat overtakes ACK");
+    CHECK(efs_delegation_apply(kv, ino, 1, &a, EFS_DELEG_GRANT_ACK, offer, 0) == EFS_ERR_STALE, "late offer ACK");
+    CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "paused mutation commits");
+    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_END, offer + 1, 0), "stat done");
+    CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "receipt survives END");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER &&
+          s.owner.client_uuid[15] == 91, "offer preserved across stat");
+    uint64_t delayed = s.revision;
+    CHECK(!efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_CANCEL, delayed, 0), "cancel before BEGIN");
+    CHECK(efs_delegation_apply(kv, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, delayed, 0) == EFS_ERR_STALE,
+          "delayed BEGIN cannot strand a barrier");
     efs_kv_mem_free(kv);
 }
 

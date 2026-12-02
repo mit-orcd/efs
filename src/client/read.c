@@ -2742,7 +2742,10 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
             asked = 1;
             int grew = 0;
             /* A failed request keeps this answer, end of file included: no new error on a file nobody changed. */
-            if (efs_client_size_catch_up(ino, offset + *out_len, &grew) == EFS_OK && grew) {
+            int size_rc = efs_client_size_catch_up(ino, offset + *out_len, &grew);
+            if (size_rc != EFS_OK && ino == efs_client_strict_ino)
+                return size_rc;
+            if (size_rc == EFS_OK && grew) {
                 *out_len = 0;
                 continue;
             }

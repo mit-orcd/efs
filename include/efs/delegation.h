@@ -17,14 +17,15 @@ enum efs_delegation_phase {
 enum efs_delegation_action {
     EFS_DELEG_ACCESS = 1, EFS_DELEG_GRANT_ACK, EFS_DELEG_SURRENDER,
     EFS_DELEG_BARRIER_BEGIN, EFS_DELEG_BARRIER_END, EFS_DELEG_FLUSH_FAILED,
-    EFS_DELEG_PROGRESS, EFS_DELEG_RECOVER_OWNER, EFS_DELEG_RECOVER_BARRIER
+    EFS_DELEG_PROGRESS, EFS_DELEG_RECOVER_OWNER, EFS_DELEG_RECOVER_BARRIER,
+    EFS_DELEG_BARRIER_CANCEL
 };
 
 static inline int efs_delegation_command_valid(uint8_t group, const uint8_t *cmd, uint32_t len)
 {
     return len == EFS_MD_DELEGATE_LEN && efs_load_be32(cmd + 18) && efs_load_be64(cmd + 22) &&
         efs_load_be64(cmd + 30) && efs_load_be64(cmd + 38) &&
-        cmd[46] >= EFS_DELEG_ACCESS && cmd[46] <= EFS_DELEG_RECOVER_BARRIER &&
+        cmd[46] >= EFS_DELEG_ACCESS && cmd[46] <= EFS_DELEG_BARRIER_CANCEL &&
         group == efs_raft_shard_group(efs_kv_inode_shard(efs_load_be64(cmd + 30)));
 }
 

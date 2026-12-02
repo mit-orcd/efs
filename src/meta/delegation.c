@@ -241,12 +241,27 @@ int efs_delegation_apply(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
             return same_mount(&s.barrier, id) && s.barrier.seq == id->seq ? EFS_OK : EFS_ERR_BUSY;
         if (s.phase == EFS_DELEG_RECALL)
             return EFS_ERR_BUSY;
-        if (s.phase == EFS_DELEG_OFFER)
-            shared(&s);
-        s.barrier = *id;
+        /* Repeated path stats may overtake the previous regrant ACK. Keep
+         * the offered holder so END can reoffer it after this operation. */
+        if (s.phase == EFS_DELEG_OFFER) {
+            rc = efs_lease_membership(kv, ino, gen, &s.owner, &foreign);
+            if (rc == EFS_ERR_STALE || rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && foreign))
+                shared(&s);
+            else if (rc != EFS_OK)
+                return rc;
+        }
         s.phase = s.phase == EFS_DELEG_EXCLUSIVE ? EFS_DELEG_PAUSING : EFS_DELEG_PAUSED;
+        s.barrier = *id;
         break;
     }
+    case EFS_DELEG_BARRIER_CANCEL:
+        /* BEGIN at this revision may still be in flight. Only advance
+         * the compare revision; never clear a different request's barrier. */
+        if (!s.barrier.seq)
+            break;
+        if (!same_mount(&s.barrier, id) || s.barrier.seq != id->seq)
+            return EFS_OK; /* the competing barrier already excludes BEGIN */
+        /* fall through */
     case EFS_DELEG_BARRIER_END:
         if (!same_mount(&s.barrier, id) || s.barrier.seq != id->seq)
             return EFS_ERR_STALE;

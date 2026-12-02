@@ -17,7 +17,7 @@ struct efs_metadata_barrier {
     efs_ino_t ino;
     uint64_t generation;
     struct efs_opid id;
-    int issued;
+    struct barrier_cleanup *cleanup;
     struct efs_delegation_use local;
 };
 

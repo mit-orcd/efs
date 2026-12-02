@@ -112,9 +112,9 @@ _Static_assert(HOST_NGROUPS == GROUP_VIEW_NGROUPS, "group_view.h slot count");
 #define HOST_XATTR_HDR     64 /* 28 + uuid/epoch/sequence/ack; old lengths refused */
 #define HOST_UTIMENS_LEN   109 /* 73 + full request identity; exact length */
 /* D25 single-entry TRUNCATE (protocol §1.2): tag kind ino:8 inode_gen:8
- * expect_epoch:8 expect_base_size:8 size:8 mtime_ns:8 opid:36. Exactly
- * this length; any other TRUNCATE is refused. */
-#define HOST_TRUNC_LAZY_LEN 86u
+ * expect_epoch:8 expect_base_size:8 size:8 mtime_ns:8 opid:36 barrier_seq:8,
+ * then the exact K121 guard. */
+#define HOST_TRUNC_LAZY_LEN 94u
 /* PUBLISH: +8 inode_gen +8 mtime_gen +1 flags (bit0: lane_local — applied
  * on the lane's group, whose KV has no inode row; see meta_apply.h). */
 #define HOST_PUBLISH_LEN   (29u + (uint32_t)EFS_NUM_FRAGMENTS * (4u + EFS_HASH_SIZE) + \
@@ -130,7 +130,7 @@ _Static_assert(HOST_NGROUPS == GROUP_VIEW_NGROUPS, "group_view.h slot count");
 #define HOST_PUB_BATCH_N   2048u
 #define HOST_PUB_F_LANE_LOCAL 1
 #define HOST_PUB_F_FRESH_OBJECT 2
-#define HOST_PUBLICATION_LEN (HOST_PUBLISH_LEN + 28u)
+#define HOST_PUBLICATION_LEN (HOST_PUBLISH_LEN + 36u)
 #define HOST_PUBLICATION_TICKET_LEN (HOST_PUBLICATION_LEN + 36u)
 #define HOST_PUB_F_TICKETED 4
 #define HOST_PUB_F_UNCONDITIONAL 8 /* efs_meta_pub.unconditional */
@@ -2487,7 +2487,7 @@ static int apply_utimens_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     return EFS_OK;
 }
 
-/* D25: decode the 86-byte TRUNCATE completely before the apply touches
+/* D25: decode the TRUNCATE completely before the apply touches
  * the KV; any malformed field is refused with nothing written. */
 static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                                    uint32_t clen, uint64_t index, uint8_t group)
@@ -2497,7 +2497,7 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     uint64_t epoch = 0;
     int rc;
 
-    /* K121: the 86-byte head, then the guard (meta_apply.h): nothing else is a TRUNCATE. */
+    /* K121: the fixed head, then the guard (meta_apply.h): nothing else is a TRUNCATE. */
     if (clen <= HOST_TRUNC_LAZY_LEN || cmd[1] > EFS_META_TRUNCATE_SHRINK)
         return EFS_ERR_UNSUPPORTED;
     if (efs_meta_pin_guard_unpack(cmd + HOST_TRUNC_LAZY_LEN, clen - HOST_TRUNC_LAZY_LEN, &g) != EFS_OK)
@@ -2508,6 +2508,7 @@ static int apply_truncate_lazy_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     t.inode_gen = rd64be(cmd + 10);
     t.expect_epoch = rd64be(cmd + 18);
     t.expect_base_size = rd64be(cmd + 26);
+    t.barrier_seq = rd64be(cmd + 86);
     t.size = rd64be(cmd + 34);
     t.mtime_ns = rd64be(cmd + 42);
     efs_opid_req_unpack(&t.q, cmd + 50);
@@ -3708,6 +3709,7 @@ static void unpack_publication(const uint8_t *cmd, struct efs_meta_pub *p,
         memcpy(p->publication_id.client_uuid,cmd+HOST_PUBLISH_LEN,EFS_OPID_UUID_LEN);
         p->publication_id.session_epoch=rd32be(cmd+HOST_PUBLISH_LEN+16);
         p->publication_id.seq=rd64be(cmd+HOST_PUBLISH_LEN+20);
+        p->delegation_grant=rd64be(cmd+HOST_PUBLISH_LEN+28);
         if (q[16] & HOST_PUB_F_TICKETED) {
             p->ticketed=1;
             memcpy(p->put_id.client_uuid,cmd+HOST_PUBLICATION_LEN,EFS_OPID_UUID_LEN);
@@ -7504,6 +7506,7 @@ static void host_fwd_truncate_opid(struct efs_raft_host *h, efs_ino_t ino,
     req->size = size;
     req->mtime = mtime;
     req->mtime_nsec = mtime_nsec;
+    req->barrier_seq = ex->barrier_seq;
     req->expect_revision = ex->revision;
     req->expect_epoch = ex->epoch;
     req->expect_size = ex->size;
@@ -17554,7 +17557,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                 out->index = state.revision;
                 out->salt = state.phase | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
                             ((uint64_t)(uint32_t)(-state.error) << 32);
-                if (state.owner.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
+                if (state.phase != EFS_DELEG_OFFER && state.owner.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
                         state.owner.client_uuid, state.owner.session_epoch) == EFS_OK)
                     out->salt |= 1u << 10;
                 if (state.barrier.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
@@ -26065,6 +26068,7 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         wr64be(cmd + 34, t.size);
         wr64be(cmd + 42, t.mtime_ns);
         efs_opid_req_pack(&t.q, cmd + 50);
+        wr64be(cmd + 86, ex->barrier_seq);
         memset(&guard, 0, sizeof(guard));
         guard.cmp = plan->cmp;
         guard.has_txn = plan->npins > 0;
@@ -31492,7 +31496,8 @@ void server_raft_host_publication(const struct efs_msg_publication *req, int que
             cmd[0]=query_only==2?EFS_MD_CMD_PUBLICATION_RETIRE:EFS_MD_CMD_PUBLICATION;
             memcpy(cmd+len,p.publication_id.client_uuid,EFS_OPID_UUID_LEN);
             wr32be(cmd+len+16,p.publication_id.session_epoch);wr64be(cmd+len+20,p.publication_id.seq);
-            len+=28;
+            wr64be(cmd+len+28,p.delegation_grant);
+            len+=36;
             if (p.ticketed) {
                 cmd[HOST_PUBLISH_LEN-1]|=HOST_PUB_F_TICKETED;
                 memcpy(cmd+len,p.put_id.client_uuid,EFS_OPID_UUID_LEN);

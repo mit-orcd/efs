@@ -1244,6 +1244,7 @@ struct efs_meta_truncate_lazy {
     uint64_t inode_gen;
     uint64_t expect_epoch;
     uint64_t expect_base_size;
+    uint64_t barrier_seq;
     uint64_t size;
     uint64_t mtime_ns;
     uint8_t kind;
@@ -1334,6 +1335,7 @@ struct efs_meta_trunc_expect {
     uint64_t revision;
     uint64_t epoch;
     uint64_t size;
+    uint64_t barrier_seq;
 };
 /* K121: the leader's check, run on the ReadIndex-covered state it will
  * propose from (`revision`/`epoch`/`size` from one getattr collect). OK when

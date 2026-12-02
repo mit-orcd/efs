@@ -1136,6 +1136,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
 
 /* Read-mapping freshness (ops.c, 200 ms). */
 extern __thread efs_ino_t efs_client_strict_ino;
+extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);

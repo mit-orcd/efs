@@ -27,6 +27,39 @@ static int started, stopping;
 static unsigned live;
 static uint64_t sequence;
 
+/* Allocate before the first send so an uncertain BEGIN can always be
+ * disarmed, including a metadata-only mount with no open descriptions. */
+struct barrier_cleanup {
+    struct barrier_cleanup *next;
+    struct efs_opid id;
+    efs_ino_t ino;
+    uint64_t generation, sent_revision;
+    int issued;
+};
+static struct barrier_cleanup *cleanups, **cleanup_tail = &cleanups;
+
+static int cancel_barrier(const struct barrier_cleanup *c)
+{
+    struct efs_delegation_view v;
+    int rc = efs_client_delegation_view(c->ino, c->generation, &c->id, &v);
+    if (rc != EFS_OK)
+        return rc;
+    if (!v.barrier && v.revision != c->sent_revision)
+        return EFS_OK;
+    return efs_client_delegation_apply(c->ino, c->generation, &c->id,
+        EFS_DELEG_BARRIER_CANCEL, v.revision, 0);
+}
+
+static void cleanup_add(struct barrier_cleanup *c)
+{
+    pthread_mutex_lock(&mu);
+    c->next = NULL;
+    *cleanup_tail = c;
+    cleanup_tail = &c->next;
+    pthread_cond_signal(&work);
+    pthread_mutex_unlock(&mu);
+}
+
 static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
 {
     uint64_t grant = 0;
@@ -136,6 +169,12 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
         return rc;
     }
     efs_client_map_opened(f->ino);
+    pthread_mutex_lock(&mu);
+    closing |= !f->handles;
+    /* Pin the file across a lost ACK reply. A future recall still has a
+     * local gate to drain even if the originating open has returned error. */
+    f->retain = 1;
+    pthread_mutex_unlock(&mu);
     unsigned action = v->phase == EFS_DELEG_OFFER && !closing ?
                       EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER;
     return efs_client_delegation_apply(f->ino, f->gen, id, action, v->revision, 0);
@@ -241,12 +280,25 @@ static void *callbacks(void *ignored)
     uint64_t gen[2] = {0};
     for (;;) {
         pthread_mutex_lock(&mu);
-        while (!stopping && !live)
+        while (!stopping && !live && !cleanups)
             pthread_cond_wait(&work, &mu);
+        struct barrier_cleanup *c = cleanups;
+        if (c && !stopping) {
+            cleanups = c->next;
+            if (!cleanups)
+                cleanup_tail = &cleanups;
+        }
         int done = stopping;
         pthread_mutex_unlock(&mu);
         if (done)
             break;
+        if (c) {
+            int rc = cancel_barrier(c);
+            if (rc == EFS_OK)
+                free(c);
+            else
+                cleanup_add(c);
+        }
         int found = 0;
         for (unsigned g = 0; g < 2; g++) {
             int rc = efs_client_delegation_next(g + 1, &id, &cursor[g], &gen[g]);
@@ -297,8 +349,10 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
         return EFS_OK;
     }
     pthread_mutex_lock(&mu);
-    f->handles--;
+    int last = !--f->handles;
     pthread_mutex_unlock(&mu);
+    if (last)
+        (void)reconcile(f, 0, 1);
     file_put(f);
     return rc;
 }
@@ -311,7 +365,7 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     struct efs_file_delegation *f = h->delegation;
     h->delegation = NULL;
     pthread_mutex_lock(&mu);
-    int surrender = !--f->handles && f->retain;
+    int surrender = !--f->handles;
     pthread_mutex_unlock(&mu);
     int rc = surrender ? reconcile(f, 0, 1) : EFS_OK;
     file_put(f);
@@ -357,7 +411,8 @@ void efs_delegation_leave(struct efs_delegation_use *use)
     if (!use->file)
         return;
     pthread_mutex_lock(&mu);
-    if (!--use->file->admitted)
+    use->file->admitted--;
+    if (use->file->blocked || !use->file->admitted)
         efs_cv_broadcast(&use->file->changed);
     pthread_mutex_unlock(&mu);
 }
@@ -408,6 +463,20 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     struct efs_file_delegation *f = file_get(b->ino, b->generation);
     if (!f)
         rc = EFS_ERR_NOMEM;
+    b->cleanup = calloc(1, sizeof(*b->cleanup));
+    if (!b->cleanup)
+        rc = EFS_ERR_NOMEM;
+    else {
+        b->cleanup->ino = b->ino;
+        b->cleanup->generation = b->generation;
+        b->cleanup->id = b->id;
+        pthread_mutex_lock(&mu);
+        if (!started)
+            started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
+        if (!started)
+            rc = EFS_ERR_IO;
+        pthread_mutex_unlock(&mu);
+    }
     while (rc == EFS_OK) {
         struct efs_delegation_view v;
         rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
@@ -431,7 +500,8 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
             if (rc != EFS_OK && rc != EFS_ERR_BUSY && rc != EFS_ERR_STALE)
                 break;
         } else if (!v.barrier) {
-            b->issued = 1;
+            b->cleanup->issued = 1;
+            b->cleanup->sent_revision = v.revision;
             rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,
                                              EFS_DELEG_BARRIER_BEGIN, v.revision, 0);
             if (rc == EFS_OK)
@@ -457,12 +527,14 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
         file_put(b->local.file);
         b->local.file = NULL;
     }
-    if (!b->issued)
+    struct barrier_cleanup *c = b->cleanup;
+    if (!c)
         return EFS_OK;
-    struct efs_delegation_view v;
-    int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
-    if (rc != EFS_OK || !v.barrier)
-        return rc;
-    return efs_client_delegation_apply(b->ino, b->generation, &b->id,
-                                       EFS_DELEG_BARRIER_END, v.revision, 0);
+    b->cleanup = NULL;
+    int rc = c->issued ? cancel_barrier(c) : EFS_OK;
+    if (rc == EFS_OK)
+        free(c);
+    else
+        cleanup_add(c);
+    return rc;
 }

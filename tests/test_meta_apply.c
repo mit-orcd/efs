@@ -7874,7 +7874,7 @@ static int k121_precond(struct efs_kv *kv, struct coord_ctx *cc, efs_ino_t ino,
                         const struct k121_seen *asked)
 {
     struct k121_seen now;
-    struct efs_meta_trunc_expect ex = {asked->rev, asked->epoch, asked->size};
+    struct efs_meta_trunc_expect ex = {asked->rev, asked->epoch, asked->size, 0};
     struct efs_opid_req q;
 
     memset(&q, 0, sizeof(q));

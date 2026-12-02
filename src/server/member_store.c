@@ -19,7 +19,7 @@ static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
  * without one. */
 /* 5: a lock record's value is the type and the number of the request that granted it (K226); a version 4 store holds
  * one-byte lock values. */
-#define IDENT_VERSION 7u /* delegation records and grant-bound publication pins */
+#define IDENT_VERSION 8u /* delegation records and grant-bound publication pins */
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
 
 static void ms_err(char *err, size_t errlen, const char *fmt, ...)
