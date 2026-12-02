@@ -3460,6 +3460,10 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
             v->nlink = 0;
             inode_set_name(ex, v, "");
             v->parent = 0;
+        } else if (!dst_dir && dst_copy.nlink > 1) {
+            /* K231 piece 2: a victim with another link loses only this name, as unlink() does; the other links keep their
+             * rows, size and chunks (efs_export_unlink removed every alias row and the chunks). */
+            efs_export_unlink_name_ex(ex, new_parent, new_name, 1);
         } else {
             /* efs_export_unlink swap-removes the destination entry, which can
              * move or overwrite the entry `src` points to. Re-find it after. */

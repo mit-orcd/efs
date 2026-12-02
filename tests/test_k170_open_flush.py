@@ -39,6 +39,7 @@ K176, a store that refuses as full (the store's answers are stubs): ENOSPC on ev
   <path>:final     the same with the verdict already final: ENOSPC at the deadline.
   <path>:refused   the pass's own PUT is refused: ENOSPC, without a wait.
   <path>:io        the PUT fails with another error under a final verdict: EIO.
+  <path>:busy      the PUT ends BUSY (K225: a verdict still asked for): EIO for close() and fsync(), never EBUSY.
   <path>:before    refusals before the call, none during it, no final verdict: as <path>:deadline.
   full_fence       a session fenced by the time the wait ends is not answered ENOSPC (EAGAIN, as before).
   sent_full        a sent O_APPEND reservation whose retry's flush is refused: K171 fences it before
@@ -430,6 +431,12 @@ int main(int argc,char **argv){
    int rc=do_write(path,3,5000,&took);
    printf("%s rc=%d took_ms=%llu\n",argv[1],rc,(unsigned long long)took);fflush(stdout);
    assert(rc==-EIO&&took<5000&&dirty[3]&&!truncates);
+  }else if(!strcmp(mode,"busy")){
+   /* K225: a flush that ends BUSY (a verdict asked for until its deadline) is EIO for close() and fsync(), never EBUSY */
+   store_final=1;put_fails=EFS_ERR_BUSY;
+   int rc=do_write(path,3,5000,&took);
+   printf("%s rc=%d took_ms=%llu\n",argv[1],rc,(unsigned long long)took);fflush(stdout);
+   assert(rc==-EIO&&dirty[3]&&!truncates);
   }else if(!strcmp(mode,"before")){
    /* refusals before the call began, none during it, no final verdict: as any starved flush */
    store_heard=1;store_refusals=7;quiet_during=1;hold_all();
@@ -530,7 +537,7 @@ int main(int argc,char **argv){
 modes = os.environ.get('K170_MODES', ' '.join(
     '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync', 'fsync', 'close', 'fallocate', 'utimens', 'truncate')
     for m in ('release', 'deadline', 'malloc', 'full', 'final', 'refused', 'io', 'before')
-) + ' noise transient late fence full_fence sent_full sent_full_kept admission handoff handoff_deadline two two_release').split()
+) + ' close:busy fsync:busy noise transient late fence full_fence sent_full sent_full_kept admission handoff handoff_deadline two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))
 clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:

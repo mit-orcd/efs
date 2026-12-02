@@ -205,10 +205,9 @@ On `c97326bd7` only, not repeated on the head:
 * A failed log write at the early release is covered by the slice test, not by a run.
 * A batch led by this member when the order is chosen that loses its leadership before it is proposed is forwarded
   under the hold, as before.
-* Lane-bootstrap `PREPARE` and `APPEND_CATCHUP` are still not sent again. `APPEND_CATCHUP` is proposed in one place,
-  `host_resolve_caught_up`, while a member resolves the report of a file with open append reservations of that writer.
-  It is not in `host_cmd_resendable`: when that member forwards it, no leader change is watched, and it keeps the one
-  copy and the full transport wait (`EFS_IO_TIMEOUT_MS`, 30 s). By reading; the effect on `fsync()` was not traced.
+* Lane-bootstrap `PREPARE` is still not sent again. `APPEND_CATCHUP` is, since the
+  [catch-up page](k205-catchup-resend-20261201.md): it kept the one copy and the 30 s wait, and a `write()` ended
+  short after 30 s.
 
 ## Reproduce
 
