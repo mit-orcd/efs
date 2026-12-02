@@ -27655,6 +27655,29 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
     }
 }
 
+/* K211, the turn holder as a retirer of the append bars: once no reservation of the file is open, a bar its last REPORT's
+ * inline retirement left (BUSY) would refuse the writer's PREPARE (publish.c, append_bar), so the holder retires it here, as
+ * the REPORT's own resolve does. A failure leaves the bar as it was: the unit goes on and meets it as before. */
+static void host_turn_retire(struct efs_raft_host *h, efs_ino_t ino, const struct efs_opid *session)
+{
+    uint64_t watermark = 0;
+    uint32_t open = 0;
+    int hint = -1;
+
+    if (!host_turn_mine || efs_meta_apply_append_state(h->kv, ino, &watermark, NULL, &open) != EFS_OK || open || !watermark)
+        return;
+    for (int again = 0;; again++) {
+        struct efs_txid tx;
+        fill_txid(h, &tx);
+        struct host_append_reserve_ctx batch = {.base = {h, &hint}, .leading = 2, .retire = 1};
+        int rc = efs_meta_retire_append_barriers(h->kv, ino, session, &tx, &host_append_reserve_ops, &batch);
+
+        if ((rc != EFS_ERR_BUSY && rc != EFS_ERR_STALE) || again ||
+            !host_recover_dead_issuers(h, efs_kv_inode_shard(ino), UINT64_MAX))
+            return;
+    }
+}
+
 /* Only regular files carry a chunk map. A symlink target is an immutable row
  * written with CREATE, so a symlink or directory never takes chunks. */
 static int host_holds_chunks(uint32_t mode)
@@ -28882,8 +28905,10 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
     while (units) {
         struct host_pub_unit *u = units, *x;
         uint32_t nset = host_pub_set_len(u), m;
-        if (go && rc == EFS_OK)
+        if (go && rc == EFS_OK) {
             host_turn_begin(h, u->ino, session); /* K211: appenders of this file park until the verdicts */
+            host_turn_retire(h, u->ino, session); /* K211: a bar left by a failed inline retirement */
+        }
         int urc = go && rc == EFS_OK ? host_pub_unit_commit(h, u, nset, session, pubid, again, hint)
                                      : EFS_OK;
 
