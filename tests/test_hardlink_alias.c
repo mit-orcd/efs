@@ -173,6 +173,32 @@ int main(void)
     assert(efs_export_lookup(&ex, TROOT, "vl2", &m) == EFS_OK && m.ino == H + 2 && m.nlink == 1 && m.size == 7000);
     unrelated_untouched(&ex, NFILES);
 
+    /* K231 piece 4: link(a, b); unlink(a); the name b is the file's last link and not necessarily its canonical row;
+     * a file renamed over b leaves the nameless row with the size, as a plain last link does, in both orders of the
+     * names (the first name unlinked, and the link unlinked). */
+    for (int first = 0; first < 2; first++) {
+        efs_ino_t v = H + 10 + first * 2;
+        char na[16], nb[16], nm2[16];
+        snprintf(na, sizeof(na), "ka%d", first);
+        snprintf(nb, sizeof(nb), "kb%d", first);
+        snprintf(nm2, sizeof(nm2), "km%d", first);
+        const char *keep = first ? na : nb, *drop = first ? nb : na;
+        file(&ex, v, na);
+        assert(efs_export_link(&ex, v, TROOT, nb) == EFS_OK);
+        assert(efs_export_set_size(&ex, v, 7000) == EFS_OK);
+        assert(efs_export_unlink_name_ex(&ex, TROOT, drop, 1) == EFS_OK);
+        assert(efs_export_lookup(&ex, TROOT, keep, &m) == EFS_OK && m.ino == v);
+        file(&ex, v + 1, nm2);
+        assert(efs_export_rename_at(&ex, TROOT, nm2, TROOT, keep) == EFS_OK);
+        assert(efs_export_lookup(&ex, TROOT, keep, &m) == EFS_OK && m.ino == v + 1);
+        if (efs_export_get_inode(&ex, v, &g) != EFS_OK || g.nlink != 0 || g.size != 7000) {
+            fprintf(stderr, "K231 piece 4 (first=%d): the renamed-over last link is %s, want a nameless row of size 7000\n",
+                    first, efs_export_get_inode(&ex, v, &g) == EFS_OK ? "a row with another nlink or size" : "gone");
+            assert(0);
+        }
+        gone(&ex, drop);
+    }
+
     efs_export_free(&ex);
     puts("test_hardlink_alias: ok");
     return 0;
