@@ -80,30 +80,41 @@ static int host_read_index_scalar_pair(struct read_proof *rp,uint8_t first,
     int rc=read_proof_read(rp,first,hint);
     return rc==EFS_OK?read_proof_read(rp,second,hint):rc;
 }
-static int host_read_index_remote_pair(struct read_proof *rp,uint8_t first,
-                                       uint8_t second,int *hint)
+static struct host_read_pair_worker *host_read_pair_begin(struct host_read_pair_task *task)
 {
     pthread_once(&host_read_pair_once,host_read_pair_init);
-    struct host_read_pair_task task={rp,second,efs_net_deadline_ms(),EFS_ERR_BUSY,-1};
     struct host_read_pair_worker *worker=NULL;
     pthread_mutex_lock(&host_read_pair_mu);
     for(unsigned i=0;i<host_read_pair_count;i++) {
         if(host_read_pair_workers[i].busy)continue;
         worker=&host_read_pair_workers[i];
-        worker->busy=1;worker->done=0;worker->pending=&task;
+        worker->busy=1;worker->done=0;worker->pending=task;
         pthread_cond_signal(&worker->cv);break;
     }
     pthread_mutex_unlock(&host_read_pair_mu);
     HOST_READ_PAIR_NOTE(worker!=NULL);
-    if(!worker)return host_read_index_scalar_pair(rp,first,second,hint);
-    int first_hint=-1,rc=read_proof_read(rp,first,&first_hint);
+    return worker;
+}
+static int host_read_pair_finish(struct host_read_pair_worker *worker,
+                                  struct host_read_pair_task *task,
+                                  int rc,int first_hint,int *hint)
+{
     /* Even a failed first proof waits for the second task's bounded existing
      * read deadline. No callback or stack/host reference escapes this RPC. */
     pthread_mutex_lock(&host_read_pair_mu);
     while(!worker->done)pthread_cond_wait(&worker->cv,&host_read_pair_mu);
     worker->busy=0;worker->done=0;
     pthread_mutex_unlock(&host_read_pair_mu);
-    if(hint)*hint=rc?first_hint:task.hint;
-    return rc?rc:task.rc;
+    if(hint)*hint=rc?first_hint:task->hint;
+    return rc?rc:task->rc;
+}
+static int host_read_index_remote_pair(struct read_proof *rp,uint8_t first,
+                                       uint8_t second,int *hint)
+{
+    struct host_read_pair_task task={rp,second,efs_net_deadline_ms(),EFS_ERR_BUSY,-1};
+    struct host_read_pair_worker *worker=host_read_pair_begin(&task);
+    if(!worker)return host_read_index_scalar_pair(rp,first,second,hint);
+    int first_hint=-1,rc=read_proof_read(rp,first,&first_hint);
+    return host_read_pair_finish(worker,&task,rc,first_hint,hint);
 }
 #endif
