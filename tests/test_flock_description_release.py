@@ -65,6 +65,7 @@ static int efs_open_flock_call(efs_ino_t i,uint32_t op,uint64_t who,struct efs_f
 /* Only the old source calls these: retain an executable negative control. */
 static int flock_armed_take(efs_ino_t i,uint64_t*o){(void)i;*o=555;old_takes++;return 1;}
 static void flock_arm(efs_ino_t i,uint64_t o){(void)i;(void)o;}
+static void efs_fuse_plock_release_desc(fuse_ino_t i,struct fuse_file_info *f){(void)i;(void)f;}
 ''' + ''.join(function(n) for n in ('efs_rc_to_errno','efs_fuse_flush_ino','efs_fuse_release_ino','efs_fuse_flock_ino')) + r'''
 int main(void){
  struct fuse_file_info f={.fh=4097,.lock_owner=77};

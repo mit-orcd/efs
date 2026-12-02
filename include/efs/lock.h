@@ -17,7 +17,20 @@
 #define EFS_LOCK_PROC  1
 #define EFS_LOCK_OFD   2
 #define EFS_LOCK_CAP   32
-#define EFS_LOCK_VAL   1
+#define EFS_LOCK_VAL   9 /* type byte + the 8-byte (big-endian) sequence of the request that wrote it */
+#define EFS_LOCK_EXC_MAX 16
+
+/* K226 order of a mount's lock requests. `seq` is drawn by the mount from one counter per mount start (the owner
+ * names that start: uuid + epoch), for every lock request. A grant stores it in its record. A release names what
+ * it covers: the records of its owner with seq <= `seq`, except the `nexc` requests listed in `exc` (that owner's
+ * F_SETLKW that were still waiting when the release was made: a later grant of those is a new lock). A later
+ * grant (larger seq) survives any copy of an older release, in any arrival order. seq 0: no order (the release
+ * covers every record of the owner). */
+struct efs_lock_order {
+    uint64_t seq;
+    uint32_t nexc, pad;
+    uint64_t exc[EFS_LOCK_EXC_MAX];
+};
 
 struct efs_lock_owner {
     uint8_t uuid[EFS_OPID_UUID_LEN];
@@ -37,6 +50,7 @@ struct efs_lock_req {
     uint64_t start;
     uint64_t end;
     struct efs_lock_owner owner;
+    struct efs_lock_order order;
 };
 
 struct efs_lock_rec {

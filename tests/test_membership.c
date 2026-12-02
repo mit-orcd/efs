@@ -452,7 +452,14 @@ static void store(void)
         efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
         write_file(dir, "identity.bin", c, sizeof(c));
         CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
-              strstr(err, dir) && strstr(err, "another version (3, this build reads 4)") &&
+              strstr(err, dir) && strstr(err, "another version (3, this build reads 5)") &&
+              strstr(err, "format a new cluster"), err);
+        memcpy(c, ident, sizeof(c));
+        c[11] = 4; /* K226: the version before lock records carried a request number; its own line */
+        efs_hash(c, EFS_IDENTITY_FILE_LEN - 32, c + EFS_IDENTITY_FILE_LEN - 32);
+        write_file(dir, "identity.bin", c, sizeof(c));
+        CHECK(member_store_open(&ms2, dir, 0, NULL, 0, err, sizeof(err)) == EFS_ERR_UNSUPPORTED &&
+              strstr(err, dir) && strstr(err, "another version (4, this build reads 5)") &&
               strstr(err, "format a new cluster"), err);
         memcpy(c, ident, sizeof(c));
         c[EFS_IDENTITY_REC_AT + 2] = 2; /* record's formation count 2, checksum recomputed */

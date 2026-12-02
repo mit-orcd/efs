@@ -1694,6 +1694,67 @@ static void test_resync_fences_elections(void)
     }
 }
 
+/* K106: a member whose listener cannot accept refuses the leader's hand-over, and still campaigns on its own timer. */
+static void test_listener_starved(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "starved fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    int target = (lid + 1) % 3;
+    n.hold_transfer = 1;
+    CHECK(efs_raft_transfer(n.r[lid], target) == EFS_OK && n.transfer, "starved fixture captured the hand-over");
+    if (!n.transfer) { free_n(&n, st, 3); return; }
+    uint64_t term = efs_raft_term(n.r[target]);
+    efs_raft_set_listener_starved(n.r[target], 1);
+    CHECK(efs_raft_recv(n.r[target], n.transfer) == EFS_OK &&
+          efs_raft_role(n.r[target]) == EFS_RAFT_FOLLOWER && efs_raft_term(n.r[target]) == term,
+          "a starved member refuses the hand-over and does not campaign");
+    for (int tick = 0; tick < 400; tick++)
+        CHECK(efs_raft_tick(n.r[target]) == EFS_OK, "starved election timer");
+    CHECK(efs_raft_term(n.r[target]) > term,
+          "a starved member campaigns on its own timer when no leader is heard");
+    free_n(&n, st, 3);
+    /* The leader learns a follower's starvation from its append replies and hands nothing over to it. */
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "advertise fixture elected");
+    lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    target = (lid + 1) % 3;
+    efs_raft_set_listener_starved(n.r[target], 1);
+    elect(&n, 8);
+    CHECK(efs_raft_transfer(n.r[lid], target) == EFS_ERR_BUSY && efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
+          "no hand-over to a follower that reports a starved listener");
+    /* The report and the liveness of the ack that carried it end together: at no tick is the target live and not starved. */
+    n.drop[target] = 1;
+    int edge_ok = 1;
+    for (int tick = 0; tick < 60 && edge_ok; tick++) {
+        edge_ok = efs_raft_tick(n.r[lid]) == EFS_OK && efs_raft_transfer(n.r[lid], target) != EFS_OK;
+        if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) edge_ok = 0;
+    }
+    CHECK(edge_ok, "a starved report never expires before the ack that carried it");
+    n.drop[target] = 0;
+    efs_raft_set_listener_starved(n.r[target], 0);
+    elect(&n, 8);
+    CHECK(efs_raft_transfer(n.r[lid], target) == EFS_OK, "hand-over resumes once the report clears");
+    free_n(&n, st, 3);
+    /* A starved leader hands over only on replies that arrived after it was starved. */
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "fresh-reply fixture elected");
+    lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    CHECK(efs_raft_starved_peers_known(n.r[lid]), "healthy leader: nothing to wait for");
+    efs_raft_set_listener_starved(n.r[lid], 1);
+    CHECK(!efs_raft_starved_peers_known(n.r[lid]), "replies from before the flag are not an answer");
+    elect(&n, 8);
+    CHECK(efs_raft_starved_peers_known(n.r[lid]), "every voter has answered since the flag went up");
+    free_n(&n, st, 3);
+}
+
 static void test_leadership_transfer(void)
 {
     for (int count = 3; count <= 4; count++) {
@@ -4342,6 +4403,7 @@ int main(int argc, char **argv)
         RUN(test_four_voters);
         RUN(test_membership_persistence);
         RUN(test_leadership_transfer);
+        RUN(test_listener_starved);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);

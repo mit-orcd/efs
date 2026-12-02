@@ -7,7 +7,7 @@
 #include "efs/telemetry.h"
 
 struct recv_replies {
-    struct { int to, success, probe, busy; uint64_t match, read; } reply[EFS_RAFT_RECV_MAX];
+    struct { int to, success, probe, busy, starved; uint64_t match, read; } reply[EFS_RAFT_RECV_MAX];
     uint32_t n;
     uint64_t term, boot;
     uint64_t commit_before;
@@ -85,7 +85,10 @@ struct efs_raft {
     uint64_t ae_busy_sent, admit_busy, busy_log_tick;
     uint64_t peer_busy[EFS_RAFT_MAX_PEERS];
     uint64_t peer_busy_until[EFS_RAFT_MAX_PEERS];
+    uint64_t reply_seq, starved_seq, peer_reply_seq[EFS_RAFT_MAX_PEERS]; /* K106: append replies counted; the count when the flag went up */
+    uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
+    int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -475,6 +478,7 @@ static int send_msg(struct efs_raft *r, struct efs_raft_msg *m)
         q->reply[q->n].success = m->success;
         q->reply[q->n].probe = m->vote_granted;
         q->reply[q->n].busy = m->busy;
+        q->reply[q->n].starved = m->starved;
         q->reply[q->n].match = m->match_index;
         q->reply[q->n].read = m->last_log_index;
         q->n++;
@@ -1852,6 +1856,7 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
             }
             m.success = 0;
             m.busy = 1;
+            m.starved = r->listener_starved;
             m.match_index = in->prev_index;
             return send_msg(r, &m);
         }
@@ -1944,6 +1949,7 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
      * is the hint for next_index. */
     m.match_index = in->prev_index + (uint64_t)in->nentries;
     m.busy = follower_busy(r);
+    m.starved = r->listener_starved;
     return send_msg(r, &m);
 }
 
@@ -1954,6 +1960,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         return EFS_OK;
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
+    r->peer_reply_seq[in->from] = ++r->reply_seq;
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
@@ -1982,6 +1989,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         }
         r->peer_ack_bits |= 1u << in->from;
         r->peer_ack_tick[in->from] = r->ticks;
+        r->peer_starved_until[in->from] = in->starved ? r->ticks + 2u * (uint64_t)r->heartbeat_ticks : 0;
         uint64_t old_match = r->match_index[in->from];
         if (in->match_index > r->match_index[in->from])
             r->match_index[in->from] = in->match_index;
@@ -2045,6 +2053,8 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
      * inflight set held the resend until the next heartbeat (apply sat
      * one index behind for 50 ms; the wire ACK was ~10 us). */
     r->ae_inflight[in->from] = 0;
+    if (in->starved) /* a rejection that predates the flag says nothing: only a success reply clears the mark */
+        r->peer_starved_until[in->from] = r->ticks + 2u * (uint64_t)r->heartbeat_ticks;
     if (in->busy) {
         /* K22/W23: the follower is at its unapplied bound and appended
          * nothing. Resend from its proven prefix after it drains; until
@@ -2601,7 +2611,7 @@ static int on_timeout_now(struct efs_raft *r, const struct efs_raft_msg *m)
     /* A stale/nonleader trigger cannot even bump the term. Tail and config
      * checks protect against delayed transfer across append/reconfiguration. */
     if (m->group != r->group || m->term != r->current_term ||
-        r->role != EFS_RAFT_FOLLOWER || m->from != r->leader ||
+        r->role != EFS_RAFT_FOLLOWER || m->from != r->leader || r->listener_starved ||
         !is_voter(r, m->from) || !is_voter(r, r->id) ||
         r->log_new || r->app_new || r->log_old != r->app_old ||
         m->prev_index != r->log_old || m->prev_term || m->nentries)
@@ -2828,6 +2838,7 @@ static int recv_batch_finish(struct efs_raft *r, int prior)
         reply.success = q->reply[i].success;
         reply.vote_granted = q->reply[i].probe;
         reply.busy = q->reply[i].busy;
+        reply.starved = q->reply[i].starved;
         reply.match_index = q->reply[i].match;
         reply.last_log_index = q->reply[i].read;
         reply.from = r->id;
@@ -2928,6 +2939,30 @@ void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max)
 void efs_raft_set_pressure(struct efs_raft *r, int over)
 {
     if (r) r->pressure = over ? 1 : 0;
+}
+
+/* K106: a member that cannot accept a connection is a bad leader but a fine candidate once its leader is gone: it
+ * refuses only the leader's hand-over (TimeoutNow), never its own election timer, so with every voter starved the
+ * leader is back within one election timeout instead of never. */
+void efs_raft_set_listener_starved(struct efs_raft *r, int on)
+{
+    if (!r) return;
+    if (on && !r->listener_starved) r->starved_seq = r->reply_seq;
+    r->listener_starved = on ? 1 : 0;
+}
+
+/* K106: 1 when every other voter has either answered since the flag went up (its reply says whether it is starved too) or
+ * has not answered within the liveness bound of a transfer (it cannot take the leadership anyway). Until then a hand-over
+ * would go on what the peers said before this member was starved. */
+int efs_raft_starved_peers_known(const struct efs_raft *r)
+{
+    if (!r) return 0;
+    for (int p = 0; p < EFS_RAFT_MAX_PEERS; p++) {
+        if (p == r->id || !is_voter(r, p)) continue;
+        int live = (r->peer_ack_bits & (1u << p)) && r->ticks - r->peer_ack_tick[p] <= 2u * (uint64_t)r->heartbeat_ticks;
+        if (live && r->peer_reply_seq[p] <= r->starved_seq) return 0;
+    }
+    return 1;
 }
 
 uint64_t efs_raft_unapplied_cap(uint64_t mem_budget)
@@ -3378,6 +3413,9 @@ int efs_raft_transfer(struct efs_raft *r, int target)
     if (rc != EFS_OK) return rc;
     /* An old matched tail is not proof of current peer availability. This
      * is a handoff liveness check, never a clock-based authority lease. */
+    /* K106: it would refuse the hand-over, and nobody could dial it. >=: at the last tick the ack below still counts as live. */
+    if (r->peer_starved_until[target] >= r->ticks)
+        return EFS_ERR_BUSY;
     if (!(r->peer_ack_bits & (1u << target)) ||
         r->ticks - r->peer_ack_tick[target] > 2u*(uint64_t)r->heartbeat_ticks ||
         committed_term != r->current_term || r->match_index[target] < tail ||
@@ -3513,7 +3551,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
         struct efs_raft_msg reply={0};
         reply.type=EFS_RAFT_MSG_AE_REP;reply.from=r->id;reply.to=in->from;
         reply.group=r->group;reply.term=r->current_term;reply.boot_id=r->boot_id;
-        reply.success=1;reply.vote_granted=1;reply.last_log_index=in->last_log_index;
+        reply.success=1;reply.vote_granted=1;reply.last_log_index=in->last_log_index;reply.starved=r->listener_starved;
         return r->send && r->send(r->net,&reply)==EFS_OK ? 1 : 0;
     }
     if (!r || !in || r->storage_failed || r->recv_persisting || r->recv_replies ||
@@ -3545,7 +3583,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
                                   r->commit_index>r->last_applied))return 0;
         struct efs_raft_msg reply={0};
         reply.type=EFS_RAFT_MSG_AE_REP;reply.to=in->from;
-        reply.success=1;reply.vote_granted=in->vote_granted;
+        reply.success=1;reply.vote_granted=in->vote_granted;reply.starved=r->listener_starved;
         reply.match_index=in->prev_index;reply.last_log_index=in->last_log_index;
         /* Send failure falls back to normal receive; duplicate read ACKs
          * cannot form an extra vote or grant another round's authority. */
@@ -3586,6 +3624,8 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
     if (accounted) {
         r->peer_ack_bits|=1u<<in->from;
         r->peer_ack_tick[in->from]=r->ticks;
+        r->peer_reply_seq[in->from]=++r->reply_seq;
+        r->peer_starved_until[in->from]=in->starved ? r->ticks+2u*(uint64_t)r->heartbeat_ticks : 0;
     }
     if (current) {
         r->read_acks|=1u<<in->from;

@@ -35,7 +35,7 @@ int efs_client_lease_begin(struct efs_client_lease_request*r,efs_ino_t ino,uint6
 int efs_client_lease_resume(struct efs_client_lease_request*r,int probe){assert(!probe&&row&&!row->wait_count);r->complete=1;return EFS_OK;}
 int efs_client_lease_reset(struct efs_client_lease_request*r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_client_rpc_flock(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner){(void)ex;(void)owner;assert(ino==42&&op==EFS_FLOCK_UN);raw_unlocks++;return EFS_OK;}
-int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t a,uint64_t b,struct efs_msg_inode_reply*out){(void)ex;(void)owner;(void)a;(void)b;(void)out;assert(ino==42&&!(op&EFS_FLOCK_WAIT));raw_calls++;return EFS_OK;}
+int efs_client_rpc_flock_ordered(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t a,uint64_t b,const struct efs_lock_order*order,struct efs_msg_inode_reply*out){(void)ex;(void)owner;(void)a;(void)b;(void)order;(void)out;assert(ino==42&&!(op&EFS_FLOCK_WAIT));raw_calls++;return EFS_OK;}
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 void efs_client_append_closed(efs_ino_t i){assert(i==42);}
 static int entered,allow_return,proof,transport_rc=EFS_ERR_NET,calls,phase;static uint64_t identity;
@@ -45,13 +45,13 @@ int efs_client_wait_submit_rpc(void*ctx,const struct efs_client_wait_request*r,i
  pthread_mutex_lock(&gate);calls++;assert(r->ino==42&&r->generation==9);if(cancel)assert(r->q.id.seq==identity);else identity=r->q.id.seq;if(!phase)assert(r->owner==500&&r->start==10&&r->end==20);entered=1;pthread_cond_broadcast(&cv);while(!allow_return)pthread_cond_wait(&cv,&gate);*known=proof;int rc=transport_rc;pthread_mutex_unlock(&gate);return rc;}
 '''+''.join(fn(source,n) for n in ('static uint64_t efs_open_retry_order(','static void open_wait_schedule(','static int open_release_owed(','static void open_release_arm(','static void open_wait_remove(','static int open_wait_start(','static int open_wait_barrier(','int efs_open_flock_release_locked(','static int open_flock_unlock_locked(','static int open_flock_release_drain(','static int open_lock_call_locked(','int efs_open_lock_call(','int efs_open_flock_call('))+fn(close,'int efs_close_note(')+fn(close,'static int efs_open_release_pending_run(')+fn(source,'int efs_open_release_pending(')+r'''
 static void create_row(void){assert(!row&&!g_open_wait_nodes);row=calloc(1,sizeof(*row));assert(row);row->ino=42;row->n=1;row->leased=1;row->lease_generation=9;row->retry_order=UINT64_MAX;}
-static void*foreground(void*arg){*(int*)arg=phase==2?efs_open_flock_call(42,EFS_FLOCK_EX|EFS_FLOCK_WAIT,500,&description):efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL,500,10,20,NULL);return NULL;}
+static void*foreground(void*arg){*(int*)arg=phase==2?efs_open_flock_call(42,EFS_FLOCK_EX|EFS_FLOCK_WAIT,500,&description):efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_WAIT|EFS_FLOCK_FCNTL,500,10,20,NULL,NULL);return NULL;}
 #define WSLOT(s) g_client.wait_inflight[(s)-EFS_OPID_INFLIGHT]
 int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;assert(!pthread_create(&tid,NULL,foreground,&result));pthread_mutex_lock(&gate);while(!entered)pthread_cond_wait(&cv,&gate);pthread_mutex_unlock(&gate);
- assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,500,10,20,NULL)==EFS_ERR_BUSY&&!raw_calls);
- assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,500,30,40,NULL)&&raw_calls==1);
+ assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,500,10,20,NULL,NULL)==EFS_ERR_BUSY&&!raw_calls);
+ assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,500,30,40,NULL,NULL)&&raw_calls==1);
  pthread_mutex_lock(&edge);int leased=0;assert(efs_close_note(42,&leased)&&leased&&row&&row->wait_count==1);assert(efs_open_release_pending(42)==EFS_ERR_BUSY&&!lease_begins);pthread_mutex_unlock(&edge);
- assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,501,30,40,NULL)==EFS_ERR_STALE&&raw_calls==1);
+ assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_FCNTL,501,30,40,NULL,NULL)==EFS_ERR_STALE&&raw_calls==1);
  /* Foreground must publish without reacquiring a stripe after deadline. */
  pthread_mutex_lock(&edge);pthread_mutex_lock(&gate);expired=1;allow_return=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&gate);assert(!pthread_join(tid,NULL)&&result==EFS_ERR_NET);
  assert(row&&row->wait_count==1&&g_open_wait_nodes==1&&!__atomic_load_n(&row->waits->busy,__ATOMIC_ACQUIRE));int slot=row->waits->request.slot;assert(slot>=0&&WSLOT(slot)&&row->waits->request.cancel_requested);
@@ -66,15 +66,15 @@ int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;ass
  pthread_mutex_lock(&gate);expired=1;allow_return=1;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&gate);assert(!pthread_join(tid,NULL)&&result==EFS_ERR_NET);expired=0;proof=1;transport_rc=EFS_OK;
  pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42)&&row&&row->n==1&&!row->wait_count);assert(raw_unlocks==old_unlocks+1);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
  /* Known grant is not compensated: only an explicit release sends UN. */
- phase=1;create_row();int prior_unlocks=raw_unlocks;proof=1;transport_rc=EFS_OK;{int n0=notified;assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX,500,0,UINT64_MAX,NULL));assert(notified>n0);} /* the ledger's busy flag clearing wakes a BUSY retry */assert(row->wait_count==1&&raw_unlocks==prior_unlocks);pthread_mutex_lock(&edge);assert(!efs_open_flock_release_locked(42,500)&&raw_unlocks==prior_unlocks+1&&!row->wait_count);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
+ phase=1;create_row();int prior_unlocks=raw_unlocks;proof=1;transport_rc=EFS_OK;{int n0=notified;assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX,500,0,UINT64_MAX,NULL,NULL));assert(notified>n0);} /* the ledger's busy flag clearing wakes a BUSY retry */assert(row->wait_count==1&&raw_unlocks==prior_unlocks);pthread_mutex_lock(&edge);assert(!efs_open_flock_release_locked(42,500)&&raw_unlocks==prior_unlocks+1&&!row->wait_count);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
  /* Retired ACK slots must not permit unbounded completed row nodes. */
- create_row();for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,1000+i,0,1,NULL));assert(g_open_wait_nodes==EFS_OPID_REPLY_CACHE);int before=calls;assert(efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,2000,0,1,NULL)==EFS_ERR_BUSY&&calls==before);
+ create_row();for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,1000+i,0,1,NULL,NULL));assert(g_open_wait_nodes==EFS_OPID_REPLY_CACHE);int before=calls;assert(efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,2000,0,1,NULL,NULL)==EFS_ERR_BUSY&&calls==before);
  pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42)&&row&&!row->wait_count&&!g_open_wait_nodes);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
 
  /* Idle FLOCK ownership ledgers consume no ACK positions and preserve the
   * existing 32-owner/inode bound; CLOSE needs no new memory allocation. */
  create_row();for(unsigned i=0;i<EFS_LOCK_CAP;i++){
-  assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,3000+i,0,UINT64_MAX,NULL));
+  assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,3000+i,0,UINT64_MAX,NULL,NULL));
   pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42));pthread_mutex_unlock(&edge);
  }
  assert(row->wait_count==EFS_LOCK_CAP&&!row->wait_pending&&!g_open_wait_nodes);before=calls;
@@ -85,8 +85,8 @@ int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;ass
  for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(efs_client_wait_cancel(&pressure[i],NULL,NULL)==EFS_ERR_AGAIN);
  pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42)&&row->wait_count==EFS_LOCK_CAP-1&&!row->wait_pending&&allocations==old_allocations);pthread_mutex_unlock(&edge);
  /* Restore one held owner, then verify the normal server-sized ledger cap. */
- assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,3000,0,UINT64_MAX,NULL));pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42));pthread_mutex_unlock(&edge);before=calls;
- assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,4000,0,UINT64_MAX,NULL)==EFS_ERR_NOLCK&&calls==before);
+ assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,3000,0,UINT64_MAX,NULL,NULL));pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42));pthread_mutex_unlock(&edge);before=calls;
+ assert(efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,4000,0,UINT64_MAX,NULL,NULL)==EFS_ERR_NOLCK&&calls==before);
  pthread_mutex_lock(&edge);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row&&!g_open_wait_nodes);pthread_mutex_unlock(&edge);
  puts("WAIT close: edge-serialized registration, busy/unknown close barrier, row-owned lifetime after deadline, no post-deadline stripe wait, bounded completed nodes and explicit-only unlock PASS");}
 '''

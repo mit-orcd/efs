@@ -29,6 +29,8 @@ try:
         (d / 'm').write_bytes(b'm')
         os.rename(d / 'm', d / 'v')
     rows = [x.split('k231-rows ')[1] for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
+    for x in a.logp.read_text(errors='replace').splitlines():
+        if 'k231-dump' in x: print(x[x.index('k231-dump'):])
     print('RENAME-ROWS', N, rows)
     for x in a.logp.read_text(errors='replace').splitlines():
         if 'k231-vic ' in x or 'k231-at ' in x:

@@ -1,6 +1,7 @@
 /* efs-fuse: release, control drain, destroy, rename, lseek. */
 #include "fuse_internal.h"
 #include "release.h"
+#include "plock_init.h"
 #include "support.h"
 #include "open.h"
 #include "writeback.h"
@@ -13,6 +14,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     int lock_rc = EFS_OK;
     efs_client_note_meta_change(0);
     if (!fh) { efs_file_close(fi); return 0; }
+    efs_fuse_plock_release_desc(ino, fi); /* K235: open file description locks go with the description */
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
     /* Keep the recorded owner even when a failed FLOCK left the kernel's
@@ -105,12 +107,12 @@ int efs_control_drain(uint64_t deadline, int force)
         fprintf(stderr, "stop-refused: unresolved writes or lease releases remain; mount retained "
                 "(retained-releases=%u wb-pending=%d passes=%u ownership-rc=%d data-rc=%d "
                 "report-rc=%d report-pending=%llu report-reserved=%llu report-inflight=%llu "
-                "dcache-pending=%llu)\n", efs_open_retained(), efs_wb_pending(0), passes,
+                "dcache-pending=%llu record-lock-releases-owed=%u)\n", efs_open_retained(), efs_wb_pending(0), passes,
                 ownership_rc, data_rc, report_rc,
                 (unsigned long long)pressure.pending_records,
                 (unsigned long long)pressure.reserved_records,
                 (unsigned long long)pressure.inflight_records,
-                (unsigned long long)dcache_pending);
+                (unsigned long long)dcache_pending, efs_fuse_plock_owed_count());
     efs_client_rpc_set_deadline_ms(previous);
     return result;
 }

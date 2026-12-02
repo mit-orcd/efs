@@ -513,6 +513,7 @@ test-wb-runtime:
 	python3 tests/test_u4_utimens_receipt.py
 	python3 tests/test_report_frame_boundary.py
 	python3 tests/test_pub_units.py
+	python3 tests/test_k190_drain_wait.py
 	python3 tests/test_report_units_fast.py
 	python3 tests/test_report_forward.py
 	python3 tests/test_report_zero_eof.py
@@ -1641,7 +1642,9 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
 	python3 tests/test_k201_mounted.py window tail
+	python3 tests/test_k190_unmount_hold.py
 	python3 tests/test_k217_dropped_read.py
+	python3 tests/test_k217_shapes.py
 	python3 tests/test_k201_forced_unmount.py
 	python3 tests/test_k201_twoends.py
 	python3 tests/test_k207_otrunc_writer.py
@@ -1699,9 +1702,11 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k146_flock_release_retry.py
 	python3 tests/test_k21_flock_admission.py
 	python3 tests/test_k226_lock_release_mounted.py
-	python3 tests/test_k171_exit_overwrite.py
+	python3 tests/test_k226_waiter_owed_mounted.py
+	python3 tests/test_k235_ofd_release_mounted.py
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
+	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
@@ -1732,6 +1737,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k221_rename_unlinked_dest.py
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k231_open_unlinked.py cases
+	python3 tests/test_k231_open_unlinked.py rebind
 	python3 tests/test_k231_open_unlinked.py driver
 	python3 tests/test_k231_open_unlinked.py hardlink-driver
 	python3 tests/test_k171_idle_kick.py
@@ -1760,6 +1766,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k204_own_marks.py
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
+	python3 tests/test_k106_accept_starved.py handover
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_stop_progress.py

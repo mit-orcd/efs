@@ -1375,6 +1375,8 @@ static int child_pos_rehash(struct efs_export *ex, struct efs_child_vec *v,
 
 static int child_idx_add(struct efs_export *ex, efs_ino_t parent, uint64_t slot)
 {
+    if (parent == 0)
+        return 0; /* idx_put/idx_get reject key 0: a vector for parent 0 would be allocated anew on every call (K231) */
     if (parent == inode_at(ex, slot)->ino && parent == EFS_ROOT_INO)
         return 0; /* root is not a child of itself for listing */
     struct efs_child_vec *v = child_vec_get(ex, parent, 1);
@@ -3823,6 +3825,14 @@ int efs_export_upsert_inode(struct efs_export *ex, const struct efs_inode *rec)
         name_idx_put(ex, rec->parent, rec->name, pos);
         child_idx_add(ex, rec->parent, pos);
         return EFS_OK;
+    }
+    /* K231: a reply with parent 0 and no name (SETATTR, truncate, a directory's attributes) carries attributes only.
+     * It keeps the binding the row has: a bound row stays under its name, an unbound one or a ghost stays unbound. */
+    struct efs_inode attrs;
+    if (rec->parent == 0 && !rec->name[0] && cur->parent != 0) {
+        attrs = *rec;
+        attrs.parent = cur->parent;
+        rec = &attrs;
     }
     if (cur->parent != rec->parent ||
         (rec->name[0] && strcmp(inamep(ex, cur), rec->name) != 0)) {

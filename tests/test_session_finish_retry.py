@@ -61,11 +61,11 @@ static int sess_rpc(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t 
 int efs_session_cleanup_bounded(const struct efs_session_rpc *rpc,const uint8_t id[EFS_OPID_UUID_LEN],uint32_t old,uint32_t shard,int append,int once,struct efs_msg_raft_mkfs_reply *r,uint64_t *reason){
  if(reason)*reason=0;
  assert(!once);
- assert(rpc->ctx==&seed);(void)r;assert(!memcmp(id,identity,16)&&old==4&&shard==1&&append==(int)cleanups);cleanups++;return EFS_OK;
+ assert(rpc->ctx==&seed);(void)r;assert(!memcmp(id,identity,16)&&old==1+cleanups/2&&shard==1&&append==(int)(cleanups%2));cleanups++;return EFS_OK;
 }
 '''+s[s.index('static int sess_retry_until('):s.index('\n}',s.index('static int sess_rpc_begin('))+2]+'\n'+function('static void sess_pack_hdr(')+'\n'+stages+function('int efs_session_revoke(')+r'''
 int main(void){identity[0]=42;const struct efs_session_rpc rpc={&seed,NULL,0,NULL};struct efs_session_revoke_result res;
- assert(!efs_session_revoke(&rpc,identity,&res)&&res.epoch==5&&res.state==1&&res.ntouch==1);assert(begins==1&&finishes==3&&cleanups==2&&deadline==0);
+ assert(!efs_session_revoke(&rpc,identity,&res)&&res.epoch==5&&res.state==1&&res.ntouch==1);assert(begins==1&&finishes==3&&cleanups==8&&deadline==0);
  uint8_t p[35]={0};struct efs_msg_raft_mkfs_reply reply;
  sess_pack_hdr(p,0,EFS_MD_SESS_FENCE_LOC,identity);wr32be_sess(p+19,5);wr32be_sess(p+31,2);
  now_ms=1000;floor_calls=0;floor_failures=2;

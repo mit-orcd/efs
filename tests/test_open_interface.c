@@ -108,9 +108,9 @@ int efs_client_wait_submit_rpc(void*c,const struct efs_client_wait_request*r,int
 {(void)c;(void)r;(void)cancel;(void)known;assert(0);return EFS_ERR_INVAL;}
 int efs_client_wait_interrupt(const struct efs_client_wait_request*r)
 {(void)r;assert(0);return EFS_ERR_INVAL;}
-int efs_client_rpc_flock_range(efs_export_id_t ex,efs_ino_t ino,uint32_t op,
-    uint64_t owner,uint64_t a,uint64_t b,struct efs_msg_inode_reply*out)
-{(void)ex;(void)ino;(void)op;(void)owner;(void)a;(void)b;(void)out;assert(0);return EFS_ERR_INVAL;}
+int efs_client_rpc_flock_ordered(efs_export_id_t ex,efs_ino_t ino,uint32_t op,
+    uint64_t owner,uint64_t a,uint64_t b,const struct efs_lock_order*order,struct efs_msg_inode_reply*out)
+{(void)ex;(void)ino;(void)op;(void)owner;(void)a;(void)b;(void)order;(void)out;assert(0);return EFS_ERR_INVAL;}
 static unsigned fileid_notes;
 void efs_client_put_fileid_note(efs_ino_t ino, uint64_t gen)
 {
@@ -328,7 +328,7 @@ static void gate_open(void)
 static void *locker42(void *arg)
 {
     (void)arg;
-    assert(efs_open_lock_call(1, 42, EFS_FLOCK_FCNTL | EFS_FLOCK_WAIT | EFS_FLOCK_EX, 5, 0, 10, NULL) == EFS_OK);
+    assert(efs_open_lock_call(1, 42, EFS_FLOCK_FCNTL | EFS_FLOCK_WAIT | EFS_FLOCK_EX, 5, 0, 10, NULL, NULL) == EFS_OK);
     return NULL;
 }
 static void open_waiter_beside_open(void)

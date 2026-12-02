@@ -2,6 +2,7 @@
 #define EFS_SERVER_INTERNAL_H
 
 #include "efs/common.h"
+#include "efs/lock.h"
 #include "efs/metadata.h"
 #include "efs/network.h"
 #include "efs/protocol.h"
@@ -482,6 +483,9 @@ void server_handlers_begin_stop(void);
 int server_handlers_stopping(void);
 /* K34: a stop signal arrived or the handlers began to stop. */
 int server_stop_requested(void);
+/* K106: 1 while the listener cannot take a new connection (descriptors, memory, connection cap). */
+int server_accept_starved(void);
+int server_accept_starved_report(void);
 /* EFS_FAULTS builds: parks the named worker forever when
  * EFS_FAULT_SHUTDOWN_PARK names it; production returns 0 at once. */
 int server_shutdown_fault_park(const char *worker);
@@ -586,11 +590,13 @@ void server_raft_host_hold(efs_ino_t ino, uint32_t flags, uint64_t owner,
                            struct efs_msg_inode_reply *out);
 void server_raft_host_wait(efs_ino_t,uint32_t,uint64_t,uint64_t,uint64_t,
                            uint64_t,uint8_t,const struct efs_opid_req *,
+                           const struct efs_lock_order *,
                            struct efs_msg_inode_reply *);
 void server_raft_host_flock(efs_ino_t ino, uint32_t op, uint64_t owner,
                             uint64_t start, uint64_t end,
                             const uint8_t *sess_uuid, uint32_t sess_epoch,
-                            const struct efs_opid_req *q, struct efs_msg_inode_reply *out);
+                            const struct efs_opid_req *q, const struct efs_lock_order *ord,
+                            struct efs_msg_inode_reply *out);
 void server_raft_host_lookup(efs_ino_t parent, const char *name,
                              struct efs_msg_inode_lookup_reply *out);
 /* Directory mutations take the request's op-id (`q`, NULL = none; I16):

@@ -31,7 +31,7 @@ int efs_lock_wait_cancel(struct efs_kv *kv,const struct efs_lock_req *q){(void)k
 int efs_opid_req_valid(const struct efs_opid_req*q){return q&&q->id.seq;}
 int efs_lock_refuse(struct efs_kv*kv,const struct efs_lock_req*q){return efs_lock_grant(kv,q);}
 #define APPLY_LOG(...) ((void)index)
-''' + '\n'.join(define(n) for n in ['HOST_LOCK_LEN','HOST_LOCK_IDENT_LEN','HOST_SESS_LEASE_LEN']) + '\n' + s[a:b] + r'''
+''' + '\n'.join(define(n) for n in ['HOST_LOCK_LEN','HOST_LOCK_ORDER_AT','HOST_LOCK_IDENT_LEN','HOST_SESS_LEASE_LEN']) + '\n' + s[a:b] + r'''
 static int core_result(uint32_t clen,int rc)
 {uint8_t cmd[2]={EFS_MD_CMD_LOCK,1};int ret;
 ''' + s[c:d] + r'''

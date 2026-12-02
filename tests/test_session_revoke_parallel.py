@@ -53,6 +53,7 @@ static unsigned late; /* the second attempt, at the end of the budget: 1 gets no
 static uint32_t refuse[2]={EFS_SESSION_BITS,EFS_SESSION_BITS};
 static int refusing(uint32_t sh){return refuse_all||sh==refuse[0]||sh==refuse[1];}
 static unsigned res_refused;
+static unsigned cur_epoch=2,older_owed=EFS_SESSION_BITS,probe_epochs[8]; /* K233: epochs before the one the fence ends */
 static uint32_t shard_of(unsigned i){return (i*7u)%EFS_SESSION_BITS;}
 static int touched(uint32_t sh){for(unsigned i=0;i<N;i++)if(shard_of(i)==sh)return 1;return 0;}
 static uint32_t rd32(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
@@ -71,14 +72,14 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
     if(p[1]==EFS_MD_REQ_SESSION_CLEANUP_PROBE) {
         /* Shards with sh%5==0 still owe cleanup; the rest are proven empty. */
         uint32_t word=rd32(p+22);uint64_t mask=(uint64_t)rd32(p+26)<<32|rd32(p+30);
-        assert(n==1+EFS_MD_SESSION_CLEANUP_PROBE_LEN&&rd32(p+18)==1&&mask);
-        enter();pthread_mutex_lock(&mu);assert(finished);probes++;pthread_mutex_unlock(&mu);leave();
+        uint32_t pe=rd32(p+18);assert(n==1+EFS_MD_SESSION_CLEANUP_PROBE_LEN&&pe>=1&&pe<cur_epoch&&mask);
+        enter();pthread_mutex_lock(&mu);assert(finished);probes++;probe_epochs[pe]++;pthread_mutex_unlock(&mu);leave();
         if(probe_fail)return r->rc=EFS_ERR_BUSY;
-        for(unsigned b=0;b<64;b++)if(mask>>b&1&&(word*64+b)%5==0)r->salt|=1ull<<b;
+        for(unsigned b=0;b<64;b++)if(mask>>b&1&&(pe==cur_epoch-1?(word*64+b)%5==0:word*64+b==older_owed))r->salt|=1ull<<b;
         return r->rc=EFS_OK;
     }
     if(p[1]==EFS_MD_REQ_SESSION_APPEND_NEXT) {
-        uint32_t sh=rd32(p+22);enter();pthread_mutex_lock(&mu);
+        uint32_t sh=rd32(p+22);assert(rd32(p+18)>=1&&rd32(p+18)<cur_epoch);enter();pthread_mutex_lock(&mu);
         assert(finished&&touched(sh)&&cleaned[sh][0]==1&&!cleaned[sh][1]);
         after_fail+=failed_once;
         if(refusing(sh)) {
@@ -98,7 +99,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
     case EFS_MD_SESS_BEGIN: return r->rc=EFS_OK;
     case 0: {
         uint32_t sh=rd32(p+19);
-        if(sh==3){r->salt=(uint64_t)(finished?EFS_SESSION_ACTIVE:EFS_SESSION_FENCING)<<32|2;return EFS_OK;}
+        if(sh==3){r->salt=(uint64_t)(finished?EFS_SESSION_ACTIVE:EFS_SESSION_FENCING)<<32|cur_epoch;return EFS_OK;}
         assert(sh>=EFS_SESSION_BITS);
         for(unsigned b=0;b<64;b++)if(touched((sh-EFS_SESSION_BITS)*64+b))r->salt|=1ull<<b;
         return EFS_OK;
@@ -106,7 +107,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
     case EFS_MD_SESS_STORAGE_FENCE: return r->rc=EFS_OK;
     case EFS_MD_SESS_FENCE_LOC: {
         uint32_t word=rd32(p+23);uint64_t mask=(uint64_t)rd32(p+27)<<32|rd32(p+31);
-        assert(n==1+EFS_MD_SESS_FENCE_LOC_LEN&&rd32(p+19)==2&&mask);
+        assert(n==1+EFS_MD_SESS_FENCE_LOC_LEN&&rd32(p+19)==cur_epoch&&mask);
         /* One group per FENCE_LOC: only odd or only even shards. */
         assert(!(mask&0x5555555555555555ull)||!(mask&0xaaaaaaaaaaaaaaaaull));
         enter();pthread_mutex_lock(&mu);int fail=0;
@@ -121,7 +122,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
     }
     case EFS_MD_SESS_ACK: {
         uint32_t word=rd32(p+23);uint64_t mask=(uint64_t)rd32(p+27)<<32|rd32(p+31);
-        assert(n==1+EFS_MD_SESS_ACK_LEN&&rd32(p+19)==2&&mask);
+        assert(n==1+EFS_MD_SESS_ACK_LEN&&rd32(p+19)==cur_epoch&&mask);
         enter();pthread_mutex_lock(&mu);
         for(unsigned b=0;b<64;b++)if(mask>>b&1){
             uint32_t sh=word*64+b;assert(fenced[sh]==1&&!acked[sh]);acked[sh]++;
@@ -134,7 +135,7 @@ static int submit(void *ctx,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs
         for(unsigned i=0;i<N;i++)assert(acked[shard_of(i)]==1);
         assert(!inflight);finished=1;pthread_mutex_unlock(&mu);return r->rc=EFS_OK;
     case EFS_MD_SESS_LEASE_LOCK_NEXT: {
-        uint32_t sh=rd32(p+23);enter();pthread_mutex_lock(&mu);
+        uint32_t sh=rd32(p+23);assert(rd32(p+19)>=1&&rd32(p+19)<cur_epoch);enter();pthread_mutex_lock(&mu);
         assert(finished&&touched(sh)&&!cleaned[sh][0]);cleaned[sh][0]++;
         int fail=fail_clean&&sh==shard_of(N/3);after_fail+=failed_once;failed_once|=fail;
         pthread_mutex_unlock(&mu);leave();
@@ -165,7 +166,7 @@ static const char *report_text(void)
 static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
 {
     memset(fenced,0,sizeof(fenced));memset(acked,0,sizeof(acked));memset(cleaned,0,sizeof(cleaned));
-    inflight=maxflight=finished=foreign=progress_fence=progress_clean=probes=0;caller=pthread_self();
+    inflight=maxflight=finished=foreign=progress_fence=progress_clean=probes=0;memset(probe_epochs,0,sizeof(probe_epochs));caller=pthread_self();
     failed_once=after_fail=0;memset(refused_calls,0,sizeof(refused_calls));
     uint8_t uuid[16]={9};
     const struct efs_session_rpc rpc={NULL,submit,parallel,progress};
@@ -198,7 +199,7 @@ static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
         assert(late==1?!strcmp(res.reason,"outcome-unknown")&&!strcmp(res.waited,"append-open-by-other-session"):!*res.waited);
         if(late==2||uncertified)assert(!strcmp(res.reason,"uncertified-busy"));
     } else assert(!*res.waited&&!nu);
-    if(want_left&&!fail_clean) {
+    if(want_left&&!fail_clean&&cur_epoch==2) { /* at epoch 3 the stop is in epoch 1: the shards owed at epoch 2 are not reached */
         /* Every other shard is clean; at one worker only the first refusal is waited for. */
         for(unsigned i=0;i<N;i++)if(!refusing(shard_of(i)))assert(cleaned[shard_of(i)][0]==1&&cleaned[shard_of(i)][1]==1);
         assert(!strcmp(res.reason,"append-open-by-other-session")&&progress_clean<N);
@@ -208,11 +209,12 @@ static double run(unsigned parallel,int expect,const char *phase,uint32_t shard)
     if(!expect) {
         assert(res.state==EFS_SESSION_ACTIVE&&progress_fence==N&&progress_clean==N);
         for(unsigned i=0;i<N;i++) {
-            unsigned want=probe_fail||shard_of(i)%5==0;
+            unsigned want=probe_fail||shard_of(i)%5==0||shard_of(i)==older_owed;
             assert(cleaned[shard_of(i)][0]==want&&cleaned[shard_of(i)][1]==want);
         }
-        assert(probes>=N/64&&probes<=2*(EFS_SESSION_BITS/64)); /* one per word and group */
-        unsigned owed=0;for(unsigned i=0;i<N;i++)owed+=probe_fail||shard_of(i)%5==0;
+        assert(probes>=N/64&&probes<=(cur_epoch-1)*2*(EFS_SESSION_BITS/64)); /* one per word and group, per epoch */
+        for(unsigned e=1;e<cur_epoch;e++)assert(probe_epochs[e]>=N/64); /* K233: every earlier epoch is asked */
+        unsigned owed=0;for(unsigned i=0;i<N;i++)owed+=probe_fail||shard_of(i)%5==0||shard_of(i)==older_owed;
         assert(res.cleaned==owed&&res.probe_failed==(probe_fail?probes:0));
     }
     if(parallel<=1)assert(!foreign&&maxflight==1);
@@ -260,6 +262,11 @@ int main(void)
         run(16,EFS_ERR_BUSY,"cleanup",EFS_SESSION_BITS);assert(!res_refused);
     }
     late=0;refuse[0]=refuse[1]=EFS_SESSION_BITS;probe_fail=0;
+    /* K233: a session fenced twice: the rows of epoch 1 (left by a fence that stopped) are cleaned by the fence that ends
+     * epoch 2, and the report names the oldest epoch that stops. */
+    cur_epoch=3;older_owed=7;run(16,EFS_OK,NULL,0);run(0,EFS_OK,NULL,0);
+    refuse[0]=7;run(0,EFS_ERR_BUSY,"cleanup",7);assert(lr.old_epoch==1&&cleaned[7][0]==1&&probe_epochs[2]==0);refuse[0]=EFS_SESSION_BITS;
+    cur_epoch=2;older_owed=EFS_SESSION_BITS;
     /* One commit latency per step: 100 us x 4 steps x 600 shards. */
     step_us=100;
     probe_fail=1;double serial=run(1,EFS_OK,NULL,0),parallel=run(16,EFS_OK,NULL,0);probe_fail=0;

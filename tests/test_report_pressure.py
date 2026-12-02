@@ -84,6 +84,8 @@ static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *reso
 static int unit_wait_idle(efs_ino_t ino) { (void)ino; return EFS_OK; }
 struct unit_gate{int up;};
 static __thread struct unit_gate *t_unit_gate;
+static __thread __attribute__((unused)) uint32_t t_run_progress;
+static __thread __attribute__((unused)) int t_shape_capped;
 static uint32_t t_report_unsized;
 static void unit_gate_raise(struct unit_gate *g,uint64_t i){(void)i;g->up=1;}
 static void unit_gate_drop(struct unit_gate *g){g->up=0;(void)t_unit_gate;}

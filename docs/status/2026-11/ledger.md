@@ -4,6 +4,13 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 245 merge](ledger/20261202-009-wave-245.md): **merged into devel Dec 2 (gate `62da37f75`)**
+- [Wave 244 merge](ledger/20261202-008-wave-244.md): **merged into devel Dec 2 (gate `aca44d3bb`)**
+- [Wave 243 merge](ledger/20261202-007-wave-243.md): **merged into devel Dec 2 (gate `8b7eef034`)**
+- [Wave 242 merge](ledger/20261202-006-wave-242.md): **merged into devel Dec 2 (gate `33ff177bb`)**
+- [Wave 241 merge (documents and one budget row)](ledger/20261202-005-wave-241.md): **merged into devel Dec 2 without a gate run**
+- [Wave 238 merge](ledger/20261202-004-wave-238.md): **merged into devel Dec 2 (gate `e3ad5576a`)**
+- [Wave 237 merge](ledger/20261202-003-wave-237.md): **merged into devel Dec 2 (gate `7dde8bd3e`)**
 - [Wave 236 merge](ledger/20261202-002-wave-236.md): **merged into devel Dec 2 (gate `237c7b98e`)**
 - [Wave 234 merge](ledger/20261202-001-wave-234.md): **merged into devel Dec 2 (gate `310b6b2de`)**
 - [Wave 233 merge](ledger/20261201-039-wave-233.md): **merged into devel Dec 2 (gate `d65deab24`)**

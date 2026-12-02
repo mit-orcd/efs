@@ -1167,7 +1167,7 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
             return 0;
         memcpy(&op, (const uint8_t *)req + offsetof(struct efs_msg_inode_flock, op), sizeof(op));
         return !(op & (EFS_FLOCK_WAIT | EFS_FLOCK_RETAINED)) && (op & (EFS_FLOCK_NB | EFS_FLOCK_UN)) &&
-               req_len == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN;
+               req_len == sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_FLOCK_ORDER_LEN + EFS_OPID_WIRE_LEN;
     }
     case EFS_MSG_XATTR: {
         const struct efs_msg_xattr *x = req;
@@ -2764,10 +2764,10 @@ int efs_client_busy_retry_take(void){int v=t_busy_retry;t_busy_retry=0;return v;
 #if EFS_FAULTS
 /* K21 test hook: the file named by EFS_FAULT_FLOCK_ADMIT_BUSY_FILE holds a count; while it is above zero every
  * non-WAIT admission is refused with BUSY (a full identity window) and the count goes down. */
-static int flock_admit_fault(void)
+static int fault_count_take(const char *env)
 {
     static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
-    const char *f=getenv("EFS_FAULT_FLOCK_ADMIT_BUSY_FILE");
+    const char *f=getenv(env);
     if(!f)return 0;
     int hit=0;
     pthread_mutex_lock(&mu);
@@ -2783,8 +2783,15 @@ static int flock_admit_fault(void)
     pthread_mutex_unlock(&mu);
     return hit;
 }
+#define flock_admit_fault() fault_count_take("EFS_FAULT_FLOCK_ADMIT_BUSY_FILE")
+/* K226 test hook: while the file named by EFS_FAULT_PLOCK_RELEASE_NET_FILE holds a count above zero, a record-lock
+ * unlock (what close() sends, whole file or by ranges) answers a network error without leaving the mount: the release
+ * is unanswered, at once, with every member up. */
+#define plock_release_fault(op) (((op)&EFS_FLOCK_UN) && (op)&EFS_FLOCK_FCNTL && \
+                                 fault_count_take("EFS_FAULT_PLOCK_RELEASE_NET_FILE"))
 #else
 #define flock_admit_fault() 0
+#define plock_release_fault(op) 0
 #endif
 
 /* This owner uses the same admission/ACK lifetime as retained lease edges.
@@ -3983,12 +3990,13 @@ int efs_client_wait_submit_rpc(void *ctx,const struct efs_client_wait_request *r
     (void)ctx;
     if(!r || !known || cancel<0 || cancel>1 || (cancel && !(r->op&EFS_FLOCK_WAIT)))return EFS_ERR_INVAL;
     *known=0;
-    uint8_t buf[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+
+    uint8_t buf[sizeof(struct efs_msg_inode_flock)+EFS_FLOCK_RANGE_LEN+EFS_FLOCK_ORDER_LEN+
                 EFS_OPID_WIRE_LEN+EFS_FLOCK_WAIT_EXTRA_LEN];
     struct efs_msg_inode_flock req;memset(&req,0,sizeof(req));
     req.export_id=r->export_id;req.ino=r->ino;req.op=r->op|EFS_FLOCK_RETAINED;req.owner=r->owner;
     memcpy(buf,&req,sizeof(req));uint8_t *tail=buf+sizeof(req);
     memcpy(tail,&r->start,8);memcpy(tail+8,&r->end,8);
+    memcpy(tail+16,&r->order,EFS_FLOCK_ORDER_LEN);tail+=EFS_FLOCK_ORDER_LEN;
     efs_opid_req_pack(&r->q,tail+16);memcpy(tail+16+EFS_OPID_WIRE_LEN,&r->generation,8);
     tail[16+EFS_OPID_WIRE_LEN+8]=cancel?EFS_FLOCK_WAIT_CANCEL:EFS_FLOCK_WAIT_SUBMIT;
     struct efs_msg_inode_reply reply={0};
@@ -4035,7 +4043,17 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
                                uint32_t op, uint64_t owner, uint64_t start,
                                uint64_t end, struct efs_msg_inode_reply *reply_out)
 {
-    uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_OPID_WIRE_LEN];
+    return efs_client_rpc_flock_ordered(export_id, ino, op, owner, start, end, NULL, reply_out);
+}
+
+_Static_assert(sizeof(struct efs_lock_order)==EFS_FLOCK_ORDER_LEN,"the wire order block is struct efs_lock_order");
+
+int efs_client_rpc_flock_ordered(efs_export_id_t export_id, efs_ino_t ino,
+                                 uint32_t op, uint64_t owner, uint64_t start,
+                                 uint64_t end, const struct efs_lock_order *order,
+                                 struct efs_msg_inode_reply *reply_out)
+{
+    uint8_t buf[sizeof(struct efs_msg_inode_flock) + EFS_FLOCK_RANGE_LEN + EFS_FLOCK_ORDER_LEN + EFS_OPID_WIRE_LEN];
     struct efs_msg_inode_flock *req = (struct efs_msg_inode_flock *)buf;
     struct efs_msg_inode_reply r;
     uint32_t slen = sizeof(*req);
@@ -4044,6 +4062,7 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
     /* Blocking callers must retain a request owner; this stateless API is
      * only for nonblocking mutation and GETLK. */
     if(op&EFS_FLOCK_WAIT)return EFS_ERR_INVAL;
+    if(plock_release_fault(op))return EFS_ERR_NET;
     struct efs_opid identity;
     struct efs_opid_req q;
     int slot=-1;
@@ -4068,6 +4087,11 @@ int efs_client_rpc_flock_range(efs_export_id_t export_id, efs_ino_t ino,
     memcpy(buf + sizeof(*req), &start, 8);
     memcpy(buf + sizeof(*req) + 8, &end, 8);
     slen += EFS_FLOCK_RANGE_LEN;
+    if(!(op & EFS_FLOCK_GETLK)) {
+        if(order && (order->pad || order->nexc > EFS_LOCK_EXC_MAX)){if(slot>=0)opid_end(slot);return EFS_ERR_INVAL;}
+        if(order)memcpy(buf + slen, order, EFS_FLOCK_ORDER_LEN);
+        slen += EFS_FLOCK_ORDER_LEN;
+    }
     if(slot>=0)slen=opid_suffix(buf,slen,&q);
     else {
         memcpy(buf+slen,identity.client_uuid,EFS_OPID_UUID_LEN);

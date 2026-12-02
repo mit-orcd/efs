@@ -70,6 +70,9 @@ code = r'''
 #include <time.h>
 ''' + helpers + r'''
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
+static __thread __attribute__((unused)) uint32_t t_run_progress;
+static __thread __attribute__((unused)) int t_shape_capped;
+static __attribute__((unused)) void meta_flush_enqueue_in(efs_ino_t i, unsigned d){(void)i;(void)d;}
 ''' + helpers_k171 + r'''
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
