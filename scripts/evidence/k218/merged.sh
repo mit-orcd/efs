@@ -60,5 +60,17 @@ for r in 1 2; do for tree in dev final; do
   TMPDIR=$R/tmp timeout -k 30 900 python3 -u $F/scripts/evidence/k218/ops.py $R/$tree/tree 60 utimens:1 > $O/cell60-$tree-$r.out 2>&1
   echo "CELL60 $tree round=$r rc=$? load=$(cut -d' ' -f1 /proc/loadavg) $(grep '^K205 rates' $O/cell60-$tree-$r.out)"
 done; done
+# Where the cost of the refusal is: a copy of the head that prints a line at each BUSY of the receipt checks
+# (busycount.py), one 300 s utimens x1 cell; the count says how often the refusal or the 66th-entry bound answered.
+C=$R/cnt; cp -a $F $C && python3 $F/scripts/evidence/k218/busycount.py $C
+(cd $C && make -j20 EFS_GIT_ID=cnt efsd efs-fuse efs-mgmt tests/faults/efsd > $O/build-cnt.log 2>&1); echo "BUILD cnt rc=$?"
+mkdir -p $R/cnt-tmp
+TMPDIR=$R/cnt-tmp EFS_K205_KEEP=1 timeout -k 30 900 python3 -u $F/scripts/evidence/k218/ops.py $C 300 utimens:1 < /dev/null > $O/cell300-cnt.out 2>&1
+echo "CELL300 cnt rc=$? $(grep '^K205 rates' $O/cell300-cnt.out)"
+for w in $R/cnt-tmp/efs-k205r-*; do
+  [ -d "$w" ] || continue
+  echo "COUNT check-busy=$(grep -rh 'K218-COUNT check' $w | wc -l) prepare66-busy=$(grep -rh 'K218-COUNT prepare66' $w | wc -l) retry-stop=$(grep -rh 'retry-stop' $w | wc -l) admission-busy=$(grep -rh 'opid-admission: BUSY' $w | wc -l)"
+  ~/bin/edelete --force --delete $w > /dev/null
+done
 echo "STATE efsd+fuse=$(pgrep -u erbmi1 -c 'efsd|efs-fuse') mounts=$(grep -c efs-k218 /proc/mounts)"
 echo MERGED-DONE

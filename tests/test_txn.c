@@ -1345,6 +1345,81 @@ static void test_k218_dropped_receipt_logged(void)
 
 /* A leader change between PREPARE and RESOLVE: the row is written by the log entry, so the replica that takes over, a
  * restarted one and one built from a snapshot all hold it, and RESOLVE or DROP on any of them removes it. */
+/* A plain REDUCE on a receipt window would write a record that has no pending entry, which RESOLVE and DROP then
+ * refuse for good (PROTO): it is refused at PREPARE, with nothing written. */
+static void test_k218_reduce_on_window(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t;
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_WIRE];
+    uint32_t kl = 0;
+    uint8_t uuid[EFS_OPID_UUID_LEN] = {97};
+
+    tid(&t, 61);
+    CHECK(kv != NULL && efs_session_establish(kv, 1, uuid, 1) == EFS_OK, "reduce on window kv");
+    CHECK(efs_kv_key_opid(1, uuid, 1, key, &kl) == EFS_OK, "reduce on window key");
+    memset(pay, 0, sizeof(pay));
+    pay[7] = 5;
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE, &t, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_PROTO &&
+          pending_pairs(kv) == 0, "a REDUCE on a receipt window is refused and writes no record");
+    efs_kv_mem_free(kv);
+}
+
+/* The late copies of a "once" receipt PREPARE (EFS_TXN_REDUCE_OPID_ONCE) through efs_txn_apply_prepare, on the
+ * coordinator's own group: after COMMIT and after ABORT it is STALE and adds no entry; with no decision row it is
+ * written with its entry and a DROP removes both; past 65 pending entries it is BUSY with nothing written. */
+static void test_k218_once_late_copy(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t, c, a, g;
+    struct efs_opid_req q = {.id = {.client_uuid = {96}, .session_epoch = 1, .seq = 1}};
+    struct efs_opid_reply rep = {.rc = EFS_OK, .ino = 7};
+    uint8_t key[EFS_KV_KEY_MAX], pay[EFS_TXN_REDUCE_OPID_WIRE];
+    uint32_t kl = 0, shard;
+
+    tid(&t, 62); tid(&c, 63); tid(&a, 64); tid(&g, 65);
+    shard = efs_txn_coordinator(&t, &p);
+    CHECK(kv != NULL && efs_session_establish(kv, shard, q.id.client_uuid, 1) == EFS_OK, "late copy kv");
+    CHECK(efs_kv_key_opid(shard, q.id.client_uuid, 1, key, &kl) == EFS_OK, "late copy key");
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &t, &p, key, kl, pay, sizeof(pay)) == EFS_OK &&
+          pending_pairs(kv) == 1, "the first copy is written with its entry");
+    CHECK(efs_txn_decide(kv, shard, &t, EFS_TXN_COMMIT) == EFS_OK, "commit");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &t, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_STALE &&
+          pending_pairs(kv) == 1, "a copy after COMMIT is stale and adds no entry");
+    CHECK(efs_txn_resolve(kv, &t, shard, EFS_TXN_COMMIT) == EFS_OK && pending_pairs(kv) == 0, "resolve removes both");
+    /* ABORT: the record and the entry never stay */
+    q.id.seq = 2;
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, key, kl, pay, sizeof(pay)) == EFS_OK, "copy before ABORT");
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&a, &p), &a, EFS_TXN_ABORT) == EFS_OK, "abort");
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &a, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_STALE &&
+          pending_pairs(kv) == 1, "a copy after ABORT is stale and adds no entry");
+    CHECK(efs_txn_resolve(kv, &a, shard, EFS_TXN_ABORT) == EFS_OK && pending_pairs(kv) == 0, "resolve abort");
+    /* no decision row: the copy is written; recovery's DROP removes the record and the entry */
+    q.id.seq = 3;
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &g, &p, key, kl, pay, sizeof(pay)) == EFS_OK &&
+          pending_pairs(kv) == 1, "with no decision row the copy writes a record and its entry");
+    CHECK(efs_txn_drop(kv, &g, shard) == EFS_OK && pending_pairs(kv) == 0, "recovery drops both");
+    /* past the bound: 65 pending, then the copy */
+    for (unsigned i = 0; i < EFS_OPID_BITMAP_BITS + 1; i++) {
+        struct efs_txid x;
+        memset(&x, 0, sizeof(x));
+        x.bytes[0] = 70; x.bytes[1] = (uint8_t)i;
+        q.id.seq = 10 + i;
+        efs_txn_encode_opid(pay, &q, &rep);
+        CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID, &x, &p, key, kl, pay, sizeof(pay)) == EFS_OK, "pending to the bound");
+    }
+    q.id.seq = 500;
+    efs_txn_encode_opid(pay, &q, &rep);
+    CHECK(efs_txn_apply_prepare(kv, EFS_TXN_REDUCE_OPID_ONCE, &g, &p, key, kl, pay, sizeof(pay)) == EFS_ERR_BUSY &&
+          pending_pairs(kv) == (int)(EFS_OPID_BITMAP_BITS + 1), "the 66th once copy is busy and writes nothing");
+    efs_kv_mem_free(kv);
+}
+
 static void test_k218_member_change(void)
 {
     char dir[2][EFS_TEST_PATH];
@@ -2257,6 +2332,8 @@ int main(int argc, char **argv)
     RUN(test_k218_one_scope);
     RUN(test_k218_resolved_walk);
     RUN(test_k218_member_change);
+    RUN(test_k218_reduce_on_window);
+    RUN(test_k218_once_late_copy);
     RUN(test_k218_dropped_receipt_logged);
     RUN(test_committed_pending_receipt);
     RUN(test_scan_pending);

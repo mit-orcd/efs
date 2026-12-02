@@ -1035,6 +1035,10 @@ int efs_txn_prepare_reduce(struct efs_kv *kv, const struct efs_txid *t,
 
     if (!red || red->max_end)
         return EFS_ERR_INVAL;
+    /* A receipt window's record is prepared by efs_txn_prepare_opid with its pending entry; a plain REDUCE on such a key
+     * would leave a record RESOLVE and DROP could never clear. */
+    if (key_kind(key, klen) == EFS_KV_KIND_OPID)
+        return EFS_ERR_PROTO;
     efs_txn_encode_reduce(pay, red);
     return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay), NULL);
 }
