@@ -586,7 +586,7 @@ int main(void)
     reset();
     single(60, 4, full); single(60, 5, full); floor_size = 4ull * CS;
     narrow();
-    is(60, 4, 6, full); assert(!append_reads);
+    is(60, 4, 6, full); assert(append_reads == 1); /* K190 D: both past the size, so one set (below) */
     reset();
     single(60, 0, full); single(61, 5, full); floor_size = 4ull * CS;
     narrow();
@@ -596,6 +596,45 @@ int main(void)
     single(60, 0, full); single(60, 1, full); single(61, 0, full); single(61, 5, full); floor_size = 4ull * CS;
     narrow();
     is(60, 0, 2, full); is(61, 0, 1, floor_size); is(61, 5, 6, full);
+    /* K190 D: two units past the size are one set: kept as units, next to each other, in chunk order, where the first
+     * stood; the plain record inside the size is lowered and goes to the batch; one past the size alone is as before */
+    reset();
+    single(60, 5, full); single(61, 0, full); single(60, 4, full); single(60, 0, full); floor_size = 4ull * CS;
+    narrow();
+    {
+        struct host_pub_unit *u = units;
+        assert(u && u->ino == 60 && u->ci0 == 4 && u->keep);
+        u = u->next; assert(u && u->ino == 60 && u->ci0 == 5 && u->keep);
+        u = u->next; assert(u && u->ino == 61 && u->ci0 == 0 && !u->keep);
+        u = u->next; assert(u && u->ino == 60 && u->ci0 == 0 && !u->keep);
+        assert(!u->next);
+        is(60, 0, 1, floor_size); is(60, 4, 6, full); is(61, 0, 1, full);
+        assert(host_pub_place(&units, bat) == EFS_OK); /* the kept ones stay: the batches take the others */
+        assert(units && units->ci0 == 4 && units->next && units->next->ci0 == 5 && !units->next->next);
+    }
+    reset();
+    single(60, 4, full); single(60, 0, full); floor_size = 4ull * CS;
+    narrow();
+    assert(units && !units->keep && !units->next->keep); /* one past the size: a plain record, claim kept */
+    is(60, 4, 5, full);
+    /* a multi-record unit past the size and a plain one past it are one set too, plain first when its chunk is */
+    reset();
+    unit(60, 8, full); single(60, 2, full); floor_size = 1ull * CS;
+    narrow();
+    assert(units && units->ci0 == 2 && units->keep && units->next && units->next->ci0 == 8 && units->next->keep);
+    /* no set: an owed append end, an open reservation, another epoch than the row's */
+    reset();
+    single(60, 4, full); single(60, 5, full); floor_size = 4ull * CS; append_ino = 60; append_rc = EFS_OK;
+    narrow();
+    assert(!units->keep && !units->next->keep);
+    reset();
+    part_chunk(60, 4, 100, 1, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    assert(!units->keep && !units->next->keep);
+    reset();
+    single(60, 4, full); single(60, 5, full); floor_size = 4ull * CS; floor_epoch = 4;
+    narrow();
+    assert(!units->keep && !units->next->keep);
     /* left whole: an owed append end on either record, an open reservation or its read failing, an unread size or row,
      * and a command of another epoch or FileID than the row read */
     for (uint32_t why = 0; why < 9; why++) {
