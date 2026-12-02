@@ -295,7 +295,7 @@ Historical October 22 legend (retained):
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFY | no | [K169](k/K169.md) |
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFY | yes | [K170](k/K170.md) |
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
-| K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | OPEN | yes | [K172](k/K172.md) |
+| K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFY | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFY | yes | [K173](k/K173.md) |
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
 | K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | VERIFY | yes | [K175](k/K175.md) |
@@ -344,7 +344,7 @@ Historical October 22 legend (retained):
 | K218 | utimens() returns EBUSY on a healthy cluster when eight processes set times on eight files through one mount | server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then refuses other calls | OPEN | yes | [K218](k/K218.md) |
 | K219 | O_APPEND write() and fsync() return EIO or a short count with no member down when a server step of the append comes more than 5 s after the one before | server, the 5 s transaction scan against a transaction its own member still drives (forced with a hold) | VERIFY | yes | [K219](k/K219.md) |
 | K220 | Every write() by a non-root process waits for one attribute read from the metadata member first: 4 KiB writes run at one eighth of the earlier rate | client, write path: set-ID clearing before a write asks the metadata member each time (performance; by reading also availability) | VERIFY | yes | [K220](k/K220.md) |
-| K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | OPEN | yes | [K221](k/K221.md) |
+| K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | VERIFY | yes | [K221](k/K221.md) |
 | K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFY | no | [K223](k/K223.md) |
 | K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFY | yes | [K224](k/K224.md) |
@@ -360,7 +360,7 @@ Historical October 22 legend (retained):
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | OPEN | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | OPEN | yes | [K235](k/K235.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 98 VERIFY / 5 CLOSED / 6 DECIDED / 26 OPEN (235 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 100 VERIFY / 5 CLOSED / 6 DECIDED / 24 OPEN (235 rows).
 <!-- K-REGISTER:END -->
 
 
