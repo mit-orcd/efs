@@ -17,8 +17,12 @@ try:
     k.place_leaders(c,3,groups=(0,2),timeout=30)
     a=k.Mount(c,1,'mntA'); d=a.path/'d'; d.mkdir()
     for i in range(N):
-        (d/'v').write_bytes(b'v'); os.unlink(d/'v')
+        (d/'v').write_bytes(b'v')
+        if os.environ.get('K231_TRUNC'): (d/'v').write_bytes(b'w')  # open(O_TRUNC) of the existing file
+        os.unlink(d/'v')
     rows=[x.split('k231-rows ')[1] for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
+    for x in a.logp.read_text(errors='replace').splitlines():
+        if 'k231-dump' in x: print(x[x.index('k231-dump'):])
     print('UNLINK-ROWS',N,rows)
 finally:
     c.stop_all(); subprocess.run(['rm','-rf',str(work)])

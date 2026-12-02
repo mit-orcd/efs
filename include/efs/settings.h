@@ -9,7 +9,7 @@
 /* Counts of the kinds the listing does not carry (settings inventory;
  * scripts/gen_settings.py keeps them equal to it). */
 #define EFS_SETTINGS_OBSERVABILITY 40
-#define EFS_SETTINGS_FAULT_HOOKS 133
+#define EFS_SETTINGS_FAULT_HOOKS 134
 
 /* Start the table for this process: rows for `role` take the environment
  * text (or the default) until their reader notes the effective value. */

@@ -4,7 +4,7 @@ last close(): write() returns its count (past the old end too), fsync(fd) 0, fst
 read back is exact, close() 0, and the mount's other files are not held up by it (the member refused every REPORT that
 carried the file's chunk records without a size record: EIO at close() of its descriptors and at the next create).
 
-Usage: test_k231_open_unlinked.py [cases|driver|hardlink-driver]
+Usage: test_k231_open_unlinked.py [cases|rebind|driver|hardlink-driver]
   cases             one cluster start and one mount, four cases in turn (each failure names its case):
                     rename / unlink: open f, write 4 KiB, another thread renames a file over f (or unlink()s it), then
                     through the old descriptor write 4 KiB at offset 6000 (past the old end, inside the next chunk of 4 KiB
@@ -14,6 +14,8 @@ Usage: test_k231_open_unlinked.py [cases|driver|hardlink-driver]
                     other link keeps the data, fstat(fd).st_nlink is 1, 64 KiB written past the old end through the
                     descriptor, fsync() 0 and a read of the other name give the exact bytes, close() 0; hardlink-other
                     also unlink()s one of two links and expects st_nlink 1 on the other
+  rebind            one cluster start and two mounts: the rounds of case_rebind (A holds a descriptor, B renames or unlinks the
+                    name; A truncates, writes, fsyncs, unlinks or renames over the name; st_nlink, bytes, no efs_rc=-5)
   hardlink-driver   scripts/evidence/k231/rename_open.py link one, 1 round: A writes 64 KiB through the other link while B
                     renames over the first name 100 times; no failed call, st_size 65536, exact read-back
   driver            scripts/evidence/k126/rename_open.py same with writes (100 renames, rdonly,wronly,trunc,creat): exit 0,
@@ -144,7 +146,68 @@ def case_last_link(d):
                 raise AssertionError('directories %s: %r' % (tag, e)) from e
 
 
-def cases():
+def case_rebind(d, bd):
+    # K231 rebind: A holds a descriptor on f and B renames f to g (then unlinks g in the second round); A truncates through
+    # its descriptor. The reply to the truncate names no binding and keeps A's: A's lookup of the old name is ENOENT and
+    # of the new name is the inode, as before the truncate (the member decides, not the held name).
+    for rnd in range(2):
+        f, g = 'f%d' % rnd, 'g%d' % rnd
+        (d / f).write_bytes(b'x' * 100)
+        fd = os.open(d / f, os.O_RDWR)
+        ino = os.fstat(fd).st_ino
+        os.rename(bd / f, bd / g)
+        if rnd:
+            os.unlink(bd / g)
+        os.ftruncate(fd, 10)
+        assert os.fstat(fd).st_size == 10
+        assert os.fstat(fd).st_nlink == (0 if rnd else 1), 'round %d: st_nlink %d' % (rnd, os.fstat(fd).st_nlink)
+        try:
+            os.stat(d / f)
+            raise AssertionError('round %d: the old name %s still resolves' % (rnd, f))
+        except FileNotFoundError:
+            pass
+        if rnd:
+            try:
+                os.stat(d / g)
+                raise AssertionError('the unlinked name %s still resolves' % g)
+            except FileNotFoundError:
+                pass
+        else:
+            assert os.stat(d / g).st_ino == ino, 'the new name does not resolve to the inode'
+        os.close(fd)
+    # A writes through its descriptor after B moved or replaced the name, then acts on the name itself
+    for var in range(2):
+        f, g, x = 'wf%d' % var, 'wg%d' % var, 'wx%d' % var
+        (d / f).write_bytes(b'a' * 64)
+        fd = os.open(d / f, os.O_RDWR)
+        os.rename(bd / f, bd / g)
+        if var:
+            (bd / f).write_bytes(b'y' * 8)          # Y takes the name
+            yino = (bd / f).stat().st_ino
+        os.pwrite(fd, b'B' * 64, 0)
+        os.fsync(fd)
+        assert os.pread(fd, 64, 0) == b'B' * 64
+        assert os.fstat(fd).st_nlink == 1
+        if var:
+            assert (d / f).stat().st_ino == yino, 'the name does not resolve to Y'
+            (d / x).write_bytes(b'x')
+            os.rename(d / x, d / f)                  # replaces Y
+            os.pwrite(fd, b'C' * 64, 0)
+            os.fsync(fd)
+            assert (d / f).read_bytes() == b'x'
+        else:
+            try:
+                os.unlink(d / f)
+                raise AssertionError('unlink of the moved name %s succeeded' % f)
+            except FileNotFoundError:
+                pass
+        os.pwrite(fd, b'D' * 64, 0)
+        os.fsync(fd)
+        assert (bd / g).read_bytes() == b'D' * 64, 'the moved file lost the write'
+        os.close(fd)
+
+
+def cases(rebind=False):
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE')
         return
@@ -158,13 +221,18 @@ def cases():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 3, groups=(0, 2), timeout=30)
         a = k.Mount(c, 1, 'mntA')
+        b = k.Mount(c, 2, 'mntB') if rebind else None
         for name, fn, arg in (('rename', case_rename_unlink, 'rename'), ('unlink', case_rename_unlink, 'unlink'),
                               ('hardlink', case_hardlink, False), ('hardlink-other', case_hardlink, True),
-                              ('last-link', case_last_link, None)):
+                              ('last-link', case_last_link, None)) if not rebind else (('rebind', case_rebind, b),):
             d = a.path / name
             d.mkdir()
             try:
-                fn(d, arg) if arg is not None else fn(d)
+                if fn is case_rebind:
+                    (b.path / name).stat()
+                    fn(d, b.path / name)
+                else:
+                    fn(d, arg) if arg is not None else fn(d)
                 bad = [x for x in a.logp.read_text(errors='replace').splitlines()
                        if 'efs_rc=-5' in x or 'report-sync-fail' in x]
                 assert not bad, bad[:3]
@@ -197,4 +265,4 @@ def hardlink_driver():
     print('K231 hardlink-driver: PASS')
 
 
-{'driver': driver, 'cases': cases, 'hardlink-driver': hardlink_driver}[mode]()
+{'driver': driver, 'cases': cases, 'rebind': lambda: cases(True), 'hardlink-driver': hardlink_driver}[mode]()

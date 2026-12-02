@@ -24,6 +24,8 @@ static int efs_open_drain_pending(void){leases++;if(unadmitted)return EFS_ERR_AG
 static int append_abandon_owed(unsigned long long ino){(void)ino;return 0;}
 static int sender_passes;static void append_abandon_pass(void){sender_passes++;}
 static int efs_pending_create_drain(void){creates++;assert(now<budget);return create_rc;}
+static int (*g_owed_hook)(void);
+static int hooks,hook_rc;static int owed_stub(void){hooks++;return hook_rc;}
 '''+s[a:b]+r'''
 int main(void) {
  now=100;budget=0;consume=1;
@@ -38,6 +40,11 @@ int main(void) {
  now=100;budget=0;consume=0;create_rc=EFS_ERR_BUSY;
  assert(efs_open_retry_pass(1100)==EFS_ERR_BUSY);
  create_rc=0;assert(efs_open_retry_pass(1100)==EFS_OK);
+ /* K226: a pending create does not hold the owed record-lock releases back; either one unfinished is BUSY. */
+ g_owed_hook=owed_stub;hooks=0;hook_rc=0;create_rc=EFS_ERR_BUSY;
+ assert(efs_open_retry_pass(1100)==EFS_ERR_BUSY && hooks==1 && "owed releases starved by a pending create");
+ create_rc=0;hook_rc=EFS_ERR_BUSY;assert(efs_open_retry_pass(1100)==EFS_ERR_BUSY && hooks==2);
+ hook_rc=0;assert(efs_open_retry_pass(1100)==EFS_OK && hooks==3);g_owed_hook=0;
  /* One pass drains a whole retained backlog, not one row per pass. */
  now=100;budget=0;consume=0;create_rc=0;leases=0;backlog=50;
  assert(efs_open_retry_pass(1100)==EFS_OK && !backlog && leases==51);

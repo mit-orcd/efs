@@ -477,8 +477,9 @@ struct efs_msg_pack_compact_reply {
  * 10 = the reservation request carries the time its caller has left, and flags (K211);
  * 11 = PUT_TICKET_SETTLE carries a reject-only form, byte 1 = 1 with one ticket (K225): an older member reads that
  *      byte as the high half of a count of 257, answers INVAL and halts its apply of the log;
- * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode. */
-#define EFS_PROTOCOL_VERSION 12u /* the append reply carries the starved bit */
+ * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
+ * 13 = a lock request carries the mount's request order, a lock record stores it (K226). */
+#define EFS_PROTOCOL_VERSION 13u /* a lock request carries the request order of the mount, a lock record stores it */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -1639,6 +1640,9 @@ struct efs_msg_inode_hold {
 #define EFS_FLOCK_WAIT_PROBE 2u
 #define EFS_FLOCK_WAIT_KNOWN 1u /* reply inode.nlink: exact terminal proof */
 #define EFS_FLOCK_RANGE_LEN 16u
+/* K226: every lock request except GETLK carries, after the range, struct efs_lock_order (include/efs/lock.h) in
+ * native byte order: seq[8], nexc[4], pad[4] (zero), exc[16][8]. */
+#define EFS_FLOCK_ORDER_LEN 144u
 #define EFS_SESS_WIRE_LEN 20u
 #define EFS_APPEND_OPID_LEN (EFS_SESS_WIRE_LEN + 8u)
 #define EFS_APPEND_ACK_LEN (EFS_APPEND_OPID_LEN + 8u) /* contiguous client ACK */

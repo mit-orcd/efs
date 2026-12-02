@@ -193,7 +193,7 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
   reply (`ops.c:2056`). The reply has parent 0 and no name; `efs_export_upsert_inode` reads a different parent as a rename
   and rebinds the row to parent 0, dropping its dentry (backtrace: `efs_fuse_truncate_run`, `efs_client_truncate`,
   `efs_export_upsert_inode`; `k231-rebind ino=9298 from=1106/v to=0/`). The same upsert is in `efs_client_setattr`
-  (`ops.c:1910`, size-only); the unlink path's local lookup misses the same way for a file truncated before its unlink
+  (`ops.c:1910`, every setattr without mode or owner: size, times); the unlink path's local lookup misses the same way for a file truncated before its unlink
   (not measured).
 - **Bound.** About 4.7 KB per leaked row (47.3 MB for 10,001 rows, table slabs included). The row LRU evicts them at
   `EFS_CLIENT_META_MB`: at 16 MiB the table saw-tooths between 0.9 and 22 MB over 40,000 rounds (rows 176 to 4,302), no
@@ -207,3 +207,41 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
 - **Method.** Measurement build: `python3 scripts/evidence/k231/rows_patch.py <tree> [vic]` on a copy (`vic` adds the
   lookup and rebind probes; keep with `K231_KEEP=1`). amd, 3 loopback members, FUSE, `EFS_EVIDENCE_PORTS`, run at
   `EFS_CLIENT_META_MB=256` (10,000 rounds) and `=16` (40,000 rounds). Raw logs not committed.
+
+## Rename-over row growth: the fix (Dec 2), `claude/k231-rebind`
+
+- **Rule.** `efs_export_upsert_inode` (`src/meta/metadata.c`): a reply with parent 0 and no name keeps the parent the
+  row has. It writes no name back: a row that is already unbound or a ghost stays so; a reply that does name a binding
+  still moves the row. A hard-linked ino's reply is applied to the row `inode_ptr` finds for the ino (as before); every
+  alias row keeps its own parent and name and takes the shared attributes (`sync_hardlink_attrs`). A descriptor opened
+  through either name therefore changes the same row.
+- **Staleness.** Not more than before: the local binding is read-only for this reply. If another mount renamed or
+  unlinked the name meanwhile, this mount's lookup of the old name finds its (stale) binding exactly as it did before the
+  truncate, and the member validates it as today; before the fix the truncate removed that binding and the lookup asked
+  the member at once. Mounted check `rebind` (its own command `test_k231_open_unlinked.py rebind`, row 8 s: eight copies at once on intel1, 3 rounds, slowest 5.9 s; `cases` is as on devel): B renames the file (round 2: unlinks it), A truncates through
+  its descriptor; A's lookup of the old name is ENOENT, of the new name the inode. It also passes without the fix (the
+  member decides in both), so it guards against new staleness and does not show the fix.
+- **Every upsert of a server reply over an existing row** (`ops.c`): 1228 and 1321 (getattr adopt, 1321 is a directory's
+  attributes, which flipped the directory's own binding), 1729 and 1733 (create), 1910 (every setattr without mode or owner, so utimens()/futimens() too: the guard at 1905 is
+  only `!(mask & (MODE|UID|GID))`), 2056 (truncate), and 2176 and 2345 (`efs_export_upsert_namespace`): fixed by the rule above.
+  1299 and 1439 (link count, set-ID, size from the held row) upsert a copy of the held row and keep its binding.
+  chmod and chown go through `efs_export_set_mode`/`set_owner`, which do not upsert; no fallocate path upserts. On devel
+  the accidental cure for a stale name (the truncate unbinding it) is gone: the member decides, as the `rebind` check shows. Unit `tests/test_hardlink_alias.c`: a parent-0 reply over a bound row, one case per shape (size, times,
+  link count, set-ID bit, content epoch, a directory), an unbound ghost, the two names of a hard link, and a reply that
+  names a new binding, the survivor of a hard link whose other name is unlinked (size 777, resolves); red on the old `metadata.c` ("reply shape 0 unbound the row"), green on the fix.
+- **Measured** (amd, 3 loopback members, FUSE, 10,000 rounds, `rows_patch.py [lk]` builds, before = piece 4 head,
+  after = the fix): `rename_rows.py`: rows 10,001 (47.3 MB) before, 2 (0.26 MB) after. `unlink_rows.py` with an
+  `open(O_TRUNC)` before the unlink (`K231_TRUNC=1`): before, the probe never ran in 10,000 rounds, i.e. the local
+  lookup found no victim every time (your guess holds; the row count itself was not measured); after, 1 row. Without the
+  truncate: 1 row before and after, but the table's bytes grew 1.4 to 13.4 MB before and stayed at 0.19 to 0.22 MB
+  after. Explained (review): `idx_put` and `idx_get` reject key 0, so `child_vec_get(ex, 0, 1)` never finds a vector for
+  parent 0 and allocates a new one on every call (`metadata.c`, `child_vec_get`); on devel each flip of the directory's
+  row to parent 0 leaked one vector. The branch still leaked one per first-seen row arriving with parent 0; `child_idx_add`
+  now returns for parent 0 as `name_idx_put` does, and the unit asserts `child_vec_count` is unchanged after parent-0 upserts. The two rows left
+  after 10,000 rename-overs are the directory `d` (parent 1) and the live file `v` (parent `d`, nlink 1, the last
+  round's file); the temporary names' files are gone. Member lookups of 10,000 `open(O_TRUNC)`, write, close, `stat` rounds
+  (`scripts/evidence/k231/lookups.py`): 40,000 `efs_client_rpc_lookup_parent` calls before and after, so no lookups are saved in that
+  loop: the cost removed is the missed victim in rename and unlink, not a member lookup per open.
+- **Owed.** The growth was bounded by `EFS_CLIENT_META_MB` (256 MiB default, about 55,000 such rows, nothing lost, rows
+  re-fetched); the fix removes the cause for the truncate, setattr and attribute-reply shapes above.
+- **Gate note (Dec 2).** d4_progress timed out under TSan and ASan on amd on this head and on devel 00d638a88 alike; amd's disk was 88 percent full.
