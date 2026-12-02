@@ -2296,8 +2296,12 @@ int efs_client_unlink(efs_ino_t parent, const char *name, bool is_dir)
         (void)efs_export_nlink_dec_ex(&g_client.export, victim_ino, NULL, 1);
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(parent);
-    if (victim_ino)
+    if (victim_ino) {
         efs_client_stage_unpin(victim_ino);
+        /* K231: the nameless row of a last link nobody holds open goes now (nothing dirty, pinned or locked), not
+         * when the evictor reaches it; with a descriptor open it stays until the last close. */
+        efs_client_stage_evict_ino(victim_ino);
+    }
     efs_client_stage_unpin(parent);
     return EFS_OK;
 }

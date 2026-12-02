@@ -26,7 +26,7 @@ def function(name):
 
 # Every read of an old chunk in write.c runs in the step.
 calls = [m.start() for m in re.finditer(r'(?:efs_client_fetch_published_chunk(?:_obs)?|efs_client_overlay_span)\(', w)]
-assert len(calls) == 7 and all('BASE_STEP(' in w[:c].rsplit(';', 1)[1] for c in calls), calls
+assert len(calls) == 5 and all('BASE_STEP(' in w[:c].rsplit(';', 1)[1] for c in calls), calls
 
 code = r'''
 #include "client_internal.h"
@@ -38,6 +38,7 @@ code = r'''
 #include <time.h>
 ''' + linehooks.C + r'''
 static __thread uint64_t deadline;
+static uint32_t t_report_unsized;
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }

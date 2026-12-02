@@ -14,8 +14,10 @@ slow     Every member answers a fragment PUT only after 20 s (EFS_FAULT_DEST_FIL
 stopped  Evidence, not a gate row. All three members are SIGSTOPped; one mount has the smallest write cache (32 MiB).
          On it an O_NONBLOCK write() loop, then a blocking one, a close() of a file the pressure drain holds and a writer
          that is SIGKILLed in a write(), one earlier write() of it returned on the silent cluster (its exit has bytes to
-         flush); on a second mount, with nothing in their way, fsync() and close(). Asserted:
-         the errnos only (EIO; EAGAIN for O_NONBLOCK). Printed: each duration.
+         flush); on a second mount, with nothing in their way, fsync() and close(). Asserted: the errnos (EIO; EAGAIN
+         for O_NONBLOCK); that each failing call ends 28 to 34 s after the last progress (the failing write() itself,
+         not the loop of them); and, once the members are back and one fsync() succeeded, that the second mount reads
+         every piece whose write() returned and nothing of the one that failed (D53).
 slowroom Evidence. The 32 MiB cache, every fragment PUT answered after 8 s: blocking write()s wait for room behind
          uploads that progress, one of them for more than 30 s, and all succeed. With the cap: -1 EAGAIN at 30 s.
 slowqueue
@@ -215,7 +217,9 @@ def stopped(c, m, faults):
         assert [leg.got for leg in legs] == ['EAGAIN', 'EIO', 'EIO', 'EIO', 'EIO', 'EIO'], 'errno on a silent cluster'
         # D64: each call fails one no-progress budget after the cluster's last answer (the members were stopped
         # moments before every call began), not two: write(), O_APPEND write(), fsync() and close().
-        late = [(leg.name_, round(leg.seconds, 1)) for leg in legs if not 28 <= leg.seconds <= 34]
+        # The write legs are loops: the failing call is the last one, not the whole leg.
+        took = {leg.name_: at[leg.name_]['last'] if leg.name_ in at else leg.seconds for leg in legs}
+        late = [(n, round(t, 1)) for n, t in took.items() if not 28 <= t <= 34]
         assert not late, f'a call did not fail about {CAP_S:.0f} s after the last progress: {late}'
     finally:
         for i in (1, 2, 3):
@@ -223,18 +227,25 @@ def stopped(c, m, faults):
     # D53: a write() that failed has no effect, later either. The cluster is back: publish what the mount holds,
     # and the second mount must not see the call that failed (piece `done` of the blocking writer) or any byte
     # that is neither a hole nor its own piece.
+    synced = False
     for _ in range(2):
         try:
             os.fsync(full)
+            synced = True
             break
         except OSError:
             pass
+    assert synced, 'setup: no fsync() of the blocking writer succeeded after the members were back'
     other = k.Mount(c, 2, 'other', env=c.env)
     seen = (other.path / 'full').read_bytes()
     done = at['blocking write']['done']
     assert len(seen) <= done * PIECE, f'the write() that failed was stored: {len(seen)} bytes, {done} calls returned'
     wrong = [i for i in range(len(seen) // PIECE) if set(seen[i * PIECE:(i + 1) * PIECE]) - {0, i % 250 + 1}]
     assert not wrong, f'pieces with bytes of no write(): {wrong[:4]}'
+    # D53 the other way: every write() that returned is stored and readable on the other mount.
+    assert len(seen) >= done * PIECE, f'{done} calls returned, the second mount reads {len(seen)} bytes'
+    lost = [i for i in range(done) if seen[i * PIECE:(i + 1) * PIECE] != bytes([i % 250 + 1]) * PIECE]
+    assert not lost, f'write()s that returned but are not stored: {lost[:4]}'
     print(f'K171 cap removed [stopped]: {done} calls returned, the second mount reads {len(seen)} bytes, none of the failed call',
           flush=True)
 

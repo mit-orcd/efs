@@ -859,46 +859,53 @@ static int decode_opid(const uint8_t *key, uint32_t klen, const uint8_t *pay,
     return EFS_OK;
 }
 
-struct opid_pending_scan {
-    const uint8_t *window;
-    uint32_t klen, prefix_len, seen;
-    uint64_t seq;
-    int rc, found;
-    int allow_replay;
-    struct efs_txid transaction;
-    struct efs_txn_parts participants;
-    struct efs_opid_reply reply;
+/* K218: the pending receipts of one window, one row beside it: [txid][seq:8][ack:8] per pending reduce record,
+ * written and removed in that record's batch. The check is one point get; a walk over the reduce prefix also visits
+ * every resolved receipt until compaction. The check answers BUSY past EFS_OPID_BITMAP_BITS entries, so PREPARE
+ * writes at most one more than that. */
+#define OPID_PEND_ENTRY (EFS_TXN_ID_LEN + 16u)
+#define OPID_PEND_MAX (EFS_OPID_BITMAP_BITS + 1u)
+
+struct opid_pend {
+    uint8_t key[KEY_MAX], val[OPID_PEND_MAX * OPID_PEND_ENTRY];
+    uint32_t klen, n; /* n entries */
 };
 
-static int opid_pending_cb(void *arg, const uint8_t *key, uint32_t klen,
-                            const uint8_t *value, uint32_t bytes)
+/* No row reads as no entry; PROTO for a row that does not decode. */
+static int opid_pend_get(struct efs_kv *kv, const uint8_t *window, uint32_t wlen, struct opid_pend *l)
 {
-    struct opid_pending_scan *s=arg;
-    struct efs_txid t;
-    struct efs_txn_parts p;
-    struct efs_opid_req q;
-    struct efs_opid_reply rep;
-    uint32_t used=0;
-    if (++s->seen>EFS_OPID_BITMAP_BITS) {s->rc=EFS_ERR_BUSY;return 1;}
-    if (klen!=s->prefix_len+EFS_TXN_ID_LEN ||
-        parse_parts_txid(value,bytes,&t,&p,&used)!=EFS_OK || !parts_ok(&p) ||
-        memcmp(key+klen-EFS_TXN_ID_LEN,t.bytes,EFS_TXN_ID_LEN) ||
-        bytes!=16+used+EFS_TXN_REDUCE_OPID_WIRE ||
-        decode_opid(s->window,s->klen,value+16+used,
-                     EFS_TXN_REDUCE_OPID_WIRE,&q,&rep)!=EFS_OK ||
-        !efs_opid_req_valid(&q) || q.ack>=q.id.seq) {
-        s->rc=EFS_ERR_PROTO;return 1;
+    uint32_t bytes = sizeof(l->val);
+    int rc = efs_kv_key_opid_pending(window, wlen, l->key, &l->klen);
+
+    l->n = 0;
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_kv_get(kv, l->key, l->klen, l->val, &bytes);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return EFS_OK;
+    if (rc != EFS_OK)
+        return rc == EFS_ERR_INVAL ? EFS_ERR_PROTO : rc;
+    if (!bytes || bytes % OPID_PEND_ENTRY)
+        return EFS_ERR_PROTO;
+    for (uint32_t at = 0; at < bytes; at += OPID_PEND_ENTRY) {
+        uint64_t seq = rd64(l->val + at + EFS_TXN_ID_LEN), ack = rd64(l->val + at + EFS_TXN_ID_LEN + 8);
+        if (!seq || ack >= seq)
+            return EFS_ERR_PROTO;
     }
-    int hosted=0;
-    for (uint32_t i=0;i<p.n;i++)hosted|=p.shard[i]==key_shard(s->window);
-    if (!hosted) {s->rc=EFS_ERR_PROTO;return 1;}
-    if (q.id.seq==s->seq || q.ack>=s->seq) {
-        /* Only the exact staged verdict can answer a retry. A covering ACK
-         * is never permission to invent the old result or execute it again. */
-        if (!s->allow_replay || q.id.seq!=s->seq || s->found) {
-            s->rc=EFS_ERR_BUSY;return 1;
-        }
-        s->transaction=t;s->participants=p;s->reply=rep;s->found=1;
+    l->n = bytes / OPID_PEND_ENTRY;
+    return EFS_OK;
+}
+
+/* Drops the transaction's entry (it has at most one: a window holds one record per transaction): 1 when it had one. */
+static int opid_pend_remove(struct opid_pend *l, const uint8_t *txid)
+{
+    for (uint32_t i = 0; i < l->n; i++) {
+        uint8_t *e = l->val + i * OPID_PEND_ENTRY;
+        if (memcmp(e, txid, EFS_TXN_ID_LEN))
+            continue;
+        memmove(e, e + OPID_PEND_ENTRY, (l->n - i - 1u) * OPID_PEND_ENTRY);
+        l->n--;
+        return 1;
     }
     return 0;
 }
@@ -907,27 +914,53 @@ static int opid_pending(struct efs_kv *kv,const uint8_t *key,uint32_t klen,
                          uint64_t seq,efs_txn_coord_fn coord,void *ctx,
                          struct efs_opid_reply *reply)
 {
-    uint8_t prefix[KEY_MAX];uint32_t plen=0;
+    struct opid_pend l;
+    const uint8_t *own=NULL;
     if (!kv || !key || klen!=3+EFS_OPID_UUID_LEN+4 ||
         key[2]!=EFS_KV_KIND_OPID || !seq) return EFS_ERR_INVAL;
     int rc=efs_txn_key_exclusive(kv,key,klen);
     if (rc!=EFS_OK)return rc;
-    rc=efs_kv_key_reduce_prefix(key,klen,prefix,&plen);
+    rc=opid_pend_get(kv,key,klen,&l);
     if (rc!=EFS_OK)return rc;
-    struct opid_pending_scan s={.window=key,.klen=klen,.prefix_len=plen,.seq=seq,
-                                .allow_replay=coord!=NULL};
-    rc=efs_kv_scan_prefix(kv,prefix,plen,opid_pending_cb,&s);
-    if (rc!=EFS_OK && rc!=1)return rc;
-    if (s.rc)return s.rc;
-    if (!s.found)return 0;
-    /* A real KV scan holds its reader gate. ReadIndex may need apply to
-     * advance, which needs that gate released. Copy the bounded record
-     * first and establish coordinator authority only after scan returns. */
+    if (l.n>EFS_OPID_BITMAP_BITS)return EFS_ERR_BUSY;
+    for (uint32_t i=0;i<l.n;i++) {
+        const uint8_t *e=l.val+i*OPID_PEND_ENTRY;
+        int same=rd64(e+EFS_TXN_ID_LEN)==seq;
+        if (!same && rd64(e+EFS_TXN_ID_LEN+8)<seq)continue;
+        /* Only the exact staged verdict can answer a retry. A covering ACK
+         * is never permission to invent the old result or execute it again. */
+        if (!coord || !same || own)return EFS_ERR_BUSY;
+        own=e;
+    }
+    if (!own)return 0;
+    /* The entry's record holds the verdict. Gone since the get above means its RESOLVE or DROP ran: busy, and the
+     * next try reads the window. */
+    uint8_t rk[KEY_MAX],value[16u+EFS_TXN_PARTS_BYTES+EFS_TXN_REDUCE_OPID_WIRE];
+    uint32_t rl=0,bytes=sizeof(value),used=0;
+    struct efs_txid t;
+    struct efs_txn_parts p;
+    struct efs_opid_req q;
+    struct efs_opid_reply rep;
+    rc=efs_kv_key_reduce(key,klen,own,rk,&rl);
+    if (rc!=EFS_OK)return rc;
+    rc=efs_kv_get(kv,rk,rl,value,&bytes);
+    if (rc==EFS_ERR_NOT_FOUND)return EFS_ERR_BUSY;
+    if (rc!=EFS_OK)return rc==EFS_ERR_INVAL?EFS_ERR_PROTO:rc;
+    if (parse_parts_txid(value,bytes,&t,&p,&used)!=EFS_OK || !parts_ok(&p) ||
+        memcmp(own,t.bytes,EFS_TXN_ID_LEN) ||
+        bytes!=16+used+EFS_TXN_REDUCE_OPID_WIRE ||
+        decode_opid(key,klen,value+16+used,
+                     EFS_TXN_REDUCE_OPID_WIRE,&q,&rep)!=EFS_OK ||
+        !efs_opid_req_valid(&q) || q.ack>=q.id.seq || q.id.seq!=seq)
+        return EFS_ERR_PROTO;
+    int hosted=0;
+    for (uint32_t i=0;i<p.n;i++)hosted|=p.shard[i]==key_shard(key);
+    if (!hosted)return EFS_ERR_PROTO;
     int decision=EFS_TXN_UNDECIDED;
-    rc=coord(ctx,&s.transaction,efs_txn_coordinator(&s.transaction,&s.participants),&decision);
+    rc=coord(ctx,&t,efs_txn_coordinator(&t,&p),&decision);
     if (rc!=EFS_OK)return rc==EFS_ERR_NOT_FOUND || rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
     if (decision!=EFS_TXN_COMMIT)return EFS_ERR_BUSY;
-    *reply=s.reply;
+    *reply=rep;
     return 1;
 }
 
@@ -950,9 +983,11 @@ int efs_txn_opid_replay(struct efs_kv *kv,const uint8_t *key,uint32_t klen,
  * add) — one record shape, so drop/resolve find every reduce of a txn by
  * its suffix regardless of kind. A pending EXCL intent or another txn's
  * GUARD on the key is BUSY; other reduces are not (they commute). */
+/* `also` (a receipt's pending row, or NULL) is written in the record's batch. */
 static int prepare_reduce_rec(struct efs_kv *kv, const struct efs_txid *t,
                               const struct efs_txn_parts *p, const uint8_t *key,
-                              uint32_t klen, const uint8_t *pay, uint32_t plen)
+                              uint32_t klen, const uint8_t *pay, uint32_t plen,
+                              const struct efs_kv_item *also)
 {
     uint8_t ik[KEY_MAX], rk[KEY_MAX], buf[VAL_MAX], packed[16u + EFS_TXN_PARTS_BYTES + 48u];
     uint32_t il = 0, rl = 0, bl = VAL_MAX;
@@ -985,7 +1020,11 @@ static int prepare_reduce_rec(struct efs_kv *kv, const struct efs_txid *t,
     if (pn < 0)
         return pn;
     memcpy(packed + 16 + pn, pay, plen);
-    return efs_kv_put(kv, rk, rl, packed, (uint32_t)(16 + pn) + plen);
+    uint32_t n = (uint32_t)(16 + pn) + plen;
+    if (!also)
+        return efs_kv_put(kv, rk, rl, packed, n);
+    struct efs_kv_item it[2] = {{EFS_KV_PUT, rk, rl, packed, n}, *also};
+    return efs_kv_batch(kv, it, 2);
 }
 
 int efs_txn_prepare_reduce(struct efs_kv *kv, const struct efs_txid *t,
@@ -996,8 +1035,12 @@ int efs_txn_prepare_reduce(struct efs_kv *kv, const struct efs_txid *t,
 
     if (!red || red->max_end)
         return EFS_ERR_INVAL;
+    /* A receipt window's record is prepared by efs_txn_prepare_opid with its pending entry; a plain REDUCE on such a key
+     * would leave a record RESOLVE and DROP could never clear. */
+    if (key_kind(key, klen) == EFS_KV_KIND_OPID)
+        return EFS_ERR_PROTO;
     efs_txn_encode_reduce(pay, red);
-    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
+    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay), NULL);
 }
 
 int efs_txn_prepare_ino_delta(struct efs_kv *kv, const struct efs_txid *t,
@@ -1034,7 +1077,7 @@ int efs_txn_prepare_ino_delta(struct efs_kv *kv, const struct efs_txid *t,
     rc=efs_meta_unpack_inode(inode,bytes,&row);
     if(rc!=EFS_OK)return efs_kv_decode_result(kv,key,klen,rc);
     efs_txn_encode_ino_delta(pay, d);
-    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
+    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay), NULL);
 }
 
 int efs_txn_prepare_add(struct efs_kv *kv, const struct efs_txid *t,
@@ -1046,7 +1089,7 @@ int efs_txn_prepare_add(struct efs_kv *kv, const struct efs_txid *t,
     if (key_kind(key, klen) != EFS_KV_KIND_DSEQ)
         return EFS_ERR_INVAL;
     efs_txn_encode_add(pay, add);
-    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
+    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay), NULL);
 }
 
 int efs_txn_prepare_opid(struct efs_kv *kv, const struct efs_txid *t,
@@ -1063,10 +1106,23 @@ int efs_txn_prepare_opid(struct efs_kv *kv, const struct efs_txid *t,
         q->ack>=q->id.seq || memcmp(key+3,q->id.client_uuid,EFS_OPID_UUID_LEN) ||
         efs_load_be32(key+19)!=q->id.session_epoch || !kv || !t || !parts_ok(p))
         return EFS_ERR_INVAL;
-    int rc=efs_session_prepare_namespace(kv,key_shard(key),&q->id,t,p);
+    struct opid_pend l;
+    int rc = opid_pend_get(kv, key, klen, &l);
+    if (rc != EFS_OK)
+        return efs_kv_decode_result(kv, l.key, l.klen, rc);
+    /* This transaction again replaces its entry, as it does its record. */
+    opid_pend_remove(&l, t->bytes);
+    if (l.n >= OPID_PEND_MAX)
+        return EFS_ERR_BUSY;
+    uint8_t *e = l.val + l.n * OPID_PEND_ENTRY;
+    memcpy(e, t->bytes, EFS_TXN_ID_LEN);
+    be64(e + EFS_TXN_ID_LEN, q->id.seq);
+    be64(e + EFS_TXN_ID_LEN + 8, q->ack);
+    rc=efs_session_prepare_namespace(kv,key_shard(key),&q->id,t,p);
     if(rc!=EFS_OK)return rc;
     efs_txn_encode_opid(pay, q, reply);
-    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay));
+    struct efs_kv_item row = {EFS_KV_PUT, l.key, l.klen, l.val, (l.n + 1u) * OPID_PEND_ENTRY};
+    return prepare_reduce_rec(kv, t, p, key, klen, pay, sizeof(pay), &row);
 }
 
 /* K205: may this "once" PREPARE write its intent (include/efs/txn.h)? Every member of the key's group answers alike:
@@ -1210,6 +1266,22 @@ int efs_txn_apply_prepare(struct efs_kv *kv, int kind, const struct efs_txid *t,
     }
 }
 
+/* For a reduce record on an op-id window: 1 and the window's pending row without this transaction's entry. 0 for any
+ * other record. PROTO when the row holds no entry for it: the record and the entry leave together. */
+static int opid_pend_without(struct efs_kv *kv, const uint8_t *key, uint32_t klen, struct opid_pend *l)
+{
+    uint8_t window[KEY_MAX];
+    uint32_t wl = 0;
+
+    if (efs_kv_key_unwrap(key, klen - EFS_TXN_ID_LEN, window, &wl) != EFS_OK || wl < 3 ||
+        window[2] != EFS_KV_KIND_OPID)
+        return 0;
+    int rc = opid_pend_get(kv, window, wl, l);
+    if (rc != EFS_OK)
+        return rc;
+    return opid_pend_remove(l, key + klen - EFS_TXN_ID_LEN) ? 1 : EFS_ERR_PROTO;
+}
+
 struct drop_acc {
     struct efs_txid t;
     uint32_t shard;
@@ -1217,6 +1289,10 @@ struct drop_acc {
     uint8_t keys[EFS_TXN_DROP_ITEMS][KEY_MAX];
     uint32_t n;
     int more; /* the page is full: delete it and scan again */
+    int rc;
+    struct efs_kv *kv;
+    struct opid_pend pend; /* at most one receipt a page */
+    int pend_used;
 };
 
 static int drop_add(struct drop_acc *a, const uint8_t *key, uint32_t klen)
@@ -1249,9 +1325,35 @@ static int drop_cb(void *user, const uint8_t *key, uint32_t klen,
         return drop_add(a, key, klen);
     }
     if (key[2] == EFS_KV_KIND_GUARD || key[2] == EFS_KV_KIND_REDUCE) {
+        struct opid_pend l;
+        int pending = 0;
+
         if (klen < 16 || memcmp(key + klen - 16, a->t.bytes, 16) != 0)
             return 0;
-        return drop_add(a, key, klen);
+        if (key[2] == EFS_KV_KIND_REDUCE)
+            pending = opid_pend_without(a->kv, key, klen, &l);
+        if (pending < 0) {
+            a->rc = efs_kv_decode_result(a->kv, key, klen, pending);
+            return 1;
+        }
+        if (!pending)
+            return drop_add(a, key, klen);
+        /* A receipt and its pending entry leave in one batch. */
+        if (a->pend_used || a->n + 2u > EFS_TXN_DROP_ITEMS) {
+            a->more = 1;
+            return 1;
+        }
+        a->pend = l;
+        a->pend_used = 1;
+        drop_add(a, key, klen);
+        drop_add(a, a->pend.key, a->pend.klen);
+        if (a->pend.n) {
+            struct efs_kv_item *it = &a->it[a->n - 1u];
+            it->op = EFS_KV_PUT;
+            it->val = a->pend.val;
+            it->vlen = a->pend.n * OPID_PEND_ENTRY;
+        }
+        return 0;
     }
     if (key[2] == EFS_KV_KIND_PUB_STAGE) {
         if (parse_parts_txid(val, vlen, &have, NULL, NULL) != EFS_OK ||
@@ -1295,25 +1397,35 @@ static int txn_scan_kinds(struct efs_kv *kv, uint32_t shard,
 
 int efs_txn_drop(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard)
 {
-    struct drop_acc a;
+    struct drop_acc *a;
     int rc;
 
     if (!kv || !t)
         return EFS_ERR_INVAL;
-    memset(&a, 0, sizeof(a));
-    a.t = *t;
-    a.shard = shard;
+    /* Heap: with a receipt's pending row it outgrows this thread's frame limit. NOMEM retries the apply. */
+    a = calloc(1, sizeof(*a));
+    if (!a)
+        return EFS_ERR_NOMEM;
+    a->t = *t;
+    a->shard = shard;
+    a->kv = kv;
     /* K199: a shard can hold more of one transaction's records than a page (a chunk stage each, up to
      * EFS_PUB_STAGE_RESOLVE_MAX). Each page is deleted before the next scan; in an apply scope all pages commit
      * with the entry. */
     do {
-        a.n = 0;
-        a.more = 0;
-        rc = txn_scan_kinds(kv, shard, drop_cb, &a);
-        if (rc != EFS_OK && !a.more)
-            return rc;
-        rc = a.n ? efs_kv_batch(kv, a.it, a.n) : EFS_OK;
-    } while (rc == EFS_OK && a.more);
+        a->n = 0;
+        a->more = 0;
+        a->pend_used = 0;
+        rc = txn_scan_kinds(kv, shard, drop_cb, a);
+        if (a->rc != EFS_OK) {
+            rc = a->rc;
+            break;
+        }
+        if (rc != EFS_OK && !a->more)
+            break;
+        rc = a->n ? efs_kv_batch(kv, a->it, a->n) : EFS_OK;
+    } while (rc == EFS_OK && a->more);
+    free(a);
     return rc;
 }
 
@@ -2318,8 +2430,14 @@ static int fold_reduce(struct res_acc *a, const uint8_t *key, uint32_t klen,
             return 0;
         frc = efs_opid_fold(cur, cn, q.id.client_uuid, q.id.session_epoch, &q,
                             &rep, out, &on);
-        if (frc != EFS_OK)
+        if (frc != EFS_OK) {
+            /* Only a mount past the 16-id bound, or a window that does not decode, gets here. */
+            efs_telemetry_log(0, "txn: receipt not recorded: shard=%u client=%02x%02x%02x%02x/%u seq=%llu "
+                    "ack=%llu rc=%d\n", a->shard, q.id.client_uuid[0], q.id.client_uuid[1], q.id.client_uuid[2],
+                    q.id.client_uuid[3], q.id.session_epoch, (unsigned long long)q.id.seq,
+                    (unsigned long long)q.ack, frc);
             return 0;
+        }
         return res_add_put(a, key, klen, out, on);
     }
     default:
@@ -2364,6 +2482,19 @@ static int res_cb(void *user, const uint8_t *key, uint32_t klen,
     if (key[2] == EFS_KV_KIND_GUARD || key[2] == EFS_KV_KIND_REDUCE) {
         if (klen < 16 || memcmp(key + klen - 16, a->t.bytes, 16) != 0)
             return 0;
+        if (key[2] == EFS_KV_KIND_REDUCE) {
+            struct opid_pend l;
+            int pending = opid_pend_without(a->kv, key, klen, &l);
+
+            if (pending < 0) {
+                a->rc = efs_kv_decode_result(a->kv, key, klen, pending);
+                return 1;
+            }
+            /* COMMIT and ABORT alike, in the record's batch. */
+            if (pending && (l.n ? res_add_put(a, l.key, l.klen, l.val, l.n * OPID_PEND_ENTRY)
+                                : res_add_del(a, l.key, l.klen)))
+                return 1;
+        }
         if (key[2] == EFS_KV_KIND_REDUCE && a->decision == EFS_TXN_COMMIT) {
             uint32_t used = 0;
             uint8_t orig_k[KEY_MAX];

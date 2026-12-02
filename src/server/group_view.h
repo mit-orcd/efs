@@ -154,12 +154,15 @@ struct group_views; /* complete type in group_view_impl.h, included below */
 #define HOST_WAIT_NO_GROUP 0xff
 #define HOST_CUT_LEADER 1
 #define HOST_CUT_MARK 2
+#define HOST_CUT_MISS 3
 struct host_leader_wait {
     struct host_leader_wait *next; /* private while armed */
     struct group_views *gv;
     uint64_t base_term;
     int base_leader;
     uint32_t base_marked; /* members already marked down at begin: that verdict ends nothing here */
+    uint32_t base_missed; /* members whose last probe failed at begin: that verdict ends nothing here */
+    uint8_t on_missed;    /* set by the caller of a read: the target's first failed probe since begin ends the wait too (K204) */
     int target; /* raft id the request goes to; set by the caller before arming */
     int fd;
     int cut;    /* HOST_CUT_*: the socket was shut, or arming was refused; read after disarm */

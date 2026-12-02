@@ -75,10 +75,15 @@ static void session_revoke_progress(void *c, const char *st, uint32_t d, uint32_
 int efs_session_revoke(const struct efs_session_rpc *r, const uint8_t u[EFS_OPID_UUID_LEN],
                        struct efs_session_revoke_result *res)
 { (void)r; (void)u; memset(res, 0, sizeof(*res)); res->phase = ""; res->reason = ""; return EFS_OK; }
+/* efs_client_session_end prints the failed revoke's shards through this; the stub revoke fails none. A compiler that
+ * does not drop the call (amd, gcc 14) needs the symbol. */
+void efs_session_revoke_report(FILE *f, const char *pfx, const uint8_t u[EFS_OPID_UUID_LEN],
+                               const struct efs_session_revoke_result *res)
+{ (void)f; (void)pfx; (void)u; (void)res; }
 static uint64_t rpc_deadline;
 uint64_t efs_client_rpc_deadline_ms(void) { return rpc_deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t m) { rpc_deadline = m; }
-static char g_session_end_reason[128];
+static char g_session_end_reason[192];
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
 ''' + latch + '\n' + endfn + r'''
 #ifndef ROUNDS

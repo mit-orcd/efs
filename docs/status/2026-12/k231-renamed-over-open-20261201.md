@@ -118,3 +118,52 @@ Since the first measurements the four sequential cases (rename, unlink, hardlink
 `cases`, on one cluster start: 2.7 to 4.2 s at 8 jobs on amd (24 runs, six of the eight jobs this command), one row of
 10 s instead of four of 5 s. Each failure names its case (`K231 case rename: ...`). On devel `55df57d87` the command is red
 at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-driver` 2.9 to 4.5 s in the same load.
+
+## Piece 3 (Dec 2): the report builder, the ghost of an unlinked file, st_nlink 0 and ftruncate
+
+- **A chunk record never leaves without its size record.** `report_hold_unsized` (before both claims in
+  `report_dirty_ino_run`) holds the records of a file that has no size record in the REPORT; the other files' records go.
+  A dirty inode without a staged row now goes to the repair list when it has chunk records (before, its records
+  left unsized); the repair pass notes a NOT_FOUND answer (the file is gone: its records ship, the member skips them),
+  and a full repair list or a GETATTR failure of another kind leaves the file unsized, so it is held. Unit:
+  `tests/test_k231_unsized_records.py` (one case per path, the order and sequence numbers of the rest kept) and the
+  sliced harnesses of the report loop (`test_k122_report_loop`, `test_report_retry_eof`; a GETATTR failure now holds
+  the records where it used to ship them).
+- **The ghost of an unlinked file.** `efs_client_unlink` calls `efs_client_stage_evict_ino(victim)` after the commit, as
+  `rename_at` does (it takes a nameless row that is not dirty, pinned, open or locked). 10,000 times write `v`, unlink
+  it, one mount, amd, a build that prints the files table's `inode_count` every 1000 calls (`scripts/evidence/k231/rows_patch.py`,
+  `scripts/evidence/k231/unlink_rows.py`): devel `58d72fbe0` 1,001 ... 10,001 rows; this change 1 throughout.
+- **The rename loop is not a ghost.** `rename_rows.py` (10,000 rename-overs of a closed file): 1,001 ... 10,001 rows
+  on devel and with this change alike. Debug prints at `rename_at` show the cause: after the first round the local
+  table does not find the name `v` before the next rename (`lookup` -3), though it finds it right after the previous
+  rename, so there is no victim by name, the previous file's row is not a ghost and stays as a cached row until the
+  staging evictor (cap `EFS_CLIENT_META_MB`) takes it. What removes the name between the two renames (the
+  `open(O_TRUNC)` or the create that follows) was not found; the growth is bounded by the cap, not measured here.
+- **st_nlink 0 and ftruncate through the descriptor** are asserted in the `cases` command: after the unlink or the
+  rename-over, `fstat(fd).st_nlink` is 0; after the write and read-back, `ftruncate(fd, 5000)` returns 0, the size is
+  5,000 and the first 5,000 bytes read back exact. Both held on the first run (no code change was needed for them).
+
+### Piece 3, after the review (Dec 2)
+
+- **What a held file returns.** `fsync()` and the flush of `close()` already turn every failed REPORT into EIO (ENOSPC for a
+  full quota) in `src/client/efs_fuse/write.c` (`fuse_fsync_run`, `efs_fuse_flush_ino`); the EBUSY of the held-record wait
+  reached a caller that maps through the generic table: the REPORT before a truncate (`ftruncate()` EBUSY). Records held
+  for want of a size record now end a sync REPORT with EIO (`EFS_ERR_QUOTA` as before behind a refused byte), not EBUSY;
+  EBUSY stays for a unit that is not whole in time.
+- **No stack of timeouts.** Records held for want of a size record wait for no unit or writer, so
+  `report_dirty_ino_complete` gives them one more round (the unit wait of the round is real progress) and then ends: two
+  runs, two GETATTRs at most, not the 16 rounds. The records stay dirty; the next flush asks again.
+- **Whole-mount sync and unmount.** A REPORT of the whole dirty set sends every other file's records and holds the
+  unsized file's, then returns EIO. The unmount drain (`efs_client_note_meta_change`, every 200 ms for up to 60 s) and the
+  stop loop (10 ms) go round again; a file unsized for one round is sized the next, so the 60 s never run out and no
+  DATA LOSS is printed; one that stays unsized for 60 s is reported, which is the truth. Neither loop spins: each pass
+  asks the server once for each file in the repair list (at most 8) and sleeps.
+- **A repair list of one entry per file.** The fallback for a chunk-only file with no row checked the size records, never
+  the repair list, so a file of 8 chunks filled all 8 places with itself and every other file without a row was held
+  in every round. `report_repair_add` takes one entry per file; a unit case.
+- **Unsized records can still leave on purpose.** Without memory (`report_hold_file` cannot allocate; the size record
+  dropped in `report_claim_sizes` when its index cannot be allocated, and the held-record list that cannot grow) the
+  records stay in the REPORT and the member refuses the whole batch, which retains everything and is sent again.
+- **Cost of the scan for a dirty file without a row** (under the snapshot lock, in the first loop): one REPORT with 768
+  records and 100 dirty inodes with no row and no record of their own (a full scan each): 26 microseconds on amd
+  (1,552-byte records, one cache line read per record).

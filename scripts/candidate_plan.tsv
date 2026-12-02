@@ -179,3 +179,6 @@ K223	b	G	test_k109_stalled_member_unmount	-	-	tcp	3	30
 K224	b	G	test_k224_table_race	-	-	tcp	3	30
 K227	b	G	test_k227_partial_unlock_mounted	-	-	tcp	3	30
 K228	b	G	test_k228_setlkw_open	-	-	tcp	3	30
+K172	b	G	test_k171_cap_removed	-	-	tcp	3	30
+K221	b	G	test_k221_rename_unlinked_dest	-	-	tcp	3	30
+K171	b	G	test_k171_exit_overwrite	-	-	either	3	30
