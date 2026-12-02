@@ -75,12 +75,12 @@ units += '\n'.join(fn(n) for n in ('unit_ord_cmp', 'unit_rec_find'))
 shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published', 'unit_gate_cut'))
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
-product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next')
+product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
 a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
 product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
             'static void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n'
-            'uint64_t superseded = 0; uint32_t sl = dcache_slot(de->ino, de->ci);\n' +
-            src[a:src.index('de->object_span_base_gen', a)] + '}\n(void)superseded; (void)sl;\n}\n')
+            'uint64_t superseded = 0; int first = 0; uint32_t sl = dcache_slot(de->ino, de->ci);\n' +
+            src[a:src.index('de->object_span_base_gen', a)] + '}\n(void)superseded; (void)sl; (void)first;\n}\n')
 code = r'''
 #include "efs/protocol.h"
 #include <assert.h>
@@ -94,6 +94,7 @@ code = r'''
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
+ uint8_t room_noted;
  uint64_t object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;

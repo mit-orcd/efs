@@ -119,9 +119,10 @@ run separately, ended with no error. Both K226 tests passed there too (mounted 4
 ## Limits
 
 - No retention of a failed release (second piece, `open.c`).
-- The branch `claude/k171-step3` answers a `SIGKILL`ed process's exit `FLUSH` before its flush: at the merge of the two,
-  the release has to run before that early reply, and a lock holder killed on a silent cluster then waits for the
-  release's own bound.
+- With `claude/k171-step3` merged on top: a `SIGKILL`ed process's exit `FLUSH` releases its locks, then is answered, then
+  flushes. A waiter can so take the lock before the killed holder's unsynced bytes are published and, on another mount,
+  read older bytes; accepted (Dec 1): the holder was killed and its unsynced bytes carry no promise. On a silent cluster
+  the killed holder waits for the release's own 30 s ([section 51](../2026-11/k171-close-flush-deadline-20261125.md#51-step-3-on-wave-213-the-early-reply-releases-record-locks-the-replay-trace-dec-1)).
 - NOTRUN: `make test` on the merged head, `make test-all`, a cluster across hosts, RDMA, a mount run by root, a signal during the release, a change of
   leader during the release.
 
