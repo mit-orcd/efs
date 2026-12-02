@@ -649,7 +649,10 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
                 EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
             if (rc != EFS_OK && !election_in_progress(rc) && rc != EFS_ERR_STALE)
                 break;
-        } else if (!v.barrier) {
+        } else if (!v.barrier && v.phase != EFS_DELEG_PAUSING &&
+                   v.phase != EFS_DELEG_PAUSED && v.phase != EFS_DELEG_RECALL) {
+            /* A competing barrier or an outstanding recall already excludes
+             * BEGIN at this revision. Wait on the same operation budget. */
             b->cleanup->issued = 1;
             b->cleanup->sent_revision = v.revision;
             rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,

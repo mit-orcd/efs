@@ -71,7 +71,7 @@ hello = "struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',18,0)"
 for f in ['tests/live/expiry_lifecycle.py', 'tests/live/fragment_integrity.py', 'tests/live/fragment_tail_smoke.py',
           'tests/live/io_stats_smoke.py', 'tests/live/gc_reclamation.py', 'tests/live/query_rpc.py',
           'tests/live/raft_read_freshness.py', 'scripts/evidence/w127/w127_incompatible_entry.sh']:
-    assert hello in (root/f).read_text(), (f, 'declares with CLIENT_HELLO v6')
+    assert hello in (root/f).read_text(), (f, 'declares with CLIENT_HELLO v18')
 assert 'PASS 2 old client' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text() or \
        'check "2 daemons logged the refusal"' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text(), 'compat script expects refusal'
-print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 14 exact PASS')
+print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 18 exact PASS')
