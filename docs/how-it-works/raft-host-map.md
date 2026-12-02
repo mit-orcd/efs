@@ -12,16 +12,17 @@ State: `g_read_prof` (`struct read_prof_acc` counters, updated with relaxed atom
 
 Entry points: none public.
 
-Functions: `wr32be` `rd32be` `wr64be` `rd64be` `env_on` `raft_dbg_on` `write_prof_on` `now_us_` `dirop_fail_on` `raft_obs_on` `read_prof_on` `read_prof_add` `read_prof_fmt` `read_prof_tick` `make_salt` `now_ns` `rd_init` `rd_on` `rd_stamp` `rd_get` `rd_begin` `rd_reason` `rd_command` `rd_command_end` `rd_enter` `rd_finish`
+Functions: `wr32be` `rd32be` `wr64be` `rd64be` `env_on` `raft_dbg_on` `write_prof_on` `now_us_` `dirop_fail_on` `raft_obs_on` `read_prof_on` `read_prof_add` `read_prof_fmt` `read_prof_tick` `make_salt` `now_ns` `rd_init` `rd_on` `rd_stamp` `rd_report_stamp` `rd_report_begin` `rd_report_end` `rd_get` `rd_begin` `rd_reason` `rd_command` `rd_command_end` `rd_enter` `rd_finish`
 
-Logs: `read-prof` (read_prof_tick); optional `RESOLVE-DIAG v=1` (rd_finish).
+Logs: `read-prof` (read_prof_tick); optional `RESOLVE-DIAG v=2` (rd_finish).
 
 Tests: `tests/test_lookup_replacement.py` `tests/test_readindex_result.py` `tests/test_apply_unsupported.py` `tests/test_resolve_diag.py`
 
 The resolver diagnostic is omitted unless compiled with `EXTRA_DEFS=-DEFS_RESOLVE_DIAG`.
 Its runtime switch accepts exactly `EFS_RESOLVE_DIAG=1`, sampled once during host startup
-before publication. `rd_cached`, `rd_reserved` and `rd_cap` are process-wide atomics;
-`rd_current` and `rd_suppressed` are thread-local. Normal builds have none of this
+before publication. `rd_cached`, `rd_reserved`, `rd_cap` and `rd_report_reserved`
+are process-wide atomics; `rd_current`, `rd_report_current` and `rd_suppressed`
+are thread-local. Normal builds have none of this
 state. A diagnostic build with the switch off does not initialize an observation
 on the operation path. This is a measurement variant, not a timeout repair.
 
@@ -34,6 +35,27 @@ exclusive scheduler measurement. Catchup and retirement internals are unpartitio
 Stored `CLOCK_MONOTONIC` endpoints describe execution; the logger's UTC prefix describes
 later emission. Validity and coverage bits distinguish unvisited, failed-clock and
 ambiguous fields. No generic hint output is sampled.
+
+An optional parent scope adds three monotonic endpoints to the same completed row:
+`rb` before the original REPORT read/admission work, `ra` after that work, and `rr`
+immediately before its resolve pass. It is eligible only for one record and one
+matching inode claim. The resolver must match the actual host, inode and copied full
+session UUID/epoch; nested scopes refuse attribution. Bits 28–30 indicate the three
+observed endpoints. These delimit admission, publication/pre-resolve work and
+resolve entry before `b`–`e`. The last interval can include the STALE-path state
+and held-record checks as well as the initial resolver state read and scheduling;
+it is not an isolated KV-read duration. The endpoints do not include earlier
+input/routing checks, later response/logging, client PUTs or wire time. The same
+request can take a later retry with a separate scope; no cross-request joining is
+implied. Missing parent fields remain unknown, never zero duration.
+
+Parent timing has its own 16,384-admission bound with at most four CAS attempts
+and three clock reads per admitted scope. It emits no additional row or cap line.
+Scopes for requests with no later resolver can consume that allowance. A parent
+context is at most 128 bytes and the resolver context remains at most 512 bytes.
+The conservative formatted row bound is 986 bytes including the 25-byte UTC prefix,
+below the 1,024-byte raw framer cap and 16 MiB per-server raw allowance. Clock work
+is observation overhead; it is never subtracted from workload time.
 
 The producer reserves at most 16,384 contexts per process, makes at most four CAS
 attempts per reservation and attempts at most one CAP line. It copies a completed row

@@ -619,7 +619,7 @@ struct resolve_diag {
     struct efs_raft_host *h;
     const uint8_t *command;
     uint64_t seq,ino,b,e,cw,fg,fe,fw,bg,be,bw,pf0,pf1,pa0,pa1,p0,p1,w0,w1;
-    uint64_t idx,term,off,len,pub;
+    uint64_t idx,term,off,len,pub,rb,ra,rr;
     uint8_t sid[16],expected[101];
     uint32_t sep,co,fo,bo,mask,cov,pc;
     int pid,tid,node,frc,prc,rc;
@@ -630,6 +630,20 @@ static int rd_cached=-1;
 static uint32_t rd_reserved,rd_cap;
 static __thread struct resolve_diag *rd_current;
 static __thread unsigned rd_suppressed;
+/* Optional parent REPORT timing for exactly one record and one matching
+ * inode claim. Independent bounded admission covers non-append reports too;
+ * refusal leaves the three fields UNKNOWN, with no additional log row. */
+struct resolve_report_diag {
+    struct resolve_report_diag *previous;
+    struct efs_raft_host *h;
+    uint64_t ino,stamp[3];
+    uint8_t sid[16];
+    uint32_t sep,mask,cov;
+    unsigned active,eligible;
+};
+_Static_assert(sizeof(struct resolve_report_diag)<=128,"bounded REPORT diagnostic scope");
+static __thread struct resolve_report_diag *rd_report_current;
+static uint32_t rd_report_reserved;
 static void rd_init(void)
 {
     int saved=errno;
@@ -652,6 +666,48 @@ static void rd_stamp(struct resolve_diag *d,uint64_t *out,unsigned bit)
        t.tv_nsec>=1000000000L || (uint64_t)t.tv_sec>(UINT64_MAX-999999999u)/1000000000u)
         d->cov|=RD_CLOCK;
     else {*out=(uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;d->mask|=RD_BIT(bit);}
+    errno=saved;
+}
+static void rd_report_stamp(struct resolve_report_diag *r,unsigned stage)
+{
+    int saved=errno;struct timespec t;
+    if(!r->active || !r->eligible)goto out;
+    if(rd_report_current!=r || stage>=3){r->cov|=RD_STAGE;goto out;}
+    unsigned bit=28+stage;
+    if(r->mask&RD_BIT(bit)){r->cov|=RD_DUP;goto out;}
+    if(clock_gettime(CLOCK_MONOTONIC,&t) || t.tv_sec<0 || t.tv_nsec<0 ||
+       t.tv_nsec>=1000000000L || (uint64_t)t.tv_sec>(UINT64_MAX-999999999u)/1000000000u)
+        r->cov|=RD_CLOCK;
+    else {r->stamp[stage]=(uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;r->mask|=RD_BIT(bit);}
+ out:errno=saved;
+}
+static void rd_report_begin(struct resolve_report_diag *r,struct efs_raft_host *h,
+                            efs_ino_t ino,const struct efs_opid *session)
+{
+    int saved=errno;
+    memset(r,0,sizeof(*r));
+    if(!rd_on() || !h->telemetry)goto out;
+    r->h=h;r->previous=rd_report_current;r->active=1;rd_report_current=r;
+    if(r->previous){r->previous->cov|=RD_NESTED;r->cov|=RD_NESTED;goto out;}
+    if(!ino || !session || !session->session_epoch)goto out;
+    uint32_t n=__atomic_load_n(&rd_report_reserved,__ATOMIC_RELAXED);
+    for(unsigned tries=0;tries<4 && n<RD_LIMIT;tries++)
+        if(__atomic_compare_exchange_n(&rd_report_reserved,&n,n+1,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED)){
+            r->eligible=1;break;
+        }
+    if(!r->eligible)goto out;
+    r->ino=ino;r->sep=session->session_epoch;memcpy(r->sid,session->client_uuid,16);
+    rd_report_stamp(r,0);
+ out:errno=saved;
+}
+static void rd_report_end(struct resolve_report_diag *r)
+{
+    int saved=errno;
+    if(r->active){
+        if(rd_report_current==r)rd_report_current=r->previous;
+        else {r->cov|=RD_STAGE;rd_report_current=NULL;}
+        r->active=0;
+    }
     errno=saved;
 }
 static struct resolve_diag *rd_get(struct efs_raft_host *h)
@@ -680,7 +736,7 @@ static void rd_begin(struct resolve_diag *d,struct efs_raft_host *h,
         if(n>=RD_LIMIT){
             uint32_t expected=0;
             if(__atomic_compare_exchange_n(&rd_cap,&expected,1,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED))
-                efs_telemetry_printf(h->telemetry,"RESOLVE-DIAG v=1 CAP limit=16384\n");
+                efs_telemetry_printf(h->telemetry,"RESOLVE-DIAG v=2 CAP limit=16384\n");
         }
         goto out;
     }
@@ -695,6 +751,15 @@ static void rd_begin(struct resolve_diag *d,struct efs_raft_host *h,
     if(session){memcpy(d->sid,session->client_uuid,16);d->sep=session->session_epoch;d->mask|=RD_BIT(0);}
     d->mask|=RD_BIT(1);d->active=1;d->previous=rd_current;rd_current=d;
     rd_stamp(d,&d->b,2);
+    struct resolve_report_diag *r=rd_report_current;
+    if(r && r->active){
+        d->cov|=r->cov;
+        if(r->eligible){
+            if(r->h!=h || r->ino!=ino || !session || r->sep!=session->session_epoch ||
+               memcmp(r->sid,session->client_uuid,16))d->cov|=RD_KEY;
+            else {d->rb=r->stamp[0];d->ra=r->stamp[1];d->rr=r->stamp[2];d->mask|=r->mask;}
+        }
+    }
  out:errno=saved;
 }
 static void rd_reason(struct efs_raft_host *h,unsigned reason)
@@ -763,12 +828,16 @@ static void rd_finish(struct resolve_diag *d,int rc,unsigned stage)
         (RD_BIT(bits[i])|RD_BIT(bits[i]+1)) && (starts[i]>ends[i] ||
         ((d->mask&RD_BIT(2)) && starts[i]<d->b) || ((d->mask&RD_BIT(3)) && ends[i]>d->e)))d->cov|=RD_ORDER;
     if((d->mask&(RD_BIT(20)|RD_BIT(21)))==(RD_BIT(20)|RD_BIT(21)) && d->p1>d->w0)d->cov|=RD_ORDER;
+    const uint32_t report_mask=RD_BIT(28)|RD_BIT(29)|RD_BIT(30);
+    if((d->mask&report_mask)==report_mask &&
+       (d->rb>d->ra || d->ra>d->rr || ((d->mask&RD_BIT(2)) && d->rr>d->b)))d->cov|=RD_ORDER;
     char sid[33];static const char hex[]="0123456789abcdef";
     for(unsigned i=0;i<16;i++){sid[2*i]=hex[d->sid[i]>>4];sid[2*i+1]=hex[d->sid[i]&15];}sid[32]=0;
     efs_telemetry_printf(d->h->telemetry,
-      "RESOLVE-DIAG v=1 pid=%d tid=%d seq=%llu node=%d ino=%llu sid=%s sep=%u b=%llu e=%llu co=%u cw=%llu fg=%llu fe=%llu fo=%u fw=%llu bg=%llu be=%llu bo=%u bw=%llu fx=%u frc=%d fh=%u fb=%u st=%u rc=%d pf0=%llu pf1=%llu pa0=%llu pa1=%llu prc=%d p0=%llu p1=%llu w0=%llu w1=%llu pc=%u q=%u idx=%llu term=%llu mask=%u cov=%u off=%llu len=%llu pub=%llu g=%u tag=%u fs=%u bs=%u\n",
+      "RESOLVE-DIAG v=2 pid=%d tid=%d seq=%llu node=%d ino=%llu sid=%s sep=%u b=%llu e=%llu rb=%llu ra=%llu rr=%llu co=%u cw=%llu fg=%llu fe=%llu fo=%u fw=%llu bg=%llu be=%llu bo=%u bw=%llu fx=%u frc=%d fh=%u fb=%u st=%u rc=%d pf0=%llu pf1=%llu pa0=%llu pa1=%llu prc=%d p0=%llu p1=%llu w0=%llu w1=%llu pc=%u q=%u idx=%llu term=%llu mask=%u cov=%u off=%llu len=%llu pub=%llu g=%u tag=%u fs=%u bs=%u\n",
       d->pid,d->tid,(unsigned long long)d->seq,d->node,(unsigned long long)d->ino,sid,d->sep,
-      (unsigned long long)d->b,(unsigned long long)d->e,d->co,(unsigned long long)d->cw,
+      (unsigned long long)d->b,(unsigned long long)d->e,
+      (unsigned long long)d->rb,(unsigned long long)d->ra,(unsigned long long)d->rr,d->co,(unsigned long long)d->cw,
       (unsigned long long)d->fg,(unsigned long long)d->fe,d->fo,(unsigned long long)d->fw,
       (unsigned long long)d->bg,(unsigned long long)d->be,d->bo,(unsigned long long)d->bw,
       d->fx,d->frc,d->fh,d->fb,d->st,d->rc,(unsigned long long)d->pf0,(unsigned long long)d->pf1,
@@ -29621,6 +29690,14 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         int preferred=host_report_primary_pick(h,recs,count);
         if(preferred>=0){set_inode_rc(out,EFS_ERR_NOT_PRIMARY,preferred);return;}
     }
+#if EFS_RESOLVE_DIAG
+    struct resolve_report_diag rp_storage,*rp=NULL;
+    if(rd_on()){
+        rp=&rp_storage;
+        rd_report_begin(rp,h,count==1 && ino_count==1 && irecs &&
+                          recs[0].ino==irecs[0].ino ? recs[0].ino : 0,session);
+    }
+#endif
     uint64_t report_begin_us = now_us_();
     /* One ReadIndex per touched group for the whole batch (§8 amortize).
      * A per-rec ReadIndex is a quorum round each and times out a 2g
@@ -29632,6 +29709,9 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
      * round per chunk. Missing local state is never authority to resurrect. */
     if (session && rc == EFS_OK)
         rc = host_report_session_admit(h, recs, count, session, &hint);
+#if EFS_RESOLVE_DIAG
+    if(rp)rd_report_stamp(rp,1);
+#endif
     uint64_t report_admitted_us = now_us_();
     if (rc == EFS_OK)
         host_report_note.proposed = 1;
@@ -30065,6 +30145,10 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
          * reached the client was the 9-client fsync EIO. */
         if (rc == EFS_ERR_NOT_FOUND)
             rc = EFS_ERR_BUSY;
+#if EFS_RESOLVE_DIAG
+        if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE) && rp)
+            rd_report_stamp(rp,2);
+#endif
         if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))
             rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);
         /* Same bounded slow-call policy as report-split. Unlike that line,
@@ -30086,6 +30170,9 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                     (unsigned long long)(report_end_us-t_fin1), rc);
     }
     set_inode_rc(out, rc, hint);
+#if EFS_RESOLVE_DIAG
+    if(rp)rd_report_end(rp);
+#endif
 }
 
 /* K165: the first record whose publication meets an exclusive intent now (efs_report_blocked), the shard that holds it
