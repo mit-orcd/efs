@@ -8,8 +8,8 @@ Holder H (mount b) locks bytes 0 to 99. Process P (mount a) holds bytes 200 to 2
 two threads: T1 waits in F_SETLKW for 0 to 99 and is seen queued at a member. T2 closes the other descriptor with the
 count set: FLUSH asks for P's release, it is unanswered, and it is owed. H unlocks, T1's fcntl() returns 0: P holds 0 to 99.
 Then the count is cleared: the retry worker sends the owed release again. It frees bytes 200 to 299 (what P held
-before the close) and must not remove the lock T1 was granted: for 1.5 s a process on mount b is refused (EAGAIN) on
-0 to 99 (before: the member removed T1's lock with the old release, and mount b got it). When P is killed, mount b
+before the close) and must not remove the lock T1 was granted: a process on mount b is refused (EAGAIN) on 0 to 99
+right after the mount logs that the owed release was answered (before: the member removed T1's lock with the old release, and mount b got it). When P is killed, mount b
 gets the lock (FLUSH at exit).
 Last, the gate is set to 3 and P is killed: its release at exit (the kernel's FLUSH) is unanswered too, owed, and sent
 again by the retry worker with no further close(): mount b gets the lock. (Before: the lock of an ended process stayed.)
@@ -140,25 +140,25 @@ def main():
             assert got == 'granted', f'T1 after the unlock: {got!r}'
             assert take(b.path / 'f', 200) == 'EAGAIN', 'the unanswered release was sent'
             gate.write_text('0\n')  # the retry worker's next pass is answered
-            began = time.monotonic()
-            while take(b.path / 'f', 200) != 'got':  # the owed release removed what P held before the close
-                assert time.monotonic() - began < limit, 'bytes 200 to 299 stayed held after the owed release'
-                time.sleep(0.2)
-            began = time.monotonic()
-            while time.monotonic() - began < 1.5:
-                assert take(b.path / 'f') == 'EAGAIN', 'the lock T1 was granted after the close was removed by the owed release'
-                time.sleep(0.25)
-            answered = any('owed release answered' in x for x in a.text().splitlines())
+
+            def answered(n):  # the mount logs the line once the members have applied the release
+                until = time.monotonic() + limit
+                while sum('owed release answered' in x for x in a.text().splitlines()) < n:
+                    assert time.monotonic() < until, f'owed release {n} was never answered'
+                    time.sleep(0.01)
+
+            answered(1)
+            # the moment the late release could have removed T1's lock is now: one look, no watching
+            assert take(b.path / 'f', 200) == 'got', 'bytes 200 to 299 stayed held after the owed release'
+            assert take(b.path / 'f') == 'EAGAIN', 'the lock T1 was granted after the close was removed by the owed release'
             gate.write_text('3\n')  # the release at P's exit and the first two sends again are unanswered (the kill case)
+            began = time.monotonic()
             p.kill()
             p.wait(timeout=120 * k.SLOW)
-            began = time.monotonic()
+            answered(2)
             got = take(b.path / 'f')
-            while got != 'got' and time.monotonic() - began < limit:
-                time.sleep(0.2)
-                got = take(b.path / 'f')
             assert got == 'got', f'the lock of the ended process stayed held ({got})'
-            print(f'K226 waiter and owed release: PASS (owed release answered while P lived: {answered}; free {time.monotonic() - began:.1f} s after P was killed)')
+            print(f'K226 waiter and owed release: PASS (free {time.monotonic() - began:.1f} s after P was killed)')
         finally:
             c.stop_all()
             for q in procs:
