@@ -341,6 +341,46 @@ def cancel_regrant(cluster, a, b, c):
     print('PASS cancelled offer across inode leader loss and owner resume', flush=True)
 
 
+def metadata_revision(cluster, work):
+    """Replace the leader between the two read views, with and without a new grant."""
+    owner = k.Mount(cluster, 1, 'owner')
+    control = work / 'hold'
+    plain = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        observer = k.Mount(cluster, 3, 'observer', env=dict(cluster.env,
+                           EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = plain
+    for grant in (False, True):
+        name = f'revision-{int(grant)}'
+        path = owner.path / name
+        path.write_bytes(b'A' * PART)
+        ino = path.stat().st_ino
+        k.place_leaders(cluster, 2)
+        fifo = work / (name + '.fifo')
+        os.mkfifo(fifo)
+        with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            control.write_text(f'metadata-read 0 {fifo}\n')
+            read = pool.submit(os.stat, observer.path / name)
+            try:
+                observer.wait_log(rf'u1-held phase=metadata-read ino={ino} ci=0')
+                k.place_leaders(cluster, 3)
+                if grant:
+                    fd = opened(fds, path, os.O_RDWR)
+                    assert os.pwrite(fd, b'B' * PART, PART) == PART
+                assert not read.done()
+            finally:
+                os.write(release, b'R')
+            assert read.result(timeout=30).st_size == (2 if grant else 1) * PART
+            observer.wait_log(rf'u1-released phase=metadata-read ino={ino} ci=0 rc=0')
+            if grant:
+                observer.wait_log(rf'delegation metadata ino={ino} .*phase=4 ')
+                verify(fd, b'A' * PART + b'B' * PART)
+        print(f'PASS metadata read across leader replacement, new grant={grant}', flush=True)
+
+
 def quota_observation(cluster):
     """A failed owner's logical EOF is observable without handing over its data."""
     quota = 4 << 20
@@ -502,6 +542,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
@@ -536,7 +577,9 @@ def main():
         if args.split_leaders:
             k.place_leaders(cluster, 1, groups=(0,))
             k.place_leaders(cluster, 2, groups=(2,))
-        if args.quota_observation:
+        if args.metadata_revision:
+            metadata_revision(cluster, work)
+        elif args.quota_observation:
             quota_observation(cluster)
         elif args.independent_recall:
             independent_recall(cluster, work)

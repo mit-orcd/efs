@@ -372,6 +372,10 @@ int efs_client_publication_id(uint64_t sequence, struct efs_opid *);
  * Requires explicit session establishment; probing has no admission effects. */
 int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
+#if EFS_FAULTS
+int efs_fault_metadata_read(efs_ino_t ino);
+#endif
+
 struct efs_delegation_view {
     uint64_t revision, grant;
     uint32_t published;
