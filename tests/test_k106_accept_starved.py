@@ -218,7 +218,7 @@ try:
                 c.procs[1].send_signal(signal.SIGSTOP)
             # With every voter starved no call that needs a new connection can start, whoever leads: the calls are asserted only
             # where a healthy member can be dialed.
-            wr = Writers(reach[0]) if reach and k.fuse_ok() else None
+            wr = Writers(reach[0] if reach else 1) if (reach or s == 'all_starved') and k.fuse_ok() else None
             if wr:
                 time.sleep(2)  # the mount holds its connections before anyone is starved
             try:
@@ -254,6 +254,10 @@ try:
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
+            if wr and s == 'all_starved':  # the mount holds its connections: the leader stays, so no call fails or waits for an election
+                bad = wr.errs + [e for e in wr.early if e[3]]
+                assert not bad, f'calls failed with every voter starved: (start s, call, duration s, errno) {bad}'
+                assert n_hand <= 2, f'{n_hand} hand-overs with every voter starved'
             if wr and s == 'one_healthy':  # in `six` the stripes also live on the starved members: calls are reported, not asserted
                 assert nerr == 0, f'{nerr} of {nops} calls failed during the starved window: (start s, call, duration s, errno) {wr.errs}'
                 assert longest <= BOUND * k.SLOW, f'a call started after the last hand-over took {longest:.1f} s (bound {BOUND} s)'
