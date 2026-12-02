@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define ROW_LEN 106u
+#define ROW_VERSION 2u
 #define EVENT_LEN 39u
 
 static int same_mount(const struct efs_opid *a, const struct efs_opid *b)
@@ -54,7 +55,7 @@ static void event_key(efs_ino_t ino, uint64_t gen, const struct efs_opid *owner,
 
 static void pack(const struct efs_delegation *s, uint8_t *v)
 {
-    v[0] = 2;
+    v[0] = ROW_VERSION;
     v[1] = (uint8_t)s->phase | (s->mirror_pending ? 128u : 0u) | (s->has_quota_attrs ? 64u : 0u);
     efs_store_be64(v + 2, s->revision);
     efs_store_be64(v + 10, s->grant);
@@ -82,7 +83,7 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_OK;
     if (rc != EFS_OK)
         return rc;
-    if (n != sizeof(v) || v[0] != 2 || (v[1] & 63u) > EFS_DELEG_PAUSED)
+    if (n != sizeof(v) || v[0] != ROW_VERSION || (v[1] & 63u) > EFS_DELEG_PAUSED)
         return EFS_ERR_PROTO;
     s->phase = v[1] & 63u;
     s->has_quota_attrs = !!(v[1] & 64u);
@@ -557,7 +558,7 @@ static int next_event_cb(void *ctx, const uint8_t *key, uint32_t len,
                          const uint8_t *value, uint32_t size)
 {
     struct next_event *r = ctx;
-    if (len != EVENT_LEN || size != ROW_LEN || value[0] != 1)
+    if (len != EVENT_LEN || size != ROW_LEN || value[0] != ROW_VERSION)
         return EFS_ERR_PROTO;
     efs_ino_t ino = efs_load_be64(key + 23);
     uint64_t gen = efs_load_be64(key + 31);

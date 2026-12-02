@@ -1954,6 +1954,34 @@ static void test_delegation(void)
     CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_CANCEL, delayed, 0), "cancel before BEGIN");
     CHECK(delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, delayed, 0) == EFS_ERR_STALE,
           "delayed BEGIN cannot strand a barrier");
+    /* A failed data flush may supply metadata for one requester without
+     * surrendering the grant, unpinning a transaction or admitting data. */
+    efs_ino_t full = 0;
+    CHECK(!efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG|0600, "full", &full), "quota file");
+    uint32_t full_shard = efs_kv_inode_shard(full);
+    CHECK(!efs_session_establish(kv, full_shard, a.client_uuid, 1), "quota A session");
+    CHECK(!efs_session_establish(kv, full_shard, b.client_uuid, 1), "quota B session");
+    CHECK(!efs_lease_open(kv, full, 1, a.client_uuid, 1), "quota A open");
+    CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_ACCESS, 0, 0), "quota offer");
+    CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "quota grant");
+    CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 1), "quota lookup");
+    efs_ino_t next = full;
+    uint64_t next_gen = 0;
+    CHECK(!efs_delegation_next(kv, efs_kv_anchor_shard(full_shard), &a, &next, &next_gen) &&
+          next == full && next_gen == 1, "callback can decode current-format recall event");
+    CHECK(efs_delegation_apply_attrs(kv, full, 1, &b, EFS_DELEG_QUOTA_ATTRS, 3, 123, 78, 45) ==
+          EFS_ERR_STALE, "foreign mount cannot report owner data attributes");
+    CHECK(!efs_delegation_apply_attrs(kv, full, 1, &a, EFS_DELEG_QUOTA_ATTRS, 3, 123, 78, 45),
+          "quiesced owner supplies EOF and mtime");
+    CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_PAUSING &&
+          s.error == EFS_ERR_QUOTA && s.has_quota_attrs && s.quota_size == 123 &&
+          s.quota_mtime == 78 && s.quota_nsec == 45 && s.grant == 1, "failed owner retains grant and snapshot");
+    CHECK(efs_delegation_metadata(kv, full, 1, &b, b.seq, NULL) == EFS_ERR_STALE, "snapshot cannot mutate");
+    CHECK(efs_delegation_publish(kv, full, 1, &b, 0) == EFS_ERR_DELEGATION, "snapshot cannot publish");
+    CHECK(!efs_delegation_publish(kv, full, 1, &a, 1), "old dirty owner still owns original ticket");
+    CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "observation ends");
+    CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_RECALL &&
+          s.grant == 1 && !s.has_quota_attrs, "new observer cannot reuse expired snapshot");
     efs_kv_mem_free(peer);
     efs_kv_mem_free(kv);
 }
