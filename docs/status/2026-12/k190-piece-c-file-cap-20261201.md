@@ -119,6 +119,18 @@ The traces that located the defect used a temporary `fprintf` at the unmount loo
 - The 768 is derived on intel2; on a slower host a REPORT of 768 records may still pass 5 s.
 - The no-loss result rests on the runs above plus the code argument; the defect is intermittent.
 
+## How this meets K171 step 3 (devel `fde2d658a`, merged)
+
+Step 3 puts the waits of a call in a wait scope on progress: one B after the last progress, and a wait in a queue leaves
+the call the rest of that B. This change touches none of it. Two rules, two callers:
+- A call in a wait scope (`applied` set: fsync(), close(), most sync REPORTs) keeps step 3's rule exactly; the new
+  no-progress end and the per-round 8 s in `report_dirty_ino_complete` are conditioned on `!applied` and `!outer`.
+- The unmount drain (no scope, no deadline, whole-mount) has the same shape of rule of its own: its REPORTs get 8 s each, a
+  round that applied nothing ends that attempt, and `efs_client_drain_wait` gives up B = 30 s after the last time the files
+  not stored (or chunks not put) went down. One no-progress budget after the last progress; a REPORT that fails and
+  re-marks is not progress in either.
+The merge needed no source edit beyond regenerating `diagnostics.md`.
+
 ## Checks on the final head
 
 Head `0ed09251b` plus the page commit: `make -k test` rc 0 on intel2, the mounted case PASS there. `make tsan-check` PASS (102
