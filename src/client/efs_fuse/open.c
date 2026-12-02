@@ -12,6 +12,8 @@
 #include "../commands/source.h"
 #include "../progress.h"
 
+static __thread struct efs_open_intr *t_intr; /* K228: the F_SETLKW this thread serves, if a signal may end it */
+
 struct efs_open_wait {
     struct efs_client_wait_request request;
     int busy; /* owner RPC is outside the edge stripe; while set, request.op/owner/start/end/export_id are never written (they are set
@@ -300,7 +302,9 @@ static int open_wait_barrier(struct efs_open_ref *r,uint64_t owner,uint32_t op,
             open_release_owed(r,w);open_wait_schedule(r,w,1);
         }
         if(__atomic_load_n(&w->busy,__ATOMIC_ACQUIRE)) {
-            busy=1;pp=&w->next;continue;
+            /* K228: a request of a live descriptor in flight (a process waiting in F_SETLKW) is no reason to refuse the
+             * sweep of an open() or of a close that is not the last: only a pending last close has to wait for it. */
+            busy|=!all || r->close_pending;pp=&w->next;continue;
         }
         for(;;) {
             q=&w->request;
@@ -438,9 +442,16 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
     if(rc!=EFS_OK){pthread_mutex_unlock(edge);return rc;}
     int waiting=!!(op&EFS_FLOCK_WAIT);
     if(waiting)pthread_mutex_unlock(edge);
-    rc=efs_client_wait_resume(&w->request,efs_client_wait_submit_rpc,NULL);
+    struct efs_open_intr *in=waiting?t_intr:NULL;
+    int stop=0;
+    if(in) { /* K228: from here a signal can cancel this request at its member */
+        pthread_mutex_lock(&in->mu);in->snap=w->request;in->have=1;stop=in->fired;pthread_mutex_unlock(&in->mu);
+    }
+    if(stop)rc=efs_client_wait_cancel(&w->request,efs_client_wait_submit_rpc,NULL); /* never sent: ends at once */
+    else rc=efs_client_wait_resume(&w->request,efs_client_wait_submit_rpc,NULL);
     if(!w->request.complete && ((op&EFS_FLOCK_WAIT) || !w->request.attempted))
         rc=efs_client_wait_cancel(&w->request,efs_client_wait_submit_rpc,NULL);
+    if(in){pthread_mutex_lock(&in->mu);in->have=0;pthread_mutex_unlock(&in->mu);}
     /* Publish without waiting for a stripe after deadline. The row owns w;
      * no access to w, r or a file-handle pointer follows the release-store. */
     rc=w->request.complete?w->request.result:EFS_ERR_NET;
@@ -448,6 +459,23 @@ static int open_lock_call_locked(efs_export_id_t export_id,efs_ino_t ino,uint32_
     efs_client_opid_notify(); /* a retry that saw this ledger busy is waiting for exactly this */
     if(!waiting)pthread_mutex_unlock(edge);
     return rc;
+}
+
+void efs_open_intr_init(struct efs_open_intr *in){memset(in,0,sizeof(*in));pthread_mutex_init(&in->mu,NULL);}
+void efs_open_intr_set(struct efs_open_intr *in){t_intr=in;}
+int efs_open_intr_fired(struct efs_open_intr *in)
+{
+    pthread_mutex_lock(&in->mu);int fired=in->fired;pthread_mutex_unlock(&in->mu);
+    return fired;
+}
+void efs_open_intr_fire(struct efs_open_intr *in)
+{
+    struct efs_client_wait_request snap;
+    pthread_mutex_lock(&in->mu);
+    in->fired=1;int send=in->have;
+    if(send)snap=in->snap;
+    pthread_mutex_unlock(&in->mu);
+    if(send)(void)efs_client_wait_interrupt(&snap);
 }
 
 int efs_open_lock_call(efs_export_id_t export_id,efs_ino_t ino,uint32_t op,

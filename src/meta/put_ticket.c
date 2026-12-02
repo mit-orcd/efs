@@ -513,29 +513,45 @@ static int stage_pending(struct efs_kv *kv,const struct efs_put_ticket *t)
     return staged==EFS_OK?EFS_ERR_BUSY:staged==EFS_ERR_NOT_FOUND?EFS_OK:staged;
 }
 
+/* K225: rejects an ADMITTED ticket (durably, and only when no staged publication may still publish it: BUSY)
+ * without retiring anything, so the verdict stays readable. *state: its state after (RETIRED: already gone). */
+static int settle_reject(struct efs_kv *kv,const struct efs_put_ticket *t,uint8_t *key,uint32_t *state)
+{
+    int rc=ticket_key(t,key);
+    if (rc==EFS_OK) rc=efs_session_accept(kv,ticket_shard(t),t->id.client_uuid,t->id.session_epoch);
+    if (rc==EFS_OK) rc=efs_put_ticket_state(kv,t,state);
+    if (rc==EFS_ERR_NOT_FOUND) {
+        /* The owner gave up an admission whose apply it never saw. */
+        rc=insert_ticket(kv,t,key,EFS_PUT_TICKET_REJECTED,0);
+        if (rc!=EFS_OK) return rc;
+        *state=EFS_PUT_TICKET_REJECTED;
+    }
+    if (rc!=EFS_OK) return rc;
+    if (*state==EFS_PUT_TICKET_ADMITTED) {
+        rc=stage_pending(kv,t);
+        if (rc==EFS_OK) rc=efs_put_ticket_reject(kv,t);
+        if (rc!=EFS_OK) return rc;
+        *state=EFS_PUT_TICKET_REJECTED;
+    }
+    return EFS_OK;
+}
+
 int efs_put_ticket_settle(struct efs_kv *kv,const struct efs_put_ticket *t)
 {
     uint8_t key[51];
     uint32_t state;
     if (!kv) return EFS_ERR_INVAL;
-    int rc=ticket_key(t,key);
-    if (rc==EFS_OK) rc=efs_session_accept(kv,ticket_shard(t),t->id.client_uuid,t->id.session_epoch);
-    if (rc==EFS_OK) rc=efs_put_ticket_state(kv,t,&state);
-    if (rc==EFS_ERR_NOT_FOUND) {
-        /* The owner gave up an admission whose apply it never saw. */
-        rc=insert_ticket(kv,t,key,EFS_PUT_TICKET_REJECTED,0);
-        if (rc!=EFS_OK) return rc;
-        state=EFS_PUT_TICKET_REJECTED;
-    }
+    int rc=settle_reject(kv,t,key,&state);
     if (rc!=EFS_OK) return rc;
     if (state==EFS_PUT_TICKET_RETIRED) return EFS_OK;
-    if (state==EFS_PUT_TICKET_ADMITTED) {
-        rc=stage_pending(kv,t);
-        if (rc==EFS_OK) rc=efs_put_ticket_reject(kv,t);
-        if (rc!=EFS_OK) return rc;
-        state=EFS_PUT_TICKET_REJECTED;
-    }
     return retire_head(kv,t,key,state);
+}
+
+int efs_put_ticket_reject_only(struct efs_kv *kv,const struct efs_put_ticket *t)
+{
+    uint8_t key[51];
+    uint32_t state;
+    return kv ? settle_reject(kv,t,key,&state) : EFS_ERR_INVAL;
 }
 
 /* The stored record must be exactly this ticket's REJECTED value plus a
@@ -752,8 +768,9 @@ int efs_put_ticket_settle_decode(const uint8_t *cmd, uint32_t clen,
                               struct efs_put_ticket *tickets, uint32_t *count)
 {
     if (!cmd || clen < 3 || cmd[0] != EFS_MD_CMD_PUT_TICKET_SETTLE) return EFS_ERR_INVAL;
-    uint32_t n = ((uint32_t)cmd[1] << 8) | cmd[2];
-    if (!n || n > EFS_PUT_TICKET_SETTLE_MAX || clen != 3u + n * EFS_PUT_TICKET_WIRE_LEN)
+    /* cmd[1] is the high byte of the count, always 0; 1 asks to reject one ticket and retire nothing (K225). */
+    uint32_t n = cmd[2];
+    if (cmd[1] > 1 || (cmd[1] && n != 1) || !n || n > EFS_PUT_TICKET_SETTLE_MAX || clen != 3u + n * EFS_PUT_TICKET_WIRE_LEN)
         return EFS_ERR_INVAL;
     if (!tickets || !count) return EFS_ERR_INVAL;
     struct efs_put_ticket decoded[EFS_PUT_TICKET_SETTLE_MAX];
@@ -771,6 +788,11 @@ int efs_put_ticket_settle_decode(const uint8_t *cmd, uint32_t clen,
     memcpy(tickets, decoded, n * sizeof(*tickets));
     *count = n;
     return EFS_OK;
+}
+
+int efs_put_ticket_settle_reject_only(const uint8_t *cmd)
+{
+    return cmd[1] == 1;
 }
 
 int efs_put_ticket_batch_decode(const uint8_t *cmd, uint32_t clen,

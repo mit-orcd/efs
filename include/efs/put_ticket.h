@@ -135,5 +135,8 @@ int efs_put_ticket_stream_live(struct efs_kv *,const struct efs_put_stream *);
 int efs_put_ticket_drain(struct efs_kv *,const struct efs_put_stream *,uint32_t max,
                          uint32_t *moved);
 int efs_put_ticket_settle_decode(const uint8_t *, uint32_t, struct efs_put_ticket *, uint32_t *);
+/* K225: a SETTLE whose count byte 1 is 1 rejects its one ADMITTED ticket and retires nothing, so the verdict reads back. */
+int efs_put_ticket_settle_reject_only(const uint8_t *cmd);
+int efs_put_ticket_reject_only(struct efs_kv *, const struct efs_put_ticket *);
 int efs_put_ticket_batch_decode(const uint8_t *, uint32_t, struct efs_put_ticket *, uint32_t *);
 #endif
