@@ -465,32 +465,35 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
         fuse_reply_err(req, -efs_rc_to_errno(rc));
         return;
     }
+    struct efs_metadata_barrier barrier = {0};
     rc = efs_client_stat_refresh((efs_ino_t)ino, &row);
-    if (rc != EFS_OK) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, -fuse_stat_errno(rc));
-        return;
+    if (rc == EFS_OK)
+        rc = efs_metadata_begin(&barrier, &row, 0);
+    if (rc == EFS_OK)
+        rc = efs_client_stat_refresh((efs_ino_t)ino, &row);
+    if (rc != EFS_OK)
+        rc = fuse_stat_errno(rc);
+    else if (efs_mode_is_dir(row.mode))
+        rc = -EISDIR;
+    else if (end > row.size && mode & FALLOC_FL_KEEP_SIZE)
+        rc = -EOPNOTSUPP;
+    else if (end > INT64_MAX)
+        rc = -EFBIG;
+    else if (end > row.size) {
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        uint64_t deadline = stats_now_ms() + 8000;
+        efs_client_rpc_set_deadline_ms(previous && previous < deadline ? previous : deadline);
+        efs_client_metadata_seq = barrier.id.seq;
+        rc = fuse_kill_privileges(ino);
+        if (!rc)
+            rc = efs_rc_to_errno(efs_client_extend(ino, end));
+        efs_client_metadata_seq = 0;
+        efs_client_rpc_set_deadline_ms(previous);
     }
-    if (efs_mode_is_dir(row.mode)) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, EISDIR);
-        return;
-    }
-    if (end <= row.size) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, 0);
-        return;
-    }
-    if (mode & FALLOC_FL_KEEP_SIZE) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, EOPNOTSUPP);
-        return;
-    }
-    rc = efs_fuse_truncate_ino(ino, (off_t)end, fi);
+    (void)fi;
+    int end_rc = efs_metadata_end(&barrier);
+    if (!rc)
+        rc = efs_rc_to_errno(end_rc);
     lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);

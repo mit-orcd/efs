@@ -1008,6 +1008,7 @@ int efs_client_set_atime(efs_ino_t ino, uint64_t atime, uint32_t atime_nsec);
 
 /* Truncate or extend a file to the given size. */
 int efs_client_truncate(efs_ino_t ino, uint64_t size);
+int efs_client_extend(efs_ino_t ino, uint64_t size);
 
 /* Rename/move an inode to a new parent and name. */
 int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_name,

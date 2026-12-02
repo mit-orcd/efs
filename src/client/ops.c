@@ -1964,7 +1964,7 @@ int efs_client_utimens_both(efs_ino_t ino, uint64_t mtime, uint32_t mtime_nsec,
                                   atime_nsec);
 }
 
-int efs_client_truncate(efs_ino_t ino, uint64_t size)
+static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
 {
     struct efs_inode inode;
     int cached = efs_client_stat_local(ino, &inode) == EFS_OK;
@@ -2028,6 +2028,10 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         rc = efs_client_rpc_getattr(g_client.export_id, ino, &seen);
         if (rc != EFS_OK)
             break;
+        /* A concurrent shared publication may have grown the file since
+         * fallocate selected this range. A retry must never cut it back. */
+        if (grow_only && seen.size >= size)
+            return EFS_OK;
         expect[0] = seen.revision;
         expect[1] = seen.content_epoch;
         expect[2] = seen.size;
@@ -2069,6 +2073,16 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         efs_dcache_drop_if_clean(ino, ci);
     }
     return EFS_OK;
+}
+
+int efs_client_truncate(efs_ino_t ino, uint64_t size)
+{
+    return resize_file(ino, size, 0);
+}
+
+int efs_client_extend(efs_ino_t ino, uint64_t size)
+{
+    return resize_file(ino, size, 1);
 }
 
 /* K126: the victim tuple a destructive namespace request names (UNLINK: the

@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
-s=(root/'src/client/ops.c').read_text();a=s.index('int efs_client_truncate(');f=s[a:s.index('\n}',a)+2]
+s=(root/'src/client/ops.c').read_text();a=s.index('static int resize_file(');f=s[a:s.index('/* K126: the victim tuple',a)]
 code=r'''
 #include "client_internal.h"
 #include <assert.h>
@@ -66,6 +66,8 @@ int main(void) {
  /* Aligned shrink: chunks from size/cs on. */
  invalidated=0;assert(!efs_client_truncate(1,131072));
  assert(dropped_from==1&&invalidated==2);
+ /* A grow-only request that meets a larger EOF issues no destructive SETATTR. */
+ setattrs=0;assert(!efs_client_extend(1,40) && !setattrs);
  return 0;
 }
 '''

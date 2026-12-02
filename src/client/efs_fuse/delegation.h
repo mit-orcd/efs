@@ -1,7 +1,10 @@
 #ifndef EFS_FUSE_DELEGATION_H
 #define EFS_FUSE_DELEGATION_H
 
-#include "fuse_internal.h"
+#include "efs/opid.h"
+#include "efs/metadata.h"
+
+struct fuse_file_info;
 
 struct efs_file_delegation;
 struct efs_delegation_use {

@@ -282,6 +282,39 @@ int lookup_fill_committed(fuse_ino_t ino, struct fuse_entry_param *e,
     return 0;
 }
 
+/* The first lookup identified a regular FileID. Revalidate its name,
+ * parent permission and visible metadata while its owner is quiescent.
+ * A K159 re-walk can discover a different file and needs its own barrier. */
+static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct efs_inode *row)
+{
+    if (!S_ISREG(row->mode))
+        return 0;
+    struct efs_metadata_barrier barrier = {0};
+    struct efs_inode directory = {0};
+    int status = efs_metadata_begin(&barrier, row, 1);
+    int result = fuse_stat_errno(status);
+    if (status == EFS_OK) {
+        status = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, row, &directory);
+        if (status == EFS_ERR_BUSY || status == EFS_ERR_NOT_PRIMARY)
+            status = EFS_ERR_NO_QUORUM;
+        result = fuse_stat_errno(status);
+        if (directory.ino) {
+            if (directory.ino != parent || !efs_mode_is_dir(directory.mode))
+                result = -ESTALE;
+            else {
+                int access = check_dir_x(&directory);
+                if (access)
+                    result = access;
+            }
+        } else if (!result)
+            result = -EIO;
+        if (!result && (row->ino != barrier.ino || row->generation != barrier.generation))
+            result = -ESTALE;
+    }
+    int end = efs_metadata_end(&barrier);
+    return result ? result : fuse_stat_errno(end);
+}
+
 int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
                               struct fuse_entry_param *e)
 {
@@ -369,23 +402,9 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     }
     if (rc != EFS_OK)
         return fuse_stat_errno_create(rc, "lookup", (efs_ino_t)parent, name);
-    if (S_ISREG(row.mode)) {
-        struct efs_metadata_barrier barrier = {0};
-        int brc = efs_metadata_begin(&barrier, &row, 1);
-        if (brc == EFS_OK) {
-            brc = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, &row, &prow);
-            if (brc == EFS_OK && (row.ino != barrier.ino || row.generation != barrier.generation))
-                brc = EFS_ERR_STALE;
-        }
-        int end = efs_metadata_end(&barrier);
-        if (brc != EFS_OK || end != EFS_OK)
-            return fuse_stat_errno(brc != EFS_OK ? brc : end);
-        if (prow.ino != parent || !efs_mode_is_dir(prow.mode))
-            return -ESTALE;
-        rc = check_dir_x(&prow);
-        if (rc)
-            return rc;
-    }
+    rc = lookup_regular_barrier(parent, name, &row);
+    if (rc)
+        return rc;
     /* Adopt the LOOKUP row (full resolved inode) instead of throwing it
      * away and re-statting locally — that hid peer size/nlink growth. */
     efs_client_lookup_note(&row);
@@ -407,7 +426,7 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
             memset(&prow, 0, sizeof(prow));
             lookup_rc = efs_client_rpc_lookup_parent(g_client.export_id, (efs_ino_t)parent, name, &row, &prow);
             if (lookup_rc != EFS_OK || prow.ino != (efs_ino_t)parent || !efs_mode_is_dir(prow.mode) ||
-                check_dir_x(&prow) != 0) {
+                check_dir_x(&prow) != 0 || lookup_regular_barrier(parent, name, &row) != 0) {
                 row = good;
                 break;
             }
