@@ -9373,9 +9373,10 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
      * and its heartbeats keep the followers from electing another: every request that needs a new connection
      * (after an idle gap, all of them) waits out its own budget. It hands leadership to a follower that answered
      * the last round and is caught up (efs_raft_transfer says so), else it stays leader, as a leader that serves
-     * its held connections beats no leader. A starved member refuses another's hand-over (the core, below) but
-     * campaigns on its own timer; a member that handed over and leads again with the flag still up marks that
-     * target as unable to take over, so with every voter starved the hand-overs end after one try per voter. */
+     * its held connections beats no leader. A starved follower says so in its append replies and efs_raft_transfer
+     * refuses it (the operator's raft-step-down too); a starved member refuses another's hand-over (the core, below)
+     * but campaigns on its own timer. A member that handed over and leads again with the flag still up marks that
+     * target as unable to take over. */
     int starved = !stopping && server_accept_starved();
     for (unsigned i = 0; i < HOST_NGROUPS; i++)
         if (h->g[i].hosted && h->g[i].r)
@@ -9384,7 +9385,7 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
         for (unsigned i = 0; i < HOST_NGROUPS; i++) {
             struct host_group *g = &h->g[i];
             if (g->accept_stayed)
-                efs_telemetry_log(0, "raft-host: group=%u accept-starved ended: stayed leader, no follower could take over (%u refused)\n",
+                efs_telemetry_log(0, "raft-host: group=%u accept-starved ended: stayed leader, no follower could take over (%u handed over and did not lead)\n",
                         g->group, (unsigned)__builtin_popcount(g->accept_bad));
             g->accept_stayed = g->accept_handed = 0;
             g->accept_bad = 0;

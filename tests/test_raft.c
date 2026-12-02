@@ -1729,6 +1729,15 @@ static void test_listener_starved(void)
     elect(&n, 8);
     CHECK(efs_raft_transfer(n.r[lid], target) == EFS_ERR_BUSY && efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
           "no hand-over to a follower that reports a starved listener");
+    /* The report and the liveness of the ack that carried it end together: at no tick is the target live and not starved. */
+    n.drop[target] = 1;
+    int edge_ok = 1;
+    for (int tick = 0; tick < 60 && edge_ok; tick++) {
+        edge_ok = efs_raft_tick(n.r[lid]) == EFS_OK && efs_raft_transfer(n.r[lid], target) != EFS_OK;
+        if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) edge_ok = 0;
+    }
+    CHECK(edge_ok, "a starved report never expires before the ack that carried it");
+    n.drop[target] = 0;
     efs_raft_set_listener_starved(n.r[target], 0);
     elect(&n, 8);
     CHECK(efs_raft_transfer(n.r[lid], target) == EFS_OK, "hand-over resumes once the report clears");

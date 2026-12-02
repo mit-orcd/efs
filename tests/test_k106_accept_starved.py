@@ -10,10 +10,10 @@ campaigns on its own timer.
                  20 s, once each; the flag file removed with nobody dialing: it clears by itself (the poll probe) and
                  `ended` is not logged (it handed over); an operator transfer back to member 3 succeeds, so it
                  campaigns and leads again with no restart;
- all_starved     all three starved: the followers' append replies carry the flag and a leader waits a second before it hands
-                 over, so there are few hand-overs (none when the members starve together; at most one per ordered pair of
-                 voters and group when they starve one after another) and the leader of each group says `ended: stayed
-                 leader` when the flag clears; both groups have a leader afterwards;
+ all_starved     all three starved: the followers' append replies carry the flag and a leader hands over only after every
+                 live voter answered since its own flag went up, so there are few hand-overs (none in 20 runs; at most 2 are
+                 asserted) and the leader of each group says `ended: stayed leader` when the flag clears; a mount writes
+                 throughout and no call fails; both groups have a leader afterwards;
  two_starved     members 2 and 3 starved, 1 stopped (SIGSTOP): the same, with the quorum of two;
  one_healthy     members 1 and 2 starved, 3 healthy, 2 leading: member 3 leads both groups (read while 2 and 3 are still starved) and
                  stays leader; at most 4 leaderless gaps on the way (hand-overs are tried in id order, not by health);
@@ -55,7 +55,7 @@ for b in (k.EFSD, k.MGMT):
         sys.exit(f'{b} missing: run make first')
 CALLS = int(os.environ.get('K106_CALLS_WINDOW', 30))  # `calls`: seconds every voter stays starved
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
-IDS = (1, 2, 3, 4, 5, 6) if which == ['six'] else (1, 2, 3)
+IDS = (1, 2, 3, 4, 5, 6) if which in (['six'], ['sixcalls']) else (1, 2, 3)
 BOUND = 12  # s: two election timeouts and a redial; one call's own limit is 30 s
 
 work = Path(tempfile.mkdtemp(prefix='efs-k106-starved-', dir=os.environ.get('TMPDIR')))
@@ -121,6 +121,10 @@ class Writers:
         for t in range(threads):
             self.th.append(threading.Thread(target=self.run, args=(t,)))
         [t.start() for t in self.th]
+
+    def done(self, name='fsync', after=0):
+        """Calls of that kind that completed (started at or after `after`): the progress a test waits for instead of a time."""
+        return sum(1 for o in list(self.ops) if o[3] == name and o[0] >= after)
 
     def run(self, t):
         n = 0
@@ -219,8 +223,8 @@ try:
             # With every voter starved no call that needs a new connection can start, whoever leads: the calls are asserted only
             # where a healthy member can be dialed.
             wr = Writers(reach[0] if reach else 1) if (reach or s == 'all_starved') and k.fuse_ok() else None
-            if wr:
-                time.sleep(2)  # the mount holds its connections before anyone is starved
+            if wr:  # the mount holds its connections before anyone is starved: every writer thread has committed once
+                wait(lambda: wr.done() >= 2 * len(wr.th), 'the writers committing before the flags')
             try:
                 for i in ids:
                     flags[i].touch()
@@ -228,19 +232,21 @@ try:
                     poke(i, 3, 0.2)
                 if reach:
                     wait(lambda: total(r'leadership handed to member') - h0 >= 2, 'a first hand-over')
-                else:  # every voter starved: the followers report it, the leader waits a second and then stays: hand-overs are few or none
-                    time.sleep(3 * k.SLOW)
-                last, since = -1, time.time()  # the chain of refused hand-overs ends when the count stops moving
-                while time.time() - since < 3 * k.SLOW:
+                # The chain of hand-overs ends when the count stops moving across 30 more committed fsync() of the mount (each is a
+                # quorum round, so the leader has heard from its followers); with no mount, across 3 s of polling.
+                last, mark, since = -1, 0, time.time()
+                while True:
                     now = total(r'leadership handed to member')
                     if now != last:
-                        last, since = now, time.time()
+                        last, mark, since = now, wr.done() if wr else 0, time.time()
+                    if (wr.done() - mark >= 30) if wr else (time.time() - since >= 3 * k.SLOW):
+                        break
                     assert time.time() - since < 60, 'hand-overs never settled'
-                    time.sleep(0.2)
+                    time.sleep(0.05 if wr else 0.2)
                 n_hand = total(r'leadership handed to member') - h0
                 settled = time.time()
-                if wr:
-                    time.sleep(5 * k.SLOW)  # an observation window: calls started now meet the settled leaders
+                if wr:  # an observation window: 100 calls started now meet the settled leaders
+                    wait(lambda: len([o for o in list(wr.ops) if o[0] >= settled]) >= 100, 'calls after the leaders settled')
                 assert n_hand <= 2 * len(ids) * (len(ids) - 1) + (2 if s != 'all_starved' else 0), \
                     f'{n_hand} hand-overs: more than one per ordered pair of voters and group'
                 if reach:  # the leader is read while the members are still starved
@@ -266,17 +272,17 @@ try:
             assert ended == (0 if reach else 2), f'{ended} stayed-leader endings'
             print(f'K106 accept starved: {s}: {n_hand} hand-overs, {ended} stayed-leader endings' +
                   (f', {nops} calls after the last hand-over, {nerr} failed, longest {longest:.1f} s; in flight while it moved (start, call, s, errno): {wr.early}' if wr else ', no FUSE: calls not run') + ' PASS', flush=True)
-        elif s == 'calls':
+        elif s in ('calls', 'sixcalls'):  # `sixcalls`: six members, 3 leads, members 2 and 3 starved, the mount on member 1 (the `six` shape)
             # Measurement for any build (no log lines needed): a mount with held connections writes while every voter is starved.
             wr = Writers(1)
-            time.sleep(2)
+            wait(lambda: wr.done() >= 2 * len(wr.th), 'the writers committing before the flags')
             t_start = time.time()
-            for i in IDS:
+            for i in ((2, 3) if s == 'sixcalls' else IDS):
                 flags[i].touch()
-            for i in IDS:
+            for i in ((2, 3) if s == 'sixcalls' else IDS):
                 poke(i, 3, 0.2)
             time.sleep(CALLS)
-            for i in IDS:
+            for i in ((2, 3) if s == 'sixcalls' else IDS):
                 flags[i].unlink(missing_ok=True)
             end = time.time()
             nops, nerr, longest = wr.end(0)
@@ -284,10 +290,10 @@ try:
             for o in wr.ops:
                 res.setdefault(o[3], []).append(o)
             summary = ' '.join(f'{n}:{len(v)}/{sum(1 for o in v if o[2])}err/max{max(o[1] for o in v):.1f}s' for n, v in res.items())
-            print(f'K106 accept starved: calls: every voter starved {CALLS} s (from +{t_start - wr.ops[0][0]:.0f} s of the writer): {nops} calls, {nerr} failed; '
+            print(f'K106 accept starved: calls: {'members 2 and 3' if s == 'sixcalls' else 'every voter'} starved {CALLS} s (from +{t_start - wr.ops[0][0]:.0f} s of the writer): {nops} calls, {nerr} failed; '
                   f'per call count/errors/longest {summary}; failures (start s, call, s, errno) {wr.errs}; calls longer than 2 s {wr.early or [(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[1] > 2]} PASS', flush=True)
             if os.environ.get('K106_CALLS_LINES'):
-                for i in IDS:
+                for i in ((2, 3) if s == 'sixcalls' else IDS):
                     for ln in c.log(i).splitlines():
                         if re.search(r'accept-starved|handed to member|leader elected|became leader|stepped down', ln):
                             print(f'calls: n{i} {ln[:200]}', flush=True)

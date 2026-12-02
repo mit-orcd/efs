@@ -3413,7 +3413,8 @@ int efs_raft_transfer(struct efs_raft *r, int target)
     if (rc != EFS_OK) return rc;
     /* An old matched tail is not proof of current peer availability. This
      * is a handoff liveness check, never a clock-based authority lease. */
-    if (r->peer_starved_until[target] > r->ticks) /* K106: it would refuse the hand-over, and nobody could dial it */
+    /* K106: it would refuse the hand-over, and nobody could dial it. >=: at the last tick the ack below still counts as live. */
+    if (r->peer_starved_until[target] >= r->ticks)
         return EFS_ERR_BUSY;
     if (!(r->peer_ack_bits & (1u << target)) ||
         r->ticks - r->peer_ack_tick[target] > 2u*(uint64_t)r->heartbeat_ticks ||
