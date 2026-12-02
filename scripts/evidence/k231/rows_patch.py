@@ -50,3 +50,13 @@ if len(sys.argv) > 2 and sys.argv[2] == 'vic':
              'backtrace_symbols_fd(k231bt, backtrace(k231bt, 12), 2); } }\n')
     m = '#include <execinfo.h>\n' + m[:a] + probe + m[a:]
     open(p2, 'w').write(m)
+
+if len(sys.argv) > 2 and sys.argv[2] == 'lk':
+    # member lookups: every 1000th call of each lookup RPC prints `k231-lookups <function> <calls so far>`
+    p3 = sys.argv[1] + '/src/client/inode_rpc.c'
+    t = open(p3).read()
+    for fn in ('efs_client_rpc_lookup_path', 'efs_client_rpc_lookup_parent', 'efs_client_rpc_lookup'):
+        a = t.index('\nint %s(' % fn)
+        b = t.index('{\n', a) + 2
+        t = t[:b] + ('    { static unsigned long k231l; if (++k231l %% 1000 == 0) fprintf(stderr, "k231-lookups %s %%lu\\n", k231l); }\n' % fn) + t[b:]
+    open(p3, 'w').write(t)

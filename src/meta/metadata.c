@@ -3824,6 +3824,14 @@ int efs_export_upsert_inode(struct efs_export *ex, const struct efs_inode *rec)
         child_idx_add(ex, rec->parent, pos);
         return EFS_OK;
     }
+    /* K231: a reply with parent 0 and no name (SETATTR, truncate, a directory's attributes) carries attributes only.
+     * It keeps the binding the row has: a bound row stays under its name, an unbound one or a ghost stays unbound. */
+    struct efs_inode attrs;
+    if (rec->parent == 0 && !rec->name[0] && cur->parent != 0) {
+        attrs = *rec;
+        attrs.parent = cur->parent;
+        rec = &attrs;
+    }
     if (cur->parent != rec->parent ||
         (rec->name[0] && strcmp(inamep(ex, cur), rec->name) != 0)) {
         /* Rebind the existing row (rename between base fetch and rebase):

@@ -144,6 +144,36 @@ def case_last_link(d):
                 raise AssertionError('directories %s: %r' % (tag, e)) from e
 
 
+def case_rebind(d, bd):
+    # K231 rebind: A holds a descriptor on f and B renames f to g (then unlinks g in the second round); A truncates through
+    # its descriptor. The reply to the truncate names no binding and keeps A's: A's lookup of the old name is ENOENT and
+    # of the new name is the inode, as before the truncate (the member decides, not the held name).
+    for rnd in range(2):
+        f, g = 'f%d' % rnd, 'g%d' % rnd
+        (d / f).write_bytes(b'x' * 100)
+        fd = os.open(d / f, os.O_RDWR)
+        ino = os.fstat(fd).st_ino
+        os.rename(bd / f, bd / g)
+        if rnd:
+            os.unlink(bd / g)
+        os.ftruncate(fd, 10)
+        assert os.fstat(fd).st_size == 10
+        try:
+            os.stat(d / f)
+            raise AssertionError('round %d: the old name %s still resolves' % (rnd, f))
+        except FileNotFoundError:
+            pass
+        if rnd:
+            try:
+                os.stat(d / g)
+                raise AssertionError('the unlinked name %s still resolves' % g)
+            except FileNotFoundError:
+                pass
+        else:
+            assert os.stat(d / g).st_ino == ino, 'the new name does not resolve to the inode'
+        os.close(fd)
+
+
 def cases():
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE')
@@ -158,13 +188,18 @@ def cases():
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, 3, groups=(0, 2), timeout=30)
         a = k.Mount(c, 1, 'mntA')
+        b = k.Mount(c, 2, 'mntB')
         for name, fn, arg in (('rename', case_rename_unlink, 'rename'), ('unlink', case_rename_unlink, 'unlink'),
                               ('hardlink', case_hardlink, False), ('hardlink-other', case_hardlink, True),
-                              ('last-link', case_last_link, None)):
+                              ('last-link', case_last_link, None), ('rebind', case_rebind, b)):
             d = a.path / name
             d.mkdir()
             try:
-                fn(d, arg) if arg is not None else fn(d)
+                if fn is case_rebind:
+                    (b.path / name).stat()
+                    fn(d, b.path / name)
+                else:
+                    fn(d, arg) if arg is not None else fn(d)
                 bad = [x for x in a.logp.read_text(errors='replace').splitlines()
                        if 'efs_rc=-5' in x or 'report-sync-fail' in x]
                 assert not bad, bad[:3]
