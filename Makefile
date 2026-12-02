@@ -1703,6 +1703,11 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
+	python3 tests/test_k190_wave.py none
+	python3 tests/test_k190_wave.py prepare
+	python3 tests/test_k190_wave.py decide
+	python3 tests/test_k190_wave.py resolve
+	python3 tests/test_k190_wave.py park
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
