@@ -21,6 +21,8 @@ try:
         if os.environ.get('K231_TRUNC'): (d/'v').write_bytes(b'w')  # open(O_TRUNC) of the existing file
         os.unlink(d/'v')
     rows=[x.split('k231-rows ')[1] for x in a.logp.read_text(errors='replace').splitlines() if 'k231-rows ' in x]
+    for x in a.logp.read_text(errors='replace').splitlines():
+        if 'k231-dump' in x: print(x[x.index('k231-dump'):])
     print('UNLINK-ROWS',N,rows)
 finally:
     c.stop_all(); subprocess.run(['rm','-rf',str(work)])

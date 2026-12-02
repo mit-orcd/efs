@@ -60,3 +60,28 @@ if len(sys.argv) > 2 and sys.argv[2] == 'lk':
         b = t.index('{\n', a) + 2
         t = t[:b] + ('    { static unsigned long k231l; if (++k231l %% 1000 == 0) fprintf(stderr, "k231-lookups %s %%lu\\n", k231l); }\n' % fn) + t[b:]
     open(p3, 'w').write(t)
+
+if len(sys.argv) > 2 and sys.argv[2] == 'dump':
+    # every 5000th measured call: the table's size parts and its first rows (ino, parent, name, nlink, size)
+    o = open(p).read()
+    for var, arg in (('k231n', 'ino'), ('k231u', 'victim_ino')):
+        key = 'if (++%s %% 1000 == 0) { struct efs_export *t = efs_export_table_for_ino(&g_client.export, %s);' % (var, arg)
+        o = o.replace(key, key + ' if (%s %% 5000 == 0) k231_dump(t);' % var)
+    open(p, 'w').write('void k231_dump(void *);\n' + o)
+    p2 = sys.argv[1] + '/src/meta/metadata.c'
+    m = open(p2).read()
+    m += '''
+void k231_dump(void *tp)
+{
+    struct efs_export *t = tp;
+    uint64_t names = 0;
+    if (!t) return;
+    for (uint64_t i = 0; i < t->ino_slab_n; i++) names += t->ino_slabs[i].names_cap;
+    fprintf(stderr, "k231-dump rows=%llu slabs=%llu names_cap=%llu name_mask=%llu staged=%llu\\n", (unsigned long long)t->inode_count,
+            (unsigned long long)t->ino_slab_n, (unsigned long long)names, (unsigned long long)t->name_mask, (unsigned long long)t->staged_total);
+    for (uint64_t i = 0; i < t->inode_count && i < 8; i++)
+        fprintf(stderr, "k231-dump row ino=%llu parent=%llu name=%s nlink=%u size=%llu\\n", (unsigned long long)inode_at(t, i)->ino,
+                (unsigned long long)inode_at(t, i)->parent, efs_export_inode_name(t, i), inode_at(t, i)->nlink, (unsigned long long)inode_at(t, i)->size);
+}
+'''
+    open(p2, 'w').write(m)
