@@ -56,14 +56,17 @@ rawpack = s[s.index('#define HOST_STAGED_TXNS'):s.index('/* noinline, here and o
 # ends where the REPORT's resolve pass begins (K194), which has its own test
 w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('/* K194: 1 when every record of ino')]
 assert 'host_pub_units_publish' in w77 and 'host_pub_set_len' in w77
+# this test counts the entries of one set (a wave shares them: tests/test_k190_wave.py checks its DECIDEs and fallbacks)
+assert w77.count('host_pub_wave_joins(h, cur)') == 1
+w77 = w77.replace('host_pub_wave_joins(h, cur)', '0')
 before = w77
-for old, new in [('uint32_t nset = host_pub_set_len(u), m;', 'uint32_t nset = 1, m;'),
-                 ('rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(lsh), cmd, clen, hint);',
-                  'rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(lsh), cmd, clen, hint);\n'
-                  '            if (rc == EFS_OK) rc = host_txn_batch_flush(h, &batch, hint);'),
-                 ('rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(ish), cmd, clen, hint);',
-                  'rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(ish), cmd, clen, hint);\n'
-                  '        if (rc == EFS_OK) rc = host_txn_batch_flush(h, &batch, hint);')]:
+for old, new in [('nset = host_pub_set_len(u);', 'nset = 1;'),
+                 ('rc = host_txn_batch_add(h, batch, efs_raft_shard_group(lsh), cmd, clen, hint);',
+                  'rc = host_txn_batch_add(h, batch, efs_raft_shard_group(lsh), cmd, clen, hint);\n'
+                  '            if (rc == EFS_OK) rc = host_txn_batch_flush(h, batch, hint);'),
+                 ('rc = host_txn_batch_add(h, batch, efs_raft_shard_group(ish), cmd, clen, hint);',
+                  'rc = host_txn_batch_add(h, batch, efs_raft_shard_group(ish), cmd, clen, hint);\n'
+                  '        if (rc == EFS_OK) rc = host_txn_batch_flush(h, batch, hint);')]:
     assert before.count(old) == 1, old
     before = before.replace(old, new)
 
