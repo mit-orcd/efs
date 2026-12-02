@@ -290,7 +290,8 @@ try:
             for o in wr.ops:
                 res.setdefault(o[3], []).append(o)
             summary = ' '.join(f'{n}:{len(v)}/{sum(1 for o in v if o[2])}err/max{max(o[1] for o in v):.1f}s' for n, v in res.items())
-            print(f'K106 accept starved: calls: {'members 2 and 3' if s == 'sixcalls' else 'every voter'} starved {CALLS} s (from +{t_start - wr.ops[0][0]:.0f} s of the writer): {nops} calls, {nerr} failed; '
+            who = 'members 2 and 3' if s == 'sixcalls' else 'every voter'
+            print(f'K106 accept starved: calls: {who} starved {CALLS} s (from +{t_start - wr.ops[0][0]:.0f} s of the writer): {nops} calls, {nerr} failed; '
                   f'per call count/errors/longest {summary}; failures (start s, call, s, errno) {wr.errs}; calls longer than 2 s {wr.early or [(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[1] > 2]} PASS', flush=True)
             if os.environ.get('K106_CALLS_LINES'):
                 for i in ((2, 3) if s == 'sixcalls' else IDS):
