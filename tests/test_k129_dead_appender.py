@@ -1,26 +1,15 @@
 #!/usr/bin/env python3
-"""K129, dead owner, option A (operator only): a SIGKILLed appender's OPEN rows
-refuse another client's append (EIO) until the operator fences the dead session
-with `efs-mgmt raft-session fence UUID`; then the append succeeds. The fence is
-the only release: nothing expires the session.
+"""K129 and D74: dead-exclusive open and in-flight foreign append reservations.
 
-Mount A appends 2 records and fsyncs (published), appends 2 more (unpublished:
-the idle publication needs 1 s) and is SIGKILLed. Mount B's append must then:
-  - fail with EIO after more than LOW_S (it waited behind the dead owner; an
-    instant EIO is another failure) and within two of EFS_IO_TIMEOUT_MS
-    (include/efs/common.h, 30000): a write() has no total, the reserve loop ends
-    that long after the write() last moved (a refusal is not movement), and an
-    answer in flight may take as long again (K171);
-  - leave `append-foreign-open ino=... holder=UUID epoch=E shard=S holders=1` in
-    B's mount log (the cause and the holder, K155).
-`efs-mgmt raft-append-holders NODE:PORT INO` must name the same holder (A's log
-uuid is only the oracle); the operator fence takes the uuid from that query, must
-exit 0, and the query then lists no holder. The file size then counts A's 2 published records only (K191: the fence
-releases the unpublished ranges at the end of the file; the bytes died with the client), and B's append lands at offset
-2 records. Whole file read back: A's published records are intact, B's record follows, size 3 records. Three loopback daemons, about 30 s; make test-long. Runbook:
-docs/how-it-works/failure-routes.md, section `append-foreign-open`.
+The killed mount leaves two published records and two OPEN reservations. A new
+peer open waits for recovery. On a second file the peer already has a descriptor
+when a short-lived raft-append client reserves the same two ranges and exits
+before publishing. Its write waits for the old reservations. Run these waits
+concurrently with the production no-progress bound and check each independently.
 """
 import errno, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, MGMT, fuse_ok  # noqa: E402
@@ -34,6 +23,19 @@ DEADLINE_S = ATTEMPT_S  # K171: a write() has no total; B (the attempt bound) wi
 
 def body(who, i):
     return (f'{who}{i:06d}'.encode() * 600)[:REC]
+
+
+def refused(operation, *args):
+    start = time.monotonic()
+    try:
+        operation(*args)
+    except OSError as exc:
+        assert exc.errno == errno.EIO, exc
+    else:
+        raise AssertionError(f'{operation.__name__} succeeded before recovery')
+    elapsed = time.monotonic() - start
+    assert LOW_S < elapsed < DEADLINE_S + ATTEMPT_S, elapsed
+    return elapsed
 
 
 def main():
@@ -50,8 +52,20 @@ def main():
             c.wait_log(i, r'raft-host: formed: 3 members')
         c.wait_members([1, 2, 3], 3)
         a, b = Mount(c, 1, 'A'), Mount(c, 1, 'B')
-        a_uuid = re.search(r'session uuid=([0-9a-f]{32})', a.text()).group(1)
+        a_uuid, a_epoch = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', a.text()).groups()
+        reserve_uuid = uuid4().hex
+        reserved = os.open(b.path / 'reserved', os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+        ino = os.fstat(reserved).st_ino
+        for i in range(2):
+            assert os.write(reserved, body('A', i)) == REC
+        os.fsync(reserved)
+        for end in (3 * REC, 4 * REC):
+            q = subprocess.run([str(MGMT), 'raft-append', c.ep(1), str(ino), str(REC)],
+                               env=dict(env, EFS_MGMT_SESSION=reserve_uuid), check=True,
+                               capture_output=True, text=True, timeout=120)
+            assert 'status=0 ' in q.stdout and f'size={end}' in q.stdout, q.stdout
         fda = os.open(a.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        dead_ino = os.fstat(fda).st_ino
         for i in range(2):
             os.write(fda, body('A', i))
         os.fsync(fda)
@@ -64,38 +78,33 @@ def main():
             raise AssertionError('A is killed but its mount point still answers')
         except OSError as e:
             assert e.errno == errno.ENOTCONN, e
-        fdb = os.open(b.path / 'f', os.O_WRONLY | os.O_APPEND)
-        t = time.time()
-        try:
-            os.write(fdb, body('B', 0))
-            raise AssertionError('B appended behind a dead appender with no fence')
-        except OSError as e:
-            assert e.errno == errno.EIO, e
-        refused = time.time() - t
-        assert LOW_S < refused < DEADLINE_S + ATTEMPT_S, f'B refused after {refused:.1f} s, want {LOW_S}..{DEADLINE_S + ATTEMPT_S} s'
+        with ThreadPoolExecutor(2) as pool:
+            opener = pool.submit(refused, os.open, b.path / 'f', os.O_WRONLY | os.O_APPEND)
+            writer = pool.submit(refused, os.write, reserved, body('B', 0))
+            open_wait = opener.result()
+            write_wait = writer.result()
         m = re.search(r'append-foreign-open ino=(\d+) len=%d rc=\S+ holder=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) holders=1' % REC, b.text())
         assert m, 'cause line missing or without the holder: ' + b.text()[-2000:]
-        ino = os.stat(b.path / 'f').st_ino
         assert int(m.group(1)) == ino, (m.group(1), ino)
         # K155: the operator needs no log of the dead client: the waiter's line and the
-        # server's own query name the holder; A's log uuid only checks that they are right.
-        assert m.group(2) == a_uuid, ('waiter line names', m.group(2), 'A is', a_uuid)
+        # server's query name the holder; the test session identity checks both.
+        assert m.group(2) == reserve_uuid, (m.group(2), reserve_uuid)
         q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino)], env=env,
                            capture_output=True, text=True, timeout=120)
         assert q.returncode == 0, ('raft-append-holders', q.stdout, q.stderr)
         h = re.search(r'holder uuid=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) rows=(\d+) first_off=(\d+) seq=(\d+)', q.stdout)
-        assert h and h.group(1) == a_uuid and h.group(2) == m.group(3) and h.group(3) == m.group(4), q.stdout
-        # A's two unpublished records are the OPEN rows: the first starts after the two published ones.
+        assert h and h.group(1) == reserve_uuid and h.group(2) == m.group(3) and h.group(3) == m.group(4), q.stdout
+        # The two in-flight reservations are the OPEN rows: the first starts after the two published ones.
         assert int(h.group(3)) == ino & 0xFFF, ('shard', h.group(3), 'inode shard', ino & 0xFFF)
         assert int(h.group(4)) == 2 and 'open_rows=2' in q.stdout, ('rows', q.stdout)
         assert int(h.group(5)) == 2 * REC, ('first_off', h.group(5), 'want', 2 * REC)
-        assert int(h.group(6)) >= 3, ('seq', h.group(6))  # the third append of A's session at the earliest
+        assert int(h.group(6)) >= 3, ('seq', h.group(6))  # management operation identities are monotonic
         assert 'holders=1 more=0' in q.stdout, q.stdout
         # a follower answers NOT_PRIMARY with the leader's hint and the command follows it
         for node in (2, 3):
             f = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(node), str(ino)], env=env,
                                capture_output=True, text=True, timeout=120)
-            assert f.returncode == 0 and 'holder uuid=' + a_uuid in f.stdout, ('node', node, f.stdout, f.stderr)
+            assert f.returncode == 0 and 'holder uuid=' + reserve_uuid in f.stdout, ('node', node, f.stdout, f.stderr)
         uuid = h.group(1)  # from the query, as the runbook says
         rc = subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', uuid], env=env,
                             capture_output=True, text=True, timeout=120)
@@ -103,6 +112,21 @@ def main():
         q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(ino)], env=env,
                            capture_output=True, text=True, timeout=120)
         assert q.returncode == 0 and 'holders=0 more=0 open_rows=0' in q.stdout, ('after the fence', q.stdout, q.stderr)
+        assert os.fstat(reserved).st_size == 2 * REC
+        assert os.write(reserved, body('B', 1)) == REC
+        os.fsync(reserved)
+        assert os.pread(reserved, 4 * REC, 0) == body('A', 0) + body('A', 1) + body('B', 1)
+        os.close(reserved)
+
+        q = subprocess.run([str(MGMT), 'raft-append-holders', c.ep(1), str(dead_ino)],
+                           env=env, check=True, capture_output=True, text=True, timeout=120)
+        dead = re.search(r'holder uuid=([0-9a-f]{32}) epoch=(\d+) shard=(\d+) rows=(\d+) first_off=(\d+) seq=(\d+)', q.stdout)
+        assert dead and dead.groups()[:2] == (a_uuid, a_epoch), q.stdout
+        assert tuple(map(int, dead.groups()[2:5])) == (dead_ino & 0xfff, 2, 2 * REC), q.stdout
+        assert int(dead[6]) >= 3 and 'holders=1 more=0 open_rows=2' in q.stdout, q.stdout
+        for action in (['fence', dead[1]], ['attest-terminated', dead[1], dead[2]]):
+            subprocess.run([str(MGMT), 'raft-session', c.ep(1), *action], check=True, env=env, timeout=120)
+        fdb = os.open(b.path / 'f', os.O_WRONLY | os.O_APPEND)
         size = os.stat(b.path / 'f').st_size  # the fence releases A's unpublished ranges (K191)
         assert size == 2 * REC, f'size after the fence {size}, want {2 * REC}'
         t = time.time()
@@ -113,7 +137,7 @@ def main():
         assert len(data) == len(want), f'size {len(data)}, want {len(want)}'
         for n in range(3):
             assert data[n * REC:(n + 1) * REC] == want[n * REC:(n + 1) * REC], f'record slot {n} differs'
-        print(f'k129 dead appender: PASS (B refused with EIO after {refused:.1f} s; after the fence B appended in {time.time() - t:.2f} s)')
+        print(f'k129 dead appender: PASS (open refused in {open_wait:.1f} s, append refused in {write_wait:.1f} s; after the fence B appended in {time.time() - t:.2f} s)')
         return 0
     finally:
         c.stop_all()
