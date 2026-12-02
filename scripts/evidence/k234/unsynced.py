@@ -12,7 +12,7 @@ time until the efs-fuse process has gone (`wait`, default), and the `UNMOUNT DAT
 fusermount3 returns (the old client may still be draining) and every file is read then, and read again after the old
 client has gone. Every file is compared byte for byte; counted: missing (ENOENT), short (size below expected), wrong
 (the right size, other bytes), longer, and other errors. Ports from EFS_EVIDENCE_PORTS; stores deleted with EFS_RUN_RM.
-K234_MEMBER_CPUS=0 starts every member under `taskset -c 0` (a throttle: the three members share that CPU, the mount and the writers do not). Linux, FUSE, Python 3.9.
+K234_CHUNKS=3 gives every file exactly three chunks and K234_ONE_WRITE=1 one write() per file. K234_MEMBER_CPUS=0 starts every member under `taskset -c 0` (a throttle: the three members share that CPU, the mount and the writers do not). Linux, FUSE, Python 3.9.
 """
 import hashlib, json, os, re, subprocess, sys, threading, time
 from pathlib import Path
@@ -21,12 +21,16 @@ CHUNK = 128 * 1024
 THREADS = 8
 
 
+FIXED = int(os.environ.get('K234_CHUNKS', '0'))  # 3: every file is exactly 3 chunks of 128 KiB (the K190 shape)
+ONE = os.environ.get('K234_ONE_WRITE') == '1'     # one write() per file instead of one per chunk
+
+
 def chunks(i):
-    return 1 + i % 8
+    return FIXED or 1 + i % 8
 
 
 def size_of(i):
-    return (chunks(i) - 1) * CHUNK + 1 + (i * 7919) % CHUNK
+    return FIXED * CHUNK if FIXED else (chunks(i) - 1) * CHUNK + 1 + (i * 7919) % CHUNK
 
 
 def data_of(i):
@@ -43,8 +47,9 @@ def write_all(path, n, sync):
             try:
                 fd = os.open(str(path / ('f%05d' % i)), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
                 d = data_of(i)
-                for off in range(0, len(d), CHUNK):
-                    assert os.write(fd, d[off:off + CHUNK]) == len(d[off:off + CHUNK])
+                step = len(d) if ONE else CHUNK
+                for off in range(0, len(d), step):
+                    assert os.write(fd, d[off:off + step]) == len(d[off:off + step])
                 if sync:
                     os.fsync(fd)
                 os.close(fd)
@@ -101,7 +106,7 @@ def main():
         wrapper.chmod(0o755)
         K.EFSD = wrapper
     work, c = w.cluster(K, where, env, '8G')
-    r = {'files': n, 'sync': sync, 'mode': 'early' if early else 'wait', 'member_cpus': cpus}
+    r = {'chunks': FIXED, 'one_write': ONE, 'files': n, 'sync': sync, 'mode': 'early' if early else 'wait', 'member_cpus': cpus}
     try:
         m = K.Mount(c, 1, 'mnta')
         t0 = time.time()
