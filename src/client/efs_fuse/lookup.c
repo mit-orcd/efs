@@ -287,8 +287,11 @@ int lookup_fill_committed(fuse_ino_t ino, struct fuse_entry_param *e,
  * A K159 re-walk can discover a different file and needs its own barrier. */
 static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct efs_inode *row)
 {
-    if (!S_ISREG(row->mode))
+    if (!S_ISREG(row->mode)) {
+        efs_client_lookup_note(row);
+        efs_client_adopt_lookup(row, row);
         return 0;
+    }
     struct efs_metadata_barrier barrier = {0};
     struct efs_inode directory = {0};
     int status = efs_metadata_begin(&barrier, row, 1);
@@ -310,6 +313,12 @@ static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct ef
             result = -EIO;
         if (!result && (row->ino != barrier.ino || row->generation != barrier.generation))
             result = -ESTALE;
+    }
+    if (!result) {
+        efs_client_lookup_note(row);
+        /* The sole owner can expose its own accepted EOF. Shared readers see
+         * exactly the row returned inside the barrier, even after a failed PUT. */
+        efs_client_adopt_lookup(row, barrier.local.file ? row : NULL);
     }
     int end = efs_metadata_end(&barrier);
     return result ? result : fuse_stat_errno(end);
@@ -405,10 +414,6 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     rc = lookup_regular_barrier(parent, name, &row);
     if (rc)
         return rc;
-    /* Adopt the LOOKUP row (full resolved inode) instead of throwing it
-     * away and re-statting locally — that hid peer size/nlink growth. */
-    efs_client_lookup_note(&row);
-    efs_client_adopt_lookup(&row, &row);
     if (__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && S_ISREG(row.mode) && t_req &&
         k159_is_armed(fuse_req_ctx(t_req)->pid)) {
         pid_t pid = fuse_req_ctx(t_req)->pid;
@@ -430,8 +435,6 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
                 row = good;
                 break;
             }
-            efs_client_lookup_note(&row);
-            efs_client_adopt_lookup(&row, &row);
             good = row;
             if (!S_ISREG(row.mode)) break;
         }

@@ -483,7 +483,7 @@ int efs_fuse_chmod_ino(fuse_ino_t ino, mode_t mode)
  * privilege removal between already-authorized WRITE and SIZE entrypoints.
  * A writable descriptor may belong to a foreign UID or retain write rights
  * after chmod, so this is not arbitrary chmod authorization. */
-static int fuse_kill_privileges(fuse_ino_t ino)
+int fuse_kill_privileges(fuse_ino_t ino)
 {
     const struct fuse_ctx *ctx = ll_ctx();
     if (virt_kind(ino) || !ctx || ctx->uid == 0)

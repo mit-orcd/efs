@@ -23,6 +23,7 @@ typedef void *fuse_req_t;
 struct fuse_file_info {uint64_t fh;};
 #define FALLOC_FL_KEEP_SIZE 1
 static fuse_req_t t_req;
+static struct {uint64_t export_id;} g_client;
 static uint64_t efs_client_metadata_seq, deadline;
 static uint64_t stats_now_ms(void){return 100;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -36,6 +37,7 @@ static void lookup_memo_mutation_begin(void){assert(!depth);depth++;}
 static void lookup_memo_mutation_end(void){assert(depth==1);depth--;}
 static int efs_append_flush_report(const char *c,uint64_t ino){(void)c;(void)ino;return flush_rc;}
 static int efs_client_stat_refresh(uint64_t ino,struct efs_inode *row){stat_calls++;row->ino=ino;row->mode=directory?S_IFDIR:S_IFREG;row->size=row_size;return stat_rc;}
+static int efs_client_rpc_getattr(uint64_t x,uint64_t ino,struct efs_inode *r){(void)x;assert(fixture_barriers);return efs_client_stat_refresh(ino,r);}
 static int efs_client_extend(uint64_t ino,uint64_t size){assert(ino==42 && size==200 && efs_client_metadata_seq);mutations++;return truncate_rc;}
 static void fuse_reply_err(fuse_req_t req,int err){(void)req;assert(err>=0);assert(!depth && !t_req);replied=err;}
 '''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('ll_fallocate_run')+r'''

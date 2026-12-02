@@ -470,7 +470,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     if (rc == EFS_OK)
         rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK)
-        rc = efs_client_stat_refresh((efs_ino_t)ino, &row);
+        rc = efs_client_rpc_getattr(g_client.export_id, ino, &row);
     if (rc != EFS_OK)
         rc = fuse_stat_errno(rc);
     else if (efs_mode_is_dir(row.mode))

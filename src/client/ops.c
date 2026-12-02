@@ -1551,11 +1551,13 @@ int efs_client_size_catch_up(efs_ino_t ino, uint64_t at, int *grew)
 
 void efs_client_adopt_lookup(const struct efs_inode *rpc, struct efs_inode *out)
 {
-    if (!rpc || !out || rpc->ino == 0)
+    if (!rpc || rpc->ino == 0)
         return;
-    *out = *rpc;
     adopt_rpc_inode(rpc);
-    overlay_local_size(out, 0);
+    if (out) {
+        *out = *rpc;
+        overlay_local_size(out, 0);
+    }
 }
 
 /* A path can hold at most one component per two bytes ("/x"). */

@@ -261,7 +261,7 @@ off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
         return efs_rc_to_errno(rc);
     off_t result;
     if (use.shared) {
-        rc = efs_client_stat_refresh(inum, &row);
+        rc = efs_client_rpc_getattr(g_client.export_id, inum, &row);
         result = rc == EFS_OK ? seek_shared_extent(&row, off, whence) : efs_rc_to_errno(rc);
     } else {
         efs_client_lock_dir(inum);

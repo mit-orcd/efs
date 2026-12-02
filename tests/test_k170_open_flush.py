@@ -289,6 +289,7 @@ static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;replied=e;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *r){r->ino=i;r->mode=0100644;r->size=1u<<30;return EFS_OK;}
+int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode *r){(void)e;return efs_client_stat_refresh(i,r);}
 int efs_fuse_truncate_ino(fuse_ino_t i,off_t s,struct fuse_file_info *fi);
 /* ftruncate(): a handle, no access check; the server's cut is counted. */
 struct fuse_ctx {unsigned uid,gid;};

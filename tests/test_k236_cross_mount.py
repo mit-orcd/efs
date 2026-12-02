@@ -136,6 +136,30 @@ def metadata(a, b, name, truncate):
         verify(owner, b'')
 
 
+def metadata_mutations(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(owner, b'A' * PART, 0) == PART
+        target = b / name
+        os.chmod(target, 0o640)
+        assert os.fstat(owner).st_mode & 0o777 == 0o640
+        before = os.fstat(owner)
+        os.chown(target, before.st_uid, before.st_gid)
+        stamp = 1_600_000_000_123_456_789
+        os.utime(target, ns=(stamp, stamp))
+        os.fsync(owner)
+        current = os.stat(target)
+        assert (current.st_size, current.st_mtime_ns) == (PART, stamp)
+        peer = opened(stack, target, os.O_RDWR)
+        os.posix_fallocate(peer, 0, 2 * CHUNK)
+        assert os.fstat(owner).st_size == 2 * CHUNK
+        assert os.pwrite(owner, b'Z' * PART, 3 * CHUNK) == PART
+        os.posix_fallocate(peer, 0, CHUNK)
+        assert os.fstat(peer).st_size == 3 * CHUNK + PART
+        assert os.pread(peer, PART, 3 * CHUNK) == b'Z' * PART
+        assert os.pread(peer, PART, 0) == b'A' * PART
+
+
 def exercise(a, b, c):
     cases = []
     for direction, (first, second) in enumerate(((a, b), (b, a))):
@@ -153,6 +177,7 @@ def exercise(a, b, c):
                   ('upgrade', existing_readers, (a, b, a, 'upgrade')),
                   ('stat', metadata, (a, b, 'stat', False)),
                   ('truncate', metadata, (a, b, 'truncate', True)),
+                  ('metadata-mutations', metadata_mutations, (a, b, 'metadata-mutations')),
                   ('sparse', sparse, (a, b, 'sparse'))])
     failures = []
     for name, fn, args in cases:
