@@ -178,3 +178,4 @@ K220	b	G	test_write_privileges	-	-	tcp	3	30
 K223	b	G	test_k109_stalled_member_unmount	-	-	tcp	3	30
 K224	b	G	test_k224_table_race	-	-	tcp	3	30
 K227	b	G	test_k227_partial_unlock_mounted	-	-	tcp	3	30
+K228	b	G	test_k228_setlkw_open	-	-	tcp	3	30
