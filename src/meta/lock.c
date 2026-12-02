@@ -324,8 +324,8 @@ static int lock_cut(const struct scan_acc *a, const struct efs_lock_req *req, st
             return -1;
         if (!(keep_exact && r->start == ns && r->end == ne))
             it[n++] = (struct efs_kv_item){EFS_KV_DEL, a->keys[i], a->klen[i], NULL, 0};
-        if (r->type == req->type && keep_exact)
-            continue; /* united with the request */
+        if (r->type == req->type && keep_exact && r->order.seq == req->order.seq)
+            continue; /* united with the request: the same number, so a release covers both alike */
         if (r->start < req->start) {
             if (n >= room || lock_put(&it[n], &pieces[np], req, r->start, req->start, r->type, r->order.seq) != EFS_OK)
                 return -1;
@@ -374,7 +374,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
             return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,waiting,EFS_ERR_AGAIN,NULL,0);
         if (owner_eq(&req->owner, &a.recs[i].owner) &&
             overlap(req->start, req->end, a.recs[i].start, a.recs[i].end) &&
-            a.recs[i].type == req->type) {
+            a.recs[i].type == req->type && a.recs[i].order.seq == req->order.seq) {
             if (a.recs[i].start < ns)
                 ns = a.recs[i].start;
             if (a.recs[i].end > ne)

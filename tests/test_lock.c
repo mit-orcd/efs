@@ -443,6 +443,13 @@ static void test_release_order(void)
     /* a release with no number (the flock domain, internal callers) covers everything */
     RELEASE(0);
     CHECK(efs_lock_count(kv, ino, g) == 0, "release 0: all");
+    /* B1: a grant that overlaps an older record of the owner does not take over its bytes: the part outside the
+     * request keeps its number, so the release that names the grant frees it. */
+    GRANT(0, 100, 3);
+    GRANT(50, 150, 5);
+    RELEASE(7, 5);
+    CHECK(can(kv, ino, g, EFS_LOCK_EX, 0, 50) && !can(kv, ino, g, EFS_LOCK_EX, 50, 150), "overlap: [0,50) freed, [50,150) kept");
+    RELEASE(0);
     /* another owner's records are never matched */
     fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 400, 410, EFS_LOCK_PROC, 2, 2);
     a.order.seq = 1;
