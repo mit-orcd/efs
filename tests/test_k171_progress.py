@@ -1953,17 +1953,21 @@ static void case_recall_progress(void)
     struct recall_wait seen = {0};
     efs_wait_begin(&w);
     uint64_t t = now;
-    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 0);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 0);
     now += B - 1;
-    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 0);
-    recall_wait_observe(&w, &seen, 3, EFS_DELEG_RECALL, 1);
-    recall_wait_observe(&w, &seen, 2, EFS_DELEG_OFFER, 1);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 0);
+    recall_wait_observe(&w, &seen, 41, 7, 3, EFS_DELEG_RECALL, 1);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_OFFER, 1);
+    /* A parked lookup rewalks the name. Its replacement can carry the
+     * same grant counter, even if the inode number was also reused. */
+    recall_wait_observe(&w, &seen, 42, 7, 2, EFS_DELEG_PAUSING, 1);
+    recall_wait_observe(&w, &seen, 41, 8, 2, EFS_DELEG_PAUSING, 1);
     assert(efs_wait_until(&w, NULL) == t + B);
-    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 1);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 1);
     assert(efs_wait_until(&w, NULL) == now + B);
     uint64_t end = now + B;
     now += B;
-    recall_wait_observe(&w, &seen, 2, EFS_DELEG_RECALL, 1);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 1);
     assert(efs_wait_until(&w, NULL) == end);
     efs_wait_end(&w, NULL);
     LEAVE(me);

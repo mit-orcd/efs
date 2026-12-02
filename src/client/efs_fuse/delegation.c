@@ -273,7 +273,7 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     if (efs_dcache_trace_on())
         fprintf(stderr, "delegation observe ino=%llu rev=%llu phase=%d owner=%d open=%d close=%d\n",
                 (unsigned long long)f->ino, (unsigned long long)v.revision, v.phase, v.owner, opening, closing);
-    recall_wait_observe(w, seen, v.grant, v.phase, v.published);
+    recall_wait_observe(w, seen, f->ino, f->gen, v.grant, v.phase, v.published);
     if (opening && (v.owner_fenced || v.barrier_fenced)) {
         *waiting = 1;
         return efs_client_delegation_apply(f->ino, f->gen, id, v.owner_fenced ?
@@ -668,7 +668,7 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
     }
     if (v.barrier && v.error)
         return v.error;
-    recall_wait_observe(w, seen, v.grant, v.phase, v.published);
+    recall_wait_observe(w, seen, b->ino, b->generation, v.grant, v.phase, v.published);
     *last = v.revision;
     if (v.owner_fenced || v.barrier_fenced) {
         rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?
@@ -761,6 +761,7 @@ static void run_attr_step(struct pending_attr *p, int stop)
         rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
     p->moved = w.seen_ms;
     efs_client_rpc_set_deadline_ms(previous);
+    uint64_t rewalk_until = efs_wait_until(&w, NULL);
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
     if (rc == METADATA_WAIT || rc == METADATA_RECHECK) {
@@ -775,7 +776,7 @@ static void run_attr_step(struct pending_attr *p, int stop)
         /* Revalidate the name, permissions, FileID and attributes at the
          * normal entry point. Only this syscall may consume this barrier. */
         resuming_attr = p;
-        efs_client_rpc_set_deadline_ms(p->absolute);
+        efs_client_rpc_set_deadline_ms(rewalk_until);
         if (p->lookup)
             ll_lookup(p->req, p->ino, p->name);
         else
@@ -872,17 +873,9 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
     p->moved = w->seen_ms;
     p->seen = *seen;
     p->last = last;
-    p->absolute = efs_client_rpc_deadline_ms();
-    if (resuming_attr) {
-        /* Rewalking a replaced name still belongs to the same syscall.
-         * Churn and new grants do not renew its initial wait budget. */
-        p->from = resuming_attr->from;
-        if (resuming_attr->seen.grant && p->seen.grant != resuming_attr->seen.grant) {
-            p->seen = resuming_attr->seen;
-            p->moved = resuming_attr->moved;
-        } else if (resuming_attr->moved > p->moved)
-            p->moved = resuming_attr->moved;
-    }
+    /* The temporary RPC ceiling on a rewalk bounds its I/O only. A later
+     * publication of this same recall can still move its no-progress end. */
+    p->absolute = resuming_attr ? resuming_attr->absolute : efs_client_rpc_deadline_ms();
     p->retry_at = efs_wait_now_ms() + 20;
     attr_call->pending = p;
     /* The installed continuation consumes the internal refusal before reply. */
@@ -933,6 +926,11 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
     efs_wait_begin(&w);
     struct recall_wait seen = {0};
+    if (reading && resuming_attr) {
+        w.from_ms = resuming_attr->from;
+        efs_wait_moved(&w, resuming_attr->moved);
+        seen = resuming_attr->seen;
+    }
     uint64_t last = UINT64_MAX;
     struct efs_file_delegation *f = file_get(b->ino, b->generation);
     if (!f)
