@@ -313,7 +313,7 @@ Historical October 22 legend (retained):
 | K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | VERIFY | no | [K187](k/K187.md) |
 | K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFY | yes | [K188](k/K188.md) |
 | K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | VERIFY | yes | [K189](k/K189.md) |
-| K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | OPEN | yes | [K190](k/K190.md) |
+| K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | VERIFY | yes | [K190](k/K190.md) |
 | K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | VERIFY | yes | [K191](k/K191.md) |
 | K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
 | K193 | rename(), rmdir() and unlink() against a concurrent change of kind: EINVAL, and unlink() could remove a new directory | server and client, errno of rename against a concurrent mkdir of the target name | VERIFY | no | [K193](k/K193.md) |
@@ -361,8 +361,10 @@ Historical October 22 legend (retained):
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFY | yes | [K235](k/K235.md) |
 | K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFY | yes | [K237](k/K237.md) |
+| K238 | A stream that extends a file is 17 to 28% slower since wave 252: publishing a file's new records as one set costs two more commit round trips a flush | server and client, publication of a file's records past its size as one atomic set (speed; no errno, no wrong byte) | OPEN | no | [K238](k/K238.md) |
+| K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | OPEN | no | [K239](k/K239.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 114 VERIFY / 6 CLOSED / 6 DECIDED / 11 OPEN (237 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 115 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (239 rows).
 <!-- K-REGISTER:END -->
 
 

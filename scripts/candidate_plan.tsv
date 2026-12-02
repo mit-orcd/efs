@@ -195,3 +195,4 @@ K235	b	G	test_k235_ofd_release_mounted	-	-	tcp	3	30
 K204	b	G	test_k204_pin_finish,test_k204_own_marks,test_k204_getattr_eio,test_k204_lookup_eio	-	-	tcp	3	30
 K230	b	G	test_k190_wave,test_k190_unmount_hold	-	-	tcp	3	30
 K237	b	G	test_k237_again_wait,test_k171_held_unit_deadline	-	-	tcp	3	30
+K190	b	G	test_k190_cut,test_k190_dead_set,test_k190_wave	-	-	tcp	3	30
