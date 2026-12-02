@@ -5,7 +5,8 @@ stream_rate.py MIB SYNC_MIB [WRITE_KIB]    run from a built tree (its binaries a
 
 Three members on one host, a fresh cluster per call. One mount writes a new file of MIB MiB with write() calls of
 WRITE_KIB KiB (default 1024; 128 is one chunk of this build and what cp uses), with an fsync() after every SYNC_MIB MiB (0: none on the way), then fsync() and close(). The time is open() to close().
-A second mount then compares size and content. pub_units and pub_sets are the members' own counts of publication units
+With K190_REWRITE=1 the file is written and synced once first (not timed) and then overwritten in place with other
+bytes, the timed pass: no write extends the file. A second mount then compares size and content. pub_units and pub_sets are the members' own counts of publication units
 and transaction sets (their last "raft-obs-w77:" lines, EFS_RAFT_OBS=1): they show which publication path the file
 took. Prints one "RESULT {json}" line. Exit 1 on an errno, a wrong read-back or a member without observation lines.
 """
@@ -34,9 +35,11 @@ def main():
     env.update(EFS_TRANSPORT='tcp', EFS_RAFT_OBS='1')
     base = bytearray(os.urandom(step))
 
+    salt = [0]
+
     def block(i):  # every 4 KiB differs from every other, so no two chunks are one object
         for off in range(0, step, 4096):
-            base[off:off + 8] = struct.pack('<Q', i * step + off)
+            base[off:off + 8] = struct.pack('<Q', i * step + off + salt[0] * (1 << 50))
         return bytes(base)
 
     blocks = mib * MB // step
@@ -59,8 +62,16 @@ def main():
             os.fsync(fd)
             syncs.append(time.monotonic() - t)
 
+        rewrite = os.environ.get('K190_REWRITE') == '1'
+        if rewrite:  # the first pass makes the file; the timed pass changes every byte of it
+            fd = os.open(w.path / 'stream', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            for i in range(blocks):
+                assert os.write(fd, block(i)) == step, 'short write'
+            os.fsync(fd)
+            os.close(fd)
+            salt[0] = 1
         t0 = time.monotonic()
-        fd = os.open(w.path / 'stream', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        fd = os.open(w.path / 'stream', os.O_WRONLY if rewrite else os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         for i in range(blocks):
             data = block(i)
             assert os.write(fd, data) == step, 'short write'
