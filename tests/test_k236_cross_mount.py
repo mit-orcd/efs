@@ -398,11 +398,12 @@ def lost_access_reply(cluster, work):
             third.wait_log(rf'u1-held phase=access-reply ino={ino} ci=0')
             k.place_leaders(cluster, 3)
             assert os.pwrite(b, b'B' * PART, 0) == PART and not pending.done()
+            assert f'u1-released phase=access-reply ino={ino} ' not in third.text()
         finally:
             os.write(release, b'L')
         fd = pending.result(timeout=30)
         fds.callback(os.close, fd)
-        third.wait_log(rf'u1-released phase=access-reply ino={ino} ci=0 rc=-\d+')
+        third.wait_log(rf'u1-released phase=access-reply ino={ino} ci=0 rc=-1\n')
         verify(fd, b'B' * PART)
         assert os.pwrite(fd, b'C' * PART, 0) == PART
         verify(a, b'C' * PART)
