@@ -1719,6 +1719,20 @@ static void test_listener_starved(void)
     CHECK(efs_raft_term(n.r[target]) > term,
           "a starved member campaigns on its own timer when no leader is heard");
     free_n(&n, st, 3);
+    /* The leader learns a follower's starvation from its append replies and hands nothing over to it. */
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "advertise fixture elected");
+    lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    target = (lid + 1) % 3;
+    efs_raft_set_listener_starved(n.r[target], 1);
+    elect(&n, 8);
+    CHECK(efs_raft_transfer(n.r[lid], target) == EFS_ERR_BUSY && efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
+          "no hand-over to a follower that reports a starved listener");
+    efs_raft_set_listener_starved(n.r[target], 0);
+    elect(&n, 8);
+    CHECK(efs_raft_transfer(n.r[lid], target) == EFS_OK, "hand-over resumes once the report clears");
+    free_n(&n, st, 3);
 }
 
 static void test_leadership_transfer(void)

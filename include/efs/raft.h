@@ -129,6 +129,9 @@ struct efs_raft_msg {
      * advisory: send heartbeats only until a reply clears it. Wire: bit 1
      * of the success byte. */
     int busy;
+    /* K106, AE_REP only: this follower's listener cannot take a new connection, so it cannot be a leader anyone can
+     * dial: a leader that cannot accept either does not hand over to it. Wire: bit 2 of the success byte. */
+    int starved;
     uint32_t nentries;
     struct efs_raft_entry entries[EFS_RAFT_AE_MAX]; /* batched AE payloads */
     /* W19: entry bytes already sit in this buffer at EFS_WIRE_RAFT_HDR_LEN.

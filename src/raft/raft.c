@@ -7,7 +7,7 @@
 #include "efs/telemetry.h"
 
 struct recv_replies {
-    struct { int to, success, probe, busy; uint64_t match, read; } reply[EFS_RAFT_RECV_MAX];
+    struct { int to, success, probe, busy, starved; uint64_t match, read; } reply[EFS_RAFT_RECV_MAX];
     uint32_t n;
     uint64_t term, boot;
     uint64_t commit_before;
@@ -85,6 +85,7 @@ struct efs_raft {
     uint64_t ae_busy_sent, admit_busy, busy_log_tick;
     uint64_t peer_busy[EFS_RAFT_MAX_PEERS];
     uint64_t peer_busy_until[EFS_RAFT_MAX_PEERS];
+    uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
@@ -476,6 +477,7 @@ static int send_msg(struct efs_raft *r, struct efs_raft_msg *m)
         q->reply[q->n].success = m->success;
         q->reply[q->n].probe = m->vote_granted;
         q->reply[q->n].busy = m->busy;
+        q->reply[q->n].starved = m->starved;
         q->reply[q->n].match = m->match_index;
         q->reply[q->n].read = m->last_log_index;
         q->n++;
@@ -1853,6 +1855,7 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
             }
             m.success = 0;
             m.busy = 1;
+            m.starved = r->listener_starved;
             m.match_index = in->prev_index;
             return send_msg(r, &m);
         }
@@ -1945,6 +1948,7 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
      * is the hint for next_index. */
     m.match_index = in->prev_index + (uint64_t)in->nentries;
     m.busy = follower_busy(r);
+    m.starved = r->listener_starved;
     return send_msg(r, &m);
 }
 
@@ -1983,6 +1987,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         }
         r->peer_ack_bits |= 1u << in->from;
         r->peer_ack_tick[in->from] = r->ticks;
+        r->peer_starved_until[in->from] = in->starved ? r->ticks + 2u * (uint64_t)r->heartbeat_ticks : 0;
         uint64_t old_match = r->match_index[in->from];
         if (in->match_index > r->match_index[in->from])
             r->match_index[in->from] = in->match_index;
@@ -2046,6 +2051,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
      * inflight set held the resend until the next heartbeat (apply sat
      * one index behind for 50 ms; the wire ACK was ~10 us). */
     r->ae_inflight[in->from] = 0;
+    r->peer_starved_until[in->from] = in->starved ? r->ticks + 2u * (uint64_t)r->heartbeat_ticks : 0;
     if (in->busy) {
         /* K22/W23: the follower is at its unapplied bound and appended
          * nothing. Resend from its proven prefix after it drains; until
@@ -2829,6 +2835,7 @@ static int recv_batch_finish(struct efs_raft *r, int prior)
         reply.success = q->reply[i].success;
         reply.vote_granted = q->reply[i].probe;
         reply.busy = q->reply[i].busy;
+        reply.starved = q->reply[i].starved;
         reply.match_index = q->reply[i].match;
         reply.last_log_index = q->reply[i].read;
         reply.from = r->id;
@@ -3387,6 +3394,8 @@ int efs_raft_transfer(struct efs_raft *r, int target)
     if (rc != EFS_OK) return rc;
     /* An old matched tail is not proof of current peer availability. This
      * is a handoff liveness check, never a clock-based authority lease. */
+    if (r->peer_starved_until[target] > r->ticks) /* K106: it would refuse the hand-over, and nobody could dial it */
+        return EFS_ERR_BUSY;
     if (!(r->peer_ack_bits & (1u << target)) ||
         r->ticks - r->peer_ack_tick[target] > 2u*(uint64_t)r->heartbeat_ticks ||
         committed_term != r->current_term || r->match_index[target] < tail ||

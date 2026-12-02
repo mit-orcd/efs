@@ -387,6 +387,7 @@ struct efs_raft_host {
     struct host_checkpoint_worker *ckpt_worker_p; /* read by host_workers_quiesce on the pump */
     struct efsd_server *s;
     int raft_id;
+    uint64_t accept_starved_since; /* pump only (K106): ns the listener went starved, 0 when not */
     /* W153/K33: member count. Before formation EFS_FORMATION_MIN (group 0
      * on nodes 1..3 is all formation needs); from formation on the count of
      * the newest committed revision this node learned. Grows only, under
@@ -1353,7 +1354,7 @@ static void host_fill_ae_hdr(uint8_t *p, const struct efs_raft_msg *msg)
     q[0] = msg->type;
     q[1] = msg->group;
     q[2] = (uint8_t)(msg->vote_granted ? 1 : 0);
-    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0));
+    q[3] = (uint8_t)((msg->success ? 1 : 0) | (msg->busy ? 2 : 0) | (msg->starved ? 4 : 0));
     q += 4;
     wr32be(q, (uint32_t)msg->from); q += 4;
     wr32be(q, (uint32_t)msg->to); q += 4;
@@ -9377,6 +9378,16 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
      * campaigns on its own timer; a member that handed over and leads again with the flag still up marks that
      * target as unable to take over, so with every voter starved the hand-overs end after one try per voter. */
     int starved = !stopping && server_accept_starved();
+    /* A listener that is starved for less than two heartbeat intervals (the liveness bound a transfer uses) is not
+     * handed over from: the followers have not yet reported theirs, and one refused accept is not a state. */
+    uint64_t starved_for = 0;
+    if (!starved)
+        h->accept_starved_since = 0;
+    else if (!h->accept_starved_since)
+        h->accept_starved_since = now_ns();
+    else
+        starved_for = now_ns() - h->accept_starved_since;
+    int hold_off = starved && starved_for < 2ull * HOST_HB_TICKS * HOST_TICK_US * 1000ull;
     for (unsigned i = 0; i < HOST_NGROUPS; i++)
         if (h->g[i].hosted && h->g[i].r)
             efs_raft_set_listener_starved(h->g[i].r, starved);
@@ -9409,6 +9420,7 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
                 g->accept_bad |= 1u << (g->accept_handed - 1);
                 g->accept_handed = 0;
             }
+            if (hold_off) continue;
             uint32_t voters = efs_raft_voters(g->r);
             int moved = 0;
             for (int id = 0; id < EFS_RAFT_MAX_PEERS && !moved; id++) {

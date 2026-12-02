@@ -182,10 +182,10 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 struct efs_raft {int recv_persisting,role,leader,allow_campaign,read_in_flight,starved,xfer_rc;
  uint64_t current_term,vote_bits,commit_index,applied;unsigned resets,exits,xfers;};
 struct host_group {int hosted;struct efs_raft *r;unsigned group;uint8_t accept_handed,accept_stayed;uint32_t accept_bad;uint64_t accept_handed_ns;};
-struct efs_raft_host {struct host_group g[HOST_NGROUPS];unsigned published;int raft_id;};
+struct efs_raft_host {struct host_group g[HOST_NGROUPS];unsigned published;int raft_id;uint64_t accept_starved_since;};
 static int g_starved;
 static int server_accept_starved(void){return g_starved;}
-static uint64_t now_ns(void){return 1;}
+static uint64_t now_ns(void){static uint64_t t;return t+=1000000000000ull;}
 void efs_raft_set_listener_starved(struct efs_raft*r,int on){r->starved=on;}
 uint32_t efs_raft_voters(const struct efs_raft*r){(void)r;return 3u;}
 int efs_raft_leader(const struct efs_raft*r){return r->leader;}
@@ -200,7 +200,7 @@ int main(void){
   .current_term=7,.read_in_flight=1,.commit_index=19,.applied=18};
  struct efs_raft b={.role=EFS_RAFT_CANDIDATE,.leader=-1,.allow_campaign=1,
   .current_term=9,.recv_persisting=1,.commit_index=25,.applied=24};
- struct efs_raft_host h={.g={{1,&a,0},{1,&b,2}}};
+ struct efs_raft_host h={.g={{.hosted=1,.r=&a,.group=0},{.hosted=1,.r=&b,.group=2}}};
  host_stop_leading(&h,0);assert(a.role==EFS_RAFT_LEADER&&a.allow_campaign&&b.allow_campaign&&!h.published);
  host_stop_leading(&h,1);
  assert(a.role==EFS_RAFT_FOLLOWER&&!a.allow_campaign&&!a.read_in_flight&&a.exits==1&&a.resets==1);
@@ -215,8 +215,9 @@ int main(void){
  h.g[0].hosted=1;h.g[0].r=NULL;host_stop_leading(&h,1);
  /* K106: a starved leader tries each voter; a refused transfer leaves it leading (said once, when the flag clears), an accepted one steps down. */
  {struct efs_raft c={.role=EFS_RAFT_LEADER,.leader=0,.allow_campaign=1,.xfer_rc=EFS_ERR_BUSY};
-  struct efs_raft_host k={.g={{1,&c,0}},.raft_id=0};
-  g_starved=1;host_stop_leading(&k,0);
+  struct efs_raft_host k={.g={{.hosted=1,.r=&c,.group=0}},.raft_id=0};
+  g_starved=1;host_stop_leading(&k,0);assert(c.starved&&!c.xfers&&c.role==EFS_RAFT_LEADER); /* held off while newly starved */
+  host_stop_leading(&k,0);
   assert(c.starved&&c.role==EFS_RAFT_LEADER&&c.xfers==1&&k.g[0].accept_stayed&&!k.published);
   c.xfer_rc=EFS_OK;k.g[0].accept_bad=0;host_stop_leading(&k,0);
   assert(c.role==EFS_RAFT_FOLLOWER&&k.g[0].accept_handed==2&&k.published==1&&!k.g[0].accept_stayed);
