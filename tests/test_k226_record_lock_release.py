@@ -402,6 +402,17 @@ int main(void){
  {assert(!setlk_d(f,5,7003,F_WRLCK,0,100,0));flush_of(f,5);assert(held(f,5)==0);
   assert(!setlk_d(f,5,7004,F_WRLCK,300,10,0));release_of(f,7003);
   assert(held(f,5)==1 && "the RELEASE of an old description removed a later lock of the process");release_of(f,7004);}
+ /* K235 review B3/F1: the kernel may give a reopened file the lock owner of the description it closed. The RELEASE of the
+  * old description takes its numbers and its release order in one section: a request through the new description is
+  * numbered after it and is not removed. When the new request came first the mark names the new description, the old
+  * RELEASE finds nothing, and the old bytes stay until the new description is closed (held longer, never lost). */
+ reset();
+ {assert(!setlk_d(f,6,7003,F_WRLCK,0,100,0));release_of(f,7003);assert(held(f,6)==0);
+  assert(!setlk_d(f,6,7004,F_WRLCK,200,100,0));assert(held(f,6)==1 && "a request after the RELEASE of the old description was removed");
+  release_of(f,7004);assert(held(f,6)==0);
+  assert(!setlk_d(f,6,7005,F_WRLCK,0,100,0));assert(!setlk_d(f,6,7006,F_WRLCK,200,100,0));
+  release_of(f,7005);assert(held(f,6)==2 && "the old RELEASE took a mark the new description now names");
+  release_of(f,7006);assert(held(f,6)==0);}
  /* Nothing owed: the worker sends nothing. */
  {unsigned n=releases;assert(efs_fuse_plock_owed_pass()==EFS_OK && releases==n);}
  puts("K226 record locks at close: PASS");
@@ -438,11 +449,12 @@ MUTANTS = {
     'release before the data flush': (1, '    rc = efs_fuse_flush_ino(ino, fi);\n' + FLUSH_CALL,
                                       '    int lock_rc = efs_fuse_plock_flush(ino, fi);\n    rc = efs_fuse_flush_ino(ino, fi);\n'
                                       '    if (!rc)\n        rc = lock_rc;\n'),
-    'release for every owner': (0, '    if (!m) {\n        pthread_mutex_unlock(&g_plock_mu);\n        return 0;\n    }\n'
-                                   '    asked = m->asked;', '    asked = m ? m->asked : 0;'),
+    'release for every owner': (0, '    struct plock_flush f;\n    return plock_flush_prepare(inum, owner, 0, &f) ? plock_flush_send(inum, &f) : 0;',
+                                   '    struct plock_flush f = {.owner = owner, .rpc_owner = g_client.flock_token ^ (owner ? owner : 1ull)};\n'
+                                   '    (void)plock_flush_prepare(inum, owner, 0, &f);\n    return plock_flush_send(inum, &f);'),
     'flock domain': (0, UN, '    const uint32_t op = EFS_FLOCK_UN;\n'),
-    'RELEASE of a description releases nothing': (0, 'if (m->ino == inum && m->desc == fi->fh && fi->fh) {', 'if (0) {'),
-    'RELEASE takes every mark of the file': (0, 'm->ino == inum && m->desc == fi->fh && fi->fh', 'm->ino == inum && fi->fh'),
+    'RELEASE of a description releases nothing': (0, 'if (m->ino == inum && m->desc == desc)', 'if (0)'),
+    'RELEASE takes every mark of the file': (0, 'if (m->ino == inum && m->desc == desc)', 'if (m->ino == inum)'),
     'wrong owner': (0, 'rc = plock_call(owed, inum, op, rpc_owner, 0, ~(uint64_t)0, ord);',
                     'rc = plock_call(owed, inum, op, owner, 0, ~(uint64_t)0, ord);'),
     'BUSY not asked again': (0, '        if (rc != EFS_ERR_BUSY)\n            break;\n', '        break;\n'),
@@ -454,10 +466,10 @@ MUTANTS = {
     'rows of a later grant dropped': (0, '            if (p->seq <= seq) {\n', '            if (p->seq <= seq || 1) {\n'),
     'no wake-up': (0, '    pthread_cond_broadcast(&g_plock_cv);\n}\n\n/* The release was not answered',
                    '}\n\n/* The release was not answered'),
-    'rows dropped when the release failed': (0, '    if (rc == EFS_OK)\n        plock_released(inum, owner, asked, snap, ord.seq);\n'
-                                               '    else\n        owed = plock_owe(inum, owner, rpc_owner, asked, snap, &ord);\n',
-                                               '    plock_released(inum, owner, asked, snap, ord.seq);\n'),
-    'failed release not owed': (0, '    else\n        owed = plock_owe(inum, owner, rpc_owner, asked, snap, &ord);\n', '    else\n        owed = 0;\n'),
+    'rows dropped when the release failed': (0, '    if (rc == EFS_OK)\n        plock_released(inum, f->owner, f->asked, f->snap, f->ord.seq);\n'
+                                               '    else\n        owed = plock_owe(inum, f->owner, f->rpc_owner, f->asked, f->snap, &f->ord);\n',
+                                               '    plock_released(inum, f->owner, f->asked, f->snap, f->ord.seq);\n'),
+    'failed release not owed': (0, '    else\n        owed = plock_owe(inum, f->owner, f->rpc_owner, f->asked, f->snap, &f->ord);\n', '    else\n        owed = 0;\n'),
     'mark dropped beside a later grant': (0, '    if (!left)\n', '    if (left >= 0)\n'),
     'mark never dropped': (0, '        plock_mark_drop(inum, owner, asked);\n    struct efs_plock_owed',
                            '        (void)asked;\n    struct efs_plock_owed'),

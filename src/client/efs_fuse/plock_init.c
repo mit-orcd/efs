@@ -653,34 +653,60 @@ int efs_fuse_plock_owed_pass(void)
  * the open file description and wait for RELEASE. A release no member answered is owed and sent again by the retry
  * worker: the rows stay, the inode stays pinned, and the owner's next lock request waits for it. -EIO when it could not
  * even be owed (no memory): the close() reports it. */
-static int plock_flush_owner(efs_ino_t inum, uint64_t owner)
-{
-    uint64_t rpc_owner = g_client.flock_token ^ (owner ? owner : 1ull), asked, snap;
+struct plock_flush {
+    uint64_t owner, rpc_owner, asked, snap;
     struct efs_lock_order ord;
-    int parts, owed = 0;
+};
 
+/* The first half of a release of an owner's locks: its mark found, the numbers taken and the release's own order drawn,
+ * all in ONE g_plock_mu section, so that a request of the owner is numbered either before the release (and covered) or
+ * after it (and never removed by it). With `desc` (RELEASE) the mark is the one whose latest request came through that
+ * description, taken once; with `owner` (FLUSH) the owner's. 0 when there is no such mark. */
+static int plock_flush_prepare(efs_ino_t inum, uint64_t owner, uint64_t desc, struct plock_flush *f)
+{
     pthread_mutex_lock(&g_plock_mu);
-    struct efs_plock_mark *m = *plock_mark_link(inum, owner);
+    struct efs_plock_mark *m = NULL;
+    if (desc) {
+        for (m = g_plock_marks; m; m = m->next)
+            if (m->ino == inum && m->desc == desc)
+                break;
+        if (m)
+            m->desc = 0; /* taken: once */
+    } else
+        m = *plock_mark_link(inum, owner);
     if (!m) {
         pthread_mutex_unlock(&g_plock_mu);
         return 0;
     }
-    asked = m->asked;
-    snap = g_plock_seq;
-    plock_order_release(inum, owner, &ord);
+    f->owner = m->owner;
+    f->rpc_owner = g_client.flock_token ^ (m->owner ? m->owner : 1ull);
+    f->asked = m->asked;
+    f->snap = g_plock_seq;
+    plock_order_release(inum, m->owner, &f->ord);
     pthread_mutex_unlock(&g_plock_mu);
+    return 1;
+}
 
-    int rc = plock_release(inum, owner, rpc_owner, snap, &ord, 1, 0, &parts);
+static int plock_flush_send(efs_ino_t inum, struct plock_flush *f)
+{
+    int parts, owed = 0;
+    int rc = plock_release(inum, f->owner, f->rpc_owner, f->snap, &f->ord, 1, 0, &parts);
     pthread_mutex_lock(&g_plock_mu);
     if (rc == EFS_OK)
-        plock_released(inum, owner, asked, snap, ord.seq);
+        plock_released(inum, f->owner, f->asked, f->snap, f->ord.seq);
     else
-        owed = plock_owe(inum, owner, rpc_owner, asked, snap, &ord);
+        owed = plock_owe(inum, f->owner, f->rpc_owner, f->asked, f->snap, &f->ord);
     pthread_mutex_unlock(&g_plock_mu);
     if (rc != EFS_OK)
         fprintf(stderr, "flush-lock ino=%llu rc=%d: record locks of a closed descriptor %s\n",
                 (unsigned long long)inum, rc, owed ? "are owed, sent again until answered" : "may stay held (no memory to owe them)");
     return rc == EFS_OK || owed ? 0 : -EIO;
+}
+
+static int plock_flush_owner(efs_ino_t inum, uint64_t owner)
+{
+    struct plock_flush f;
+    return plock_flush_prepare(inum, owner, 0, &f) ? plock_flush_send(inum, &f) : 0;
 }
 
 int efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
@@ -698,25 +724,12 @@ int efs_fuse_plock_flush(fuse_ino_t ino, struct fuse_file_info *fi)
  * through another description or its mark names it, so it is not taken here. */
 void efs_fuse_plock_release_desc(fuse_ino_t ino, struct fuse_file_info *fi)
 {
-    if (!fi || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
+    if (!fi || !fi->fh || !__atomic_load_n(&g_plock_nmarks, __ATOMIC_ACQUIRE))
         return;
     efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
-    for (;;) {
-        uint64_t owner = 0;
-        int found = 0;
-        pthread_mutex_lock(&g_plock_mu);
-        for (struct efs_plock_mark *m = g_plock_marks; m; m = m->next)
-            if (m->ino == inum && m->desc == fi->fh && fi->fh) {
-                m->desc = 0; /* taken: once */
-                owner = m->owner;
-                found = 1;
-                break;
-            }
-        pthread_mutex_unlock(&g_plock_mu);
-        if (!found)
-            return;
-        (void)plock_flush_owner(inum, owner);
-    }
+    struct plock_flush f;
+    while (plock_flush_prepare(inum, 0, fi->fh, &f))
+        (void)plock_flush_send(inum, &f);
 }
 
 int efs_fuse_flock_ino(fuse_ino_t ino, struct fuse_file_info *fi, int op)

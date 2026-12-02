@@ -10,7 +10,7 @@ same file, and not by the first close of a dup()ed descriptor) and by the end of
   2 fd3 locks, fd4 = dup(fd3): close(fd3) keeps the lock; close(fd4) releases it.
   3 a child process locks and is killed (SIGKILL): B gets the lock.
   4 fd5 locks, fork(): the parent closes fd5, the child still holds the description, so the lock stays; the child ends: B gets it.
-Before: the lock stayed in all three (the kernel sends FLUSH with the process's lock owner, which an open file description
+Before: the lock stayed in all four (the kernel sends FLUSH with the process's lock owner, which an open file description
 lock does not have, and its RELEASE names no owner). Usage: test_k235_ofd_release_mounted.py   (make test-long)"""
 import errno, fcntl, os, select, signal, struct, subprocess, sys, tempfile, time
 from pathlib import Path
