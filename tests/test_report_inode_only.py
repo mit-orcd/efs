@@ -27,7 +27,9 @@ def check(fn):
     allowed = ('host_fwd_report(h, recs, count, irecs, ino_count', 'efs_telemetry_log(0, "raft-host: report count=%u ino_count=%u',
                'count, ino_count);', 'for (j = 0; j < ino_count && irecs; j++) {', 'if (irecs[j].ino == recs[i].ino) {',
                'size = &irecs[j];', 'for (i = 0; irecs && i < ino_count; i++)', 'if (!irecs[i].owed_end && irecs[i].owed_epoch)',
-               'rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);')
+               'rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);',
+               # merge e0516c81d (Dec 2): inside #if EFS_RESOLVE_DIAG only; reads irecs[0].ino to choose the inode a diagnostic build times, proposes nothing
+               'rd_report_begin(rp,h,count==1 && ino_count==1 && irecs &&', 'recs[0].ino==irecs[0].ino ? recs[0].ino : 0,session);')
     for u in uses:
         if not any(u.startswith(a) for a in allowed):
             bad.append('unexpected use of the size records: ' + u)
