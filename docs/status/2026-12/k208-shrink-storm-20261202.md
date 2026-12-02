@@ -62,8 +62,8 @@ files, mount A one thread a file `pwrite()` 1 MiB then `fsync()`, mount B one `f
 end in turn, 150 s a run), on devel `2e7658d7f` on intel1, no hook, no instrumentation patch, run through
 `scripts/evidence/k209/stress.py 150 16` with `K204_LEADERS=1,1 K208_GAP_S=0.3`, two runs at a time. **0 of 10 runs had an `EIO`:
 39,361 `fsync()` calls returned 0, no `fsync()`, `pwrite()` or `ftruncate()` failed, no leader changed, no "stuck" line;
-`fsync()` p50 494 to 646 ms, longest 1.65 to 2.63 s** (this host is slower than the Nov 30 one: 283 ms there). The refusals that
-the Nov 30 page counted are still there (103 to 150 unit-`BUSY` receipts and 106 to 184 stale rounds a run) and every one was
+`fsync()` p50 493 to 651 ms, longest 1.65 to 2.63 s** (this host is slower than the Nov 30 one: 283 ms there). The refusals that
+the Nov 30 page counted are still there (103 to 150 unit-`BUSY` receipts and 106 to 158 stale rounds a run) and every one was
 resolved inside its call. The Nov 30 result (`EIO` in 10 of 10 runs after, `report-no-progress rounds=2`, the recorded-abort
 chain) was before K211 piece 2 (send again under a new id inside the call's budget); piece 2 covers it. Not repeated: the
 before tree of that page, a 0.3 s gap with more shrinks per second.
