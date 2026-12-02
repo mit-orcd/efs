@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 140 diagnostic keys in 343 (key, function) rows, 36 error codes; 416 `fprintf(stderr` calls carry no key and are not listed.
+Found: 141 diagnostic keys in 344 (key, function) rows, 36 error codes; 416 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -61,6 +61,7 @@ Found: 140 diagnostic keys in 343 (key, function) rows, 36 error codes; 416 `fpr
 | `append-no-identity` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
+| `append-reserved-stop` | `src/client/write.c` | `efs_client_append_stage_commit` | `client/write` |
 | `append-wait` | `src/client/progress.c` | `qlock_report` | `client/progress` |
 | `append-wait-timeout` | `src/client/progress.c` | `qlock_report` | `client/progress` |
 | `background-pressure` | `src/client/efs_fuse/append.c` | `fuse_pressure_main` | `client/efs_fuse.append` |
