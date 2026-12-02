@@ -146,7 +146,7 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
 ### Piece 3, after the review (Dec 2)
 
 - **What a held file returns.** `fsync()` and the flush of `close()` already turn every failed REPORT into EIO (ENOSPC for a
-  full quota) in `efs_client_fuse` (`fuse_fsync_run`, `efs_fuse_flush_ino`); the EBUSY of the held-record wait
+  full quota) in `src/client/efs_fuse/write.c` (`fuse_fsync_run`, `efs_fuse_flush_ino`); the EBUSY of the held-record wait
   reached a caller that maps through the generic table: the REPORT before a truncate (`ftruncate()` EBUSY). Records held
   for want of a size record now end a sync REPORT with EIO (`EFS_ERR_QUOTA` as before behind a refused byte), not EBUSY;
   EBUSY stays for a unit that is not whole in time.
