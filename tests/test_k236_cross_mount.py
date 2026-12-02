@@ -239,6 +239,7 @@ def attestation(cluster, mount, other, restart=False):
         # Nodes 2 and 3 host both inode groups even in the six-member topology.
         cluster.stop(old_leader, signal.SIGKILL)
         cluster.restart(old_leader)
+        cluster.wait_log(old_leader, r'node \d+ listening on ')
         placement = k.place_leaders(cluster, next_leader)
         print(f'killed and restarted member {old_leader}, new leaders {placement}', flush=True)
 
