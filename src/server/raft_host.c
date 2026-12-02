@@ -29959,7 +29959,7 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
 
         again = 0;
 
-        if (go && rc == EFS_OK && urc == EFS_ERR_STALE && nset > 1) {
+        if (go && rc == EFS_OK && urc == EFS_ERR_STALE && nset > 1 && !skip) { /* a skipped set is not republished unit by unit */
             __atomic_fetch_add(&h->obs_pub_set_splits, 1, __ATOMIC_RELAXED);
             urc = EFS_OK;
             uint32_t cs = host_report_chunk_size(h);
