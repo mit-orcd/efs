@@ -294,7 +294,7 @@ Historical October 22 legend (retained):
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFY | no | [K168](k/K168.md) |
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFY | no | [K169](k/K169.md) |
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFY | yes | [K170](k/K170.md) |
-| K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
+| K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | VERIFY | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFY | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFY | yes | [K173](k/K173.md) |
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
@@ -359,8 +359,9 @@ Historical October 22 legend (retained):
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | OPEN | no | [K233](k/K233.md) |
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | OPEN | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | OPEN | yes | [K235](k/K235.md) |
+| K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 100 VERIFY / 5 CLOSED / 6 DECIDED / 24 OPEN (235 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 101 VERIFY / 5 CLOSED / 6 DECIDED / 24 OPEN (236 rows).
 <!-- K-REGISTER:END -->
 
 

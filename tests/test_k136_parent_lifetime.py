@@ -19,8 +19,9 @@ static unsigned prepared;static int live,busy;
 static int parse_excl(const uint8_t *in,uint32_t n,struct efs_txid *t,struct efs_txn_parts *p,int *op,const uint8_t **v,uint32_t *vl){(void)in;(void)n;(void)t;(void)p;(void)op;(void)v;(void)vl;return EFS_ERR_PROTO;}
 static int same_txid(const uint8_t *a,const struct efs_txid *t){(void)a;(void)t;return 0;}
 static int prepare_reduce_rec(struct efs_kv *kv,const struct efs_txid *tx,
- const struct efs_txn_parts *p,const uint8_t *key,uint32_t n,const uint8_t *pay,uint32_t len) {
- (void)kv;(void)tx;(void)p;(void)key;(void)n;(void)pay;(void)len;
+ const struct efs_txn_parts *p,const uint8_t *key,uint32_t n,const uint8_t *pay,uint32_t len,
+ const struct efs_kv_item *also) {
+ (void)kv;(void)tx;(void)p;(void)key;(void)n;(void)pay;(void)len;(void)also;
  assert((live||busy) && "absent parent cannot acquire a reduce");prepared++;return busy?EFS_ERR_BUSY:EFS_OK;
 }
 '''
