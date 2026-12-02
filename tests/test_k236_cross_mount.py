@@ -341,6 +341,37 @@ def cancel_regrant(cluster, a, b, c):
     print('PASS cancelled offer across inode leader loss and owner resume', flush=True)
 
 
+def worker_pressure(cluster):
+    """Two files on a paused owner must leave an unrelated syscall runnable."""
+    owner = k.Mount(cluster, 1, 'owner')
+    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'),
+                   extra_args=('-omax_threads=2,max_idle_threads=2',))
+    peer.wait_log('workers max=2 idle=2')
+    with ExitStack() as files, ThreadPoolExecutor(3) as pool:
+        healthy = opened(files, peer.path/'healthy', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        assert os.pwrite(healthy, b'H', 0) == 1
+        items = []
+        for name in ('one', 'two'):
+            fd = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
+            assert os.pwrite(fd, b'P', 0) == 1
+            items.append((name, os.fstat(fd).st_ino))
+        owner.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
+            assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            waits = []
+            for name, ino in items:
+                waits.append(pool.submit(os.stat, peer.path/name))
+                peer.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=4 barrier=1')
+            healthy_read = pool.submit(os.pread, healthy, 1, 0)
+            result = healthy_read.result(timeout=8)
+            assert result == b'H' and all(not w.done() for w in waits)
+        finally:
+            owner.p.send_signal(signal.SIGCONT)
+        assert all(w.result(timeout=30).st_size == 1 for w in waits)
+    print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
+
+
 def metadata_revision(cluster, work):
     """Replace the leader between the two read views, with and without a new grant."""
     owner = k.Mount(cluster, 1, 'owner')
@@ -542,6 +573,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
@@ -577,7 +609,9 @@ def main():
         if args.split_leaders:
             k.place_leaders(cluster, 1, groups=(0,))
             k.place_leaders(cluster, 2, groups=(2,))
-        if args.metadata_revision:
+        if args.worker_pressure:
+            worker_pressure(cluster)
+        elif args.metadata_revision:
             metadata_revision(cluster, work)
         elif args.quota_observation:
             quota_observation(cluster)
