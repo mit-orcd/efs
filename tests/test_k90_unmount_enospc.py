@@ -17,7 +17,7 @@ from pathlib import Path
 import k33_daemons
 # K176: a client whose only difference is the shortened wait for a full member's verdict.
 k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
-from k33_daemons import Cluster,Mount,fuse_ok,mgmt,payload
+from k33_daemons import Cluster,Mount,attest_exited_mount,fuse_ok,mgmt,payload
 
 if not fuse_ok():
     print('K90 unmount after ENOSPC: NOTRUN (FUSE unavailable)')
@@ -100,6 +100,7 @@ try:
     assert (v.path/'held-b').read_bytes()==payload('held-b',SIZE)
     assert (v.path/'fill-0').read_bytes()==payload('fill-0',1<<20)
     # Atomic unit: the given-up file shows none of its chunks.
+    attest_exited_mount(c, a)
     assert (v.path/'held-a').stat().st_size==0
     assert unmount(v)[0]==0
     print(f'K90 unmount after ENOSPC: refusal at close {refusal_s:.1f} s, full member exit 1 in '

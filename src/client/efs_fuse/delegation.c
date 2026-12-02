@@ -8,12 +8,12 @@
  * an outstanding grant. No table lock or lease-edge stripe spans an RPC.
  * transition serializes callback/grant replies for this FileID only. */
 struct efs_file_delegation {
-    struct efs_file_delegation *next;
+    struct efs_file_delegation *next, *work_next;
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
     uint64_t grant;
-    int exclusive, blocked, retain;
+    int exclusive, blocked, retain, scheduled;
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -26,6 +26,15 @@ static pthread_t watcher;
 static int started, stopping;
 static unsigned live;
 static uint64_t sequence;
+
+/* A blocked local flush must not stop the mount from seeing recalls for
+ * other files. NEXT is level-triggered and cursor-based, so a full queue
+ * can leave an event on the authority for the next pass. */
+#define RECALL_WORKERS 4
+static pthread_t drain_threads[RECALL_WORKERS];
+static unsigned drain_workers, queued;
+static pthread_cond_t drain_ready = PTHREAD_COND_INITIALIZER;
+static struct efs_file_delegation *drain_head, **drain_tail = &drain_head;
 
 /* Allocate before the first send so an uncertain BEGIN can always be
  * disarmed, including a metadata-only mount with no open descriptions. */
@@ -314,6 +323,51 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
 }
 
+static void *drain_callbacks(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        while (!stopping && !drain_head)
+            pthread_cond_wait(&drain_ready, &mu);
+        struct efs_file_delegation *f = drain_head;
+        if (!f) {
+            pthread_mutex_unlock(&mu);
+            return NULL;
+        }
+        drain_head = f->work_next;
+        if (!drain_head)
+            drain_tail = &drain_head;
+        queued--;
+        int closing = !f->handles;
+        int stop = stopping;
+        pthread_mutex_unlock(&mu);
+        if (!stop)
+            (void)reconcile(f, 0, closing);
+        pthread_mutex_lock(&mu);
+        f->scheduled = 0;
+        pthread_mutex_unlock(&mu);
+        file_put(f);
+    }
+}
+
+/* Transfer the caller's file reference only when the event is queued. */
+static int schedule_callback(struct efs_file_delegation *f)
+{
+    pthread_mutex_lock(&mu);
+    int accept = !stopping && !f->scheduled && queued < RECALL_WORKERS * 4;
+    if (accept) {
+        f->scheduled = 1;
+        f->work_next = NULL;
+        *drain_tail = f;
+        drain_tail = &f->work_next;
+        queued++;
+        pthread_cond_signal(&drain_ready);
+    }
+    pthread_mutex_unlock(&mu);
+    return accept;
+}
+
 static void *callbacks(void *ignored)
 {
     (void)ignored;
@@ -350,12 +404,10 @@ static void *callbacks(void *ignored)
                 struct efs_file_delegation *f = file_get(cursor[g], gen[g]);
                 if (!f)
                     continue;
-                pthread_mutex_lock(&mu);
-                int closing = !f->handles;
-                pthread_mutex_unlock(&mu);
-                (void)reconcile(f, 0, closing);
-                file_put(f);
-                found = 1;
+                if (schedule_callback(f))
+                    found = 1;
+                else
+                    file_put(f);
             }
         }
         if (!found) {
@@ -372,6 +424,19 @@ static void *callbacks(void *ignored)
     return NULL;
 }
 
+/* Called with mu held. A partial worker pool still consumes durable events. */
+static int start_callbacks(void)
+{
+    if (!started && !stopping) {
+        while (drain_workers < RECALL_WORKERS &&
+               !pthread_create(&drain_threads[drain_workers], NULL, drain_callbacks, NULL))
+            drain_workers++;
+        if (drain_workers)
+            started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
+    }
+    return started && !stopping;
+}
+
 int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
@@ -382,9 +447,7 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
         return EFS_ERR_NOMEM;
     pthread_mutex_lock(&mu);
     __atomic_store_n(&g_client.delegation_grant, file_grant, __ATOMIC_RELEASE);
-    if (!started)
-        started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
-    int ok = started;
+    int ok = start_callbacks();
     f->handles++;
     pthread_mutex_unlock(&mu);
     int rc = ok ? reconcile(f, 1, 0) : EFS_ERR_IO;
@@ -467,9 +530,12 @@ void efs_delegation_stop_callbacks(void)
     stopping = 1;
     int join = started;
     pthread_cond_broadcast(&work);
+    pthread_cond_broadcast(&drain_ready);
     pthread_mutex_unlock(&mu);
     if (join)
         pthread_join(watcher, NULL);
+    for (unsigned i = 0; i < drain_workers; ++i)
+        pthread_join(drain_threads[i], NULL);
 }
 
 /* The FUSE session has stopped accepting callbacks and its data drain
@@ -556,9 +622,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         b->cleanup->generation = b->generation;
         b->cleanup->id = b->id;
         pthread_mutex_lock(&mu);
-        if (!started)
-            started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
-        if (!started)
+        if (!start_callbacks())
             rc = EFS_ERR_IO;
         pthread_mutex_unlock(&mu);
     }

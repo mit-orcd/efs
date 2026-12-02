@@ -282,6 +282,41 @@ def contended_recall(cluster, a, b, c):
             verify(held, b'B' * PART + b'C' * PART)
 
 
+def independent_recall(cluster, work):
+    """A stopped chunk flush on one file must leave another callback runnable."""
+    control, fifo = work / 'hold', work / 'release'
+    os.mkfifo(fifo)
+    with ExitStack() as fds, ThreadPoolExecutor(2) as pool:
+        release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        plain = k.FUSE
+        try:
+            k.FUSE = k.root / 'tests/faults/fullwait-client'
+            a = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1',
+                        EFS_FAULT_U1_HOLD=str(control), EFS_FAULT_BG_REPORT_HOLD='1'))
+        finally:
+            k.FUSE = plain
+        b = k.Mount(cluster, 2, 'waiter')
+        c = k.Mount(cluster, 3, 'unrelated')
+        slow = opened(fds, a.path / 'slow', os.O_CREAT | os.O_RDWR)
+        fast = opened(fds, a.path / 'fast', os.O_CREAT | os.O_RDWR)
+        assert os.pwrite(fast, b'F' * PART, 0) == PART
+        os.fsync(fast)
+        ino = os.fstat(slow).st_ino
+        control.write_text(f'detached 1 {fifo}\n')
+        assert os.pwrite(slow, b'S' * PART, CHUNK) == PART
+        wait = pool.submit(os.stat, b.path / 'slow')
+        try:
+            a.wait_log(rf'delegation observe ino={ino} .*phase=4 owner=1')
+            a.wait_log(rf'u1-held phase=detached ino={ino} ci=1')
+            other = pool.submit(os.stat, c.path / 'fast')
+            assert other.result(timeout=8).st_size == PART
+            assert not wait.done()
+            assert f'u1-released phase=detached ino={ino} ' not in a.text()
+        finally:
+            os.write(release, b'R')
+        assert wait.result(timeout=30).st_size == CHUNK + PART
+
+
 def attestation(cluster, mount, other, restart=False):
     path = mount.path / 'attest'
     with path.open('wb') as handle:
@@ -337,6 +372,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
@@ -363,7 +399,9 @@ def main():
         if args.split_leaders:
             k.place_leaders(cluster, 1, groups=(0,))
             k.place_leaders(cluster, 2, groups=(2,))
-        if args.attestation or args.attestation_restart:
+        if args.independent_recall:
+            independent_recall(cluster, work)
+        elif args.attestation or args.attestation_restart:
             attestation(cluster, k.Mount(cluster, 1, 'owner'), count, args.attestation_restart)
         else:
             mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
