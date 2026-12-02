@@ -9378,8 +9378,10 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
      * campaigns on its own timer; a member that handed over and leads again with the flag still up marks that
      * target as unable to take over, so with every voter starved the hand-overs end after one try per voter. */
     int starved = !stopping && server_accept_starved();
-    /* A listener that is starved for less than two heartbeat intervals (the liveness bound a transfer uses) is not
-     * handed over from: the followers have not yet reported theirs, and one refused accept is not a state. */
+    /* A listener that has been starved for under a second is not handed over from: members run out of descriptors one
+     * after another when the cause is shared, and each hand-over to a member that is about to starve too leaves the
+     * group without a leader for 0.5 to 1 s while the mounts redial. After that the followers' replies say who can
+     * still take over, and when none can the leader stays, as before this change. */
     uint64_t starved_for = 0;
     if (!starved)
         h->accept_starved_since = 0;
@@ -9387,7 +9389,7 @@ static void host_stop_leading(struct efs_raft_host *h, int stopping)
         h->accept_starved_since = now_ns();
     else
         starved_for = now_ns() - h->accept_starved_since;
-    int hold_off = starved && starved_for < 2ull * HOST_HB_TICKS * HOST_TICK_US * 1000ull;
+    int hold_off = starved && starved_for < 1000000000ull;
     for (unsigned i = 0; i < HOST_NGROUPS; i++)
         if (h->g[i].hosted && h->g[i].r)
             efs_raft_set_listener_starved(h->g[i].r, starved);
