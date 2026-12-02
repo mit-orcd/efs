@@ -242,3 +242,4 @@ at the rename case in 3 of 3 runs; `driver` takes 4.0 to 4.8 s and `hardlink-dri
   loop: the cost removed is the missed victim in rename and unlink, not a member lookup per open.
 - **Owed.** The growth was bounded by `EFS_CLIENT_META_MB` (256 MiB default, about 55,000 such rows, nothing lost, rows
   re-fetched); the fix removes the cause for the truncate, setattr and attribute-reply shapes above.
+- **Gate note (Dec 2).** d4_progress timed out under TSan and ASan on amd on this head and on devel 00d638a88 alike; amd's disk was 88 percent full.
