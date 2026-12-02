@@ -153,7 +153,7 @@ int main(void){char *p=malloc(2*CS);assert(p);memset(p,'B',CS);memset(p+CS,'C',C
  assert(n==CS && old_snapshot[0]=='A' && windows==1 && !g_dcache.e[0].dirty);
  assert(!pthread_mutex_trylock(&cache_mu));pthread_mutex_unlock(&cache_mu);
  assert(!pthread_mutex_trylock(&cache_io));pthread_mutex_unlock(&cache_io);
- assert(efs_fuse_write_store("/f",p,2*CS,0,7,0)==2*CS);
+ assert(efs_fuse_write_store("/f",p,2*CS,0,7)==2*CS);
  assert(enqueues==1 && puts_done==1 && patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);free(old_snapshot);put_win_close(7);assert(!windows);
  puts("K122 FIXED: whole-range fallback enters through the cache owner above the old snapshot; no direct publication");return 0;}
 '''
