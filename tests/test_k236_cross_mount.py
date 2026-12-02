@@ -307,6 +307,77 @@ def contended_recall(cluster, a, b, c):
             verify(held, b'B' * PART + b'C' * PART)
 
 
+def quota_observation(cluster):
+    """A failed owner's logical EOF is observable without handing over its data."""
+    quota = 4 << 20
+    env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000')
+    original = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=env)
+        peer = k.Mount(cluster, 2, 'peer', env=env)
+    finally:
+        k.FUSE = original
+
+    def used():
+        rc, reply = k.mgmt(env, 'gc-status', cluster.ep(3))
+        match = re.search(r'\bdata_usage_bytes=(\d+)', reply)
+        assert not rc and match, reply
+        return int(match[1])
+
+    prior = used()
+    charge = 0
+    for i in range(16):
+        if charge and quota - prior < charge:
+            break
+        with (owner.path / f'fill-{i}').open('xb') as f:
+            assert f.write(k.payload(f'fill-{i}', 1 << 20)) == 1 << 20
+            f.flush()
+            os.fsync(f.fileno())
+        current = used()
+        charge, prior = max(charge, current - prior), current
+    assert charge and quota - prior < charge
+    local, remote = owner.path / 'held', peer.path / 'held'
+    body = k.payload('retained-extent', 1 << 20)
+    fd = os.open(local, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    assert os.pwrite(fd, body, 0) == len(body)
+    try:
+        os.close(fd)
+    except OSError as err:
+        assert err.errno == errno.ENOSPC, err
+    else:
+        raise AssertionError('full-member close succeeded')
+    # This extends beyond the durable EOF. Reading the old inode row without
+    # obtaining the quiesced owner's attributes would return size zero.
+    first = remote.stat()
+    assert first.st_size == len(body), first
+    try:
+        granted = os.open(remote, os.O_RDONLY)
+    except OSError as err:
+        assert err.errno == errno.EIO, err
+    else:
+        os.close(granted)
+        raise AssertionError('metadata observation granted access to retained data')
+    try:
+        os.chmod(remote, 0o640)
+    except OSError as err:
+        assert err.errno in (errno.EIO, errno.ENOSPC), err
+    else:
+        raise AssertionError('chmod committed under a failed publication')
+    observed = remote.stat()
+    assert (observed.st_size, observed.st_mode, observed.st_mtime_ns) == (
+        first.st_size, first.st_mode, first.st_mtime_ns)
+    cluster.stop(3)
+    cluster.start(3, quota='1G')
+    cluster.wait_members([1, 2, 3], 3)
+    # The same owner can now drain its original dirty data. Reopening the
+    # peer must return all those bytes, not a zero-filled durable prefix.
+    with local.open('rb') as f:
+        os.fsync(f.fileno())
+    assert remote.read_bytes() == body
+    print('PASS retained-quota-observation, denied data/mutation and exact recovery', flush=True)
+
+
 def independent_recall(cluster, work):
     """A stopped chunk flush on one file must leave another callback runnable."""
     control, fifo = work / 'hold', work / 'release'
@@ -397,6 +468,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
@@ -408,12 +480,17 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
     nodes = list(range(1, count + 1))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
+    if args.quota_observation:
+        if count != 3:
+            parser.error('quota-observation requires three members')
+        env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
     if args.contended_recall:
         env['EFS_DCACHE_TRACE'] = '1'
     cluster = k.Cluster(work, 'cluster', nodes, env)
     try:
         for node in nodes[:3]:
-            cluster.start(node, join=None if node == 1 else 1)
+            cluster.start(node, join=None if node == 1 else 1,
+                          quota='4M' if args.quota_observation and node == 3 else '1G')
         cluster.wait_members(nodes[:3], 3)
         for node in nodes[3:]:
             cluster.start(node, join=1)
@@ -424,7 +501,9 @@ def main():
         if args.split_leaders:
             k.place_leaders(cluster, 1, groups=(0,))
             k.place_leaders(cluster, 2, groups=(2,))
-        if args.independent_recall:
+        if args.quota_observation:
+            quota_observation(cluster)
+        elif args.independent_recall:
             independent_recall(cluster, work)
         elif args.attestation or args.attestation_restart:
             attestation(cluster, k.Mount(cluster, 1, 'owner'), count, args.attestation_restart)

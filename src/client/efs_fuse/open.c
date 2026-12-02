@@ -1599,6 +1599,10 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
             hrc = efs_open_attach_delegation(row.ino, fi);
             if (hrc != EFS_OK) {
                 (void)efs_fuse_release_ino(row.ino, fi);
+                /* The open did not allocate data. Another publication
+                 * failed, so this descriptor cannot obtain a readable view. */
+                if (hrc == EFS_ERR_QUOTA)
+                    return -EIO;
                 return open_gone_errno(hrc);
             }
         }
