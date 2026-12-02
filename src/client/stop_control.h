@@ -161,7 +161,10 @@ static int efs_stop_mutation_enter(void)
 {
     if (__atomic_load_n(&g_stop.quiesce,__ATOMIC_ACQUIRE))
         return 0;
-    pthread_rwlock_rdlock(&g_stop.gate);
+    /* DRAIN may acquire the writer after our first quiesce check. A late
+     * callback must refuse, never wait behind the gate held through unmount. */
+    if (pthread_rwlock_tryrdlock(&g_stop.gate) != 0)
+        return 0;
     if (__atomic_load_n(&g_stop.quiesce,__ATOMIC_ACQUIRE)) {
         pthread_rwlock_unlock(&g_stop.gate);
         return 0;

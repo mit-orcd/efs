@@ -74,7 +74,7 @@ void efs_buf_free(void *p,uint32_t n) { (void)n;free(p); }
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out) {
     (void)ino;(void)ci;*out=map;return 0;
 }
-static int export_chunk_exists(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return 1; }
+static int export_chunk_exists(efs_ino_t ino,uint32_t ci,int *grow) { (void)ino;(void)ci;*grow=0;return 1; }
 static void export_forget_unreported(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci; }
 int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
                                        uint32_t len,struct efs_chunk_entry *obs,int *have) {

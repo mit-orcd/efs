@@ -113,7 +113,7 @@ else:
 int efs_client_pull_chunks_range(efs_ino_t ino,uint32_t lo,uint32_t hi) {
     uint8_t absent;return efs_client_pull_chunks_range_absent(ino,lo,hi,&absent);
 }
-static int export_chunk_exists(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return !no_row; }
+static int export_chunk_exists(efs_ino_t ino,uint32_t ci,int *grow) { (void)ino;(void)ci;if(!no_row)*grow=0;return !no_row; }
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out) {
     (void)ino;(void)ci;memset(out,0,sizeof(*out));out->generation=7;return no_row?-1:0;
 }

@@ -528,6 +528,18 @@ int read_proof_read_pair(struct read_proof *rp,uint8_t first,uint8_t second,
     }
     for(unsigned i=0;i<2;i++)
         if(lead[i])host_read_request(rp,groups[i],admission[i].round);
+    /* The first leader's exact admission/request already exists. Overlap only
+     * its wait with a fresh second-follower proof; failed pool admission keeps
+     * the original saved-admission loop. Even first failure joins the helper. */
+    if(lead[0] && !lead[1]){
+        struct host_read_pair_task task={rp,second,efs_net_deadline_ms(),EFS_ERR_BUSY,-1};
+        struct host_read_pair_worker *worker=host_read_pair_begin(&task);
+        if(worker){
+            int first_hint=-1;
+            rc=host_read_index_admitted(rp,first,&first_hint,&admission[0],NULL,0);
+            return host_read_pair_finish(worker,&task,rc,first_hint,hint);
+        }
+    }
     for(unsigned i=0;i<2;i++){
         rc=lead[i]?host_read_index_admitted(rp,groups[i],hint,&admission[i],NULL,0):
                    read_proof_read(rp,groups[i],hint);

@@ -48,7 +48,7 @@ the rule: scripts/evidence/k201/repro.py late).
 Arguments: the cases to run (default all but dropped, window and tail). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
 """
-import errno, itertools, os, re, signal, sys, tempfile, threading, time
+import errno, itertools, os, re, resource, signal, sys, tempfile, threading, time
 from pathlib import Path
 
 import k33_daemons
@@ -81,6 +81,83 @@ def held_writer(name):
     os.mkfifo(fifo)
     release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
     return fault_writer(name, EFS_FAULT_U1_HOLD=str(hold)), hold, fifo, release
+
+
+# Two original up-to6000 searches; each needs a distinct final RELEASE.
+# OPEN/DAC/lease admission for unrelated g is setup work, not the held oracle.
+CLOSE_BANK_COUNT = 2 * 6000
+class CloseBank:
+    def __init__(self, path, count=CLOSE_BANK_COUNT):
+        self.fds = []
+        self.original_limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.restore_limit = False
+        if type(count) is not int or not 0 < count <= CLOSE_BANK_COUNT:
+            raise ValueError('K201 close bank count outside fixed bound')
+        soft, hard = self.original_limits
+        # Linux target: listdir's own transient descriptor makes this conservative.
+        used = len(os.listdir('/proc/self/fd'))
+        needed = used + count + 64
+        if needed > 16384:
+            raise RuntimeError('K201 descriptor bank exceeds 16384 descriptor footprint')
+        if soft != resource.RLIM_INFINITY and needed > soft:
+            if hard != resource.RLIM_INFINITY and needed > hard:
+                raise RuntimeError('K201 descriptor bank exceeds existing hard limit or 16384 soft cap')
+            resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
+            self.restore_limit = True
+        try:
+            for _ in range(count):
+                fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    self.fds.append(fd)
+                except BaseException:
+                    # Registration failed: the bank does not own this fd yet.
+                    try:
+                        os.close(fd)
+                    except BaseException as exc:
+                        try:
+                            print('K201 unregistered descriptor close failed:', str(exc), file=sys.stderr)
+                        except BaseException:
+                            pass  # Preserve the original registration exception.
+                    raise
+        except BaseException:
+            self.close(raising=False)
+            raise
+    def __enter__(self):
+        return self
+    def one(self):
+        assert self.fds, 'K201 close bank exhausted before original search bound'
+        os.close(self.fds.pop())  # Never retry a possibly consumed close/error.
+    def close(self, raising=True):
+        error = None
+        try:
+            while self.fds:
+                fd = self.fds.pop()
+                try:
+                    os.close(fd)
+                except BaseException as exc:
+                    if error is None:
+                        error = exc
+        finally:
+            if self.restore_limit:
+                self.restore_limit = False  # Attempt once; report failure, never hide it.
+                try:
+                    resource.setrlimit(resource.RLIMIT_NOFILE, self.original_limits)
+                except BaseException as exc:
+                    try:
+                        print('K201 close-bank limit restoration failed:', str(exc), file=sys.stderr)
+                    except BaseException:
+                        pass
+                    if error is None:
+                        error = exc
+        if error is not None:
+            try:
+                print('K201 close-bank cleanup failed:', str(error), file=sys.stderr)
+            except BaseException:
+                pass
+            if raising:
+                raise error
+    def __exit__(self, kind, value, tb):
+        self.close(raising=kind is None)
 
 
 def shape(v):
@@ -341,79 +418,86 @@ try:
         def after(mark, pattern):
             w.wait_log(rf'(?s)\A.{{{mark}}}.*{pattern}', 5)
 
+        bank = None
         def closes(n, until=None, mark=0):
             """close() of an unchanged file: every 4096th asks for a REPORT of every file with unpublished records
             (the client's batch count), the one such request that waits for no PUT."""
             for i in range(n):
-                os.close(os.open(w.path / 'g', os.O_RDONLY))
+                if bank is None:
+                    os.close(os.open(w.path / 'g', os.O_RDONLY))
+                else:
+                    bank.one()
                 if until and not i % 64 and re.search(until, w.text()[mark:]):
                     return
             assert not until, (case, 'no REPORT of every file', until)
 
         closes(4000)  # primes that count: fewer closes are left to do inside the hold
-        hold.write_text(f'detached 0 {fifo}\n')
-        older = b'1' * BLK  # a whole chunk: write-behind stores it with no further call, and the hook holds that PUT
-        mark = len(w.text())
-        assert os.pwrite(fd, older, 0) == BLK
-        wait_flushed(w, mark, {0: rf'u1-held phase=detached ino={ino} ci=0\n'})
-        # The held chunk has no stored object now: the first record a REPORT can carry for it is of the newer bytes.
-        give.write_text('0\n')
-        mark = len(w.text())
-        assert os.pwrite(fd, b'2' * 200, 50) == 200
-        flushed = []
-        t = threading.Thread(target=lambda: flushed.append(result(os.close, os.dup(fd))))
-        t.start()  # stores the newer bytes, then waits for the held PUT
-        after(mark, rf'dcache ino={ino} ci=0 put-record')
-        closes(6000, rf'fault-give-up ino={ino} ci=0\n', mark)
-        given = w.text().index(f'fault-give-up ino={ino} ci=0\n', mark)
-        after(given, rf'report-irec ino={ino} ')
-        mark = len(w.text())
-        closes(6000, rf'report-irec ino={ino} ', mark)  # the REPORT of the window
-        during = see(other, case)
-        log = w.text()
-        assert 'u1-released' not in log, 'setup: the hold ended before the look'
-        sent = re.findall(rf' report ino={ino} ci=0 .*', log[given:])
-        claims = re.findall(rf' report-irec ino={ino} size=(\d+) ', log[given:])
-        if case == 'window':
-            os.write(release, b'R')
-        t.join(30)
-        assert not t.is_alive(), 'close() did not return'
-        after(given, rf'u1-released phase=detached ino={ino} ci=0 rc={0 if case == "window" else "-[0-9]+"}\n')
-        got = [flushed[0], result(os.fsync, fd)]
-        if case == 'tail':
-            grow = [result(os.ftruncate, fd, 300), result(os.fsync, fd)]
-            kept = b'2' * 50 + bytes(200)  # from byte 50 on; below it, either writer's stored bytes
-            there, here = see(other, case), os.pread(fd, 400, 0)
+        with CloseBank(w.path / 'g') as bank:
+            hold.write_text(f'detached 0 {fifo}\n')
+            older = b'1' * BLK  # a whole chunk: write-behind stores it with no further call, and the hook holds that PUT
+            mark = len(w.text())
+            assert os.pwrite(fd, older, 0) == BLK
+            wait_flushed(w, mark, {0: rf'u1-held phase=detached ino={ino} ci=0\n'})
+            # The held chunk has no stored object now: the first record a REPORT can carry for it is of the newer bytes.
+            give.write_text('0\n')
+            mark = len(w.text())
+            assert os.pwrite(fd, b'2' * 200, 50) == 200
+            flushed = []
+            t = threading.Thread(target=lambda: flushed.append(result(os.close, os.dup(fd))))
+            t.start()  # stores the newer bytes, then waits for the held PUT
+            after(mark, rf'dcache ino={ino} ci=0 put-record')
+            closes(6000, rf'fault-give-up ino={ino} ci=0\n', mark)
+            given = w.text().index(f'fault-give-up ino={ino} ci=0\n', mark)
+            after(given, rf'report-irec ino={ino} ')
+            mark = len(w.text())
+            closes(6000, rf'report-irec ino={ino} ', mark)  # the REPORT of the window
+            during = see(other, case)
+            log = w.text()
+            assert 'u1-released' not in log, 'setup: the hold ended before the look'
+            sent = re.findall(rf' report ino={ino} ci=0 .*', log[given:])
+            claims = re.findall(rf' report-irec ino={ino} size=(\d+) ', log[given:])
+            if case == 'window':
+                os.write(release, b'R')
+            t.join(30)
+            assert not t.is_alive(), 'close() did not return'
+            after(given, rf'u1-released phase=detached ino={ino} ci=0 rc={0 if case == "window" else "-[0-9]+"}\n')
+            got = [flushed[0], result(os.fsync, fd)]
+            if case == 'tail':
+                grow = [result(os.ftruncate, fd, 300), result(os.fsync, fd)]
+                kept = b'2' * 50 + bytes(200)  # from byte 50 on; below it, either writer's stored bytes
+                there, here = see(other, case), os.pread(fd, 400, 0)
+                cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
+                       result(os.close, fd)]
+                grown = see(other, case)
+                print(f'K217 tail: close()/fsync() {got}; ftruncate(300)/fsync() {grow}, other mount {shape(there)}, writer '
+                      f'{shape((len(here), here))}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
+                assert got[1] == 'EIO' and grow == ['OK', 'EIO'], ('tail', 'errors', got, grow)
+                assert there[0] == 300 and there[1][50:] == kept, ('tail', 'zeros above the old size, other mount', shape(there))
+                assert here[50:] == kept, ('tail', 'zeros above the old size on the writer', shape((len(here), here)))
+                assert there[1][:50] in (b'0' * 50, b'1' * 50) and cut == ['OK'] * 4 and \
+                    grown == (300, there[1][:100] + b'3' * 200), ('tail', 'afterwards', cut, shape(grown))
+                os.close(release)
+                bank.close()
+                w.close()
+                continue
+            ended = see(other, case)
+            # the file's end is claimed again once the error ends
             cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
                    result(os.close, fd)]
             grown = see(other, case)
-            print(f'K217 tail: close()/fsync() {got}; ftruncate(300)/fsync() {grow}, other mount {shape(there)}, writer '
-                  f'{shape((len(here), here))}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
-            assert got[1] == 'EIO' and grow == ['OK', 'EIO'], ('tail', 'errors', got, grow)
-            assert there[0] == 300 and there[1][50:] == kept, ('tail', 'zeros above the old size, other mount', shape(there))
-            assert here[50:] == kept, ('tail', 'zeros above the old size on the writer', shape((len(here), here)))
-            assert there[1][:50] in (b'0' * 50, b'1' * 50) and cut == ['OK'] * 4 and \
-                grown == (300, there[1][:100] + b'3' * 200), ('tail', 'afterwards', cut, shape(grown))
-            os.close(release)
-            w.close()
-            continue
-        ended = see(other, case)
-        # the file's end is claimed again once the error ends
-        cut = [result(os.ftruncate, fd, 100), result(os.pwrite, fd, b'3' * 200, 100), result(os.fsync, fd),
-               result(os.close, fd)]
-        grown = see(other, case)
-        drops = re.findall(rf'report-drop ino={ino} lost=(-?\d+) ', w.text())
+            drops = re.findall(rf'report-drop ino={ino} lost=(-?\d+) ', w.text())
 
-        print(f'K201 window: during the hold: records of the chunk sent after the give-up {len(sent)}, size claims '
-              f'{claims}, other mount {shape(during)}; after it: close()/fsync() {got}, other mount {shape(ended)}, '
-              f'drop lines {drops}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
-        assert during == (100, stored), ('window', 'held', shape(during))
-        assert not sent and claims and set(claims) == {'0'}, ('window', 'nothing of the given-up write() is named',
-                                                              sent, claims)
-        assert got == ['EIO', 'EIO'] and ended == (100, stored), ('window', 'released', got, shape(ended))
-        assert cut == ['OK'] * 4 and grown == (300, stored + b'3' * 200), ('window', 'afterwards', cut, shape(grown))
-        os.close(release)
-        w.close()
+            print(f'K201 window: during the hold: records of the chunk sent after the give-up {len(sent)}, size claims '
+                  f'{claims}, other mount {shape(during)}; after it: close()/fsync() {got}, other mount {shape(ended)}, '
+                  f'drop lines {drops}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
+            assert during == (100, stored), ('window', 'held', shape(during))
+            assert not sent and claims and set(claims) == {'0'}, ('window', 'nothing of the given-up write() is named',
+                                                                  sent, claims)
+            assert got == ['EIO', 'EIO'] and ended == (100, stored), ('window', 'released', got, shape(ended))
+            assert cut == ['OK'] * 4 and grown == (300, stored + b'3' * 200), ('window', 'afterwards', cut, shape(grown))
+            os.close(release)
+            bank.close()
+            w.close()
     other.close()
     print('K201 mounted PASS:', ' '.join(CASES))
 finally:

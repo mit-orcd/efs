@@ -50,6 +50,7 @@ static int host_append_reserve_ops;
 static uint64_t watermark=80000;
 static uint32_t remaining=20000, completed, proposals, retirements, authorities;
 static int state_error,authority_error,inode_error,proposal_error,retirement_error,metadata_error;
+static int single_handled,single_rc;
 static uint8_t captured[58];static uint32_t captured_length;
 static unsigned apply_calls;
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v=(v<<8)|p[i];return v;}
@@ -92,15 +93,17 @@ static int efs_meta_apply_append_catchup(void *kv,efs_ino_t ino,uint64_t gen,uin
 }
 static int host_complete_single_append(struct efs_raft_host *h,efs_ino_t ino,uint64_t sz,
  const struct efs_meta_row *row,const struct efs_opid *owner,int *hint,int *handled){
- (void)h;(void)ino;(void)sz;(void)row;(void)owner;(void)hint;*handled=0;return 0;
+ (void)h;(void)ino;(void)sz;(void)row;(void)owner;(void)hint;*handled=single_handled;return single_rc;
 }
 static int owns=1; /* what the ownership read answers: 1, 0 or negative */
 static int efs_meta_apply_append_owns(void *kv,efs_ino_t ino,const struct efs_opid *owner){
  (void)kv;assert(ino==11&&owner&&owner->client_uuid[0]==42&&owner->session_epoch==3&&authorities);return owns;
 }
 static __thread const char *host_resolve_why;
+static int host_try_single_append_inode(struct efs_raft_host*h,const struct efs_ino_size_rec*s,const struct efs_opid*o,int*hint,int*handled){(void)h;(void)s;(void)o;(void)hint;*handled=0;return 0;}
 ''' + function('host_size_claim') + '\n' + function('host_resolve_caught_up') + '\n' + function('apply_append_catchup_cmd') + r'''
 static void reset(void){
+ single_handled=single_rc=0;
  watermark=80000;remaining=20000;completed=proposals=retirements=authorities=apply_calls=0;
  state_error=authority_error=inode_error=proposal_error=retirement_error=metadata_error=0;owns=1;
 }
@@ -142,6 +145,10 @@ int main(void){
   reset();owns=EFS_ERR_PROTO;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&proposals==1&&retirements==1);
   /* none open at all: only the barriers remain to retire, whoever reports */
   reset();owns=0;remaining=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&retirements==1);
+  /* A selected atomic completion never falls into another proposal, even after a lost/failed reply. */
+  reset();remaining=1;single_handled=1;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!retirements&&remaining==1);
+  reset();remaining=1;single_handled=1;single_rc=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_IO&&!proposals&&!retirements);
+  reset();remaining=1;single_handled=1;single_rc=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&!proposals&&!retirements);
  puts("append catchup host: one completion proposal for 20k, strict route/wire, failed verdicts, partial REPORT and interrupted retirement retry PASS");
 }
 '''
