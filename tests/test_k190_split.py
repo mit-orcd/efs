@@ -13,6 +13,9 @@ must be the written bytes, never zeros. Modes:
                ftruncate() up reads zeros in the gap.
   stale-live   the set answers STALE once and, committed unit by unit, the second unit again: the first unit's claim is its
                own, the later units wait for the mount's resend; fsync() returns 0 and the file is whole.
+  stale-sets-dead   the same with the set cap at 2: three sets, the lost unit in the first, the writer killed; the later sets
+               are not published unit by unit over it: the file stays at the first unit (a live writer's resend repairs the zeros
+               within one look, so the dead writer is the case that fails without the fix).
   stale-dead   the same, the writer mount killed once the second unit was answered STALE: the file stays at the first unit
                (size and bytes), nothing zero inside the size, ftruncate() up reads zeros in the gap.
 Skipped (NOTRUN) without FUSE.
@@ -32,13 +35,13 @@ if not fuse_ok():
     print('K190 split: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
 mode = sys.argv[1] if len(sys.argv) > 1 else 'split-live'
-assert mode in ('split-live', 'split-dead', 'stale-live', 'stale-dead'), mode
+assert mode in ('split-live', 'split-dead', 'stale-live', 'stale-dead', 'stale-sets-dead'), mode
 CHUNK = 128 * 1024
 work = Path(tempfile.mkdtemp(prefix='efs-split-', dir=os.environ.get('TMPDIR')))
 barrier = work / 'barrier'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_FAULT_PUB_BARRIER'] = str(barrier)
-if mode.startswith('split'):
+if mode.startswith('split') or 'sets' in mode:
     env['EFS_FAULT_PUB_SET_MAX'] = '2'
 t0 = time.time()
 c = Cluster(work, 'c', [1, 2, 3], env)
@@ -141,24 +144,27 @@ try:
                 sizes.add(s)
             time.sleep(0.02)
         assert ready.exists(), 'the STALE hooks never fired'
+        assert 'answered STALE' in ''.join(c.log(i) for i in (1, 2, 3)), 'the set was never answered STALE'
         for _ in range(10):
             s = look(r, whole, 'with the second unit parked')
             if s is not None:
                 sizes.add(s)
             time.sleep(0.05)
-        if mode == 'stale-dead':
+        assert sizes, 'no look of another mount answered before the second unit was parked'
+        if mode.endswith('dead'):
             w.closing = True
             w.p.send_signal(signal.SIGKILL)
             w.p.wait(timeout=30 * SLOW)
             subprocess.run(['fusermount3', '-uz', str(w.path)], capture_output=True)
         barrier.unlink()
-        if mode == 'stale-live':
+        if mode.endswith('live'):
             th.join(timeout=60 * SLOW)
             assert result.get('sync') == 0, f'fsync() returned {result}'
         else:
             end = time.time() + 30 * SLOW
             while 'second single unit answered STALE' not in ''.join(c.log(i) for i in (1, 2, 3)) and time.time() < end:
                 time.sleep(0.1)
+            assert 'second single unit answered STALE' in ''.join(c.log(i) for i in (1, 2, 3)), 'the parked unit was never answered'
             end = time.time() + 30 * SLOW
             while any(stages_left().values()) and time.time() < end:
                 time.sleep(0.3)
@@ -167,7 +173,14 @@ try:
         if s is not None:
             sizes.add(s)
         time.sleep(0.1)
-    final = os.stat(r.path / 'A').st_size
+    for _ in range(100):  # an errno of the resolve window is no answer: ask again
+        try:
+            final = os.stat(r.path / 'A').st_size
+            break
+        except OSError:
+            time.sleep(0.2)
+    else:
+        raise AssertionError('no stat() of the file answered at the end')
     if mode.endswith('live'):
         assert final == 7 * CHUNK, f'final size {final}'
         assert (r.path / 'A').read_bytes() == whole, 'the file is not whole after fsync() returned 0'
