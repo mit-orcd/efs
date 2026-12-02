@@ -30089,7 +30089,7 @@ static int host_report_blocked(struct efs_raft_host *h, const struct efs_chunk_r
  * K148: an intent of a transaction whose issuing member is gone has no RESOLVE coming before the age-gated scan, so
  * before the first wait on a shard such records are resolved here (host_recover_dead_issuers), once per shard in a row.
  * No record's drive starts after the same bound; the proposals of the one running when it ends are not cut. */
-static void host_report_k165(const struct efs_chunk_rec *recs, uint32_t count,
+void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
                              const struct efs_report_pubid *pubid,
@@ -30144,14 +30144,14 @@ static void host_report_k165(const struct efs_chunk_rec *recs, uint32_t count,
  * outlived the rerun bound, `read-index/admit` before any proposal, `forward` the other member's answer, none: an exit
  * before a phase was set, such as a stopping member or a lane or admission refusal) and what failed in it. One line
  * per BUSY answer, the failing path only (the client's retry is the common one under load). */
-void server_raft_host_report(const struct efs_chunk_rec *recs, uint32_t count,
-                             const struct efs_ino_size_rec *irecs,
-                             uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
-                             const struct efs_report_pubid *pubid,
-                             struct efs_msg_inode_reply *out)
+static void host_report_logged(const struct efs_chunk_rec *recs, uint32_t count,
+                               const struct efs_ino_size_rec *irecs,
+                               uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
+                               const struct efs_report_pubid *pubid,
+                               struct efs_msg_inode_reply *out)
 {
     host_report_note.fail_rc = 0;
-    host_report_k165(recs, count, irecs, ino_count, flags, session, pubid, out);
+    server_raft_host_report(recs, count, irecs, ino_count, flags, session, pubid, out);
     if (out->status == EFS_INODE_RPC_BUSY && recs && count)
         efs_telemetry_log(0, "report-busy ino=%llu nrec=%u phase=%s fail_rc=%d proposed=%d pub=%llx:%llu\n",
                 (unsigned long long)recs[0].ino, count, host_report_note.phase ? host_report_note.phase : "none",
@@ -30231,7 +30231,7 @@ static int host_report_exec(void *ctx, int *proposed, const char **phase,
     host_report_note.proposed = 0;
     host_report_note.phase = NULL;
     memset(&host_report_note.stale, 0, sizeof(host_report_note.stale));
-    server_raft_host_report(c->recs, c->count, c->irecs, c->ino_count, c->flags,
+    host_report_logged(c->recs, c->count, c->irecs, c->ino_count, c->flags,
                             c->session, c->pubid, c->out);
     *proposed = host_report_note.proposed;
     *phase = host_report_note.phase;
@@ -30261,7 +30261,7 @@ void server_raft_host_report_receipted(const struct efs_chunk_rec *recs, uint32_
 
     pthread_once(&g_report_receipts_once, host_report_receipts_init);
     if (!session || !pubid || !count || !recs || !g_report_receipts_ok) {
-        server_raft_host_report(recs, count, irecs, ino_count, flags, session, pubid, out);
+        host_report_logged(recs, count, irecs, ino_count, flags, session, pubid, out);
         return;
     }
     host_report_receipt_key(session, pubid, &k);
