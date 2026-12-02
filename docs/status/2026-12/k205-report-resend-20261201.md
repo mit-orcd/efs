@@ -253,8 +253,9 @@ answers `OK` to the `GONE` copy where it answered `STALE`; in both cases the fil
 reject copy after that `OK`); `test_txn_batch_apply` rule (a `GONE` record qualifies); `test_host_read_deadline` route
 (a `GONE` report goes through the real `host_remote_cmd` loop after a mark cut: 2 copies, one `forward-cut` line).
 Before the change (devel sources, these tests): `test_k122_late_report` FAIL (`second reject`), `test_txn_batch_apply`
-FAIL, `test_host_read_deadline` FAIL (abort); after: all PASS (intel1, gcc 14). Mutants: `mutants_report.py` 16 of 16
-killed (the last-line mutant of `publish_reject` is equivalent: no other stored state, noted in the script).
+FAIL, `test_host_read_deadline` FAIL (abort); after: all PASS (intel1, gcc 14). Mutants: `mutants_report.py` 17 of 17
+killed, on the rebased head (devel `756cbaa71`, with the `APPEND_CATCHUP` arm of `host_cmd_resendable`); the last `STALE` of
+`publish_reject` is pinned by a retired-ticket case (below).
 
 **Live reproduction: NOTRUN, and why.** A mounted run did not reach a `REJECT_GONE` record. With the file open on the
 writing mount, an unlink from another mount (and a rename over it) leaves the row (the open's lease holds it: `nlink` 0
@@ -266,3 +267,19 @@ no `REPORT` reached the gate and the run ended with "put tickets outstanding at 
 30 s named by reading was **not** shown for a deleted file; a `REJECT_GONE` record needs a deleted row and a ticket still
 `ADMITTED`, which an open descriptor's lease prevents. The change is therefore proven at the apply, the classification
 and the real resend loop only; the live driver for it was dropped (it did not reproduce, so it is not committed).
+
+**The retired ticket (the window left).** `efs_put_ticket_state` answers RETIRED once the owner's settle has retired the
+ticket (`retire_head`, the floor proof). A second `REJECT_GONE` copy that arrives then reaches the last `STALE` of
+`efs_meta_apply_publish_reject`, where the first copy answered `OK`; `report_copy` pins it (reject, reject `OK`, publish
+copy `STALE`, settle, reject copy `STALE`). The window is narrow: the first copy must have been applied, the answer lost
+with the forward cut, the owner must then settle and retire that ticket (it gives up an admission only after its own
+report round ends), and only then does the resent copy arrive, inside the same 30 s budget.
+What `fsync()` returns then, by reading (not run): the aggregate is `STALE`. The client counts it, retains the snapshot
+and, with chunk records in the report, runs its repull and replay rounds with new tickets (`write.c`, "STALE is never an
+acknowledgement"); a replay for a deleted file admits a new ticket, finds no inode and packs a new `GONE` record, whose
+first copy answers `OK`. So it most likely costs extra rounds, not `EIO`; if the rounds run out (up to 64, with back-off,
+inside the 30 s budget) it is the same `EIO` as before, in the narrower window. Not shown by a run.
+Making RETIRED answer `OK` for a `GONE` record would be safe in what it decides: the record exists only because the
+sender saw the inode gone, a retired ticket never publishes afterwards (PUBLISHED answers `OK` already, REJECTED
+publishes nothing), and a deleted file stays deleted. Not done: it needs the floor proof read on a cold path, and the
+lead asked to be told first.

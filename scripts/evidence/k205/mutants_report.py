@@ -4,8 +4,7 @@ python3 scripts/evidence/k205/mutants_report.py
 Each mutant edits one source line, runs one unit test (rebuilding a C one) and must make it fail; the source is
 restored after. No mutant for the report handler's own lines around host_report_submit() (no test runs the handler).
 None for publish_ticketed()'s refusal of a ticket that is not ADMITTED: efs_put_ticket_publish_item() refuses the same
-ticket inside the publication, so removing one of the two changes no verdict. None for the last STALE of
-efs_meta_apply_publish_reject(): a stored ticket is ADMITTED, PUBLISHED or REJECTED, so the line is unreachable."""
+ticket inside the publication, so removing one of the two changes no verdict."""
 import pathlib
 import subprocess
 import sys
@@ -27,6 +26,7 @@ MUTANTS = [
     ("a published ticket refused", PUB, "        return rc;\n    if (state == EFS_PUT_TICKET_PUBLISHED)\n        return EFS_OK;\n    if (state != EFS_PUT_TICKET_ADMITTED)", "        return rc;\n    if (state != EFS_PUT_TICKET_ADMITTED)", APPLY),
     ("a settled ticket answers as a published one", PUB, "    if (state == EFS_PUT_TICKET_PUBLISHED)\n        return EFS_OK;\n    if (state != EFS_PUT_TICKET_ADMITTED)", "    if (state == EFS_PUT_TICKET_PUBLISHED || state == EFS_PUT_TICKET_RETIRED)\n        return EFS_OK;\n    if (state != EFS_PUT_TICKET_ADMITTED)", APPLY),
     ("a rejected ticket answers STALE to a second reject", PUB, "    if (state == EFS_PUT_TICKET_REJECTED) return verdict;\n", "", APPLY),
+    ("a retired ticket answers the reject verdict", PUB, "    if (state == EFS_PUT_TICKET_REJECTED) return verdict;\n    return EFS_ERR_STALE;", "    if (state == EFS_PUT_TICKET_REJECTED) return verdict;\n    return verdict;", APPLY),
     ("no release before a forward", HOST, "if (pass && away) {", "if (pass && away && 0) {", SUBMIT),
     ("the leader test inverted", HOST, "!= h->raft_id) << bi;", "== h->raft_id) << bi;", SUBMIT),
     ("an empty batch releases", HOST, "away |= (unsigned)(bat[bi].len && ", "away |= (unsigned)(", SUBMIT),
