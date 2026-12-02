@@ -24,7 +24,7 @@ ap.add_argument('--port', type=int, default=18900)
 a = ap.parse_args()
 work = a.work.resolve(); work.mkdir(parents=True, exist_ok=True)
 assert 1024 < a.port and a.port + 3 < 65536 and not 17000 <= a.port < 18000, 'never bind 17xxx (deployed clusters)'
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',12,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 11
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',12,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 12
 
 def exact(sock, n):
     b = b''

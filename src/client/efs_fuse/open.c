@@ -1117,8 +1117,11 @@ int efs_open_retry_pass(uint64_t deadline)
     }
     efs_client_rpc_set_deadline_ms(deadline);
     int create_rc = efs_pending_create_drain();
-    if (create_rc == EFS_OK && g_owed_hook)
-        create_rc = g_owed_hook(); /* K226: record-lock releases no member answered */
+    if (g_owed_hook) { /* K226: record-lock releases no member answered; a pending create must not hold them back */
+        int owed_rc = g_owed_hook();
+        if (create_rc == EFS_OK)
+            create_rc = owed_rc;
+    }
     efs_client_rpc_set_deadline_ms(previous);
     if (lease_rc == EFS_OK && append_abandon_owed(0))
         lease_rc = EFS_ERR_BUSY; /* K191: a controlled stop is refused */

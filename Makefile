@@ -521,6 +521,7 @@ test-wb-runtime:
 	python3 tests/test_k231_unsized_records.py
 	python3 tests/test_k201_ordered_size.py
 	python3 tests/test_k194_report_resolve.py
+	python3 tests/test_k211_turn.py
 	python3 tests/test_k191_close_step.py
 	python3 tests/test_deferred_close_route.py
 	python3 tests/test_w155_receipt_table.py

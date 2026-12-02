@@ -288,11 +288,10 @@ int main(void){
  {struct waiter w={f,B,0,0,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));settle();
   assert(!__atomic_load_n(&w.done,__ATOMIC_ACQUIRE));assert(efs_fuse_plock_owed_pass()==EFS_OK);finish(&w,t);}
  flush_of(f,B);
- /* The owner's next request waits for the owed release: it is not removed by it afterwards. */
- reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(2);flush_of(f,A);assert(held(f,A)==1);
- assert(setlk(f,A,F_WRLCK,200,50,0)==-ENOLCK && held(f,A)==1);
- assert(!setlk(f,A,F_WRLCK,200,50,0) && held(f,A)==1);
- assert(efs_fuse_plock_owed_pass()==EFS_OK && held(f,A)==1 && "the owed release removed a lock taken after the close");
+ /* The owner's next request is not held back by the owed release, and the release does not remove it afterwards. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(1);flush_of(f,A);assert(held(f,A)==1);
+ assert(!setlk(f,A,F_WRLCK,200,50,0) && held(f,A)==2 && "a request waited for the owed release");
+ assert(efs_fuse_plock_owed_pass()==EFS_OK && held(f,A)==1 && covered(f,A,200,250) && !covered(f,A,0,100) && "the owed release removed a lock taken after the close");
  flush_of(f,A);assert(held(f,A)==0);
  /* A grant the members applied during the release is held and has a row of a later number: it keeps the mark. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));
@@ -340,13 +339,13 @@ int main(void){
   for(int i=0;i<4;i++){w[i]=(struct waiter){f+10+i,A+i,0,0,-1,0};assert(!pthread_create(&t[i],NULL,wait_run,&w[i]));}
   for(int i=0;i<200;i++){assert(!setlk(f,C,F_WRLCK,0,0,0));flush_of(f,C);}
   for(int i=0;i<4;i++){finish(&w[i],t[i]);flush_of(f+10+i,A+i);assert(held(f+10+i,A+i)==0);}}
- /* The worker's copy of an owed release (taken before the owner's next request settled it) is sent after that request
+ /* The worker's copy of an owed release (taken before the owner's next request) is sent after that request
   * was granted: the member keeps the later lock, whatever the order the two reach it in. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(1);flush_of(f,A);assert(held(f,A)==1);
  {struct efs_plock_owed copy=*g_plock_owed;
-  assert(!setlk(f,A,F_WRLCK,200,50,0) && !g_plock_owed && held(f,A)==1 && covered(f,A,200,250));
+  assert(!setlk(f,A,F_WRLCK,200,50,0) && held(f,A)==2);
   (void)plock_owed_try(&copy);
-  assert(held(f,A)==1 && covered(f,A,200,250) && "a stale copy of an owed release removed a later lock");}
+  assert(!g_plock_owed && held(f,A)==1 && covered(f,A,200,250) && !covered(f,A,0,100) && "a stale copy of an owed release removed a later lock");}
  flush_of(f,A);assert(held(f,A)==0);
  /* A close() replaced the owed numbers while the worker's older copy was answered: the entry stays for the newer one. */
  reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(2);flush_of(f,A);
@@ -365,13 +364,11 @@ int main(void){
   assert(efs_fuse_plock_owed_pass()==EFS_OK);
   assert(held(f,A)==1 && covered(f,A,500,600) && !covered(f,A,0,100) && "the owed release removed a lock granted after the close");}
  flush_of(f,A);assert(held(f,A)==0);
- /* An owed release is waited for by F_SETLKW (never EAGAIN) and refused for F_SETLK as ENOLCK. */
- reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(1000000);flush_of(f,A);
- assert(setlk(f,A,F_WRLCK,200,50,0)==-ENOLCK);
- {struct waiter w={f,A,200,50,-1,0};pthread_t t;assert(!pthread_create(&t,NULL,wait_run,&w));settle();
-  assert(!__atomic_load_n(&w.done,__ATOMIC_ACQUIRE) && "F_SETLKW returned with the release owed");
-  SETFC(0);assert(efs_fuse_plock_owed_pass()==EFS_OK);finish(&w,t);}
- assert(held(f,A)==1);flush_of(f,A);assert(held(f,A)==0);
+ /* B2: a fenced session's release is done: the members dropped its records at the fence. */
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_FENCED;SETFC(1000000);flush_of(f,A);
+ assert(!g_plock_nowed && !efs_client_ino_has_plock(f) && "a release answered FENCED stayed owed");SETFC(0);
+ reset();assert(!setlk(f,A,F_WRLCK,0,100,0));fail_rc=EFS_ERR_NET;SETFC(1);flush_of(f,A);fail_rc=EFS_ERR_FENCED;SETFC(1000000);
+ assert(efs_fuse_plock_owed_pass()==EFS_OK && !g_plock_nowed && "an owed release answered FENCED was sent again");SETFC(0);
  /* No cap: 300 owed releases (the old list held 256), all sent again; and no memory to owe one is EIO at close(). */
  reset();for(int i=0;i<300;i++)assert(!setlk(f+1000+i,A,F_WRLCK,0,10,0));
  fail_rc=EFS_ERR_NET;SETFC(1000000);for(int i=0;i<300;i++)flush_of(f+1000+i,A);
@@ -464,22 +461,17 @@ MUTANTS = {
     'mark dropped beside a later grant': (0, '    if (!left)\n', '    if (left >= 0)\n'),
     'mark never dropped': (0, '        plock_mark_drop(inum, owner, asked);\n    struct efs_plock_owed',
                            '        (void)asked;\n    struct efs_plock_owed'),
-    'owed release not awaited by the next request': (0, '    rc = plock_owed_wait(inum, owner, sleep, armed ? &intr : NULL);\n    if (!rc)\n',
-                                                     '    (void)plock_owed_wait(inum, owner, sleep, armed ? &intr : NULL);\n    rc = 0;\n    if (1)\n'),
     'release names no order': (0, '    o->seq = ++g_plock_ord;\n', '    o->seq = (++g_plock_ord, 0);\n'),
     'waiting requests not named': (0, '            o->exc[o->nexc++] = w->ord;', '            (void)w;'),
     'unsent request not rotated': (0, '        if (*pp && (*pp)->next) {', '        if (0 && *pp && (*pp)->next) {'),
     'owed list capped': (0, '        if (!(e = calloc(1, sizeof(*e))))\n            return 0;',
                          '        if (g_plock_nowed >= 256 || !(e = calloc(1, sizeof(*e))))\n            return 0;'),
     'close() does not report a release it could not owe': (0, '    return rc == EFS_OK || owed ? 0 : -EIO;', '    return 0;'),
-    'F_SETLKW answered EAGAIN with a release owed': (0, '    if (!sleep)\n        return -ENOLCK;\n    pthread_mutex_lock(&g_plock_mu);',
-                                                     '    if (sleep || 1)\n        return -EAGAIN;\n    pthread_mutex_lock(&g_plock_mu);'),
-    'F_SETLK told a conflict that is not there': (0, '    if (!sleep)\n        return -ENOLCK;\n    pthread_mutex_lock(&g_plock_mu);',
-                                                  '    if (!sleep)\n        return -EAGAIN;\n    pthread_mutex_lock(&g_plock_mu);'),
     'answered older copy removes the newer entry': (0, '    if (*pp && (*pp)->order.seq <= ord) {', '    if (*pp && ord + 1) {'),
     'partial F_UNLCK drops the mark': (0, 'if (rc == EFS_OK && !rs && re == ~(uint64_t)0)', 'if (rc == EFS_OK)'),
     'failed F_UNLCK drops the mark': (0, 'if (rc == EFS_OK && !rs && re == ~(uint64_t)0)',
                                       'if (!rs && re == ~(uint64_t)0)'),
+    'FENCED is not a release done': (0, 'rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_FENCED;', 'rc == EFS_ERR_NOT_FOUND;'),
     'request never counted done': (0, '    m->busy--; /* a busy mark is never freed */\n', ''),
     'no deadline': (0, '    efs_client_rpc_set_deadline_ms(deadline);\n', ''),
     'deadline kept': (0, '    efs_client_rpc_set_deadline_ms(previous);\n', ''),

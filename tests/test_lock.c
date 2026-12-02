@@ -443,6 +443,32 @@ static void test_release_order(void)
     /* a release with no number (the flock domain, internal callers) covers everything */
     RELEASE(0);
     CHECK(efs_lock_count(kv, ino, g) == 0, "release 0: all");
+    /* B1: a grant that overlaps an older record of the owner does not take over its bytes: the part outside the
+     * request keeps its number, so the release that names the grant frees it. */
+    GRANT(0, 100, 3);
+    GRANT(50, 150, 5);
+    RELEASE(7, 5);
+    CHECK(can(kv, ino, g, EFS_LOCK_EX, 0, 50) && !can(kv, ino, g, EFS_LOCK_EX, 50, 150), "overlap: [0,50) freed, [50,150) kept");
+    RELEASE(0);
+    /* a request applied late (number 3) over a later one (5): the bytes of 5 stay held by a release made between (4);
+     * the cost is that [100,150) also stays until the next release */
+    GRANT(0, 100, 5);
+    GRANT(50, 150, 3);
+    RELEASE(4);
+    CHECK(!can(kv, ino, g, EFS_LOCK_EX, 0, 50) && !can(kv, ino, g, EFS_LOCK_EX, 50, 150), "late older request: [0,50) and [50,150) held");
+    RELEASE(6);
+    CHECK(efs_lock_count(kv, ino, g) == 0, "release 6 frees all");
+    /* the same over a record of another type (downgrade by the older request): the number is still the later one */
+    GRANT(0, 100, 5);
+    {
+        struct efs_lock_req sh;
+        fill_req(&sh, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_SH, 50, 150, EFS_LOCK_PROC, 1, 1);
+        sh.order.seq = 3;
+        CHECK(efs_lock_grant(kv, &sh) == EFS_OK, "older SH over a later EX");
+    }
+    RELEASE(4);
+    CHECK(!can(kv, ino, g, EFS_LOCK_EX, 50, 150), "older downgrade keeps the later number");
+    RELEASE(0);
     /* another owner's records are never matched */
     fill_req(&a, ino, g, EFS_LOCK_FCNTL, EFS_LOCK_EX, 400, 410, EFS_LOCK_PROC, 2, 2);
     a.order.seq = 1;

@@ -329,6 +329,10 @@ extern __thread uint64_t efs_tls_chunk_gen;
 extern __thread uint64_t efs_tls_retire_mark;
 /* K204: the connection whose SETATTR this thread is serving (NULL otherwise). */
 extern __thread const struct efs_conn *efs_tls_req_conn;
+/* K211: what the APPEND request in service says of itself (protocol.h: remaining_ms, flags) and whether its connection
+ * declared a daemon. Zero outside that call; a forwarded request carries zeros on a server connection. */
+struct efs_append_hint { uint32_t remaining_ms, flags; int server; };
+extern __thread struct efs_append_hint efs_tls_append;
 uint64_t server_fragment_retire_mark(efs_export_id_t eid, efs_ino_t ino, uint32_t ci,
                                      uint32_t fi);
 

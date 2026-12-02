@@ -1,0 +1,92 @@
+--- a/src/client/write.c	2026-12-01 21:37:31
++++ b/src/client/write.c	2026-12-01 21:37:31
+@@ -2710,7 +2710,50 @@
+     h = (h ^ (h >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+     h = (h ^ (h >> 27)) * UINT64_C(0x94d049bb133111eb);
+     return (size_t)(h ^ (h >> 31));
++}
++
++#if EFS_FAULTS /* tests/faults/fullwait-client */
++/* K190 piece C: $EFS_FAULT_REPORT_HOLD holds "<ms> <n> [<slow>]": the first background whole-set REPORT with something to
++ * carry keeps its slot and snapshot for ms, then fails and re-marks everything; the first n REPORTs after it
++ * (background or synchronous) that have something to carry fail at once. It makes a REPORT hold the dirty files across the unmount's first REPORT.
++ * slow: every synchronous whole-set REPORT with records takes slow ms for each before it is sent, as on a slow store. */
++static int report_fault_hold(efs_ino_t only_ino, int sync, uint64_t files, unsigned *hold_ms, unsigned *slow_ms)
++{
++    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
++    static int read, held;
++    static unsigned ms, fail_sync, slow;
++    const char *path = getenv("EFS_FAULT_REPORT_HOLD");
++    int fail = 0;
++    unsigned hold = 0;
++    *hold_ms = *slow_ms = 0;
++    if (!path || only_ino || !files)
++        return 0;
++    pthread_mutex_lock(&mu);
++    if (!read) {
++        FILE *f = fopen(path, "r");
++        int got = f ? fscanf(f, "%u %u %u", &ms, &fail_sync, &slow) : 0;
++        read = 1;
++        if (got < 2)
++            ms = fail_sync = 0;
++        if (got < 3)
++            slow = 0;
++        if (f)
++            fclose(f);
++    }
++    if (!sync && ms && !held) {
++        held = 1;
++        hold = ms;
++        fail = 1;
++    } else if (held && fail_sync) {
++        fail_sync--;
++        fail = 1;
++    }
++    pthread_mutex_unlock(&mu);
++    *hold_ms = hold;
++    *slow_ms = sync ? slow : 0;
++    return fail;
+ }
++#endif
+ 
+ #if EFS_FAULTS /* tests/faults/fullwait-client */
+ /* K201: the record of the chunk whose index $EFS_FAULT_GIVE_UP holds is given up as report-stuck gives one up. The file
+@@ -3014,6 +3057,19 @@
+     pthread_mutex_unlock(&g_client.lock);
+ }
+ 
++#if EFS_FAULTS /* tests/faults/fullwait-client */
++/* The hold of report_fault_hold, with the table lock given up while it lasts. */
++static void report_fault_hold_wait(efs_ino_t ino, uint64_t ms, uint64_t files, const char *what)
++{
++    report_snapshot_unlock(ino);
++    if (ms) {
++        fprintf(stderr, "fault-report-%s ms=%llu files=%llu\n", what, (unsigned long long)ms, (unsigned long long)files);
++        usleep((useconds_t)(ms * 1000u));
++    }
++    report_snapshot_lock(ino);
++}
++#endif
++
+ /* K224: one table read inside a snapshot; only_ino 0 is the whole set, which does not hold idx_mu by itself. */
+ static int report_get_chunk(efs_ino_t only_ino, efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce)
+ {
+@@ -3271,7 +3327,17 @@
+         irecs = calloc(ds.ino_count + extra_cap, sizeof(*irecs) + sizeof(*icap));
+     if (irecs)
+         icap = (uint64_t *)(irecs + ds.ino_count + extra_cap);
+-    if ((ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
++    int fault_fail = 0; /* EFS_FAULTS: the hold below fails the REPORT through the allocation-failure exit */
++#if EFS_FAULTS
++    unsigned fault_hold_ms, fault_slow_ms;
++    if (report_fault_hold(only_ino, sync, ds.ino_count + ds.chunk_count, &fault_hold_ms, &fault_slow_ms)) {
++        fault_fail = 1;
++        report_fault_hold_wait(only_ino, fault_hold_ms, ds.ino_count, "hold");
++    } else if (fault_slow_ms) {
++        report_fault_hold_wait(only_ino, (uint64_t)fault_slow_ms * (ds.ino_count + ds.chunk_count), ds.ino_count, "slow");
++    }
++#endif
++    if (fault_fail || (ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
+         free(crecs);
+         free(cseq);
+         free(irecs);
