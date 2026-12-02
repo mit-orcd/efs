@@ -5,7 +5,7 @@ a refused copy is not answered with ENOMEM or EIO.
 Unit level, not a mounted run, on real threads. Real bufpool.c and progress.c; real unit table,
 efs_dcache_flush_ino, dcache_flush_ino_pass and dcache_steal_dirty (client/write.c); real
 fuse_unit_begin, fuse_append_prepared, append_publish_burst, append_reserve_offset,
-efs_fuse_sync_write_result, the fsync and close paths, ll_fallocate_run, efs_utimens_flush_dirty,
+the fsync and close paths, ll_fallocate_run, efs_utimens_flush_dirty,
 efs_fuse_truncate_ino and efs_fuse_truncate_run,
 efs_rc_to_errno, the append stripe, identity take and retry waits and the flush entry (efs_fuse); real
 identity admission (client/inode_rpc.c). The dirty copy is modelled by its one allocation; PUT, REPORT,
@@ -101,7 +101,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(f, 'append_publish_burst') + fn(f, 'append_reserve_offset') +
            fn(f, 'fuse_unit_begin') + fn(f, 'fuse_append_prepared') +
            fn(f, 'fuse_fsync_run', True) + fn(f, 'efs_fuse_fsync_ino') +
-           fn(f, 'efs_fuse_sync_write_result') + fn(f, 'efs_fuse_flush_ino') +
+           fn(f, 'efs_fuse_flush_ino') +
            fn(f, 'efs_rc_to_errno') + fn(f, 'efs_fuse_truncate_run') + fn(f, 'efs_fuse_truncate_ino') +
            fn(f, 'll_fallocate_run'))
 
@@ -339,8 +339,8 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
   if(rc==1)rc=0;
  }else if(!strcmp(path,"sync")||!strcmp(path,"dsync")){
   fi.flags=path[0]=='s'?O_SYNC:O_DSYNC;
-  rc=efs_fuse_sync_write_result(1,&fi);
-  if(rc==1)rc=0;
+  /* efs_fuse_sync_write_result returns the count whatever this returns (D53, test_write_budget.py); the sync itself: */
+  rc=fuse_fsync_run(0,path[0]=='d',&fi,"o_sync");
  }else if(!strcmp(path,"fsync"))rc=efs_fuse_fsync_ino(0,0,&fi);
  else if(!strcmp(path,"close"))rc=efs_fuse_flush_ino(0,&fi);
  else if(!strcmp(path,"truncate"))rc=efs_fuse_truncate_ino(ino,0,&fi);

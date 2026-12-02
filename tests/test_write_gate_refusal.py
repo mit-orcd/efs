@@ -28,14 +28,11 @@ pre=r'''
 struct fuse_bufvec {size_t size,cursor;struct {void *mem;} buf[1];};
 #define FUSE_BUFVEC_INIT(n) {.size=(n),.cursor=0,.buf={{NULL}}}
 #define FUSE_BUF_NO_SPLICE 0
-static int mode,allocs,frees,copies,stores,patches,wbs,unpins,unlocks;
+static int mode,allocs,frees,copies,stores,patches,wbs;
 static uint64_t clock_ms=1000,deadline=1001;
 static size_t accepted,logical_size;static unsigned published;
 static unsigned char payload[64],retained[64];
 static uint32_t fuse_chunk_size(void){return 16;}
-static void *append_mu(efs_ino_t i){assert(i==42);return NULL;}
-static void efs_buf_pressure_unlock(void *m){(void)m;unlocks++;}
-static void efs_client_stage_unpin(efs_ino_t i){assert(i==42);unpins++;}
 static void *efs_buf_alloc(size_t n){allocs++;return malloc(n);}
 static void efs_buf_free(void *p,size_t n){(void)n;frees++;free(p);}
 static char *bounce_alloc(size_t n,size_t *cap){allocs++;*cap=n;return malloc(n);}
@@ -84,27 +81,25 @@ static int dcache_try_patch_run(efs_ino_t ino,uint64_t pos,uint32_t len,const ui
     if(mode==12&&patches==3)return -1;
     accept(pos,src,len);return 0;
 }
-static int dcache_try_patch_sparse_run(efs_ino_t i,uint64_t p,uint32_t n,const uint8_t *b){return dcache_try_patch_run(i,p,n,b);}
 '''
 code=pre+client[client.index('#define PUB_SLOTS'):client.index('/* ---- end of the publication slots ---- */')]
-for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch','efs_dcache_try_patch_sparse'):
+for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch'):
     code+=fn(client,name)
 code+=fn(fuse,'efs_fuse_write_store')+fn(fuse,'efs_fuse_write_buf_store')
 code+=r'''
 int main(int argc,char **argv){
-    assert(argc==3);mode=atoi(argv[1]);int append=atoi(argv[2]);
+    assert(argc==2);mode=atoi(argv[1]);
     for(unsigned i=0;i<sizeof(payload);i++)payload[i]=(unsigned char)(i+1);
     size_t size=mode==5?10:mode==6?26:mode==8||mode==9||mode==12?37:32;
     off_t offset=mode==5?1:0;struct fuse_bufvec input=FUSE_BUFVEC_INIT(size);
     if(mode==10)clock_ms=deadline;
-    int rc=mode==10||mode==11?efs_fuse_write_store(NULL,(const char *)payload,size,offset,42,append):
-        efs_fuse_write_buf_store(&input,size,offset,42,append);
+    int rc=mode==10||mode==11?efs_fuse_write_store(NULL,(const char *)payload,size,offset,42):
+        efs_fuse_write_buf_store(&input,size,offset,42);
     int live=0;for(int i=0;i<PUB_SLOTS;i++)live+=pub_slots[i].used;
-    assert(live==0&&allocs==frees&&unpins==append&&unlocks==append);
-    int append_fallback=append&&(mode==5||mode==6||mode==10);
-    assert(wbs==(mode==12||append_fallback));
+    assert(live==0&&allocs==frees);
+    assert(wbs==(mode==12));
     if(mode==0||mode==9||mode==11)assert(rc==(int)size&&accepted==size);
-    if(mode==1||mode==5||mode==7||mode==10){assert(rc==(append?-EIO:-EAGAIN)&&accepted==0&&patches==0);}
+    if(mode==1||mode==5||mode==7||mode==10){assert(rc==-EAGAIN&&accepted==0&&patches==0);}
     if(mode==2||mode==6||mode==8){assert(rc==16&&accepted==16&&copies==2);}
     if(mode==3)assert(rc==-EIO&&accepted==0&&stores==1&&patches==1&&clock_ms<deadline);
     if(mode==4)assert(rc==-EIO&&accepted==0&&stores==0&&patches==0&&clock_ms==deadline);
@@ -113,7 +108,7 @@ int main(int argc,char **argv){
     assert(memcmp(retained+offset,payload,accepted)==0);
     for(size_t i=(size_t)offset+accepted;i<sizeof(retained);i++)assert(retained[i]==0);
     if(rc>0)assert((size_t)rc==accepted);
-    printf("mode=%d append=%d rc=%d accepted=%zu copies=%d allocs=%d frees=%d stores=%d patches=%d wbs=%d unpins=%d unlocks=%d EOF=%zu\n",mode,append,rc,accepted,copies,allocs,frees,stores,patches,wbs,unpins,unlocks,logical_size);
+    printf("mode=%d rc=%d accepted=%zu copies=%d allocs=%d frees=%d stores=%d patches=%d wbs=%d EOF=%zu\n",mode,rc,accepted,copies,allocs,frees,stores,patches,wbs,logical_size);
     return 0;
 }
 '''
@@ -123,15 +118,11 @@ with tempfile.TemporaryDirectory(prefix='efs-write-gate-') as tmp:
     cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),
         '-I'+str(root/'src/client'),'-DEFS_WAIT_HOOKS']+cflags()+[str(p),str(root/'src/client/progress.c'),'-o',str(binary)]
     p.write_text(code);subprocess.run(cc,check=True)
-    parity=os.environ.get('EFS_GATE_APPEND_ONLY')=='1'
     for mode in range(13):
-        for append in ((1,) if parity else (0,1)):
-            result=subprocess.run(wrap()+[str(binary),str(mode),str(append)],check=True,capture_output=True,text=True,timeout=timeout(5))
-            if parity:print(result.stdout,end='')
-    if parity:raise SystemExit(0)
+        subprocess.run(wrap()+[str(binary),str(mode)],check=True,capture_output=True,text=True,timeout=timeout(5))
     # Restore the lossy wrappers: the exact no-acceptance oracle must reject it.
     old=code.replace('if (slot < 0)\n        return slot;','if (slot < 0)\n        return -1;')
     assert old!=code;p.write_text(old);subprocess.run(cc,check=True)
-    failed=subprocess.run(wrap()+[str(binary),'1','0'],capture_output=True,text=True,timeout=timeout(5))
-    assert failed.returncode!=0 and 'rc==(append?-EIO:-EAGAIN)' in failed.stderr,failed.stderr
-print('write gate refusal: 26 production-path controls, exact prefixes/bytes/EOF, real errors, nonappend fix/append baseline parity; lossy-wrapper negative control rejected PASS')
+    failed=subprocess.run(wrap()+[str(binary),'1'],capture_output=True,text=True,timeout=timeout(5))
+    assert failed.returncode!=0 and 'rc==-EAGAIN' in failed.stderr,failed.stderr
+print('write gate refusal: 13 production-path controls, exact prefixes/bytes/EOF, real errors; lossy-wrapper negative control rejected PASS')

@@ -99,7 +99,8 @@ int main(void) {
  fi.flags=O_SYNC|O_APPEND;
  assert(efs_fuse_write_buf(0,NULL,0,&fi)==4096 && sync_calls==2 && !sync_data && !deadline);
  sync_result=-EIO;
- assert(efs_fuse_write(0,NULL,4096,0,&fi)==-EIO && sync_calls==3 && !deadline);
+  /* D53: the bytes are stored whatever the sync did: the count, never an error behind stored bytes */
+ assert(efs_fuse_write(0,NULL,4096,0,&fi)==4096 && sync_calls==3 && !deadline);
  sync_result=0;write_result=-ENOSPC;
  assert(efs_fuse_write_buf(0,NULL,0,&fi)==-ENOSPC && sync_calls==3);
  write_result=0;
@@ -333,7 +334,7 @@ int main(void) {
  /* fsync(): one record for the flush and the proof. */
  reset(KILL_PENDING);assert(!call(2,&fi)&&phases==1&&rec_seen[0]&&rec_seen[0]==rec_seen[1]);
  /* O_SYNC write(): data accepted, the kill arrives in its fsync, which fails. */
- reset(KILL_PENDING);result=4096;sync_result=-EIO;sync_arrive=1;assert(call(0,&sync)==-EINTR&&sync_saw&&req.sets==1&&req.clears==1);
+ reset(KILL_PENDING);result=4096;sync_result=-EIO;sync_arrive=1;assert(call(0,&sync)==4096&&sync_saw&&req.sets==1&&req.clears==1);
 #ifdef HAVE_PARSER
  /* The mask is hexadecimal and SIGKILL is its ninth bit; a long line before it does not hide it. */
  static char longer[2000]="Groups:\t";for(int i=0;i<150;i++)strcat(longer,"65534 ");strcat(longer,"\nSigPnd:\tfffffffffffffeff\n");
