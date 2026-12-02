@@ -38,6 +38,7 @@ static int rpc_send_recv_shard(uint32_t shard,uint8_t type,const void *data,uint
 }
 static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *data,uint32_t length,uint8_t reply_type,void *out,uint32_t outlen)
 {assert(ino==4097);return rpc_send_recv_shard(1,type,data,length,reply_type,out,outlen,0,NULL);}
+#define plock_release_fault(op) 0
 '''+fn('rpc_send_recv_admitted')+fn('efs_client_rpc_hold')+fn('efs_client_rpc_flock_range')+fn('efs_client_rpc_flock_ordered')+r'''
 int main(void) {
  /* K5: every HOLD and every grant/release names the mount session and is
