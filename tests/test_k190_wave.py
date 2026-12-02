@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""K190 C step 2: files of one REPORT share their PREPARE, DECIDE and RESOLVE round trips (a wave), and a failed shared
+step leaves no file half decided.
+
+48 files, each one write() of three chunks (one publication unit each), stay open on a mount that gets SIGTERM: the
+unmount drain publishes the whole set in one REPORT. Fault build (tests/faults/efsd, EFS_FAULT_PUB_WAVE_FILE). Modes:
+  none     no fault: the wave ran (a `K190 wave sets=` line with fast=1), no wave fell back.
+  prepare  the wave's PREPAREs applied and their answer is BUSY: the wave falls back, each set is decided on its own.
+  decide   the DECIDE entries applied (COMMIT stands) and their answer is BUSY: each set is decided again alone
+           (decide-once) and resolved.
+  resolve  the RESOLVEs applied and their answer is BUSY: the finisher re-drives; the REPORT is answered BUSY and the
+           mount sends it again.
+  park     the wave waits between its PREPAREs and DECIDEs while the leaders of both groups move to another member.
+Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
+replicas identical, the hook fired once (not in none). Skipped (NOTRUN) without FUSE.
+"""
+import os, re, shutil, signal, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, assert_replicas_identical, fuse_ok,  # noqa: E402
+                         kv_digest, payload, place_leaders)
+
+for b in (EFSD, MGMT):
+    if not b.exists():
+        sys.exit(f'{b} missing: run make first')
+if not fuse_ok():
+    print('K190 wave: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
+    sys.exit(0)
+mode = sys.argv[1] if len(sys.argv) > 1 else 'none'
+assert mode in ('none', 'prepare', 'decide', 'resolve', 'park'), mode
+FILES, CHUNK = 48, 128 * 1024
+work = Path(tempfile.mkdtemp(prefix='efs-wave-', dir=os.environ.get('TMPDIR')))
+hook = work / 'wave-hook'
+env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
+env['EFS_FAULT_PUB_WAVE_FILE'] = str(hook)
+t0 = time.time()
+c = Cluster(work, 'c', [1, 2, 3], env)
+fds = []
+try:
+    c.start(1)
+    c.start(2, join=1)
+    c.start(3, join=1)
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: formed: 3 members')
+    c.wait_members([1, 2, 3], 3)
+    place_leaders(c, 1)
+    budget = {k: str(1 << 30) for k in ('EFS_DCACHE_BYTES', 'EFS_DCACHE_HARD_BYTES', 'EFS_DCACHE_DRAIN_BYTES')}
+    w = Mount(c, 1, 'w', env=dict(c.env, **budget))  # the files stay cached: no background REPORT takes them
+    r = Mount(c, 2, 'r')
+    names = [f'f{k:03d}' for k in range(FILES)]
+    for n in names:
+        fds.append(os.open(w.path / n, os.O_RDWR | os.O_CREAT, 0o644))
+    for n, fd in zip(names, fds):
+        os.write(fd, payload(n, 3 * CHUNK))
+    if mode != 'none':
+        hook.write_text(mode + '\n')
+    # The unmount drain is the whole-set REPORT: SIGTERM with every file open.
+    w.p.send_signal(signal.SIGTERM)
+    if mode == 'park':
+        ready = Path(str(hook) + '.ready')
+        end = time.time() + 30 * SLOW
+        while not ready.exists() and time.time() < end:
+            time.sleep(0.05)
+        assert ready.exists(), 'the wave never parked'
+        place_leaders(c, 3)
+        hook.unlink()
+    w.p.wait(timeout=90 * SLOW)
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    fds.clear()
+    w.close()
+    logs = ''.join(c.log(i) for i in (1, 2, 3))
+    waves = re.findall(r'K190 wave sets=(\d+) cmds=(\d+) fast=(\d) rc=(-?\d+)', logs)
+    fired = len(re.findall(r'K190 wave fault: ', logs))
+    if mode == 'none':
+        assert waves and all(f == '1' for _, _, f, _ in waves) and not fired, (waves, fired)
+    else:
+        assert waves and fired == 1, (waves, fired)
+    if mode == 'prepare':
+        assert any(f == '0' for _, _, f, _ in waves), waves
+    bad = []
+    for n in names:
+        got = (r.path / n).read_bytes()
+        if got != payload(n, 3 * CHUNK):
+            bad.append((n, len(got)))
+    assert not bad, f'files not whole: {bad[:5]}'
+    end = time.time() + 20 * SLOW
+    while True:
+        left = {(i, g): {k: v[0] for k, v in kv_digest(c, i, g)['kinds'].items() if k in (8, 52) and v[0]}
+                for i in (1, 2, 3) for g in (0, 2)}
+        left = {k: v for k, v in left.items() if v}
+        if not left or time.time() > end:
+            break
+        time.sleep(0.5)
+    assert not left, f'intents or stages left: {left}'
+    assert_replicas_identical(c)
+    print(f'K190 wave {mode}: {len(waves)} waves {waves[:3]}, hook fired {fired}, {FILES} files whole, nothing left PASS '
+          f'({time.time() - t0:.1f} s)')
+finally:
+    for fd in fds:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    c.stop_all()
+    if sys.exc_info()[0] is not None:
+        print('kept', work)
+    else:
+        shutil.rmtree(work, ignore_errors=True)

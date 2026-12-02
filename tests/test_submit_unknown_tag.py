@@ -213,6 +213,16 @@ int main(void){
     rb[36]=28;assert(host_tag_refused(0,rb,rn-1));
     rb[36]=30;assert(host_tag_refused(0,rb,rn+1));rb[36]=29;
     assert(!host_tag_refused(0,rb,rn));
+    /* K190: DECIDEs (23 bytes with one participant) pass as a batch; a DECIDE among RESOLVEs, a short one and an
+     * out-of-range coordinator shard are refused. */
+    uint8_t db[4+2*(2+27)]={EFS_MD_CMD_TXN_BATCH,EFS_MD_CMD_DECIDE,0,2};
+    for(unsigned i=0;i<2;i++){uint8_t *c=db+4+i*29;c[0]=0;c[1]=27;c[2]=EFS_MD_CMD_DECIDE;c[2+20]=(uint8_t)i;c[2+21]=EFS_TXN_COMMIT;c[2+22]=1;}
+    assert(!host_tag_refused(0,db,sizeof db) && !host_tag_refused(2,db,sizeof db));
+    db[4+29+2]=EFS_MD_CMD_RESOLVE;assert(host_tag_refused(0,db,sizeof db));db[4+29+2]=EFS_MD_CMD_DECIDE;
+    db[4+1]=22;assert(host_tag_refused(0,db,sizeof db-5));db[4+1]=27;
+    db[4+2+17]=0xff;assert(host_tag_refused(0,db,sizeof db));db[4+2+17]=0;
+    assert(!host_tag_refused(0,db,sizeof db));
+
     /* K205: a PREPARE the apply cannot decode would halt the group too: refused alike, nothing appended. Every known
      * kind in a well-formed frame passes (the frame names an allocator row and carries no payload, so kind 12 too). */
     uint64_t last=last_index(st),none=91;

@@ -3648,6 +3648,8 @@ static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
 {
     if (cmd[0] == EFS_MD_CMD_RESOLVE)
         return clen >= 22 ? rd32be(cmd + 17) : UINT32_MAX;
+    if (cmd[0] == EFS_MD_CMD_DECIDE) /* the coordinator's shard; the apply checks the rest of the layout */
+        return clen >= 23 ? rd32be(cmd + 17) : UINT32_MAX;
     if (cmd[0] == EFS_MD_CMD_DROP)
         return clen >= 21 ? rd32be(cmd + 17) : UINT32_MAX;
     if (cmd[0] == EFS_MD_CMD_TXN_RETIRE) /* the apply halts on any other length */
@@ -3671,7 +3673,7 @@ static uint32_t txn_batch_shard(const uint8_t *cmd, uint32_t clen)
  * the remaining commands, as consecutive entries would not. */
 /* The TXN_BATCH frame check, shared by the apply and the W140 proposal gate
  * (host_tag_refused): EFS_ERR_UNSUPPORTED for a frame the apply halts on
- * (an inner tag other than PREPARE/RESOLVE/DROP/TXN_RETIRE, a PREPARE that
+ * (an inner tag other than PREPARE/DECIDE/RESOLVE/DROP/TXN_RETIRE, a PREPARE that
  * efs_txn_prepare_decode refuses, a bad count, length or shard), else EFS_OK with *foreign set when a command names another group's shard. */
 static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t group,
                                  int *foreign)
@@ -3683,7 +3685,7 @@ static int txn_batch_frame_check(const uint8_t *cmd, uint32_t clen, uint8_t grou
     if (clen < 4)
         return EFS_ERR_UNSUPPORTED;
     n = ((uint32_t)cmd[2] << 8) | cmd[3];
-    if ((cmd[1] != EFS_MD_CMD_PREPARE && cmd[1] != EFS_MD_CMD_RESOLVE &&
+    if ((cmd[1] != EFS_MD_CMD_PREPARE && cmd[1] != EFS_MD_CMD_RESOLVE && cmd[1] != EFS_MD_CMD_DECIDE &&
          cmd[1] != EFS_MD_CMD_DROP && cmd[1] != EFS_MD_CMD_TXN_RETIRE) ||
         n < 2 || n > EFS_MD_TXN_BATCH_MAX)
         return EFS_ERR_UNSUPPORTED;
@@ -5629,8 +5631,8 @@ static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen)
         return n >= 2 && at == clen;
     }
     if (cmd[0] == EFS_MD_CMD_TXN_BATCH)
-        return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DROP ||
-                            cmd[1] == EFS_MD_CMD_TXN_RETIRE);
+        return clen > 1 && (cmd[1] == EFS_MD_CMD_RESOLVE || cmd[1] == EFS_MD_CMD_DECIDE ||
+                            cmd[1] == EFS_MD_CMD_DROP || cmd[1] == EFS_MD_CMD_TXN_RETIRE);
     if (cmd[0] == EFS_MD_CMD_SESSION)
         return clen > 1 && cmd[1] == HOST_SESS_GET;
     if (cmd[0] == EFS_MD_REQ_EXPIRY_SWITCH)
@@ -6078,7 +6080,7 @@ static int host_mark_durable_covered(struct efs_raft_host *h, uint8_t group,
  * meets the same gate on the leader. A PREPARE whose bytes the apply cannot
  * decode (efs_txn_prepare_decode) is refused alike. A TXN_BATCH carries the tags of its
  * commands inside the frame: one the apply would halt on (inner tag other
- * than PREPARE/RESOLVE/DROP/TXN_RETIRE, malformed frame) is refused the same way; a foreign
+ * than PREPARE/DECIDE/RESOLVE/DROP/TXN_RETIRE, malformed frame) is refused the same way; a foreign
  * shard is a verdict at apply, not a halt, and passes. Logged at most once
  * per second, with the number of refusals suppressed since the previous
  * line. */
@@ -28726,34 +28728,43 @@ static int host_pub_unit_abort(struct efs_raft_host *h, const struct efs_txid *t
  * EFS_MD_TXN_BATCH_MAX-command entries, per group, plus a cap split. */
 #define HOST_PUB_SET_REFS 16
 
-/* nunits units from u on (host_pub_set_len) as one transaction. again (K211): the caller may be answered
- * EFS_ERR_REPORT_ABORTED, in place of BUSY for a refused PREPARE or of STALE for a DECIDE that finds ABORT, when the
- * ABORT is recorded; nothing of this transaction applied or will. */
-static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_unit *u,
-                                uint32_t nunits, const struct efs_opid *session,
-                                const struct efs_report_pubid *pubid, int again, int *hint)
-{
+/* One set staged (K32, K190 C step 2): its transaction id and participants, and one PREPARE per stage plus the pin
+ * added to `batch`, which the caller flushes. began: t and parts are valid, so a failure from here on is the
+ * caller's to abort; hooked: a test hook answered, nothing is left to do. A deleted inode is OK with began 0. */
+struct host_pub_staged {
     struct efs_txid t;
     struct efs_txn_parts parts;
+    uint32_t ish, stages;
+    uint64_t generation;
+    int began, hooked;
+};
+
+static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_unit *u, uint32_t nunits,
+                               const struct efs_opid *session, const struct efs_report_pubid *pubid,
+                               struct host_txn_batch *batch, int *hint, struct host_pub_staged *s)
+{
     struct efs_meta_row row;
-    struct host_idx_ref refs[HOST_PUB_SET_REFS];
-    int rcs[HOST_PUB_SET_REFS];
-    struct host_txn_batch batch;
     uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN], cmd[EFS_TXN_PREPARE_MAX];
-    uint32_t klen = 0, ish = efs_kv_inode_shard(u->ino), i, m, clen = 0, stages = 0;
+    uint32_t klen = 0, i, m, clen = 0, stages = 0, ish = efs_kv_inode_shard(u->ino);
     const struct host_pub_unit *x;
     uint64_t epoch = 0, claim = 0;
-    int rc, k = 0, verdict = EFS_OK;
+    struct efs_txid *t = &s->t;
+    struct efs_txn_parts *parts = &s->parts;
+    int rc;
 
+    memset(s, 0, sizeof(*s));
     rc = efs_meta_apply_get_inode(h->kv, u->ino, &row);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK; /* deleted: stale publication, harmless (P3) */
     if (rc != EFS_OK)
         return rc;
-    rc = host_pub_unit_txn(u, nunits, session, pubid, &t, &parts);
+    rc = host_pub_unit_txn(u, nunits, session, pubid, t, parts);
     if (rc != EFS_OK)
         return rc;
-    host_staged_slot(&t)->records = 0; /* K199: a resend repeats the txid and counts from zero */
+    s->began = 1;
+    s->ish = ish;
+    s->generation = row.generation;
+    host_staged_slot(t)->records = 0; /* K199: a resend repeats the txid and counts from zero */
 #if EFS_FAULTS
     /* Test hook (K43 gate): while the marker file exists, the next unit on
      * this host aborts its transaction and is refused NOT_PRIMARY before
@@ -28768,15 +28779,15 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
             unlink(np);
             /* sync: test-only fault or debug hook */
             fprintf(stderr, "raft-host: K43 fault: unit refused NOT_PRIMARY before staging\n");
-            host_fin_add(h, &t, &parts, efs_txn_coordinator(&t, &parts),
+            host_fin_add(h, t, parts, efs_txn_coordinator(t, parts),
                          HOST_FIN_ABORT);
+            s->hooked = 1;
             return EFS_ERR_NOT_PRIMARY;
         }
     }
 #endif
     /* K32: one TXN_BATCH entry per group (split at EFS_MD_TXN_BATCH_MAX),
      * proposed as each fills and at the end; every verdict is waited below. */
-    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &k, HOST_PUB_SET_REFS);
     for (x = u, m = 0; x && m < nunits && rc == EFS_OK; x = x->next, m++)
         for (i = 0; i < x->n && rc == EFS_OK; i++) {
             struct efs_meta_pub p;
@@ -28805,21 +28816,72 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
             if (rc == EFS_OK)
                 rc = efs_kv_key_chunk(lsh, p.ino, p.inode_gen, lane, p.chunk_index, key, &klen);
             if (rc == EFS_OK)
-                rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen,
+                rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, t, parts, key, klen,
                                         pay, sizeof(pay));
             if (rc == EFS_OK)
-                rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(lsh), cmd, clen, hint);
+                rc = host_txn_batch_add(h, batch, efs_raft_shard_group(lsh), cmd, clen, hint);
         }
     if (rc == EFS_OK) {
         uint8_t pin[EFS_PUB_PIN_LEN];
         efs_meta_pub_pin_encode(row.generation, epoch, claim, pin);
         rc = efs_kv_key_inode(ish, u->ino, key, &klen);
         if (rc == EFS_OK)
-            rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, &t, &parts, key, klen,
+            rc = host_prep_raw_pack(cmd, &clen, EFS_TXN_PUBLISH, t, parts, key, klen,
                                     pin, sizeof(pin));
         if (rc == EFS_OK)
-            rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(ish), cmd, clen, hint);
+            rc = host_txn_batch_add(h, batch, efs_raft_shard_group(ish), cmd, clen, hint);
     }
+    s->stages = stages;
+    return rc;
+}
+
+/* The set's DECIDE and RESOLVE (host_txn_commit) answered rc, not OK. Anything but PROTO or STALE is returned as it is.
+ * Those two mean an ABORT was decided first. */
+static int host_pub_set_settled(struct efs_raft_host *h, const struct efs_txid *t, const struct efs_txn_parts *parts,
+                                uint32_t ish, int rc, int again, int *hint)
+{
+    if (rc != EFS_ERR_PROTO && rc != EFS_ERR_STALE)
+        return rc;
+    /* Decided ABORT before this attempt (recovery of an earlier attempt
+     * of this publication id) or unknown: settle what this attempt
+     * re-staged, and let the client rebuild a new publication. */
+    /* K189: a new id only for an ABORT read behind a ReadIndex (the one wait this adds; no lock or log hold is
+     * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice.
+     * `== EFS_OK` is redundant, a failed read leaving aborted 0; it states the rule here. */
+    int aborted = 0, hh = -1; /* the ReadIndex's hint; the answers below carry none */
+    again = again && rc == EFS_ERR_PROTO &&
+            host_commit_aborted(h, t, ish, &hh, &aborted) == EFS_OK && aborted == 1;
+    __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
+    (void)host_pub_unit_abort(h, t, parts, ish, hint);
+    return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;
+}
+
+/* nunits units from u on (host_pub_set_len) as one transaction. again (K211): the caller may be answered
+ * EFS_ERR_REPORT_ABORTED, in place of BUSY for a refused PREPARE or of STALE for a DECIDE that finds ABORT, when the
+ * ABORT is recorded; nothing of this transaction applied or will. */
+static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_unit *u,
+                                uint32_t nunits, const struct efs_opid *session,
+                                const struct efs_report_pubid *pubid, int again, int *hint)
+{
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+    struct host_idx_ref refs[HOST_PUB_SET_REFS];
+    int rcs[HOST_PUB_SET_REFS];
+    struct host_txn_batch batch;
+    struct host_pub_staged s;
+    uint32_t ish, stages;
+    int rc, k = 0, verdict = EFS_OK;
+
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &k, HOST_PUB_SET_REFS);
+    rc = host_pub_unit_stage(h, u, nunits, session, pubid, &batch, hint, &s);
+    if (!s.began || s.hooked) {
+        host_txn_batch_drop(&batch);
+        return rc;
+    }
+    t = s.t;
+    parts = s.parts;
+    ish = s.ish;
+    stages = s.stages;
     if (rc == EFS_OK)
         rc = host_txn_batch_flush(h, &batch, hint);
     host_txn_batch_drop(&batch);
@@ -28853,10 +28915,12 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
         const char *redo = getenv("EFS_FAULT_PUB_REPREPARE_FILE");
         if (rc == EFS_OK && u->n && redo && unlink(redo) == 0) {
             struct efs_meta_pub p;
+            uint8_t key[EFS_KV_KEY_MAX], pay[EFS_PUB_STAGE_PREPARE_LEN], cmd[EFS_TXN_PREPARE_MAX];
+            uint32_t klen = 0, clen = 0;
 
             unpack_publication(u->cmd[0], &p, 0, 0, u->group[0]);
             unpack_report_ticket(u->cmd[0], session, &p);
-            p.inode_gen = row.generation;
+            p.inode_gen = s.generation;
             if (!p.lane_local)
                 p.mtime_gen = 0;
             uint8_t lane = (uint8_t)(p.chunk_index % EFS_META_LANES);
@@ -28874,20 +28938,7 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
                     (unsigned long long)p.ino, (unsigned)p.chunk_index, frc);
         }
 #endif
-        if (rc != EFS_ERR_PROTO && rc != EFS_ERR_STALE)
-            return rc;
-        /* Decided ABORT before this attempt (recovery of an earlier attempt
-         * of this publication id) or unknown: settle what this attempt
-         * re-staged, and let the client rebuild a new publication. */
-        /* K189: a new id only for an ABORT read behind a ReadIndex (the one wait this adds; no lock or log hold is
-         * held here). A failed read or a reclaimed record is unknown and a new id could publish the bytes twice.
-         * `== EFS_OK` is redundant, a failed read leaving aborted 0; it states the rule here. */
-        int aborted = 0, hh = -1; /* the ReadIndex's hint; the answers below carry none */
-        again = again && rc == EFS_ERR_PROTO &&
-                host_commit_aborted(h, &t, ish, &hh, &aborted) == EFS_OK && aborted == 1;
-        __atomic_fetch_add(&h->obs_pub_unit_aborts, 1, __ATOMIC_RELAXED);
-        (void)host_pub_unit_abort(h, &t, &parts, ish, hint);
-        return again ? EFS_ERR_REPORT_ABORTED : EFS_ERR_STALE;
+        return host_pub_set_settled(h, &t, &parts, ish, rc, again, hint);
     }
 #if EFS_FAULTS
     host_pub_unit_active = 0;
@@ -28915,6 +28966,194 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     return rc != EFS_OK ? rc : verdict;
 }
 
+/* K190 C step 2: sets of different files share their PREPARE, DECIDE and RESOLVE round trips. A wave takes up to
+ * HOST_PUB_WAVE_SETS sets of distinct files (HOST_PUB_WAVE_CMDS commands) and proposes every set's PREPAREs as TXN_BATCH
+ * entries per group at once, waits, proposes the DECIDEs of all the sets as one entry per coordinator group, waits,
+ * proposes their RESOLVEs the same way, waits. One set's refusal cannot be told from another's in a shared answer, so
+ * any answer that is not OK sends every set of the wave down the one-set path (host_pub_unit_commit), which repeats the
+ * same PREPAREs and DECIDE safely (the same ids) and decides each set on its own, as before. A wave whose first
+ * set fails there ends the REPORT, and the sets after it that the wave prepared are handed to the finisher as ABORTs
+ * (host_pub_units_publish), so none stays half decided. Files with an append reservation or a bar stay one set at a
+ * time (the turn of K211 is one per thread). */
+#define HOST_PUB_WAVE_SETS 48u
+#define HOST_PUB_WAVE_CMDS (8u * EFS_MD_TXN_BATCH_MAX)
+#define HOST_PUB_WAVE_REFS 40
+struct host_pub_wave_set {
+    struct host_pub_unit *u;
+    uint32_t nunits;
+    struct host_pub_staged s;
+};
+
+#if EFS_FAULTS
+/* Test hook (tests/test_k190_wave.py): EFS_FAULT_PUB_WAVE_FILE names a file holding "prepare", "decide" or "resolve";
+ * the next wave's answer for that step is BUSY after the step applied, once (the file is removed). "park": the next
+ * wave waits between its PREPAREs and its DECIDEs until the file is removed. */
+static int host_wave_fault(const char *step)
+{
+    const char *path = getenv("EFS_FAULT_PUB_WAVE_FILE");
+    char word[16] = "";
+    FILE *f = path ? fopen(path, "r") : NULL; /* sync: test-only fault or debug hook */
+
+    if (!f)
+        return 0;
+    if (fscanf(f, "%15s", word) != 1)
+        word[0] = 0;
+    fclose(f);
+    if (!strcmp(word, "park") && !strcmp(step, "prepare")) {
+        /* The PREPAREs applied and nothing is decided: wait here, at most 15 s, until the file is removed, so a test
+         * can move a group's leader between the two steps. <file>.ready says it is parked. */
+        char ready[4096];
+        int fd;
+
+        if (snprintf(ready, sizeof(ready), "%s.ready", path) >= (int)sizeof(ready) ||
+            (fd = open(ready, O_WRONLY | O_CREAT | O_TRUNC, 0600)) < 0)
+            return 0;
+        close(fd);
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: K190 wave fault: parked between PREPARE and DECIDE\n");
+        for (int i = 0; i < 15000 && access(path, F_OK) == 0; i++)
+            usleep(1000); /* sync: test-only fault or debug hook */
+        unlink(ready);
+        return 0;
+    }
+    if (strcmp(word, step) || unlink(path) != 0)
+        return 0;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "raft-host: K190 wave fault: %s answered BUSY after it applied\n", step);
+    return 1;
+}
+
+/* The one-set fault hooks of host_pub_unit_commit act on a set alone: while one is armed, no wave. */
+static int host_wave_hooks_armed(void)
+{
+    static const char *const names[] = {"EFS_FAULT_PUB_UNIT_NP_FILE", "EFS_FAULT_PUB_BARRIER",
+                                        "EFS_FAULT_PUB_APPLY_RACE_FILE", "EFS_FAULT_PUB_REPREPARE_FILE"};
+
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (getenv(names[i]))
+            return 1;
+    return 0;
+}
+#endif
+
+/* A set may join a wave: its file has no append state (no reservation, no bar). */
+static int host_pub_wave_joins(struct efs_raft_host *h, const struct host_pub_unit *u)
+{
+    uint64_t wm = 0;
+    uint32_t open = 0;
+
+    int rc = efs_meta_apply_append_state(h->kv, u->ino, &wm, NULL, &open);
+
+    return rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && !wm); /* NOT_FOUND: the file was never appended to */
+}
+
+/* Sets w[0..n) in one wave. EFS_OK with *fast = 1: every set is committed and resolved. EFS_OK with *fast = 0: nothing
+ * is decided; the caller publishes the sets one by one, and the PREPAREs staged here are theirs to repeat or abort
+ * (*prepared: they may have applied). Else the error of a shared step after the COMMITs were decided: the sets are
+ * left to the finisher as the one-set path leaves them, and the REPORT ends. */
+static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, uint32_t n,
+                         const struct efs_opid *session, const struct efs_report_pubid *pubid,
+                         int *fast, int *prepared, int *hint)
+{
+    struct host_idx_ref refs[HOST_PUB_WAVE_REFS];
+    int rcs[HOST_PUB_WAVE_REFS];
+    struct host_txn_batch batch;
+    uint8_t cmd[HOST_DECIDE_MAX];
+    uint32_t i, j;
+    int k = 0, rc = EFS_OK, ok = 1;
+
+    *fast = 0;
+    *prepared = 0;
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &k, HOST_PUB_WAVE_REFS);
+    for (i = 0; i < n && ok; i++) {
+        rc = host_pub_unit_stage(h, w[i].u, w[i].nunits, session, pubid, &batch, hint, &w[i].s);
+        ok = rc == EFS_OK && w[i].s.began && !w[i].s.hooked;
+    }
+    if (ok)
+        rc = host_txn_batch_flush(h, &batch, hint);
+    host_txn_batch_drop(&batch);
+    *prepared = batch.submitted;
+    if (!ok || rc != EFS_OK)
+        return EFS_OK;
+    if (host_wait_refs_each(h, refs, k, rcs, hint) != EFS_OK)
+        return EFS_OK;
+    for (j = 0; j < (uint32_t)k; j++)
+        if (rcs[j] != EFS_OK)
+            return EFS_OK;
+#if EFS_FAULTS
+    if (host_wave_fault("prepare"))
+        return EFS_OK;
+#endif
+    /* DECIDE: one entry per coordinator group. */
+    k = 0;
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &k, HOST_PUB_WAVE_REFS);
+    for (i = 0; i < n && rc == EFS_OK; i++) {
+        uint32_t len = pack_decide(cmd, &w[i].s.t, w[i].s.ish, EFS_TXN_COMMIT, &w[i].s.parts);
+
+        rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(w[i].s.ish), cmd, len, hint);
+    }
+    if (rc == EFS_OK)
+        rc = host_txn_batch_flush(h, &batch, hint);
+    host_txn_batch_drop(&batch);
+    int decided = rc == EFS_OK && host_wait_refs_each(h, refs, k, rcs, hint) == EFS_OK;
+    for (j = 0; decided && j < (uint32_t)k; j++)
+        decided = rcs[j] == EFS_OK;
+#if EFS_FAULTS
+    if (decided && host_wave_fault("decide"))
+        decided = 0;
+#endif
+    if (!decided) {
+        /* Which DECIDE failed is not known, and a COMMIT may well stand: each set is decided on its own (decide-once,
+         * the same id), which also resolves it. The first failure ends the wave. */
+        for (i = 0; i < n; i++) {
+            rc = host_txn_commit(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, hint);
+            if (rc == EFS_OK) {
+                __atomic_fetch_add(&h->obs_pub_units, w[i].nunits, __ATOMIC_RELAXED);
+                __atomic_fetch_add(&h->obs_pub_sets, 1, __ATOMIC_RELAXED);
+                continue;
+            }
+            for (j = i + 1; j < n; j++) /* never decided: the finisher aborts them */
+                host_fin_add(h, &w[j].s.t, &w[j].s.parts, w[j].s.ish, HOST_FIN_ABORT);
+            return host_pub_set_settled(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, rc, 0, hint);
+        }
+        *fast = 1;
+        return EFS_OK;
+    }
+    /* RESOLVE: every participant of every set, one entry per group, one wait; the sets share the cohort's fsync. */
+    struct host_command_cohort cohort;
+    struct host_idx_ref rrefs[4 * HOST_PUB_WAVE_REFS];
+    int nr = 0;
+
+    host_command_cohort_begin(&cohort, h);
+    host_txn_batch_init(&batch, EFS_TXN_PREPARE_MAX, 1, rrefs, &nr, (int)(sizeof(rrefs) / sizeof(rrefs[0])));
+    for (i = 0; i < n && rc == EFS_OK; i++)
+        for (j = 0; j < w[i].s.parts.n && rc == EFS_OK; j++) {
+            pack_resolve(cmd, &w[i].s.t, w[i].s.parts.shard[j], EFS_TXN_COMMIT);
+            rc = host_txn_batch_add(h, &batch, efs_raft_shard_group(w[i].s.parts.shard[j]), cmd, 22, hint);
+        }
+    if (rc == EFS_OK)
+        rc = host_txn_batch_flush(h, &batch, hint);
+    host_txn_batch_drop(&batch);
+    rc = host_command_cohort_end(&cohort, rc, hint);
+    if (rc == EFS_OK)
+        rc = host_wait_refs(h, rrefs, nr, hint);
+#if EFS_FAULTS
+    if (rc == EFS_OK && host_wave_fault("resolve"))
+        rc = EFS_ERR_BUSY;
+#endif
+    /* Every RESOLVE verdict OK: the decisions are retirable, off the client's path (the finisher). Else it re-drives. */
+    for (i = 0; i < n; i++) {
+        host_fin_add(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, rc == EFS_OK);
+        if (rc == EFS_OK) {
+            __atomic_fetch_add(&h->obs_pub_units, w[i].nunits, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&h->obs_pub_sets, 1, __ATOMIC_RELAXED);
+        }
+    }
+    if (rc == EFS_OK)
+        *fast = 1;
+    return rc;
+}
+
 /* The REPORT's W77 units in order, set by set (K32): a set lost to a STALE
  * member publishes unit by unit, so only the loser retries (a set never
  * weakens progress). *lost counts STALE units; any other error stops the
@@ -28932,10 +29171,64 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
     /* K211: a new id for the whole REPORT is safe to ask for only when every one of its `count` records is in a set
      * (none skipped as published, lost at packing, or published on its own before the sets), and only by the first set. */
     int again = staged == count;
+    struct host_pub_wave_set wv[HOST_PUB_WAVE_SETS];
+    uint32_t wn = 0, wat = 0; /* a wave that went one by one: its sets, and how many are done */
+    int wprepared = 0;
 
     while (units) {
         struct host_pub_unit *u = units, *x;
-        uint32_t nset = host_pub_set_len(u), m;
+        uint32_t nset, m;
+
+        if (go && rc == EFS_OK && wat >= wn) {
+            /* K190 C step 2: the next sets of distinct files, as one wave when there are two or more. */
+            uint32_t n = 0, cmds = 0;
+            struct host_pub_unit *cur = units;
+
+            wn = wat = 0;
+#if EFS_FAULTS
+            cur = host_wave_hooks_armed() ? NULL : cur;
+#endif
+            while (cur && n < HOST_PUB_WAVE_SETS && host_pub_wave_joins(h, cur)) {
+                uint32_t len = host_pub_set_len(cur), c = 1, q;
+                struct host_pub_unit *e = cur;
+
+                for (m = 0; m < len; m++, e = e->next)
+                    c += e->n;
+                for (q = 0; q < n && wv[q].u->ino != cur->ino; q++)
+                    ;
+                if (q < n || cmds + c > HOST_PUB_WAVE_CMDS)
+                    break;
+                wv[n].u = cur;
+                wv[n].nunits = len;
+                memset(&wv[n].s, 0, sizeof(wv[n].s));
+                n++;
+                cmds += c;
+                cur = e;
+            }
+            if (n >= 2) {
+                int fast = 0, wrc = host_pub_wave(h, wv, n, session, pubid, &fast, &wprepared, hint);
+
+#if EFS_FAULTS
+                /* sync: test-only fault or debug hook */
+                fprintf(stderr, "raft-host: K190 wave sets=%u cmds=%u fast=%d rc=%d\n", n, cmds, fast, wrc);
+#endif
+                if (fast || wrc != EFS_OK) {
+                    for (uint32_t q = 0; q < n; q++)
+                        for (m = 0; m < wv[q].nunits && units; m++) {
+                            x = units;
+                            units = x->next;
+                            free(x);
+                        }
+                    if (wrc == EFS_ERR_STALE)
+                        ++*lost;
+                    else if (wrc != EFS_OK)
+                        rc = wrc;
+                    continue;
+                }
+                wn = n; /* nothing decided: one by one, the PREPAREs staged here repeat or abort */
+            }
+        }
+        nset = host_pub_set_len(u);
         if (go && rc == EFS_OK) {
             host_turn_begin(h, u->ino, session); /* K211: appenders of this file park until the verdicts */
             host_turn_retire(h, u->ino, session); /* K211: a bar left by a failed inline retirement */
@@ -28966,6 +29259,10 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
             units = x->next;
             free(x);
         }
+        if (wat < wn && ++wat && rc != EFS_OK && wprepared)
+            for (; wat < wn; wat++) /* the wave prepared these and the REPORT ends: abort them, none stays undecided */
+                if (wv[wat].s.began)
+                    host_fin_add(h, &wv[wat].s.t, &wv[wat].s.parts, wv[wat].s.ish, HOST_FIN_ABORT);
     }
     return rc;
 }
