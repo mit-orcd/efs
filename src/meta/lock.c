@@ -62,6 +62,7 @@ struct scan_acc {
     int n;
     int full;
     int blocked;
+    int bad; /* a record that is not 9 bytes: refuse, never read it as another format */
 };
 
 static int scan_cb(void *user, const uint8_t *key, uint32_t klen,
@@ -72,8 +73,12 @@ static int scan_cb(void *user, const uint8_t *key, uint32_t klen,
 
     if (parse_key(key, klen, &r) != EFS_OK)
         return 0;
-    if (vlen >= 1)
-        r.type = val[0];
+    if (vlen != EFS_LOCK_VAL || (val[0] != EFS_LOCK_SH && val[0] != EFS_LOCK_EX)) {
+        a->bad = 1;
+        return 1;
+    }
+    r.type = val[0];
+    r.order.seq = rd64(val + 1);
     if (a->n >= SCAN_MAX) {
         a->full = 1;
         return 1;
@@ -101,6 +106,8 @@ static int load_domain(struct efs_kv *kv, const struct efs_lock_req *req,
     rc = efs_kv_scan_prefix(kv, pref, plen, scan_cb, a);
     if (rc != EFS_OK && rc != 1)
         return rc;
+    if (a->bad)
+        return EFS_ERR_PROTO;
     if (a->full)
         return EFS_ERR_NOLCK;
     return EFS_OK;
@@ -268,24 +275,40 @@ int efs_lock_refuse(struct efs_kv *kv,const struct efs_lock_req *r)
  * with it. Piece builder: one PUT of [s, e) of `type`. */
 struct lock_piece {
     uint8_t key[EFS_KV_KEY_MAX];
-    uint8_t type;
+    uint8_t val[EFS_LOCK_VAL];
 };
 static int lock_put(struct efs_kv_item *it, struct lock_piece *p, const struct efs_lock_req *req,
-                    uint64_t s, uint64_t e, uint8_t type)
+                    uint64_t s, uint64_t e, uint8_t type, uint64_t seq)
 {
     uint32_t klen = 0;
     int rc = efs_kv_key_lock(efs_kv_inode_shard(req->ino), req->ino, req->generation, req->domain, s, e,
                              req->owner.kind, req->owner.id, req->owner.uuid, req->owner.epoch, p->key, &klen);
     if (rc != EFS_OK)
         return rc;
-    p->type = type;
-    *it = (struct efs_kv_item){EFS_KV_PUT, p->key, klen, &p->type, 1};
+    p->val[0] = type;
+    efs_store_be32(p->val + 1, (uint32_t)(seq >> 32));
+    efs_store_be32(p->val + 5, (uint32_t)seq);
+    *it = (struct efs_kv_item){EFS_KV_PUT, p->key, klen, p->val, EFS_LOCK_VAL};
     return EFS_OK;
 }
 
 /* The owner's records that overlap [req->start, req->end) go; the parts outside it come back as PUTs. `ns`/`ne`
  * (grant only) is the range of the one PUT that follows, so a record with exactly that key is not deleted. Returns
  * the number of items in `it`, or -1 when they do not fit. */
+/* A release of order.seq != 0 covers a record when the record's request came at or before it and is not one of the
+ * waiting requests it names. Every other request covers all of the owner's records. */
+static int release_covers(const struct efs_lock_req *rel, const struct efs_lock_req *rec)
+{
+    if (!rel->order.seq)
+        return 1;
+    if (rec->order.seq > rel->order.seq)
+        return 0;
+    for (uint32_t i = 0; i < rel->order.nexc && i < EFS_LOCK_EXC_MAX; i++)
+        if (rel->order.exc[i] == rec->order.seq)
+            return 0;
+    return 1;
+}
+
 static int lock_cut(const struct scan_acc *a, const struct efs_lock_req *req, struct efs_kv_item *it, int room,
                     struct lock_piece *pieces, uint64_t ns, uint64_t ne, int keep_exact)
 {
@@ -295,19 +318,21 @@ static int lock_cut(const struct scan_acc *a, const struct efs_lock_req *req, st
         const struct efs_lock_req *r = &a->recs[i];
         if (!owner_eq(&req->owner, &r->owner) || !overlap(req->start, req->end, r->start, r->end))
             continue;
+        if (!keep_exact && !release_covers(req, r))
+            continue;
         if (n >= room)
             return -1;
         if (!(keep_exact && r->start == ns && r->end == ne))
             it[n++] = (struct efs_kv_item){EFS_KV_DEL, a->keys[i], a->klen[i], NULL, 0};
-        if (r->type == req->type && keep_exact)
-            continue; /* united with the request */
+        if (r->type == req->type && keep_exact && r->order.seq == req->order.seq)
+            continue; /* united with the request: the same number, so a release covers both alike */
         if (r->start < req->start) {
-            if (n >= room || lock_put(&it[n], &pieces[np], req, r->start, req->start, r->type) != EFS_OK)
+            if (n >= room || lock_put(&it[n], &pieces[np], req, r->start, req->start, r->type, r->order.seq) != EFS_OK)
                 return -1;
             n++, np++;
         }
         if (req->end < r->end) {
-            if (n >= room || lock_put(&it[n], &pieces[np], req, req->end, r->end, r->type) != EFS_OK)
+            if (n >= room || lock_put(&it[n], &pieces[np], req, req->end, r->end, r->type, r->order.seq) != EFS_OK)
                 return -1;
             n++, np++;
         }
@@ -323,6 +348,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     struct lock_piece pieces[LOCK_ITEMS];
     uint64_t ns, ne;
     int i, n, rc, exact = 0, over = 0, rem = 0;
+    uint64_t pseq;
 
     if (!kv || !req || req->ino == 0 ||
         (req->type != EFS_LOCK_SH && req->type != EFS_LOCK_EX))
@@ -342,14 +368,21 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     rc = load_domain(kv, req, &a);
     if (rc != EFS_OK)
         return lock_complete(kv,req,waiting,rc,NULL,0);
+    pseq = req->order.seq;
     ns = req->start;
     ne = req->end;
     for (i = 0; i < a.n; i++) {
+        /* The record written takes the highest number among the request and the owner's records it overlaps (of any
+         * type): a request applied late must not lower a lock a later request holds, or a release made between
+         * the two would free it. The cost is the other way (a few bytes held until the next close), never a lost lock. */
+        if (owner_eq(&req->owner, &a.recs[i].owner) && overlap(req->start, req->end, a.recs[i].start, a.recs[i].end) &&
+            a.recs[i].order.seq > pseq)
+            pseq = a.recs[i].order.seq;
         if (conflicts(req, &a.recs[i]))
             return waiting ? EFS_ERR_AGAIN : lock_complete(kv,req,waiting,EFS_ERR_AGAIN,NULL,0);
         if (owner_eq(&req->owner, &a.recs[i].owner) &&
             overlap(req->start, req->end, a.recs[i].start, a.recs[i].end) &&
-            a.recs[i].type == req->type) {
+            a.recs[i].type == req->type && a.recs[i].order.seq == req->order.seq) {
             if (a.recs[i].start < ns)
                 ns = a.recs[i].start;
             if (a.recs[i].end > ne)
@@ -359,8 +392,8 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
     for (i = 0; i < a.n; i++)
         if (owner_eq(&req->owner, &a.recs[i].owner) && a.recs[i].start == ns && a.recs[i].end == ne) {
             over = 1; /* the new record has this key: it takes the old one's slot, of whatever type */
-            if (a.recs[i].type == req->type)
-                exact = 1;
+            if (a.recs[i].type == req->type && a.recs[i].order.seq >= req->order.seq)
+                exact = 1; /* nothing to write: the record is the request's, or a later one's */
         }
     n = lock_cut(&a, req, it, LOCK_ITEMS - 1, pieces, ns, ne, 1);
     if (n < 0)
@@ -375,7 +408,7 @@ static int lock_grant(struct efs_kv *kv, const struct efs_lock_req *req, int wai
         if ((uint32_t)(a.n - dels + rem + 1 - over) > EFS_LOCK_CAP)
             return lock_complete(kv,req,waiting,EFS_ERR_NOLCK,NULL,0);
     }
-    if (lock_put(&it[n], &pieces[LOCK_ITEMS - 1], req, ns, ne, req->type) != EFS_OK)
+    if (lock_put(&it[n], &pieces[LOCK_ITEMS - 1], req, ns, ne, req->type, pseq) != EFS_OK)
         return EFS_ERR_PROTO;
     n++;
     return lock_complete(kv,req,waiting,EFS_OK,it,(uint32_t)n);
@@ -478,7 +511,7 @@ static int close_lock_cb(void *user,const uint8_t *key,uint32_t len,
     struct close_lock_scan *scan=user;
     struct efs_lock_req record;
     if(len!=LOCK_KLEN || parse_key(key,len,&record)!=EFS_OK ||
-       record.domain>EFS_LOCK_FLOCK || length!=1 ||
+       record.domain>EFS_LOCK_FLOCK || length!=EFS_LOCK_VAL ||
        (value[0]!=EFS_LOCK_SH && value[0]!=EFS_LOCK_EX) ||
        scan->domain[record.domain]>=EFS_LOCK_CAP) {
         scan->rc=EFS_ERR_PROTO;return 1;

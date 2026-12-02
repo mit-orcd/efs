@@ -1701,9 +1701,10 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k146_flock_release_retry.py
 	python3 tests/test_k21_flock_admission.py
 	python3 tests/test_k226_lock_release_mounted.py
-	python3 tests/test_k171_exit_overwrite.py
+	python3 tests/test_k226_waiter_owed_mounted.py
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
+	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta
@@ -1734,6 +1735,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k221_rename_unlinked_dest.py
 	python3 tests/test_k131_rename_open.py
 	python3 tests/test_k231_open_unlinked.py cases
+	python3 tests/test_k231_open_unlinked.py rebind
 	python3 tests/test_k231_open_unlinked.py driver
 	python3 tests/test_k231_open_unlinked.py hardlink-driver
 	python3 tests/test_k171_idle_kick.py

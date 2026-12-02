@@ -8,6 +8,7 @@
 #include "efs/kv.h"
 #include "efs/kv_lsm.h"
 #include "efs/kv_key.h"
+#include "efs/lock.h"
 #include "efs/common.h"
 #include <stdio.h>
 #include <string.h>
@@ -445,6 +446,7 @@ static void guarded_session_init(struct efs_kv *kv, uint8_t uuid[EFS_OPID_UUID_L
     CHECK(efs_session_register(kv,uuid,1,1)==EFS_OK,"guarded shard register");
     CHECK(efs_session_establish(kv,1,uuid,1)==EFS_OK,"guarded shard establish");
 }
+static const uint8_t lockv[EFS_LOCK_VAL]={1};
 static struct efs_opid_req guarded_request(const uint8_t *uuid,uint64_t seq,uint64_t ack)
 {
     struct efs_opid_req q={0};
@@ -1033,7 +1035,7 @@ static void test_bounded_session_cleanup(void)
     }
     for (uint32_t i=0;i<8;i++) {
         CHECK(efs_kv_key_lock(shard,ino,row.generation,1,0,UINT64_MAX,1,i+1,uuid,1,key,&len)==EFS_OK &&
-              efs_kv_put(kv,key,len,&one,1)==EFS_OK,"seed old lock");
+              efs_kv_put(kv,key,len,lockv,EFS_LOCK_VAL)==EFS_OK,"seed old lock");
     }
     CHECK(efs_session_cleanup_select(kv,shard,uuid,1,first,&n)==EFS_ERR_BUSY && !n,
           "missing floor is not empty cleanup");
@@ -1138,7 +1140,7 @@ static void test_deferred_close_empty_proof(void)
                   efs_kv_put(kv,key,len,&one,1)==EFS_OK,"unknown foreign ownership");
         }
         if(kind==3)CHECK(efs_kv_key_lock(shard,ino,1,1,0,UINT64_MAX,1,1,uuid,1,key,&len)==EFS_OK &&
-                        efs_kv_put(kv,key,len,&one,1)==EFS_OK,"empty proof lock debt");
+                        efs_kv_put(kv,key,len,lockv,EFS_LOCK_VAL)==EFS_OK,"empty proof lock debt");
         if(kind==4)CHECK(efs_kv_key_append_rsv(shard,ino,1,0,key,&len)==EFS_OK &&
                         efs_kv_put(kv,key,len,&one,1)==EFS_OK,"empty proof append reservation");
         if(kind==5)CHECK(efs_kv_key_append_cur(shard,ino,1,key,&len)==EFS_OK &&
@@ -1254,9 +1256,9 @@ static void test_deferred_close_identity(void)
     uint8_t key[EFS_KV_KEY_MAX],before[EFS_CLOSE_STEP_VALUE],value[EFS_CLOSE_STEP_VALUE];uint32_t len,n;
     CHECK(efs_kv_key_reap(efs_kv_anchor_shard(efs_kv_inode_shard(ino)),ino,key,&len)==EFS_OK,"close step key");
     key[2]=EFS_KV_KIND_CLOSE_STEP;
-    uint8_t cleanup_lock[EFS_KV_KEY_MAX],cleanup_one=1;uint32_t cleanup_len;
+    uint8_t cleanup_lock[EFS_KV_KEY_MAX];uint32_t cleanup_len;
     CHECK(efs_kv_key_lock(efs_kv_inode_shard(ino),ino,1,1,0,UINT64_MAX,1,1,uuid,1,cleanup_lock,&cleanup_len)==EFS_OK &&
-          efs_kv_put(kv,cleanup_lock,cleanup_len,&cleanup_one,1)==EFS_OK,"real close cleanup debt");
+          efs_kv_put(kv,cleanup_lock,cleanup_len,lockv,EFS_LOCK_VAL)==EFS_OK,"real close cleanup debt");
     q.id.seq=2;q.ack=1;
     const struct efs_kv_ops *saved=kv->ops;struct efs_kv_ops ops=*saved;
     guarded_batch_original=ops.batch;ops.batch=guarded_batch_fault;kv->ops=&ops;guarded_batch_fail=1;
@@ -1290,7 +1292,7 @@ static void test_deferred_close_identity(void)
     uint8_t obligation[EFS_KV_KEY_MAX],one=1;uint32_t obligation_len;
     uint32_t inode_shard=efs_kv_inode_shard(ino);
     CHECK(efs_kv_key_lock(inode_shard,ino,1,1,0,UINT64_MAX,1,1,uuid,1,obligation,&obligation_len)==EFS_OK &&
-          efs_kv_put(kv,obligation,obligation_len,&one,1)==EFS_OK,"early retirement lock fixture");
+          efs_kv_put(kv,obligation,obligation_len,lockv,EFS_LOCK_VAL)==EFS_OK,"early retirement lock fixture");
     CHECK(efs_close_step_apply(kv,ino,value,EFS_CLOSE_STEP_RETIRE)==EFS_ERR_BUSY,"early retirement retains outstanding locks");
     CHECK(efs_close_step_apply(kv,ino,value,EFS_CLOSE_STEP_LOCKS)==EFS_OK,"identified lock phase");
     CHECK(efs_kv_key_append_rsv(inode_shard,ino,1,0,obligation,&obligation_len)==EFS_OK &&
@@ -1306,7 +1308,7 @@ static void test_deferred_close_identity(void)
     n=sizeof(value);CHECK(efs_kv_get(kv,key,len,value,&n)==EFS_ERR_NOT_FOUND,"known close replay cannot recreate retired obligation");
     q.id.seq=5;q.ack=3;
     CHECK(efs_lease_guarded_edge_deferred(kv,ino,1,&q,EFS_LEASE_EDGE_OPEN,0)==EFS_OK,"reopen after cleanup");
-    CHECK(efs_kv_put(kv,cleanup_lock,cleanup_len,&cleanup_one,1)==EFS_OK,"later close cleanup debt");
+    CHECK(efs_kv_put(kv,cleanup_lock,cleanup_len,lockv,EFS_LOCK_VAL)==EFS_OK,"later close cleanup debt");
     q.id.seq=6;q.ack=5;
     CHECK(efs_lease_guarded_edge_deferred(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_OK,"new close after cleanup");
     n=sizeof(value);CHECK(efs_kv_get(kv,key,len,value,&n)==EFS_OK && value[35]==6,"new obligation survives old identity retirement");

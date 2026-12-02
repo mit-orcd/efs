@@ -109,7 +109,9 @@ static int efs_dcache_drain_pending(void) {rounds++;return drain_rc;}
 static int efs_client_report_dirty(int sync) {assert(sync);return report_rc;}
 static int create_pending;
 static int efs_pending_create_drain(void){return create_pending?-13:EFS_OK;}
+static int (*g_owed_hook)(void);
 static int efs_open_drain_pending(void) {return lease_pending?-16:EFS_OK;}
+unsigned efs_fuse_plock_owed_count(void) {return 0;}
 static int owed; /* K191: an abandon is owed */
 static int append_abandon_owed(unsigned long long ino) {(void)ino;return owed;}
 static void append_abandon_pass(void) {}
@@ -152,6 +154,6 @@ with tempfile.TemporaryDirectory(prefix='efs-stop-flight-') as d:
  r=subprocess.run([str(p.with_suffix(''))],check=True,capture_output=True,text=True)
 refusals=r.stderr.split('REFUSAL-A\n')[1].split('REFUSAL-B\n')
 a,b=(x.strip().splitlines()[-1] for x in refusals)
-assert 'ownership-rc=0 data-rc=-3 report-rc=-13 report-pending=0 report-reserved=0 report-inflight=0 dcache-pending=0)' in a,a
-assert 'passes=3 ' in a and 'ownership-rc=0 data-rc=0 report-rc=0 report-pending=0 report-reserved=0 report-inflight=0 dcache-pending=2)' in b,b
+assert 'ownership-rc=0 data-rc=-3 report-rc=-13 report-pending=0 report-reserved=0 report-inflight=0 dcache-pending=0 record-lock-releases-owed=0)' in a,a
+assert 'passes=3 ' in a and 'ownership-rc=0 data-rc=0 report-rc=0 report-pending=0 report-reserved=0 report-inflight=0 dcache-pending=2 record-lock-releases-owed=0)' in b,b
 print('stop drain: detached REPORT ownership, unresolved body refusal, deadline restoration and the named refusal PASS')

@@ -59,7 +59,7 @@ M = {
     'reduce-on-window-accepted': (TXN, [('    if (key_kind(key, klen) == EFS_KV_KIND_OPID)\n        return EFS_ERR_PROTO;\n    efs_txn_encode_reduce', '    efs_txn_encode_reduce')], c_test('test_txn')),
     'once-decided-copy-written': (TXN, [('return rc == EFS_OK ? EFS_ERR_STALE : rc;', 'return rc == EFS_OK ? EFS_OK : rc;')], c_test('test_txn')),
     'once-no-decision-refused': (TXN, [('    if (rc == EFS_ERR_NOT_FOUND)\n        return EFS_OK;\n    return rc == EFS_OK ? EFS_ERR_STALE', '    if (rc == EFS_ERR_NOT_FOUND)\n        return EFS_ERR_STALE;\n    return rc == EFS_OK ? EFS_ERR_STALE')], c_test('test_txn')),
-    'old-store-accepted': ('src/server/member_store.c', [('#define IDENT_VERSION 4u', '#define IDENT_VERSION 3u')], c_test('test_membership')),
+    'old-store-accepted': ('src/server/member_store.c', [('#define IDENT_VERSION 5u', '#define IDENT_VERSION 4u')], c_test('test_membership')),
     'old-store-generic-line': ('src/server/member_store.c', [('efs_load_be32(buf + 8) != IDENT_VERSION) {', '0) {')], c_test('test_membership')),
 }
 bad = 0

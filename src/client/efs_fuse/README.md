@@ -27,7 +27,7 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 | WRITE admission, store, buffer, FSYNC, FLUSH | `write.c` | `write.h` | none | `.write` (11) |
 | CREATE, MKDIR, UNLINK, STATFS, chmod/chown, SYMLINK, LINK, utimens, TRUNCATE | `namespace.c` | `namespace.h` | — | `.namespace` (10) |
 | RELEASE (last-close lease edge, `CLOSE_ADMIT_SPINS`), control drain, RENAME, LSEEK | `release.c` | `release.h` | — | `.release` (5); the retained-release table and its drain are `open.c`, `.open` |
-| POSIX locks (a `close()` releases the owner's record locks), flock, `FUSE_INIT`, readiness pipe | `plock_init.c` | `plock_init.h` | `g_fuse_ready_wr` | `.plock_init` (6): `test_k226_record_lock_release.py`, `test_k226_lock_release_mounted.py`, `test_k227_partial_unlock_mounted.py`, `test_k228_setlkw_open.py`, `test_k21_flock_admission.py`, `test_k207_otrunc_writer.py`; the flock release test is under `.release` |
+| POSIX locks (a `close()` releases the owner's record locks), flock, `FUSE_INIT`, readiness pipe | `plock_init.c` | `plock_init.h` | `g_fuse_ready_wr` | `.plock_init` (7): `test_k226_record_lock_release.py`, `test_k226_lock_release_mounted.py`, `test_k226_waiter_owed_mounted.py`, `test_k227_partial_unlock_mounted.py`, `test_k228_setlkw_open.py`, `test_k21_flock_admission.py`, `test_k207_otrunc_writer.py`; the flock release test is under `.release` |
 | LOOKUP, SETATTR, deep-callback sampling, the K159 retry pin (armed pids, held OPEN leases) | `lookup.c` | `lookup.h`: `lookup_pin_open_done`, `lookup_pin_expire`, `lookup_pin_drop_all` | the arm and pin tables (`static`, private with `k159_mu`) | `.lookup` (6) |
 | The `ll_*_run` operation bodies (xattr, opendir, read/readdir dispatch) | `ll_run.c` | `ll_run.h` | — | `.ll_run` (5) |
 | `efs_fuse_destroy`, the mutation-gated `ll_*` wrappers, the operation table, option parsing, startup, `main` | `main.c` | — | `g_mountpoint` and the stop-control state (`static`) | `.main` (12) |
@@ -86,7 +86,7 @@ compile).
 
 ## Tests
 
-- `python3 scripts/tests_for.py client/efs_fuse` lists all 104 rows; the dotted
+- `python3 scripts/tests_for.py client/efs_fuse` lists all 105 rows; the dotted
   forms above select one file's rows (add `--run` after `make all`).
 - Contract → case maps (Task EU): one row per operation or invariant the
   owner's header states, the case that proves it and the command that runs
