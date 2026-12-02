@@ -21348,7 +21348,7 @@ _Static_assert(HOST_CREATE_NAME_OFF + EFS_MAX_NAME + EFS_OPID_UUID_LEN + 4u +
  * inside another's staging keeps both counts.
  * shortcut: the count is per thread and in four slots. A transaction staged from more than one thread, or with four
  * others staged on the thread in between, escapes it; one staged again under the same txid keeps counting (only
- * host_pub_unit_commit resets it). The outcome stays safe: every member stops at the same apply ceiling and the group
+ * host_pub_unit_stage resets it). The outcome stays safe: every member stops at the same apply ceiling and the group
  * halts with the log line. Count in the transaction's own state once an operation can come near
  * EFS_TXN_APPLY_RECORDS. */
 #define HOST_STAGED_TXNS 4
@@ -29053,6 +29053,7 @@ struct host_pub_wave_set {
 
 #if EFS_FAULTS
 /* Test hook (tests/test_k190_wave.py): EFS_FAULT_PUB_WAVE_FILE names a file holding "prepare", "decide" or "resolve";
+ * "lose-first": set 0 is ABORTed after the PREPAREs, so the DECIDEs find it lost;
  * the next wave's answer for that step is BUSY after the step applied, once (the file is removed). "park": the next
  * wave waits between its PREPAREs and its DECIDEs until the file is removed. */
 static int host_wave_fault(const char *step)
@@ -29080,8 +29081,12 @@ static int host_wave_fault(const char *step)
         close(fd);
         /* sync: test-only fault or debug hook */
         fprintf(stderr, "raft-host: K190 wave fault: parked between PREPARE and DECIDE\n");
-        for (int i = 0; i < 15000 && access(path, F_OK) == 0; i++)
+        int i;
+
+        for (i = 0; i < 15000 && access(path, F_OK) == 0; i++)
             usleep(1000); /* sync: test-only fault or debug hook */
+        if (i == 15000) /* the test reads this line: a park that gave up did not move anything */
+            fprintf(stderr, "raft-host: K190 wave fault: park gave up after 15 s\n"); /* sync: test-only fault or debug hook */
         unlink(ready);
         return 0;
     }
@@ -29132,7 +29137,7 @@ static int host_pub_wave_joins(struct efs_raft_host *h, const struct host_pub_un
  * left to the finisher as the one-set path leaves them, and the REPORT ends. */
 static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *w, uint32_t n,
                          const struct efs_opid *session, const struct efs_report_pubid *pubid,
-                         int *fast, int *prepared, int *hint,
+                         int *fast, int *prepared, int *hint, uint32_t *lost,
                              struct host_command_cohort *cohort)
 {
     struct host_idx_ref refs[HOST_PUB_WAVE_REFS];
@@ -29163,6 +29168,8 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
 #if EFS_FAULTS
     if (host_wave_fault("prepare"))
         return EFS_OK;
+    if (host_wave_fault("lose-first")) /* an ABORT stands first for set 0, as after a recovery of an earlier attempt */
+        (void)host_pub_unit_abort(h, &w[0].s.t, &w[0].s.parts, w[0].s.ish, hint);
 #endif
     /* DECIDE: one entry per coordinator group. */
     k = 0;
@@ -29194,7 +29201,9 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
 #endif
     if (!decided) {
         /* Which DECIDE failed is not known, and a COMMIT may well stand: each set is decided on its own (decide-once,
-         * the same id), which also resolves it. The first failure ends the wave. */
+         * the same id), which also resolves it. A set that finds an ABORT first (STALE or PROTO) is settled and
+         * lost, as on the one-set path: only it retries, and the sets after it go on. Any other failure ends the
+         * wave. */
         for (i = 0; i < n; i++) {
             rc = host_txn_commit(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, hint);
             if (rc == EFS_OK) {
@@ -29202,9 +29211,18 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
                 __atomic_fetch_add(&h->obs_pub_sets, 1, __ATOMIC_RELAXED);
                 continue;
             }
+            rc = host_pub_set_settled(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, rc, 0, hint);
+            if (rc == EFS_ERR_STALE) {
+                ++*lost;
+#if EFS_FAULTS
+                /* sync: test-only fault or debug hook */
+                fprintf(stderr, "raft-host: K190 wave lost set=%u\n", i);
+#endif
+                continue;
+            }
             for (j = i + 1; j < n; j++) /* never decided: the finisher aborts them */
                 host_fin_add(h, &w[j].s.t, &w[j].s.parts, w[j].s.ish, HOST_FIN_ABORT);
-            return host_pub_set_settled(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, rc, 0, hint);
+            return rc;
         }
         *fast = 1;
         return EFS_OK;
@@ -29249,7 +29267,7 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
  * staged, so that a failed allocation is the one-set path with nothing prepared. */
 static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, uint32_t n,
                          const struct efs_opid *session, const struct efs_report_pubid *pubid,
-                         int *fast, int *prepared, int *hint)
+                         int *fast, int *prepared, int *hint, uint32_t *lost)
 {
     struct host_command_cohort *cohort = malloc(sizeof(*cohort));
     int rc;
@@ -29258,7 +29276,7 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
     *prepared = 0;
     if (!cohort)
         return EFS_OK;
-    rc = host_pub_wave_run(h, w, n, session, pubid, fast, prepared, hint, cohort);
+    rc = host_pub_wave_run(h, w, n, session, pubid, fast, prepared, hint, lost, cohort);
     free(cohort);
     return rc;
 }
@@ -29269,11 +29287,25 @@ static int host_pub_wave(struct efs_raft_host *h, struct host_pub_wave_set *w, u
  * rest. Nothing is published unless go; the list is freed either way. */
 static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit *units,
                                   int go, uint32_t count, const struct efs_opid *session,
-                                  const struct efs_report_pubid *pubid, uint32_t *lost,
+                                  const struct efs_report_pubid *pubid_in, uint32_t *lost,
                                   int *hint)
 {
     int rc = EFS_OK;
     uint32_t staged = 0;
+    /* A client clock too far off makes host_pub_unit_txn take host time, a new id at every call: a wave's PREPAREs and
+     * the one-set fallback's would meet as two transactions on the same file (BUSY until the recovery scan). Fix the
+     * time once for the REPORT, so every set keeps one id however often it is staged. */
+    struct efs_report_pubid fixed = *pubid_in;
+    const struct efs_report_pubid *pubid = &fixed;
+    uint64_t at = now_ns();
+
+#if EFS_FAULTS
+    /* sync: test-only fault or debug hook: tests/test_k190_wave.py skew, a client clock EFS_FAULT_PUBID_SKEW_S s off */
+    if (getenv("EFS_FAULT_PUBID_SKEW_S"))
+        fixed.mint_ns += (uint64_t)atoll(getenv("EFS_FAULT_PUBID_SKEW_S")) * 1000000000ull;
+#endif
+    if ((fixed.mint_ns > at ? fixed.mint_ns - at : at - fixed.mint_ns) > EFS_TXN_DECISION_RETAIN_NS / 2)
+        fixed.mint_ns = at;
 
     for (const struct host_pub_unit *w = units; w; w = w->next)
         staged += w->n;
@@ -29317,7 +29349,7 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
                 cur = e;
             }
             if (n >= 2) {
-                int fast = 0, wrc = host_pub_wave(h, wv, n, session, pubid, &fast, &wprepared, hint);
+                int fast = 0, wrc = host_pub_wave(h, wv, n, session, pubid, &fast, &wprepared, hint, lost);
 
 #if EFS_FAULTS
                 /* sync: test-only fault or debug hook */

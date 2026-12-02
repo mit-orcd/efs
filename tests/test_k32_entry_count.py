@@ -56,7 +56,7 @@ rawpack = s[s.index('#define HOST_STAGED_TXNS'):s.index('/* noinline, here and o
 # ends where the REPORT's resolve pass begins (K194), which has its own test
 w77 = s[s.index('/* ---- W77 · request-wide publication of one atomic unit'):s.index('/* K194: 1 when every record of ino')]
 assert 'host_pub_units_publish' in w77 and 'host_pub_set_len' in w77
-# this test counts the entries of one set; waves of several sets are counted by test_k190_wave.py
+# this test counts the entries of one set (a wave shares them: tests/test_k190_wave.py checks its DECIDEs and fallbacks)
 assert w77.count('host_pub_wave_joins(h, cur)') == 1
 w77 = w77.replace('host_pub_wave_joins(h, cur)', '0')
 before = w77

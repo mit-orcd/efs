@@ -1710,6 +1710,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k190_wave.py resolve
 	python3 tests/test_k190_wave.py park
 	python3 tests/test_k190_wave.py proto
+	python3 tests/test_k190_wave.py lost
+	python3 tests/test_k190_wave.py skew
 	python3 tests/test_k122_late_report.py
 	python3 tests/test_k122_late_report.py two
 	python3 tests/test_k122_late_report.py delta

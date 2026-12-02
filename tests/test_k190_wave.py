@@ -11,6 +11,9 @@ unmount drain publishes the whole set in one REPORT. Fault build (tests/faults/e
   resolve  the RESOLVEs applied and their answer is BUSY: the finisher re-drives; the REPORT is answered BUSY and the
            mount sends it again.
   proto    the RESOLVEs applied and their answer is PROTO: the REPORT is answered STALE as one set's would be, not PROTO.
+  lost     an ABORT stands first for one set: only that set is lost (STALE), the other 47 commit in the same wave.
+  skew     the wave falls back (prepare) with the REPORT's clock a minute off: each set keeps its txid (no BUSY on its own
+           intents, nothing waits for the 5 s recovery scan).
   park     the wave waits between its PREPAREs and DECIDEs while the leaders of both groups move to another member.
 Expected in every mode: every file read back whole from a mount on another member, no intent or stage left on any member,
 replicas identical, the hook fired once (not in none). Skipped (NOTRUN) without FUSE.
@@ -28,12 +31,14 @@ if not fuse_ok():
     print('K190 wave: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
     sys.exit(0)
 mode = sys.argv[1] if len(sys.argv) > 1 else 'none'
-assert mode in ('none', 'prepare', 'decide', 'resolve', 'park', 'proto'), mode
+assert mode in ('none', 'prepare', 'decide', 'resolve', 'park', 'proto', 'lost', 'skew'), mode
 FILES, CHUNK = 48, 128 * 1024
 work = Path(tempfile.mkdtemp(prefix='efs-wave-', dir=os.environ.get('TMPDIR')))
 hook = work / 'wave-hook'
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env['EFS_FAULT_PUB_WAVE_FILE'] = str(hook)
+if mode == 'skew':
+    env['EFS_FAULT_PUBID_SKEW_S'] = '60'
 t0 = time.time()
 c = Cluster(work, 'c', [1, 2, 3], env)
 fds = []
@@ -57,7 +62,7 @@ try:
     for n, fd in zip(names, fds):
         os.write(fd, payload(n, 3 * CHUNK))
     if mode != 'none':
-        hook.write_text(('resolve-proto' if mode == 'proto' else mode) + '\n')
+        hook.write_text({'proto': 'resolve-proto', 'lost': 'lose-first', 'skew': 'prepare'}.get(mode, mode) + '\n')
     # The unmount drain is the whole-set REPORT: SIGTERM with every file open.
     w.p.send_signal(signal.SIGTERM)
     if mode == 'park':
@@ -68,7 +73,9 @@ try:
         assert ready.exists(), 'the wave never parked'
         place_leaders(c, 3)
         hook.unlink()
+    t_stop = time.time()
     w.p.wait(timeout=90 * SLOW)
+    t_stopped = time.time() - t_stop
     for fd in fds:
         try:
             os.close(fd)
@@ -87,8 +94,15 @@ try:
         assert waves and fired == 1, (waves, fired)
     if mode == 'proto':  # the RESOLVE answered PROTO: the REPORT is answered as the one-set path does (STALE, -14)
         assert any(rc == '-14' for _, _, _, rc in waves) and not any(rc == '-7' for _, _, _, rc in waves), waves
-    if mode == 'prepare':
+    assert 'park gave up' not in logs, 'the park hook gave up: the leaders never moved'
+    if mode in ('prepare', 'skew'):
         assert any(f == '0' for _, _, f, _ in waves), waves
+    if mode == 'skew':  # an own-intent BUSY would wait for the 5 s recovery scan
+        assert t_stopped < 4 * SLOW, f'the drain took {t_stopped:.1f} s'
+        assert 'report-sync-fail' not in w.logp.read_text(), 'the mount gave up a REPORT'
+    if mode == 'lost':  # one lost set, the rest of the wave committed (fast=1), not sent to the finisher
+        assert len(re.findall(r'K190 wave lost set=', logs)) == 1, logs[-2000:]
+        assert waves[0][2] == '1' and waves[0][3] == '0', waves
     bad = []
     for n in names:
         got = (r.path / n).read_bytes()
