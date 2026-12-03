@@ -343,17 +343,27 @@ def cancel_regrant(cluster, a, b, c):
     print('PASS cancelled offer across inode leader loss and owner resume', flush=True)
 
 
-def worker_pressure(cluster):
+def worker_pressure(cluster, separate_parents=False):
     """Two files on a paused owner must leave an unrelated syscall runnable."""
     owner = k.Mount(cluster, 1, 'owner')
-    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'),
-                   extra_args=('-omax_threads=2,max_idle_threads=2',))
+    options = ('-omax_threads=2,max_idle_threads=2',)
+    if separate_parents:
+        options += ('-d',)  # libfuse prints the kernel and reply INIT flags.
+    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'), extra_args=options)
     peer.wait_log('workers max=2 idle=2')
+    if separate_parents:
+        mappings = Path(f'/proc/{peer.p.pid}/maps').read_text().splitlines()
+        libraries = sorted({line.split()[-1] for line in mappings if '/libfuse3.so' in line})
+        assert libraries, 'missing runtime libfuse mapping'
+        print(f'pressure peer libfuse {libraries}', flush=True)
     with ExitStack() as files, ThreadPoolExecutor(3) as pool:
         healthy = opened(files, peer.path/'healthy', os.O_RDWR | os.O_CREAT | os.O_EXCL)
         assert os.pwrite(healthy, b'H', 0) == 1
         items = []
         for name in ('one', 'two'):
+            if separate_parents:
+                (owner.path/name).mkdir()
+                name = f'{name}/file'
             fd = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
             assert os.pwrite(fd, b'P', 0) == 1
             items.append((name, os.fstat(fd).st_ino))
@@ -736,6 +746,7 @@ def main():
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
     mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
+    mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
@@ -775,8 +786,8 @@ def main():
             k.place_leaders(cluster, 2, groups=(2,))
         if args.cancel_stat:
             cancel_stat(cluster)
-        elif args.worker_pressure:
-            worker_pressure(cluster)
+        elif args.worker_pressure or args.directory_pressure:
+            worker_pressure(cluster, separate_parents=args.directory_pressure)
         elif args.lost_owner_replies:
             lost_owner_replies(cluster, work)
         elif args.lost_access_reply:
