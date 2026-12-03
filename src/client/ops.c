@@ -735,8 +735,12 @@ void efs_client_map_opened(efs_ino_t ino)
     __atomic_store_n(map_open_slot(ino), map_fresh_now_us(), __ATOMIC_RELEASE);
 }
 
+__thread efs_ino_t efs_client_strict_ino;
+
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
 {
+    if (ino && ino == efs_client_strict_ino)
+        return 0;
     pthread_once(&map_fresh_once, map_fresh_init);
     if (ci0 >= ci1)
         return 0;
@@ -1128,7 +1132,7 @@ int efs_client_pull_layout_miss(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
      * 1 MiB read issued a GETCHUNKS (Oct 1 dd). Extend only when the
      * covered range ends within `win` of ci1; pull [seen.ci1, ci1+2*win)
      * then, not the range we already have. */
-    int covered = slot >= 0 && seen[slot].ns &&
+    int covered = ino != efs_client_strict_ino && slot >= 0 && seen[slot].ns &&
                   now - seen[slot].ns < 200000000ull &&
                   seen[slot].ci0 <= ci0 && seen[slot].ci1 >= ci1;
     uint32_t win = META_WIN_MIN;
@@ -1547,11 +1551,13 @@ int efs_client_size_catch_up(efs_ino_t ino, uint64_t at, int *grew)
 
 void efs_client_adopt_lookup(const struct efs_inode *rpc, struct efs_inode *out)
 {
-    if (!rpc || !out || rpc->ino == 0)
+    if (!rpc || rpc->ino == 0)
         return;
-    *out = *rpc;
     adopt_rpc_inode(rpc);
-    overlay_local_size(out, 0);
+    if (out) {
+        *out = *rpc;
+        overlay_local_size(out, 0);
+    }
 }
 
 /* A path can hold at most one component per two bytes ("/x"). */
@@ -1960,7 +1966,7 @@ int efs_client_utimens_both(efs_ino_t ino, uint64_t mtime, uint32_t mtime_nsec,
                                   atime_nsec);
 }
 
-int efs_client_truncate(efs_ino_t ino, uint64_t size)
+static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
 {
     struct efs_inode inode;
     int cached = efs_client_stat_local(ino, &inode) == EFS_OK;
@@ -2024,6 +2030,10 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         rc = efs_client_rpc_getattr(g_client.export_id, ino, &seen);
         if (rc != EFS_OK)
             break;
+        /* A concurrent shared publication may have grown the file since
+         * fallocate selected this range. A retry must never cut it back. */
+        if (grow_only && seen.size >= size)
+            return EFS_OK;
         expect[0] = seen.revision;
         expect[1] = seen.content_epoch;
         expect[2] = seen.size;
@@ -2065,6 +2075,16 @@ int efs_client_truncate(efs_ino_t ino, uint64_t size)
         efs_dcache_drop_if_clean(ino, ci);
     }
     return EFS_OK;
+}
+
+int efs_client_truncate(efs_ino_t ino, uint64_t size)
+{
+    return resize_file(ino, size, 0);
+}
+
+int efs_client_extend(efs_ino_t ino, uint64_t size)
+{
+    return resize_file(ino, size, 1);
 }
 
 /* K126: the victim tuple a destructive namespace request names (UNLINK: the

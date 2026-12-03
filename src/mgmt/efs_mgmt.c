@@ -2082,7 +2082,8 @@ static int parse_uuid_hex(const char *s, uint8_t uuid[EFS_OPID_UUID_LEN])
 {
     int i;
 
-    if (!s || strlen(s) != 2 * EFS_OPID_UUID_LEN)
+    if (!s || strspn(s, "0123456789abcdefABCDEF") != 2 * EFS_OPID_UUID_LEN ||
+        s[2 * EFS_OPID_UUID_LEN] != '\0')
         return -1;
     for (i = 0; i < EFS_OPID_UUID_LEN; i++) {
         unsigned v = 0;
@@ -2114,7 +2115,7 @@ static int cmd_raft_session(int argc, char **argv)
 
     if (argc < 3) {
         fprintf(stderr,
-                "Usage:\n  efs-mgmt raft-session <node:port> <create|register|establish|get|fence|cleanup-leases|cleanup-appends> "
+                "Usage:\n  efs-mgmt raft-session <node:port> <create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends> "
                 "<uuid-hex> [epoch|shard] [shard]\n");
         return 1;
     }
@@ -2127,8 +2128,13 @@ static int cmd_raft_session(int argc, char **argv)
         fprintf(stderr, "raft-session: uuid must be 32 hex chars\n");
         return 1;
     }
-    if (strcmp(argv[1], "fence") == 0)
+    if (strcmp(op, "fence") == 0) {
+        if (argc != 3) {
+            fprintf(stderr, "raft-session fence takes only a UUID\n");
+            return 1;
+        }
         return cmd_raft_session_fence(host, port, uuid);
+    }
     if (!strcmp(op, "cleanup-leases") || !strcmp(op, "cleanup-appends")) {
         char *end_epoch = NULL, *end_shard = NULL;
         if (argc != 5) {
@@ -2156,6 +2162,18 @@ static int cmd_raft_session(int argc, char **argv)
         if (argc >= 4)
             epoch = (uint32_t)strtoul(argv[3], NULL, 0);
         shard = ssh;
+    } else if (!strcmp(op, "attest-terminated") || !strcmp(op, "termination-status")) {
+        if (argc != 4 || !*argv[3] || argv[3][strspn(argv[3], "0123456789")]) {
+            fprintf(stderr, "%s requires the mount UUID and old epoch\n", op);
+            return 1;
+        }
+        errno = 0;
+        unsigned long old = strtoul(argv[3], NULL, 10);
+        if (errno || !old || old > UINT32_MAX)
+            return 1;
+        epoch = (uint32_t)old;
+        shard = ssh;
+        sub = EFS_MD_SESS_ATTEST_TERMINATED;
     } else if (strcmp(op, "register") == 0) {
         sub = EFS_MD_SESS_REGISTER;
         if (argc < 4) {
@@ -2181,7 +2199,7 @@ static int cmd_raft_session(int argc, char **argv)
         else
             shard = ssh;
     } else {
-        fprintf(stderr, "raft-session: op must be create|register|establish|get|fence|cleanup-leases\n");
+        fprintf(stderr, "raft-session: op must be create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends\n");
         return 1;
     }
     if (shard >= 4096) {
@@ -2199,13 +2217,19 @@ static int cmd_raft_session(int argc, char **argv)
     if (sub == 0) {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, shard);
         plen = 1 + 18 + 4;
-    } else if (sub == EFS_MD_SESS_CREATE) {
+    } else if (sub == EFS_MD_SESS_CREATE || sub == EFS_MD_SESS_ATTEST_TERMINATED) {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, epoch);
         plen = 1 + 22;
     } else {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, epoch);
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN + 4, shard);
         plen = 1 + 26;
+    }
+    if (!strcmp(op, "termination-status")) {
+        payload[1] = EFS_MD_REQ_SESSION_TERMINATED;
+        memcpy(payload + 2, uuid, EFS_OPID_UUID_LEN);
+        efs_store_be32(payload + 2 + EFS_OPID_UUID_LEN, epoch);
+        plen = 2 + EFS_OPID_UUID_LEN + 4;
     }
     struct efs_msg_raft_mkfs_reply result;
     int call_rc = sess_rpc(host, port, payload, plen, &result);
@@ -2218,6 +2242,11 @@ static int cmd_raft_session(int argc, char **argv)
         st = 1;
     else if (r->rc != EFS_OK)
         st = 3;
+    if (sub == EFS_MD_SESS_ATTEST_TERMINATED) {
+        printf("raft-session op=%s uuid=%s old_epoch=%u rc=%d index=%llu\n",
+               op, argv[2], epoch, r->rc, (unsigned long long)r->index);
+        return r->rc == EFS_OK ? 0 : 1;
+    }
     touched = (uint32_t)((r->salt >> 40) & 1ull);
     printf("raft-session status=%u rc=%d primary=%d op=%s ssh=%u shard=%u "
            "epoch=%u state=%u touched=%u index=%llu\n",

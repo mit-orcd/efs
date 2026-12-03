@@ -412,6 +412,26 @@ class Cluster:
         raise AssertionError(f'members never settled at {count}: {last}')
 
 
+def attest_exited_mount(c, mount):
+    """Model the operator after an unmount that discarded acknowledged data."""
+    assert mount.p.poll() is not None and not os.path.ismount(mount.path)
+    incarnation = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', mount.text())
+    assert incarnation, mount.text()[-1500:]
+    uuid, epoch = incarnation.groups()
+    # Even an unclean unmount attempts the regular fencing ladder on exit.
+    # Query the exact incarnation to avoid fencing a second epoch.
+    def command(op, *args):
+        return mgmt(c.env, 'raft-session', c.ep(1), op, uuid, *args)
+    status, out = command('termination-status', epoch)
+    if status == 1 and 'rc=-3 ' in out:
+        rc, out = command('fence')
+        assert rc == 0, out
+    else:
+        assert status == 1 and 'rc=-13 ' in out, out
+    rc, out = command('attest-terminated', epoch)
+    assert rc == 0 and f'uuid={uuid} old_epoch={epoch} rc=0' in out, out
+
+
 def place_leaders(c, target, groups=(0, 2), timeout=30):
     """Deterministic fault setup via the existing operator transfer, not an
     assumption about which member wins the first election. Wait for both
@@ -487,7 +507,7 @@ def client_cut_re(node_id):
 
 
 class Mount:
-    def __init__(self, c, node, name, env=None):
+    def __init__(self, c, node, name, env=None, extra_args=()):
         self.path = c.dir / name
         self.path.mkdir()
         self.logp = c.dir / f'{name}.log'
@@ -495,7 +515,7 @@ class Mount:
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
-        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f'],
+        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', *extra_args],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
         c.mounts.append(self)

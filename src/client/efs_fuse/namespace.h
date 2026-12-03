@@ -28,6 +28,7 @@ int efs_fuse_mkdir_at(fuse_ino_t parent_ino, const char *name, mode_t mode,
 int efs_fuse_unlink_at(fuse_ino_t parent_ino, const char *name);
 int efs_fuse_rmdir_at(fuse_ino_t parent_ino, const char *name);
 int efs_fuse_statfs(const char *path, struct statvfs *stbuf);
+int fuse_kill_privileges(fuse_ino_t ino);
 int fuse_kill_write_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
                                size_t size, off_t off);
 int efs_fuse_chmod_ino(fuse_ino_t ino, mode_t mode);

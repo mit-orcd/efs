@@ -46,6 +46,7 @@ def block(start, end):
 
 code = r'''
 #include "client_internal.h"
+__thread const struct efs_chunk_rec *efs_replay_source;
 #include "efs/put_ticket.h"
 #include <assert.h>
 #include <stdio.h>

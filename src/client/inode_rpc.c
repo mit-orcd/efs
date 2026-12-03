@@ -12,6 +12,7 @@
 #include "efs/publication.h"
 #include "efs/put_ticket.h"
 #include "efs/session.h"
+#include "efs/delegation.h"
 #include "efs/session_revoke.h"
 #include "metadata_read_route.h"
 #include <errno.h>
@@ -264,6 +265,7 @@ static int rpc_status_to_efs(uint8_t st)
         return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
     case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_FOREIGN_OPEN;
+    case EFS_INODE_RPC_DELEGATION: return EFS_ERR_DELEGATION;
     case EFS_INODE_RPC_REPORT_ABORTED: return EFS_ERR_REPORT_ABORTED;
     case EFS_INODE_RPC_SYMLINK:
     case EFS_INODE_RPC_DEEP:        return EFS_ERR_PROTO;
@@ -3282,7 +3284,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
            (query_only==2 && reply.state!=EFS_PUBLICATION_RETIRED && reply.state!=EFS_PUBLICATION_PENDING) ||
            (reply.state==EFS_PUBLICATION_COMMITTED && reply.verdict!=EFS_OK) ||
            (reply.state==EFS_PUBLICATION_REJECTED && reply.verdict!=EFS_ERR_STALE && reply.verdict!=EFS_ERR_INVAL &&
-            reply.verdict!=EFS_ERR_FENCED && reply.verdict!=EFS_ERR_UNREGISTERED))
+            reply.verdict!=EFS_ERR_FENCED && reply.verdict!=EFS_ERR_UNREGISTERED && reply.verdict!=EFS_ERR_DELEGATION))
             return EFS_ERR_PROTO;
         if(reply.state==EFS_PUBLICATION_REJECTED && reply.verdict==EFS_ERR_FENCED)
             efs_client_session_fence(EFS_ERR_FENCED);
@@ -3727,6 +3729,8 @@ int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
     return EFS_OK;
 }
 
+__thread uint64_t efs_client_metadata_seq;
+
 int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,
@@ -3747,6 +3751,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     req.mtime_nsec = mtime_nsec;
     req.atime = atime;
     req.atime_nsec = atime_nsec;
+    req.barrier_seq = efs_client_metadata_seq;
     if (expect) {
         req.expect_revision = expect[0];
         req.expect_epoch = expect[1];
@@ -5039,6 +5044,99 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
         if (rpc_writer_retry_pause(attempt)!=EFS_OK) return out->rc;
     }
     return out->rc;
+}
+
+static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t gen,
+                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out)
+{
+    uint8_t p[1 + EFS_MD_DELEGATION_QUERY_LEN];
+    p[0] = efs_raft_shard_group(shard);
+    p[1] = tag;
+    memcpy(p + 2, id->client_uuid, 16);
+    efs_store_be32(p + 18, id->session_epoch);
+    efs_store_be64(p + 22, id->seq);
+    efs_store_be64(p + 30, ino);
+    efs_store_be64(p + 38, gen);
+    return session_revoke_submit(NULL, p, sizeof(p), out);
+}
+
+int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                               struct efs_delegation_view *v)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
+    if (rc != EFS_OK)
+        return rc;
+    if ((r.salt & 127) > EFS_DELEG_PAUSED ||
+        (r.salt >> 32) > INT32_MAX)
+        return EFS_ERR_PROTO;
+    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 127, .has_quota_attrs=!!(r.salt & 128),
+        .published=(r.salt >> 12) & UINT64_C(0xfffff),
+        .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
+        .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
+    return EFS_OK;
+}
+
+int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
+                               efs_ino_t *ino, uint64_t *gen)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r);
+    if (rc == EFS_OK) {
+        *ino = r.index;
+        *gen = r.salt;
+    }
+    return rc;
+}
+
+int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                     struct efs_inode *row)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r);
+    if (rc != EFS_OK)
+        return rc;
+    if (r.salt >= 1000000000u)
+        return EFS_ERR_PROTO;
+    row->size = r.index;
+    row->mtime = r.term;
+    row->mtime_nsec = (uint32_t)r.salt;
+    return EFS_OK;
+}
+
+static int delegation_submit(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                             unsigned action, uint64_t expected, uint64_t detail,
+                             uint64_t mtime, uint32_t nsec)
+{
+    uint8_t p[1 + EFS_MD_DELEGATE_LEN];
+    struct efs_msg_raft_mkfs_reply r;
+    p[0] = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    p[1] = EFS_MD_CMD_SESSION;
+    p[2] = EFS_MD_SESS_DELEGATE;
+    memcpy(p + 3, id->client_uuid, 16);
+    efs_store_be32(p + 19, id->session_epoch);
+    efs_store_be64(p + 23, id->seq);
+    efs_store_be64(p + 31, ino);
+    efs_store_be64(p + 39, gen);
+    p[47] = (uint8_t)action;
+    efs_store_be64(p + 48, expected);
+    efs_store_be64(p + 56, detail);
+    efs_store_be64(p + 64, mtime);
+    efs_store_be32(p + 72, nsec);
+    return session_revoke_submit(NULL, p, sizeof(p), &r);
+}
+
+int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                unsigned action, uint64_t expected, uint64_t detail)
+{
+    return delegation_submit(ino, gen, id, action, expected, detail, 0, 0);
+}
+
+int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                       uint64_t expected, const struct efs_inode *row)
+{
+    return delegation_submit(ino, gen, id, EFS_DELEG_QUOTA_ATTRS, expected, row->size,
+                             row->mtime, row->mtime_nsec);
 }
 
 /* Revoke progress for the stop tooling: the fence stage, then cleanup. */

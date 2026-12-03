@@ -2,15 +2,10 @@
 """K188 gate: one client's late flush does not put back a length another client truncated away.
 
 Three members on loopback (tests/k33_daemons.py), mounts A (node 1) and B (node 2). B holds a 1 MiB file open,
-writes 4 KiB without fsync and is stopped (SIGSTOP), so that nothing of it can publish yet; A truncates the file
-to 0, writes 100 KiB and closes; B continues, stats, reads, fsyncs and closes, and unmounts. A fresh mount C
-(node 3) then reads the file. B writes at offset 0 (a local file system and NFS both leave 100 KiB) or at 500 KiB
-(NFS and efs keep B's bytes at their offset: 504 KiB, zeros from 100 KiB to 500 KiB; a local file system leaves
-100 KiB). B's own stat before its fsync must give the same size. The file reaches 1 MiB in three ways: written by
-A; written by A after an earlier truncate (a client sends such a file's content epoch with its flush); written
-and fsynced by B itself (B's cache has had every chunk applied). The first 4 KiB of the offset-0 case are A's
-(local file system) or B's (NFS); the run prints which, and what B read before and after its fsync (printed only:
-B's read path is not part of K188).
+writes 4 KiB without fsync at offset 0 or 500 KiB and is stopped. A then truncates
+to 0, writes 100 KiB and closes. B resumes, stats, reads, fsyncs, closes and unmounts.
+B and a fresh mount C must both see exactly A's 100 KiB. The six original cells
+cover the two offsets and all three histories of the original 1 MiB file.
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. EFS_K188_ROUNDS=6 files, one after the other.
 """
@@ -69,7 +64,7 @@ def one(A, B, name, history, at):
     assert os.pread(fd, OLD, 0) == old, f'SETUP {name}: B read'
     w = os.open(A.path / name, os.O_WRONLY)
     assert os.pwrite(fd, mine, at) == MINE, f'SETUP {name}: B write'
-    B.p.send_signal(signal.SIGSTOP)  # B's flush cannot be applied before the truncate
+    B.p.send_signal(signal.SIGSTOP)  # B cannot issue a later flush while A truncates
     try:
         os.ftruncate(w, 0)
         assert os.pwrite(w, new, 0) == NEW, f'SETUP {name}: A write'
@@ -78,7 +73,7 @@ def one(A, B, name, history, at):
         closed = os.stat(A.path / name).st_size
     finally:
         B.p.send_signal(signal.SIGCONT)
-    want = max(NEW, at + MINE)
+    want = NEW
     seen = os.fstat(fd).st_size
     got = os.pread(fd, OLD, 0)
     stale = sum(x == y for x, y in zip(got[NEW:FAR], old[NEW:FAR]))
@@ -90,7 +85,8 @@ def one(A, B, name, history, at):
           f'B read={len(got)} old_bytes_100k_500k={stale} after fsync: B stat={synced} B read={len(later)} '
           f'old_bytes_100k_500k={still} member={member_size(ino)}', flush=True)
     assert closed == NEW, f'SETUP {name}: A stat after close={closed}, want {NEW}'
-    return ino, new, mine, at, None if seen == want else f'{name}: B stat before fsync={seen}, want {want}'
+    ok = seen == synced == want and got == later == new
+    return ino, new, None if ok else f'{name}: B before/after fsync sizes {seen}/{synced}, expected exact new bytes'
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-k188-', dir=os.environ.get('TMPDIR')))
@@ -105,22 +101,16 @@ try:
     A = Mount(c, 1, 'a')
     B = Mount(c, 2, 'b')
     files = {f'f{n}': one(A, B, f'f{n}', *CASES[n % len(CASES)]) for n in range(ROUNDS)}
-    bad += [f[4] for f in files.values() if f[4]]
+    bad += [f[2] for f in files.values() if f[2]]
     B.close()  # nothing of B's is left to publish
     C = Mount(c, 3, 'c')
-    for name, (ino, new, mine, at, _) in files.items():
-        want = max(NEW, at + MINE)
+    for name, (ino, new, _) in files.items():
+        want = NEW
         size = os.stat(C.path / name).st_size
         with open(C.path / name, 'rb') as f:
             data = f.read()
-        if at:
-            ok = data == new + bytes(at - NEW) + mine
-            how = f'nonzero_100k_500k={at - NEW - data[NEW:at].count(0)} tail_is_B={data[at:] == mine}'
-        else:
-            head = 'A' if data[:MINE] == new[:MINE] else 'B' if data[:MINE] == mine else 'neither'
-            ok = head != 'neither' and data[MINE:] == new[MINE:]
-            how = f'first4k={head} 4k-100k_is_A={data[MINE:NEW] == new[MINE:]}'
-        line = f'{name}: C size={size} want={want} read={len(data)} member={member_size(ino)} {how}'
+        ok = data == new
+        line = f'{name}: C size={size} want={want} read={len(data)} member={member_size(ino)} exact={ok}'
         print(line, flush=True)
         if not (ok and size == want):
             bad.append(line)

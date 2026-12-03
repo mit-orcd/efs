@@ -26,6 +26,7 @@ typedef uint64_t fuse_ino_t;
 struct fuse_file_info {uint64_t fh,lock_owner;unsigned flock_release;};
 struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known;};
 static struct efs_file_handle description;
+static int efs_delegation_detach(struct fuse_file_info *fi){assert(fi);return EFS_OK;}
 static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){description.ino=f?f->fh:0;return f?&description:NULL;}
 static struct {unsigned export_id;uint64_t flock_token;} g_client={1,1234};
 static pthread_mutex_t edge=PTHREAD_MUTEX_INITIALIZER;

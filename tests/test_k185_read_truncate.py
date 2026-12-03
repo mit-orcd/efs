@@ -3,8 +3,8 @@
 
 Three members on loopback (tests/k33_daemons.py), private stores under TMPDIR, mounts A (node 1) and B (node 2).
 Content is random non-zero bytes, so a zero in a read is never file content. No step waits a fixed time: after each
-step of A the test waits until a member's own getattr shows the expected size; where B's 200 ms mapping freshness
-decides, B's read is repeated, every answer in the allowed set, until the "must" answer or past the window
+step of A the test waits until a member's own getattr shows the expected size; B repeats reads across the original mapping freshness window. After a completed mutation,
+every read on the held peer descriptor must use the updated bytes and EOF
 (docs/status/2026-11/k185-read-truncate-20261127.md, Tests).
 
   steps  B holds the file open: shrink (after open or fstat), a chunk wholly past the cut, a split and an aligned
@@ -12,7 +12,7 @@ decides, B's read is repeated, every answer in the allowed set, until the "must"
   race   B reads in a loop while A shrinks and rewrites: no zero past a new end; a file read by one request never
          mixes old bytes with another length
   gone   (tests/faults/mapttl-client: a mapping stays fresh for 10 minutes) the objects of a chunk are removed under
-         B's fresh mapping: B pulls it again and answers from the new version; with the objects left, the old bytes
+         B's former mapping. The peer sees the new version with the old objects present or removed.
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. EFS_K185_PARTS=steps,race,gone
 EFS_K185_RACE_S=20.
@@ -143,21 +143,21 @@ def steps(A, B):
                 os.fstat(fd)
             new = old[:s1]
             shrink(name, ino, s1)
-            repeat(name, lambda: os.pread(fd, s0, 0), lambda d: d in (old, new), new)
+            repeat(name, lambda: os.pread(fd, s0, 0), lambda d: d == new, new)
             done(name, fd, new)
 
     name = 'past-cut'
     old, fd, ino = make(name, 600000)
     at = 3 * CS + 4096
     shrink(name, ino, 100000)
-    repeat(name, lambda: os.pread(fd, 4096, at), lambda d: d in (old[at:at + 4096], b''), b'')
+    repeat(name, lambda: os.pread(fd, 4096, at), lambda d: d == b'', b'')
     done(name, fd, old[:100000])
 
     name = 'split'
     old, fd, ino = make(name, 600000)
     assert os.pread(fd, REQUEST, 0) == old[:REQUEST]
     shrink(name, ino, 250000)
-    repeat(name, lambda: os.pread(fd, 600000, REQUEST), lambda d: d in (old[REQUEST:], b''), b'')
+    repeat(name, lambda: os.pread(fd, 600000, REQUEST), lambda d: d == b'', b'')
     done(name, fd, old[:250000])
 
     name = 'aligned'
@@ -165,7 +165,7 @@ def steps(A, B):
     for _ in range(3):
         assert os.pread(fd, REQUEST, 0) == old[:REQUEST]
     shrink(name, ino, 250000)
-    repeat(name, lambda: os.pread(fd, REQUEST, 0), lambda d: d in (old[:REQUEST], old[:250000]), old[:250000])
+    repeat(name, lambda: os.pread(fd, REQUEST, 0), lambda d: d == old[:250000], old[:250000])
     done(name, fd, old[:250000])
 
     for label, s0, s1 in (('s6', 198604, 35114), ('over512k', 600000, 250000), ('longer', 100000, 300000)):
@@ -178,12 +178,12 @@ def steps(A, B):
         w = os.open(A.path / name, os.O_WRONLY)
         os.ftruncate(w, 0)
         awaited(ino, 0)
-        repeat(f'{name} truncated', got, lambda d: d in (old, b''))
+        repeat(f'{name} truncated', got, lambda d: d == b'')
         os.pwrite(w, new, 0)
-        repeat(f'{name} written', got, lambda d: d == old or partial(d, new))
+        repeat(f'{name} written', got, lambda d: d == new)
         os.close(w)
         awaited(ino, s1)
-        repeat(f'{name} closed', got, lambda d: d in (old, new) or partial(d, new))
+        repeat(f'{name} closed', got, lambda d: d == new)
         assert os.fstat(fd).st_size == s1
         d = got()
         assert d == new, f'{name} after fstat: {show(d, old, new)}'
@@ -193,7 +193,7 @@ def steps(A, B):
     old, fd, ino = make(name, 600000)
     cut = old[:250000]
     shrink(name, ino, 250000)
-    repeat(name, lambda: os.pread(fd, 600000, 0), lambda d: d in (old, cut), cut)
+    repeat(name, lambda: os.pread(fd, 600000, 0), lambda d: d == cut, cut)
     grown = cut + content(name + 'more', 150000)
     with open(A.path / name, 'ab') as f:
         f.write(grown[250000:])
@@ -250,23 +250,27 @@ def race(A, B):
         t.start()
     end, turn = time.monotonic() + int(os.environ.get('EFS_K185_RACE_S') or 20), 0
     names = list(spec)
-    while time.monotonic() < end:
-        name = names[turn % len(names)]
-        turn += 1
-        (_, s1, shape), (old, new) = spec[name], versions[name]
-        write(A.path / (name + '.tmp'), old)
-        os.rename(A.path / (name + '.tmp'), A.path / name)
-        current[0] = name
-        time.sleep(rng.uniform(0.005, 0.03))  # let reads land on the old version: spreads the race, judges nothing
-        w = os.open(A.path / name, os.O_WRONLY)
-        os.ftruncate(w, s1 if shape == 'shrink' else 0)
-        if shape == 'rewrite':
-            os.pwrite(w, new, 0)
-        os.close(w)
-        time.sleep(rng.uniform(0.005, 0.03))
-    stop.set()
-    for t in threads:
-        t.join()
+    try:
+        while time.monotonic() < end:
+            name = names[turn % len(names)]
+            turn += 1
+            (_, s1, shape), (old, new) = spec[name], versions[name]
+            write(A.path / (name + '.tmp'), old)
+            os.rename(A.path / (name + '.tmp'), A.path / name)
+            current[0] = name
+            time.sleep(rng.uniform(0.005, 0.03))  # let reads land on the old version: spreads the race, judges nothing
+            w = os.open(A.path / name, os.O_WRONLY)
+            try:
+                os.ftruncate(w, s1 if shape == 'shrink' else 0)
+                if shape == 'rewrite':
+                    os.pwrite(w, new, 0)
+            finally:
+                os.close(w)
+            time.sleep(rng.uniform(0.005, 0.03))
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
     print(f'race: truncates={turn} reads={reads[0]} old={reads[1]} new={reads[2]} bad={len(failures)}', flush=True)
     assert not failures, '\n'.join(failures[:10])
     assert turn >= len(spec) and reads[1] and reads[2], 'the race never saw both versions'
@@ -305,11 +309,10 @@ def gone(A):
                 for path in before:
                     os.unlink(path)
             got = os.pread(fd, 4096, at)
-            expect = want if removed else old[at:at + 4096]
-            assert got == expect, (f'{name}: len={len(got)} zeros={got.count(0)} old={got == old[at:at + 4096]} '
+            assert got == want, (f'{name}: len={len(got)} zeros={got.count(0)} old={got == old[at:at + 4096]} '
                                    f'new={got == want}')
             os.close(fd)
-            print(f'gone {name}: {"pulled again, new answer" if removed else "fresh mapping, old bytes"} PASS',
+            print(f'gone {name}: current bytes, old objects {"removed" if removed else "present"} PASS',
                   flush=True)
     B.close()
 

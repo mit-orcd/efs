@@ -61,6 +61,7 @@ loop = src[a:b]
 code = r'''
 #include "efs/busy_pace.h"
 #include "efs/protocol.h"
+static __thread void (*efs_client_recall_progress)(efs_ino_t);
 #include "efs/metadata.h"
 #include "progress.h"
 #include <assert.h>

@@ -422,6 +422,7 @@ struct efs_meta_pub {
     uint64_t now;
     uint64_t expected_gen;
     uint64_t candidate_gen;
+    uint64_t delegation_grant;
     uint64_t content_epoch;
     uint32_t coding_profile_id;
     struct efs_meta_chunk ch;
@@ -899,6 +900,7 @@ int efs_meta_apply_rmdir(struct efs_kv *kv, efs_ino_t parent, const char *name,
 #define EFS_META_SET_GID  0x4u
 
 struct efs_meta_setattr {
+    uint64_t barrier_seq;
     /* Zero only for trusted internal apply. Client commands must carry the
      * complete request; effect and receipt share one atomic batch. */
     struct efs_opid_req request;
@@ -956,6 +958,7 @@ int efs_meta_xattr_list(struct efs_kv *kv, efs_ino_t ino, uint8_t *buf,
 #define EFS_META_SET_ATIME 0x20u
 
 struct efs_meta_utimens {
+    uint64_t barrier_seq;
     struct efs_opid_req request; /* mandatory on client home entries */
     int refusal; /* explicit replicated terminal NOT_FOUND/INVAL, no effect */
     uint32_t mask;
@@ -1147,13 +1150,13 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
  * RESOLVE verdict reports why. Readers: an undecided or aborted stage
  * shows the previous mapping (and an undecided one is rechecked), a
  * committed one is BUSY until resolved, an unknown decision is BUSY. */
-#define EFS_PUB_STAGE_VERSION 2u /* 2: ticket trailer, W154 missing mask (K13) */
-#define EFS_PUB_PIN_VERSION 3u /* 3: the claim (K211) */
-#define EFS_PUB_STAGE_LEN 238u
+#define EFS_PUB_STAGE_VERSION 3u /* includes the captured delegation grant */
+#define EFS_PUB_PIN_VERSION 4u /* includes session and grant */
+#define EFS_PUB_STAGE_LEN 246u
 /* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
  * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
 #define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)
-#define EFS_PUB_PIN_LEN 25u
+#define EFS_PUB_PIN_LEN 53u
 #define EFS_PUB_STAGE_PIN_LANE 0xFFu
 /* Most stage records one RESOLVE applies on one shard. */
 #define EFS_PUB_STAGE_RESOLVE_MAX 64u
@@ -1243,6 +1246,7 @@ struct efs_meta_truncate_lazy {
     uint64_t inode_gen;
     uint64_t expect_epoch;
     uint64_t expect_base_size;
+    uint64_t barrier_seq;
     uint64_t size;
     uint64_t mtime_ns;
     uint8_t kind;
@@ -1333,6 +1337,7 @@ struct efs_meta_trunc_expect {
     uint64_t revision;
     uint64_t epoch;
     uint64_t size;
+    uint64_t barrier_seq;
 };
 /* K121: the leader's check, run on the ReadIndex-covered state it will
  * propose from (`revision`/`epoch`/`size` from one getattr collect). OK when

@@ -52,7 +52,7 @@ if case=='report':
  assert got==sorted(['session_start_once','efs_client_rpc_publication_session']),('publication_session_command callers',got)
  got=sorted(set(re.findall(r'EFS_MD_SESS_[A-Z_]+',body))-{'EFS_MD_SESS_LEASE_EDGE_LEN'})
  assert got==sorted(['EFS_MD_SESS_CREATE','EFS_MD_SESS_REGISTER','EFS_MD_SESS_ESTABLISH','EFS_MD_SESS_REGISTER_ESTABLISH',
-                     'EFS_MD_SESS_LEASE_EDGE_DEFERRED','EFS_MD_SESS_LEASE_PROBE_DEFERRED']),('session sub-commands',got)
+                     'EFS_MD_SESS_LEASE_EDGE_DEFERRED','EFS_MD_SESS_LEASE_PROBE_DEFERRED','EFS_MD_SESS_DELEGATE']),('session sub-commands',got)
  got=callers(r'\bEFS_MSG_RAFT_MKFS\b')
  assert got==sorted(['rpc_mkfs_exchange','session_revoke_submit']),('RAFT_MKFS senders',got)
  sr=cut(body,'static int session_revoke_submit(','\n}\n')

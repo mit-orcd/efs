@@ -19,6 +19,7 @@
 #include "efs/put_ticket.h"
 #include "efs/put_upload.h"
 #include "efs/write_extent.h"
+#include "efs/delegation.h"
 #include "efs/pack_mapping.h"
 #include <assert.h>
 #include <errno.h>
@@ -32,6 +33,9 @@
 #include <unistd.h>
 #include <time.h>
 #include <poll.h>
+#if EFS_FAULTS
+#include <signal.h>
+#endif
 #include <pthread.h>
 #include <sys/stat.h>
 
@@ -94,6 +98,11 @@ static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
     fprintf(stderr, "u1-released phase=%s ino=%llu ci=%u rc=%d\n", phase,
             (unsigned long long)ino, ci, rc);
     return rc;
+}
+
+int efs_fault_delegation_hold(const char *phase, efs_ino_t ino)
+{
+    return u1_fault_hold(phase, ino, 0);
 }
 
 static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)
@@ -448,6 +457,7 @@ struct put_id {
     uint32_t ci;
     uint64_t gen;
     uint64_t seq; /* dcache snapshot seq of this PUT (0 = unordered) */
+    uint64_t delegation_grant;
     uint64_t span_base_gen; /* immutable base observed by this span's PUT */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
@@ -621,6 +631,7 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
     p->publish_flags = EFS_CHUNK_REC_F_FRESH_OBJECT |
         (obs && obs->read_view.count ? EFS_CHUNK_REC_F_CAPTURED_EPOCH : 0);
     p->put_seq = ticket->id.seq;
+    p->delegation_grant = ticket->delegation_grant;
     p->file_generation = ticket->inode_gen;
     p->put_fragment_len = ticket->fragment_len;
     p->put_member_mask = ticket->member_mask;
@@ -666,6 +677,7 @@ static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
         rec->delta_base_seq = p->delta_base_seq;
         rec->publish_epoch = p->publish_epoch;
         rec->publish_flags = p->publish_flags;
+        rec->delegation_grant = p->delegation_grant;
         rec_ticket(rec, p->put_seq, p->file_generation, p->put_fragment_len,
                    p->put_member_mask);
         hit = 1;
@@ -1991,6 +2003,7 @@ struct stale_pair {
     uint32_t idx;    /* index into the dirty snapshot */
     uint8_t valid;   /* successful authoritative repull */
     uint8_t absent;  /* the repull found no row on the host */
+    const struct efs_chunk_rec *source; /* exact record being rebased */
 };
 
 static int stale_pair_cmp(const void *a, const void *b)
@@ -2089,8 +2102,11 @@ static void *replay_fan_thread(void *arg)
         }
         k = f->next++;
         pthread_mutex_unlock(&f->mu);
+        const struct efs_chunk_rec *prior = efs_replay_source;
+        efs_replay_source = f->pp[k].source;
         int rc = dcache_replay_stale_ex(f->pp[k].ino, f->pp[k].ci,
                                         f->pp[k].absent);
+        efs_replay_source = prior;
         pthread_mutex_lock(&f->mu);
         if (rc == EFS_OK) {
             efs_wait_moved(&f->over, efs_wait_now_ms());
@@ -2490,6 +2506,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             error = EFS_ERR_IO;
         /* A verified loser must fetch/rebase before the next publication.
          * An unchanged map is not proof that an unreported image landed. */
+        pp[i].source = &sent[was->idx];
         rp[replayed++] = pp[i];
         i = j;
     }
@@ -2987,6 +3004,29 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
     const struct efs_chunk_rec *crecs, const uint64_t *cseq, uint32_t cn,
     const struct efs_ino_size_rec *irecs, uint32_t in)
 {
+    /* A stale range may be rebased only under the same file grant. This
+     * also covers a partial verdict from a different member of the set. */
+    struct efs_opid id;
+    if (cn) {
+        int rc = efs_client_publication_id(1, &id);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    for (uint32_t k = 0; k < cn; k++) {
+        const struct efs_chunk_rec *rec = &crecs[k];
+        if (k && crecs[k-1].ino == rec->ino && crecs[k-1].file_generation == rec->file_generation &&
+            crecs[k-1].delegation_grant == rec->delegation_grant)
+            continue;
+        struct efs_delegation_view view;
+        int rc = efs_client_delegation_view(rec->ino, rec->file_generation, &id, &view);
+        if (rc != EFS_OK)
+            return rc;
+        int owner_only = view.phase == EFS_DELEG_EXCLUSIVE || view.phase == EFS_DELEG_RECALL ||
+                         view.phase == EFS_DELEG_PAUSING;
+        if (rec->delegation_grant ? (!owner_only || !view.owner || view.grant != rec->delegation_grant)
+                                  : owner_only)
+            return EFS_ERR_DELEGATION;
+    }
     for (uint32_t k=0;k<in;k++)
         if (irecs[k].ino) (void)report_replay_stale(irecs[k].ino);
     uint64_t live=report_snap_live(ds);
@@ -3010,8 +3050,12 @@ static uint64_t report_snap_live(const struct dirty_snap *ds)
  * and renews a sync REPORT's own wait (NULL without a wait scope). Each record
  * applies once, so the renewals end. Nothing else renews that wait: not a
  * replay's PUT acknowledgement, not a host view another writer moved. */
-static void report_applied(struct efs_wait *applied)
+__thread void (*efs_client_recall_progress)(efs_ino_t);
+
+static void report_applied(struct efs_wait *applied, efs_ino_t ino)
 {
+    if (ino && efs_client_recall_progress)
+        efs_client_recall_progress(ino);
     efs_wait_event();
     if (applied)
         efs_wait_moved(applied, efs_wait_now_ms());
@@ -3766,7 +3810,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
                 /* Only a record found applied leaves the snapshot there. */
                 if (report_snap_live(&ds) < live)
-                    report_applied(applied);
+                    report_applied(applied, only_ino);
                 if (replay_rc != EFS_OK) {
                     rc = replay_rc;
                     break;
@@ -3939,7 +3983,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 report_replay_snapshot(&ds,only_ino,crecs,cseq,cn,irecs,in);
             t_replay_ms+=report_mono_ms()-before;
             if (report_snap_live(&ds) < live)
-                report_applied(applied);
+                report_applied(applied, only_ino);
             if (replay_rc==EFS_OK) *resolved_stale=1;
             else rc=replay_rc;
         }
@@ -3978,7 +4022,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * waits for them (efs_client_report_dirty_ino). */
         nuheld = report_units_remark(uheld, nuheld);
         if (cn)
-            report_applied(applied);
+            report_applied(applied, only_ino);
         t_run_progress = cn;
         if (nuheld)
             rc = EFS_ERR_AGAIN;
@@ -6320,6 +6364,7 @@ struct dcache_ent {
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
     uint32_t object_put_fragment_len; /* ticket of object_gen (K13) */
+    uint64_t object_delegation_grant;
     uint64_t object_put_seq;
     uint32_t object_put_member_mask;
     struct dcache_ent *next;
@@ -6995,6 +7040,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             de->object_delta_base_n = obs_n;
             de->object_delta_base_seq = obs_seq;
             de->object_file_generation = ticket.inode_gen;
+            de->object_delegation_grant = ticket.delegation_grant;
             de->object_put_seq = ticket.id.seq;
             de->object_put_fragment_len = ticket.fragment_len;
             de->object_put_member_mask = ticket.member_mask;
@@ -7713,6 +7759,7 @@ int efs_dcache_publication_request_ticketed(efs_ino_t ino, uint64_t generation, 
     }
     struct efs_msg_publication request={.rec=rec,.size=size,.id=identity};
     if (ticket) {
+        request.rec.delegation_grant=ticket->delegation_grant;
         request.ticketed=1;request.put_id=ticket->id;
         request.put_fragment_len=ticket->fragment_len;request.put_member_mask=ticket->member_mask;
     }
@@ -7752,7 +7799,7 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
         (reply->state!=EFS_PUBLICATION_COMMITTED && reply->state!=EFS_PUBLICATION_REJECTED) ||
         (reply->state==EFS_PUBLICATION_COMMITTED && reply->verdict!=EFS_OK) ||
         (reply->state==EFS_PUBLICATION_REJECTED && reply->verdict!=EFS_ERR_STALE && reply->verdict!=EFS_ERR_INVAL &&
-         reply->verdict!=EFS_ERR_FENCED && reply->verdict!=EFS_ERR_UNREGISTERED))
+         reply->verdict!=EFS_ERR_FENCED && reply->verdict!=EFS_ERR_UNREGISTERED && reply->verdict!=EFS_ERR_DELEGATION))
         return EFS_ERR_BUSY;
     dcache_ensure();uint32_t slot=dcache_slot(ino,ci);
     pthread_mutex_t *mu=dcache_mu(slot);pthread_mutex_lock(mu);
@@ -7762,6 +7809,12 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
     struct efs_writer_publication *token=&e->writer->publication;
     if (token->object_generation!=object || token->snapshot_sequence!=sequence ||
         !token->result_bound || memcmp(token->result_digest,reply->digest,EFS_HASH_SIZE))goto done;
+    if (reply->state==EFS_PUBLICATION_REJECTED && reply->verdict==EFS_ERR_DELEGATION) {
+        /* Preserve this bound identity and the live owner's bytes. Rebase
+         * would turn an old cache grant into a new unconditional write. */
+        rc=EFS_ERR_DELEGATION;
+        goto done;
+    }
     if (reply->state==EFS_PUBLICATION_REJECTED) {
         e->writer->has_publication=0;e->writer->publication_ready=0;
         memset(token,0,sizeof(*token));
@@ -9814,6 +9867,7 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
         rec->delta_base_seq = e->object_delta_base_seq;
         rec->publish_epoch = e->object_publish_epoch;
         rec->publish_flags = e->object_publish_flags;
+        rec->delegation_grant = e->object_delegation_grant;
         rec_ticket(rec, e->object_put_seq, e->object_file_generation,
                    e->object_put_fragment_len, e->object_put_member_mask);
         hit = 1;
@@ -10838,6 +10892,11 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     for (uint32_t i = 0; left; ++i) {
         uint32_t ci = (uint32_t)(pos / p->cs), off = (uint32_t)(pos % p->cs);
         uint32_t n = left < p->cs - off ? (uint32_t)left : p->cs - off;
+        /* A peer can change EOF up to the successful reserve. Discard clean
+         * bytes at the granted offset before adopting the staged range.
+         * Preserve unpublished data. Partial publication reads its merge
+         * base under fresh lane authority in dcache_fetch_merge_base. */
+        efs_dcache_drop_if_clean(p->ino, ci);
         uint32_t s = dcache_slot(p->ino, ci);
         pthread_mutex_t *mu = dcache_mu(s);
         pthread_mutex_lock(mu);
@@ -10884,6 +10943,15 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(p->ino);
     efs_client_append_stage_leave(p);
+#if EFS_FAULTS
+    /* Stop with a live reservation, before a shared write can publish it.
+     * Consume the marker once; the controller resumes the process. */
+    const char *stop = getenv("EFS_FAULT_APPEND_RESERVED_STOP");
+    if (stop && unlink(stop) == 0) {
+        fprintf(stderr, "append-reserved-stop ino=%llu\n", (unsigned long long)p->ino);
+        raise(SIGSTOP);
+    }
+#endif
 }
 
 /* The host committed OUR object `gen` for (ino,ci): the slot's CAS base is

@@ -1,0 +1,1348 @@
+#include "delegation.h"
+#include "attr_wait.h"
+#include "ll_run.h"
+#include "getattr.h"
+#include "release.h"
+#include "support.h"
+#include "efs/delegation.h"
+#include "append.h"
+#include "open.h"
+#include "../delegation_wait.h"
+
+/* The table pins each FileID while it has local descriptions, an RPC or
+ * an outstanding grant. No table lock or lease-edge stripe spans an RPC.
+ * transition serializes callback/grant replies for this FileID only. */
+struct efs_file_delegation {
+    struct efs_file_delegation *next, *work_next;
+    efs_ino_t ino;
+    uint64_t gen;
+    unsigned references, handles, admitted;
+    uint64_t grant, callback_pass;
+    struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
+    int exclusive, blocked, retain, scheduled;
+    pthread_mutex_t transition;
+    struct efs_cv changed;
+};
+
+#define DELEG_BUCKETS 257u
+static struct efs_file_delegation *files[DELEG_BUCKETS];
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
+static pthread_t watcher;
+static int started, stopping;
+static pthread_cond_t attr_ready;
+static pthread_t attr_thread;
+static unsigned attr_handoffs;
+static pthread_cond_t open_ready;
+static pthread_t open_thread;
+static unsigned open_handoffs;
+static int open_started;
+static __thread struct open_call *opening_call;
+static int try_open_attach(struct efs_file_delegation *f);
+static int attr_started;
+static unsigned live;
+static uint64_t sequence;
+
+/* A blocked local flush must not stop the mount from seeing recalls for
+ * other files. NEXT is level-triggered and cursor-based, so a full queue
+ * can leave an event on the authority for the next pass. */
+#define RECALL_WORKERS 4
+static pthread_t drain_threads[RECALL_WORKERS];
+static unsigned drain_workers, queued;
+static pthread_cond_t drain_ready = PTHREAD_COND_INITIALIZER;
+static struct efs_file_delegation *drain_head, **drain_tail = &drain_head;
+
+/* Allocate before the first send so an uncertain BEGIN can always be
+ * disarmed, including a metadata-only mount with no open descriptions. */
+struct barrier_cleanup {
+    struct barrier_cleanup *next;
+    struct efs_opid id;
+    efs_ino_t ino;
+    uint64_t generation, sent_revision, until;
+    int issued;
+};
+static struct barrier_cleanup *cleanups, **cleanup_tail = &cleanups;
+
+/* A foreground end keeps the budget that admitted this operation. If
+ * a close or a recall acknowledgement wins the revision compare, read
+ * again with the same barrier id. The collector does one step per turn. */
+static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
+{
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    if (until && previous && previous < until)
+        until = previous;
+    if (until)
+        efs_client_rpc_set_deadline_ms(until);
+    int rc;
+    do {
+        if (until && efs_wait_now_ms() >= until) {
+            rc = EFS_ERR_NO_QUORUM;
+            break;
+        }
+        struct efs_delegation_view v;
+        rc = efs_client_delegation_view(c->ino, c->generation, &c->id, &v);
+        if (rc != EFS_OK || (!v.barrier && v.revision != c->sent_revision))
+            break;
+        rc = efs_client_delegation_apply(c->ino, c->generation, &c->id,
+                                         EFS_DELEG_BARRIER_CANCEL, v.revision, 0);
+    } while (until && rc == EFS_ERR_STALE);
+    if (until)
+        efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
+static void cleanup_add(struct barrier_cleanup *c)
+{
+    pthread_mutex_lock(&mu);
+    c->next = NULL;
+    *cleanup_tail = c;
+    cleanup_tail = &c->next;
+    pthread_cond_signal(&work);
+    pthread_mutex_unlock(&mu);
+}
+
+static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
+{
+    uint64_t grant = 0;
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next) {
+        if (f->ino == ino && f->gen == gen) {
+            grant = f->grant;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return grant;
+}
+
+static int identity(struct efs_opid *id)
+{
+    return efs_client_publication_id(__atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED), id);
+}
+
+static struct efs_file_delegation *file_get(efs_ino_t ino, uint64_t gen)
+{
+    struct efs_file_delegation **list = &files[ino % DELEG_BUCKETS];
+    pthread_mutex_lock(&mu);
+    struct efs_file_delegation *f = *list;
+    while (f && (f->ino != ino || f->gen != gen))
+        f = f->next;
+    if (!f) {
+        f = calloc(1, sizeof(*f));
+        if (f) {
+            f->ino = ino;
+            f->gen = gen;
+            pthread_mutex_init(&f->transition, NULL);
+            efs_cv_init(&f->changed);
+            f->next = *list;
+            *list = f;
+            live++;
+            pthread_cond_signal(&work);
+        }
+    }
+    if (f)
+        f->references++;
+    pthread_mutex_unlock(&mu);
+    return f;
+}
+
+static void file_put(struct efs_file_delegation *f)
+{
+    pthread_mutex_lock(&mu);
+    if (--f->references || f->retain) {
+        pthread_mutex_unlock(&mu);
+        return;
+    }
+    struct efs_file_delegation **at = &files[f->ino % DELEG_BUCKETS];
+    while (*at != f)
+        at = &(*at)->next;
+    *at = f->next;
+    live--;
+    pthread_mutex_unlock(&mu);
+    pthread_mutex_destroy(&f->transition);
+    free(f);
+}
+
+static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
+{
+    pthread_mutex_lock(&mu);
+    if (!exclusive && !retain)
+        f->grant = 0;
+    f->exclusive = exclusive;
+    f->blocked = blocked;
+    f->retain = retain;
+    efs_cv_broadcast(&f->changed);
+    pthread_mutex_unlock(&mu);
+}
+
+/* Only this thread's drain of this exact file may publish progress.
+ * Coalesce updates to avoid a consensus operation per completed chunk. */
+struct recall_progress {
+    struct efs_file_delegation *file;
+    const struct efs_opid *id;
+    uint64_t revision, last_ms;
+    struct efs_wait *wait;
+    int notify_peer;
+};
+static __thread struct recall_progress *draining;
+
+struct open_drain_wait {
+    struct open_drain_wait *next;
+    uint64_t grant;
+    int error;
+};
+
+/* mu held. Each waiting OPEN retains its first drain failure even if a
+ * later retry or grant succeeds before the event worker handles its reply. */
+static inline void unlink_open_drain(struct efs_file_delegation *f, struct open_drain_wait *d)
+{
+    if (d->grant) {
+        struct open_drain_wait **at = &f->open_drains;
+        while (*at != d)
+            at = &(*at)->next;
+        *at = d->next;
+        d->grant = 0;
+    }
+}
+
+/* Bound a blocking lock or RPC to the budget left by its caller. Restore
+ * the outer deadline between steps so a later, genuine publication can
+ * renew the no-progress clock. */
+static uint64_t recall_deadline(struct efs_wait *w)
+{
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(efs_wait_until(w, NULL));
+    return previous;
+}
+
+static void note_recall_progress(efs_ino_t ino)
+{
+    struct recall_progress *p = draining;
+    if (!p || p->file->ino != ino)
+        return;
+    uint64_t now = efs_wait_now_ms();
+    efs_wait_moved(p->wait, now);
+    if (!p->notify_peer || now - p->last_ms < EFS_IO_TIMEOUT_MS / 4)
+        return;
+    p->last_ms = now;
+    uint64_t previous = recall_deadline(p->wait);
+    if (efs_client_delegation_apply(ino, p->file->gen, p->id, EFS_DELEG_PROGRESS,
+                                    p->revision, p->revision + 1) == EFS_OK)
+        p->revision++;
+    efs_client_rpc_set_deadline_ms(previous);
+}
+
+static int recall_apply(struct efs_file_delegation *f, const struct efs_opid *id,
+                        unsigned action, uint64_t revision, struct efs_wait *w)
+{
+    uint64_t previous = recall_deadline(w);
+    int rc = efs_client_delegation_apply(f->ino, f->gen, id, action, revision, 0);
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
+static int recall_view(struct efs_file_delegation *f, const struct efs_opid *id,
+                       struct efs_delegation_view *v, struct efs_wait *w)
+{
+    uint64_t previous = recall_deadline(w);
+    int rc = efs_client_delegation_view(f->ino, f->gen, id, v);
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
+static int quiesce(struct efs_file_delegation *f, struct efs_wait *w)
+{
+    pthread_mutex_lock(&mu);
+    f->blocked = 1;
+    unsigned previous = f->admitted;
+    int rc = EFS_OK;
+    while (f->admitted && rc == EFS_OK) {
+        if (f->admitted < previous) {
+            pthread_mutex_unlock(&mu);
+            note_recall_progress(f->ino);
+            pthread_mutex_lock(&mu);
+            if (!f->admitted)
+                break;
+        }
+        previous = f->admitted;
+        rc = efs_wait_cond(w, &f->changed, &mu, NULL, 0);
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+/* The caller owns transition. An uncertain surrender leaves admission
+ * closed. A fresh read of the durable state resolves that uncertainty. */
+static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
+                  const struct efs_delegation_view *v, int closing, int *waiting, struct efs_wait *w)
+{
+    int recall = v->phase == EFS_DELEG_RECALL || v->phase == EFS_DELEG_PAUSING;
+    struct recall_progress p = {f, id, v->revision, efs_wait_now_ms(), w, recall};
+    draining = &p;
+    efs_client_recall_progress = note_recall_progress;
+    int rc = quiesce(f, w);
+    if (rc == EFS_OK)
+        rc = efs_append_flush_report("delegation", f->ino);
+    efs_client_recall_progress = NULL;
+    draining = NULL;
+    if (rc != EFS_OK) {
+        pthread_mutex_lock(&mu);
+        for (struct open_drain_wait *d = f->open_drains; d; d = d->next)
+            if (d->grant == v->grant && !d->error)
+                d->error = rc;
+        pthread_mutex_unlock(&mu);
+        uint64_t previous = recall_deadline(w);
+        if (recall && rc == EFS_ERR_QUOTA) {
+            /* Failure cannot surrender a grant. Admission is still closed.
+             * Capture exactly the size and mtime a local stat would see.
+             * A name lookup can then authorize unlink without a data PUT. */
+            struct efs_inode row;
+            int attr_rc = efs_client_stat_refresh(f->ino, &row);
+            if (attr_rc == EFS_OK && row.generation == f->gen) {
+                (void)efs_client_delegation_report_quota(f->ino, f->gen, id, p.revision, &row);
+                efs_client_rpc_set_deadline_ms(previous);
+                return rc;
+            }
+        }
+        if (recall)
+            (void)efs_client_delegation_apply(f->ino, f->gen, id, EFS_DELEG_FLUSH_FAILED,
+                                              p.revision, (uint64_t)-rc);
+        efs_client_rpc_set_deadline_ms(previous);
+        return rc;
+    }
+    efs_client_map_opened(f->ino);
+    pthread_mutex_lock(&mu);
+    closing |= !f->handles;
+    /* Pin the file across a lost ACK reply. A future recall still has a
+     * local gate to drain even if the originating open has returned error. */
+    f->retain = 1;
+    pthread_mutex_unlock(&mu);
+    unsigned action = v->phase == EFS_DELEG_OFFER && !closing ?
+                      EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER;
+    /* Only a completed drain permits an ambiguous command reply to be
+     * resolved from durable state. A failed flush returns to its caller. */
+    rc = recall_apply(f, id, action, p.revision, w);
+#if EFS_FAULTS
+    if (rc == EFS_OK) {
+        rc = efs_fault_delegation_hold(action == EFS_DELEG_GRANT_ACK ?
+                                      "grant-reply" : "surrender-reply", f->ino);
+        if (rc == EFS_ERR_IO)
+            rc = EFS_ERR_NET;
+    }
+#endif
+    *waiting = rc == EFS_OK ? 2 : 1;
+    return rc;
+}
+
+/* ReadIndex may temporarily lose the leader with an otherwise healthy
+ * majority. Re-observe the same durable transition within the caller's
+ * existing no-progress scope. Stored flush errors are always terminal. */
+static int election_in_progress(int rc)
+{
+    return rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_NO_QUORUM ||
+           rc == EFS_ERR_NET || rc == EFS_ERR_BUSY;
+}
+
+/* A PAUSED barrier with grant zero has no cache owner. Its mutation is
+ * guarded at commit, while peers can continue ordinary write-through I/O.
+ * A nonzero grant still names an owner quiesced through that operation. */
+static int uncached_view(const struct efs_delegation_view *v)
+{
+    return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
+}
+
+static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
+                   int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen, struct open_drain_wait *deferred)
+{
+    struct efs_delegation_view v;
+    *waiting = 0;
+    int rc = recall_view(f, id, &v, w);
+    if (rc != EFS_OK) {
+        *waiting = election_in_progress(rc);
+        return rc;
+    }
+    if (efs_dcache_trace_on())
+        fprintf(stderr, "delegation observe ino=%llu rev=%llu phase=%d owner=%d open=%d close=%d\n",
+                (unsigned long long)f->ino, (unsigned long long)v.revision, v.phase, v.owner, opening, closing);
+    recall_wait_observe(w, seen, f->ino, f->gen, v.grant, v.phase, v.published);
+    if (opening && (v.owner_fenced || v.barrier_fenced)) {
+        *waiting = 1;
+        return recall_apply(f, id, v.owner_fenced ? EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER,
+                            v.revision, w);
+    }
+    if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
+                    v.phase == EFS_DELEG_PAUSING || (closing && (v.phase == EFS_DELEG_EXCLUSIVE || v.phase == EFS_DELEG_PAUSED)))) {
+        if (deferred) {
+            if (!v.grant)
+                return EFS_ERR_PROTO;
+            pthread_mutex_lock(&mu);
+            if (!deferred->grant) {
+                deferred->next = f->open_drains;
+                f->open_drains = deferred;
+            }
+            deferred->grant = v.grant;
+            pthread_mutex_unlock(&mu);
+            *waiting = 3; /* the per-file callback must drain this local owner */
+            return EFS_OK;
+        }
+        return answer(f, id, &v, closing, waiting, w);
+    }
+    if (v.phase == EFS_DELEG_EXCLUSIVE && v.owner) {
+        pthread_mutex_lock(&mu);
+        f->grant = v.grant;
+        pthread_mutex_unlock(&mu);
+        set_mode(f, 1, 0, 1);
+        return EFS_OK;
+    }
+    if (uncached_view(&v) || (closing && !v.owner)) {
+        set_mode(f, 0, 0, 0);
+        if (!opening)
+            return EFS_OK;
+        /* An election can interrupt ACCESS or its following read. Both
+         * outcomes require another authoritative view under this open's
+         * existing wait budget, even if ACCESS committed before disconnect. */
+        *waiting = 1;
+        rc = recall_apply(f, id, EFS_DELEG_ACCESS, v.revision, w);
+        if (rc != EFS_OK)
+            return rc;
+#if EFS_FAULTS
+        /* Discard a confirmed ACCESS reply at the client to reproduce an
+         * ambiguous exchange without changing the server's durable state. */
+        rc = efs_fault_delegation_hold("access-reply", f->ino);
+        if (rc != EFS_OK)
+            return rc == EFS_ERR_IO ? EFS_ERR_NET : rc;
+#endif
+        struct efs_delegation_view after;
+        rc = recall_view(f, id, &after, w);
+        if (rc == EFS_OK)
+            *waiting = !uncached_view(&after);
+        return rc;
+    }
+    set_mode(f, 0, v.owner, v.owner);
+    if (v.error)
+        return v.error;
+    *waiting = opening;
+    if (opening && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_EXCLUSIVE))
+        return recall_apply(f, id, EFS_DELEG_ACCESS, v.revision, w);
+    return EFS_OK;
+}
+
+static int reconcile(struct efs_file_delegation *f, int opening, int closing)
+{
+    struct efs_opid id;
+    int rc = identity(&id);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    struct recall_wait seen = {0};
+    int terminal = 0;
+    for (;;) {
+        int waiting;
+        uint64_t previous = recall_deadline(&w);
+        rc = wb_lock_budget(&f->transition);
+        efs_client_rpc_set_deadline_ms(previous);
+        if (rc != EFS_OK)
+            break;
+        rc = observe(f, &id, opening, closing, &waiting, &w, &seen, NULL);
+        pthread_mutex_unlock(&f->transition);
+        if (rc == EFS_OK && !waiting)
+            break;
+        if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc)))) {
+            terminal = 1;
+            break;
+        }
+        if (rc == EFS_OK && waiting == 2)
+            continue;
+        pthread_mutex_lock(&mu);
+        rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        pthread_mutex_unlock(&mu);
+        if (rc != EFS_OK)
+            break;
+    }
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    return !terminal && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
+}
+
+static void *drain_callbacks(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        while (!stopping && !drain_head)
+            pthread_cond_wait(&drain_ready, &mu);
+        struct efs_file_delegation *f = drain_head;
+        if (!f) {
+            pthread_mutex_unlock(&mu);
+            return NULL;
+        }
+        drain_head = f->work_next;
+        if (!drain_head)
+            drain_tail = &drain_head;
+        queued--;
+        int closing = !f->handles;
+        int stop = stopping;
+        pthread_mutex_unlock(&mu);
+        if (!stop)
+            (void)reconcile(f, 0, closing);
+        pthread_mutex_lock(&mu);
+        f->scheduled = 0;
+        f->callback_pass++;
+        if (open_started)
+            pthread_cond_signal(&open_ready);
+        pthread_mutex_unlock(&mu);
+        file_put(f);
+    }
+}
+
+/* Transfer the caller's file reference only when the event is queued. */
+static int schedule_callback(struct efs_file_delegation *f)
+{
+    pthread_mutex_lock(&mu);
+    int accept = !stopping && !f->scheduled && queued < RECALL_WORKERS * 4;
+    if (accept) {
+        f->scheduled = 1;
+        f->work_next = NULL;
+        *drain_tail = f;
+        drain_tail = &f->work_next;
+        queued++;
+        pthread_cond_signal(&drain_ready);
+    }
+    pthread_mutex_unlock(&mu);
+    return accept;
+}
+
+static void *callbacks(void *ignored)
+{
+    (void)ignored;
+    struct efs_opid id;
+    if (identity(&id) != EFS_OK)
+        return NULL;
+    efs_ino_t cursor[2] = {0};
+    uint64_t gen[2] = {0};
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        while (!stopping && !live && !cleanups)
+            pthread_cond_wait(&work, &mu);
+        struct barrier_cleanup *c = cleanups;
+        if (c && !stopping) {
+            cleanups = c->next;
+            if (!cleanups)
+                cleanup_tail = &cleanups;
+        }
+        int done = stopping;
+        pthread_mutex_unlock(&mu);
+        if (done)
+            break;
+        if (c) {
+            int rc = cancel_barrier(c, 0);
+            if (rc == EFS_OK) {
+                if (efs_dcache_trace_on())
+                    fprintf(stderr, "delegation cancel complete ino=%llu gen=%llu seq=%llu\n",
+                            (unsigned long long)c->ino, (unsigned long long)c->generation,
+                            (unsigned long long)c->id.seq);
+                efs_buf_metadata_free(c, sizeof(*c));
+            } else
+                cleanup_add(c);
+        }
+        int found = 0;
+        for (unsigned g = 0; g < 2; g++) {
+            int rc = efs_client_delegation_next(g + 1, &id, &cursor[g], &gen[g]);
+            if (rc == EFS_OK && cursor[g]) {
+                struct efs_file_delegation *f = file_get(cursor[g], gen[g]);
+                if (!f)
+                    continue;
+                if (schedule_callback(f))
+                    found = 1;
+                else
+                    file_put(f);
+            }
+        }
+        if (!found) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_nsec += 50000000;
+            if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+            pthread_mutex_lock(&mu);
+            if (!stopping)
+                pthread_cond_timedwait(&work, &mu, &until);
+            pthread_mutex_unlock(&mu);
+        }
+    }
+    return NULL;
+}
+
+/* Called with mu held. A partial worker pool still consumes durable events. */
+static int start_callbacks(void)
+{
+    if (!started && !stopping) {
+        while (drain_workers < RECALL_WORKERS &&
+               !pthread_create(&drain_threads[drain_workers], NULL, drain_callbacks, NULL))
+            drain_workers++;
+        if (drain_workers)
+            started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
+    }
+    return started && !stopping;
+}
+
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !gen)
+        return EFS_ERR_INVAL;
+    struct efs_file_delegation *f = file_get(ino, gen);
+    if (!f)
+        return EFS_ERR_NOMEM;
+    pthread_mutex_lock(&mu);
+    __atomic_store_n(&g_client.delegation_grant, file_grant, __ATOMIC_RELEASE);
+    int ok = start_callbacks();
+    f->handles++;
+    pthread_mutex_unlock(&mu);
+    int rc = EFS_ERR_IO;
+    if (ok)
+        rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);
+    if (rc == EFS_OK) {
+        h->delegation = f;
+        return EFS_OK;
+    }
+    pthread_mutex_lock(&mu);
+    int last = !--f->handles;
+    pthread_mutex_unlock(&mu);
+    if (last)
+        (void)reconcile(f, 0, 1);
+    file_put(f);
+    return rc;
+}
+
+int efs_delegation_detach(struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return EFS_OK;
+    struct efs_file_delegation *f = h->delegation;
+    h->delegation = NULL;
+    pthread_mutex_lock(&mu);
+    int surrender = !--f->handles;
+    pthread_mutex_unlock(&mu);
+    int rc = surrender ? reconcile(f, 0, 1) : EFS_OK;
+    file_put(f);
+    return rc;
+}
+
+int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return EFS_OK;
+    struct efs_file_delegation *f = h->delegation;
+    pthread_mutex_lock(&mu);
+    int rc = EFS_OK;
+    /* A competing open can cancel an unacknowledged offer while the
+     * receiver is paused. Re-read the replicated state on a missed edge. */
+    if (f->blocked) {
+        struct efs_wait_scope scope;
+        struct efs_wait w;
+        efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+        efs_wait_begin(&w);
+        while (rc == EFS_OK && f->blocked) {
+            pthread_mutex_unlock(&mu);
+            rc = reconcile(f, 0, 0);
+            pthread_mutex_lock(&mu);
+            if (rc == EFS_OK && f->blocked)
+                rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        }
+        efs_wait_end(&w, NULL);
+        efs_wait_scope_leave(&scope);
+    }
+    if (rc == EFS_OK) {
+        f->admitted++;
+        use->file = f;
+        use->shared = !f->exclusive;
+    }
+    pthread_mutex_unlock(&mu);
+    return rc;
+}
+
+void efs_delegation_leave(struct efs_delegation_use *use)
+{
+    if (!use->file)
+        return;
+    pthread_mutex_lock(&mu);
+    use->file->admitted--;
+    /* quiesce closes admission under mu before waiting on this count. */
+    if (use->file->blocked)
+        efs_cv_broadcast(&use->file->changed);
+    pthread_mutex_unlock(&mu);
+}
+
+static void stop_callbacks(void)
+{
+    pthread_mutex_lock(&mu);
+    stopping = 1;
+    int join = started;
+    int join_attrs = attr_started;
+    int join_opens = open_started;
+    if (join_opens)
+        pthread_cond_broadcast(&open_ready);
+    if (join_attrs)
+        pthread_cond_broadcast(&attr_ready);
+    pthread_cond_broadcast(&work);
+    pthread_cond_broadcast(&drain_ready);
+    pthread_mutex_unlock(&mu);
+    if (join_opens)
+        pthread_join(open_thread, NULL);
+    if (join_attrs) {
+        pthread_join(attr_thread, NULL);
+        pthread_cond_destroy(&attr_ready);
+    }
+    if (join)
+        pthread_join(watcher, NULL);
+    for (unsigned i = 0; i < drain_workers; ++i)
+        pthread_join(drain_threads[i], NULL);
+    if (join_opens)
+        pthread_cond_destroy(&open_ready);
+}
+
+/* FUSE_DESTROY may arrive inside the request loop. The normal loop-exit
+ * path also needs all asynchronous replies joined before closing the fd. */
+void efs_delegation_stop_callbacks(void)
+{
+    static pthread_once_t stop_once = PTHREAD_ONCE_INIT;
+    pthread_once(&stop_once, stop_callbacks);
+}
+
+/* The FUSE session has stopped accepting callbacks and its data drain
+ * completed. Some kernels can skip RELEASE during teardown. Enumerate
+ * the retained file objects once while the session can still surrender. */
+int efs_delegation_surrender_all(void)
+{
+    pthread_mutex_lock(&mu);
+    unsigned n = 0;
+    struct efs_file_delegation **held = live ? calloc(live, sizeof(*held)) : NULL;
+    if (live && !held) {
+        pthread_mutex_unlock(&mu);
+        return EFS_ERR_NOMEM;
+    }
+    for (unsigned b = 0; b < DELEG_BUCKETS; ++b)
+        for (struct efs_file_delegation *f = files[b]; f; f = f->next) {
+            f->references++;
+            held[n++] = f;
+        }
+    struct barrier_cleanup *c = cleanups;
+    cleanups = NULL;
+    cleanup_tail = &cleanups;
+    pthread_mutex_unlock(&mu);
+    int result = EFS_OK;
+    while (c) {
+        struct barrier_cleanup *next = c->next;
+        int rc = cancel_barrier(c, 0);
+        if (rc != EFS_OK && result == EFS_OK)
+            result = rc;
+        efs_buf_metadata_free(c, sizeof(*c));
+        c = next;
+    }
+    for (unsigned i = 0; i < n; ++i) {
+        int rc = reconcile(held[i], 0, 1);
+        if (rc != EFS_OK && result == EFS_OK)
+            result = rc;
+        file_put(held[i]);
+    }
+    free(held);
+    return result;
+}
+
+/* WAIT requires a later authoritative view, including after an ambiguous
+ * command. RECHECK follows a confirmed BEGIN and can run immediately. */
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2 };
+static int metadata_step(struct efs_metadata_barrier *b, int reading, struct recall_wait *seen,
+                         struct efs_wait *w, uint64_t *last)
+{
+    struct efs_delegation_view v;
+    int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+    if (election_in_progress(rc))
+        return METADATA_WAIT;
+    if (rc != EFS_OK)
+        return rc;
+    if (efs_dcache_trace_on() && *last != v.revision)
+        fprintf(stderr, "delegation metadata ino=%llu rev=%llu phase=%d barrier=%d owner=%d\n",
+                (unsigned long long)b->ino, (unsigned long long)v.revision, v.phase, v.barrier, v.owner);
+    /* A read bracketed by the same persistent shared revision has
+     * no overlapping cache grant. Validate after the metadata RPC.
+     * Mutations always hold a barrier through their commit. */
+    if (reading && b->allow_shared_observation && !b->cleanup->issued &&
+        uncached_view(&v)) {
+        b->shared_revision = v.revision;
+        b->observing_shared = 1;
+        return rc;
+    }
+    if (v.barrier && v.phase == EFS_DELEG_PAUSED)
+        return rc;
+    if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
+        struct efs_inode attrs;
+        rc = efs_client_delegation_read_attrs(b->ino, b->generation, &b->id, &attrs);
+        if (rc == EFS_ERR_STALE || election_in_progress(rc))
+            return METADATA_WAIT;
+        if (rc == EFS_OK) {
+            b->has_quota_attrs = 1;
+            b->quota_size = attrs.size;
+            b->quota_mtime = attrs.mtime;
+            b->quota_nsec = attrs.mtime_nsec;
+        }
+        return rc;
+    }
+    if (v.barrier && v.error)
+        return v.error;
+    recall_wait_observe(w, seen, b->ino, b->generation, v.grant, v.phase, v.published);
+    *last = v.revision;
+    if (v.owner_fenced || v.barrier_fenced) {
+        rc = efs_client_delegation_apply(b->ino, b->generation, &b->id, v.owner_fenced ?
+            EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER, v.revision, 0);
+        if (rc != EFS_OK && !election_in_progress(rc) && rc != EFS_ERR_STALE)
+            return rc;
+    } else if (!v.barrier && v.phase != EFS_DELEG_PAUSING &&
+               v.phase != EFS_DELEG_PAUSED && (v.phase != EFS_DELEG_RECALL ||
+               (reading && v.has_quota_attrs))) {
+        /* A competing barrier or an outstanding recall already excludes
+         * BEGIN at this revision. Wait on the same operation budget. */
+        b->cleanup->issued = 1;
+        b->cleanup->sent_revision = v.revision;
+        rc = efs_client_delegation_apply(b->ino, b->generation, &b->id,
+                                         EFS_DELEG_BARRIER_BEGIN, v.revision, !!reading);
+        if (rc == EFS_OK)
+            return METADATA_RECHECK;
+        if (rc != EFS_ERR_STALE && !election_in_progress(rc))
+            return rc;
+    }
+    return METADATA_WAIT;
+}
+
+/* The FUSE request owns this memory until its reply. The event worker
+ * advances one ReadIndex/command step per turn. A silent owner never holds
+ * the worker waiting on a condition, or consumes another FUSE worker. */
+struct pending_attr {
+    struct pending_attr *next;
+    fuse_req_t req;
+    fuse_ino_t ino;
+    char name[EFS_MAX_NAME + 1];
+    int lookup;
+    struct efs_metadata_barrier barrier;
+    struct recall_wait seen;
+    uint64_t from, moved, last, absolute, retry_at;
+};
+
+static __thread struct attr_call *attr_call;
+static __thread struct pending_attr *resuming_attr;
+static struct pending_attr *attrs, **attr_tail = &attrs;
+
+void efs_attr_call_begin(struct attr_call *call)
+{
+    attr_call = call;
+}
+
+/* Publish the continuation only after the original callback has unwound
+ * its permissions, TLS and lookup memo state. The kernel retains req. */
+int efs_attr_call_parked(struct attr_call *call)
+{
+    attr_call = NULL;
+    if (!call->pending)
+        return 0;
+    pthread_mutex_lock(&mu);
+    *attr_tail = call->pending;
+    attr_tail = &call->pending->next;
+    attr_handoffs--;
+    pthread_cond_signal(&attr_ready);
+    pthread_mutex_unlock(&mu);
+    return 1;
+}
+
+static void abandon_attr(struct pending_attr *p)
+{
+    struct barrier_cleanup *c = p->barrier.cleanup;
+    p->barrier.cleanup = NULL;
+    if (c && c->issued)
+        cleanup_add(c);
+    else
+        efs_buf_metadata_free(c, sizeof(*c));
+}
+
+static void run_attr_step(struct pending_attr *p, int stop)
+{
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, p->absolute);
+    efs_wait_begin(&w);
+    w.from_ms = p->from;
+    efs_wait_moved(&w, p->moved);
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t until = efs_wait_until(&w, NULL);
+    efs_client_rpc_set_deadline_ms(until);
+    int rc;
+    int interrupted = !stop && fuse_req_interrupted(p->req);
+    if (stop || interrupted || efs_wait_now_ms() >= until)
+        rc = EFS_ERR_NO_QUORUM;
+    else
+        rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
+    p->moved = w.seen_ms;
+    efs_client_rpc_set_deadline_ms(previous);
+    uint64_t rewalk_until = efs_wait_until(&w, NULL);
+    p->barrier.cleanup->until = rewalk_until;
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    if (rc == METADATA_WAIT || rc == METADATA_RECHECK) {
+        p->retry_at = efs_wait_now_ms() + (rc == METADATA_WAIT ? 20 : 0);
+        pthread_mutex_lock(&mu);
+        *attr_tail = p;
+        attr_tail = &p->next;
+        pthread_mutex_unlock(&mu);
+        return;
+    }
+    if (rc == EFS_OK) {
+        /* Revalidate the name, permissions, FileID and attributes at the
+         * normal entry point. Only this syscall may consume this barrier. */
+        resuming_attr = p;
+        efs_client_rpc_set_deadline_ms(rewalk_until);
+        if (p->lookup)
+            ll_lookup(p->req, p->ino, p->name);
+        else
+            ll_getattr(p->req, p->ino, NULL);
+        efs_client_rpc_set_deadline_ms(previous);
+        resuming_attr = NULL;
+    } else
+        fuse_reply_err(p->req, interrupted ? EINTR : -fuse_stat_errno(rc));
+    /* The name may have been removed or redirected during the recall. */
+    abandon_attr(p);
+    efs_buf_metadata_free(p, sizeof(*p));
+}
+
+static void *attr_events(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&mu);
+    for (;;) {
+        while (!attrs && (!stopping || attr_handoffs))
+            pthread_cond_wait(&attr_ready, &mu);
+        if (!attrs)
+            break;
+        struct pending_attr *p = attrs;
+        uint64_t now = efs_wait_now_ms();
+        if (!stopping && p->retry_at > now) {
+            struct timespec end = {(time_t)(p->retry_at / 1000),
+                                   (long)(p->retry_at % 1000) * 1000000L};
+            pthread_cond_timedwait(&attr_ready, &mu, &end);
+            continue;
+        }
+        attrs = p->next;
+        p->next = NULL;
+        if (!attrs)
+            attr_tail = &attrs;
+        int stop = stopping;
+        pthread_mutex_unlock(&mu);
+        run_attr_step(p, stop);
+        pthread_mutex_lock(&mu);
+    }
+    pthread_mutex_unlock(&mu);
+    return NULL;
+}
+
+/* mu held. Use the same monotonic clock as the request budget. */
+static int start_events(pthread_cond_t *ready, pthread_t *thread, void *(*entry)(void *))
+{
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr))
+        return 0;
+    int rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (!rc)
+        rc = pthread_cond_init(ready, &attr);
+    pthread_condattr_destroy(&attr);
+    if (rc)
+        return 0;
+    if (!pthread_create(thread, NULL, entry, NULL))
+        return 1;
+    pthread_cond_destroy(ready);
+    return 0;
+}
+
+/* OPEN and CREATE retain the exact lease-backed handle acquired by the
+ * requesting callback. Only delegation admission is retried. */
+struct pending_open {
+    struct pending_open *next;
+    struct efs_file_delegation *file; /* pinned by the unopened description */
+    struct open_drain_wait drain;
+    struct efs_opid id;
+    struct recall_wait seen;
+    uint64_t from, moved, absolute, retry_at, callback_pass;
+    int awaiting_callback;
+    fuse_req_t req;
+    fuse_ino_t ino;
+    struct fuse_file_info fi;
+    struct efs_inode created;
+    char name[EFS_MAX_NAME + 1];
+};
+static struct pending_open *opens, **open_tail = &opens;
+
+void efs_open_call_begin(struct open_call *call)
+{
+    opening_call = call;
+}
+
+/* mu held. No request is visible here until its originating callback
+ * has copied its return values and transferred the stop-gate admission. */
+static void queue_open(struct pending_open *p)
+{
+    *open_tail = p;
+    open_tail = &p->next;
+    pthread_cond_signal(&open_ready);
+}
+
+int efs_open_call_parked(struct open_call *call, fuse_ino_t ino, const char *name,
+                         struct fuse_file_info *fi, const struct efs_inode *created)
+{
+    struct pending_open *p = call->pending;
+    opening_call = NULL;
+    if (!p)
+        return 0;
+    p->req = call->req;
+    p->ino = ino;
+    p->fi = *fi;
+    if (created) {
+        p->created = *created;
+        snprintf(p->name, sizeof(p->name), "%s", name);
+    }
+    efs_stop_open_pending(1);
+    pthread_mutex_lock(&mu);
+    open_handoffs--;
+    queue_open(p);
+    pthread_mutex_unlock(&mu);
+    return 1;
+}
+
+enum { OPEN_WAIT = 1 };
+
+/* Return OPEN_WAIT only when this step needs another view. A callback does
+ * any owner-side drain, so a blocked local flush cannot hold this queue. */
+static int open_step(struct pending_open *p, struct efs_wait *w)
+{
+    struct efs_file_delegation *f = p->file;
+    if (efs_wait_now_ms() >= efs_wait_until(w, NULL))
+        return EFS_ERR_NO_QUORUM;
+    p->awaiting_callback = 0;
+    int lock = pthread_mutex_trylock(&f->transition);
+    if (lock)
+        return lock == EBUSY ? OPEN_WAIT : EFS_ERR_IO;
+    pthread_mutex_lock(&mu);
+    int rc = p->drain.error;
+    p->callback_pass = f->callback_pass;
+    pthread_mutex_unlock(&mu);
+    int waiting = 0;
+    if (rc == EFS_OK)
+        rc = observe(f, &p->id, 1, 0, &waiting, w, &p->seen, &p->drain);
+    pthread_mutex_unlock(&f->transition);
+    p->awaiting_callback = waiting == 3;
+    if (p->awaiting_callback) {
+        struct efs_file_delegation *held = file_get(f->ino, f->gen);
+        if (held && !schedule_callback(held))
+            file_put(held);
+    }
+    if (waiting && (rc == EFS_OK || rc == EFS_ERR_STALE || election_in_progress(rc)))
+        return OPEN_WAIT;
+    return rc;
+}
+
+static void finish_pending_open(struct pending_open *p, int status, int interrupted)
+{
+    pthread_mutex_lock(&mu);
+    if (p->drain.error)
+        status = p->drain.error;
+    unlink_open_drain(p->file, &p->drain);
+    pthread_mutex_unlock(&mu);
+    int rc = 0;
+    if (status != EFS_OK || interrupted) {
+        /* No kernel descriptor exists. Release only this committed open;
+         * an interrupted CREATE's namespace effect remains committed. */
+        (void)efs_fuse_release_ino(0, &p->fi);
+        if (interrupted)
+            rc = -EINTR;
+        else if (p->created.ino)
+            rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
+        else
+            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE :
+                 status == EFS_ERR_QUOTA ? -EIO : fuse_stat_errno(status);
+    }
+    if (p->name[0]) {
+        lookup_memo_mutation_begin();
+        ll_finish_create(p->req, &p->fi, &p->created, rc);
+    } else
+        ll_finish_open(p->req, p->ino, &p->fi, rc);
+    efs_stop_open_pending(0);
+    efs_buf_metadata_free(p, sizeof(*p));
+}
+
+static void *open_events(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&mu);
+    for (;;) {
+        while (!opens && (!stopping || open_handoffs))
+            pthread_cond_wait(&open_ready, &mu);
+        struct pending_open *p = opens;
+        if (!p)
+            break;
+        if (!stopping && p->retry_at > efs_wait_now_ms() &&
+            !(p->awaiting_callback && p->callback_pass != p->file->callback_pass)) {
+            struct timespec end = {(time_t)(p->retry_at / 1000), (long)(p->retry_at % 1000) * 1000000L};
+            pthread_cond_timedwait(&open_ready, &mu, &end);
+            continue;
+        }
+        opens = p->next;
+        p->next = NULL;
+        if (!opens)
+            open_tail = &opens;
+        int stop = stopping;
+        pthread_mutex_unlock(&mu);
+        struct efs_wait_scope scope;
+        struct efs_wait w;
+        efs_wait_scope_enter(&scope, p->absolute);
+        efs_wait_begin(&w);
+        w.from_ms = p->from;
+        efs_wait_moved(&w, p->moved);
+        int interrupted = !stop && fuse_req_interrupted(p->req);
+        int rc = stop || interrupted ? EFS_ERR_NO_QUORUM : open_step(p, &w);
+        p->moved = w.seen_ms;
+        uint64_t end = efs_wait_until(&w, NULL);
+        efs_wait_end(&w, NULL);
+        efs_wait_scope_leave(&scope);
+        if (rc == OPEN_WAIT) {
+            p->retry_at = efs_wait_now_ms() + 20;
+            if (p->retry_at > end)
+                p->retry_at = end;
+            pthread_mutex_lock(&mu);
+            queue_open(p);
+        } else {
+            uint64_t previous = efs_client_rpc_deadline_ms();
+            efs_client_rpc_set_deadline_ms(end);
+            finish_pending_open(p, rc, interrupted);
+            efs_client_rpc_set_deadline_ms(previous);
+            pthread_mutex_lock(&mu);
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return NULL;
+}
+
+static int try_open_attach(struct efs_file_delegation *f)
+{
+    struct pending_open current = {.file = f, .absolute = efs_client_rpc_deadline_ms()};
+    int rc = identity(&current.id);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, current.absolute);
+    efs_wait_begin(&w);
+    rc = open_step(&current, &w);
+    current.from = w.from_ms;
+    current.moved = w.seen_ms;
+    current.absolute = scope.absolute_ms;
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    if (rc != OPEN_WAIT)
+        return rc;
+    struct pending_open *p = efs_buf_metadata_alloc(sizeof(*p));
+    pthread_mutex_lock(&mu);
+    if (!p) {
+        unlink_open_drain(f, &current.drain);
+        pthread_mutex_unlock(&mu);
+        return current.drain.error ? current.drain.error : EFS_ERR_NOMEM;
+    }
+    *p = current;
+    unlink_open_drain(f, &current.drain);
+    if (!stopping && !open_started)
+        open_started = start_events(&open_ready, &open_thread, open_events);
+    if (stopping || !open_started) {
+        pthread_mutex_unlock(&mu);
+        efs_buf_metadata_free(p, sizeof(*p));
+        return EFS_ERR_IO;
+    }
+    if (p->drain.grant) {
+        p->drain.next = f->open_drains;
+        f->open_drains = &p->drain;
+    }
+    open_handoffs++;
+    opening_call->pending = p;
+    pthread_mutex_unlock(&mu);
+    return EFS_OK;
+}
+
+static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *seen,
+                     const struct efs_wait *w, uint64_t last)
+{
+    /* Parked requests and retained CANCEL obligations share the existing
+     * client metadata budget, including its outstanding reservations. */
+    struct pending_attr *p = efs_buf_metadata_alloc(sizeof(*p));
+    if (!p)
+        return EFS_ERR_NOMEM;
+    pthread_mutex_lock(&mu);
+    if (!stopping && !attr_started)
+        attr_started = start_events(&attr_ready, &attr_thread, attr_events);
+    if (stopping || !attr_started) {
+        pthread_mutex_unlock(&mu);
+        efs_buf_metadata_free(p, sizeof(*p));
+        return EFS_ERR_IO;
+    }
+    attr_handoffs++;
+    pthread_mutex_unlock(&mu);
+    p->req = attr_call->req;
+    p->ino = attr_call->ino;
+    if (attr_call->name) {
+        p->lookup = 1;
+        /* Ordinary lookup validated this component before asking for a barrier. */
+        snprintf(p->name, sizeof(p->name), "%s", attr_call->name);
+    }
+    p->barrier = *b;
+    *b = (struct efs_metadata_barrier){0};
+    p->from = w->from_ms;
+    p->moved = w->seen_ms;
+    p->seen = *seen;
+    p->last = last;
+    /* The temporary RPC ceiling on a rewalk bounds its I/O only. A later
+     * publication of this same recall can still move its no-progress end. */
+    p->absolute = resuming_attr ? resuming_attr->absolute : efs_client_rpc_deadline_ms();
+    p->retry_at = efs_wait_now_ms() + 20;
+    attr_call->pending = p;
+    /* The installed continuation consumes the internal refusal before reply. */
+    return EFS_ERR_AGAIN;
+}
+
+/* One barrier id spans BEGIN, the metadata operation and END. A successful
+ * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
+int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
+{
+    if (reading && attr_call && attr_call->pending)
+        return EFS_ERR_AGAIN;
+    if (reading && resuming_attr && resuming_attr->barrier.cleanup) {
+        struct efs_metadata_barrier *ready = &resuming_attr->barrier;
+        if (ready->ino == row->ino && ready->generation == row->generation &&
+            resuming_attr->req == t_req) {
+            *b = *ready;
+            ready->cleanup = NULL;
+            return EFS_OK;
+        }
+        abandon_attr(resuming_attr);
+    }
+    if (!S_ISREG(row->mode))
+        return EFS_OK;
+    b->ino = row->ino;
+    b->generation = row->generation;
+    if (reading) {
+        pthread_mutex_lock(&mu);
+        for (struct efs_file_delegation *f = files[row->ino % DELEG_BUCKETS]; f; f = f->next) {
+            if (f->ino == row->ino && f->gen == row->generation && f->exclusive && !f->blocked) {
+                f->references++;
+                f->admitted++;
+                b->local.file = f;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&mu);
+        if (b->local.file)
+            return EFS_OK;
+    }
+    int rc = identity(&b->id);
+    if (rc == EFS_OK)
+        rc = efs_client_session_admit(efs_kv_inode_shard(b->ino), &b->id);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    efs_wait_begin(&w);
+    struct recall_wait seen = {0};
+    if (reading && resuming_attr) {
+        w.from_ms = resuming_attr->from;
+        efs_wait_moved(&w, resuming_attr->moved);
+        seen = resuming_attr->seen;
+    }
+    uint64_t last = UINT64_MAX;
+    struct efs_file_delegation *f = file_get(b->ino, b->generation);
+    if (!f)
+        rc = EFS_ERR_NOMEM;
+    b->cleanup = efs_buf_metadata_alloc(sizeof(*b->cleanup));
+    if (!b->cleanup)
+        rc = EFS_ERR_NOMEM;
+    else {
+        b->cleanup->ino = b->ino;
+        b->cleanup->generation = b->generation;
+        b->cleanup->id = b->id;
+        pthread_mutex_lock(&mu);
+        if (!start_callbacks())
+            rc = EFS_ERR_IO;
+        pthread_mutex_unlock(&mu);
+    }
+    while (rc == EFS_OK) {
+        uint64_t previous = recall_deadline(&w);
+        if (efs_wait_now_ms() >= efs_client_rpc_deadline_ms())
+            rc = EFS_ERR_NO_QUORUM;
+        else
+            rc = metadata_step(b, reading, &seen, &w, &last);
+        efs_client_rpc_set_deadline_ms(previous);
+        if (rc == METADATA_RECHECK) {
+            rc = EFS_OK;
+            continue;
+        }
+        if (rc != METADATA_WAIT)
+            break;
+        /* Regular GETATTR uses the inode number alone. Virtual GETATTR
+         * may dereference handle-owned snapshot data and stays synchronous. */
+        if (reading && attr_call && !attr_call->pending && attr_call->req == t_req &&
+            (attr_call->name || !virt_kind(attr_call->ino))) {
+            rc = park_attr(b, &seen, &w, last);
+            break;
+        }
+        pthread_mutex_lock(&mu);
+        rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        pthread_mutex_unlock(&mu);
+    }
+    if (b->cleanup)
+        b->cleanup->until = efs_wait_until(&w, NULL);
+    if (f)
+        file_put(f);
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
+}
+
+int efs_metadata_end(struct efs_metadata_barrier *b)
+{
+    if (b->local.file) {
+        efs_delegation_leave(&b->local);
+        file_put(b->local.file);
+        b->local.file = NULL;
+    }
+    struct barrier_cleanup *c = b->cleanup;
+    if (!c)
+        return EFS_OK;
+    b->cleanup = NULL;
+    if (b->observing_shared) {
+        struct efs_delegation_view v;
+        efs_buf_metadata_free(c, sizeof(*c));
+#if EFS_FAULTS
+        int held = efs_fault_delegation_hold("metadata-read", b->ino);
+        if (held != EFS_OK)
+            return held;
+#endif
+        int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
+        if (rc != EFS_OK)
+            return rc;
+        return uncached_view(&v) && v.revision == b->shared_revision ?
+            EFS_OK : EFS_ERR_STALE;
+    }
+    int rc = c->issued ? cancel_barrier(c, c->until) : EFS_OK;
+    if (rc == EFS_OK)
+        efs_buf_metadata_free(c, sizeof(*c));
+    else
+        cleanup_add(c);
+    return rc;
+}

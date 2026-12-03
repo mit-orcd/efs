@@ -1,0 +1,874 @@
+#!/usr/bin/env python3
+"""D74 syscall ordering on mounts of one cluster, with descriptors held open."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import errno
+import multiprocessing
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+import shutil
+import tempfile
+import threading
+
+import k33_daemons as k
+
+CHUNK = 128 * 1024
+PART = 4096
+
+
+def opened(stack, path, flags):
+    fd = os.open(path, flags, 0o600)
+    stack.callback(os.close, fd)
+    return fd
+
+
+def overwrite(fd, contents, payload, offset):
+    count = os.pwrite(fd, payload, offset)
+    assert count == len(payload), f'short pwrite at {offset}: {count}'
+    contents[offset:offset + count] = payload
+
+
+def verify(fd, contents):
+    actual = os.pread(fd, len(contents) + 1, 0)
+    if actual != contents:
+        pos = next((i for i, (x, y) in enumerate(zip(actual, contents)) if x != y),
+                   min(len(actual), len(contents)))
+        raise AssertionError(f'first difference at {pos}, sizes {len(actual)}/{len(contents)}, '
+                             f'actual={actual[pos:pos+8]!r}, expected={contents[pos:pos+8]!r}')
+
+
+def ordered(a, b, name, first, second, disjoint=False, recall=False):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        contents = bytearray(b'0' * (2 * CHUNK))
+        overwrite(owner, contents, bytes(contents), 0)
+        os.fsync(owner)
+        if not recall:
+            peer = opened(stack, b / name, os.O_RDWR)
+        overwrite(owner, contents, b'A' * first, 0 if first == CHUNK else 2048)
+        if recall:
+            peer = opened(stack, b / name, os.O_RDWR)
+            verify(peer, contents)
+        offset = 0 if second == CHUNK else 4096
+        if disjoint:
+            offset = CHUNK
+        overwrite(peer, contents, b'B' * second, offset)
+        os.fsync(peer)
+        os.fsync(owner)
+        verify(peer, contents)
+        verify(owner, contents)
+
+
+def existing_readers(a, b, c, name):
+    path = a / name
+    path.write_bytes(b'0' * PART)
+    with ExitStack() as stack:
+        readers = [opened(stack, root / name, os.O_RDONLY) for root in (a, b)]
+        for reader in readers:
+            verify(reader, b'0' * PART)
+        writer = opened(stack, c / name, os.O_RDWR)
+        contents = bytearray(b'0' * PART)
+        overwrite(writer, contents, b'X' * (2 * PART), 0)
+        for reader in readers:
+            verify(reader, contents)
+            assert os.fstat(reader).st_size == len(contents)
+
+
+def before_open(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        contents = bytearray()
+        overwrite(owner, contents, b'V' * PART, 0)
+        peer = opened(stack, b / name, os.O_RDWR)
+        verify(peer, contents)
+        overwrite(peer, contents, b'W' * PART, 0)
+        verify(owner, contents)
+
+
+def append_order(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_APPEND)
+        peer = opened(stack, b / name, os.O_RDWR)
+        assert os.write(owner, b'A' * CHUNK) == CHUNK
+        assert os.write(owner, b'B' * PART) == PART
+        contents = bytearray(b'A' * CHUNK + b'B' * PART)
+        overwrite(peer, contents, b'E' * PART, CHUNK)
+        os.fsync(peer)
+        os.fsync(owner)
+        verify(owner, contents)
+        verify(peer, contents)
+
+
+def sparse(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        os.ftruncate(owner, 3 * CHUNK)
+        os.fsync(owner)
+        peer = opened(stack, b / name, os.O_RDONLY)
+        assert os.lseek(peer, 0, os.SEEK_HOLE) == 0
+        assert os.pwrite(owner, b'X' * CHUNK, CHUNK) == CHUNK
+        assert os.lseek(peer, 0, os.SEEK_DATA) == CHUNK
+        assert os.lseek(peer, CHUNK, os.SEEK_HOLE) == 2 * CHUNK
+        os.ftruncate(owner, CHUNK)
+        assert os.pread(peer, PART, CHUNK) == b''
+        try:
+            os.lseek(peer, 0, os.SEEK_DATA)
+        except OSError as exc:
+            assert exc.errno == errno.ENXIO, exc
+        else:
+            raise AssertionError('truncated extent remained visible via SEEK_DATA')
+
+
+def metadata(a, b, name, truncate):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(owner, b'T' * PART, CHUNK) == PART
+        if not truncate:
+            assert os.stat(b / name).st_size == CHUNK + PART
+            return
+        os.truncate(b / name, 0)
+        os.fsync(owner)
+        assert os.fstat(owner).st_size == 0
+        verify(owner, b'')
+
+
+def metadata_mutations(a, b, name):
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(owner, b'A' * PART, 0) == PART
+        target = b / name
+        os.chmod(target, 0o640)
+        assert os.fstat(owner).st_mode & 0o777 == 0o640
+        before = os.fstat(owner)
+        os.chown(target, before.st_uid, before.st_gid)
+        stamp = 1_600_000_000_123_456_789
+        os.utime(target, ns=(stamp, stamp))
+        os.fsync(owner)
+        current = os.stat(target)
+        assert (current.st_size, current.st_mtime_ns) == (PART, stamp)
+        peer = opened(stack, target, os.O_RDWR)
+        os.posix_fallocate(peer, 0, 2 * CHUNK)
+        assert os.fstat(owner).st_size == 2 * CHUNK
+        assert os.pwrite(owner, b'Z' * PART, 3 * CHUNK) == PART
+        os.posix_fallocate(peer, 0, CHUNK)
+        assert os.fstat(peer).st_size == 3 * CHUNK + PART
+        assert os.pread(peer, PART, 3 * CHUNK) == b'Z' * PART
+        assert os.pread(peer, PART, 0) == b'A' * PART
+
+
+def exercise(a, b, c):
+    cases = []
+    for direction, (first, second) in enumerate(((a, b), (b, a))):
+        for left, right in ((PART, PART), (PART, CHUNK), (CHUNK, PART), (CHUNK, CHUNK)):
+            name = f'order-{direction}-{left}-{right}'
+            cases.append((name, ordered, (first, second, name, left, right)))
+            name = f'recall-{direction}-{left}-{right}'
+            cases.append((name, ordered, (first, second, name, left, right, False, True)))
+        name = f'disjoint-{direction}'
+        cases.append((name, ordered, (first, second, name, PART, PART, True)))
+        name = f'before-open-{direction}'
+        cases.append((name, before_open, (first, second, name)))
+    cases.extend([('readers', existing_readers, (a, b, c, 'readers')),
+                  ('append', append_order, (a, b, 'append')),
+                  ('upgrade', existing_readers, (a, b, a, 'upgrade')),
+                  ('stat', metadata, (a, b, 'stat', False)),
+                  ('truncate', metadata, (a, b, 'truncate', True)),
+                  ('metadata-mutations', metadata_mutations, (a, b, 'metadata-mutations')),
+                  ('sparse', sparse, (a, b, 'sparse'))])
+    failures = []
+    for name, fn, args in cases:
+        try:
+            fn(*args)
+        except (AssertionError, OSError) as error:
+            failures.append(name)
+            print(f'FAIL {name} {error!r}', flush=True)
+        else:
+            print(f'PASS {name}', flush=True)
+    if failures:
+        raise AssertionError(', '.join(failures))
+
+
+def recovery(cluster, a, b):
+    """Production no-progress waits. SIGSTOP is reversible; SIGKILL plus wait proves death."""
+    path = 'recovery'
+    stable = b'S' * PART
+    with ExitStack() as stack:
+        def owner_fd(path):
+            fd = os.open(a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            def close():
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    if a.p.returncode != -signal.SIGKILL or exc.errno != errno.ENOTCONN:
+                        raise
+            stack.callback(close)
+            return fd
+
+        a_fd = owner_fd(path)
+        assert os.write(a_fd, stable) == PART
+        os.fsync(a_fd)
+        assert os.pwrite(a_fd, b'P' * PART, 0) == PART
+        match = re.search(r'session uuid=([0-9a-f]{32}) epoch=([0-9]+)', a.text())
+        assert match, 'missing mount session identity'
+        constants = (k.root / 'include/efs/common.h').read_text()
+        budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
+
+        def refused(label):
+            start = time.monotonic()
+            try:
+                fd = os.open(b.path / path, os.O_RDWR)
+            except OSError as exc:
+                assert exc.errno == errno.EIO, (label, exc)
+            else:
+                os.close(fd)
+                raise AssertionError(f'{label}: foreign open admitted without surrender or recovery')
+            elapsed = time.monotonic() - start
+            print(f'{label} refused in {elapsed:.3f}s', flush=True)
+            assert budget * 0.9 <= elapsed < budget * 2, (label, elapsed)
+
+        a.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
+            assert pid == a.p.pid and os.WIFSTOPPED(status)
+            refused('paused')
+        finally:
+            a.p.send_signal(signal.SIGCONT)
+        verify(a_fd, b'P' * PART)
+        # A may have answered a pending recall after resuming. Use a new inode
+        # so the crash is exercised on an undisputed sole-writer delegation.
+        path = 'crash'
+        crash_fd = owner_fd(path)
+        assert os.write(crash_fd, stable) == PART
+        os.fsync(crash_fd)
+        a.closing = True
+        a.p.kill()
+        assert a.p.wait() == -signal.SIGKILL
+        refused('terminated before fence')
+        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'fence', match[1]],
+                       env=cluster.env, check=True, timeout=120)
+        refused('fenced without termination attestation')
+        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'attest-terminated', match[1], match[2]],
+                       env=cluster.env, check=True, timeout=120)
+        peer = opened(stack, b.path / path, os.O_RDWR)
+        verify(peer, stable)
+        assert os.pwrite(peer, b'B' * PART, 0) == PART
+        os.fsync(peer)
+        verify(peer, b'B' * PART)
+
+
+def contended_recall(cluster, a, b, c):
+    """Hold the owner at a real stop, restart the leader, then release all callers."""
+    with ExitStack() as fds:
+        fd = opened(fds, a.path / 'concurrent', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        first = b'A' * PART
+        assert os.pwrite(fd, first, 0) == PART
+        ino = os.fstat(fd).st_ino
+        k.place_leaders(cluster, 2)
+        a.p.send_signal(signal.SIGSTOP)
+        pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
+        assert pid == a.p.pid and os.WIFSTOPPED(status)
+        with ThreadPoolExecutor(3) as pool:
+            try:
+                peer = pool.submit(os.open, b.path / 'concurrent', os.O_RDWR)
+                # Path lookup cannot pass PAUSING until the old mount answers.
+                b.wait_log(rf'delegation metadata ino={ino} .*phase=4 barrier=1')
+                third = pool.submit(os.open, c.path / 'concurrent', os.O_RDONLY)
+                c.wait_log(rf'delegation metadata ino={ino} .*phase=4 barrier=0')
+                entered = threading.Event()
+                def writer():
+                    entered.set()
+                    return os.pwrite(fd, b'C' * PART, PART)
+                concurrent = pool.submit(writer)
+                assert entered.wait(5) and not concurrent.done()
+                cluster.stop(2, signal.SIGKILL)
+                # Complete the recall against surviving voters. Restarting the
+                # killed member here would let it win its old leadership back.
+                assert not peer.done() and not third.done()
+            finally:
+                a.p.send_signal(signal.SIGCONT)
+            assert concurrent.result(timeout=30) == PART
+            pfd = peer.result(timeout=30)
+            fds.callback(os.close, pfd)
+            tfd = third.result(timeout=30)
+            fds.callback(os.close, tfd)
+        cluster.restart(2)
+        cluster.wait_log(2, r'node \d+ listening on ')
+        k.place_leaders(cluster, 3)
+        want = first + b'C' * PART
+        for held in (fd, pfd, tfd):
+            verify(held, want)
+        assert os.pwrite(pfd, b'B' * PART, 0) == PART
+        os.fsync(fd)
+        for held in (fd, pfd, tfd):
+            verify(held, b'B' * PART + b'C' * PART)
+
+
+def cancel_regrant(cluster, a, b, c):
+    """Cancel an unacknowledged sole-owner offer across an inode leader change."""
+    k.place_leaders(cluster, 2)
+    with ExitStack() as fds:
+        fa = opened(fds, a.path / 'cancel-offer', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        fb = os.open(b.path / 'cancel-offer', os.O_RDWR)
+        ino = os.fstat(fa).st_ino
+        assert os.pwrite(fa, b'A' * PART, 0) == PART
+        verify(fb, b'A' * PART)
+        a.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
+            assert pid == a.p.pid and os.WIFSTOPPED(status)
+            os.close(fb)
+            b.wait_log(rf'release ino={ino} rc=0')
+            # The replicated last-peer close offers A a grant. Its process
+            # cannot acknowledge while stopped. Elect a new leader before
+            # C observes that same offer and opens a writable description.
+            cluster.stop(2, signal.SIGKILL)
+            fc = opened(fds, c.path / 'cancel-offer', os.O_RDWR)
+            c.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=1 barrier=0')
+            assert os.pwrite(fc, b'C' * PART, 0) == PART
+        finally:
+            a.p.send_signal(signal.SIGCONT)
+        verify(fa, b'C' * PART)
+        assert os.pwrite(fa, b'D' * PART, PART) == PART
+        verify(fc, b'C' * PART + b'D' * PART)
+        cluster.restart(2)
+        cluster.wait_log(2, r'node \d+ listening on ')
+        os.fsync(fa)
+        verify(fc, b'C' * PART + b'D' * PART)
+    print('PASS cancelled offer across inode leader loss and owner resume', flush=True)
+
+
+def worker_pressure(cluster, separate_parents=False):
+    """Two files on a paused owner must leave an unrelated syscall runnable."""
+    owner = k.Mount(cluster, 1, 'owner')
+    options = ('-omax_threads=2,max_idle_threads=2',)
+    if separate_parents:
+        options += ('-d',)  # libfuse prints the kernel and reply INIT flags.
+    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'), extra_args=options)
+    peer.wait_log('workers max=2 idle=2')
+    if separate_parents:
+        mappings = Path(f'/proc/{peer.p.pid}/maps').read_text().splitlines()
+        libraries = sorted({line.split()[-1] for line in mappings if '/libfuse3.so' in line})
+        assert libraries, 'missing runtime libfuse mapping'
+        print(f'pressure peer libfuse {libraries}', flush=True)
+    with ExitStack() as files, ThreadPoolExecutor(3) as pool:
+        healthy = opened(files, peer.path/'healthy', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        assert os.pwrite(healthy, b'H', 0) == 1
+        items = []
+        for name in ('one', 'two'):
+            if separate_parents:
+                (owner.path/name).mkdir()
+                name = f'{name}/file'
+            fd = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
+            assert os.pwrite(fd, b'P', 0) == 1
+            items.append((name, os.fstat(fd).st_ino))
+        owner.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
+            assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            def waiting_stat(name):
+                print(f'pressure stat start name={name} tid={threading.get_native_id()} ns={time.time_ns()}', flush=True)
+                try:
+                    return os.stat(peer.path/name)
+                finally:
+                    print(f'pressure stat finish name={name} ns={time.time_ns()}', flush=True)
+
+            waits = []
+            for name, ino in items:
+                waits.append(pool.submit(waiting_stat, name))
+                peer.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=4 barrier=1')
+                print(f'pressure pause observed name={name} ino={ino} ns={time.time_ns()}', flush=True)
+            # Both exact-file PAUSING messages have appeared. A first waiter
+            # that already exhausted its budget would leave a worker free.
+            assert all(w.running() for w in waits), "both stat syscalls must still be pending"
+            healthy_read = pool.submit(os.pread, healthy, 1, 0)
+            result = healthy_read.result(timeout=8)
+            assert result == b'H' and all(not w.done() for w in waits)
+        finally:
+            owner.p.send_signal(signal.SIGCONT)
+        assert all(w.result(timeout=30).st_size == 1 for w in waits)
+    print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
+
+
+def open_pressure(cluster):
+    """Use O_PATH to reach two regular OPEN callbacks without sibling lookup serialization."""
+    owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'),
+                   extra_args=('-omax_threads=2,max_idle_threads=2',))
+    peer.wait_log('workers max=2 idle=2')
+    with ExitStack() as files, ThreadPoolExecutor(3) as pool:
+        healthy = opened(files, peer.path/'healthy', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        assert os.pwrite(healthy, b'H', 0) == 1
+        targets = []
+        for name in ('first', 'second'):
+            writer = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
+            path_fd = opened(files, peer.path/name, os.O_PATH)
+            ino = os.fstat(writer).st_ino
+            assert os.pwrite(writer, b'P', 0) == 1
+            targets.append((path_fd, ino))
+        owner.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
+            assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            waits = []
+            for path_fd, ino in targets:
+                waits.append(pool.submit(os.open, f'/proc/self/fd/{path_fd}', os.O_RDONLY))
+                peer.wait_log(rf'delegation observe ino={ino} .*phase=3 owner=0 open=1')
+            assert all(w.running() for w in waits)
+            assert pool.submit(os.pread, healthy, 1, 0).result(timeout=8) == b'H'
+            assert all(w.running() for w in waits)
+        finally:
+            owner.p.send_signal(signal.SIGCONT)
+        for w in waits:
+            fd = w.result(timeout=30)
+            files.callback(os.close, fd)
+            assert os.pread(fd, 2, 0) == b'P'
+    print('PASS two recalled opens leave an unrelated read runnable', flush=True)
+
+
+def held_cancel_writer(path, data, control):
+    # No regular FUSE descriptor may be inherited by a management or observer
+    # process while the mount that would service its close is stopped.
+    with ExitStack() as files, control:
+        fd = opened(files, path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.write(fd, data) == PART
+        control.send(os.fstat(fd).st_ino)
+        if control.recv() == 'read':
+            control.send(os.pread(fd, PART, 0))
+
+
+def cancel_stat(cluster):
+    """Interrupt a parked lookup. Its durable cancellation leaves A's bytes protected."""
+    owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    peer = k.Mount(cluster, 2, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    path = peer.path / 'cancel-stat'
+    data = b'Q' * PART
+    ctx = multiprocessing.get_context('spawn')
+    control, child_control = ctx.Pipe()
+    writer = ctx.Process(target=held_cancel_writer, args=(owner.path / path.name, data, child_control))
+    writer.start()
+    child_control.close()
+    try:
+        assert control.poll(8), 'owner write did not complete'
+        ino = control.recv()
+        def committed_size():
+            for member in sorted(cluster.procs):
+                rc, reply = k.mgmt(cluster.env, 'raft-getattr', cluster.ep(member), str(ino))
+                value = re.search(r'\bsize=(\d+)\b', reply)
+                if not rc and 'status=0 ' in reply and value:
+                    return int(value.group(1))
+            raise AssertionError(f'no authoritative inode reply for {ino}')
+
+        owner.p.send_signal(signal.SIGSTOP)
+        child = None
+        try:
+            pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
+            assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            assert committed_size() == 0, 'setup: dirty bytes already published'
+            child = subprocess.Popen([sys.executable, '-c', 'import os,sys;os.stat(sys.argv[1])', str(path)],
+                                     close_fds=True)
+            peer.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=4 barrier=1')
+            assert child.poll() is None
+            child.kill()
+            assert child.wait(timeout=8) == -signal.SIGKILL
+            peer.wait_log(rf'delegation cancel complete ino={ino} gen=\d+ seq=\d+')
+            # Neither the kill nor the cancellation can relinquish A's grant.
+            assert committed_size() == 0
+        finally:
+            owner.p.send_signal(signal.SIGCONT)
+            if child is not None and child.poll() is None:
+                child.kill()
+                child.wait(timeout=8)
+        # No new peer OPEN or second metadata barrier may trigger this offer.
+        # Require the owner to observe RECALL, then fresh OFFER and EXCLUSIVE.
+        prefix = rf'delegation observe ino={ino} rev=\d+ phase='
+        owner.wait_log(rf'(?s){prefix}3 owner=1.*{prefix}1 owner=1.*{prefix}2 owner=1', timeout=8)
+        assert path.read_bytes() == data
+        control.send('read')
+        assert control.poll(8) and control.recv() == data
+        writer.join(8)
+        assert writer.exitcode == 0
+    finally:
+        control.close()
+        if writer.is_alive():
+            writer.terminate()
+            writer.join(8)
+        if writer.is_alive():
+            writer.kill()
+            writer.join()
+    print('PASS interrupted stat retired its barrier before the owner resumed', flush=True)
+
+
+def lost_access_reply(cluster, work):
+    """A fresh view resolves an ambiguous ACCESS after a leader handoff."""
+    first = k.Mount(cluster, 1, 'first')
+    second = k.Mount(cluster, 2, 'second')
+    control, fifo = work / 'hold', work / 'release'
+    os.mkfifo(fifo)
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        third = k.Mount(cluster, 3, 'third', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+        a = opened(fds, first.path/'access', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.write(a, b'A' * PART) == PART
+        b = opened(fds, second.path/'access', os.O_RDWR)
+        verify(b, b'A' * PART)
+        ino = os.fstat(a).st_ino
+        k.place_leaders(cluster, 2)
+        release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        control.write_text(f'access-reply 0 {fifo}\n')
+        pending = pool.submit(os.open, third.path/'access', os.O_RDWR)
+        try:
+            third.wait_log(rf'u1-held phase=access-reply ino={ino} ci=0')
+            k.place_leaders(cluster, 3)
+            assert os.pwrite(b, b'B' * PART, 0) == PART and not pending.done()
+            assert f'u1-released phase=access-reply ino={ino} ' not in third.text()
+        finally:
+            os.write(release, b'L')
+        fd = pending.result(timeout=30)
+        fds.callback(os.close, fd)
+        third.wait_log(rf'u1-released phase=access-reply ino={ino} ci=0 rc=-1\n')
+        verify(fd, b'B' * PART)
+        assert os.pwrite(fd, b'C' * PART, 0) == PART
+        verify(a, b'C' * PART)
+        verify(b, b'C' * PART)
+    print('PASS lost shared ACCESS reply across leader handoff', flush=True)
+
+
+def lost_owner_replies(cluster, work):
+    """Drop confirmed grant and surrender replies while leadership changes."""
+    control = work / 'hold'
+    regular = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = regular
+    peer = k.Mount(cluster, 2, 'peer')
+    with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+        def drop(phase, leader, path, flags):
+            fifo = work / phase
+            os.mkfifo(fifo)
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            control.write_text(f'{phase} 0 {fifo}\n')
+            pending = pool.submit(os.open, path, flags, 0o600)
+            try:
+                owner.wait_log(rf'u1-held phase={phase} ino=\d+ ci=0')
+                before = cluster.leader_placement(2)
+                after = k.place_leaders(cluster, leader)
+                for group in (0, 2):
+                    assert before[group] != after[group] == cluster.node_id(leader), (phase, before, after)
+                print(f'{phase} held throughout handoff: {before} -> {after}', flush=True)
+                assert f'u1-released phase={phase} ' not in owner.text()
+            finally:
+                os.write(release, b'L')
+            fd = pending.result(timeout=30)
+            fds.callback(os.close, fd)
+            owner.wait_log(rf'u1-released phase={phase} ino={os.fstat(fd).st_ino} ci=0 rc=-1\n')
+            return fd
+
+        # Group 2 retires logical member 1 when member 4 joins. Use
+        # the third voter of each group, leaving 2 and 3 for the two
+        # handoffs below. A refused management operation fails setup.
+        initial = {0: 1, 2: 4 if 4 in cluster.ports else 1}
+        for group, member in initial.items():
+            placed = k.place_leaders(cluster, member, groups=(group,))
+            assert placed[group] == cluster.node_id(member), (group, placed)
+        a = drop('grant-reply', 2, owner.path/'lost-owner', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(a, b'A' * PART, 0) == PART
+        b = drop('surrender-reply', 3, peer.path/'lost-owner', os.O_RDWR)
+        verify(b, b'A' * PART)
+        assert os.pwrite(b, b'B' * PART, 0) == PART
+        verify(a, b'B' * PART)
+        os.fsync(a)
+        verify(b, b'B' * PART)
+    print('PASS dropped owner grant and surrender replies across leader handoffs', flush=True)
+
+
+def metadata_revision(cluster, work):
+    """Replace the leader between the two read views, with and without a new grant."""
+    owner = k.Mount(cluster, 1, 'owner')
+    control = work / 'hold'
+    plain = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        observer = k.Mount(cluster, 3, 'observer', env=dict(cluster.env,
+                           EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = plain
+    for grant in (False, True):
+        name = f'revision-{int(grant)}'
+        path = owner.path / name
+        path.write_bytes(b'A' * PART)
+        ino = path.stat().st_ino
+        k.place_leaders(cluster, 2)
+        fifo = work / (name + '.fifo')
+        os.mkfifo(fifo)
+        with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            control.write_text(f'metadata-read 0 {fifo}\n')
+            read = pool.submit(os.stat, observer.path / name)
+            try:
+                observer.wait_log(rf'u1-held phase=metadata-read ino={ino} ci=0')
+                k.place_leaders(cluster, 3)
+                if grant:
+                    fd = opened(fds, path, os.O_RDWR)
+                    assert os.pwrite(fd, b'B' * PART, PART) == PART
+                assert not read.done()
+            finally:
+                os.write(release, b'R')
+            assert read.result(timeout=30).st_size == (2 if grant else 1) * PART
+            observer.wait_log(rf'u1-released phase=metadata-read ino={ino} ci=0 rc=0')
+            if grant:
+                observer.wait_log(rf'delegation metadata ino={ino} .*phase=4 ')
+                verify(fd, b'A' * PART + b'B' * PART)
+        print(f'PASS metadata read across leader replacement, new grant={grant}', flush=True)
+
+
+def quota_observation(cluster):
+    """A failed owner's logical EOF is observable without handing over its data."""
+    quota = 4 << 20
+    env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000')
+    original = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=env)
+        peer = k.Mount(cluster, 2, 'peer', env=env)
+    finally:
+        k.FUSE = original
+
+    def used():
+        rc, reply = k.mgmt(env, 'gc-status', cluster.ep(3))
+        match = re.search(r'\bdata_usage_bytes=(\d+)', reply)
+        assert not rc and match, reply
+        return int(match[1])
+
+    prior = used()
+    charge = 0
+    for i in range(16):
+        if charge and quota - prior < charge:
+            break
+        with (owner.path / f'fill-{i}').open('xb') as f:
+            assert f.write(k.payload(f'fill-{i}', 1 << 20)) == 1 << 20
+            f.flush()
+            os.fsync(f.fileno())
+        current = used()
+        charge, prior = max(charge, current - prior), current
+    assert charge and quota - prior < charge
+    local, remote = owner.path / 'held', peer.path / 'held'
+    body = k.payload('retained-extent', 1 << 20)
+    fd = os.open(local, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    assert os.pwrite(fd, body, 0) == len(body)
+    try:
+        os.close(fd)
+    except OSError as err:
+        assert err.errno == errno.ENOSPC, err
+    else:
+        raise AssertionError('full-member close succeeded')
+    # This extends beyond the durable EOF. Reading the old inode row without
+    # obtaining the quiesced owner's attributes would return size zero.
+    first = remote.stat()
+    assert first.st_size == len(body), first
+    try:
+        granted = os.open(remote, os.O_RDONLY)
+    except OSError as err:
+        assert err.errno == errno.EIO, err
+    else:
+        os.close(granted)
+        raise AssertionError('metadata observation granted access to retained data')
+    try:
+        os.chmod(remote, 0o640)
+    except OSError as err:
+        assert err.errno in (errno.EIO, errno.ENOSPC), err
+    else:
+        raise AssertionError('chmod committed under a failed publication')
+    observed = remote.stat()
+    assert (observed.st_size, observed.st_mode, observed.st_mtime_ns) == (
+        first.st_size, first.st_mode, first.st_mtime_ns)
+    cluster.stop(3)
+    cluster.start(3, quota='1G')
+    cluster.wait_members([1, 2, 3], 3)
+    # The same owner can now drain its original dirty data. Reopening the
+    # peer must return all those bytes, not a zero-filled durable prefix.
+    with local.open('rb') as f:
+        os.fsync(f.fileno())
+    assert remote.read_bytes() == body
+    print('PASS retained-quota-observation, denied data/mutation and exact recovery', flush=True)
+
+
+def independent_recall(cluster, work):
+    """A stopped chunk flush on one file must leave another callback runnable."""
+    control, fifo = work / 'hold', work / 'release'
+    os.mkfifo(fifo)
+    with ExitStack() as fds, ThreadPoolExecutor(2) as pool:
+        release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        plain = k.FUSE
+        try:
+            k.FUSE = k.root / 'tests/faults/fullwait-client'
+            a = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1',
+                        EFS_FAULT_U1_HOLD=str(control), EFS_FAULT_BG_REPORT_HOLD='1'))
+        finally:
+            k.FUSE = plain
+        b = k.Mount(cluster, 2, 'waiter')
+        c = k.Mount(cluster, 3, 'unrelated')
+        slow = opened(fds, a.path / 'slow', os.O_CREAT | os.O_RDWR)
+        fast = opened(fds, a.path / 'fast', os.O_CREAT | os.O_RDWR)
+        assert os.pwrite(fast, b'F' * PART, 0) == PART
+        os.fsync(fast)
+        ino = os.fstat(slow).st_ino
+        control.write_text(f'detached 1 {fifo}\n')
+        assert os.pwrite(slow, b'S' * PART, CHUNK) == PART
+        wait = pool.submit(os.stat, b.path / 'slow')
+        try:
+            a.wait_log(rf'delegation observe ino={ino} .*phase=4 owner=1')
+            a.wait_log(rf'u1-held phase=detached ino={ino} ci=1')
+            other = pool.submit(os.stat, c.path / 'fast')
+            assert other.result(timeout=8).st_size == PART
+            assert not wait.done()
+            assert f'u1-released phase=detached ino={ino} ' not in a.text()
+        finally:
+            os.write(release, b'R')
+        assert wait.result(timeout=30).st_size == CHUNK + PART
+
+
+def attestation(cluster, mount, other, restart=False):
+    path = mount.path / 'attest'
+    with path.open('wb') as handle:
+        handle.write(b'durable')
+        handle.flush()
+        os.fsync(handle.fileno())
+    match = re.search(r'session uuid=([0-9a-f]{32}) epoch=([0-9]+)', mount.text())
+    assert match, 'missing mount identity'
+    uuid, old = match.groups()
+
+    def check(node, op, epoch, expected):
+        args = [epoch] if epoch else []
+        status, output = k.mgmt(cluster.env, 'raft-session', cluster.ep(node), op, uuid, *args)
+        print(f'node={node} {output.strip()}', flush=True)
+        assert status == (0 if expected == 0 else 1), (op, status, output)
+        assert f'rc={expected} ' in output, (op, output)
+        if epoch:
+            assert f'uuid={uuid} old_epoch={epoch} ' in output, output
+
+    def replace_leader(old_leader, next_leader):
+        # Nodes 2 and 3 host both inode groups even in the six-member topology.
+        cluster.stop(old_leader, signal.SIGKILL)
+        cluster.restart(old_leader)
+        cluster.wait_log(old_leader, r'node \d+ listening on ')
+        placement = k.place_leaders(cluster, next_leader)
+        print(f'killed and restarted member {old_leader}, new leaders {placement}', flush=True)
+
+    if restart:
+        k.place_leaders(cluster, 2)
+    check(other, 'termination-status', old, -3)
+    mount.closing = True
+    mount.p.kill()
+    assert mount.p.wait() == -signal.SIGKILL
+    check(1, 'attest-terminated', old, -3)
+    check(1, 'fence', None, 0)
+    if restart:
+        replace_leader(2, 3)
+    check(other, 'termination-status', old, -13)
+    check(other, 'attest-terminated', str(int(old) + 1), -3)
+    check(1, 'attest-terminated', old, 0)
+    if restart:
+        replace_leader(3, 2)
+    check(other, 'attest-terminated', old, 0)
+    check(other, 'termination-status', old, 0)
+    check(1, 'termination-status', str(int(old) + 1), -3)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--members', type=int, choices=(3, 6), default=3)
+    parser.add_argument('--split-leaders', action='store_true',
+                        help='place the inode and foreign lane leaders on distinct members')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
+    mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
+    mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
+    mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
+    mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
+    mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
+    mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
+    mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
+    mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
+    mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
+    mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
+    mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
+    mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
+    args = parser.parse_args()
+    count = args.members
+    if not k.fuse_ok():
+        print('NOTRUN: needs /dev/fuse, fusermount3 and efs-fuse')
+        return 77
+    work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
+    nodes = list(range(1, count + 1))
+    env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
+    if args.quota_observation:
+        if count != 3:
+            parser.error('quota-observation requires three members')
+        env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
+    if args.contended_recall or args.cancel_regrant:
+        env['EFS_DCACHE_TRACE'] = '1'
+    cluster = k.Cluster(work, 'cluster', nodes, env)
+    try:
+        for node in nodes[:3]:
+            cluster.start(node, join=None if node == 1 else 1,
+                          quota='4M' if args.quota_observation and node == 3 else '1G')
+        cluster.wait_members(nodes[:3], 3)
+        for node in nodes[3:]:
+            cluster.start(node, join=1)
+            cluster.wait_members(nodes[:node], node)
+        if count == 6:
+            cluster.wait_voters([1, 2, 3], lambda i, v: v[0] == (1, 7))
+            cluster.wait_voters([2, 3, 4], lambda i, v: v[2] == (1, 14))
+        if args.split_leaders:
+            k.place_leaders(cluster, 1, groups=(0,))
+            k.place_leaders(cluster, 2, groups=(2,))
+        if args.cancel_stat:
+            cancel_stat(cluster)
+        elif args.open_pressure:
+            open_pressure(cluster)
+        elif args.worker_pressure or args.directory_pressure:
+            worker_pressure(cluster, separate_parents=args.directory_pressure)
+        elif args.lost_owner_replies:
+            lost_owner_replies(cluster, work)
+        elif args.lost_access_reply:
+            lost_access_reply(cluster, work)
+        elif args.metadata_revision:
+            metadata_revision(cluster, work)
+        elif args.quota_observation:
+            quota_observation(cluster)
+        elif args.independent_recall:
+            independent_recall(cluster, work)
+        elif args.attestation or args.attestation_restart:
+            attestation(cluster, k.Mount(cluster, 1, 'owner'), count, args.attestation_restart)
+        else:
+            mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
+            if args.contended_recall:
+                contended_recall(cluster, *mounts)
+            elif args.cancel_regrant:
+                cancel_regrant(cluster, *mounts)
+            elif args.recovery:
+                recovery(cluster, mounts[0], mounts[1])
+            else:
+                exercise(*(mount.path for mount in mounts))
+    finally:
+        cluster.stop_all()
+        print(f'run directory {work}', flush=True)
+    shutil.rmtree(work)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

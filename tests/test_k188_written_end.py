@@ -41,11 +41,20 @@ owed += '\n'.join(fn(n) for n in ('report_owed_find', 'report_owed_unlink', 'efs
                                   'report_size_hash', 'report_claim_sizes'))
 code = r'''
 #include "efs/protocol.h"
+#include "efs/delegation.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* A replay re-observes the authority of the sent snapshot. */
+struct efs_delegation_view { int owner, phase; uint64_t grant; };
+static struct efs_delegation_view snapshot_view = {.phase=EFS_DELEG_SHARED};
+static int efs_client_publication_id(uint64_t seq, struct efs_opid *id)
+{ assert(seq==1); *id=(struct efs_opid){.session_epoch=3,.seq=seq}; return EFS_OK; }
+static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                      struct efs_delegation_view *view)
+{ (void)ino; (void)gen; assert(id->session_epoch==3); *view=snapshot_view; return EFS_OK; }
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos;};
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};

@@ -215,6 +215,15 @@ int main(void)
     assert(!efs_stop_client(mount,"FORCE\n"));assert(forced==1);
     assert(!efs_stop_mutation_enter());
     assert(!efs_stop_client(mount,"RESUME\n"));
+    /* Returning the FUSE callback does not finish a parked admission. */
+    assert(efs_stop_mutation_enter());
+    efs_stop_pending_open(1);
+    efs_stop_mutation_leave();
+    saved=__atomic_load_n(&calls,__ATOMIC_RELAXED);
+    assert(efs_stop_client(mount,"DRAIN\n")==1);
+    assert(efs_stop_client(mount,"FORCE\n")==1);
+    assert(saved==__atomic_load_n(&calls,__ATOMIC_RELAXED));
+    efs_stop_pending_open(0);
     /* Existing mutation cannot be detached underneath its owned work. */
     assert(efs_stop_mutation_enter());
     assert(efs_stop_client(mount,"DRAIN\n")==1);

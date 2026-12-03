@@ -39,6 +39,7 @@ static int append_abandon_owed(efs_ino_t ino){(void)ino;return 0;} /* K191: test
 struct efs_client g_client;
 struct fuse_file_info { uint64_t fh, lock_owner;unsigned flock_release; };
 struct efs_file_handle {uint64_t flock_owner;int flock_owner_known;};
+static int efs_delegation_detach(struct fuse_file_info *fi){assert(fi);return EFS_OK;}
 static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){(void)f;return NULL;}
 typedef uint64_t fuse_ino_t;
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;

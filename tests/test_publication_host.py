@@ -24,8 +24,8 @@ void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #define HOST_PUBLISH_LEN 202
-#define HOST_PUBLICATION_LEN 230
-#define HOST_PUBLICATION_TICKET_LEN 266
+#define HOST_PUBLICATION_LEN (HOST_PUBLISH_LEN + 36u)
+#define HOST_PUBLICATION_TICKET_LEN (HOST_PUBLICATION_LEN + 36u)
 #define HOST_PUB_F_TICKETED 4
 #define HOST_PUB_F_UNCONDITIONAL 8
 #define HOST_PUB_F_LANE_LOCAL 1

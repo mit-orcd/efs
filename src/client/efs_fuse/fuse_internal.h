@@ -57,6 +57,7 @@
 #include <sched.h>
 
 struct efs_file_handle {
+    struct efs_file_delegation *delegation;
     efs_ino_t ino;
     uint64_t flock_owner;
     int flock_owner_known; /* inode edge stripe protects owner binding */

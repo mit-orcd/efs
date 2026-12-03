@@ -167,6 +167,7 @@ int efs_put_ticket_from_pub(const struct efs_meta_pub *p, struct efs_put_ticket 
     body.delta_base_seq = 0;
     memset(t, 0, sizeof(*t));
     t->id = p->put_id;
+    t->delegation_grant = p->delegation_grant;
     t->ino = p->ino;
     t->inode_gen = p->inode_gen;
     t->ci = p->chunk_index;

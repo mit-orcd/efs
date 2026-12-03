@@ -11,6 +11,33 @@ def fn(name):
  m=re.search(r'^(?:static )?int '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
 flags=['-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),'-pthread']
+sole_writer = r'''
+#include "efs_fuse/delegation.h"
+
+/* The existing workload has one writer. Exercise the entry and leave
+ * around its original write, including failures before any bytes move. */
+static int active_delegation;
+int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{
+    (void)fi;
+    assert(!use->shared && !active_delegation);
+    active_delegation = 1;
+    return EFS_OK;
+}
+void efs_delegation_leave(struct efs_delegation_use *use)
+{
+    assert(!use->shared && active_delegation);
+    active_delegation = 0;
+}
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size)
+{
+    (void)ino; (void)fi; (void)off; (void)size;
+    assert(0 && "sole writer entered shared refresh");
+    return EFS_ERR_IO;
+}
+int efs_append_flush_report(const char *, efs_ino_t);
+static int efs_rc_to_errno(int rc) { assert(rc == EFS_OK); return 0; }
+'''
 code=r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -51,6 +78,7 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 static __attribute__((unused)) void fuse_interrupt_watch(void) {}
 static __attribute__((unused)) int fuse_interrupt_end(int rc) {return rc;}
 typedef uint64_t fuse_ino_t;
+'''+sole_writer+r'''
 static int removal_result,removals;
 static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size_t n,off_t o) {(void)i;(void)f;(void)n;(void)o;assert(scoped());removals++;return removal_result;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('fuse_write_errno')+fn('fuse_write_remove_privileges')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
@@ -254,6 +282,13 @@ kill_code = r'''
 #include "progress.h"
 struct fuse_file_info {int flags;};struct fuse_bufvec {int unused;};
 typedef uint64_t fuse_ino_t;
+'''+sole_writer+r'''
+int efs_append_flush_report(const char *why, efs_ino_t ino)
+{
+    (void)why; (void)ino;
+    assert(0 && "sole writer attempted a shared publication");
+    return EFS_ERR_IO;
+}
 typedef struct fake_req *fuse_req_t;
 struct fuse_ctx {pid_t pid;};
 typedef void (*fuse_interrupt_func_t)(fuse_req_t,void *);

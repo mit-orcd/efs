@@ -26,7 +26,7 @@ root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).reso
 sys.path.insert(0, str(root / 'tests/live'))
 import ticket_put  # noqa: E402
 
-HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ',13,0)
+HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ',19,0)
 
 
 def exact(sock, n):

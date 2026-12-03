@@ -15,6 +15,10 @@ int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 #include <assert.h>
 #include <string.h>
 struct efs_client g_client;
+__thread efs_ino_t efs_client_strict_ino;
+/* This fixture exercises exclusive admission. K185 models shared reads. */
+#define shared_read_round(i,o,n,b,l,m) (abort(), EFS_ERR_IO)
+#include <stdlib.h>
 static int have_row,stat_rc,window_rc,kept,expired;
 static uint32_t data_chunk_size(void) {return 131072;}
 int efs_client_rpc_past_deadline(void) {return expired;}

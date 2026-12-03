@@ -1,4 +1,5 @@
 /* efs-fuse: release, control drain, destroy, rename, lseek. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "release.h"
 #include "plock_init.h"
@@ -15,6 +16,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_client_note_meta_change(0);
     if (!fh) { efs_file_close(fi); return 0; }
     efs_fuse_plock_release_desc(ino, fi); /* K235: open file description locks go with the description */
+    int deleg_rc = efs_delegation_detach(fi);
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
     /* Keep the recorded owner even when a failed FLOCK left the kernel's
@@ -50,7 +52,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
         efs_client_stage_evict_ino(fh);
     }
     pthread_mutex_unlock(edge);
-    return efs_rc_to_errno(lock_rc);
+    return efs_rc_to_errno(deleg_rc != EFS_OK ? deleg_rc : lock_rc);
 }
 
 /* Runs before unmount with mutations quiesced. Timeout of the control
@@ -214,20 +216,61 @@ static off_t inode_seek_data_hole(const struct efs_inode *ino, off_t off, int wh
     return (off_t)ino->size;
 }
 
+/* Each reply describes the holes in just this group. Stop at the first
+ * matching chunk without relying on mappings left by earlier reads. */
+static off_t seek_shared_extent(const struct efs_inode *row, off_t off, int whence)
+{
+    uint32_t cs = fuse_chunk_size();
+    if (off < 0)
+        return -EINVAL;
+    if (!cs || (uint64_t)off >= row->size)
+        return whence == SEEK_HOLE ? (off_t)row->size : -ENXIO;
+    uint64_t end = (row->size - 1) / cs + 1;
+    for (uint64_t ci = (uint64_t)off / cs; ci < end;) {
+        uint64_t next = ci + EFS_CHUNK_GROUP_SIZE;
+        if (next > end)
+            next = end;
+        if (next > UINT32_MAX)
+            return -EOVERFLOW;
+        uint8_t absent[(EFS_CHUNK_GROUP_SIZE + 7) / 8] = {0};
+        int rc = efs_client_pull_chunks_range_absent(row->ino, ci, next, absent);
+        if (rc != EFS_OK)
+            return efs_rc_to_errno(rc);
+        for (uint32_t bit = 0; bit < next - ci; bit++) {
+            int hole = (absent[bit / 8] >> (bit % 8)) & 1;
+            if (hole == (whence == SEEK_HOLE)) {
+                off_t pos = (off_t)((ci + bit) * cs);
+                return pos < off ? off : pos;
+            }
+        }
+        ci = next;
+    }
+    return whence == SEEK_HOLE ? (off_t)row->size : -ENXIO;
+}
+
 off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
                                 struct fuse_file_info *fi)
 {
     efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
     struct efs_inode row;
-    int rc;
-    efs_client_lock_dir(inum);
-    pthread_mutex_lock(&g_client.idx_mu);
-    rc = efs_export_get_inode(&g_client.export, inum, &row);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(inum);
-    if (rc != 0)
-        return -ENOENT;
     if (whence != SEEK_DATA && whence != SEEK_HOLE)
         return -EINVAL;
-    return inode_seek_data_hole(&row, off, whence);
+    struct efs_delegation_use use = {0};
+    int rc = efs_delegation_enter(fi, &use);
+    if (rc != EFS_OK)
+        return efs_rc_to_errno(rc);
+    off_t result;
+    if (use.shared) {
+        rc = efs_client_rpc_getattr(g_client.export_id, inum, &row);
+        result = rc == EFS_OK ? seek_shared_extent(&row, off, whence) : efs_rc_to_errno(rc);
+    } else {
+        efs_client_lock_dir(inum);
+        pthread_mutex_lock(&g_client.idx_mu);
+        rc = efs_export_get_inode(&g_client.export, inum, &row);
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(inum);
+        result = rc == EFS_OK ? inode_seek_data_hole(&row, off, whence) : efs_rc_to_errno(rc);
+    }
+    efs_delegation_leave(&use);
+    return result;
 }

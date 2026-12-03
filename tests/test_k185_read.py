@@ -24,7 +24,7 @@ run = fn(read, 'static int client_read_run(')
 wrap = read[read.index('#define READ_SNAPSHOT_ROUNDS'):]
 wrap = wrap[:wrap.index('\n}\n') + 3]
 catch_up = fn(ops, 'int efs_client_size_catch_up(')
-body = fn(read, 'static uint32_t refresh_end(') + fn(read, 'static int read_round_check(') + run + wrap
+body = fn(read, 'static uint32_t refresh_end(') + fn(read, 'static int read_round_check(') + run + read[read.index("static int shared_maps("):read.index("#define READ_SNAPSHOT_ROUNDS")] + wrap
 put = fn(read, 'int efs_rdcache_put_owned(')
 
 # Every success exit behind the size test is judged; the one exception hands out this client's unpublished bytes.
@@ -117,6 +117,27 @@ static void maybe_prefetch(int pf,efs_ino_t n,uint64_t off,uint64_t end){(void)p
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
 static uint64_t put_key;static int puts_taken;
 static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;assert(owned&&!published);put_key=observed;puts_taken++;return 1;}
+__thread efs_ino_t efs_client_strict_ino;
+static int missing_fetch, replace_on_fetch;
+int efs_pack_ref_decode(const uint8_t *p,size_t n,struct efs_pack_ref *r){(void)p;(void)n;(void)r;abort();}
+int efs_client_rpc_getchunks_fileid(efs_export_id_t e,efs_ino_t i,uint64_t gen,uint32_t first,
+                                    struct efs_chunk_rec *rows,uint32_t *count,uint64_t *resolved){
+ (void)e;(void)i;(void)gen;(void)resolved;
+ if(pull_rc)return pull_rc;
+ uint32_t n=0;
+ for(uint32_t j=0;j<*count && first+j<4;j++){
+  if(!srv.gen[first+j])continue;
+  rows[n].chunk_index=first+j;rows[n++].chunk_generation=srv.gen[first+j];
+ }
+ *count=n;return EFS_OK;
+}
+static int fetch_mapping(efs_ino_t i,uint32_t ci,uint8_t *p,uint32_t n,
+                         const struct efs_chunk_entry *ce,int published){
+ (void)i;assert(published);
+ if(replace_on_fetch){replace_on_fetch=0;srv.gen[ci]++;return EFS_ERR_NOT_FOUND;}
+ if(missing_fetch)return EFS_ERR_NOT_FOUND;
+ memset(p,(unsigned char)ce->generation,n);return EFS_OK;
+}
 ''' + put + body + r'''
 static unsigned char buf[4*CS];static size_t got;
 /* Four chunks of old bytes 10..13 at epoch e, cached and fresh. */
@@ -129,6 +150,13 @@ static int rd(uint64_t off,size_t n){memset(buf,0xee,sizeof(buf));got=999;return
 static int all(size_t a,size_t b,int v){for(size_t i=a;i<b;i++)if(buf[i]!=v)return 0;return 1;}
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);uint64_t seen;
+ old_file(0);efs_client_strict_ino=ino;hit_d=hit_r=unpub=1;
+ srv.gen[0]=70;assert(!rd(0,16)&&got==16&&all(0,16,70));
+ pull_rc=EFS_ERR_NET;assert(rd(0,16)==EFS_ERR_NET&&!got);pull_rc=0;
+ replace_on_fetch=1;assert(!rd(0,16)&&got==16&&all(0,16,71));
+ missing_fetch=1;assert(rd(0,16)==EFS_ERR_NOT_FOUND&&!got);missing_fetch=0;
+ srv.gen[0]=0;assert(!rd(0,16)&&got==16&&all(0,16,0));
+ srv.size=0;assert(!rd(0,16)&&!got);efs_client_strict_ino=0;
  /* seen table: maximum per inode, never forgotten by the colliding lossy tag slot or by a lower reply. */
  efs_client_epoch_note(7,5);for(efs_ino_t i=1000;i<200000;i++)efs_client_epoch_note(i,1);
  efs_client_epoch_note(7,3);assert(efs_client_epoch_get(7)==3&&!efs_client_epoch_seen(7,&seen)&&seen==5);

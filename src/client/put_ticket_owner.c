@@ -236,6 +236,9 @@ static int ledger_make_slot(void)
  * Set by the caller that holds the dcache snapshot, consumed (and cleared) on entry of efs_client_put_admit,
  * so an admission that returns before a ticket exists leaves nothing for the next job on the thread. */
 __thread uint64_t efs_put_snap_order;
+/* Valid until the replay worker finishes the synchronous replacement PUT.
+ * Every new placement of that object carries its original delegation. */
+__thread const struct efs_chunk_rec *efs_replay_source;
 
 /* Build the immutable ticket and append it in sequence order. The sequence
  * is allocated under the ledger lock, so the ledger stays sorted. */
@@ -252,6 +255,13 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     p.ino = ino;
     p.chunk_index = ci;
     p.inode_gen = gen;
+    uint64_t (*grant)(efs_ino_t, uint64_t) =
+        __atomic_load_n(&g_client.delegation_grant, __ATOMIC_ACQUIRE);
+    p.delegation_grant = grant ? grant(ino, gen) : 0;
+    const struct efs_chunk_rec *source = efs_replay_source;
+    if (source && source->ino == ino && source->chunk_index == ci &&
+        (source->file_generation != gen || source->delegation_grant != p.delegation_grant))
+        return EFS_ERR_DELEGATION;
     p.coding_profile_id = EFS_META_PROFILE_K2F1;
     p.fresh_object = 1;
     p.ticketed = 1;

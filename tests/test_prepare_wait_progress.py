@@ -39,7 +39,7 @@ static int host_wait_applied_mode(struct efs_raft_host*h,uint8_t g,uint64_t idx,
 }
 static int host_apply_rc(struct efs_raft_host*h,uint8_t group,uint64_t idx,uint64_t term)
 {assert(h->applied[group]>=idx && term==7);h->checks++;return h->verdict;}
-'''+fn('host_wait_applied')+fn('host_wait_applied_own')+fn('host_wait_refs')+r'''
+'''+fn('host_wait_applied')+fn('host_wait_applied_own')+fn('host_wait_ref_groups')+'\n'+fn('host_wait_refs')+r'''
 int main(void){
  (void)host_wait_applied_own; /* negative control may still call the read wrapper */
  struct host_idx_ref refs[3]={{0,3,7},{0,12,7},{2,6,7}};

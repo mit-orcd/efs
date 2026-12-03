@@ -98,7 +98,7 @@ static uint32_t dcache_slot(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
 static pthread_mutex_t *dcache_mu(uint32_t s){(void)s;return &slot_mu;}
 static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s;(void)i;(void)c;return &slot;}
 ''' + '\n'.join([function(ops, n) for n in ('create_stage_inode', 'efs_client_stat_local', 'lookup_walk',
-                                           'efs_client_lookup', 'efs_client_truncate')]
+                                           'efs_client_lookup', 'resize_file', 'efs_client_truncate')]
                 + [function(write, 'dcache_account_extra')]) + r'''
 /* ---- the race ---- */
 static struct efs_export *tab;      /* the table the writer grows */

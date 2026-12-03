@@ -101,6 +101,7 @@ log = r'''
 #include "efs/common.h"
 #include "efs/meta_cmd.h"
 #include "efs/kv_key.h"
+#include "efs/delegation.h"
 #include "efs/txn.h"
 #include <assert.h>
 #include <stdint.h>

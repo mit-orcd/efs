@@ -121,6 +121,7 @@ void efs_buf_metadata_stats(uint64_t *live, uint64_t *reserved, uint64_t *limit)
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after);
 
 struct efs_client {
+    uint64_t (*delegation_grant)(efs_ino_t, uint64_t);
     struct efs_node nodes[EFS_MAX_NODES];
     uint32_t node_count;
     efs_node_id_t local_node_id;
@@ -371,6 +372,22 @@ int efs_client_publication_id(uint64_t sequence, struct efs_opid *);
  * Requires explicit session establishment; probing has no admission effects. */
 int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
+#if EFS_FAULTS
+int efs_fault_delegation_hold(const char *phase, efs_ino_t ino);
+#endif
+
+struct efs_delegation_view {
+    uint64_t revision, grant;
+    uint32_t published;
+    int phase, owner, barrier, error, owner_fenced, barrier_fenced, has_quota_attrs;
+};
+int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
+int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
+int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
+                                       const struct efs_inode *);
+int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
+int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
+                                uint64_t expected, uint64_t detail);
 int efs_client_rpc_publication_session(uint32_t shard,const struct efs_opid *);
 /* Established-floor scheduling cache; never continuing mutation permission. */
 int efs_client_session_admit(uint32_t shard,const struct efs_opid *);
@@ -465,6 +482,7 @@ int efs_client_put_id(struct efs_opid *);
  * of one PUT body before any fragment is sent; it stays in the ledger,
  * "putting", until efs_client_put_release. landed=1: the object is in the
  * client tables and REPORT will carry it; landed=0: given up. */
+extern __thread const struct efs_chunk_rec *efs_replay_source;
 extern __thread uint64_t efs_put_snap_order; /* K122: see put_ticket_owner.c */
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
@@ -713,6 +731,7 @@ void efs_client_unit_gate_end(struct efs_wait *w);
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);
 int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync);
+extern __thread void (*efs_client_recall_progress)(efs_ino_t);
 struct efs_drain_wait { int started; uint64_t last_ms, min_files, min_data, files; };
 int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int failed, uint64_t budget_ms,
                           uint64_t retry_ms);
@@ -996,6 +1015,7 @@ int efs_client_set_atime(efs_ino_t ino, uint64_t atime, uint32_t atime_nsec);
 
 /* Truncate or extend a file to the given size. */
 int efs_client_truncate(efs_ino_t ino, uint64_t size);
+int efs_client_extend(efs_ino_t ino, uint64_t size);
 
 /* Rename/move an inode to a new parent and name. */
 int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_name,
@@ -1126,6 +1146,8 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
                                  uint32_t ci, uint32_t fi, efs_node_id_t node);
 
 /* Read-mapping freshness (ops.c, 200 ms). */
+extern __thread efs_ino_t efs_client_strict_ino;
+extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
