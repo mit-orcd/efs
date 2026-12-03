@@ -238,6 +238,8 @@ static void gone(efs_ino_t ino, uint32_t from, uint32_t to)
 static void apply(void) { host_pub_cut_apply(&host, &c, &units, CS); }
 static uint32_t host_report_chunk_size(struct efs_raft_host *h) { (void)h; return CS; }
 /* host_report_once's statements between the pack and the proposals */
+static struct efs_report_pubid id0;
+static const struct efs_report_pubid *pubid = &id0; /* the REPORT's publication id; NULL: a REPORT without one (K240) */
 #define cut c
 static void narrow(void)
 {
@@ -617,6 +619,19 @@ int main(void)
     narrow();
     assert(units && !units->keep && !units->next->keep); /* one past the size: a plain record, claim kept */
     is(60, 4, 5, full);
+    /* K240: without a publication id two records past the size cannot be a set: refused whole, nothing kept */
+    reset();
+    single(60, 4, full); single(60, 5, full); floor_size = 4ull * CS;
+    pubid = NULL;
+    narrow();
+    assert(c.rc == EFS_ERR_INVAL);
+    for (struct host_pub_unit *u = units; u; u = u->next) assert(!u->keep);
+    pubid = &id0;
+    c.rc = EFS_OK;
+    reset();
+    single(60, 4, full); single(60, 5, full); floor_size = 4ull * CS;
+    narrow();
+    assert(c.rc == EFS_OK && units && units->keep && units->next && units->next->keep); /* with an id: one set */
     /* a multi-record unit past the size and a plain one past it are one set too, plain first when its chunk is */
     reset();
     unit(60, 8, full); single(60, 2, full); floor_size = 1ull * CS;

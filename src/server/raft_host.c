@@ -29865,8 +29865,10 @@ static int host_pub_units_publish(struct efs_raft_host *h, struct host_pub_unit 
     /* A client clock too far off makes host_pub_unit_txn take host time, a new id at every call: a wave's PREPAREs and
      * the one-set fallback's would meet as two transactions on the same file (BUSY until the recovery scan). Fix the
      * time once for the REPORT, so every set keeps one id however often it is staged. */
-    struct efs_report_pubid fixed = *pubid_in;
-    const struct efs_report_pubid *pubid = &fixed;
+    /* K240: a REPORT may come without a publication id (EFS_REPORT_F_PUBID clear). It then carries no unit of several
+     * records (host_pub_units_valid) and no kept set (host_pub_narrow): nothing below reads the id. */
+    struct efs_report_pubid fixed = pubid_in ? *pubid_in : (struct efs_report_pubid){0};
+    const struct efs_report_pubid *pubid = pubid_in ? &fixed : NULL;
     uint64_t at = now_ns();
 
 #if EFS_FAULTS
@@ -30400,7 +30402,7 @@ static int host_pub_run_cmp(const void *a, const void *b)
  * append end, an open append reservation, a unit of another content epoch or FileID than the row's, and a file with no
  * row stay as they were. The units of a set are moved next to each other, where the first stood, the plain ones marked
  * to stay units (host_pub_place). More than HOST_PUB_SET_MAX chunks publish as several sets, in chunk order. */
-static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit **units, uint32_t cs)
+static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit **units, uint32_t cs, int ids)
 {
     struct host_pub_run *v;
     struct host_pub_unit *u, *out = NULL, **tail = &out;
@@ -30468,6 +30470,14 @@ static int host_pub_narrow(struct efs_raft_host *h, struct host_pub_unit **units
                         if (rd64be(u->cmd[i] + HOST_PUB_EPOCH_AT) != row->content_epoch ||
                             rd64be(u->cmd[i] + HOST_PUB_INODE_GEN_AT) != row->generation)
                             same = 0;
+                    if (same && !ids) {
+                        /* K240: a set is one transaction and takes its id from the REPORT's publication id. A REPORT
+                         * without one cannot publish this extension whole, and record by record another mount could see
+                         * the new size over a chunk that is not published (K190): refused, nothing is proposed. */
+                        free(v);
+                        free(take);
+                        return EFS_ERR_INVAL;
+                    }
                     if (same) {
                         take[k] = 1;
                         u->keep = 1;
@@ -30998,7 +31008,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         if (cut.n && units)
             host_pub_cut_apply(h, &cut, &units, cs);
         if (cut.rc == EFS_OK)
-            cut.rc = host_pub_narrow(h, &units, cs);
+            cut.rc = host_pub_narrow(h, &units, cs, pubid != NULL);
 #if EFS_FAULTS
         efs_ino_t paused = cut.n && host_fault_report_paused(cut.v[0].ino) ? cut.v[0].ino : 0;
         if (paused) {
