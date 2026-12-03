@@ -7,15 +7,24 @@
 `2008934b00a2b10f20344cea08e082d3e0e408eb`. This branch has not been merged
 into devel. Focused Linux qualification passed on the docs checkpoint
 `aa0f4e243f84db0afef91d9d7fc1091de6a8eda3`, tree
-`c0908a940bebdcfb0d322c889f95e6b630615359`. Complete native and sanitizer suites
-remain pending; the focused results do not qualify the whole change.
+`c0908a940bebdcfb0d322c889f95e6b630615359`. The complete native suite is red;
+sanitizer completion and final-source qualification remain pending.
 
-The complete frozen `aa0f4e243` run (checks134) is now active on node9901.
-Its prebuild and command-list audit accepted 1042 logical native entries: the
-previous 1041 plus K240, with no other list changes. An early original failure
-in `tests/live/expiry_lifecycle.py` declared protocol 19 to the protocol 23
-product and received the expected unsupported-protocol refusal. That original
-run remains unchanged; no complete suite result is claimed here.
+The frozen `aa0f4e243` run (checks134) completed native execution on node9901:
+**FAIL**, exit 1, 1042 entries, 20 failures, one host-limited NOTRUN
+(`qualify_rdma_live`), 13 overruns, 1104 seconds. These are the worker's reported
+original results; the sealed archive and complete manifests are still pending
+coordinator audit. The worker reports equal source/ELF manifests and empty
+native process/mount retirement. The prebuild/list audit admitted the previous
+1041 logical entries plus K240, with no other list changes. Serial ASan/UBSan
+and TSan use the same frozen source; their completion is not claimed here.
+
+Seventeen failures concern stale wire/store expectations, extracted-fixture
+adapters or registration of the separate lifecycle gates. The other failing
+commands are grouped K188 held append, K225's unchanged held histories and
+pump logging. Assertion successes also exceed limits in grow-a/grow-b, K131,
+K231, K128, blocked stderr, W159 and K157; the original per-entry timings and
+all thirteen overruns remain in checks134. None are waived as fixture drift.
 
 Separate fixture follow-up `f85d8adb88a1ae4091650c61ce5c545411e5cff5`, tree
 `31ed671c20b5bcf9015ecdf73e74a3a65cf94ae8`, updates positive raw HELLOs and
@@ -36,6 +45,31 @@ mock declaration, stale mock reply and stale helper constant each fail as
 intended; all changed Python files parse. Linux raw-socket execution and final
 complete-source qualification remain pending. The frozen aa0 failures are not
 reclassified by this source-only fixture correction.
+
+Follow-up `9b9ae3d867587a884c0abdff0905ef406706ae08`, tree
+`168aebfcfdbfccd43b2d9e166eb38a986a3f494f`, also repairs extraction boundaries
+and uses the actual current REPORT structures in two adapters. It updates two
+membership diagnostic expectations to store 14 while keeping unsupported-store
+refusals intact. The existing separate retained-lifecycle targets are now
+registered in the recipe audit, which additionally requires all four mounted
+histories plus actual-free and deliberate-cleanup commands. No native logical
+command is removed, and these standalone gates remain required. Production
+sources, headers and Makefile are identical to aa0. Local macOS checks pass:
+
+```sh
+python3 tests/test_open_retry_fairness.py
+python3 tests/test_stop_dirty_drain.py
+python3 tests/test_k122_report_loop.py
+python3 tests/test_report_resolved_retry.py
+python3 tests/test_make_test_recipe.py
+git diff --check
+```
+
+Original assertions and compiler flags are retained. The starvation control
+still fails its intended assertion. Linux membership and all seventeen focused
+fixture reruns are pending after checks134 retirement; active sanitizer sources
+are unchanged. The follow-up bundle SHA-256 is
+`d5380d40449a1f3837426cc1a4cd7db145ebca541e494be3ab143c11f9a08812`.
 
 ## Scope and identities
 
