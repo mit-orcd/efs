@@ -12,6 +12,8 @@ Visibility: mounts Z (a pulled mapping is trusted 0 ms: past its age at every re
 it), both tests/faults/mapttl-client, read a file twice, then A changes it (a further span, a flush of two ranges that
 folds the chunk, an append, a truncate and regrow, a truncate and rewrite). Z reads the new bytes on the descriptor it
 holds. H reads old or new bytes there, in each 4 KiB, and the new ones after open().
+The shared fold overlaps the second of the two writes so its write-through leaves a new base with no spans.
+A supplemental exclusive fold keeps the original layout and proves both writes remain unpublished until fsync().
 
 Own bytes: Z holds an unflushed pwrite() in a cached chunk while A writes elsewhere in the chunk (own-span: K203, and
 K188's bytes: Z's flush must not store its cached image over A's write) or truncates the file (own-cut: K195, and K188's
@@ -149,6 +151,34 @@ def count(c, A, B):
     assert all(n < reads for _, n in rose), f'count: a cached pass fetched again: {rose}'
 
 
+def finish_change(probe, fd, primary):
+    """Retire only this case's observer; cleanup must preserve its data failure."""
+    errors = []
+    if probe:
+        try:
+            if probe.poll() is None:
+                probe.kill()
+            probe.wait(timeout=5)
+        except BaseException as exc:
+            errors.append(f'fold observer retirement: {exc!r}')
+        for pipe in (probe.stdin, probe.stdout):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except BaseException as exc:
+                    errors.append(f'fold observer pipe: {exc!r}')
+    if fd is not None:
+        try:
+            os.close(fd)
+        except BaseException as exc:
+            errors.append(f'fold writer close: {exc!r}')
+    if errors:
+        if primary:
+            print(f'K212 supplemental cleanup failures: {errors}', file=sys.stderr)
+        else:
+            raise AssertionError(errors)
+
+
 def changes(name, A, old, c=None):
     """A changes the file as `name` says and close()s it. Returns the new bytes."""
     data = content(name + ' new', PAGE)
@@ -198,13 +228,7 @@ def changes(name, A, old, c=None):
             after = middle(c, ino)
             assert after[0] != before[0] and after[1] == 0, (name, before, after)
     finally:
-        try:
-            if probe and probe.poll() is None:
-                probe.kill()
-                probe.wait()
-        finally:
-            if fd is not None:
-                os.close(fd)
+        finish_change(probe, fd, sys.exc_info()[0] is not None)
     return new
 
 
