@@ -75,19 +75,21 @@ try:
     print('W170 published benchmark: exact cold FUSE bytes/EOF/count, metadata payloads, same-API reads and negative controls PASS', flush=True)
 finally:
     print('W170 fixture:', work, flush=True)
-    if m is not None:
-        stop = subprocess.run([str(ROOT/'scripts/client.sh'), 'stop', str(m.path)],
-                              env=env, capture_output=True, text=True, timeout=180)
-        print(stop.stdout, stop.stderr, flush=True)
-        assert stop.returncode == 0 and not os.path.ismount(m.path), 'reader stop failed; stores preserved'
-        assert m.p.wait(timeout=30) == 0
-        m.log.close()
-    for i, proc in c.procs.items():
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=60) == 0, (i, 'daemon stop failed')
-        record = c.dir/f'n{i}/log/efsd.exit'
-        assert 'outcome=orderly' in record.read_text(), record.read_text()
-    c.stop_all()
+    try:
+        if m is not None:
+            stop = subprocess.run([str(ROOT/'scripts/client.sh'), 'stop', str(m.path)],
+                                  env=env, capture_output=True, text=True, timeout=180)
+            print(stop.stdout, stop.stderr, flush=True)
+            assert stop.returncode == 0 and not os.path.ismount(m.path), 'reader stop failed; stores preserved'
+            assert m.p.wait(timeout=30) == 0
+            m.log.close()
+        for i, proc in c.procs.items():
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=60) == 0, (i, 'daemon stop failed')
+            record = c.dir/f'n{i}/log/efsd.exit'
+            assert 'outcome=orderly' in record.read_text(), record.read_text()
+    finally:
+        c.stop_all()
     for log in c.dir.glob('*.log'):
         print(f'==== {log.name} ====\n{log.read_text(errors="replace")}', flush=True)
