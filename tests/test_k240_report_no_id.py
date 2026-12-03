@@ -25,7 +25,13 @@ CS = 128 * 1024
 
 
 def three_in_a_row(n):
-    """The probe addresses member i at port+i-1: n free ports in a row (k33's own range rules through free_port)."""
+    """The probe addresses member i at port+i-1: n free ports in a row, inside EFS_EVIDENCE_PORTS when that is set."""
+    if k.LOW:  # a confined range: free_port walks it in order, so take ports until n in a row come
+        got = []
+        while len(got) < n:
+            p = k.free_port()
+            got = got + [p] if got and p == got[-1] + 1 else [p]
+        return got
     for _ in range(200):
         p = k.free_port()
         socks = []
@@ -72,7 +78,7 @@ try:
 
     for step, want in (('one', CS), ('two', CS)):
         r = subprocess.run([str(helper), str(port), str(ino), str(k.MGMT), 'noid', step], env=env, capture_output=True,
-                           text=True, timeout=60 * k.SLOW)
+                           text=True, timeout=60 * k.SLOW, **k.NO_COPY)
         alive(step)
         assert r.returncode == 0, f'{step}: probe rc {r.returncode}: {r.stdout.strip()} {r.stderr.strip()[-300:]}'
         look = k.Mount(c, 2, 'look-' + step, env=env)  # a fresh mount: what another client sees now
