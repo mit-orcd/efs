@@ -22,7 +22,7 @@ struct efs_file_delegation {
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
-    unsigned uses, lost; /* data operations since the last open or loss; losses, each doubles the next wait */
+    unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -175,17 +175,22 @@ static void file_put(struct efs_file_delegation *f)
 #endif
 }
 
+/* mu held: cache rights were lost or refused; ask again only after twice as
+ * much use. */
+static void rearm(struct efs_file_delegation *f)
+{
+    f->uses = 0;
+    if (f->lost < 10)
+        f->lost++;
+}
+
 static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
 {
     pthread_mutex_lock(&mu);
     if (!exclusive || blocked || !retain)
         f->flush_cookie = 0;
-    if (!exclusive && !retain && f->retain) {
-        /* A peer needed the file: ask again only after twice as much use. */
-        f->uses = 0;
-        if (f->lost < 10)
-            f->lost++;
-    }
+    if (!exclusive && !retain && f->retain)
+        rearm(f);
     if (!exclusive && !retain)
         f->grant = 0;
     f->exclusive = exclusive;
@@ -522,6 +527,8 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         pthread_mutex_unlock(&f->transition);
         if (rc == EFS_OK && !waiting)
             break;
+        if (rc == EFS_OK && opening == OPEN_CACHE)
+            opening = 1; /* asked once: a peer's barrier may drop the offer, the caller goes on without it */
         if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc)))) {
             terminal = 1;
             break;
@@ -758,20 +765,26 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     struct efs_file_delegation *f = h->delegation;
     pthread_mutex_lock(&mu);
     int rc = EFS_OK;
-    if (!f->exclusive && !f->blocked && f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
-        ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost) {
-        pthread_mutex_unlock(&mu);
-        /* Refused or failed: the operation goes on write-through. */
-        (void)reconcile(f, OPEN_CACHE, 0);
-        pthread_mutex_lock(&mu);
-    }
-    /* A competing open can cancel an unacknowledged offer while the
-     * receiver is paused. Re-read the replicated state on a missed edge. */
-    if (f->blocked) {
+    int ask = !f->exclusive && !f->blocked && f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
+              ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost;
+    if (ask || f->blocked) {
+        /* One no-progress budget (D64) for the request, the wait it can
+         * leave behind and, through the caller's scope, the operation. */
         struct efs_wait_scope scope;
-        struct efs_wait w;
+        struct efs_wait w, whole;
+        efs_wait_begin(&whole);
         efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
         efs_wait_begin(&w);
+        if (ask) {
+            pthread_mutex_unlock(&mu);
+            /* Refused or failed: the operation goes on write-through. */
+            (void)reconcile(f, OPEN_CACHE, 0);
+            pthread_mutex_lock(&mu);
+            if (!f->exclusive)
+                rearm(f);
+        }
+        /* A competing open can cancel an unacknowledged offer while the
+         * receiver is paused. Re-read the replicated state on a missed edge. */
         while (rc == EFS_OK && f->blocked) {
             pthread_mutex_unlock(&mu);
             rc = reconcile(f, 0, 0);
@@ -781,6 +794,8 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         }
         efs_wait_end(&w, NULL);
         efs_wait_scope_leave(&scope);
+        efs_wait_operation_stalled(&whole);
+        efs_wait_end(&whole, NULL);
     }
     if (rc == EFS_OK) {
         f->flush_cookie = 0;

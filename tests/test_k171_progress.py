@@ -2939,6 +2939,7 @@ static int wb_lock_budget(pthread_mutex_t *lock)
         return EFS_ERR_BUSY;
     return pthread_mutex_lock(lock);
 }
+static void rearm(struct efs_file_delegation *f) { f->uses = 0; }
 static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
 {
     f->exclusive = exclusive;

@@ -94,7 +94,7 @@ static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
 { (void)c; (void)until; assert(0); return EFS_ERR_IO; }
 static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
 ''' + ''.join(func(d, s) for s in [
-        'static struct efs_file_delegation *file_get(', 'static void file_put(',
+        'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(',
         'int efs_delegation_detach(', 'int efs_delegation_enter(',
         'void efs_delegation_leave(', 'int efs_metadata_begin(', 'int efs_metadata_end(']) + r'''
 static void *release_after_reply(void *arg)

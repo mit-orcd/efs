@@ -478,8 +478,8 @@ int efs_delegation_apply_attrs(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
             return EFS_ERR_INVAL;
         if (s.phase == EFS_DELEG_RECALL && !(detail && s.has_quota_attrs))
             return EFS_ERR_BUSY;
-        /* Repeated path stats may overtake the previous regrant ACK. Keep
-         * the offered holder so END can reoffer it after this operation. */
+        /* Repeated path stats may overtake the previous regrant ACK.
+         * The offer ends with the barrier; its holder asks again. */
         if (s.phase == EFS_DELEG_OFFER) {
             rc = efs_lease_membership(kv, ino, gen, &s.owner, &foreign);
             if (rc == EFS_ERR_STALE || rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && foreign))

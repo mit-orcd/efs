@@ -15,6 +15,8 @@ pre=r'''
 #include <sys/stat.h>
 #include <unistd.h>
 typedef uint64_t fuse_ino_t;
+#define splits_chunk(n,o) ((void)(n),(void)(o),0)
+#define efs_delegation_more_coming(fi) ((void)(fi))
 typedef void *fuse_req_t;
 struct fuse_ctx{uid_t uid;gid_t gid;};
 struct fuse_file_info{uint64_t fh;int flags;};

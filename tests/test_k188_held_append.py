@@ -85,7 +85,7 @@ def stale_append(c, case):
     before = len(re.findall(told, A.text()))
     x = f'{case}-x'
     (A.path / x).touch()
-    xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+    xfd = cached_open(A.path / x)
     skip = ' skip' if case in ('rewrite', 'cut') else ''
     stale.write_text(f'{os.fstat(xfd).st_ino}{skip}')
     assert os.write(xfd, content('a-x', CHUNK)) == CHUNK, 'short append'
