@@ -337,9 +337,27 @@ def held(c, case):
         early = list(answer)
     except Exception as e:
         raise AssertionError(f'SETUP: {case}: {e!r}') from e
-    size = os.stat(B.path / x).st_size
+    # D74: A's write() returned, so B's stat() may wait for A's held publication but may not answer an older size.
+    # It starts inside the hold and is answered after the release (D64: the wait is bounded by no progress).
+    looks = []
+
+    def look():
+        try:
+            looks.append(os.stat(B.path / x).st_size)
+        except OSError as e:
+            looks.append(errno.errorcode.get(e.errno, e.errno))
+    peer = threading.Thread(target=look, daemon=True)
+    peer.start()
+    peer.join(1)
+    early = list(answer)
+    size = looks[0] if looks else 'waiting'
     print(f'{case}: completion attempted and failed: {seen}; B sees size={size}, A fsync() returned: {early}',
           flush=True)
+    if looks and looks[0] != CHUNK:
+        hold.unlink(missing_ok=True)
+        th.join(90)
+        os.close(xfd)
+        return f'{case}: B stat() answered {looks[0]} after A\'s write() of {CHUNK} returned'
     if not seen or (early and early[0][0] == 0):
         hold.unlink(missing_ok=True)
         th.join(90)
@@ -349,6 +367,11 @@ def held(c, case):
         hold.unlink()
     th.join(90)
     assert answer, f'{case}: A fsync() did not return in 90 s'
+    if case == 'held':
+        peer.join(60)
+        if looks != [CHUNK]:
+            os.close(xfd)
+            return f'{case}: B stat() begun in the hold answered {looks or "nothing in 60 s"}, want {CHUNK}'
     rc, waited = answer[0]
     for line in A.text()[before:].split('\n'):
         if re.search(r'report-resolve .*outcome=|report-sync-fail', line):
