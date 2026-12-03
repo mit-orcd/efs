@@ -5,21 +5,23 @@ current devel before the tree is frozen, to find what breaks in the harness, on 
 not qualification:** nothing here is evidence for a row, and no row changed state because of a result on this page, except
 the one defect it found ([K240](../k/K240.md)), which was fixed and gated on its own.
 
-**Verdict: the plan runs.** All 25 groups that were started finished through the driver, 24 of them with the driver returning 0 on their last
+**Verdict: the plan runs.** All 27 groups that were started finished through the driver, 26 of them with the driver returning 0 on their last
 attempt; the one failure is a known timing bound on a slow host ([K213](../k/K213.md)). One product defect was found, a crash of
 every member ([K240](../k/K240.md)); it is fixed on devel since wave 255 and the three groups it failed pass on the fixed
-head. Not run: `DC` and `Hh` (they need 52 and 36 cores), and the five groups that already passed through the driver in
-November.
+head. `DC` and `Hh`, which need 52 and 36 cores, ran on node9900 afterwards (the user's go). Not run: the five groups that
+already passed through the driver in November.
 
 ## Identity and environment
 
-- Source: devel `fcd8dc3f5` (first pass) and devel `d926c667d` (the reruns after the K240 fix and the RDMA soak). Built
+- Source: devel `fcd8dc3f5` (first pass), devel `d926c667d` (the reruns after the K240 fix and the RDMA soak) and devel
+  `be48542a0` (`Hh` and `DC`; it differs from `d926c667d` in documents only). Built
   on each host from the base archive of `6ede10a1e` plus `git diff --binary`, with
   `scripts/evidence/s2r/build.sh`; one driver attempt per group with `scripts/evidence/s2r/run_groups.sh` and its port
   watch (a copy that writes to the directory named below; nothing else changed).
 - Hosts: fcstor003, fcstor006, fcstor009, fcstor012 (24 cores, Linux 5.14 el9, Python 3.9.25, `/tmp` on XFS, RDMA
-  `mlx5_0`, all members of a cluster on the one host). Idle at every group start (no foreign `efsd`). The three gate hosts
-  were not used: other workstreams start suites there without notice.
+  `mlx5_0`, all members of a cluster on the one host). Idle at every group start (no foreign `efsd`). The gate hosts were
+  not used for these, because other workstreams start suites there without notice. `Hh` and `DC` ran on node9900 (192
+  cores), idle at their start; the live client mounted on that host was not touched and was running before and after.
 - No forbidden listener in any attempt (`violations 0` in every line of the port watch).
 
 ## Results
@@ -44,6 +46,8 @@ November.
 | Q3R | rdma | fcstor006 | `d926c667d` | rc 0 | 4,614 s | 5,700 s | rerun; **first passing whole Q3R** |
 | OT | tcp | fcstor012 | `d926c667d` | rc 0 | 2,212 s | 4,800 s | rerun; **first whole batch without a failure** |
 | SR | rdma | fcstor006 | `d926c667d` | rc 0 | 14,583 s | 16,200 s | **first whole RDMA soak**; `PASS NOTRUN 8 True 0` |
+| Hh | tcp | node9900 | `be48542a0` | rc 0 | 84 s | 3,600 s | K018 PASS in its own table (IOR hard, 4 ranks, 12,000 records) |
+| DC | tcp | node9900 | `be48542a0` | rc 0 | 7,227 s | 7,500 s | 26 fuzz targets for two hours, output copied and verified; its row K002 also needs the Q cells |
 
 `--combine` of the SIT and SIR attempts reads K022, K108, K109 and K113 PASS, the four rows that need both and that no
 earlier attempt could compute.
@@ -70,27 +74,27 @@ No harness defect and no cluster defect was found.
 | 4 K183, K198 by hand (D68) | the instructions' line printed `PASS NOTRUN 8 True 0` for both soaks |
 | 5 the IOR step (D48) | not run here; it is a step of its own (instructions, section 5) |
 | 6 SIT and SIR never completed | both completed, about 3 h each on 24 cores |
-| 7 27 groups unproven on current devel | 24 of them started and finished here; left: Hh, and SANA and SANT (the sanitizer lists run in every wave gate) |
+| 7 27 groups unproven on current devel | 25 of them started and finished here; left: SANA and SANT (the sanitizer lists run in every wave gate) |
 | 9 K125 can fail an attempt | 11 of 11; the group's criterion stays as it is (coordinator), a failure in the real run is a product finding |
 
 ## Still open before the real run
 
-- `DC` (26 fuzz jobs for two hours, 52 cores) and `Hh` (36 cores) were not run: only node9900 has the cores, and it is
-  where other workstreams gate.
 - Q6T, Q9T, Q6R, Q9R and K111 were not rerun on this devel (each passed through the driver on Nov 29 and 30).
 - The IOR step for D48.
 - The real run needs one frozen commit; [K208](../k/K208.md) and [K236](../k/K236.md) are still open and both change
   the write path.
 - Wall time, measured here on 24 cores, groups in sequence: TCP about 3.8 h without soak, SI and DC, plus SK 4.1 h and
-  SIT 3.0 h; RDMA about 2.3 h (OR, Q3R) plus SR 4.1 h and SIR 3.2 h, plus the Q6 and Q9 cells of Nov 29 (0.8 h each).
+  SIT 3.0 h and, on 192 cores, DC 2.0 h; RDMA about 2.3 h (OR, Q3R) plus SR 4.1 h and SIR 3.2 h, plus the Q6 and Q9 cells
+  of Nov 29 (0.8 h each).
 
 ## Limitations and retained data
 
 - A whole-plan `--combine` was not made: the clean-up kept each attempt's result tables and logs but not the complete
   attempt directories, and the two heads cannot be combined anyway. The per-group verdicts above are from each attempt's
   own `results.md` and the chain logs.
-- Kept (outside Git, shared ORCD home): `~/efs-artifacts/candidate-rehearsal-20261203/` (365 files, 2.0 MB: per host the
+- Kept (outside Git, shared ORCD home): `~/efs-artifacts/candidate-rehearsal-20261203/` (2.2 MB: per host the
   chain logs and each group's driver output; `attempts/` with each attempt's `results.md`, `results.tsv`, `groups.tsv`
   and logs, and the K13 gate's member logs with the SIGSEGV from both failed cells); sha256 of its `SHA256SUMS`:
-  `14a4ce8ae0836e8e7670649e843ef951fe9a6d31e46569fb08425cc546596458`. The trees and run directories on the four hosts
-  are deleted.
+  `5804d11645432247a0b14d16c6b21dc5761db667eb979e3d937dae65abc29e97` (344 files; the attempts' own `SHA256SUMS` are not
+  in that list). The trees and run directories on the five hosts are deleted, and so is the 415 MB copy of the fuzz
+  output: it is a rehearsal's.
