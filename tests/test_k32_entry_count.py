@@ -127,6 +127,7 @@ static unsigned fin_other;
 /* chunk -> times staged in COMMITted transactions (pins: [4096]) */
 static unsigned staged[8192], resolved_parts;
 static struct efs_txid cur;
+static const struct efs_txid *wave_ids;
 static int cur_have;
 static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
 {
@@ -136,8 +137,13 @@ static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
         uint32_t klen = (uint32_t)c[off] << 8 | c[off + 1];
         const uint8_t *pay = c + off + 2 + klen;
         uint32_t plen = n - (off + 2 + klen);
-        if (!cur_have) { memcpy(cur.bytes, c + 2, 16); cur_have = 1; }
-        assert(!memcmp(cur.bytes, c + 2, 16));
+        if (wave_ids) {
+            assert(!memcmp(wave_ids[0].bytes, c + 2, 16) ||
+                   !memcmp(wave_ids[1].bytes, c + 2, 16));
+        } else {
+            if (!cur_have) { memcpy(cur.bytes, c + 2, 16); cur_have = 1; }
+            assert(!memcmp(cur.bytes, c + 2, 16));
+        }
         if (plen == EFS_PUB_STAGE_PREPARE_LEN) {
             int ci = (int)rd32be(pay + 9);
             assert(ci < 4096);
@@ -280,6 +286,37 @@ static void reclaim_last_abort(void)
     assert(efs_txn_decide(host.kv, c, &other, EFS_TXN_ABORT) == EFS_OK);
     assert(efs_txn_retire(host.kv, c, &other, 1 + 2 * EFS_TXN_DECISION_RETAIN_NS) == EFS_OK);
     assert(efs_txn_decision_get(host.kv, c, &last_abort, &seen) == EFS_ERR_STALE);
+}
+/* Use two actual file transaction ids. A refused shared PREPARE must
+ * terminate the REPORT even when the refusal came from a forwarded batch.
+ * A previous COMMIT of either id remains with its normal finisher. */
+static void refused_wave(void)
+{
+    struct host_pub_wave_set sets[2] = {0};
+    struct efs_txid ids[2];
+    for (int i=0; i<2; ++i) {
+        sets[i].u=unit(i ? ino2 : ino, 3200 + 8*i, 8);
+        sets[i].nunits=1;
+        struct efs_txn_parts parts;
+        assert(host_pub_unit_txn(sets[i].u,1,&session,&pubid,&ids[i],&parts)==EFS_OK);
+    }
+    assert(memcmp(ids[0].bytes,ids[1].bytes,16));
+    wave_ids=ids;
+    for (int scenario=0; scenario<3; ++scenario) {
+        reset();
+        wrong_grant_ci=3200;
+        int g=efs_raft_shard_group(efs_kv_lane_shard(ino,wrong_grant_ci%EFS_META_LANES));
+        if (scenario==1) forward_group=g;
+        if (scenario==2) abort_verdict=EFS_ERR_PROTO;
+        uint32_t lost=0;
+        int fast=0, prepared=0, hint=-1;
+        assert(host_pub_wave(&host,sets,2,&session,&pubid,&fast,&prepared,&hint,&lost)==EFS_ERR_DELEGATION);
+        assert(!fast && prepared && !lost && decide_abort==2);
+        assert(cmds[0][DECIDE]+cmds[2][DECIDE]==2);
+        assert(scenario==2 ? (fin_other==2 && !resolved_parts) : (fin_other==0 && resolved_parts>0));
+    }
+    wave_ids=NULL;
+    for (int i=0; i<2; ++i) free(sets[i].u);
 }
 static void k211(void)
 {
@@ -485,6 +522,7 @@ int main(int argc, char **argv)
     }
     printf("A checks: chunk once per set, one pin/DECIDE/RETIRE, STALE splits to units, BUSY stops, set breaks, ids by records and claims PASS\n");
     k211();
+    refused_wave();
     efs_kv_mem_free(host.kv);
     return 0;
 }

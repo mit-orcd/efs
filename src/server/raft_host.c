@@ -29961,13 +29961,29 @@ static int host_pub_wave_run(struct efs_raft_host *h, struct host_pub_wave_set *
         rc = host_txn_batch_flush(h, &batch, hint);
     host_txn_batch_drop(&batch);
     *prepared = batch.submitted;
-    if (!ok || rc != EFS_OK)
+    /* A shared PREPARE entry can contain several files. Its verdict does
+     * not identify the refused file. Do not restage any of those immutable
+     * requests after an authority refusal. The normal abort path preserves
+     * a COMMIT already recorded by a concurrent attempt of the same id. */
+    int refused = rc == EFS_ERR_DELEGATION;
+    int observed = host_wait_refs_each(h, refs, k, rcs, hint);
+    if (observed == EFS_OK) {
+        for (int ref = 0; ref < k; ++ref) {
+            if (rcs[ref] == EFS_ERR_DELEGATION)
+                refused = 1;
+            if (rcs[ref] != EFS_OK)
+                ok = 0;
+        }
+    }
+    if (refused) {
+        for (i = 0; i < n; ++i) {
+            if (w[i].s.began)
+                (void)host_pub_unit_abort(h, &w[i].s.t, &w[i].s.parts, w[i].s.ish, hint);
+        }
+        return EFS_ERR_DELEGATION;
+    }
+    if (!ok || rc != EFS_OK || observed != EFS_OK)
         return EFS_OK;
-    if (host_wait_refs_each(h, refs, k, rcs, hint) != EFS_OK)
-        return EFS_OK;
-    for (j = 0; j < (uint32_t)k; j++)
-        if (rcs[j] != EFS_OK)
-            return EFS_OK;
 #if EFS_FAULTS
     if (host_wave_fault("prepare"))
         return EFS_OK;
