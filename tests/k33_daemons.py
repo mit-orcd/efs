@@ -412,7 +412,7 @@ class Cluster:
         raise AssertionError(f'members never settled at {count}: {last}')
 
 
-def attest_exited_mount(c, mount):
+def attest_exited_mount(c, mount, member=1, deadline=None):
     """Model the operator after an unmount that discarded acknowledged data."""
     assert mount.p.poll() is not None and not os.path.ismount(mount.path)
     incarnation = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', mount.text())
@@ -421,7 +421,15 @@ def attest_exited_mount(c, mount):
     # Even an unclean unmount attempts the regular fencing ladder on exit.
     # Query the exact incarnation to avoid fencing a second epoch.
     def command(op, *args):
-        return mgmt(c.env, 'raft-session', c.ep(1), op, uuid, *args)
+        argv = ('raft-session', c.ep(member), op, uuid, *args)
+        if deadline is None:
+            return mgmt(c.env, *argv)
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, 'owner recovery exceeded the existing recovery deadline'
+        p = subprocess.run([str(MGMT), *argv], capture_output=True, text=True,
+                           env=c.env, timeout=min(60, remaining), **NO_COPY)
+        assert time.monotonic() < deadline, 'owner recovery exceeded the existing recovery deadline'
+        return p.returncode, p.stdout + p.stderr
     status, out = command('termination-status', epoch)
     if status == 1 and 'rc=-3 ' in out:
         rc, out = command('fence')
