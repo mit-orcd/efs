@@ -73,8 +73,6 @@ static struct efs_open_ref *g_open_hash[OPEN_REF_BUCKETS];
  * publication pass visits only those, never the whole table. Linked when a
  * burst starts, unlinked lazily when it reads empty or with the row. */
 static struct efs_open_ref *g_append_head, *g_append_tail;
-/* Earliest future idle deadline seen by this worker's current scan. */
-static _Thread_local uint64_t g_append_due_ms;
 
 static void append_list_unlink(struct efs_open_ref *r)
 {
@@ -1144,6 +1142,9 @@ int efs_open_retry_pass(uint64_t deadline)
         lease_rc = EFS_ERR_BUSY; /* K191: a controlled stop is refused */
     return lease_rc != EFS_OK ? lease_rc : create_rc;
 }
+
+/* Earliest future idle deadline seen by this worker's current scan. */
+static _Thread_local uint64_t g_append_due_ms;
 
 static void *efs_open_retry_worker(void *unused)
 {
