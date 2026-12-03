@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import errno
+import multiprocessing
 import os
 import re
 import signal
@@ -376,16 +377,31 @@ def worker_pressure(cluster):
     print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
 
 
+def held_cancel_writer(path, data, control):
+    # No regular FUSE descriptor may be inherited by a management or observer
+    # process while the mount that would service its close is stopped.
+    with ExitStack() as files, control:
+        fd = opened(files, path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.write(fd, data) == PART
+        control.send(os.fstat(fd).st_ino)
+        if control.recv() == 'read':
+            control.send(os.pread(fd, PART, 0))
+
+
 def cancel_stat(cluster):
     """Interrupt a parked lookup. Its durable cancellation leaves A's bytes protected."""
     owner = k.Mount(cluster, 1, 'owner')
     peer = k.Mount(cluster, 2, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
     path = peer.path / 'cancel-stat'
-    with ExitStack() as files:
-        fd = opened(files, owner.path / path.name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
-        data = b'Q' * PART
-        assert os.write(fd, data) == PART
-        ino = os.fstat(fd).st_ino
+    data = b'Q' * PART
+    ctx = multiprocessing.get_context('spawn')
+    control, child_control = ctx.Pipe()
+    writer = ctx.Process(target=held_cancel_writer, args=(owner.path / path.name, data, child_control))
+    writer.start()
+    child_control.close()
+    try:
+        assert control.poll(8), 'owner write did not complete'
+        ino = control.recv()
         def committed_size():
             for member in sorted(cluster.procs):
                 rc, reply = k.mgmt(cluster.env, 'raft-getattr', cluster.ep(member), str(ino))
@@ -415,7 +431,18 @@ def cancel_stat(cluster):
                 child.kill()
                 child.wait(timeout=8)
         assert path.read_bytes() == data
-        assert os.pread(fd, PART, 0) == data
+        control.send('read')
+        assert control.poll(8) and control.recv() == data
+        writer.join(8)
+        assert writer.exitcode == 0
+    finally:
+        control.close()
+        if writer.is_alive():
+            writer.terminate()
+            writer.join(8)
+        if writer.is_alive():
+            writer.kill()
+            writer.join()
     print('PASS interrupted stat retired its barrier before the owner resumed', flush=True)
 
 
