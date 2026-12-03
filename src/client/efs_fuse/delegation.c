@@ -346,6 +346,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     struct efs_wait w;
     efs_wait_begin(&w);
     struct recall_wait seen = {0};
+    int terminal = 0;
     for (;;) {
         int waiting;
         rc = wb_lock_budget(&f->transition);
@@ -355,8 +356,10 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         pthread_mutex_unlock(&f->transition);
         if (rc == EFS_OK && !waiting)
             break;
-        if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc))))
+        if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc)))) {
+            terminal = 1;
             break;
+        }
         if (rc == EFS_OK && waiting == 2)
             continue;
         pthread_mutex_lock(&mu);
@@ -367,7 +370,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     }
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
-    return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
+    return !terminal && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
 }
 
 static void *drain_callbacks(void *unused)

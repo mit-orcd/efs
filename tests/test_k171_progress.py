@@ -3009,7 +3009,7 @@ int main(void)
         else if (scenario == 6)
             assert(rc == EFS_OK && commands == 1 && views == 2 && !f.exclusive && !f.blocked);
         else
-            assert(rc == (scenario == 7 ? EFS_ERR_NET : EFS_ERR_NO_QUORUM) && !commands && views == 1 && f.blocked);
+            assert(rc == (scenario == 7 ? EFS_ERR_NET : EFS_ERR_BUSY) && !commands && views == 1 && f.blocked);
     }
     pthread_mutex_destroy(&f.transition);
     return 0;
