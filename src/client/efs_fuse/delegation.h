@@ -9,6 +9,8 @@ struct efs_wait_scope;
 
 struct efs_file_delegation;
 struct efs_delegation_use {
+    /* One reference from successful admission through leave, including
+     * the interval after a FUSE reply allows the description to close. */
     struct efs_file_delegation *file;
     int shared;
 };

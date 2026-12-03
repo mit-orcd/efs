@@ -748,6 +748,9 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     if (rc == EFS_OK) {
         f->flush_cookie = 0;
         f->closed_unknown = 0;
+        /* A FUSE reply can admit RELEASE before this operation leaves.
+         * Keep its FileID alive independently of the open description. */
+        f->references++;
         f->admitted++;
         use->file = f;
         use->shared = !f->exclusive;
@@ -758,14 +761,17 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
 
 void efs_delegation_leave(struct efs_delegation_use *use)
 {
-    if (!use->file)
+    struct efs_file_delegation *f = use->file;
+    if (!f)
         return;
+    use->file = NULL;
     pthread_mutex_lock(&mu);
-    use->file->admitted--;
+    f->admitted--;
     /* quiesce closes admission under mu before waiting on this count. */
-    if (use->file->blocked)
-        efs_cv_broadcast(&use->file->changed);
+    if (f->blocked)
+        efs_cv_broadcast(&f->changed);
     pthread_mutex_unlock(&mu);
+    file_put(f);
 }
 
 static void stop_callbacks(void)
@@ -1409,8 +1415,6 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
 {
     if (b->local.file) {
         efs_delegation_leave(&b->local);
-        file_put(b->local.file);
-        b->local.file = NULL;
     }
     struct barrier_cleanup *c = b->cleanup;
     if (!c)

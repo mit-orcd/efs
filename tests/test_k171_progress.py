@@ -3031,6 +3031,13 @@ struct fuse_file_info { int unused; };
 static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi) { assert(fi); return &handle; }
 static uint64_t sequence;
 static __thread struct efs_unknown_report efs_last_unknown_report;
+/* This clock fixture uses a stack FileID. Each real admission must return
+ * its own reference without consuming the fixture's description reference. */
+static void file_put(struct efs_file_delegation *f)
+{
+    assert(f->references > 1);
+    --f->references;
+}
 ''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
                  delegation.index('int efs_delegation_detach(')] + r'''
 ''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('int efs_delegation_enter('):
@@ -3215,7 +3222,7 @@ static void close_controls(struct efs_file_delegation *f)
 }
 int main(void)
 {
-    struct efs_file_delegation f = {.ino=4097, .gen=3, .transition=PTHREAD_MUTEX_INITIALIZER};
+    struct efs_file_delegation f = {.ino=4097, .gen=3, .references=1, .transition=PTHREAD_MUTEX_INITIALIZER};
     efs_cv_init(&f.changed);
     shared_error_controls(&f);
     close_controls(&f);
@@ -3359,6 +3366,8 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     d = Path(d)
     if not sys.argv[1:]:
+        from delegation_lifetime import lifetime_source
+        passed(run(build(d, 'delegation-lifetime', lifetime_source(root), [])), 'delegation lifetime')
         passed(run(build(d, 'barrier-end', BARRIER_END, ['-DEFS_WAIT_HOOKS'])), 'metadata barrier release')
         passed(run(build(d, 'shared-access', ACCESS, ['-DEFS_WAIT_HOOKS'])), 'shared ACCESS budget')
     exe = build(d, 'stepped', STEPPED, ['-DEFS_WAIT_HOOKS'])
