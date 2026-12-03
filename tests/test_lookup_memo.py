@@ -61,17 +61,17 @@ static int efs_fuse_write(fuse_ino_t i,const char *b,size_t n,off_t o,struct fus
 static int efs_fuse_write_buf(fuse_ino_t i,struct fuse_bufvec *b,off_t o,struct fuse_file_info *fi) {
     (void)b;return efs_fuse_write(i,"",4,o,fi);
 }
-static int efs_fuse_setattr_ino(fuse_ino_t ino,struct stat *a,int flags,struct fuse_file_info *fi) {
-    (void)ino;(void)flags;(void)fi;check_active();
-    if(failure) return -EIO;
-    current.size=a->st_size;current.mode=a->st_mode;current.mtime=42;return 0;
-}
 static int efs_fuse_getattr_ino(fuse_ino_t ino,struct stat *a,struct fuse_file_info *fi) {
     struct efs_inode row;
     (void)fi;
     /* SETATTR's reply GETATTR must bypass the stale memo while active. */
     assert(!lookup_memo_take(ino,&row));
     a->st_size=current.size;a->st_mode=current.mode;return 0;
+}
+static int efs_fuse_setattr_ino(fuse_ino_t ino,struct stat *a,int flags,struct fuse_file_info *fi,struct stat *reply) {
+    (void)ino;(void)flags;(void)fi;check_active();
+    if(failure) return -EIO;
+    current.size=a->st_size;current.mode=a->st_mode;current.mtime=42;return efs_fuse_getattr_ino(ino,reply,fi);
 }
 static int efs_fuse_link_at(fuse_ino_t ino,fuse_ino_t parent,const char *name) {
     (void)ino;(void)parent;(void)name;check_active();

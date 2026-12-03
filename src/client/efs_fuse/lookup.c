@@ -516,12 +516,14 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
 }
 
 int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
-                         struct fuse_file_info *fi)
+                         struct fuse_file_info *fi, struct stat *reply)
 {
     if (virt_kind(ino) || !(to_set & (FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID |
                                       FUSE_SET_ATTR_ATIME | FUSE_SET_ATTR_MTIME |
-                                      FUSE_SET_ATTR_ATIME_NOW | FUSE_SET_ATTR_MTIME_NOW)))
-        return fuse_setattr_apply(ino, attr, to_set, fi);
+                                      FUSE_SET_ATTR_ATIME_NOW | FUSE_SET_ATTR_MTIME_NOW))) {
+        int rc = fuse_setattr_apply(ino, attr, to_set, fi);
+        return rc ? rc : efs_fuse_getattr_ino(ino, reply, fi);
+    }
     struct efs_inode row;
     int rc = efs_client_stat_refresh(ino, &row);
     if (rc != EFS_OK)
@@ -532,6 +534,9 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
         efs_client_metadata_seq = barrier.id.seq;
         rc = fuse_setattr_apply(ino, attr, to_set, fi);
         efs_client_metadata_seq = 0;
+        if (!rc)
+            rc = S_ISREG(row.mode) ? efs_fuse_getattr_paused(&barrier, reply) :
+                                     efs_fuse_getattr_ino(ino, reply, fi);
     } else
         rc = efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);

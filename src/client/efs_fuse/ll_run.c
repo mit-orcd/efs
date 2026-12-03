@@ -95,9 +95,7 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
         if (efs_client_stat_ino((efs_ino_t)ino, &row) == EFS_OK)
             old_size = (off_t)row.size;
     }
-    rc = efs_fuse_setattr_ino(ino, attr, to_set, fi);
-    if (rc == 0)
-        rc = efs_fuse_getattr_ino(ino, &st, fi);
+    rc = efs_fuse_setattr_ino(ino, attr, to_set, fi, &st);
     lookup_memo_mutation_end();
     t_req = NULL;
     if (rc)

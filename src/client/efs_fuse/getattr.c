@@ -162,6 +162,21 @@ static void getattr_note_row(const struct efs_inode *row)
     t_getattr_ino = row->ino;
 }
 
+/* SETATTR already holds the regular file's mutation barrier through commit.
+ * Read its reply row before releasing that same barrier. */
+int efs_fuse_getattr_paused(const struct efs_metadata_barrier *barrier, struct stat *stbuf)
+{
+    struct efs_inode row;
+    int rc = efs_client_rpc_getattr(g_client.export_id, barrier->ino, &row);
+    if (rc != EFS_OK)
+        return fuse_stat_errno(rc);
+    if (row.ino != barrier->ino || row.generation != barrier->generation)
+        return -ESTALE;
+    getattr_note_row(&row);
+    fill_stat_from_inode(stbuf, &row);
+    return 0;
+}
+
 int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
                                 struct fuse_file_info *fi)
 {

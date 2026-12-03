@@ -14,6 +14,8 @@ assert 'static int setattr_gone_by_path(' in s, \
 a = s.index('static int setattr_gone_by_path(')
 b = s.index('int efs_fuse_setattr_ino(')
 fn = s[a:s.index('\n}\n', b) + 3]
+start = s.index('int efs_fuse_getattr_paused(')
+paused = s[start:s.index('\n}\n', start) + 3]
 PRE = r'''
 #include <assert.h>
 #include <errno.h>
@@ -40,16 +42,31 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define FUSE_SET_ATTR_MTIME_NOW 128
 static int virt_kind(fuse_ino_t i) { (void)i;return 0; }
 static uint64_t efs_client_metadata_seq;
+static int holding, reply_error, end_error, reply_reads;
+static struct { unsigned export_id; } g_client = { 19 };
+static int wrong_file, wrong_gen;
+static int efs_client_rpc_getattr(unsigned ex,efs_ino_t ino,struct efs_inode *row) {
+    assert(holding && !efs_client_metadata_seq && ino==7 && ex==19);
+    reply_reads++;
+    *row=(struct efs_inode){.ino=wrong_file ? 8 : ino,.generation=wrong_gen ? 2 : 1,.size=7};
+    return reply_error;
+}
+static int fuse_stat_errno(int rc) { assert(rc==EFS_ERR_IO);return -EIO; }
+static void getattr_note_row(const struct efs_inode *r){assert(holding && r->ino==7 && r->generation==1);}
+static void fill_stat_from_inode(struct stat *s,const struct efs_inode *r){s->st_size=r->size;}
+static int efs_fuse_getattr_ino(fuse_ino_t ino,struct stat *reply,struct fuse_file_info *fi) {
+    (void)fi;assert(ino==7 && !holding);reply->st_size=7;return reply_error;
+}
 static int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *row) {
     assert(i==7);*row=(struct efs_inode){.ino=i,.generation=1,.mode=S_IFREG|0644};return EFS_OK;
 }
 int efs_metadata_begin(struct efs_metadata_barrier *b,const struct efs_inode *row,int reading) {
-    assert(row->ino==7 && !reading && !efs_client_metadata_seq);b->id.seq=1;return EFS_OK;
+    assert(row->ino==7 && !reading && !efs_client_metadata_seq);assert(!holding);holding=1;b->id.seq=1;b->ino=row->ino;b->generation=row->generation;return EFS_OK;
 }
 int efs_metadata_end(struct efs_metadata_barrier *b) {
-    assert(b->id.seq==1 && !efs_client_metadata_seq);return EFS_OK;
+    assert(holding && b->id.seq==1 && !efs_client_metadata_seq);holding=0;return end_error;
 }
-static int efs_rc_to_errno(int rc) { assert(rc==EFS_OK);return 0; }
+static int efs_rc_to_errno(int rc) { assert(rc==EFS_OK || rc==EFS_ERR_IO);return rc ? -EIO : 0; }
 static int r_chmod, r_chown, r_trunc, r_utimens;
 int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
 int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) { (void)i; (void)u; (void)g; return r_chown; }
@@ -61,7 +78,9 @@ static int go(int set, int c, int o, int t, int u, int handle)
 {
     struct stat st = {0}; struct fuse_file_info fi = {5};
     r_chmod = c; r_chown = o; r_trunc = t; r_utimens = u;
-    return efs_fuse_setattr_ino(7, &st, set, handle ? &fi : 0);
+    struct stat reply={0};
+    int rc=efs_fuse_setattr_ino(7, &st, set, handle ? &fi : 0, &reply);
+    assert(!holding && (rc || reply.st_size==7));return rc;
 }
 int main(void)
 {
@@ -78,13 +97,23 @@ int main(void)
     assert(go(FUSE_SET_ATTR_MODE, -EPERM, 0, 0, 0, 0) == -EPERM);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_MTIME, 0, 0, 0, 0, 0) == 0);
     assert(go(FUSE_SET_ATTR_SIZE, 0, 0, -ENOENT, 0, 0) == -ENOENT);   /* truncate maps its own, in namespace.c */
+    int n=reply_reads;
+    assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==0 && reply_reads==n+1);
+    wrong_gen=1;end_error=EFS_ERR_IO;
+    assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-ESTALE && !holding);
+    wrong_gen=0;wrong_file=1;
+    assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-ESTALE && !holding);
+    wrong_file=0;reply_error=EFS_ERR_IO;
+    assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-EIO && !holding);
+    reply_error=0;
+    assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-EIO && !holding);
     return 0;
 }
 '''
 def run(f):
     d = tempfile.mkdtemp()
     try:
-        c = Path(d) / 'a.c'; c.write_text(PRE + f + MAIN)
+        c = Path(d) / 'a.c'; c.write_text(PRE + paused + f + MAIN)
         r = subprocess.run(['cc', '-I'+str(Path(__file__).resolve().parents[1]/'include'),
                             '-I'+str(Path(__file__).resolve().parents[1]/'src/client'), '-o', d + '/a', str(c)], capture_output=True, text=True)
         if r.returncode: raise RuntimeError(r.stderr)
