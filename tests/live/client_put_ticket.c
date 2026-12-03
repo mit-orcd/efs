@@ -148,7 +148,7 @@ struct w88_state {uint8_t first[EFS_PUT_TICKET_WIRE_LEN];struct efs_chunk_rec re
 
 /* Usage: port ino mgmt mode [file]. Modes: tickets <cross> <save>,
  * cold <ticket>, w88 <state> (then waits for a stdin line), w88-foreign <state>,
- * create|unlink <name> (ino 0), admit <ci> <fill> <save>. */
+ * create|unlink <name> (ino 0), admit <ci> <fill> <save>, noid one|two (K240). */
 int main(int argc,char **argv)
 {
     /* Offline F4 probe: production codec, named field, no cluster/RPC. */
@@ -223,6 +223,26 @@ int main(int argc,char **argv)
         uint8_t wire[EFS_PUT_TICKET_WIRE_LEN];assert(!efs_put_ticket_encode(&u,wire));save(argv[6],wire,sizeof(wire));
         printf("live PUT tickets cross=%d ci=%u shard=%u: lost admission reply, exact re-admission, body/file collision, wrong-bytes refusal, lost PUT replies with exact retry, lost REPORT reply no-op, mapping bound to the ticket PASS\n",cross,ci,shard);
         return 0;
+    }
+    /* K240: REPORTs without a publication id (efs_client_rpc_report_dirty_raft; EFS_REPORT_F_PUBID clear).
+     * `one`: one record at chunk 0 of an empty file is published. `two`: two records past the file's size would be a
+     * set, which takes its id from the publication id: refused whole with EFS_ERR_INVAL, nothing published. */
+    if(!strcmp(mode,"noid")) {
+        assert(argc==6);
+        if(!strcmp(argv[5],"one")) {
+            image(chunk,0x51,0,0x11,frags,checksums);put_object(port,ino,0,frags,checksums,0,0,&t);
+            struct efs_chunk_rec r=record(&t,EFS_CHUNK_BASE_UNCOND,0,0);
+            int rc=report(&r,CHUNK);printf("noid one rc=%d\n",rc);return rc?1:0;
+        }
+        assert(!strcmp(argv[5],"two"));
+        struct efs_chunk_rec r2[2];struct efs_put_ticket t2[2];
+        for(uint32_t i=0;i<2;i++) {
+            image(chunk,(uint8_t)(0x61+i),(int)i,0x22,frags,checksums);put_object(port,ino,1+i,frags,checksums,0,0,&t2[i]);
+            r2[i]=record(&t2[i],EFS_CHUNK_BASE_UNCOND,0,0);
+        }
+        struct efs_ino_size_rec s2;memset(&s2,0,sizeof(s2));s2.ino=ino;s2.size=3ull*CHUNK;
+        int rc=efs_client_rpc_report_dirty_raft(1,r2,2,&s2,1,1);printf("noid two rc=%d\n",rc);
+        return rc==EFS_ERR_INVAL?0:1;
     }
     if(!strcmp(mode,"cold")) {
         assert(argc==6);uint8_t wire[EFS_PUT_TICKET_WIRE_LEN];load(argv[5],wire,sizeof(wire));
