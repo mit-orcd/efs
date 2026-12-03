@@ -40,7 +40,7 @@ on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
 There is no package and no `make install`. Build on each host, or on a host
 of the same machine class, because the build uses `-march=native`.
 
-Requirements: Linux; a C compiler, `make`, `pkg-config`; libfuse3 3.12 or
+Requirements: Linux; a C compiler, `make`, `pkg-config`; libfuse3 3.17.4 or
 newer with `fusermount3` and a usable `/dev/fuse`; the libibverbs
 development library (needed even for TCP); Python 3.9 or newer (the
 wrapper scripts and the `.efs` commands); Linux pidfd support.

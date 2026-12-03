@@ -238,7 +238,9 @@ MGMT_SRC = src/mgmt/efs_mgmt.c
 MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 
-# System fuse3 (>= 3.12, bounded active-worker API). pkg-config supplies -I and -lfuse3.
+# fuse3 >= 3.17.4: bounded workers and PARALLEL_DIROPS in the INIT reply.
+# Older libraries can serialize sibling lookups behind a parked recall.
+# pkg-config supplies -I and -lfuse3.
 # EFS_FUSE_PREFIX=<dir> takes fuse3 from <dir>/lib64 or <dir>/lib first and links an rpath
 # to it. Make < 4.4 does not export to $(shell), so the path is passed there inline.
 # LD_LIBRARY_PATH reaches recipes for tests that build their own fuse3 binary.
@@ -1203,8 +1205,8 @@ efsd: $(SERVER_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SERVER_OBJS) $(LIB) $(LDFLAGS)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
-	@pkg-config --atleast-version=3.12 fuse3 || { \
-	  echo "efs-fuse needs fuse3-devel >= 3.12 (pkg-config fuse3)" >&2; \
+	@pkg-config --atleast-version=3.17.4 fuse3 || { \
+	  echo "efs-fuse needs fuse3-devel >= 3.17.4 (bounded workers and parallel directory operations)" >&2; \
 	  exit 1; }
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
 
