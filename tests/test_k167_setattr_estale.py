@@ -42,10 +42,23 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define FUSE_SET_ATTR_MTIME_NOW 128
 static int virt_kind(fuse_ino_t i) { (void)i;return 0; }
 static uint64_t efs_client_metadata_seq;
+static uint64_t now_ms=1000, deadline, expected_deadline;
+static int deadline_checks, deadline_visits, refresh_error;
+static uint64_t stats_now_ms(void) { return now_ms; }
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+static void efs_client_rpc_set_deadline_ms(uint64_t end) { deadline=end; }
+static void check_deadline(void) {
+    if (deadline_checks) {
+        assert(deadline==expected_deadline);
+        ++deadline_visits;
+        ++now_ms; /* later stages must keep the original absolute ceiling */
+    }
+}
 static int holding, reply_error, end_error, reply_reads;
 static struct { unsigned export_id; } g_client = { 19 };
 static int wrong_file, wrong_gen;
 static int efs_client_rpc_getattr(unsigned ex,efs_ino_t ino,struct efs_inode *row) {
+    check_deadline();
     assert(holding && !efs_client_metadata_seq && ino==7 && ex==19);
     reply_reads++;
     *row=(struct efs_inode){.ino=wrong_file ? 8 : ino,.generation=wrong_gen ? 2 : 1,.size=7};
@@ -55,29 +68,35 @@ static int fuse_stat_errno(int rc) { assert(rc==EFS_ERR_IO);return -EIO; }
 static void getattr_note_row(const struct efs_inode *r){assert(holding && r->ino==7 && r->generation==1);}
 static void fill_stat_from_inode(struct stat *s,const struct efs_inode *r){s->st_size=r->size;}
 static int efs_fuse_getattr_ino(fuse_ino_t ino,struct stat *reply,struct fuse_file_info *fi) {
+    check_deadline();
     (void)fi;assert(ino==7 && !holding);reply->st_size=7;return reply_error;
 }
 static int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *row) {
-    assert(i==7);*row=(struct efs_inode){.ino=i,.generation=1,.mode=S_IFREG|0644};return EFS_OK;
+    check_deadline();
+    assert(i==7);*row=(struct efs_inode){.ino=i,.generation=1,.mode=S_IFREG|0644};return refresh_error;
 }
 int efs_metadata_begin(struct efs_metadata_barrier *b,const struct efs_inode *row,int reading) {
+    check_deadline();
     assert(row->ino==7 && !reading && !efs_client_metadata_seq);assert(!holding);holding=1;b->id.seq=1;b->ino=row->ino;b->generation=row->generation;return EFS_OK;
 }
 int efs_metadata_end(struct efs_metadata_barrier *b) {
+    check_deadline();
     assert(holding && b->id.seq==1 && !efs_client_metadata_seq);holding=0;return end_error;
 }
 static int efs_rc_to_errno(int rc) { assert(rc==EFS_OK || rc==EFS_ERR_IO);return rc ? -EIO : 0; }
 static int r_chmod, r_chown, r_trunc, r_utimens, compound_step;
-int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
+int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { check_deadline(); (void)i; (void)m; return r_chmod; }
 int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) {
+    check_deadline();
     if (compound_step) {
         assert(compound_step==1 && holding && efs_client_metadata_seq && i==7 && u==73 && g==81);
         ++compound_step;
     }
     return r_chown;
 }
-int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { (void)i; (void)n; (void)f; return r_trunc; }
+int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { check_deadline(); (void)i; (void)n; (void)f; return r_trunc; }
 int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) {
+    check_deadline();
     if (compound_step) {
         assert(compound_step==2 && holding && efs_client_metadata_seq && i==7);
         assert(tv[0].tv_sec==123 && tv[0].tv_nsec==456 && tv[1].tv_nsec==UTIME_NOW);
@@ -131,6 +150,31 @@ int main(void)
     assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-EIO && !holding);
     reply_error=0;
     assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-EIO && !holding);
+    end_error=0;
+    /* Pure and compound SIZE share the truncate budget, including reply
+     * discovery and END. Other attributes preserve their caller's ceiling. */
+    const int flags[]={FUSE_SET_ATTR_SIZE,FUSE_SET_ATTR_SIZE|FUSE_SET_ATTR_MTIME_NOW,
+        FUSE_SET_ATTR_SIZE|FUSE_SET_ATTR_MODE,FUSE_SET_ATTR_SIZE|FUSE_SET_ATTR_UID|FUSE_SET_ATTR_ATIME,
+        FUSE_SET_ATTR_MTIME};
+    const uint64_t ceilings[]={0,1200,999,50000};
+    deadline_checks=1;
+    for (unsigned i=0;i<sizeof(flags)/sizeof(flags[0]);i++)
+        for (unsigned j=0;j<sizeof(ceilings)/sizeof(ceilings[0]);j++) {
+            now_ms=1000;deadline=ceilings[j];deadline_visits=0;
+            expected_deadline=(flags[i]&FUSE_SET_ATTR_SIZE) ?
+                (deadline && deadline<9000 ? deadline : 9000) : deadline;
+            assert(go(flags[i],0,0,0,0,1)==0);
+            assert(deadline==ceilings[j] && deadline_visits>=2);
+        }
+    const int failure_flags=FUSE_SET_ATTR_SIZE|FUSE_SET_ATTR_UID|FUSE_SET_ATTR_MTIME;
+    for (int phase=0;phase<5;phase++) {
+        now_ms=1000;deadline=1200;expected_deadline=1200;deadline_visits=0;
+        refresh_error=phase==0 ? EFS_ERR_IO : 0;
+        reply_error=phase==3 ? EFS_ERR_IO : 0;
+        end_error=phase==4 ? EFS_ERR_IO : 0;
+        assert(go(failure_flags,0,phase==1 ? -EIO : 0,phase==2 ? -EIO : 0,0,1)==-EIO);
+        assert(deadline==1200 && deadline_visits && !holding);
+    }
     return 0;
 }
 '''
@@ -150,9 +194,12 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('handle too', fn.replace('&& !(fi && fi->fh)', '')),
         ('chmod unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi)', 'efs_fuse_chmod_ino(ino, attr->st_mode)')),
         ('chown unmapped', fn.replace('setattr_gone_by_path(efs_fuse_chown_ino(ino, uid, gid), fi)', 'efs_fuse_chown_ino(ino, uid, gid)')),
-        ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')))
+        ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')),
+        ('SIZE bound omitted', fn.replace('efs_client_rpc_set_deadline_ms(deadline);', 'efs_client_rpc_set_deadline_ms(previous);')),
+        ('caller ceiling extended', fn.replace('previous && previous < deadline', 'previous && previous > deadline')),
+        ('caller ceiling not restored', fn.replace('efs_client_rpc_set_deadline_ms(previous);', 'efs_client_rpc_set_deadline_ms(deadline);')))
 for n, m in muts:
     if m == fn: fails.append('mutant did not apply: ' + n)
     elif run(m) == 0: fails.append('mutant survived: ' + n)
 if fails: print('FAIL', fails); sys.exit(1)
-print('PASS k167 setattr: ESTALE without a handle for chmod, chown, utimens; ENOENT beside an ftruncate; 5 mutants killed')
+print('PASS k167 setattr: ESTALE without a handle; ENOENT beside ftruncate; SIZE and compound deadlines; 8 mutants killed')

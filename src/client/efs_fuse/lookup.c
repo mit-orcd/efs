@@ -515,8 +515,8 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
     return 0;
 }
 
-int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
-                         struct fuse_file_info *fi, struct stat *reply)
+static int fuse_setattr_held(fuse_ino_t ino, struct stat *attr, int to_set,
+                             struct fuse_file_info *fi, struct stat *reply)
 {
     if (virt_kind(ino) || !(to_set & (FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID |
                                       FUSE_SET_ATTR_ATIME | FUSE_SET_ATTR_MTIME |
@@ -541,6 +541,24 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
         rc = efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
     return rc ? rc : efs_rc_to_errno(end);
+}
+
+int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
+                         struct fuse_file_info *fi, struct stat *reply)
+{
+    if (!(to_set & FUSE_SET_ATTR_SIZE))
+        return fuse_setattr_held(ino, attr, to_set, fi, reply);
+    /* Linux can combine SIZE with mode/timestamps. The nested truncate
+     * then uses this compound barrier, so its ordinary eight-second bound
+     * must cover discovery, apply, reply attributes and barrier completion. */
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = stats_now_ms() + 8000;
+    if (previous && previous < deadline)
+        deadline = previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
 }
 
 int dirbuf_add(fuse_req_t req, char *buf, size_t bufsize, size_t *used,
