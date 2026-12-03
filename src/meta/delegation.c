@@ -418,8 +418,23 @@ int efs_delegation_apply_attrs(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         } else if (s.phase == EFS_DELEG_PAUSING) {
             s.phase = EFS_DELEG_PAUSED;
             s.error = 0;
-        } else
+        } else {
             shared(&s);
+            /* A cancelled barrier still requires the outstanding recall to
+             * drain. Its caller, or a competing opener, may already be gone
+             * by the surrender. Recheck membership at this apply. An OFFER
+             * carries shared publication rights until a fresh receiver ACK.
+             * Surrendering an unaccepted OFFER must always end it. */
+            if (old.phase == EFS_DELEG_RECALL) {
+                rc = efs_lease_sole(kv, ino, gen, NULL, &s.owner);
+                if (rc != EFS_OK)
+                    return rc;
+                if (s.owner.session_epoch) {
+                    s.phase = EFS_DELEG_OFFER;
+                    s.grant = expected + 1;
+                }
+            }
+        }
         break;
     case EFS_DELEG_BARRIER_BEGIN: {
         struct efs_meta_row row;

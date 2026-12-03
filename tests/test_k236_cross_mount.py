@@ -444,7 +444,7 @@ def held_cancel_writer(path, data, control):
 
 def cancel_stat(cluster):
     """Interrupt a parked lookup. Its durable cancellation leaves A's bytes protected."""
-    owner = k.Mount(cluster, 1, 'owner')
+    owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
     peer = k.Mount(cluster, 2, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
     path = peer.path / 'cancel-stat'
     data = b'Q' * PART
@@ -484,6 +484,10 @@ def cancel_stat(cluster):
             if child is not None and child.poll() is None:
                 child.kill()
                 child.wait(timeout=8)
+        # No new peer OPEN or second metadata barrier may trigger this offer.
+        # Require the owner to observe RECALL, then fresh OFFER and EXCLUSIVE.
+        prefix = rf'delegation observe ino={ino} rev=\d+ phase='
+        owner.wait_log(rf'(?s){prefix}3 owner=1.*{prefix}1 owner=1.*{prefix}2 owner=1', timeout=8)
         assert path.read_bytes() == data
         control.send('read')
         assert control.poll(8) and control.recv() == data

@@ -2051,6 +2051,33 @@ static void test_delegation(void)
     CHECK(efs_delegation_publish_group(kv, idle_group, idle, 1, &b, 0) == EFS_ERR_DELEGATION &&
           efs_delegation_publish_group(peer, idle_group ^ 2u, idle, 1, &b, 0) == EFS_ERR_DELEGATION,
           "shared publication cannot revive after regrant");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s), "sole B after regrant");
+    uint64_t grant_before_cancel = s.grant;
+    uint64_t current = s.revision;
+    CHECK(!delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_BEGIN, current, 1),
+          "remote stat begins while B is sole");
+    CHECK(!delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_CANCEL, current + 1, 0),
+          "stat interrupted before owner drain");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_RECALL &&
+          s.grant == grant_before_cancel, "cancel leaves original recall outstanding");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_SURRENDER, current + 2, 0),
+          "sole B completes the outstanding recall");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_OFFER &&
+          s.grant > grant_before_cancel && s.owner.session_epoch == b.session_epoch &&
+          !memcmp(s.owner.client_uuid, b.client_uuid, sizeof(b.client_uuid)), "reoffer to sole B after cancel");
+    for (unsigned group = 0; group < 2; group++) {
+        struct efs_kv *authority = group ? peer : kv;
+        uint8_t g = group ? idle_group ^ 2u : idle_group;
+        CHECK(efs_delegation_publish_group(authority, g, idle, 1, &b, grant_before_cancel) == EFS_ERR_DELEGATION &&
+              efs_delegation_publish_group(authority, g, idle, 1, &b, s.grant) == EFS_ERR_DELEGATION &&
+              !efs_delegation_publish_group(authority, g, idle, 1, &b, 0), "neither cached grant usable before ACK");
+    }
+    CHECK(delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, current + 2, 0) == EFS_ERR_STALE,
+          "old revision cannot authorize the new offer");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, s.revision, 0),
+          "receiver confirms fresh grant");
+    CHECK(!efs_delegation_publish_group(kv, idle_group, idle, 1, &b, s.grant) &&
+          !efs_delegation_publish_group(peer, idle_group ^ 2u, idle, 1, &b, s.grant), "both groups admit new B grant");
     efs_kv_mem_free(peer);
     efs_kv_mem_free(kv);
 }
