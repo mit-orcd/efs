@@ -35,12 +35,13 @@ chunk whose PUT is in flight at the discard, writes merged into one unit (all un
 stored, the forced unmount (tests/test_k201_ordered_size.py and scripts/evidence/k201/repro.py), a granted append, a file
 written by several mounts at once, and publication while the writer makes no further call (it has none, with or without
 the rule: scripts/evidence/k201/repro.py late).
-- window (run by name, no gate row): 100 bytes stored. A write() of all of chunk 0 whose PUT is held, then 200 bytes at
+- window (shares a gate with tail): 100 bytes stored. A write() of all of chunk 0 whose PUT is held, then 200 bytes at
   50, stored by a close() of a second descriptor that then waits for the held PUT; their record is given up. Inside the
-  hold: no later REPORT names the chunk, each claims size 0, and the second mount reads the 100 stored bytes. After it:
+  hold: no later REPORT names the chunk, each claims size 0, and the raw committed image is the 100 stored bytes.
+  A real second-mount read enters recall inside the hold and returns those same bytes after manual release. After it:
   close() and fsync() return EIO and the second mount reads the same. ftruncate(100), 200 bytes at 100, fsync(): the
   second mount reads 300 bytes.
-- tail (run by name, no gate row): window's writes, but the held PUT is never released: the hook ends it after 8 s as a
+- tail (shares a gate with window): window's writes, but the held PUT is never released: the hook ends it after 8 s as a
   failure before it sends, and the chunk is dirtied again with the given-up bytes in it. close() and fsync() return EIO,
   ftruncate(300) succeeds, and both mounts read zeros from the old size 100 up; bytes 50 to 99 are the given-up write()'s, below 50 those stored
   before it. Then
