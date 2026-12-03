@@ -612,6 +612,12 @@ static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *f
     return rc == -EBUSY ? -EAGAIN : rc;
 }
 
+static int splits_chunk(size_t size, off_t offset)
+{
+    uint32_t cs = fuse_chunk_size();
+    return cs && size >= cs && offset >= 0 && ((uint64_t)offset + size) % cs;
+}
+
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size,
                                 uint64_t *cookie)
 {
@@ -660,6 +666,8 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     struct efs_delegation_use use = {0};
+    if (splits_chunk(size, offset))
+        efs_delegation_more_coming(fi);
     int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
     if (!rc)
         rc = efs_client_rpc_past_deadline() ?
@@ -929,6 +937,8 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
     struct efs_delegation_use use = {0};
+    if (buf && splits_chunk(fuse_buf_size(buf), offset))
+        efs_delegation_more_coming(fi);
     int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
     if (!rc)
         rc = efs_client_rpc_past_deadline() ?

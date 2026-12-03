@@ -735,6 +735,21 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     return rc;
 }
 
+/* A request of a chunk or more that ends inside a chunk is a piece of a longer
+ * write: published alone, the chunk it cuts would be stored again with the
+ * next piece. The admission that follows asks for cache rights first. */
+void efs_delegation_more_coming(struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return;
+    struct efs_file_delegation *f = h->delegation;
+    pthread_mutex_lock(&mu);
+    if (!f->exclusive && !f->lost && f->uses < CACHE_AFTER_USES)
+        f->uses = CACHE_AFTER_USES - 1;
+    pthread_mutex_unlock(&mu);
+}
+
 int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
