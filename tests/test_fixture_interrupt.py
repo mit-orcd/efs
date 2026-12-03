@@ -85,7 +85,14 @@ def stop_order():
     c.held, c.notes, c._wd_stop, c._cleanup_mounts = [], [], threading.Event(), lambda: None
     with tempfile.TemporaryDirectory() as d:
         c.dir, c.ports, c.mount_logs = Path(d), dict.fromkeys(c.procs), []
-        c.stop_all()
+        # Synthetic members have no transport. Keep their proof separate from
+        # actual daemon output consumed by the RDMA gate.
+        capture = io.StringIO()
+        with contextlib.redirect_stderr(capture):
+            c.stop_all()
+        if os.environ.get('MEMBER_PROOF'):
+            assert capture.getvalue().splitlines() == [
+                f'MEMBER-TRANSPORT-NONE n{i}.log' for i in (1, 2, 3)]
     return seen, c.procs
 
 term = signal.SIGTERM
