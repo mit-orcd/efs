@@ -361,10 +361,18 @@ def worker_pressure(cluster):
         try:
             pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
             assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            def waiting_stat(name):
+                print(f'pressure stat start name={name} tid={threading.get_native_id()} ns={time.time_ns()}', flush=True)
+                try:
+                    return os.stat(peer.path/name)
+                finally:
+                    print(f'pressure stat finish name={name} ns={time.time_ns()}', flush=True)
+
             waits = []
             for name, ino in items:
-                waits.append(pool.submit(os.stat, peer.path/name))
+                waits.append(pool.submit(waiting_stat, name))
                 peer.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=4 barrier=1')
+                print(f'pressure pause observed name={name} ino={ino} ns={time.time_ns()}', flush=True)
             # Both exact-file PAUSING messages have appeared. A first waiter
             # that already exhausted its budget would leave a worker free.
             assert all(w.running() for w in waits), "both stat syscalls must still be pending"
