@@ -8,8 +8,9 @@ exit status, SHA256SUMS (and that tampering is caught: negative control),
 the summary draft and the F3 row, the refusal of an output directory inside
 Git, and --plan command lines for the real gates. Nothing touches a cluster.
 """
-import contextlib, importlib.util, io, json, os, shutil, sys, tempfile, time
+import contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('qualify', root / 'scripts/qualify.py')
@@ -29,6 +30,45 @@ def run(*argv):
 
 def load(path):
     return json.loads(Path(path).read_text())
+
+
+@contextlib.contextmanager
+def node_fixture_children(binary):
+    """Retire our actual children even when a node assertion/pidfile is bad."""
+    children = []
+    spawn = Q.subprocess.Popen
+    def remember(argv, *args, **kwargs):
+        proc = spawn(argv, *args, **kwargs)
+        if argv[0] == str(binary):
+            children.append(proc)
+        return proc
+    try:
+        with patch.object(Q.subprocess, 'Popen', remember):
+            yield children
+    finally:
+        primary = sys.exc_info()[0] is not None
+        leaked, errors = [], []
+        for proc in reversed(children):
+            try:
+                if proc.poll() is None:
+                    leaked.append(proc.pid)
+                    # The unreaped Popen child owns this PID; never trust the
+                    # pidfile that the refusal tests deliberately overwrite.
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=1)
+            except Exception as exc:
+                errors.append(f'{proc.pid}: {exc}')
+        if errors:
+            if primary:
+                print(f'node fixture cleanup also failed: {errors}', file=sys.stderr)
+            else:
+                raise AssertionError(f'node fixture cleanup failed: {errors}')
+        elif leaked and not primary:
+            raise AssertionError(f'node fixture left live children: {leaked}')
 
 
 # Pure helpers.
@@ -932,8 +972,31 @@ try:
     with _socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
-    saved, Q.ROOT = Q.ROOT, tree
+    # A failed stop/assertion must not leave a detached mock running after
+    # the outer finally deletes its store. Corrupt both ownership files to
+    # prove cleanup uses the child handle and leaves an unrelated PID alone.
+    unrelated = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(60)'])
     try:
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(Q, 'ROOT', tree):
+            try:
+                with node_fixture_children(tree / 'efsd') as failed_children:
+                    assert Q.main(['_node', 'start', '--addr', f'127.0.0.1:{port}',
+                                   '--store', str(tmp / 'pc/n1'), '--timeout', '0']) == 0
+                    assert len(failed_children) == 1 and failed_children[0].poll() is None
+                    (tmp / 'pc/n1.pid').write_text(str(unrelated.pid))
+                    (tmp / 'pc/n1.identity.json').unlink()
+                    raise RuntimeError('injected node assertion failure')
+            except RuntimeError as exc:
+                assert str(exc) == 'injected node assertion failure'
+            else:
+                raise AssertionError('node failure hidden')
+            assert failed_children[0].poll() is not None
+            assert not Q.pid_alive(failed_children[0].pid)
+            assert unrelated.poll() is None
+    finally:
+        unrelated.terminate()
+        unrelated.wait()
+    with node_fixture_children(tree / 'efsd'), patch.object(Q, 'ROOT', tree):
         node = ['--addr', f'127.0.0.1:{port}', '--store', str(tmp / 'pc/n1'), '--timeout', '20']
         with contextlib.redirect_stdout(io.StringIO()) as buf:
             assert Q.main(['_node', 'start', *node, '--env=EFS_TRANSPORT=tcp']) == 0, buf.getvalue()
@@ -993,8 +1056,6 @@ try:
         assert f'efsd 127.0.0.1:{port} {tmp / "pc/n1"} --quota 4G --discovery-port 0' in (tmp / 'pc/n1.log').read_text()
         with contextlib.redirect_stdout(io.StringIO()):
             assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', '/data1/efs/x']) == 2
-    finally:
-        Q.ROOT = saved
 finally:
     shutil.rmtree(tmp)
 print('qualify driver: stub pass/fail/not-run/deadline/liar verdicts, result fields, SHA256SUMS '
