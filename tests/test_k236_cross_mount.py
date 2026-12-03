@@ -558,7 +558,11 @@ def lost_owner_replies(cluster, work):
             pending = pool.submit(os.open, path, flags, 0o600)
             try:
                 owner.wait_log(rf'u1-held phase={phase} ino=\d+ ci=0')
-                k.place_leaders(cluster, leader)
+                before = cluster.leader_placement(2)
+                after = k.place_leaders(cluster, leader)
+                for group in (0, 2):
+                    assert before[group] != after[group] == cluster.node_id(leader), (phase, before, after)
+                print(f'{phase} held throughout handoff: {before} -> {after}', flush=True)
                 assert f'u1-released phase={phase} ' not in owner.text()
             finally:
                 os.write(release, b'L')
@@ -567,7 +571,13 @@ def lost_owner_replies(cluster, work):
             owner.wait_log(rf'u1-released phase={phase} ino={os.fstat(fd).st_ino} ci=0 rc=-1\n')
             return fd
 
-        k.place_leaders(cluster, 1)
+        # Group 2 retires logical member 1 when member 4 joins. Use
+        # the third voter of each group, leaving 2 and 3 for the two
+        # handoffs below. A refused management operation fails setup.
+        initial = {0: 1, 2: 4 if 4 in cluster.ports else 1}
+        for group, member in initial.items():
+            placed = k.place_leaders(cluster, member, groups=(group,))
+            assert placed[group] == cluster.node_id(member), (group, placed)
         a = drop('grant-reply', 2, owner.path/'lost-owner', os.O_CREAT | os.O_EXCL | os.O_RDWR)
         assert os.pwrite(a, b'A' * PART, 0) == PART
         b = drop('surrender-reply', 3, peer.path/'lost-owner', os.O_RDWR)
