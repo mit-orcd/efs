@@ -10,12 +10,11 @@ One mount's writes (the second mount writes where it says so):
   synced    ... fsync() between the whole write and the patch ...
   nospan    ... no 4 KiB write first
 Mount A's PUT held (tests/faults/fullwait-client), mount B writes 4 KiB ('small') or the whole chunk ('full'):
-  after-*   A's whole write is stored while its patch waits, then B writes and fsync()s, then A fsync()s: B's bytes stay
-            (a 'full' B may or may not lie under A's patch; none of A's whole write may come back)
-  before-*  B writes while A's whole write is not yet stored: A's fsync() is the later store and its bytes win
-  unlearned the patched image is copied while the answer to the whole write's REPORT is held; B then
-            writes the whole chunk: B's bytes stay, with or without A's patch over them
-Mount A's small write held in its PUT, B writes the whole chunk, then A does, its flush held before the copy:
+  after-*   A's whole write is stored while its patch waits; B's write begins then, waits for A and is the later one (D74)
+  before-*  the same while A's whole write is not yet stored
+  unlearned the patched image is copied while the answer to the whole write's REPORT is held; B's write of the whole
+            chunk begins then, waits for A and stays
+Mount A's small write held in its PUT and its record refused, then A's whole write, its flush held before the copy:
   unreported the small write's record is refused while only the cache holds A's whole write: all of it is stored
 Cases by name in argv, all without one. Skipped (NOTRUN) without FUSE.
 """
@@ -224,6 +223,21 @@ def other(name, b, off, n):
     assert got == ['OK'] * 3, (name, 'the second mount', got)
 
 
+def later(name, b, off, n):
+    """B's write, begun while A's returned writes are held: it waits for A (D74), so it is the later one and its bytes stay."""
+    t = threading.Thread(target=lambda: t.got.append(other(name, b, off, n) or 'OK'))
+    t.got = []
+    t.start()
+    t.join(0.5)
+    assert t.is_alive(), (name, 'the second mount did not wait for the first', t.got)
+    return t
+
+
+def waited(name, t):
+    t.join(30)
+    assert not t.is_alive() and t.got == ['OK'], (name, 'the second mount', t.got)
+
+
 def start(name, a):
     fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
     assert os.pwrite(fd, b'A' * CS, 0) == CS
@@ -278,17 +292,15 @@ def unlearned(name, a, b, hold):
     stop = threading.Event()
     syncs = [reporter(a, stop)]
     reached(a, reply)  # the whole write is stored; A has not acted on the answer
-    assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
     second = arm(hold, name + '-2')
     syncs.append(syncer(fd, done))
     reached(a, second)  # the patched image is copied, before the answer is acted on
-    other(name, b, 0, CS)
+    peer = later(name, b, 0, CS)
     stop.set()
     release(second)
     release(reply)
-    image = bytearray(b'E' * CS)
-    put(image, 'D', AT, SMALL)
-    finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+    waited(name, peer)
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS)], [first, reply, second])
 
 
 def answered(name, a, mark, ci, rc):
@@ -310,20 +322,18 @@ def lost(name, a, b, hold):
     stop = threading.Event()
     syncs = [reporter(a, stop)]
     reached(a, reply)
-    assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
     second = arm(hold, name + '-2')
     syncs.append(syncer(fd, done))
     reached(a, second)
     before = puts(a, mark, 0)
     release(second)
     until(a, 'the patched image was not PUT', lambda: puts(a, mark, 0) > before)
-    other(name, b, 0, CS)  # B writes after it has read A's whole write
+    peer = later(name, b, 0, CS)
     stop.set()
     release(reply, b'L')
     answered(name, a, mark, 0, -1)
-    image = bytearray(b'E' * CS)
-    put(image, 'D', AT, SMALL)
-    finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+    waited(name, peer)
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS)], [first, reply, second])
 
 
 def partial(name, a, b, hold):
@@ -343,10 +353,11 @@ def partial(name, a, b, hold):
         assert os.pwrite(fd, b'F' * CS, CS) == CS
         syncs = [syncer(fd, done)]
         reached(a, reply)
-        forced = not (work / 'refuse').exists() and (b.path / f).read_bytes()[:CS] == b'C' * CS
-        if forced:
-            other(f, b, 0, CS)
+        forced = not (work / 'refuse').exists()
+        peer = later(f, b, 0, CS) if forced else None
         release(reply)
+        if peer:
+            waited(f, peer)
         answered(name, a, mark, 0, 0)
         syncs[0].join(30)
         if forced and re.search(r'report-stale: chunks=2 ', a.text()[mark:]):
@@ -410,7 +421,7 @@ def unreported(name, a, b, hold):
     assert os.pwrite(fd, b'B' * SMALL, 0) == SMALL
     syncs = [syncer(fd, done, closing=True)]
     reached(a, first)  # the small write is in its PUT
-    other(name, b, 0, CS)  # the small write's record will be refused
+    (work / 'refuse').write_text(f'{os.fstat(fd).st_ino} 0 once\n')  # the small write's record will be refused; a peer's write would wait (D74)
     second = arm(hold, name + '-2', 'take')
     assert os.pwrite(fd, b'C' * CS, 0) == CS
     reached(a, second)  # the whole write is cached; no flush has copied it
@@ -438,25 +449,17 @@ def held(name, a, b, hold):
     if when == 'after':
         second = arm(hold, name + '-2')  # whatever next stores the chunk waits here
         release(first)
-        end = time.monotonic() + 5
-        while (b.path / name).read_bytes() != bytes(image):  # until the whole write is the stored one
-            assert time.monotonic() < end, (name, 'the whole write was not stored while its patch waited')
-            closes(a, threading.Event())  # every 4096th close() REPORTs every file, waiting for no PUT
-        other(name, b, off, n)
-        sync.start()
+        peer = later(name, b, off, n)  # its recall makes A store the patch
         reached(a, second)
         release(second)
-        put(image, 'E', off, n)
-        put(image, 'D', AT, SMALL)
-        wants = [image]
-        if kind == 'full':
-            wants.append(bytearray(b'E' * CS))
     else:
-        other(name, b, off, n)
-        sync.start()
+        peer = later(name, b, off, n)
         release(first)
-        put(image, 'D', AT, SMALL)
-        wants = [image]
+    waited(name, peer)
+    sync.start()
+    put(image, 'D', AT, SMALL)
+    put(image, 'E', off, n)
+    wants = [image]
     sync.join(30)
     assert not sync.is_alive(), (name, 'fsync() did not return')
     got = done + [call(os.close, fd)]
