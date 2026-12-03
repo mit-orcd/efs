@@ -165,13 +165,21 @@ def unpark():
         assert e.errno == errno.ENXIO, e  # no member is waiting
 
 
+def cached_open(path):
+    """An appending descriptor whose mount may keep writes back: it asks for that at its third use (K236)."""
+    fd = os.open(path, os.O_RDWR | os.O_APPEND)
+    for _ in range(3):
+        assert os.pread(fd, 1, 0) == b''
+    return fd
+
+
 def park_appends(c, case):
     """A write()s two appends to a new file and fsync()s them in a thread; the member that takes that REPORT (two chunk
     records) holds it before dispatch: stored by A, published by nobody, until unpark()."""
     A = mount(c, 'a')
     x = f'{case}-x'
     (A.path / x).touch()
-    xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+    xfd = cached_open(A.path / x)
     one_, two = content('a-w1', CHUNK), content('a-w2', SMALL)
     ino = os.fstat(xfd).st_ino
     before = parked(c)
@@ -311,7 +319,7 @@ def held(c, case):
         A, B = mount(c, 'a'), mount(c, 'b')
         x = f'{case}-x'
         (A.path / x).touch()
-        xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+        xfd = cached_open(A.path / x)
         ino = os.fstat(xfd).st_ino
         hold.write_text(f'{ino}')
         stale.write_text(f'{ino}')

@@ -1917,19 +1917,21 @@ static void test_delegation(void)
     uint64_t epoch;
     CHECK(efs_meta_apply_truncate_lazy(kv, &cut, &epoch) == EFS_ERR_STALE, "late resize after END");
     CHECK(efs_delegation_publish(kv, ino, 1, &a, 1) == EFS_ERR_DELEGATION, "old grant refused");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 5, 0), "regrant");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED && !s.grant, "END reoffers nothing");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, 5, 0), "A asks again");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 6, 0), "regrant");
     CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B lease");
-    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_ACCESS, 6, 0), "recall");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 7, 19), "progress");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 8, 19), "duplicate progress");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 8, 28), "flush failed");
+    CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_ACCESS, 7, 0), "recall");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 8, 19), "progress");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 9, 19), "duplicate progress");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 9, 28), "flush failed");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_RECALL && s.error == -28 &&
           s.published == 19 && s.owner.client_uuid[15] == 91, "retain failing owner");
     struct efs_opid other_incarnation = a;
     other_incarnation.session_epoch++;
-    CHECK(delegation_step(kv, peer, ino, 1, &other_incarnation, EFS_DELEG_SURRENDER, 9, 0) != EFS_OK,
+    CHECK(delegation_step(kv, peer, ino, 1, &other_incarnation, EFS_DELEG_SURRENDER, 10, 0) != EFS_OK,
           "another incarnation cannot surrender A");
-    CHECK(delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_SURRENDER, 9, 0) == EFS_ERR_STALE,
+    CHECK(delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_SURRENDER, 10, 0) == EFS_ERR_STALE,
           "B cannot surrender A");
     struct efs_meta_row pinned_row;
     uint8_t pin[EFS_PUB_PIN_LEN], inode_key[EFS_KV_KEY_MAX];
@@ -1944,25 +1946,25 @@ static void test_delegation(void)
     CHECK(!efs_kv_key_inode(shard, ino, inode_key, &inode_key_len), "pin key");
     CHECK(!efs_txn_apply_prepare(kv, EFS_TXN_PUBLISH, &pending, &parts, inode_key,
                                  inode_key_len, pin, sizeof(pin)), "publication retains the inode");
-    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0) == EFS_ERR_BUSY,
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 10, 0) == EFS_ERR_BUSY,
           "owner cannot surrender while a publication is pinned");
-    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.revision == 9 && s.phase == EFS_DELEG_RECALL,
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.revision == 10 && s.phase == EFS_DELEG_RECALL,
           "refused surrender keeps the same recall");
     CHECK(!efs_txn_decide_parts(kv, shard, &pending, &parts, EFS_TXN_ABORT), "decide pinned set");
     CHECK(!efs_meta_apply_txn_resolve(kv, &pending, shard, EFS_TXN_ABORT), "resolve pinned set");
-    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0) == EFS_ERR_BUSY,
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 10, 0) == EFS_ERR_BUSY,
           "decided and resolved pin still prevents surrender until retirement");
     CHECK(!efs_meta_apply_txn_retire(kv, shard, &pending, T0 + 1000), "retire publication pin");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0), "flush recovered");
-    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 9, 0) == EFS_ERR_STALE,
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 10, 0), "flush recovered");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 10, 0) == EFS_ERR_STALE,
           "a duplicate surrender cannot advance the revision");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "shared");
     CHECK(!efs_lease_close(kv, ino, 1, b.client_uuid, 1), "B closed");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, 10, 0), "new offer");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, 11, 0), "new offer");
     CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B arrives before ACK");
-    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0), "recheck members");
+    CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 12, 0), "recheck members");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED, "offer cancelled");
-    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 11, 0)==EFS_ERR_STALE, "delayed ACK");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 12, 0)==EFS_ERR_STALE, "delayed ACK");
     CHECK(!efs_lease_close(kv, ino, 1, b.client_uuid, 1), "only A remains");
     CHECK(!efs_delegation_get(kv, ino, 1, &s), "current revision");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, s.revision, 0), "offer A");
@@ -1973,8 +1975,8 @@ static void test_delegation(void)
     CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "paused mutation commits");
     CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_END, offer + 1, 0), "stat done");
     CHECK(!efs_meta_apply_truncate_lazy(kv, &cut, &epoch), "receipt survives END");
-    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_OFFER &&
-          s.owner.client_uuid[15] == 91, "offer preserved across stat");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED && !s.grant,
+          "a barrier that overtakes the ACK ends without an offer");
     struct efs_meta_setattr change = {.mask=EFS_META_SET_MODE, .mode=0641, .barrier_seq=b.seq,
                                       .request={.id=b}};
     change.request.id.seq = 25;
@@ -2045,9 +2047,11 @@ static void test_delegation(void)
     CHECK(delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, 1, 0) == EFS_ERR_STALE,
           "no cache grant while A's truncate waits");
     CHECK(!delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_END, 1, 0), "truncate completes");
-    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_OFFER && s.grant == 2 &&
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_SHARED && !s.grant, "END offers nothing");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_ACCESS, 2, 0), "B asks");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_OFFER && s.grant == 3 &&
           !memcmp(s.owner.client_uuid, b.client_uuid, sizeof(b.client_uuid)), "offer only current sole mount");
-    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, 2, 0), "sole mount acknowledges");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_GRANT_ACK, 3, 0), "sole mount acknowledges");
     CHECK(efs_delegation_publish_group(kv, idle_group, idle, 1, &b, 0) == EFS_ERR_DELEGATION &&
           efs_delegation_publish_group(peer, idle_group ^ 2u, idle, 1, &b, 0) == EFS_ERR_DELEGATION,
           "shared publication cannot revive after regrant");
