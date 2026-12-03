@@ -133,14 +133,14 @@ code=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include "efs/delegation.h"
-/* These snapshot records were created in shared mode. None may ask
- * for an exclusive holder or silently acquire a new grant on replay. */
+/* A replay re-observes the authority of the sent snapshot. */
 struct efs_delegation_view { int owner, phase; uint64_t grant; };
+static struct efs_delegation_view snapshot_view = {.phase=EFS_DELEG_SHARED};
 static int efs_client_publication_id(uint64_t seq, struct efs_opid *id)
-{ (void)seq; (void)id; assert(0); return EFS_ERR_INVAL; }
+{ assert(seq==1); *id=(struct efs_opid){.session_epoch=3,.seq=seq}; return EFS_OK; }
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                       struct efs_delegation_view *view)
-{ (void)ino; (void)gen; (void)id; (void)view; assert(0); return EFS_ERR_INVAL; }
+{ (void)ino; (void)gen; assert(id->session_epoch==3); *view=snapshot_view; return EFS_OK; }
 struct dirty_snap {int owned;};
 struct efs_chunk_rec {uint64_t generation, delegation_grant, file_generation; efs_ino_t ino;};
 struct efs_ino_size_rec {efs_ino_t ino;uint64_t size;};
@@ -161,7 +161,8 @@ static int owed;
 static __attribute__((unused)) void report_owed_keep(efs_ino_t ino){assert(ino==7);owed=1;}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
-static struct efs_chunk_rec expected_rec[2]={{.generation=19},{.generation=23}};
+static struct efs_chunk_rec expected_rec[2]={{.generation=19,.ino=7,.file_generation=3},
+                                             {.generation=23,.ino=7,.file_generation=3}};
 static uint64_t expected_seq[2]={29,31};
 static __attribute__((unused)) uint64_t report_mono_ms(void){return now;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -222,6 +223,13 @@ int main(void){
  /* K171: how long that replay took changes nothing: the recovery has the wait's time and no more. */
  now=40000;run_outer=0;expect_deadline=0;replayed=0;replay_takes=30000;
  assert(run(&resolved)==EFS_ERR_STALE&&replayed==1&&resolved==1&&renewed==1);
+ /* The same partial verdict cannot rebase an old shared record into the
+  * current exclusive grant, even if the current owner is this mount. */
+ now=40000;replay_takes=0;replayed=inode_reads=0;resolved=0;
+ snapshot_view=(struct efs_delegation_view){.phase=EFS_DELEG_EXCLUSIVE,.owner=1,.grant=77};
+ assert(run(&resolved)==EFS_ERR_DELEGATION && !resolved && !replayed && !inode_reads);
+ expected_rec[0].delegation_grant=expected_rec[1].delegation_grant=76;
+ assert(run(&resolved)==EFS_ERR_DELEGATION && !resolved && !replayed && !inode_reads);
  puts("late receipt PARTIAL: original sent snapshot replayed before release; unknown/replay failure retains ownership PASS");
 }
 '''

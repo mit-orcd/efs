@@ -47,14 +47,14 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-/* These snapshot records were created in shared mode. None may ask
- * for an exclusive holder or silently acquire a new grant on replay. */
+/* A replay re-observes the authority of the sent snapshot. */
 struct efs_delegation_view { int owner, phase; uint64_t grant; };
+static struct efs_delegation_view snapshot_view = {.phase=EFS_DELEG_SHARED};
 static int efs_client_publication_id(uint64_t seq, struct efs_opid *id)
-{ (void)seq; (void)id; assert(0); return EFS_ERR_INVAL; }
+{ assert(seq==1); *id=(struct efs_opid){.session_epoch=3,.seq=seq}; return EFS_OK; }
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                       struct efs_delegation_view *view)
-{ (void)ino; (void)gen; (void)id; (void)view; assert(0); return EFS_ERR_INVAL; }
+{ (void)ino; (void)gen; assert(id->session_epoch==3); *view=snapshot_view; return EFS_OK; }
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos;};
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};

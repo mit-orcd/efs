@@ -3006,19 +3006,25 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
 {
     /* A stale range may be rebased only under the same file grant. This
      * also covers a partial verdict from a different member of the set. */
+    struct efs_opid id;
+    if (cn) {
+        int rc = efs_client_publication_id(1, &id);
+        if (rc != EFS_OK)
+            return rc;
+    }
     for (uint32_t k = 0; k < cn; k++) {
-        if (!crecs[k].delegation_grant)
+        const struct efs_chunk_rec *rec = &crecs[k];
+        if (k && crecs[k-1].ino == rec->ino && crecs[k-1].file_generation == rec->file_generation &&
+            crecs[k-1].delegation_grant == rec->delegation_grant)
             continue;
-        struct efs_opid id;
         struct efs_delegation_view view;
-        int status = efs_client_publication_id(1, &id);
-        if (status == EFS_OK)
-            status = efs_client_delegation_view(crecs[k].ino, crecs[k].file_generation, &id, &view);
-        if (status != EFS_OK)
-            return status;
-        if (!view.owner || view.grant != crecs[k].delegation_grant ||
-            (view.phase != EFS_DELEG_EXCLUSIVE && view.phase != EFS_DELEG_RECALL &&
-             view.phase != EFS_DELEG_PAUSING))
+        int rc = efs_client_delegation_view(rec->ino, rec->file_generation, &id, &view);
+        if (rc != EFS_OK)
+            return rc;
+        int owner_only = view.phase == EFS_DELEG_EXCLUSIVE || view.phase == EFS_DELEG_RECALL ||
+                         view.phase == EFS_DELEG_PAUSING;
+        if (rec->delegation_grant ? (!owner_only || !view.owner || view.grant != rec->delegation_grant)
+                                  : owner_only)
             return EFS_ERR_DELEGATION;
     }
     for (uint32_t k=0;k<in;k++)
