@@ -4009,7 +4009,8 @@ static int apply_txn_batch_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         if (rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_TXN_FULL ||
             rc == EFS_ERR_TXN_VALUE)
             return rc;
-        if (rc != EFS_OK && verdict == EFS_OK)
+        /* A cache grant refusal forbids splitting/rebasing this set. */
+        if (rc == EFS_ERR_DELEGATION || (rc != EFS_OK && verdict == EFS_OK))
             verdict = rc;
     }
     return verdict;
@@ -21142,10 +21143,10 @@ struct host_idx_ref {
     uint64_t term; /* 0 = forwarded (leader matched its own term) */
 };
 
-static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
-                          int n, int *hint)
+static int host_wait_ref_groups(struct efs_raft_host *h, struct host_idx_ref *refs,
+                                int n, int *hint)
 {
-    int i, j, rc, one;
+    int i, j, rc;
 
     if (n <= 0)
         return EFS_OK;
@@ -21173,9 +21174,17 @@ static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
         if (rc != EFS_OK)
             return rc;
     }
-    rc = EFS_OK;
-    for (i = 0; i < n; i++) {
-        one = host_apply_rc(h, refs[i].group, refs[i].idx, refs[i].term);
+    return EFS_OK;
+}
+
+static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *refs,
+                          int n, int *hint)
+{
+    int rc = host_wait_ref_groups(h, refs, n, hint);
+    if (rc != EFS_OK)
+        return rc;
+    for (int i = 0; i < n; i++) {
+        int one = host_apply_rc(h, refs[i].group, refs[i].idx, refs[i].term);
         if (one != EFS_OK && rc == EFS_OK)
             rc = one;
     }
@@ -29523,10 +29532,9 @@ static int host_pub_unit_txn(const struct host_pub_unit *u, uint32_t nunits,
 static int host_wait_refs_each(struct efs_raft_host *h, struct host_idx_ref *refs,
                                int n, int *rcs, int *hint)
 {
-    int rc = host_wait_refs(h, refs, n, hint);
-    if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY &&
-        rc != EFS_ERR_INVAL && rc != EFS_ERR_PROTO)
-        return rc; /* the waits themselves failed: verdicts unknown */
+    int rc = host_wait_ref_groups(h, refs, n, hint);
+    if (rc != EFS_OK)
+        return rc;
     for (int i = 0; i < n; i++)
         rcs[i] = host_apply_rc(h, refs[i].group, refs[i].idx, refs[i].term);
     return EFS_OK;
@@ -29737,15 +29745,25 @@ static int host_pub_unit_commit(struct efs_raft_host *h, const struct host_pub_u
     if (rc == EFS_OK)
         rc = host_txn_batch_flush(h, &batch, hint);
     host_txn_batch_drop(&batch);
-    if (rc == EFS_OK)
-        rc = host_wait_refs_each(h, refs, k, rcs, hint);
-    host_turn_release_mine(); /* K211: the PREPARE verdicts are known: parked reservations go on */
-    for (int j = 0; rc == EFS_OK && j < k; j++) {
-        if (rcs[j] == EFS_ERR_STALE)
-            verdict = EFS_ERR_STALE;
-        else if (rcs[j] != EFS_OK && verdict == EFS_OK)
-            verdict = rcs[j];
+    /* A forwarded PREPARE may answer STALE/BUSY after a different group
+     * already accepted a local proposal. Collect those submitted verdicts
+     * before deciding whether stale replay or a fresh REPORT id is safe. */
+    if (rc == EFS_OK || (k && (rc == EFS_ERR_STALE || rc == EFS_ERR_BUSY))) {
+        int observed = host_wait_refs_each(h, refs, k, rcs, hint);
+        if (observed != EFS_OK)
+            rc = observed;
+        else {
+            for (int j = 0; j < k; j++) {
+                if (rcs[j] == EFS_ERR_DELEGATION) {
+                    rc = EFS_ERR_DELEGATION;
+                    break;
+                }
+                if (rcs[j] == EFS_ERR_STALE || verdict == EFS_OK)
+                    verdict = rcs[j];
+            }
+        }
     }
+    host_turn_release_mine(); /* K211: the PREPARE verdicts are known */
 #if EFS_FAULTS
     host_pub_unit_active = 1;
     host_pub_unit_ino = u->ino;

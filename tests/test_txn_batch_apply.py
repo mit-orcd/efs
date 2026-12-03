@@ -670,6 +670,35 @@ static uint32_t frame(uint8_t *out, uint8_t sub, unsigned count, const struct co
     return at;
 }
 
+/* Both commands use real publication pins and the inode-group apply. A
+ * stale epoch in a sibling prepare cannot turn a refused grant into STALE. */
+static void test_delegation_batch_verdict(void)
+{
+    struct unit u;
+    struct copy stale, refused;
+    uint8_t key[EFS_KV_KEY_MAX], pin[EFS_PUB_PIN_LEN], cmd[2048];
+    uint32_t kl=0;
+    unit_setup(&u, 731);
+    struct fixture *f=&u.f;
+    CHECK(efs_kv_key_inode(f->ish, f->ino, key, &kl)==EFS_OK, "pin key");
+    efs_meta_pub_pin_encode(f->row.generation, f->row.content_epoch+1, 0, pin);
+    pack_copy(&stale, &u, EFS_TXN_PUBLISH, key, kl, pin, sizeof(pin));
+    efs_meta_pub_pin_encode(f->row.generation, f->row.content_epoch, 0, pin);
+    memcpy(pin+25, g_session.client_uuid, 16);
+    wr32be(pin+41, g_session.session_epoch);
+    wr64be(pin+45, 97);
+    pack_copy(&refused, &u, EFS_TXN_PUBLISH, key, kl, pin, sizeof(pin));
+    CHECK(apply_copy(&u,&stale)==EFS_ERR_STALE && apply_copy(&u,&refused)==EFS_ERR_DELEGATION,
+          "independent stale and wrong-grant prepare verdicts");
+    for (int reverse=0; reverse<2; reverse++) {
+        uint32_t len=frame(cmd,EFS_MD_CMD_PREPARE,2,reverse?&refused:&stale,reverse?&stale:&refused);
+        CHECK(apply_txn_batch_cmd(&u.h,cmd,len,efs_raft_shard_group(f->ish))==EFS_ERR_DELEGATION,
+              "a wrong grant forbids stale replay in either batch order");
+    }
+    CHECK(efs_meta_pub_pinned(f->kv,f->ino,f->row.generation)==EFS_OK,"no pin admitted");
+    efs_kv_mem_free(f->kv);
+}
+
 static void test_k205_prepare_rule(void)
 {
     static uint8_t cmd[2048], big[4096];
@@ -902,6 +931,7 @@ static void test_k204_retire_batch(void)
 
 int main(void)
 {
+    test_delegation_batch_verdict();
     test_k204_retire_batch();
     test_k205_prepare_rule();
     test_k205_report_rule();

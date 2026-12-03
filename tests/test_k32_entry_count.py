@@ -118,7 +118,7 @@ enum { PREP, DECIDE, RESOLVE, RETIRE, KINDS };
 static unsigned ent[3][KINDS], cmds[3][KINDS];
 static uint64_t next_idx;
 static int verdict[1 << 16];
-static int stale_ci = -1, busy_ci = -1, decide_abort;
+static int stale_ci = -1, busy_ci = -1, wrong_grant_ci = -1, decide_abort;
 /* K211: this group's leader is another member: a refusal of its PREPAREs is the submit's rc, and no ref is kept. */
 static int forward_group = -1;
 /* K211: what DECIDE ABORT answers, and what the next DECIDE COMMIT answers (once); finisher calls that are no retire. */
@@ -144,6 +144,7 @@ static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
             staged[ci]++;
             if (ci == stale_ci) rc = EFS_ERR_STALE;
             if (ci == busy_ci) rc = EFS_ERR_BUSY;
+            if (ci == wrong_grant_ci) rc = EFS_ERR_DELEGATION;
         } else {
             assert(plen == EFS_PUB_PIN_LEN);
             staged[4096]++;
@@ -211,6 +212,8 @@ static int host_propose_wait(struct efs_raft_host *h, uint8_t g, const uint8_t *
 { (void)h; (void)hint; uint64_t i; entry(g, c, n, &i, NULL); return verdict[i]; }
 static int host_wait_refs(struct efs_raft_host *h, struct host_idx_ref *r, int n, int *hint)
 { (void)h; (void)hint; for (int i = 0; i < n; i++) assert(r[i].idx); return EFS_OK; }
+static int host_wait_ref_groups(struct efs_raft_host *h, struct host_idx_ref *r, int n, int *hint)
+{ return host_wait_refs(h, r, n, hint); }
 static int host_apply_rc(struct efs_raft_host *h, uint8_t g, uint64_t idx, uint64_t term)
 { (void)h; (void)g; (void)term; return verdict[idx]; }
 static int g_victim_moved;
@@ -241,7 +244,7 @@ static struct host_pub_unit *unit(efs_ino_t f, uint32_t ci0, uint32_t n)
     return u;
 }
 static void reset(void) { memset(ent, 0, sizeof(ent)); memset(cmds, 0, sizeof(cmds)); memset(staged, 0, sizeof(staged));
-    resolved_parts = 0; decide_abort = 0; cur_have = 0; stale_ci = busy_ci = -1; abort_verdict = commit_verdict = EFS_OK;
+    resolved_parts = 0; decide_abort = 0; cur_have = 0; stale_ci = busy_ci = wrong_grant_ci = -1; abort_verdict = commit_verdict = EFS_OK;
     fin_other = 0; forward_group = -1; read_index_rc = EFS_OK; read_indexes = 0; }
 /* K211: `sets` units of one file from chunk ci0, published as a REPORT of `extra` records beyond theirs. */
 static int report(efs_ino_t f, uint32_t ci0, unsigned units_n, unsigned extra, uint32_t *lost)
@@ -296,6 +299,20 @@ static void k211(void)
     reset(); stale_ci = 3150 + 3;
     forward_group = efs_raft_shard_group(efs_kv_lane_shard(ino, (uint8_t)(3153 % EFS_META_LANES)));
     assert(report(ino, 3150, 4, 0, &lost) == EFS_OK && lost == 1);
+    /* Adjacent chunks route to different groups. Exercise both local ref
+     * orders, then an already-submitted local refusal beside forwarded STALE. */
+    for (int placement=0; placement<3; placement++) {
+        reset();
+        wrong_grant_ci=3160 + (placement==1);
+        stale_ci=3160 + (placement!=1);
+        int denied=efs_raft_shard_group(efs_kv_lane_shard(ino, wrong_grant_ci % EFS_META_LANES));
+        int stale=efs_raft_shard_group(efs_kv_lane_shard(ino, stale_ci % EFS_META_LANES));
+        assert(denied!=stale);
+        if (placement==2) forward_group=stale;
+        uint64_t before=host.obs_pub_set_splits;
+        assert(report(ino,3160,4,0,&lost)==EFS_ERR_DELEGATION && !lost);
+        assert(decide_abort==1 && before==host.obs_pub_set_splits);
+    }
     /* A record of the REPORT outside the sets (skipped, or published on its own): today's BUSY. */
     reset(); busy_ci = 3100 + 3;
     assert(report(ino, 3100, 4, 1, &lost) == EFS_ERR_BUSY && decide_abort == 1);
