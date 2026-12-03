@@ -2495,6 +2495,11 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
         int owned_retry = passed || obj.publish_epoch < newest ? 0 :
                           stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
+#if EFS_FAULTS
+        /* K225 test: L takes the ordinary replay, as a moved map does; no second mount can move it under a delegation */
+        if (owned_retry && u1_fault_hold("resend", pp[i].ino, pp[i].ci) == EFS_ERR_IO)
+            owned_retry = 0;
+#endif
         if (owned_retry) {
             retained++;
             i = j;

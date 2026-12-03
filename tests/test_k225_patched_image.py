@@ -228,7 +228,7 @@ def later(name, b, off, n):
     t = threading.Thread(target=lambda: t.got.append(other(name, b, off, n) or 'OK'))
     t.got = []
     t.start()
-    t.join(0.5)
+    t.join(0.2)
     assert t.is_alive(), (name, 'the second mount did not wait for the first', t.got)
     return t
 
@@ -425,10 +425,13 @@ def unreported(name, a, b, hold):
     second = arm(hold, name + '-2', 'take')
     assert os.pwrite(fd, b'C' * CS, 0) == CS
     reached(a, second)  # the whole write is cached; no flush has copied it
+    resend = arm(hold, name + '-resend', 'resend')
     release(first)
+    reached(a, resend)  # refused: it is replayed, not sent again as it is
+    release(resend, b'L')
     until(a, 'no REPORT was replayed', lambda: replays(a, mark))
     release(second)
-    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'C' * CS)], [first, second])
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'C' * CS)], [first, second, resend])
 
 
 def held(name, a, b, hold):
