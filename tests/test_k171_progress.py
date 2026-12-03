@@ -2899,7 +2899,8 @@ static unsigned views, applies, scenario;
 static int after_access;
 static unsigned flushes, commands;
 static struct efs_opid caller = {.client_uuid={1}, .session_epoch=7, .seq=19};
-uint64_t efs_net_deadline_ms(void) { return 0; }
+static uint64_t rpc_until;
+uint64_t efs_net_deadline_ms(void) { return rpc_until; }
 uint64_t efs_wait_now_ms(void) { return now; }
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *lock, uint64_t until)
 {
@@ -2910,8 +2911,13 @@ int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *lock, uint64_t until)
 }
 static int identity(struct efs_opid *id) { *id = caller; return EFS_OK; }
 static int efs_dcache_trace_on(void) { return 0; }
-static uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
-static int wb_lock_budget(pthread_mutex_t *lock) { return pthread_mutex_lock(lock); }
+static uint64_t efs_client_rpc_deadline_ms(void) { return rpc_until; }
+static void efs_client_rpc_set_deadline_ms(uint64_t until) { rpc_until=until; }
+static int wb_lock_budget(pthread_mutex_t *lock)
+{
+    assert(rpc_until >= now && rpc_until <= 100000 + EFS_WAIT_B_MS + (scenario == 9 ? 20000 : 0));
+    return pthread_mutex_lock(lock);
+}
 static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
 {
     f->exclusive = exclusive;
@@ -2926,11 +2932,17 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
                                       struct efs_delegation_view *v)
 {
     check_id(ino, gen, id);
+    assert(rpc_until >= now && rpc_until <= 100000 + EFS_WAIT_B_MS + (scenario == 9 ? 20000 : 0));
     ++views;
     if (after_access) {
         after_access = 0;
         if (scenario == 1)
             return EFS_ERR_NOT_PRIMARY;
+    }
+    if (scenario == 9) {
+        *v = (struct efs_delegation_view){.phase=EFS_DELEG_RECALL, .grant=81,
+                                         .published=now>=120000, .revision=++revision};
+        return EFS_OK;
     }
     if (scenario >= 5) {
         unsigned phase = scenario == 5 ? (commands ? EFS_DELEG_EXCLUSIVE : EFS_DELEG_OFFER) :
@@ -3011,6 +3023,11 @@ int main(void)
         else
             assert(rc == (scenario == 7 ? EFS_ERR_NET : EFS_ERR_BUSY) && !commands && views == 1 && f.blocked);
     }
+    scenario=9;
+    now=100000;
+    views=commands=flushes=0;
+    assert(reconcile(&f,1,0)==EFS_ERR_NO_QUORUM && now==120000+EFS_WAIT_B_MS);
+    assert(!flushes && !commands && !rpc_until);
     pthread_mutex_destroy(&f.transition);
     return 0;
 }
