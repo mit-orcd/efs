@@ -458,6 +458,46 @@ def lost_access_reply(cluster, work):
     print('PASS lost shared ACCESS reply across leader handoff', flush=True)
 
 
+def lost_owner_replies(cluster, work):
+    """Drop confirmed grant and surrender replies while leadership changes."""
+    control = work / 'hold'
+    regular = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = regular
+    peer = k.Mount(cluster, 2, 'peer')
+    with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+        def drop(phase, leader, path, flags):
+            fifo = work / phase
+            os.mkfifo(fifo)
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            control.write_text(f'{phase} 0 {fifo}\n')
+            pending = pool.submit(os.open, path, flags, 0o600)
+            try:
+                owner.wait_log(rf'u1-held phase={phase} ino=\d+ ci=0')
+                k.place_leaders(cluster, leader)
+                assert f'u1-released phase={phase} ' not in owner.text()
+            finally:
+                os.write(release, b'L')
+            fd = pending.result(timeout=30)
+            fds.callback(os.close, fd)
+            owner.wait_log(rf'u1-released phase={phase} ino={os.fstat(fd).st_ino} ci=0 rc=-1\n')
+            return fd
+
+        k.place_leaders(cluster, 1)
+        a = drop('grant-reply', 2, owner.path/'lost-owner', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(a, b'A' * PART, 0) == PART
+        b = drop('surrender-reply', 3, peer.path/'lost-owner', os.O_RDWR)
+        verify(b, b'A' * PART)
+        assert os.pwrite(b, b'B' * PART, 0) == PART
+        verify(a, b'B' * PART)
+        os.fsync(a)
+        verify(b, b'B' * PART)
+    print('PASS dropped owner grant and surrender replies across leader handoffs', flush=True)
+
+
 def metadata_revision(cluster, work):
     """Replace the leader between the two read views, with and without a new grant."""
     owner = k.Mount(cluster, 1, 'owner')
@@ -661,6 +701,7 @@ def main():
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
     mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
+    mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
@@ -701,6 +742,8 @@ def main():
             cancel_stat(cluster)
         elif args.worker_pressure:
             worker_pressure(cluster)
+        elif args.lost_owner_replies:
+            lost_owner_replies(cluster, work)
         elif args.lost_access_reply:
             lost_access_reply(cluster, work)
         elif args.metadata_revision:

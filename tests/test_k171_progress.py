@@ -2887,6 +2887,7 @@ def structure(text, name):
 
 ACCESS = r'''
 #include "delegation_wait.h"
+#include "efs/metadata.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -2896,6 +2897,7 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t now, revision;
 static unsigned views, applies, scenario;
 static int after_access;
+static unsigned flushes, commands;
 static struct efs_opid caller = {.client_uuid={1}, .session_epoch=7, .seq=19};
 uint64_t efs_net_deadline_ms(void) { return 0; }
 uint64_t efs_wait_now_ms(void) { return now; }
@@ -2916,13 +2918,6 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, 
     f->blocked = blocked;
     f->retain = retain;
 }
-static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
-                  const struct efs_delegation_view *v, int closing)
-{
-    (void)f; (void)id; (void)v; (void)closing;
-    assert(0 && "no grant is offered in this fixture");
-    return EFS_ERR_IO;
-}
 static void check_id(efs_ino_t ino, uint64_t gen, const struct efs_opid *id)
 {
     assert(ino == 4097 && gen == 3 && !memcmp(id, &caller, sizeof(caller)));
@@ -2937,6 +2932,13 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
         if (scenario == 1)
             return EFS_ERR_NOT_PRIMARY;
     }
+    if (scenario >= 5) {
+        unsigned phase = scenario == 5 ? (commands ? EFS_DELEG_EXCLUSIVE : EFS_DELEG_OFFER) :
+                         scenario == 6 && commands ? EFS_DELEG_SHARED : EFS_DELEG_RECALL;
+        *v = (struct efs_delegation_view){.phase=phase, .owner=phase!=EFS_DELEG_SHARED,
+                                          .grant=phase==EFS_DELEG_SHARED ? 0 : 81, .revision=++revision};
+        return EFS_OK;
+    }
     *v = (struct efs_delegation_view){.phase=scenario >= 3 ? EFS_DELEG_PAUSED : EFS_DELEG_SHARED,
                                       .grant=scenario == 4 ? 77 : 0, .revision=++revision};
     return EFS_OK;
@@ -2945,6 +2947,16 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
                                        unsigned op, uint64_t expected, uint64_t detail)
 {
     check_id(ino, gen, id);
+    if (scenario >= 5) {
+        assert(expected == revision && flushes == 1);
+        if (scenario >= 7) {
+            assert(op == EFS_DELEG_FLUSH_FAILED && detail == (uint64_t)-(scenario == 7 ? EFS_ERR_NET : EFS_ERR_BUSY));
+            return EFS_OK;
+        }
+        assert(op == (scenario == 5 ? EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER) && !detail);
+        ++commands;
+        return EFS_ERR_NET;
+    }
     assert(op == EFS_DELEG_ACCESS && expected == revision && !detail);
     ++applies;
     if (scenario == 0 || (scenario == 2 && applies == 1))
@@ -2952,7 +2964,20 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
     after_access = 1;
     return EFS_OK;
 }
-''' + delegation[delegation.index('static int election_in_progress('):
+static int efs_append_flush_report(const char *why, efs_ino_t ino)
+{
+    assert(!strcmp(why, "delegation") && ino == 4097);
+    ++flushes;
+    return scenario == 7 ? EFS_ERR_NET : scenario == 8 ? EFS_ERR_BUSY : EFS_OK;
+}
+static void efs_client_map_opened(efs_ino_t ino) { assert(ino == 4097); }
+static void (*efs_client_recall_progress)(efs_ino_t);
+static int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *row)
+{ (void)ino; (void)row; assert(0); return EFS_ERR_IO; }
+static int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                              uint64_t rev, const struct efs_inode *row)
+{ (void)ino; (void)gen; (void)id; (void)rev; (void)row; assert(0); return EFS_ERR_IO; }
+''' + delegation[delegation.index('struct recall_progress {'):
                  delegation.index('static void *drain_callbacks(')] + r'''
 int main(void)
 {
@@ -2972,6 +2997,19 @@ int main(void)
         } else {
             assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS && !applies);
         }
+    }
+    f.handles = 1;
+    for (scenario = 5; scenario <= 8; ++scenario) {
+        now = 100000;
+        views = commands = flushes = 0;
+        int rc = reconcile(&f, scenario == 5, 0);
+        assert(flushes == 1);
+        if (scenario == 5)
+            assert(rc == EFS_OK && commands == 1 && views == 2 && f.exclusive && !f.blocked && f.grant == 81);
+        else if (scenario == 6)
+            assert(rc == EFS_OK && commands == 1 && views == 2 && !f.exclusive && !f.blocked);
+        else
+            assert(rc == (scenario == 7 ? EFS_ERR_NET : EFS_ERR_NO_QUORUM) && !commands && views == 1 && f.blocked);
     }
     pthread_mutex_destroy(&f.transition);
     return 0;

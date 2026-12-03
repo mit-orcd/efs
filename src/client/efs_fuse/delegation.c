@@ -201,7 +201,7 @@ static int quiesce(struct efs_file_delegation *f)
 /* The caller owns transition. An uncertain surrender leaves admission
  * closed. A fresh read of the durable state resolves that uncertainty. */
 static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
-                  const struct efs_delegation_view *v, int closing)
+                  const struct efs_delegation_view *v, int closing, int *waiting)
 {
     struct recall_progress p = {f, id, v->revision, efs_wait_now_ms()};
     int recall = v->phase == EFS_DELEG_RECALL || v->phase == EFS_DELEG_PAUSING;
@@ -240,7 +240,19 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     pthread_mutex_unlock(&mu);
     unsigned action = v->phase == EFS_DELEG_OFFER && !closing ?
                       EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER;
-    return efs_client_delegation_apply(f->ino, f->gen, id, action, p.revision, 0);
+    /* Only a completed drain permits an ambiguous command reply to be
+     * resolved from durable state. A failed flush returns to its caller. */
+    rc = efs_client_delegation_apply(f->ino, f->gen, id, action, p.revision, 0);
+#if EFS_FAULTS
+    if (rc == EFS_OK) {
+        rc = efs_fault_delegation_hold(action == EFS_DELEG_GRANT_ACK ?
+                                      "grant-reply" : "surrender-reply", f->ino);
+        if (rc == EFS_ERR_IO)
+            rc = EFS_ERR_NET;
+    }
+#endif
+    *waiting = rc == EFS_OK ? 2 : 1;
+    return rc;
 }
 
 /* ReadIndex may temporarily lose the leader with an otherwise healthy
@@ -281,8 +293,7 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
                     v.phase == EFS_DELEG_PAUSING || (closing && (v.phase == EFS_DELEG_EXCLUSIVE || v.phase == EFS_DELEG_PAUSED)))) {
-        *waiting = 2;
-        return answer(f, id, &v, closing);
+        return answer(f, id, &v, closing, waiting);
     }
     if (v.phase == EFS_DELEG_EXCLUSIVE && v.owner) {
         pthread_mutex_lock(&mu);
@@ -344,8 +355,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         pthread_mutex_unlock(&f->transition);
         if (rc == EFS_OK && !waiting)
             break;
-        if (rc != EFS_OK && rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY &&
-            !(waiting == 1 && election_in_progress(rc)))
+        if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc))))
             break;
         if (rc == EFS_OK && waiting == 2)
             continue;
