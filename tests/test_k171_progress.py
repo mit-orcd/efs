@@ -2899,7 +2899,7 @@ static unsigned views, applies, scenario;
 static int after_access;
 static unsigned flushes, commands;
 static struct efs_opid caller = {.client_uuid={1}, .session_epoch=7, .seq=19};
-static uint64_t rpc_until;
+static uint64_t rpc_until, inherited;
 uint64_t efs_net_deadline_ms(void) { return rpc_until; }
 uint64_t efs_wait_now_ms(void) { return now; }
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *lock, uint64_t until)
@@ -2913,9 +2913,16 @@ static int identity(struct efs_opid *id) { *id = caller; return EFS_OK; }
 static int efs_dcache_trace_on(void) { return 0; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return rpc_until; }
 static void efs_client_rpc_set_deadline_ms(uint64_t until) { rpc_until=until; }
+static void check_deadline(void)
+{
+    assert(rpc_until && (!inherited || rpc_until <= inherited));
+    assert(rpc_until <= 100000 + EFS_WAIT_B_MS + (scenario == 9 ? 20000 : 0));
+}
 static int wb_lock_budget(pthread_mutex_t *lock)
 {
-    assert(rpc_until >= now && rpc_until <= 100000 + EFS_WAIT_B_MS + (scenario == 9 ? 20000 : 0));
+    check_deadline();
+    if (now >= rpc_until)
+        return EFS_ERR_BUSY;
     return pthread_mutex_lock(lock);
 }
 static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
@@ -2932,7 +2939,7 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
                                       struct efs_delegation_view *v)
 {
     check_id(ino, gen, id);
-    assert(rpc_until >= now && rpc_until <= 100000 + EFS_WAIT_B_MS + (scenario == 9 ? 20000 : 0));
+    check_deadline();
     ++views;
     if (after_access) {
         after_access = 0;
@@ -2959,6 +2966,7 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
                                        unsigned op, uint64_t expected, uint64_t detail)
 {
     check_id(ino, gen, id);
+    check_deadline();
     if (scenario >= 5) {
         assert(expected == revision && flushes == 1);
         if (scenario >= 7) {
@@ -3028,6 +3036,31 @@ int main(void)
     views=commands=flushes=0;
     assert(reconcile(&f,1,0)==EFS_ERR_NO_QUORUM && now==120000+EFS_WAIT_B_MS);
     assert(!flushes && !commands && !rpc_until);
+
+    /* The caller's earlier ceiling applies even when the recall advances. */
+    now = 100000;
+    inherited = rpc_until = 125000;
+    assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM);
+    assert(now == inherited && rpc_until == inherited);
+
+    /* An expired deadline cannot enter the lock's untimed branch. */
+    views = 0;
+    assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM && !views && rpc_until == inherited);
+    now = 100000;
+    struct efs_wait_scope outer;
+    efs_wait_scope_enter(&outer, inherited);
+    efs_wait_cancel(efs_wait_record());
+    assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM && !views && rpc_until == inherited);
+    efs_wait_scope_leave(&outer);
+
+    /* A successful command and a terminal flush error both restore the caller. */
+    scenario = 3;
+    applies = after_access = 0;
+    assert(reconcile(&f, 1, 0) == EFS_OK && applies == 1 && rpc_until == inherited);
+    scenario = 8;
+    commands = flushes = 0;
+    assert(reconcile(&f, 0, 0) == EFS_ERR_BUSY && flushes == 1 && !commands);
+    assert(rpc_until == inherited);
     pthread_mutex_destroy(&f.transition);
     return 0;
 }
