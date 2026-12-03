@@ -395,6 +395,42 @@ def worker_pressure(cluster, separate_parents=False):
     print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
 
 
+def open_pressure(cluster):
+    """Use O_PATH to reach two regular OPEN callbacks without sibling lookup serialization."""
+    owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'),
+                   extra_args=('-omax_threads=2,max_idle_threads=2',))
+    peer.wait_log('workers max=2 idle=2')
+    with ExitStack() as files, ThreadPoolExecutor(3) as pool:
+        healthy = opened(files, peer.path/'healthy', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        assert os.pwrite(healthy, b'H', 0) == 1
+        targets = []
+        for name in ('first', 'second'):
+            writer = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
+            path_fd = opened(files, peer.path/name, os.O_PATH)
+            ino = os.fstat(writer).st_ino
+            assert os.pwrite(writer, b'P', 0) == 1
+            targets.append((path_fd, ino))
+        owner.p.send_signal(signal.SIGSTOP)
+        try:
+            pid, status = os.waitpid(owner.p.pid, os.WUNTRACED)
+            assert pid == owner.p.pid and os.WIFSTOPPED(status)
+            waits = []
+            for path_fd, ino in targets:
+                waits.append(pool.submit(os.open, f'/proc/self/fd/{path_fd}', os.O_RDONLY))
+                peer.wait_log(rf'delegation observe ino={ino} .*phase=3 owner=0 open=1')
+            assert all(w.running() for w in waits)
+            assert pool.submit(os.pread, healthy, 1, 0).result(timeout=8) == b'H'
+            assert all(w.running() for w in waits)
+        finally:
+            owner.p.send_signal(signal.SIGCONT)
+        for w in waits:
+            fd = w.result(timeout=30)
+            files.callback(os.close, fd)
+            assert os.pread(fd, 2, 0) == b'P'
+    print('PASS two recalled opens leave an unrelated read runnable', flush=True)
+
+
 def held_cancel_writer(path, data, control):
     # No regular FUSE descriptor may be inherited by a management or observer
     # process while the mount that would service its close is stopped.
@@ -746,6 +782,7 @@ def main():
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
     mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
+    mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
@@ -786,6 +823,8 @@ def main():
             k.place_leaders(cluster, 2, groups=(2,))
         if args.cancel_stat:
             cancel_stat(cluster)
+        elif args.open_pressure:
+            open_pressure(cluster)
         elif args.worker_pressure or args.directory_pressure:
             worker_pressure(cluster, separate_parents=args.directory_pressure)
         elif args.lost_owner_replies:

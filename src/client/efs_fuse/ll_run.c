@@ -261,9 +261,20 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     if (mutating)
         lookup_memo_mutation_begin();
     t_req = req;
+    struct open_call call = {.req = req};
+    efs_open_call_begin(&call);
     rc = efs_fuse_open_ino(ino, fi);
     if (mutating)
         lookup_memo_mutation_end();
+    t_req = NULL;
+    if (efs_open_call_parked(&call, ino, NULL, fi, NULL))
+        return;
+    ll_finish_open(req, ino, fi, rc);
+}
+
+void ll_finish_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, int rc)
+{
+    t_req = req;
     lookup_pin_open_done(req, rc);
     t_req = NULL;
     if (rc)
@@ -710,12 +721,26 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                       mode_t mode, struct fuse_file_info *fi)
 {
-    struct fuse_entry_param e;
-    int rc;
     lookup_memo_mutation_begin();
     t_req = req;
-    struct efs_inode created;
-    rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
+    struct open_call call = {.req = req};
+    efs_open_call_begin(&call);
+    struct efs_inode created = {0};
+    int rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
+    t_req = NULL;
+    if (efs_open_call_parked(&call, parent, name, fi, &created)) {
+        lookup_memo_mutation_end();
+        return;
+    }
+    ll_finish_create(req, fi, &created, rc);
+}
+
+void ll_finish_create(fuse_req_t req, struct fuse_file_info *fi,
+                      const struct efs_inode *result, int rc)
+{
+    struct fuse_entry_param e;
+    const struct efs_inode created = *result;
+    t_req = req;
     int opened = (rc == 0);
     if (rc == 0 && created.ino) {
         /* CREATE already returned this committed row. A fresh GETATTR here

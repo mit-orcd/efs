@@ -1,4 +1,5 @@
 #include "delegation.h"
+#include "attr_wait.h"
 #include "efs/metrics.h"
 /* efs-fuse: mutation-gated operation wrappers, the operation table, destroy, startup and main. */
 #include "fuse_internal.h"
@@ -279,6 +280,11 @@ static void ll_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
     }
     ll_link_run(req, ino, newparent, newname);
     efs_stop_mutation_leave();
+}
+
+void efs_stop_open_pending(int holding)
+{
+    efs_stop_pending_open(holding);
 }
 
 static void ll_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)

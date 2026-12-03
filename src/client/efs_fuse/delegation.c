@@ -1,6 +1,8 @@
 #include "delegation.h"
 #include "attr_wait.h"
 #include "ll_run.h"
+#include "getattr.h"
+#include "release.h"
 #include "support.h"
 #include "efs/delegation.h"
 #include "append.h"
@@ -15,7 +17,8 @@ struct efs_file_delegation {
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
-    uint64_t grant;
+    uint64_t grant, callback_pass;
+    struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled;
     pthread_mutex_t transition;
     struct efs_cv changed;
@@ -30,6 +33,12 @@ static int started, stopping;
 static pthread_cond_t attr_ready;
 static pthread_t attr_thread;
 static unsigned attr_handoffs;
+static pthread_cond_t open_ready;
+static pthread_t open_thread;
+static unsigned open_handoffs;
+static int open_started;
+static __thread struct open_call *opening_call;
+static int try_open_attach(struct efs_file_delegation *f);
 static int attr_started;
 static unsigned live;
 static uint64_t sequence;
@@ -161,6 +170,25 @@ struct recall_progress {
 };
 static __thread struct recall_progress *draining;
 
+struct open_drain_wait {
+    struct open_drain_wait *next;
+    uint64_t grant;
+    int error;
+};
+
+/* mu held. Each waiting OPEN retains its first drain failure even if a
+ * later retry or grant succeeds before the event worker handles its reply. */
+static inline void unlink_open_drain(struct efs_file_delegation *f, struct open_drain_wait *d)
+{
+    if (d->grant) {
+        struct open_drain_wait **at = &f->open_drains;
+        while (*at != d)
+            at = &(*at)->next;
+        *at = d->next;
+        d->grant = 0;
+    }
+}
+
 /* Bound a blocking lock or RPC to the budget left by its caller. Restore
  * the outer deadline between steps so a later, genuine publication can
  * renew the no-progress clock. */
@@ -242,6 +270,11 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     efs_client_recall_progress = NULL;
     draining = NULL;
     if (rc != EFS_OK) {
+        pthread_mutex_lock(&mu);
+        for (struct open_drain_wait *d = f->open_drains; d; d = d->next)
+            if (d->grant == v->grant && !d->error)
+                d->error = rc;
+        pthread_mutex_unlock(&mu);
         uint64_t previous = recall_deadline(w);
         if (recall && rc == EFS_ERR_QUOTA) {
             /* Failure cannot surrender a grant. Admission is still closed.
@@ -303,7 +336,7 @@ static int uncached_view(const struct efs_delegation_view *v)
 }
 
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
-                   int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen)
+                   int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen, struct open_drain_wait *deferred)
 {
     struct efs_delegation_view v;
     *waiting = 0;
@@ -323,6 +356,19 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
                     v.phase == EFS_DELEG_PAUSING || (closing && (v.phase == EFS_DELEG_EXCLUSIVE || v.phase == EFS_DELEG_PAUSED)))) {
+        if (deferred) {
+            if (!v.grant)
+                return EFS_ERR_PROTO;
+            pthread_mutex_lock(&mu);
+            if (!deferred->grant) {
+                deferred->next = f->open_drains;
+                f->open_drains = deferred;
+            }
+            deferred->grant = v.grant;
+            pthread_mutex_unlock(&mu);
+            *waiting = 3; /* the per-file callback must drain this local owner */
+            return EFS_OK;
+        }
         return answer(f, id, &v, closing, waiting, w);
     }
     if (v.phase == EFS_DELEG_EXCLUSIVE && v.owner) {
@@ -384,7 +430,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         efs_client_rpc_set_deadline_ms(previous);
         if (rc != EFS_OK)
             break;
-        rc = observe(f, &id, opening, closing, &waiting, &w, &seen);
+        rc = observe(f, &id, opening, closing, &waiting, &w, &seen, NULL);
         pthread_mutex_unlock(&f->transition);
         if (rc == EFS_OK && !waiting)
             break;
@@ -428,6 +474,9 @@ static void *drain_callbacks(void *unused)
             (void)reconcile(f, 0, closing);
         pthread_mutex_lock(&mu);
         f->scheduled = 0;
+        f->callback_pass++;
+        if (open_started)
+            pthread_cond_signal(&open_ready);
         pthread_mutex_unlock(&mu);
         file_put(f);
     }
@@ -536,7 +585,9 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     int ok = start_callbacks();
     f->handles++;
     pthread_mutex_unlock(&mu);
-    int rc = ok ? reconcile(f, 1, 0) : EFS_ERR_IO;
+    int rc = EFS_ERR_IO;
+    if (ok)
+        rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);
     if (rc == EFS_OK) {
         h->delegation = f;
         return EFS_OK;
@@ -617,11 +668,16 @@ static void stop_callbacks(void)
     stopping = 1;
     int join = started;
     int join_attrs = attr_started;
+    int join_opens = open_started;
+    if (join_opens)
+        pthread_cond_broadcast(&open_ready);
     if (join_attrs)
         pthread_cond_broadcast(&attr_ready);
     pthread_cond_broadcast(&work);
     pthread_cond_broadcast(&drain_ready);
     pthread_mutex_unlock(&mu);
+    if (join_opens)
+        pthread_join(open_thread, NULL);
     if (join_attrs) {
         pthread_join(attr_thread, NULL);
         pthread_cond_destroy(&attr_ready);
@@ -630,6 +686,8 @@ static void stop_callbacks(void)
         pthread_join(watcher, NULL);
     for (unsigned i = 0; i < drain_workers; ++i)
         pthread_join(drain_threads[i], NULL);
+    if (join_opens)
+        pthread_cond_destroy(&open_ready);
 }
 
 /* FUSE_DESTROY may arrive inside the request loop. The normal loop-exit
@@ -873,21 +931,232 @@ static void *attr_events(void *unused)
 }
 
 /* mu held. Use the same monotonic clock as the request budget. */
-static int start_attr_events(void)
+static int start_events(pthread_cond_t *ready, pthread_t *thread, void *(*entry)(void *))
 {
     pthread_condattr_t attr;
     if (pthread_condattr_init(&attr))
         return 0;
     int rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     if (!rc)
-        rc = pthread_cond_init(&attr_ready, &attr);
+        rc = pthread_cond_init(ready, &attr);
     pthread_condattr_destroy(&attr);
     if (rc)
         return 0;
-    if (!pthread_create(&attr_thread, NULL, attr_events, NULL))
+    if (!pthread_create(thread, NULL, entry, NULL))
         return 1;
-    pthread_cond_destroy(&attr_ready);
+    pthread_cond_destroy(ready);
     return 0;
+}
+
+/* OPEN and CREATE retain the exact lease-backed handle acquired by the
+ * requesting callback. Only delegation admission is retried. */
+struct pending_open {
+    struct pending_open *next;
+    struct efs_file_delegation *file; /* pinned by the unopened description */
+    struct open_drain_wait drain;
+    struct efs_opid id;
+    struct recall_wait seen;
+    uint64_t from, moved, absolute, retry_at, callback_pass;
+    int awaiting_callback;
+    fuse_req_t req;
+    fuse_ino_t ino;
+    struct fuse_file_info fi;
+    struct efs_inode created;
+    char name[EFS_MAX_NAME + 1];
+};
+static struct pending_open *opens, **open_tail = &opens;
+
+void efs_open_call_begin(struct open_call *call)
+{
+    opening_call = call;
+}
+
+/* mu held. No request is visible here until its originating callback
+ * has copied its return values and transferred the stop-gate admission. */
+static void queue_open(struct pending_open *p)
+{
+    *open_tail = p;
+    open_tail = &p->next;
+    pthread_cond_signal(&open_ready);
+}
+
+int efs_open_call_parked(struct open_call *call, fuse_ino_t ino, const char *name,
+                         struct fuse_file_info *fi, const struct efs_inode *created)
+{
+    struct pending_open *p = call->pending;
+    opening_call = NULL;
+    if (!p)
+        return 0;
+    p->req = call->req;
+    p->ino = ino;
+    p->fi = *fi;
+    if (created) {
+        p->created = *created;
+        snprintf(p->name, sizeof(p->name), "%s", name);
+    }
+    efs_stop_open_pending(1);
+    pthread_mutex_lock(&mu);
+    open_handoffs--;
+    queue_open(p);
+    pthread_mutex_unlock(&mu);
+    return 1;
+}
+
+enum { OPEN_WAIT = 1 };
+
+/* Return OPEN_WAIT only when this step needs another view. A callback does
+ * any owner-side drain, so a blocked local flush cannot hold this queue. */
+static int open_step(struct pending_open *p, struct efs_wait *w)
+{
+    struct efs_file_delegation *f = p->file;
+    if (efs_wait_now_ms() >= efs_wait_until(w, NULL))
+        return EFS_ERR_NO_QUORUM;
+    p->awaiting_callback = 0;
+    int lock = pthread_mutex_trylock(&f->transition);
+    if (lock)
+        return lock == EBUSY ? OPEN_WAIT : EFS_ERR_IO;
+    pthread_mutex_lock(&mu);
+    int rc = p->drain.error;
+    p->callback_pass = f->callback_pass;
+    pthread_mutex_unlock(&mu);
+    int waiting = 0;
+    if (rc == EFS_OK)
+        rc = observe(f, &p->id, 1, 0, &waiting, w, &p->seen, &p->drain);
+    pthread_mutex_unlock(&f->transition);
+    p->awaiting_callback = waiting == 3;
+    if (p->awaiting_callback) {
+        struct efs_file_delegation *held = file_get(f->ino, f->gen);
+        if (held && !schedule_callback(held))
+            file_put(held);
+    }
+    if (waiting && (rc == EFS_OK || rc == EFS_ERR_STALE || election_in_progress(rc)))
+        return OPEN_WAIT;
+    return rc;
+}
+
+static void finish_pending_open(struct pending_open *p, int status, int interrupted)
+{
+    pthread_mutex_lock(&mu);
+    if (p->drain.error)
+        status = p->drain.error;
+    unlink_open_drain(p->file, &p->drain);
+    pthread_mutex_unlock(&mu);
+    int rc = 0;
+    if (status != EFS_OK || interrupted) {
+        /* No kernel descriptor exists. Release only this committed open;
+         * an interrupted CREATE's namespace effect remains committed. */
+        (void)efs_fuse_release_ino(0, &p->fi);
+        if (interrupted)
+            rc = -EINTR;
+        else if (p->created.ino)
+            rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
+        else
+            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE :
+                 status == EFS_ERR_QUOTA ? -EIO : fuse_stat_errno(status);
+    }
+    if (p->name[0]) {
+        lookup_memo_mutation_begin();
+        ll_finish_create(p->req, &p->fi, &p->created, rc);
+    } else
+        ll_finish_open(p->req, p->ino, &p->fi, rc);
+    efs_stop_open_pending(0);
+    efs_buf_metadata_free(p, sizeof(*p));
+}
+
+static void *open_events(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&mu);
+    for (;;) {
+        while (!opens && (!stopping || open_handoffs))
+            pthread_cond_wait(&open_ready, &mu);
+        struct pending_open *p = opens;
+        if (!p)
+            break;
+        if (!stopping && p->retry_at > efs_wait_now_ms() &&
+            !(p->awaiting_callback && p->callback_pass != p->file->callback_pass)) {
+            struct timespec end = {(time_t)(p->retry_at / 1000), (long)(p->retry_at % 1000) * 1000000L};
+            pthread_cond_timedwait(&open_ready, &mu, &end);
+            continue;
+        }
+        opens = p->next;
+        p->next = NULL;
+        if (!opens)
+            open_tail = &opens;
+        int stop = stopping;
+        pthread_mutex_unlock(&mu);
+        struct efs_wait_scope scope;
+        struct efs_wait w;
+        efs_wait_scope_enter(&scope, p->absolute);
+        efs_wait_begin(&w);
+        w.from_ms = p->from;
+        efs_wait_moved(&w, p->moved);
+        int interrupted = !stop && fuse_req_interrupted(p->req);
+        int rc = stop || interrupted ? EFS_ERR_NO_QUORUM : open_step(p, &w);
+        p->moved = w.seen_ms;
+        uint64_t end = efs_wait_until(&w, NULL);
+        efs_wait_end(&w, NULL);
+        efs_wait_scope_leave(&scope);
+        if (rc == OPEN_WAIT) {
+            p->retry_at = efs_wait_now_ms() + 20;
+            if (p->retry_at > end)
+                p->retry_at = end;
+            pthread_mutex_lock(&mu);
+            queue_open(p);
+        } else {
+            uint64_t previous = efs_client_rpc_deadline_ms();
+            efs_client_rpc_set_deadline_ms(end);
+            finish_pending_open(p, rc, interrupted);
+            efs_client_rpc_set_deadline_ms(previous);
+            pthread_mutex_lock(&mu);
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return NULL;
+}
+
+static int try_open_attach(struct efs_file_delegation *f)
+{
+    struct pending_open current = {.file = f, .absolute = efs_client_rpc_deadline_ms()};
+    int rc = identity(&current.id);
+    if (rc != EFS_OK)
+        return rc;
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, current.absolute);
+    efs_wait_begin(&w);
+    rc = open_step(&current, &w);
+    current.from = w.from_ms;
+    current.moved = w.seen_ms;
+    current.absolute = scope.absolute_ms;
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    if (rc != OPEN_WAIT)
+        return rc;
+    struct pending_open *p = efs_buf_metadata_alloc(sizeof(*p));
+    pthread_mutex_lock(&mu);
+    if (!p) {
+        unlink_open_drain(f, &current.drain);
+        pthread_mutex_unlock(&mu);
+        return current.drain.error ? current.drain.error : EFS_ERR_NOMEM;
+    }
+    *p = current;
+    unlink_open_drain(f, &current.drain);
+    if (!stopping && !open_started)
+        open_started = start_events(&open_ready, &open_thread, open_events);
+    if (stopping || !open_started) {
+        pthread_mutex_unlock(&mu);
+        efs_buf_metadata_free(p, sizeof(*p));
+        return EFS_ERR_IO;
+    }
+    if (p->drain.grant) {
+        p->drain.next = f->open_drains;
+        f->open_drains = &p->drain;
+    }
+    open_handoffs++;
+    opening_call->pending = p;
+    pthread_mutex_unlock(&mu);
+    return EFS_OK;
 }
 
 static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *seen,
@@ -900,7 +1169,7 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
         return EFS_ERR_NOMEM;
     pthread_mutex_lock(&mu);
     if (!stopping && !attr_started)
-        attr_started = start_attr_events();
+        attr_started = start_events(&attr_ready, &attr_thread, attr_events);
     if (stopping || !attr_started) {
         pthread_mutex_unlock(&mu);
         efs_buf_metadata_free(p, sizeof(*p));
