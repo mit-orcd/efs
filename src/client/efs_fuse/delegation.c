@@ -742,9 +742,9 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     return rc;
 }
 
-/* A request of a chunk or more that ends inside a chunk is a piece of a longer
- * write: published alone, the chunk it cuts would be stored again with the
- * next piece. The admission that follows asks for cache rights first. */
+/* A write of a chunk or more: its file is worth cache rights, and a piece of a
+ * longer write published alone would store the chunk it cuts twice. The
+ * admission that follows asks first. Smaller writes wait for the third use. */
 void efs_delegation_more_coming(struct fuse_file_info *fi)
 {
     struct efs_file_handle *h = efs_file_handle(fi);

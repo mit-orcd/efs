@@ -87,7 +87,7 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 static __attribute__((unused)) void fuse_interrupt_watch(void) {}
 static __attribute__((unused)) int fuse_interrupt_end(int rc) {return rc;}
 typedef uint64_t fuse_ino_t;
-#define splits_chunk(n,o) ((void)(n),(void)(o),0)
+#define fills_chunk(n) ((void)(n),0)
 void efs_delegation_more_coming(struct fuse_file_info *fi) {(void)fi;}
 '''+sole_writer+r'''
 static int removal_result,removals;
@@ -293,7 +293,7 @@ kill_code = r'''
 #include "progress.h"
 struct fuse_file_info {int flags;};struct fuse_bufvec {int unused;};
 typedef uint64_t fuse_ino_t;
-#define splits_chunk(n,o) ((void)(n),(void)(o),0)
+#define fills_chunk(n) ((void)(n),0)
 void efs_delegation_more_coming(struct fuse_file_info *fi) {(void)fi;}
 '''+sole_writer+r'''
 int efs_append_flush_report(const char *why, efs_ino_t ino)
