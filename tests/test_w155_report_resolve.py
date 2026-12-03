@@ -55,7 +55,9 @@ def span(src, start, end):
     return src[a:src.index(end, a)]
 
 
+internal = (root / 'src/client/client_internal.h').read_text()
 client = ''.join([
+    fn(internal, 'struct efs_unknown_report {') + ';\n',
     fn(cli, 'static int rpc_status_to_efs('),
     fn(cli, 'static int rpc_identified('),
     fn(cli, 'static const char *rpc_req_ident('),
@@ -396,6 +398,54 @@ int main(void){
   deadline=limit;
   rc=efs_client_rpc_report_resolve(1,r,2,&ir,1,1,&pid,1,EFS_ERR_NET,4242);
   assert(rc==EFS_ERR_IO && !applies && now-begin<=200 && deadline==limit);}
+ /* Last-close retention needs an actual UNKNOWN verdict on the exact owned
+  * record. A terminal error with the same API return value is insufficient. */
+ fputs("BEGIN close witness controls\n", stderr);
+ for(unsigned variant=0;variant<7;variant++) {
+  reset();recs2(r);up[1]=up[2]=up[3]=0;phase=2;deadline=now+200;
+  struct efs_ino_size_rec ir={.ino=4242,.size=1024};
+  r[0].file_generation=2;r[0].delegation_grant=9;pid.mint_ns++;pid.seq++;
+  efs_last_unknown_report.ino=0;
+  int first=EFS_ERR_NET; uint64_t sent=1;
+  if(variant==1)first=EFS_ERR_IO;
+  if(variant==2)first=EFS_ERR_QUOTA;
+  if(variant==3)first=EFS_ERR_DELEGATION;
+  if(variant==4)sent=0;
+  if(variant==5)ir.owed_end=1024;
+  if(variant==6)r[0].delegation_grant=0;
+  rc=efs_client_rpc_report_resolve(1,r,1,&ir,1,1,&pid,sent,first,4242);
+  if(!variant) {
+   assert(rc==EFS_ERR_IO && efs_last_unknown_report.ino==4242 && efs_last_unknown_report.generation==2 &&
+          efs_last_unknown_report.grant==9 && efs_last_unknown_report.session.session_epoch==7 &&
+          efs_last_unknown_report.publication.seq==pid.seq && efs_last_unknown_report.publication.mint_ns==pid.mint_ns);
+  } else {
+   assert(!efs_last_unknown_report.ino && rc==(variant<=4?first:EFS_ERR_IO));
+  }
+ }
+ fputs("BEGIN shared witness controls\n", stderr);
+ /* A shared witness is opt-in for a single whole object; an identical
+  * API error from a definite reply or unpublished request proves nothing. */
+ for(unsigned variant=0;variant<8;variant++) {
+  reset();recs2(r);up[1]=up[2]=up[3]=0;phase=2;deadline=now+200;
+  struct efs_ino_size_rec ir={.ino=4242,.size=131072};
+  r[0].file_generation=2;r[0].put_seq=31;pid.mint_ns++;pid.seq++;
+  int first=EFS_ERR_NET;uint64_t sent=1;unsigned records=1;
+  efs_capture_shared_report=1;efs_last_unknown_report.ino=0;
+  if(variant==1)first=EFS_ERR_IO;
+  if(variant==2)first=EFS_ERR_QUOTA;
+  if(variant==3)first=EFS_ERR_DELEGATION;
+  if(variant==4)sent=0;
+  if(variant==5)ir.owed_end=1;
+  if(variant==6)r[0].delta_len=4096;
+  if(variant==7)records=2;
+  rc=efs_client_rpc_report_resolve(1,r,records,&ir,1,1,&pid,sent,first,4242);
+  efs_capture_shared_report=0;
+  if(!variant) {
+   assert(rc==EFS_ERR_IO && efs_last_unknown_report.ino==4242 && !efs_last_unknown_report.grant &&
+          efs_last_unknown_report.put_sequence==31 && efs_last_unknown_report.object==100);
+  } else assert(!efs_last_unknown_report.ino && rc==(variant<=4?first:EFS_ERR_IO));
+ }
+ fputs("END close witness controls\n", stderr);
  /* J: one CAS loser and later BUSY is still definite PARTIAL, never an
   * UNKNOWN receipt that re-sends the stale identity until the bound. */
  reset();recs2(r);committed[1]=77;r[1].base_gen=5;drop_reply=1;busy_after_apply=1;rc=report(r,2);
@@ -462,7 +512,14 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-report-') as d:
         print(out.stdout+out.stderr,file=sys.stderr)
         print('W155 failed native fixture kept at '+str(kept),file=sys.stderr)
         out.check_returncode()
-    log = out.stderr
+    # Retain the original five-unknown oracle over the original request IDs.
+    # The separate witness cases deliberately add three unknown outcomes.
+    before, witness = out.stderr.split('BEGIN close witness controls\n')
+    witness, after = witness.split('END close witness controls\n')
+    witness, shared = witness.split('BEGIN shared witness controls\n')
+    assert witness.count('-> EIO') == 3, witness
+    assert shared.count('-> EIO') == 4, shared
+    log = before + after
     # The lines carry the request identity on both sides and join on it.
     assert re.search(r'report-resolve id=5515\w*/7/\w+:\d+ ino=4242 outcome=applied rc=0', log), log
     assert 'outcome=resent rc=0' in log, log

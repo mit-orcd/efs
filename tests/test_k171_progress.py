@@ -2885,17 +2885,31 @@ def structure(text, name):
     start = text.index('struct ' + name + ' {')
     return text[start:text.index('\n};', start) + 3]
 
+write_source = (root / 'src/client/write.c').read_text()
+sequence_body = write_source[write_source.index('static uint64_t report_sequence;'):
+                             write_source.index('/* K224: set while this thread holds idx_mu')]
 ACCESS = r'''
 #include "delegation_wait.h"
+#include "efs/protocol.h"
 #include "efs/metadata.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-''' + structure(delegation, 'efs_file_delegation') + '\n' + structure(client, 'efs_delegation_view') + r'''
+''' + sequence_body + r'''
+static void *other_report(void *unused)
+{
+    (void)unused;
+    struct efs_report_pubid id;
+    report_pubid_mint(&id);
+    assert(id.seq == 30);
+    return NULL;
+}
+''' + structure(client, 'efs_unknown_report') + '\n' + structure(delegation, 'efs_file_delegation') + '\n' + structure(client, 'efs_delegation_view') + r'''
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t now, revision;
+static uint64_t now, revision, view_cost;
 static unsigned views, applies, scenario;
+static struct efs_delegation_view closing_view;
 static int after_access;
 static unsigned flushes, commands;
 static struct efs_opid caller = {.client_uuid={1}, .session_epoch=7, .seq=19};
@@ -2941,6 +2955,11 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
     check_id(ino, gen, id);
     check_deadline();
     ++views;
+    if (scenario == 10 || scenario == 11) {
+        if (scenario == 11) now += view_cost;
+        *v = closing_view;
+        return EFS_OK;
+    }
     if (after_access) {
         after_access = 0;
         if (scenario == 1)
@@ -2967,6 +2986,11 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
 {
     check_id(ino, gen, id);
     check_deadline();
+    if (scenario == 10) {
+        assert(closing_view.phase == EFS_DELEG_RECALL && op == EFS_DELEG_FLUSH_FAILED);
+        ++commands;
+        return EFS_OK;
+    }
     if (scenario >= 5) {
         assert(expected == revision && flushes == 1);
         if (scenario >= 7) {
@@ -2988,21 +3012,214 @@ static int efs_append_flush_report(const char *why, efs_ino_t ino)
 {
     assert(!strcmp(why, "delegation") && ino == 4097);
     ++flushes;
-    return scenario == 7 ? EFS_ERR_NET : scenario == 8 ? EFS_ERR_BUSY : EFS_OK;
+    return scenario == 10 ? EFS_ERR_FENCED : scenario == 7 ? EFS_ERR_NET : scenario == 8 ? EFS_ERR_BUSY : EFS_OK;
 }
 static void efs_client_map_opened(efs_ino_t ino) { assert(ino == 4097); }
 static void (*efs_client_recall_progress)(efs_ino_t);
+static __thread const struct efs_unknown_report *efs_reclaimed_report;
 static int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *row)
 { (void)ino; (void)row; assert(0); return EFS_ERR_IO; }
 static int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                               uint64_t rev, const struct efs_inode *row)
 { (void)ino; (void)gen; (void)id; (void)rev; (void)row; assert(0); return EFS_ERR_IO; }
 ''' + delegation[delegation.index('struct recall_progress {'):
+                 delegation.index('/* mu held. Each waiting OPEN')] + delegation[
+                 delegation.index('/* Bound a blocking lock or RPC'):
                  delegation.index('static void *drain_callbacks(')] + r'''
+static struct efs_file_handle { struct efs_file_delegation *delegation; uint64_t shared_cookie, shared_revision, shared_inode_revision, shared_epoch; } handle;
+struct fuse_file_info { int unused; };
+static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi) { assert(fi); return &handle; }
+static uint64_t sequence;
+static __thread struct efs_unknown_report efs_last_unknown_report;
+''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
+                 delegation.index('int efs_delegation_detach(')] + r'''
+''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('int efs_delegation_enter('):
+                 delegation.index('static void stop_callbacks(')] + r'''
+static void *overlapping_admission(void *arg)
+{
+    struct efs_delegation_use use = {0};
+    assert(efs_delegation_enter(arg, &use) == EFS_OK && use.file == handle.delegation);
+    efs_delegation_leave(&use);
+    return NULL;
+}
+static struct { efs_export_id_t export_id; } g_client = {1};
+static int snapshot_ok, ticket_admitted;
+static unsigned returned_rows, ticket_queries;
+static uint64_t inode_revision, image_epoch;
+static int publish_during_ticket;
+static int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
+                                             struct efs_inode *row)
+{
+    assert(export_id == 1 && ino == 4097);
+    check_deadline();
+    *row = (struct efs_inode){.ino=ino, .generation=3, .revision=inode_revision, .content_epoch=image_epoch};
+    return EFS_OK;
+}
+
+
+static int efs_client_rpc_past_deadline(void)
+{
+    return rpc_until && now >= rpc_until;
+}
+static int efs_client_shared_snapshot_matches(const struct efs_unknown_report *r)
+{
+    assert(r->ino == 4097 && r->generation == 3 && r->object == 91 && r->put_sequence == 23);
+    return snapshot_ok;
+}
+static int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
+                                            uint64_t generation, uint32_t start,
+                                            struct efs_chunk_rec *row, uint32_t *count,
+                                            uint64_t *resolved)
+{
+    (void)row;
+    assert(export_id == 1 && ino == 4097 && generation == 3 && !start && *count == 1);
+    check_deadline();
+    assert(!efs_client_rpc_past_deadline());
+    *resolved = generation;
+    *count = returned_rows;
+    return EFS_OK;
+}
+static int efs_client_put_retry_admitted(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
+{
+    assert(ino == 4097 && !ci && object == 91 && seq == 23);
+    check_deadline();
+    ++ticket_queries;
+    if (publish_during_ticket) inode_revision += 2;
+    return ticket_admitted;
+}
+''' + delegation[delegation.index('static int shared_authority('):] + r'''
+static void shared_error_controls(struct efs_file_delegation *f)
+{
+    struct fuse_file_info fi = {0};
+    scenario = 11;
+    handle.delegation = f;
+    for (int variant = 0; variant < 15; ++variant) {
+        now = 100000;
+        inherited = variant == 1 || variant == 8 ? now + 12 : 0;
+        rpc_until = inherited;
+        struct efs_wait_scope writer;
+        efs_wait_scope_enter(&writer, inherited);
+        closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=7};
+        f->handles = f->admitted = 1;
+        f->grant = 0;
+        f->exclusive = f->retain = f->blocked = 0;
+        ticket_queries = returned_rows = 0;
+        snapshot_ok = ticket_admitted = 1;
+        view_cost = publish_during_ticket = 0;
+        inode_revision = 81; image_epoch=3;
+        uint64_t cookie = efs_delegation_shared_write_begin(&fi);
+        assert(cookie && rpc_until == inherited);
+        report_sequence = 27;
+        efs_last_unknown_report = (struct efs_unknown_report){
+            .ino=4097, .generation=3, .object=91, .cache_seq=65, .put_sequence=23,
+            .session=caller, .publication={.mint_ns=83, .seq=27}
+        };
+        efs_delegation_flush_unknown(&fi, cookie);
+        f->admitted = 0;
+        efs_wait_scope_leave(&writer);
+        struct efs_wait_scope outer;
+        efs_wait_scope_enter(&outer, inherited);
+        switch (variant) {
+        case 2: ++closing_view.revision; break;
+        case 3: returned_rows = 1; break; /* peer published to the former hole */
+        case 4: snapshot_ok = 0; break;
+        case 5: ticket_admitted = 0; break;
+        case 6: ++report_sequence; break;
+        case 7: f->handles++; break;
+        case 8: view_cost = 12; break; /* exact inherited ceiling during view */
+        case 9: f->admitted++; break;
+        case 10: rpc_until = inherited = now; break;
+        case 11: inode_revision += 2; break; /* peer writes then cuts back to empty */
+        case 12: publish_during_ticket = 1; break;
+        case 13: ++image_epoch; break;
+        case 14: efs_wait_cancel(efs_wait_record()); break;
+        }
+        struct efs_wait_scope probe = {0};
+        int consumed = efs_delegation_shared_write_failed(&fi, &probe);
+        assert(consumed == (variant < 2));
+        assert(rpc_until == inherited);
+        assert(ticket_queries == (variant < 2 || variant == 5 || (variant >= 11 && variant <= 13)));
+        assert(f->failed_flush.object == 91 && f->failed_flush.put_sequence == 23);
+        if (variant == 8) {
+            struct efs_wait fallback;
+            efs_wait_begin(&fallback);
+            assert(efs_wait_until(&fallback, NULL) == inherited);
+            efs_wait_end(&fallback, NULL);
+        }
+        efs_wait_scope_leave(&probe);
+        struct efs_wait_scope second = {0};
+        assert(!efs_delegation_shared_write_failed(&fi, &second));
+        efs_wait_scope_leave(&second);
+        efs_wait_scope_leave(&outer);
+    }
+    rpc_until = inherited = view_cost = 0;
+    f->admitted = 0;
+}
+static void close_controls(struct efs_file_delegation *f)
+{
+    scenario = 10;
+    struct fuse_file_info fi = {0};
+    handle.delegation = f;
+    for (int variant=0; variant<15; variant++) {
+        closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_EXCLUSIVE, .owner=1, .revision=4, .grant=3};
+        now=100000;
+        f->exclusive_revision=4;
+        f->grant=3;
+        f->exclusive=f->retain=f->handles=1;
+        f->admitted=f->blocked=0;
+        report_sequence=29;
+        uint64_t cookie=efs_delegation_flush_begin(&fi);
+        assert(cookie);
+        efs_last_unknown_report=(struct efs_unknown_report){.ino=4097,.generation=3,.grant=3,
+            .session=caller,.publication={.mint_ns=101,.seq=29}};
+        switch (variant) {
+        case 1: efs_last_unknown_report.ino++; break;
+        case 2: efs_last_unknown_report.generation++; break;
+        case 3: efs_last_unknown_report.grant++; break;
+        case 4: efs_last_unknown_report.session.session_epoch++; break;
+        case 5: efs_last_unknown_report.session.client_uuid[0]++; break;
+        case 6: closing_view.grant++; break;
+        case 7: closing_view.revision++; break;
+        case 8: {
+            pthread_t publisher;
+            assert(!pthread_create(&publisher, NULL, other_report, NULL));
+            assert(!pthread_join(publisher, NULL));
+            break;
+        }
+        case 9: (void)efs_delegation_flush_begin(&fi); break; /* newer explicit sync */
+        case 10: closing_view.owner_fenced=1; break;
+        case 11: efs_last_unknown_report.ino=0; break; /* definite/unsent */
+        case 12: closing_view.phase=EFS_DELEG_RECALL; break; /* actual callback is terminal here */
+        case 13: f->handles++; break;
+        }
+        efs_delegation_flush_unknown(&fi,cookie);
+        if (variant == 14) {
+            pthread_t reader;
+            assert(!pthread_create(&reader, NULL, overlapping_admission, &fi));
+            assert(!pthread_join(reader, NULL));
+            assert(!f->admitted && !f->flush_cookie);
+        }
+        f->handles--;
+        flushes=commands=views=0;
+        int rc=reconcile(f,0,CLOSE_DESCRIPTION);
+        if (!variant) {
+            assert(rc==EFS_ERR_IO && !flushes && !commands && !f->flush_cookie && f->retain && f->exclusive);
+            /* The later real recall uses the normal drain. Its terminal error
+             * leaves the same grant retained and cannot grant the peer access. */
+            closing_view.phase=EFS_DELEG_RECALL;
+            assert(reconcile(f,0,0)==EFS_ERR_FENCED && flushes==1 && commands==1 && f->blocked);
+        } else {
+            assert(rc==EFS_ERR_FENCED && flushes==1 && commands==(variant==12) && !f->flush_cookie);
+        }
+    }
+}
 int main(void)
 {
     struct efs_file_delegation f = {.ino=4097, .gen=3, .transition=PTHREAD_MUTEX_INITIALIZER};
     efs_cv_init(&f.changed);
+    shared_error_controls(&f);
+    close_controls(&f);
+    f.blocked=f.handles=f.exclusive=f.retain=0;
     for (scenario = 0; scenario < 5; ++scenario) {
         now = 100000;
         views = applies = after_access = 0;

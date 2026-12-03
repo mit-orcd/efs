@@ -137,7 +137,8 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     uint8_t k_opid[EFS_KV_KEY_MAX], v_opid[EFS_OPID_VAL_MAX];
     uint8_t k_xa[EFS_KV_KEY_MAX];
     uint32_t kl = 0, kh = 0, ki = 0, kp = 0, kln = 0, kr = 0, kxa = 0;
-    struct efs_kv_item it[16];
+    struct efs_kv_item it[18];
+    struct efs_delegation_event_items event;
     struct efs_expiry_change expiry_change;
     uint32_t n = 0, psh, hsh, dsh, nlink_after = 0;
     int rc, held = 0;
@@ -351,6 +352,8 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
             /* Keep the zero-link row for a staged or decided publication.
              * The orphan collector rechecks its pin after normal retirement. */
             rc = efs_meta_pub_pinned(kv, row.ino, row.generation);
+            if (rc == EFS_OK)
+                rc = efs_delegation_reclaim(kv, row.ino, row.generation, &event, it, &n);
             if (rc != EFS_OK && rc != EFS_ERR_BUSY)
                 return rc;
             held = rc == EFS_ERR_BUSY;

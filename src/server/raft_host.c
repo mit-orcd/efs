@@ -17680,7 +17680,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                     return;
                 }
                 out->index = state.revision;
-                out->salt = state.phase | ((uint64_t)state.has_quota_attrs << 7) | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
+                out->salt = state.phase | ((uint64_t)state.reclaimed << 6) | ((uint64_t)state.has_quota_attrs << 7) | ((uint64_t)owner << 8) | ((uint64_t)barrier << 9) |
                             ((state.published & UINT64_C(0xfffff)) << 12) |
                             ((uint64_t)(uint32_t)(-state.error) << 32);
                 if (state.phase != EFS_DELEG_OFFER && state.owner.session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),

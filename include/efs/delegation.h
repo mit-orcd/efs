@@ -34,7 +34,7 @@ static inline int efs_delegation_command_valid(uint8_t group, const uint8_t *cmd
 struct efs_delegation {
     enum efs_delegation_phase phase;
     uint64_t revision, grant, published;
-    int error, mirror_pending, has_quota_attrs;
+    int error, mirror_pending, has_quota_attrs, reclaimed;
     uint64_t quota_size, quota_mtime;
     uint32_t quota_nsec;
     struct efs_opid owner, barrier;
@@ -48,12 +48,14 @@ int efs_delegation_apply(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_
                          enum efs_delegation_action, uint64_t expected, uint64_t detail);
 int efs_delegation_apply_attrs(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                                enum efs_delegation_action, uint64_t, uint64_t, uint64_t, uint32_t);
-/* Caller adds the two rows to the same write batch as the lease close. */
-struct efs_delegation_offer {
+/* File and callback rows added to a lease-close or inode-removal batch. */
+struct efs_delegation_event_items {
     uint8_t file[EFS_KV_KEY_MAX], event[39], value[106];
 };
 int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
-                         struct efs_delegation_offer *, struct efs_kv_item *, uint32_t *);
+                         struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
+int efs_delegation_reclaim(struct efs_kv *, efs_ino_t, uint64_t,
+                           struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
 struct efs_meta_mtime_image;
 int efs_delegation_metadata(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                             uint64_t seq, struct efs_meta_mtime_image *guard);

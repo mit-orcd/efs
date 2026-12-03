@@ -5,6 +5,7 @@
 #include "efs/metadata.h"
 
 struct fuse_file_info;
+struct efs_wait_scope;
 
 struct efs_file_delegation;
 struct efs_delegation_use {
@@ -13,6 +14,10 @@ struct efs_delegation_use {
 };
 
 int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *);
+uint64_t efs_delegation_shared_write_begin(struct fuse_file_info *);
+int efs_delegation_shared_write_failed(struct fuse_file_info *, struct efs_wait_scope *);
+uint64_t efs_delegation_flush_begin(struct fuse_file_info *);
+void efs_delegation_flush_unknown(struct fuse_file_info *, uint64_t);
 int efs_delegation_detach(struct fuse_file_info *);
 int efs_delegation_enter(struct fuse_file_info *, struct efs_delegation_use *);
 void efs_delegation_leave(struct efs_delegation_use *);

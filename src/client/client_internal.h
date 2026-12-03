@@ -379,7 +379,7 @@ int efs_fault_delegation_hold(const char *phase, efs_ino_t ino);
 struct efs_delegation_view {
     uint64_t revision, grant;
     uint32_t published;
-    int phase, owner, barrier, error, owner_fenced, barrier_fenced, has_quota_attrs;
+    int phase, owner, barrier, error, owner_fenced, barrier_fenced, has_quota_attrs, reclaimed;
 };
 int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
 int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
@@ -666,6 +666,23 @@ int efs_client_rpc_report_dirty_pub(efs_export_id_t export_id,
  * nodes the REPORT reached (bit nid-1). EFS_OK when a receipt or a re-send
  * proves it applied; a definite verdict (e.g. STALE) as answered;
  * EFS_ERR_IO when the outcome is still unknown after 8000 ms (rpc_resolve_ms). */
+/* Only a synchronous one-file REPORT whose final receipt is unknown fills
+ * this thread-local observation. A FLUSH caller clears it before draining. */
+struct efs_unknown_report {
+    efs_ino_t ino;
+    uint64_t generation, grant;
+    struct efs_opid session;
+    struct efs_report_pubid publication;
+    uint64_t object, put_sequence;
+    uint32_t ci;
+    uint64_t cache_seq; /* exact shared whole-object snapshot of an unknown synchronous write */
+};
+int efs_client_shared_snapshot_matches(const struct efs_unknown_report *);
+extern __thread const struct efs_unknown_report *efs_reclaimed_report;
+int efs_client_put_rejected(const struct efs_unknown_report *report);
+extern __thread struct efs_unknown_report efs_last_unknown_report;
+extern __thread int efs_capture_shared_report;
+uint64_t efs_client_last_report_sequence(void);
 int efs_client_rpc_report_resolve(efs_export_id_t export_id,
                                   const struct efs_chunk_rec *recs, uint32_t count,
                                   const struct efs_ino_size_rec *irecs,

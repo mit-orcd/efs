@@ -17,9 +17,11 @@ struct efs_file_delegation {
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
-    uint64_t grant, callback_pass;
+    uint64_t grant, callback_pass, exclusive_revision;
+    uint64_t flush_cookie; /* sole description, invalidated under mu */
+    struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
-    int exclusive, blocked, retain, scheduled;
+    int exclusive, blocked, retain, scheduled, closed_unknown;
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -159,13 +161,24 @@ static void file_put(struct efs_file_delegation *f)
     *at = f->next;
     live--;
     pthread_mutex_unlock(&mu);
+#if EFS_FAULTS
+    efs_ino_t ino = f->ino;
+    uint64_t gen = f->gen;
+#endif
     pthread_mutex_destroy(&f->transition);
     free(f);
+#if EFS_FAULTS
+    if (efs_dcache_trace_on())
+        fprintf(stderr, "reclaim: freed local delegation ino=%llu gen=%llu\n",
+                (unsigned long long)ino, (unsigned long long)gen);
+#endif
 }
 
 static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
 {
     pthread_mutex_lock(&mu);
+    if (!exclusive || blocked || !retain)
+        f->flush_cookie = 0;
     if (!exclusive && !retain)
         f->grant = 0;
     f->exclusive = exclusive;
@@ -253,6 +266,7 @@ static int recall_view(struct efs_file_delegation *f, const struct efs_opid *id,
 static int quiesce(struct efs_file_delegation *f, struct efs_wait *w)
 {
     pthread_mutex_lock(&mu);
+    f->flush_cookie = 0;
     f->blocked = 1;
     unsigned previous = f->admitted;
     int rc = EFS_OK;
@@ -281,8 +295,22 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     draining = &p;
     efs_client_recall_progress = note_recall_progress;
     int rc = quiesce(f, w);
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
+        struct efs_unknown_report removed = {0};
+        if (v->reclaimed && v->phase == EFS_DELEG_RECALL && v->owner && !v->owner_fenced) {
+            pthread_mutex_lock(&mu);
+            if (!f->handles && !f->admitted && f->closed_unknown &&
+                f->failed_flush.grant == v->grant && f->failed_flush.ino == f->ino &&
+                f->failed_flush.generation == f->gen && f->failed_flush.session.session_epoch == id->session_epoch &&
+                !memcmp(f->failed_flush.session.client_uuid, id->client_uuid, EFS_OPID_UUID_LEN))
+                removed = f->failed_flush;
+            pthread_mutex_unlock(&mu);
+        }
+        const struct efs_unknown_report *previous = efs_reclaimed_report;
+        efs_reclaimed_report = removed.ino ? &removed : NULL;
         rc = efs_append_flush_report("delegation", f->ino);
+        efs_reclaimed_report = previous;
+    }
     efs_client_recall_progress = NULL;
     draining = NULL;
     if (rc != EFS_OK) {
@@ -351,6 +379,10 @@ static int uncached_view(const struct efs_delegation_view *v)
     return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
 }
 
+/* The explicit stop path passes 1. Only final description RELEASE may
+ * retain an unresolved FLUSH and leave a later real recall to drain it. */
+enum { CLOSE_DESCRIPTION = 2 };
+
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
                    int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen, struct open_drain_wait *deferred)
 {
@@ -369,6 +401,28 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         *waiting = 1;
         return recall_apply(f, id, v.owner_fenced ? EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER,
                             v.revision, w);
+    }
+    if (closing == CLOSE_DESCRIPTION) {
+        pthread_mutex_lock(&mu);
+        const struct efs_unknown_report *failed = &f->failed_flush;
+        int retain_failed = f->flush_cookie && !f->handles && !f->admitted &&
+            f->exclusive && !f->blocked && f->retain && v.owner && !v.owner_fenced &&
+            v.revision == f->exclusive_revision && !v.barrier && !v.error && v.phase == EFS_DELEG_EXCLUSIVE &&
+            failed->ino == f->ino && failed->generation == f->gen &&
+            failed->grant && failed->grant == f->grant && failed->grant == v.grant &&
+            failed->session.session_epoch == id->session_epoch &&
+            !memcmp(failed->session.client_uuid, id->client_uuid, sizeof(id->client_uuid)) &&
+            failed->publication.seq == efs_client_last_report_sequence();
+        f->closed_unknown = retain_failed;
+        struct efs_report_pubid publication = failed->publication;
+        f->flush_cookie = 0;
+        pthread_mutex_unlock(&mu);
+        if (retain_failed && efs_dcache_trace_on())
+            fprintf(stderr, "release retains unknown FLUSH ino=%llu grant=%llu pub=%llx:%llu\n",
+                    (unsigned long long)f->ino, (unsigned long long)v.grant,
+                    (unsigned long long)publication.mint_ns, (unsigned long long)publication.seq);
+        if (retain_failed)
+            return EFS_ERR_IO;
     }
     if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
                     v.phase == EFS_DELEG_PAUSING || (closing && (v.phase == EFS_DELEG_EXCLUSIVE || v.phase == EFS_DELEG_PAUSED)))) {
@@ -389,6 +443,9 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     if (v.phase == EFS_DELEG_EXCLUSIVE && v.owner) {
         pthread_mutex_lock(&mu);
+        if (f->exclusive_revision != v.revision)
+            f->flush_cookie = 0;
+        f->exclusive_revision = v.revision;
         f->grant = v.grant;
         pthread_mutex_unlock(&mu);
         set_mode(f, 1, 0, 1);
@@ -599,6 +656,8 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     pthread_mutex_lock(&mu);
     __atomic_store_n(&g_client.delegation_grant, file_grant, __ATOMIC_RELEASE);
     int ok = start_callbacks();
+    f->flush_cookie = 0;
+    f->closed_unknown = 0;
     f->handles++;
     pthread_mutex_unlock(&mu);
     int rc = EFS_ERR_IO;
@@ -617,6 +676,35 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     return rc;
 }
 
+uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return 0;
+    struct efs_file_delegation *f = h->delegation;
+    pthread_mutex_lock(&mu);
+    uint64_t cookie = 0;
+    if (f->handles == 1 && f->exclusive && f->retain && f->grant &&
+        !f->blocked && !f->admitted)
+        cookie = __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED);
+    f->flush_cookie = cookie;
+    f->failed_flush.ino = 0;
+    pthread_mutex_unlock(&mu);
+    return cookie;
+}
+
+void efs_delegation_flush_unknown(struct fuse_file_info *fi, uint64_t cookie)
+{
+    if (!cookie || !efs_last_unknown_report.ino)
+        return;
+    struct efs_file_delegation *f = efs_file_handle(fi)->delegation;
+    pthread_mutex_lock(&mu);
+    if (f->flush_cookie == cookie && f->ino == efs_last_unknown_report.ino &&
+        f->gen == efs_last_unknown_report.generation && f->grant == efs_last_unknown_report.grant)
+        f->failed_flush = efs_last_unknown_report;
+    pthread_mutex_unlock(&mu);
+}
+
 int efs_delegation_detach(struct fuse_file_info *fi)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
@@ -627,7 +715,7 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     pthread_mutex_lock(&mu);
     int surrender = !--f->handles;
     pthread_mutex_unlock(&mu);
-    int rc = surrender ? reconcile(f, 0, 1) : EFS_OK;
+    int rc = surrender ? reconcile(f, 0, CLOSE_DESCRIPTION) : EFS_OK;
     file_put(f);
     return rc;
 }
@@ -658,6 +746,8 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         efs_wait_scope_leave(&scope);
     }
     if (rc == EFS_OK) {
+        f->flush_cookie = 0;
+        f->closed_unknown = 0;
         f->admitted++;
         use->file = f;
         use->shared = !f->exclusive;
@@ -1240,6 +1330,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         pthread_mutex_lock(&mu);
         for (struct efs_file_delegation *f = files[row->ino % DELEG_BUCKETS]; f; f = f->next) {
             if (f->ino == row->ino && f->gen == row->generation && f->exclusive && !f->blocked) {
+                f->flush_cookie = 0;
                 f->references++;
                 f->admitted++;
                 b->local.file = f;
@@ -1345,4 +1436,127 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
     else
         cleanup_add(c);
     return rc;
+}
+
+/* A shared pwrite to a previously empty first chunk failed, with its
+ * immutable REPORT still unknown. Only this description's next implicit
+ * FLUSH may echo that failure. No ticket, data or lease is retired here. */
+static int shared_authority(const struct efs_file_delegation *f, const struct efs_opid *id,
+                            struct efs_delegation_view *view)
+{
+    return efs_client_delegation_view(f->ino, f->gen, id, view) == EFS_OK &&
+           view->revision && view->phase == EFS_DELEG_SHARED && !view->grant &&
+           !view->owner && !view->owner_fenced && !view->barrier && !view->barrier_fenced &&
+           !view->error && !view->has_quota_attrs && !view->reclaimed;
+}
+
+/* Use the ordinary K121 double-collected lane revision. A peer can write
+ * and remove its map under SHARED without changing delegation revision.
+ * This GETATTR variant leaves the client's cached epoch and victim hints alone. */
+static int shared_empty_image(const struct efs_file_delegation *f, struct efs_inode *row)
+{
+    return !efs_client_rpc_past_deadline() &&
+           efs_client_rpc_getattr_permissions(g_client.export_id, f->ino, row) == EFS_OK &&
+           row->ino == f->ino && row->generation == f->gen && row->revision &&
+           !row->size && !row->alloc_chunks;
+}
+
+uint64_t efs_delegation_shared_write_begin(struct fuse_file_info *fi)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return 0;
+    struct efs_file_delegation *f = h->delegation;
+    pthread_mutex_lock(&mu);
+    uint64_t cookie = 0;
+    if (f->handles == 1 && f->admitted == 1 && !f->exclusive && !f->blocked && !f->grant)
+        cookie = __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED);
+    f->flush_cookie = cookie;
+    f->failed_flush.ino = 0;
+    h->shared_cookie = 0;
+    pthread_mutex_unlock(&mu);
+    struct efs_opid id;
+    struct efs_delegation_view view;
+    struct efs_inode row;
+    if (!cookie)
+        return 0;
+    struct efs_wait wait;
+    efs_wait_begin(&wait);
+    uint64_t previous = recall_deadline(&wait);
+    int proved = !efs_client_rpc_past_deadline() && identity(&id) == EFS_OK &&
+                 shared_authority(f, &id, &view) && shared_empty_image(f, &row) &&
+                 !efs_client_rpc_past_deadline();
+    efs_client_rpc_set_deadline_ms(previous);
+    efs_wait_operation_stalled(&wait);
+    efs_wait_end(&wait, NULL);
+    if (!proved)
+        return 0;
+    pthread_mutex_lock(&mu);
+    if (f->flush_cookie == cookie) {
+        h->shared_cookie = cookie;
+        h->shared_revision = view.revision;
+        h->shared_inode_revision = row.revision;
+        h->shared_epoch = row.content_epoch;
+    } else {
+        cookie = 0;
+    }
+    pthread_mutex_unlock(&mu);
+    return cookie;
+}
+
+int efs_delegation_shared_write_failed(struct fuse_file_info *fi, struct efs_wait_scope *scope)
+{
+    struct efs_file_handle *h = efs_file_handle(fi);
+    if (!h || !h->delegation)
+        return 0;
+    struct efs_file_delegation *f = h->delegation;
+    pthread_mutex_lock(&mu);
+    uint64_t cookie = h->shared_cookie, revision = h->shared_revision;
+    uint64_t inode_revision = h->shared_inode_revision, epoch = h->shared_epoch;
+    h->shared_cookie = 0; /* A second or concurrent FLUSH takes the normal drain. */
+    struct efs_unknown_report r = f->failed_flush;
+    int candidate = cookie && cookie == f->flush_cookie && !f->admitted && f->handles == 1 &&
+                    !f->grant && !f->exclusive && !f->blocked && r.ino == f->ino &&
+                    r.generation == f->gen && !r.grant && !r.ci && r.cache_seq &&
+                    r.publication.seq == efs_client_last_report_sequence();
+    pthread_mutex_unlock(&mu);
+    if (!candidate || !efs_client_shared_snapshot_matches(&r))
+        return 0;
+    struct efs_opid id;
+    struct efs_delegation_view view;
+    struct efs_inode final_image;
+    struct efs_chunk_rec row;
+    uint32_t count = 1;
+    uint64_t generation = 0;
+    /* The ordinary close drain below shares this operation's progress record.
+     * The identity reads alone cannot renew its no-progress budget. */
+    efs_wait_scope_enter(scope, efs_client_rpc_deadline_ms());
+    struct efs_wait wait;
+    efs_wait_begin(&wait);
+    uint64_t previous = recall_deadline(&wait);
+    int proved = !efs_client_rpc_past_deadline() && identity(&id) == EFS_OK &&
+                 id.session_epoch == r.session.session_epoch &&
+                 !memcmp(id.client_uuid, r.session.client_uuid, EFS_OPID_UUID_LEN) &&
+                 shared_authority(f, &id, &view) && view.revision == revision &&
+                 !efs_client_rpc_past_deadline() &&
+                 efs_client_rpc_getchunks_fileid(g_client.export_id, r.ino, r.generation, 0,
+                                                &row, &count, &generation) == EFS_OK &&
+                 generation == r.generation && !count && !efs_client_rpc_past_deadline() &&
+                 efs_client_put_retry_admitted(r.ino, r.ci, r.object, r.put_sequence) == 1 &&
+                 shared_empty_image(f, &final_image) && final_image.revision == inode_revision &&
+                 final_image.content_epoch == epoch && !efs_client_rpc_past_deadline() &&
+                 efs_client_shared_snapshot_matches(&r);
+    efs_client_rpc_set_deadline_ms(previous);
+    efs_wait_operation_stalled(&wait);
+    efs_wait_end(&wait, NULL);
+    if (!proved)
+        return 0;
+    pthread_mutex_lock(&mu);
+    int same = f->flush_cookie == cookie && f->handles == 1 && !f->admitted &&
+               !f->grant && !f->exclusive && !f->blocked &&
+               r.publication.seq == efs_client_last_report_sequence();
+    if (same)
+        f->flush_cookie = 0;
+    pthread_mutex_unlock(&mu);
+    return same;
 }

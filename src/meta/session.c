@@ -1487,7 +1487,7 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
         lease.seq=q->id.seq;edge_lease_pack(&lease,lvalue);
         items[count++]=(struct efs_kv_item){EFS_KV_PUT,lkey,lklen,lvalue,sizeof(lvalue)};
     }
-    struct efs_delegation_offer offer;
+    struct efs_delegation_event_items offer;
     if (verdict == EFS_OK && (flags & EFS_LEASE_EDGE_CLOSE) && !lease.flags) {
         struct efs_opid remaining;
         rc = efs_lease_sole(kv, ino, gen, lkey, &remaining);

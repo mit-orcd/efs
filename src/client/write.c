@@ -369,6 +369,7 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
+static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
 /* A unit the REPORT carries whole. */
 struct unit_sent {
     efs_ino_t ino;
@@ -3051,6 +3052,7 @@ static uint64_t report_snap_live(const struct dirty_snap *ds)
  * applies once, so the renewals end. Nothing else renews that wait: not a
  * replay's PUT acknowledgement, not a host view another writer moved. */
 __thread void (*efs_client_recall_progress)(efs_ino_t);
+__thread const struct efs_unknown_report *efs_reclaimed_report;
 
 static void report_applied(struct efs_wait *applied, efs_ino_t ino)
 {
@@ -3148,14 +3150,20 @@ static int report_retry_pause(unsigned delay_us)
 
 /* W77: one publication id per built REPORT; a re-send of the same records
  * reuses it, a rebuild mints a new one. */
+static uint64_t report_sequence;
+
+uint64_t efs_client_last_report_sequence(void)
+{
+    return __atomic_load_n(&report_sequence, __ATOMIC_ACQUIRE);
+}
+
 static void report_pubid_mint(struct efs_report_pubid *id)
 {
-    static uint64_t seq;
     struct timespec ts;
 
     clock_gettime(CLOCK_REALTIME, &ts);
     id->mint_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    id->seq = __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED);
+    id->seq = __atomic_add_fetch(&report_sequence, 1, __ATOMIC_RELEASE);
 }
 
 /* K224: set while this thread holds idx_mu through report_snapshot_lock. */
@@ -3969,6 +3977,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
         efs_client_rpc_set_deadline_ms(completion_deadline);
+        if (rc == EFS_ERR_IO && !nuheld && cn == 1 && in == 1 && cseq[0] &&
+            ds.ino_count == 1 && ds.chunk_count == 1 && !crecs[0].delegation_grant &&
+            !crecs[0].delta_len && efs_last_unknown_report.ino == only_ino &&
+            efs_last_unknown_report.publication.seq == pubid.seq &&
+            efs_last_unknown_report.publication.mint_ns == pubid.mint_ns)
+            efs_last_unknown_report.cache_seq = cseq[0];
         /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
         if (rc == EFS_ERR_REPORT_ABORTED)
             rc = EFS_ERR_STALE;
@@ -4027,12 +4041,31 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         if (nuheld)
             rc = EFS_ERR_AGAIN;
     }
+    /* A deleted FileID with no remaining description cannot receive this
+     * object. Keep the failed drain's errno. A later, empty drain must still
+     * complete normally before the owner can acknowledge its recall. */
+    const struct efs_unknown_report *removed = efs_reclaimed_report;
+    int retired_removed = 0;
+    if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_STALE) && sync && removed &&
+        only_ino == removed->ino && cn == 1 && in == 1 && !nuheld &&
+        ds.ino_count == 1 && ds.chunk_count == 1 &&
+        crecs[0].ino == only_ino && crecs[0].file_generation == removed->generation &&
+        crecs[0].delegation_grant == removed->grant && crecs[0].chunk_index == removed->ci &&
+        crecs[0].chunk_generation == removed->object && crecs[0].put_seq == removed->put_sequence &&
+        irecs[0].ino == only_ino && !irecs[0].owed_end && cseq[0] &&
+        efs_client_put_rejected(removed)) {
+        retired_removed = dcache_retire_rejected(only_ino, removed->ci, removed->object, cseq[0]);
+        if (retired_removed && dcache_trace_on())
+            fprintf(stderr, "reclaim: rejected object retired ino=%llu gen=%llu ticket=%llu\n",
+                    (unsigned long long)only_ino, (unsigned long long)removed->generation,
+                    (unsigned long long)removed->put_sequence);
+    }
     free(usent);
     free(crecs);
     free(cseq);
     free(irecs);
     free(streaks);
-    if (rc == EFS_OK || rc == EFS_ERR_AGAIN) {
+    if (retired_removed || rc == EFS_OK || rc == EFS_ERR_AGAIN) {
         /* The owner now has these sizes: stop reporting them as
          * in-flight. */
         report_release(pub, only_ino, &ds);
@@ -10034,6 +10067,23 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object)
     return hit;
 }
 
+/* An unanswered whole write remains the exact immutable image in both the
+ * cache and the ticket ledger. Dirty/replaced bytes never take this path. */
+int efs_client_shared_snapshot_matches(const struct efs_unknown_report *r)
+{
+    if (!r->object || !r->cache_seq || !r->put_sequence || r->grant)
+        return 0;
+    uint32_t slot = dcache_slot(r->ino, r->ci);
+    pthread_mutex_lock(dcache_mu(slot));
+    struct dcache_ent *e = dcache_find_meta(slot, r->ino, r->ci);
+    int same = e && !e->dirty && !e->snapshots && !e->stalled && !e->given_up_seq &&
+               !efs_writer_state_owned(e->writer) &&
+               !e->object_delta_len && e->object_gen == r->object && e->object_seq == r->cache_seq &&
+               e->unheard == r->object && e->unheard_put == r->put_sequence && e->unheard_seq == r->cache_seq;
+    pthread_mutex_unlock(dcache_mu(slot));
+    return same;
+}
+
 /* K225: 1 while the chunk still waits for object's verdict: its ticket is not settled, even once given up. */
 int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object)
 {
@@ -11342,6 +11392,30 @@ static void unit_retire_dead(efs_ino_t ino)
             k++;
     }
     pthread_mutex_unlock(&g_unit_mu);
+}
+
+/* Only after the exact FileID was deleted, its last description closed,
+ * and the retained ticket was positively rejected. A newer snapshot or
+ * another writer keeps its cache entry and its ordinary REPORT obligation. */
+static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
+{
+    uint32_t slot = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(slot));
+    struct dcache_ent *e = dcache_find_meta(slot, ino, ci);
+    int exact = e && e->object_gen == object && e->object_seq == seq && !e->dirty &&
+                !e->snapshots && !efs_writer_state_owned(e->writer);
+    pthread_mutex_unlock(dcache_mu(slot));
+    if (!exact)
+        return 0;
+    dcache_identity_abandon(ino, ci, object, seq);
+    /* A normal give-up with a lost byte leaves the body pinned until the
+     * next size claim. There is no subsequent size claim for this FileID. */
+    dcache_given_up_drop(ino, ci, object, seq);
+    unit_retire_dead(ino);
+    pthread_mutex_lock(dcache_mu(slot));
+    int removed = dcache_find_meta(slot, ino, ci) == NULL;
+    pthread_mutex_unlock(dcache_mu(slot));
+    return removed;
 }
 
 /* K201: discard what is cached of a chunk marked gone: all of it from the lost byte on, and all of a dead unit's

@@ -612,7 +612,8 @@ static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *f
     return rc == -EBUSY ? -EAGAIN : rc;
 }
 
-static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size)
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size,
+                                uint64_t *cookie)
 {
     /* Only the reservation establishes an append offset. GETATTR here can
      * wait on an undecided or unapplied publication before the reservation
@@ -628,7 +629,25 @@ static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t 
         efs_dcache_drop_if_clean(ino, ci);
         efs_rdcache_invalidate(ino, ci);
     }
+    if (!offset && size == cs && fi && !(fi->flags & (O_APPEND | O_SYNC | O_DSYNC))) {
+        uint8_t absent = 0;
+        int rc = efs_client_pull_chunks_range_absent(ino, first, end, &absent);
+        if (rc == EFS_OK && absent == 1)
+            *cookie = efs_delegation_shared_write_begin(fi);
+        return efs_rc_to_errno(rc);
+    }
     return efs_rc_to_errno(efs_client_pull_chunks_range(ino, first, end));
+}
+
+static int shared_write_publish(efs_ino_t ino, int bytes, uint64_t cookie, int *unknown)
+{
+    int previous = efs_capture_shared_report;
+    efs_capture_shared_report = cookie && (size_t)bytes == fuse_chunk_size();
+    efs_last_unknown_report.ino = 0;
+    int rc = efs_append_flush_report("shared-write", ino);
+    *unknown = rc == EFS_ERR_IO && efs_capture_shared_report && efs_last_unknown_report.cache_seq;
+    efs_capture_shared_report = previous;
+    return rc == EFS_OK ? bytes : efs_rc_to_errno(rc);
 }
 
 int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
@@ -646,18 +665,19 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
         rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
         fuse_write_remove_privileges(ino, fi, size, offset);
+    uint64_t shared_cookie = 0;
     if (rc == 0 && use.shared)
-        rc = shared_write_refresh(ino, fi, offset, size);
+        rc = shared_write_refresh(ino, fi, offset, size, &shared_cookie);
     if (rc == 0)
         rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
-    if (rc > 0 && use.shared) {
-        int flush = efs_append_flush_report("shared-write", ino);
-        if (flush != EFS_OK)
-            rc = efs_rc_to_errno(flush);
-    }
+    int failed_shared_report = 0;
+    if (rc > 0 && use.shared)
+        rc = shared_write_publish(ino, rc, shared_cookie, &failed_shared_report);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
-    efs_delegation_leave(&use);
     rc = fuse_interrupt_end(rc);
+    if (rc == -EIO && failed_shared_report)
+        efs_delegation_flush_unknown(fi, shared_cookie);
+    efs_delegation_leave(&use);
     efs_wait_scope_leave(&scope);
     return rc;
 }
@@ -914,18 +934,19 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
         rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+    uint64_t shared_cookie = 0;
     if (rc == 0 && use.shared)
-        rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0);
+        rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, &shared_cookie);
     if (rc == 0)
         rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
-    if (rc > 0 && use.shared) {
-        int flush = efs_append_flush_report("shared-write", ino);
-        if (flush != EFS_OK)
-            rc = efs_rc_to_errno(flush);
-    }
+    int failed_shared_report = 0;
+    if (rc > 0 && use.shared)
+        rc = shared_write_publish(ino, rc, shared_cookie, &failed_shared_report);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
-    efs_delegation_leave(&use);
     rc = fuse_interrupt_end(rc);
+    if (rc == -EIO && failed_shared_report)
+        efs_delegation_flush_unknown(fi, shared_cookie);
+    efs_delegation_leave(&use);
     efs_wait_scope_leave(&scope);
     return rc;
 }
@@ -992,6 +1013,7 @@ int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
     fuse_interrupt_watch();
+    (void)efs_delegation_flush_begin(fi); /* supersedes any earlier close witness */
     int rc = fuse_interrupt_end(fuse_fsync_run(ino, isdatasync, fi, "fsync"));
     efs_wait_scope_leave(&scope);
     return rc;
@@ -1008,10 +1030,17 @@ int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);
     if (virt_kind(file)) return 0;
     int was_stalled = efs_wb_inode_stalled(file);
-    int rc = efs_append_flush_report("close", file);
-    int report_rc = rc;
-    rc = efs_file_sync_error(fi, file, was_stalled, rc);
+    struct efs_wait_scope probe_scope = {0};
+    int prior_io = !was_stalled && efs_delegation_shared_write_failed(fi, &probe_scope);
+    uint64_t cookie = efs_delegation_flush_begin(fi);
+    efs_last_unknown_report.ino = 0;
+    int rc = prior_io ? EFS_ERR_IO : efs_append_flush_report("close", file);
+    efs_wait_scope_leave(&probe_scope);
+    int report_rc = rc, writeback;
+    rc = efs_file_sync_error_detail(fi, file, was_stalled, rc, &writeback);
     if (rc != EFS_OK) {
+        if (cookie && report_rc == EFS_ERR_IO && !writeback && !was_stalled)
+            efs_delegation_flush_unknown(fi, cookie);
         /* G5: which stage failed: the flush+REPORT (report-loop and
          * report-resolve name it) or a stalled write-back (wb). */
         fprintf(stderr, "flush-meta stage=%s ino=%llu report_rc=%d rc=%d stalled=%d\n",

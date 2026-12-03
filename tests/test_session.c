@@ -2156,6 +2156,30 @@ static void failed_close_pin(int unlink_order, int outcome)
               !efs_meta_apply_orphan_reclaim(home, ino, 1) &&
               efs_meta_apply_get_inode(home, ino, &row) == EFS_ERR_NOT_FOUND,
               "zero-link file can retire only after the last pin");
+        uint8_t marker[32];
+        uint32_t marker_len = sizeof(marker);
+        CHECK(!efs_kv_key_reap(efs_kv_anchor_shard(shard), ino, key, &len) &&
+              !efs_kv_get(home, key, len, marker, &marker_len), "reap marker exists before REAP_DONE");
+        CHECK(!efs_meta_apply_reap_done(home, ino, 1) &&
+              efs_kv_get(home, key, len, marker, &marker_len) == EFS_ERR_NOT_FOUND,
+              "normal REAP_DONE removes the physical marker before callback delivery");
+        efs_ino_t next = 0;
+        uint64_t next_gen = 0;
+        CHECK(!efs_delegation_next(home, efs_kv_anchor_shard(shard), &a, &next, &next_gen) &&
+              next == ino && next_gen == 1, "reclaimed inode recalls the live incarnation");
+        CHECK(!efs_delegation_get(home, ino, 1, &state) && state.phase == EFS_DELEG_RECALL &&
+              state.reclaimed && state.grant == 1 && state.revision == 3 &&
+              !efs_delegation_publish_group(other, group ^ 2u, ino, 1, &a, 1) &&
+              efs_delegation_publish_group(home, group, ino, 1, &b, 0) == EFS_ERR_DELEGATION,
+              "reclaim preserves exact authority until owner acknowledgement");
+        CHECK(!delegation_step(home, other, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0) &&
+              !efs_delegation_get(home, ino, 1, &state) && state.phase == EFS_DELEG_SHARED &&
+              !state.grant && !state.owner.session_epoch &&
+              efs_delegation_publish_group(other, group ^ 2u, ino, 1, &a, 1) == EFS_ERR_DELEGATION,
+              "zero remaining leases terminate the reclaimed owner's grant on both groups");
+        next = 0;
+        CHECK(!efs_delegation_next(home, efs_kv_anchor_shard(shard), &a, &next, &next_gen) &&
+              !next, "the finished recall is no longer a durable event");
         efs_kv_mem_free(other);
         efs_kv_mem_free(home);
         return;

@@ -274,9 +274,14 @@ static int efs_export_get_inode_stub(efs_ino_t i,struct efs_inode *r){(void)i;r-
 /* The fsync path around the flush. */
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info {int flags;uint64_t fh;};
+__thread struct efs_unknown_report efs_last_unknown_report;
+int efs_delegation_shared_write_failed(struct fuse_file_info *fi,struct efs_wait_scope *s){(void)fi;(void)s;return 0;}
+uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){(void)fi;return 0;}
+void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie){(void)fi;(void)cookie;assert(0);}
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi,efs_ino_t i){return fi?fi->fh:i;}
 int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
 static int efs_file_sync_error(struct fuse_file_info *fi,efs_ino_t i,int s,int rc){(void)fi;(void)i;(void)s;return rc;}
+static int efs_file_sync_error_detail(struct fuse_file_info *fi,efs_ino_t i,int s,int rc,int *wb){*wb=0;(void)fi;(void)i;(void)s;return rc;}
 int efs_client_data_commit(efs_ino_t i){(void)i;return EFS_OK;}
 static void efs_fuse_log_err(const char *op,int rc,fuse_ino_t i,uint64_t o,size_t n,const char *p){(void)op;(void)rc;(void)i;(void)o;(void)n;(void)p;}
 /* fallocate around its flush: the range is inside the file, so the flush's result is the answer. */

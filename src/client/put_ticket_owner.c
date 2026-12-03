@@ -675,6 +675,26 @@ static int own_ticket_state(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t s
     return 1;
 }
 
+/* Only an exact, durable rejection authorizes cleanup of the removed
+ * file's retained object. The retirement floor cannot identify its verdict. */
+int efs_client_put_rejected(const struct efs_unknown_report *r)
+{
+    struct efs_put_ticket ticket;
+    pthread_mutex_lock(&g_ledger.mu);
+    struct ledger_entry *e = ledger_find(r->put_sequence);
+    int exact = e && !e->putting && e->ticket.ino == r->ino &&
+        e->ticket.inode_gen == r->generation && e->ticket.ci == r->ci &&
+        e->ticket.object == r->object && e->ticket.delegation_grant == r->grant &&
+        e->ticket.id.session_epoch == r->session.session_epoch &&
+        !memcmp(e->ticket.id.client_uuid, r->session.client_uuid, EFS_OPID_UUID_LEN);
+    if (exact)
+        ticket = e->ticket;
+    pthread_mutex_unlock(&g_ledger.mu);
+    uint32_t state = 0;
+    return exact && efs_client_rpc_put_ticket(&ticket, 1, &state) == EFS_OK &&
+           state == EFS_PUT_TICKET_REJECTED;
+}
+
 /* A repeated definite publication refusal need not manufacture another
  * physical body. Require the exact still-owned ticket to remain ADMITTED
  * at fresh server authority; unknown status retains ownership as an error.

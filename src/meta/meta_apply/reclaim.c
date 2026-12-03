@@ -1,5 +1,6 @@
 /* meta_apply/reclaim.c: inode reclaim and orphan reclaim. */
 
+#include "efs/delegation.h"
 #include "apply_internal.h"
 #include "rows.h"
 #include "xattr.h"
@@ -11,7 +12,8 @@ int efs_meta_apply_reclaim(struct efs_kv *kv, efs_ino_t ino)
     uint8_t k_reap[EFS_KV_KEY_MAX], v_reap[EFS_META_REAP_VAL];
     uint8_t k_xa[EFS_KV_KEY_MAX];
     uint32_t ki = 0, kr = 0, kxa = 0;
-    struct efs_kv_item it[4];
+    struct efs_kv_item it[6];
+    struct efs_delegation_event_items event;
     uint8_t k_orphan[EFS_KV_KEY_MAX];
     int rc, held, xa = 0;
 
@@ -59,7 +61,9 @@ int efs_meta_apply_reclaim(struct efs_kv *kv, efs_ino_t ino)
         return rc;
     memcpy(k_orphan, k_reap, kr); k_orphan[2] = EFS_KV_KIND_ORPHAN;
     it[xa ? 3 : 2] = (struct efs_kv_item){EFS_KV_DEL, k_orphan, kr, NULL, 0};
-    return meta_write_batch(kv, it, xa ? 4 : 3);
+    uint32_t count = xa ? 4 : 3;
+    rc = efs_delegation_reclaim(kv, ino, row.generation, &event, it, &count);
+    return rc == EFS_OK ? meta_write_batch(kv, it, count) : rc;
 }
 
 /* Unlike a REAP marker, this index never authorizes fragment deletion.

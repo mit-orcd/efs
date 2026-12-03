@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define ROW_LEN 106u
-#define ROW_VERSION 2u
+#define ROW_VERSION 3u
 #define EVENT_LEN 39u
 
 static int same_mount(const struct efs_opid *a, const struct efs_opid *b)
@@ -56,7 +56,7 @@ static void event_key(efs_ino_t ino, uint64_t gen, const struct efs_opid *owner,
 static void pack(const struct efs_delegation *s, uint8_t *v)
 {
     v[0] = ROW_VERSION;
-    v[1] = (uint8_t)s->phase | (s->mirror_pending ? 128u : 0u) | (s->has_quota_attrs ? 64u : 0u);
+    v[1] = (uint8_t)s->phase | (s->reclaimed ? 32u : 0u) | (s->mirror_pending ? 128u : 0u) | (s->has_quota_attrs ? 64u : 0u);
     efs_store_be64(v + 2, s->revision);
     efs_store_be64(v + 10, s->grant);
     efs_store_be64(v + 18, s->published);
@@ -83,9 +83,10 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_OK;
     if (rc != EFS_OK)
         return rc;
-    if (n != sizeof(v) || v[0] != ROW_VERSION || (v[1] & 63u) > EFS_DELEG_PAUSED)
+    if (n != sizeof(v) || v[0] != ROW_VERSION || (v[1] & 31u) > EFS_DELEG_PAUSED)
         return EFS_ERR_PROTO;
-    s->phase = v[1] & 63u;
+    s->phase = v[1] & 31u;
+    s->reclaimed = !!(v[1] & 32u);
     s->has_quota_attrs = !!(v[1] & 64u);
     s->quota_size = efs_load_be64(v + 86);
     s->quota_mtime = efs_load_be64(v + 94);
@@ -97,7 +98,8 @@ int efs_delegation_get(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     s->error = (int32_t)efs_load_be32(v + 26);
     unpack_id(v + 30, &s->owner);
     unpack_id(v + 58, &s->barrier);
-    if ((s->has_quota_attrs && (s->error != EFS_ERR_QUOTA || s->quota_nsec >= 1000000000u ||
+    if ((s->reclaimed && (s->phase != EFS_DELEG_RECALL || s->barrier.seq)) ||
+        (s->has_quota_attrs && (s->error != EFS_ERR_QUOTA || s->quota_nsec >= 1000000000u ||
                                   (s->phase != EFS_DELEG_RECALL && s->phase != EFS_DELEG_PAUSING))) ||
         !s->revision || s->grant > s->revision ||
         ((s->phase == EFS_DELEG_PAUSING || s->phase == EFS_DELEG_PAUSED) != !!s->barrier.seq) ||
@@ -307,33 +309,57 @@ int efs_delegation_mirror_apply(struct efs_kv *kv, const uint8_t *cmd)
     return put(kv, ino, gen, &old, &s);
 }
 
+/* Both transitions keep the existing publication rights. The exact owner
+ * must drain and acknowledge a later rights change through the normal path. */
+static int append_event(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct efs_delegation *state,
+                        struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
+{
+    uint32_t len;
+    if (state->revision == UINT64_MAX)
+        return EFS_ERR_OVERFLOW;
+    int rc = row_key(ino, gen, storage->file, &len);
+    if (rc == EFS_OK)
+        rc = efs_txn_key_exclusive(kv, storage->file, len);
+    if (rc != EFS_OK)
+        return rc;
+    state->revision++;
+    pack(state, storage->value);
+    event_key(ino, gen, &state->owner, storage->event);
+    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->file, len, storage->value, ROW_LEN};
+    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->event, EVENT_LEN, storage->value, ROW_LEN};
+    return EFS_OK;
+}
+
 int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
-                         struct efs_delegation_offer *storage, struct efs_kv_item *items, uint32_t *n)
+                         struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
 {
     struct efs_delegation state;
     int rc = efs_delegation_get(kv, ino, gen, &state);
     if (rc != EFS_OK || state.phase != EFS_DELEG_SHARED)
         return rc;
-    if (state.revision == UINT64_MAX)
-        return EFS_ERR_OVERFLOW;
-    uint32_t len;
-    rc = row_key(ino, gen, storage->file, &len);
-    if (rc != EFS_OK)
-        return rc;
-    rc = efs_txn_key_exclusive(kv, storage->file, len);
-    if (rc != EFS_OK)
-        return rc;
-    /* A last-peer close can race a mirror acknowledgement. OFFER has
-     * the same shared publication right. Preserve the pending flag so the
-     * new revision must complete its mirror before its receiver can ACK. */
-    state.grant = ++state.revision;
+    /* Preserve a pending mirror; this offer still needs its receiver ACK. */
+    state.grant = state.revision + 1;
     state.phase = EFS_DELEG_OFFER;
     state.owner = *holder;
-    pack(&state, storage->value);
-    event_key(ino, gen, holder, storage->event);
-    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->file, len, storage->value, ROW_LEN};
-    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->event, EVENT_LEN, storage->value, ROW_LEN};
-    return EFS_OK;
+    return append_event(kv, ino, gen, &state, storage, items, n);
+}
+
+int efs_delegation_reclaim(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                           struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
+{
+    struct efs_delegation state;
+    int rc = efs_delegation_get(kv, ino, gen, &state);
+    if (rc != EFS_OK)
+        return rc;
+    if (state.barrier.seq || state.mirror_pending)
+        return EFS_ERR_BUSY;
+    if (state.reclaimed || (state.phase != EFS_DELEG_EXCLUSIVE && state.phase != EFS_DELEG_RECALL))
+        return EFS_OK;
+    /* Only the atomic physical deletion batch sets this witness. Its key
+     * names the exact generation and its event retains the exact holder. */
+    state.reclaimed = 1;
+    state.phase = EFS_DELEG_RECALL;
+    return append_event(kv, ino, gen, &state, storage, items, n);
 }
 
 static void shared(struct efs_delegation *s)
@@ -367,6 +393,9 @@ int efs_delegation_apply_attrs(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_ERR_BUSY;
     if (expected != old.revision)
         return EFS_ERR_STALE;
+    if (old.reclaimed && op != EFS_DELEG_SURRENDER && op != EFS_DELEG_RECOVER_OWNER &&
+        op != EFS_DELEG_FLUSH_FAILED && op != EFS_DELEG_PROGRESS)
+        return EFS_ERR_NOT_FOUND;
     if (expected == UINT64_MAX)
         return EFS_ERR_OVERFLOW;
     rc = efs_session_accept(kv, efs_kv_inode_shard(ino), id->client_uuid, id->session_epoch);

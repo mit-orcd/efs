@@ -341,6 +341,39 @@ int main(void){
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
  probe_rc=0;probe_state=EFS_PUT_TICKET_PUBLISHED;
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
+ /* Physical removal and closed-description checks live in the callback.
+  * Here the exact ledger ticket independently needs a positive rejection. */
+ struct efs_unknown_report removed={.ino=retained.ino,.generation=retained.inode_gen,
+     .grant=retained.delegation_grant,.session=retained.id,.object=retained.object,
+     .put_sequence=retained.id.seq,.ci=retained.ci};
+ unsigned unchanged_settles=settles;
+ probe_state=EFS_PUT_TICKET_REJECTED;
+ assert(efs_client_put_rejected(&removed));
+ for(unsigned field=0;field<8;field++){
+    struct efs_unknown_report changed=removed;
+    switch(field){
+    case 0: changed.ino++;break;
+    case 1: changed.generation++;break;
+    case 2: changed.grant++;break;
+    case 3: changed.session.session_epoch++;break;
+    case 4: changed.session.client_uuid[0]++;break;
+    case 5: changed.object++;break;
+    case 6: changed.put_sequence++;break;
+    case 7: changed.ci++;break;
+    }
+    unsigned before=probes;
+    assert(!efs_client_put_rejected(&changed)&&probes==before);
+ }
+ uint32_t other_verdicts[]={EFS_PUT_TICKET_ADMITTED,EFS_PUT_TICKET_PUBLISHED,EFS_PUT_TICKET_RETIRED,0};
+ for(unsigned i=0;i<sizeof(other_verdicts)/sizeof(*other_verdicts);i++){
+    probe_state=other_verdicts[i];
+    assert(!efs_client_put_rejected(&removed));
+ }
+ probe_state=EFS_PUT_TICKET_REJECTED;probe_rc=EFS_ERR_NOT_FOUND;
+ assert(!efs_client_put_rejected(&removed));
+ probe_rc=EFS_ERR_NET;assert(!efs_client_put_rejected(&removed));
+ assert(settles==unchanged_settles&&efs_client_put_outstanding()==1);
+ probe_rc=0;
  /* K225: what the classifier asks of a record the row no longer shows: stored or not, never an inference */
  probe_state=EFS_PUT_TICKET_PUBLISHED;probe_before=probes;
  assert(efs_client_put_published(4097,48,retained.object,retained.id.seq)==1&&probes==probe_before+1);

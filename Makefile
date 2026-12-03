@@ -1647,6 +1647,23 @@ test: test-apply-wait
 # 8-core host). Not part of `make test`, the fast unit suite; `make test-all`
 # runs both and is what the gates run.
 .PHONY: test-long test-all
+# Isolated K122 retained-close qualification. Each mounted history uses a fresh cluster.
+.PHONY: k122-retained-check
+k122-retained-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/test_put_ticket tests/test_session
+	./tests/test_put_ticket
+	./tests/test_session
+	python3 tests/test_w155_report_resolve.py
+	python3 tests/test_k171_progress.py
+	K122_RETAINED_CASE=unlink-before python3 tests/test_k122_retained.py
+	K122_RETAINED_CASE=unlink-after python3 tests/test_k122_retained.py
+	K122_RETAINED_CASE=late-live python3 tests/test_k122_retained.py
+	K122_RETAINED_CASE=late-dead python3 tests/test_k122_retained.py
+
+.PHONY: k122-retained-cleanup-check
+k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client
+	python3 tests/test_k122_retained_cleanup.py
+	K122_RETAINED_CASE=free python3 tests/test_k122_retained.py
+
 test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py

@@ -29,9 +29,18 @@ void efs_delegation_leave(struct efs_delegation_use *use)
     assert(!use->shared && active_delegation);
     active_delegation = 0;
 }
-static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size)
+void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie)
 {
-    (void)ino; (void)fi; (void)off; (void)size;
+    (void)fi; (void)cookie; assert(0 && "sole writer captured a shared error");
+}
+static int shared_write_publish(efs_ino_t ino,int bytes,uint64_t cookie,int *unknown)
+{
+    (void)ino; (void)bytes; (void)cookie; (void)unknown;
+    assert(0 && "sole writer published a shared write"); return EFS_ERR_IO;
+}
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
+{
+    (void)ino; (void)fi; (void)off; (void)size; (void)cookie;
     assert(0 && "sole writer entered shared refresh");
     return EFS_ERR_IO;
 }
@@ -331,6 +340,7 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 static struct efs_progress *rec_seen[2];static int phases;
 struct efs_wb_description {int unused;};static struct efs_wb_description wbd2;
 struct efs_file_handle {struct efs_wb_description *errors;};static struct efs_file_handle fh2={&wbd2};
+uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){(void)fi;return 0;}
 static struct efs_file_handle *efs_file_handle(const struct fuse_file_info *fi) {(void)fi;return &fh2;}
 static uint64_t efs_wb_description_cursor(struct efs_wb_description *d) {(void)d;return 0;}
 static void efs_wb_description_rearm(struct efs_wb_description *d,uint64_t c) {(void)d;(void)c;}

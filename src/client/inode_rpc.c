@@ -4527,6 +4527,9 @@ static int report_rc_transient(int rc)
            rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_NOT_FOUND;
 }
 
+__thread struct efs_unknown_report efs_last_unknown_report;
+__thread int efs_capture_shared_report;
+
 int efs_client_rpc_report_resolve(efs_export_id_t export_id,
                                   const struct efs_chunk_rec *recs, uint32_t count,
                                   const struct efs_ino_size_rec *irecs,
@@ -4683,8 +4686,18 @@ done:
             outcome, rc, first, from, queries, resends, last_none, last_asked,
             (unsigned long long)(rpc_prof_now_us() / 1000ull - start), stuck,
             strcmp(outcome, "unknown") ? "" : " -> EIO, outcome unknown after the bound");
-    if (!strcmp(outcome, "unknown"))
+    if (!strcmp(outcome, "unknown")) {
+        /* The optional last-close shortcut applies only to a single owned
+         * object, without append-settlement obligations or other files. */
+        if (sync && ino && count == 1 && recs[0].ino == ino &&
+            recs[0].file_generation && (recs[0].delegation_grant || (efs_capture_shared_report && !recs[0].delta_len)) &&
+            ino_count == 1 && irecs[0].ino == ino && !irecs[0].owed_end)
+            efs_last_unknown_report = (struct efs_unknown_report){
+                ino, recs[0].file_generation, recs[0].delegation_grant, session, *pubid,
+                recs[0].chunk_generation, recs[0].put_seq, recs[0].chunk_index, 0
+            };
         return EFS_ERR_IO;
+    }
     return rc;
 }
 
@@ -5121,10 +5134,11 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
     int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
     if (rc != EFS_OK)
         return rc;
-    if ((r.salt & 127) > EFS_DELEG_PAUSED ||
+    if ((r.salt & 63) > EFS_DELEG_PAUSED ||
+        ((r.salt & 64) && ((r.salt & 63) != EFS_DELEG_RECALL || (r.salt & (1u << 9)))) ||
         (r.salt >> 32) > INT32_MAX)
         return EFS_ERR_PROTO;
-    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 127, .has_quota_attrs=!!(r.salt & 128),
+    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 63, .reclaimed=!!(r.salt & 64), .has_quota_attrs=!!(r.salt & 128),
         .published=(r.salt >> 12) & UINT64_C(0xfffff),
         .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
         .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
