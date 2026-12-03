@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, Mount, MGMT, fuse_ok  # noqa: E402
+from k33_daemons import Cluster, Mount, MGMT, cached, fuse_ok  # noqa: E402
 
 REC = 4096
 LOW_S = 5.0  # well above a live owner's publication (about 1.2 s) and any instant refusal
@@ -54,7 +54,7 @@ def main():
         a, b = Mount(c, 1, 'A'), Mount(c, 1, 'B')
         a_uuid, a_epoch = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', a.text()).groups()
         reserve_uuid = uuid4().hex
-        reserved = os.open(b.path / 'reserved', os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+        reserved = cached(os.open(b.path / 'reserved', os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644))
         ino = os.fstat(reserved).st_ino
         for i in range(2):
             assert os.write(reserved, body('A', i)) == REC
@@ -64,7 +64,7 @@ def main():
                                env=dict(env, EFS_MGMT_SESSION=reserve_uuid), check=True,
                                capture_output=True, text=True, timeout=120)
             assert 'status=0 ' in q.stdout and f'size={end}' in q.stdout, q.stdout
-        fda = os.open(a.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        fda = cached(os.open(a.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644))
         dead_ino = os.fstat(fda).st_ino
         for i in range(2):
             os.write(fda, body('A', i))

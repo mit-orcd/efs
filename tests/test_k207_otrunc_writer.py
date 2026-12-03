@@ -77,7 +77,7 @@ try:
     for n, how in enumerate(ROUNDS):
         name = f'f{n}'
         first, second = payload(name + 'first', N4), payload(name + 'second', N4)
-        fd = os.open(w.path / name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        fd = k33_daemons.cached(os.open(w.path / name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644))
         assert os.pwrite(fd, first, FIRST) == N4
         before = delayed()
         fault.write_text('slow:2000 put\n')

@@ -55,6 +55,17 @@ def free_port(host=HOST, udp=False):
     raise AssertionError(f'no free port left in {LOW}..{HIGH}')
 
 
+def cached(fd):
+    """The fd again, once its mount holds cache rights on the file: it asks for them at the third use (K236)."""
+    r = os.open(f'/proc/self/fd/{fd}', os.O_RDONLY)
+    try:
+        for _ in range(3):
+            os.pread(r, 1, 0)
+    finally:
+        os.close(r)
+    return fd
+
+
 def free_ports(n):
     ports = set()
     while len(ports) < n:

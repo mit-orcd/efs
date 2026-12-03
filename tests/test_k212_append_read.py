@@ -198,6 +198,8 @@ def changes(name, A, old, c=None):
     fd = None
     try:
         fd = os.open(A.path / name, os.O_WRONLY)
+        if name == 'fold-exclusive':
+            k33_daemons.cached(fd)
         if name == 'span':  # beside the two spans of chunk 1: a third one
             os.pwrite(fd, data, BLK + 20 * PAGE)
             new = laid(old, data, BLK + 20 * PAGE)

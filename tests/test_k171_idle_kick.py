@@ -73,7 +73,7 @@ def main():
             fifo = work / (mode + '.release')
             os.mkfifo(fifo)
             release = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            fd = k.cached(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
             thread = None
             try:
                 data = os.urandom(MB)
