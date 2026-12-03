@@ -27,13 +27,16 @@ int efs_session_get(struct efs_kv *kv,const uint8_t uuid[EFS_OPID_UUID_LEN],stru
 {(void)kv;assert(uuid[0]==11);session_gets++;if(get_error)return get_error;*out=current;return EFS_OK;}
 int efs_session_bit_get(const uint8_t *bits,uint32_t shard){return !!(bits[shard/8]&(1u<<(shard%8)));}
 #include "efs/delegation.h"
-static int view_gets, sync_rc;
+static int view_gets, sync_rc, view_error[2];
 static struct efs_delegation initial, after;
 int efs_delegation_get(struct efs_kv *kv, efs_ino_t file, uint64_t gen, struct efs_delegation *state)
 {
     (void)kv;
     assert(file == 4200 && gen == 19 && view_gets < 2);
-    *state = view_gets++ ? after : initial;
+    int index = view_gets++;
+    if (view_error[index])
+        return view_error[index];
+    *state = index ? after : initial;
     return EFS_OK;
 }
 static int host_delegation_sync(struct efs_raft_host *h, uint8_t group, efs_ino_t file,
@@ -52,17 +55,24 @@ static void check_view(struct efs_raft_host *h, int expected, int fresh_proofs, 
     reads = view_gets = 0;
     assert(host_delegation_view(h, 2, 4200, 19, &hint, &state) == expected);
     assert(reads == fresh_proofs && view_gets == gets);
+    assert(hint == (fresh_proofs ? 7 : -1));
     if (expected == EFS_OK)
         assert(state.revision == (gets == 1 ? initial.revision : after.revision) && !state.mirror_pending);
 }
 static void check_mirror_reobservation(struct efs_raft_host *h)
 {
+    view_error[0] = EFS_ERR_IO;
+    check_view(h, EFS_ERR_IO, 0, 1);
+    view_error[0] = EFS_OK;
     initial.revision = after.revision = 10;
     check_view(h, EFS_OK, 0, 1);
     initial.mirror_pending = 1;
     check_view(h, EFS_OK, 0, 2);
     sync_rc = EFS_ERR_STALE;
     after.revision = 11;
+    view_error[1] = EFS_ERR_IO;
+    check_view(h, EFS_ERR_IO, 1, 2);
+    view_error[1] = EFS_OK;
     check_view(h, EFS_OK, 1, 2);
     after.mirror_pending = 1;
     check_view(h, EFS_ERR_BUSY, 1, 2);
