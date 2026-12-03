@@ -541,6 +541,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         if (rc != EFS_OK)
             break;
     }
+    efs_wait_operation_moved(w.seen_ms); /* a recall's progress is the caller's too */
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
     return !terminal && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
@@ -757,6 +758,14 @@ void efs_delegation_more_coming(struct fuse_file_info *fi)
     pthread_mutex_unlock(&mu);
 }
 
+/* The next wait starts where this one last saw progress. */
+static void wait_again(struct efs_wait *w)
+{
+    efs_wait_operation_stalled(w);
+    efs_wait_end(w, NULL);
+    efs_wait_begin(w);
+}
+
 int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
@@ -780,17 +789,26 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
             /* Refused or failed: the operation goes on write-through. */
             (void)reconcile(f, OPEN_CACHE, 0);
             pthread_mutex_lock(&mu);
-            if (!f->exclusive)
+            wait_again(&w);
+            if (!f->exclusive) {
                 rearm(f);
+                if (efs_wait_until(&w, NULL) <= efs_wait_now_ms())
+                    rc = EFS_ERR_NO_QUORUM; /* the budget went into the request: a read has no scope to pass it on */
+            }
         }
         /* A competing open can cancel an unacknowledged offer while the
          * receiver is paused. Re-read the replicated state on a missed edge. */
         while (rc == EFS_OK && f->blocked) {
             pthread_mutex_unlock(&mu);
+            wait_again(&w);
             rc = reconcile(f, 0, 0);
+            wait_again(&w);
             pthread_mutex_lock(&mu);
-            if (rc == EFS_OK && f->blocked)
+            if (rc == EFS_OK && f->blocked) {
                 rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+                if (rc == EFS_ERR_BUSY)
+                    rc = EFS_ERR_NO_QUORUM; /* EIO, as reconcile and a metadata wait */
+            }
         }
         efs_wait_end(&w, NULL);
         efs_wait_scope_leave(&scope);

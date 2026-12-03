@@ -3041,7 +3041,7 @@ static void file_put(struct efs_file_delegation *f)
 }
 ''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
                  delegation.index('int efs_delegation_detach(')] + r'''
-''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('int efs_delegation_enter('):
+''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('static void wait_again('):
                  delegation.index('static void stop_callbacks(')] + r'''
 static void *overlapping_admission(void *arg)
 {

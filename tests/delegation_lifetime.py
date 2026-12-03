@@ -35,6 +35,7 @@ def lifetime_source(root):
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 ''' + struct(client, 'efs_unknown_report') + struct(client, 'efs_delegation_view') + struct(d, 'efs_file_delegation') + struct(d, 'barrier_cleanup') + struct(d, 'pending_attr') + struct(attr, 'attr_call') + r'''
@@ -54,11 +55,32 @@ static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi)
 uint64_t efs_net_deadline_ms(void) { return 0; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 static void efs_client_rpc_set_deadline_ms(uint64_t t) { (void)t; assert(0); }
-static int reconcile_error;
+static int reconcile_error, stuck, reconciles;
+static uint64_t inherited_ms;
 enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2 };
 enum { OPEN_CACHE=2, CACHE_AFTER_USES=3 };
 static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 {
+    if (stuck) {
+        /* stuck 1: 120 ms of the request go by with no progress and it leaves admission closed; 2: progress at the end. */
+        struct efs_wait_scope scope;
+        struct efs_wait w;
+        efs_wait_scope_enter(&scope, 0);
+        efs_wait_begin(&w);
+        if (reconciles++)
+            inherited_ms = efs_wait_now_ms() - w.from_ms;
+        else {
+            assert(opening);
+            usleep(120000);
+            f->blocked = 1;
+            if (stuck == 2)
+                efs_wait_operation_moved(efs_wait_now_ms());
+        }
+        int again = reconciles > 1;
+        efs_wait_end(&w, NULL);
+        efs_wait_scope_leave(&scope);
+        return again ? EFS_ERR_NO_QUORUM : EFS_OK;
+    }
     assert(!opening);
     if (!closing) {
         assert(f->blocked && reconcile_error);
@@ -94,7 +116,7 @@ static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
 { (void)c; (void)until; assert(0); return EFS_ERR_IO; }
 static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
 ''' + ''.join(func(d, s) for s in [
-        'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(',
+        'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
         'int efs_delegation_detach(', 'int efs_delegation_enter(',
         'void efs_delegation_leave(', 'int efs_metadata_begin(', 'int efs_metadata_end(']) + r'''
 static void *release_after_reply(void *arg)
@@ -174,6 +196,15 @@ int main(void)
     assert(efs_delegation_enter(&fi,&a)==EFS_ERR_FENCED && !a.file);
     efs_delegation_leave(&a);
     assert(fi.handle->delegation->references==1 && !fi.handle->delegation->admitted);
+    /* The wait after a request starts where the request last saw progress (D64): one budget, not one each. */
+    for (stuck=1;stuck<=2;++stuck) {
+        fi.handle->delegation->blocked=reconciles=0;
+        fi.handle->delegation->lost=0;
+        fi.handle->delegation->uses=CACHE_AFTER_USES-1;
+        assert(efs_delegation_enter(&fi,&a)==EFS_ERR_NO_QUORUM && !a.file && reconciles==2);
+        assert(stuck==1 ? inherited_ms>=120 : inherited_ms<100);
+    }
+    stuck=0;
     release_after_reply(&fi);
     assert(efs_delegation_enter(NULL,&a)==EFS_OK && !a.file);
     efs_delegation_leave(&a);
