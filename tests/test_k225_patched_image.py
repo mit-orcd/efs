@@ -80,21 +80,112 @@ def replays(m, mark):
 def plain(name, a, b):
     steps, refused = PLAIN[name]
     fds, image, got, mark = {}, bytearray(), [], len(a.text())
+    phases = {}
+    ino = None
     for who, byte, off, n, sync in steps:
+        if name == 'peer':
+            observer = (a, b)[who]
+            start_log = len(observer.text())
         if who not in fds:
             fds[who] = os.open((a, b)[who].path / name, os.O_RDWR | os.O_CREAT, 0o644)
+            if name == 'peer' and ino is None:
+                ino = os.fstat(fds[who]).st_ino
         assert os.pwrite(fds[who], byte.encode() * n, off) == n, (name, byte)
         put(image, byte, off, n)
         if sync:
             got.append(call(os.fsync, fds[who]))
             if who:
                 got.append(call(os.close, fds.pop(who)))
+        if name == 'peer':
+            phases[byte] = observer.text()[start_log:]
     got += [call(os.close, fd) for fd in fds.values()]
     assert set(got) == {'OK'}, (name, 'errors', got)
     n = replays(a, mark)
     check(name, (a, b), [image], f', {n} replayed REPORT round(s)')
     # without a refusal the span shapes show nothing
-    assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
+    if name == 'peer' and not n:
+        shared_peer_history(ino, phases, a.text()[mark:])
+    else:
+        assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
+
+
+def shared_peer_history(ino, phases, owner_log):
+    # Match the actual FileID through A's initial body, B's shared publication
+    # and the C object that supplied D's base. Each phase is bounded by the
+    # original caller's syscalls, so a later fsync cannot supply C's REPORT.
+    initial = re.search(rf'dcache ino={ino} ci=0 put-record obj=([0-9a-f]+)', phases['A'])
+    assert initial, 'initial A object missing'
+    original = initial[1]
+    row = rf'dcache ino={ino} ci=0 '
+    report = rf'report ino={ino} ci=0 only={ino} sync=1 rc=0\n'
+    shared = rf'delegation observe ino={ino} rev=(\d+) phase=0 owner=0 open=1'
+    peer = re.search(shared, phases['B'])
+    assert peer, ('B did not observe shared admission', ino)
+    assert re.search(row + rf'put-record obj=\w+ .*?bg={original} .*?r=\[0,4096\)', phases['B'])
+    assert re.search(report, phases['B']), 'B did not publish its span'
+    whole = re.search(row + r'put-record obj=([0-9a-f]+) .*?r=[ \t]*$', phases['C'], re.M)
+    assert whole and re.search(report, phases['C'][whole.end():]), 'C was not published before D'
+    obj = whole[1]
+    # A can learn the shared revision during B's close or at C admission.
+    before_put = owner_log[:owner_log.index(whole[0])]
+    assert re.search(rf'delegation observe ino={ino} rev={peer[1]} phase=0 owner=0', before_put)
+    patch = re.search(row + rf'snap-copy .*?bg={obj} .*?r=\[8192,12288\)', phases['D'])
+    assert patch and re.search(report, phases['D'][patch.end():]), 'D did not publish from C'
+    print(f'K225 peer shared revision {peer[1]} inode {ino}: D used published C object {obj}')
+
+
+def peer_replay(a, b, hold):
+    """Same four writes and syncs as plain('peer'); hold C until D patches it."""
+    name = 'peer-forced'
+    image = bytearray()
+    fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+    held = peerfd = None
+    released = False
+    try:
+        ino = os.fstat(fd).st_ino
+        assert os.pwrite(fd, b'A' * CS, 0) == CS
+        put(image, 'A', 0, CS)
+        os.fsync(fd)
+        peerfd = os.open(b.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+        assert os.pwrite(peerfd, b'B' * SMALL, 0) == SMALL
+        put(image, 'B', 0, SMALL)
+        os.fsync(peerfd)
+        mark = len(a.text())
+        closing, peerfd = peerfd, None
+        os.close(closing)
+        a.wait_log(rf'(?s)\A.{{{mark}}}.*delegation observe ino={ino} .*?phase=2 owner=1', timeout=5)
+        held = arm(hold, name+'-whole')
+        assert os.pwrite(fd, b'C' * CS, 0) == CS
+        put(image, 'C', 0, CS)
+        reached(a, held)
+        assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
+        put(image, 'D', AT, SMALL)
+        (work/'refuse').write_text(f'{ino} 0 once\n')
+        release(held)
+        released = True
+        os.fsync(fd)
+        assert not (work/'refuse').exists(), 'the target record did not consume the refusal'
+        assert any(f'host-fault: report record ino={ino} ci=0 refused' in c.log(i) for i in (1,2,3))
+        assert replays(a, mark), 'the patched image did not replay'
+    finally:
+        primary = sys.exc_info()[1]
+        failures = []
+        if held and not released:
+            try:
+                release(held)
+            except OSError as exc:
+                failures.append(exc)
+        for owned in (held[1] if held else None, peerfd, fd):
+            if owned is not None:
+                try:
+                    os.close(owned)
+                except OSError as exc:
+                    failures.append(exc)
+        if failures:
+            print(f'peer-forced cleanup errors: {failures}', file=sys.stderr)
+            if primary is None:
+                raise failures[0]
+    check(name, (a,b), [image], 'forced stale after patching the held whole PUT')
 
 
 def arm(hold, tag, phase='detached', ci=0):
@@ -380,11 +471,20 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
-    b = Mount(c, 2, 'mntb')
+    b = Mount(c, 2, 'mntb', env=dict(env, EFS_DCACHE_TRACE='1'))
     if set(CASES) & set(PLAIN):
-        a = Mount(c, 1, 'mnt')
+        a = Mount(c, 1, 'mnt', env=dict(env, EFS_DCACHE_TRACE='1'))
         for name in [x for x in CASES if x in PLAIN]:
             plain(name, a, b)
+            if name == 'peer':
+                normal = k33_daemons.FUSE
+                try:
+                    k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+                    forced = Mount(c, 1, 'peer-forced-mount', env=dict(
+                        env, EFS_DCACHE_TRACE='1', EFS_FAULT_U1_HOLD=str(work / 'peer-hold')))
+                finally:
+                    k33_daemons.FUSE = normal
+                peer_replay(forced, b, work / 'peer-hold')
     if set(CASES) & (set(HELD) | {NATURAL}):
         hold = work / 'hold'
         normal = k33_daemons.FUSE
