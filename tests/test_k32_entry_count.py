@@ -128,6 +128,15 @@ static unsigned fin_other;
 static unsigned staged[8192], resolved_parts;
 static struct efs_txid cur;
 static const struct efs_txid *wave_ids;
+static struct efs_kv *wave_kv;
+static struct efs_txn_parts wave_parts[2];
+static int wave_finishes[2];
+static int wave_index(const uint8_t *id)
+{
+    if (!memcmp(id,wave_ids[0].bytes,16)) return 0;
+    assert(!memcmp(id,wave_ids[1].bytes,16));
+    return 1;
+}
 static int cur_have;
 static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
 {
@@ -161,6 +170,11 @@ static int classify(const uint8_t *c, uint32_t n, uint64_t idx)
     if (c[0] == EFS_MD_CMD_RESOLVE) { resolved_parts++; return EFS_OK; }
     if (c[0] == EFS_MD_CMD_DECIDE) {
         cur_have = 0; /* the next PREPAREs are a new transaction */
+        if (wave_kv) {
+            int i=wave_index(c+1);
+            assert(c[21]==EFS_TXN_ABORT);
+            return efs_txn_decide_parts(wave_kv,rd32be(c+17),wave_ids+i,&wave_parts[i],c[21]);
+        }
         if (c[21] == EFS_TXN_ABORT)
             return abort_verdict;
         int once = commit_verdict;
@@ -226,6 +240,12 @@ static int g_victim_moved;
 static void host_fin_add(struct efs_raft_host *h, const struct efs_txid *t, const struct efs_txn_parts *p,
                          uint32_t coord, int retire_only)
 { (void)h; (void)t; (void)p;
+  if (wave_kv) {
+      int i=wave_index(t->bytes), decision=EFS_TXN_UNDECIDED;
+      assert(efs_txn_decision_get(wave_kv,coord,t,&decision)==EFS_OK);
+      assert(retire_only==(decision==EFS_TXN_ABORT ? 1 : 0));
+      assert(++wave_finishes[i]==1);
+  }
   if (retire_only == 1) ent[efs_raft_shard_group(coord)][RETIRE]++;
   else fin_other++; }
 #define HOST_FIN_ABORT 2
@@ -297,23 +317,41 @@ static void refused_wave(void)
     for (int i=0; i<2; ++i) {
         sets[i].u=unit(i ? ino2 : ino, 3200 + 8*i, 8);
         sets[i].nunits=1;
-        struct efs_txn_parts parts;
-        assert(host_pub_unit_txn(sets[i].u,1,&session,&pubid,&ids[i],&parts)==EFS_OK);
     }
-    assert(memcmp(ids[0].bytes,ids[1].bytes,16));
     wave_ids=ids;
-    for (int scenario=0; scenario<3; ++scenario) {
+    for (int scenario=0; scenario<5; ++scenario) {
         reset();
-        wrong_grant_ci=3200;
-        int g=efs_raft_shard_group(efs_kv_lane_shard(ino,wrong_grant_ci%EFS_META_LANES));
-        if (scenario==1) forward_group=g;
+        ++pubid.seq;
+        for (int i=0; i<2; ++i)
+            assert(host_pub_unit_txn(sets[i].u,1,&session,&pubid,&ids[i],&wave_parts[i])==EFS_OK);
+        assert(memcmp(ids[0].bytes,ids[1].bytes,16));
+        int previous=scenario>=3 ? scenario-3 : -1;
+        int denied=previous==0 ? 1 : 0;
+        wrong_grant_ci=sets[denied].u->ci0;
+        if (scenario==1 || scenario==4)
+            forward_group=efs_raft_shard_group(efs_kv_lane_shard(sets[denied].u->ino,wrong_grant_ci%EFS_META_LANES));
         if (scenario==2) abort_verdict=EFS_ERR_PROTO;
+        if (previous>=0) {
+            wave_kv=host.kv;
+            memset(wave_finishes,0,sizeof(wave_finishes));
+            assert(efs_txn_decide_parts(wave_kv,efs_kv_inode_shard(sets[previous].u->ino),
+                   &ids[previous],&wave_parts[previous],EFS_TXN_COMMIT)==EFS_OK);
+        }
         uint32_t lost=0;
         int fast=0, prepared=0, hint=-1;
         assert(host_pub_wave(&host,sets,2,&session,&pubid,&fast,&prepared,&hint,&lost)==EFS_ERR_DELEGATION);
         assert(!fast && prepared && !lost && decide_abort==2);
         assert(cmds[0][DECIDE]+cmds[2][DECIDE]==2);
-        assert(scenario==2 ? (fin_other==2 && !resolved_parts) : (fin_other==0 && resolved_parts>0));
+        if (previous>=0) {
+            for (int i=0; i<2; ++i) {
+                int decision=EFS_TXN_UNDECIDED;
+                assert(wave_finishes[i]==1 && efs_txn_decision_get(wave_kv,
+                       efs_kv_inode_shard(sets[i].u->ino),&ids[i],&decision)==EFS_OK);
+                assert(decision==(i==previous ? EFS_TXN_COMMIT : EFS_TXN_ABORT));
+            }
+            wave_kv=NULL;
+        } else
+            assert(scenario==2 ? (fin_other==2 && !resolved_parts) : (fin_other==0 && resolved_parts>0));
     }
     wave_ids=NULL;
     for (int i=0; i<2; ++i) free(sets[i].u);
