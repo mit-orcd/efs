@@ -73,6 +73,8 @@ static struct efs_open_ref *g_open_hash[OPEN_REF_BUCKETS];
  * publication pass visits only those, never the whole table. Linked when a
  * burst starts, unlinked lazily when it reads empty or with the row. */
 static struct efs_open_ref *g_append_head, *g_append_tail;
+/* Earliest future idle deadline seen by this worker's current scan. */
+static _Thread_local uint64_t g_append_due_ms;
 
 static void append_list_unlink(struct efs_open_ref *r)
 {
@@ -1154,6 +1156,7 @@ static void *efs_open_retry_worker(void *unused)
          * append_publish_idle of this pass only */
         lookup_pin_expire();
         d2=stats_now_ms();
+        g_append_due_ms = 0;
         append_publish_idle();
         d3=stats_now_ms();
         uint64_t pass_ms=d3-pass0;
@@ -1162,7 +1165,15 @@ static void *efs_open_retry_worker(void *unused)
         if (d1-pass0>g_duty_max_ms[0]) g_duty_max_ms[0]=d1-pass0;
         if (d2-d1>g_duty_max_ms[1]) g_duty_max_ms[1]=d2-d1;
         if (d3-d2>g_duty_max_ms[2]) g_duty_max_ms[2]=d3-d2;
-        usleep(100000);
+        /* Do not sleep past an observed idle deadline. A later write moves
+         * the deadline and the next scan rechecks the actual idle age. */
+        uint64_t delay_ms = 100;
+        if (g_append_due_ms && g_append_due_ms <= d3)
+            delay_ms = 0;
+        else if (g_append_due_ms && g_append_due_ms - d3 < delay_ms)
+            delay_ms = g_append_due_ms - d3;
+        if (delay_ms)
+            usleep(delay_ms * 1000);
     }
     return NULL;
 }
@@ -1389,8 +1400,14 @@ int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino)
             append_list_unlink(r);
             continue;
         }
-        if (r->append_pub || !append_row_idle(r, now))
+        if (r->append_pub || r->append_inflight)
             continue;
+        if (!append_row_idle(r, now)) {
+            uint64_t due = r->append_last_ms + 1000;
+            if (!g_append_due_ms || due < g_append_due_ms)
+                g_append_due_ms = due;
+            continue;
+        }
         r->apass = pass;
         *ino = r->ino;
         append_list_unlink(r);
