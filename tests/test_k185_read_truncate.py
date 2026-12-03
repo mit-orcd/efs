@@ -250,23 +250,27 @@ def race(A, B):
         t.start()
     end, turn = time.monotonic() + int(os.environ.get('EFS_K185_RACE_S') or 20), 0
     names = list(spec)
-    while time.monotonic() < end:
-        name = names[turn % len(names)]
-        turn += 1
-        (_, s1, shape), (old, new) = spec[name], versions[name]
-        write(A.path / (name + '.tmp'), old)
-        os.rename(A.path / (name + '.tmp'), A.path / name)
-        current[0] = name
-        time.sleep(rng.uniform(0.005, 0.03))  # let reads land on the old version: spreads the race, judges nothing
-        w = os.open(A.path / name, os.O_WRONLY)
-        os.ftruncate(w, s1 if shape == 'shrink' else 0)
-        if shape == 'rewrite':
-            os.pwrite(w, new, 0)
-        os.close(w)
-        time.sleep(rng.uniform(0.005, 0.03))
-    stop.set()
-    for t in threads:
-        t.join()
+    try:
+        while time.monotonic() < end:
+            name = names[turn % len(names)]
+            turn += 1
+            (_, s1, shape), (old, new) = spec[name], versions[name]
+            write(A.path / (name + '.tmp'), old)
+            os.rename(A.path / (name + '.tmp'), A.path / name)
+            current[0] = name
+            time.sleep(rng.uniform(0.005, 0.03))  # let reads land on the old version: spreads the race, judges nothing
+            w = os.open(A.path / name, os.O_WRONLY)
+            try:
+                os.ftruncate(w, s1 if shape == 'shrink' else 0)
+                if shape == 'rewrite':
+                    os.pwrite(w, new, 0)
+            finally:
+                os.close(w)
+            time.sleep(rng.uniform(0.005, 0.03))
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
     print(f'race: truncates={turn} reads={reads[0]} old={reads[1]} new={reads[2]} bad={len(failures)}', flush=True)
     assert not failures, '\n'.join(failures[:10])
     assert turn >= len(spec) and reads[1] and reads[2], 'the race never saw both versions'
