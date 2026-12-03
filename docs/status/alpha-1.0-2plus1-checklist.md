@@ -363,8 +363,9 @@ Historical October 22 legend (retained):
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFY | yes | [K237](k/K237.md) |
 | K238 | A stream that extends a file is 17 to 28% slower since wave 252: publishing a file's new records as one set costs two more commit round trips a flush | server and client, publication of a file's records past its size as one atomic set (speed; no errno, no wrong byte) | OPEN | no | [K238](k/K238.md) |
 | K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | OPEN | no | [K239](k/K239.md) |
+| K240 | A REPORT sent without a publication id kills the member that serves it, and the client's retry kills the next: one request takes down every member | server, input a client controls: the metadata REPORT in its wire form without a publication id (crash of every member; nothing stored is damaged) | OPEN | yes | [K240](k/K240.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 115 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (239 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 115 VERIFY / 6 CLOSED / 6 DECIDED / 13 OPEN (240 rows).
 <!-- K-REGISTER:END -->
 
 
