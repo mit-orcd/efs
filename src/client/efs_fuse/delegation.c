@@ -22,6 +22,7 @@ struct efs_file_delegation {
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
+    unsigned uses; /* data operations before the one request for cache rights */
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -383,6 +384,11 @@ static int uncached_view(const struct efs_delegation_view *v)
  * retain an unresolved FLUSH and leave a later real recall to drain it. */
 enum { CLOSE_DESCRIPTION = 2 };
 
+/* An open takes no cache rights of its own: a file written or read once gains
+ * nothing from them and each grant costs seven commits. The third data
+ * operation asks, with opening = OPEN_CACHE. */
+enum { OPEN_CACHE = 2, CACHE_AFTER_USES = 3 };
+
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
                    int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen, struct open_drain_wait *deferred)
 {
@@ -453,7 +459,10 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     if (uncached_view(&v) || (closing && !v.owner)) {
         set_mode(f, 0, 0, 0);
-        if (!opening)
+        /* This mount's open row was applied before the view was read, and
+         * GRANT_ACK rechecks the rows at its apply: no other mount can become
+         * exclusive past this open, and write-through is already allowed. */
+        if (opening != OPEN_CACHE)
             return EFS_OK;
         /* An election can interrupt ACCESS or its following read. Both
          * outcomes require another authoritative view under this open's
@@ -478,7 +487,7 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     set_mode(f, 0, v.owner, v.owner);
     if (v.error)
         return v.error;
-    *waiting = opening;
+    *waiting = !!opening;
     if (opening && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_EXCLUSIVE))
         return recall_apply(f, id, EFS_DELEG_ACCESS, v.revision, w);
     return EFS_OK;
@@ -728,6 +737,12 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     struct efs_file_delegation *f = h->delegation;
     pthread_mutex_lock(&mu);
     int rc = EFS_OK;
+    if (!f->exclusive && !f->blocked && f->uses < CACHE_AFTER_USES && ++f->uses == CACHE_AFTER_USES) {
+        pthread_mutex_unlock(&mu);
+        /* Refused or failed: the operation goes on write-through. */
+        (void)reconcile(f, OPEN_CACHE, 0);
+        pthread_mutex_lock(&mu);
+    }
     /* A competing open can cancel an unacknowledged offer while the
      * receiver is paused. Re-read the replicated state on a missed edge. */
     if (f->blocked) {

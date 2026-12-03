@@ -3230,7 +3230,11 @@ int main(void)
     for (scenario = 0; scenario < 5; ++scenario) {
         now = 100000;
         views = applies = after_access = 0;
-        int rc = reconcile(&f, 1, 0);
+        if (scenario < 3 && scenario != 1) { /* a plain open of a shared file sends no command */
+            assert(reconcile(&f, 1, 0) == EFS_OK && !applies && now == 100000 && !f.exclusive);
+            views = 0;
+        }
+        int rc = reconcile(&f, OPEN_CACHE, 0);
         if (scenario < 2) {
             assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS);
             assert(applies > 1 && views >= applies && !f.exclusive);
@@ -3281,7 +3285,7 @@ int main(void)
     /* A successful command and a terminal flush error both restore the caller. */
     scenario = 3;
     applies = after_access = 0;
-    assert(reconcile(&f, 1, 0) == EFS_OK && applies == 1 && rpc_until == inherited);
+    assert(reconcile(&f, OPEN_CACHE, 0) == EFS_OK && applies == 1 && rpc_until == inherited);
     scenario = 8;
     commands = flushes = 0;
     assert(reconcile(&f, 0, 0) == EFS_ERR_BUSY && flushes == 1 && !commands);
