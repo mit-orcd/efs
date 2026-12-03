@@ -71,6 +71,57 @@ def node_fixture_children(binary):
             raise AssertionError(f'node fixture left live children: {leaked}')
 
 
+def check_command_wait():
+    """Real-child exit/reaping, expiry and unsupported-kernel controls."""
+    def child(code):
+        return subprocess.Popen([sys.executable, '-c', code])
+    with child('import time; time.sleep(.02); raise SystemExit(17)') as proc:
+        assert Q.wait_command(proc, 2) == 17
+        assert Q.wait_command(proc, 0) == 17  # already reaped
+    with child('import time; time.sleep(20)') as proc:
+        try:
+            for timeout in (0, .02):
+                try:
+                    Q.wait_command(proc, timeout)
+                except subprocess.TimeoutExpired:
+                    assert proc.poll() is None
+                else:
+                    raise AssertionError('a live child escaped its deadline')
+        finally:
+            proc.kill()
+            assert Q.wait_command(proc, None) < 0
+    # Both an old Python and a kernel without pidfd support retain the wait.
+    import errno
+    with patch.object(Q.os, 'pidfd_open', side_effect=OSError(errno.ENOSYS, 'unsupported'),
+                      create=True), child('raise SystemExit(19)') as proc:
+        assert Q.wait_command(proc, 2) == 19
+    with patch.object(Q, 'os', object()):
+        with child('raise SystemExit(21)') as proc:
+            assert Q.wait_command(proc, 2) == 21
+    # A failed pidfd setup must not restart the original timeout.
+    from unittest.mock import Mock
+    proc = Mock(args=['controlled-child'], pid=123, returncode=None)
+    proc.poll.return_value = None
+    proc.wait.return_value = 0
+    with patch.object(Q.os, 'pidfd_open', side_effect=OSError(errno.ENOSYS, 'unsupported'),
+                      create=True), patch.object(Q.time, 'monotonic', side_effect=[10, 10.75]):
+        assert Q.wait_command(proc, 1) == 0
+    proc.wait.assert_called_once_with(timeout=.25)
+    if sys.platform == 'linux' and hasattr(os, 'pidfd_open'):
+        try:
+            probe = os.pidfd_open(os.getpid())
+        except OSError:
+            pass  # The fallback above still ran on restricted Linux hosts.
+        else:
+            os.close(probe)
+            with child('import time; time.sleep(.02); raise SystemExit(23)') as proc:
+                with patch.object(Q.time, 'sleep', side_effect=AssertionError('polling sleep')):
+                    assert Q.wait_command(proc, 2) == 23
+
+
+check_command_wait()
+
+
 # Pure helpers.
 assert 'edelete --force --delete' in Q.delete_command('/tmp/private tree')
 assert "'/tmp/private tree'" in Q.delete_command('/tmp/private tree')

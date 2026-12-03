@@ -80,7 +80,7 @@ Exit 0 is PASS, 77 NOTRUN, anything else FAIL. A plugin may also write
 only lower a verdict, never turn a failing exit into a PASS.
 """
 import argparse, datetime, hashlib, json, os, random, re, shlex, signal, socket
-import subprocess, sys, time
+import selectors, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -243,6 +243,43 @@ def inside_git(path):
     return None
 
 
+def wait_command(proc, timeout):
+    """Wait for our child without Python's timed-wait polling on Linux."""
+    if timeout is None:
+        return proc.wait()
+    end = time.monotonic() + timeout
+    rc = proc.poll()
+    if rc is not None:
+        return rc
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired(proc.args, timeout)
+    pidfd = None
+    try:
+        if hasattr(os, 'pidfd_open'):
+            pidfd = os.pidfd_open(proc.pid)
+            with selectors.DefaultSelector() as ready:
+                ready.register(pidfd, selectors.EVENT_READ)
+                while True:
+                    remaining = end - time.monotonic()
+                    if remaining <= 0:
+                        rc = proc.poll()
+                        if rc is not None:
+                            return rc
+                        raise subprocess.TimeoutExpired(proc.args, timeout)
+                    if ready.select(remaining):
+                        # Readiness means this exact child has exited. Reap it
+                        # with the ordinary blocking wait, without a poll sleep.
+                        return proc.wait()
+    except OSError:
+        # Unsupported kernel/sandbox or descriptor exhaustion: retain the
+        # existing bounded wait, including time already spent opening the fd.
+        pass
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
+    return proc.wait(timeout=max(0, end - time.monotonic()))
+
+
 class Runner:
     """Runs commands on hosts with a deadline; local ones in their own
     process group (killed on expiry), remote ones under timeout(1) via ssh."""
@@ -272,7 +309,7 @@ class Runner:
                                  start_new_session=True)
             timed_out = False
             try:
-                rc = p.wait(timeout=backstop)
+                rc = wait_command(p, backstop)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 10)):
@@ -281,7 +318,7 @@ class Runner:
                     except ProcessLookupError:
                         pass
                     try:
-                        p.wait(timeout=grace)
+                        wait_command(p, grace)
                         break
                     except subprocess.TimeoutExpired:
                         continue
