@@ -2078,6 +2078,16 @@ static void test_delegation(void)
           "receiver confirms fresh grant");
     CHECK(!efs_delegation_publish_group(kv, idle_group, idle, 1, &b, s.grant) &&
           !efs_delegation_publish_group(peer, idle_group ^ 2u, idle, 1, &b, s.grant), "both groups admit new B grant");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s), "new exclusive revision");
+    current = s.revision;
+    CHECK(!delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_BEGIN, current, 1) &&
+          !delegation_step(kv, peer, idle, 1, &a, EFS_DELEG_BARRIER_CANCEL, current + 1, 0) &&
+          !delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_SURRENDER, current + 2, 0),
+          "closing holder can finish its issued recall");
+    CHECK(!efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_OFFER, "closing receiver sees offer");
+    CHECK(!delegation_step(kv, peer, idle, 1, &b, EFS_DELEG_SURRENDER, s.revision, 0) &&
+          !efs_delegation_get(kv, idle, 1, &s) && s.phase == EFS_DELEG_SHARED &&
+          !s.grant && !s.owner.session_epoch, "surrender of an unaccepted offer ends without a new offer");
     efs_kv_mem_free(peer);
     efs_kv_mem_free(kv);
 }
