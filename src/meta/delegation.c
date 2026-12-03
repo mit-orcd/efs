@@ -503,22 +503,11 @@ int efs_delegation_apply_attrs(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     case EFS_DELEG_BARRIER_END:
         if (!same_mount(&s.barrier, id) || s.barrier.seq != id->seq)
             return EFS_ERR_STALE;
-        if (s.phase == EFS_DELEG_PAUSED && !s.grant) {
-            /* Shared opens may have arrived or closed during this ownerless
-             * barrier. Only offer after its end, using current membership.
-             * ACK still requires quiescence, flushed work and clear pins. */
-            rc = efs_lease_sole(kv, ino, gen, NULL, &s.owner);
-            if (rc != EFS_OK)
-                return rc;
-        }
         memset(&s.barrier, 0, sizeof(s.barrier));
         if (s.phase == EFS_DELEG_PAUSING)
             s.phase = EFS_DELEG_RECALL; /* cancellation still drains the issued recall */
-        else if (s.owner.session_epoch) {
-            s.phase = EFS_DELEG_OFFER;
-            s.grant = expected + 1;
-        } else
-            shared(&s);
+        else
+            shared(&s); /* no reoffer: a mount that goes on using the file asks (OPEN_CACHE) */
         break;
     case EFS_DELEG_RECOVER_OWNER:
     case EFS_DELEG_RECOVER_BARRIER: {

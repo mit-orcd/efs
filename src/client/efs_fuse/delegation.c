@@ -22,7 +22,7 @@ struct efs_file_delegation {
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
-    unsigned uses; /* data operations before the one request for cache rights */
+    unsigned uses, lost; /* data operations since the last open or loss; losses, each doubles the next wait */
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -180,6 +180,12 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, 
     pthread_mutex_lock(&mu);
     if (!exclusive || blocked || !retain)
         f->flush_cookie = 0;
+    if (!exclusive && !retain && f->retain) {
+        /* A peer needed the file: ask again only after twice as much use. */
+        f->uses = 0;
+        if (f->lost < 10)
+            f->lost++;
+    }
     if (!exclusive && !retain)
         f->grant = 0;
     f->exclusive = exclusive;
@@ -737,7 +743,8 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     struct efs_file_delegation *f = h->delegation;
     pthread_mutex_lock(&mu);
     int rc = EFS_OK;
-    if (!f->exclusive && !f->blocked && f->uses < CACHE_AFTER_USES && ++f->uses == CACHE_AFTER_USES) {
+    if (!f->exclusive && !f->blocked && f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
+        ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost) {
         pthread_mutex_unlock(&mu);
         /* Refused or failed: the operation goes on write-through. */
         (void)reconcile(f, OPEN_CACHE, 0);
