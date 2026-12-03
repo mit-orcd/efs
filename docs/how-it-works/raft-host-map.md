@@ -194,7 +194,7 @@ State: `host_group.arc[]` (apply-result ring, seqlock slots written by `host_app
 
 Entry points: none public. In file: `host_propose`, `host_propose_wait`, `host_wait_verdict`, `host_wait_settled`, `host_wait_refs` (called by the writing handlers), `host_bg_propose` (GC and background passes).
 
-Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_bad` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_refs` `host_wait_refs_each`
+Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_bad` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_ref_groups` `host_wait_refs` `host_wait_refs_each`
 
 Logs: `raft-host` lines from `host_tag_refused`, `host_admit`
 

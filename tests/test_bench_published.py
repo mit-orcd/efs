@@ -90,6 +90,12 @@ finally:
             record = c.dir/f'n{i}/log/efsd.exit'
             assert 'outcome=orderly' in record.read_text(), record.read_text()
     finally:
-        c.stop_all()
+        original_error = sys.exc_info()[1]
+        try:
+            c.stop_all()
+        except Exception as cleanup_error:
+            if original_error is None:
+                raise
+            print(f'W170 cleanup also failed: {cleanup_error!r}', file=sys.stderr, flush=True)
     for log in c.dir.glob('*.log'):
         print(f'==== {log.name} ====\n{log.read_text(errors="replace")}', flush=True)
