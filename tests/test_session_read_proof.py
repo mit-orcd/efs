@@ -53,7 +53,12 @@ static void check_view(struct efs_raft_host *h, int expected, int fresh_proofs, 
     struct efs_delegation state;
     int hint = -1;
     reads = view_gets = 0;
-    assert(host_delegation_view(h, 2, 4200, 19, &hint, &state) == expected);
+    int actual = host_delegation_view(h, 2, 4200, 19, &hint, &state);
+    if (actual != expected)
+        fprintf(stderr, "query rc=%d expected=%d sync=%d revision=%llu next=%llu\n",
+                actual, expected, sync_rc, (unsigned long long)initial.revision,
+                (unsigned long long)after.revision);
+    assert(actual == expected);
     assert(reads == fresh_proofs && view_gets == gets);
     assert(hint == (fresh_proofs ? 7 : -1));
     if (expected == EFS_OK)
@@ -70,10 +75,10 @@ static void check_mirror_reobservation(struct efs_raft_host *h)
     check_view(h, EFS_OK, 0, 2);
     sync_rc = EFS_ERR_STALE;
     after.revision = 11;
+    check_view(h, EFS_OK, 1, 2);
     view_error[1] = EFS_ERR_IO;
     check_view(h, EFS_ERR_IO, 1, 2);
     view_error[1] = EFS_OK;
-    check_view(h, EFS_OK, 1, 2);
     after.mirror_pending = 1;
     check_view(h, EFS_ERR_BUSY, 1, 2);
     after.mirror_pending = 0;
