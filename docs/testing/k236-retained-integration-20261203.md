@@ -10,6 +10,33 @@ into devel. Focused Linux qualification passed on the docs checkpoint
 `c0908a940bebdcfb0d322c889f95e6b630615359`. Complete native and sanitizer suites
 remain pending; the focused results do not qualify the whole change.
 
+The complete frozen `aa0f4e243` run (checks134) is now active on node9901.
+Its prebuild and command-list audit accepted 1042 logical native entries: the
+previous 1041 plus K240, with no other list changes. An early original failure
+in `tests/live/expiry_lifecycle.py` declared protocol 19 to the protocol 23
+product and received the expected unsupported-protocol refusal. That original
+run remains unchanged; no complete suite result is claimed here.
+
+Separate fixture follow-up `f85d8adb88a1ae4091650c61ce5c545411e5cff5`, tree
+`31ed671c20b5bcf9015ecdf73e74a3a65cf94ae8`, updates positive raw HELLOs and
+expected replies to 23. The protocol-zero decoder refusal and all workload,
+fault, byte and timing assertions are unchanged. No production source, header
+or Makefile changes. The existing declaration scanner also recognizes the
+qualification mock's symbolic helper version only with its preceding header
+check and matching real helper constant. On macOS, these commands pass:
+
+```sh
+python3 tests/test_live_protocol_version.py
+python3 tests/test_declaration_gate_handler.py
+git diff --check
+```
+
+The scanner reports 33 sites. Isolated checks of a missing header guard, stale
+mock declaration, stale mock reply and stale helper constant each fail as
+intended; all changed Python files parse. Linux raw-socket execution and final
+complete-source qualification remain pending. The frozen aa0 failures are not
+reclassified by this source-only fixture correction.
+
 ## Scope and identities
 
 The change combines the reviewed retained-close and shared-write error witnesses
