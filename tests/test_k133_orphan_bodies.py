@@ -17,16 +17,16 @@ Checks (counts of fragment files under each member's data/, no timing):
   run, and its peak stays under PEAK_BOUND (the gate: on devel it grows without
   bound, about 3,000 to 4,300 files after 60 s and still rising);
 - with the mounts still up the collector drains it: after
-  `Abandoned uploads: pending=0` (a live count from the ledger) at most
+  the abandoned and superseded queues and each reclaim journal drain, at most
   IDLE_BOUND files per member remain and the chunk reads back as one of the
   written patterns on the second mount; every replica of both groups holds the
   same KV (K136 detector).
 Skipped (NOTRUN) without FUSE.
 """
-import os, re, shutil, sys, tempfile, threading, time
+import os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, Mount, assert_replicas_identical, fuse_ok, mgmt  # noqa: E402
+from k33_daemons import Cluster, Mount, assert_replicas_identical, fuse_ok, MGMT, NO_COPY  # noqa: E402
 
 if not fuse_ok():
     print('K133 orphan bodies: NOTRUN (FUSE unavailable)')
@@ -45,10 +45,59 @@ def files(n):
     return sum(len(fs) for _r, _d, fs in os.walk(c.dir / f'n{n}' / 'data'))
 
 
-def pending():
-    rc, out = mgmt(c.env, 'status', c.ep(1))
-    m = re.search(r'Abandoned uploads: pending=(\d+) ', out)
-    return int(m.group(1)) if m else None
+def collect_status(node, command, deadline):
+    left = deadline - time.monotonic()
+    assert left > 0, 'original idle deadline expired'
+    reply = subprocess.run([str(MGMT), command, c.ep(node)], env=c.env, **NO_COPY,
+                           capture_output=True, text=True, timeout=min(60, left))
+    assert reply.returncode == 0, (node, command, reply.stdout, reply.stderr)
+    return reply.stdout
+
+
+def pending(deadline):
+    total = 0
+    placements = []
+    for node in (1, 2, 3):
+        output = collect_status(node, 'status', deadline)
+        counts = re.search(r'Abandoned uploads: pending=(\d+) \(group 0: (\d+), group 2: (\d+)\);', output)
+        assert counts, ('missing abandoned-upload counters', node, output)
+        current, group0, group2 = map(int, counts.groups())
+        assert current == group0 + group2, (node, counts.groups())
+        total = max(total, current)
+        leaders = {}
+        for member, detail in re.findall(r'^  node (\d+): leads (.*)$', output, re.M):
+            for group in re.findall(r'group ([02]) \(term \d+\)', detail):
+                assert group not in leaders, (node, group, output)
+                leaders[group] = int(member)
+        placements.append(leaders)
+    leaders = placements[0]
+    confirmed = set(leaders) == {'0', '2'} and all(view == leaders for view in placements)
+    return total, leaders if confirmed else {}
+
+
+def superseded_drained(deadline, leaders):
+    # In this three-member placement every node hosts both groups, but the
+    # collection-pass sample flag is set only on their current leaders.
+    sampled = set()
+    drained = True
+    for node in (1, 2, 3):
+        output = collect_status(node, 'gc-status', deadline)
+        rows = re.findall(r'^group=(\d+) sampled=([01]) pending_estimate=(\d+) reap_seen=\d+ orphan_seen=\d+ capped=([01]) ', output, re.M)
+        assert len(rows) == 2 and {row[0] for row in rows} == {'0', '2'}, (node, output)
+        sampled.update(g for g, flag, _, _ in rows if flag == '1' and leaders.get(g) == node)
+        journal = re.search(r'^reclaim_state=(\S+) reclaim_accepted=(\d+) reclaim_deleted=(\d+) ', output, re.M)
+        pending_bytes = re.search(r'\breclaim_pending_bytes=(\d+) ', output)
+        assert journal and pending_bytes and journal[1] == 'ok', (node, output)
+        errors = {}
+        for field in ('delete_errors', 'mismatches', 'sweep_errors', 'reap_errors', 'ack_errors', 'scan_errors', 'missing_exports'):
+            value = re.search(rf'\b{field}=(\d+)\b', output)
+            assert value, (node, field, output)
+            errors[field] = int(value[1])
+        assert not any(errors.values()), (node, errors, output)
+        if any(int(n) or int(cap) for _, _, n, cap in rows) or int(journal[2]) != int(journal[3]) or int(pending_bytes[1]):
+            drained = False
+        print('K133 collector', node, rows, 'journal', journal.groups(), pending_bytes[1], errors, flush=True)
+    return drained and sampled == {'0', '2'}
 
 
 try:
@@ -90,14 +139,20 @@ try:
     print(f'K133 writers done: rewrites={done}, fragment files per member at the end={at_end}', flush=True)
     print(f'K133 peak fragment files per member while writing: {peak} after {sum(done)} rewrites', flush=True)
     assert max(peak) <= PEAK_BOUND, f'stores grow while the mounts stay open: peak {peak} > {PEAK_BOUND} after {sum(done)} rewrites'
-    # The ledger is the authority: the live count reaches zero once collection caught up.
+    # Await both ways that rewriting a chunk retires a stored body.
     last = None
+    drained = False
+    deadline = time.monotonic() + 120
     for _ in range(120):
-        last = pending()
-        if last == 0:
+        if time.monotonic() >= deadline:
             break
-        time.sleep(1)
+        last, leaders = pending(deadline)
+        drained = last == 0 and superseded_drained(deadline, leaders)
+        if drained or time.monotonic() >= deadline:
+            break
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
     assert last == 0, f'Abandoned uploads pending={last} (the live ledger count) after the idle'
+    assert drained, 'superseded GC and reclaim did not drain within the original idle window'
     idle = [files(n) for n in (1, 2, 3)]
     print(f'K133 idle: pending=0, fragment files per member={idle}', flush=True)
     assert max(idle) <= IDLE_BOUND, f'orphan bodies remain with the ledger empty: {idle} > {IDLE_BOUND}'
