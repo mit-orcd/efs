@@ -3068,9 +3068,81 @@ int main(void)
 '''
 
 
+# Run the actual barrier cleanup against a concurrent compare loss. A new
+# request at the same FileID never becomes this request's cancellation target.
+BARRIER_END = r'''
+#include "delegation_wait.h"
+#include "efs/metadata.h"
+#include <assert.h>
+#include <string.h>
+''' + structure(client, 'efs_delegation_view') + '\n' + structure(delegation, 'barrier_cleanup') + r'''
+static const struct efs_opid id = {.client_uuid={11}, .session_epoch=8, .seq=13};
+static uint64_t now, deadline, revision;
+static int reads, sends, mode;
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+static void efs_client_rpc_set_deadline_ms(uint64_t t) { deadline=t; }
+uint64_t efs_net_deadline_ms(void) { return deadline; }
+uint64_t efs_wait_now_ms(void) { return now; }
+int efs_wait_sleep(pthread_cond_t *c, pthread_mutex_t *m, uint64_t u)
+{ (void)c; (void)m; (void)u; assert(0); return 0; }
+static void check(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller)
+{
+    assert(ino==4097 && gen==3 && !memcmp(caller,&id,sizeof(id)));
+}
+static int efs_client_delegation_view(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller,
+                                      struct efs_delegation_view *v)
+{
+    check(ino,gen,caller);
+    reads++;
+    *v=(struct efs_delegation_view){.revision=revision,.barrier=!(mode==1 && reads>1)};
+    return EFS_OK;
+}
+static int efs_client_delegation_apply(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller,
+                                       unsigned op,uint64_t expected,uint64_t detail)
+{
+    check(ino,gen,caller);
+    assert(op==EFS_DELEG_BARRIER_CANCEL && !detail && expected==revision);
+    sends++;
+    assert(mode==3 || (deadline && now<deadline));
+    ++revision;
+    if (mode==4)
+        return EFS_ERR_FENCED;
+    if (mode==2)
+        now+=1000;
+    return mode==0 && sends==2 ? EFS_OK : EFS_ERR_STALE;
+}
+''' + delegation[delegation.index('static int cancel_barrier('):
+                 delegation.index('static void cleanup_add(')] + r'''
+int main(void)
+{
+    for (mode=0;mode<=4;++mode) {
+        struct barrier_cleanup c={.ino=4097,.generation=3,.id=id,.sent_revision=17,.issued=1};
+        now=100000;
+        deadline=mode==2 ? now+2000 : 0;
+        const uint64_t prior=deadline;
+        revision=18;
+        sends=reads=0;
+        int rc=cancel_barrier(&c,mode==3 ? 0 : now+EFS_WAIT_B_MS);
+        if (mode==0)
+            assert(rc==EFS_OK && sends==2 && reads==2);
+        if (mode==1)
+            assert(rc==EFS_OK && sends==1 && reads==2);
+        if (mode==2)
+            assert(rc==EFS_ERR_NO_QUORUM && now==prior && sends==2);
+        if (mode==3)
+            assert(rc==EFS_ERR_STALE && sends==1 && reads==1);
+        if (mode==4)
+            assert(rc==EFS_ERR_FENCED && sends==1 && reads==1);
+        assert(deadline==prior);
+    }
+    return 0;
+}
+'''
+
 with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     d = Path(d)
     if not sys.argv[1:]:
+        passed(run(build(d, 'barrier-end', BARRIER_END, ['-DEFS_WAIT_HOOKS'])), 'metadata barrier release')
         passed(run(build(d, 'shared-access', ACCESS, ['-DEFS_WAIT_HOOKS'])), 'shared ACCESS budget')
     exe = build(d, 'stepped', STEPPED, ['-DEFS_WAIT_HOOKS'])
     r = run(exe, sys.argv[1:])

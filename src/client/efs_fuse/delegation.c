@@ -58,21 +58,37 @@ struct barrier_cleanup {
     struct barrier_cleanup *next;
     struct efs_opid id;
     efs_ino_t ino;
-    uint64_t generation, sent_revision;
+    uint64_t generation, sent_revision, until;
     int issued;
 };
 static struct barrier_cleanup *cleanups, **cleanup_tail = &cleanups;
 
-static int cancel_barrier(const struct barrier_cleanup *c)
+/* A foreground end keeps the budget that admitted this operation. If
+ * a close or a recall acknowledgement wins the revision compare, read
+ * again with the same barrier id. The collector does one step per turn. */
+static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
 {
-    struct efs_delegation_view v;
-    int rc = efs_client_delegation_view(c->ino, c->generation, &c->id, &v);
-    if (rc != EFS_OK)
-        return rc;
-    if (!v.barrier && v.revision != c->sent_revision)
-        return EFS_OK;
-    return efs_client_delegation_apply(c->ino, c->generation, &c->id,
-        EFS_DELEG_BARRIER_CANCEL, v.revision, 0);
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    if (until && previous && previous < until)
+        until = previous;
+    if (until)
+        efs_client_rpc_set_deadline_ms(until);
+    int rc;
+    do {
+        if (until && efs_wait_now_ms() >= until) {
+            rc = EFS_ERR_NO_QUORUM;
+            break;
+        }
+        struct efs_delegation_view v;
+        rc = efs_client_delegation_view(c->ino, c->generation, &c->id, &v);
+        if (rc != EFS_OK || (!v.barrier && v.revision != c->sent_revision))
+            break;
+        rc = efs_client_delegation_apply(c->ino, c->generation, &c->id,
+                                         EFS_DELEG_BARRIER_CANCEL, v.revision, 0);
+    } while (until && rc == EFS_ERR_STALE);
+    if (until)
+        efs_client_rpc_set_deadline_ms(previous);
+    return rc;
 }
 
 static void cleanup_add(struct barrier_cleanup *c)
@@ -522,7 +538,7 @@ static void *callbacks(void *ignored)
         if (done)
             break;
         if (c) {
-            int rc = cancel_barrier(c);
+            int rc = cancel_barrier(c, 0);
             if (rc == EFS_OK) {
                 if (efs_dcache_trace_on())
                     fprintf(stderr, "delegation cancel complete ino=%llu gen=%llu seq=%llu\n",
@@ -722,7 +738,7 @@ int efs_delegation_surrender_all(void)
     int result = EFS_OK;
     while (c) {
         struct barrier_cleanup *next = c->next;
-        int rc = cancel_barrier(c);
+        int rc = cancel_barrier(c, 0);
         if (rc != EFS_OK && result == EFS_OK)
             result = rc;
         efs_buf_metadata_free(c, sizeof(*c));
@@ -872,6 +888,7 @@ static void run_attr_step(struct pending_attr *p, int stop)
     p->moved = w.seen_ms;
     efs_client_rpc_set_deadline_ms(previous);
     uint64_t rewalk_until = efs_wait_until(&w, NULL);
+    p->barrier.cleanup->until = rewalk_until;
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
     if (rc == METADATA_WAIT || rc == METADATA_RECHECK) {
@@ -1265,7 +1282,12 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         pthread_mutex_unlock(&mu);
     }
     while (rc == EFS_OK) {
-        rc = metadata_step(b, reading, &seen, &w, &last);
+        uint64_t previous = recall_deadline(&w);
+        if (efs_wait_now_ms() >= efs_client_rpc_deadline_ms())
+            rc = EFS_ERR_NO_QUORUM;
+        else
+            rc = metadata_step(b, reading, &seen, &w, &last);
+        efs_client_rpc_set_deadline_ms(previous);
         if (rc == METADATA_RECHECK) {
             rc = EFS_OK;
             continue;
@@ -1283,6 +1305,8 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
         pthread_mutex_unlock(&mu);
     }
+    if (b->cleanup)
+        b->cleanup->until = efs_wait_until(&w, NULL);
     if (f)
         file_put(f);
     efs_wait_end(&w, NULL);
@@ -1315,7 +1339,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
         return uncached_view(&v) && v.revision == b->shared_revision ?
             EFS_OK : EFS_ERR_STALE;
     }
-    int rc = c->issued ? cancel_barrier(c) : EFS_OK;
+    int rc = c->issued ? cancel_barrier(c, c->until) : EFS_OK;
     if (rc == EFS_OK)
         efs_buf_metadata_free(c, sizeof(*c));
     else
