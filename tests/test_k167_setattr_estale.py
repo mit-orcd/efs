@@ -67,11 +67,24 @@ int efs_metadata_end(struct efs_metadata_barrier *b) {
     assert(holding && b->id.seq==1 && !efs_client_metadata_seq);holding=0;return end_error;
 }
 static int efs_rc_to_errno(int rc) { assert(rc==EFS_OK || rc==EFS_ERR_IO);return rc ? -EIO : 0; }
-static int r_chmod, r_chown, r_trunc, r_utimens;
+static int r_chmod, r_chown, r_trunc, r_utimens, compound_step;
 int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
-int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) { (void)i; (void)u; (void)g; return r_chown; }
+int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) {
+    if (compound_step) {
+        assert(compound_step==1 && holding && efs_client_metadata_seq && i==7 && u==73 && g==81);
+        ++compound_step;
+    }
+    return r_chown;
+}
 int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { (void)i; (void)n; (void)f; return r_trunc; }
-int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) { (void)i; (void)tv; return r_utimens; }
+int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) {
+    if (compound_step) {
+        assert(compound_step==2 && holding && efs_client_metadata_seq && i==7);
+        assert(tv[0].tv_sec==123 && tv[0].tv_nsec==456 && tv[1].tv_nsec==UTIME_NOW);
+        ++compound_step;
+    }
+    return r_utimens;
+}
 '''
 MAIN = r'''
 static int go(int set, int c, int o, int t, int u, int handle)
@@ -99,6 +112,17 @@ int main(void)
     assert(go(FUSE_SET_ATTR_SIZE, 0, 0, -ENOENT, 0, 0) == -ENOENT);   /* truncate maps its own, in namespace.c */
     int n=reply_reads;
     assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==0 && reply_reads==n+1);
+    end_error=EFS_ERR_IO;
+    n=reply_reads;
+    assert(go(FUSE_SET_ATTR_MODE,-EPERM,0,0,0,0)==-EPERM && !holding && reply_reads==n);
+    end_error=0;
+    struct stat attrs={0}, reply={0};
+    attrs.st_uid=73;attrs.st_gid=81;attrs.st_atim=(struct timespec){123,456};
+    compound_step=1;
+    assert(efs_fuse_setattr_ino(7,&attrs,FUSE_SET_ATTR_UID|FUSE_SET_ATTR_GID|
+                               FUSE_SET_ATTR_ATIME|FUSE_SET_ATTR_MTIME_NOW,NULL,&reply)==0);
+    assert(compound_step==3 && !holding && reply_reads==n+1 && reply.st_size==7);
+    compound_step=0;
     wrong_gen=1;end_error=EFS_ERR_IO;
     assert(go(FUSE_SET_ATTR_MTIME,0,0,0,0,0)==-ESTALE && !holding);
     wrong_gen=0;wrong_file=1;
