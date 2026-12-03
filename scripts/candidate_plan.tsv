@@ -196,3 +196,4 @@ K204	b	G	test_k204_pin_finish,test_k204_own_marks,test_k204_getattr_eio,test_k20
 K230	b	G	test_k190_wave,test_k190_unmount_hold	-	-	tcp	3	30
 K237	b	G	test_k237_again_wait,test_k171_held_unit_deadline	-	-	tcp	3	30
 K190	b	G	test_k190_cut,test_k190_dead_set,test_k190_wave	-	-	tcp	3	30
+K240	b	G	test_k240_report_no_id	-	-	tcp	3	30
