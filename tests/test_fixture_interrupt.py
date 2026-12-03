@@ -83,7 +83,9 @@ def stop_order():
     c = object.__new__(k.Cluster)
     c.procs = {1: Member(1, hangs=True), 2: Member(2), 3: Member(3, code=0)}  # 3 has already exited
     c.held, c.notes, c._wd_stop, c._cleanup_mounts = [], [], threading.Event(), lambda: None
-    c.stop_all()
+    with tempfile.TemporaryDirectory() as d:
+        c.dir, c.ports, c.mount_logs = Path(d), dict.fromkeys(c.procs), []
+        c.stop_all()
     return seen, c.procs
 
 term = signal.SIGTERM
