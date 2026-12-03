@@ -559,8 +559,12 @@ int main(int argc, char **argv)
         free(u0); free(u1); free(u2);
     }
     printf("A checks: chunk once per set, one pin/DECIDE/RETIRE, STALE splits to units, BUSY stops, set breaks, ids by records and claims PASS\n");
-    k211();
+    /* The K211 reclamation case advances the store's transaction floor
+     * beyond this run's mint time. Exercise live decisions before it. */
+    struct efs_report_pubid saved = pubid;
     refused_wave();
+    pubid = saved;
+    k211();
     efs_kv_mem_free(host.kv);
     return 0;
 }

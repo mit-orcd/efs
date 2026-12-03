@@ -155,7 +155,7 @@ static __attribute__((unused)) uint64_t efs_wait_until(struct efs_wait *w,const 
 static uint64_t live_records,replay_takes=50;
 static int lands,renewed;
 static uint64_t report_snap_live(const struct dirty_snap *d){(void)d;return live_records;}
-static void report_applied(struct efs_wait *a){assert(a==scope_wait);renewed++;}
+static void report_applied(struct efs_wait *a,efs_ino_t ino){assert(a==scope_wait&&ino==7);renewed++;}
 /* K188: a replay that finds a record applied keeps what was claimed. */
 static int owed;
 static __attribute__((unused)) void report_owed_keep(efs_ino_t ino){assert(ino==7);owed=1;}

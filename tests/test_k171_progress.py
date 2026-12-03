@@ -3039,7 +3039,8 @@ int main(void)
 
     /* The caller's earlier ceiling applies even when the recall advances. */
     now = 100000;
-    inherited = rpc_until = 125000;
+    inherited = 125000;
+    efs_client_rpc_set_deadline_ms(inherited);
     assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM);
     assert(now == inherited && rpc_until == inherited);
 
