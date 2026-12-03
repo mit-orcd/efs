@@ -134,7 +134,18 @@ static void fuse_reply_attr(fuse_req_t r,struct stat *s,double timeout) { (void)
 static void fuse_reply_entry(fuse_req_t r,struct fuse_entry_param *e) { (void)r;(void)e; }
 static int fuse_reply_open(fuse_req_t r,struct fuse_file_info *fi) { (void)r;(void)fi; return 0; }
 static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi) { (void)ino;(void)fi; return 0; }
-''' + "\n".join(function(name) for name in ["fuse_stat_errno"] + callbacks) + r'''
+/* This fixture's local OPEN completes immediately. Run its real reply
+ * path after the mutation bracket has closed. Deferred replies have
+ * separate coverage in test_fuse_open_reply.py and the mounted cases. */
+struct open_call { fuse_req_t req; };
+static void efs_open_call_begin(struct open_call *call) { assert(call->req == t_req); }
+static int efs_open_call_parked(struct open_call *call, fuse_ino_t ino, const char *name,
+                                struct fuse_file_info *fi, const struct efs_inode *created) {
+    (void)call;
+    assert(ino == current.ino && fi && !name && !created && !t_req);
+    return 0;
+}
+''' + "\n".join(function(name) for name in ["fuse_stat_errno", "ll_finish_open"] + callbacks) + r'''
 static void seed(void) {
     t_lookup_memo_serial=lookup_memo_start();
     lookup_memo_put(&current);
