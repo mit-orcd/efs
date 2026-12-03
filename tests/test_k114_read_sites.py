@@ -45,7 +45,7 @@ if case=='report':
  def callers(pat):
   return sorted({re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)[-1] for m in re.finditer(pat,body)})
  got=callers(r'(?<!int )\brpc_mkfs_exchange\(')
- assert got==sorted(['rpc_put_ticket','session_command_reply','efs_client_rpc_degraded_mark']),('helper callers',got)
+ assert got==sorted(['rpc_put_ticket','session_command_reply','efs_client_rpc_degraded_mark','delegation_query']),('helper callers',got)
  got=callers(r'(?<!int )\bsession_command_reply\(')
  assert got==sorted(['session_owner_view','efs_client_rpc_identity_revoked','efs_client_rpc_lease_edge','publication_session_command']),('session_command_reply callers',got)
  got=callers(r'(?<!int )\bpublication_session_command\(')
@@ -125,6 +125,133 @@ int main(void){
  sys.exit(0)
 
 DUAL=case in('report','mkdir','bounded')
+if case == 'query':
+ # Execute the real delegation query and exchange bodies. The watcher NEXT
+ # must move off a stopped member without changing its exact cursor/opid.
+ # These additional controls retain every original snapshot-query case below.
+ exchange = cut(r, 'static int rpc_mkfs_exchange(', '\n}\n') + '\n}\n'
+ raw_revoke = cut(r, 'static int session_revoke_submit(', '\n}\n') + '\n}\n'
+ query = cut(r, 'static int delegation_query(', '\n}\n') + '\n}\n'
+ build2(r'''
+#include "client_internal.h"
+#include "efs/raft.h"
+#include "efs/meta_cmd.h"
+#include "efs/session_revoke.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+struct efs_client g_client;
+static struct efs_conn connections[4];
+static int scenario, sends, receives, hooks, drops, releases, pauses, past, last_node;
+static int targeted, picked[16], npicked;
+static uint8_t first[1 + EFS_MD_DELEGATION_QUERY_LEN];
+static uint32_t expected_shard;
+static char order[64];
+static unsigned order_n;
+static void event(char c) { assert(order_n < sizeof(order)-1); order[order_n++]=c; }
+int efs_client_rpc_past_deadline(void) { return past; }
+static int rpc_writer_retry_pause(unsigned attempt)
+{
+    assert(attempt < 8); pauses++;
+    return scenario == 10 ? EFS_ERR_BUSY : EFS_OK;
+}
+static struct efs_conn *raft_voter_conn_skip(uint32_t sh, efs_node_id_t *n, efs_node_id_t skip)
+{
+    assert(sh == expected_shard);
+    if (scenario == 11) return NULL;
+    *n = skip ? (scenario == 12 ? 3 : 2) : 1;
+    picked[npicked++] = *n;
+    return &connections[*n];
+}
+struct efs_conn *efs_client_conn_get(efs_node_id_t n)
+{
+    assert(n == 2); targeted++;
+    return scenario == 12 ? NULL : &connections[n];
+}
+static void rpc_retry_peer(uint32_t sh, efs_node_id_t n, efs_node_id_t *target,
+                            efs_node_id_t *skip, int failed)
+{
+    assert(sh == expected_shard && n && n <= 3);
+    assert(failed == 0 || failed == 1);
+    *target=0; *skip=n;
+}
+int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *body, uint32_t len)
+{
+    assert(type == EFS_MSG_RAFT_MKFS && len == sizeof(first));
+    assert(((const uint8_t *)body)[0] == efs_raft_shard_group(expected_shard));
+    last_node = (int)(c - connections);
+    assert(last_node >= 1 && last_node <= 3);
+    if (!sends) memcpy(first,body,len);
+    else assert(!memcmp(first,body,len));
+    sends++; event('s');
+    return scenario == 1 && sends == 1 ? -1 : 0;
+}
+void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c)
+{
+    assert(n == (efs_node_id_t)last_node && c == &connections[n]);
+    assert(order_n && order[order_n-1] == 's'); hooks++; event('h');
+}
+int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **body, uint32_t *len)
+{
+    assert(c == &connections[last_node]);
+    assert(order_n && order[order_n-1] == 'h'); receives++; event('r');
+    if (scenario == 3 || scenario == 10 || ((scenario == 0 || scenario == 5) && sends == 1)) {
+        if (scenario == 5) past=1;
+        return -1;
+    }
+    struct efs_msg_raft_mkfs_reply rep = {.rc=EFS_OK, .leader_hint=-1, .index=91, .term=23, .salt=17};
+    if ((scenario == 6 || scenario == 12) && sends == 1) {
+        rep.rc=EFS_ERR_NOT_PRIMARY; rep.leader_hint=1;
+    }
+    if (scenario == 7 || scenario == 14) {
+        rep.rc=EFS_ERR_NOT_PRIMARY; rep.leader_hint=scenario == 7 ? EFS_MAX_NODES : -2;
+    }
+    if (scenario == 8) rep.rc=EFS_ERR_BUSY;
+    *body=malloc(sizeof(rep)); assert(*body); memcpy(*body,&rep,sizeof(rep));
+    *len=sizeof(rep)-(scenario == 2); *type=scenario == 13 ? 0 : EFS_MSG_RAFT_MKFS_REPLY;
+    return 0;
+}
+void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c)
+{ assert(c == &connections[n]); drops++; }
+void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c)
+{ assert(c == &connections[n]); releases++; }
+''' + exchange + raw_revoke + query + r'''
+int main(void)
+{
+    const uint8_t tags[] = {EFS_MD_REQ_DELEGATION, EFS_MD_REQ_DELEGATION_NEXT, EFS_MD_REQ_DELEGATION_ATTRS};
+    struct efs_opid id={.session_epoch=7,.seq=19}; memset(id.client_uuid,0xa5,sizeof(id.client_uuid));
+    for (unsigned t=0;t<sizeof(tags);t++) for (scenario=0;scenario<15;scenario++) {
+        sends=receives=hooks=drops=releases=pauses=targeted=npicked=order_n=0;
+        past=scenario == 4;
+        expected_shard=t == 1 ? 2 : 1;
+        struct efs_msg_raft_mkfs_reply rep;
+        int rc=delegation_query(expected_shard,scenario == 9 ? EFS_MD_CMD_SESSION : tags[t],4097,3,&id,&rep);
+        if (scenario == 9) { assert(rc == EFS_ERR_INVAL && !sends); continue; }
+        if (scenario == 4) { assert(rc == EFS_ERR_BUSY && !sends); continue; }
+        if (scenario == 11) { assert(rc == EFS_ERR_NET && !sends); continue; }
+        assert(first[1] == tags[t] && !memcmp(first+2,id.client_uuid,16));
+        assert(first[21] == 7 && first[29] == 19 && first[36] == 0x10 && first[37] == 1 && first[45] == 3);
+        assert(hooks == receives && sends == hooks+(scenario == 1));
+        assert(drops+releases == sends);
+        if (scenario == 3) assert(rc == EFS_ERR_NET && sends == 8 && drops == 8 && pauses == 8);
+        else if (scenario == 5) assert(rc == EFS_ERR_BUSY && sends == 1 && drops == 1);
+        else if (scenario == 10) assert(rc == EFS_ERR_NET && sends == 1 && drops == 1);
+        else if (scenario == 2 || scenario == 7 || scenario == 13 || scenario == 14)
+            assert(rc == EFS_ERR_PROTO && sends == 1 && releases == 1);
+        else if (scenario == 8) assert(rc == EFS_ERR_BUSY && sends == 1 && !pauses);
+        else {
+            assert(rc == EFS_OK && sends == 2 && rep.index == 91 && rep.term == 23 && rep.salt == 17);
+            if (scenario == 6) assert(targeted == 1 && releases == 2);
+            else if (scenario == 12) assert(targeted == 1 && last_node == 3 && pauses == 2);
+            else assert(npicked == 2 && picked[0] == 1 && picked[1] == 2 && drops == 1);
+        }
+    }
+    puts("delegation queries: three exact reads, silent/send retry, hints, errors, deadline and raw-mutation refusal PASS");
+    return 0;
+}
+''')
+
 def build(code):
  with tempfile.TemporaryDirectory(prefix='efs-k114-read-sites-') as d:
   p=Path(d)/'t.c';p.write_text(code)
