@@ -730,6 +730,10 @@ try:
     # refuses the tags, follower redirects) passes every check; a daemon
     # that serves undeclared requests and applies any tag fails them.
     import socket as _s, struct as _st, threading as _th
+    wire_version = re.search(r'^#define EFS_PROTOCOL_VERSION (\d+)u\b',
+                             (root / 'include/efs/protocol.h').read_text(), re.M)
+    assert wire_version and H.PROTOCOL == int(wire_version[1]), \
+        'wire helper must name the tested product protocol'
 
     def fake_daemon(leader, lax=False):
         srv = _s.socket()
@@ -749,8 +753,8 @@ try:
                     if t == 0:
                         c.sendall(_st.pack('>IB', 1, 1))
                     elif t == 165:
-                        good = body[:4] == b'EFSP' and _st.unpack('<I', body[4:8])[0] == 19
-                        c.sendall(_st.pack('>IB', 9, 166) + _st.pack('<iI', 0 if good else -7, 19))
+                        good = body[:4] == b'EFSP' and _st.unpack('<I', body[4:8])[0] == H.PROTOCOL
+                        c.sendall(_st.pack('>IB', 9, 166) + _st.pack('<iI', 0 if good else -7, H.PROTOCOL))
                         if not good:
                             return
                         ok = True
