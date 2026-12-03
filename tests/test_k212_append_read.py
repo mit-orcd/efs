@@ -19,7 +19,7 @@ size: Z's flush must not bring the old size back). Z reads both; after fsync() e
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
-import hashlib, os, re, shutil, signal, sys, tempfile
+import hashlib, os, re, shutil, signal, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons  # noqa: E402
@@ -58,6 +58,10 @@ def spanned(c, A, name, chunks, spans):
     for n in range(spans):
         for ci in range(chunks):
             at, data = ci * BLK + (4 * n + 2) * PAGE, content(f'{name} {ci} {n}', PAGE)
+            # Put the overlap on the second of the original two writes so
+            # that shared write-through actually replaces the middle base.
+            if name == 'fold' and ci == 1 and n == 0:
+                at = BLK + 20 * PAGE
             assert os.pwrite(fd, data, at) == PAGE, f'SETUP {name}: span write'
             view = laid(view, data, at)
             os.fsync(fd)
@@ -65,6 +69,21 @@ def spanned(c, A, name, chunks, spans):
     rows = spans_of(c, A.path / name)
     assert rows == [spans] * chunks, f'SETUP {name}: wanted {spans} spans in {chunks} chunks, got {rows}'
     return view
+
+
+def middle(c, ino):
+    out = mgmt(dict(env, EFS_MGMT_CHUNKS='64'), 'raft-getchunks', c.ep(1), str(ino))[1]
+    return middle_row(out)
+
+
+def middle_row(out):
+    rows = re.split(r'\n(?= +ci=)', out)
+    row, = [r for r in rows if re.match(r' +ci=1 ', r)]
+    gen = int(re.search(r' base_gen=(\d+)', row)[1])
+    if not gen:
+        gen = int(re.search(r' obj_gen=(\d+)', row)[1])
+    assert gen, ('missing stored base', row)
+    return gen, len(re.findall(r'span off=\d+ len=[1-9]', row))
 
 
 def spans_of(c, path):
@@ -130,40 +149,77 @@ def count(c, A, B):
     assert all(n < reads for _, n in rose), f'count: a cached pass fetched again: {rose}'
 
 
-def changes(name, A, old):
+def changes(name, A, old, c=None):
     """A changes the file as `name` says and close()s it. Returns the new bytes."""
     data = content(name + ' new', PAGE)
-    fd = os.open(A.path / name, os.O_WRONLY)
-    if name == 'span':  # beside the two spans of chunk 1: a third one
-        os.pwrite(fd, data, BLK + 20 * PAGE)
-        new = laid(old, data, BLK + 20 * PAGE)
-    elif name == 'fold':  # two separate ranges in one flush: the chunk gets a new base and no span
-        os.pwrite(fd, data, BLK + 2 * PAGE)
-        os.pwrite(fd, data, BLK + 20 * PAGE)
-        new = laid(laid(old, data, BLK + 2 * PAGE), data, BLK + 20 * PAGE)
-    elif name == 'append':
-        os.pwrite(fd, data, len(old))
-        new = old + data
-    elif name == 'regrow':
-        os.ftruncate(fd, BLK + 6000)
-        os.ftruncate(fd, len(old))
-        new = old[:BLK + 6000] + bytes(len(old) - BLK - 6000)
-    else:  # rewrite
-        os.ftruncate(fd, 0)
-        new = content(name + ' shorter', BLK + 3 * PAGE)
-        assert os.pwrite(fd, new, 0) == len(new)
-    os.fsync(fd)
-    os.close(fd)
+    probe = None
+    if name in ('fold', 'fold-exclusive'):
+        ino = os.stat(A.path / name).st_ino
+        before = middle(c, ino)
+        assert before[1] == 2
+        if name == 'fold-exclusive':
+            # Start before opening the writer. Executing the observer with a
+            # copy of its descriptor can itself cause FUSE FLUSH on close.
+            probe = subprocess.Popen(
+                ['/bin/sh', '-c', 'read -r go && exec "$@"', 'observe', str(MGMT),
+                 'raft-getchunks', c.ep(1), str(ino)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                env=dict(env, EFS_MGMT_CHUNKS='64'), **k33_daemons.NO_COPY)
+    fd = None
+    try:
+        fd = os.open(A.path / name, os.O_WRONLY)
+        if name == 'span':  # beside the two spans of chunk 1: a third one
+            os.pwrite(fd, data, BLK + 20 * PAGE)
+            new = laid(old, data, BLK + 20 * PAGE)
+        elif name in ('fold', 'fold-exclusive'):
+            assert os.pwrite(fd, data, BLK + 2 * PAGE) == PAGE
+            assert os.pwrite(fd, data, BLK + 20 * PAGE) == PAGE
+            new = laid(laid(old, data, BLK + 2 * PAGE), data, BLK + 20 * PAGE)
+            if name == 'fold-exclusive':
+                # Same original layout and order; neither write may publish
+                # in a separate round before the sole holder's fsync.
+                text, _ = probe.communicate('go\n', timeout=60)
+                assert probe.returncode == 0, (name, probe.returncode, text)
+                actual = middle_row(text)
+                assert actual == before, (name, 'published before fsync', actual, before)
+        elif name == 'append':
+            os.pwrite(fd, data, len(old))
+            new = old + data
+        elif name == 'regrow':
+            os.ftruncate(fd, BLK + 6000)
+            os.ftruncate(fd, len(old))
+            new = old[:BLK + 6000] + bytes(len(old) - BLK - 6000)
+        else:  # rewrite
+            os.ftruncate(fd, 0)
+            new = content(name + ' shorter', BLK + 3 * PAGE)
+            assert os.pwrite(fd, new, 0) == len(new)
+        os.fsync(fd)
+        if name in ('fold', 'fold-exclusive'):
+            after = middle(c, ino)
+            assert after[0] != before[0] and after[1] == 0, (name, before, after)
+    finally:
+        try:
+            if probe and probe.poll() is None:
+                probe.kill()
+                probe.wait()
+        finally:
+            if fd is not None:
+                os.close(fd)
     return new
 
 
 def seen(c, A, Z, H, name):
+    if name == 'fold':
+        original = spanned(c, A, 'fold-exclusive', 3, 2)
+        folded = changes('fold-exclusive', A, original, c)
+        assert spans_of(c, A.path / 'fold-exclusive') == [2, 0, 2]
+        opened('fold-exclusive', Z.path / 'fold-exclusive', folded)
     old = spanned(c, A, name, 3, 2)
     z, h = os.open(Z.path / name, os.O_RDONLY), os.open(H.path / name, os.O_RDONLY)
     for fd, who in ((z, 'Z'), (h, 'H')):
         for _ in range(2):
             same(f'SETUP {name}: {who} before the change', fd, old)
-    new = changes(name, A, old)
+    new = changes(name, A, old, c)
     if name in ('span', 'fold'):  # the change is what its name says
         rows = spans_of(c, A.path / name)
         assert rows == [2, 3 if name == 'span' else 0, 2], f'SETUP {name}: spans after the change: {rows}'
