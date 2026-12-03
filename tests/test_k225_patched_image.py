@@ -88,6 +88,9 @@ def plain(name, a, b):
             start_log = len(observer.text())
         if who not in fds:
             fds[who] = os.open((a, b)[who].path / name, os.O_RDWR | os.O_CREAT, 0o644)
+            if not who:  # the mount keeps writes back only once it asked to, at its third use (K236)
+                for _ in range(3):
+                    os.pread(fds[who], 1, 0)
             if name == 'peer' and ino is None:
                 ino = os.fstat(fds[who]).st_ino
         assert os.pwrite(fds[who], byte.encode() * n, off) == n, (name, byte)
