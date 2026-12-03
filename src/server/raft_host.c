@@ -17077,6 +17077,32 @@ static int host_delegation_sync(struct efs_raft_host *h, uint8_t home, efs_ino_t
     return host_delegation_step(h, home, cmd);
 }
 
+/* Concurrent helpers can finish the mirror and advance the FileID while
+ * this reader is verifying the previous revision. Only the query may
+ * reobserve a newer state. A refused command keeps its original outcome. */
+static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_t file,
+                                uint64_t gen, int *hint, struct efs_delegation *state)
+{
+    int rc = efs_delegation_get(h->kv, file, gen, state);
+    if (rc != EFS_OK || !state->mirror_pending)
+        return rc;
+    uint64_t revision = state->revision;
+    int sync = host_delegation_sync(h, group, file, gen, state);
+    if (sync != EFS_OK && sync != EFS_ERR_STALE)
+        return sync;
+    if (sync == EFS_ERR_STALE) {
+        rc = host_read_index(h, group, hint);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    rc = efs_delegation_get(h->kv, file, gen, state);
+    if (rc != EFS_OK)
+        return rc;
+    if (sync == EFS_ERR_STALE && state->revision <= revision)
+        return EFS_ERR_STALE;
+    return state->mirror_pending ? EFS_ERR_BUSY : EFS_OK;
+}
+
 void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out)
 {
@@ -17633,14 +17659,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->salt = gen;
         } else if (rc == EFS_OK) {
             struct efs_delegation state;
-            rc = efs_delegation_get(h->kv, file, gen, &state);
-            if (rc == EFS_OK && state.mirror_pending) {
-                rc = host_delegation_sync(h, group, file, gen, &state);
-                if (rc == EFS_OK)
-                    rc = efs_delegation_get(h->kv, file, gen, &state);
-                if (rc == EFS_OK && state.mirror_pending)
-                    rc = EFS_ERR_BUSY;
-            }
+            rc = host_delegation_view(h, group, file, gen, &hint, &state);
             if (rc == EFS_OK) {
                 int owner = state.owner.session_epoch == id.session_epoch &&
                     !memcmp(state.owner.client_uuid, id.client_uuid, sizeof(id.client_uuid));
