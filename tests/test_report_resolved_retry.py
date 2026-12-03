@@ -15,6 +15,9 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('K38_WRITE_SOURCE', root / 'src/client/write.c')).read_text()
+header = (root/'src/client/client_internal.h').read_text()
+start = header.index('struct efs_unknown_report {')
+unknown_report = header[start:header.index('\n};', start)+3]
 def extract(name):
     m = re.search(r'^(?:static )?int ' + name + r'\([^;]+?\)\n\{', source, re.M)
     assert m, name
@@ -128,7 +131,7 @@ helper=''
 if 'static int report_replay_snapshot(' in source:
     helper=extract('report_replay_snapshot')
 code=r'''
-#include "efs/common.h"
+#include "efs/protocol.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -141,9 +144,9 @@ static int efs_client_publication_id(uint64_t seq, struct efs_opid *id)
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                       struct efs_delegation_view *view)
 { (void)ino; (void)gen; assert(id->session_epoch==3); *view=snapshot_view; return EFS_OK; }
-struct dirty_snap {int owned;};
-struct efs_chunk_rec {uint64_t generation, delegation_grant, file_generation; efs_ino_t ino;};
-struct efs_ino_size_rec {efs_ino_t ino;uint64_t size;};
+''' + unknown_report + r'''
+static __thread struct efs_unknown_report efs_last_unknown_report;
+struct dirty_snap {int owned;uint64_t ino_count,chunk_count;};
 struct client {int export_id;} g_client;
 static uint64_t deadline,now;
 static uint64_t run_outer=9000,expect_deadline=17000;
@@ -161,8 +164,8 @@ static int owed;
 static __attribute__((unused)) void report_owed_keep(efs_ino_t ino){assert(ino==7);owed=1;}
 static int resolved_rc,replay_rc,replayed,inode_reads;
 static struct dirty_snap expected_ds;
-static struct efs_chunk_rec expected_rec[2]={{.generation=19,.ino=7,.file_generation=3},
-                                             {.generation=23,.ino=7,.file_generation=3}};
+static struct efs_chunk_rec expected_rec[2]={{.chunk_generation=19,.ino=7,.file_generation=3},
+                                             {.chunk_generation=23,.ino=7,.file_generation=3}};
 static uint64_t expected_seq[2]={29,31};
 static __attribute__((unused)) uint64_t report_mono_ms(void){return now;}
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -171,7 +174,7 @@ static __attribute__((unused)) int report_replay_stale(efs_ino_t ino){assert(ino
 static __attribute__((unused)) int stale_repull_replay(struct dirty_snap *ds,efs_ino_t ino,
  const struct efs_chunk_rec *rec,const uint64_t *seq,uint32_t count){
  assert(ds==&expected_ds&&ds->owned&&ino==7&&rec==expected_rec&&seq==expected_seq&&count==2);
- assert(rec[0].generation==19&&rec[1].generation==23&&seq[0]==29&&seq[1]==31);
+ assert(rec[0].chunk_generation==19&&rec[1].chunk_generation==23&&seq[0]==29&&seq[1]==31);
  assert(deadline==expect_deadline);replayed++;now+=replay_takes;live_records-=lands;return replay_rc;
 }
 static int efs_client_rpc_report_resolve(int export_id,const struct efs_chunk_rec *rec,uint32_t cn,
@@ -184,10 +187,10 @@ static int run(int *resolved_stale){
  int sync=1,rc=EFS_ERR_NET;uint64_t report_sent=1,outer=run_outer,t_replay_ms=0;
  uint64_t completion_deadline=scope_wait?outer:17000; /* as report_dirty_ino_complete passes it */
  struct efs_wait *applied=scope_wait;
- uint32_t cn=2,in=1;efs_ino_t only_ino=7;int pubid=0;
+ uint32_t cn=2,in=1,nuheld=0;efs_ino_t only_ino=7;struct efs_report_pubid pubid={0};
  struct dirty_snap ds=expected_ds;
  struct efs_chunk_rec *crecs=expected_rec;uint64_t *cseq=expected_seq;
- struct efs_ino_size_rec rows[1]={{7,4096}},*irecs=rows;
+ struct efs_ino_size_rec rows[1]={{.ino=7,.size=4096}},*irecs=rows;
  /* ds is a local snapshot in production: point the stub's expected address
   * at that local copy through a macro for the extracted block. */
  (void)ds;(void)cseq;(void)t_replay_ms;

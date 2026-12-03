@@ -82,7 +82,7 @@ s=csrc.module('efs_fuse')
 m=re.search(r'^(?:static )?int efs_control_drain\([^;]+?\)\n\{',s,re.M)
 control=s[m.start():s.index('\n}',m.end())+2]
 retry_start=s.index('int efs_open_retry_pass(')
-retry=s[retry_start:s.index('static void *efs_open_retry_worker(',retry_start)]
+retry=s[retry_start:s.index('\n}',retry_start)+2]
 code=r'''
 #include <assert.h>
 #include <stdint.h>
