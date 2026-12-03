@@ -2092,10 +2092,108 @@ static void test_delegation(void)
     efs_kv_mem_free(kv);
 }
 
+static void failed_close_pin(int unlink_order, int outcome)
+{
+    struct efs_kv *home = efs_kv_mem_create(), *other = efs_kv_mem_create();
+    uint8_t uuid[16];
+    guarded_session_init(home, uuid);
+    efs_ino_t ino = 0;
+    CHECK(!efs_meta_apply_create_file(home, &g_at, EFS_ROOT_INO, S_IFREG|0600, "late", &ino), "file");
+    uint32_t shard = efs_kv_inode_shard(ino);
+    uint8_t group = efs_raft_shard_group(shard);
+    struct efs_opid_req open = guarded_request(uuid, 1, 0);
+    struct efs_opid a = open.id, b = {.session_epoch=1, .seq=1};
+    uuid_of(b.client_uuid, 72);
+    CHECK(!efs_session_establish(home, shard, b.client_uuid, 1), "peer session");
+    CHECK(!efs_lease_guarded_edge_deferred(home, ino, 1, &open, EFS_LEASE_EDGE_OPEN, 0), "guarded open");
+    CHECK(!delegation_step(home, other, ino, 1, &a, EFS_DELEG_ACCESS, 0, 0) &&
+          !delegation_step(home, other, ino, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "exclusive owner");
+
+    if (unlink_order == 1)
+        CHECK(!efs_meta_apply_unlink(home, EFS_ROOT_INO, "late", T0),
+              "last name removed while the owner's normal lease is live");
+
+    struct efs_txid pending = {{99}};
+    struct efs_txn_parts parts = {.n=1, .shard={shard}};
+    uint8_t pin[EFS_PUB_PIN_LEN], key[EFS_KV_KEY_MAX];
+    uint32_t len;
+    struct efs_meta_row row;
+    CHECK(!efs_meta_apply_get_inode(home, ino, &row), "current inode");
+    efs_meta_pub_pin_encode(row.generation, row.content_epoch, 0, pin);
+    memcpy(pin + 25, a.client_uuid, sizeof(a.client_uuid));
+    efs_store_be32(pin + 41, a.session_epoch);
+    efs_store_be64(pin + 45, 1);
+    CHECK(!efs_kv_key_inode(shard, ino, key, &len) &&
+          !efs_txn_apply_prepare(home, EFS_TXN_PUBLISH, &pending, &parts, key, len, pin, sizeof(pin)),
+          "prepared publication");
+    struct efs_opid_req close = guarded_request(uuid, 2, 1);
+    CHECK(!efs_lease_guarded_edge_deferred(home, ino, 1, &close, EFS_LEASE_EDGE_CLOSE, 0) &&
+          !efs_lease_any(home, ino, 1), "final description released its guarded lease");
+    struct efs_delegation state;
+    CHECK(!efs_delegation_get(home, ino, 1, &state) && state.phase == EFS_DELEG_EXCLUSIVE &&
+          state.revision == 2 && state.grant == 1 &&
+          !memcmp(&state.owner.client_uuid, a.client_uuid, sizeof(a.client_uuid)) &&
+          state.owner.session_epoch == a.session_epoch, "same exclusive incarnation survives last CLOSE");
+    if (unlink_order) {
+        if (unlink_order == 2)
+            CHECK(!efs_meta_apply_unlink(home, EFS_ROOT_INO, "late", T0),
+                  "last name removed after the final guarded lease CLOSE");
+        int reclaim_rc = efs_meta_apply_orphan_reclaim(home, ino, 1);
+        if (reclaim_rc != EFS_ERR_BUSY)
+            fprintf(stderr, "prepared zero-link reclaim rc=%d, expected BUSY\n", reclaim_rc);
+        CHECK(reclaim_rc == EFS_ERR_BUSY, "prepared pin blocks zero-link reclaim");
+        CHECK(!efs_meta_apply_get_inode(home, ino, &row) && !row.nlink,
+              "the zero-link inode survives until the transaction retires");
+        CHECK(!efs_txn_decide_parts(home, shard, &pending, &parts, outcome),
+              "record the original decision");
+        CHECK(efs_meta_apply_orphan_reclaim(home, ino, 1) == EFS_ERR_BUSY,
+              "decided publication blocks reclaim before resolve");
+        CHECK(!efs_meta_apply_txn_resolve(home, &pending, shard, outcome),
+              "normal finisher resolves the existing decision");
+        CHECK(efs_meta_apply_orphan_reclaim(home, ino, 1) == EFS_ERR_BUSY,
+              "resolved publication pin still blocks reclaim before retirement");
+        CHECK(!efs_meta_apply_txn_retire(home, shard, &pending, T0 + 1000) &&
+              !efs_meta_apply_orphan_reclaim(home, ino, 1) &&
+              efs_meta_apply_get_inode(home, ino, &row) == EFS_ERR_NOT_FOUND,
+              "zero-link file can retire only after the last pin");
+        efs_kv_mem_free(other);
+        efs_kv_mem_free(home);
+        return;
+    }
+    CHECK(!efs_lease_open(home, ino, 1, b.client_uuid, 1) &&
+          !delegation_step(home, other, ino, 1, &b, EFS_DELEG_ACCESS, 2, 0), "peer recalls original owner");
+    CHECK(!efs_delegation_publish_group(home, group, ino, 1, &a, 1) &&
+          !efs_delegation_publish_group(other, group^2u, ino, 1, &a, 1) &&
+          efs_delegation_publish_group(home, group, ino, 1, &b, 0) == EFS_ERR_DELEGATION &&
+          efs_delegation_publish_group(other, group^2u, ino, 1, &b, 0) == EFS_ERR_DELEGATION,
+          "both groups still permit only the original owner's publication");
+    CHECK(delegation_step(home, other, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0) == EFS_ERR_BUSY,
+          "unresolved pin survived last CLOSE");
+    CHECK(!efs_txn_decide_parts(home, shard, &pending, &parts, EFS_TXN_ABORT) &&
+          !efs_meta_apply_txn_resolve(home, &pending, shard, EFS_TXN_ABORT) &&
+          delegation_step(home, other, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0) == EFS_ERR_BUSY,
+          "decided publication still requires retirement");
+    CHECK(!efs_meta_apply_txn_retire(home, shard, &pending, T0 + 1000) &&
+          !delegation_step(home, other, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0),
+          "after normal retirement the original holder can complete recall");
+    efs_kv_mem_free(other);
+    efs_kv_mem_free(home);
+}
+
+static void test_delegation_failed_close_pin(void)
+{
+    failed_close_pin(0, EFS_TXN_ABORT);
+    for (int order = 1; order <= 2; order++) {
+        failed_close_pin(order, EFS_TXN_COMMIT);
+        failed_close_pin(order, EFS_TXN_ABORT);
+    }
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_delegation);
+    RUN(test_delegation_failed_close_pin);
     RUN(test_k150_window_growth);
     RUN(test_k150_floor_replay);
     RUN(test_k150_row_format);

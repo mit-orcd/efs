@@ -347,6 +347,14 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
         rc = efs_txn_key_busy(kv, k_ino, ki);
         if (rc != EFS_OK)
             return rc;
+        if (!held) {
+            /* Keep the zero-link row for a staged or decided publication.
+             * The orphan collector rechecks its pin after normal retirement. */
+            rc = efs_meta_pub_pinned(kv, row.ino, row.generation);
+            if (rc != EFS_OK && rc != EFS_ERR_BUSY)
+                return rc;
+            held = rc == EFS_ERR_BUSY;
+        }
         if (held) {
             row.nlink = 0;
             pack_inode(v_ino, &row);

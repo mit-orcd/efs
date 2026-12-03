@@ -27,6 +27,11 @@ int efs_meta_apply_reclaim(struct efs_kv *kv, efs_ino_t ino)
         return held;
     if (held)
         return EFS_ERR_BUSY;
+    /* Publication pins live in PUB_STAGE, outside the namespace intent and
+     * reduction keys. A decided transaction still needs its normal finisher. */
+    rc = efs_meta_pub_pinned(kv, ino, row.generation);
+    if (rc != EFS_OK)
+        return rc;
     rc = efs_kv_key_inode(efs_kv_inode_shard(ino), ino, k_ino, &ki);
     if (rc == EFS_OK)
         rc = efs_txn_key_busy(kv, k_ino, ki);
