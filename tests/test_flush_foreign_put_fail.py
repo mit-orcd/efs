@@ -355,7 +355,7 @@ static int run_case(char k)
         if (k == 'c') { on_wait = wait_then_fail; on_steal = resteal; bg_start(B_FAIL_LATE); }
         if (k == 'd') on_put = put_once_land;
         int rc = efs_dcache_flush_ino(INO);
-        if (k == 'c') bg_join();
+        if (k == 'c') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
         if (k == 'e') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
         int carried = 0;
         for (uint32_t ci = 0; ci < NCH; ci++) carried += (int)ld(&landed[ci]);

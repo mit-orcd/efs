@@ -16,7 +16,8 @@ src/client/put_window.c, then runs the harness with WRITER_TEST_SOURCE and PUT_W
 The harness models dcache_entry_needs and dcache_landed_seq (in a fix: a walk of the inode's dcache
 entries reading dirty/snap_seq/snapshots, and the entry's img_seq).
 Required: every case of the harness PASS (devel: a, b, c, e FAIL).
-Usage: python3 scripts/evidence/clientflush/flush_rule_sketch.py [harness args]
+Usage: python3 scripts/evidence/clientflush/flush_rule_sketch.py [--mutants] [harness cases]
+--mutants: also run each mutant of the rule; each must make the harness fail (killed).
 """
 import os
 import re
@@ -158,22 +159,76 @@ int put_win_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms)
 }
 '''
 
-m = re.search(r'^int efs_dcache_flush_ino\(efs_ino_t ino\)\n\{', write, re.M)
-assert m, 'efs_dcache_flush_ino'
-write2 = write[:m.start()] + FLUSH + write[write.index('\n}', m.end()) + 2:]
-o = '    efs_cv_broadcast(&put_win_cv);\n    pthread_mutex_unlock(&put_win_mu);\n    efs_buf_pressure_progress();\n}'
-assert pw.count(o) == 1, 'put_win_close tail'
-pw2 = pw.replace(o, '    put_win_closes++;\n' + o, 1)
-a = pw2.index('int put_win_open(')
-pw2 = pw2[:a] + 'static uint64_t put_win_closes;\n' + pw2[a:]
-pw2 += WAIT.replace('static uint64_t put_win_closes;\n', '', 1)
-with tempfile.TemporaryDirectory(prefix='efs-flush-sketch-') as d:
-    (Path(d) / 'write.c').write_text(write2)
-    (Path(d) / 'put_window.c').write_text(pw2)
-    env = dict(os.environ, WRITER_TEST_SOURCE=str(Path(d) / 'write.c'), PUT_WINDOW_SOURCE=str(Path(d) / 'put_window.c'))
-    r = subprocess.run([sys.executable, str(ROOT / 'tests/test_flush_foreign_put_fail.py')] + sys.argv[1:],
-                       env=env, capture_output=True, text=True, timeout=600)
+# Mutants of the rule: (name, where, old, new). 'harness' edits the harness's model of the entry walk,
+# which a fix writes in write.c.
+MUTANTS = [
+    ('set: taken again each round (chases later bytes)', 'write',
+     '    for (;;) {\n        uint64_t seen = put_win_close_count();',
+     '    for (;;) {\n        free(cis);\n        free(need);\n        n = dcache_entry_needs(ino, &cis, &need);\n'
+     '        uint64_t seen = put_win_close_count();'),
+    ('set: an in-flight chunk left out (dirty ones only)', 'harness',
+     '(g_ent[ci].dirty || ld(&inflight[ci]))', '(g_ent[ci].dirty)'),
+    ('need: not raised for a dirty chunk', 'harness',
+     'g_ent[ci].snap_seq + (g_ent[ci].dirty ? 1 : 0)', 'g_ent[ci].snap_seq'),
+    ('pass: a needed dirty chunk is not PUT again (wait only)', 'write',
+     '        int st = dcache_steal_dirty(ino, cis[i],', '        int st = 0;\n        if (0) st = dcache_steal_dirty(ino, cis[i],'),
+    ('done: when no window is open, landed or not', 'write',
+     '        if (w == 0 && !stole) {', '        if (w == 0) {\n            rc = EFS_OK;\n            break;\n        }\n        if (0) {'),
+]
+
+
+def build(mutant=None):
+    h = (ROOT / 'tests/test_flush_foreign_put_fail.py').read_text()
+    for o, n in (('root = Path(__file__).resolve().parents[1]', 'root = Path(%r)' % str(ROOT)),
+                 ('sys.path.insert(0, str(Path(__file__).resolve().parent))', 'sys.path.insert(0, %r)' % str(ROOT / 'tests'))):
+        assert h.count(o) == 1, o
+        h = h.replace(o, n)
+    flush = FLUSH
+    if mutant:
+        if mutant[1] == 'write':
+            assert flush.count(mutant[2]) == 1, mutant[0]
+            flush = flush.replace(mutant[2], mutant[3])
+        else:
+            assert h.count(mutant[2]) == 1, mutant[0]
+            h = h.replace(mutant[2], mutant[3])
+    m = re.search(r'^int efs_dcache_flush_ino\(efs_ino_t ino\)\n\{', write, re.M)
+    assert m, 'efs_dcache_flush_ino'
+    w = write[:m.start()] + flush + write[write.index('\n}', m.end()) + 2:]
+    o = '    efs_cv_broadcast(&put_win_cv);\n    pthread_mutex_unlock(&put_win_mu);\n    efs_buf_pressure_progress();\n}'
+    assert pw.count(o) == 1, 'put_win_close tail'
+    p2 = pw.replace(o, '    put_win_closes++;\n' + o, 1)
+    a = p2.index('int put_win_open(')
+    p2 = p2[:a] + 'static uint64_t put_win_closes;\n' + p2[a:]
+    return w, p2 + WAIT.replace('static uint64_t put_win_closes;\n', '', 1), h
+
+
+def run(mutant, args):
+    w, p2, h = build(mutant)
+    with tempfile.TemporaryDirectory(prefix='efs-flush-sketch-') as d:
+        (Path(d) / 'write.c').write_text(w)
+        (Path(d) / 'put_window.c').write_text(p2)
+        (Path(d) / 'harness.py').write_text(h)
+        env = dict(os.environ, WRITER_TEST_SOURCE=str(Path(d) / 'write.c'), PUT_WINDOW_SOURCE=str(Path(d) / 'put_window.c'))
+        return subprocess.run([sys.executable, str(Path(d) / 'harness.py')] + args, env=env,
+                              capture_output=True, text=True, timeout=600)
+
+
+args = [a for a in sys.argv[1:] if a != '--mutants']
+r = run(None, args)
 sys.stdout.write(r.stdout)
 sys.stderr.write(r.stderr[-3000:])
 print('sketch: harness rc=%d' % r.returncode)
-sys.exit(r.returncode)
+rc = r.returncode
+if '--mutants' in sys.argv[1:]:
+    killed = 0
+    for mu in MUTANTS:
+        r = run(mu, args)
+        out = r.stdout + r.stderr
+        fails = sorted(set(re.findall(r'^case (\w)\b.*(?:FAIL|never saw)', out, re.M)))
+        if not fails:
+            fails = ['(no case failed: ' + (out.strip().splitlines() or ['?'])[-1][:120] + ')']
+        print('mutant %-58s %s %s' % (mu[0], 'killed' if r.returncode else 'SURVIVED', 'cases ' + ' '.join(fails)))
+        killed += r.returncode != 0
+    print('mutants killed %d/%d' % (killed, len(MUTANTS)))
+    rc = rc or killed != len(MUTANTS)
+sys.exit(rc)
