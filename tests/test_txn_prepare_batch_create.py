@@ -181,6 +181,7 @@ static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,refu
 static int refuse_rc=EFS_ERR_BUSY;
 static unsigned packs,oversize_at,last_seq,alone,dir_rows;
 static int verdict,final_rc;
+static unsigned pack_fail_at,pack_failed;  /* n: the n-th PREPARE fails to encode, before it is proposed */
 /* the PREPAREs in proposal order: group, kind, op (255: a payload command), key class and key shard; a GUARD or an
  * EXCL adds its expected version (low 16 bits), an EXCL_VALUE its expected image's length (0: absent) and the
  * value's 16-bit sum */
@@ -219,7 +220,7 @@ static int host_propose_wait(struct efs_raft_host *h,uint8_t group,const uint8_t
  return verdict;
 }
 static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int n,int *hint){
- (void)h;(void)hint;assert(!phase_done);batch_waits++;
+ (void)h;(void)hint;CHECK("pack-no-wait",!pack_failed);assert(!phase_done);batch_waits++;
  for(int i=0;i<n;i++)assert(refs[i].idx>waited_upto && refs[i].idx<=proposals && refs[i].term==7);
  assert((unsigned)n==proposals-waited_upto); /* the references are exactly the entries proposed since the last wait */
  waited_upto=proposals;if(refuse_wait_at)return batch_waits==refuse_wait_at?refuse_rc:EFS_OK;return verdict;
@@ -229,12 +230,12 @@ static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const s
  (void)t;(void)p;(void)klen;(void)val;(void)vlen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
  out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];out[6]=(uint8_t)expected;out[7]=(uint8_t)(expected>>8);
- return packs==oversize_at?3000:32;}
+ if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
  (void)t;(void)p;(void)klen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(plen>=4)memcpy(out+6,pay,4);return packs==oversize_at?3000:32;}
+ out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(plen>=4)memcpy(out+6,pay,4);if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 '''
 
 STUBS = r'''
@@ -364,6 +365,7 @@ void efs_txn_encode_reduce(uint8_t out[EFS_TXN_REDUCE_WIRE],const struct efs_txn
 MAIN = r'''
 struct ccase {const char *label;int births,fence,depth,shard,policy_at,deadline,twin;uint8_t layout;uint32_t flags;unsigned preps,over;int follower,no_opid;};
 static void reset(void){
+ pack_fail_at=pack_failed=0;
  proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=0;
  fail_propose_at=phase_done=commit_parts_n=packs=oversize_at=last_seq=alone=still_local_calls=refuse_wait_at=dir_rows=attempts=0;
  refuse_rc=EFS_ERR_BUSY;
@@ -442,6 +444,13 @@ static int suite(void){
   CHECK("refused-rc",final_rc==EFS_ERR_BUSY);CHECK("refused-no-decide",!commits);CHECK("refused-dropped",drops==1);CHECK("refused-all-parts",drop_parts_n==np_all);
   reset();setup(c);fail_propose_at=2;run(c,"flush-fails");
   CHECK("flush-rc",final_rc!=EFS_OK);CHECK("flush-no-decide",!commits);CHECK("flush-dropped",drops==1);CHECK("flush-all-parts",drop_parts_n==np_all);
+  /* a PREPARE that fails to encode (the third): the helper returns the error, waits on nothing, every part is dropped */
+  reset();setup(c);pack_fail_at=3;run(c,"pack-fails");
+  CHECK("pack-rc",final_rc==EFS_ERR_INVAL);CHECK("pack-no-decide",!commits);CHECK("pack-dropped",drops==1);CHECK("pack-all-parts",drop_parts_n==np_all);
+  if(p>32 && !blocking){ /* in the second round, after the first was waited */
+   reset();setup(c);pack_fail_at=34;run(c,"pack-fails-round2");
+   CHECK("pack2-rc",final_rc==EFS_ERR_INVAL);CHECK("pack2-one-wait",batch_waits==1);CHECK("pack2-no-decide",!commits);CHECK("pack2-dropped",drops==1);CHECK("pack2-all-parts",drop_parts_n==np_all);
+  }
   if(p>32 && !blocking){
    /* only the first round's wait refuses: the phase stops there, every part is dropped, no DECIDE */
    reset();setup(c);refuse_wait_at=1;run(c,"first-round-refused");
@@ -641,6 +650,8 @@ def mutants(s):
         m = re.sub(pat, rep, u, count=1, flags=re.S)
         return None if m == u else s[:a] + m + s[b:]
 
+    # a step that failed to encode: the cohort is flushed and waited as if it had (a reference never filled)
+    yield 'cohort-end-ignores-error', sub(r'rc = host_command_cohort_end\(&w\.cohort, rc, c->hint\);', 'rc = host_command_cohort_end(&w.cohort, EFS_OK, c->hint);')
     yield 'no-batch-wait', sub(r'(rc = host_command_cohort_end\(&w\.cohort, rc, c->hint\);\n    if \(rc == EFS_OK && w\.np\)\n        )rc = host_wait_refs\(h, w\.refs, w\.np, c->hint\);',
                                r'\1rc = EFS_OK;')
     yield 'dseq-bump-serial', sub(r'(host_prep_dseq_bump\(h, c->dsh, t, parts, c->k_dseq, c->ks,) &w\.refs\[w\.np\+\+\]', r'\1 NULL')
@@ -667,6 +678,7 @@ def mutants(s):
 # DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED)
 DIFFERS = 'PREPAREs differ'
 KILLED_BY = [
+    ('cohort-end-ignores-error', 'ASSERT pack-no-wait'),
     ('no-batch-wait', 'ASSERT proposals && waited_upto==proposals'),  # the host_still_local stub
     ('dseq-bump-serial', 'ASSERT seq==last_seq+1'),  # proposed outside the cohort, ahead of entries it holds
     ('still-local-before-wait', 'ASSERT proposals && waited_upto==proposals'),
