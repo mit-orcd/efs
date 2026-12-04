@@ -181,7 +181,8 @@ static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,refu
 static int refuse_rc=EFS_ERR_BUSY;
 static unsigned packs,oversize_at,last_seq,alone,dir_rows;
 static int verdict,final_rc;
-static unsigned pack_fail_at,pack_failed;  /* n: the n-th PREPARE fails to encode, before it is proposed */
+static unsigned pack_fail_at,pack_failed;
+static int GUARD_LAST;  /* the case puts a source GUARD in slot 32: round 1 is waited before its policy row is packed */  /* n: the n-th PREPARE fails to encode, before it is proposed */
 /* the PREPAREs in proposal order: group, kind, op (255: a payload command), key class and key shard; a GUARD or an
  * EXCL adds its expected version (low 16 bits), an EXCL_VALUE its expected image's length (0: absent) and the
  * value's 16-bit sum */
@@ -193,6 +194,10 @@ static void trace_add(uint8_t group,const uint8_t *cmd){
   l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":v%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8);}
  if(cmd[3]==255 && cmd[2]==EFS_TXN_EXCL_VALUE){
   l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":e%u:s%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8,(unsigned)cmd[8]|(unsigned)cmd[9]<<8);}}
+/* the n-th entry's kind in trace (1-based); 0 when there is none */
+static unsigned slot_kind(unsigned n){
+ const char *p=trace;for(unsigned i=1;i<n && p;i++){p=strchr(p,' ');if(p)p++;}
+ unsigned g,k;return p && sscanf(p,"%u:%u",&g,&k)==2?k:0;}
 static uint64_t now_ns(void){return 1000;}
 static inline int host_accepting(const struct efs_raft_host *h){(void)h;return 1;}
 static int host_namespace_capacity(const char *phase,uint32_t used){(void)phase;(void)used;return EFS_ERR_OVERFLOW;}
@@ -230,12 +235,12 @@ static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const s
  (void)t;(void)p;(void)klen;(void)val;(void)vlen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
  out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];out[6]=(uint8_t)expected;out[7]=(uint8_t)(expected>>8);
- if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
+ if(GUARD_LAST && packs==33 && !blocking)CHECK("guard-last-in-round",batch_waits==1 && proposals==32 && slot_kind(32)==EFS_TXN_GUARD);if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
  (void)t;(void)p;(void)klen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(plen>=4)memcpy(out+6,pay,4);if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
+ out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(plen>=4)memcpy(out+6,pay,4);if(GUARD_LAST && packs==33 && !blocking)CHECK("guard-last-in-round",batch_waits==1 && proposals==32 && slot_kind(32)==EFS_TXN_GUARD);if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 '''
 
 STUBS = r'''
@@ -365,7 +370,7 @@ void efs_txn_encode_reduce(uint8_t out[EFS_TXN_REDUCE_WIRE],const struct efs_txn
 MAIN = r'''
 struct ccase {const char *label;int births,fence,depth,shard,policy_at,deadline,twin;uint8_t layout;uint32_t flags;unsigned preps,over;int follower,no_opid;};
 static void reset(void){
- pack_fail_at=pack_failed=0;
+ pack_fail_at=pack_failed=0;GUARD_LAST=0;
  proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=0;
  fail_propose_at=phase_done=commit_parts_n=packs=oversize_at=last_seq=alone=still_local_calls=refuse_wait_at=dir_rows=attempts=0;
  refuse_rc=EFS_ERR_BUSY;
@@ -413,6 +418,7 @@ static int suite(void){
   {"B5-oversize",                  1,0,20,4,-1,0,0,LO,0, 50,3},
   {"B5-follower",                  1,0,20,4,-1,0,0,LO,0, 50,0,1},
   {"B6-depth-60",                  1,0,60,4,-1,0,0,LO,0, 130},
+  {"B5-no-opid",                   1,0,20,4,-1,0,0,LO,0, 49,0,0,1}, /* seven steps on the parent's shard: a GUARD in slot 32 */
   {"B7-hashed-parent-deadline",    1,0, 1,4, 1,1,0,HA,0, 13}, /* sources, lane stamp, record and index on four shards */
  };
  /* R1 pin: today's quorum reads per case, equal to devel's. The ancestor walk (host_expiry_collect) still reads a
@@ -422,18 +428,21 @@ static int suite(void){
   {"T1-hashed-new-lane",1,1},{"T1-no-opid",1,1},{"T2-splitting-old-key",1,1},{"T2-oversize",1,1},{"T2-follower",1,1},
   {"T3-fence",1,1},{"T4-hold",1,1},{"T5-pending",1,1},{"T6-symlink",1,1},{"B1-root-parent",2,0},
   {"B2-policy-third-deadline",1,3},{"B3-policy-parent-anchor-dsh",0,2},{"B4-two-sources-one-shard",1,3},
-  {"B5-depth-20",11,12},{"B5-oversize",11,12},{"B5-follower",11,12},{"B6-depth-60",31,32},
+  {"B5-depth-20",11,12},{"B5-oversize",11,12},{"B5-follower",11,12},{"B6-depth-60",31,32},{"B5-no-opid",11,12},
   {"B7-hashed-parent-deadline",2,2}};
  CHECK("pin-cases",sizeof(pin)/sizeof(pin[0])==sizeof(cs)/sizeof(cs[0]));
  int bad=0,trace_only=getenv("TRACE_ONLY")!=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
   const struct ccase *c=&cs[i];
   reset();setup(c);oversize_at=c->over;if(c->follower)g_h.r[0].role=EFS_RAFT_FOLLOWER;
+  GUARD_LAST=!strcmp(c->label,"B5-no-opid");
   run(c,c->label);unsigned np_all=commit_parts_n,p=proposals;
   printf("TRACE %d %s %s\n",VARIANT,c->label,trace);
   if(trace_only)continue; /* generating the expected table from a serial source */
   CHECK("ok",final_rc==EFS_OK && commits==1 && !drops);CHECK("count",p==c->preps);CHECK("still-local",still_local_calls==1);
   if(c->over && !blocking)assert(last_seq>=c->over && alone>=1); /* the oversize command went out alone, in order */
+  /* the round ended on the GUARD (checked at the first wait); its policy row opened round 2 */
+  if(GUARD_LAST && !blocking)CHECK("guard-last-policy-next",batch_waits==2 && slot_kind(33)==EFS_TXN_EXCL_VALUE);
   unsigned most=(p+31u)/32u;
   if(blocking){printf("P1 FAIL %s: %u PREPAREs proposed and waited one at a time\n",c->label,blocking);bad=1;}
   if(!batch_waits || batch_waits>most){printf("P1 FAIL %s: %u batch waits for %u PREPAREs, want 1 to %u\n",c->label,batch_waits,p,most);bad=1;}
@@ -604,6 +613,17 @@ EXPECTED = {
         '2:7:255:10:64:e0:s0', '0:3:0:7:65:v14146', '0:7:255:10:65:e0:s0', '2:3:0:7:66:v14403', '2:7:255:10:66:e0:s0',
         '0:3:0:7:67:v14660', '0:7:255:10:67:e0:s0', '2:3:0:7:68:v14917', '2:7:255:10:68:e0:s0', '0:3:0:7:69:v15174',
         '0:7:255:10:69:e0:s0', '2:3:0:7:70:v15431', '2:7:255:10:70:e0:s0', '0:3:0:7:1:v15618', '0:7:255:10:1:e0:s0',),
+    'B5-no-opid': (
+        '2:3:0:7:4:v5', '2:7:255:10:4:e0:s0', '2:4:255:1:4', '2:7:255:6:4:e0:s69', '2:1:0:1:4:v0',
+        '2:7:255:3:4:e8:s85', '2:5:255:2:4', '0:3:0:7:11:v268', '0:7:255:10:11:e0:s0', '2:3:0:7:12:v525',
+        '2:7:255:10:12:e0:s0', '0:3:0:7:13:v782', '0:7:255:10:13:e0:s0', '2:3:0:7:14:v1039', '2:7:255:10:14:e0:s0',
+        '0:3:0:7:15:v1296', '0:7:255:10:15:e0:s0', '2:3:0:7:16:v1553', '2:7:255:10:16:e0:s0', '0:3:0:7:17:v1810',
+        '0:7:255:10:17:e0:s0', '2:3:0:7:18:v2067', '2:7:255:10:18:e0:s0', '0:3:0:7:19:v2324', '0:7:255:10:19:e0:s0',
+        '2:3:0:7:20:v2581', '2:7:255:10:20:e0:s0', '0:3:0:7:21:v2838', '0:7:255:10:21:e0:s0', '2:3:0:7:22:v3095',
+        '2:7:255:10:22:e0:s0', '0:3:0:7:23:v3352', '0:7:255:10:23:e0:s0', '2:3:0:7:24:v3609', '2:7:255:10:24:e0:s0',
+        '0:3:0:7:25:v3866', '0:7:255:10:25:e0:s0', '2:3:0:7:26:v4123', '2:7:255:10:26:e0:s0', '0:3:0:7:27:v4380',
+        '0:7:255:10:27:e0:s0', '2:3:0:7:28:v4637', '2:7:255:10:28:e0:s0', '0:3:0:7:29:v4894', '0:7:255:10:29:e0:s0',
+        '2:3:0:7:30:v5151', '2:7:255:10:30:e0:s0', '0:3:0:7:1:v5378', '0:7:255:10:1:e0:s0',),
     'B7-hashed-parent-deadline': (
         '2:3:0:7:4:v5', '2:7:255:10:4:e0:s0', '2:4:255:1:4', '0:7:255:9:109:e0:s51', '0:7:255:6:109:e0:s174',
         '0:1:0:1:109:v0', '0:7:255:3:109:e8:s190', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109',
@@ -652,6 +672,9 @@ def mutants(s):
 
     # a step that failed to encode: the cohort is flushed and waited as if it had (a reference never filled)
     yield 'cohort-end-ignores-error', sub(r'rc = host_command_cohort_end\(&w\.cohort, rc, c->hint\);', 'rc = host_command_cohort_end(&w.cohort, EFS_OK, c->hint);')
+    # the room check before a source's policy row: without it a GUARD in slot 32 is followed by refs[32]
+    yield 'no-room-before-policy', sub(r'rc = host_create_room\(c, &w, 1\);(\s*if \(rc == EFS_OK\)\s*rc = host_prep_value\(h, sh, t, parts, v->policy_key)',
+                                       r'rc = EFS_OK;\1')
     yield 'no-batch-wait', sub(r'(rc = host_command_cohort_end\(&w\.cohort, rc, c->hint\);\n    if \(rc == EFS_OK && w\.np\)\n        )rc = host_wait_refs\(h, w\.refs, w\.np, c->hint\);',
                                r'\1rc = EFS_OK;')
     yield 'dseq-bump-serial', sub(r'(host_prep_dseq_bump\(h, c->dsh, t, parts, c->k_dseq, c->ks,) &w\.refs\[w\.np\+\+\]', r'\1 NULL')
@@ -679,6 +702,7 @@ def mutants(s):
 DIFFERS = 'PREPAREs differ'
 KILLED_BY = [
     ('cohort-end-ignores-error', 'ASSERT pack-no-wait'),
+    ('no-room-before-policy', 'ASSERT guard-last-in-round'),
     ('no-batch-wait', 'ASSERT proposals && waited_upto==proposals'),  # the host_still_local stub
     ('dseq-bump-serial', 'ASSERT seq==last_seq+1'),  # proposed outside the cohort, ahead of entries it holds
     ('still-local-before-wait', 'ASSERT proposals && waited_upto==proposals'),

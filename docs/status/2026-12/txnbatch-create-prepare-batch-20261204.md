@@ -73,7 +73,7 @@ each. With up to 32 PREPAREs (all T cases and B1–B4, B7), that is one wait.
   against stubs.
 - Per call, the stubs count the serial proposal waits, the batch waits and the proposals each covers, and the quorum
   reads per group.
-- One program builds the source and its 13 mutants, and a child runs each variant.
+- One program builds the source and its 14 mutants, and a child runs each variant.
 
 | case | PREPAREs | waits, devel → fix | reads g0 + g2 (pinned, = devel) |
 |---|---|---|---|
@@ -85,6 +85,7 @@ each. With up to 32 PREPAREs (all T cases and B1–B4, B7), that is one wait.
 | B2 policy on the third folder, B4 two sources on one shard | 14 / 12 | → 1 | 1 + 3 |
 | B3 policy on the parent, anchor on the dentry shard | 10 | → 1 | 0 + 2 |
 | B5 20 folders deep; also oversize and follower variants | 50 | 50 serial → 2 | 11 + 12 |
+| B5-no-opid: B5 without an op-id (seven steps on the parent's shard, so a source GUARD fills slot 32) | 49 | 49 serial → 2 | 11 + 12 |
 | B6 60 folders deep | 130 | 130 serial → 5 | 31 + 32 |
 | B7 a birth under a HASHED parent | 13 | → 1 | 2 + 2 |
 
@@ -116,6 +117,7 @@ lists:
 | mutant | killed by |
 |---|---|
 | `cohort-end-ignores-error` (the helper ends its cohort with `EFS_OK`) | `ASSERT pack-no-wait` |
+| `no-room-before-policy` (the room check before a source's policy row is gone; it would write `refs[32]`) | `ASSERT guard-last-in-round` (B5-no-opid) |
 | `no-batch-wait` | `ASSERT proposals && waited_upto==proposals` |
 | `still-local-before-wait` | `ASSERT proposals && waited_upto==proposals` |
 | `dseq-bump-serial` | `ASSERT seq==last_seq+1` |
@@ -142,10 +144,37 @@ the shard argument chooses only the group.
 | test | source fed (`EFS_RAFT_HOST_SOURCE`) | rc | lines |
 |---|---|---|---|
 | link | devel `f27326313` | 1 | 16 `P1 FAIL`, 0 R1, 0 ASSERT |
-| create | devel `f27326313` | 1 | 36 `P1 FAIL`, 0 R1, 0 ASSERT |
+| create | devel `f27326313` | 1 | 38 `P1 FAIL`, 0 R1, 0 ASSERT |
 | rename | `464ea0f7f` (devel just before piece 2's `0cb765be3`; `f27326313` already has piece 2 and passes) | 1 | 4 `P1 FAIL`, 1 `R1 FAIL` (B: g2 read twice), then `ASSERT k121-reread` (piece 2's read fix) |
 
 The serial source passes the new encoding-failure case in all three: INVAL, one drop, no DECIDE.
+
+### Review follow-up of piece 4 (tests only, after `6f0825c12`)
+
+In B5 and B6 the parent's shard carries eight entries (its source pair and six handler steps), so every later
+pair starts at an odd slot and round 1 always ends on a policy row. The room check before a policy row was
+therefore never needed in any case: the mutant `no-room-before-policy`, which removes it, survived.
+
+- **New case `B5-no-opid`:** without an op-id the parent's shard carries seven entries, so slot 32 is a source GUARD.
+  - When the 33rd PREPARE (its policy row) is packed, round 1 must have been waited once with 32 proposals, and slot
+    32 must be the GUARD (`guard-last-in-round`, in the pack stub).
+  - After the call, there were exactly two waits and slot 33 is the policy row (`guard-last-policy-next`).
+- **The mutant:** with the check gone, the GUARD's policy row would take `refs[32]`. The mutant is now killed by
+  `guard-last-in-round`, before that write. Without the check, the child crashes with SIGSEGV instead.
+- **Devel:** both checks are skipped on devel's serial source, which has no batch waits, so its red run stays P1-only
+  (38 lines).
+- **`EXPECTED`:** the case's 49-entry list comes from `f27326313` (`TRACE_ONLY=1`).
+
+Mutants after this commit: link 10, rename 16, create 14. Eight copies at once on intel1, three rounds, per round:
+
+| test | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| create | 0.82 s | 0.81 s | 0.83 s |
+| link | 0.38 s | 0.39 s | 0.39 s |
+| rename | 1.08 s | 1.05 s | 1.05 s |
+
+The load average was under 1. The runs are in `fu2-*.log` and `fu2-budget.txt` in the same directory.
+`SHA256SUMS-p4fu2` has sha256 `a8f71e0fe86effcf1f460526028a84f7c808bf4a50c414e3cebab5cc3771074f`.
 
 ### Harnesses that cut create
 
@@ -166,7 +195,8 @@ script `p4gate.sh`; its sha256 is `6014ddab2cce9d8bdda22ca4065fb677a8b77fe1c5fd8
   `test_k190_cut`, `test_append_extent`). `test_txn_stack_frames` passes with the new row.
 - The create, link and rename tests, `test_txn_prepare_batch`, `test_txn_stack_frames`, `test_make_test_recipe` and
   `gen_settings.py --check`: all 0.
-- Eight copies of the create test at once, three rounds: 0.77, 0.78 and 0.77 s per round. That is the 3 s row,
+- Eight copies of the create test at once, three rounds: 0.77, 0.78 and 0.77 s per round (0.82, 0.81 and 0.83 s with
+  B5-no-opid, as listed above). That is the 3 s row,
   provisional.
 - Mounted tests (FUSE present), all 0:
   - `test_expiry_policy_live`, `test_k150_live_collect`, `test_w159_apply_wait`;
