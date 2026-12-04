@@ -119,9 +119,9 @@ static int fetch_mapping(efs_ino_t,uint32_t,uint8_t*,uint32_t,const struct efs_c
 #define EFS_READ_PREFETCH_DEPTH 16u
 static int rdcache_hit(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
 void*efs_buf_alloc_prefetch(uint32_t n){return malloc(n);}
-static unsigned ahead_mask; /* K236: chunks a shared read started fetching ahead, with the mapping it read */
-static int get_pool_try_submit(struct chunk_get_job*j){assert(j->owned&&j->map&&j->map->generation==srv.gen[j->ci]);ahead_mask|=1u<<j->ci;free(j->chunk);free(j);return 0;}
-static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){if(j[i].attr){j[i].rc=efs_client_rpc_getattr(0,j[i].ino,j[i].attr);continue;}if(j[i].map){j[i].rc=fetch_mapping(j[i].ino,j[i].ci,j[i].chunk,CS,j[i].map,1);continue;}uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
+static unsigned ahead_mask,demand_runs,ahead_after; /* K236: chunks a shared read started fetching ahead, with the mapping it read; after its own fetches */
+static int get_pool_try_submit(struct chunk_get_job*j){assert(j->owned&&j->map&&j->map->generation==srv.gen[j->ci]);ahead_mask|=1u<<j->ci;ahead_after+=demand_runs>0;free(j->chunk);free(j);return 0;}
+static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(uint32_t i=0;i<n;i++){if(j[i].attr){j[i].rc=efs_client_rpc_getattr(0,j[i].ino,j[i].attr);continue;}if(j[i].map){j[i].rc=fetch_mapping(j[i].ino,j[i].ci,j[i].chunk,CS,j[i].map,1);continue;}uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
 static uint64_t put_key;static int puts_taken;
 static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;assert(owned&&!published);put_key=observed;puts_taken++;return 1;}
 __thread efs_ino_t efs_client_strict_ino;
@@ -166,10 +166,12 @@ int main(void){
   missing_fetch=lost[k];assert(rd(0,16)==lost[k]&&!got);missing_fetch=0;}
  missing_fetch=EFS_ERR_BUSY;assert(rd(0,16)==EFS_ERR_NO_QUORUM&&!got);missing_fetch=0;
  /* two partial chunks: each buffer is used and released before the next */
- ahead_mask=0;assert(!rd(8,CS)&&got==CS&&all(0,CS-8,74)&&all(CS-8,CS,11)&&ahead_mask==0xc);
+ ahead_mask=demand_runs=ahead_after=0;assert(!rd(8,CS)&&got==CS&&all(0,CS-8,74)&&all(CS-8,CS,11)&&ahead_mask==0xc&&ahead_after==2);
  /* a whole chunk at the end, or a small read: nothing ahead; the closing GETATTR failing fails the read */
  ahead_mask=0;assert(!rd(3*CS,CS)&&got==CS&&!rd(0,16)&&ahead_mask==0);
  catch_rc=EFS_ERR_NET;caught=0;catch_after=1;assert(rd(CS,CS)==EFS_ERR_NET&&!got&&caught==2);catch_after=0;
+ /* the GETATTR failing beside a replaced mapping: the replacement wins and the read runs again */
+ catch_rc=EFS_ERR_BUSY;caught=0;catch_after=1;replace_on_fetch=EFS_ERR_NOT_FOUND;assert(!rd(CS,CS)&&got==CS&&caught==4);catch_after=0;
  srv.gen[0]=0;assert(!rd(0,16)&&got==16&&all(0,16,0));
  srv.size=0;assert(!rd(0,16)&&!got);efs_client_strict_ino=0;
  /* seen table: maximum per inode, never forgotten by the colliding lossy tag slot or by a lower reply. */

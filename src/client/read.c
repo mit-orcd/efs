@@ -1054,6 +1054,7 @@ struct rdcache_ent {
     uint64_t gen; /* chunk-map generation these bytes were decoded from */
     int published; /* K212: the base and every span of gen, no own unpublished byte: a hit has nothing to repaint */
     int pending;  /* a fetch of this key is in flight; data may be stale */
+    uint64_t pending_key; /* read key that fetch is for; 0 = unknown */
     int pins;     /* readers replying straight out of data (efs_client_read_refs):
                    * never a victim, never overwritten while > 0 */
 };
@@ -1678,7 +1679,7 @@ static int rdcache_exact(efs_ino_t ino, uint32_t ci, uint64_t key, uint8_t *dst,
             struct rdcache_ent *c = &g_rdcache.e[s][w];
             if (c->ino != ino || c->ci != ci)
                 continue;
-            pending |= c->pending;
+            pending |= c->pending && (!c->pending_key || c->pending_key == key); /* not another version's */
             if (!c->pending && c->data && c->published && c->gen == key && c->len >= len) {
                 memcpy(dst, c->data, len);
                 c->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED);
@@ -1715,6 +1716,7 @@ static int rdcache_claim(efs_ino_t ino, uint32_t ci, uint64_t key)
         victim->ino = ino;
         victim->ci = ci;
         victim->pending = 1;
+        victim->pending_key = key;
         victim->gen = 0;
     }
     pthread_mutex_unlock(mu);
@@ -2214,6 +2216,7 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
             e->ino = ino;
             e->ci = ci;
             e->pending = 1;
+            e->pending_key = 0;
             e->gen = 0;
         }
         pthread_mutex_unlock(mu);
@@ -2911,22 +2914,6 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
         rc = shared_maps(ino, before.generation, first + i, n, maps + i);
         i += n;
     }
-    for (uint32_t k = 0; rc == EFS_OK && k < ahead; ++k) {
-        struct chunk_get_job *job;
-        if (!maps[count + k].ino || rdcache_hit(ino, first + count + k) ||
-            !(job = calloc(1, sizeof(*job) + sizeof(*maps))))
-            continue;
-        struct efs_chunk_entry *copy = (struct efs_chunk_entry *)(job + 1);
-        *copy = maps[count + k];
-        *job = (struct chunk_get_job){.ino = ino, .ci = first + count + k, .owned = 1,
-                                      .rc = EFS_ERR_IO, .map = copy, .chunk = efs_buf_alloc_prefetch(cs)};
-        if (!job->chunk || get_pool_try_submit(job) != 0) {
-            if (job->chunk)
-                efs_buf_free(job->chunk, cs);
-            free(job);
-            break;
-        }
-    }
     for (uint32_t i = 0; rc == EFS_OK && !*moved && i < last_window;) {
         uint32_t n = shared_window(first + i, count - i);
         struct efs_chunk_entry *again = calloc(n, sizeof(*again));
@@ -2940,7 +2927,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
     }
     /* The closing GETATTR rides with the last fetches: it need only follow
      * the mapping reads, and those bytes are exactly the mappings'. */
-    int checked = 0;
+    int checked = 0, attr_rc = EFS_OK;
     for (uint32_t i = 0; rc == EFS_OK && !*moved && i < count;) {
         struct chunk_get_job jobs[EFS_WRITE_PIPELINE + 1];
         uint32_t n = 0, parts = 0;
@@ -2971,10 +2958,8 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
             jobs[n] = (struct chunk_get_job){.ino = ino, .rc = EFS_ERR_IO, .attr = &after};
         if (rc == EFS_OK)
             get_pool_run(jobs, n + with_attr);
-        if (with_attr && rc == EFS_OK) {
-            rc = jobs[n].rc;
-            checked = rc == EFS_OK;
-        }
+        if (with_attr)
+            attr_rc = jobs[n].rc;
         for (uint32_t j = 0; j < n; ++j) {
             if (rc == EFS_OK && !*moved)
                 rc = jobs[j].rc;
@@ -3002,6 +2987,29 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
                 memcpy(buf + (from - offset), jobs[j].chunk + (from - start), to - from);
             }
             efs_buf_free(jobs[j].chunk, cs);
+        }
+        /* A data error and its probe come first: a replaced mapping retries. */
+        if (with_attr && rc == EFS_OK && !*moved) {
+            rc = attr_rc;
+            checked = rc == EFS_OK;
+        }
+    }
+    /* Read-ahead after this read's own fetches: a queued read-ahead stuck on a
+     * silent member must not hold up the chunks the caller asked for. */
+    for (uint32_t k = 0; rc == EFS_OK && !*moved && k < ahead; ++k) {
+        struct chunk_get_job *job;
+        if (!maps[count + k].ino || rdcache_hit(ino, first + count + k) ||
+            !(job = calloc(1, sizeof(*job) + sizeof(*maps))))
+            continue;
+        struct efs_chunk_entry *copy = (struct efs_chunk_entry *)(job + 1);
+        *copy = maps[count + k];
+        *job = (struct chunk_get_job){.ino = ino, .ci = first + count + k, .owned = 1,
+                                      .rc = EFS_ERR_IO, .map = copy, .chunk = efs_buf_alloc_prefetch(cs)};
+        if (!job->chunk || get_pool_try_submit(job) != 0) {
+            if (job->chunk)
+                efs_buf_free(job->chunk, cs);
+            free(job);
+            break;
         }
     }
     free(maps);
