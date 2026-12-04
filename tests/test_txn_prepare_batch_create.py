@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""create(2) by transaction proposes its PREPAREs in batches and reads each group once (txnbatch piece 4).
+"""create(2) by transaction proposes its PREPAREs in batches (txnbatch piece 4).
 
 host_create_ex, cut from raft_host.c with host_expiry_collect, host_hashed_create_txn, their PREPARE helpers and the
 command cohort, is compiled against stubs that count, for one create(2) call:
@@ -14,7 +14,13 @@ Required, for every case:
   P3  a refused PREPARE (BUSY verdict) or a failed proposal (NOT_PRIMARY in a cohort flush) drops every participant
       shard (host_drop_parts gets the full parts) and never reaches DECIDE; with two rounds or more, a refusal of the
       first round's wait stops there.
-  R1  at most one quorum read per raft group per attempt, the handler's reads and the ancestor walk together.
+  R1  a pin: the quorum reads per raft group per attempt (the handler's reads and the ancestor walk together) equal
+      devel's. The walk (host_expiry_collect) reads a group once per folder (B6: 31 and 32); reading each group once is
+      deferred while test_k161_retained_create_parent.py, which cuts and audits that walk, is red on devel.
+  R2  a folder's row is read only after a quorum read of its group in the attempt.
+  M1  after a refused round the caller maps a certified-aborted STALE: BUSY for a birth (first round; B6 also a later
+      round, the first accepted), AGAIN for the fence (T3), which marks folder policies on and retries as a birth that
+      commits.
   C1  the PREPAREs, in proposal order (group, kind, op, key class, key shard, the expected version of a GUARD or an
       EXCL, the expected image's length and the value's sum of an EXCL_VALUE), equal EXPECTED, taken from devel's
       serial source; the count is exact.
@@ -35,10 +41,9 @@ version and an EXCL_VALUE on its policy row.
   B6  60 folders below the root (61 sources, 130 PREPAREs: five rounds)
   B7  a HASHED parent (the dentry on lane shard 109, group 0) with a policy one folder up and a deadline
   T1 also without an op-id.
-  R2 (every case): a folder's row is read only after a quorum read of its group in the attempt.
   T2 and B5 also with an oversize command and with group 0 led elsewhere (entries proposed alone).
 
-Mutants of the source must fail (the names are listed in KILLED_BY; they come with the fix)."""
+Mutants of the fix must each fail their own check, or pass every check and differ in their PREPARE lists (KILLED_BY)."""
 import os
 import re
 import shlex
@@ -61,7 +66,7 @@ def cut(s, head, end='\n}\n'):
 
 RENAMED = ('host_expiry_collect', 'host_hashed_create_txn', 'host_create_ex', 'host_create_txn_prepare',
            'host_create_room')
-PREP = 'struct host_create_prep {'
+PREP = '#define HOST_CREATE_REFS'
 
 
 def variant(s):
@@ -69,12 +74,8 @@ def variant(s):
     types = fns = ''
     if PREP in s:
         ta = s.index(PREP)
-        types = s[ta:s.index('static int host_create_txn_prepare(', ta)]
-        types = types[:types.rindex('\n') + 1] if 'static int host_create_room(' not in types else \
-            types[:types.index('static int host_create_room(')]
-        if 'static int host_create_room(' in s:
-            fns += cut(s, 'static int host_create_room(')
-        fns += cut(s, 'static int host_create_txn_prepare(')
+        types = s[ta:s.index('static int host_create_room(', ta)]  # HOST_CREATE_REFS and the two structs
+        fns += cut(s, 'static int host_create_room(') + cut(s, 'static int host_create_txn_prepare(')
     a = s.index('static int host_expiry_collect(struct efs_raft_host *,')
     protos = s[a:s.index(';', s.index('static int host_hashed_create_txn(', a)) + 1] + '\n'
     fns = protos + fns
@@ -176,7 +177,8 @@ static struct efs_raft_host *g_host=&g_h;
 struct host_idx_ref {uint8_t group;uint64_t idx;uint64_t term;};
 /* counters of one call */
 static unsigned proposals,blocking,batch_waits,waited_upto,commits,drops,drop_parts_n,reads[3];
-static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,refuse_wait_at;
+static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,refuse_wait_at,attempts;
+static int refuse_rc=EFS_ERR_BUSY;
 static unsigned packs,oversize_at,last_seq,alone,dir_rows;
 static int verdict,final_rc;
 /* the PREPAREs in proposal order: group, kind, op (255: a payload command), key class and key shard; a GUARD or an
@@ -220,7 +222,7 @@ static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int 
  (void)h;(void)hint;assert(!phase_done);batch_waits++;
  for(int i=0;i<n;i++)assert(refs[i].idx>waited_upto && refs[i].idx<=proposals && refs[i].term==7);
  assert((unsigned)n==proposals-waited_upto); /* the references are exactly the entries proposed since the last wait */
- waited_upto=proposals;if(refuse_wait_at)return batch_waits==refuse_wait_at?EFS_ERR_BUSY:EFS_OK;return verdict;
+ waited_upto=proposals;if(refuse_wait_at)return batch_waits==refuse_wait_at?refuse_rc:EFS_OK;return verdict;
 }
 static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,uint64_t expected,int op,const uint8_t *val,uint32_t vlen){
@@ -239,7 +241,9 @@ STUBS = r'''
 static int host_txn_coord(void *u,const struct efs_txid *t,uint32_t shard,int *decision){(void)u;(void)t;(void)shard;(void)decision;abort();}
 /* no row of a case is an intent, so a transactional read never asks a coordinator */
 static int host_txn_read_coord(void *u,const struct efs_txid *t,uint32_t shard,int *decision){(void)u;(void)t;(void)shard;(void)decision;abort();}
-static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;assert(!proposals);reads[g]++;return EFS_OK;}
+/* a read after a drop starts the fence's retry (host_create_ex calls itself as a birth): a new attempt */
+static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;
+ if(phase_done){phase_done=0;proposals=waited_upto=0;attempts++;}assert(!proposals);reads[g]++;return EFS_OK;}
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset(t,1,sizeof(*t));}
 static int host_namespace_leader_hint(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return -1;}
 static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 1;}
@@ -273,7 +277,7 @@ static void host_opid_reply_ino(struct efs_raft_host *h,efs_ino_t parent,const c
  * root, and after DECIDE the file made */
 static void row_of(efs_ino_t ino,struct efs_meta_row *r){
  memset(r,0,sizeof(*r));r->ino=ino;r->generation=1;
- if(phase_done && ino==CREATED){r->mode=S_IFREG|0644;r->nlink=1;return;}
+ if(commits && ino==CREATED){r->mode=S_IFREG|0644;r->nlink=1;return;}
  for(int i=0;i<CHAIN_N;i++)if(CHAIN[i]==ino){
   r->mode=S_IFDIR|0755;r->nlink=2;r->layout=i?EFS_META_LAYOUT_LOCAL:LAYOUT;r->parent=i+1<CHAIN_N?CHAIN[i+1]:EFS_ROOT_INO;
   if(ino==EFS_ROOT_INO)r->parent=0;return;}
@@ -285,11 +289,11 @@ static int host_get_dir_row(struct efs_raft_host *h,efs_ino_t ino,uint8_t *cover
  (void)h;(void)covered;dir_rows++;CHECK("read-before-row",reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]>=1);
  row_of(ino,row);return EFS_OK;}
 int efs_meta_apply_get_inode_tx(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn coord,void *ctx,struct efs_meta_row *out){
- (void)kv;(void)coord;(void)ctx;if(!phase_done)CHECK("read-before-row",reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]>=1);
+ (void)kv;(void)coord;(void)ctx;if(!commits)CHECK("read-before-row",reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]>=1);
  row_of(ino,out);return EFS_OK;}
 int efs_meta_apply_lookup_tx(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
  struct efs_meta_dentry *d){(void)kv;(void)parent;(void)name;(void)coord;(void)ctx;memset(d,0,sizeof(*d));
- if(!phase_done)return EFS_ERR_NOT_FOUND;d->ino=CREATED;d->generation=1;return EFS_OK;}
+ if(!commits)return EFS_ERR_NOT_FOUND;d->ino=CREATED;d->generation=1;return EFS_OK;}
 static void host_stat_from_row(const struct efs_meta_row *row,struct efs_meta_stat *st){memset(st,0,sizeof(*st));st->ino=row->ino;st->mode=row->mode;}
 int efs_meta_apply_peek_alloc(struct efs_kv *kv,uint32_t shard,efs_ino_t *next){(void)kv;*next=CREATED=((efs_ino_t)20<<EFS_KV_SHARD_BITS)|shard;return EFS_OK;}
 /* the free name's dentry row: absent */
@@ -361,7 +365,8 @@ MAIN = r'''
 struct ccase {const char *label;int births,fence,depth,shard,policy_at,deadline,twin;uint8_t layout;uint32_t flags;unsigned preps,over;int follower,no_opid;};
 static void reset(void){
  proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=0;
- fail_propose_at=phase_done=commit_parts_n=packs=oversize_at=last_seq=alone=still_local_calls=refuse_wait_at=dir_rows=0;
+ fail_propose_at=phase_done=commit_parts_n=packs=oversize_at=last_seq=alone=still_local_calls=refuse_wait_at=dir_rows=attempts=0;
+ refuse_rc=EFS_ERR_BUSY;
  verdict=EFS_OK;trace[0]=0;final_rc=-999;memset(reads,0,sizeof(reads));g_disk.depth=0;g_h.expiry_folders=0;CREATED=0;
  for(int g=0;g<3;g++){g_h.r[g].role=EFS_RAFT_LEADER;g_h.r[g].voters=7;}
 }
@@ -408,6 +413,16 @@ static int suite(void){
   {"B6-depth-60",                  1,0,60,4,-1,0,0,LO,0, 130},
   {"B7-hashed-parent-deadline",    1,0, 1,4, 1,1,0,HA,0, 13}, /* sources, lane stamp, record and index on four shards */
  };
+ /* R1 pin: today's quorum reads per case, equal to devel's. The ancestor walk (host_expiry_collect) still reads a
+  * group once per folder: making it read each group once is deferred while test_k161_retained_create_parent.py, which
+  * cuts and audits that walk, is red on devel (coordinator's ruling for piece 4). */
+ static const struct {const char *label;unsigned g0,g2;} pin[]={
+  {"T1-hashed-new-lane",1,1},{"T1-no-opid",1,1},{"T2-splitting-old-key",1,1},{"T2-oversize",1,1},{"T2-follower",1,1},
+  {"T3-fence",1,1},{"T4-hold",1,1},{"T5-pending",1,1},{"T6-symlink",1,1},{"B1-root-parent",2,0},
+  {"B2-policy-third-deadline",1,3},{"B3-policy-parent-anchor-dsh",0,2},{"B4-two-sources-one-shard",1,3},
+  {"B5-depth-20",11,12},{"B5-oversize",11,12},{"B5-follower",11,12},{"B6-depth-60",31,32},
+  {"B7-hashed-parent-deadline",2,2}};
+ CHECK("pin-cases",sizeof(pin)/sizeof(pin[0])==sizeof(cs)/sizeof(cs[0]));
  int bad=0,trace_only=getenv("TRACE_ONLY")!=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
   const struct ccase *c=&cs[i];
@@ -420,7 +435,8 @@ static int suite(void){
   unsigned most=(p+31u)/32u;
   if(blocking){printf("P1 FAIL %s: %u PREPAREs proposed and waited one at a time\n",c->label,blocking);bad=1;}
   if(!batch_waits || batch_waits>most){printf("P1 FAIL %s: %u batch waits for %u PREPAREs, want 1 to %u\n",c->label,batch_waits,p,most);bad=1;}
-  if(reads[0]>1 || reads[2]>1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want at most 1 each\n",c->label,reads[0],reads[2]);bad=1;}
+  CHECK("pin-label",!strcmp(pin[i].label,c->label));
+  if(reads[0]!=pin[i].g0 || reads[2]!=pin[i].g2){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, pinned %u and %u\n",c->label,reads[0],reads[2],pin[i].g0,pin[i].g2);bad=1;}
   /* P3: a refused PREPARE, then a proposal that fails in a flush */
   reset();setup(c);verdict=EFS_ERR_BUSY;run(c,"refused");
   CHECK("refused-rc",final_rc==EFS_ERR_BUSY);CHECK("refused-no-decide",!commits);CHECK("refused-dropped",drops==1);CHECK("refused-all-parts",drop_parts_n==np_all);
@@ -432,9 +448,28 @@ static int suite(void){
    CHECK("round1-rc",final_rc==EFS_ERR_BUSY);CHECK("round1-one-wait",batch_waits==1);CHECK("round1-no-decide",!commits);
    CHECK("round1-dropped",drops==1);CHECK("round1-all-parts",drop_parts_n==np_all);
   }
+  if(blocking)continue; /* the refused-round mappings below need batches */
+  if(c->births){
+   /* a birth's certified-aborted STALE is a retryable conflict: BUSY (the caller's mapping), after the first round */
+   reset();setup(c);refuse_wait_at=1;refuse_rc=EFS_ERR_STALE;run(c,"birth-stale-round1");
+   CHECK("stale-busy-rc",final_rc==EFS_ERR_BUSY);CHECK("stale-busy-one-wait",batch_waits==1);CHECK("stale-busy-no-decide",!commits);
+   CHECK("stale-busy-all-parts",drops==1 && drop_parts_n==np_all);
+   if(p>64){
+    /* a later round refused while the first was accepted */
+    reset();setup(c);refuse_wait_at=2;refuse_rc=EFS_ERR_STALE;run(c,"birth-stale-round2");
+    CHECK("round2-busy-rc",final_rc==EFS_ERR_BUSY);CHECK("round2-two-waits",batch_waits==2);CHECK("round2-no-decide",!commits);
+    CHECK("round2-all-parts",drops==1 && drop_parts_n==np_all);
+   }
+  }
+  if(c->fence){
+   /* the fence's STALE is AGAIN: host_create_ex marks folders on and retries as a birth, which commits */
+   reset();setup(c);refuse_wait_at=1;refuse_rc=EFS_ERR_STALE;run(c,"fence-stale-round1");
+   CHECK("fence-again-retried",attempts==1 && g_h.expiry_folders==1);CHECK("fence-again-rc",final_rc==EFS_OK);
+   CHECK("fence-again-one-drop",drops==1 && commits==1);
+  }
  }
  if(bad)return 1;
- puts("create: PREPAREs batched (rounds of 32), one quorum read per group, refusal drops every part PASS");
+ puts("create: PREPAREs batched (rounds of 32), reads pinned to devel's, a refused round drops every part, STALE maps to BUSY (birth) and AGAIN (fence) PASS");
  return 0;
 }
 /* a failed assert ends the child with 128+SIGABRT without a core dump */
@@ -595,16 +630,56 @@ def verdicts(out):
 
 
 def mutants(s):
-    """mutants of the fix; none on the serial source (devel, the red case)"""
+    """mutants of the fix (the helper, the round check and the handler); none on the serial source (devel, red)"""
     if PREP not in s:
         return
-    yield from ()
+    a = s.index(PREP)
+    b = s.index('\n}\n', s.index('static int host_hashed_create_txn(struct efs_raft_host *h', a))
+    u = s[a:b]
+
+    def sub(pat, rep):
+        m = re.sub(pat, rep, u, count=1, flags=re.S)
+        return None if m == u else s[:a] + m + s[b:]
+
+    yield 'no-batch-wait', sub(r'(rc = host_command_cohort_end\(&w\.cohort, rc, c->hint\);\n    if \(rc == EFS_OK && w\.np\)\n        )rc = host_wait_refs\(h, w\.refs, w\.np, c->hint\);',
+                               r'\1rc = EFS_OK;')
+    yield 'dseq-bump-serial', sub(r'(host_prep_dseq_bump\(h, c->dsh, t, parts, c->k_dseq, c->ks,) &w\.refs\[w\.np\+\+\]', r'\1 NULL')
+    yield 'still-local-before-wait', sub(r'rc = host_create_txn_prepare\(&cp\);',
+                                         'rc = host_still_local(h, parent, prow->layout);\n            if (rc == EFS_OK) rc = host_create_txn_prepare(&cp);')
+    yield 'no-drop-on-refusal', sub(r'int aborted=host_drop_parts\(h,&t,&parts,hint\);', 'int aborted=EFS_OK;')
+    yield 'drop-first-part-only', sub(r'int aborted=host_drop_parts\(h,&t,&parts,hint\);',
+                                      'struct efs_txn_parts few=parts;few.n=1;int aborted=host_drop_parts(h,&t,&few,hint);')
+    yield 'room-ignores-wait', sub(r'(rc = host_wait_refs\(c->h, w->refs, w->np, c->hint\);)', r'\1 rc = EFS_OK;')
+    yield 'opid-dropped', sub(r'if \(rc == EFS_OK && host_has_opid\(c->q\)\) \{.*?\n            \}\n', '')
+    yield 'birth-stale-not-busy', sub(r'(if\(birth && rc==EFS_ERR_STALE && aborted==EFS_OK\))rc=EFS_ERR_BUSY;', r'\1;')
+    yield 'fence-stale-not-again', sub(r'(else if\(fence_anchor && rc==EFS_ERR_STALE && aborted==EFS_OK\))rc=EFS_ERR_AGAIN;', r'\1;')
+    # a policy set on a folder between the walk and the PREPARE must refuse the birth: the policy row's EXCL_VALUE
+    # carries the image read (absent or the policy's bytes), never "absent" for a policy that was there
+    yield 'policy-expects-absent', sub(r'v->policy_len == EFS_TXN_ABSENT \? NULL : v->policy_value, v->policy_len,',
+                                       'NULL, EFS_TXN_ABSENT,')
+    yield 'source-guard-version-0', sub(r'v->pver_key, v->pver_len, v->pver, 0,', 'v->pver_key, v->pver_len, 0, 0,')
+    # not a mutant: the expiry index proposed with c->dsh for sh is the same command, since the anchor is in the
+    # dentry shard's group (efs_kv_anchor_shard keeps the parity) and the shard argument picks only the group
+    yield 'lane-stamp-on-parent-shard', sub(r'host_prep_lane_stamp\(h, c->dsh,', 'host_prep_lane_stamp(h, c->psh,')
 
 
 # each mutant and the check that must kill it: a failed check's text (ASSERT lines, "P1/R1 FAIL" lines), or
 # DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED)
 DIFFERS = 'PREPAREs differ'
-KILLED_BY = []
+KILLED_BY = [
+    ('no-batch-wait', 'ASSERT proposals && waited_upto==proposals'),  # the host_still_local stub
+    ('dseq-bump-serial', 'ASSERT seq==last_seq+1'),  # proposed outside the cohort, ahead of entries it holds
+    ('still-local-before-wait', 'ASSERT proposals && waited_upto==proposals'),
+    ('no-drop-on-refusal', 'ASSERT refused-dropped'),
+    ('drop-first-part-only', 'ASSERT refused-all-parts'),
+    ('room-ignores-wait', 'ASSERT round1-rc'),
+    ('opid-dropped', 'ASSERT count'),
+    ('birth-stale-not-busy', 'ASSERT stale-busy-rc'),
+    ('fence-stale-not-again', 'ASSERT fence-again-retried'),
+    ('policy-expects-absent', DIFFERS),  # B2, B3, B7: the policy row's image e40 becomes e0
+    ('source-guard-version-0', DIFFERS),
+    ('lane-stamp-on-parent-shard', DIFFERS),
+]
 WANT = [n for n, _ in KILLED_BY]
 
 
