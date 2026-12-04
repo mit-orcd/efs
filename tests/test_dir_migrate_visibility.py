@@ -52,8 +52,9 @@ static unsigned listing_tx(struct efs_kv *kv){struct efs_meta_dir_cursor cur={0}
  do{uint32_t got=0,left=32768;assert(!efs_meta_apply_readdir_tx_bounded(kv,EFS_ROOT_INO,&cur,out,64,&got,&left,coord,kv));for(unsigned i=0;i<got;i++){unsigned j;for(j=0;j<total;j++)if(!strcmp(seen[j],out[i].name))break;if(j==total){assert(total<128);strcpy(seen[total++],out[i].name);}}assert(++pages<100);}while(!cur.done);return total;}
 static int host_parts_add(struct efs_txn_parts *p,uint32_t sh){p->shard[p->n++]=sh;return EFS_OK;}
 static void fill_txid(struct efs_raft_host*h,struct efs_txid*t){static unsigned next=1;(void)h;memset(t,0,sizeof(*t));t->bytes[0]=0x7f;unsigned id=next++;memcpy(t->bytes+8,&id,sizeof id);}
-static int host_prep(struct efs_raft_host*h,uint32_t sh,int kind,const struct efs_txid*t,const struct efs_txn_parts*p,const uint8_t*k,uint32_t kl,uint64_t ver,int op,const uint8_t*v,uint32_t vl,int*hint){(void)sh;(void)hint;assert(kind==EFS_TXN_EXCL);return efs_txn_prepare_excl(h->kv,t,p,k,kl,ver,op,v,vl);}
-static int host_prep_value(struct efs_raft_host*h,uint32_t sh,const struct efs_txid*t,const struct efs_txn_parts*p,const uint8_t*k,uint32_t kl,const uint8_t*expected,uint32_t en,int op,const uint8_t*v,uint32_t vl,int*hint){
+static int host_prep(struct efs_raft_host*h,uint32_t sh,int kind,const struct efs_txid*t,const struct efs_txn_parts*p,const uint8_t*k,uint32_t kl,uint64_t ver,int op,const uint8_t*v,uint32_t vl,struct host_idx_ref*ref,int*hint){(void)ref;(void)sh;(void)hint;assert(kind==EFS_TXN_EXCL);return efs_txn_prepare_excl(h->kv,t,p,k,kl,ver,op,v,vl);}
+struct host_idx_ref;
+static int host_prep_value(struct efs_raft_host*h,uint32_t sh,const struct efs_txid*t,const struct efs_txn_parts*p,const uint8_t*k,uint32_t kl,const uint8_t*expected,uint32_t en,int op,const uint8_t*v,uint32_t vl,struct host_idx_ref*ref,int*hint){(void)ref;
  (void)hint;
  if(mutate==1&&sh==source_shard)assert(!efs_kv_del(h->kv,k,kl));
  if(mutate==2&&sh!=source_shard){uint8_t raw[EFS_META_DENT_BYTES];struct efs_meta_dentry dead={.ino=0,.type=EFS_META_DENT_TOMBSTONE};assert(!efs_meta_pack_dentry(&dead,raw,sizeof raw));assert(!efs_kv_put(h->kv,k,kl,raw,sizeof raw));}

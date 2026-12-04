@@ -995,6 +995,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k165_rename_stale_pause.py
 	python3 tests/test_k165_pin_source.py
 	python3 tests/test_k165_drop_faults.py
+	python3 tests/test_txn_prepare_batch.py
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
 	python3 tests/test_k167_setattr_estale.py
