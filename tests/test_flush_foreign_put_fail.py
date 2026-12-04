@@ -485,13 +485,24 @@ static uint64_t recorded, flush_returned; /* atomic (cases h, j) */
 extern unsigned put_win_mark_waiters; /* put_window.c: read under its mutex; a plain read here only orders the case */
 #endif
 static uint64_t mark_landed;
+/* put_window.c's waits come here (built with -Defs_wait_cond=pw_wait_cond). A wait's first efs_wait_cond does not
+ * sleep (efs_wait_begin zeroes cv_gen; progress.c 688); its second, begun under put_win_mu, lists the sleeper before
+ * releasing it. Case H counts the mark wait's passes and marks only once the second has begun. */
+static uint64_t mark_wait_passes;
+int pw_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu, const struct efs_progress *source, uint64_t wake_ms);
+int pw_wait_cond(struct efs_wait *w, struct efs_cv *c, pthread_mutex_t *mu, const struct efs_progress *source, uint64_t wake_ms)
+{
+#ifdef PW_MARK_WAITERS
+    if (__atomic_load_n(&put_win_mark_waiters, __ATOMIC_RELAXED)) /* only the mark wait counts itself: case H's one waiter */
+        __atomic_add_fetch(&mark_wait_passes, 1, __ATOMIC_RELEASE);
+#endif
+    return efs_wait_cond(w, c, mu, source, wake_ms);
+}
 static void record_then_await_mark_waiter(void)
 {
     st(&recorded, 1);
-#ifdef PW_MARK_WAITERS
-    /* The waiter counts itself under put_win_mu and sleeps releasing it, so the mark (which takes it) finds it asleep. */
-    for (uint64_t t = now_ms(); !__atomic_load_n(&put_win_mark_waiters, __ATOMIC_ACQUIRE) && now_ms() - t < 1000;) sched_yield();
-#endif
+    /* The mark (which takes put_win_mu) then lands while the waiter sleeps: only its broadcast can end that sleep. */
+    for (uint64_t t = now_ms(); ld(&mark_wait_passes) < 2 && now_ms() - t < 1000;) sched_yield();
 }
 static void hold_after_record(void)
 {
@@ -885,7 +896,7 @@ static int run_case(char k)
         if (k == 'C') { on_wait = fail_at_first_wait; on_waited = cd_resteal; on_steal_x = c_land_rewrite; }
         if (k == 'D') { on_wait = d_wait; on_waited = cd_resteal; }
         if (k == 'F' || k == 'G') { fired = k; on_waited = fg_fail_then_hold; st(&g_deadline, now_ms() + 2000); }
-        if (k == 'H') { st(&mark_landed, 0); on_waited = h_fail_then_land_marked; st(&g_deadline, now_ms() + 2000); }
+        if (k == 'H') { st(&mark_landed, 0); st(&mark_wait_passes, 0); on_waited = h_fail_then_land_marked; st(&g_deadline, now_ms() + 2000); }
         if (k == 'E') { taker_hold_us = 2000; on_wait = fail_at_first_wait; on_waited = e_store_then_taker; st(&g_deadline, now_ms() + 300); }
         if (k == 'i') on_first_take = publish_now;
         if (k == 'j') on_wait = fail_close_first_at_first_wait;
@@ -998,10 +1009,11 @@ with tempfile.TemporaryDirectory(prefix='efs-flush-foreign-') as d:
         (['-DSTEP1_FAILCOUNT'] if 'void put_win_failed(' in pwt else []) + \
         (['-DPW_SEQ'] if 'void put_win_marked(' in pwt else []) + \
         (['-DPW_MARK_WAITERS'] if 'unsigned put_win_mark_waiters;' in pwt else [])
-    subprocess.run(['cc'] + sanitize_env.cflags() + sketch + ['-DEFS_WAIT_B_MS=200', '-DEFS_FLUSH_ROUNDS_MS=flush_rounds_ms', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-pthread', '-g',
-                    '-Wno-unused-function', '-I' + str(Path(put_window).parent), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
-                    put_window, str(root / 'src/client/progress.c'), str(p), '-o', str(exe)],
-                   check=True)
+    flags = sanitize_env.cflags() + sketch + ['-DEFS_WAIT_B_MS=200', '-DEFS_FLUSH_ROUNDS_MS=flush_rounds_ms', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-pthread', '-g',
+                    '-Wno-unused-function', '-I' + str(Path(put_window).parent), '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
+    pw_o = str(Path(d) / 'put_window.o') # its waits through pw_wait_cond (case H)
+    subprocess.run(['cc'] + flags + ['-Defs_wait_cond=pw_wait_cond', '-c', put_window, '-o', pw_o], check=True)
+    subprocess.run(['cc'] + flags + [pw_o, str(root / 'src/client/progress.c'), str(p), '-o', str(exe)], check=True)
     r = subprocess.run(sanitize_env.wrap() + [str(exe)] + CASES, capture_output=True, text=True,
                        timeout=sanitize_env.timeout(60))
 sys.stdout.write(r.stdout)
