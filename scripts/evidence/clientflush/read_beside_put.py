@@ -8,18 +8,21 @@ are being uploaded, and are its bytes right?
 
 Three members (./efsd of this tree, TCP), both Raft groups led by node 1, one mount on node 1.
 The file's chunk 0 is written, fsync()ed and closed (published). Then for HOLD seconds:
-  writer  one thread: pwrite() whole 1 MiB runs (8 chunks) at chunks 1..WRAP of the file,
-          round and round, so full-image PUTs of those chunks are in flight all the time;
+  writer  one thread: pwrite() whole 1 MiB runs (8 chunks) from chunk 1 on, extending the
+          file (each chunk written once, at most MAX_CHUNKS), so full-image PUTs of new
+          chunks are in flight all the time;
   reader  one thread on its own descriptor: pread(4096 bytes at offset 0); every call's
           time is kept and every byte is compared with what chunk 0 holds.
 --idle: the reader alone (no writer), the floor.
-Then STRADDLE rounds of the posix case writev_readv_chunk_straddle (tests/posix) on the mount,
-while the writer still runs (not with --idle).
+Then the writer stops (joined) and STRADDLE rounds of the posix case writev_readv_chunk_straddle
+(tests/posix) run on the mount (not with --idle). A run that has not ended HOLD + 240 s after its
+start raises in the main thread (SIGALRM) and stops the cluster; each phase prints a line.
 Prints one line: reader calls, median/p90/max ms, byte mismatches, writer MiB, straddle passes.
 
 Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/read_beside_put.py [HOLD_S] [--idle] [--keep]
 """
 import json
+import signal
 import os
 import statistics
 import subprocess
@@ -35,7 +38,7 @@ sys.path.insert(0, str(ROOT / 'tests/posix'))
 import k33_daemons as k  # noqa: E402
 
 CS = 128 * 1024
-WRAP = 64
+MAX_CHUNKS = 4096
 STRADDLE = 20
 HOLD = float(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1][0].isdigit() else 10.0
 IDLE = '--idle' in sys.argv
@@ -46,18 +49,33 @@ env['EFS_TRANSPORT'] = 'tcp'
 work = Path(tempfile.mkdtemp(prefix='efs-cf-rbp-', dir=os.environ.get('TMPDIR')))
 c = k.Cluster(work, 'c', [1, 2, 3], env)
 ok = False
+
+
+def alarm(signum, frame):
+    raise TimeoutError('run did not end in time')
+
+
+def phase(what):
+    print('phase %s t=%.1f' % (what, time.monotonic() - t_start), flush=True)
+
+
+t_start = time.monotonic()
+signal.signal(signal.SIGALRM, alarm)
+signal.alarm(int(HOLD) + 240)
 try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1, quota='4G')
     c.wait_voters((1, 2, 3), lambda n, v: k.voters_ok(n, v, 3))
     k.place_leaders(c, 1, groups=(0, 2), timeout=30)
     m = k.Mount(c, 1, 'load')
+    phase('mounted')
     f = m.path / 'f'
     head = os.urandom(CS)
     fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     os.write(fd, head)
     os.fsync(fd)
     os.close(fd)
+    phase('published')
     end = time.monotonic() + HOLD
     stop = threading.Event()
     wrote = [0]
@@ -66,9 +84,9 @@ try:
         wfd = os.open(f, os.O_WRONLY)
         data = os.urandom(8 * CS)
         ci = 1
-        while not stop.is_set():
+        while not stop.is_set() and ci + 8 <= MAX_CHUNKS:
             wrote[0] += os.pwrite(wfd, data, ci * CS)
-            ci = ci + 8 if ci + 8 <= WRAP else 1
+            ci += 8
         os.close(wfd)
 
     times, bad = [], 0
@@ -82,6 +100,11 @@ try:
         times.append(time.monotonic() - t0)
         bad += b != head[:4096]
     os.close(rfd)
+    phase('read')
+    stop.set()
+    if wt:
+        wt.join()
+    phase('writer joined')
     passes = 0
     if not IDLE:
         import posix_suite  # noqa: E402
@@ -90,9 +113,8 @@ try:
             d.mkdir()
             posix_suite.writev_readv_chunk_straddle(str(d))
             passes += 1
-    stop.set()
-    if wt:
-        wt.join(timeout=120)
+        phase('straddle')
+    signal.alarm(0)
     ms = sorted(t * 1000 for t in times)
     res = {'hold_s': HOLD, 'idle': IDLE, 'reads': len(ms), 'median_ms': round(statistics.median(ms), 3),
            'p90_ms': round(ms[int(len(ms) * 0.9)], 3), 'max_ms': round(ms[-1], 3), 'mismatch': bad,
