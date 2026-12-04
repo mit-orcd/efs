@@ -49,6 +49,7 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_txn_recover_pass': (23552, 24576),
         'host_unlink_txn': (22928, 24576),
         'host_unlink_txn_prepare': (21200, 22528),  # provisional, gcc 15 on amd (txnbatch piece 1)
+        'host_rename_txn_prepare': (21632, 23552),  # provisional, gcc 14 on intel1 (txnbatch piece 2)
         'host_append_close_batched': (22464, 23552),
         'host_append_prune_batched': (22416, 23552),
         'host_resolve_caught_up': (21808, 23552),
