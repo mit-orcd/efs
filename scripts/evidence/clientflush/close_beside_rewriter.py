@@ -18,8 +18,11 @@ The writer starts WARM_S before the first call. Every call of the main thread ru
 120 s SIGALRM. On every exit the writer is told to stop and joined (120 s bound), its own
 close() is timed, and the cluster is stopped. Then, with the writer stopped and every descriptor
 closed: stat() size and every byte read back, against what the writer last wrote.
-Per call one line 'call {...}': call, return value, errno, seconds, and the mount log lines
-written during it. Then 'writer {...}', 'verify {...}', 'result {...}'.
+Per call one line 'call {...}': call, return value, errno, seconds, the mount log lines
+written during it, and how many of the writer's write()/pwrite() calls returned while it ran
+('writer_done_during'; piece 4: does fsync() hold the writer off?). Then 'writer {...}',
+'verify {...}' (the first mount), 'verify2 {...}': a second mount, on node 2, opened at the start
+and read only after the writer stopped (size and every byte), and 'result {...}'.
 
 Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE [--cap-mib=N] [--keep]
 """
@@ -99,8 +102,13 @@ def timed(m, name, fn, *args):
         err = 'ALARM_%ds' % BOUND_S
     finally:
         signal.alarm(0)
+    t1 = time.monotonic()
+    during = None
+    if w is not None and name != 'writer_close':
+        during = sum(1 for x in w.done_at[-200000:] if t0 <= x <= t1)
     row = {'call': name, 'rv': rv if isinstance(rv, (int, type(None))) else len(rv), 'errno': err,
-           's': round(time.monotonic() - t0, 3), 't': round(t0 - t_start, 1), 'log': log_since(m, at)}
+           's': round(t1 - t0, 3), 't': round(t0 - t_start, 1), 'writer_done_during': during,
+           'log': log_since(m, at)}
     calls.append(row)
     out('call', row)
     return rv, err
@@ -116,6 +124,7 @@ class Writer:
         self.stop = threading.Event()
         self.runs = {}
         self.n = 0
+        self.done_at = []  # monotonic time each write()/pwrite() returned
         self.err = None
         self.fd = os.open(path, os.O_WRONLY)  # shape 3 streams with write() at the file position, not O_APPEND
         self.t = threading.Thread(target=self.run, daemon=True)
@@ -128,10 +137,12 @@ class Writer:
                     if self.n >= CAP_MIB:
                         break
                     os.write(self.fd, self.bufs[b])
+                    self.done_at.append(time.monotonic())
                     self.runs[self.n] = b
                 else:
                     i = self.n % (WRAP // 8)
                     os.pwrite(self.fd, self.bufs[b], CS + i * MIB)
+                    self.done_at.append(time.monotonic())
                     self.runs[i] = b
                 self.n += 1
         except OSError as x:
@@ -151,12 +162,14 @@ class Writer:
 
 w = None
 m = None
+m2 = None
 try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1, quota='4G')
     c.wait_voters((1, 2, 3), lambda n, v: k.voters_ok(n, v, 3))
     k.place_leaders(c, 1, groups=(0, 2), timeout=30)
     m = k.Mount(c, 1, 'load')
+    m2 = k.Mount(c, 2, 'second')
     f = m.path / 'f'
     head = b''
     fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -219,9 +232,22 @@ finally:
                 v = {'error': errno.errorcode.get(x.errno, str(x.errno))}
             out('verify', v)
             result['verify'] = v
+            if m2:
+                try:
+                    f2 = m2.path / 'f'
+                    size2 = os.stat(f2).st_size
+                    with open(f2, 'rb') as g:
+                        got2 = g.read()
+                    v2 = {'size': size2, 'want_size': len(want), 'read': len(got2), 'equal': got2 == want,
+                          'first_diff': None if got2 == want else next(
+                              (i for i in range(min(len(got2), len(want))) if got2[i] != want[i]), min(len(got2), len(want)))}
+                except OSError as x:
+                    v2 = {'error': errno.errorcode.get(x.errno, str(x.errno))}
+                out('verify2', v2)
+                result['verify2'] = v2
         else:
             ok = False
-    result['calls'] = [{key: r[key] for key in ('call', 'rv', 'errno', 's')} for r in calls]
+    result['calls'] = [{key: r[key] for key in ('call', 'rv', 'errno', 's', 'writer_done_during')} for r in calls]
     out('result', result)
     (work / 'result.json').write_text(json.dumps({'result': result, 'calls': calls}, indent=1))
     c.stop_all()
