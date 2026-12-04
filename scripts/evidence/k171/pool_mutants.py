@@ -492,7 +492,7 @@ MUTANTS = {
     'window: a window carries no record': (
         PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', '(void)0;', WIN),
     'window: any thread closes it': (
-        PW, 'if (w->ino != ino || w->watch.rec != rec)', 'if (w->ino != ino + 0u * !rec)', WIN),
+        PW, 'if (w->ino != ino || w->ci != ci || w->watch.rec != rec)', 'if (w->ino != ino || w->ci != ci + 0u * !rec)', WIN),
     'window: a close keeps the watch': (PW, '        efs_watch_drop(&w->watch); /* before', '        /* before', WIN),
     'window: a close wakes nobody': (PW, '    efs_cv_broadcast(&put_win_cv);\n    pthread_mutex_unlock', '    pthread_mutex_unlock', WIN),
     'window: a later window renews it': (PW, '        if (w->order > entry)\n            continue;\n', '        (void)entry;\n', WIN),

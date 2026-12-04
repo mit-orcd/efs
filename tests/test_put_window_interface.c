@@ -24,7 +24,7 @@
 
 static uint64_t rpc_deadline; /* 0 = none */
 
-/* put_win_close(, 0) notifies pressure waiters; none exist in this test. */
+/* put_win_close() notifies pressure waiters; none exist in this test. */
 void efs_buf_pressure_progress(void) {}
 uint64_t efs_client_rpc_deadline_ms(void) { return __atomic_load_n(&rpc_deadline, __ATOMIC_ACQUIRE); }
 uint64_t efs_net_deadline_ms(void) { return efs_client_rpc_deadline_ms(); } /* progress.c */
