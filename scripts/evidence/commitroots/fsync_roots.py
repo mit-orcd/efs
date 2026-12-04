@@ -69,12 +69,11 @@ try:
         t0 = time.monotonic()
         try:
             os.fsync(fd)
+            if k >= 5:  # the first five warm the mount and the members
+                times.append((time.monotonic() - t0) * 1000)
         except OSError as e:
             errors.append(f'call {k}: fsync errno {e.errno}')
-            continue
-        if k >= 5:  # the first five warm the mount and the members
-            times.append((time.monotonic() - t0) * 1000)
-        if k == 4:
+        if k == 4:  # also after a failed call: `before` must exist
             before = barriers()
     after = barriers()
     os.close(fd)

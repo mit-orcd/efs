@@ -8,7 +8,13 @@ in for put_sync_thread. Root 0's stub syncer makes its barrier durable only
 after every other active root has been asked (want_now seen). If the call
 waits on root 0 before asking the others, that wait cannot end: the harness
 detects it with a test-side bound and fails, printing how many roots were
-asked. It also checks the contract that must not change: each root's wait
+asked. The stub syncers also gate each step on the call: a root's barrier
+ends only after the call waits on that root (pthread_cond_wait is counted per
+root), first for the in-flight epoch, then, after the call waits again, for
+the open one; every root has its own seq. Each root's durable_seq is recorded
+when the call returns, so a wait with the wrong want, on the wrong root, or
+on the in-flight epoch alone returns short of the root's open epoch and fails
+every time. It also checks the contract that must not change: each root's wait
 covers every fragment acknowledged before the call, the EFS_ERR_IO rule
 (failed barrier, error, stop, recovery_uncertain) and the roots count, and
 that inactive roots are neither asked nor counted.
@@ -53,12 +59,23 @@ struct put_sync_root { /* the fields the sliced functions use */
 static struct put_sync_root put_sync_roots[EFS_MAX_STORAGE_PATHS];
 static int put_sync_state[EFS_MAX_STORAGE_PATHS];
 static pthread_mutex_t put_sync_mu = PTHREAD_MUTEX_INITIALIZER;
-''' + helpers + commit + r'''
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
+static int waits[EFS_MAX_STORAGE_PATHS]; /* under g_mu: the call's waits on each root's cv */
+static int hook_cond_wait(pthread_cond_t *c, pthread_mutex_t *m) {
+    for (int j = 0; j < EFS_MAX_STORAGE_PATHS; j++)
+        if (c == &put_sync_roots[j].cv) { /* caller holds root j's mu: same order as the syncer */
+            pthread_mutex_lock(&g_mu); waits[j]++; pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu);
+        }
+    return pthread_cond_wait(c, m);
+}
+#define pthread_cond_wait(c, m) hook_cond_wait(c, m)
+''' + helpers + commit + r'''
+#undef pthread_cond_wait
 static int asked[EFS_MAX_STORAGE_PATHS], fail[EFS_MAX_STORAGE_PATHS]; /* under g_mu / set before start */
 static int active[EFS_MAX_STORAGE_PATHS], quit, done, seen_by_first, call_rc;
 static uint32_t call_roots;
+static uint64_t at_return[EFS_MAX_STORAGE_PATHS], expect[EFS_MAX_STORAGE_PATHS];
 static int quiet; /* print the count in the first round only */
 #ifndef BOUND_MS
 #define BOUND_MS 2000
@@ -81,7 +98,13 @@ static void deadline(struct timespec *t) {
     if (t->tv_nsec >= 1000000000L) { t->tv_sec++; t->tv_nsec -= 1000000000L; }
 }
 
-/* Stands in for put_sync_thread: one barrier per want_now. */
+/* Under g_mu: until the call has waited on root i more than k times, or returned. */
+static void gate(int i, int k) {
+    while (waits[i] <= k && !done && !LOAD(quit)) pthread_cond_wait(&g_cv, &g_mu);
+}
+
+/* Stands in for put_sync_thread: one barrier per want_now, in two steps (the
+ * in-flight epoch, then the open one), each ended only once the call waits. */
 static void *syncer(void *arg) {
     int i = (int)(intptr_t)arg;
     struct put_sync_root *r = &put_sync_roots[i];
@@ -89,27 +112,35 @@ static void *syncer(void *arg) {
     for (;;) {
         while (!r->want_now && !LOAD(quit)) pthread_cond_wait(&r->cv, &r->mu);
         if (LOAD(quit)) break;
+        pthread_mutex_unlock(&r->mu);
         pthread_mutex_lock(&g_mu);
         asked[i] = 1;
         pthread_cond_broadcast(&g_cv);
         if (i == 0) { /* durable only once every active root was asked */
-            pthread_mutex_unlock(&r->mu);
             struct timespec t; deadline(&t);
             while (all_asked() < active_n() && !LOAD(quit))
                 if (pthread_cond_timedwait(&g_cv, &g_mu, &t)) break;
             STORE(seen_by_first, all_asked());
-            int ok = all_asked() == active_n();
-            pthread_mutex_unlock(&g_mu);
-            pthread_mutex_lock(&r->mu);
-            if (!ok) { /* never durable: wait for the harness to give up */
-                while (!LOAD(quit)) pthread_cond_wait(&r->cv, &r->mu);
-                break;
+            if (all_asked() != active_n()) { /* never durable: wait for the harness to give up */
+                while (!LOAD(quit)) pthread_cond_wait(&g_cv, &g_mu);
+                pthread_mutex_unlock(&g_mu);
+                return NULL;
             }
-        } else
-            pthread_mutex_unlock(&g_mu);
-        if (fail[i]) r->error = 1; /* the barrier failed: nothing named durable */
-        else if (r->stop) ; /* a stopped root stays short of want: the call must say EIO */
-        else { r->durable_seq = r->seq; r->cur_frags = r->inflight_frags = 0; }
+        }
+        gate(i, 0);
+        int w = waits[i];
+        pthread_mutex_unlock(&g_mu);
+        pthread_mutex_lock(&r->mu);
+        if (fail[i] || r->stop) { /* failed: nothing named durable; stopped: stays short of want */
+            if (fail[i]) r->error = 1;
+        } else {
+            r->durable_seq = r->seq - 1; r->inflight_frags = 0; /* the in-flight epoch */
+            pthread_cond_broadcast(&r->cv);
+            pthread_mutex_unlock(&r->mu);
+            pthread_mutex_lock(&g_mu); gate(i, w); pthread_mutex_unlock(&g_mu);
+            pthread_mutex_lock(&r->mu);
+            r->durable_seq = r->seq; r->cur_frags = 0; /* the open epoch */
+        }
         r->seq++;
         r->want_now = 0;
         pthread_cond_broadcast(&r->cv);
@@ -122,6 +153,11 @@ static void *caller(void *arg) {
     (void)arg;
     uint32_t n = 99;
     int rc = server_put_sync_commit(NULL, &n);
+    for (int i = 0; i < EFS_MAX_STORAGE_PATHS; i++) { /* before done: no syncer step passes its gate */
+        pthread_mutex_lock(&put_sync_roots[i].mu);
+        at_return[i] = put_sync_roots[i].durable_seq;
+        pthread_mutex_unlock(&put_sync_roots[i].mu);
+    }
     pthread_mutex_lock(&g_mu);
     call_rc = rc; call_roots = n; done = 1;
     pthread_cond_broadcast(&g_cv);
@@ -129,17 +165,18 @@ static void *caller(void *arg) {
     return NULL;
 }
 
-/* Roots 0..n-1 active with fragments acknowledged before the call (in the
- * open epoch 5 and in flight in epoch 4); slot n not attached, slot n+1 not
- * async: neither may be asked or counted. */
+/* Roots 0..n-1 active with fragments acknowledged before the call, root i in
+ * its open epoch 5+3i and in flight in epoch 4+3i (durable 3+3i); slot n not
+ * attached, slot n+1 not async: neither may be asked or counted. */
 static void run(int n, int failing, int uncertain, int stopped, int expect_rc) {
     pthread_t th[EFS_MAX_STORAGE_PATHS], c;
     memset(asked, 0, sizeof(asked)); memset(fail, 0, sizeof(fail)); memset(active, 0, sizeof(active));
+    memset(waits, 0, sizeof(waits));
     STORE(quit, 0); done = 0; STORE(seen_by_first, 0);
     for (int i = 0; i < n + 2; i++) {
         struct put_sync_root *r = &put_sync_roots[i];
-        pthread_mutex_init(&r->mu, NULL); pthread_cond_init(&r->cv, NULL);
-        r->seq = 5; r->durable_seq = 3; r->cur_frags = 2; r->inflight_frags = 1;
+        r->seq = expect[i] = 5 + 3 * (uint64_t)i; r->durable_seq = r->seq - 2;
+        r->cur_frags = 2; r->inflight_frags = 1;
         r->want_now = r->stop = r->error = r->recovery_uncertain = 0;
         put_sync_state[i] = i < n ? 1 : i == n ? 0 : -1;
         active[i] = i < n;
@@ -155,8 +192,8 @@ static void run(int n, int failing, int uncertain, int stopped, int expect_rc) {
     int ended = done;
     pthread_mutex_unlock(&g_mu);
     if (!ended) {
-        printf("FAIL roots=%d: roots asked before root 0 became durable: %d of %d; "
-               "the call waits on one root before asking the next\n", n, LOAD(seen_by_first), n);
+        printf("FAIL roots=%d: the call did not return; roots asked before root 0 became durable: %d of %d\n",
+               n, LOAD(seen_by_first), n);
         fflush(stdout);
         _exit(1);
     }
@@ -175,9 +212,9 @@ static void run(int n, int failing, int uncertain, int stopped, int expect_rc) {
         bad = 1;
     }
     for (int i = 0; i < n && failing < 0 && stopped < 0; i++)
-        if (put_sync_roots[i].durable_seq < 5) { /* epoch 5 holds what was acknowledged */
-            printf("FAIL roots=%d: root %d returned with durable_seq %llu < 5\n", n, i,
-                   (unsigned long long)put_sync_roots[i].durable_seq);
+        if (at_return[i] < expect[i]) { /* the open epoch holds what was acknowledged */
+            printf("FAIL roots=%d: root %d durable_seq %llu < %llu when the call returned\n", n, i,
+                   (unsigned long long)at_return[i], (unsigned long long)expect[i]);
             bad = 1;
         }
     for (int i = n; i < n + 2; i++)
@@ -189,6 +226,10 @@ static void run(int n, int failing, int uncertain, int stopped, int expect_rc) {
 
 int main(int argc, char **argv) {
     int rounds = argc > 1 ? atoi(argv[1]) : 1;
+    for (int i = 0; i < EFS_MAX_STORAGE_PATHS; i++) { /* once: run() reuses them every round */
+        pthread_mutex_init(&put_sync_roots[i].mu, NULL);
+        pthread_cond_init(&put_sync_roots[i].cv, NULL);
+    }
     for (int k = 0; k < rounds; k++) {
         run(2, -1, -1, -1, EFS_OK);
         run(3, -1, -1, -1, EFS_OK);

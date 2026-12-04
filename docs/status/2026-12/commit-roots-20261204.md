@@ -2,7 +2,7 @@
 
 Performance work from the coordinator's serial-wait review; it blocks nothing in alpha 1.0. Piece 1 of the
 `commitroots` task. **Verdict: PASS for the failing case and the unchanged contract (harness, mutants, the barrier
-tests); a small measured gain on xorinox, where every usable root shares one file system: median `fsync()` 7% lower with 4 roots (about 8 ms of 115), 3% with 2, none with 1 (below).**
+tests); a small measured gain on xorinox, where every usable root shares one file system: median `fsync()` 7% lower with 4 roots (about 8 ms of 115); with 2 roots the ranges overlap (inside the noise), none with 1 (below). Roots on separate devices not measured.**
 
 Tested source: branch `claude/commit-roots-92b79e`, cut from devel `6166005c2`; head named in the hand-over. Host:
 xorinox (16 threads, Rocky Linux, Python 3.12, gcc), `make -j16 all efsd test-bins`.
@@ -59,25 +59,33 @@ was not held before.
 
 `tests/test_put_sync_commit_roots.py` slices `server_put_sync_commit` and every `put_sync_commit_*` helper out of
 `store.c` and runs them against stub roots whose stub syncer makes root 0 durable only after every other active root
-has been asked (`want_now` seen). Cases: 2 and 3 roots (each holding fragments in the open and in-flight epochs),
-a failed barrier, a recovery-uncertain root, a stopped root, idle roots; an unattached and a non-async slot must be
-neither asked nor counted; 20 rounds. The bound is test-side (2 s, scaled by `sanitize_env.timeout` under a
-sanitizer).
+has been asked (`want_now` seen). Each root has its own epochs (root i: open epoch `5+3i`, in flight `4+3i`, durable
+`3+3i`). The sliced code's `pthread_cond_wait` is counted per root, and each stub barrier ends in two steps, each only
+after the call waits on that root: first the in-flight epoch, then, after the call waits again, the open epoch. Each
+root's `durable_seq` is recorded the moment `server_put_sync_commit` returns, before any further step may run, and
+must reach the root's open epoch. So a wait with another root's `want`, on another root, or for the in-flight epoch
+alone fails every time, not by timing. Cases: 2 and 3 roots, a failed barrier, a recovery-uncertain root, a stopped
+root, idle roots; an unattached and a non-async slot must be neither asked nor counted; 20 rounds. Mutexes and
+condition variables are initialised once. The bound is test-side (2 s, scaled by `sanitize_env.timeout` under a
+sanitizer); it only ends a call that never returns.
 
 | source | result |
 |---|---|
-| devel `6166005c2` (`git show 6166005c2:src/server/store.c > /tmp/devel-store.c`) | FAIL: `roots asked before root 0 became durable: 1 of 2`; with the two-root case removed, `1 of 3` |
+| devel `6166005c2` (`git show 6166005c2:src/server/store.c > /tmp/devel-store.c`) | FAIL 20 of 20: `the call did not return; roots asked before root 0 became durable: 1 of 2`; with the two-root case removed, `1 of 3` (first harness) |
 | this branch | PASS: `2 of 2`, `3 of 3` |
-| mutant 1: pass 1 skips root 1 (`want[i] = i == 1 ? 0 : put_sync_commit_ask(...)`) | killed: `1 of 2` |
-| mutant 2: root 1 asked in pass 2 instead (serial again for that root) | killed: `1 of 2` |
-| mutant 3: pass 1 skips root 0 | killed: `root 0 returned with durable_seq 3 < 5` (reported durable without a barrier) |
+| mutant 1: pass 1 skips root 1 (`want[i] = i == 1 ? 0 : put_sync_commit_ask(...)`) | killed 20 of 20: `1 of 2` |
+| mutant 2: root 1 asked in pass 2 instead (serial again for that root) | killed 20 of 20: `1 of 2` |
+| mutant 3: pass 1 skips root 0 | killed 20 of 20: `root 0 durable_seq 3 < 5 when the call returned` (reported durable without a barrier) |
+| mutant 4: pass 2 waits with `want[0]` for every root | killed 20 of 20: `root 1 durable_seq 6 < 8 when the call returned` |
+| mutant 5: pass 2 waits with `want[i] - 1` | killed 20 of 20: `root 0 durable_seq 4 < 5` and `root 1 durable_seq 7 < 8 when the call returned` (the in-flight epoch only) |
+| mutant 6: pass 2 always waits on root 0 (`&put_sync_roots[0]`) | killed 20 of 20: `the call did not return; ... 2 of 2` (root 0 never reaches root 1's `want`; nobody waits on root 1) |
 
-Count of one call: roots asked before the first wait, 1 on devel, N (all active roots) on the branch. The table was run on xorinox (gcc 14.3.1) against the final harness, and earlier on the Mac (clang) with the same results.
+Count of one call: roots asked before the first wait, 1 on devel, N (all active roots) on the branch. The table was run on xorinox (gcc 14.3.1) against the strengthened harness, each source 20 times (`EFS_PUT_SYNC_COMMIT_ROUNDS=1` per run); every run of a source failed on the same line. Each kill is by the recorded state, not by timing, except a call that never returns, which the test-side bound ends. Also run once on the Mac (clang) with the same results.
 
 Reproduce a row: write the source to a file and run `EFS_PUT_SYNC_COMMIT_SOURCE=<file> python3
 tests/test_put_sync_commit_roots.py`. The mutants are the replacement lines above applied to the branch's
 `store.c` (mutant 2 also replaces `want[i]` in the pass-2 call by `i == 1 ? put_sync_commit_ask(&put_sync_roots[i])
-: want[i]`).
+: want[i]`; mutants 4 to 6 change only the pass-2 call: `want[0]`, `want[i] - 1`, `&put_sync_roots[0]`).
 
 ## What was run (xorinox, branch tree; devel `6166005c2` tree for the baseline)
 
@@ -90,6 +98,7 @@ tests/test_put_sync_commit_roots.py`. The mutants are the replacement lines abov
 | `python3 tests/test_make_test_recipe.py`, `python3 scripts/gen_settings.py --check`, `python3 tests/test_sanitizer_run.py` | 0, 0, 0 |
 | `EFS_SAN_ONLY="put_sync_commit_roots k110_barrier_history" bash tests/sanitizer_check.sh tsan`, then `asan` | 0 (2 run, 0 failed), 0 (2 run, 0 failed) |
 | eight copies at once, three rounds (budget row) | 0; 0.14 s, 0.14 s, 0.13 s each round; row kept at the 5 s fast-suite placeholder, provisional |
+| after the review round (strengthened harness): plain; eight copies at once, three rounds; `EFS_SAN_ONLY="put_sync_commit_roots"` tsan, asan; `test_sanitizer_run.py` | 0; 0 (0.15 s, 0.15 s, 0.15 s); 0 (1 run, 0 failed), 0 (1 run, 0 failed); 0 |
 | `EFS_TEST_TSAN=1 EFS_PUT_SYNC_COMMIT_ROUNDS=200`, eight at once | 0, no ThreadSanitizer warning |
 
 On the Mac: the sliced tests (`test_put_sync_commit_roots`, `test_rebuild_local_authority`, `test_shutdown_bounded`,
@@ -115,7 +124,8 @@ returned 0. `efs-mgmt sync-status` before and after the timed calls: every root 
 | 2 | 105.6, 111.8, 104.8 | 103.8, 106.1, 100.9 |
 | 4 | 112.8, 114.0, 121.0 | 106.4, 109.9, 103.3 |
 
-Devel grows with the root count (means 101, 107, 116 ms), the branch stays nearly flat (100, 104, 107 ms). On one
+Devel grows with the root count (means 101, 107, 116 ms), the branch stays nearly flat (100, 104, 107 ms). Only
+the 4-root ranges do not overlap; the 2-root difference is inside the noise. On one
 file system the second and later `syncfs` of a COMMIT find little left to write, so the sum the change removes is
 small: about 8 ms with four roots. Roots on separate devices, each paying a full `syncfs`, are the case the change
 is for, and are not measured here.
@@ -126,8 +136,10 @@ four), so the two-pass path waited for one barrier either way and the medians (1
 
 ## Limits
 
-- Not measured: roots on separate file systems or devices, the case the change is for. It needs a host with two or
-  more data disks a test may use.
+- Roots on separate devices not measured, the case the change is for. It needs a host with two or more data disks a
+  test may use; a second root on xorinox's root file system would share the same NVMe and prove nothing.
+- 2 roots: the medians overlap (devel 104.8 to 111.8 ms, branch 100.9 to 106.1 ms), inside the noise. Only the
+  4-root ranges do not overlap (devel 112.8 to 121.0, branch 103.3 to 109.9).
 - `tests/test_store_durability` (whole `store.c`, real syncer threads) has no sanitizer entry; it ran plain.
   `k110_barrier_history`, which also runs the real syncers, ran under tsan and asan.
 - No gate run; the coordinator's.
@@ -135,7 +147,9 @@ four), so the two-pass path waited for one barrier either way and the medians (1
 ## Raw logs
 
 Outside Git, on xorinox: `$HOME/efs-artifacts/commitroots-20261204/` (build and test logs of both trees,
-`measure-run1.txt`, `measure-run2-64k.txt`, `measure.txt` (4 MiB), `mutants.txt` and the control logs, sanitizer runs), `SHA256SUMS` sha256 `1a05a704a05b8c74`.
+`measure-run1.txt`, `measure-run2-64k.txt`, `measure.txt` (4 MiB), `mutants.txt` and the control logs, sanitizer runs; the review round's `r1b-results.txt`, `r1b-mut-<source>.log`,
+`r1b-plain.log`, `r1b-eight-*.log`, `r1b-san-*.log`), `SHA256SUMS` (111 files) sha256
+`0b621e3bdd20d6cf04c6255f6c2ddafd63c92d72716e9f78d37fd7061db98d32`.
 
 ## Scripts
 
