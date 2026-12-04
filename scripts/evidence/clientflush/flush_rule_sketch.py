@@ -5,7 +5,7 @@ tests/test_flush_foreign_put_fail.py. Evidence for the design note, not a fix: s
 The rule: at entry, the flush of fsync()/close() records each chunk of the file that is dirty or in
 a PUT, with the snapshot sequence that carries its present bytes (need = the entry's snap_seq, +1
 when dirty: the next snapshot). It returns 0 only when each of them has a landed PUT of a snapshot
-at or past its need (img_seq), PUTting itself any of them it finds dirty (a failed PUT re-dirties)
+at or past its need (object_seq: the snapshot of the newest landed PUT), PUTting itself any of them it finds dirty (a failed PUT re-dirties)
 and otherwise waiting for a PUT window of the file to close. Windows of later bytes neither hold it
 nor are waited for. It fails BUSY EFS_WAIT_B_MS after the last needed chunk landed (D64), or at the
 caller's deadline.
@@ -14,7 +14,7 @@ The sketch replaces efs_dcache_flush_ino in a copy of src/client/write.c (adding
 dcache_flush_needed_pass) and adds put_win_wait_close/put_win_close_count to a copy of
 src/client/put_window.c, then runs the harness with WRITER_TEST_SOURCE and PUT_WINDOW_SOURCE.
 The harness models dcache_entry_needs and dcache_landed_seq (in a fix: a walk of the inode's dcache
-entries reading dirty/snap_seq/snapshots, and the entry's img_seq).
+entries reading dirty/snap_seq/snapshots, and the entry's object_seq).
 Required: every case of the harness PASS (devel: a, b, c, e FAIL).
 Usage: python3 scripts/evidence/clientflush/flush_rule_sketch.py [--mutants] [harness cases]
 --mutants: also run each mutant of the rule; each must make the harness fail (killed).
@@ -102,7 +102,7 @@ int efs_dcache_flush_ino(efs_ino_t ino)
             rc = w;
             break;
         }
-        if (w == 0 && !stole) { /* needed, not landed, neither dirty nor in a PUT: by reading, never */
+        if (w == 0 && !stole) { /* needed, not landed, nothing closed, none dirty, none in a PUT: by reading, never */
             rc = EFS_ERR_IO;
             break;
         }
@@ -124,7 +124,7 @@ uint64_t put_win_close_count(void)
     return v;
 }
 
-/* 0: no window of ino is open; 1: a window closed since `seen`; EFS_ERR_BUSY at the bound. */
+/* 1: a window closed since `seen`; 0: none closed and no window of ino is open; EFS_ERR_BUSY at the bound. */
 int put_win_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms)
 {
     const uint64_t end = efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms;
@@ -134,15 +134,15 @@ int put_win_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms)
     pthread_mutex_lock(&put_win_mu);
     efs_wait_begin(&wait);
     for (;;) {
+        if (put_win_closes != seen) { /* first: a close since `seen` may have re-dirtied or landed a needed chunk */
+            rc = 1;
+            break;
+        }
         int open = 0;
         for (struct put_win *w = put_wins; w && !open; w = w->next)
             open = w->ino == ino;
         if (!open)
             break;
-        if (put_win_closes != seen) {
-            rc = 1;
-            break;
-        }
         if (end && efs_wait_now_ms() >= end) {
             rc = EFS_ERR_BUSY;
             break;
@@ -172,8 +172,8 @@ MUTANTS = [
      'g_ent[ci].snap_seq + (g_ent[ci].dirty ? 1 : 0)', 'g_ent[ci].snap_seq'),
     ('pass: a needed dirty chunk is not PUT again (wait only)', 'write',
      '        int st = dcache_steal_dirty(ino, cis[i],', '        int st = 0;\n        if (0) st = dcache_steal_dirty(ino, cis[i],'),
-    ('done: when no window is open, landed or not', 'write',
-     '        if (w == 0 && !stole) {', '        if (w == 0) {\n            rc = EFS_OK;\n            break;\n        }\n        if (0) {'),
+    ('wait: "none open" answered before "a close since seen"', 'pw',
+     '        if (put_win_closes != seen) { /* first', '        if (put_win_closes != seen && 0) { /* first'),
 ]
 
 
@@ -188,6 +188,8 @@ def build(mutant=None):
         if mutant[1] == 'write':
             assert flush.count(mutant[2]) == 1, mutant[0]
             flush = flush.replace(mutant[2], mutant[3])
+        elif mutant[1] == 'pw':
+            pass
         else:
             assert h.count(mutant[2]) == 1, mutant[0]
             h = h.replace(mutant[2], mutant[3])
@@ -199,7 +201,11 @@ def build(mutant=None):
     p2 = pw.replace(o, '    put_win_closes++;\n' + o, 1)
     a = p2.index('int put_win_open(')
     p2 = p2[:a] + 'static uint64_t put_win_closes;\n' + p2[a:]
-    return w, p2 + WAIT.replace('static uint64_t put_win_closes;\n', '', 1), h
+    wait = WAIT.replace('static uint64_t put_win_closes;\n', '', 1)
+    if mutant and mutant[1] == 'pw':
+        assert wait.count(mutant[2]) == 1, mutant[0]
+        wait = wait.replace(mutant[2], mutant[3])
+    return w, p2 + wait, h
 
 
 def run(mutant, args):

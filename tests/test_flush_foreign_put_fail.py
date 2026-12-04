@@ -30,16 +30,19 @@ whether the REPORT snapshot would carry every chunk written before the call:
      rewriting chunk Y, which was written before the call, and PUTs each new image, opening the
      next PUT window before it closes the last, so one is always open; every PUT lands. The call
      has a 300 ms deadline.
-Required: a, b, c: rc != 0, or the REPORT carries all 4 chunks (no false 0); d, e: rc 0 and the
+  f  X is the only chunk not landed (the flush has nothing of its own to PUT); its background PUT
+     lands just before the first window wait looks
+  g  as f, but that background PUT fails
+Required: a, b, c, g: rc != 0, or the REPORT carries all 4 chunks (no false 0); d, e, f: rc 0 and the
 REPORT carries all 4 chunks (nothing failed: no false error). On devel a, b and c fail (rc 0 with
-X carried by no REPORT), e fails (rc BUSY although every chunk landed), d passes.
+X carried by no REPORT), e fails (rc BUSY although every chunk landed), g fails as a, d and f pass.
 Not wired (red on devel, NOT_WIRED).
-Usage: test_flush_foreign_put_fail.py [case ...]   (default: a b c d e)
+Usage: test_flush_foreign_put_fail.py [case ...]   (default: a b c d e f g)
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Sources: WRITER_TEST_SOURCE, PUT_WINDOW_SOURCE (a
 design sketch, scripts/evidence/clientflush/flush_rule_sketch.py, passes both). The model also
 answers what a rule keyed to the bytes present at entry reads of a chunk, when such a source asks:
 dcache_entry_needs (the chunks dirty or in a PUT at entry, with the snapshot sequence that carries
-their bytes) and dcache_landed_seq (the newest snapshot whose PUT landed).
+their bytes) and dcache_landed_seq (the newest snapshot whose PUT landed: object_seq in write.c).
 """
 from pathlib import Path
 import os
@@ -53,8 +56,8 @@ import sanitize_env  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-CASES = sys.argv[1:] or ['a', 'b', 'c', 'd', 'e']
-assert all(c in 'abcde' and len(c) == 1 for c in CASES), __doc__
+CASES = sys.argv[1:] or ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+assert all(c in 'abcdefg' and len(c) == 1 for c in CASES), __doc__
 
 
 def function(name, static=True):
@@ -322,9 +325,10 @@ static int fired;
 static void put_once_fail(void) { if (!fired++) fail_now(); }
 static void put_once_land(void) { if (!fired++) land_now(); }
 static void fail_at_first_wait(int n) { if (n == 1) fail_now(); }
+static void land_at_first_wait(int n) { if (n == 1) land_now(); }
 /* c: the PUT of X fails while the flush waits for it; X is stolen again before the flush takes it;
  * that PUT lands only when the flush waits again (never, on devel: it does not wait again). */
-static void wait_then_fail(int n) { if (n == 1) st(&waiting, 1); if (n == 2) bg_start(B_LAND); }
+static void wait_then_fail(int n) { if (n == 1) st(&waiting, 1); if (n == 2 && steal_fired) bg_start(B_LAND); } /* only a re-stolen X has a PUT to land */
 static void resteal(void) { bg_do(B_STEAL); }
 
 static void reset(void)
@@ -343,6 +347,9 @@ static int run_case(char k)
 {
     for (int attempt = 0; attempt < 20; attempt++) {
         reset();
+        if (k == 'f' || k == 'g') /* X the only chunk not landed: the flush has none of its own to PUT */
+            for (uint32_t ci = 0; ci < NCH; ci++)
+                if (ci != X) { pthread_mutex_lock(&mu); g_ent[ci].dirty = 0; pthread_mutex_unlock(&mu); st(&landed[ci], 1); }
         if (k != 'e')
             bg_do(B_STEAL);                               /* X: clean, in the background flusher's window */
         else {
@@ -354,6 +361,8 @@ static int run_case(char k)
         if (k == 'b') on_put = put_once_fail;
         if (k == 'c') { on_wait = wait_then_fail; on_steal = resteal; bg_start(B_FAIL_LATE); }
         if (k == 'd') on_put = put_once_land;
+        if (k == 'f') on_wait = land_at_first_wait;
+        if (k == 'g') on_wait = fail_at_first_wait;
         int rc = efs_dcache_flush_ino(INO);
         if (k == 'c') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
         if (k == 'e') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
@@ -365,7 +374,7 @@ static int run_case(char k)
             continue;                                     /* the failure came before the wait looked: try again */
         if (x_window) bg_do(B_LAND);                     /* clean up (c): the re-stolen PUT */
         if (!put_win_busy(INO) && put_win_wait(INO, 0) != 0) abort();
-        int honest = k == 'd' || k == 'e' ? rc == EFS_OK && carried == NCH : rc != EFS_OK || carried == NCH;
+        int honest = k == 'd' || k == 'e' || k == 'f' ? rc == EFS_OK && carried == NCH : rc != EFS_OK || carried == NCH;
         printf("case %c rc=%d report_carries=%d/%d x_carried=%d x_dirty_after=%d x_in_window_after=%d wait=%d passes=%d attempt=%d %s\n",
                k, rc, carried, NCH, carried == NCH, x_dirty, x_window, last_wait, lists, attempt,
                honest ? "PASS" : rc == EFS_OK ? "FAIL: the call returns 0 and the REPORT does not carry chunk X, written before it"
@@ -406,5 +415,5 @@ assert not tsan and r.returncode in (0, 1), r.stderr[-4000:]
 lines = {m.group(1): m.group(2) for m in re.finditer(r'^case (\w) .* (PASS|FAIL)', r.stdout, re.M)}
 assert set(lines) == set(CASES), r.stdout
 failed = sorted(k for k, v in lines.items() if v != 'PASS')
-assert not failed, 'false 0 (a-c) or false error (d, e) from the flush of fsync()/close(): cases %s' % failed
+assert not failed, 'false 0 (a, b, c, g) or false error (d, e, f) from the flush of fsync()/close(): cases %s' % failed
 print('flush beside other flushers: no false 0 after a failed background PUT, no false error beside a writer that never stops PASS')
