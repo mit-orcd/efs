@@ -54,8 +54,8 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_append_close_batched': (22464, 23552),
         'host_append_prune_batched': (22416, 23552),
         'host_resolve_caught_up': (21808, 23552),
-        'host_hashed_create_txn': (21760, 23552),
-        'host_create_txn_prepare': (21664, 23552),  # provisional, gcc 14 on intel1 (txnbatch piece 4): owns the PREPARE cohort and 32 references
+        'host_hashed_create_txn': (4944, 6144),  # wave 265: its PREPARE phase and the cohort moved to host_create_txn_prepare
+        'host_create_txn_prepare': (21664, 23552),  # gcc 11 on node9900 (wave 265): owns the PREPARE cohort and 32 references
         'host_expiry_update_txn': (21360, 22528),
         'host_gc_expiry_pass': (21008, 22528),
         'host_gc_close_retire_batch': (20960, 22528),
