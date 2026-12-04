@@ -28,7 +28,7 @@ code = r'''
 #include <time.h>
 #define DCACHE_SHARDS 64
 #define DCACHE_SLOTS 64
-struct dcache_ent { efs_ino_t ino; uint32_t ci; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
+struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[2]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
@@ -51,11 +51,13 @@ static uint64_t waiting(void);
 /* Scripted failures: the next n takes or PUTs of a chunk fail; a failed PUT's drain answers put_rc. */
 static int fail_take[2], fail_put[2], gone[2], vanished[2], put_rc = EFS_ERR_IO;
 static void dirty_chunk(int i);
+static int in_pool; /* a take outside a pool job held up the chunks claimed before it (k171_idle_kick) */
 /* Chunk i (inode i + 2) lives in shard i. As the real steal: off the dirty list. */
 static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
                               uint32_t *end, uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
     (void)ci; (void)copy; (void)len; (void)bg; (void)seq; (void)end; (void)doff; (void)dlen; (void)obs; (void)have;
     int i = (int)ino - 2;
+    if (!in_pool) { fprintf(stderr, "FAIL: chunk %d taken by the flush thread itself, not in a pool job\n", i); exit(1); }
     uint64_t n = waiting();
     pthread_mutex_lock(&ev_mu);
     taken[i]++; count_at_take[i] = n;
@@ -79,22 +81,19 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t x, int rc) {
     pthread_mutex_unlock(&g_dcache.shard[i]);
     return 1;
 }
-struct flush_pipe { int rc; uint32_t ok; int n, chunk[2]; };
-static void flush_pipe_init(struct flush_pipe *p) { memset(p, 0, sizeof(*p)); p->rc = EFS_OK; }
-static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t x, uint8_t *copy, uint32_t len, uint64_t bg,
-                          uint64_t seq, uint32_t end, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
-    (void)x; (void)copy; (void)len; (void)bg; (void)seq; (void)end; (void)doff; (void)dlen; (void)obs;
-    assert(p->n < 2);
-    p->chunk[p->n++] = (int)i - 2;
-    return EFS_OK;
-}
-static int flush_pipe_drain(struct flush_pipe *p) {
-    for (int k = 0; k < p->n; k++) {
-        int i = p->chunk[k];
-        if (fail_put[i]) { fail_put[i]--; p->rc = put_rc; dirty_chunk(i); } else p->ok++;
+#define EFS_ERR_DRAIN_BUDGET (-1000)
+struct chunk_put_job { efs_ino_t ino; uint32_t ci; int reclaim_take, take_rc, rc; };
+/* The pool runs each job's take then PUT, as chunk_put_worker's reclaim_take. */
+static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
+    for (uint32_t k = 0; k < n; k++, in_pool = 0) {
+        in_pool = 1;
+        int i = (int)jobs[k].ino - 2;
+        assert(jobs[k].reclaim_take);
+        jobs[k].take_rc = dcache_steal_dirty(jobs[k].ino, jobs[k].ci, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        if (jobs[k].take_rc <= 0) continue;
+        if (fail_put[i]) { fail_put[i]--; jobs[k].rc = put_rc; dirty_chunk(i); } else jobs[k].rc = EFS_OK;
     }
-    p->n = 0;
-    return p->rc;
+    return 0;
 }
 static int parked_wait(pthread_cond_t *cv, pthread_mutex_t *m) {
     pthread_mutex_lock(&ev_mu); parks++; pthread_cond_broadcast(&ev); pthread_mutex_unlock(&ev_mu);

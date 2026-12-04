@@ -6281,6 +6281,8 @@ struct chunk_put_job {
     uint64_t object_gen;
     int pressure_alloc; /* submitting pressure scope, restored after worker job */
     int flush_put; /* 1: dcache_put_now(flush_buf) — W3 fsync pipeline */
+    int reclaim_take; /* 1: steal ino/ci here, then PUT it (dcache reclaim) */
+    int take_rc;      /* of that steal: 1 taken, 0 another took it, <0 error */
     const uint8_t *flush_buf;
     uint32_t flush_len;
     uint64_t flush_base_gen;
@@ -12022,34 +12024,32 @@ static void *dcache_reclaim_main(void *arg)
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
         uint32_t claimed = 0, whole = 0, stored = 0;
-        /* Up to one pipeline of PUTs in flight (the close path's
-         * flush_pipe), not one chunk then a wait. Full overwrites are
-         * taken even under the dirty cap; partial have_base chunks only
-         * when over it. Sparse appends stay for close/fsync. */
+        /* Up to one pipeline of chunks claimed here, then each stolen and
+         * PUT in its own pool worker: a steal that waits (a merge-base fetch,
+         * a buffer under pressure, a fault hold) holds up only its own chunk,
+         * never chunks claimed before it (k171_idle_kick: two stolen chunks
+         * sat unsent behind a held third for 8 s). Full overwrites are taken
+         * even under the dirty cap; partial have_base chunks only when over
+         * it. Sparse appends stay for close/fsync. */
         {
-            struct flush_pipe pipe;
-            int i;
+            struct chunk_put_job jobs[EFS_WRITE_PIPELINE];
+            int whole_of[EFS_WRITE_PIPELINE];
+            uint64_t planned = 0; /* dirty bytes claimed, not yet stolen */
+            uint32_t n = 0, i;
+            int rc = EFS_OK, take_rc = EFS_OK;
 
-            flush_pipe_init(&pipe);
-            for (i = 0; i < (int)EFS_WRITE_PIPELINE && pipe.rc == EFS_OK;
-                 i++) {
+            while (n < EFS_WRITE_PIPELINE) {
                 uint64_t dirty = __atomic_load_n(&g_dcache.dirty_bytes,
                                                  __ATOMIC_RELAXED);
                 uint64_t comp = __atomic_load_n(&g_reclaim.complete,
                                                 __ATOMIC_RELAXED);
                 efs_ino_t pino = 0;
-                uint32_t pci = 0;
+                uint32_t pci = 0, plen = 0;
                 int found = 0, pwhole = 0;
                 int sh;
                 uint64_t kicked;
-                uint8_t *copy = NULL;
-                uint32_t len = 0;
-                uint64_t bg = 0, seq = 0;
-                uint32_t end = 0, doff = 0, dlen = 0;
-                struct efs_chunk_entry obs;
-                int have_obs = 0;
-                int st;
 
+                dirty = dirty > planned ? dirty - planned : 0;
                 if (comp == 0 && dirty <= low)
                     break;
                 kicked = __atomic_load_n(&g_reclaim.full_kicks,
@@ -12073,6 +12073,7 @@ static void *dcache_reclaim_main(void *arg)
                         pwhole = is_full;
                         pino = e->ino;
                         pci = e->ci;
+                        plen = e->len;
                         found = 1;
                         if (is_full) {
                             /* Spent under the shard lock, so a walk that
@@ -12101,39 +12102,53 @@ static void *dcache_reclaim_main(void *arg)
                                            __ATOMIC_SEQ_CST);
                     break;
                 }
-                st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
-                                        &end, &doff, &dlen, &obs,
-                                        &have_obs);
+                planned += plen;
+                memset(&jobs[n], 0, sizeof(jobs[n]));
+                jobs[n].ino = pino;
+                jobs[n].ci = pci;
+                jobs[n].reclaim_take = 1;
+                jobs[n].take_rc = EFS_ERR_BUSY; /* stays so if never run */
+                jobs[n].rc = EFS_ERR_IO;
+                whole_of[n] = pwhole;
+                n++;
+            }
+            put_pool_run(jobs, n);
+            for (i = 0; i < n; i++) {
+                int st = jobs[i].take_rc, jrc;
+
                 if (st <= 0) {
-                    uint32_t s = dcache_slot(pino, pci);
+                    uint32_t s = dcache_slot(jobs[i].ino, jobs[i].ci);
                     pthread_mutex_t *mu = dcache_mu(s);
                     struct dcache_ent *e;
 
                     pthread_mutex_lock(mu);
                     for (e = &g_dcache.e[s]; e; e = e->next)
-                        if (e->ino == pino && e->ci == pci &&
+                        if (e->ino == jobs[i].ino && e->ci == jobs[i].ci &&
                             e->reclaim_claimed)
                             e->reclaim_claimed = 0;
                     pthread_mutex_unlock(mu);
-                    if (st < 0 && dcache_retire_gone(pino, pci, st))
+                    if (st < 0 && dcache_retire_gone(jobs[i].ino, jobs[i].ci, st))
                         continue;
                     /* st 0: another thread took it, nothing is lost. */
-                    if (st < 0) {
-                        claimed++;
-                        whole += (uint32_t)pwhole;
-                        pipe.rc = st;
-                    }
+                    if (st == 0)
+                        continue;
+                    claimed++;
+                    whole += (uint32_t)whole_of[i];
+                    if (take_rc == EFS_OK)
+                        take_rc = st; /* as before: a failed take decides the sweep */
                     continue;
                 }
-                claimed++;
-                whole += (uint32_t)pwhole;
                 npopped++;
-                if (flush_pipe_add(&pipe, pino, pci, copy, len, bg, seq, end, doff,
-                                   dlen, have_obs ? &obs : NULL) != EFS_OK)
-                    break;
+                jrc = jobs[i].rc;
+                stored += jrc == EFS_OK;
+                claimed++;
+                whole += (uint32_t)whole_of[i];
+                /* A real error from another job must not be hidden by a budget cut. */
+                if (rc == EFS_OK || (rc == EFS_ERR_DRAIN_BUDGET &&
+                                     jrc != EFS_OK && jrc != EFS_ERR_DRAIN_BUDGET))
+                    rc = jrc;
             }
-            refused = flush_pipe_drain(&pipe) == EFS_ERR_QUOTA;
-            stored = pipe.ok;
+            refused = (take_rc != EFS_OK ? take_rc : rc) == EFS_ERR_QUOTA;
         }
         pthread_mutex_lock(&g_reclaim.mu);
         g_reclaim.active--;
@@ -12272,6 +12287,7 @@ static struct {
     struct efs_watch busy; /* of the record of the worker's job */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
     int head, tail, count;
+    int idle; /* no job running and none queued; written under mu, read without */
 } g_put_sh[EFS_WRITE_PIPELINE];
 static struct {
     pthread_t tids[EFS_WRITE_PIPELINE];
@@ -12297,6 +12313,7 @@ static void *put_pool_thread(void *arg)
         job = g_put_sh[si].q[g_put_sh[si].head];
         g_put_sh[si].head = (g_put_sh[si].head + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count--;
+        __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
         efs_line_busy(&g_put_sh[si].room, 0, job->rec);
         efs_line_wake(&g_put_sh[si].room);
         pthread_mutex_unlock(&g_put_sh[si].mu);
@@ -12321,6 +12338,7 @@ static void *put_pool_thread(void *arg)
         efs_wait_scope_leave(&joined);
         pthread_mutex_lock(&g_put_sh[si].mu);
         efs_line_idle(&g_put_sh[si].room, 0);
+        __atomic_store_n(&g_put_sh[si].idle, g_put_sh[si].count == 0, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&g_put_sh[si].mu);
 
         struct put_batch *bp = job->bp;
@@ -12347,6 +12365,7 @@ static int put_pool_ensure(void)
             pthread_cond_init(&g_put_sh[i].cv, NULL);
             g_put_sh[i].room =
                 (struct efs_line)EFS_LINE_INIT(&g_put_sh[i].busy, 1);
+            g_put_sh[i].idle = 1;
         }
         for (i = 0; i < n; i++) {
             if (pthread_create(&g_put_pool.tids[i], NULL, put_pool_thread,
@@ -12384,6 +12403,22 @@ static int put_shard_has_room(const void *shard)
            __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
 }
 
+/* An idle worker first, from the round-robin start: a job queued behind a
+ * worker whose job waits (a slow PUT, a steal fetching its base, a fault
+ * hold) waited with it while other workers sat idle (k171_idle_kick: one
+ * chunk sat 8 s behind a held one). The flag is a hint; a race only
+ * queues as before. */
+static int put_pool_pick(int start)
+{
+    int n = g_put_pool.nworkers;
+    for (int k = 0; k < n; k++) {
+        int si = (int)(((unsigned)start + (unsigned)k) % (unsigned)n);
+        if (__atomic_load_n(&g_put_sh[si].idle, __ATOMIC_RELAXED))
+            return si;
+    }
+    return (int)((unsigned)start % (unsigned)n);
+}
+
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 {
     struct put_batch bp;
@@ -12411,7 +12446,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     memset(&bp.cohort, 0, sizeof(bp.cohort));
     int base = (int)__sync_fetch_and_add(&g_put_pool.rr, 1);
     for (i = 0; i < batch; i++) {
-        int si = (int)(((unsigned)base + i) % (unsigned)g_put_pool.nworkers);
+        int si = put_pool_pick(base + (int)i);
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
         jobs[i].rec = efs_wait_record();
@@ -12438,6 +12473,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         g_put_sh[si].q[g_put_sh[si].tail] = &jobs[i];
         g_put_sh[si].tail = (g_put_sh[si].tail + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count++;
+        __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
         efs_line_served(&g_put_sh[si].room);
         /* Wake immediately: waiting for all dispatches can deadlock when
          * concurrent producers fill shards before any batch signals them. */
@@ -12455,6 +12491,34 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     return 0;
 }
 
+/* Steal ino/ci from the cache and PUT the copy, in the calling worker: a steal
+ * that waits (a merge-base fetch, a buffer under pressure) holds up only its own
+ * chunk. Returns the steal's result; job->rc is the flush's when it is 1. */
+static int steal_and_put(struct chunk_put_job *job)
+{
+    struct chunk_put_job snapshot = {0};
+    uint8_t *copy = NULL;
+    int have_obs = 0;
+    snapshot.ino = job->ino;
+    snapshot.ci = job->ci;
+    int st = dcache_steal_dirty(job->ino, job->ci, &copy,
+                               &snapshot.flush_len, &snapshot.flush_base_gen,
+                               &snapshot.flush_seq, &snapshot.flush_end,
+                               &snapshot.flush_delta_off,
+                               &snapshot.flush_delta_len, &snapshot.flush_obs,
+                               &have_obs);
+    if (st <= 0)
+        return st;
+    snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
+                                  snapshot.flush_len, snapshot.flush_base_gen,
+                                  snapshot.flush_seq, snapshot.flush_end,
+                                  snapshot.flush_delta_off,
+                                  snapshot.flush_delta_len,
+                                  have_obs ? &snapshot.flush_obs : NULL);
+    job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
+    return st;
+}
+
 /* Every writeback job enters the same retained-body ownership path as a
  * cache flush. The former direct bypass carried order zero, dropped its body
  * after PUT, and could be overtaken by an older detached flush admitted later.
@@ -12469,6 +12533,10 @@ static void *chunk_put_worker(void *arg)
                                  job->flush_seq, job->flush_end, job->flush_delta_off,
                                  job->flush_delta_len,
                                  job->flush_have_obs ? &job->flush_obs : NULL);
+        return NULL;
+    }
+    if (job->reclaim_take) {
+        job->take_rc = steal_and_put(job);
         return NULL;
     }
     uint32_t cs = data_chunk_size();
@@ -12488,33 +12556,13 @@ static void *chunk_put_worker(void *arg)
         job->rc = EFS_ERR_IO;
         return NULL;
     }
-    struct chunk_put_job snapshot = {0};
-    uint8_t *copy = NULL;
-    int have_obs = 0;
-    snapshot.ino = job->ino;
-    snapshot.ci = job->ci;
-    int st = dcache_steal_dirty(job->ino, job->ci, &copy,
-                               &snapshot.flush_len, &snapshot.flush_base_gen,
-                               &snapshot.flush_seq, &snapshot.flush_end,
-                               &snapshot.flush_delta_off,
-                               &snapshot.flush_delta_len, &snapshot.flush_obs,
-                               &have_obs);
-    if (st <= 0) {
+    if (steal_and_put(job) <= 0)
         /* Another flusher can already own the accepted bytes (st == 0), or
          * the steal was refused (BUSY writer-owned, NOMEM copy, merge-base
          * fetch) with the entry left or put back dirty: either way the bytes
          * are owned, publish through the normal flush and report their own
          * failure there. No sticky error for bytes that are not lost. */
         job->rc = EFS_OK;
-        return NULL;
-    }
-    snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
-                                  snapshot.flush_len, snapshot.flush_base_gen,
-                                  snapshot.flush_seq, snapshot.flush_end,
-                                  snapshot.flush_delta_off,
-                                  snapshot.flush_delta_len,
-                                  have_obs ? &snapshot.flush_obs : NULL);
-    job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
     return NULL;
 }
 

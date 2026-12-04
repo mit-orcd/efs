@@ -86,7 +86,7 @@ static int test_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void *),v
 #define pthread_create test_create
 '''+fn('put_pool_thread')+r'''
 static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;
-'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_run')+block('flush_pipe')+r'''
+'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_pick')+fn('put_pool_run')+block('flush_pipe')+r'''
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n){(void)p;(void)n;return j->rc;}
 '''+fn('flush_pipe_drain')+r'''
 static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
@@ -251,6 +251,26 @@ static void scenario(unsigned which) {
   for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
   return;
  }
+ if(which==13){ /* jobs go to idle workers, never behind one whose job waits (k171_idle_kick) */
+  assert(!put_pool_ensure());
+  static struct sub held,v;held.n=2;held.jobs[0].ci=100;held.jobs[1].ci=1;
+  assert(!pthread_create(&held.t,NULL,submit,&held));
+  UNTIL(__atomic_load_n(&writes,__ATOMIC_ACQUIRE)>=2); /* both started: job 100 holds its worker */
+  /* more batches than workers: round robin alone puts one in the held worker's queue */
+  for(int k=0;k<40;k++){
+   memset(&v,0,sizeof(v));v.n=2;v.jobs[0].ci=1;v.jobs[1].ci=2;
+   v.jobs[0].rc=v.jobs[1].rc=EFS_ERR_IO;
+   submit(&v);
+   assert(!v.jobs[0].rc&&!v.jobs[1].rc);
+  }
+  assert(!__atomic_load_n(&held.done,__ATOMIC_ACQUIRE));
+  tell(3);
+  assert(!pthread_join(held.t,NULL)&&!held.jobs[0].rc);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+  return;
+ }
  if(which>=5){scoped_scenario(which);return;}
  struct chunk_put_job jobs[4]={{0}};
  if(which==4){
@@ -304,7 +324,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<13;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<14;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''
