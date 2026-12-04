@@ -12415,14 +12415,22 @@ static int put_shard_has_room(const void *shard)
  * hold) waited with it while other workers sat idle (k171_idle_kick: one
  * chunk sat 8 s behind a held one). The flag is a hint; a race only
  * queues as before. */
-static int put_pool_pick(int start)
+static int put_pool_pick(int start, int *claimed)
 {
     int n = g_put_pool.nworkers;
     for (int k = 0; k < n; k++) {
         int si = (int)(((unsigned)start + (unsigned)k) % (unsigned)n);
-        if (__atomic_load_n(&g_put_sh[si].idle, __ATOMIC_RELAXED))
+        int idle = 1;
+        /* Claimed, not just read: two batches submitted at once otherwise
+         * both pick one idle worker and one chunk waits behind the other's
+         * (k171_idle_kick: chunk 2 behind held chunk 0 for 8 s). */
+        if (__atomic_compare_exchange_n(&g_put_sh[si].idle, &idle, 0, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            *claimed = 1;
             return si;
+        }
     }
+    *claimed = 0;
     return (int)((unsigned)start % (unsigned)n);
 }
 
@@ -12453,7 +12461,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     memset(&bp.cohort, 0, sizeof(bp.cohort));
     int base = (int)__sync_fetch_and_add(&g_put_pool.rr, 1);
     for (i = 0; i < batch; i++) {
-        int si = put_pool_pick(base + (int)i);
+        int claimed;
+        int si = put_pool_pick(base + (int)i, &claimed);
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
         jobs[i].rec = efs_wait_record();
@@ -12468,6 +12477,10 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
         if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
             efs_wait_cancelled()) {
+            /* Not queued: give the claim back. shortcut: a fallback job
+             * already running there is not seen; costs only a wait in line. */
+            if (claimed && g_put_sh[si].count == 0)
+                __atomic_store_n(&g_put_sh[si].idle, 1, __ATOMIC_RELAXED);
             pthread_mutex_unlock(&g_put_sh[si].mu);
             jobs[i].rc = shutdown ? EFS_ERR_IO :
                          room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;

@@ -271,6 +271,17 @@ static void scenario(unsigned which) {
   for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
   return;
  }
+ if(which==14){ /* a pick claims its idle worker: two batches at once never share one (k171_idle_kick) */
+  assert(!put_pool_ensure());
+  int c1,c2,a=put_pool_pick(0,&c1),b=put_pool_pick(0,&c2);
+  if(a==b){fprintf(stderr,"FAIL: two picks took the same idle worker %d\n",a);_exit(1);}
+  assert(c1&&c2);
+  __atomic_store_n(&g_put_sh[a].idle,1,__ATOMIC_RELAXED);__atomic_store_n(&g_put_sh[b].idle,1,__ATOMIC_RELAXED);
+  __atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
+  for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
+  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
+  return;
+ }
  if(which>=5){scoped_scenario(which);return;}
  struct chunk_put_job jobs[4]={{0}};
  if(which==4){
@@ -324,7 +335,7 @@ shutdown:
  for(int i=0;i<g_put_pool.nworkers;i++)assert(!pthread_join(g_put_pool.tids[i],NULL));
 }
 int main(void) {
- for(unsigned i=0;i<14;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
+ for(unsigned i=0;i<15;i++) {pid_t p=fork();assert(p>=0);if(!p){alarm(CHILD_S);scenario(i);_exit(0);}int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&!WEXITSTATUS(status));}
  return 0;
 }
 '''
