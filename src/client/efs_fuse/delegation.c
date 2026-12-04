@@ -938,14 +938,15 @@ int efs_delegation_surrender_all(void)
  * command. RECHECK follows a confirmed BEGIN and can run immediately. */
 enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
 
-/* This mount is asking for cache rights on the file right now. */
+/* This mount is asking for cache rights on the file right now, or holds them
+ * locally already (the ask ended after this barrier began). */
 static int ask_in_flight(efs_ino_t ino, uint64_t gen)
 {
     int asking = 0;
     pthread_mutex_lock(&mu);
     for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
         if (f->ino == ino && f->gen == gen)
-            asking = f->asking;
+            asking = f->asking || (f->exclusive && !f->blocked);
     pthread_mutex_unlock(&mu);
     return asking;
 }
@@ -988,9 +989,10 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
     }
     if (v.barrier && v.error)
         return v.error;
-    /* Our own grant, acknowledged by a data operation still asking: it marks
-     * the file exclusive next. A barrier would recall the grant it just got;
-     * read the local file instead (METADATA_LOCAL waits for the ask). */
+    /* Our own grant, acknowledged by a data operation still asking (it marks
+     * the file exclusive next) or already marked exclusive here. A barrier
+     * would recall the grant it just got; read the local file instead
+     * (METADATA_LOCAL waits for the ask). */
     if (reading && v.owner && v.phase == EFS_DELEG_EXCLUSIVE && !v.barrier &&
         !b->cleanup->issued && ask_in_flight(b->ino, b->generation))
         return METADATA_LOCAL;
