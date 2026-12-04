@@ -384,8 +384,8 @@ MUTANTS = {
     'lock: the idle publisher holds it outside a scope': (
         APPEND, '        efs_wait_scope_enter(&scope, now + 1000);\n', '', 'test_append_idle_publish'),
     'lock: an append takes it past the deadline': (
-        APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :\n           efs_qlock_lock',
-        'return efs_qlock_lock', 'test_append_reserve_budget'),
+        APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : append_take(',
+        'return append_take(', 'test_append_reserve_budget'),
     'lock: the flush takes it past the deadline': (
         APPEND, 'rc = expired ? EFS_ERR_BUSY : append_lock_flush(ino);',
         'rc = append_lock_flush(ino);', 'test_append_lock_attribution'),
