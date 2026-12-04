@@ -364,8 +364,9 @@ Historical October 22 legend (retained):
 | K238 | A stream that extends a file is 17 to 28% slower since wave 252: publishing a file's new records as one set costs two more commit round trips a flush | server and client, publication of a file's records past its size as one atomic set (speed; no errno, no wrong byte) | OPEN | no | [K238](k/K238.md) |
 | K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | OPEN | no | [K239](k/K239.md) |
 | K240 | A REPORT sent without a publication id kills the member that serves it, and the client's retry kills the next: one request takes down every member | server, input a client controls: the metadata REPORT in its wire form without a publication id (crash of every member; nothing stored is damaged) | VERIFY | yes | [K240](k/K240.md) |
+| K241 | fsync() waits for the sum of a storage node's root syncs, not for the slowest one | server, speed: `fsync()` and `fdatasync()` latency on a storage node with more than one storage root (no stored data at risk) | VERIFY | no | [K241](k/K241.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 116 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (240 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 117 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (241 rows).
 <!-- K-REGISTER:END -->
 
 
