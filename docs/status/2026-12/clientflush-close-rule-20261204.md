@@ -3,7 +3,7 @@
 **Purpose.** This is the design note that K171 (`close()` beside a nonstop rewriter returns a false EIO) and [K249](../k/K249.md) (`fsync()` and `close()` return 0 while a chunk written before the call is not stored) wait for. It proposes one rule for the wait of the flush that `fsync()` and `close()` run. The rule must pass both failing cases. No fix is built: a fix waits for the coordinator's go on this note. No change under `src/`.
 
 **Verdict.**
-- Shape 2 is explained by measurement (see the first section).
+- Shape 2 is explained by measurement: `fsync()` stops the writer (1–4 writes complete during it) and `close()` does not (79,046–96,923). See section 1.
 - Picked rule: the flush waits until every chunk that was dirty or uploading when the call entered has a landed upload of an image that holds those bytes. It sends again itself any of those chunks that a failed upload left dirty. It neither waits for nor counts uploads of later bytes.
 - Evidence for the rule:
   - The red harness `tests/test_flush_foreign_put_fail.py` fails on devel in four of five cases: three false 0s (K249), one false error (K171), and the control passes.
@@ -15,12 +15,40 @@
 - `f73c29c8b`: driver;
 - `ae30d3e26`: harness case e and the sketch;
 - `fd81d67a7`: mutants and write-path-map.
+- `d12334912`: merge of devel `88fbcd5c8`;
+- then this page.
 
 Devel has since moved to `88fbcd5c8`, which changed documents only (wave 270, K249).
 
 ## 1. Shape 2: why fsync() returns 0 where close() of the same descriptor fails
 
-SHAPE2
+**Answer, by measurement.** `fsync()` stops the writer for its whole length, and `close()` does not. With no write coming in during `fsync()`, no new upload window opens, so today's wait sees the entry windows close and ends 0. During `close()` the writer keeps opening windows, so the same wait ends BUSY at the K171 bound.
+
+| shape 2 (r29), 3 runs × 5 calls | result | duration | writes the writer completed during the call |
+|---|---|---|---|
+| `fsync()` | 0 in 15 of 15 | 1.2–3.9 s | **1–4** |
+| `close()` of the same descriptor | -1 EIO in 15 of 15 | 30.6–34.5 s | **79,046–96,923** |
+
+(Shape 1, `close()` after `open(O_RDONLY)` and `pread()`: EIO in 15 of 15 after 33.9–47.8 s, with 91,899–179,135 writes during each call.)
+
+**The functions and waits each call runs.** Both reach the same daemon path:
+- `fsync()`: `efs_fuse_fsync_ino` → `fuse_fsync_run`;
+- `close()`: `efs_fuse_flush_ino`;
+- then both: `efs_append_flush_report` → `append_flush_room_run` → `efs_append_flush_report_run`, which takes the file's append lock, then `efs_dcache_flush_ino` (pass 1, `put_win_wait`, pass 2), and the REPORT.
+- `fsync()` then also proves the stripes (`efs_client_data_commit`).
+
+The daemon treats the two alike. The difference comes before the daemon: the measured count shows the writer's `pwrite()` held for the length of FUSE_FSYNC and not of FUSE_FLUSH. That fits the kernel's FUSE `fsync` holding the inode lock across the request, which a buffered `write()` also takes, while `flush` sends its request without that lock. The kernel source of this host (6.12.0-211.67.1.el10_2) was not read; the conclusion rests on the count.
+
+**Can `fsync()` return 0 with an earlier byte not stored?** Yes: K249, by reading and in the harness (section 4), from another flusher's failed upload. The kernel's lock does not prevent it, because the background uploads of chunks written before the call keep running during FUSE_FSYNC. So the `fsync()` that returns 0 here does not show the data stored. Every byte was verified equal after the writer stopped (section 5), but that is after later flushes.
+
+**Load.** The runs ran back to back. Each one started at load 5.8–12.2 (1-minute average), with nothing but the previous run's cluster on the host (`pre.txt`). Durations are from a loaded host. The conclusion rests on the write counts (1–4 against about 80,000 or more), not on times.
+
+**Source and run.**
+- Branch `claude/client-flush-p4` tree, its `src/` equal to devel `9ade1e880`.
+- Driver `scripts/evidence/clientflush/close_beside_rewriter.py` at `f73c29c8b` (same file at the head).
+- nuc (8 CPUs), three members over TCP, default cache, buffered I/O, chunk 128 KiB, no `EFS_*` variable but `EFS_TRANSPORT=tcp`.
+- Script: `nuc:$HOME/efs-clientflush/r29.sh`, also in the archive below. It runs `TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE --keep` for shapes 1 and 2, three runs each, after `make all efsd`.
+- Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r29-p4` (48 files), SHA256SUMS `2d7a176f3a192550b8b09f3f9cfc414f831412bf35e962e18d61d62699537987`.
 
 ## 2. The rule
 
@@ -74,6 +102,8 @@ Windows of later bytes are neither waited for as a set nor counted. A close only
 - The flush: the entry walk costs the inode's dirty list (as `dcache_dirty_cis_of` today) plus the inode's open windows (one walk of the window list under `put_win_mu`, as the wait does today).
 - No raised bound or budget. The 8 s bound of an unscoped wait stays as it is.
 
+**What it logs.** Today a failed background upload prints nothing at the default log level: `dcache_flush_keep` and the reclaim thread are silent, and the `put ino= rc=` line needs `EFS_PUT_TICKET_DBG`. The fix adds one diagnostics key, `dcache-put-redirty ino= ci= rc= by=<flush|reclaim|writeback|worker>`. It prints where `dcache_flush_keep` re-dirties after a failed upload, rate-limited as `put_upload.c` already does (the first 10, then every 1000th), and gets a row in `docs/how-it-works/diagnostics.md`.
+
 **The two cases the old wait protected still hold.**
 1. *A failed upload sent again.* A chunk in the entry set whose upload fails is dirty again. Step (i) takes it and uploads it, or another flusher has taken it, in which case the flush waits for that window, and `object_seq` decides. This is harness cases a and b (it fails before or during the flush's own pass) and case c (it fails during the wait, and another flusher takes it again).
 2. *A dirty chunk taken under pressure during the wait.* It was dirty at entry, so its need is a snapshot after entry. The pressure flusher's snapshot is one, so the flush waits for its window. If that upload fails, the chunk is dirty again and (i) takes it.
@@ -119,7 +149,11 @@ Runs, all on the Mac with Apple clang, `tsan_warnings=0` in every run:
 
 The earlier a–d runs under ASan were also clean.
 
-Not run on a gcc host.
+On nuc (gcc 14.3.1, Python 3.12; tree `3b31d109b`, its `src/` equal to devel), the same:
+- devel: plain, `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1` (asan) each fail a, b, c and e and pass d, with `tsan_warnings=0`;
+- sketch: passes plain and under tsan, mutants 5/5 killed.
+
+Raw: `r30-harness` in the r29 archive (section 1).
 
 Run:
 ```
@@ -130,7 +164,11 @@ The sketch replaces `efs_dcache_flush_ino` in a temporary copy of `write.c`. It 
 
 ## 5. Readback from a second mount after the failed close() (item 6)
 
-SECONDMOUNT
+The driver mounts the same file system a second time, on node 2, at the start of the run. After the writer stops and closes its own descriptor (the failed `close()` calls on the main thread came before), it reads the file there: `stat()` size and every byte, compared with the writer's last image.
+
+- All 6 runs (shapes 1 and 2, 30 failed `close()` calls): size 8,519,680 on both mounts, every byte equal on both (`verify`, `verify2` in `result.json`).
+- So the `EIO` of `close()` is false: every byte written before it reached storage and is visible from another mount.
+- Not done: a read after a fresh mount of the first node (no unmount between the failed calls and the readback).
 
 ## 6. Functions a fix would edit, against `claude/k236-finish` at `710d809b0`
 
@@ -170,6 +208,14 @@ It does not touch `put_window.c`.
 
 The interaction is by meaning, not text. On k236 the reclaim thread's takes run in pool workers (`steal_and_put` → `dcache_flush_complete`), which are still flushers without the file's append lock. So K249 holds there too (that session's reading, on K249), and the rule covers them as it does any other flusher: it reads `object_seq` and windows, not who flushes.
 
+## A mounted case of K249 with no change under `src/`
+
+None isolates a background upload. The existing hooks fail every upload alike:
+- `EFS_FAULT_PUT_BUSY_FILE` (`src/server/put_upload.c`, EFS_FAULTS builds): one member answers every fragment upload BUSY while a file exists;
+- a small member quota fails every upload with QUOTA.
+
+Either way the flush's own uploads in pass 1 fail too, so `fsync()` returns an error, not 0. A false 0 needs the failure to land on another flusher's chunk inside pass 1 while the flush's own uploads succeed, or, with nothing else to upload, in the microseconds between pass 1 and the wait's look. Neither hook can aim at that. Nothing was added or run.
+
 ## Limits and what is owed
 - The rule is shown on a sketch over stubs, not on a mounted client. The mounted case of K249 is still owed.
 - By reading only:
@@ -179,4 +225,4 @@ The interaction is by meaning, not text. On k236 the reclaim thread's takes run 
 
   A fix reads each again.
 - The D64 timer is not pinned by a case (section 3).
-- The harness ran on the Mac only (Apple clang); not on a gcc host.
+- The r29 series ran at load 5.8–12.2 from its own back-to-back runs; its times are from a loaded host (section 1).
