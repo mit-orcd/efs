@@ -283,10 +283,10 @@ MUTANTS = {
     'identity: the probe keeps it': (
         APPEND, 'efs_client_append_end(slot); slot = -1;\n                if (pr ==', 'if (pr ==', RESERVE),
     'identity: the stage is kept through the sleep': (
-        APPEND, '    if (stage) efs_client_append_stage_leave(stage);\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n',
-        '    (void)stage;\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n', IDENT),
+        APPEND, '    if (stage) efs_client_append_stage_leave(stage);\n    append_unlock(ino);\n    *held = 0;\n',
+        '    (void)stage;\n    append_unlock(ino);\n    *held = 0;\n', IDENT),
     'identity: the stripe is kept through the sleep': (
-        APPEND, '    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n    if (slot == -2)',
+        APPEND, '    append_unlock(ino);\n    *held = 0;\n    if (slot == -2)',
         '    if (slot == -2)', IDENT),
     'identity: any sleeper leaves': (
         TURN, 'if (opid_turns == me && ', 'if (', IDENT),
@@ -343,7 +343,7 @@ MUTANTS = {
     'append: a running publication is not waited for': (
         APPEND, 'rc=efs_open_append_published_wait(ino);', 'rc=EFS_OK;', 'test_append_reserve_budget'),
     'append: the publication wait keeps the stripe': (
-        APPEND, '            efs_buf_pressure_unlock(append_mu(ino));*held=0;\n            append_release_sent(ino,id);\n',
+        APPEND, '            append_unlock(ino);*held=0;\n            append_release_sent(ino,id);\n',
         '            append_release_sent(ino,id);\n', 'test_append_reserve_budget'),
     'handoff: the wait ignores the publisher': (
         OPEN, 'efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);', '(void)0;', HANDOFF),
@@ -387,8 +387,8 @@ MUTANTS = {
         APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :\n           efs_qlock_lock',
         'return efs_qlock_lock', 'test_append_reserve_budget'),
     'lock: the flush takes it past the deadline': (
-        APPEND, 'rc = expired ? EFS_ERR_BUSY : efs_qlock_lock(amu, ino, "flush");',
-        'rc = efs_qlock_lock(amu, ino, "flush");', 'test_append_lock_attribution'),
+        APPEND, 'rc = expired ? EFS_ERR_BUSY : append_lock_flush(ino);',
+        'rc = append_lock_flush(ino);', 'test_append_lock_attribution'),
     'lock: a writeback worker keeps its inode lock': (
         WB, '            efs_qlock_unlock(ilock);', '            (void)0;', 'test_wb_worker_budget'),
     'admission: a scope keeps the 800 ms': (
@@ -833,13 +833,13 @@ MUTANTS.update({
         APPEND, '                held = 1;\n                attempt--;\n                continue;\n            }\n            if (slot < 0)',
         '                held = 1;\n                continue;\n            }\n            if (slot < 0)', RESERVE),
     'K191: the gate keeps the stage': (
-        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                efs_buf_pressure_unlock(append_mu(ino)); held = 0;\n',
-        '                efs_buf_pressure_unlock(append_mu(ino)); held = 0;\n', STAGE),
+        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                append_unlock(ino); held = 0;\n',
+        '                append_unlock(ino); held = 0;\n', STAGE),
     'K191: owed only after the stripe is given back': (
         APPEND, '''        append_owe(o);
         file = NULL; slot = -1;
-        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
-''', '''        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
+        if (held) { append_unlock(ino); held = 0; }
+''', '''        if (held) { append_unlock(ino); held = 0; }
         append_owe(o);
         file = NULL; slot = -1;
 ''', RESERVE),

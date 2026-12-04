@@ -353,6 +353,7 @@ test-report-pressure:
 	python3 tests/test_wb_drain_budget.py
 	python3 tests/test_append_flush_budget.py
 	python3 tests/test_append_lock_attribution.py
+	python3 tests/test_append_lock_per_inode.py
 	python3 tests/test_append_burst_clock.py
 	python3 tests/test_append_oracle.py
 	python3 tests/test_append_failover_accounting.py

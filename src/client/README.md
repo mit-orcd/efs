@@ -57,7 +57,7 @@ NOMEM outside that pressure scope.
 A call that must publish first (a `write()`'s unit past 64 chunks, `O_APPEND`
 periodic and reservation publications and `O_SYNC`/`O_DSYNC` flush; `fsync`, close,
 `fallocate`, `utimens`, `ftruncate`/`truncate` and `open(O_TRUNC)`) goes through `efs_append_flush_report`: a budget cut
-there waits on the buffer-pressure waiter, with no append stripe held, and
+there waits on the buffer-pressure waiter, with no append lock held, and
 publishes again until the call's deadline, 30 s from its start when it has none
 (`flush-room-wait caller=`, printed with `EFS_DCACHE_TRACE`). An `O_APPEND` write
 waits there, and for another appender's publication, before it takes an operation

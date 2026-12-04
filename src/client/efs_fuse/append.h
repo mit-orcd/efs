@@ -6,15 +6,22 @@
 /* append.c: O_APPEND reservation and publication, the pressure flush.
  *
  * Owns
- *   append_mu(ino)     APPEND_MU_N stripes serializing same-inode append
- *                      writes with close/fsync flush and the REPORT that
- *                      publishes it; private, initialized once. A FIFO
- *                      efs_qlock (progress.h): a queued caller follows the
+ *   the append lock    one per inode, serializing same-inode append writes
+ *                      with close/fsync flush and the REPORT that publishes
+ *                      it; another inode never waits for it. A FIFO
+ *                      efs_qlock (progress.h) in an entry found through
+ *                      APPEND_MU_N buckets: a queued caller follows the
  *                      holder's progress, so every holder runs in a wait
- *                      scope and releases it there, on its own thread
- *                      (efs_buf_pressure_unlock). append_lock takes it:
- *                      EFS_ERR_BUSY past the thread deadline or after B
- *                      without progress.
+ *                      scope and releases it there, on its own thread.
+ *                      append_lock, append_lock_flush and append_lock_try
+ *                      take it (the entry is made on first use and holds a
+ *                      share per taker); append_unlock releases it and drops
+ *                      the share, the last share frees the entry.
+ *                      append_lock: EFS_ERR_BUSY past the thread deadline or
+ *                      after B without progress. Two at once: a thread that
+ *                      holds one inode's lock takes another only with
+ *                      append_lock_try (pressure, idle), never by waiting,
+ *                      so two holders never wait for each other.
  *   reservation        append_reserve_offset asks the metadata owner for
  *                      the region (never a local end); the burst and
  *                      handoff state of an inode lives in its open row and
@@ -58,8 +65,18 @@
  *   accepted and from fallocate(), utimens, truncate and open(O_TRUNC); EIO from
  *   fsync() and close(), for an O_SYNC flush and for a sent reservation. */
 
-struct efs_qlock *append_mu(efs_ino_t ino);
 int append_lock(efs_ino_t ino, const char *op);
+/* append_lock without the deadline check (the caller made it). */
+int append_lock_flush(efs_ino_t ino);
+/* EFS_ERR_BUSY if held or queued. watch: set the pressure admission watch
+ * on the lock first and keep it when refused (efs_buf_pressure_watch). */
+int append_lock_try(efs_ino_t ino, const char *op, int watch);
+/* Only by the thread that holds ino's lock. */
+void append_unlock(efs_ino_t ino);
+/* The lock of an inode this thread holds (aborts if none). */
+struct efs_qlock *append_mu(efs_ino_t ino);
+/* Entries alive: an inode taken, waited for or held (tests). */
+uint64_t append_lock_entries(void);
 /* caller: a string constant naming the entry in the room-wait trace line. */
 int efs_append_flush_report(const char *caller, efs_ino_t ino);
 /* Positive result: stripe busy, no PUT/REPORT attempted. Pressure callers

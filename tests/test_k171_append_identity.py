@@ -139,6 +139,11 @@ static void park(void) {
 struct efs_qlock {pthread_mutex_t m;};
 static struct efs_qlock stripes[64];
 static struct efs_qlock *append_mu(efs_ino_t ino) {return &stripes[ino%64];}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ((void)(w),efs_qlock_trylock(append_mu(i),i,op))
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static void efs_buf_pressure_unlock(struct efs_qlock *l) {
  assert(me->stripe_held);me->stripe_held=0;int rc=pthread_mutex_unlock(&l->m);assert(!rc);
 }

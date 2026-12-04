@@ -177,6 +177,7 @@ k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
 k171_reclaim_count|tests/test_k171_reclaim_count.py
+append_lock_per_inode|tests/test_append_lock_per_inode.py
 k171_append_handoff|tests/test_k171_append_handoff.py
 k171_append_identity|tests/test_k171_append_identity.py
 k191_owed_abandon|tests/test_k191_owed_abandon.py
@@ -280,6 +281,7 @@ checkpoint_worker|tests/test_checkpoint_worker.py
 cursor_checkpoint|tests/test_cursor_checkpoint.py
 host_inbox|tests/test_host_inbox.py
 inode_lock_stripes|tests/test_inode_lock_stripes.py
+append_lock_per_inode|tests/test_append_lock_per_inode.py
 k206_namespace_size|tests/test_k206_namespace_size.py
 k224_table_race|tests/test_k224_table_race.py
 k211_turn|tests/test_k211_turn.py

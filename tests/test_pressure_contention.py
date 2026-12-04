@@ -65,6 +65,11 @@ static int efs_client_session_fenced(void){return 0;}
 static int efs_client_rpc_past_deadline(void){return deadline && now>=deadline;}
 static int efs_buf_pressure_wait(uint64_t d){now=d;waits++;return EFS_ERR_BUSY;}
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42||ino==43);return ino==42?&first:&second;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int efs_buf_reserve_request(uint64_t b,uint64_t m){assert(b&&m&&!credit);if(!available)return EFS_ERR_BUSY;credit=1;return 0;}
 static void efs_buf_unreserve(void){assert(credit);credit=0;}
