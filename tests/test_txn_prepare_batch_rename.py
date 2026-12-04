@@ -60,7 +60,7 @@ def program(s):
     pg = cut(s, 'struct host_pver_guard {', '\n};\n')
     ha = hb = 0  # devel (the red case) has no PREPARE helper
     if 'struct host_rename_prep {' in s:
-        ha = s.index('struct host_rename_prep {')
+        ha = s.index('#define HOST_RENAME_REFS')
         hb = s.index('\n}\n', s.index('static int host_rename_txn_prepare(', ha)) + 3
     rename = cut(s, 'void server_raft_host_rename_at(')
     return HEAD + s[a:b] + s[st:st_end] + body + ug + pg + STUBS + s[ha:hb] + rename + MAIN
@@ -346,8 +346,8 @@ def mutants(s):
         m = re.sub(pat, rep, u, count=1, flags=re.S)
         return None if m == u else s[:a] + m + s[b:]
 
-    yield 'dest-put-alone', sub(r'(EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES,)\s*&w->refs\[w->np\+\+\]', r'\1 NULL')
-    yield 'no-batch-wait', sub(r'rc = host_wait_refs\(c->h, w->refs, w->np, c->hint\);', 'rc = EFS_OK;')
+    yield 'dest-put-alone', sub(r'(EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES,)\s*&w\.refs\[w\.np\+\+\]', r'\1 NULL')
+    yield 'no-batch-wait', sub(r'rc = host_wait_refs\(h, w\.refs, w\.np, c->hint\);', 'rc = EFS_OK;')
     yield 'inode-group-read-again', sub(r'if \(rc == EFS_OK && !\(covered & \(1u << efs_raft_shard_group\(ish\)\)\)\)', 'if (rc == EFS_OK)')
     # K165: the victim pin proposed after the batch instead of before it
     pin = re.search(r'\n(\s*)rc = host_ug_pin_victim\(.*?\n', u, re.S)
