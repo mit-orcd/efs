@@ -236,7 +236,7 @@ State: the KV rows it writes under the writer scope (`h->mu`); lock-wait entries
 
 Entry points: none public.
 
-Functions: `apply_session_cmd` `apply_lock_cmd` `apply_one_publish` `apply_report_publish_cmd` `apply_txn_cmd` `apply_txn_batch_cmd` `apply_put_ticket_batch_cmd` `apply_put_ticket_settle_cmd`
+Functions: `apply_session_cmd` `apply_lock_cmd` `apply_one_publish` `apply_report_publish_cmd` `apply_report_append_cmd` `host_report_append_decode` `apply_txn_cmd` `apply_txn_batch_cmd` `apply_put_ticket_batch_cmd` `apply_put_ticket_settle_cmd`
 
 Logs: `raft-host` lines from `apply_session_cmd`, `apply_one_publish`
 
@@ -348,7 +348,7 @@ State: `host_turns` (K211, the writer's turns: 64 inodes, one mutex and conditio
 
 Entry points: `server_raft_host_append` `server_raft_host_append_holders`
 
-Functions: `host_append_extent` `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_prepare_here` `host_append_session_admit_covered` `host_append_probe` `host_txid_on` `host_owner_row_unchanged` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_append_prepare` `host_append_rerun_decide` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_prune_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_holds_open` `host_append_gate` `host_append_gate_done` `host_turns_init` `host_turn_take` `host_turn_release` `host_turn_release_mine` `host_park_us` `host_turn_park` `host_append_site_of` `host_append_site` `host_append_redirect_to` `host_session_holds_open` `host_append_park` `host_fault_aq_pause` `host_fault_append_reserve` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold` `host_fwd_append_holders` `server_raft_host_append_holders`
+Functions: `host_append_extent` `host_append_close_batched` `host_close_append_step` `host_session_append_step` `host_append_prepare_here` `host_append_session_admit_covered` `host_append_probe` `host_txid_on` `host_owner_row_unchanged` `host_append_image_payload` `host_append_prepare_ref` `host_append_prepare_pack` `host_report_append_pack` `host_append_prepare` `host_append_rerun_decide` `host_append_reserve_prepare` `host_append_reserve_decide` `host_append_reserve_resolve` `host_append_authority` `host_append_execute_atomic` `host_append_atomic_eligible` `host_append_batch_prepare` `host_append_batch_decide` `host_append_batch_resolve` `host_append_execute_batched` `host_append_close_prepare` `host_append_transaction` `host_append_abandon` `host_append_primary` `host_append_init` `host_append_holds_open` `host_append_gate` `host_append_gate_done` `host_turns_init` `host_turn_take` `host_turn_release` `host_turn_release_mine` `host_park_us` `host_turn_park` `host_append_site_of` `host_append_site` `host_append_redirect_to` `host_session_holds_open` `host_append_park` `host_fault_aq_pause` `host_fault_append_reserve` `host_append_owner` `server_raft_host_append` `host_complete_single_append` `host_fault_append_hold` `host_fwd_append_holders` `server_raft_host_append_holders`
 
 Logs: `append-abandon` (host_append_abandon); `raft-host` lines from `host_session_append_step`, `host_fault_append_hold`
 
@@ -560,7 +560,7 @@ State: `g_host` (the singleton: release-stored at start, set to NULL on a failed
 
 Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
-Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
 Logs: `raft-host` lines from `server_raft_host_start`, `server_raft_host_submit`, `server_raft_host_step_down`
 
