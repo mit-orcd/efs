@@ -652,7 +652,7 @@ Expected: red on devel with only the hook added (not measured; it is built in pi
 
 My reading, not measured: the most common is likely the first: a clean, reported chunk of another file at the head, truncated or remapped while the slot flush uploads N.
 
-No register row names this order (K217 and K102 name this code, not this order). The coordinator opens the row. No fix here.
+No register row names this order (K217 and K102 name this code, not this order). Row: [K250](../k/K250.md), opened by the coordinator on Dec 4 (wave 272). No fix here.
 
 **Step 1 must not hide it.**
 - Step 1's count at the slot exit (`put_win_failed` before 9398) covers this arm too, so N goes on the flush's list.
@@ -748,5 +748,5 @@ The sketch's functions are named, not numbered: they live in `scripts/evidence/c
 - The harness and sketch were compiled with Python 3.12 (nuc) and the Mac's Python; no Python 3.9 was at hand, so the gate hosts' 3.9 is not checked.
 - p, q and u are series cases (p: BUSY on devel in 3/200): intermittent on devel, so none is a red-before. q's BUSY is K171 in shape 3 on both trees (candidate C, section 10).
 - D3 (a failed replay) is not covered and not traced to the caller.
-- The node-move arm (section 15) is a defect step 1 neither fixes nor hides; no row yet.
+- The node-move arm (section 15) is a defect step 1 neither fixes nor hides; row [K250](../k/K250.md).
 - r32 is one run of shape 1; the overtaken share is inferred. r29 (section 12) ran at load 5.8–12.2.
