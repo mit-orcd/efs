@@ -370,8 +370,9 @@ Historical October 22 legend (retained):
 | K244 | rename() of one name gets slower with every rename since the member started: about 5 ms more after 3,800 calls | server, speed: `rename()` latency under repeated renames of one name (no errno, no wrong result) | OPEN | no | [K244](k/K244.md) |
 | K245 | link() waits for each of its 6 to 8 PREPARE entries in turn | server, speed: `link()` latency; every link runs as a transaction of 6 to 8 PREPARE entries (no stored data at risk) | VERIFY | no | [K245](k/K245.md) |
 | K246 | open(O_CREAT) that runs as a transaction waits for each of its 6 to 130 PREPARE entries in turn | server, speed: latency of `open(O_CREAT)`, `mknod()` and `symlink()` when the create runs as a transaction (no stored data at risk) | VERIFY | no | [K246](k/K246.md) |
+| K247 | read() waits for the same client's uploads of other chunks of the file, up to 8 s, then EBUSY | client, speed and an errno: `read()` of a file while the same mount uploads other chunks of it (no stored data at risk) | VERIFY | no | [K247](k/K247.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 121 VERIFY / 6 CLOSED / 6 DECIDED / 13 OPEN (246 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 122 VERIFY / 6 CLOSED / 6 DECIDED / 13 OPEN (247 rows).
 <!-- K-REGISTER:END -->
 
 

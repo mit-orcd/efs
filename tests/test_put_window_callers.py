@@ -64,18 +64,18 @@ static int expect_completion, expect_dirty, expect_retired;
 static unsigned release_before;
 struct efs_client g_client;
 static int open_fails;
-static int t_open(efs_ino_t i) {
-    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i);
+static int t_open(efs_ino_t i, uint32_t ci) {
+    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i, ci);
     if (rc == EFS_OK) opens++;
     return rc;
 }
-static void t_close(efs_ino_t i) {
+static void t_close(efs_ino_t i, uint32_t ci) {
     if (expect_completion) {
         assert(releases == ++release_before);
         if (expect_dirty) assert(g_dcache.e[0].dirty);
         if (expect_retired) assert(drops && wb_errors);
     }
-    closes++; put_win_close(i);
+    closes++; put_win_close(i, ci);
 }
 #define put_win_open t_open
 #define put_win_close t_close
@@ -203,7 +203,7 @@ static void check(const char *what) {
         fprintf(stderr,"FAIL %s: opens=%u closes=%u wait=%d\n",what,opens,closes,put_win_wait(1,0));
         exit(1);
     }
-    assert(efs_dcache_put_win_wait(1)==0);
+    assert(efs_dcache_put_win_wait(1, 0, 0, 0)==0);
     assert(!g_dcache.e[0].snapshots);
     if(asks+silent!=closes) { fprintf(stderr,"FAIL %s: asks=%u silent=%u closes=%u\n",what,asks,silent,closes); exit(1); }
     opens=closes=asks=silent=0;

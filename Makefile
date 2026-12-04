@@ -956,6 +956,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_rdcache_steal.py
 	python3 tests/test_read_failure_admission.py
 	python3 tests/test_read_refs_window.py
+	python3 tests/test_put_window_chunk.py
 	python3 tests/test_k185_read.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py

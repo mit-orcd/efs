@@ -98,7 +98,7 @@ for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked',
 source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''
 static unsigned pipe_windows_closed;
-static void put_win_close(efs_ino_t ino) { (void)ino; pipe_windows_closed++; }
+static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; pipe_windows_closed++; }
 static void report_idle_ask(efs_ino_t ino) { (void)ino; }
 static int gone_put; /* the chunk of a failed PUT no longer exists */
 static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc) { (void)ino; (void)ci; (void)rc; return gone_put; }

@@ -62,7 +62,7 @@ static void *producer(void *unused){
  if(action==3){assert(!efs_buf_reserve_request(4096,4096));efs_buf_unreserve();}
  if(action==4){assert(!efs_buf_reserve_request(4096,4096));} /* TLS destructor */
  if(action==5){assert(!efs_qlock_lock(&stripe,42,"test"));efs_buf_pressure_unlock(&stripe);}
- if(action==6){put_win_open(42);put_win_close(42);}
+ if(action==6){put_win_open(42, 0);put_win_close(42, 0);}
  return NULL;
 }
 static void produce(void){pthread_t t;assert(!pthread_create(&t,NULL,producer,NULL));assert(!pthread_join(t,NULL));}
@@ -130,7 +130,7 @@ int main(void){
  efs_buf_pressure_watch(&stripe,1);assert(!efs_qlock_lock(&stripe,42,"test"));
  efs_buf_pressure_watch(&stripe,0);efs_buf_pressure_unlock(&stripe);assert(!w.changed);
  /* Own PUT completion DOES advance the bounded cohort walk. */
- put_win_open(42);put_win_close(42);assert(w.changed);
+ put_win_open(42, 0);put_win_close(42, 0);assert(w.changed);
  efs_buf_pressure_reset();
  /* Interest precedes trylock: unlock even before trylock is not missed. */
  efs_buf_pressure_watch(&stripe,1);action=5;produce();

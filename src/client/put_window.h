@@ -3,11 +3,12 @@
 
 #include "efs/common.h"
 
-/* put_window.c: the PUT window, a per-inode count of PUTs that marked a
- * dcache slot clean but have not yet recorded the chunk in a dirty set.
+/* put_window.c: the PUT window, a per-inode, per-chunk count of PUTs that
+ * marked a dcache slot clean but have not yet recorded the chunk in a dirty
+ * set.
  *
  * Owner: put_window.c alone. The list of open windows (each with its inode,
- *   its opening order and a watch of the opener's wait record), the all-inode
+ *   its chunk, its opening order and a watch of the opener's wait record), the all-inode
  *   total, the mutex and the condition variable are private to it; callers use
  *   only the operations below and never read the state.
  * Lock: one private mutex, put_win_mu, a leaf: under it only progress.c's own
@@ -28,19 +29,22 @@
  *   The total is also read atomically without the mutex (the reader fast
  *   path).
  * Guarantees:
- *   put_win_open     counts one window for the inode, any number of inodes.
+ *   put_win_open     counts one window for the inode's chunk ci, any number
+ *                    of inodes and chunks.
  *                    EFS_ERR_NOMEM: no window was opened. After EFS_OK the
  *                    caller owes exactly one put_win_close for it, on every
  *                    exit of the flusher, after the put-record or after the
  *                    re-dirty on failure, in the same wait scope (or none
  *                    for both).
- *   put_win_close    ends one window of the inode opened in the caller's wait
- *                    scope and wakes every waiter. A close that matches no
+ *   put_win_close    ends one window of the inode's chunk ci opened in the
+ *                    caller's wait scope and wakes every waiter. A close that matches no
  *                    open window does nothing.
- *   put_win_busy     1 while a window of the inode is open, whoever opened it.
+ *   put_win_busy     1 while a window of the inode is open, any chunk,
+ *                    whoever opened it.
  *                    Takes only put_win_mu, so it may be called under any
  *                    lock.
- *   put_win_wait     returns 0 when no window of the inode is open, 1 after
+ *   put_win_wait     (every chunk of the inode) returns 0 when no window of
+ *                    the inode is open, 1 after
  *                    it waited and they closed, EFS_ERR_IO when the wait
  *                    itself fails, EFS_ERR_BUSY when one is still open at its
  *                    bound. Without a wait scope the bound is the earlier of
@@ -51,19 +55,24 @@
  *                    thread deadline or the scope's end. A window opened later
  *                    keeps it waiting and does not renew it. A window opened
  *                    without a scope renews it only by closing.
- *   efs_dcache_put_win_wait  the reader's wait: 0 at once, without the
+ *   efs_dcache_put_win_wait  the reader's wait for the bytes [offset,
+ *                    offset + size) in chunks of cs: 0 at once, without the
  *                    mutex, when no window of any inode is open; otherwise
- *                    put_win_wait(ino, 8000). No reader has a wait scope.
+ *                    put_win_wait(ino, 8000) over the windows of the chunks
+ *                    those bytes touch only (every chunk when cs or size is
+ *                    0). Windows of other chunks neither hold nor renew it.
+ *                    No reader has a wait scope.
  *
  * The window does not tell you what bounds the PUT itself (its deadline,
  * retries, quorum and completion): that is docs/how-it-works/put-lifecycle.md. */
 
-int put_win_open(efs_ino_t ino);
-void put_win_close(efs_ino_t ino);
+int put_win_open(efs_ino_t ino, uint32_t ci);
+void put_win_close(efs_ino_t ino, uint32_t ci);
 int put_win_busy(efs_ino_t ino);
 int put_win_wait(efs_ino_t ino, unsigned max_ms);
 /* The only declaration; read.c includes this header. client_internal.h does
  * not, so a test that stubs the name does not clash. */
-int efs_dcache_put_win_wait(efs_ino_t ino);
+int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
+                            uint64_t size);
 
 #endif

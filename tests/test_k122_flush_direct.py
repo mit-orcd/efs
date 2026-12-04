@@ -62,8 +62,8 @@ static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_d
 static void dcache_note_dirty_bytes(int64_t n){(void)n;}
 static void dcache_snapshot_done(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
-static int put_win_open(efs_ino_t i){assert(i==7);windows++;return 0;}
-static void put_win_close(efs_ino_t i){assert(i==7);windows--;}
+static int put_win_open(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows++;return 0;}
+static void put_win_close(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows--;}
 static void report_idle_ask(efs_ino_t i){(void)i;}
 void *efs_buf_alloc(uint32_t n){return malloc(n);}
 void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
@@ -125,7 +125,7 @@ static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uin
 }
 ''' + job + '\n' + r'''
 static int dcache_flush_complete(struct chunk_put_job *job,uint8_t **copy,uint32_t len){
- int rc=job->rc;efs_buf_free(*copy,len);*copy=NULL;put_win_close(job->ino);return rc;
+ int rc=job->rc;efs_buf_free(*copy,len);*copy=NULL;put_win_close(job->ino,job->ci);return rc;
 }
 ''' + fn('src/client/write.c','chunk_put_worker') + r'''
 static __attribute__((unused)) void keep_unused(void){(void)dcache_steal_dirty;(void)dcache_flush_complete;(void)dcache_snapshot_done;}
@@ -149,7 +149,7 @@ int main(void){char *p=malloc(2*CS);assert(p);memset(p,'B',CS);memset(p+CS,'C',C
  assert(!pthread_mutex_trylock(&cache_mu));pthread_mutex_unlock(&cache_mu);
  assert(!pthread_mutex_trylock(&cache_io));pthread_mutex_unlock(&cache_io);
  assert(efs_fuse_write_store("/f",p,2*CS,0,7)==2*CS);
- assert(enqueues==1 && puts_done==1 && patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);free(old_snapshot);put_win_close(7);assert(!windows);
+ assert(enqueues==1 && puts_done==1 && patch_calls==4 && windows==1 && old_snapshot[0]=='A');free(p);free(old_snapshot);put_win_close(7, 0);assert(!windows);
  puts("K122 FIXED: whole-range fallback enters through the cache owner above the old snapshot; no direct publication");return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-k122-direct-') as d:

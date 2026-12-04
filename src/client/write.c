@@ -8901,7 +8901,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     }
     /* Window open before the entry turns clean: until flush_pipe_drain /
      * flush_pipe_add after the PUT, the chunk may be in no dirty set. */
-    int window_rc = put_win_open(ino);
+    int window_rc = put_win_open(ino, ci);
     if (window_rc != EFS_OK) {
         efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
         pthread_mutex_unlock(mu);
@@ -8932,7 +8932,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             }
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
-            put_win_close(ino);
+            put_win_close(ino, ci);
             report_idle_ask(ino);
             return alloc_rc;
         }
@@ -8953,7 +8953,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             }
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
-            put_win_close(ino);
+            put_win_close(ino, ci);
             report_idle_ask(ino);
             return fetch_rc;
         }
@@ -9007,7 +9007,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         efs_buf_free(copy, len);
         *copy_out = NULL;
         dcache_snapshot_done(ino, ci);
-        put_win_close(ino);
+        put_win_close(ino, ci);
         report_idle_ask(ino);
         return held;
     }
@@ -9115,7 +9115,7 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
     efs_buf_free(*copy, len);
     *copy = NULL;
     dcache_snapshot_done(job->ino, job->ci);
-    put_win_close(job->ino);
+    put_win_close(job->ino, job->ci);
     report_idle_ask(job->ino);
     return rc;
 }
@@ -9170,7 +9170,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
             dcache_flush_keep(ino, ci, copy, len, 0, seq);
             efs_buf_free(copy, len);
             dcache_snapshot_done(ino, ci);
-            put_win_close(ino);
+            put_win_close(ino, ci);
             report_idle_ask(ino);
             p->rc = drc;
             return drc;
@@ -9301,7 +9301,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(io);
             return EFS_ERR_NOMEM;
         }
-        if (put_win_open(ino) != EFS_OK) {
+        if (put_win_open(ino, ci) != EFS_OK) {
             efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
@@ -9333,7 +9333,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
-                put_win_close(ino);
+                put_win_close(ino, ci);
                 report_idle_ask(ino);
                 return EFS_ERR_NOMEM;
             }
@@ -9347,7 +9347,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(mu);
                 if (retired) { /* K102: nothing left to re-dirty; walk on from the head */
                     (void)dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci)); /* the entry went with the inode */
-                    put_win_close(ino);
+                    put_win_close(ino, ci);
                     e = &g_dcache.e[s];
                     continue;
                 }
@@ -9359,7 +9359,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
-                put_win_close(ino);
+                put_win_close(ino, ci);
                 report_idle_ask(ino);
                 return rrc;
             }
@@ -9395,7 +9395,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
-        put_win_close(ino);
+        put_win_close(ino, ci);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
         if (g_client.meta_flush_started && !put_win_busy(ino))
