@@ -854,7 +854,7 @@ With no failure the record adds about 70 ns to a call over a few chunks (130 ns 
 | p5c | pass: rc 0, clean, no body | pass |
 
 - Mutant "tested only before the relock" (devel's form): killed by `committed_late`. All 5 of 5 mutants of the file are killed.
-- Plain, tsan and asan pass on the Mac.
+- Plain, tsan and asan pass on the Mac, and on nuc (r46, gcc, Python 3.12, `--mutants` in each build: 5/5). On nuc, devel's tree fails `committed_late` alone. Raw `nuc:$HOME/efs-artifacts/clientflush-20261204-r46-p5c`, `SHA256SUMS` sha256 `75495e549154edde4b01cc15c166e7560d23ee1fce1e9df7f26c324aa48b40ca`.
 - The neighbouring harnesses pass: `test_client_memory`, `test_flush_foreign_put_fail`, `test_k122_flush_direct`, `test_k171_report_wait`, `test_pressure_notifications`, `test_put_window_callers`, `test_put_window_chunk`, `test_put_window_deadline`, `test_u1_owned_write` and `test_writer_fence_merge`.
 - `flush_rounds_mutants.py` kills 21 of 21; `gen_settings --check` and `test_sanitizer_run` pass.
 
