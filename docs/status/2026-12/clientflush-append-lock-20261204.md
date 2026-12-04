@@ -121,6 +121,8 @@ Other test changes:
 - Evidence scripts with append.c texts: `scripts/evidence/k171/pool_mutants.py` (9 texts), `scripts/evidence/k129/mutants.py` (1), `scripts/evidence/enomem-branches/run.py` (macros; already broken on devel, unchanged in that).
 - `scripts/evidence/clientflush/append_lock_designs.py` was removed: it compared design sketches against the red test and is obsolete with the fix (its nuc run stays recorded below).
 
+**Piece 2 review follow-up (tests only, `e9da9a60e`).** `tests/test_put_window_interface.c` case `test_reader_range` calls the reader with a chunk size and a byte range, as `read.c` does. A window of a chunk in the range opened after the reader began keeps it waiting to its own bound (BUSY at its 80 ms deadline, after the entry window closed). Windows of chunks outside the range neither hold it (0 at once) nor keep it after the in-range window closes. PASS on the Mac and on nuc plain, tsan and asan (`r26-pwi`). Two mutants of `put_window.c` (the range ignored; later windows not counted as open) abort it.
+
 **Mutants**, `scripts/evidence/clientflush/append_lock_mutants.py` (each applied to a copy of the module through `EFS_FUSE_SOURCE`, then the per-inode test):
 
 | mutant | result |
