@@ -175,8 +175,8 @@ int main(void) {
  }
  assert(symlink_calls==2);
  uint8_t target[EFS_META_SYMLINK_MAX+1];memset(target,'x',sizeof(target));
- assert(!host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,EFS_META_SYMLINK_MAX,NULL));
- assert(host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,sizeof(target),NULL)==EFS_ERR_INVAL);
+ assert(!host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,EFS_META_SYMLINK_MAX,NULL,NULL));
+ assert(host_prep_value(&host,1,NULL,NULL,NULL,0,NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,target,sizeof(target),NULL,NULL)==EFS_ERR_INVAL);
  assert(raw_calls==1);
  struct efs_msg_inode_reply reply={0};uint8_t groups[]={0};
  host_fwd_create(&host,1,"p",S_IFLNK|0777,0,0,EFS_CREATE_F_SYMLINK,0,&q,&reply,groups,1,target,EFS_META_SYMLINK_MAX);
