@@ -111,7 +111,7 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                      struct efs_delegation_view *v)
 { (void)ino; (void)gen; (void)id; (void)v; assert(0); return EFS_ERR_IO; }
-static int uncached_view(const struct efs_delegation_view *v) { (void)v; assert(0); return 0; }
+static int observable_view(const struct efs_delegation_view *v) { (void)v; assert(0); return 0; }
 static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
 { (void)c; (void)until; assert(0); return EFS_ERR_IO; }
 static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }

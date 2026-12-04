@@ -391,6 +391,15 @@ static int uncached_view(const struct efs_delegation_view *v)
     return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
 }
 
+/* A read may skip the barrier. Besides an uncached file, this mount's own
+ * unacknowledged OFFER: it carries shared publication rights only, so no mount
+ * holds unpublished data. A barrier here would end the offer this mount just
+ * asked for (the kernel's GETATTR beside the asking read) and nothing asks again. */
+static int observable_view(const struct efs_delegation_view *v)
+{
+    return uncached_view(v) || (v->phase == EFS_DELEG_OFFER && v->owner && !v->barrier);
+}
+
 /* The explicit stop path passes 1. Only final description RELEASE may
  * retain an unresolved FLUSH and leave a later real recall to drain it. */
 enum { CLOSE_DESCRIPTION = 2 };
@@ -940,7 +949,7 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
      * no overlapping cache grant. Validate after the metadata RPC.
      * Mutations always hold a barrier through their commit. */
     if (reading && b->allow_shared_observation && !b->cleanup->issued &&
-        uncached_view(&v)) {
+        observable_view(&v)) {
         b->shared_revision = v.revision;
         b->observing_shared = 1;
         return rc;
@@ -1516,7 +1525,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
         int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
         if (rc != EFS_OK)
             return rc;
-        return uncached_view(&v) && v.revision == b->shared_revision ?
+        return observable_view(&v) && v.revision == b->shared_revision ?
             EFS_OK : EFS_ERR_STALE;
     }
     int rc = c->issued ? cancel_barrier(c, c->until) : EFS_OK;
