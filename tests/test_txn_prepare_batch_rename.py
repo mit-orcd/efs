@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""rename proposes its PREPAREs in batches and reads each raft group's quorum state once (txnbatch piece 2).
+
+server_raft_host_rename_at, cut from raft_host.c with its PREPARE helpers and the command cohort, is compiled against
+stubs that count, for one call:
+  - blocking proposal waits (host_propose_wait: propose one entry and wait for its apply) in the PREPARE phase,
+  - batch waits (host_wait_refs) and the proposals they cover,
+  - quorum reads (host_read_index) per raft group before the first proposal; the ancestor walk
+    (host_pver_guard_chain, stubbed here) is counted apart: its reads are not this piece's (coordinator's ruling),
+  - the K165 victim pin's two waits (host_ug_pin_victim, host_ug_pin, stubbed).
+
+Required, for every case:
+  P1  no host_propose_wait before DECIDE; at most ceil(PREPAREs / 32) batch waits (a round of 32 references).
+  P2  every proposed PREPARE was covered by a wait before host_still_local and before DECIDE.
+  P3  a refused PREPARE (BUSY verdict) or a failed proposal (NOT_PRIMARY in a cohort flush) drops every participant
+      shard (host_drop_parts gets the full parts) and never reaches DECIDE.
+  R1  at most one quorum read per raft group per attempt, the ancestor walk aside; an attempt after a refused one
+      reads again (K121: nothing is carried across attempts).
+  K165 the victim pin (step A, then step B) and the lease check run before any other PREPARE is proposed.
+
+Cases (old parent shard 3 in group 0; new parent shard 4, the moved inode 6 and the victim 8 in group 2):
+  A  same LOCAL directory, a file, no target
+  B  across LOCAL directories, a file, no target
+  D  B over a one-link regular file (K165 pin, reap marker); also with an oversize command and with group 2 led
+     elsewhere (forwarded entries proposed alone), and with the victim on shard 2 (its reap marker's anchor aliases
+     the victim's shard: the marker after the loop)
+  E  a directory across LOCAL directories, the destination parent three hops below the root (four ancestor guards)
+  F  E over an empty LOCAL directory (the victim row's EXCL DEL and its dseq GUARD)
+  G  E over an empty HASHED directory with 40 used lanes (40 lane-dseq guards): more than 32 PREPAREs.
+
+Mutants of the source must fail (the names are listed in main)."""
+import math
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+import csrc
+
+root = Path(__file__).resolve().parents[1]
+REFS = 32
+
+
+def cut(s, head, end='\n}\n'):
+    a = s.index(head)
+    return s[a:s.index(end, a) + len(end)]
+
+
+def program(s):
+    a = s.index('#define HOST_CMD_COHORT_MAX')
+    b = s.index('/* DECIDE COMMIT at the coordinator', a)
+    st = s.index('#define HOST_STAGED_TXNS')
+    st_end = s.index('\n}\n', s.index('static int host_txn_stage(', st)) + 3
+    fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
+           'static int host_prep_raw_pack(', 'static int host_prep_raw(', 'static int host_prep_value(',
+           'static int host_prep_ino_delta(', 'static int host_prep_dseq_bump(', 'static int host_has_opid(',
+           'static int host_prep_opid(', 'static int host_prep_lane_stamp(', 'static int host_dent_drop_prep(',
+           'static int host_old_key_prep(']
+    body = '\n'.join(cut(s, f) for f in fns)
+    ug = cut(s, 'struct host_ug {', '\n};\n')
+    pg = cut(s, 'struct host_pver_guard {', '\n};\n')
+    ha = hb = 0  # devel (the red case) has no PREPARE helper
+    if 'struct host_rename_prep {' in s:
+        ha = s.index('#define HOST_RENAME_REFS')
+        hb = s.index('\n}\n', s.index('static int host_rename_txn_prepare(', ha)) + 3
+    rename = cut(s, 'void server_raft_host_rename_at(')
+    return HEAD + s[a:b] + s[st:st_end] + body + ug + pg + STUBS + s[ha:hb] + rename + MAIN
+
+
+HEAD = r'''
+#include "efs/common.h"
+#include "efs/raft.h"
+#include "efs/raft_disk.h"
+#include "efs/txn.h"
+#include "efs/meta_apply.h"
+#include "efs/meta_cmd.h"
+#include "efs/kv.h"
+#include "efs/kv_key.h"
+#include "efs/opid.h"
+#include "efs/session.h"
+#include "efs/expiry.h"
+#include "efs/protocol.h"
+#include "efs/telemetry.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+struct efs_raft {int role;unsigned voters;};
+struct efs_raft_disk {unsigned depth;};
+struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_kv *kv;struct efs_raft r[3];};
+static struct efs_raft_disk g_disk;
+static struct efs_raft_host g_h={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&g_disk};
+static struct efs_raft_host *g_host=&g_h;
+static int g_victim_moved;
+struct host_idx_ref {uint8_t group;uint64_t idx;uint64_t term;};
+/* counters of one call */
+static unsigned proposals,blocking,batch_waits,waited_upto,commits,drops,drop_parts_n,reads[3],chain_reads;
+static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,pin_a,pin_b,lease_checked;
+static unsigned packs,oversize_at,last_seq,alone;
+static int verdict,final_rc;
+/* the case */
+static efs_ino_t OP,NP,S_INO,V_INO;static int IS_DIR,XIST,HASHED_V,DEPTH;static unsigned VLANES;
+static uint64_t now_ns(void){return 1000;}
+static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
+static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=(uint8_t)v;v>>=8;}}
+static inline int host_accepting(const struct efs_raft_host *h){(void)h;return 1;}
+static int host_namespace_capacity(const char *phase,uint32_t used){(void)phase;(void)used;return EFS_ERR_OVERFLOW;}
+static struct efs_raft *group_raft(struct efs_raft_host *h,uint8_t g){return &h->r[g];}
+int efs_raft_role(const struct efs_raft *r){return r->role;}
+uint32_t efs_raft_voters(const struct efs_raft *r){return r->voters;}
+int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
+void efs_telemetry_log(int critical,const char *f,...){(void)critical;(void)f;}
+static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,
+ uint64_t *idx,uint64_t *term,int *hint,int local){
+ (void)h;(void)group;(void)hint;assert(!phase_done);
+ assert(!XIST || IS_DIR || lease_checked); /* K165: nothing proposed before the pin and the lease check */
+ unsigned seq=(unsigned)cmd[0]<<8|cmd[1];assert(seq==last_seq+1);last_seq=seq;
+ if(!local)alone++;
+ if(n>2560u)assert(seq==oversize_at);
+ proposals++;if(fail_propose_at && proposals==fail_propose_at)return EFS_ERR_NOT_PRIMARY;
+ *idx=proposals;*term=7;return EFS_OK;
+}
+static int host_propose(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,
+ uint64_t *idx,uint64_t *term,int *hint){return host_propose_mode(h,group,cmd,n,idx,term,hint,0);}
+static int host_report_release(struct efs_raft_host *h,int held){(void)held;h->disk->depth--;return EFS_OK;}
+static int host_propose_wait(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,int *hint){
+ (void)h;(void)group;(void)cmd;(void)n;(void)hint;assert(!phase_done);
+ assert(!XIST || IS_DIR || lease_checked);
+ last_seq++;blocking++;proposals++;waited_upto=proposals;
+ if(fail_propose_at && proposals==fail_propose_at)return EFS_ERR_NOT_PRIMARY;
+ return verdict;
+}
+static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int n,int *hint){
+ (void)h;(void)hint;assert(!phase_done);batch_waits++;
+ for(int i=0;i<n;i++)assert(refs[i].idx>waited_upto && refs[i].idx<=proposals && refs[i].term==7);
+ assert((unsigned)n==proposals-waited_upto); /* the round's references are exactly the entries proposed since the last wait */
+ waited_upto=proposals;return verdict;
+}
+static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
+ const uint8_t *key,uint32_t klen,uint64_t expected,int op,const uint8_t *val,uint32_t vlen){
+ (void)kind;(void)t;(void)p;(void)key;(void)klen;(void)expected;(void)op;(void)val;(void)vlen;
+ memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;return packs==oversize_at?3000:32;}
+static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
+ const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
+ (void)kind;(void)t;(void)p;(void)key;(void)klen;(void)pay;(void)plen;
+ memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;return packs==oversize_at?3000:32;}
+static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;assert(!proposals && !pin_a);reads[g]++;return EFS_OK;}
+static int host_txn_coord(void *user,const struct efs_txid *t,uint32_t coord_shard,int *dec){(void)user;(void)t;(void)coord_shard;(void)dec;return EFS_OK;}
+static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset(t,1,sizeof(*t));}
+'''
+
+STUBS = r'''
+static int host_namespace_leader_hint(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return -1;}
+static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 1;}
+static int host_hosts_all(struct efs_raft_host *h,const uint8_t *g,int n){(void)h;(void)g;(void)n;return 1;}
+static void bounce_add(uint8_t *gs,int *ngs,int cap,uint8_t g){(void)gs;(void)ngs;(void)cap;(void)g;}
+static void host_need_both(uint8_t *need){(void)need;}
+static void host_fwd_rename(struct efs_raft_host *h,efs_ino_t op,const char *on,efs_ino_t np,const char *nn,
+ const struct efs_opid_req *q,const struct efs_victim *v,struct efs_msg_inode_reply *out,const uint8_t *g,int ng){
+ (void)h;(void)op;(void)on;(void)np;(void)nn;(void)q;(void)v;(void)out;(void)g;(void)ng;abort();}
+static int host_namespace_session_admit_after_group(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,
+ int owner_prepared,int covered_group,int *hint){(void)h;(void)shard;(void)q;(void)owner_prepared;(void)covered_group;(void)hint;return EFS_OK;}
+static int host_opid_replay(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,struct efs_opid_reply *rep){
+ (void)h;(void)shard;(void)q;(void)rep;return 0;}
+static void host_opid_reply_ino(struct efs_raft_host *h,efs_ino_t parent,const char *name,const struct efs_opid_reply *rep,
+ int x,struct efs_msg_inode_reply *out){(void)h;(void)parent;(void)name;(void)rep;(void)x;(void)out;abort();}
+static void row_of(efs_ino_t ino,struct efs_meta_row *r){
+ memset(r,0,sizeof(*r));r->ino=ino;r->generation=1;
+ if(ino==OP||ino==NP){r->mode=S_IFDIR|0755;r->nlink=4;r->layout=EFS_META_LAYOUT_LOCAL;}
+ else if(ino==S_INO){r->mode=(IS_DIR?S_IFDIR:S_IFREG)|0755;r->nlink=IS_DIR?2:1;}
+ else if(ino==V_INO){r->mode=(IS_DIR?S_IFDIR:S_IFREG)|0755;r->nlink=IS_DIR?2:1;
+  if(HASHED_V){r->layout=EFS_META_LAYOUT_HASHED;for(unsigned l=0;l<VLANES;l++)r->used_shards|=1ull<<l;}}
+ else abort();
+}
+int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *out){(void)kv;row_of(ino,out);return EFS_OK;}
+static int host_get_dir_row(struct efs_raft_host *h,efs_ino_t ino,uint8_t *covered,struct efs_meta_row *row){
+ (void)h;(void)covered;row_of(ino,row);return EFS_OK;}
+int efs_meta_apply_lookup_tx(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
+ struct efs_meta_dentry *d){
+ (void)kv;(void)coord;(void)ctx;memset(d,0,sizeof(*d));
+ if(parent==OP && !strcmp(name,"a")){d->ino=S_INO;d->generation=1;d->type=IS_DIR?S_IFDIR:S_IFREG;return EFS_OK;}
+ if(XIST){d->ino=V_INO;d->generation=1;d->type=IS_DIR?S_IFDIR:S_IFREG;return EFS_OK;}
+ return EFS_ERR_NOT_FOUND;}
+int efs_meta_apply_resolve_tx(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
+ struct efs_meta_dentry *dent,struct efs_meta_row *row){
+ (void)kv;(void)parent;(void)name;(void)coord;(void)ctx;(void)dent;row_of(S_INO,row);return EFS_OK;}
+static int host_row_lanes_hosted(struct efs_raft_host *h,efs_ino_t ino,const struct efs_meta_row *row){(void)h;(void)ino;(void)row;return 1;}
+/* the K165 pin: a one-link regular victim is captured with one lane in the other group (step B has work) */
+static struct efs_meta_pin_plan g_plan;
+static int host_ug_capture_own(struct efs_raft_host *h,struct host_ug *u,struct efs_meta_row *row,int *hint,uint8_t covered,int own){
+ (void)h;(void)hint;(void)own;memset(u,0,sizeof(*u));
+ assert(covered&(1u<<efs_raft_shard_group(efs_kv_inode_shard(row->ino))));
+ if(!S_ISREG(row->mode)||row->nlink!=1)return EFS_OK;
+ memset(&g_plan,0,sizeof(g_plan));g_plan.npins=1;u->plan=&g_plan;u->ino=row->ino;u->ish=efs_kv_inode_shard(row->ino);u->on=1;return EFS_OK;}
+static int host_victim_check(struct efs_raft_host *h,const struct efs_victim *v,efs_ino_t ino,uint64_t gen,
+ const struct efs_meta_row *row,int *hint,uint8_t covered){(void)h;(void)v;(void)ino;(void)gen;(void)row;(void)hint;(void)covered;return EFS_OK;}
+static int host_ug_txid(struct efs_raft_host *h,struct host_ug *u,struct efs_txn_parts *parts){
+ (void)h;(void)parts;memset(&u->txid,2,sizeof(u->txid));return EFS_OK;}
+static int host_ug_pin_victim(struct efs_raft_host *h,struct host_ug *u,const struct efs_txid *t,const struct efs_txn_parts *parts,
+ const uint8_t *key,uint32_t klen,const struct efs_txn_ino_delta *nd,int *hint){
+ (void)h;(void)u;(void)t;(void)parts;(void)key;(void)klen;(void)nd;(void)hint;assert(!proposals && !pin_a);pin_a++;return EFS_OK;}
+static int host_ug_pin(struct efs_raft_host *h,struct host_ug *u,int *hint){(void)h;(void)u;(void)hint;assert(!proposals && pin_a==1);pin_b++;return EFS_OK;}
+static int host_victim_lease_moved(struct efs_raft_host *h,const struct efs_meta_row *victim){
+ (void)h;(void)victim;assert(pin_a==1 && pin_b==1 && !proposals);lease_checked=1;return EFS_OK;}
+static int host_ug_pack(const struct host_ug *u,uint8_t tag,uint8_t *out,uint32_t cap,uint32_t *n){(void)u;(void)tag;(void)out;(void)cap;*n=0;return EFS_OK;}
+static void host_ug_free(struct host_ug *u){memset(u,0,sizeof(*u));}
+/* the ancestor walk is not this piece's: its reads are counted apart, its guards alternate between the groups */
+static int host_pver_guard_chain(struct efs_raft_host *h,efs_ino_t dst_parent,efs_ino_t src,struct efs_txn_parts *parts,
+ struct host_pver_guard *g,int *ng,int *hint){
+ (void)h;(void)dst_parent;(void)src;(void)hint;assert(!proposals);*ng=0;
+ for(int i=0;i<=DEPTH;i++){g[i].shard=11u+(uint32_t)i;g[i].klen=4;g[i].key[0]=7;g[i].ver=1;chain_reads++;
+  int rc=host_parts_add(parts,g[i].shard);if(rc!=EFS_OK)return rc;(*ng)++;}
+ return EFS_OK;}
+static int host_read_inode_lanes(struct efs_raft_host *h,efs_ino_t ino,int *hint){
+ (void)h;(void)hint;if(!phase_done)reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]++;return EFS_OK;}
+static int host_read_inode_lanes_reuse(struct efs_raft_host *h,efs_ino_t ino,int *hint,uint8_t *covered){
+ (void)h;(void)hint;uint8_t g=efs_raft_shard_group(efs_kv_inode_shard(ino));
+ if(!(*covered&(1u<<g))){reads[g]++;*covered|=(uint8_t)(1u<<g);}return EFS_OK;}
+static int host_still_local(struct efs_raft_host *h,efs_ino_t dir,uint8_t routed){
+ (void)h;(void)dir;(void)routed;still_local_calls++;assert(proposals && waited_upto==proposals);return EFS_OK;}
+static int host_drop_parts(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,int *hint){
+ (void)h;(void)t;(void)hint;phase_done=1;drops++;drop_parts_n=p->n;return EFS_OK;}
+static int host_txn_commit(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,int *hint){
+ (void)h;(void)t;(void)coord;(void)hint;assert(waited_upto==proposals);phase_done=1;commits++;commit_parts_n=p->n;return EFS_OK;}
+static int host_txn_commit_ex(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,
+ int *hint,const uint8_t *d,uint32_t dn){(void)d;(void)dn;return host_txn_commit(h,t,p,coord,hint);}
+static int host_aborted_busy(struct efs_raft_host *h,const struct efs_txid *t,uint32_t coord,int rc){(void)h;(void)t;(void)coord;return rc;}
+static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)hint;final_rc=rc;out->status=rc?1:EFS_INODE_RPC_OK;}
+static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *ino){(void)st;(void)ino;}
+uint32_t efs_kv_dentry_shard(efs_ino_t parent,const char *name,uint8_t layout){(void)name;(void)layout;return efs_kv_inode_shard(parent);}
+uint8_t efs_kv_dir_lane(const char *name){(void)name;return 5;}
+uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){(void)ino;return 100u+lane;}
+int efs_kv_key_dentry(uint32_t shard,efs_ino_t parent,const char *name,uint8_t *out,uint32_t *len){(void)shard;(void)parent;(void)name;out[0]=6;*len=4;return EFS_OK;}
+int efs_txn_read(struct efs_kv *kv,const uint8_t *key,uint32_t klen,efs_txn_coord_fn coord,void *ctx,uint8_t *val,uint32_t *vlen){
+ (void)kv;(void)key;(void)klen;(void)coord;(void)ctx;if(!XIST)return EFS_ERR_NOT_FOUND;memset(val,0,EFS_META_DENT_BYTES);*vlen=EFS_META_DENT_BYTES;return EFS_OK;}
+int efs_meta_capture_dentry_drop(struct efs_kv *kv,const struct efs_meta_row *parent_row,efs_ino_t parent,const char *name,
+ const struct efs_meta_dentry *expected,struct efs_meta_dentry_drop *out){
+ (void)kv;(void)parent_row;(void)name;(void)expected;memset(out,0,sizeof(*out));
+ out->del_loc=1;out->psh=efs_kv_inode_shard(parent);out->kl=4;out->loc_len=EFS_META_DENT_BYTES;return EFS_OK;}
+int efs_meta_pack_dentry(const struct efs_meta_dentry *d,uint8_t *out,uint32_t cap){(void)d;(void)cap;out[0]=0;return EFS_OK;}
+int efs_kv_key_inode(uint32_t shard,efs_ino_t ino,uint8_t *out,uint32_t *len){(void)shard;(void)ino;out[0]=1;*len=4;return EFS_OK;}
+int efs_kv_key_dseq(uint32_t shard,efs_ino_t dir,uint8_t lane,uint8_t *out,uint32_t *len){(void)shard;(void)dir;(void)lane;out[0]=2;*len=4;return EFS_OK;}
+int efs_kv_key_pver(uint32_t shard,efs_ino_t ino,uint8_t *out,uint32_t *len){(void)shard;(void)ino;out[0]=8;*len=4;return EFS_OK;}
+int efs_kv_key_reap(uint32_t shard,efs_ino_t ino,uint8_t *out,uint32_t *len){(void)shard;(void)ino;out[0]=3;*len=4;return EFS_OK;}
+int efs_kv_key_lane(uint32_t shard,efs_ino_t ino,uint64_t gen,uint8_t lane,uint8_t *out,uint32_t *len){
+ (void)shard;(void)ino;(void)gen;(void)lane;out[0]=4;*len=4;return EFS_OK;}
+int efs_kv_key_opid(uint32_t shard,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,uint8_t *out,uint32_t *len){
+ (void)shard;(void)uuid;(void)epoch;out[0]=5;*len=4;return EFS_OK;}
+int efs_txn_ver_get(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)key;(void)klen;*ver=0;return EFS_OK;}
+int efs_txn_dseq_observe(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)key;(void)klen;*ver=0;return EFS_OK;}
+int efs_meta_apply_readdir(struct efs_kv *kv,efs_ino_t dir,struct efs_meta_dir_cursor *cur,struct efs_meta_dir_ent *out,
+ uint32_t max,uint32_t *n){(void)kv;(void)dir;(void)cur;(void)out;(void)max;*n=0;return EFS_OK;}
+void efs_meta_pack_reap(uint8_t *p,uint64_t generation,uint64_t active_lanes){(void)generation;(void)active_lanes;p[0]=0;}
+int efs_lease_any(struct efs_kv *kv,efs_ino_t ino,uint64_t gen){(void)kv;(void)ino;(void)gen;return 0;}
+int efs_meta_apply_getattr(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn coord,void *ctx,struct efs_meta_stat *out){
+ (void)kv;(void)ino;(void)coord;(void)ctx;memset(out,0,sizeof(*out));return EFS_OK;}
+uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *p){(void)t;return p->shard[0];}
+int efs_opid_req_valid(const struct efs_opid_req *q){return q && q->id.seq;}
+int efs_expiry_get(struct efs_kv *kv,uint64_t ino,uint64_t gen,struct efs_expiry_record *r){
+ (void)kv;(void)ino;(void)gen;memset(r,0,sizeof(*r));return EFS_OK;}
+int efs_expiry_plan(struct efs_kv *kv,uint64_t ino,uint64_t gen,uint64_t e,const struct efs_expiry_record *r,struct efs_expiry_change *c){
+ (void)kv;(void)ino;(void)gen;(void)e;(void)r;(void)c;abort();}
+int efs_txn_encode_excl_value(uint8_t *out,uint32_t cap,uint32_t *len,const uint8_t *e,uint32_t el,int op,const uint8_t *nv,uint32_t nl){
+ (void)cap;(void)e;(void)el;(void)op;(void)nv;(void)nl;out[0]=0;*len=9;return EFS_OK;}
+void efs_txn_encode_ino_delta(uint8_t out[EFS_TXN_REDUCE_INO_WIRE],const struct efs_txn_ino_delta *d){(void)d;out[0]=0;}
+void efs_txn_encode_add(uint8_t out[EFS_TXN_REDUCE_ADD_WIRE],uint64_t add){(void)add;out[0]=0;}
+void efs_txn_encode_opid(uint8_t out[EFS_TXN_REDUCE_OPID_WIRE],const struct efs_opid_req *q,const struct efs_opid_reply *r){(void)q;(void)r;out[0]=0;}
+void efs_txn_encode_reduce(uint8_t out[EFS_TXN_REDUCE_WIRE],const struct efs_txn_reduce *red){(void)red;out[0]=0;}
+'''
+
+MAIN = r'''
+static void reset(void){
+ proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=chain_reads=still_local_calls=0;
+ fail_propose_at=phase_done=commit_parts_n=pin_a=pin_b=lease_checked=packs=oversize_at=last_seq=alone=0;
+ verdict=EFS_OK;final_rc=-999;memset(reads,0,sizeof(reads));g_disk.depth=0;g_victim_moved=0;
+ for(int g=0;g<3;g++){g_h.r[g].role=EFS_RAFT_LEADER;g_h.r[g].voters=7;}
+}
+static uint32_t VSH=8;
+static void setup(int cross,int is_dir,int xist,int hashed_v,int depth,unsigned vlanes){
+ OP=(7ull<<EFS_KV_SHARD_BITS)|3u;NP=cross?((8ull<<EFS_KV_SHARD_BITS)|4u):OP;
+ S_INO=(9ull<<EFS_KV_SHARD_BITS)|6u;V_INO=(10ull<<EFS_KV_SHARD_BITS)|VSH;
+ IS_DIR=is_dir;XIST=xist;HASHED_V=hashed_v;DEPTH=depth;VLANES=vlanes;
+}
+static void run(const char *label){
+ struct efs_opid_req q;struct efs_msg_inode_reply out;struct efs_victim v;
+ memset(&q,0,sizeof(q));q.id.seq=11;memset(&v,0,sizeof(v));
+ if(XIST){v.ino=V_INO;v.generation=1;v.nlink=IS_DIR?2:1;}
+ server_raft_host_rename_at(OP,"a",NP,"b",&q,&v,&out);
+ printf("%s: rc=%d preps=%u blocking=%u batch_waits=%u alone=%u pins=%u+%u reads_g0=%u reads_g2=%u chain_reads=%u commits=%u drops=%u\n",
+        label,final_rc,proposals,blocking,batch_waits,alone,pin_a,pin_b,reads[0],reads[2],chain_reads,commits,drops);
+}
+int main(void){
+ struct {const char *label;int cross,is_dir,xist,hashed_v,depth;unsigned vlanes,min_preps,over;int follower;uint32_t vsh;} cs[]={
+  {"A-same-dir-file",0,0,0,0,0,0,5,0,0},
+  {"B-cross-dir-file",1,0,0,0,0,0,7,0,0},
+  {"D-cross-dir-over-file",1,0,1,0,0,0,8,0,0},
+  {"D-oversize",1,0,1,0,0,0,8,3,0},
+  {"D-follower",1,0,1,0,0,0,8,0,1},
+  {"D-reap-aliased",1,0,1,0,0,0,8,0,0,2}, /* victim on shard 2: its reap anchor (2) is the victim's own shard */
+  {"E-cross-dir-directory-depth3",1,1,0,0,3,0,12,0,0},
+  {"F-over-empty-local-dir",1,1,1,0,3,0,14,0,0}, /* the victim row's EXCL DEL and its dseq GUARD */
+  {"G-over-hashed-dir-40-lanes",1,1,1,1,3,40,40,0,0},
+ };
+ int bad=0;
+ for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
+  VSH=cs[i].vsh?cs[i].vsh:8u;
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);
+  oversize_at=cs[i].over;if(cs[i].follower)g_h.r[2].role=EFS_RAFT_FOLLOWER;
+  run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
+  assert(final_rc==EFS_OK && commits==1 && !drops && p>=cs[i].min_preps);
+  assert(still_local_calls==(cs[i].cross?2u:1u));
+  if(cs[i].xist && !cs[i].is_dir)assert(pin_a==1 && pin_b==1 && lease_checked);
+  if(cs[i].over && !blocking)assert(last_seq>=cs[i].over && alone>=1); /* the oversize command went out alone, in order */
+  unsigned most=(p+31u)/32u;
+  if(blocking){printf("P1 FAIL %s: %u PREPAREs proposed and waited one at a time\n",cs[i].label,blocking);bad=1;}
+  if(!batch_waits || batch_waits>most){printf("P1 FAIL %s: %u batch waits for %u PREPAREs, want 1 to %u\n",cs[i].label,batch_waits,p,most);bad=1;}
+  if(reads[0]>1 || reads[2]>1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want at most 1 each\n",cs[i].label,reads[0],reads[2]);bad=1;}
+  /* P3: a refused PREPARE, then a proposal that fails in a flush */
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);verdict=EFS_ERR_BUSY;run("refused");
+  assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==np_all);
+  /* K121: the next attempt reads again (nothing carried from the refused one) */
+  assert(reads[0]==1 && reads[2]==1);
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);fail_propose_at=2;run("flush-fails");
+  assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==np_all);
+ }
+ if(bad)return 1;
+ puts("rename: PREPAREs batched (rounds of 32), one quorum read per group, K165 pin first, refusal drops every part PASS");
+ return 0;
+}
+'''
+
+
+def compile_run(src, d, name):
+    c = Path(d) / (name + '.c')
+    c.write_text(src)
+    exe = Path(d) / name
+    cc = shlex.split(os.environ.get('CC', 'cc'))
+    r = subprocess.run(cc + ['-std=gnu11', '-w', '-DEFS_FAULTS=0', '-I' + str(root / 'include'), '-I' + str(root / 'src/server'),
+                             str(c), '-o', str(exe), '-lpthread'], capture_output=True, text=True)
+    assert r.returncode == 0, (name, r.stderr[-3000:])
+    return subprocess.run([str(exe)], capture_output=True, text=True)
+
+
+def mutants(s):
+    a = s.index('struct host_rename_prep {')
+    b = s.index('\n}\n', s.index('void server_raft_host_rename_at(', a))
+    u = s[a:b]
+
+    def sub(pat, rep):
+        m = re.sub(pat, rep, u, count=1, flags=re.S)
+        return None if m == u else s[:a] + m + s[b:]
+
+    yield 'dest-put-alone', sub(r'(EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES,)\s*&w\.refs\[w\.np\+\+\]', r'\1 NULL')
+    yield 'no-batch-wait', sub(r'rc = host_wait_refs\(h, w\.refs, w\.np, c->hint\);', 'rc = EFS_OK;')
+    yield 'inode-group-read-again', sub(r'if \(rc == EFS_OK && !\(covered & \(1u << efs_raft_shard_group\(ish\)\)\)\)', 'if (rc == EFS_OK)')
+    # K165: the victim pin proposed after the batch instead of before it
+    pin = re.search(r'\n(\s*)rc = host_ug_pin_victim\(.*?\n', u, re.S)
+    yield 'pin-after-batch', (s[:a] + u.replace(pin.group(0), '\n', 1).replace(
+        'rc = host_rename_txn_prepare(&rp);', 'rc = host_rename_txn_prepare(&rp);' + pin.group(0).rstrip('\n'), 1) + s[b:]) if pin else None
+    yield 'lease-before-pin', sub(r'(rc = host_ug_pin_victim\()', r'if (rc == EFS_OK && xist && !xdir && !xput) rc = host_victim_lease_moved(h, &nrow);\n            \1')
+    yield 'still-local-before-wait', sub(r'rc = host_rename_txn_prepare\(&rp\);', 'rc = host_still_local(h, old_parent, prow.layout);\n        if (rc == EFS_OK) rc = host_rename_txn_prepare(&rp);')
+    yield 'drop-first-part-only', sub(r'(rc = host_rename_txn_prepare\(&rp\);.*?)\(void\)host_drop_parts\(h, &t, &parts, &hint\);',
+                                      r'\1{ struct efs_txn_parts few = parts; few.n = 1; (void)host_drop_parts(h, &t, &few, &hint); }')
+    yield 'no-drop-on-refusal', sub(r'if \(rc != EFS_OK\)\n\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);\n(\s*)else \{', r'if (rc != EFS_OK) ;\n\1else {')
+
+
+WANT = ['dest-put-alone', 'no-batch-wait', 'inode-group-read-again', 'pin-after-batch', 'lease-before-pin',
+        'still-local-before-wait', 'drop-first-part-only', 'no-drop-on-refusal']
+
+
+def main():
+    s = csrc.module('raft_host')
+    with tempfile.TemporaryDirectory(prefix='efs-txn-prepare-batch-rename-') as d:
+        r = compile_run(program(s), d, 'good')
+        sys.stdout.write(r.stdout)
+        assert r.returncode == 0, ('rename batch', r.returncode, r.stdout[-3000:], r.stderr[-2000:])
+        names = []
+        for name, text in mutants(s):
+            assert text is not None, ('mutant did not apply', name)
+            m = compile_run(program(text), d, name)
+            assert m.returncode != 0, ('mutant survived', name, m.stdout[-2000:])
+            names.append(name)
+            print('mutant %s killed' % name)
+        assert names == WANT, names
+    print('txn prepare batch rename: PASS')
+
+
+main()

@@ -1,0 +1,243 @@
+# txnbatch piece 2: rename proposes its PREPAREs in batches (Dec 4)
+
+This is piece 2 of 4 of the coordinator's serial-wait review (`server_raft_host_rename_at`). It is performance work,
+not an alpha gate.
+
+**Verdict: PASS.**
+
+- **Count:** 0 serial PREPARE waits, from 6, 8, 9, 13 and 54 in cases A, B, D, E and G. At most ceil(PREPAREs / 32)
+  batch waits: 1 in A to E, 2 in G. One quorum read per raft group in each attempt, from 2 or 3 reads of group 2.
+- **Behaviour:** the mounted tests on intel1 pass.
+- **Timing:** `rename(2)` medians on intel1 fall to about half in every case.
+- **Stack frames:** the handler's frame shrinks; the new helper has a provisional row.
+
+The ancestor walk's reads (`host_pver_guard_chain`) are unchanged by the coordinator's ruling, and stay for a later
+piece.
+
+**Tested source:** branch `claude/txn-prepare-batch-680920`, on devel `59e85ef68` (piece 1 merged into the branch).
+- The full gate ran at `77ea92341`.
+- At `b4d1f429d` the build, the rename count test, `test_txn_stack_frames`, `test_make_test_recipe`, the three edited
+  K harnesses, timing rounds 4 and 5 and the race were rerun. `src/` is identical to `77ea92341`.
+- devel `f6dff3c19` (wave 261, piece 1 landed) is merged at the head. It changes no line under `src/`: only the
+  piece 1 frame and budget rows, devel's side kept. `test_txn_stack_frames` passes with the merged table on intel1.
+
+**Baseline:** devel `59e85ef68`. Devel's `3e1983493` and `f6dff3c19` change no line of `raft_host.c`; the intel1
+baseline recorded for piece 1 at `59e85ef68` stands.
+
+**Host:** intel1 (8 cores, gcc 14.3.1, Python 3.12, TCP, buffered I/O, nothing else running). amd has been unreachable
+since about 03:15 on Dec 4.
+
+## What changed (`src/server/raft_host.c`)
+
+- **New functions:**
+  - `struct host_rename_prep`: the caller's locals, pointers for keys and values, scalars by value.
+  - `struct host_rename_round`: the command cohort and 32 references.
+  - `static int host_rename_room(...)`: flushes and waits a full round before the next PREPARE.
+  - `static __attribute__((noinline)) int host_rename_txn_prepare(const struct host_rename_prep *)`.
+- **What the helper proposes:** every PREPARE the handler proposed one at a time, in the same order:
+  - the per-part loop;
+  - the aliased reap marker;
+  - the ancestor pver GUARDs;
+  - the victim's lane-dseq GUARDs.
+
+  Each PREPARE goes into a `host_command_cohort` with a reference, and the helper waits with `host_wait_refs` once per
+  round of `HOST_RENAME_REFS` (32) references. The array is fixed on the helper's stack (coordinator's ruling). A
+  directory rename's guards can exceed 32 and then wait in rounds, never per PREPARE. A refused round stops the phase,
+  and the later PREPAREs are not proposed.
+
+  The five blocking `host_prep` EXCL/GUARD calls (directory pver PUT, victim row DEL, victim dseq GUARD, reap marker,
+  guards) became `host_prep_async` with a reference. The op-id step is proposed only with an op-id (`host_has_opid`),
+  so no reference stays empty.
+- **What stays in `server_raft_host_rename_at`, in its place:**
+  - every read, capture and check (K126 `host_victim_check`, K149, K221);
+  - the txid;
+  - K165 pin step A (`host_ug_pin_victim`) and step B (`host_ug_pin`), each with its own wait;
+  - `host_victim_lease_moved` and the pin's drop on refusal, all before the helper;
+  - after the helper: `host_still_local` (both parents), the drop (`host_drop_parts` on every part) or DECIDE
+    (`host_txn_commit` / `host_txn_commit_ex` with the K121 guard pack), `host_aborted_busy`, and `rename_done`.
+- **Reads:** a covered mask local to the attempt (`covered`). The reads of the source dentry's, destination dentry's
+  and moved inode's groups test the mask. Before, they compared with the parent's group only, so the destination
+  parent's group was read again when the inode or a dentry lane was in it.
+  - `rcov` (for `host_ug_capture_own`, `host_victim_check`) is this mask.
+  - The HASHED victim directory's lane read uses `host_read_inode_lanes_reuse` with a copy of it.
+  - Every read precedes pin A, the first proposal. Nothing is carried across a proposal or a retry (K121).
+- **Unchanged:**
+  - `host_pver_guard_chain` (its signature and its reads; the ruling), `host_wait_refs` and the cohort.
+  - Limits: `HOST_CMD_COHORT_MAX`, `EFS_TXN_MAX_PART`, `EFS_TXN_NAMESPACE_MAX_PART`.
+  - The `host_read_inode_lanes` after the commit, for the reply.
+
+## What a program sees
+
+`rename(2)` and `renameat(2)` return the same values and errors as before, with the same effect on the namespace.
+
+Before, the handler proposed each PREPARE alone and waited until it was committed and applied (a log append and fsync
+on a quorum) before the next. Now it proposes them together and waits once, or once per 32. When this member leads
+the groups, they share one log sync.
+
+Measured on intel1: three loopback members, one mount on node 1, node 1 leading both groups, TCP. The faults efsd
+(`scripts/evidence/txnbatch/rename_batch.py`, N=50 per case, three rounds alternating devel and fix). The source
+directory is in group 0 and the destination in group 2; both are made at the mount's root, because only the root's
+children spread over both groups.
+
+| `rename(2)` median (p10, p90), us | devel `59e85ef68`, rounds 1 / 2 / 3 | fix `77ea92341`, rounds 1 / 2 / 3 |
+|---|---|---|
+| A: file, same directory | 15,002; 15,160; 14,366 | 7,573; 12,559 (p10 7,133, p90 21,104); 7,903 |
+| B: file, across directories (two groups) | 19,348; 19,921; 19,315 | 10,548; 10,088; 9,908 |
+| D: B over an existing one-link file | 23,183; 22,938; 23,347 | 13,604; 14,263; 13,973 |
+| E: directory into a directory three levels down | 31,847; 31,719; 31,621 | 16,633; 17,351; 16,952 |
+| `mkdir(2)` on the same cluster | 2,448; 2,487; 2,406 | 2,455; 2,415; 2,379 |
+
+Rounds 4 and 5, fix at `b4d1f429d` (same `src/`):
+
+| `rename(2)` median, us | devel, rounds 4 / 5 | fix, rounds 4 / 5 |
+|---|---|---|
+| A | 14,417; 14,972 | 8,090; 12,811 (p10 7,090, p90 20,611) |
+| B | 19,308; 19,679 | 10,139; 10,261 |
+| D | 23,564; 23,619 | 14,008; 13,798 |
+| E | 30,965; 32,014 | 16,927; 16,620 |
+| `mkdir(2)` | 2,487; 2,461 | 2,473; 2,435 |
+
+Load average at the start of the runs was 0.4 to 3.6.
+
+**Finding, cause not identified:** case A on the fix is bimodal. Rounds 2 and 5 have medians of 12.6 and 12.8 ms
+with a p90 near 21 ms; rounds 1, 3 and 4 have medians of 7.6 to 8.1 ms. Devel's case A never does this (14.4 to
+15.2 ms, p90 at most 18.1 ms), and cases B, D and E on the fix are steady. Even the slow rounds stay under devel's
+median. Case A is the only one whose PREPAREs are almost all on one shard (the directory's), in one flush.
+
+**Refusal race** (same driver, rounds 4 and 5, both trees): 40 names. A mount on node 1 and a mount on node 2 rename
+the same file at once to two different names in the other directory.
+- Every time, one call returned 0 and the other ENOENT; the winner's name held the inode and the loser's name did not
+  exist.
+- Afterwards every name was used again, and every call returned 0: the winner renamed back, the loser's name created
+  and unlinked, the source unlinked.
+- No name was left, so no PREPARE of a losing transaction stayed in the way.
+
+The handler logs no line for a refused rename, so refusals were not counted.
+
+Each run checks the result, and every run passed:
+- the old name is gone;
+- the new name has the moved inode;
+- a replaced target's inode is gone.
+
+Fix round 2's case A has a wide spread (p90 21 ms), not seen in the other rounds; nothing else ran on the host.
+
+Fix `77ea92341` and head `3f8165060` differ only in the test-table rows.
+
+## Tests
+
+### Count harness
+
+`tests/test_txn_prepare_batch_rename.py` (in `make test`, provisional budget row 3 s; 1.88 / 1.85 / 1.85 s for three
+rounds of eight copies on intel1) cuts `server_raft_host_rename_at` from the source with its PREPARE helpers, the
+helper and the command cohort. It compiles them against stubs that count, per call:
+- serial proposal waits;
+- batch waits and the proposals each covers (the references of a round are exactly the entries proposed since the
+  last wait);
+- quorum reads per group;
+- the ancestor walk's reads, counted apart (`host_pver_guard_chain` is stubbed);
+- the K165 pin's two waits.
+
+Cases. The old parent is in group 0; the new parent, the inode and the victim are in group 2. The op-id is present.
+
+| case | before (red at `464ea0f7f`) | after |
+|---|---|---|
+| A: same LOCAL directory, file | 6 serial, 0 batch, reads g0 1 g2 1 | 0 serial, 1 batch, 1 and 1 |
+| B: across LOCAL directories, file | 8 serial, reads g2 2 | 0, 1, 1 and 1 |
+| D: B over a one-link file (pin A, pin B, reap marker); also oversize and follower-group variants | 9 serial + 2 pin waits, reads g2 2 | 0, 1, + 2 pin waits, 1 and 1 |
+| E: directory across directories, three hops deep (4 ancestor guards) | 13 serial, reads g2 2, ancestor walk 4 | 0, 1, 1 and 1, ancestor walk 4 |
+| F: E over an empty LOCAL directory (victim row EXCL DEL, victim dseq GUARD) | (added after the red commit) | 15 PREPAREs: 0, 1, 1 and 1 |
+| G: E over an empty HASHED directory with 40 used lanes (54 PREPAREs) | 54 serial, reads g2 3 | 0, 2 (rounds of 32), 1 and 1 |
+
+D also runs with the victim on shard 2. Its reap marker's anchor then aliases the victim's shard, so the marker is
+proposed after the loop.
+
+What the harness checks in every case:
+- **Order:** the stubs of `host_still_local` and DECIDE assert that every proposed PREPARE was covered by a wait. The
+  pin stubs assert that nothing was proposed before pin A. The lease-check stub asserts that pins A and B came first.
+  The first proposal asserts that the lease check ran.
+- **Refusal:** a BUSY verdict and a failed proposal in a cohort flush each reach `host_drop_parts` with all parts, and
+  never DECIDE.
+- **K121:** the attempt after a refused one reads both groups again.
+
+Mutants killed:
+1. the destination PUT proposed alone (`NULL` reference);
+2. the batch wait removed;
+3. the inode's group read again;
+4. the victim pin after the batch;
+5. the lease check before the pin;
+6. `host_still_local` before the helper;
+7. the drop limited to the first part;
+8. no drop on refusal.
+
+### Harnesses that cut rename
+
+These source-text harnesses were updated for the helper (the checks are unchanged):
+- `test_k121_recapture.py` reads the helper's body in place of its call;
+- `test_k165_pin_source.py`: the first PREPARE is the helper call;
+- `test_k166_rename_dseq.py` ignores the helper's designated initialiser.
+
+`test_k161_retained_create_parent.py` is not touched. It reports devel's two lines only (`host_append_transaction`,
+`host_report_append_pack`).
+
+### On intel1 at `77ea92341`
+
+Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2/` (SHA256SUMS over `intel1/` and `intel1-p2/`, sha256
+`215d294940461435886a764991bd3699693c526ac11bfc560ca513fc9a156886`, 110 files).
+
+- `make -j8 all`, `make -j8 efsd`, `make test-bins`: 0.
+- `make -i test`:
+  - devel's own eight failing commands (`test_k190_cut`, `test_append_extent`, `test_report_session_apply`,
+    `test_k161_retained_create_parent`, `test_append_cohort`, `test_forward_once`, `test_append_prepare_batch`,
+    `test_publication_persistence`);
+  - and `test_txn_stack_frames` until the new helper's row: `host_rename_txn_prepare` 21,632 over the 8,192 default.
+    It is 0 with the row at `3f8165060`.
+- `test_txn_prepare_batch_rename`, `test_txn_prepare_batch`, `test_make_test_recipe`, `gen_settings.py --check`: 0.
+- Harnesses that cut a touched function, all 0 except `test_k161` (devel's): `test_k121_recapture`,
+  `test_k126_rename_split_absent`, `test_k149_rename_victim_order`, `test_k165_pin_source`, `test_k166_rename_dseq`,
+  `test_k167_victim_lease_recheck`, `test_k189_still_local`, `test_lookup_read_group`, `test_lookup_path_authority`,
+  `test_namespace_leader_route`, `test_readdir_source_cursor`, `test_readindex_operation`, `test_truncate_read_reuse`,
+  `test_prepare_cohort`, `test_k165_drop_faults`.
+- Mounted (FUSE present, no NOTRUN in the logs), all 0:
+  - K121: `dirop`, `dup_entry`, `decision_rows`, `client_refresh`, `late_entry`, `fwd`, `unlink_link`, `pin_recovery`.
+  - K126: `victim`, `rename_guard`, `client_refresh rename`.
+  - `test_k149_rename_stale_victim`, `test_k165_rename_stale_pause`.
+  - K189: `commit_aborted unlink`, `mkdir_exclusive`, `split_existing unlink:between rename:between link:prepared`,
+    `name_matrix root nested --families-ab`.
+  - K205: `forward_cut`, `prepare_stopped`.
+  - `test_k209_late_prepare`, `test_k221_rename_unlinked_dest`.
+- Sanitizers (`EFS_SAN_ONLY`), the same entries as piece 1; no entry runs rename: tsan `k165_report_wait
+  read_sites_mkdir` PASS; asan `k206_namespace_size retained_namespace_audit k165_report_wait` PASS.
+
+## Stack frames (gcc 14.3.1 on intel1, `-fstack-usage`, bytes)
+
+| function | devel `59e85ef68` | fix `77ea92341` | row |
+|---|---|---|---|
+| `server_raft_host_rename_at` | 10,392 | 10,344 | 13,312, unchanged |
+| `host_rename_txn_prepare` (new) | | 21,632 | 23,552 new, provisional, gcc 14 on intel1 |
+| `host_rename_room` (new) | | 48 | file default |
+| `host_prep_async` | 9,232 (`.constprop`) | 9,232 | unchanged |
+| `server_raft_host_mkdir` / `rmdir` / `link` | 23,816 / 80,736 / 3,072 | 23,848 / 80,768 / 3,088 | unchanged |
+
+`test_txn_stack_frames.py` passes on intel1 with the new row. The coordinator measures gcc 11.
+
+## Not verified
+
+- The harness stubs `host_wait_refs`, the forward to a leader, the K165 pins and the ancestor walk. A batch where one
+  group answers OK and the other BUSY, or times out, is covered only by the mounted tests (`test_k165_rename_stale_pause`,
+  `test_k126_rename_guard`, `test_k221_rename_unlinked_dest`).
+- No case forces a leader change inside the rename's batch (K205: `test_k205_prepare_stopped` and `forward_cut` pass).
+- The ancestor walk still reads each hop's group (case E: 4 reads for a destination three hops deep). That is a later
+  piece, once `test_k161_retained_create_parent.py` is green on devel.
+- Paths the harness does not reach: HASHED parents (lane stamps, tombstones), a SPLITTING destination (the local DEL,
+  K189's old-key guard), expiry, and a victim with a lease (`xput`). The mounted K189 split and name-matrix tests
+  reach the SPLITTING and old-key paths on real members.
+- Not timed: leaders on different members, a forwarding handler, HASHED directories, and a target with a lease.
+  Timing is on intel1 only.
+- The new test and driver ran on Python 3.12 (intel1) and the Mac, not on 3.9. They use no f-strings or `match`.
+
+## Reproduce
+
+```bash
+python3 tests/test_txn_prepare_batch_rename.py
+python3 scripts/evidence/txnbatch/rename_batch.py <built tree>   # make all efsd test-bins in that tree; N=50
+```

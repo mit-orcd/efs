@@ -17,8 +17,8 @@ Tested source: branch `claude/txn-prepare-batch-680920`, code at `2fa19cff1` on 
   `host_still_local`, DECIDE (`host_txn_commit` / `host_txn_commit_ex`), RESOLVE. A refused PREPARE (the wait's verdict)
   or a failed proposal goes to `host_drop_parts`, which drops by txid on every part, as before.
 - The op-id step is counted only when the request has an op-id (`host_has_opid`); the dentry drop counts the 0, 1 or 2
-  values it proposes. The `prefs` array holds 12: each of the 11 steps happens at most once per call, because
-  `parts` holds a shard once.
+  values it proposes. The `prefs` array allocates 12; at most 9 PREPAREs are reachable in one call (an expiry call
+  has no op-id receipt, and the lane stamp and the parent delta never occur in the same call).
 - New functions: `struct host_unlink_prep` (pointers to the caller's locals, no keys or values copied) and
   `static __attribute__((noinline)) int host_unlink_txn_prepare(const struct host_unlink_prep *)`, which owns the
   `host_command_cohort` and the `prefs` array, proposes every PREPARE, ends the cohort and waits with `host_wait_refs`,
@@ -70,19 +70,20 @@ returned 0, no refused unlink transaction was logged, and the directory was empt
 
 | function | devel `6166005c2` | cohort in `host_unlink_txn` (`fb3e18fcb`) | helper (`2fa19cff1`) | row |
 |---|---|---|---|---|
-| `host_unlink_txn` | 7,736 | 28,488 | 7,736 | 24,576, unchanged |
-| `host_unlink_txn_prepare` (new) | | | 21,200 | 22,528 new, provisional, gcc 15 on amd |
-| `host_prep_async` | 9,312 (as `.constprop`) | | 9,312 (plain name, no longer cloned) | 10,240 new under the plain name, the `.constprop` row's limit |
+| `host_unlink_txn` | 7,736 | 28,488 | 7,736 | 8,192 (gcc 11 on node9900: 6,872; was 24,576) |
+| `host_unlink_txn_prepare` (new) | | | 21,200 | 22,528 (gcc 11 on node9900: 21,152) |
+| `host_prep_async` | 9,312 (as `.constprop`) | | 9,312 (plain name, no longer cloned) | 10,240 under the plain name (gcc 11 on node9900: 9,232) |
 | `server_raft_host_mkdir` | 25,160 | | 25,160 | unchanged |
 | `server_raft_host_rmdir` | 81,088 | | 81,104 | unchanged |
 | `host_prep_value` | 8,368 | | 8,368 | unchanged |
 
 `test_txn_stack_frames.py` on amd still fails at `src/meta/txn.c` `res_cb` (12,976, gcc 15 only, devel's own failure, K182
-class); every `raft_host.c` row passes. No gcc 11 on amd: the gcc 11 frames were not measured.
+class); every `raft_host.c` row passes. The rows are the coordinator's gcc 11 measurements on node9900 (wave 261), no
+longer provisional; on intel1's gcc 14 the table passes too.
 
 ## Tests
 
-`tests/test_txn_prepare_batch.py` (in `make test`, provisional budget row 21 s: 16.7 s for each of three rounds of eight copies at `2fa19cff1`): `host_unlink_txn` cut from the source
+`tests/test_txn_prepare_batch.py` (in `make test`, budget row 5 s, the fast-suite ceiling: on node9900 under gcc 11 the slowest of eight copies at once took 0.99 s in three rounds; amd under gcc 15 and load took 16.7 s): `host_unlink_txn` cut from the source
 with its PREPARE helpers and the command cohort, against stubs that count, per call, the serial proposal waits, the
 batch waits and the quorum reads per group. Cases: LOCAL parent with parent and inode in one group and the dentry in the
 other; the same without an op-id; a last link whose reap marker's anchor is the parent's shard (the marker after the
@@ -97,7 +98,9 @@ exactly the proposals made. Refusal: a BUSY verdict and a failed proposal in the
 dseq bump), the batch wait removed, the inode's group read again.
 
 On amd at `fb3e18fcb`, raw output under `amd:~/efs-artifacts/txnbatch-20261204/` (SHA256SUMS sha256
-`0983b5a2127e019f18fb759a6466fca42f62a39040ce44b6b7245a9ce732e47d`):
+`0983b5a2127e019f18fb759a6466fca42f62a39040ce44b6b7245a9ce732e47d`; host unreachable since about 03:15 Dec 4, hash
+recorded before; the later files there, `r2/` and the round-4 bench, are not in that hash and are not readable while
+the host is down):
 
 - `make -j16 all`, `make -j16 efsd`, `make test-bins`, `gen_settings.py --check`: 0.
 - `make test`: stops at `test_k161_retained_create_parent.py` on devel and on the fix (devel's own failure: the
@@ -118,9 +121,27 @@ On amd at `fb3e18fcb`, raw output under `amd:~/efs-artifacts/txnbatch-20261204/`
 - Source slices on the Mac: every test that cuts a touched function passes, except `test_k161_retained_create_parent`
   (devel's failure) and `test_dir_migrate_visibility` (needs `libefs.a`; 0 on amd after its stub took the reference).
 
+On intel1 (8 cores, gcc 14.3.1, Python 3.12) at `138421c89` (this branch with devel `59e85ef68` merged; amd was down),
+raw output under `intel1:~/efs-artifacts/txnbatch-20261204/intel1/` (SHA256SUMS over `intel1/` alone sha256
+`8649eb8c78345180a62c83b795c2c3acbc69e0175c493050043b04fe7705ae72`; the file was later extended with piece 2's
+`intel1-p2/`):
+
+- `make -j8 all`, `make -j8 efsd`, `make test-bins`: 0 on devel `59e85ef68` and on `138421c89`.
+- `make -i test`: devel and `138421c89` fail the same eight commands by name (devel's own: `test_k190_cut`,
+  `test_append_extent`, `test_report_session_apply`, `test_k161_retained_create_parent`, `test_append_cohort`,
+  `test_forward_once`, `test_append_prepare_batch`, `test_publication_persistence`).
+- `test_txn_stack_frames.py` on gcc 14: 0 on both trees (no row differs).
+- `test_txn_prepare_batch`, `test_make_test_recipe`, `gen_settings.py --check`, `test_prepare_cohort`,
+  `test_k121_recapture`, `test_k189_still_local`, `test_dir_migrate_visibility`, `test_unlink_verdict`,
+  `test_k138_replay`, `test_k165_drop_faults`: 0.
+- Mounted at `138421c89` (FUSE present, no NOTRUN): K121 `unlink_link`, `dup_entry`, `late_entry`, `dirop`,
+  `pin_recovery`, `fwd`; K126 `victim`, `rename_guard`; K138 `split_admission`; K154 `cross unlink`, `cross unlink
+  txn`, `prepared unlink`; K165 `rename_stale_pause`; K205 `prepare_stopped`; K209 `late_prepare`;
+  `expiry_policy_live`: all 0. The coordinator's gate also ran them on the wave tree (wave 261).
+- Sanitizers, the same entries as on amd: tsan and asan PASS.
+
 ## Not verified
 
-- The gcc 11 frames (no gcc 11 on amd); the new rows are gcc 15 and provisional.
 - `host_ug_pin` on a one-link file is not reached by the harness (its stub aborts); its position after the wait is
   covered by the K121 mounted tests only.
 - K205 resend of a forwarded batched PREPARE: the cohort path is mkdir's (`host_command_cohort_add`, `host_propose_mode`);
