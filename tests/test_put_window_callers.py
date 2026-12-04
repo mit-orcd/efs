@@ -73,8 +73,8 @@ static int expect_completion, expect_dirty, expect_retired;
 static unsigned release_before;
 struct efs_client g_client;
 static int open_fails;
-static int t_open(efs_ino_t i, uint32_t ci) {
-    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i, ci);
+static int t_open(efs_ino_t i, uint32_t ci, uint64_t q) {
+    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i, ci, q);
     if (rc == EFS_OK) opens++;
     return rc;
 }

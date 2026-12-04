@@ -226,7 +226,7 @@ static uint64_t dcache_landed_seq(efs_ino_t i,uint32_t c){(void)i;(void)c;return
 static uint64_t dcache_seq_now(void){return 0;}
 static int dcache_flush_ci(efs_ino_t i,uint32_t c,int *t,uint64_t *q){(void)i;(void)c;*t=0;*q=0;return EFS_OK;}
 static int put_win_wait_ci(efs_ino_t i,uint32_t c,unsigned ms){(void)i;(void)c;(void)ms;return 0;}
-static int put_win_wait_ci_open(efs_ino_t i,uint32_t c,unsigned ms){(void)i;(void)c;(void)ms;return 0;}
+static int put_win_wait_marked(efs_ino_t i,uint32_t c,uint64_t q){(void)i;(void)c;(void)q;return 0;}
 ''' + units + r'''
 /* REPORT stub: it published the file, so its units retire. */
 int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}

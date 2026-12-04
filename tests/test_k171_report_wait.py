@@ -336,7 +336,7 @@ static void new_lows_carry_past_the_old_total(void) {
  * with nobody waiting nothing does. */
 static void drains_are_asked_while_an_admission_waits(void) {
     mark(8);
-    assert(put_win_open(5000, 0) == EFS_OK); /* another upload under way: a landing asks for no file */
+    assert(put_win_open(5000, 0, 0) == EFS_OK); /* another upload under way: a landing asks for no file */
     kicks = 0;
     report_drain_again(100); report_landed_note(5000); assert(!LOAD(kicks));
     pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count -= 8; pthread_mutex_unlock(&g_client.dirty_mu);
@@ -383,7 +383,7 @@ static int report_begins(unsigned files) {
     assert(slot >= 0);
     return slot;
 }
-static void window(efs_ino_t ino) { assert(put_win_open(ino, 0) == EFS_OK); }
+static void window(efs_ino_t ino) { assert(put_win_open(ino, 0, 0) == EFS_OK); }
 static void closes(efs_ino_t ino) { put_win_close(ino, 0); report_idle_ask(ino); }
 static void *lands_and_closes(void *arg) {
     (void)arg; report_landed_note(5000); closes(5000); return NULL;

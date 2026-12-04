@@ -6,7 +6,9 @@ rounds: tests/test_flush_foreign_put_fail.py, default set (A and B included).
 The mutated file goes to a temporary directory (put_window.h beside put_window.c) and is handed to the test
 through WRITER_TEST_SOURCE or PUT_WINDOW_SOURCE; the tree is not changed. A build error counts as survived.
 Equivalent, not listed: put_win_flush_done after the flush's own landed send (the next pop's stored test removes
-the chunk; one more wait for windows open at that look).
+the chunk; one more wait for windows open at that look); a stored chunk left in the set (each later failure of it
+is popped, found stored by the test that comes first, and its storing PUT's mark is waited for, which has no RPC in it:
+one look per failure, no error and no wait to a bound).
 Usage: flush_rounds_mutants.py [ROUNDS]   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass through)
 """
 from pathlib import Path
@@ -28,23 +30,23 @@ MUTANTS.update({
     'exit slot put: no put_win_failed': ('exits', WR, 'if (prc != EFS_OK && !retired) /* K249: the window closes',
                                          'if (0) /* K249: the window closes', None),
     'exit slot put: after the close': ('exits', WR, '            put_win_failed(ino, ci);\n        put_win_close(ino, ci);',
-                                       '            ;\n        put_win_close(ino, ci);\n        if (prc != EFS_OK && !retired) put_win_failed(ino, ci);', None),
+                                       '            (void)0; /* gcc: no empty body */\n        put_win_close(ino, ci);\n        if (prc != EFS_OK && !retired) put_win_failed(ino, ci);', None),
     'set: a failure while capturing not taken in': ('exits', PW, 'if (r->capturing)\n            put_win_flush_add_locked(r, ci);', '', None),
     'set: queued twice': ('exits', PW, '(r->flag[at] & (PWF_SET | PWF_PENDING)) != PWF_SET', '(r->flag[at] & PWF_SET) != PWF_SET', None),
-    'set: done ignored': ('exits', PW, 'r->flag[at] &= (uint8_t)~PWF_SET;', ';', None),
+    'set: done ignored': ('exits', PW, 'r->flag[at] &= (uint8_t)~PWF_SET;', '(void)0; /* gcc: no empty body */', None),
     'set: probe stops at the first slot': ('exits', PW, 'if (r->key[i] == ci)\n            return i;', 'return r->key[i] == ci ? (int64_t)i : -1;', None),
     'set: NOMEM ignored': ('exits', PW, 'int rc = r->nomem ? EFS_ERR_NOMEM : r->nfailed ? 1 : 0;', 'int rc = r->nfailed ? 1 : 0;', None),
     'rounds: no round 1': ('rounds', WR, 'rc = dcache_flush_ino_devel(ino);', 'rc = EFS_OK;', None),
-    'rounds: no stored test first': ('rounds', WR, '        if (dcache_landed_seq(ino, ci) > seq0) {', '        if (0) {', None),
+    'rounds: no stored test first': ('rounds', WR, '        if (landed > seq0) {', '        if (0) {', None),
     'rounds: no stored test before an error': ('rounds', WR, 'if (rc != EFS_OK && dcache_landed_seq(ino, ci) > seq0)', 'if (0)', None),
     'rounds: no look again after a wait (a)': ('rounds', WR, 'if (w == 1)\n                put_win_flush_again(&r, ci);',
                                                'if (w == 1)\n                ;', None),
     'rounds: wait renewed by later windows (a)': ('rounds', PW, 'return put_win_wait_ci_open(ino, ci, max_ms);',
                                                   'return put_win_wait_range(ino, ci, ci, max_ms);', None),
-    'rounds: mark wait cut by the rounds time (b)': ('rounds', WR, 'w = put_win_wait_ci_open(ino, ci, 8000u);',
-                                                     'w = put_win_wait_ci_open(ino, ci, efs_wait_now_ms() < end ? (unsigned)(end - efs_wait_now_ms()) : 0u);', None),
-    'rounds: stored chunk left in the set': ('rounds', WR, '        if (dcache_landed_seq(ino, ci) > seq0) {\n            put_win_flush_done(&r, ci);',
-                                             '        if (dcache_landed_seq(ino, ci) > seq0) {\n            ;', None),
+    'rounds: mark wait on every window open (F, G)': ('rounds', WR, 'w = put_win_wait_marked(ino, ci, landed);',
+                                                       'w = put_win_wait_ci_open(ino, ci, 8000u);', None),
+    'rounds: mark wait for any snapshot (F)': ('rounds', PW, 'w->seq == seq && !w->marked', '!w->marked', None),
+    'rounds: mark wait to the close, not the mark (G)': ('rounds', PW, 'w->seq == seq && !w->marked', 'w->seq == seq', None),
 })
 
 

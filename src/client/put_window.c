@@ -19,6 +19,8 @@ struct put_win {
     efs_ino_t ino;
     uint32_t ci;            /* the chunk its PUT carries */
     uint64_t order;         /* of its opening */
+    uint64_t seq;           /* K249: the snapshot its PUT carries */
+    int marked;             /* K249: its PUT returned OK, so a record it made is marked for the REPORT */
     struct efs_watch watch; /* of the opener's record; unset without a scope */
 };
 static struct put_win *put_wins, **put_wins_end = &put_wins; /* oldest first */
@@ -27,13 +29,14 @@ static uint32_t put_win_total; /* open windows, all inodes: read fast path */
 static pthread_mutex_t put_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct efs_cv put_win_cv = EFS_CV_INIT;
 
-int put_win_open(efs_ino_t ino, uint32_t ci)
+int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq)
 {
     struct put_win *w = calloc(1, sizeof(*w));
     if (!w)
         return EFS_ERR_NOMEM;
     w->ino = ino;
     w->ci = ci;
+    w->seq = seq;
     pthread_mutex_lock(&put_win_mu);
     w->order = ++put_win_order;
     if (efs_wait_record())
@@ -173,6 +176,51 @@ int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
             break;
         }
         int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, end);
+        if (slept != EFS_OK) {
+            rc = slept;
+            break;
+        }
+    }
+    efs_wait_end(&wait, &holders);
+    pthread_mutex_unlock(&put_win_mu);
+    return rc;
+}
+
+/* K249: the PUT of snapshot seq of (ino, ci) returned OK: its record, if it made one, is marked (dcache_put_now). */
+void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    pthread_mutex_lock(&put_win_mu);
+    for (struct put_win *w = put_wins; w; w = w->next)
+        if (w->ino == ino && w->ci == ci && w->seq == seq)
+            w->marked = 1;
+    efs_cv_broadcast(&put_win_cv);
+    pthread_mutex_unlock(&put_win_mu);
+}
+
+/* K249: the stored chunk's mark. Waits only for the window of the PUT that carries snapshot seq (the one whose record
+ * wrote object_seq) until that PUT has returned: from its record to its mark it makes no RPC (put_window.h). A later
+ * taker's window neither holds it nor renews it. No bound of its own: in a wait scope the scope's rule, else the
+ * caller's RPC deadline. 0 none open, 1 waited, else the wait's error. */
+int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    struct efs_wait wait;
+    struct efs_progress holders;
+    int rc = 0;
+
+    pthread_mutex_lock(&put_win_mu);
+    efs_wait_begin(&wait);
+    efs_progress_set(&holders, &put_win_cv);
+    for (;;) {
+        const struct put_win *w = put_wins;
+        while (w && !(w->ino == ino && w->ci == ci && w->seq == seq && !w->marked))
+            w = w->next;
+        if (!w)
+            break;
+        rc = 1;
+        efs_progress_set(&holders, &put_win_cv);
+        if (w->watch.rec)
+            efs_progress_merge(&holders, w->watch.rec, &put_win_cv);
+        int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, 0);
         if (slept != EFS_OK) {
             rc = slept;
             break;

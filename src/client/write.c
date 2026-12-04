@@ -7048,6 +7048,8 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
     rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,
                                   snap_seq, snap_end, delta_off, delta_len, obs);
     efs_buf_drain_leave();
+    if (rc == EFS_OK) /* K249: its record, if it made one, is marked (7031): a stored chunk's wait ends here */
+        put_win_marked(ino, ci, snap_seq);
     return rc;
 }
 
@@ -8914,7 +8916,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     }
     /* Window open before the entry turns clean: until flush_pipe_drain /
      * flush_pipe_add after the PUT, the chunk may be in no dirty set. */
-    int window_rc = put_win_open(ino, ci);
+    int window_rc = put_win_open(ino, ci, *seq_out);
     if (window_rc != EFS_OK) {
         efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
         pthread_mutex_unlock(mu);
@@ -9304,7 +9306,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(io);
             return EFS_ERR_NOMEM;
         }
-        if (put_win_open(ino, ci) != EFS_OK) {
+        if (put_win_open(ino, ci, seq) != EFS_OK) {
             efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
@@ -9415,12 +9417,12 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
         put_win_close(ino, ci);
-        if (prc != EFS_OK && !retired)
-            DTRACE(held, "slot-putfail rc=%d (window closed; marked unsent next)", prc);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
         if (g_client.meta_flush_started && !put_win_busy(ino))
             meta_flush_queue(ino, 10);
+        if (prc != EFS_OK && !retired) /* under io and mu, so before the re-mark below */
+            DTRACE(held, "slot-putfail rc=%d (window closed; marked unsent next)", prc);
         if (retired) { /* K102: the inode is gone; nothing to re-dirty */
             efs_buf_free(copy, len);
             e = &g_dcache.e[s];
@@ -9740,8 +9742,8 @@ static int dcache_flush_ci(efs_ino_t ino, uint32_t ci, int *took, uint64_t *seq_
  * A chunk leaves the set once a snapshot taken since the call began is stored (object_seq > seq0): it holds the bytes
  * written before the call (writes patch the body in place). That test comes before every error of a further round.
  * Bound before each further round: efs_wait_over (in a scope; or the thread's deadline), and without a scope no further
- * round starts EFS_FLUSH_ROUNDS_MS after round 1. The wait for a stored chunk's mark is not cut by that time: devel's
- * own window wait's 8 s. NOMEM fails closed. */
+ * round starts EFS_FLUSH_ROUNDS_MS after round 1. A stored chunk waits only for the PUT that stored it to mark it
+ * (put_win_wait_marked): no RPC lies between its record and its mark. NOMEM fails closed. */
 int efs_dcache_flush_ino(efs_ino_t ino)
 {
     EFS_METRIC_SCOPE(EM_FLUSH);
@@ -9762,10 +9764,12 @@ int efs_dcache_flush_ino(efs_ino_t ino)
         if (rc <= 0)
             break; /* none failed since it was last sent, or NOMEM */
         rc = EFS_OK;
-        if (dcache_landed_seq(ino, ci) > seq0) {
+        uint64_t landed = dcache_landed_seq(ino, ci);
+        if (landed > seq0) {
             put_win_flush_done(&r, ci);
-            /* Its PUT marks it for the REPORT after the record and before its window closes (D2). */
-            w = put_win_wait_ci_open(ino, ci, 8000u);
+            /* The PUT that stored it marks it for the REPORT after its record (D2), with no RPC between: wait for
+             * that PUT only, not for a later taker's window. */
+            w = put_win_wait_marked(ino, ci, landed);
             if (w < 0)
                 rc = w;
             continue;

@@ -40,7 +40,7 @@ static uint64_t now_ms(void)
 
 static void test_open_close_closes(void)
 {
-    put_win_open(5, 0);
+    put_win_open(5, 0, 0);
     assert(put_win_wait(5, 20) == EFS_ERR_BUSY);
     put_win_close(5, 0);
     assert(put_win_wait(5, 20) == 0);
@@ -48,8 +48,8 @@ static void test_open_close_closes(void)
 
 static void test_two_opens_need_two_closes(void)
 {
-    put_win_open(5, 0);
-    put_win_open(5, 0);
+    put_win_open(5, 0, 0);
+    put_win_open(5, 0, 0);
     put_win_close(5, 0);
     assert(put_win_wait(5, 20) == EFS_ERR_BUSY);
     put_win_close(5, 0);
@@ -58,7 +58,7 @@ static void test_two_opens_need_two_closes(void)
 
 static void test_other_inode_not_blocked(void)
 {
-    put_win_open(5, 0);
+    put_win_open(5, 0, 0);
     assert(put_win_wait(6, 20) == 0);
     put_win_close(5, 0);
 }
@@ -94,7 +94,7 @@ static void test_close_wakes_wait(void)
     struct waiter w = {0};
     pthread_t t;
 
-    put_win_open(9, 0);
+    put_win_open(9, 0, 0);
     assert(!pthread_create(&t, NULL, wait_thread, &w));
     while (!__atomic_load_n(&w.started, __ATOMIC_ACQUIRE))
         sched_yield();
@@ -112,12 +112,12 @@ static void test_wait_gives_up_at_its_bound(void)
 {
     uint64_t t0 = now_ms(), dt;
 
-    put_win_open(11, 0);
+    put_win_open(11, 0, 0);
     assert(put_win_wait(11, 40) == EFS_ERR_BUSY);
     dt = now_ms() - t0;
     assert(dt >= 40 && dt < 1000);
     /* the mutex was released: open and close from this thread do not block */
-    put_win_open(12, 0);
+    put_win_open(12, 0, 0);
     put_win_close(12, 0);
     put_win_close(11, 0);
     assert(put_win_wait(11, 20) == 0);
@@ -127,7 +127,7 @@ static void test_rpc_deadline_caps_the_wait(void)
 {
     uint64_t t0 = now_ms();
 
-    put_win_open(13, 0);
+    put_win_open(13, 0, 0);
     __atomic_store_n(&rpc_deadline, t0 + 30, __ATOMIC_RELEASE);
     assert(put_win_wait(13, 8000) == EFS_ERR_BUSY);
     assert(now_ms() - t0 < 1000);
@@ -143,9 +143,9 @@ static void test_reader_wait(void)
     uint64_t t0 = now_ms();
 
     assert(efs_dcache_put_win_wait(15, 0, 0, 0) == 0); /* none open anywhere */
-    put_win_open(16, 0);
+    put_win_open(16, 0, 0);
     assert(efs_dcache_put_win_wait(15, 0, 0, 0) == 0); /* another inode's window */
-    put_win_open(15, 0);
+    put_win_open(15, 0, 0);
     __atomic_store_n(&rpc_deadline, t0 + 30, __ATOMIC_RELEASE); /* the 8 s bound is capped */
     assert(efs_dcache_put_win_wait(15, 0, 0, 0) == EFS_ERR_BUSY);
     __atomic_store_n(&rpc_deadline, 0, __ATOMIC_RELEASE);
@@ -171,7 +171,7 @@ static void *reader_step_thread(void *p)
     for (uint64_t t = now_ms(); now_ms() - t < 20;) /* let the reader block: busy-wait, no sleep */
         sched_yield();
     if (s->open_ci)
-        put_win_open(s->ino, s->open_ci);
+        put_win_open(s->ino, s->open_ci, 0);
     if (s->close_ci)
         put_win_close(s->ino, s->close_ci);
     if (s->close2_ci)
@@ -189,7 +189,7 @@ static void test_reader_range(void)
     /* K171 rule 1: a window of a chunk in the range that opens after the reader
      * began keeps it waiting, and does not renew its bound: bytes 150..249 are
      * chunks 1 and 2; chunk 1's window (open at entry) closes, chunk 2's opens. */
-    put_win_open(20, 1);
+    put_win_open(20, 1, 0);
     s = (struct reader_step){.ino = 20, .open_ci = 2, .close_ci = 1};
     assert(!pthread_create(&t, NULL, reader_step_thread, &s));
     t0 = now_ms();
@@ -204,9 +204,9 @@ static void test_reader_range(void)
     assert(efs_dcache_put_win_wait(20, 100, 150, 100) == 0);
 
     /* K171 rule 2: windows of chunks outside the range neither hold nor renew it. */
-    put_win_open(21, 5);
+    put_win_open(21, 5, 0);
     assert(efs_dcache_put_win_wait(21, 100, 100, 50) == 0); /* chunk 1 only: at once */
-    put_win_open(21, 1);
+    put_win_open(21, 1, 0);
     s = (struct reader_step){.ino = 21, .open_ci = 6, .close_ci = 1, .close2_ci = 5};
     assert(!pthread_create(&t, NULL, reader_step_thread, &s));
     t0 = now_ms();
@@ -230,7 +230,7 @@ static void test_many_inodes_do_not_block_each_other(void)
     efs_ino_t i;
 
     for (i = 1000; i < 1000 + MANY; i++)
-        assert(put_win_open(i, 0) == EFS_OK);
+        assert(put_win_open(i, 0, 0) == EFS_OK);
     assert(put_win_wait(99999, 20) == 0);
     assert(put_win_wait(1000 + MANY - 1, 20) == EFS_ERR_BUSY);
     put_win_close(1000 + MANY - 1, 0);
@@ -249,7 +249,7 @@ static void test_stray_close_does_nothing(void)
 
     put_win_close(30, 0); /* nothing open: no underflow */
     assert(put_win_wait(30, 20) == 0);
-    assert(put_win_open(31, 0) == EFS_OK);
+    assert(put_win_open(31, 0, 0) == EFS_OK);
     put_win_close(32, 0);
     assert(put_win_wait(31, 20) == EFS_ERR_BUSY);
     t0 = now_ms();
@@ -270,7 +270,7 @@ static void *churn(void *arg)
     for (int r = 0; r < CHURN_ROUNDS; r++) {
         efs_ino_t ino = 2000 + (efs_ino_t)((id + (uintptr_t)r) % 8);
 
-        put_win_open(ino, 0);
+        put_win_open(ino, 0, 0);
         if (r % 64 == 0)
             (void)put_win_wait(ino + 100, 1);
         put_win_close(ino, 0);
