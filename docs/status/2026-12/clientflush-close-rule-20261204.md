@@ -34,6 +34,9 @@ No fix is built; a fix waits for the coordinator's go. No change under `src/`.
   - the reading items (section 8);
   - k236 overlap (section 9);
   - K171's options (section 10).
+- **Open, by reading:**
+  - one order in which step 1's bound turns a true 0 into BUSY: a window with no watch stores the chunk unseen (section 2);
+  - four failure arms that free the failed bytes without a re-mark. They lose bytes with or without `fsync()`, so they are not K249's order, and step 1 does not change them (section 3).
 - **Inferred, not measured:**
   - that shapes 1 and 2 return what they return today under step 1 (by reading: no failure, same sequence; with a failure, section 2);
   - that the 94–99 % of uploads in r32 with no record line were overtaken (D1);
