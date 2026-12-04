@@ -349,7 +349,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
              struct fuse_file_info *fi)
 {
-    struct efs_delegation_use use = {.reading = 1};
+    struct efs_delegation_use use = {0};
     int rc = efs_delegation_enter(fi, &use);
     if (rc == EFS_OK && use.shared)
         efs_client_strict_ino = ino;

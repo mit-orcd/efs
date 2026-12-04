@@ -22,7 +22,6 @@ struct efs_file_delegation {
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
-    unsigned reads;
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     pthread_mutex_t transition;
     struct efs_cv changed;
@@ -398,10 +397,8 @@ enum { CLOSE_DESCRIPTION = 2 };
 
 /* An open takes no cache rights of its own: a file written or read once gains
  * nothing from them and each grant costs seven commits. The third data
- * operation asks, with opening = OPEN_CACHE.
- * READS_PER_USE reads count as one use: a whole-file read of a few
- * requests and the one that sees end of file never pays for a grant. */
-enum { OPEN_CACHE = 2, CACHE_AFTER_USES = 3, READS_PER_USE = 4 };
+ * operation asks, with opening = OPEN_CACHE. */
+enum { OPEN_CACHE = 2, CACHE_AFTER_USES = 3 };
 
 static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
                    int opening, int closing, int *waiting, struct efs_wait *w, struct recall_wait *seen, struct open_drain_wait *deferred)
@@ -778,8 +775,7 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     struct efs_file_delegation *f = h->delegation;
     pthread_mutex_lock(&mu);
     int rc = EFS_OK;
-    int counts = !use->reading || ++f->reads % READS_PER_USE == 0;
-    int ask = counts && !f->exclusive && !f->blocked && f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
+    int ask = !f->exclusive && !f->blocked && f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
               ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost;
     if (ask || f->blocked) {
         /* One no-progress budget (D64) for the request, the wait it can
