@@ -8,19 +8,22 @@ are being uploaded, and are its bytes right?
 
 Three members (./efsd of this tree, TCP), both Raft groups led by node 1, one mount on node 1.
 The file's chunk 0 is written, fsync()ed and closed (published). Then for HOLD seconds:
-  writer  one thread: pwrite() whole 1 MiB runs (8 chunks) from chunk 1 on, extending the
-          file (each chunk written once, at most MAX_CHUNKS), so full-image PUTs of new
-          chunks are in flight all the time;
+  writer  one thread: pwrite() a whole 1 MiB run (8 chunks) from chunk 1 on, extending the
+          file (each chunk written once, at most MAX_CHUNKS), then fsync(), and again: the
+          full-image PUTs of new chunks are in flight for the whole window;
   reader  one thread on its own descriptor: pread(4096 bytes at offset 0); every call's
-          time is kept and every byte is compared with what chunk 0 holds.
+          time is kept, a failed call is counted with its errno and its time, and every
+          byte returned is compared with what chunk 0 holds.
 --idle: the reader alone (no writer), the floor.
 Then the writer stops (joined) and STRADDLE rounds of the posix case writev_readv_chunk_straddle
 (tests/posix) run on the mount (not with --idle). A run that has not ended HOLD + 240 s after its
 start raises in the main thread (SIGALRM) and stops the cluster; each phase prints a line.
-Prints one line: reader calls, median/p90/max ms, byte mismatches, writer MiB, straddle passes.
+Prints one line: reader calls, failures by errno, median/p90/p99/max ms, calls over 100 ms,
+byte mismatches, writer MiB and fsync() calls, straddle passes.
 
 Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/read_beside_put.py [HOLD_S] [--idle] [--keep]
 """
+import errno
 import json
 import signal
 import os
@@ -38,7 +41,7 @@ sys.path.insert(0, str(ROOT / 'tests/posix'))
 import k33_daemons as k  # noqa: E402
 
 CS = 128 * 1024
-MAX_CHUNKS = 4096
+MAX_CHUNKS = 16384
 STRADDLE = 20
 HOLD = float(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1][0].isdigit() else 10.0
 IDLE = '--idle' in sys.argv
@@ -78,7 +81,7 @@ try:
     phase('published')
     end = time.monotonic() + HOLD
     stop = threading.Event()
-    wrote = [0]
+    wrote = [0, 0]
 
     def writer():
         wfd = os.open(f, os.O_WRONLY)
@@ -86,17 +89,24 @@ try:
         ci = 1
         while not stop.is_set() and ci + 8 <= MAX_CHUNKS:
             wrote[0] += os.pwrite(wfd, data, ci * CS)
+            os.fsync(wfd)
+            wrote[1] += 1
             ci += 8
         os.close(wfd)
 
-    times, bad = [], 0
+    times, bad, fails = [], 0, {}
     wt = None if IDLE else threading.Thread(target=writer)
     if wt:
         wt.start()
     rfd = os.open(f, os.O_RDONLY)
     while time.monotonic() < end:
         t0 = time.monotonic()
-        b = os.pread(rfd, 4096, 0)
+        try:
+            b = os.pread(rfd, 4096, 0)
+        except OSError as x:
+            times.append(time.monotonic() - t0)
+            fails.setdefault(errno.errorcode.get(x.errno, str(x.errno)), []).append(round(times[-1], 3))
+            continue
         times.append(time.monotonic() - t0)
         bad += b != head[:4096]
     os.close(rfd)
@@ -116,10 +126,12 @@ try:
         phase('straddle')
     signal.alarm(0)
     ms = sorted(t * 1000 for t in times)
-    res = {'hold_s': HOLD, 'idle': IDLE, 'reads': len(ms), 'median_ms': round(statistics.median(ms), 3),
-           'p90_ms': round(ms[int(len(ms) * 0.9)], 3), 'max_ms': round(ms[-1], 3), 'mismatch': bad,
-           'writer_mib': wrote[0] >> 20, 'straddle_passes': passes}
-    print(' '.join('%s=%s' % kv for kv in res.items()), flush=True)
+    res = {'hold_s': HOLD, 'idle': IDLE, 'reads': len(ms), 'failed': fails,
+           'median_ms': round(statistics.median(ms), 3), 'p90_ms': round(ms[int(len(ms) * 0.9)], 3),
+           'p99_ms': round(ms[int(len(ms) * 0.99)], 3), 'max_ms': round(ms[-1], 3),
+           'over_100ms': sum(t > 100 for t in ms), 'mismatch': bad,
+           'writer_mib': wrote[0] >> 20, 'writer_fsyncs': wrote[1], 'straddle_passes': passes}
+    print(' '.join('%s=%s' % (key, json.dumps(v, separators=(',', ':'))) for key, v in res.items()), flush=True)
     (work / 'result.json').write_text(json.dumps(res, indent=1))
     ok = bad == 0
 finally:
