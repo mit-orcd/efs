@@ -2,7 +2,7 @@
 
 Performance work from the coordinator's serial-wait review; it blocks nothing in alpha 1.0. Piece 1 of the
 `commitroots` task. **Verdict: PASS for the failing case and the unchanged contract (harness, mutants, the barrier
-tests); no gain measurable on xorinox, where every usable root shares one file system (below).**
+tests); a small measured gain on xorinox, where every usable root shares one file system: median `fsync()` 7% lower with 4 roots (about 8 ms of 115), 3% with 2, none with 1 (below).**
 
 Tested source: branch `claude/commit-roots-92b79e`, cut from devel `6166005c2`; head named in the hand-over. Host:
 xorinox (16 threads, Rocky Linux, Python 3.12, gcc), `make -j16 all efsd test-bins`.
@@ -66,13 +66,13 @@ sanitizer).
 
 | source | result |
 |---|---|
-| devel `6166005c2` (`git show 6166005c2:src/server/store.c > /tmp/devel-store.c`) | FAIL: `roots asked before root 0 became durable: 1 of 2` |
+| devel `6166005c2` (`git show 6166005c2:src/server/store.c > /tmp/devel-store.c`) | FAIL: `roots asked before root 0 became durable: 1 of 2`; with the two-root case removed, `1 of 3` |
 | this branch | PASS: `2 of 2`, `3 of 3` |
 | mutant 1: pass 1 skips root 1 (`want[i] = i == 1 ? 0 : put_sync_commit_ask(...)`) | killed: `1 of 2` |
 | mutant 2: root 1 asked in pass 2 instead (serial again for that root) | killed: `1 of 2` |
 | mutant 3: pass 1 skips root 0 | killed: `root 0 returned with durable_seq 3 < 5` (reported durable without a barrier) |
 
-Count of one call: roots asked before the first wait, 1 on devel, N (all active roots) on the branch.
+Count of one call: roots asked before the first wait, 1 on devel, N (all active roots) on the branch. The table was run on xorinox (gcc 14.3.1) against the final harness, and earlier on the Mac (clang) with the same results.
 
 Reproduce a row: write the source to a file and run `EFS_PUT_SYNC_COMMIT_SOURCE=<file> python3
 tests/test_put_sync_commit_roots.py`. The mutants are the replacement lines above applied to the branch's
@@ -99,24 +99,30 @@ stop at "build first" (Linux only). `sh scripts/rebuild-code-graph.sh`, `python3
 
 ## Measured `fsync()` latency
 
-`scripts/evidence/commitroots/fsync_roots.py ROOTS 60` on xorinox, three members on loopback, each member with ROOTS
-roots, every root under `$HOME/efs-commitroots/tmp`: **one file system** (`/dev/mapper/rl-home`, XFS). tmpfs cannot
-be a root (fragment I/O is `O_DIRECT`; efsd refuses storage without it), `/data1` (the second disk) is off-limits on
-this host, and the root file system is outside the task's prefix. So this measures the case where the gain is
-smallest: one `syncfs` per root of the same file system, the later ones finding little dirty. Three alternating
-rounds, median of 60 `fsync()` calls each after five warm-up calls, all 1,080 calls returned 0. Load average 1.2 to
-2.6 (decaying after a sanitizer build; nothing else of this user running).
+`scripts/evidence/commitroots/fsync_roots.py ROOTS 50 4096` on xorinox: three members on loopback, each member with
+ROOTS roots (the script asserts each member logged ROOTS attached roots), one client writing 4 MiB at the end of one
+file before each `fsync()`. Every root is under `$HOME/efs-commitroots/tmp`: **one file system**
+(`/dev/mapper/rl-home`, XFS, on the one disk a test may use). tmpfs cannot be a root (fragment I/O is `O_DIRECT`;
+efsd refuses storage without it), `/data1` (the second disk) is off-limits on this host, and the root file system is
+outside the task's prefix. Three alternating rounds, median of 50 calls each after five warm-up calls; all 900 calls
+returned 0. `efs-mgmt sync-status` before and after the timed calls: every root of every member ran 50 barriers in
+50 calls, so every call asked every root. Load average 0.9 to 5.7, from the three members and the client themselves
+(nothing else of this user running; `uptime` before each run in the raw log).
 
 | roots per member | devel `6166005c2` median ms (3 rounds) | branch median ms (3 rounds) |
 |---|---|---|
-| 1 | 25.0, 22.7, 18.8 | 23.6, 22.3, 18.3 |
-| 2 | 21.6, 23.3, 23.8 | 23.1, 19.4, 22.3 |
-| 4 | 24.7, 23.6, 23.2 | 23.5, 20.2, 24.1 |
+| 1 | 108.4, 94.0, 101.0 | 96.8, 102.4, 101.2 |
+| 2 | 105.6, 111.8, 104.8 | 103.8, 106.1, 100.9 |
+| 4 | 112.8, 114.0, 121.0 | 106.4, 109.9, 103.3 |
 
-No difference beyond the round-to-round spread (about 5 ms), and devel shows no growth with the root count either:
-on one file system the per-root barriers after the first are cheap, so there is little sum to remove. An earlier
-pass during the end of the sanitizer build (load 6.8 to 4.2) gave the same picture (18 to 24 ms, both trees). The
-gain the change is for, roots on separate disks each paying a full `syncfs`, is not measured here.
+Devel grows with the root count (means 101, 107, 116 ms), the branch stays nearly flat (100, 104, 107 ms). On one
+file system the second and later `syncfs` of a COMMIT find little left to write, so the sum the change removes is
+small: about 8 ms with four roots. Roots on separate devices, each paying a full `syncfs`, are the case the change
+is for, and are not measured here.
+
+With 64 KiB per `fsync()` (the first two passes, `measure-run1.txt`, `measure-run2-64k.txt`) each call left
+unsynced fragments on one root per member only (sync-status: each of 4 roots ran a barrier on about one call in
+four), so the two-pass path waited for one barrier either way and the medians (18 to 25 ms) did not differ.
 
 ## Limits
 
@@ -129,10 +135,13 @@ gain the change is for, roots on separate disks each paying a full `syncfs`, is 
 ## Raw logs
 
 Outside Git, on xorinox: `$HOME/efs-artifacts/commitroots-20261204/` (build and test logs of both trees,
-`measure-run1.txt`, `measure.txt`, sanitizer runs), `SHA256SUMS` sha256 `cdeb3abbb9119b4a`.
+`measure-run1.txt`, `measure-run2-64k.txt`, `measure.txt` (4 MiB), `mutants.txt` and the control logs, sanitizer runs), `SHA256SUMS` sha256 `1a05a704a05b8c74`.
 
 ## Scripts
 
-- [`scripts/evidence/commitroots/fsync_roots.py`](../../../scripts/evidence/commitroots/fsync_roots.py): three
-  loopback members, each with ROOTS roots under `TMPDIR`; one client writes 64 KiB and times `fsync()`, CALLS times
-  after five warm-up calls; prints any non-zero result, then median, p90 and max.
+- [`scripts/evidence/commitroots/fsync_roots.py`](../../../scripts/evidence/commitroots/fsync_roots.py)
+  `ROOTS [CALLS [KIB]]`: three loopback members, each with ROOTS roots under `TMPDIR`; one client writes KIB KiB and
+  times `fsync()`, CALLS times after five warm-up calls; checks the attached root count, prints the barriers each
+  root ran during the timed calls, any non-zero result, then median, p90 and max. Needs `tests/faults/efsd`,
+  `efs-fuse`, `efs-mgmt` and `/dev/fuse`. The timing loop: `for rep in 1 2 3; for n in 1 2 4; for tree in devel
+  branch`, each run in its own tree.
