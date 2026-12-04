@@ -23,7 +23,7 @@ def check(s):
     bad = []
     if len(T.findall(b)) != 1: bad.append('two_dseq is not `!same || !(same shard and lane)` exactly once')
     if len(S.findall(b)) != 1: bad.append('the stamp_dst merge is not guarded by `same` exactly once')
-    if len(re.findall(r'(?m)^[^"\n]*\btwo_dseq\s*=(?!=)', b)) != 2: bad.append('two_dseq assignments are not the initialiser and one computation')
+    if len(re.findall(r'(?m)^[^"\n]*(?<!\.)\btwo_dseq\s*=(?!=)', b)) != 2: bad.append('two_dseq assignments are not the initialiser and one computation')
     return bad
 
 

@@ -18,7 +18,7 @@ def check(s):
     a = r.index('host_ug_txid(')
     p = r.index('host_ug_pin_victim(')
     q = r.index('host_ug_pin(h, &ug')
-    prep = r.index('for (i = 0; i < parts.n && rc == EFS_OK; i++)')
+    prep = r.index('host_rename_txn_prepare(')  # the first PREPARE (txnbatch: the helper proposes them all)
     assert a < p < q < prep, 'txid, victim pin, other-group lanes, then the first PREPARE'
     blk = r[p - 200:r.index('#if EFS_FAULTS', q)]
     m = re.search(r'if \(rc != EFS_OK\) \{\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);\s*goto rename_done;', blk)
