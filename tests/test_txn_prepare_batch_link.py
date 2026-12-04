@@ -18,8 +18,8 @@ Required, for every case:
       EXCL), equal EXPECTED, taken from devel's serial source; the count is exact.
 
 Cases (the linked inode is shard 6, group 2):
-  A  LOCAL parent shard 4 (group 2): one group
-  B  LOCAL parent shard 3 (group 0): two groups
+  A  LOCAL parent shard 4 (group 2): one group; also without an op-id
+  B  LOCAL parent shard 3 (group 0): two groups; also with the expiry record present (its PUT, not its DEL)
   C  HASHED parent shard 4, the name's lane not yet used: the dentry on lane shard 109 (group 0), a lane stamp and a
      parent delta
   D  SPLITTING parent shard 4, the lane not yet used: C plus the K189 old-key GUARD on the parent's home shard (eight
@@ -50,7 +50,8 @@ def variant(s):
     """(the helper's types, the helper and the handler); devel (the red case) has no helper"""
     types = fns = ''
     if 'struct host_link_prep {' in s:
-        types = cut(s, 'struct host_link_prep {', '\n};\n')
+        ta = s.index('struct host_link_prep {')
+        types = s[ta:s.index('static int host_link_txn_prepare(', ta)]  # the struct and HOST_LINK_REFS
         fns = cut(s, 'static int host_link_txn_prepare(')
     return types, fns + cut(s, 'void server_raft_host_link(')
 
@@ -114,9 +115,12 @@ static void check_fail(const char *what){printf("ASSERT %s\n",what);fflush(stdou
 struct efs_raft {int role;unsigned voters;};
 struct efs_raft_disk {unsigned depth;};
 struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_kv *kv;struct efs_raft r[3];};
-/* the KV answers "absent" to every get (the expiry record) */
+/* the KV's one get is the expiry record: absent, or (EXPIRY_PRESENT) a record without a deadline */
+static int EXPIRY_PRESENT;
 static int kv_get_absent(void *ctx,const uint8_t *key,uint32_t klen,uint8_t *val,uint32_t *vlen){
- (void)ctx;(void)key;(void)klen;(void)val;(void)vlen;return EFS_ERR_NOT_FOUND;}
+ (void)ctx;(void)key;(void)klen;if(!EXPIRY_PRESENT)return EFS_ERR_NOT_FOUND;
+ if(*vlen<EFS_EXPIRY_RECORD_BYTES)return EFS_ERR_INVAL;
+ memset(val,0,EFS_EXPIRY_RECORD_BYTES);val[EFS_EXPIRY_RECORD_BYTES-1]=0x5a;*vlen=EFS_EXPIRY_RECORD_BYTES;return EFS_OK;}
 static const struct efs_kv_ops g_kv_ops={.get=kv_get_absent};
 static struct efs_kv g_kv={.ops=&g_kv_ops};
 static struct efs_raft_disk g_disk;
@@ -134,9 +138,11 @@ static char trace[4096];
 static void trace_add(uint8_t group,const uint8_t *cmd){
  size_t l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,"%s%u:%u:%u:%u:%u",l?" ":"",group,cmd[2],cmd[3],cmd[4],cmd[5]);
  if(cmd[3]!=255 && (cmd[2]==EFS_TXN_GUARD || cmd[2]==EFS_TXN_EXCL)){
-  l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":v%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8);}}
+  l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":v%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8);}
+ if(cmd[3]==255 && cmd[2]==EFS_TXN_EXCL_VALUE){ /* the expected image's length (0: absent) and the value's sum */
+  l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":e%u:s%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8,(unsigned)cmd[8]|(unsigned)cmd[9]<<8);}}
 /* the case */
-static efs_ino_t NP,S_INO;static uint8_t LAYOUT;static uint64_t USED;
+static efs_ino_t NP,S_INO;static uint8_t LAYOUT;static uint64_t USED;static int NO_OPID;
 static uint64_t now_ns(void){return 1000;}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=(uint8_t)v;v>>=8;}}
@@ -179,9 +185,9 @@ static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const s
  return packs==oversize_at?3000:32;}
 static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
- (void)t;(void)p;(void)klen;(void)pay;(void)plen;
+ (void)t;(void)p;(void)klen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];return packs==oversize_at?3000:32;}
+ out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(plen>=4)memcpy(out+6,pay,4);return packs==oversize_at?3000:32;}
 '''
 
 STUBS = r'''
@@ -237,7 +243,7 @@ uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){return 100u+lane+(uint32_
 uint32_t efs_kv_dentry_shard(efs_ino_t parent,const char *name,uint8_t layout){
  return layout==EFS_META_LAYOUT_LOCAL?efs_kv_inode_shard(parent):efs_kv_lane_shard(parent,efs_kv_dir_lane(name));}
 int efs_kv_key_dentry(uint32_t shard,efs_ino_t parent,const char *name,uint8_t *out,uint32_t *len){(void)parent;(void)name;out[0]=6;out[1]=(uint8_t)shard;*len=4;return EFS_OK;}
-int efs_meta_pack_dentry(const struct efs_meta_dentry *d,uint8_t *out,uint32_t cap){(void)d;(void)cap;out[0]=0;return EFS_OK;}
+int efs_meta_pack_dentry(const struct efs_meta_dentry *d,uint8_t *out,uint32_t cap){memset(out,0,cap);wr64be(out,d->ino);return EFS_OK;}
 int efs_kv_key_inode(uint32_t shard,efs_ino_t ino,uint8_t *out,uint32_t *len){(void)ino;out[0]=1;out[1]=(uint8_t)shard;*len=4;return EFS_OK;}
 int efs_kv_key_dseq(uint32_t shard,efs_ino_t dir,uint8_t lane,uint8_t *out,uint32_t *len){(void)dir;(void)lane;out[0]=2;out[1]=(uint8_t)shard;*len=4;return EFS_OK;}
 int efs_kv_key_lane(uint32_t shard,efs_ino_t ino,uint64_t gen,uint8_t lane,uint8_t *out,uint32_t *len){
@@ -253,7 +259,8 @@ int efs_opid_req_valid(const struct efs_opid_req *q){return q && q->id.seq;}
 int efs_expiry_get(struct efs_kv *kv,uint64_t ino,uint64_t gen,struct efs_expiry_record *r){
  (void)kv;(void)ino;(void)gen;memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_txn_encode_excl_value(uint8_t *out,uint32_t cap,uint32_t *len,const uint8_t *e,uint32_t el,int op,const uint8_t *nv,uint32_t nl){
- (void)cap;(void)e;(void)el;(void)op;(void)nv;(void)nl;out[0]=0;*len=9;return EFS_OK;}
+ (void)cap;(void)op;unsigned elen=e && el!=EFS_TXN_ABSENT?el:0,sum=0;for(uint32_t i=0;nv && i<nl;i++)sum+=nv[i];
+ memset(out,0,9);out[0]=(uint8_t)elen;out[1]=(uint8_t)(elen>>8);out[2]=(uint8_t)sum;out[3]=(uint8_t)(sum>>8);*len=9;return EFS_OK;}
 void efs_txn_encode_ino_delta(uint8_t out[EFS_TXN_REDUCE_INO_WIRE],const struct efs_txn_ino_delta *d){(void)d;out[0]=0;}
 void efs_txn_encode_add(uint8_t out[EFS_TXN_REDUCE_ADD_WIRE],uint64_t add){(void)add;out[0]=0;}
 void efs_txn_encode_opid(uint8_t out[EFS_TXN_REDUCE_OPID_WIRE],const struct efs_opid_req *q,const struct efs_opid_reply *r){(void)q;(void)r;out[0]=0;}
@@ -267,28 +274,30 @@ static void reset(void){
  verdict=EFS_OK;trace[0]=0;final_rc=-999;memset(reads,0,sizeof(reads));g_disk.depth=0;
  for(int g=0;g<3;g++){g_h.r[g].role=EFS_RAFT_LEADER;g_h.r[g].voters=7;}
 }
-static void setup(uint32_t psh,uint8_t layout,uint64_t used){
- NP=(8ull<<EFS_KV_SHARD_BITS)|psh;S_INO=(9ull<<EFS_KV_SHARD_BITS)|6u;LAYOUT=layout;USED=used;
+static void setup(uint32_t psh,uint8_t layout,uint64_t used,int no_opid,int expiry){
+ NP=(8ull<<EFS_KV_SHARD_BITS)|psh;S_INO=(9ull<<EFS_KV_SHARD_BITS)|6u;LAYOUT=layout;USED=used;NO_OPID=no_opid;EXPIRY_PRESENT=expiry;
 }
 static void run(const char *label){
  struct efs_opid_req q;struct efs_msg_inode_reply out;
- memset(&q,0,sizeof(q));q.id.seq=11;
+ memset(&q,0,sizeof(q));q.id.seq=NO_OPID?0:11;
  link_fn(S_INO,NP,"b",&q,&out);
  printf("%s: rc=%d preps=%u blocking=%u batch_waits=%u alone=%u reads_g0=%u reads_g2=%u commits=%u drops=%u\n",
         label,final_rc,proposals,blocking,batch_waits,alone,reads[0],reads[2],commits,drops);
 }
 static int suite(void){
- struct {const char *label;uint32_t psh;uint8_t layout;uint64_t used;unsigned preps,over;int follower;} cs[]={
+ struct {const char *label;uint32_t psh;uint8_t layout;uint64_t used;unsigned preps,over;int follower,no_opid,expiry;} cs[]={
   {"A-local-parent-one-group",4,EFS_META_LAYOUT_LOCAL,0,6,0,0},
   {"B-local-parent-two-groups",3,EFS_META_LAYOUT_LOCAL,0,6,0,0},
   {"C-hashed-parent-new-lane",4,EFS_META_LAYOUT_HASHED,0,7,0,0},
   {"D-splitting-parent-old-key",4,EFS_META_LAYOUT_SPLITTING,0,8,0,0},
   {"D-oversize",4,EFS_META_LAYOUT_SPLITTING,0,8,3,0},
   {"D-follower",4,EFS_META_LAYOUT_SPLITTING,0,8,0,1},
+  {"A-no-opid",4,EFS_META_LAYOUT_LOCAL,0,5,0,0,1,0}, /* a request without an op-id: no op-id PREPARE */
+  {"B-expiry-present",3,EFS_META_LAYOUT_LOCAL,0,6,0,0,0,1}, /* the expiry record PUT with its image */
  };
  int bad=0,trace_only=getenv("TRACE_ONLY")!=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
-  reset();setup(cs[i].psh,cs[i].layout,cs[i].used);
+  reset();setup(cs[i].psh,cs[i].layout,cs[i].used,cs[i].no_opid,cs[i].expiry);
   oversize_at=cs[i].over;if(cs[i].follower)g_h.r[0].role=EFS_RAFT_FOLLOWER;
   run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
   printf("TRACE %d %s %s\n",VARIANT,cs[i].label,trace);
@@ -299,9 +308,9 @@ static int suite(void){
   if(batch_waits!=1){printf("P1 FAIL %s: %u batch waits for %u PREPAREs, want 1\n",cs[i].label,batch_waits,p);bad=1;}
   if(reads[0]>1 || reads[2]>1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want at most 1 each\n",cs[i].label,reads[0],reads[2]);bad=1;}
   /* P3: a refused PREPARE, then a proposal that fails in a flush */
-  reset();setup(cs[i].psh,cs[i].layout,cs[i].used);verdict=EFS_ERR_BUSY;run("refused");
+  reset();setup(cs[i].psh,cs[i].layout,cs[i].used,cs[i].no_opid,cs[i].expiry);verdict=EFS_ERR_BUSY;run("refused");
   CHECK("refused-rc",final_rc==EFS_ERR_BUSY);CHECK("refused-no-decide",!commits);CHECK("refused-dropped",drops==1);CHECK("refused-all-parts",drop_parts_n==np_all);
-  reset();setup(cs[i].psh,cs[i].layout,cs[i].used);fail_propose_at=2;run("flush-fails");
+  reset();setup(cs[i].psh,cs[i].layout,cs[i].used,cs[i].no_opid,cs[i].expiry);fail_propose_at=2;run("flush-fails");
   CHECK("flush-rc",final_rc!=EFS_OK);CHECK("flush-no-decide",!commits);CHECK("flush-dropped",drops==1);CHECK("flush-all-parts",drop_parts_n==np_all);
  }
  if(bad)return 1;
@@ -330,21 +339,25 @@ int main(void){
 # strict about the order across groups too, although only the order within one group matters for correctness.
 EXPECTED = {
     'A-local-parent-one-group': (
-        '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4', '2:7:255:9:6', '2:4:255:1:6',),
+        '2:7:255:6:4:e0:s150', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4', '2:7:255:9:6:e0:s0', '2:4:255:1:6',),
     'B-local-parent-two-groups': (
-        '0:7:255:6:3', '0:5:255:2:3', '0:6:255:5:3', '0:4:255:1:3', '2:7:255:9:6', '2:4:255:1:6',),
+        '0:7:255:6:3:e0:s150', '0:5:255:2:3', '0:6:255:5:3', '0:4:255:1:3', '2:7:255:9:6:e0:s0', '2:4:255:1:6',),
     'C-hashed-parent-new-lane': (
-        '0:7:255:6:109', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6', '2:4:255:1:6',
-        '2:4:255:1:4',),
+        '0:7:255:6:109:e0:s150', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6:e0:s0',
+        '2:4:255:1:6', '2:4:255:1:4',),
     'D-splitting-parent-old-key': (
-        '0:7:255:6:109', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6', '2:4:255:1:6',
-        '2:4:255:1:4', '2:3:0:6:4:v1541',),
+        '0:7:255:6:109:e0:s150', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6:e0:s0',
+        '2:4:255:1:6', '2:4:255:1:4', '2:3:0:6:4:v1541',),
     'D-oversize': (
-        '0:7:255:6:109', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6', '2:4:255:1:6',
-        '2:4:255:1:4', '2:3:0:6:4:v1541',),
+        '0:7:255:6:109:e0:s150', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6:e0:s0',
+        '2:4:255:1:6', '2:4:255:1:4', '2:3:0:6:4:v1541',),
     'D-follower': (
-        '0:7:255:6:109', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6', '2:4:255:1:6',
-        '2:4:255:1:4', '2:3:0:6:4:v1541',),
+        '0:7:255:6:109:e0:s150', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109', '2:7:255:9:6:e0:s0',
+        '2:4:255:1:6', '2:4:255:1:4', '2:3:0:6:4:v1541',),
+    'A-no-opid': (
+        '2:7:255:6:4:e0:s150', '2:5:255:2:4', '2:4:255:1:4', '2:7:255:9:6:e0:s0', '2:4:255:1:6',),
+    'B-expiry-present': (
+        '0:7:255:6:3:e0:s150', '0:5:255:2:3', '0:6:255:5:3', '0:4:255:1:3', '2:7:255:9:6:e320:s90', '2:4:255:1:6',),
 }
 
 
@@ -376,16 +389,45 @@ def verdicts(out):
 
 
 def mutants(s):
-    """none on the serial source; they come with the helper"""
+    """mutants of the helper and the handler; none on the serial source (devel, the red case)"""
     if 'struct host_link_prep {' not in s:
         return
-    yield from ()
+    a = s.index('static int host_link_txn_prepare(')
+    b = s.index('\n}\n', s.index('void server_raft_host_link(', a))
+    u = s[a:b]
+
+    def sub(pat, rep):
+        m = re.sub(pat, rep, u, count=1, flags=re.S)
+        return None if m == u else s[:a] + m + s[b:]
+
+    yield 'no-batch-wait', sub(r'rc = host_wait_refs\(h, refs, np, c->hint\);', 'rc = EFS_OK;')
+    yield 'dseq-bump-serial', sub(r'(host_prep_dseq_bump\(h, c->dsh, t, parts, c->k_dseq, c->ks,) &refs\[np\+\+\]', r'\1 NULL')
+    yield 'still-local-before-wait', sub(r'rc = host_link_txn_prepare\(&lp\);',
+                                         'rc = host_still_local(h, new_parent, dprow.layout);\n            if (rc == EFS_OK) rc = host_link_txn_prepare(&lp);')
+    yield 'no-drop-on-refusal', sub(r'if \(rc != EFS_OK\)\n\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);', 'if (rc != EFS_OK) ;')
+    yield 'drop-first-part-only', sub(r'if \(rc != EFS_OK\)\n\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);',
+                                      'if (rc != EFS_OK) { struct efs_txn_parts few = parts; few.n = 1; (void)host_drop_parts(h, &t, &few, &hint); }')
+    yield 'opid-dropped', sub(r'if \(rc == EFS_OK && host_has_opid\(c->q\)\)\n\s*rc = host_prep_opid\([^;]*;', ';')
+    yield 'old-key-guard-version-0', sub(r'(host_old_key_prep\(h, c->new_parent, c->new_name, t, parts,) c->old_ver,', r'\1 0,')
+    yield 'lane-stamp-on-parent-shard', sub(r'host_prep_lane_stamp\(h, c->dsh,', 'host_prep_lane_stamp(h, c->psh,')
+    # link() onto a name that exists must fail with EEXIST: the dentry's expected image must stay "absent/tombstone"
+    yield 'dentry-expects-new-value', sub(r'c->d_before,\s*c->d_before_bytes, c->v_dent,', 'c->v_dent, EFS_META_DENT_BYTES, c->v_dent,')
 
 
 # each mutant and the check that must kill it: a failed check's text (ASSERT lines, "P1/R1 FAIL" lines), or
-# DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED); they come with the fix
+# DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED)
 DIFFERS = 'PREPAREs differ'
-KILLED_BY = []
+KILLED_BY = [
+    ('no-batch-wait', 'ASSERT proposals && waited_upto==proposals'),
+    ('dseq-bump-serial', 'ASSERT seq==last_seq+1'),  # proposed outside the cohort, ahead of the dentry it holds
+    ('still-local-before-wait', 'ASSERT proposals && waited_upto==proposals'),
+    ('no-drop-on-refusal', 'ASSERT refused-dropped'),
+    ('drop-first-part-only', 'ASSERT refused-all-parts'),
+    ('opid-dropped', 'ASSERT count'),
+    ('old-key-guard-version-0', DIFFERS),
+    ('lane-stamp-on-parent-shard', DIFFERS),
+    ('dentry-expects-new-value', DIFFERS),
+]
 WANT = [n for n, _ in KILLED_BY]
 
 
