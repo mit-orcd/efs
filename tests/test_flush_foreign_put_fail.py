@@ -6,7 +6,7 @@ beside a writer that never stops when every chunk written before the call has la
 The flush of fsync()/close() is efs_dcache_flush_ino (write.c): pass 1 lists the inode's dirty
 chunks once and PUTs them, put_win_wait waits for PUT windows, and a second pass runs only when
 the wait returned 1. Then the caller sends the REPORT, which carries only chunks whose PUT landed.
-A background flusher (the reclaim thread, chunk_put_worker, writeback) steals the file's chunks
+A background flusher (the reclaim thread, chunk_put_worker, the slot flush) steals the file's chunks
 without its append lock; a failed PUT re-dirties the chunk (dcache_flush_keep) and then closes
 its window (dcache_flush_complete).
 
@@ -35,7 +35,7 @@ whether the REPORT snapshot would carry every chunk written before the call:
   g  as f, but that background PUT fails
   h  X's landing is recorded (write.c 6982-6987) but not yet marked for the REPORT (7016) (D2)
   i  a publication clears X's dirty flag with no PUT at the flush's first take (7668-7679) (D4)
-  j  writeback's failure exit: the window closes (9398) before the re-dirty (9430-9470), the shard mutex
+  j  the slot flush's failure exit (dcache_flush_slot_inner_budgeted): the window closes (9398) before the re-dirty (9430-9470), the shard mutex
      held from the close to the re-dirty; the wait looks in between and returns 0
   k  X's PUT is overtaken (6916-6921: OK, nothing recorded) by a newer image of X, which lands 20 ms later (D1)
   m  shape 3: a writer that streams with 1 ms gaps; deadline 3 s
@@ -44,9 +44,23 @@ whether the REPORT snapshot would carry every chunk written before the call:
      then), for 1.5 s. Deadline 300 ms, no wait scope. The call must end within 1 s
   o  as n, in a wait scope (close and fsync run in one) with no deadline: B is 200 ms in this build
      (-DEFS_WAIT_B_MS=200). The call must end within 0.7 s
+  p  shape 3 (m) plus a chunk Z first written after the call (clean and landed at entry) whose PUTs by another
+     flusher fail fast in the writer's gaps from the flush's first take; deadline 3 s
+  q  as p, in a wait scope (B 200 ms)
+  r  the step-1 record's first allocation fails: the call must return EFS_ERR_NOMEM (n/a on devel)
+  s  in a scope, the operation stalled 250 ms (> B) before the call, nothing advanced since; X fails at the first wait
+  t  two flushes of the inode at once; X fails at the main flush's first wait; both must be honest
+  u  a free-running taker of X whose PUT fails 20 us after each take (write.c 8927, 9326 fail with no PUT at all);
+     deadline 300 ms; within 1 s
+  v  X taken by another flusher while the step-1 flush captures; it fails at the first wait
+  w  chunk 0, stored by the first round, written again and failed, then taken first at each flush take (as n)
+  x  after the first round X fails, is taken again, its landing recorded but not yet marked (D2 after round 1)
+  y  as w, on Z, first written after the call began
 e's writer's PUTs are each overtaken by the next image, so none is recorded and its BUSY is honest in the model.
-Required: d, f, h, i, k, m: rc 0 and the REPORT carries all 4 chunks (no false error); the others: rc != 0
-or all 4 carried (no false 0); n also returns in time. On devel a, b, c, g, j are false 0s.
+Required: d, f, h, i, k, m, p, q, w, y: rc 0 and the REPORT carries all 4 chunks (no false error); r: NOMEM; the
+others: rc != 0 or all 4 carried (no false 0); n, o, q, u also return in time. On devel a, b, c, g, j, n, o, s, x
+are false 0s every run, t and u in some, and q BUSY with all carried in some. Case i's clear is lane code,
+unreachable on a mount.
 Not wired (red on devel, NOT_WIRED).
 Usage: test_flush_foreign_put_fail.py [case ...]   (default: every case)
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Sources: WRITER_TEST_SOURCE, PUT_WINDOW_SOURCE (a
@@ -802,5 +816,5 @@ assert not tsan and r.returncode in (0, 1), r.stderr[-4000:]
 lines = {m.group(1): m.group(2) for m in re.finditer(r'^case (\w) .* (PASS|FAIL)', r.stdout, re.M)}
 assert set(lines) == set(CASES), r.stdout
 failed = sorted(k for k, v in lines.items() if v != 'PASS')
-assert not failed, 'false 0 (a, b, c, e, g, j, n, o), false error (d, f, h, i, k, m) or past the bound (n, o) from the flush of fsync()/close(): cases %s' % failed
+assert not failed, 'false 0, false error (d f h i k m p q w y), not NOMEM (r) or past the bound (n o q u) from the flush of fsync()/close(): cases %s' % failed
 print('flush beside other flushers: no false 0 after a failed background PUT, no false error beside a writer that never stops PASS')
