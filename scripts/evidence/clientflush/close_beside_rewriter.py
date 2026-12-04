@@ -21,7 +21,7 @@ closed: stat() size and every byte read back, against what the writer last wrote
 Per call one line 'call {...}': call, return value, errno, seconds, and the mount log lines
 written during it. Then 'writer {...}', 'verify {...}', 'result {...}'.
 
-Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE [--keep]
+Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE [--cap-mib=N] [--keep]
 """
 import errno
 import json
@@ -41,7 +41,7 @@ import k33_daemons as k  # noqa: E402
 CS = 128 * 1024
 MIB = 1 << 20
 WRAP = 64          # shapes 1, 2, 4: chunks 1..64
-CAP_MIB = 512      # shape 3: the writer stops at this size
+CAP_MIB = int(next((a.split('=')[1] for a in sys.argv if a.startswith('--cap-mib=')), 512))  # shape 3: the writer stops at this size
 CALLS = 5
 WARM_S = 2.0
 RUN_S = 5.0        # shape 4
