@@ -14,15 +14,18 @@ Required, for every case:
   P2  every proposed PREPARE was covered by a wait before host_still_local and before DECIDE.
   P3  a refused PREPARE (BUSY verdict) or a failed proposal (NOT_PRIMARY in a cohort flush) drops every participant
       shard (host_drop_parts gets the full parts) and never reaches DECIDE.
-  R1  at most one quorum read per raft group per attempt, the ancestor walk aside.
+  R1  at most one quorum read per raft group per attempt, the ancestor walk aside; an attempt after a refused one
+      reads again (K121: nothing is carried across attempts).
   K165 the victim pin (step A, then step B) and the lease check run before any other PREPARE is proposed.
 
 Cases (old parent shard 3 in group 0; new parent shard 4, the moved inode 6 and the victim 8 in group 2):
   A  same LOCAL directory, a file, no target
   B  across LOCAL directories, a file, no target
   D  B over a one-link regular file (K165 pin, reap marker); also with an oversize command and with group 2 led
-     elsewhere (forwarded entries proposed alone)
+     elsewhere (forwarded entries proposed alone), and with the victim on shard 2 (its reap marker's anchor aliases
+     the victim's shard: the marker after the loop)
   E  a directory across LOCAL directories, the destination parent three hops below the root (four ancestor guards)
+  F  E over an empty LOCAL directory (the victim row's EXCL DEL and its dseq GUARD)
   G  E over an empty HASHED directory with 40 used lanes (40 lane-dseq guards): more than 32 PREPAREs.
 
 Mutants of the source must fail (the names are listed in main)."""
@@ -277,9 +280,10 @@ static void reset(void){
  verdict=EFS_OK;final_rc=-999;memset(reads,0,sizeof(reads));g_disk.depth=0;g_victim_moved=0;
  for(int g=0;g<3;g++){g_h.r[g].role=EFS_RAFT_LEADER;g_h.r[g].voters=7;}
 }
+static uint32_t VSH=8;
 static void setup(int cross,int is_dir,int xist,int hashed_v,int depth,unsigned vlanes){
  OP=(7ull<<EFS_KV_SHARD_BITS)|3u;NP=cross?((8ull<<EFS_KV_SHARD_BITS)|4u):OP;
- S_INO=(9ull<<EFS_KV_SHARD_BITS)|6u;V_INO=(10ull<<EFS_KV_SHARD_BITS)|8u;
+ S_INO=(9ull<<EFS_KV_SHARD_BITS)|6u;V_INO=(10ull<<EFS_KV_SHARD_BITS)|VSH;
  IS_DIR=is_dir;XIST=xist;HASHED_V=hashed_v;DEPTH=depth;VLANES=vlanes;
 }
 static void run(const char *label){
@@ -291,17 +295,20 @@ static void run(const char *label){
         label,final_rc,proposals,blocking,batch_waits,alone,pin_a,pin_b,reads[0],reads[2],chain_reads,commits,drops);
 }
 int main(void){
- struct {const char *label;int cross,is_dir,xist,hashed_v,depth;unsigned vlanes,min_preps,over;int follower;} cs[]={
+ struct {const char *label;int cross,is_dir,xist,hashed_v,depth;unsigned vlanes,min_preps,over;int follower;uint32_t vsh;} cs[]={
   {"A-same-dir-file",0,0,0,0,0,0,5,0,0},
   {"B-cross-dir-file",1,0,0,0,0,0,7,0,0},
   {"D-cross-dir-over-file",1,0,1,0,0,0,8,0,0},
   {"D-oversize",1,0,1,0,0,0,8,3,0},
   {"D-follower",1,0,1,0,0,0,8,0,1},
+  {"D-reap-aliased",1,0,1,0,0,0,8,0,0,2}, /* victim on shard 2: its reap anchor (2) is the victim's own shard */
   {"E-cross-dir-directory-depth3",1,1,0,0,3,0,12,0,0},
+  {"F-over-empty-local-dir",1,1,1,0,3,0,14,0,0}, /* the victim row's EXCL DEL and its dseq GUARD */
   {"G-over-hashed-dir-40-lanes",1,1,1,1,3,40,40,0,0},
  };
  int bad=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
+  VSH=cs[i].vsh?cs[i].vsh:8u;
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);
   oversize_at=cs[i].over;if(cs[i].follower)g_h.r[2].role=EFS_RAFT_FOLLOWER;
   run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
@@ -316,6 +323,8 @@ int main(void){
   /* P3: a refused PREPARE, then a proposal that fails in a flush */
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);verdict=EFS_ERR_BUSY;run("refused");
   assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==np_all);
+  /* K121: the next attempt reads again (nothing carried from the refused one) */
+  assert(reads[0]==1 && reads[2]==1);
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);fail_propose_at=2;run("flush-fails");
   assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==np_all);
  }
@@ -355,11 +364,13 @@ def mutants(s):
         'rc = host_rename_txn_prepare(&rp);', 'rc = host_rename_txn_prepare(&rp);' + pin.group(0).rstrip('\n'), 1) + s[b:]) if pin else None
     yield 'lease-before-pin', sub(r'(rc = host_ug_pin_victim\()', r'if (rc == EFS_OK && xist && !xdir && !xput) rc = host_victim_lease_moved(h, &nrow);\n            \1')
     yield 'still-local-before-wait', sub(r'rc = host_rename_txn_prepare\(&rp\);', 'rc = host_still_local(h, old_parent, prow.layout);\n        if (rc == EFS_OK) rc = host_rename_txn_prepare(&rp);')
+    yield 'drop-first-part-only', sub(r'(rc = host_rename_txn_prepare\(&rp\);.*?)\(void\)host_drop_parts\(h, &t, &parts, &hint\);',
+                                      r'\1{ struct efs_txn_parts few = parts; few.n = 1; (void)host_drop_parts(h, &t, &few, &hint); }')
     yield 'no-drop-on-refusal', sub(r'if \(rc != EFS_OK\)\n\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);\n(\s*)else \{', r'if (rc != EFS_OK) ;\n\1else {')
 
 
 WANT = ['dest-put-alone', 'no-batch-wait', 'inode-group-read-again', 'pin-after-batch', 'lease-before-pin',
-        'still-local-before-wait', 'no-drop-on-refusal']
+        'still-local-before-wait', 'drop-first-part-only', 'no-drop-on-refusal']
 
 
 def main():
