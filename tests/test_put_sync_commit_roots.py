@@ -108,6 +108,7 @@ static void *syncer(void *arg) {
         } else
             pthread_mutex_unlock(&g_mu);
         if (fail[i]) r->error = 1; /* the barrier failed: nothing named durable */
+        else if (r->stop) ; /* a stopped root stays short of want: the call must say EIO */
         else { r->durable_seq = r->seq; r->cur_frags = r->inflight_frags = 0; }
         r->seq++;
         r->want_now = 0;
