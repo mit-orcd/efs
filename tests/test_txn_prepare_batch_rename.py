@@ -114,6 +114,11 @@ HEAD = r'''
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+/* a failed check prints its expression ("ASSERT <expr>") and ends the child, so a mutant's kill names the check */
+#undef assert
+static void check_fail(const char *what){printf("ASSERT %s\n",what);fflush(stdout);_exit(134);}
+#define assert(c) ((c)?(void)0:check_fail(#c))
+#define CHECK(tag,c) ((c)?(void)0:check_fail(tag ": " #c))
 struct efs_raft {int role;unsigned voters;};
 struct efs_raft_disk {unsigned depth;};
 struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_kv *kv;struct efs_raft r[3];};
@@ -247,7 +252,7 @@ static void host_ug_free(struct host_ug *u){memset(u,0,sizeof(*u));}
 static int host_pver_guard_chain(struct efs_raft_host *h,efs_ino_t dst_parent,efs_ino_t src,struct efs_txn_parts *parts,
  struct host_pver_guard *g,int *ng,int *hint){
  (void)h;(void)dst_parent;(void)src;(void)hint;assert(!proposals);*ng=0;
- for(int i=0;i<=DEPTH;i++){g[i].shard=11u+(uint32_t)i;g[i].klen=4;g[i].key[0]=7;g[i].key[1]=(uint8_t)g[i].shard;g[i].ver=1;chain_reads++;
+ for(int i=0;i<=DEPTH;i++){g[i].shard=11u+(uint32_t)i;g[i].klen=4;g[i].key[0]=7;g[i].key[1]=(uint8_t)g[i].shard;g[i].ver=0x700u+11u+(uint64_t)i;chain_reads++;
   int rc=host_parts_add(parts,g[i].shard);if(rc!=EFS_OK)return rc;(*ng)++;}
  return EFS_OK;}
 static int host_read_inode_lanes(struct efs_raft_host *h,efs_ino_t ino,int *hint){
@@ -350,8 +355,8 @@ static int suite(void){
   run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
   printf("TRACE %d %s %s\n",VARIANT,cs[i].label,trace);
   if(trace_only)continue; /* generating the expected table from a serial source */
-  assert(final_rc==EFS_OK && commits==1 && !drops && p==cs[i].preps);
-  assert(still_local_calls==(cs[i].cross?2u:1u));
+  CHECK("ok",final_rc==EFS_OK && commits==1 && !drops);CHECK("count",p==cs[i].preps);
+  CHECK("still-local",still_local_calls==(cs[i].cross?2u:1u));
   if(cs[i].xist && !cs[i].is_dir)assert(pin_a==1 && pin_b==1 && lease_checked);
   if(cs[i].over && !blocking)assert(last_seq>=cs[i].over && alone>=1); /* the oversize command went out alone, in order */
   unsigned most=(p+31u)/32u;
@@ -360,15 +365,16 @@ static int suite(void){
   if(reads[0]>1 || reads[2]>1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want at most 1 each\n",cs[i].label,reads[0],reads[2]);bad=1;}
   /* P3: a refused PREPARE, then a proposal that fails in a flush */
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);verdict=EFS_ERR_BUSY;run("refused");
-  assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==np_all);
+  CHECK("refused-rc",final_rc==EFS_ERR_BUSY);CHECK("refused-no-decide",!commits);CHECK("refused-dropped",drops==1);CHECK("refused-all-parts",drop_parts_n==np_all);
   /* K121: the next attempt reads again (nothing carried from the refused one) */
-  assert(reads[0]==1 && reads[2]==1);
+  CHECK("k121-reread",reads[0]==1 && reads[2]==1);
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);fail_propose_at=2;run("flush-fails");
-  assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==np_all);
+  CHECK("flush-rc",final_rc!=EFS_OK);CHECK("flush-no-decide",!commits);CHECK("flush-dropped",drops==1);CHECK("flush-all-parts",drop_parts_n==np_all);
   if(cs[i].vlanes>32){
    /* only the first round's wait refuses: the helper returns BUSY, every part is dropped, no DECIDE */
    reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);refuse_wait_at=1;run("first-round-refused");
-   assert(final_rc==EFS_ERR_BUSY && batch_waits==1 && !commits && drops==1 && drop_parts_n==np_all);
+   CHECK("round1-rc",final_rc==EFS_ERR_BUSY);CHECK("round1-one-wait",batch_waits==1);CHECK("round1-no-decide",!commits);
+   CHECK("round1-dropped",drops==1);CHECK("round1-all-parts",drop_parts_n==np_all);
   }
  }
  if(bad)return 1;
@@ -418,23 +424,24 @@ EXPECTED = {
         '2:4:255:1:6', '2:1:0:3:2:v771',),
     'E-cross-dir-directory-depth3': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6:v2055', '0:3:0:7:11:v1', '2:3:0:7:12:v1', '0:3:0:7:13:v1', '2:3:0:7:14:v1',),
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804', '0:3:0:7:13:v1805',
+        '2:3:0:7:14:v1806',),
     'F-over-empty-local-dir': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '2:3:0:2:8:v521', '0:3:0:7:11:v1', '2:3:0:7:12:v1',
-        '0:3:0:7:13:v1', '2:3:0:7:14:v1',),
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '2:3:0:2:8:v521', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804',
+        '0:3:0:7:13:v1805', '2:3:0:7:14:v1806',),
     'G-over-hashed-dir-40-lanes': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '0:3:0:7:11:v1', '2:3:0:7:12:v1', '0:3:0:7:13:v1',
-        '2:3:0:7:14:v1', '2:3:0:2:108:v621', '0:3:0:2:109:v622', '2:3:0:2:110:v623', '0:3:0:2:111:v624',
-        '2:3:0:2:112:v625', '0:3:0:2:113:v626', '2:3:0:2:114:v627', '0:3:0:2:115:v628', '2:3:0:2:116:v629',
-        '0:3:0:2:117:v630', '2:3:0:2:118:v631', '0:3:0:2:119:v632', '2:3:0:2:120:v633', '0:3:0:2:121:v634',
-        '2:3:0:2:122:v635', '0:3:0:2:123:v636', '2:3:0:2:124:v637', '0:3:0:2:125:v638', '2:3:0:2:126:v639',
-        '0:3:0:2:127:v640', '2:3:0:2:128:v641', '0:3:0:2:129:v642', '2:3:0:2:130:v643', '0:3:0:2:131:v644',
-        '2:3:0:2:132:v645', '0:3:0:2:133:v646', '2:3:0:2:134:v647', '0:3:0:2:135:v648', '2:3:0:2:136:v649',
-        '0:3:0:2:137:v650', '2:3:0:2:138:v651', '0:3:0:2:139:v652', '2:3:0:2:140:v653', '0:3:0:2:141:v654',
-        '2:3:0:2:142:v655', '0:3:0:2:143:v656', '2:3:0:2:144:v657', '0:3:0:2:145:v658', '2:3:0:2:146:v659',
-        '0:3:0:2:147:v660',),
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '0:3:0:7:11:v1803', '2:3:0:7:12:v1804',
+        '0:3:0:7:13:v1805', '2:3:0:7:14:v1806', '2:3:0:2:108:v621', '0:3:0:2:109:v622', '2:3:0:2:110:v623',
+        '0:3:0:2:111:v624', '2:3:0:2:112:v625', '0:3:0:2:113:v626', '2:3:0:2:114:v627', '0:3:0:2:115:v628',
+        '2:3:0:2:116:v629', '0:3:0:2:117:v630', '2:3:0:2:118:v631', '0:3:0:2:119:v632', '2:3:0:2:120:v633',
+        '0:3:0:2:121:v634', '2:3:0:2:122:v635', '0:3:0:2:123:v636', '2:3:0:2:124:v637', '0:3:0:2:125:v638',
+        '2:3:0:2:126:v639', '0:3:0:2:127:v640', '2:3:0:2:128:v641', '0:3:0:2:129:v642', '2:3:0:2:130:v643',
+        '0:3:0:2:131:v644', '2:3:0:2:132:v645', '0:3:0:2:133:v646', '2:3:0:2:134:v647', '0:3:0:2:135:v648',
+        '2:3:0:2:136:v649', '0:3:0:2:137:v650', '2:3:0:2:138:v651', '0:3:0:2:139:v652', '2:3:0:2:140:v653',
+        '0:3:0:2:141:v654', '2:3:0:2:142:v655', '0:3:0:2:143:v656', '2:3:0:2:144:v657', '0:3:0:2:145:v658',
+        '2:3:0:2:146:v659', '0:3:0:2:147:v660',),
     'H-cross-hashed-parents-file': (
         '0:7:255:6:3', '0:5:255:2:3', '0:2:255:4:108', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:2:255:4:109',
         '2:6:255:5:4', '2:4:255:1:4', '2:4:255:1:6',),
@@ -456,6 +463,12 @@ def traces(out, k=0):
     """variant k's PREPARE lists by case"""
     w = out.splitlines()
     return {x[2]: tuple(x[3:]) for x in (l.split(' ') for l in w) if x[0] == 'TRACE' and x[1] == str(k)}
+
+
+def segment(out, k):
+    """what variant k's child printed (the children run one at a time; each is followed by its status line)"""
+    parts = re.split(r'\n\nVARIANT \d+ -?\d+\n', '\n' + out)
+    return parts[k]
 
 
 def verdicts(out):
@@ -499,9 +512,27 @@ def mutants(s):
     yield 'no-drop-on-refusal', sub(r'if \(rc != EFS_OK\)\n\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);\n(\s*)else \{', r'if (rc != EFS_OK) ;\n\1else {')
 
 
-WANT = ['dest-put-alone', 'no-batch-wait', 'inode-group-read-again', 'pin-after-batch', 'lease-before-pin',
-        'still-local-before-wait', 'drop-first-part-only', 'room-ignores-wait', 'two-dseq-bump-dropped', 'opid-dropped',
-        'dseq-key-for-ddseq', 'guard-as-excl', 'ndseq-guard-ever', 'dst-stamp-uses-prow', 'no-drop-on-refusal']
+# each mutant and the check that must kill it: a failed check's text (ASSERT lines, "P1/R1 FAIL" lines), or
+# DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED)
+DIFFERS = 'PREPAREs differ'
+KILLED_BY = [
+    ('dest-put-alone', 'ASSERT seq==last_seq+1'),  # proposed outside the cohort, ahead of the entries it holds
+    ('no-batch-wait', 'ASSERT proposals && waited_upto==proposals'),  # host_still_local before any wait
+    ('inode-group-read-again', 'R1 FAIL'),
+    ('pin-after-batch', 'ASSERT !proposals && !pin_a'),
+    ('lease-before-pin', 'ASSERT pin_a==1 && pin_b==1 && !proposals'),
+    ('still-local-before-wait', 'ASSERT proposals && waited_upto==proposals'),
+    ('drop-first-part-only', 'ASSERT refused-all-parts'),
+    ('room-ignores-wait', 'ASSERT round1-rc'),
+    ('two-dseq-bump-dropped', 'ASSERT count'),
+    ('opid-dropped', 'ASSERT count'),
+    ('dseq-key-for-ddseq', DIFFERS),
+    ('guard-as-excl', DIFFERS),
+    ('ndseq-guard-ever', DIFFERS),
+    ('dst-stamp-uses-prow', DIFFERS),
+    ('no-drop-on-refusal', 'ASSERT refused-dropped'),
+]
+WANT = [n for n, _ in KILLED_BY]
 
 
 def main():
@@ -521,11 +552,16 @@ def main():
         for lab, want in EXPECTED.items():
             assert got.get(lab) == want, ('PREPAREs differ from the serial source', lab, got.get(lab), want)
         assert set(got) == set(EXPECTED), sorted(got)
-        for k, (name, _) in enumerate(ms, 1):
-            how = 'rc=%d' % rc[k] if rc[k] else ''
-            if not how and traces(r.stdout, k) != EXPECTED:
-                how = 'PREPAREs differ'
-            assert how, ('mutant survived', name)
+        for k, (name, want) in enumerate(KILLED_BY, 1):
+            seg = segment(r.stdout, k)
+            if want == DIFFERS:
+                ok = rc[k] == 0 and traces(r.stdout, k) != EXPECTED
+                how = DIFFERS
+            else:
+                fired = [l for l in seg.splitlines() if l.startswith('ASSERT ') or ' FAIL ' in l]
+                ok = rc[k] != 0 and bool(fired) and fired[0].startswith(want)
+                how = 'rc=%d, %s' % (rc[k], fired[0] if fired else 'no check named')
+            assert ok, ('mutant not killed by its check', name, want, rc[k], seg[-1500:])
             print('mutant %s killed (%s)' % (name, how))
     print('txn prepare batch rename: PASS')
 

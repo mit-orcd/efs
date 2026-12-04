@@ -26957,6 +26957,84 @@ void server_raft_host_append_holders(efs_ino_t ino,
     }
 }
 
+/* host_link's PREPARE phase, out of line so the cohort (about 20 KB) is off
+ * the stack while DECIDE runs: every PREPARE is proposed into one
+ * host_command_cohort with a reference (it flushes itself at
+ * HOST_CMD_COHORT_MAX and sends an oversize command alone, in order), and
+ * host_wait_refs waits once. Fields point at the caller's locals. */
+struct host_link_prep {
+    struct efs_raft_host *h;
+    const struct efs_txid *t;
+    const struct efs_txn_parts *parts;
+    const struct efs_opid_req *q;
+    const struct efs_meta_row *dprow;
+    const char *new_name;
+    efs_ino_t new_parent, src_ino;
+    uint64_t now, old_ver;
+    uint32_t dsh, psh, ish, kd, ks, kp, ki, d_before_bytes, expiry_len;
+    int stamp_lane, touch_parent, old_guard;
+    const uint8_t *k_dent, *k_dseq, *k_par, *k_ino, *d_before, *v_dent, *expiry_key, *expiry_value;
+    const struct efs_txn_ino_delta *pd, *id;
+    int *hint;
+};
+
+/* One reference per PREPARE step below, each at most once per call (parts
+ * holds a shard once; dsh == psh only merges iterations): the dentry, dseq,
+ * lane stamp and op-id on the dentry shard, the parent delta and the K189
+ * old-key guard on the parent's home shard, the expiry record and the inode
+ * row on the inode shard = 8. */
+#define HOST_LINK_REFS 8
+
+__attribute__((noinline))
+static int host_link_txn_prepare(const struct host_link_prep *c)
+{
+    struct efs_raft_host *h = c->h;
+    const struct efs_txid *t = c->t;
+    const struct efs_txn_parts *parts = c->parts;
+    struct host_command_cohort cohort;
+    struct host_idx_ref refs[HOST_LINK_REFS];
+    int rc = EFS_OK, i, np = 0;
+    int absent = c->expiry_len == EFS_TXN_ABSENT;
+
+    host_command_cohort_begin(&cohort, h);
+    for (i = 0; i < parts->n && rc == EFS_OK; i++) {
+        uint32_t sh = parts->shard[i];
+        /* a ninth step fails closed before it is proposed, as a failed proposal: the caller drops every part */
+        if (sh == c->dsh) {
+            rc = np + 4 <= HOST_LINK_REFS ? EFS_OK : EFS_ERR_INVAL;
+            if (rc == EFS_OK)
+                rc = host_prep_dentry_value(h, c->dsh, t, parts, c->k_dent, c->kd, c->d_before,
+                                            c->d_before_bytes, c->v_dent, &refs[np++], c->hint);
+            if (rc == EFS_OK)
+                rc = host_prep_dseq_bump(h, c->dsh, t, parts, c->k_dseq, c->ks, &refs[np++], c->hint);
+            if (rc == EFS_OK && c->stamp_lane)
+                rc = host_prep_lane_stamp(h, c->dsh, t, parts, c->dprow, c->new_name, c->now,
+                                          &refs[np++], c->hint);
+            if (rc == EFS_OK && host_has_opid(c->q))
+                rc = host_prep_opid(h, c->dsh, t, parts, c->q, c->src_ino, 0, &refs[np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->psh && (c->touch_parent || c->old_guard))
+            rc = np + 2 <= HOST_LINK_REFS ? EFS_OK : EFS_ERR_INVAL;
+        if (rc == EFS_OK && c->touch_parent && sh == c->psh)
+            rc = host_prep_ino_delta(h, c->psh, t, parts, c->k_par, c->kp, c->pd, &refs[np++], c->hint);
+        if (rc == EFS_OK && c->old_guard && sh == c->psh)
+            rc = host_old_key_prep(h, c->new_parent, c->new_name, t, parts, c->old_ver, &refs[np++], c->hint);
+        if (rc == EFS_OK && sh == c->ish)
+            rc = np + 2 <= HOST_LINK_REFS ? EFS_OK : EFS_ERR_INVAL;
+        if (rc == EFS_OK && sh == c->ish)
+            rc = host_prep_value(h, c->ish, t, parts, c->expiry_key, EFS_EXPIRY_KEY_BYTES,
+                                 absent ? NULL : c->expiry_value, c->expiry_len,
+                                 absent ? EFS_TXN_DEL : EFS_TXN_PUT, absent ? NULL : c->expiry_value,
+                                 absent ? 0 : c->expiry_len, &refs[np++], c->hint);
+        if (rc == EFS_OK && sh == c->ish)
+            rc = host_prep_ino_delta(h, c->ish, t, parts, c->k_ino, c->ki, c->id, &refs[np++], c->hint);
+    }
+    rc = host_command_cohort_end(&cohort, rc, c->hint);
+    if (rc == EFS_OK && np)
+        rc = host_wait_refs(h, refs, np, c->hint);
+    return rc;
+}
+
 /* Hard link: dest dentry + inode nlink++ as a txn (same PREPARE/DECIDE/
  * RESOLVE as MKDIR). LOCAL dest stamps the parent row; HASHED/SPLITTING
  * stamp the dir-lane (parent row only for used_shards first-use).
@@ -26983,7 +27061,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     uint32_t dsh, ish, psh, coord;
     uint64_t now;
     int hint = -1;
-    int rc, i, touch_parent = 0, stamp_lane = 0;
+    int rc, touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
     uint64_t old_ver = 0;
     int old_guard = 0;
@@ -27158,36 +27236,17 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         if (rc != EFS_OK)
             goto link_done;
         fill_txid(h, &t);
-        for (i = 0; i < parts.n && rc == EFS_OK; i++) {
-            uint32_t sh = parts.shard[i];
-            if (sh == dsh) {
-                rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd,
-                                            d_before, d_before_bytes, v_dent,
-                                            NULL, &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks,
-                                             NULL, &hint);
-                if (rc == EFS_OK && stamp_lane)
-                    rc = host_prep_lane_stamp(h, dsh, &t, &parts, &dprow,
-                                              new_name, now, NULL, &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_opid(h, dsh, &t, &parts, q, src_ino, 0,
-                                        NULL, &hint);
-            }
-            if (rc == EFS_OK && touch_parent && sh == psh)
-                rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
-                                         NULL, &hint);
-            if (rc == EFS_OK && old_guard && sh == psh)
-                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
-            if (rc == EFS_OK && sh == ish)
-                rc=host_prep_value(h,ish,&t,&parts,expiry_key,sizeof(expiry_key),
-                     expiry_len==EFS_TXN_ABSENT?NULL:expiry_value,expiry_len,
-                     expiry_len==EFS_TXN_ABSENT?EFS_TXN_DEL:EFS_TXN_PUT,
-                     expiry_len==EFS_TXN_ABSENT?NULL:expiry_value,
-                     expiry_len==EFS_TXN_ABSENT?0:expiry_len, NULL,&hint);
-            if (rc == EFS_OK && sh == ish)
-                rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki, &id,
-                                         NULL, &hint);
+        {
+            struct host_link_prep lp = {
+                .h = h, .t = &t, .parts = &parts, .q = q, .dprow = &dprow, .new_name = new_name,
+                .new_parent = new_parent, .src_ino = src_ino, .now = now, .old_ver = old_ver,
+                .dsh = dsh, .psh = psh, .ish = ish, .kd = kd, .ks = ks, .kp = kp, .ki = ki,
+                .d_before_bytes = d_before_bytes, .expiry_len = expiry_len, .stamp_lane = stamp_lane,
+                .touch_parent = touch_parent, .old_guard = old_guard, .k_dent = k_dent, .k_dseq = k_dseq,
+                .k_par = k_par, .k_ino = k_ino, .d_before = d_before, .v_dent = v_dent,
+                .expiry_key = expiry_key, .expiry_value = expiry_value, .pd = &pd, .id = &id, .hint = &hint,
+            };
+            rc = host_link_txn_prepare(&lp);
         }
         if (rc == EFS_OK)
             rc = host_still_local(h, new_parent, dprow.layout);
