@@ -260,6 +260,14 @@ Added in piece 2c:
 15. `dst-stamp-uses-prow`: always `c->prow` in place of `c->same ? c->prow : c->dprow` (content list, case H): the
     old directory's lane row would get the new directory's mtime/ctime stamp.
 
+**Which check kills each mutant (third review).** A non-zero exit no longer counts as a kill by itself: a mutant
+that crashed in a stub for another reason would have passed. Every check in the harness prints its text before the
+child exits (`ASSERT <expression>`; the checks in `main` carry a tag, for example `refused-all-parts` or `round1-rc`).
+The test holds, per mutant, the check that must fire first (`KILLED_BY`): for example `drop-first-part-only` must
+fail `refused-all-parts`, `room-ignores-wait` must fail `round1-rc`, and `inode-group-read-again` the R1 line. The
+four content mutants must pass every check and differ only in their PREPARE lists. The four ancestor guards now
+carry four versions (`0x70b` to `0x70e`); the table was regenerated on `f6dff3c19` the same way.
+
 **Run time (piece 2c).** The test now builds one program for all 16 variants (the source and 15 mutants): each
 variant's `host_rename_room`, `host_rename_txn_prepare` and handler are renamed by macro, and `main` forks one child per
 variant. A failed assert ends a child through a SIGABRT handler with exit status 134 and no core dump; dumping a core

@@ -106,6 +106,11 @@ HEAD = r'''
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+/* a failed check prints its expression ("ASSERT <expr>") and ends the child, so a mutant's kill names the check */
+#undef assert
+static void check_fail(const char *what){printf("ASSERT %s\n",what);fflush(stdout);_exit(134);}
+#define assert(c) ((c)?(void)0:check_fail(#c))
+#define CHECK(tag,c) ((c)?(void)0:check_fail(tag ": " #c))
 struct efs_raft {int role;unsigned voters;};
 struct efs_raft_disk {unsigned depth;};
 struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_kv *kv;struct efs_raft r[3];};
@@ -288,16 +293,16 @@ static int suite(void){
   run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
   printf("TRACE %d %s %s\n",VARIANT,cs[i].label,trace);
   if(trace_only)continue; /* generating the expected table from a serial source */
-  assert(final_rc==EFS_OK && commits==1 && !drops && p==cs[i].preps && still_local_calls==1);
+  CHECK("ok",final_rc==EFS_OK && commits==1 && !drops);CHECK("count",p==cs[i].preps);CHECK("still-local",still_local_calls==1);
   if(cs[i].over && !blocking)assert(last_seq>=cs[i].over && alone>=1); /* the oversize command went out alone, in order */
   if(blocking){printf("P1 FAIL %s: %u PREPAREs proposed and waited one at a time\n",cs[i].label,blocking);bad=1;}
   if(batch_waits!=1){printf("P1 FAIL %s: %u batch waits for %u PREPAREs, want 1\n",cs[i].label,batch_waits,p);bad=1;}
   if(reads[0]>1 || reads[2]>1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want at most 1 each\n",cs[i].label,reads[0],reads[2]);bad=1;}
   /* P3: a refused PREPARE, then a proposal that fails in a flush */
   reset();setup(cs[i].psh,cs[i].layout,cs[i].used);verdict=EFS_ERR_BUSY;run("refused");
-  assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==np_all);
+  CHECK("refused-rc",final_rc==EFS_ERR_BUSY);CHECK("refused-no-decide",!commits);CHECK("refused-dropped",drops==1);CHECK("refused-all-parts",drop_parts_n==np_all);
   reset();setup(cs[i].psh,cs[i].layout,cs[i].used);fail_propose_at=2;run("flush-fails");
-  assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==np_all);
+  CHECK("flush-rc",final_rc!=EFS_OK);CHECK("flush-no-decide",!commits);CHECK("flush-dropped",drops==1);CHECK("flush-all-parts",drop_parts_n==np_all);
  }
  if(bad)return 1;
  puts("link: PREPAREs batched, one wait, one quorum read per group, refusal drops every part PASS");
@@ -359,6 +364,12 @@ def traces(out, k=0):
     return {x[2]: tuple(x[3:]) for x in (l.split(' ') for l in out.splitlines()) if x[0] == 'TRACE' and x[1] == str(k)}
 
 
+def segment(out, k):
+    """what variant k's child printed (the children run one at a time; each is followed by its status line)"""
+    parts = re.split(r'\n\nVARIANT \d+ -?\d+\n', '\n' + out)
+    return parts[k]
+
+
 def verdicts(out):
     """variant -> the exit status of its child (a negative number: the signal)"""
     return {int(x[1]): int(x[2]) for x in (l.split(' ') for l in out.splitlines()) if x[0] == 'VARIANT'}
@@ -371,7 +382,11 @@ def mutants(s):
     yield from ()
 
 
-WANT = []
+# each mutant and the check that must kill it: a failed check's text (ASSERT lines, "P1/R1 FAIL" lines), or
+# DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED); they come with the fix
+DIFFERS = 'PREPAREs differ'
+KILLED_BY = []
+WANT = [n for n, _ in KILLED_BY]
 
 
 def main():
@@ -391,11 +406,16 @@ def main():
         for lab, want in EXPECTED.items():
             assert got.get(lab) == want, ('PREPAREs differ from the serial source', lab, got.get(lab), want)
         assert set(got) == set(EXPECTED), sorted(got)
-        for k, (name, _) in enumerate(ms, 1):
-            how = 'rc=%d' % rc[k] if rc[k] else ''
-            if not how and traces(r.stdout, k) != EXPECTED:
-                how = 'PREPAREs differ'
-            assert how, ('mutant survived', name)
+        for k, (name, want) in enumerate(KILLED_BY, 1):
+            seg = segment(r.stdout, k)
+            if want == DIFFERS:
+                ok = rc[k] == 0 and traces(r.stdout, k) != EXPECTED
+                how = DIFFERS
+            else:
+                fired = [l for l in seg.splitlines() if l.startswith('ASSERT ') or ' FAIL ' in l]
+                ok = rc[k] != 0 and bool(fired) and fired[0].startswith(want)
+                how = 'rc=%d, %s' % (rc[k], fired[0] if fired else 'no check named')
+            assert ok, ('mutant not killed by its check', name, want, rc[k], seg[-1500:])
             print('mutant %s killed (%s)' % (name, how))
     print('txn prepare batch link: PASS')
 
