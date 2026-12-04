@@ -144,12 +144,49 @@ four), so the two-pass path waited for one barrier either way and the medians (1
   `k110_barrier_history`, which also runs the real syncers, ran under tsan and asan.
 - No gate run; the coordinator's.
 
+## Piece 2: `retire_some` batching dropped (K count)
+
+The design (`retire_some` in `src/server/reclaim.c`: per retired segment, one `state_write` and one directory sync
+under `rj.mu`) proposed one state write per batch of segments. A batch only helps if one call retires more than one
+segment (K > 1). Rule set by the coordinator: if K > 1 in fewer than 1 of 20 retiring calls, piece 2 is dropped.
+**Verdict: dropped. K > 1 in 0 of 189 retiring calls. No code.**
+
+Method:
+- An evidence patch, [`scripts/evidence/commitroots/retire_k_patch.py`](../../../scripts/evidence/commitroots/retire_k_patch.py),
+  applied only to a copy of the branch tree on xorinox and never committed into `src/`. It adds one telemetry line
+  per `retire_some` call that ran the root sync or retired a segment: K, and the time `rj.mu` was held in that call.
+  The held time excludes the sync but includes re-acquiring the lock after it, so it is slightly high.
+- The load, [`scripts/evidence/commitroots/retire_k.py`](../../../scripts/evidence/commitroots/retire_k.py)
+  `30000 150 16`, built with `make tests/faults/efsd efs-fuse efs-mgmt`:
+  - three loopback members, one root each, on `/home` (XFS);
+  - 16 threads create 30000 files of 4 KiB through one FUSE mount, in 125.5 s;
+  - `shutil.rmtree` removes them, in 115.1 s;
+  - the run waits until every member's `reclaim_retired` equals `reclaim_accepted` and its journal is empty. That
+    took 5 s after the delete.
+
+Results:
+- **Records:** every member accepted and retired 40101 records, about 2.4 segments' worth of 16384.
+- **Distribution:** all three members together logged 252 lines. 63 calls synced and retired nothing (K = 0). 189
+  calls retired 1 segment (K = 1). No call retired 2 or more. Another 14128 calls (4731, 4693 and 4704 per member)
+  had nothing to sync.
+- **`rj.mu` held per K = 1 call:** median 20.8, 21.3 and 21.3 ms per member, maximum 31.4 ms. For K = 0: median 5.2
+  to 6.1 ms.
+- **Segment size:** 55 to 71 segments retired per member, about 600 records each, so no segment filled to 16384. The
+  current segment is sealed by the 1 s idle rule whenever the leader's GC passes leave a gap, and it retires on its
+  own.
+- **Trials before the run:** 5000 files on 1 thread: 57 retiring calls, all K = 1. 4000 files on 8 threads: 36
+  retiring calls, all K = 1.
+
+Limits: one host and one load shape (create, then delete everything). A load that keeps the journal busy without a
+1 s gap, while deleters lag a whole segment behind, could still give K > 1; none was seen. Raw output:
+`k-trial-5000.txt`, `k-trial-4000x8.txt`, `k-run-30000.txt`, `k-build.log` in the raw-log directory below.
+
 ## Raw logs
 
 Outside Git, on xorinox: `$HOME/efs-artifacts/commitroots-20261204/` (build and test logs of both trees,
 `measure-run1.txt`, `measure-run2-64k.txt`, `measure.txt` (4 MiB), `mutants.txt` and the control logs, sanitizer runs; the review round's `r1b-results.txt`, `r1b-mut-<source>.log`,
-`r1b-plain.log`, `r1b-eight-*.log`, `r1b-san-*.log`), `SHA256SUMS` (111 files) sha256
-`0b621e3bdd20d6cf04c6255f6c2ddafd63c92d72716e9f78d37fd7061db98d32`.
+`r1b-plain.log`, `r1b-eight-*.log`, `r1b-san-*.log`; the piece 2 K count `k-*.txt`, `k-build.log`), `SHA256SUMS`
+(115 files) sha256 `e1bb3bad46780a4856aa22a4b93e9ba484de241ea0dbf9c2d5e45cc9ecbf44b0`.
 
 ## Scripts
 
