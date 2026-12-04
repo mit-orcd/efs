@@ -30,7 +30,6 @@ NOT_WIRED = {
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
     'tests/test_k211_turn_content.py': 'K211 piece 2 mounted content check (writer turns taken, both writers\' bytes intact; three members, 30 s): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_k211_pack_apply_race.py': 'K211 mounted case (a unit\'s RESOLVE applies while its resend is packed; three members): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
-    'tests/test_flush_foreign_put_fail.py': 'clientflush piece 4 red test: fsync()/close() returns 0 while the REPORT does not carry a chunk written before the call, after another flusher\'s PUT of it failed and orders with the window closed before the re-dirty (a b c g j n o s x fail on devel every run, q t u in some; all pass under scripts/evidence/clientflush/flush_rule_sketch.py, the step-1 rule); wired with the fix, see docs/status/2026-12/clientflush-close-rule-20261204.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path

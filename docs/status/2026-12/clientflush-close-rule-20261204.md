@@ -11,7 +11,7 @@ The rows:
 - K249: `fsync()` or `close()` returns 0 while a chunk written before the call is not stored, after another flusher's upload of it failed.
 - K171: `close()` beside a writer that never stops returns `EIO`.
 
-No fix is built. No change under `src/`.
+No fix is built. No change under `src/`. (Piece 5b, Dec 4, builds step 1 on branch `claude/client-flush-p5b`: section 18.)
 
 **Verdict.**
 - **K249: YES, for K249 as registered** (another flusher's failed upload). Not covered: a failed replay (section 5, D3).
@@ -214,8 +214,8 @@ Kinds:
 - **A failure of a chunk first written after the call began** starts no round (p, q, y); round 1's wait still sees its windows, as devel's does. Of a chunk stored since the call began: one look at its landing (w).
 - **The node-move arm** (section 15):
   - step 1's count at the slot exit (`put_win_failed` before 9398) covers this arm too, so N goes on the flush's list;
-  - the next round then finds N clean and out of any window, and the call returns 0, as on devel;
-  - so step 1 neither fixes nor hides it, by reading: no case runs step 1's flush over the node move. Its fix is separate.
+  - corrected (piece 5b): with the K250 fix (piece 5a) the failed upload marks the moved entry unsent again, so the next round finds N dirty and sends it; the call returns 0 only once N is stored, else its send's error or BUSY at the bound. Before 5a, the next round found N clean and out of any window and returned 0, as devel does;
+  - step 1 does not fix the arm (5a does), and with 5a it does not hide it.
 
 **The bound, as it is** (B.c, B.d):
 - **In a scope** (close, fsync, every FUSE caller): before each further round, `efs_wait_over(&loop)`.
@@ -656,8 +656,8 @@ No register row names this order (K217 and K102 name this code, not this order).
 
 **Step 1 must not hide it.**
 - Step 1's count at the slot exit (`put_win_failed` before 9398) covers this arm too, so N goes on the flush's list.
-- The next round then finds N clean and out of any window, and the call returns 0, as on devel. The count rising here starts a round that finds nothing unsent.
-- So step 1 neither fixes nor hides it, by reading: no case runs step 1's flush over the node move. Its fix is separate.
+- Corrected (piece 5b): with the K250 fix (piece 5a, `claude/client-flush-p5a`) the failed upload marks the moved entry unsent again, so the round the count starts finds N dirty and sends it. Without 5a it found N clean and out of any window and returned 0, as devel does.
+- So step 1 does not fix the arm, and with 5a it does not hide it: 5a is its fix.
 
 **The other open arms** (C):
 - **Full image, `back` dirty with a body (9461): reachable, safe.** The take keeps the body (9311–9316: a copy is made, `e->data` stays), and a `write()` during the upload patches that body and sets dirty. When `dcache_chain_has` holds, `back` is that entry, so its body holds the failed image's bytes plus later ones, and it is dirty. A later flush sends them. Corrects the earlier "after a full steal the entry has no body".
@@ -741,9 +741,41 @@ The sketch's functions are named, not numbered: they live in `scripts/evidence/c
 - A grow (`realloc`) that fails sets `r->nomem` and leaves the arrays as they were, and both pops and the capture return NOMEM (case r).
 - A failure exit calls `put_win_failed` before it closes its window (section 3), with the chunk re-dirtied or the shard mutex held until it is.
 
+## 18. Piece 5b: the fix (K249)
+
+**Branch** `claude/client-flush-p5b`, from piece 5a (`a3fde9209`). Commits: `d251d1d61` (cases A, B), `031e58548` (the fix), `c0e0c2b3c` (exits, the set, cases C, D, E, mutants), then wiring and this section.
+
+**What is built** (step 1 as ruled, section 2):
+- `put_window.c`/`put_window.h`: the flush record (`struct put_win_flush`, on the caller's stack, linked under `put_win_mu`): the entry set as an open-addressing table (O(1) membership, load at most one half), the failed chunks (each queued at most once), NOMEM failing closed; `put_win_failed`; `put_win_wait_ci_open` (the windows of one chunk open at the look).
+- `write.c`: `put_win_failed` at every failure exit of section 3's table, before the window closes: the take's base alloc, base fetch and fault hold (`dcache_steal_dirty_budgeted`), the keep exit (`dcache_flush_keep`), the slot flush's base alloc, base refetch and PUT exit (`dcache_flush_slot_inner_budgeted`, before `put_win_close`, not for a retired PUT). devel's body becomes `dcache_flush_ino_devel` (round 1, unchanged); `efs_dcache_flush_ino` adds the capture (`dcache_flush_capture`: windows, each shard's dirty list under its mutex, windows) and the further rounds (`dcache_flush_ci`). Log `dcache-flush-fail ino= stage=put-retry ci= rc=` when a further round's bound passes.
+
+**The review's differences, fixed:**
+- **(a)** A stored chunk behind a rewriter's overlapping windows: the sketch's wait for a chunk it did not take was renewed by every later window, so it ran to the bound (BUSY) with the chunk stored. The wait now covers only the windows open at its look (`put_win_wait_ci_open`), and the chunk is looked at again after it (requeued when the wait returned 1). Case A.
+- **(b)** The wait for a stored chunk's mark was cut by the further rounds' time (8 s after round 1): with that time spent, a stored chunk taken again by another flusher returned BUSY. The mark wait is now `put_win_wait_ci_open(ino, ci, 8000u)`, devel's own window wait's 8 s; the RPC deadline and a scope's B still cut it. **This is a changed bound, for the lead to rule:** without a scope, the call can now last up to 8 s past the further rounds' time for each stored chunk whose window is open at the look (one look per chunk: the stored chunk leaves the set). Case B.
+
+**A stored chunk returns no error.** After a failed own send, and after a wait that ended in an error, the stored test runs again; a chunk stored meanwhile (a snapshot since the call began) gives no error and leaves the set at the next pop. Case C.
+
+**Cases** (`tests/test_flush_foreign_put_fail.py`, default set now 27; must be 0 with 4/4 carried):
+
+| case | order | sketch `2d25a92ca` | devel `3bebe3641` | 5b |
+|---|---|---|---|---|
+| A | (a): X stored behind a rewriter's overlapping windows, deadline 300 ms | BUSY 15/15 per build | false 0 | 0 |
+| B | (b): no scope, rounds' time spent, a stored X taken again, lands 20 ms later | BUSY 15/15 per build | 0 | 0 |
+| C | stored by another flusher between the stored test and the take; own send fails | not run | false 0 | 0 |
+| D | in a further round's wait the other image is overtaken (no record) and a third PUT lands 20 ms later | not run | false 0 | 0 |
+| E | stored, then rewritten and failed nonstop by a taker (2 ms windows), deadline 300 ms | not run | 0 | 0, in time |
+
+E pins that a stored chunk leaves the set: otherwise the later bytes' failures would keep the call to its bound.
+
+**The capture and every exit, compiled** (`tests/test_put_window_callers.py exits`, real `write.c` slices and `put_window.c`, built with `-DEFS_FAULTS=1` for the fault-hold exit): for each of the seven exits, `put_win_failed` is called once, before the close, with the window open and the chunk dirty or the shard mutex held; a record that captured the chunk with the real `dcache_flush_capture` pops it once; one still capturing takes it into its set; another inode's record gets nothing. A retired and a stored PUT call nothing. The set: 100,000 keys (fmix32, about 17% share a first probe slot) through growths, done, dedupe, and NOMEM at a growth.
+
+**Mutants** (`python3 scripts/evidence/clientflush/flush_rounds_mutants.py`): 20 of 20 killed on the Mac, plain: each exit's `put_win_failed` removed (7), the slot PUT exit's call after the close, the set's capture, dedupe, done, probe and NOMEM, no round 1, no stored test first, none before an error, no look again after a wait, the wait renewed by later windows, the mark wait cut by the rounds' time, a stored chunk left in the set. One equivalent mutant is named in the script's header.
+
+**Measured on the Mac** (clang, plain, tsan, asan): the default set passes, `tsan_warnings=0`; `test_put_window_callers.py` all ten scenarios pass in each build; the neighbouring harnesses pass. nuc runs, the timings (few chunks and 65,536 unsent chunks, eight copies at once) and the mounted case are owed (section 14b; the hook's aim is with the lead).
+
 ## Limits and what is owed
-- Step 1 is shown on the real flush code with stubbed landings, takes, uploads and capture (one shard), not on a mounted client. The mounted case is piece 5 (section 14b).
-- Of the failure exits only `dcache_flush_keep` runs as real code in the K249 harness. The slot flush's exit is a stub (j). The take exits and the slot flush's early exits are argued by their lines (section 3).
+- Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
+- Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.
 - The scoped bound is pinned with B built as 200 ms (o, s), not the product's 30 s.
 - The harness and sketch were compiled with Python 3.12 (nuc) and the Mac's Python; no Python 3.9 was at hand, so the gate hosts' 3.9 is not checked.
 - p, q and u are series cases (p: BUSY on devel in 3/200): intermittent on devel, so none is a red-before. q's BUSY is K171 in shape 3 on both trees (candidate C, section 10).
