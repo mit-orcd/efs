@@ -367,8 +367,9 @@ Historical October 22 legend (retained):
 | K241 | fsync() waits for the sum of a storage node's root syncs, not for the slowest one | server, speed: `fsync()` and `fdatasync()` latency on a storage node with more than one storage root (no stored data at risk) | VERIFY | no | [K241](k/K241.md) |
 | K242 | unlink() that runs as a transaction waits for each of its 4 to 5 PREPARE entries in turn | server, speed: `unlink()` latency when the removal runs as a transaction, for example a file with a second link (no stored data at risk) | VERIFY | no | [K242](k/K242.md) |
 | K243 | rename() waits for each of its 6 to 54 PREPARE entries in turn | server, speed: `rename()` latency; every rename runs as a transaction of 6 or more PREPARE entries (no stored data at risk) | VERIFY | no | [K243](k/K243.md) |
+| K244 | rename() of one name gets slower with every rename since the member started: about 5 ms more after 3,800 calls | server, speed: `rename()` latency under repeated renames of one name (no errno, no wrong result) | OPEN | no | [K244](k/K244.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 119 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (243 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 119 VERIFY / 6 CLOSED / 6 DECIDED / 13 OPEN (244 rows).
 <!-- K-REGISTER:END -->
 
 
