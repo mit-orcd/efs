@@ -33,9 +33,9 @@ The fix finds the entry by (ino, ci) and tells three states apart by this flush'
                   snapshot reference is taken; the inode is removed, so its own PUT gets the gone answer)
   recreated_snap_landed  as recreated_snap, the PUT lands: the older image is not installed over it (snap_seq)
   truncated       N's own drop-if-clean (a truncate below N) while the PUT ran: refused, N has a snapshot
-                  (dcache_drop_locked); the failed PUT marks N unsent again. This pins devel's result (the same
-                  without a move); whether a later flush and REPORT then bring bytes back above the new size is not
-                  traced
+                  (dcache_drop_locked); the failed PUT marks N unsent again. Pins devel's result (the same without a
+                  move), not a statement that it is right; the effect on the size after the truncate is not traced
+                  (K249's owed text: the server's epoch refusal, the STALE replay, the published size)
   control         no drop: N dirty again
 Every case marked unsent also checks the accounting: on the dirty list, its bytes counted, its body pinned.
 
@@ -204,7 +204,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *body, uint3
         pthread_mutex_unlock(&mu);
     }
     if (!strcmp(kase, "truncated"))
-        dcache_drop_locked(1, 0, 1); /* N's own drop-if-clean: refused while its snapshot is out */
+        dcache_drop_locked(1, 0, 1); /* N's own drop-if-clean: refused while its snapshot is out; pins devel's result */
     return strstr(kase, "landed") ? EFS_OK : put_rc;
 }
 ''' + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
