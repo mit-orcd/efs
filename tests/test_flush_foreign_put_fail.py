@@ -67,8 +67,35 @@ import sanitize_env  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-CASES = sys.argv[1:] or ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n', 'o']
-assert all(c in 'abcdefghijkmno' and len(c) == 1 for c in CASES), __doc__
+CASES = sys.argv[1:] or list('abcdefghijkmnopqrstuvwxy')
+assert all(c in 'abcdefghijkmnopqrstuvwxy' and len(c) == 1 for c in CASES), __doc__
+STEP1 = 'struct put_win_flush {' in write
+
+
+def step1_decls():
+    """The step-1 sketch's record and prototypes (a fix puts them in put_window.h)."""
+    if not STEP1:
+        return ''
+    protos = re.findall(r'^(?:void|int) put_win_\w+\([^;{]*\);$', write, re.M)
+    return block('struct put_win_flush {') + '\n' + '\n'.join(protos) + '\nextern int put_win_test_nomem;\n'
+
+
+# The sketch's capture walks each shard's dirty list under that shard's mutex (write.c 9547-9573's walk); the model
+# has one shard, mu.
+CAPTURE = r'''
+static int dcache_flush_capture(efs_ino_t ino, struct put_win_flush *r)
+{
+    put_win_flush_add_windows(r);
+    if (on_capture) on_capture();
+    pthread_mutex_lock(&mu);
+    for (uint32_t ci = 0; ci < NCH; ci++)
+        if (g_ent[ci].ino == ino && g_ent[ci].dirty && g_ent[ci].data)
+            put_win_flush_add(r, ci);
+    pthread_mutex_unlock(&mu);
+    put_win_flush_add_windows(r);
+    return put_win_flush_captured(r);
+}
+'''
 
 
 def function(name, static=True):
@@ -201,6 +228,7 @@ __attribute__((unused)) static uint64_t dcache_landed_seq(efs_ino_t ino, uint32_
     pthread_mutex_unlock(&mu);
     return q;
 }
+__attribute__((unused)) static uint64_t dcache_seq_now(void) { return ld(&g_seq); } /* write.c dcache_seq_now */
 static int dcache_snapshot_committed_after(efs_ino_t ino, uint32_t ci, uint64_t seq) { (void)ino; (void)ci; (void)seq; return 0; }
 static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc) { (void)ino; (void)ci; (void)rc; return 0; }
 static void report_idle_ask(efs_ino_t ino) { (void)ino; }
@@ -211,13 +239,17 @@ static void (*on_put)(void);          /* before the flush's PUT batch runs */
 static void (*on_wait)(int n);        /* before the flush's n-th PUT-window wait looks */
 static void (*on_steal)(void);        /* before the flush's first steal after a wait returned */
 static void (*on_first_take)(void);   /* before the flush's first steal of all */
-static void (*on_steal_x)(void);      /* before each steal of X by the flush (n, o) */
-static int lists, last_wait, waits, waits_done, steal_fired;
+static void (*on_steal_x)(void);      /* before each steal of snatch_ci by the flush (n, o, w) */
+static uint32_t snatch_ci = X;        /* the chunk the background flusher takes (X; W0 in w) */
+static void (*on_capture)(void);      /* step 1: between the capture's first window list and its shard walk (v) */
+static void (*on_waited)(int n);      /* after the flush's n-th PUT-window wait returned (w) */
+static int lists, last_wait, waits, waits_done, steal_fired, x_takes;
+static uint64_t bg_fails; /* atomic: failed background PUTs (u, p) */
 static uint64_t waits_done_pub; /* atomic copy of waits_done for the background thread */
 static pthread_t flush_thread;
 static int dcache_dirty_cis_of(efs_ino_t ino, uint32_t **out)
 {
-    ++lists;
+    if (pthread_equal(pthread_self(), flush_thread)) ++lists;
     uint32_t *cis = malloc(NCH * sizeof(*cis)), n = 0;
     assert(cis);
     pthread_mutex_lock(&mu);
@@ -239,7 +271,9 @@ static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32
         steal_fired = 1;
         on_steal();
     }
-    if (on_steal_x && ci == X && pthread_equal(pthread_self(), flush_thread))
+    if (ci == X && pthread_equal(pthread_self(), flush_thread))
+        x_takes++;
+    if (on_steal_x && ci == snatch_ci && pthread_equal(pthread_self(), flush_thread))
         on_steal_x();
     if (on_first_take && pthread_equal(pthread_self(), flush_thread)) {
         void (*f)(void) = on_first_take;
@@ -264,7 +298,7 @@ static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy, uint32
 /* The flush's own PUTs land. */
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 {
-    if (on_put) on_put();
+    if (on_put && pthread_equal(pthread_self(), flush_thread)) on_put();
     for (uint32_t i = 0; i < batch; i++) {
         jobs[i].rc = EFS_OK;
         (void)record_landing(jobs[i].ci, jobs[i].flush_seq, 0);
@@ -274,14 +308,15 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 #ifdef SKETCH_WAIT_CLOSE
 uint64_t put_win_close_count(void);
 #endif
-#ifdef STEP1_FAILCOUNT
-void put_win_failed(efs_ino_t ino);
-int put_win_flush_begin(efs_ino_t ino);
-int put_win_flush_failed_since(efs_ino_t ino);
-void put_win_flush_end(efs_ino_t ino);
-#endif
+''' + step1_decls() + r'''
 #define put_win_wait(i, m) hook_wait(i, m)
 static int hook_wait(efs_ino_t ino, unsigned max_ms);
+#define put_win_wait_ci(i, c, m) hook_wait_ci(i, c, m)
+__attribute__((unused)) static int hook_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
+#ifdef STEP1_FAILCOUNT
+#define put_win_flush_wait(r, m) hook_wait_set(r, m)
+static int hook_wait_set(struct put_win_flush *r, unsigned max_ms);
+#endif
 #define put_win_wait_close(i, g, m) hook_wait_close(i, g, m) /* a sketch's wait, when its source has one */
 __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms);
 ''' + function('dcache_flush_keep') + block('struct flush_pipe {') + '\n' + \
@@ -289,20 +324,59 @@ __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen,
     function('flush_pipe_add') + function('dcache_flush_ino_pass') + \
     (function('dcache_flush_needed_pass') if 'dcache_flush_needed_pass(' in write else '') + \
     (function('dcache_flush_ino_seq') if 'dcache_flush_ino_seq(' in write else '') + \
+    (CAPTURE + function('dcache_flush_ci') if STEP1 else '') + \
     function('efs_dcache_flush_ino', static=False) + r'''
 #undef put_win_wait
 #undef put_win_wait_close
+#undef put_win_wait_ci
+#undef put_win_flush_wait
 static int hook_wait(efs_ino_t ino, unsigned max_ms)
 {
-    if (on_wait) on_wait(++waits);
+    if (!pthread_equal(pthread_self(), flush_thread))
+        return put_win_wait(ino, max_ms); /* a second flush (t) */
+    ++waits;
+    if (on_wait) on_wait(waits);
     last_wait = put_win_wait(ino, max_ms);
     waits_done++;
     st(&waits_done_pub, (uint64_t)waits_done);
+    if (on_waited) on_waited(waits_done);
     return last_wait;
 }
 #ifdef SKETCH_WAIT_CLOSE
 int put_win_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms);
 #endif
+#ifdef STEP1_FAILCOUNT
+/* The step-1 sketch's first-round wait (the set's windows): the same hooks as the window wait. */
+static int hook_wait_set(struct put_win_flush *r, unsigned max_ms)
+{
+    if (!pthread_equal(pthread_self(), flush_thread))
+        return put_win_flush_wait(r, max_ms);
+    ++waits;
+    if (on_wait) on_wait(waits);
+    last_wait = put_win_flush_wait(r, max_ms);
+    waits_done++;
+    st(&waits_done_pub, (uint64_t)waits_done);
+    if (on_waited) on_waited(waits_done);
+    return last_wait;
+}
+#endif
+/* The step-1 sketch's wait for one chunk's windows: the same hook as the window wait. */
+__attribute__((unused)) static int hook_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms)
+{
+#ifdef STEP1_FAILCOUNT
+    if (!pthread_equal(pthread_self(), flush_thread))
+        return put_win_wait_ci(ino, ci, max_ms);
+    ++waits;
+    if (on_wait) on_wait(waits);
+    last_wait = put_win_wait_ci(ino, ci, max_ms);
+    waits_done++;
+    st(&waits_done_pub, (uint64_t)waits_done);
+    return last_wait;
+#else
+    (void)ino; (void)ci; (void)max_ms;
+    abort();
+#endif
+}
 __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms)
 {
     if (on_wait) on_wait(++waits);
@@ -318,7 +392,7 @@ __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen,
 }
 
 /* The background flusher (the reclaim thread). Commands, atomic: */
-enum { B_IDLE, B_STEAL, B_FAIL, B_LAND, B_FAIL_LATE, B_CHURN, B_QUIT, B_LAND_HOLD, B_PUBLISH, B_FAIL_CLOSE_FIRST, B_STREAM, B_OVERTAKE, B_LAND_LATE };
+enum { B_IDLE, B_STEAL, B_FAIL, B_LAND, B_FAIL_LATE, B_CHURN, B_QUIT, B_LAND_HOLD, B_PUBLISH, B_FAIL_CLOSE_FIRST, B_STREAM, B_OVERTAKE, B_LAND_LATE, B_TAKER };
 static uint64_t churning, stop_churn; /* atomic (case e) */
 /* Case e: rewrite Y and PUT each image; the next window opens before the last closes. */
 static void churn(void)
@@ -363,11 +437,43 @@ static void hold_after_record(void)
     for (uint64_t t = now_ms(); !ld(&flush_returned) && now_ms() - t < 50;) sched_yield();
 }
 /* The step-1 sketch counts a failed PUT that leaves its chunk to retry; devel counts nothing. */
-static void failure_note(void)
+static void failure_note(uint32_t ci)
 {
 #ifdef STEP1_FAILCOUNT
-    put_win_failed(INO);
+    put_win_failed(INO, ci);
+#else
+    (void)ci;
 #endif
+}
+#define Z 3 /* p, q: a chunk first written after the call began */
+static uint64_t failz; /* atomic: p, q: from the flush's first take on, each step also writes Z and fails its PUT */
+/* A take and a failed PUT through the real dcache_flush_complete (keep exit), by a flusher other than the flush; the
+ * PUT fails after hold_us. */
+static void take_and_fail_after(uint32_t ci, unsigned hold_us)
+{
+    uint8_t *c = NULL; uint32_t n = 0;
+    uint64_t bg, sq; uint32_t end, doff, dlen; int ho; struct efs_chunk_entry obs;
+    if (dcache_steal_dirty(INO, ci, &c, &n, &bg, &sq, &end, &doff, &dlen, &obs, &ho) != 1)
+        return;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    do clock_gettime(CLOCK_MONOTONIC, &t1);
+    while ((uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000u + (uint64_t)(t1.tv_nsec - t0.tv_nsec) / 1000u < hold_us);
+    struct chunk_put_job j;
+    memset(&j, 0, sizeof(j));
+    j.ino = INO; j.ci = ci; j.flush_seq = sq; j.rc = EFS_ERR_BUSY;
+    (void)dcache_flush_complete(&j, &c, n);
+    __atomic_add_fetch(&bg_fails, 1, __ATOMIC_RELAXED);
+}
+/* Case u: a taker that fails fast, in a loop, taking X again at once: the flush finds X in its window at almost every
+ * take. Its PUT fails 20 us after the take (the allocation exits under buffer pressure, write.c 8927, 9326, fail with
+ * no PUT at all: re-mark, unlock, close, all under the shard mutex; this taker's window is open across a fail). */
+static void taker(void)
+{
+    while (!ld(&stop_churn)) {
+        take_and_fail_after(X, 20);
+        st(&churning, 1);
+    }
 }
 /* Case m: a writer that streams with gaps, as shape 3: write, take, PUT, land, close, then 1 ms with no window. */
 static void stream(void)
@@ -388,7 +494,14 @@ static void stream(void)
             (void)dcache_flush_complete(&j, &c, n);
         }
         st(&churning, 1);
-        for (uint64_t t = now_ms(); now_ms() - t < 1;) sched_yield();
+        for (uint64_t t = now_ms(); now_ms() - t < 1;) { /* the writer's gap */
+            uint32_t f = ld(&failz) ? Z : NCH; /* p, q: a taker that fails fast, as u */
+            if (f == NCH) { sched_yield(); continue; }
+            pthread_mutex_lock(&mu);
+            g_ent[f].data[0]++; g_ent[f].ver++; g_ent[f].dirty = 1;
+            pthread_mutex_unlock(&mu);
+            take_and_fail_after(f, 20);
+        }
     }
 }
 static void *background(void *arg)
@@ -408,6 +521,8 @@ static void *background(void *arg)
             churn();
         } else if (op == B_STREAM) {
             stream();
+        } else if (op == B_TAKER) {
+            taker();
         } else if (op == B_LAND_HOLD) {           /* case h */
             job.rc = EFS_OK;
             on_record = hold_after_record;
@@ -437,10 +552,10 @@ static void *background(void *arg)
             g_ent[X].committed_ver = g_ent[X].ver;
             g_ent[X].dirty = 0;
             pthread_mutex_unlock(&mu);
-        } else if (op == B_FAIL_CLOSE_FIRST) {    /* case j: dcache_flush_slot_inner_budgeted, write.c 9388-9470 */
+        } else if (op == B_FAIL_CLOSE_FIRST) {    /* case j: the slot flush, dcache_flush_slot_inner_budgeted, write.c 9388-9470 */
             pthread_mutex_lock(&mu);              /* io + mu held from 9388 to past the re-dirty */
             __atomic_sub_fetch(&inflight[X], 1, __ATOMIC_ACQ_REL);
-            failure_note();                       /* step 1: counted before the close, with mu held to the re-dirty */
+            failure_note(X);                      /* step 1: counted before the close, with mu held to the re-dirty */
             put_win_close(INO, X);                /* 9398: the window closes first */
             for (uint64_t t = now_ms(); !ld(&waits_done_pub) && now_ms() - t < 50;) sched_yield();
             g_ent[X].dirty = 1;                   /* 9466-9470: then the failed PUT re-dirties */
@@ -449,9 +564,15 @@ static void *background(void *arg)
             copy = NULL;
         } else if (op == B_STEAL) {
             uint64_t bg, sq; uint32_t end, doff, dlen; int ho; struct efs_chunk_entry obs;
-            assert(dcache_steal_dirty(INO, X, &copy, &len, &bg, &sq, &end, &doff, &dlen, &obs, &ho) == 1);
+            uint32_t ci = snatch_ci;               /* X; W0 in w, written again first */
+            if (ci != X) {
+                pthread_mutex_lock(&mu);
+                g_ent[ci].data[0]++; g_ent[ci].ver++; g_ent[ci].dirty = 1;
+                pthread_mutex_unlock(&mu);
+            }
+            assert(dcache_steal_dirty(INO, ci, &copy, &len, &bg, &sq, &end, &doff, &dlen, &obs, &ho) == 1);
             memset(&job, 0, sizeof(job));
-            job.ino = INO; job.ci = X; job.flush_seq = sq;
+            job.ino = INO; job.ci = ci; job.flush_seq = sq;
         } else if (op == B_FAIL || op == B_LAND || op == B_FAIL_LATE) {
             if (op == B_FAIL_LATE) { /* let the main thread block in the wait first */
                 spin_until(&waiting, 1);
@@ -490,6 +611,34 @@ static uint64_t snatch_until;
 static int snatched;
 static void snatch_x(void) { if (now_ms() < snatch_until) { bg_do(B_STEAL); snatched = 1; } }
 static void fail_snatched(int n) { (void)n; if (snatched) { snatched = 0; bg_do(B_FAIL); } }
+static void start_failz(void) { st(&failz, 1); }
+#define W0 0 /* w: a chunk written before the call, stored by the flush's first round */
+/* w: after the first round, W0 is written again and its PUT fails; then each time the flush goes to take W0, the
+ * background flusher takes it first and fails it before the flush's wait looks (as n). */
+static void w0_fail_then_snatch(int n)
+{
+    if (n != 1) return;
+    snatch_ci = W0;
+    bg_do(B_STEAL);
+    bg_do(B_FAIL);
+    snatch_until = now_ms() + 1500; snatched = 0; on_steal_x = snatch_x; on_wait = fail_snatched;
+}
+/* y: as w, on Z, first written after the call began (clean and landed at entry) */
+static void z_fail_then_snatch(int n)
+{
+    if (n != 1) return;
+    snatch_ci = Z;
+    bg_do(B_STEAL);
+    bg_do(B_FAIL);
+    snatch_until = now_ms() + 1500; snatched = 0; on_steal_x = snatch_x; on_wait = fail_snatched;
+}
+static void steal_now(void) { bg_do(B_STEAL); }
+/* x: after the first round, X is taken again and its PUT recorded but not yet marked (as h) */
+static void resteal_land_hold(int n) { if (n == 1) { bg_do(B_STEAL); bg_start(B_LAND_HOLD); spin_until(&recorded, 1); } }
+/* p, q: Z's PUTs fail while the flush waits in its first round */
+static void await_zfails(int n) { if (n == 1) for (uint64_t t = now_ms(); ld(&bg_fails) < 5 && now_ms() - t < 1000;) sched_yield(); }
+static uint64_t t2_done; static int t2_rc;
+static void *second_flush(void *arg) { (void)arg; t2_rc = efs_dcache_flush_ino(INO); st(&t2_done, 1); return NULL; }
 static void fail_close_first_at_first_wait(int n) { if (n == 1) { bg_start(B_FAIL_CLOSE_FIRST); for (uint64_t t = now_ms(); put_win_busy(INO) && now_ms() - t < 1000;) sched_yield(); } }
 
 static void reset(void)
@@ -504,7 +653,8 @@ static void reset(void)
         st(&landed[ci], 0); st(&inflight[ci], 0);
     }
     st(&g_seq, 0);
-    on_put = NULL; on_wait = NULL; on_steal = NULL; on_first_take = NULL; on_steal_x = NULL; lists = 0; fired = 0; last_wait = -99;
+    on_put = NULL; on_wait = NULL; on_steal = NULL; on_first_take = NULL; on_steal_x = NULL; on_capture = NULL; on_waited = NULL; lists = 0; fired = 0; last_wait = -99;
+    x_takes = 0; st(&bg_fails, 0); st(&failz, 0); snatch_ci = X; st(&t2_done, 0); t2_rc = -99;
     st(&recorded, 0); st(&flush_returned, 0); st(&waits_done_pub, 0);
     waits = waits_done = steal_fired = 0;
     st(&waiting, 0); st(&churning, 0); st(&stop_churn, 0); st(&g_deadline, 0);
@@ -514,27 +664,55 @@ static int run_case(char k)
 {
     for (int attempt = 0; attempt < 20; attempt++) {
         reset();
-        if (k == 'f' || k == 'g' || k == 'h' || k == 'j' || k == 'k' || k == 'n' || k == 'o') /* X the only chunk not landed */
+        if (k == 'f' || k == 'g' || k == 'h' || k == 'j' || k == 'k' || k == 'n' || k == 'o' || k == 's' || k == 'u' || k == 'v' || k == 'x') /* X the only chunk not landed */
             for (uint32_t ci = 0; ci < NCH; ci++)
                 if (ci != X) {
                     pthread_mutex_lock(&mu); g_ent[ci].dirty = 0; g_ent[ci].obj_ver = 1; pthread_mutex_unlock(&mu);
                     st(&landed[ci], 1);
                 }
+        if (k == 'p' || k == 'q' || k == 'y') { /* Z: clean and landed at the call's entry; written again only after it began */
+            pthread_mutex_lock(&mu); g_ent[Z].dirty = 0; g_ent[Z].obj_ver = 1; pthread_mutex_unlock(&mu);
+            st(&landed[Z], 1);
+        }
         for (uint32_t ci = 0; ci < NCH; ci++) entry_ver[ci] = 1;
-        if (k == 'e' || k == 'm') {
+        if (k == 'w' || k == 'y') {
+            on_waited = k == 'w' ? w0_fail_then_snatch : z_fail_then_snatch;
+            st(&g_deadline, now_ms() + 300);
+        } else if (k == 'e' || k == 'm' || k == 'p' || k == 'q') {
             bg_start(k == 'e' ? B_CHURN : B_STREAM);
             spin_until(&churning, 1);
-            st(&g_deadline, now_ms() + (k == 'e' ? 300 : 3000));
-        } else if (k != 'i' && k != 'n' && k != 'o')
+            if (k != 'q') st(&g_deadline, now_ms() + (k == 'e' ? 300 : 3000));
+            if (k == 'p' || k == 'q') { on_first_take = start_failz; on_wait = await_zfails; }
+        } else if (k == 'u') {
+            bg_start(B_TAKER);
+            spin_until(&churning, 1);
+            st(&g_deadline, now_ms() + 300);
+        } else if (k == 'v') {
+            on_capture = steal_now; on_wait = fail_at_first_wait; /* X taken while the flush captures */
+        } else if (k != 'i' && k != 'n' && k != 'o' && k != 'r')
             bg_do(B_STEAL);                               /* X: clean, in the background flusher's window */
         if (k == 'h') { bg_start(B_LAND_HOLD); spin_until(&recorded, 1); } /* X recorded, not yet marked */
+        if (k == 'x') { on_wait = fail_at_first_wait; on_waited = resteal_land_hold; }
         if (k == 'i') on_first_take = publish_now;
         if (k == 'j') on_wait = fail_close_first_at_first_wait;
         if (k == 'k') on_wait = overtake_then_land;
         if (k == 'n' || k == 'o') { snatch_until = now_ms() + 1500; snatched = 0; on_steal_x = snatch_x; on_wait = fail_snatched; }
         if (k == 'n') st(&g_deadline, now_ms() + 300);
         struct efs_wait_scope scope;
-        if (k == 'o') efs_wait_scope_enter(&scope, 0);
+        if (k == 'o' || k == 'q' || k == 's') efs_wait_scope_enter(&scope, 0);
+        if (k == 's') { /* the operation stalled 250 ms (> B) before the call, nothing advanced since (progress.c 507-510) */
+            struct efs_wait w0;
+            efs_wait_begin(&w0);
+            for (uint64_t t = now_ms(); now_ms() - t < 250;) sched_yield();
+            efs_wait_operation_stalled(&w0);
+            efs_wait_end(&w0, NULL);
+            on_wait = fail_at_first_wait;
+        }
+#ifdef STEP1_FAILCOUNT
+        if (k == 'r') put_win_test_nomem = 1; /* the record's first allocation fails */
+#endif
+        pthread_t t2;
+        if (k == 't') { on_wait = fail_at_first_wait; assert(!pthread_create(&t2, NULL, second_flush, NULL)); }
         uint64_t t_call = now_ms();
         if (k == 'a') on_wait = fail_at_first_wait;
         if (k == 'b') on_put = put_once_fail;
@@ -544,13 +722,15 @@ static int run_case(char k)
         if (k == 'g') on_wait = fail_at_first_wait;
         int rc = efs_dcache_flush_ino(INO);
         uint64_t call_ms = now_ms() - t_call;
-        if (k == 'o') efs_wait_scope_leave(&scope);
+        if (k == 'o' || k == 'q' || k == 's') efs_wait_scope_leave(&scope);
+        if (k == 't') assert(!pthread_join(t2, NULL));
         int carried_n = 0;
         for (uint32_t ci = 0; ci < NCH; ci++) carried_n += carried(ci); /* at the call's return */
         st(&flush_returned, 1);
         if (k == 'c') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
-        if (k == 'e' || k == 'm') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
-        if (k == 'h' || k == 'j' || k == 'k') bg_join();
+        if (k == 'e' || k == 'm' || k == 'p' || k == 'q' || k == 'u') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
+        if (k == 'w' || k == 'y') st(&g_deadline, 0);
+        if (k == 'h' || k == 'j' || k == 'k' || k == 'x') bg_join();
         on_steal_x = NULL;
         if (snatched) { snatched = 0; bg_do(B_FAIL); } /* clean up: X back to dirty, its window closed */
         if (k == 'n') st(&g_deadline, 0);
@@ -563,9 +743,20 @@ static int run_case(char k)
         if (!put_win_busy(INO) && put_win_wait(INO, 0) != 0) abort();
         /* e: no false 0 only. Its writer's PUTs are each overtaken by the next snapshot (write.c 6916), so none is
          * recorded while it runs and an error is honest; whether a mounted writer's PUTs are is not modelled. */
-        int honest = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' ? rc == EFS_OK && carried == NCH
-                                                                                         : rc != EFS_OK || carried == NCH;
-        if ((k == 'n' && call_ms > 1000) || (k == 'o' && call_ms > 700)) {
+        int must0 = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' || k == 'p' || k == 'q' || k == 'w' || k == 'y';
+        int honest = must0 ? rc == EFS_OK && carried == NCH : rc != EFS_OK || carried == NCH;
+        if (k == 't') honest = honest && (t2_rc != EFS_OK || carried == NCH);
+#ifdef STEP1_FAILCOUNT
+        if (k == 'r') honest = rc == EFS_ERR_NOMEM; /* fails closed: no silent return to devel's one round */
+#else
+        if (k == 'r') { printf("case r rc=%d n/a on devel (no allocation at the pin) PASS\n", rc); return 1; }
+#endif
+        if (k == 'n' || k == 'o' || k == 'u' || k == 'p' || k == 'q' || k == 's' || k == 'w' || k == 'y')
+            printf("case %c rounds: flush takes of X=%d window waits=%d background failures=%llu call_ms=%llu\n", k, x_takes, waits,
+                   (unsigned long long)ld(&bg_fails), (unsigned long long)call_ms);
+        if (k == 't') printf("case t second flush rc=%d\n", t2_rc);
+        if ((k == 'n' && call_ms > 1000) || (k == 'o' && call_ms > 700) || (k == 'u' && call_ms > 1000) ||
+            (k == 'q' && call_ms > 3000)) {
             printf("case %c rc=%d call_ms=%llu FAIL: the call ran past its bound\n", k, rc, (unsigned long long)call_ms);
             return 0;
         }
