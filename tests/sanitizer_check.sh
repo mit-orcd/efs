@@ -182,6 +182,7 @@ k171_append_identity|tests/test_k171_append_identity.py
 k191_owed_abandon|tests/test_k191_owed_abandon.py
 k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
+put_sync_commit_roots|tests/test_put_sync_commit_roots.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
@@ -336,6 +337,7 @@ k171_append_identity|tests/test_k171_append_identity.py
 k191_owed_abandon|tests/test_k191_owed_abandon.py
 k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
+put_sync_commit_roots|tests/test_put_sync_commit_roots.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 u1_refusal_error|tests/test_u1_refusal_error.py
