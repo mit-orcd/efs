@@ -7,10 +7,14 @@
 No fix is built; a fix waits for the coordinator's go. No change under `src/`.
 
 **Verdict.**
-- **Proposed: step 1 only, for K249.** It keeps today's sequence (pass 1, `put_win_wait`, pass 2 when the wait saw a window). It adds a process-wide count of failed uploads. When the count moved during the call, the flush runs the sequence again. With no failed upload it runs exactly devel's sequence, so shape 3 (the streaming writer whose `close()` returns 0 today) is unchanged.
+- **Item 4: YES, for K249 as registered** (another flusher's failed upload). The answer is conditional: a failed replay or a refused publication is not covered (section 2, "Not covered").
+- **Proposed: step 1 only, for K249.** This scope is my proposal: the question to the coordinator, whether to propose step 1 alone, is unanswered. It keeps today's sequence (pass 1, `put_win_wait`, pass 2 when the wait saw a window). It adds a process-wide count of failed uploads. When the count moved during the call, the flush runs the sequence again. With no failed upload it runs exactly devel's sequence, so shape 3 (the streaming writer whose `close()` returns 0 today) is unchanged.
 - **K171's rule is not proposed.** The first rule rested on two false premises (D1, D2). Section 5 lists the constraints that a second design must meet.
 - **Measured** (harness over the real flush code, and one mounted trace):
   - Harness `tests/test_flush_foreign_put_fail.py`, with stubs that name the devel lines they model: devel fails a, b, c, g, j (false 0s).
+  - On real code, step 1 edits `efs_dcache_flush_ino`, `put_window.c` and the keep exit (`dcache_flush_keep`).
+  - The slot's exit (case j) is a harness stub, and its count placement was set by hand.
+  - The three take exits (8930, 8951, 9003) and the two early slot exits (9330, 9356) have no case.
   - Step 1 passes all 12 cases; its 4 mutants are all killed.
   - The first rule fails h (D2, false 0) and i (D4, false error): the red runs.
   - Mac clang and nuc gcc 14.3.1, each plain, tsan and asan; identical results, `tsan_warnings=0`.
@@ -28,6 +32,7 @@ No fix is built; a fix waits for the coordinator's go. No change under `src/`.
 - Branch `claude/client-flush-p4`. Its `src/` and `include/` equal devel.
 - Commits:
   - `a62088e4c`: the harness with devel-faithful stubs (cases h–m), the step-1 sketch and mutants, and the driver's `--trace`;
+  - `10dedf538`: the count's placement in the keep exit and the slot stub; this page;
   - `370a779bf`: merge of devel `27e66852b`;
   - earlier: `61ed83d07`, `f73c29c8b`, `ae30d3e26`, `fd81d67a7`, `14bd4b6e2`, `47bdcfb81` (harness, driver, first sketch).
 - Reproduce, from the repository root:
@@ -36,6 +41,7 @@ No fix is built; a fix waits for the coordinator's go. No change under `src/`.
   - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --rule first` (AssertionError naming h i);
   - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --mutants` (`mutants killed 4/4`);
   - each one again with `EFS_TEST_TSAN=1` and with `EFS_TEST_SANITIZE=1`.
+- nuc run r33 (gcc 14.3.1, Python 3.12, load 1.11): the harness and sketch files at `10dedf538` (md5 in `inputs.md5`), each command plain, tsan and asan. Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r33-step1` (13 files), SHA256SUMS sha256 `153f471578cd37b6e2438b7422305ba29d98e9a9dc8ab4925f8e1cf3538f4ed2`.
 - The harness compiles the real `efs_dcache_flush_ino`, `dcache_flush_ino_pass`, `flush_pipe_*`, `dcache_flush_complete`, `dcache_flush_keep`, `put_window.c` and `progress.c` from this tree. The sketch applies its edits to copies of them.
 
 ## 1. The harness: what is real and what each stub models
@@ -84,23 +90,40 @@ Stubs (each names its devel lines in the test source):
    - `dcache_flush_keep`, the `!put_ok` block (9046–9053), reached from `dcache_flush_complete` (9118) and from `flush_pipe_add`'s drain failure (9170–9173);
    - `dcache_flush_slot_inner_budgeted`: 9330–9336, 9350–9362, 9398–9470.
 
-   - In `dcache_flush_keep` the re-dirty (9048) comes before the close (in `dcache_flush_complete`), so the count rises after the re-dirty, before the unlock. Raised before the re-dirty, a flush could read the risen count, list the chunk while it is still clean, and see its window closed: a false 0.
+   - In `dcache_flush_keep` the re-dirty (9048) comes before the close (in `dcache_flush_complete`), under the shard mutex `dcache_mu(s)` taken at 9044. The sketch raises the count after the re-dirty, before the unlock (9052). Raising it anywhere in that locked block is equivalent, because the listing takes the same mutex.
    - In the slot's exit the close (9398) comes before the re-dirty (9430–9470), with the shard mutex `dcache_mu(slot)` (6698–6701) held throughout, so the count rises under that mutex before the close. `dcache_dirty_cis_of` takes the same mutex, so a listing after the count was read sees the chunk dirty. Raised after the re-dirty, a flush can finish its final read between the close and the re-dirty: a first run with the count placed there failed case j (false 0).
+   **Every `dcache_set_dirty` in `write.c`, classified** (`grep -n 'dcache_set_dirty(' src/client/write.c`):
+   - failure exits, all listed above: 8930, 8951, 9003, 9048, 9330, 9356, 9430, 9453, 9465, 9470;
+   - new writes, which carry bytes written during the call, not before it: 7533 (`efs_dcache_write_lane_run`), 8022 (`dcache_patch_full`), 8060 (`dcache_patch`), 8329 (`dcache_patch_sparse`), 8368 (`dcache_take`, a new body), 8588 (`dcache_merge_owned`), 10859 (`efs_client_append_stage_commit`);
+   - the definition itself is at 6754.
+
+   No path sets `dirty = 1` directly outside `dcache_set_dirty`.
+
+   **Not covered:** paths that leave entry bytes unstored without a re-dirty. These are:
+   - a replay that fails (D3: no window, no re-dirty; its rc goes to the REPORT run through `replay_busy_step`, 11730);
+   - a refused publication (`object_seq = 0`, 7769).
+
+   Both are on the REPORT side and are [K225](../k/K225.md)'s territory. Whether their failure reaches the `fsync()` caller was not traced.
 3. `efs_dcache_flush_ino`:
    - read the count before pass 1;
    - after today's sequence, if `rc == EFS_OK` and the count moved, read it again and run the sequence again.
 
    ```
    uint64_t fails = put_win_failures();
+   rc = dcache_flush_ino_pass(ino, 0);
    again:
-     rc = dcache_flush_ino_pass(ino, 0);  w = put_win_wait(ino, 8000);  if (w == 1) rc = pass 2;
-     if (rc == EFS_OK && put_win_failures() != fails) { fails = put_win_failures(); goto again; }
+   w = put_win_wait(ino, 8000);  /* and its error handling, as on devel */
+   if (w == 1) rc = dcache_flush_ino_pass(ino, 0);
+   if (rc == EFS_OK && put_win_failures() != fails) {
+       fails = put_win_failures(); rc = dcache_flush_ino_pass(ino, 0); goto again;
+   }
+   return rc;
    ```
 4. Log key: `dcache-put-redirty ino= ci= rc=` at the same exits, rate-limited. Today such a failure prints nothing at the default level (K249).
 
 **Why it closes K249's orders.** A foreign failure re-dirties X and closes its window, at any time from before pass 1's listing to after pass 2. The count rises before that window closes, so one of two things holds:
 - the call's final read of the count sees the rise, and the call runs the sequence again;
-- or the rise came before the call's first read. Then pass 1's listing, which comes after that read, sees X dirty. It cannot fall between the rise and the re-dirty: in `dcache_flush_keep` the rise follows the re-dirty, and in the slot's exit both are under the shard mutex that the listing takes.
+- or the rise came before the call's first read. Then pass 1's listing, which comes after that read, sees X dirty. It cannot fall between the rise and the re-dirty, because at both exits both are under the shard mutex that the listing takes.
 
 The re-run lists X dirty and uploads it, or finds it in a new window and waits for that window as today. This argument is by reading; cases a, b, c, g and j pin the orders.
 
@@ -266,7 +289,10 @@ None isolates a background upload. The existing hooks fail every upload alike:
 Either way the flush's own uploads in pass 1 fail too, so `fsync()` returns an error, not 0. A false 0 needs the failure to land on another flusher's chunk inside pass 1 while the flush's own uploads succeed, or, with nothing else to upload, in the microseconds between pass 1 and the wait's look. Neither hook can aim at that. Nothing was added or run.
 
 ## Limits and what is owed
-- Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. A mounted K249 case is still owed (section 9).
+- Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client.
+  - Of the failure exits, only `dcache_flush_keep` runs as real code.
+  - The slot's exit is a stub (case j).
+  - The take exits and the early slot exits have no case. A mounted K249 case is still owed (section 9).
 - Each stub names its devel lines; a fix reads them again at its own base.
 - The bound on step 1's rounds is not fixed (section 2).
 - The D64 timer is not pinned by a case.
