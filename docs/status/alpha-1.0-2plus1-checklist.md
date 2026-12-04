@@ -366,8 +366,9 @@ Historical October 22 legend (retained):
 | K240 | A REPORT sent without a publication id kills the member that serves it, and the client's retry kills the next: one request takes down every member | server, input a client controls: the metadata REPORT in its wire form without a publication id (crash of every member; nothing stored is damaged) | VERIFY | yes | [K240](k/K240.md) |
 | K241 | fsync() waits for the sum of a storage node's root syncs, not for the slowest one | server, speed: `fsync()` and `fdatasync()` latency on a storage node with more than one storage root (no stored data at risk) | VERIFY | no | [K241](k/K241.md) |
 | K242 | unlink() that runs as a transaction waits for each of its 4 to 5 PREPARE entries in turn | server, speed: `unlink()` latency when the removal runs as a transaction, for example a file with a second link (no stored data at risk) | VERIFY | no | [K242](k/K242.md) |
+| K243 | rename() waits for each of its 6 to 54 PREPARE entries in turn | server, speed: `rename()` latency; every rename runs as a transaction of 6 or more PREPARE entries (no stored data at risk) | VERIFY | no | [K243](k/K243.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 118 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (242 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 119 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (243 rows).
 <!-- K-REGISTER:END -->
 
 
