@@ -132,6 +132,7 @@ static unsigned proposals,blocking,batch_waits,waited_upto,commits,drops,drop_pa
 static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,pin_a,pin_b,lease_checked;
 static unsigned packs,oversize_at,last_seq,alone;
 static int verdict,final_rc;
+static unsigned pack_fail_at,pack_failed;  /* n: the n-th PREPARE fails to encode, before it is proposed */
 static unsigned refuse_wait_at;  /* 0: every wait answers `verdict`; n: only the n-th host_wait_refs answers BUSY */
 /* the PREPAREs in proposal order: group, kind, op (255: a REDUCE payload), key class and key shard; a GUARD or an
  * EXCL adds its expected version (low 16 bits) */
@@ -173,7 +174,7 @@ static int host_propose_wait(struct efs_raft_host *h,uint8_t group,const uint8_t
  return verdict;
 }
 static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int n,int *hint){
- (void)h;(void)hint;assert(!phase_done);batch_waits++;
+ (void)h;(void)hint;CHECK("pack-no-wait",!pack_failed);assert(!phase_done);batch_waits++;
  for(int i=0;i<n;i++)assert(refs[i].idx>waited_upto && refs[i].idx<=proposals && refs[i].term==7);
  assert((unsigned)n==proposals-waited_upto); /* the round's references are exactly the entries proposed since the last wait */
  waited_upto=proposals;if(refuse_wait_at)return batch_waits==refuse_wait_at?EFS_ERR_BUSY:EFS_OK;return verdict;
@@ -182,12 +183,12 @@ static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const s
  const uint8_t *key,uint32_t klen,uint64_t expected,int op,const uint8_t *val,uint32_t vlen){
  (void)t;(void)p;(void)klen;(void)val;(void)vlen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];out[6]=(uint8_t)expected;out[7]=(uint8_t)(expected>>8);return packs==oversize_at?3000:32;}
+ out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];out[6]=(uint8_t)expected;out[7]=(uint8_t)(expected>>8);if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
  (void)t;(void)p;(void)klen;(void)pay;(void)plen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];return packs==oversize_at?3000:32;}
+ out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;assert(!proposals && !pin_a);reads[g]++;return EFS_OK;}
 static int host_txn_coord(void *user,const struct efs_txid *t,uint32_t coord_shard,int *dec){(void)user;(void)t;(void)coord_shard;(void)dec;return EFS_OK;}
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset(t,1,sizeof(*t));}
@@ -315,6 +316,7 @@ void efs_txn_encode_reduce(uint8_t out[EFS_TXN_REDUCE_WIRE],const struct efs_txn
 
 MAIN = r'''
 static void reset(void){
+ pack_fail_at=pack_failed=0;
  proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=chain_reads=still_local_calls=0;
  fail_propose_at=phase_done=commit_parts_n=pin_a=pin_b=lease_checked=packs=oversize_at=last_seq=alone=0;
  verdict=EFS_OK;refuse_wait_at=0;trace[0]=0;final_rc=-999;memset(reads,0,sizeof(reads));g_disk.depth=0;g_victim_moved=0;
@@ -370,6 +372,9 @@ static int suite(void){
   CHECK("k121-reread",reads[0]==1 && reads[2]==1);
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);fail_propose_at=2;run("flush-fails");
   CHECK("flush-rc",final_rc!=EFS_OK);CHECK("flush-no-decide",!commits);CHECK("flush-dropped",drops==1);CHECK("flush-all-parts",drop_parts_n==np_all);
+  /* a PREPARE that fails to encode (the third): the helper returns the error, waits on nothing, every part is dropped */
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);pack_fail_at=3;run("pack-fails");
+  CHECK("pack-rc",final_rc==EFS_ERR_INVAL);CHECK("pack-no-decide",!commits);CHECK("pack-dropped",drops==1);CHECK("pack-all-parts",drop_parts_n==np_all);
   if(cs[i].vlanes>32){
    /* only the first round's wait refuses: the helper returns BUSY, every part is dropped, no DECIDE */
    reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);refuse_wait_at=1;run("first-round-refused");
@@ -477,6 +482,8 @@ def verdicts(out):
 
 
 def mutants(s):
+    if 'struct host_rename_prep {' not in s:
+        return  # devel (the red case): no helper, no mutants
     a = s.index('struct host_rename_prep {')
     b = s.index('\n}\n', s.index('void server_raft_host_rename_at(', a))
     u = s[a:b]
@@ -485,6 +492,8 @@ def mutants(s):
         m = re.sub(pat, rep, u, count=1, flags=re.S)
         return None if m == u else s[:a] + m + s[b:]
 
+    # a step that failed to encode: the cohort is flushed and waited as if it had (a reference never filled)
+    yield 'cohort-end-ignores-error', sub(r'rc = host_command_cohort_end\(&w\.cohort, rc, c->hint\);', 'rc = host_command_cohort_end(&w.cohort, EFS_OK, c->hint);')
     yield 'dest-put-alone', sub(r'(EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES,)\s*&w\.refs\[w\.np\+\+\]', r'\1 NULL')
     yield 'no-batch-wait', sub(r'rc = host_wait_refs\(h, w\.refs, w\.np, c->hint\);', 'rc = EFS_OK;')
     yield 'inode-group-read-again', sub(r'if \(rc == EFS_OK && !\(covered & \(1u << efs_raft_shard_group\(ish\)\)\)\)', 'if (rc == EFS_OK)')
@@ -516,6 +525,7 @@ def mutants(s):
 # DIFFERS (the child passes every check, and its PREPARE lists differ from EXPECTED)
 DIFFERS = 'PREPAREs differ'
 KILLED_BY = [
+    ('cohort-end-ignores-error', 'ASSERT pack-no-wait'),
     ('dest-put-alone', 'ASSERT seq==last_seq+1'),  # proposed outside the cohort, ahead of the entries it holds
     ('no-batch-wait', 'ASSERT proposals && waited_upto==proposals'),  # host_still_local before any wait
     ('inode-group-read-again', 'R1 FAIL'),
@@ -540,7 +550,8 @@ def main():
     ms = list(mutants(s))
     for name, text in ms:
         assert text is not None, ('mutant did not apply', name)
-    assert [n for n, _ in ms] == WANT, [n for n, _ in ms]
+    # devel (the red case) has no helper: no mutants, so the run reaches the P1 lines
+    assert [n for n, _ in ms] == (WANT if 'struct host_rename_prep {' in s else []), [n for n, _ in ms]
     with tempfile.TemporaryDirectory(prefix='efs-txn-prepare-batch-rename-') as d:
         r = compile_run(program(s, [s] + [t for _, t in ms]), d, 'variants')
         assert r.returncode == 0, ('rename batch', r.returncode, r.stdout[-3000:], r.stderr[-2000:])
