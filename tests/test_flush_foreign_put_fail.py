@@ -97,12 +97,15 @@ assert all(c in 'abcdefghijkmnopqrstuvwxyzAB' and len(c) == 1 for c in CASES), _
 # The further rounds' time without a scope (8 s) is built as a variable the cases set (B spends it). A source that
 # writes it as a literal (the sketch at 2d25a92ca) is read with the literal replaced by the macro the fix defines.
 write = write.replace('efs_wait_now_ms() + 8000u;', 'efs_wait_now_ms() + EFS_FLUSH_ROUNDS_MS;')
-STEP1 = 'struct put_win_flush {' in write
+# The step-1 record: in the sketch's write.c, or in put_window.h (the fix), which the harness includes.
+STEP1_IN_WRITE = 'struct put_win_flush {' in write
+PW_H = Path(put_window).parent / 'put_window.h'
+STEP1 = STEP1_IN_WRITE or (PW_H.exists() and 'struct put_win_flush {' in PW_H.read_text())
 
 
 def step1_decls():
     """The step-1 sketch's record and prototypes (a fix puts them in put_window.h)."""
-    if not STEP1:
+    if not STEP1_IN_WRITE:
         return ''
     protos = re.findall(r'^(?:void|int) put_win_\w+\([^;{]*\);$', write, re.M)
     return block('struct put_win_flush {') + '\n' + '\n'.join(protos) + '\nextern int put_win_test_nomem;\n'

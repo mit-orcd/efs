@@ -79,6 +79,7 @@ void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 void dcache_note_dirty_bytes(int64_t n){(void)n;}
 int put_win_open(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows++;return 0;}
 void put_win_close(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7&&windows>0);windows--;}
+void put_win_failed(efs_ino_t i,uint32_t ci){(void)i;(void)ci;} /* K249: no flush of fsync()/close() runs here */
 static __attribute__((unused)) void report_idle_ask(efs_ino_t i){(void)i;}
 int put_win_busy(efs_ino_t i){(void)i;return windows!=0;}
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t i){(void)i;}

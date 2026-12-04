@@ -58,6 +58,7 @@ static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
 static int put_win_open(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows++;return 0; }
 static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows--; }
+static void put_win_failed(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci; } /* K249: no flush of fsync()/close() runs here */
 static __attribute__((unused)) void report_idle_ask(efs_ino_t ino) { (void)ino; }
 int put_win_busy(efs_ino_t ino) { (void)ino;return windows!=0; }
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t ino) { (void)ino; }

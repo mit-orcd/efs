@@ -1,6 +1,7 @@
 #include "put_window.h"
 #include "client_internal.h"
 #include <stdlib.h>
+#include <string.h>
 
 /* PUT windows. A flusher marks a dcache entry clean before its PUT and
  * records the chunk in the dirty set only after it (dcache_put_now's
@@ -143,6 +144,242 @@ static int put_win_wait_range(efs_ino_t ino, uint32_t ci0, uint32_t ci_last,
 int put_win_wait(efs_ino_t ino, unsigned max_ms)
 {
     return put_win_wait_range(ino, 0, UINT32_MAX, max_ms);
+}
+
+/* K249: the windows of chunk ci of ino open now; one opened later neither keeps it waiting nor renews it. Bounds as
+ * put_win_wait_range. */
+int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
+{
+    const uint64_t end = efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms;
+    struct efs_wait wait;
+    struct efs_progress holders;
+    unsigned left, before = 0;
+    int rc = 0;
+
+    pthread_mutex_lock(&put_win_mu);
+    const uint64_t entry = put_win_order;
+    efs_wait_begin(&wait);
+    for (;;) {
+        efs_progress_set(&holders, &put_win_cv);
+        (void)put_win_look_locked(ino, ci, ci, entry, &holders, &left);
+        if (!left)
+            break;
+        rc = 1;
+        if (left < before)
+            efs_wait_moved(&wait, efs_wait_now_ms());
+        before = left;
+        if (end && efs_wait_now_ms() >= end) {
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, end);
+        if (slept != EFS_OK) {
+            rc = slept;
+            break;
+        }
+    }
+    efs_wait_end(&wait, &holders);
+    pthread_mutex_unlock(&put_win_mu);
+    return rc;
+}
+
+/* The further round's wait for a chunk another flusher holds: the same wait. The caller sends the chunk round again
+ * after it, so the round looks again at whether the chunk is stored (K249 (a)). */
+int put_win_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms)
+{
+    return put_win_wait_ci_open(ino, ci, max_ms);
+}
+
+/* K249: the flushes of fsync()/close() running now, each a record on its caller's stack (put_window.h). Under
+ * put_win_mu. */
+static struct put_win_flush *put_win_flushes;
+int put_win_test_nomem;
+enum { PWF_USED = 1, PWF_SET = 2, PWF_PENDING = 4 };
+
+static void *put_win_flush_alloc(size_t n)
+{
+    if (put_win_test_nomem) {
+        put_win_test_nomem = 0;
+        return NULL;
+    }
+    return calloc(1, n);
+}
+
+static uint32_t put_win_flush_hash(uint32_t ci, uint32_t cap)
+{
+    return (uint32_t)(((uint64_t)ci * 0x9E3779B97F4A7C15ull) >> 32) & (cap - 1);
+}
+
+/* The slot of ci in the record's table, or -1 when it holds no entry for ci. */
+static int64_t put_win_flush_find(const struct put_win_flush *r, uint32_t ci)
+{
+    if (!r->cap)
+        return -1;
+    for (uint32_t i = put_win_flush_hash(ci, r->cap);; i = (i + 1) & (r->cap - 1)) {
+        if (!(r->flag[i] & PWF_USED))
+            return -1;
+        if (r->key[i] == ci)
+            return i;
+    }
+}
+
+/* The slot of ci, made if absent; -1 and r->nomem when the table cannot grow. Load at most one half. */
+static int64_t put_win_flush_slot(struct put_win_flush *r, uint32_t ci)
+{
+    int64_t at = put_win_flush_find(r, ci);
+    if (at >= 0)
+        return at;
+    if ((uint64_t)(r->used + 1) * 2 > r->cap) {
+        uint32_t ncap = r->cap ? r->cap * 2 : 16;
+        uint32_t *key = ncap > r->cap ? put_win_flush_alloc((size_t)ncap * sizeof(*key)) : NULL;
+        uint8_t *flag = key ? put_win_flush_alloc(ncap) : NULL;
+        if (!flag) {
+            free(key);
+            r->nomem = 1;
+            return -1;
+        }
+        for (uint32_t i = 0; i < r->cap; i++) {
+            if (!(r->flag[i] & PWF_USED))
+                continue;
+            uint32_t j = put_win_flush_hash(r->key[i], ncap);
+            while (flag[j] & PWF_USED)
+                j = (j + 1) & (ncap - 1);
+            key[j] = r->key[i];
+            flag[j] = r->flag[i];
+        }
+        free(r->key);
+        free(r->flag);
+        r->key = key;
+        r->flag = flag;
+        r->cap = ncap;
+    }
+    uint32_t i = put_win_flush_hash(ci, r->cap);
+    while (r->flag[i] & PWF_USED)
+        i = (i + 1) & (r->cap - 1);
+    r->key[i] = ci;
+    r->flag[i] = PWF_USED;
+    r->used++;
+    return i;
+}
+
+static void put_win_flush_add_locked(struct put_win_flush *r, uint32_t ci)
+{
+    int64_t at = put_win_flush_slot(r, ci);
+    if (at >= 0)
+        r->flag[at] |= PWF_SET;
+}
+
+/* ci, in the set and not already waiting, waits to be sent again. */
+static void put_win_flush_queue_locked(struct put_win_flush *r, uint32_t ci)
+{
+    int64_t at = put_win_flush_find(r, ci);
+    if (at < 0 || (r->flag[at] & (PWF_SET | PWF_PENDING)) != PWF_SET)
+        return;
+    if (r->nfailed == r->capfailed) {
+        uint32_t ncap = r->capfailed ? r->capfailed * 2 : 8;
+        uint32_t *g = ncap > r->capfailed && !put_win_test_nomem ?
+            realloc(r->failed, (size_t)ncap * sizeof(*g)) : NULL;
+        put_win_test_nomem = 0;
+        if (!g) {
+            r->nomem = 1;
+            return;
+        }
+        r->failed = g;
+        r->capfailed = ncap;
+    }
+    r->failed[r->nfailed++] = ci;
+    r->flag[at] |= PWF_PENDING;
+}
+
+void put_win_flush_begin(struct put_win_flush *r, efs_ino_t ino)
+{
+    memset(r, 0, sizeof(*r));
+    r->ino = ino;
+    r->capturing = 1;
+    pthread_mutex_lock(&put_win_mu);
+    r->next = put_win_flushes;
+    put_win_flushes = r;
+    pthread_mutex_unlock(&put_win_mu);
+}
+
+void put_win_flush_add(struct put_win_flush *r, uint32_t ci)
+{
+    pthread_mutex_lock(&put_win_mu);
+    put_win_flush_add_locked(r, ci);
+    pthread_mutex_unlock(&put_win_mu);
+}
+
+void put_win_flush_add_windows(struct put_win_flush *r)
+{
+    pthread_mutex_lock(&put_win_mu);
+    for (const struct put_win *w = put_wins; w; w = w->next)
+        if (w->ino == r->ino)
+            put_win_flush_add_locked(r, w->ci);
+    pthread_mutex_unlock(&put_win_mu);
+}
+
+int put_win_flush_captured(struct put_win_flush *r)
+{
+    pthread_mutex_lock(&put_win_mu);
+    r->capturing = 0;
+    int rc = r->nomem ? EFS_ERR_NOMEM : EFS_OK;
+    pthread_mutex_unlock(&put_win_mu);
+    return rc;
+}
+
+void put_win_flush_end(struct put_win_flush *r)
+{
+    pthread_mutex_lock(&put_win_mu);
+    for (struct put_win_flush **at = &put_win_flushes; *at; at = &(*at)->next)
+        if (*at == r) {
+            *at = r->next;
+            break;
+        }
+    pthread_mutex_unlock(&put_win_mu);
+    free(r->key);
+    free(r->flag);
+    free(r->failed);
+}
+
+int put_win_flush_next(struct put_win_flush *r, uint32_t *ci)
+{
+    pthread_mutex_lock(&put_win_mu);
+    int rc = r->nomem ? EFS_ERR_NOMEM : r->nfailed ? 1 : 0;
+    if (rc == 1) {
+        *ci = r->failed[--r->nfailed];
+        r->flag[put_win_flush_find(r, *ci)] &= (uint8_t)~PWF_PENDING;
+    }
+    pthread_mutex_unlock(&put_win_mu);
+    return rc;
+}
+
+void put_win_flush_again(struct put_win_flush *r, uint32_t ci)
+{
+    pthread_mutex_lock(&put_win_mu);
+    put_win_flush_queue_locked(r, ci);
+    pthread_mutex_unlock(&put_win_mu);
+}
+
+void put_win_flush_done(struct put_win_flush *r, uint32_t ci)
+{
+    pthread_mutex_lock(&put_win_mu);
+    int64_t at = put_win_flush_find(r, ci);
+    if (at >= 0)
+        r->flag[at] &= (uint8_t)~PWF_SET;
+    pthread_mutex_unlock(&put_win_mu);
+}
+
+void put_win_failed(efs_ino_t ino, uint32_t ci)
+{
+    pthread_mutex_lock(&put_win_mu);
+    for (struct put_win_flush *r = put_win_flushes; r; r = r->next) {
+        if (r->ino != ino)
+            continue;
+        if (r->capturing)
+            put_win_flush_add_locked(r, ci);
+        put_win_flush_queue_locked(r, ci);
+    }
+    pthread_mutex_unlock(&put_win_mu);
 }
 
 /* Read side of the window. A full-image PUT steals the dcache body

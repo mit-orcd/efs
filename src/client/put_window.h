@@ -66,6 +66,42 @@
  * The window does not tell you what bounds the PUT itself (its deadline,
  * retries, quorum and completion): that is docs/how-it-works/put-lifecycle.md. */
 
+/* K249: one flush of fsync()/close() while it runs, on its caller's stack (efs_dcache_flush_ino). Its fields are
+ * put_window.c's, under put_win_mu, while the record is linked (put_win_flush_begin to put_win_flush_end).
+ *   the set      the chunks dirty or in a window when the flush began (put_win_flush_add/_add_windows), and, while
+ *                capturing, every chunk whose PUT fails (put_win_failed); a chunk leaves it at put_win_flush_done.
+ *                Membership is O(1): open addressing over the chunk number, load at most one half.
+ *   the failed   chunks of the set whose PUT failed since they were last popped (put_win_failed, put_win_flush_again),
+ *                each at most once; popped by put_win_flush_next.
+ *   nomem        a table or list that could not grow: put_win_flush_captured and put_win_flush_next then return
+ *                EFS_ERR_NOMEM (the flush fails closed).
+ * put_win_failed is called at every failure exit of a flusher, before its window closes, with the chunk dirty again or
+ * its shard mutex held until it is; it takes put_win_mu only, so it may be called under any lock. */
+struct put_win_flush {
+    struct put_win_flush *next;
+    efs_ino_t ino;
+    int capturing;
+    int nomem;
+    uint32_t *key;
+    uint8_t *flag;
+    uint32_t cap, used;
+    uint32_t *failed, nfailed, capfailed;
+};
+void put_win_flush_begin(struct put_win_flush *r, efs_ino_t ino);
+void put_win_flush_add(struct put_win_flush *r, uint32_t ci);
+void put_win_flush_add_windows(struct put_win_flush *r);
+int put_win_flush_captured(struct put_win_flush *r);
+void put_win_flush_end(struct put_win_flush *r);
+/* 1 and *ci: a chunk of the set that failed; 0 none; EFS_ERR_NOMEM. */
+int put_win_flush_next(struct put_win_flush *r, uint32_t *ci);
+void put_win_flush_again(struct put_win_flush *r, uint32_t ci);
+void put_win_flush_done(struct put_win_flush *r, uint32_t ci);
+void put_win_failed(efs_ino_t ino, uint32_t ci);
+/* The windows of chunk ci open at the call; 0 none, 1 waited, EFS_ERR_BUSY at the bound (as put_win_wait). */
+int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms);
+int put_win_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
+extern int put_win_test_nomem; /* test seam: the record's next allocation fails */
+
 int put_win_open(efs_ino_t ino, uint32_t ci);
 void put_win_close(efs_ino_t ino, uint32_t ci);
 int put_win_busy(efs_ino_t ino);

@@ -93,12 +93,14 @@ source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
 source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
 source += '\n'+block(w, 'struct dcache_init {')
+source += '\nstatic void put_win_failed(efs_ino_t ino, uint32_t ci); /* K249: stubbed below */'
 for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_uncount_extra','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
 source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
 source += r'''
 static unsigned pipe_windows_closed;
 static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; pipe_windows_closed++; }
+static void put_win_failed(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; } /* K249: no flush of fsync()/close() runs here */
 static void report_idle_ask(efs_ino_t ino) { (void)ino; }
 static int gone_put; /* the chunk of a failed PUT no longer exists */
 static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc) { (void)ino; (void)ci; (void)rc; return gone_put; }

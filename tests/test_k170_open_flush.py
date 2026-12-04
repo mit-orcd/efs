@@ -95,8 +95,8 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
                                             'append_identity_take', 'append_release_sent')) +
            fn(r, 'efs_client_rpc_too_late', True) +
            ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end',
-                                      'dcache_steal_dirty', 'dcache_flush_ino_pass',
-                                      'efs_dcache_flush_ino')) +
+                                      'dcache_steal_dirty', 'dcache_flush_ino_pass')) +
+           fn(w, 'dcache_flush_ino_devel', True) + fn(w, 'efs_dcache_flush_ino') +
            fn(f, 'efs_append_flush_report_run') + fn(f, 'append_flush_room_run', True) +
            fn(f, 'efs_append_flush_report') + fn(f, 'efs_utimens_flush_dirty') +
            fn(f, 'append_publish_burst') + fn(f, 'append_reserve_offset') +
@@ -213,6 +213,20 @@ static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uin
  if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}
  *copy=efs_buf_alloc_result(EFS_CHUNK_SIZE,&rc);*len=EFS_CHUNK_SIZE;return *copy?1:rc;}
 static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
+/* K249's record and further rounds (put_window.c, write.c; test_flush_foreign_put_fail.py): none here, no PUT fails. */
+#define EFS_FLUSH_ROUNDS_MS 8000u
+struct put_win_flush { int unused; };
+static void put_win_flush_begin(struct put_win_flush *r,efs_ino_t i){(void)r;(void)i;}
+static int dcache_flush_capture(efs_ino_t i,struct put_win_flush *r){(void)i;(void)r;return EFS_OK;}
+static int put_win_flush_next(struct put_win_flush *r,uint32_t *c){(void)r;(void)c;return 0;}
+static void put_win_flush_end(struct put_win_flush *r){(void)r;}
+static void put_win_flush_done(struct put_win_flush *r,uint32_t c){(void)r;(void)c;}
+static void put_win_flush_again(struct put_win_flush *r,uint32_t c){(void)r;(void)c;}
+static uint64_t dcache_landed_seq(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+static uint64_t dcache_seq_now(void){return 0;}
+static int dcache_flush_ci(efs_ino_t i,uint32_t c,int *t,uint64_t *q){(void)i;(void)c;*t=0;*q=0;return EFS_OK;}
+static int put_win_wait_ci(efs_ino_t i,uint32_t c,unsigned ms){(void)i;(void)c;(void)ms;return 0;}
+static int put_win_wait_ci_open(efs_ino_t i,uint32_t c,unsigned ms){(void)i;(void)c;(void)ms;return 0;}
 ''' + units + r'''
 /* REPORT stub: it published the file, so its units retire. */
 int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}

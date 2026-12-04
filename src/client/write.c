@@ -8930,6 +8930,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
+            put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino, ci);
@@ -8951,6 +8952,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
+            put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino, ci);
@@ -9003,6 +9005,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
         }
+        put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
         pthread_mutex_unlock(mu);
         efs_buf_free(copy, len);
         *copy_out = NULL;
@@ -9049,6 +9052,7 @@ static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
             dcache_note_dirty_bytes((int64_t)len);
             DTRACE(e, "keep-putfail");
         }
+        put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
         pthread_mutex_unlock(mu);
         return;
     }
@@ -9316,6 +9320,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
+                put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
@@ -9342,6 +9347,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
+                put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
@@ -9387,6 +9393,8 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
+        if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
+            put_win_failed(ino, ci);
         put_win_close(ino, ci);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
@@ -9620,9 +9628,9 @@ int efs_dcache_flush_pressure_ino(efs_ino_t ino)
     return rc;
 }
 
-int efs_dcache_flush_ino(efs_ino_t ino)
+/* Devel's flush of one inode, the first round of efs_dcache_flush_ino. */
+static int dcache_flush_ino_devel(efs_ino_t ino)
 {
-    EFS_METRIC_SCOPE(EM_FLUSH);
     int rc = dcache_flush_ino_pass(ino, 0);
     int w;
 
@@ -9645,6 +9653,130 @@ int efs_dcache_flush_ino(efs_ino_t ino)
     }
     if (w == 1)
         rc = dcache_flush_ino_pass(ino, 0);
+    return rc;
+}
+
+/* The newest snapshot of (ino, ci) whose PUT is recorded (its object_seq); 0 none. */
+static uint64_t dcache_landed_seq(efs_ino_t ino, uint32_t ci)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    uint64_t q = e ? e->object_seq : 0;
+    pthread_mutex_unlock(dcache_mu(s));
+    return q;
+}
+
+/* K249: the entry set. A chunk is dirty or in a window at every instant from its take (the window opens before dirty
+ * clears, under the shard mutex) to its PUT's end (a failure counts and re-dirties before its window closes, or under
+ * the shard mutex after it). So: the inode's windows, each shard's dirty chunks of the inode under that shard's mutex,
+ * the windows again; a failure while capturing adds its chunk (put_win_failed). */
+static int dcache_flush_capture(efs_ino_t ino, struct put_win_flush *r)
+{
+    put_win_flush_add_windows(r);
+    for (uint32_t sh = 0; sh < DCACHE_SHARDS; sh++) {
+        pthread_mutex_lock(&g_dcache.shard[sh]);
+        for (struct dcache_ent *e = g_dcache.dirty_head[sh]; e; e = e->dirty_next)
+            if (e->ino == ino && e->dirty && e->data)
+                put_win_flush_add(r, e->ci);
+        pthread_mutex_unlock(&g_dcache.shard[sh]);
+    }
+    put_win_flush_add_windows(r);
+    return put_win_flush_captured(r);
+}
+
+/* K249: send one chunk again, as one step of dcache_flush_ino_pass. *took: this flush took it; *seq_out: its
+ * snapshot. */
+static int dcache_flush_ci(efs_ino_t ino, uint32_t ci, int *took, uint64_t *seq_out)
+{
+    struct flush_pipe pipe;
+    uint8_t *copy = NULL;
+    uint32_t len = 0, end = 0, doff = 0, dlen = 0;
+    uint64_t bg = 0, seq = 0;
+    struct efs_chunk_entry obs;
+    int have_obs = 0;
+    int st = dcache_steal_dirty(ino, ci, &copy, &len, &bg, &seq, &end, &doff, &dlen, &obs, &have_obs);
+
+    *took = st > 0;
+    *seq_out = seq;
+    if (st < 0)
+        return dcache_retire_gone(ino, ci, st) ? EFS_OK : st;
+    if (st == 0)
+        return EFS_OK;
+    flush_pipe_init(&pipe);
+    (void)flush_pipe_add(&pipe, ino, ci, copy, len, bg, seq, end, doff, dlen, have_obs ? &obs : NULL);
+    (void)flush_pipe_drain(&pipe);
+    return pipe.rc;
+}
+
+#ifndef EFS_FLUSH_ROUNDS_MS
+#define EFS_FLUSH_ROUNDS_MS 8000u /* without a wait scope: no further round starts later than this after round 1 */
+#endif
+
+/* The flush of fsync()/close() (K249). Round 1 is devel's: a pass, the wait for the inode's windows, a pass. Then each
+ * chunk of the entry set (dirty or in a window when the call began) whose PUT failed since it was last sent, by any
+ * flusher, is sent again by this flush, or waited for in the window of the flusher that took it and looked at again.
+ * A chunk leaves the set once a snapshot taken since the call began is stored (object_seq > seq0): it holds the bytes
+ * written before the call (writes patch the body in place). That test comes before every error of a further round.
+ * Bound before each further round: efs_wait_over (in a scope; or the thread's deadline), and without a scope no further
+ * round starts EFS_FLUSH_ROUNDS_MS after round 1. The wait for a stored chunk's mark is not cut by that time: devel's
+ * own window wait's 8 s. NOMEM fails closed. */
+int efs_dcache_flush_ino(efs_ino_t ino)
+{
+    EFS_METRIC_SCOPE(EM_FLUSH);
+    struct put_win_flush r;
+    const uint64_t seq0 = dcache_seq_now(); /* every snapshot after it holds the bytes written before the call */
+    put_win_flush_begin(&r, ino);
+    int rc = dcache_flush_capture(ino, &r);
+    if (rc == EFS_OK)
+        rc = dcache_flush_ino_devel(ino);
+    struct efs_wait loop;
+    efs_wait_begin(&loop);
+    const uint64_t end = efs_wait_now_ms() + EFS_FLUSH_ROUNDS_MS;
+    while (rc == EFS_OK) {
+        uint32_t ci;
+        uint64_t seq;
+        int took = 0, w;
+        rc = put_win_flush_next(&r, &ci);
+        if (rc <= 0)
+            break; /* none failed since it was last sent, or NOMEM */
+        rc = EFS_OK;
+        if (dcache_landed_seq(ino, ci) > seq0) {
+            put_win_flush_done(&r, ci);
+            /* Its PUT marks it for the REPORT after the record and before its window closes (D2). */
+            w = put_win_wait_ci_open(ino, ci, 8000u);
+            if (w < 0)
+                rc = w;
+            continue;
+        }
+        uint64_t now = efs_wait_now_ms();
+        if (efs_wait_over(&loop) || (!efs_wait_current() && now >= end)) {
+            fprintf(stderr, "dcache-flush-fail ino=%llu stage=put-retry ci=%u rc=%d\n",
+                    (unsigned long long)ino, ci, EFS_ERR_BUSY);
+            rc = EFS_ERR_BUSY;
+            break;
+        }
+        rc = dcache_flush_ci(ino, ci, &took, &seq);
+        if (rc == EFS_OK && took && dcache_landed_seq(ino, ci) >= seq) {
+            put_win_flush_done(&r, ci);
+            continue;
+        }
+        if (rc == EFS_OK) {
+            /* Not taken: clean, so in another flusher's window when the take looked, or stored. Wait for the windows
+             * open now; a failure puts the chunk back on the list, and after a wait it is looked at again (a)/(b). */
+            w = put_win_wait_ci(ino, ci, now < end ? (unsigned)(end - now) : 0u);
+            if (w == 1)
+                put_win_flush_again(&r, ci);
+            else if (w < 0)
+                rc = w;
+        }
+        if (rc != EFS_OK && dcache_landed_seq(ino, ci) > seq0) {
+            rc = EFS_OK; /* stored meanwhile by another flusher: no error for it */
+            put_win_flush_again(&r, ci);
+        }
+    }
+    efs_wait_end(&loop, NULL);
+    put_win_flush_end(&r);
     return rc;
 }
 
