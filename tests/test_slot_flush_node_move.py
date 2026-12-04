@@ -71,14 +71,21 @@ uint64_t efs_net_deadline_ms(void) { return 0; } /* progress.c */
 static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &mu; }
 static pthread_mutex_t *dcache_io_mu(uint32_t s) { (void)s; return &io; }
+/* As write.c's dcache_find_meta and dcache_find (which also needs a body). */
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t ci)
 {
     for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next)
-        if (e->ino == ino && e->ci == ci && (e->data || e->writer || e->snapshots || e->dirty || e->object_gen))
+        if (e->ino == ino && e->ci == ci)
             return e;
     return NULL;
 }
-static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t ino, uint32_t ci) { return dcache_find_meta(s, ino, ci); }
+static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t ino, uint32_t ci)
+{
+    for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next)
+        if (e->data && e->ino == ino && e->ci == ci)
+            return e;
+    return NULL;
+}
 static uint64_t data_chunk_size(void) { return CS; }
 static uint64_t g_seq = 40;
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return e->snap_seq = ++g_seq; }

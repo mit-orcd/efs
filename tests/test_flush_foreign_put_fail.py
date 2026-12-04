@@ -651,8 +651,30 @@ static void steal_now(void) { bg_do(B_STEAL); }
 static void resteal_land_hold(int n) { if (n == 1) { bg_do(B_STEAL); bg_start(B_LAND_HOLD); spin_until(&recorded, 1); } }
 /* p, q: Z's PUTs fail while the flush waits in its first round */
 static void await_zfails(int n) { if (n == 1) for (uint64_t t = now_ms(); ld(&bg_fails) < 5 && now_ms() - t < 1000;) sched_yield(); }
-static uint64_t t2_done; static int t2_rc;
-static void *second_flush(void *arg) { (void)arg; t2_rc = efs_dcache_flush_ino(INO); st(&t2_done, 1); return NULL; }
+static uint64_t t2_done, t2_started; static int t2_rc, t2_carried;
+static int carried(uint32_t ci);
+/* t: the second flush, started inside the first's round; what the REPORT would carry is read at its own return. */
+static void *second_flush(void *arg)
+{
+    (void)arg;
+    st(&t2_started, 1);
+    t2_rc = efs_dcache_flush_ino(INO);
+    int n = 0;
+    for (uint32_t ci = 0; ci < NCH; ci++) n += carried(ci);
+    t2_carried = n;
+    st(&t2_done, 1);
+    return NULL;
+}
+static pthread_t t2;
+/* t: at the first flush's first wait, start the second flush (it captures X in the background window), then fail X */
+static void second_then_fail(int n)
+{
+    if (n != 1) return;
+    assert(!pthread_create(&t2, NULL, second_flush, NULL));
+    spin_until(&t2_started, 1);
+    for (uint64_t t = now_ms(); now_ms() - t < 2;) sched_yield(); /* let it capture */
+    fail_now();
+}
 static void fail_close_first_at_first_wait(int n) { if (n == 1) { bg_start(B_FAIL_CLOSE_FIRST); for (uint64_t t = now_ms(); put_win_busy(INO) && now_ms() - t < 1000;) sched_yield(); } }
 
 static void reset(void)
@@ -668,7 +690,7 @@ static void reset(void)
     }
     st(&g_seq, 0);
     on_put = NULL; on_wait = NULL; on_steal = NULL; on_first_take = NULL; on_steal_x = NULL; on_capture = NULL; on_waited = NULL; lists = 0; fired = 0; last_wait = -99;
-    x_takes = 0; st(&bg_fails, 0); st(&failz, 0); snatch_ci = X; st(&t2_done, 0); t2_rc = -99;
+    x_takes = 0; st(&bg_fails, 0); st(&failz, 0); snatch_ci = X; st(&t2_done, 0); st(&t2_started, 0); t2_rc = -99; t2_carried = -1;
     st(&recorded, 0); st(&flush_returned, 0); st(&waits_done_pub, 0);
     waits = waits_done = steal_fired = 0;
     st(&waiting, 0); st(&churning, 0); st(&stop_churn, 0); st(&g_deadline, 0);
@@ -725,8 +747,7 @@ static int run_case(char k)
 #ifdef STEP1_FAILCOUNT
         if (k == 'r') put_win_test_nomem = 1; /* the record's first allocation fails */
 #endif
-        pthread_t t2;
-        if (k == 't') { on_wait = fail_at_first_wait; assert(!pthread_create(&t2, NULL, second_flush, NULL)); }
+        if (k == 't') on_wait = second_then_fail;
         uint64_t t_call = now_ms();
         if (k == 'a') on_wait = fail_at_first_wait;
         if (k == 'b') on_put = put_once_fail;
@@ -737,7 +758,7 @@ static int run_case(char k)
         int rc = efs_dcache_flush_ino(INO);
         uint64_t call_ms = now_ms() - t_call;
         if (k == 'o' || k == 'q' || k == 's') efs_wait_scope_leave(&scope);
-        if (k == 't') assert(!pthread_join(t2, NULL));
+        if (k == 't') { if (ld(&t2_started)) assert(!pthread_join(t2, NULL)); }
         int carried_n = 0;
         for (uint32_t ci = 0; ci < NCH; ci++) carried_n += carried(ci); /* at the call's return */
         st(&flush_returned, 1);
@@ -759,7 +780,7 @@ static int run_case(char k)
          * recorded while it runs and an error is honest; whether a mounted writer's PUTs are is not modelled. */
         int must0 = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' || k == 'p' || k == 'q' || k == 'w' || k == 'y';
         int honest = must0 ? rc == EFS_OK && carried == NCH : rc != EFS_OK || carried == NCH;
-        if (k == 't') honest = honest && (t2_rc != EFS_OK || carried == NCH);
+        if (k == 't') honest = honest && ld(&t2_started) && (t2_rc != EFS_OK || t2_carried == NCH);
 #ifdef STEP1_FAILCOUNT
         if (k == 'r') honest = rc == EFS_ERR_NOMEM; /* fails closed: no silent return to devel's one round */
 #else
@@ -768,7 +789,7 @@ static int run_case(char k)
         if (k == 'n' || k == 'o' || k == 'u' || k == 'p' || k == 'q' || k == 's' || k == 'w' || k == 'y')
             printf("case %c rounds: flush takes of X=%d window waits=%d background failures=%llu call_ms=%llu\n", k, x_takes, waits,
                    (unsigned long long)ld(&bg_fails), (unsigned long long)call_ms);
-        if (k == 't') printf("case t second flush rc=%d\n", t2_rc);
+        if (k == 't') printf("case t second flush rc=%d carried_at_its_return=%d/%d\n", t2_rc, t2_carried, NCH);
         if ((k == 'n' && call_ms > 1000) || (k == 'o' && call_ms > 700) || (k == 'u' && call_ms > 1000) ||
             (k == 'q' && call_ms > 3000)) {
             printf("case %c rc=%d call_ms=%llu FAIL: the call ran past its bound\n", k, rc, (unsigned long long)call_ms);

@@ -22,7 +22,6 @@ No fix is built. No change under `src/`.
   - **devel:**
     - false 0 in a, b, c, g, j, n, o, s and x on every run;
     - q (shape 3 with a later chunk failing fast) BUSY with 4/4 carried in 4/20 runs on the Mac and 14/20 on nuc: K171 in shape 3 on devel, through today's wait;
-    - t (two flushes) false 0 in 0–2/20;
     - u (a fast-failing taker) false 0 in 6–15/20.
   - **step 1:** all 24 cases pass, 20/20 for p, q, t, u and x; mutants killed 12/12.
   - **the node-move case** (section 15): red on devel, control green.
@@ -96,7 +95,7 @@ Stubs (each names its devel lines in the test source):
 | q | as p, in a scope | BUSY with 4/4 carried in 4/20 (Mac), 14/20 (nuc) | pass, 0, 20/20 |
 | r | NOMEM at the record's first allocation | n/a | `EFS_ERR_NOMEM` |
 | s | in a scope, the operation stalled 250 ms (> B) before the call (progress.c 507–510), X fails at the first wait | false 0 | BUSY at once, no retry |
-| t | two flushes of the inode at once, X fails at the first wait | false 0 in 0–2/20 | pass, 20/20 |
+| t | a second flush starts inside the first's round (captures X in a foreign window), then X fails; each is sampled at its own return | pass, 20/20 | pass, 20/20 |
 | u | a free-running taker of X whose upload fails 20 µs after each take | false 0 in 6–15/20 | BUSY at the deadline, honest, 20/20 |
 | v | X taken while the flush captures (between its first window list and its walk), fails at the first wait | pass | pass |
 | w | chunk 0, stored by the first round, written and failed again, then lock-step taken as n; deadline 300 ms | pass | pass, 0 |
@@ -157,6 +156,17 @@ Stubs (each names its devel lines in the test source):
   - or, if its window closed between them, through the failure counted while capturing.
 
   Each entry is read under its own shard mutex; no capture across shards is needed.
+- **"Not taken means in a window or stored"**, on the real takes:
+  - `dcache_steal_dirty_budgeted` returns 0 only for an entry not found or not dirty (8869), or after `dcache_cut_at_lost` left it clean (8876–8879: given-up bytes, whose error the call returns, section 16). It opens the window (8904) before it clears dirty (8913), under the shard mutex.
+  - The slot flush and `chunk_put_worker` take through the same order (9304–9316; the worker's take is `dcache_steal_dirty_budgeted`).
+  - Replays neither clear dirty nor open a window (11430–11760).
+  - The exception is the node move (section 15): clean, out of any window, not stored.
+- **The set test, `object_seq > seq0`.** `object_seq` is written only by the landing record, as that upload's snapshot sequence (6987), and by lane code (7624, 7769; unreachable, section 16). A snapshot with a sequence above `seq0` was taken after the call began. Each reachable one holds this client's bytes written before the call:
+  - takes and the slot flush copy the body (8883–8912, 9311). Writes patch the body in place (8060), and the body is released only under `owns_body`, with no newer snapshot and not dirty (10959);
+  - the replay with a body overlays this client's ranges, or the whole image while `whole_seq` stands, onto the fetched base (11650–11700; section 10, D3);
+  - the no-body replay (11455) needs `!e->data`, which a set chunk with unsent bytes does not have.
+
+  By reading; w and x pin the use, not this argument.
 - **A failure after the capture.** It puts the chunk on the list before its window closes (section 3), so no wait of the flush can end on that close with the failure unseen.
 
 **What an application sees** (A1 and condition 1 rewritten; the old "no other result changes" was false).
@@ -211,7 +221,7 @@ Stubs (each names its devel lines in the test source):
 **nuc r36** (gcc 14.3.1, load 1.00 before, 1.95 after; inputs at `9acd3977b` / `a7d43d4c2`, md5 in `inputs.md5`; the harness's docstring changed after, not its code):
 - **devel:**
   - plain: false 0 in a, b, c, g, j, n, o, s and x;
-  - tsan: the same, plus t;
+  - tsan: the same, plus the old t (since reworked, below);
   - asan: the same, plus u.
 - **step 1:** passes all cases, plain, tsan and asan; mutants 12/12.
 - **The node-move case:** red in all three builds.
@@ -221,11 +231,11 @@ Stubs (each names its devel lines in the test source):
   |---|---|---|
   | p | 20/20 pass | 20/20 pass |
   | q | **14/20 BUSY with 4/4 carried** | 20/20 pass |
-  | t | 20/20 pass | 20/20 pass |
   | u | 6/20 false 0 | 20/20 pass |
   | x | 0/20 pass | 20/20 pass |
 
-  Mac, same counts: devel q 4/20, t 1–2/20, u 10–15/20.
+  Mac, same counts: devel q 4/20, u 10–15/20.
+- **t was reworked after r36.** The old t started two flushes at once and was false 0 on devel in 1–2/20 Mac runs and in the r36 tsan run; it did not overlap the flushes reliably. The reworked t (section 2 table) passes on devel and step 1, 20/20 each on the Mac, tsan 10/10 with no warnings. It is a safety case, not a red, and has not run on nuc.
 - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r36-step1v3` (15 files), SHA256SUMS sha256 `67a9d019565774651e576df6bbab7af82e648f12497786c0e2a707982eb97984`.
 
 ## 3. Condition 2: every failure site, its order of close and re-mark, and where the count rises
@@ -286,7 +296,7 @@ In the keep exit and the take exits the re-mark comes first, so a count raised a
 
 | | exposed? | why |
 |---|---|---|
-| D1, overtaken upload (6916–6921: OK, no record) | no | step 1 reads no record and no `object_seq`. An overtaken upload is not a failure, so it raises nothing. The window wait covers the overtaking snapshot's window (section 7, item 2), as today. |
+| D1, overtaken upload (6916–6921: OK, no record) | no | an overtaken upload is not a failure, so it puts nothing on the list. Round 1's set wait covers the overtaking snapshot's window (section 7, item 2), as today. A set chunk leaves the set only by a record, so overtaking never removes it |
 | D1, a failure turned OK by `dcache_snapshot_committed_after` (9105, 9385) | no | no re-mark, no count: the committed newer snapshot holds the bytes (section 3, last rows) |
 | D2, record before mark (6982 / 7016) | no | round 1 ends on the set's window wait, after the close, after the mark (h). A chunk found stored by `object_seq > seq0` is waited on for its windows open then (x; its mutant is killed by x) |
 | D3, a failed replay | **yes, as today** | a replay takes a sequence with no window (11455, 11578), and its failure re-marks nothing and raises no count. Its rc goes back to the REPORT run (`replay_busy_step`, 11730). Whether it reaches the `fsync()` caller was not traced. This is the "not covered" part of the YES, on [K225](../k/K225.md)'s side. |
@@ -306,8 +316,8 @@ In the keep exit and the take exits the re-mark comes first, so a count raised a
 
 **Why no red run for D1, D3 and D5.**
 - **D1.** Under the faithful stub, a chunk whose every upload is overtaken has no recorded image of its entry bytes. The first rule then ends BUSY, which is honest in the model. D1's harm is to K171, not K249: a rule keyed to recorded landings can wait for as long as overtakes continue. Section 11 measures how often that happens beside the rewriter.
-- **D3.** Replays run inside REPORT runs (`stale_repull_replay` 2292/2993, the replay at 11737), not in the flush. Step 1 does not read `snap_seq` or `object_seq`, so a replay's sequence has no effect on it.
-- **D5.** Step 1 keeps `put_win_wait` and its timer as they are, so D5's behaviour is today's. The timer is not pinned by a case (limit).
+- **D3.** Replays run inside REPORT runs (`stale_repull_replay` 2292/2993, the replay at 11737), not in the flush. Step 1 reads `object_seq` (the set test `object_seq > seq0`, section 2); a replay's landing raises it only with an image that holds this client's ranges (section 2, "The set test"). Replays neither clear dirty nor open a window (11430–11760).
+- **D5.** Step 1's waits use today's `efs_wait` and window watches (`put_win_flush_wait` is `put_win_wait` restricted to the set), so D5's behaviour is today's. The timer is not pinned by a case (limit).
 
 ## 7. What today's put_win_wait protects (complete list, by reading)
 
@@ -337,7 +347,7 @@ The cases it covers:
 
 ## 8. The four reading items
 
-1. **The delta chain in the K225 sense.** Step 1 changes no recorded state: the landing record, `object_seq`, the REPORT marks, the delta base choice and the publication path are all untouched. Whether a delta image's landing implies its base is stored is therefore as on devel. [K225](../k/K225.md) (VERIFY) is about the replay of a refused publication, which step 1 does not touch.
+1. **The delta chain in the K225 sense.** Step 1 changes no recorded state (it reads `object_seq`, writes none of it): the landing record, the REPORT marks, the delta base choice and the publication path are untouched. Whether a delta image's landing implies its base is stored is therefore as on devel. [K225](../k/K225.md) (VERIFY) is about the replay of a refused publication, which step 1 does not touch.
 2. **Does `report_dirty_ino_run` take the append lock against a replay? No.**
    - Replays run inside REPORT runs (`stale_repull_replay` 2292/2993; the replay at 11737), and nothing in `write.c` takes the append lock.
    - A REPORT is serialized per inode by the publication slot (3346–3350), and a synchronous caller waits for it.
@@ -358,6 +368,8 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
 - Unchanged by k236: `efs_dcache_flush_ino`, `dcache_flush_keep`, `dcache_flush_complete`, `flush_pipe_add`, `flush_pipe_drain`, `dcache_flush_slot_inner_budgeted`, `dcache_steal_dirty_budgeted`, `dcache_dirty_cis_of`, `dcache_flush_ino_pass`, and in `put_window.c` `put_win_open`, `put_win_close`, `put_win_wait` and `put_win_look_locked`.
 - `put_win_wait_range` is newer than that base: k236 does not have it.
 - **No function is edited by both.**
+- Step 1 adds functions to `put_window.c` (`put_win_flush_*`, `put_win_failed`, `put_win_wait_ci_open`) and to `write.c` (`dcache_flush_capture`, `dcache_flush_ci`, `dcache_landed_seq`, `dcache_flush_ino_seq`); k236 has none of these names. The mounted case's hook (section 14b) sits in `dcache_put_now` / `dcache_put_now_budgeted`, present on both.
+- `--rule first` was re-run on the current harness: it still fails h (false 0) and i (false error).
 - The meaning still overlaps: k236 moves the reclaim thread's uploads into pool workers (`steal_and_put` → `dcache_flush_complete`). They reach the keep exit, which counts, so step 1 covers them unchanged.
 - k236 edits `struct chunk_put_job` and `struct dcache_ent`; step 1 edits neither.
 
@@ -384,7 +396,7 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
   - D2: the overtaken object is never marked for the REPORT, and must not be: [K122](../k/K122.md), a late copy publishing a superseded object over a newer one. So a recorded overtaken landing does not make the bytes visible. The rule must still wait for the newer snapshot's mark, which a writer that never stops keeps renewing: K171 again unless the rule accepts "stored, not yet reported";
   - D4;
   - the capture.
-- *Step 1 under A:* the count and extra rounds stay. A changes what ends a round's wait, not failures.
+- *Step 1 under A:* the set and the rounds stay. A changes what ends a wait, not failures.
 
 **Option B: a snapshot the flush owns, which nothing can overtake.** At entry the flush takes its own copy of each chunk with entry bytes, uploads it with the superseded test (6582–6590) skipped for it, and waits for its record and mark.
 - *Touches:*
@@ -427,7 +439,7 @@ Neither option is chosen here; the coordinator takes the choice to the user. Nei
 - Outside the windows: 1,289 snapshots and 112 records.
 
 **Reading.**
-- No `keep-putfail` line during these closes. That line exists only in the keep exit, so the slot flush's or a take's failures would not show. Either way step 1 changes nothing here: the wait's BUSY ends the call before the count is read. K171 stays.
+- No `keep-putfail` line during these closes. That line exists only in the keep exit, so the slot flush's or a take's failures would not show. Either way step 1 changes nothing here: the rewritten chunk is in the set, so round 1's wait ends BUSY as today, before any further round. K171 stays.
 - 1–6 % of snapshots get a recorded landing. Inferred: the rest were overtaken, since 6916 prints no line.
 - Yet in three of five closes every chunk got a recorded landing during the call. A K171 rule keyed to recorded landings after entry would likely have ended in those closes; in closes 1 and 2 it would not have ended by the BUSY time. This is a count, not a test of any rule.
 
@@ -522,20 +534,23 @@ Expected: red on devel with only the hook added (not measured; it is built in pi
 - Control (no drop): dirty=1, PASS.
 - Same result plain, tsan and asan, Mac and nuc (r36). In NOT_WIRED.
 
-**The drop callers that can hit the head while a chained neighbour is in upload** (by reading). The head branch tests only the head's own state (7847–7853: owned writer, stalled, snapshots when `skip_dirty >= 0`, `dcache_keep_on_drop` when `skip_dirty > 0`). Nothing tests the neighbours, so each caller can hit when A is the head and N is chained behind it:
+**The drop callers that can hit the head while a chained neighbour is in upload** (by reading). The head branch moves only the node directly behind the head (`head->next`) and tests only the head's own state (7847–7853: owned writer, stalled, snapshots when `skip_dirty >= 0`, `dcache_keep_on_drop` when `skip_dirty > 0`). Nothing tests the neighbours, so each caller can hit when A is the head and N is directly behind it:
 
 | caller | line | skip_dirty | A droppable when |
 |---|---|---|---|
 | `efs_dcache_drop_if_clean`: attribute refresh with a size shrink or remap (ops.c 1204); truncate of A's file (ops.c 2065) | 7921 | 1 | A clean, unpinned, its object committed (`dcache_keep_on_drop` 7432–7439), no snapshot |
 | the given-up drop | 11152 | 1 | A given up (K217), no snapshot, no newer write |
-| the cut at a lost byte | 11314 | 0 | A had nothing of its own below the lost byte (11309–11314) |
+| the cut at a lost byte | 11314 | 0 | A has an entry and no snapshot or writer (`held`), and is past the lost byte or settled and not busy (11300–11314); the loss is recorded first when A had bytes (11312) |
 | a removed inode (`dcache_retire_gone`) | 9082 | -1 | A's inode gone on the server; snapshots ignored |
 
 The most common is likely the first: a clean, reported chunk of another file at the head, truncated or remapped while the slot flush uploads N.
 
 No register row names this order (K217 and K102 name this code, not this order). The coordinator opens the row. No fix here.
 
-**Step 1 must not hide it.** The arm calls no failure exit that puts N on a list (the slot exit's count is under mu before the close; the arm re-marks nothing), so step 1's rounds do not see it. If a fix counts it, a round finds N clean and out of any window, and returns 0. So the case above stays red under step 1, and its fix is separate.
+**Step 1 must not hide it.**
+- Step 1's count at the slot exit (`put_win_failed` before 9398) covers this arm too, so N goes on the flush's list.
+- The next round then finds N clean and out of any window, and the call returns 0, as on devel. The count rising here starts a round that finds nothing unsent.
+- So step 1 neither fixes nor hides it: the case above stays red under step 1, and its fix is separate.
 
 **The other open arms** (C):
 - **Full image, `back` dirty with a body (9461): reachable, safe.** The take keeps the body (9311–9316: a copy is made, `e->data` stays), and a `write()` during the upload patches that body and sets dirty. When `dcache_chain_has` holds, `back` is that entry, so its body holds the failed image's bytes plus later ones, and it is dirty. A later flush sends them. Corrects the earlier "after a full steal the entry has no body".
@@ -562,7 +577,7 @@ No register row names this order (K217 and K102 name this code, not this order).
 
 What follows:
 - **Case i shows nothing about the product.**
-- **D4's reachable clear** is `dcache_cut_at_lost` (8820–8826). It clears dirty only when nothing of this client's is left below the lost byte (`own == 0`), and that loss is recorded through `wb_error_record_lost` (11312) before the drop. So it drops no byte written before the call that a REPORT should carry. No case gives it a red: there is nothing for the flush to send.
+- **D4's reachable clear** is `dcache_cut_at_lost` (8820–8826). It clears dirty only when nothing of this client's is left below the lost byte (`own == 0`). The bytes at or past that byte were given up when it was recorded, and `fsync()`/`close()` return that given-up error (`struct wb_inode_error` `given_up`, 256–275). So it drops no byte written before the call that a REPORT should carry, and the call does not return 0 for them. No case gives it a red: there is nothing for the flush to send.
 - **Option B's text** (section 10) no longer names 8871: a writer-owned take does not occur on a mount.
 
 ## Limits and what is owed
