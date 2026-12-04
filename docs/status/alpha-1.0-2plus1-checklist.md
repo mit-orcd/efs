@@ -373,8 +373,9 @@ Historical October 22 legend (retained):
 | K247 | read() waits for the same client's uploads of other chunks of the file, up to 8 s, then EBUSY | client, speed and an errno: `read()` of a file while the same mount uploads other chunks of it (no stored data at risk) | VERIFY | no | [K247](k/K247.md) |
 | K248 | fsync() and close() of a file wait for an unrelated file's flush when both inodes share one of 64 append-lock slots | client, speed: `fsync()` and `close()` of one file beside the flush of another file on the same mount (no stored data at risk) | VERIFY | no | [K248](k/K248.md) |
 | K249 | fsync() and close() return 0 while a whole chunk written before the call is not stored, after another uploader's upload of it failed | client, durability: the flush of `fsync()` and `close()` beside the mount's background uploads (stored data at risk only if the client dies) | OPEN | yes | [K249](k/K249.md) |
+| K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | OPEN | yes | [K250](k/K250.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 122 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (249 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 122 VERIFY / 6 CLOSED / 6 DECIDED / 16 OPEN (250 rows).
 <!-- K-REGISTER:END -->
 
 
