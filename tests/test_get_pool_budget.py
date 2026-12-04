@@ -9,6 +9,7 @@ def block(n):
  a=s.index('struct '+n+' {');return s[a:s.index('\n};',a)+3]
 a=s.index('#define GET_POOL_QDEPTH');b=s.index('static void *get_pool_thread(',a)
 c=s.index('static int rdcache_acquire(',s.index('static int rdcache_acquire(')+1)
+exact=fn('static int rdcache_exact(')
 cache_wait_prefix=s[c:s.index('        /* Victim:',c)]+"        pthread_mutex_unlock(mu); return 1;\n    }\n}\n"
 code=r'''
 #include "client_internal.h"
@@ -37,7 +38,7 @@ static struct {struct rdcache_ent e[1][2];pthread_mutex_t mu;pthread_cond_t cv[1
 static uint64_t rdcache_map_gen(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 1;}
 static uint32_t rdcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
 static pthread_mutex_t*rdcache_mu(uint32_t slot){(void)slot;return &g_rdcache.mu;}
-'''+cache_wait_prefix+r'''
+'''+exact+cache_wait_prefix+r'''
 static void scenario(unsigned which){
  struct chunk_get_job jobs[4]={{0}};
  if(which==0){deadline=now_ms();uint64_t old=deadline;assert(!get_pool_run(jobs,1)&&jobs[0].rc==EFS_ERR_BUSY&&!reads&&deadline==old);return;}
@@ -73,7 +74,11 @@ static void scenario(unsigned which){
   static uint8_t body[8];uint8_t dst[8];
   g_rdcache.e[0][0]=(struct rdcache_ent){.ino=42,.ci=3,.data=body,.gen=1,.len=8,.published=1};
   uint64_t published=0;assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&published==1);
-  g_rdcache.e[0][0].published=0;assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
+  /* K236: a shared read takes only the published image of exactly its key. */
+  assert(rdcache_exact(42,3,1,dst,8)==1&&!memcmp(dst,body,8)&&!rdcache_exact(42,3,2,dst,8)&&!rdcache_exact(42,4,1,dst,8)&&!rdcache_exact(42,3,1,dst,9));
+  g_rdcache.e[0][0].pending=1;deadline=now_ms()+10;assert(rdcache_exact(42,3,1,dst,8)==EFS_ERR_BUSY);deadline=0;g_rdcache.e[0][0].pending=0;
+  g_rdcache.e[0][0].published=0;assert(!rdcache_exact(42,3,1,dst,8));
+  assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
  }
  uint64_t start=now_ms();deadline=start+10;assert(read_retry_pause(100000)==EFS_ERR_BUSY&&now_ms()-start<200);
  assert(read_retry_pause(50000)==EFS_ERR_BUSY);deadline=0;assert(read_retry_pause(1000)==EFS_OK);

@@ -492,7 +492,8 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         struct efs_delegation_view after;
         rc = recall_view(f, id, &after, w);
         if (rc == EFS_OK)
-            *waiting = !uncached_view(&after);
+            *waiting = uncached_view(&after) ? 0 :
+                       after.owner && after.phase == EFS_DELEG_OFFER ? 2 : 1; /* ours: answer it now */
         return rc;
     }
     set_mode(f, 0, v.owner, v.owner);
@@ -1382,8 +1383,7 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
     return EFS_ERR_AGAIN;
 }
 
-/* One barrier id spans BEGIN, the metadata operation and END. A successful
- * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
+/* The server showed this row current with no cached writer, and this mount holds no right of its own. */
 int efs_metadata_proved(const struct efs_inode *row)
 {
     if (!efs_client_row_uncached || resuming_attr || (attr_call && attr_call->pending))
@@ -1397,6 +1397,8 @@ int efs_metadata_proved(const struct efs_inode *row)
     return !held;
 }
 
+/* One barrier id spans BEGIN, the metadata operation and END. A successful
+ * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
     if (reading && attr_call && attr_call->pending)

@@ -114,7 +114,8 @@ static void*demand_read_alloc(uint32_t n){return malloc(n);}
 void efs_buf_free(void*p,uint32_t n){(void)n;free(p);}
 static void maybe_prefetch(int pf,efs_ino_t n,uint64_t off,uint64_t end){(void)pf;(void)n;(void)off;(void)end;}
 ''' + job + r'''
-static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
+static int fetch_mapping(efs_ino_t,uint32_t,uint8_t*,uint32_t,const struct efs_chunk_entry*,int);
+static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){if(j[i].map){j[i].rc=fetch_mapping(j[i].ino,j[i].ci,j[i].chunk,CS,j[i].map,1);continue;}uint32_t ci=j[i].ci;memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
 static uint64_t put_key;static int puts_taken;
 static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;assert(owned&&!published);put_key=observed;puts_taken++;return 1;}
 __thread efs_ino_t efs_client_strict_ino;
@@ -254,7 +255,7 @@ worker_code = r'''
 #include <string.h>
 #include <time.h>
 typedef uint64_t efs_ino_t;
-enum { EFS_OK = 0, EFS_ERR_STALE = -1 };
+enum { EFS_OK = 0, EFS_ERR_STALE = -1, EFS_ERR_BUSY = -2, EFS_ERR_NOT_FOUND = -3 };
 struct efs_chunk_entry { uint64_t key; };
 struct get_batch;
 static struct { pthread_mutex_t idx_mu; int export; } g_client = { PTHREAD_MUTEX_INITIALIZER, 0 };
@@ -273,9 +274,12 @@ static uint64_t efs_dcache_discards(void){return discards;}
 static int efs_dcache_overlay(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n){(void)i;(void)c;(void)b;(void)n;if(discard_at==1)discards++;return own;}
 static void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(puts_seen||discard_at==0);invalidations++;}
 static void rdcache_cancel(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+static int exact_rc,fetch_rc,fetches; /* K236: a shared read's exact mapping */
+static int rdcache_exact(efs_ino_t i,uint32_t c,uint64_t k,uint8_t*d,uint32_t n){(void)i;(void)c;(void)d;(void)n;assert(k==7);return exact_rc;}
+static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,const struct efs_chunk_entry*m,int p){(void)i;(void)c;(void)d;(void)n;assert(m->key==7&&p);fetches++;return fetch_rc;}
 static int efs_client_fetch_published_chunk_obs(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*have){(void)i;(void)c;(void)b;(void)n;o->key=7;*have=1;return EFS_OK;}
 static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;(void)owned;assert(observed==7);puts_seen++;if(discard_at==2)discards++;put_published=published;return 0;}
-''' + fn(read, 'static void *chunk_get_worker(void *arg)\n{') + r'''
+''' + fn(read, 'static int get_exact(') + fn(read, 'static void *chunk_get_worker(void *arg)\n{') + r'''
 int main(void){
  uint8_t chunk[8];
  const uint64_t flags[]={7,0,6}; /* published image of this key; none; of an older key */
@@ -286,6 +290,11 @@ int main(void){
  /* K217: an image stored after cached bytes were discarded is dropped again; one with no discard since is kept. */
  for(discard_at=0;discard_at<3;discard_at++)for(int owned=0;owned<2;owned++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.owned=owned,.chunk=chunk};
   acq=1;own=1;puts_seen=invalidations=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&invalidations==(discard_at!=0));}
+
+ /* K236: hit: no fetch. Miss: the named mapping is fetched and stored as published. A wait or fetch error stores nothing. */
+ for(int k=0;k<4;k++){struct efs_chunk_entry m={.key=7};struct chunk_get_job j={.ino=1,.map=&m,.chunk=chunk};
+  exact_rc=k==0?1:k==2?EFS_ERR_BUSY:0;fetch_rc=k==3?EFS_ERR_NOT_FOUND:0;fetches=puts_seen=put_published=0;chunk_get_worker(&j);
+  assert(j.rc==(k==2?EFS_ERR_BUSY:k==3?EFS_ERR_NOT_FOUND:EFS_OK)&&fetches==(k==1||k==3)&&puts_seen==(k==1)&&put_published==(k==1));}
  return 0;
 }
 '''
