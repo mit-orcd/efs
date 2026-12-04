@@ -138,6 +138,7 @@ static void dcache_given_up_drop(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 /* EFS_FAULTS: U1's hold after the detached take; fault_hold_rc fails it. */
 static int fault_hold_rc;
+static __thread int t_slot_put; /* write.c, EFS_FAULTS: set around the slot flush's upload */
 static int u1_fault_hold(const char *ph,efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return strcmp(ph,"detached")?EFS_OK:fault_hold_rc; }
 
 static void dcache_install_image(struct dcache_ent *e,uint8_t *b,uint32_t n,uint64_t q) { (void)q;memcpy(e->data,b,n); }
@@ -169,6 +170,7 @@ static void failed_write(uint32_t at) {
     e->roff[e->nrange]=550;e->rlen[e->nrange]=150;e->nrange++;e->wend=700;lost_byte=at;
 }
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
+    assert(t_slot_put); /* the slot flush's upload, the only caller here: the K249 hold reaches it */
     assert(!want_end||end==want_end);(void)ino;(void)ci;nputs++;sent_end=end;memcpy(sent,body,len);(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}

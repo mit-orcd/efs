@@ -36,7 +36,7 @@
 #include <sys/stat.h>
 
 /* U1 deterministic mounted schedule. Fault builds only; no wait under a
- * cache/table mutex. A one-shot file names "phase ci fifo". The controller
+ * cache/table mutex. A one-shot file names "phase ci fifo [ino]" (with ino, only that inode's chunk). The controller
  * writes one byte to release (L: EFS_ERR_IO, the others EFS_OK); poll shares the caller's existing deadline. */
 #if EFS_FAULTS
 static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
@@ -44,11 +44,13 @@ static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
     const char *path = getenv("EFS_FAULT_U1_HOLD");
     char selected[32], fifo[512], ready[544];
     unsigned target;
+    unsigned long long only_ino;
     FILE *f = path ? fopen(path, "r") : NULL;
     if (!f)
         return EFS_OK;
-    int match = fscanf(f, "%31s %u %511s", selected, &target, fifo) == 3;
+    int got = fscanf(f, "%31s %u %511s %llu", selected, &target, fifo, &only_ino);
     fclose(f);
+    int match = got == 3 || (got == 4 && only_ino == (unsigned long long)ino);
     if (!match || strcmp(selected, phase) || target != ci || unlink(path))
         return EFS_OK;
     int fd = open(fifo, O_RDWR | O_NONBLOCK);
@@ -111,6 +113,10 @@ static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)
             (unsigned long long)ino, ci);
     return 1;
 }
+
+/* K249 mounted case: set around the slot flush's upload only (dcache_flush_slot_inner_budgeted), so the "slot-put"
+ * hold in dcache_put_now_budgeted reaches no other uploader. */
+static __thread int t_slot_put;
 #endif
 
 /* D27 registry. Cache shard locks may take this mutex; never the reverse.
@@ -6850,6 +6856,13 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     efs_buf_free(parity, frag_len);
     if (rc != EFS_OK)
         return rc;
+#if EFS_FAULTS
+    /* K249 mounted case: the slot flush's upload, its fragments stored, held; released with L, its reply is lost. */
+    if (t_slot_put && u1_fault_hold("slot-put", ino, ci) == EFS_ERR_IO) {
+        efs_client_put_release(ticket.id.seq, 0);
+        return EFS_ERR_IO;
+    }
+#endif
     uint64_t object_gen = ticket.object;
 
     /* The servers now hold newer data than any cached copy. A have_base=0
@@ -9372,8 +9385,14 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             doff = dlen = 0;
         else
             span_of(ino, ci, slot_bg, nrange, roff, rlen, len, &doff, &dlen);
+#if EFS_FAULTS
+        t_slot_put = 1;
+#endif
         int prc = dcache_put_now(ino, ci, copy, len, slot_bg, seq, send, doff,
                                  dlen, merge_have_obs ? &merge_obs : NULL);
+#if EFS_FAULTS
+        t_slot_put = 0;
+#endif
         if (prc != EFS_OK && dcache_snapshot_committed_after(ino, ci, seq))
             prc = EFS_OK;
         int retired = prc != EFS_OK && dcache_retire_gone(ino, ci, prc);
@@ -9396,6 +9415,8 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
         put_win_close(ino, ci);
+        if (prc != EFS_OK && !retired)
+            DTRACE(held, "slot-putfail rc=%d (window closed; marked unsent next)", prc);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
         if (g_client.meta_flush_started && !put_win_busy(ino))

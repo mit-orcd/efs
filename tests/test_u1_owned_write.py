@@ -95,6 +95,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;r
 void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;*off=*len=0;}
 int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 uint32_t data_chunk_size(void){return CS;}
+static __attribute__((unused)) __thread int t_slot_put; /* write.c, EFS_FAULTS: the slot flush's upload (K249) */
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 ''' + '\n'.join(fn(w, name) for name in (
     'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
@@ -191,6 +192,12 @@ int main(void){
  assert(access(control,F_OK)<0 && !access(ready,F_OK));assert(!unlink(ready));
  ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"detached 0 %s\n",fifo);fclose(ctl);
  fault_deadline=1;assert(u1_fault_hold("detached",7,0)==EFS_ERR_BUSY);fault_deadline=0;
+ assert(!unlink(ready));
+ /* K249: with an inode named, another inode's chunk is not held; the named one is, and L fails it. */
+ ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"slot-put 0 %s 99\n",fifo);fclose(ctl);
+ assert(u1_fault_hold("slot-put",7,0)==EFS_OK && !access(control,F_OK));
+ ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"slot-put 0 %s 7\n",fifo);fclose(ctl);
+ assert(write(gate,"L",1)==1);assert(u1_fault_hold("slot-put",7,0)==EFS_ERR_IO&&access(control,F_OK)<0);
  assert(!unlink(ready));
  /* A timed-out real detachment restores dirty ownership and closes its
   * exact window/reference, rather than publishing without the gate. */
