@@ -790,8 +790,20 @@ E pinned that a stored chunk leaves the set while the mark wait waited for every
 |---|---|---|---|
 | `a3fde9209` (5a) + hook `753583a01` | 6/6 | 0 in 6 | old byte in 6: **false 0** |
 | `753583a01` (5b, the first mark wait) | 6/6 | 0 in 6 | new byte in 6 |
+| r45: devel `a191e6c62` + hook | 10/10 | 0 in 10 | old byte in 10: **false 0** |
+| r45: p5b `12e8b208e` (the mark wait keyed to the storing PUT) | 10/10 | 0 in 10 | new byte in 10 |
 
-Raw `nuc:$HOME/efs-artifacts/clientflush-20261204-k249m1`. The rerun at the hand-over head is in the hand-over note.
+Raw `nuc:$HOME/efs-artifacts/clientflush-20261204-k249m1` (`SHA256SUMS` sha256 `c29e16beabb80438cb9c84a7b6aeca48d753d3ac3e4ee073c869cac4b013bc11`). r45 rows: see below.
+
+**nuc r45** (at `12e8b208e`, gcc, fault build; load 8.3 at the start, 7.4 at the end; raw `nuc:$HOME/efs-artifacts/clientflush-20261204-r45-p5b`, `SHA256SUMS` sha256 `572ed52adaf837d7eb7a87503cb174268a889e99ddccbb53bb55cc8cc0d42664`; fixtures removed). Results:
+- The default set (with F and G) passed 20/20 in each build. Slowest runs: 1,645 / 1,737 / 1,999 ms (plain / tsan / asan). `tsan_warnings=0`.
+- Eight copies at once, three rounds: 24/24 in each build, for the default set and for `exits`.
+- The series passed 20/20, and the callers 5/5.
+- Cases A to G on devel: A, C and D gave a false 0 in 5/5; B, E, F and G passed.
+- F and G on `9b287ef3b` (the first mark wait): BUSY past the bound, 15/15.
+- Mutants: 21 of 21 killed in every round in each build; the put-window mutants 9 of 9.
+- The 15 neighbouring harnesses and both sanitizer lists pass.
+- The mounted case is in the table above.
 
 **Cost of a call with no failure** (`python3 scripts/evidence/clientflush/flush_record_cost.py`: the real `dcache_flush_capture` and `put_window.c` with begin, one `next` and end, beside the real `dcache_dirty_cis_of`, which each pass of round 1 runs; `-O3 -march=native`; median ns per call; before = the same script on `a3fde9209`'s sources, which has no record). Mac, one copy, 5 rounds:
 
