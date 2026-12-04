@@ -31,8 +31,11 @@ version and an EXCL_VALUE on its policy row.
       the group's anchor (shard 2)
   B3  the parent (shard 2) has the policy: the anchor is the dentry shard itself
   B4  two sources on one shard
-  B5  20 folders below the root (21 sources, 48 PREPAREs: two rounds); also with the first round's wait refused
-  B6  60 folders below the root (61 sources, 128 PREPAREs: four rounds)
+  B5  20 folders below the root (21 sources, 50 PREPAREs: two rounds); also with the first round's wait refused
+  B6  60 folders below the root (61 sources, 130 PREPAREs: five rounds)
+  B7  a HASHED parent (the dentry on lane shard 109, group 0) with a policy one folder up and a deadline
+  T1 also without an op-id.
+  R2 (every case): a folder's row is read only after a quorum read of its group in the attempt.
   T2 and B5 also with an oversize command and with group 0 led elsewhere (entries proposed alone).
 
 Mutants of the source must fail (the names are listed in KILLED_BY; they come with the fix)."""
@@ -277,10 +280,13 @@ static void row_of(efs_ino_t ino,struct efs_meta_row *r){
  if(ino==EFS_ROOT_INO){r->mode=S_IFDIR|0755;r->nlink=2;return;}
  abort();
 }
+/* R2: a folder's row is read only after a quorum read of its group in this attempt */
 static int host_get_dir_row(struct efs_raft_host *h,efs_ino_t ino,uint8_t *covered,struct efs_meta_row *row){
- (void)h;(void)covered;dir_rows++;row_of(ino,row);return EFS_OK;}
+ (void)h;(void)covered;dir_rows++;CHECK("read-before-row",reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]>=1);
+ row_of(ino,row);return EFS_OK;}
 int efs_meta_apply_get_inode_tx(struct efs_kv *kv,efs_ino_t ino,efs_txn_coord_fn coord,void *ctx,struct efs_meta_row *out){
- (void)kv;(void)coord;(void)ctx;row_of(ino,out);return EFS_OK;}
+ (void)kv;(void)coord;(void)ctx;if(!phase_done)CHECK("read-before-row",reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]>=1);
+ row_of(ino,out);return EFS_OK;}
 int efs_meta_apply_lookup_tx(struct efs_kv *kv,efs_ino_t parent,const char *name,efs_txn_coord_fn coord,void *ctx,
  struct efs_meta_dentry *d){(void)kv;(void)parent;(void)name;(void)coord;(void)ctx;memset(d,0,sizeof(*d));
  if(!phase_done)return EFS_ERR_NOT_FOUND;d->ino=CREATED;d->generation=1;return EFS_OK;}
@@ -352,7 +358,7 @@ void efs_txn_encode_reduce(uint8_t out[EFS_TXN_REDUCE_WIRE],const struct efs_txn
 '''
 
 MAIN = r'''
-struct ccase {const char *label;int births,fence,depth,shard,policy_at,deadline,twin;uint8_t layout;uint32_t flags;unsigned preps,over;int follower;};
+struct ccase {const char *label;int births,fence,depth,shard,policy_at,deadline,twin;uint8_t layout;uint32_t flags;unsigned preps,over;int follower,no_opid;};
 static void reset(void){
  proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=0;
  fail_propose_at=phase_done=commit_parts_n=packs=oversize_at=last_seq=alone=still_local_calls=refuse_wait_at=dir_rows=0;
@@ -371,7 +377,7 @@ static void setup(const struct ccase *c){
 }
 static void run(const struct ccase *c,const char *label){
  struct efs_opid_req q;struct efs_msg_inode_reply out;uint8_t settled=0;
- memset(&q,0,sizeof(q));q.id.seq=11;q.id.session_epoch=3;
+ memset(&q,0,sizeof(q));q.id.seq=c->no_opid?0:11;q.id.session_epoch=3;
  int sym=!!(c->flags&EFS_CREATE_F_SYMLINK);
  create_fn(CHAIN[0],"b",sym?(S_IFLNK|0777):(S_IFREG|0644),0,0,c->flags,(c->flags&EFS_CREATE_F_HOLD)?77:0,&q,0,0,0,&out,&settled,0,
            sym?(const uint8_t *)"tgt":NULL,sym?3:0);
@@ -384,6 +390,7 @@ static int suite(void){
  struct ccase cs[]={
   /* label                    births fence depth shard policy deadline twin layout flags preps over follower */
   {"T1-hashed-new-lane",           0,0, 0,4,-1,0,0,HA,0, 7},
+  {"T1-no-opid",                   0,0, 0,4,-1,0,0,HA,0, 6,0,0,1}, /* a request without an op-id: no op-id PREPARE */
   {"T2-splitting-old-key",         0,0, 0,4,-1,0,0,SP,0, 8},
   {"T2-oversize",                  0,0, 0,4,-1,0,0,SP,0, 8,3},
   {"T2-follower",                  0,0, 0,4,-1,0,0,SP,0, 8,0,1},
@@ -399,6 +406,7 @@ static int suite(void){
   {"B5-oversize",                  1,0,20,4,-1,0,0,LO,0, 50,3},
   {"B5-follower",                  1,0,20,4,-1,0,0,LO,0, 50,0,1},
   {"B6-depth-60",                  1,0,60,4,-1,0,0,LO,0, 130},
+  {"B7-hashed-parent-deadline",    1,0, 1,4, 1,1,0,HA,0, 13}, /* sources, lane stamp, record and index on four shards */
  };
  int bad=0,trace_only=getenv("TRACE_ONLY")!=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
@@ -454,6 +462,9 @@ EXPECTED = {
     'T1-hashed-new-lane': (
         '2:4:255:1:4', '0:7:255:6:109:e0:s174', '0:1:0:1:109:v0', '0:7:255:3:109:e8:s190', '0:5:255:2:109',
         '0:2:255:4:109', '0:6:255:5:109',),
+    'T1-no-opid': (
+        '2:4:255:1:4', '0:7:255:6:109:e0:s174', '0:1:0:1:109:v0', '0:7:255:3:109:e8:s190', '0:5:255:2:109',
+        '0:2:255:4:109',),
     'T2-splitting-old-key': (
         '2:4:255:1:4', '2:3:0:6:4:v1541', '0:7:255:6:109:e0:s174', '0:1:0:1:109:v0', '0:7:255:3:109:e8:s190',
         '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109',),
@@ -549,6 +560,10 @@ EXPECTED = {
         '2:7:255:10:64:e0:s0', '0:3:0:7:65:v14146', '0:7:255:10:65:e0:s0', '2:3:0:7:66:v14403', '2:7:255:10:66:e0:s0',
         '0:3:0:7:67:v14660', '0:7:255:10:67:e0:s0', '2:3:0:7:68:v14917', '2:7:255:10:68:e0:s0', '0:3:0:7:69:v15174',
         '0:7:255:10:69:e0:s0', '2:3:0:7:70:v15431', '2:7:255:10:70:e0:s0', '0:3:0:7:1:v15618', '0:7:255:10:1:e0:s0',),
+    'B7-hashed-parent-deadline': (
+        '2:3:0:7:4:v5', '2:7:255:10:4:e0:s0', '2:4:255:1:4', '0:7:255:9:109:e0:s51', '0:7:255:6:109:e0:s174',
+        '0:1:0:1:109:v0', '0:7:255:3:109:e8:s190', '0:5:255:2:109', '0:2:255:4:109', '0:6:255:5:109',
+        '0:3:0:7:11:v268', '0:7:255:10:11:e40:s68', '0:7:255:15:1:e0:s51',),
 }
 
 
