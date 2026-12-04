@@ -336,7 +336,7 @@ static void new_lows_carry_past_the_old_total(void) {
  * with nobody waiting nothing does. */
 static void drains_are_asked_while_an_admission_waits(void) {
     mark(8);
-    assert(put_win_open(5000) == EFS_OK); /* another upload under way: a landing asks for no file */
+    assert(put_win_open(5000, 0) == EFS_OK); /* another upload under way: a landing asks for no file */
     kicks = 0;
     report_drain_again(100); report_landed_note(5000); assert(!LOAD(kicks));
     pthread_mutex_lock(&g_client.dirty_mu); g_client.dirty_ino_count -= 8; pthread_mutex_unlock(&g_client.dirty_mu);
@@ -354,7 +354,7 @@ static void drains_are_asked_while_an_admission_waits(void) {
     assert(LOAD(kicks) == 4 && last_delay == 10 && !report_reserved);
     drop(0); drop(1); end(&a); assert(a.rc == EFS_OK);
     for (unsigned i = 2; i < 8; i++) drop(i);
-    put_win_close(5000);
+    put_win_close(5000, 0);
     quiet();
 }
 static void only_a_new_low_renews_an_admission(void) {
@@ -383,8 +383,8 @@ static int report_begins(unsigned files) {
     assert(slot >= 0);
     return slot;
 }
-static void window(efs_ino_t ino) { assert(put_win_open(ino) == EFS_OK); }
-static void closes(efs_ino_t ino) { put_win_close(ino); report_idle_ask(ino); }
+static void window(efs_ino_t ino) { assert(put_win_open(ino, 0) == EFS_OK); }
+static void closes(efs_ino_t ino) { put_win_close(ino, 0); report_idle_ask(ino); }
 static void *lands_and_closes(void *arg) {
     (void)arg; report_landed_note(5000); closes(5000); return NULL;
 }
@@ -404,7 +404,7 @@ static void the_last_upload_asks(void) {
     report_landed_note(5000); closes(5000);
     closes(5000); assert(LOAD(kicks) == 3);                /* the last one failed: the earlier chunk is asked for */
     window(5001); window(5000); report_landed_note(5000); closes(5000); assert(LOAD(kicks) == 4); /* per file */
-    put_win_close(5001);
+    put_win_close(5001, 0);
     /* during a REPORT of the file: asked again when it leaves the slot */
     struct dirty_snap none = {0};
     int slot = report_begins(1);

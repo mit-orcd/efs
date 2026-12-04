@@ -56,8 +56,8 @@ static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci
 static int dcache_snapshot_done_locked(struct dcache_ent *e) { (void)e;return 0; }
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
-static int put_win_open(efs_ino_t ino) { (void)ino;windows++;return 0; }
-static void put_win_close(efs_ino_t ino) { (void)ino;windows--; }
+static int put_win_open(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows++;return 0; }
+static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows--; }
 static __attribute__((unused)) void report_idle_ask(efs_ino_t ino) { (void)ino; }
 int put_win_busy(efs_ino_t ino) { (void)ino;return windows!=0; }
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t ino) { (void)ino; }
@@ -154,7 +154,7 @@ int main(void) {
             if(!path) {
                 assert(steal(&copy,&bg,&obs,&have)==1);verify(copy);
                 assert(have&&bg==(absent?0:7));
-                assert(obs.read_view.fence_epoch==(absent?0:2));free(copy);put_win_close(1);
+                assert(obs.read_view.fence_epoch==(absent?0:2));free(copy);put_win_close(1, 0);
             } else {
                 assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);verify(sent);
                 assert(sent_bg==(absent?0:7));assert(sent_obs.read_view.fence_epoch==(absent?0:2));
@@ -174,7 +174,7 @@ int main(void) {
         reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
         pull_error=EFS_ERR_BUSY;
         if(path)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);
-        else {assert(steal(&copy,&bg,&obs,&have)==1&&!have);free(copy);put_win_close(1);}
+        else {assert(steal(&copy,&bg,&obs,&have)==1&&!have);free(copy);put_win_close(1, 0);}
         assert(!pulls&&!fetches&&!windows);
     }
     reset();
