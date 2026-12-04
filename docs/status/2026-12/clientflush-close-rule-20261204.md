@@ -24,7 +24,7 @@ No fix is built. No change under `src/`.
 - **The bar** (condition 1 as first written): apart from the false 0, no result that devel does not already give.
   - With no failure of a set chunk, the call is devel's call.
   - With one, the call returns 0 once the chunk is stored, the error of its own send, or BUSY at the bound (section 2).
-  - Case q, run as a series: BUSY with 4/4 carried on both trees in some runs (nuc r39 plain: devel 15/20, step 1 11/20; Mac: 16/20 and 16/20; 0 under the sanitizers). That is K171 in shape 3, through today's wait, which both run.
+  - Cases p and q, run as series: BUSY with 4/4 carried on both trees in some runs. Per series as seen, devel: q 4/20 (Mac, r36 era), 14/20 (nuc r36), 16/20 (Mac), 15/20 (nuc r39 plain), 1/10 (coordinator); p 3/200 (nuc r40). Step 1: q 16/20 (Mac), 11/20 (nuc r39 plain); p 1/200 (nuc r40). 0 under the sanitizers in r39. That is K171 in shape 3, through today's wait, which both run.
 - **The bound** is stated as it is in section 2:
   - in a scope, `efs_wait_over`, which can start at an inherited stall (case s);
   - without one, the thread deadline, and no further round starts 8 s after the first round ended.
@@ -38,6 +38,7 @@ No fix is built. No change under `src/`.
     - u: devel false 0 in 2/20 plain, 20/20 tsan and 19/20 asan; step 1 honest in 60/60.
   - **Mutants:** 14/14 killed, the two spin mutants and the bound-order mutant included.
   - **The node-move case** (section 15): red on devel, control green.
+- **Not compiled by any case:** the capture. The harness's `dcache_flush_capture` is a one-shard stand-in, and the sketch's own is not compiled. `put_win_failed` runs as real code only in the keep exit (`dcache_flush_keep`); the slot exit is a stub (j). So "all pass" covers the rounds, not the capture or the other failure exits (section 3, by reading).
 - **Read** (devel `3121d413d`, `src/client/write.c` unless named):
   - failure sites (section 3);
   - D1–D5 (sections 5, 6);
@@ -66,7 +67,7 @@ No fix is built. No change under `src/`.
   | `python3 tests/test_flush_foreign_put_fail.py` | devel: AssertionError naming a, b, c, g, j, n, o, s, x |
   | `python3 scripts/evidence/clientflush/flush_rule_sketch.py` | step 1: `sketch: harness rc=0` |
   | `python3 scripts/evidence/clientflush/flush_rule_sketch.py --mutants` | `mutants killed 14/14` |
-  | `python3 scripts/evidence/clientflush/flush_rule_sketch.py --rule first` | h and i fail |
+  | `python3 scripts/evidence/clientflush/flush_rule_sketch.py --rule first` | h and i fail; z cannot run ("the window wait never saw the background PUT open": the first rule has no window wait) |
   | `python3 tests/test_slot_flush_node_move.py` | devel: AssertionError, node move |
 
 - **Series:**
@@ -185,6 +186,9 @@ Kinds:
   - or, if its window closed between them, through the failure counted while capturing.
 
   Each entry is read under its own shard mutex; no capture across shards is needed.
+
+  **No case compiles this capture:** the harness's `dcache_flush_capture` is a stand-in over one shard, and the sketch's walk over every shard is not compiled. `put_win_failed` runs as real code only in the keep exit. The argument above is by reading; piece 5b compiles the real capture and every exit.
+- **A defect of the sketch, to be fixed in the build: membership is a linear scan.** `put_win_flush_has` scans the set under `put_win_mu`, for every add of the capture and for every failure exit of the inode. For a file with n unsent chunks the capture costs O(n²) under `put_win_mu`, the mutex every window open, close and wait on the mount takes. The build needs O(1) membership (a hash or a bitmap by chunk), and the capture's cost measured on every `fsync()`/`close()` with no failure.
 - **"Not taken means in a window or stored"**, on the real takes:
   - `dcache_steal_dirty_budgeted` returns 0 only for an entry not found or not dirty (8869), or after `dcache_cut_at_lost` left it clean (8876–8879: given-up bytes, whose error the call returns, section 16). It opens the window (8904) before it clears dirty (8913), under the shard mutex.
   - The slot flush and `chunk_put_worker` take through the same order (9304–9316); `chunk_put_worker` takes by `dcache_steal_dirty` (12349), which calls `dcache_steal_dirty_budgeted` (9027).
@@ -269,7 +273,7 @@ Kinds:
 **Mac, at `c3e50880d`** (plain 10 runs of the default set; the p/q/u series 20 runs plain and 20 under tsan, `tsan_warnings=0`):
 - devel: a, b, c, g, j, n, o, s and x false 0, 10/10; step 1 210/210 pass.
 - p: 0 with 4/4 on both. q: BUSY with 4/4 in 16/20 on both (0 under tsan). u: devel false 0 5/20 plain, 19/20 tsan; step 1 honest 40/40.
-- `--rule first`: h false 0, i false error.
+- `--rule first`: h false 0, i false error (at `c3e50880d`, before z; from `1549b6b74` z also fails, as it cannot run under the first rule).
 
 **The order fix, found in review of this commit's first draft.** The sketch tested the bound before the stored test. A chunk that failed during round 1's wait and was stored by its pass 2, with the deadline passing during that upload, then ended BUSY with 4/4 carried where devel returns a true 0: a result devel does not give. Case z shows it (BUSY 3/3 on the old order, devel 0). The stored test now comes first; its mutant is killed by z only.
 
@@ -449,7 +453,7 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
 - `put_win_wait_range` is newer than that base: k236 does not have it.
 - **No function is edited by both.**
 - Step 1 adds functions to `put_window.c` (`put_win_flush_*`, `put_win_failed`, `put_win_wait_ci_open`) and to `write.c` (`dcache_flush_capture`, `dcache_flush_ci`, `dcache_landed_seq`, `dcache_flush_ino_seq`); k236 has none of these names. The mounted case's hook (section 14b) sits in `dcache_put_now` / `dcache_put_now_budgeted`, present on both.
-- `--rule first` was re-run on the current harness: it still fails h (false 0) and i (false error).
+- `--rule first` on the current harness fails h (false 0) and i (false error), and z, which it cannot run (no window wait).
 - The meaning still overlaps: k236 moves the reclaim thread's uploads into pool workers (`steal_and_put` → `dcache_flush_complete`). They reach the keep exit, which counts, so step 1 covers them unchanged.
 - k236 edits `struct chunk_put_job` and `struct dcache_ent`; step 1 edits neither.
 
@@ -475,7 +479,8 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
 - *Leaves open:*
   - D2: the overtaken object is never marked for the REPORT, and must not be: [K122](../k/K122.md), a late copy publishing a superseded object over a newer one. So a recorded overtaken landing does not make the bytes visible. The rule must still wait for the newer snapshot's mark, which a writer that never stops keeps renewing: K171 again unless the rule accepts "stored, not yet reported";
   - D4;
-  - the capture.
+  - the capture;
+  - [D73](../decisions.md) (user, Dec 1: `fsync()` waits until every record of a file's extension is applied; the commit step does not publish the size early) bears on accepting "stored, not yet reported": a recorded overtaken landing is a stored record that is not yet applied for readers.
 - *Step 1 under A:* the set and the rounds stay. A changes what ends a wait, not failures.
 
 **Option B: a snapshot the flush owns, which nothing can overtake.** At entry the flush takes its own copy of each chunk with entry bytes, uploads it with the superseded test (6582–6590) skipped for it, and waits for its record and mark.
@@ -506,6 +511,7 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
      - **truncate, utimens, fallocate:** they rely on every upload of the inode being marked before the SETATTR (the Sep 30 utimens case: a REPORT missing a chunk still uploading).
      - Under C, a chunk first written after the call began and uploading at the SETATTR is not waited on. Its REPORT mark can then come after the SETATTR's mtime or size.
      - Whether that order can show in POSIX terms (a size or mtime from the SETATTR, then a later REPORT moving it) was not traced. It is the open item for C.
+     - **The append callers** too: reserve (`efs_fuse/append.c` 1031), burst (1258) and the unit flush (`efs_fuse/write.c` 340). The comment at write.c 7018–7023 ties the server's append barrier to a REPORT after the landing: it releases only when a REPORT grows the table size past the reservation. Under C a later chunk's landing need not be reported before these callers go on. Not traced.
      - **`close()`, `fsync()`:** they owe only the bytes written before the call, so C is enough for them.
 - *Possible shape:* C for `close()`/`fsync()` only, keeping today's wait for the SETATTR callers. Not designed further here.
 
@@ -601,14 +607,15 @@ Either way the flush's own uploads in pass 1 fail too, so `fsync()` returns an e
 
 Every flusher reaches it: the pipe jobs (devel 12320, 12364; k236 12519, 12538), the slot flush (9383 / 9476) and the replays.
 
-**Proposal** (EFS_FAULTS builds only; piece 5 builds it): `EFS_FAULT_PUT_LOST_REPLY_FILE=<path>`.
-- While the file exists and holds the inode number, an upload of that inode sends its fragments and then returns `EFS_ERR_IO` before the landing record (devel 6982): a lost reply.
+**Proposal, corrected** (EFS_FAULTS builds only; piece 5b builds it): `EFS_FAULT_PUT_LOST_REPLY_FILE=<path>`.
+- **Aim: only uploads the calling flush does not own.** The two background callers of `dcache_put_now` set a fault-build thread flag around their call: `chunk_put_worker`'s steal-and-put path (devel 12364; on k236 the reclaim's uploads run in this path in pool workers) and the slot flush (9383). The `fsync()`/`close()` flush's own uploads (`flush_put` pipe jobs, 12319) and the replays never set it. The first proposal failed every upload of the inode, the flush's own and replays too, so it could not aim.
+- **Where:** in `dcache_put_now_budgeted`, right after the fragments are stored (devel 6851, `efs_client_put_fragments_parallel` returned OK) and before anything local records the object. While the file exists and holds the inode number and the flag is set, it releases the ticket as devel's own early exits after the fragments do (`efs_client_put_release(ticket.id.seq, 0)`, as at 6865 and 6919) and returns `EFS_ERR_IO`: a lost reply. The first proposal returned before 6982 without the release.
 - The object is on the members, but nothing records or marks it, so the client must send it again. The keep exit then prints `keep-putfail` under `EFS_DCACHE_TRACE`.
-- It fails the flush's own uploads too while the file exists. Those give an honest error, not a hit.
+- **k236:** its edit of `dcache_put_now_budgeted` (`b268af814`) meets this; the hook is a few lines after the fragments' return, named in piece 5b's hand-over.
 
 **The mounted case** (loops until it hits; budget row measured by the coordinator):
 1. A writer writes whole chunks of F, so the reclaim thread (or its k236 pool workers) takes them.
-2. The driver creates the fault file and starts `fsync(F)` in a thread, then removes the file after a delay swept across iterations. Uploads issued before the removal fail; the flush's later ones land.
+2. The driver creates the fault file and starts `fsync(F)` in a thread, then removes the file after a delay swept across iterations. Background uploads of F issued before the removal fail; the flush's own uploads are never failed.
 3. **A hit:** `fsync()` returned 0, and the trace shows, between the call's start and its return:
    - a `keep-putfail` line for a chunk of F;
    - no later `snap-copy` or `put-record` of that chunk before the return.
@@ -623,11 +630,12 @@ Expected: red on devel with only the hook added (not measured; it is built in pi
 - The slot flush takes N: it copies the body and clears dirty, keeping `e->data` (9311–9316), and N's node is not the slot's head.
 - While N's upload runs, the head entry A (another chunk on the same slot) is dropped. `dcache_drop_locked`'s head branch copies the next node, N, into the head and frees it (`*head = *n`, 7873).
 - N's upload fails. `dcache_chain_has` (9418) no longer finds the old node. `cur` is the moved copy, which has its body, so 9427 (`!cur->data`) re-marks nothing, although the comment at 9439 says "re-dirtied". The copy is freed.
-- The chunk stays clean with the unsent bytes. The flush returns the error to its caller: the flush of all slots, or another file's `write()` through the inline help (12094). Nothing records an error for F.
+- The chunk stays clean with the unsent bytes. The flush returns the error to its caller: the flush of all slots, or another file's `write()` through the inline help (12094), which discards it (`(void)dcache_flush_slot(s, 0, 0)`), so that `write()` sees no error either. Nothing records an error for F.
 - A later `fsync()` or `close()` of F finds nothing dirty and returns 0. The bytes are on no storage node, another mount reads the old content, and the bytes go when the cache entry goes.
 
 **The case.** It compiles the real `dcache_flush_slot_inner_budgeted`, `dcache_drop_locked`, `dcache_chain_has`, `dcache_keep_on_drop`, `dcache_snapshot_done_locked`, `dcache_snapshot_committed_after`, `dcache_retire_gone`, `dcache_cut_at_lost` and `dcache_full_overwrite`, with `put_window.c` and `progress.c`.
 - The slot's chain is A (file 2, clean, reported, unpinned) then N (file 1, a dirty whole image).
+- The test calls `dcache_flush_slot_inner_budgeted(0, 1, 1)`; devel's callers pass `(s, 0, 0)`. The result is the same here: N has `have_base = 1`, so no merge base is fetched either way.
 - The stubbed upload drops A as `efs_dcache_drop_if_clean` does (7921), then fails.
 - devel: `moved: flush rc=-1 … in_head=1 dirty=0 body_kept=1 wb_error=0 … FAIL`.
 - Control (no drop): dirty=1, PASS.
@@ -642,7 +650,7 @@ Expected: red on devel with only the hook added (not measured; it is built in pi
 | the cut at a lost byte | 11314 | 0 | A has an entry and no snapshot or writer (`held`), and is past the lost byte or settled and not busy (11300–11314); the loss is recorded first when A had bytes (11312) |
 | a removed inode (`dcache_retire_gone`) | 9082 | -1 | A's inode gone on the server; snapshots ignored |
 
-The most common is likely the first: a clean, reported chunk of another file at the head, truncated or remapped while the slot flush uploads N.
+My reading, not measured: the most common is likely the first: a clean, reported chunk of another file at the head, truncated or remapped while the slot flush uploads N.
 
 No register row names this order (K217 and K102 name this code, not this order). The coordinator opens the row. No fix here.
 
@@ -714,6 +722,10 @@ The sketch's functions are named, not numbered: they live in `scripts/evidence/c
   - A dropped entry (truncate, remove; drop memset 7881): the take finds none and returns 0.
   - The lane clears are unreachable (section 16).
 - **The node move at 7873:** the record keeps no entry pointer, so a moved node is found by `(ino, ci)` at the next look. The move's own loss, the arm at 9418–9439 that re-marks nothing, is section 15; step 1 counts that failure at the slot exit, and its round finds the chunk clean and returns 0, as devel.
+
+**2b. Two more differences from devel (the third review's reading; no case yet, piece 5b gives each a case red on the sketch at `2d25a92ca`):**
+- **(a) A stored chunk behind a rewriter's window.** A failure of set chunk X is popped while another flusher's window holds a later snapshot of X. The round does not take X and waits in `put_win_wait_ci`. That snapshot lands, so X is stored and marked, but a rewriter keeps windows of X open, and the wait holds across them. It ends BUSY at B, and the stored test is not run again. `close()`/`fsync()` returns `EIO` with X's pre-call bytes stored and reported. Devel's false 0 there becomes a false error (K171's class). The build must run the stored test again after such a wait, or end the wait on X's landing.
+- **(b) Case z's fix holds only in a scope.** With no scope and nothing left of the 8 s, the stored path's `put_win_wait_ci_open(ino, ci, 0)` returns BUSY on a window of X still open. A true 0 becomes BUSY for the callers without a scope: `efs_dcache_drain_pending` and `efs_dcache_flush_all`. The build must not end the stored path BUSY on the time left alone.
 
 **3. The flush's stack record, which failure exits on other threads reach.**
 - `struct put_win_flush r` is a local of `efs_dcache_flush_ino`. Its fields are read and written only under `put_win_mu`, by:
