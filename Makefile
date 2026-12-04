@@ -390,6 +390,7 @@ test-report-pressure:
 	python3 tests/test_put_window_callers.py mixed
 	python3 tests/test_put_window_callers.py retry
 	python3 tests/test_put_window_callers.py exits
+	python3 tests/test_put_window_callers.py marked
 	python3 tests/test_slot_flush_node_move.py
 	python3 tests/test_flush_foreign_put_fail.py
 	python3 tests/test_write_budget.py

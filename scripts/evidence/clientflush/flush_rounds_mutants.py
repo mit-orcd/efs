@@ -3,6 +3,9 @@
 
 exits: tests/test_put_window_callers.py exits (the real capture, every failure exit, the set).
 rounds: tests/test_flush_foreign_put_fail.py, default set (A and B included).
+marked: tests/test_put_window_callers.py marked (the real dcache_put_now wrapper and the real opens of the take and
+the slot flush; the rounds harness stubs both, so F and G show the wait, not that the product marks and passes the
+sequence).
 The mutated file goes to a temporary directory (put_window.h beside put_window.c) and is handed to the test
 through WRITER_TEST_SOURCE or PUT_WINDOW_SOURCE; the tree is not changed. A build error counts as survived.
 Equivalent, not listed: put_win_flush_done after the flush's own landed send (the next pop's stored test removes
@@ -21,7 +24,8 @@ import tempfile
 root = Path(__file__).resolve().parents[3]
 PW, WR = 'src/client/put_window.c', 'src/client/write.c'
 VAR = {PW: 'PUT_WINDOW_SOURCE', WR: 'WRITER_TEST_SOURCE'}
-TEST = {'exits': ['tests/test_put_window_callers.py', 'exits'], 'rounds': ['tests/test_flush_foreign_put_fail.py']}
+TEST = {'exits': ['tests/test_put_window_callers.py', 'exits'], 'rounds': ['tests/test_flush_foreign_put_fail.py'],
+        'marked': ['tests/test_put_window_callers.py', 'marked']}
 EXIT = 'put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */'
 EXITS = ['take alloc', 'take fetch', 'take fault hold', 'keep', 'slot alloc', 'slot fetch']
 # name: (test, file, old, new, occurrence of old: None = exactly one)
@@ -47,6 +51,12 @@ MUTANTS.update({
                                                        'w = put_win_wait_ci_open(ino, ci, 8000u);', None),
     'rounds: mark wait for any snapshot (F)': ('rounds', PW, 'w->seq == seq && !w->marked', '!w->marked', None),
     'rounds: mark wait to the close, not the mark (G)': ('rounds', PW, 'w->seq == seq && !w->marked', 'w->seq == seq', None),
+    'marked: no put_win_marked in dcache_put_now': ('marked', WR, '        put_win_marked(ino, ci, snap_seq);\n',
+                                                    '        (void)0; /* gcc: no empty body */\n', None),
+    'marked: sequence 0 at the take\'s open': ('marked', WR, 'int window_rc = put_win_open(ino, ci, *seq_out);',
+                                              'int window_rc = put_win_open(ino, ci, 0);', None),
+    'marked: sequence 0 at the slot flush\'s open': ('marked', WR, 'if (put_win_open(ino, ci, seq) != EFS_OK) {',
+                                                    'if (put_win_open(ino, ci, 0) != EFS_OK) {', None),
 })
 
 

@@ -7,12 +7,20 @@ put_win_open/put_win_close are counted by wrappers around the real ones.
 Each close also asks for the file's REPORT (K201), but a gone inode's direct flush.
 fail also: after a byte of the chunk was given up (D71), the next PUT of a re-dirtied copy carries nothing at or past it.
 Usage: test_put_window_callers.py [scenario ...]   (default: all)
-Scenarios: ok fail retired drain nomem fetch fetch_retired mixed retry exits
+Scenarios: ok fail retired drain nomem fetch fetch_retired mixed retry exits marked
 After each: put_win_wait(ino, 0) == 0 (no window left) and opens == closes.
 exits (K249): the real entry-set capture (dcache_flush_capture) and every failure exit of a flusher (take: base alloc,
 base fetch, fault hold; keep after a failed PUT; slot: base alloc, base fetch, PUT): put_win_failed exactly once,
 before the window closes, with the chunk dirty again or its shard mutex held; a flush record that captured the chunk
 pops it once; one still capturing takes it into its set; another inode's record gets nothing.
+marked (K249): the window a take (steal, slot flush) opens carries the snapshot's sequence, and the real dcache_put_now
+wrapper marks it when the PUT returns OK. Probed with the real put_win_wait_marked under a deadline already past (it
+returns at once): during the upload an unmarked window of that sequence is open; after the slot PUT returned OK and
+before its close it is marked.
+Compiled for real: dcache_steal_dirty_budgeted, dcache_flush_slot_inner_budgeted, dcache_put_now (the wrapper),
+dcache_flush_keep, dcache_flush_complete, dcache_flush_capture, the flush_pipe functions and the helpers listed below,
+with put_window.c and progress.c. Stubbed: dcache_put_now_budgeted (the upload), put_pool_run, the cache's lookups,
+the dirty list, pins, allocator and RPCs.
 """
 from pathlib import Path
 import os
@@ -28,7 +36,7 @@ from sanitize_env import cflags, timeout, wrap  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits']
+SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits', 'marked']
 
 
 def function(name):
@@ -73,6 +81,16 @@ static int expect_completion, expect_dirty, expect_retired;
 static unsigned release_before;
 struct efs_client g_client;
 static int open_fails;
+static uint64_t net_deadline; /* marked: 1, long past, while a probe looks */
+uint64_t efs_net_deadline_ms(void) { return net_deadline; } /* progress.c */
+static int probe_marks;
+static unsigned probes;
+static uint64_t slot_ok_seq; /* the slot PUT of this sequence returned OK; its window is marked by its close */
+/* 0: no unmarked window of (1, 0, seq); else one is open (the wait ends at once on the past deadline). */
+static int unmarked(uint64_t seq) { net_deadline=1;int r=put_win_wait_marked(1,0,seq);net_deadline=0;probes++;return r; }
+static void probe_open(uint64_t seq) {
+    if(probe_marks&&(!seq||!unmarked(seq))){fprintf(stderr,"FAIL marked: no unmarked window of snapshot %llu during its upload\n",(unsigned long long)seq);exit(1);}
+}
 static int t_open(efs_ino_t i, uint32_t ci, uint64_t q) {
     int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i, ci, q);
     if (rc == EFS_OK) opens++;
@@ -89,6 +107,10 @@ static void t_failed(efs_ino_t i, uint32_t ci) {
     failed_calls++;put_win_failed(i,ci);
 }
 static void t_close(efs_ino_t i, uint32_t ci) {
+    if (probe_marks && slot_ok_seq) {
+        if (unmarked(slot_ok_seq)) { fprintf(stderr,"FAIL marked: the stored slot PUT's window is not marked at its close\n"); exit(1); }
+        slot_ok_seq = 0;
+    }
     if (expect_failed) assert(failed_calls==1);
     if (expect_completion) {
         assert(releases == ++release_before);
@@ -106,7 +128,6 @@ static void report_idle_ask(efs_ino_t i) { (void)i; asks++; }
 /* No meta_flush_enqueue here: under the cache locks only the pool's queue, which takes no other mutex, may be asked. */
 static void meta_flush_queue(efs_ino_t i, unsigned delay_ms) { (void)delay_ms; assert(!put_win_busy(i)); asks++; }
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
-uint64_t efs_net_deadline_ms(void) { return 0; } /* progress.c */
 static int fetch_error, no_row, put_rc, job0_rc, gone, alloc_fail_at, allocs, concurrent_dirty;
 static int64_t dirty_bytes;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return 0; }
@@ -169,8 +190,10 @@ static void failed_write(uint32_t at) {
     struct dcache_ent *e=&g_dcache.e[0];memset(e->data+550,'F',150);
     e->roff[e->nrange]=550;e->rlen[e->nrange]=150;e->nrange++;e->wend=700;lost_byte=at;
 }
-static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
-    assert(t_slot_put); /* the slot flush's upload, the only caller here: the K249 hold reaches it */
+void efs_buf_drain_enter(void) {}
+void efs_buf_drain_leave(void) {}
+static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
+    assert(t_slot_put);probe_open(seq);if(put_rc==EFS_OK)slot_ok_seq=seq; /* the slot flush's upload, the only caller here: the K249 hold reaches it */
     assert(!want_end||end==want_end);(void)ino;(void)ci;nputs++;sent_end=end;memcpy(sent,body,len);(void)bg;(void)seq;(void)off;(void)span;(void)obs;
     if(concurrent_dirty){struct dcache_ent *e=&g_dcache.e[0];
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
@@ -181,13 +204,13 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t
     return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
-    for(uint32_t i=0;i<batch;i++){assert(!want_end||jobs[i].flush_end==want_end);nputs++;sent_end=jobs[i].flush_end;
+    for(uint32_t i=0;i<batch;i++){assert(!want_end||jobs[i].flush_end==want_end);probe_open(jobs[i].flush_seq);nputs++;sent_end=jobs[i].flush_end;
         memcpy(sent,jobs[i].flush_buf,jobs[i].flush_len);}
     if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     for(uint32_t i=0;i<batch;i++)jobs[i].rc=(i==0&&job0_rc)?job0_rc:put_rc;
     return EFS_OK;
 }
-'''
+''' + function('dcache_put_now') + '\n'
 # struct flush_pipe sits between its functions; assemble in source order
 source += function('dcache_snapshot_done_locked') + '\n'
 source += function('dcache_full_overwrite') + '\n'
@@ -464,6 +487,11 @@ int main(int argc,char **argv) {
         (void)dcache_flush_slot_inner_budgeted(0,1,1);silent=1;check("fetch retired direct");
     } else if(!strcmp(sc,"exits")) {
         exits_case();
+    } else if(!strcmp(sc,"marked")) {
+        probe_marks=1;
+        assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("marked direct");assert(!slot_ok_seq);
+        reset();pipe_one(0);check("marked pipe");
+        assert(probes==3);probe_marks=0;
     } else {
         fprintf(stderr,"unknown scenario '%s'\n",sc);return 2;
     }
