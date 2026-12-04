@@ -135,8 +135,8 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t e,efs_ino_t i,uint64_t gen,u
 static int fetch_mapping(efs_ino_t i,uint32_t ci,uint8_t *p,uint32_t n,
                          const struct efs_chunk_entry *ce,int published){
  (void)i;assert(published);
- if(replace_on_fetch){replace_on_fetch=0;srv.gen[ci]++;return EFS_ERR_NOT_FOUND;}
- if(missing_fetch)return EFS_ERR_NOT_FOUND;
+ if(replace_on_fetch){int r=replace_on_fetch;replace_on_fetch=0;srv.gen[ci]++;return r;}
+ if(missing_fetch)return missing_fetch;
  memset(p,(unsigned char)ce->generation,n);return EFS_OK;
 }
 ''' + put + body + r'''
@@ -154,8 +154,13 @@ int main(void){
  old_file(0);efs_client_strict_ino=ino;hit_d=hit_r=unpub=1;
  srv.gen[0]=70;assert(!rd(0,16)&&got==16&&all(0,16,70));
  pull_rc=EFS_ERR_NET;assert(rd(0,16)==EFS_ERR_NET&&!got);pull_rc=0;
- replace_on_fetch=1;assert(!rd(0,16)&&got==16&&all(0,16,71));
- missing_fetch=1;assert(rd(0,16)==EFS_ERR_NOT_FOUND&&!got);missing_fetch=0;
+ /* A mapping replaced under the fetch is read again, whatever the missing fragments turned into; an unchanged one fails. */
+ const int lost[]={EFS_ERR_NOT_FOUND,EFS_ERR_DECODE,EFS_ERR_CHECKSUM,EFS_ERR_IO};
+ for(int k=0;k<4;k++){replace_on_fetch=lost[k];assert(!rd(0,16)&&got==16&&all(0,16,71+k));
+  missing_fetch=lost[k];assert(rd(0,16)==lost[k]&&!got);missing_fetch=0;}
+ missing_fetch=EFS_ERR_BUSY;assert(rd(0,16)==EFS_ERR_NO_QUORUM&&!got);missing_fetch=0;
+ /* two partial chunks: each buffer is used and released before the next */
+ assert(!rd(8,CS)&&got==CS&&all(0,CS-8,74)&&all(CS-8,CS,11));
  srv.gen[0]=0;assert(!rd(0,16)&&got==16&&all(0,16,0));
  srv.size=0;assert(!rd(0,16)&&!got);efs_client_strict_ino=0;
  /* seen table: maximum per inode, never forgotten by the colliding lossy tag slot or by a lower reply. */

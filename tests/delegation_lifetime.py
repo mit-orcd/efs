@@ -58,7 +58,7 @@ static void efs_client_rpc_set_deadline_ms(uint64_t t) { (void)t; assert(0); }
 static int reconcile_error, stuck, reconciles;
 static uint64_t inherited_ms;
 enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2 };
-enum { OPEN_CACHE=2, CACHE_AFTER_USES=3 };
+enum { OPEN_CACHE=2, CACHE_AFTER_USES=3, READS_PER_USE=4 };
 static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 {
     if (stuck) {

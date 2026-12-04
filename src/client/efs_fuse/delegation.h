@@ -13,6 +13,7 @@ struct efs_delegation_use {
      * the interval after a FUSE reply allows the description to close. */
     struct efs_file_delegation *file;
     int shared;
+    int reading; /* set by the caller: READS_PER_USE of these count as one use */
 };
 
 int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *);

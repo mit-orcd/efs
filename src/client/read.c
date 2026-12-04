@@ -2865,7 +2865,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
     }
     for (uint32_t i = 0; rc == EFS_OK && !*moved && i < count;) {
         struct chunk_get_job jobs[EFS_WRITE_PIPELINE];
-        uint32_t n = 0;
+        uint32_t n = 0, parts = 0;
         for (; rc == EFS_OK && i < count && n < EFS_WRITE_PIPELINE; ++i) {
             uint64_t start = (uint64_t)(first + i) * cs;
             uint64_t from = start < offset ? offset : start;
@@ -2876,6 +2876,8 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
             }
             uint8_t *dst = (uint8_t *)buf + (from - offset);
             int part = to - from != cs;
+            if (part && parts++)
+                break; /* never hold one buffer while waiting for the next */
             if (part)
                 dst = demand_read_alloc(cs);
             if (!dst) {
@@ -2891,8 +2893,10 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
         for (uint32_t j = 0; j < n; ++j) {
             if (rc == EFS_OK && !*moved)
                 rc = jobs[j].rc;
-            if (rc == EFS_ERR_NOT_FOUND && jobs[j].rc == rc) {
-                /* Reclamation can overtake the fragment fetch. Retry only
+            if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM || rc == EFS_ERR_IO) &&
+                jobs[j].rc == rc) {
+                /* Reclamation can overtake the fragment fetch, which then
+                 * reports missing or undecodable fragments. Retry only
                  * after authority proves this particular mapping changed. */
                 struct efs_chunk_entry current;
                 int probe = shared_maps(ino, before.generation, jobs[j].ci, 1, &current);
@@ -2938,8 +2942,8 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
         int shared = ino == efs_client_strict_ino;
         int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
                           client_read_run(ino, offset, size, buf, out_len, &moved);
-        if (rc != EFS_OK)
-            return rc;
+        if (rc != EFS_OK) /* a shared read out of its budget is EIO (D64), never EBUSY */
+            return shared && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
         if (moved) {
             *out_len = 0;
             round++;
