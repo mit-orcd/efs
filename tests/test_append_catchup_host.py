@@ -100,7 +100,7 @@ static int efs_meta_apply_append_owns(void *kv,efs_ino_t ino,const struct efs_op
  (void)kv;assert(ino==11&&owner&&owner->client_uuid[0]==42&&owner->session_epoch==3&&authorities);return owns;
 }
 static __thread const char *host_resolve_why;
-static int host_try_single_append_inode(struct efs_raft_host*h,const struct efs_ino_size_rec*s,const struct efs_opid*o,int*hint,int*handled){(void)h;(void)s;(void)o;(void)hint;*handled=0;return 0;}
+static int host_try_single_append_inode(struct efs_raft_host*h,const struct efs_ino_size_rec*s,const struct efs_opid*o,int*hint,int*handled, uint8_t covered){(void)covered;(void)h;(void)s;(void)o;(void)hint;*handled=0;return 0;}
 ''' + function('host_size_claim') + '\n' + function('host_resolve_caught_up') + '\n' + function('apply_append_catchup_cmd') + r'''
 static void reset(void){
  single_handled=single_rc=0;
@@ -110,7 +110,7 @@ static void reset(void){
 static const struct efs_ino_size_rec *claim(uint64_t size){static struct efs_ino_size_rec s;s=(struct efs_ino_size_rec){.ino=11,.size=size};return &s;}
 int main(void){
  struct efs_raft_host h={0};int hint=-1;struct efs_opid id={.client_uuid={42},.session_epoch=3};
-  reset();assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint));
+  reset();assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0));
   assert(proposals==1&&completed==20000&&retirements==1&&authorities==1&&!watermark);
   assert(captured_length==58u&&captured[37]==1);
   assert(!apply_append_catchup_cmd(&h,captured,captured_length,2)&&apply_calls==1);
@@ -120,35 +120,35 @@ int main(void){
   assert(apply_append_catchup_cmd(&h,captured,38,2)==EFS_ERR_UNSUPPORTED&&apply_calls==1);
   captured[37]^=1;assert(apply_append_catchup_cmd(&h,captured,captured_length,2)==EFS_ERR_UNSUPPORTED&&apply_calls==1);captured[37]^=1;
   metadata_error=EFS_ERR_IO;assert(apply_append_catchup_cmd(&h,captured,captured_length,2)==EFS_ERR_IO&&apply_calls==2);
-  reset();assert(!host_resolve_caught_up(&h,claim(40000),&id,&hint));
+  reset();assert(!host_resolve_caught_up(&h,claim(40000),&id,&hint,0));
   assert(proposals==1&&completed==10000&&remaining==10000&&!retirements);
   /* K194: an owed end counts for a file at its epoch (the row's is 9), and not for one cut since. */
   struct efs_ino_size_rec due={.ino=11,.size=40000,.owed_end=80000,.owed_epoch=8};
-  reset();assert(!host_resolve_caught_up(&h,&due,&id,&hint)&&completed==10000&&!retirements);
-  due.owed_epoch=9;reset();assert(!host_resolve_caught_up(&h,&due,&id,&hint)&&completed==20000&&retirements==1);
-  reset();proposal_error=EFS_ERR_STALE;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&!completed&&!retirements&&!strcmp(host_resolve_why,"catchup"));
-  reset();proposal_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_IO&&!completed&&!retirements);
-  reset();retirement_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_IO&&completed==20000&&proposals==1&&!strcmp(host_resolve_why,"retire"));
-  retirement_error=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&proposals==1&&retirements==2);
+  reset();assert(!host_resolve_caught_up(&h,&due,&id,&hint,0)&&completed==10000&&!retirements);
+  due.owed_epoch=9;reset();assert(!host_resolve_caught_up(&h,&due,&id,&hint,0)&&completed==20000&&retirements==1);
+  reset();proposal_error=EFS_ERR_STALE;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_BUSY&&!completed&&!retirements&&!strcmp(host_resolve_why,"catchup"));
+  reset();proposal_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_IO&&!completed&&!retirements);
+  reset();retirement_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_IO&&completed==20000&&proposals==1&&!strcmp(host_resolve_why,"retire"));
+  retirement_error=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&proposals==1&&retirements==2);
   /* K148: a BUSY retire retries once after a dead issuer's transaction was recovered, never otherwise */
-  reset();retirement_error=EFS_ERR_BUSY;dead_recovered=1;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&retirements==2&&!dead_recovered);
-  reset();retirement_error=EFS_ERR_STALE;dead_recovered=0;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&retirements==1);
+  reset();retirement_error=EFS_ERR_BUSY;dead_recovered=1;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_BUSY&&retirements==2&&!dead_recovered);
+  reset();retirement_error=EFS_ERR_STALE;dead_recovered=0;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_BUSY&&retirements==1);
   /* A11 finding 2: the refusing stage is named for the report resolve line. */
-  reset();authority_error=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"authority"));
-  reset();inode_error=EFS_ERR_NOT_FOUND;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"inode"));
-  reset();state_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_IO&&!proposals);
-  reset();watermark=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!authorities);
+  reset();authority_error=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"authority"));
+  reset();inode_error=EFS_ERR_NOT_FOUND;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_BUSY&&!proposals&&!strcmp(host_resolve_why,"inode"));
+  reset();state_error=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_IO&&!proposals);
+  reset();watermark=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&!proposals&&!authorities);
   /* K194: no CATCHUP for a requester with no open row, whether others hold many or one; its REPORT is answered as it
    * stood. A read that cannot tell proposes, as before. */
-  reset();owns=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!retirements&&remaining==20000);
-  reset();owns=0;remaining=1;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!retirements);
-  reset();owns=EFS_ERR_PROTO;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&proposals==1&&retirements==1);
+  reset();owns=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&!proposals&&!retirements&&remaining==20000);
+  reset();owns=0;remaining=1;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&!proposals&&!retirements);
+  reset();owns=EFS_ERR_PROTO;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&proposals==1&&retirements==1);
   /* none open at all: only the barriers remain to retire, whoever reports */
-  reset();owns=0;remaining=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&retirements==1);
+  reset();owns=0;remaining=0;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&!proposals&&retirements==1);
   /* A selected atomic completion never falls into another proposal, even after a lost/failed reply. */
-  reset();remaining=1;single_handled=1;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint)&&!proposals&&!retirements&&remaining==1);
-  reset();remaining=1;single_handled=1;single_rc=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_IO&&!proposals&&!retirements);
-  reset();remaining=1;single_handled=1;single_rc=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint)==EFS_ERR_BUSY&&!proposals&&!retirements);
+  reset();remaining=1;single_handled=1;assert(!host_resolve_caught_up(&h,claim(80000),&id,&hint,0)&&!proposals&&!retirements&&remaining==1);
+  reset();remaining=1;single_handled=1;single_rc=EFS_ERR_IO;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_IO&&!proposals&&!retirements);
+  reset();remaining=1;single_handled=1;single_rc=EFS_ERR_BUSY;assert(host_resolve_caught_up(&h,claim(80000),&id,&hint,0)==EFS_ERR_BUSY&&!proposals&&!retirements);
  puts("append catchup host: one completion proposal for 20k, strict route/wire, failed verdicts, partial REPORT and interrupted retirement retry PASS");
 }
 '''

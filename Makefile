@@ -861,6 +861,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_faults_env_ignored.py
 	python3 tests/test_live_ticket_retry.py
 	python3 tests/test_put_submission_proof.py
+	python3 tests/test_ticket_status_pair.py
+	python3 tests/test_ticket_operation_route.py
+	python3 tests/test_report_append_join.py
 	python3 tests/test_put_identity.py
 	python3 tests/test_create_request.py
 	python3 tests/test_retained_create_authority.py

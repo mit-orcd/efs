@@ -3802,6 +3802,51 @@ static int apply_report_publish_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     return result;
 }
 
+/* Single-record publication and an EXACT previously captured reservation.
+ * Never select a replica-local reservation during replay: an abandoned offset
+ * can be reused by another sequence in the same session. Both subcommands run
+ * inside host_apply's existing atomic KV scope and durable cursor barrier. */
+#define HOST_REPORT_APPEND_PUB_LEN (HOST_REPORT_PREFIX_LEN + HOST_REPORT_REC_LEN)
+#define HOST_REPORT_APPEND_LEN (1u + HOST_REPORT_APPEND_PUB_LEN + EFS_MD_APPEND_COMPLETE_ATOMIC_LEN)
+static int host_report_append_decode(const uint8_t *cmd,uint32_t clen,uint8_t group,
+                                     struct efs_meta_pub *p,struct efs_opid *owner)
+{
+    if(clen!=HOST_REPORT_APPEND_LEN || cmd[0]!=EFS_MD_CMD_REPORT_APPEND)return EFS_ERR_PROTO;
+    const uint8_t *report=cmd+1,*c=report+HOST_REPORT_APPEND_PUB_LEN;
+    if(report[0]!=EFS_MD_CMD_REPORT_PUBLISH || c[0]!=EFS_MD_CMD_APPEND_COMPLETE_ATOMIC ||
+       !efs_report_session_unpack(owner,report+1))return EFS_ERR_PROTO;
+    const uint8_t *rec=report+HOST_REPORT_PREFIX_LEN;
+    if(rec[0]!=EFS_MD_CMD_PUBLISH || (rec[HOST_PUBLISH_LEN-1]&HOST_PUB_F_REJECT_GONE))return EFS_ERR_PROTO;
+    unpack_publication(rec,p,0,0,group);unpack_report_ticket(rec,owner,p);
+    uint64_t offset=rd64be(c+17),length=rd64be(c+61);
+    if(!p->ino || !p->inode_gen || p->lane_local || !p->fresh_object || p->unconditional ||
+       p->chunk_index!=0 || p->ino!=rd64be(c+1) || p->inode_gen!=rd64be(c+9) ||
+       p->content_epoch!=rd64be(c+45) || !length || offset>UINT64_MAX-length ||
+       offset+length!=p->new_size || p->new_size>4096 ||
+       rd64be(c+53)!=offset || c[97]!=0 || c[98]!=0 ||
+       memcmp(c+25,owner->client_uuid,16) || rd32be(c+41)!=owner->session_epoch ||
+       memcmp(c+69,owner->client_uuid,16) || rd32be(c+85)!=owner->session_epoch ||
+       efs_kv_lane_shard(p->ino,0)!=efs_kv_inode_shard(p->ino) ||
+       group!=efs_raft_shard_group(efs_kv_inode_shard(p->ino)))return EFS_ERR_INVAL;
+    /* A delta must itself cover the entire reserved range. A full chunk-zero
+     * image covers [0,new_size); its ordinary ticket/CAS validation still runs. */
+    if(p->delta_len && (p->delta_off>offset ||
+       (uint64_t)p->delta_off+p->delta_len<offset+length))return EFS_ERR_INVAL;
+    return EFS_OK;
+}
+static int apply_report_append_cmd(struct efs_raft_host *h,const uint8_t *cmd,
+                                    uint32_t clen,uint8_t group)
+{
+    struct efs_meta_pub p;struct efs_opid owner;
+    int rc=host_report_append_decode(cmd,clen,group,&p,&owner);
+    if(rc!=EFS_OK)return rc; /* validate the entire envelope before mutation */
+    rc=apply_report_publish_cmd(h,cmd+1,HOST_REPORT_APPEND_PUB_LEN,group);
+    if(rc!=EFS_OK)return rc; /* rejected publication never completes a reserve */
+    const uint8_t *c=cmd+1+HOST_REPORT_APPEND_PUB_LEN;
+    return efs_meta_apply_append_complete_atomic(h->kv,p.ino,p.inode_gen,
+        rd64be(c+17),&owner,p.content_epoch,c+53);
+}
+
 /* Same encoding as sim_txn_apply. Returns the apply layer's real verdict
  * (a rejected PREP is intent-conflict BUSY / version STALE); host_apply
  * records it in the group ring and is what keeps txn apply from stalling
@@ -4186,10 +4231,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     ret = (cmd[0] == EFS_MD_CMD_PREPARE || cmd[0] == EFS_MD_CMD_DECIDE ||
            cmd[0] == EFS_MD_CMD_RESOLVE || cmd[0] == EFS_MD_CMD_DROP ||
            cmd[0] == EFS_MD_CMD_TXN_RETIRE || cmd[0] == EFS_MD_CMD_TXN_BATCH ||
-           cmd[0] == EFS_MD_CMD_RMDIR || cmd[0] == EFS_MD_CMD_APPEND_COMPLETE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_ATOMIC ||
+           cmd[0] == EFS_MD_CMD_RMDIR || cmd[0] == EFS_MD_CMD_APPEND_PRUNE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_COMPLETE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_ATOMIC ||
            cmd[0] == EFS_MD_CMD_APPEND_CATCHUP ||
            cmd[0] == EFS_MD_CMD_CREATE || cmd[0] == EFS_MD_CMD_PUBLISH ||
-           cmd[0] == EFS_MD_CMD_REPORT_PUBLISH ||
+           cmd[0] == EFS_MD_CMD_REPORT_PUBLISH || cmd[0] == EFS_MD_CMD_REPORT_APPEND ||
            cmd[0] == EFS_MD_CMD_PUBLICATION || cmd[0] == EFS_MD_CMD_PUBLICATION_RETIRE || cmd[0] == EFS_MD_CMD_PUBLICATION_ADMIT || cmd[0] == EFS_MD_CMD_PUT_TICKET_ADMIT ||
            cmd[0] == EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH || cmd[0] == EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH ||
            cmd[0] == EFS_MD_CMD_XATTR || cmd[0] == EFS_MD_CMD_SALT ||
@@ -5103,6 +5148,10 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         return apply_put_ticket_settle_cmd(h,cmd,clen,group);
     if(cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH || cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)
         return apply_put_ticket_batch_cmd(h,cmd,clen,group);
+    if(cmd[0]==EFS_MD_CMD_REPORT_APPEND) {
+        server_fault_crash_point("publish-apply");
+        return apply_report_append_cmd(h,cmd,clen,group);
+    }
     if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH) {
         server_fault_crash_point("publish-apply"); /* committed, not yet applied here */
         return apply_report_publish_cmd(h, cmd, clen, group);
@@ -5129,6 +5178,11 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         return apply_sweep_done_cmd(h, cmd, clen, group);
     if (cmd[0] == EFS_MD_CMD_RETIRE)
         return apply_retire_cmd(h, cmd, clen, group);
+    if(cmd[0]==EFS_MD_CMD_APPEND_PRUNE_ATOMIC) {
+        if(clen!=25 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))
+            return EFS_ERR_INVAL;
+        return efs_meta_apply_append_prune_atomic(h->kv,rd64be(cmd+1),rd64be(cmd+9),rd64be(cmd+17));
+    }
     if(cmd[0]==EFS_MD_CMD_APPEND_COMPLETE_ATOMIC) {
         if(clen!=EFS_MD_APPEND_COMPLETE_ATOMIC_LEN || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))
             return EFS_ERR_INVAL;
@@ -16446,6 +16500,24 @@ static int host_session_establish_admit(struct efs_raft_host *h,
     return host_session_establish_admit_covered(h,cmd,clen,group,hint,0);
 }
 
+/* STATUS is read-only: establish both fresh barriers before reading either
+ * session or ticket. Overlap owner/lane waits through the existing bounded
+ * pair mechanism; a missing local owner retains its authoritative RPC path.
+ * The mask is request-local and is never carried across a proposal. */
+static int host_ticket_status_admit(struct efs_raft_host *h,const uint8_t *admission,
+    uint32_t len,uint8_t group,int *hint,uint8_t *covered)
+{
+    *covered=0;
+    if(len!=HOST_SESS_REG_LEN)return EFS_ERR_INVAL;
+    uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(admission+2));
+    if(host_hosts(h,owner)) {
+        int rc=host_read_index_pair(h,owner,group,hint);
+        if(rc!=EFS_OK)return rc;
+        *covered=(uint8_t)((1u<<owner)|(1u<<group));
+    }
+    return host_session_establish_admit_covered(h,admission,len,group,hint,*covered);
+}
+
 /* Forwarded co-commit commands need the same fresh owner proof as ESTABLISH.
  * Same-group authority is checked in log order by the atomic apply. */
 static int host_mkdir_admission_admit(struct efs_raft_host *h,
@@ -17293,12 +17365,13 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(rc!=EFS_OK || group!=efs_raft_shard_group(shard)) {
             out->rc=rc==EFS_OK?EFS_ERR_INVAL:rc;return;
         }
-        /* A lagging storage member still stores its fragment, but must not
-         * keep proving STATUS against its own frozen KV prefix. Delegate
-         * the ENTIRE session + exact-ticket read to the lane leader; its
-         * fresh proofs cover the KV it actually inspects. A forwarded
-         * request never forwards again, including during an election. */
-        if(cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS) {
+        /* Route the whole exact-ticket operation to the lane leader before
+         * session admission. A follower otherwise proves the owner, forwards
+         * the mutation (which proves it again), then waits for local apply.
+         * The leader retains every session/floor/ticket check and durable
+         * proposal wait. Forwarded requests never forward again, including
+         * elections; retired replicas must not supply frozen leader hints. */
+        {
             struct host_view authority;host_view_get(&h->gv,group,&authority);
             if(!host_hosts(h,group) || !authority.has || authority.role!=EFS_RAFT_LEADER) {
                 /* K204: a retired replica's leader is frozen at formation; a preferred member skips host_pick_peer's heartbeat check. */
@@ -17337,7 +17410,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         uint8_t admission[HOST_SESS_REG_LEN]={EFS_MD_CMD_SESSION,EFS_MD_SESS_ESTABLISH};
         memcpy(admission+2,ticket->id.client_uuid,16);
         wr32be(admission+18,ticket->id.session_epoch);wr32be(admission+22,shard);
-        rc=host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
+        uint8_t ticket_read_covered=0;
+        rc=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS ?
+            host_ticket_status_admit(h,admission,sizeof(admission),group,&hint,&ticket_read_covered):
+            host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
         if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
         if(cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS)
             rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
@@ -17348,12 +17424,13 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * fresh participant read. Never reuse pre-submit owner authority
          * as settlement, or infer success from a zero index. */
         int settled=cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK && idx;
-        /* STATUS has performed no proposal since its fresh owner read.
-         * When owner and lane share this hosted group, that same request's
-         * ReadIndex covers the local floor and exact ticket too. A foreign
-         * owner or any ambiguous mutation still needs its own lane proof. */
+        /* STATUS has performed no proposal since its fresh paired proofs.
+         * Reuse only this request's covered lane (or the owner proof when
+         * they are the same group). A remote-only owner leaves the lane
+         * uncovered; ambiguous mutations still need a fresh lane proof. */
         int status_covered=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK &&
-            group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid));
+            ((ticket_read_covered&(1u<<group)) ||
+             group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid)));
         if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
             int proof=(settled || status_covered)?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
             if(proof==EFS_OK)proof=efs_session_accept(h->kv,shard,ticket->id.client_uuid,ticket->id.session_epoch);
@@ -22501,9 +22578,11 @@ static int host_append_execute_atomic(struct efs_raft_host *h,
     int rc=efs_meta_append_atomic_encode(p,q,cmd+1,EFS_META_APPEND_ATOMIC_MAX,&length);
     uint64_t index=0,term=0;
     uint8_t group=efs_raft_shard_group(p->parts.shard[0]);
-    /* Captured offsets cannot use a generic forwarded reply. A role change
-     * retains the caller identity and asks it to redirect to the new leader. */
-    if(rc==EFS_OK)rc=host_propose_mode(h,group,cmd,length+1,&index,&term,hint,1);
+    /* Unlike legacy APPEND allocation, this command carries the exact offset
+     * and expected images. The leader either installs that plan or rejects
+     * it; no allocation value is needed from the generic submit reply. Keep
+     * the exact local (index, term) apply verdict before returning the plan. */
+    if(rc==EFS_OK)rc=host_propose_mode(h,group,cmd,length+1,&index,&term,hint,0);
     free(cmd);
     return rc==EFS_OK?host_wait_verdict(h,group,index,term,hint):rc;
 }
@@ -22512,7 +22591,8 @@ static int host_append_execute_atomic(struct efs_raft_host *h,
 /* A node hosting both groups may follow the inode shard's primary. Do not
  * redirect its complete append plan to a primary that hosts only one group:
  * that primary would forward the request back here. Keep ordinary cohort
- * forwarding for this coordinator; atomic verdicts require local leadership. */
+ * forwarding for this coordinator, including single-shard atomic plans.
+ * A serving replica can verify the forwarded command's exact apply verdict. */
 static int host_append_atomic_eligible(struct efs_raft_host *h,
     const struct efs_meta_append_plan *p)
 {
@@ -22522,9 +22602,9 @@ static int host_append_atomic_eligible(struct efs_raft_host *h,
     struct efs_raft *r=group_raft(h,group);
     uint32_t voters=r?efs_raft_voters(r):0;
     int nonsolo=voters && (voters & (voters-1));
-    int leader=r && nonsolo && efs_raft_role(r)==EFS_RAFT_LEADER;
+    int serving=r && nonsolo && host_hosts(h,group);
     pthread_mutex_unlock(&h->mu);
-    return leader;
+    return serving;
 }
 
 struct host_append_batch {
@@ -22588,23 +22668,6 @@ static int host_append_execute_batched(struct efs_raft_host *h,
      * Every append is session-owned (K5): there is no unregistered path. */
     struct host_append_reserve_ctx batch={.base={h,hint},.leading=2,.once=1};
     return efs_meta_execute_append_owned(h->kv,plan,q,t,&host_append_reserve_ops,&batch);
-}
-
-/* Pruning uses immutable captured images just like reserve.
- * Last-close cleanup deliberately keeps its synchronous first PREP: it checks
- * outstanding leases only after that obligation is actually installed. */
-static int host_append_prune_batched(struct efs_raft_host *h,efs_ino_t ino,
-    const struct efs_txid *t,int *hint,unsigned *removed)
-{
-    if(host_command_capture)return EFS_ERR_BUSY;
-    struct host_append_batch c={.base={h,hint}};
-    const struct efs_meta_append_ops ops={host_append_batch_prepare,
-        host_append_batch_decide,host_append_batch_resolve};
-    host_command_cohort_begin(&c.cohort,h);
-    int rc=efs_meta_prune_append(h->kv,ino,t,&ops,&c,removed);
-    if(host_command_capture==&c.cohort)
-        (void)host_command_cohort_end(&c.cohort,EFS_ERR_BUSY,hint);
-    return rc;
 }
 
 /* CLOSE_STEP ownership must actually settle before finish_execute checks
@@ -22682,8 +22745,12 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     for(unsigned page=0;page<32;++page) {
         rc=efs_meta_append_prune_due(h->kv,ino);
         if(rc<=0)break;
-        unsigned removed;fill_txid(h,&t);
-        rc=host_append_prune_batched(h,ino,&t,hint,&removed);
+        struct efs_meta_row row;
+        rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+        if(rc!=EFS_OK)return rc;
+        uint8_t cmd[25]={EFS_MD_CMD_APPEND_PRUNE_ATOMIC};
+        wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);wr64be(cmd+17,row.content_epoch);
+        rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,sizeof(cmd),hint);
         if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
         if(page==31)return EFS_ERR_BUSY;
     }
@@ -28080,7 +28147,7 @@ static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch
  * and reload all row/state/claim inputs. Both groups must still be hosted. */
 static int host_try_single_append_inode(struct efs_raft_host *h,
     const struct efs_ino_size_rec *size,const struct efs_opid *session,
-    int *hint,int *handled)
+    int *hint,int *handled,uint8_t covered)
 {
     *handled=0;
 #if EFS_RESOLVE_DIAG
@@ -28098,7 +28165,12 @@ static int host_try_single_append_inode(struct efs_raft_host *h,
 #if EFS_RESOLVE_DIAG
     if(rd)rd_stamp(rd,&rd->pf0,5);
 #endif
-    int rc=host_read_index(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),hint);
+    uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(ino));
+    /* A successful REPORT already proved this group in this same RPC and
+     * waited for its publication to apply. Reuse only that boundary, never
+     * cached rows: reload below and let the exact completion command check
+     * current generation/epoch/reservation and guards at apply. */
+    int rc=(covered&(1u<<group))?EFS_OK:host_read_index(h,group,hint);
 #if EFS_RESOLVE_DIAG
     if(rd)rd_stamp(rd,&rd->pf1,6);
 #endif
@@ -28137,7 +28209,7 @@ static int host_try_single_append_inode(struct efs_raft_host *h,
 }
 
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
-                                  const struct efs_opid *session, int *hint)
+                                  const struct efs_opid *session, int *hint,uint8_t covered)
 {
     efs_ino_t ino=size->ino;
     uint64_t watermark=0;uint32_t open=0;
@@ -28159,7 +28231,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
         if(rd && rd->active){rd->selector=1;rd->mask|=RD_BIT(4);}
 #endif
         int fast_hint=-1,handled=0;
-        int fast_rc=host_try_single_append_inode(h,size,session,&fast_hint,&handled);
+        int fast_rc=host_try_single_append_inode(h,size,session,&fast_hint,&handled,covered);
 #if EFS_RESOLVE_DIAG
         if(rd && rd->active){rd->frc=fast_rc;rd->fh=(uint8_t)handled;rd->mask|=RD_BIT(7)|RD_BIT(11);if(handled)rd->fx=8;}
 #endif
@@ -28899,6 +28971,42 @@ static void host_pub_batch_reset(struct host_pub_batch *b)
     b->overflow = 0;
 }
 
+/* Optional co-commit: only a single tiny chunk-zero publication with one
+ * OPEN reservation owned by this REPORT session. Failure to capture leaves
+ * the original publication/completion path unchanged. No cached
+ * authority replaces the request's existing fresh proofs. */
+static int host_report_append_pack(struct efs_raft_host *h,const uint8_t *entry,
+    uint32_t len,uint8_t group,uint8_t out[HOST_REPORT_APPEND_LEN])
+{
+    if(len!=HOST_REPORT_APPEND_PUB_LEN || entry[0]!=EFS_MD_CMD_REPORT_PUBLISH)return 0;
+    struct efs_opid owner;struct efs_meta_pub p;struct efs_meta_row row;
+    if(!efs_report_session_unpack(&owner,entry+1))return 0;
+    unpack_publication(entry+HOST_REPORT_PREFIX_LEN,&p,0,0,group);
+#if EFS_FAULTS
+    /* Preserve the existing deliberately-held completion in fault tests. */
+    if(host_fault_append_hold(p.ino,0))return 0;
+#endif
+    if(p.chunk_index || p.lane_local || p.new_size>4096 ||
+       efs_kv_lane_shard(p.ino,0)!=efs_kv_inode_shard(p.ino))return 0;
+    if(efs_meta_apply_get_inode(h->kv,p.ino,&row)!=EFS_OK ||
+       row.generation!=p.inode_gen || row.content_epoch!=p.content_epoch)return 0;
+    uint64_t offset=0,length=0;uint32_t count=1;
+    /* append_open's count is a page capacity, not a total. Do not turn a
+     * multi-reservation publication into this optional single-open path. */
+    uint32_t total=0;
+    if(efs_meta_apply_append_state(h->kv,p.ino,NULL,NULL,&total)!=EFS_OK || total!=1)return 0;
+    if(efs_meta_apply_append_open(h->kv,p.ino,&offset,&length,&count)!=EFS_OK || count!=1)return 0;
+    uint8_t key[EFS_KV_KEY_MAX],value[48];uint32_t kl=0,vl=sizeof(value);
+    if(efs_kv_key_append_rsv(efs_kv_inode_shard(p.ino),p.ino,row.generation,offset,key,&kl)!=EFS_OK ||
+       efs_kv_get(h->kv,key,kl,value,&vl)!=EFS_OK || vl!=sizeof(value) || rd64be(value+8)!=length)return 0;
+    out[0]=EFS_MD_CMD_REPORT_APPEND;memcpy(out+1,entry,len);
+    uint8_t *c=out+1+len;memset(c,0,EFS_MD_APPEND_COMPLETE_ATOMIC_LEN);
+    c[0]=EFS_MD_CMD_APPEND_COMPLETE_ATOMIC;wr64be(c+1,p.ino);wr64be(c+9,row.generation);wr64be(c+17,offset);
+    memcpy(c+25,owner.client_uuid,16);wr32be(c+41,owner.session_epoch);
+    wr64be(c+45,row.content_epoch);memcpy(c+53,value,48);
+    return host_report_append_decode(out,HOST_REPORT_APPEND_LEN,group,&p,&owner)==EFS_OK;
+}
+
 static int host_pub_batch_propose(struct efs_raft_host *h, struct host_pub_batch *b,
                                   int *hint)
 {
@@ -28924,7 +29032,10 @@ static int host_pub_batch_propose(struct efs_raft_host *h, struct host_pub_batch
             entry[0] = EFS_MD_CMD_REPORT_PUBLISH;
             efs_report_session_pack(entry + 1, b->session);
         }
-        rc = host_propose(h, b->group, entry, n + prefix, &idx, &term, hint);
+        uint8_t combined[HOST_REPORT_APPEND_LEN];
+        int joined=host_report_append_pack(h,entry,n+prefix,b->group,combined);
+        rc = host_propose(h, b->group, joined?combined:entry,
+                         joined?HOST_REPORT_APPEND_LEN:n+prefix, &idx, &term, hint);
         if (rc != EFS_OK) {
             b->len = 0;
             return rc;
@@ -30075,7 +30186,7 @@ static int host_report_file_held(struct efs_raft_host *h, const struct efs_chunk
  * the pass ran and the client's identical resend runs it again. */
 static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
                                const struct efs_ino_size_rec *irecs, uint32_t ino_count,
-                               const struct efs_opid *session, int verdict, int *hint)
+                               const struct efs_opid *session, int verdict, int *hint,uint8_t covered)
 {
     for (uint32_t k = 0; irecs && k < ino_count; k++) {
         efs_ino_t ino = irecs[k].ino;
@@ -30104,7 +30215,7 @@ static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_r
             }
         }
         if (rc == EFS_OK)
-            rc = host_resolve_caught_up(h, &irecs[k], session, hint);
+            rc = host_resolve_caught_up(h, &irecs[k], session, hint,verdict==EFS_OK?covered:0);
         if (rc != EFS_OK) {
             efs_telemetry_log(0,
                     "raft-host: report resolve ino=%llu rc=%d why=%s (retry)\n",
@@ -30671,8 +30782,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
     /* One ReadIndex per touched group for the whole batch (§8 amortize).
      * A per-rec ReadIndex is a quorum round each and times out a 2g
      * end_fsync (16k chunks) as EFS_ERR_NET. */
-    for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++)
+    uint8_t report_covered=0;
+    for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++) {
         rc = host_read_index(h, need[i], &hint);
+        if(rc==EFS_OK)report_covered|=(uint8_t)(1u<<need[i]);
+    }
     /* Register first-touch participants before lane activation or publication.
      * Existing floors are checked under the group ReadIndex above; no quorum
      * round per chunk. Missing local state is never authority to resurrect. */
@@ -31120,7 +31234,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             rd_report_stamp(rp,2);
 #endif
         if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))
-            rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);
+            rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint,report_covered);
         /* Same bounded slow-call policy as report-split. Unlike that line,
          * these disjoint phases include ReadIndex/admission and append
          * completion; finish alone must not be mistaken for all REPORT work. */

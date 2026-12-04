@@ -983,6 +983,26 @@ static int send_ae_behind(struct efs_raft *r, int to, int data_only,
     return rc;
 }
 
+/* Grow only for actual entries, retaining the existing catch-up byte window.
+ * realloc may move the arena: every command pointer must move with it. */
+static int ae_frame_grow(struct efs_raft_msg *m,uint8_t **frame,uint32_t *cap,
+                          uint32_t need)
+{
+    const uint32_t limit=EFS_WIRE_RAFT_HDR_LEN+EFS_RAFT_AE_BYTES;
+    if(need<=*cap || need>limit)return EFS_ERR_INVAL;
+    uint32_t next=*cap;
+    while(next<need)next=next>limit/2?limit:next*2;
+    uint8_t *p=realloc(*frame,next);
+    if(!p)return EFS_ERR_NOMEM;
+    *frame=p;*cap=next;
+    uint32_t off=EFS_WIRE_RAFT_HDR_LEN;
+    for(uint32_t i=0;i<m->nentries;i++) {
+        m->entries[i].cmd=p+off+12;
+        off+=12+m->entries[i].clen;
+    }
+    return EFS_OK;
+}
+
 /* data_only: push entries that are already covered by send_idx. Do not
  * emit an empty heartbeat and do not clear ae_inflight when there is
  * nothing new — a heartbeat does both, and doing that on every propose
@@ -1088,19 +1108,31 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
         /* W19: the log read lands in the wire buffer. host_send writes
          * the 80-byte header and queues this pointer. No second copy. */
         {
-            uint32_t cap = EFS_WIRE_RAFT_HDR_LEN + EFS_RAFT_AE_BYTES;
+            /* Even several small commands need no 1 MiB mapping. Grow on
+             * demand without reducing the original catch-up byte window. */
+            uint32_t cap = EFS_WIRE_RAFT_HDR_LEN + 4096u;
             uint8_t *frame = malloc(cap);
 
             if (!frame)
                 return EFS_ERR_NOMEM;
             off = EFS_WIRE_RAFT_HDR_LEN;
             while (m.nentries < EFS_RAFT_AE_MAX && ni + m.nentries <= end &&
-                   off + 12 < cap) {
+                   off + 12 < EFS_WIRE_RAFT_HDR_LEN + EFS_RAFT_AE_BYTES) {
+                if(off+12>=cap) {
+                    rc=ae_frame_grow(&m,&frame,&cap,off+13);
+                    if(rc!=EFS_OK){free(frame);return rc;}
+                }
                 uint64_t eterm = 0;
                 uint32_t ec = cap - off - 12;
                 rc = r->store->get(r->store_ctx, ni + m.nentries, &eterm,
                                    frame + off + 12, &ec);
                 if (rc == EFS_ERR_INVAL) {
+                    uint32_t need=off+12u+ec;
+                    if(need<=EFS_WIRE_RAFT_HDR_LEN+EFS_RAFT_AE_BYTES) {
+                        rc=ae_frame_grow(&m,&frame,&cap,need);
+                        if(rc!=EFS_OK){free(frame);return rc;}
+                        continue;
+                    }
                     if (m.nentries == 0) {
                         uint32_t need = EFS_WIRE_RAFT_HDR_LEN + 12u + ec;
                         uint8_t *big = malloc(need);

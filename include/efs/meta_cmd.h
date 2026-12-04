@@ -71,6 +71,8 @@
 #define EFS_MD_CMD_EXPIRY_SWITCH 102 /* expected version:8, enabled:1 */
 #define EFS_MD_REQ_EXPIRY_SWITCH 103 /* ReadIndex only, reply index=version/salt=enabled */
 #define EFS_MD_CMD_APPEND_COMPLETE_ATOMIC 54 /* ino/gen/offset/UUID/epoch/content epoch/reservation: 101 bytes */
+#define EFS_MD_CMD_REPORT_APPEND 107 /* one ticketed REPORT + exact append completion, one apply scope */
+#define EFS_MD_CMD_APPEND_PRUNE_ATOMIC 106 /* ino/gen/content epoch: 25 bytes; at most eight DONE rows */
 #define EFS_MD_CMD_APPEND_ATOMIC 53
 #define EFS_MD_CMD_QUERY_POLICY 43 /* expected version:8, mask:4 */
 #define EFS_MD_CMD_APPEND_CATCHUP 52 /* ino/gen/epoch/published EOF, limit, the REPORT session */
@@ -375,7 +377,7 @@
     X(XATTR) X(PUBLICATION) X(PUBLICATION_RETIRE) X(ORPHAN_REAP) \
     X(PUBLICATION_ADMIT) X(CLOSE_STEP) X(PUT_TICKET_ADMIT) \
     X(REPORT_PUBLISH) X(PUT_TICKET_SETTLE) X(QUERY_POLICY) \
-    X(APPEND_CATCHUP) X(APPEND_ATOMIC) X(APPEND_COMPLETE_ATOMIC) \
+    X(APPEND_CATCHUP) X(APPEND_ATOMIC) X(APPEND_COMPLETE_ATOMIC) X(APPEND_PRUNE_ATOMIC) X(REPORT_APPEND) \
     X(EXPIRY_RENEW) X(CREATE_REFUSAL) X(EXPIRY_SWITCH) \
     X(LANE_SWEEP_MULTI) X(REAP_MULTI) \
     X(PACK_ADMIT) X(PACK_SWITCH) X(PACK_CANCEL) X(PACK_RETIRE) \

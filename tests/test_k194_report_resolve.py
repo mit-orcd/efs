@@ -46,7 +46,7 @@ static const char *host_resolve_why;
 #define FILES 64
 /* per inode: the append cursor, one ticket state per chunk, and what completion answers */
 static struct file { int state_rc; uint64_t watermark; uint32_t open; int ticket_rc[4], published[4], done_rc, done; } f[FILES];
-static int held_reads;
+static int held_reads; static uint8_t last_covered;
 static __thread int host_pub_unit_active;
 static __thread efs_ino_t host_pub_unit_ino;
 ''' + race_state + r'''static int fins, race_probe, probes;
@@ -70,8 +70,8 @@ int efs_put_ticket_state(struct efs_kv *kv, const struct efs_put_ticket *t, uint
   *state = read_state ? read_state : f[t->ino].published[t->ci] ? EFS_PUT_TICKET_PUBLISHED : EFS_PUT_TICKET_ADMITTED; return read_rc; }
 int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *wm, uint64_t *frontier, uint32_t *open)
 { (void)kv; assert(ino < FILES && !frontier); *wm = f[ino].watermark; *open = f[ino].open; return f[ino].state_rc; }
-static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size, const struct efs_opid *s, int *hint)
-{ (void)h; (void)hint; assert(s && s->session_epoch == 3); f[size->ino].done++; return f[size->ino].done_rc; }
+static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size, const struct efs_opid *s, int *hint, uint8_t covered)
+{last_covered=covered; (void)h; (void)hint; assert(s && s->session_epoch == 3); f[size->ino].done++; return f[size->ino].done_rc; }
 #define efs_raft_shard_group(shard) 0
 #define efs_kv_lane_shard(ino, lane) ((void)(lane), 0u)
 #define host_hosts(h, group) 1
@@ -130,12 +130,18 @@ static void race(const char *gate)
     assert(fins == 1 && probes == 1);
     race_probe = 0;
 }
-static int run(int verdict) { int hint = -1; return host_report_resolve(&h, recs, nr, irecs, ni, &me, verdict, &hint); }
+static int run(int verdict) { int hint = -1; return host_report_resolve(&h, recs, nr, irecs, ni, &me, verdict, &hint,0); }
 int main(int argc, char **argv)
 {
     uint32_t n = 9;
     assert(argc == 2);
     race(argv[1]);
+    /* Proof from the current REPORT propagates only after all records apply;
+     * a partially stale publication re-enters fresh authority checks. */
+    reset(); file(2,1); rec(2,0,1); int hint=-1;
+    assert(host_report_resolve(&h,recs,nr,irecs,ni,&me,EFS_OK,&hint,5)==EFS_OK && last_covered==5);
+    assert(host_report_resolve(&h,recs,nr,irecs,ni,&me,EFS_ERR_STALE,&hint,5)==EFS_ERR_STALE && last_covered==0);
+
     /* K211: the apply lands between the ticket read and the mapping read: held. */
     reset(); assert(pack(0, EFS_PUT_TICKET_PUBLISHED, EFS_OK, &n) == EFS_OK && !n && inner.calls == 1);
     /* ... and the published ticket's floor passed meanwhile: a loser, not an error. */
@@ -209,6 +215,7 @@ int main(int argc, char **argv)
 }
 '''
 MUTANTS = {
+    "reuse-on-stale": ("verdict==EFS_OK?covered:0", "covered"),
     'stale-ignores-held': ('if (held == 0)\n                    continue;', 'if (0)\n                    continue;'),
     'held-first-record-only': ('if (state != EFS_PUT_TICKET_PUBLISHED)\n            return 0;\n    }',
                                'return state == EFS_PUT_TICKET_PUBLISHED;\n    }'),
@@ -257,8 +264,14 @@ with tempfile.TemporaryDirectory(prefix='efs-k194-') as d:
 # The report loop runs the pass on a final verdict of OK or STALE only, and refuses an epoch that dates no end.
 once = source[source.index('\nstatic void host_report_once(const struct efs_chunk_rec *recs'):]
 once = once[:once.index('\n}\n')]
-call = once.index('rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);')
+call = once.index('rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint,report_covered);')
 assert 'if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))' in once[call - 160:call], 'resolve gate'
 assert once.index('host_report_stale_verdict(') < call, 'the pass must see the final verdict'
 assert re.search(r'if \(!irecs\[i\]\.owed_end && irecs\[i\]\.owed_epoch\)', once), 'malformed owed epoch must be refused'
 print('K194 report loop: resolve on a final OK or STALE verdict, owed epoch without an end refused PASS')
+
+# No proof cache: the mask starts empty per RPC and records only successful reads.
+assert 'uint8_t report_covered=0;' in once
+assert 'if(rc==EFS_OK)report_covered|=(uint8_t)(1u<<need[i]);' in once
+assert once.index('rc = host_read_index(h, need[i], &hint);') < once.index('if(rc==EFS_OK)report_covered|=') < call
+assert once.index('host_pub_batch_wait(') < call
