@@ -47,7 +47,7 @@ whether the REPORT snapshot would carry every chunk written before the call:
   p  shape 3 (m) plus a chunk Z first written after the call (clean and landed at entry) whose PUTs by another
      flusher fail fast in the writer's gaps from the flush's first take; deadline 3 s
   q  as p, in a wait scope (B 200 ms); p and q series: 4/4 carried with 0 or BUSY, the results devel gives (BUSY is K171)
-  r  the step-1 record's first allocation fails: the call must return EFS_ERR_NOMEM (n/a on devel)
+  r  the step-1 record's first allocation fails: the call must return EFS_ERR_NOMEM, round 1 not run (n/a on devel)
   s  in a scope, the operation stalled 250 ms (> B) before the call, nothing advanced since; X fails at the first wait
   t  a second flush starts inside the first's round (X in a foreign window), then X fails; each sampled at its return
   u  a free-running taker of X whose PUT fails 20 us after each take (write.c 8927, 9326 fail with no PUT at all);
@@ -918,7 +918,7 @@ static int run_case(char k)
         }
 #endif
 #ifdef STEP1_FAILCOUNT
-        if (k == 'r') honest = rc == EFS_ERR_NOMEM; /* fails closed: no silent return to devel's one round */
+        if (k == 'r') honest = rc == EFS_ERR_NOMEM && !lists; /* fails closed: no silent return to devel's one round, and round 1 does not run */
 #else
         if (k == 'r') { printf("case r rc=%d n/a on devel (no allocation at the pin) PASS\n", rc); return 1; }
 #endif

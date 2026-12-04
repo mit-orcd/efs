@@ -12,8 +12,9 @@ After each: put_win_wait(ino, 0) == 0 (no window left) and opens == closes.
 exits (K249): the real entry-set capture (dcache_flush_capture) and every failure exit of a flusher (take: base alloc,
 base fetch, fault hold; keep after a failed PUT; slot: base alloc, base fetch, PUT): put_win_failed exactly once,
 before the window closes, with the chunk dirty again or its shard mutex held; a flush record that captured the chunk
-pops it once; one still capturing takes it into its set; another inode's record gets nothing.
-marked (K249): the window a take (steal, slot flush) opens carries the snapshot's sequence, and the real dcache_put_now
+pops it once; one still capturing takes it into its set; another inode's record gets nothing; a chunk taken between
+the capture's first window pass and its dirty scan is in the set (the second pass).
+marked (K249; exits runs it too): the window a take (steal, slot flush) opens carries the snapshot's sequence, and the real dcache_put_now
 wrapper marks it when the PUT returns OK. Probed with the real put_win_wait_marked under a deadline already past (it
 returns at once): during the upload an unmarked window of that sequence is open; after the slot PUT returned OK and
 before its close it is marked.
@@ -36,7 +37,7 @@ from sanitize_env import cflags, timeout, wrap  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits', 'marked']
+SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits']
 
 
 def function(name):
@@ -119,6 +120,15 @@ static void t_close(efs_ino_t i, uint32_t ci) {
     }
     closes++; put_win_close(i, ci);
 }
+/* exits: a take between the capture's first window pass and its dirty scan (the window opens, dirty clears). */
+static int take_in_capture;
+static unsigned add_windows_calls;
+static void t_add_windows(struct put_win_flush *r) {
+    put_win_flush_add_windows(r);
+    if(take_in_capture&&!add_windows_calls++){assert(put_win_open(1,0,77)==EFS_OK);g_dcache.e[0].dirty=0;g_dcache.dirty_head[0]=NULL;}
+}
+static void real_close(efs_ino_t i,uint32_t ci) { put_win_close(i,ci); }
+#define put_win_flush_add_windows t_add_windows
 #define put_win_open t_open
 #define put_win_close t_close
 #define put_win_failed(i, c) t_failed(i, c)
@@ -347,6 +357,13 @@ static void exit_once(const char *what,int k) {
 static void exits_case(void) {
     static const char *names[]={"take alloc","take fetch","take fault hold","keep","slot alloc","slot fetch","slot put"};
     for(int k=0;k<7;k++)exit_once(names[k],k);
+    /* The capture's second window pass: a chunk taken between the first pass and the dirty scan is in a window only. */
+    { struct put_win_flush r;uint32_t ci;
+      reset();take_in_capture=1;add_windows_calls=0;
+      put_win_flush_begin(&r,1);assert(dcache_flush_capture(1,&r)==EFS_OK);take_in_capture=0;
+      (put_win_failed)(1,0);
+      if(put_win_flush_next(&r,&ci)!=1||ci!=0){fprintf(stderr,"FAIL exits: a chunk taken during the capture is not in the set\n");exit(1);}
+      real_close(1,0);put_win_flush_end(&r);assert(!put_win_busy(1)); }
     /* A retired PUT and a stored one call nothing. */
     reset();expect_failed=0;put_rc=EFS_ERR_NOT_FOUND;gone=1;(void)dcache_flush_slot_inner_budgeted(0,1,1);
     check("retired");assert(!failed_calls);
@@ -485,9 +502,8 @@ int main(int argc,char **argv) {
     } else if(!strcmp(sc,"fetch_retired")) {
         fetch_error=EFS_ERR_NOT_FOUND;gone=1;
         (void)dcache_flush_slot_inner_budgeted(0,1,1);silent=1;check("fetch retired direct");
-    } else if(!strcmp(sc,"exits")) {
-        exits_case();
-    } else if(!strcmp(sc,"marked")) {
+    } else if(!strcmp(sc,"exits")||!strcmp(sc,"marked")) { /* exits runs marked too (make test has exits) */
+        if(!strcmp(sc,"exits")){exits_case();reset();}
         probe_marks=1;
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("marked direct");assert(!slot_ok_seq);
         reset();pipe_one(0);check("marked pipe");

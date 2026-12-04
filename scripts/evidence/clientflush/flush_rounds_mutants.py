@@ -3,7 +3,7 @@
 
 exits: tests/test_put_window_callers.py exits (the real capture, every failure exit, the set).
 rounds: tests/test_flush_foreign_put_fail.py, default set (A and B included).
-marked: tests/test_put_window_callers.py marked (the real dcache_put_now wrapper and the real opens of the take and
+marked: tests/test_put_window_callers.py exits, its marked part (the real dcache_put_now wrapper and the real opens of the take and
 the slot flush; the rounds harness stubs both, so F and G show the wait, not that the product marks and passes the
 sequence).
 The mutated file goes to a temporary directory (put_window.h beside put_window.c) and is handed to the test
@@ -25,7 +25,7 @@ root = Path(__file__).resolve().parents[3]
 PW, WR = 'src/client/put_window.c', 'src/client/write.c'
 VAR = {PW: 'PUT_WINDOW_SOURCE', WR: 'WRITER_TEST_SOURCE'}
 TEST = {'exits': ['tests/test_put_window_callers.py', 'exits'], 'rounds': ['tests/test_flush_foreign_put_fail.py'],
-        'marked': ['tests/test_put_window_callers.py', 'marked']}
+        'marked': ['tests/test_put_window_callers.py', 'exits']}
 EXIT = 'put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */'
 EXITS = ['take alloc', 'take fetch', 'take fault hold', 'keep', 'slot alloc', 'slot fetch']
 # name: (test, file, old, new, occurrence of old: None = exactly one)
@@ -57,6 +57,15 @@ MUTANTS.update({
                                               'int window_rc = put_win_open(ino, ci, 0);', None),
     'marked: sequence 0 at the slot flush\'s open': ('marked', WR, 'if (put_win_open(ino, ci, seq) != EFS_OK) {',
                                                     'if (put_win_open(ino, ci, 0) != EFS_OK) {', None),
+    'marked: put_win_marked before the upload': ('marked', WR,
+        '    efs_buf_drain_enter();\n    rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,',
+        '    put_win_marked(ino, ci, snap_seq);\n    efs_buf_drain_enter();\n    rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,', None),
+    'rounds: mark wait matches a later snapshot too (F)': ('rounds', PW, 'w->seq == seq && !w->marked', 'w->seq >= seq && !w->marked', None),
+    'exits: no second window pass in the capture': ('exits', WR,
+        '        pthread_mutex_unlock(&g_dcache.shard[sh]);\n    }\n    put_win_flush_add_windows(r);',
+        '        pthread_mutex_unlock(&g_dcache.shard[sh]);\n    }', None),
+    'rounds: capture NOMEM still runs round 1 (r)': ('rounds', WR, '    if (rc == EFS_OK)\n        rc = dcache_flush_ino_devel(ino);',
+        '    (void)dcache_flush_ino_devel(ino);', None),
 })
 
 
