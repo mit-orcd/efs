@@ -7,7 +7,9 @@ metadata barrier (BARRIER_BEGIN), the server ended the offer (PAUSED, then SHARE
 asks, and the following 1 MiB write() was published as a shared write instead of being cached (k171_idle_kick
 failed 4 of 12 on amd). Required: a reading barrier observes this mount's own unacknowledged OFFER like a shared
 file and sends nothing; the end check accepts the same revision. A foreign OFFER and every mutation still take the
-barrier. metadata_step, observable_view and efs_metadata_end's observation check are the production bodies.
+barrier. Second race: the ACK lands while that read is still asking; a stat that then sees this mount's own EXCLUSIVE
+before the file is marked exclusive locally waits for the ask (METADATA_LOCAL) instead of recalling the new grant; with
+no ask in flight (a grant kept with retained data) it recalls as before. metadata_step, observable_view and efs_metadata_end's observation check are the production bodies.
 EFS_OWN_OFFER_SOURCE selects another delegation.c (the old source must fail)."""
 from pathlib import Path
 import os
@@ -43,7 +45,9 @@ source = r'''
 #include <stdio.h>
 #include <string.h>
 ''' + struct(client, 'efs_delegation_view') + struct(d, 'barrier_cleanup') + r'''
-enum { METADATA_WAIT = 1, METADATA_RECHECK = 2 };
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
+static int asking;
+__attribute__((unused)) static int ask_in_flight(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; return asking; }
 static struct efs_delegation_view view;
 static int applied, applied_op;
 static int efs_dcache_trace_on(void) { return 0; }
@@ -101,6 +105,19 @@ int main(void)
     rc = step(0, 0, EFS_DELEG_OFFER, 1, &b, &c);
     assert(applied == 1 && applied_op == EFS_DELEG_BARRIER_BEGIN && !b.observing_shared);
     rc = step(1, 0, EFS_DELEG_OFFER, 1, &b, &c); /* the non-optimistic retry takes the barrier */
+    assert(applied == 1 && applied_op == EFS_DELEG_BARRIER_BEGIN);
+    /* The ACK landed while the asking read has not yet marked the file exclusive: read locally, no recall. */
+    asking = 1;
+    rc = step(1, 0, EFS_DELEG_EXCLUSIVE, 1, &b, &c);
+    if (applied) {
+        fprintf(stderr, "FAIL: a stat during this mount's own ask sent op %d and recalls its new grant\n", applied_op);
+        return 1;
+    }
+    assert(rc == METADATA_LOCAL);
+    rc = step(0, 0, EFS_DELEG_EXCLUSIVE, 1, &b, &c); /* a mutation still recalls */
+    assert(applied == 1 && applied_op == EFS_DELEG_BARRIER_BEGIN);
+    asking = 0; /* no ask: a grant this mount keeps (retained data) is recalled as before */
+    rc = step(1, 0, EFS_DELEG_EXCLUSIVE, 1, &b, &c);
     assert(applied == 1 && applied_op == EFS_DELEG_BARRIER_BEGIN);
     (void)rc;
     return 0;

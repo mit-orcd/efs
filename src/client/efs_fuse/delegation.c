@@ -23,6 +23,7 @@ struct efs_file_delegation {
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
+    int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -795,10 +796,13 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
         efs_wait_begin(&w);
         if (ask) {
+            f->asking++;
             pthread_mutex_unlock(&mu);
             /* Refused or failed: the operation goes on write-through. */
             (void)reconcile(f, OPEN_CACHE, 0);
             pthread_mutex_lock(&mu);
+            f->asking--;
+            efs_cv_broadcast(&f->changed);
             wait_again(&w);
             if (!f->exclusive) {
                 rearm(f);
@@ -932,7 +936,20 @@ int efs_delegation_surrender_all(void)
 
 /* WAIT requires a later authoritative view, including after an ambiguous
  * command. RECHECK follows a confirmed BEGIN and can run immediately. */
-enum { METADATA_WAIT = 1, METADATA_RECHECK = 2 };
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
+
+/* This mount is asking for cache rights on the file right now. */
+static int ask_in_flight(efs_ino_t ino, uint64_t gen)
+{
+    int asking = 0;
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
+        if (f->ino == ino && f->gen == gen)
+            asking = f->asking;
+    pthread_mutex_unlock(&mu);
+    return asking;
+}
+
 static int metadata_step(struct efs_metadata_barrier *b, int reading, struct recall_wait *seen,
                          struct efs_wait *w, uint64_t *last)
 {
@@ -971,6 +988,12 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
     }
     if (v.barrier && v.error)
         return v.error;
+    /* Our own grant, acknowledged by a data operation still asking: it marks
+     * the file exclusive next. A barrier would recall the grant it just got;
+     * read the local file instead (METADATA_LOCAL waits for the ask). */
+    if (reading && v.owner && v.phase == EFS_DELEG_EXCLUSIVE && !v.barrier &&
+        !b->cleanup->issued && ask_in_flight(b->ino, b->generation))
+        return METADATA_LOCAL;
     recall_wait_observe(w, seen, b->ino, b->generation, v.grant, v.phase, v.published);
     *last = v.revision;
     if (v.owner_fenced || v.barrier_fenced) {
@@ -1482,6 +1505,22 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         if (rc == METADATA_RECHECK) {
             rc = EFS_OK;
             continue;
+        }
+        if (rc == METADATA_LOCAL) {
+            pthread_mutex_lock(&mu);
+            rc = f->asking ? efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20) : EFS_OK;
+            if (rc == EFS_OK && !f->asking && f->exclusive && !f->blocked) {
+                f->flush_cookie = 0;
+                f->references++;
+                f->admitted++;
+                b->local.file = f;
+                efs_buf_metadata_free(b->cleanup, sizeof(*b->cleanup));
+                b->cleanup = NULL;
+            }
+            pthread_mutex_unlock(&mu);
+            if (rc == EFS_OK && !b->local.file)
+                continue; /* still asking, or it ended without a grant: look again */
+            break;
         }
         if (rc != METADATA_WAIT)
             break;
