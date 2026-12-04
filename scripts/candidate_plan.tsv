@@ -200,3 +200,4 @@ K240	b	G	test_k240_report_no_id	-	-	tcp	3	30
 K241	b	G	test_put_sync_commit_roots	-	-	tcp	3	30
 K242	b	G	test_txn_prepare_batch	-	-	tcp	3	30
 K243	b	G	test_txn_prepare_batch_rename	-	-	tcp	3	30
+K245	b	G	test_txn_prepare_batch_link	-	-	tcp	3	30
