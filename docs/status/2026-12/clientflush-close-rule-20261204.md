@@ -1,27 +1,225 @@
-# The flush of fsync() and close(): a rule tied to the bytes present at entry (Dec 4, design note for K171 and K249)
+# The flush of fsync() and close(): K249 first, with today's window wait kept (Dec 4, revised design note for K249 and K171)
 
-**Purpose.** This is the design note that K171 (`close()` beside a nonstop rewriter returns a false EIO) and [K249](../k/K249.md) (`fsync()` and `close()` return 0 while a chunk written before the call is not stored) wait for. It proposes one rule for the wait of the flush that `fsync()` and `close()` run. The rule must pass both failing cases. No fix is built: a fix waits for the coordinator's go on this note. No change under `src/`.
+**Purpose.** Design note for [K249](../k/K249.md) and [K171](../k/K171.md), revised after the coordinator's NO GO on the first note (`524ce4999`).
+- K249: `fsync()` or `close()` returns 0 while a chunk written before the call is not stored, after another flusher's upload of it failed.
+- K171: `close()` beside a writer that never stops returns `EIO`.
+
+No fix is built; a fix waits for the coordinator's go. No change under `src/`.
 
 **Verdict.**
-- Shape 2 is explained by measurement: `fsync()` stops the writer (1–4 writes complete during it) and `close()` does not (79,046–96,923). See section 1.
-- Picked rule: the flush waits until every chunk that was dirty or uploading when the call entered has a landed upload of an image that holds those bytes. It sends again itself any of those chunks that a failed upload left dirty. It neither waits for nor counts uploads of later bytes.
-- Evidence for the rule:
-  - The red harness `tests/test_flush_foreign_put_fail.py` fails on devel in five of seven cases: four false 0s (K249: a, b, c, g), one false error (K171: e); the two controls (d, f) pass.
-  - Under a sketch of the rule all seven pass, and five mutants of the rule are all killed.
-  - One condition on a go: how a fix captures the entry set without a miss is owed (section 2, "Capturing the set").
-- Not run: a mounted case of the rule (there is no fix to mount).
+- **Proposed: step 1 only, for K249.** It keeps today's sequence (pass 1, `put_win_wait`, pass 2 when the wait saw a window). It adds a process-wide count of failed uploads. When the count moved during the call, the flush runs the sequence again. With no failed upload it runs exactly devel's sequence, so shape 3 (the streaming writer whose `close()` returns 0 today) is unchanged.
+- **K171's rule is not proposed.** The first rule rested on two false premises (D1, D2). Section 5 lists the constraints that a second design must meet.
+- **Measured** (harness over the real flush code, and one mounted trace):
+  - Harness `tests/test_flush_foreign_put_fail.py`, with stubs that name the devel lines they model: devel fails a, b, c, g, j (false 0s).
+  - Step 1 passes all 12 cases; its 4 mutants are all killed.
+  - The first rule fails h (D2, false 0) and i (D4, false error): the red runs.
+  - Mac clang and nuc gcc 14.3.1, each plain, tsan and asan; identical results, `tsan_warnings=0`.
+  - Mounted trace r32 (shape 1): every one of 5 `close()` calls returns `EIO` while 48–64 of 64 chunks get a recorded landing during the call (section 6).
+- **Read** (devel source; line numbers are `src/client/write.c` at `27e66852b` unless named):
+  - D1, D2, D4 and D5 confirmed; D3 confirmed except one claim, which is refuted (section 3);
+  - the list of what `put_win_wait` protects (section 4);
+  - the four reading items (section 5).
+- **Inferred, not measured:**
+  - that the 94–99 % of uploads in r32 with no record line were overtaken (D1), since the overtaken return prints no trace line;
+  - that the kernel holds the writer during FUSE_FSYNC and not during FUSE_FLUSH (from write counts; the kernel source was not read; K171 says inferred);
+  - that step 1's extra rounds end (each round follows a new failed upload; nothing bounds how many fail).
 
-**Source.** Branch `claude/client-flush-p4`, cut from devel `9ade1e880`. Its `src/` equals `9ade1e880`. Commits:
-- `61ed83d07`: harness;
-- `f73c29c8b`: driver;
-- `ae30d3e26`: harness case e and the sketch;
-- `fd81d67a7`: mutants and write-path-map.
-- `d12334912`: merge of devel `88fbcd5c8`;
-- then this page, and the advisor-review corrections (cases f and g, the sketch's wait answers a close first).
+**Source.**
+- Branch `claude/client-flush-p4`. Its `src/` and `include/` equal devel.
+- Commits:
+  - `a62088e4c`: the harness with devel-faithful stubs (cases h–m), the step-1 sketch and mutants, and the driver's `--trace`;
+  - `370a779bf`: merge of devel `27e66852b`;
+  - earlier: `61ed83d07`, `f73c29c8b`, `ae30d3e26`, `fd81d67a7`, `14bd4b6e2`, `47bdcfb81` (harness, driver, first sketch).
+- Reproduce, from the repository root:
+  - `python3 tests/test_flush_foreign_put_fail.py` (devel: AssertionError naming a b c g j);
+  - `python3 scripts/evidence/clientflush/flush_rule_sketch.py` (step 1: `sketch: harness rc=0`);
+  - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --rule first` (AssertionError naming h i);
+  - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --mutants` (`mutants killed 4/4`);
+  - each one again with `EFS_TEST_TSAN=1` and with `EFS_TEST_SANITIZE=1`.
+- The harness compiles the real `efs_dcache_flush_ino`, `dcache_flush_ino_pass`, `flush_pipe_*`, `dcache_flush_complete`, `dcache_flush_keep`, `put_window.c` and `progress.c` from this tree. The sketch applies its edits to copies of them.
 
-Devel has since moved to `88fbcd5c8`, which changed documents only (wave 270, K249).
+## 1. The harness: what is real and what each stub models
 
-## 1. Shape 2: why fsync() returns 0 where close() of the same descriptor fails
+Stubs (each names its devel lines in the test source):
+- **The landing** `record_landing(ci, seq, background)`:
+  - an upload whose snapshot a newer one overtook returns OK with no record and no mark (`dcache_snapshot_superseded`, 6582–6590, return 6916–6921);
+  - otherwise `object_seq = seq` when `seq >= object_seq` (6982–6987);
+  - then the mark for the REPORT (`efs_client_mark_chunk_dirty`, 7016).
+
+  A background upload can stop between the record and the mark (case h).
+- **Sequences:** one counter for all snapshots (`dcache_seq_next`). "Carried" means the chunk is marked and its recorded image holds the entry's bytes, or a commit already holds them. It is read when the call returns.
+- **The publication clear:** dirty cleared with no upload (7668–7679, 7774–7782), case i.
+- **The slot's failure exit:** the window closes (9398) before the re-dirty (9430–9470), with the shard mutex held throughout, case j.
+
+| case | order | devel | first rule | step 1 |
+|---|---|---|---|---|
+| a | foreign upload of X fails after pass 1, before the wait looks | false 0 | pass | pass |
+| b | it fails during pass 1 | false 0 | pass | pass |
+| c | it fails during the wait; X taken again before pass 2 | false 0 | pass | pass |
+| d | control: the foreign upload lands | pass | pass | pass |
+| e | churn: every foreign upload overtaken by the next snapshot, 300 ms | BUSY, honest | BUSY, honest | BUSY, honest |
+| f | control: a close since the look | pass | pass | pass |
+| g | it fails between the wait's return and pass 2 | false 0 | pass | pass |
+| h | X recorded (6982) but not yet marked (7016), up to 50 ms (D2) | pass | **false 0** | pass |
+| i | a publication clears X's dirty flag at the first take (D4) | pass | **false error** | pass |
+| j | the slot closes the window (9398) before the re-dirty (9430) | false 0 | pass | pass |
+| k | X overtaken (W1 lands with no record), W2 lands 20 ms later (D1) | pass | pass | pass |
+| m | shape 3: a streaming writer with 1 ms gaps, deadline 3 s | pass | pass | pass |
+
+**Criteria.**
+- In d, f, h, i, k and m nothing is lost, so the call must return 0 with 4 of 4 chunks carried.
+- In the others it must return an error or carry 4 of 4.
+- Case e's BUSY is honest in the model: X's entry bytes have no recorded landing when the call ends. It is not K171 evidence (the coordinator's point); K171's evidence is the mounted r32 (section 6).
+
+## 2. Step 1: K249 with today's window wait kept
+
+**The change** (shown in the sketch's `STEP1_EDITS`, `STEP1_PW`):
+1. `put_window.c`/`.h`:
+   - add `put_win_failed()`: an atomic add, release;
+   - add `put_win_failures()`: an acquire load.
+
+   It is one process-wide count, so two flushes of one inode each read it for themselves and neither uses the other's signal up.
+2. Every failure exit that re-dirties a chunk calls `put_win_failed()` before it closes the window, at a point where the chunk is already dirty or the shard mutex is held until it is:
+   - in the take: 8930–8935 (merge-base allocation), 8951–8956 (fetch failure), 9003–9010 (the EFS_FAULTS hold);
+   - `dcache_flush_keep`, the `!put_ok` block (9046–9053), reached from `dcache_flush_complete` (9118) and from `flush_pipe_add`'s drain failure (9170–9173);
+   - `dcache_flush_slot_inner_budgeted`: 9330–9336, 9350–9362, 9398–9470.
+
+   - In `dcache_flush_keep` the re-dirty (9048) comes before the close (in `dcache_flush_complete`), so the count rises after the re-dirty, before the unlock. Raised before the re-dirty, a flush could read the risen count, list the chunk while it is still clean, and see its window closed: a false 0.
+   - In the slot's exit the close (9398) comes before the re-dirty (9430–9470), with the shard mutex `dcache_mu(slot)` (6698–6701) held throughout, so the count rises under that mutex before the close. `dcache_dirty_cis_of` takes the same mutex, so a listing after the count was read sees the chunk dirty. Raised after the re-dirty, a flush can finish its final read between the close and the re-dirty: a first run with the count placed there failed case j (false 0).
+3. `efs_dcache_flush_ino`:
+   - read the count before pass 1;
+   - after today's sequence, if `rc == EFS_OK` and the count moved, read it again and run the sequence again.
+
+   ```
+   uint64_t fails = put_win_failures();
+   again:
+     rc = dcache_flush_ino_pass(ino, 0);  w = put_win_wait(ino, 8000);  if (w == 1) rc = pass 2;
+     if (rc == EFS_OK && put_win_failures() != fails) { fails = put_win_failures(); goto again; }
+   ```
+4. Log key: `dcache-put-redirty ino= ci= rc=` at the same exits, rate-limited. Today such a failure prints nothing at the default level (K249).
+
+**Why it closes K249's orders.** A foreign failure re-dirties X and closes its window, at any time from before pass 1's listing to after pass 2. The count rises before that window closes, so one of two things holds:
+- the call's final read of the count sees the rise, and the call runs the sequence again;
+- or the rise came before the call's first read. Then pass 1's listing, which comes after that read, sees X dirty. It cannot fall between the rise and the re-dirty: in `dcache_flush_keep` the rise follows the re-dirty, and in the slot's exit both are under the shard mutex that the listing takes.
+
+The re-run lists X dirty and uploads it, or finds it in a new window and waits for that window as today. This argument is by reading; cases a, b, c, g and j pin the orders.
+
+**Shape 3 stays at 0.** With no failed upload, the count does not move, and the flush is devel's sequence instruction for instruction (case m). Mutant "a further round without a failed upload" makes the flush never return (the harness times out).
+
+**Cost.**
+- Two atomic loads per flush.
+- One extra round per failure anywhere in the process: a foreign inode's failure also triggers one. That round is cheap, because nothing of this inode is dirty or open.
+
+**Bound.**
+- Each round waits at most as today (D64's 30 s, `put_win_wait(ino, 8000)` as on devel).
+- Rounds repeat only after a new failed upload. There is no fixed total: a member that fails every upload makes the flush's own pass 1 fail, and the flush then returns that error. This is a limit, stated.
+
+**Mutants** (`--mutants`, 4/4 killed, Mac and nuc):
+
+| mutant | killed by |
+|---|---|
+| count not raised in `dcache_flush_keep` | a, b, c, g |
+| count read after the first pass lists | b |
+| a further round without a failed upload | m and every case (the flush never returns) |
+| the pass only, no wait | c |
+
+## 3. D1–D5
+
+| | claim | verdict | lines | case |
+|---|---|---|---|---|
+| D1 | an overtaken upload returns OK with no landing recorded | **confirmed** | `dcache_snapshot_superseded` 6582–6590; return 6916–6921 | k (passes under both rules: W2 records); e (BUSY, honest) |
+| D2 | the record comes before the mark, and the window closes later still | **confirmed** | record 6982–6987; mark 7016; close in `dcache_flush_complete` 9118 | **h: first rule false 0 (red); step 1 passes** |
+| D3 | replays take a sequence with no window; `replay_unheard` lowers `snap_seq` | **confirmed** | `dcache_seq_next` at 11455 (`replay_span_without_body`) and 11578 (`dcache_replay_stale_ex_budgeted`); 11489–11490 | none (see below) |
+| D3 | "a replay image may lack new bytes" | **refuted** | the span replay runs only when the entry has no body (`!e->data`, 11545–11546): it rebuilds this client's own stored object; the other copies `e->data` under the mutex (11578) | — |
+| D4 | entries are cleared, reset or recycled without an upload | **confirmed** | publication commits 7668–7679, 7774–7782; refused publication `object_seq = 0` 7769; `dcache_cut_at_lost` 8815–8826; dead-node reuse memset 7070–7076; drop memset 7881 | **i: first rule false error (red); step 1 passes** |
+| D5 | a window opened without a wait record has no watch | **confirmed** | `put_win_open` sets the watch only when the opener has a record (`put_window.c` 43–44); `put_win_close` matches on `w->watch.rec != rec` | none: no case pins the D64 timer |
+
+**Why no red run for D1, D3 and D5.**
+- **D1.** Under the faithful stub, a chunk whose every upload is overtaken has no recorded image of its entry bytes. The first rule then ends BUSY, which is honest in the model. D1's harm is to K171, not K249: a rule keyed to recorded landings can wait for as long as overtakes continue. Section 6 measures how often that happens beside the rewriter.
+- **D3.** Replays run inside REPORT runs (`stale_repull_replay` 2292/2993, the replay at 11737), not in the flush. Step 1 does not read `snap_seq` or `object_seq`, so a replay's sequence has no effect on it.
+- **D5.** Step 1 keeps `put_win_wait` and its timer as they are, so D5's behaviour is today's. The timer is not pinned by a case (limit).
+
+## 4. What today's put_win_wait protects (complete list, by reading)
+
+The postcondition today: when `efs_dcache_flush_ino` returns 0, every chunk of the inode that was in an upload window at the wait's look has either been marked for the REPORT or (wait returned 1) been through pass 2. The REPORT that follows then carries it.
+
+The cases it covers:
+1. **Another flusher's upload in flight at entry.** Pass 1 lists only dirty chunks (`dcache_dirty_cis_of`), and a chunk taken by the reclaim thread, writeback or `chunk_put_worker` is clean. The wait holds the call until that window closes.
+2. **The overtaken upload (D1).** A chunk's overtaken upload closes its window with no record. But the snapshot that overtook it opened its own window. The wait covers every window of the inode, so it holds until that one closes too.
+3. **The landing-to-mark gap (D2).** The window closes in `dcache_flush_complete` (9118), after the record (6982) and the mark (7016). A wait that ends on the close therefore ends after the mark, and the REPORT carries the chunk. `put_window.c`'s header describes this case: Sep 30, utimens, an mtime left at close time when the REPORT missed a chunk still uploading.
+4. **A foreign failure while the wait looks** (the window was open at the look). The wait returns 1, and pass 2 uploads the re-dirtied chunk. Not covered: the failures of K249's orders a, b, g and j.
+5. **The callers that rely on it** (each calls `efs_append_flush_report` → `efs_dcache_flush_ino`, then the REPORT):
+
+   | caller | file | what the REPORT then sets |
+   |---|---|---|
+   | `close()` | `efs_fuse/write.c:969` | |
+   | `fsync()`, O_SYNC | `efs_fuse/write.c:903` | then `efs_client_data_commit` |
+   | unit flush | `efs_fuse/write.c:340` | |
+   | truncate | `efs_fuse/namespace.c:725` | before the SETATTR size |
+   | fallocate | `efs_fuse/ll_run.c:445` | |
+   | utimens | `efs_fuse/append.c:499` | before the SETATTR mtime (the Sep 30 case) |
+   | reserve | `efs_fuse/append.c:1031` | |
+   | burst | `efs_fuse/append.c:1258` | |
+
+   Also `report_dirty_ino_run`'s held-unit flush (write.c 4098) and `efs_dcache_flush_all`.
+
+**Step 1 keeps every item:** it runs the same sequence and only adds rounds. Removing `put_win_wait` (the first rule) would have had to give truncate, utimens and fallocate the same postcondition. Section 5 leaves that to K171's design.
+
+## 5. The four reading items, and K171's open constraints
+
+1. **The delta chain in the K225 sense.** Step 1 changes no recorded state: the landing record, `object_seq`, the REPORT marks, the delta base choice and the publication path are all untouched. Whether a delta image's landing implies its base is stored is therefore as on devel. [K225](../k/K225.md) (VERIFY) is about the replay of a refused publication, which step 1 does not touch.
+2. **Does `report_dirty_ino_run` take the append lock against a replay? No.**
+   - Replays run inside REPORT runs (`stale_repull_replay` 2292/2993; the replay at 11737), and nothing in `write.c` takes the append lock.
+   - A REPORT is serialized per inode by the publication slot (3346–3350), and a synchronous caller waits for it.
+   - The background REPORT runs (4382, the meta-flush pool; 4462, the whole set) do not take the file's append lock.
+3. **The kernel claim** (FUSE_FSYNC holds the writer, FUSE_FLUSH does not) is **inferred** from write counts (section 7). The kernel source of the host was not read.
+4. **Other rows on "superseded" or "PUT window".** `grep -ln 'put_win_wait\|PUT window\|superseded' docs/status/k/*.md`, plus `decisions.md` and `known-errors.md`:
+   - [K106](../k/K106.md) (VERIFY): `close()` EIO tied to `put_win_wait(ino, 8000)` timing out beside a halted member. The wait's bound follows D64; step 1 keeps it.
+   - [K122](../k/K122.md) (FIXED) and [K038](../k/K038.md): a late REPORT copy, and replay of a superseded object. Both are REPORT-side; step 1 does not touch them.
+   - The other hits do not bear on the flush: K004, K026, K051, K061 (server GC), K092, K114, K213, and decisions D6, D12 and D59 (candidates or other "superseded" senses).
+
+**Constraints on a K171 rule (step 2, not designed here):**
+- It cannot be keyed to recorded landings alone (D1: an overtaken upload records nothing).
+- It must end only after the REPORT mark, not the record (D2).
+- It must survive entries cleared, reset or recycled with no upload (D4).
+- The D64 timer must not be renewable for ever by later windows, and must count a background upload that moves (D5).
+- It must keep section 4's postcondition for truncate, utimens and fallocate.
+- It must capture the entry set atomically. The reviewer notes:
+  - a per-shard list must keep every link and unlink site and the "on list means dirty" walkers;
+  - `struct dcache_ent` has a size assert (~6344);
+  - a take that the writer owns returns BUSY (~8871);
+  - a global close count with a broadcast wakes every flusher.
+
+## 6. Trace r32: recorded landings beside the rewriter (measured)
+
+**Run.**
+- Shape 1, once, on nuc: three members over TCP, buffered I/O, chunk 128 KiB, load 1.00 before.
+- Build: devel `9ade1e880` `src/` (the `p4` tree).
+- Driver: `close_beside_rewriter.py 1 --trace --keep`, which sets `EFS_DCACHE_TRACE=1`, so `write.c` 6379–6388 prints the `snap-copy`, `put-record`, `put-SKIP-old`, `keep-putfail` and `snap-replay` lines.
+- Counted per `close()` window from the mount log's timestamps.
+
+| close | result | snapshots (`snap-copy`) | recorded landings (`put-record`) | chunks with a record (of 64) |
+|---|---|---|---|---|
+| 1 | EIO after 34.3 s | 12,416 | 101 | 54 |
+| 2 | EIO after 41.4 s | 6,760 | 89 | 48 |
+| 3 | EIO after 43.7 s | 7,509 | 405 | 64 |
+| 4 | EIO after 42.5 s | 6,384 | 214 | 64 |
+| 5 | EIO after 45.9 s | 7,061 | 316 | 64 |
+
+- `put-SKIP-old`, `keep-putfail` and `snap-replay`: 0 in every window.
+- Outside the windows: 1,289 snapshots and 112 records.
+
+**Reading.**
+- No upload failed during these closes (`keep-putfail` 0), so step 1 changes nothing here: K171 stays.
+- 1–6 % of snapshots get a recorded landing. Inferred: the rest were overtaken, since 6916 prints no line.
+- Yet in three of five closes every chunk got a recorded landing during the call. A K171 rule keyed to recorded landings after entry would likely have ended in those closes; in closes 1 and 2 it would not have ended by the BUSY time. This is a count, not a test of any rule.
+
+**Raw.**
+- `nuc:$HOME/efs-artifacts/clientflush-20261204-r32-trace`: `r32.sh` (the exact command), `result.json`, `out.log`, `err.log`, `mount.log.gz` (7.1 MB), `pre.txt`, `rc.txt`.
+- SHA256SUMS sha256 `a81aa2ed67c9e5991d52d50c1c1f7019b1ba0c120a245376b6765d1d8ff7e398`.
+- The run directory was removed.
+
+## 7. Shape 2: why fsync() returns 0 where close() of the same descriptor fails
 
 **Answer, by measurement.** `fsync()` stops the writer for its whole length, and `close()` does not. With no write coming in during `fsync()`, no new upload window opens, so today's wait sees the entry windows close and ends 0. During `close()` the writer keeps opening windows, so the same wait ends BUSY at the K171 bound.
 
@@ -40,7 +238,7 @@ Devel has since moved to `88fbcd5c8`, which changed documents only (wave 270, K2
 
 The daemon treats the two alike. The difference comes before the daemon: the measured count shows the writer's `pwrite()` held for the length of FUSE_FSYNC and not of FUSE_FLUSH. That fits the kernel's FUSE `fsync` holding the inode lock across the request, which a buffered `write()` also takes, while `flush` sends its request without that lock. The kernel source of this host (6.12.0-211.67.1.el10_2) was not read; the conclusion rests on the count.
 
-**Can `fsync()` return 0 with an earlier byte not stored?** Yes: K249, by reading and in the harness (section 4), from another flusher's failed upload. The kernel's lock does not prevent it, because the background uploads of chunks written before the call keep running during FUSE_FSYNC. So the `fsync()` that returns 0 here does not show the data stored. Every byte was verified equal after the writer stopped (section 5), but that is after later flushes.
+**Can `fsync()` return 0 with an earlier byte not stored?** Yes: K249, by reading and in the harness (section 2), from another flusher's failed upload. The kernel's lock does not prevent it, because the background uploads of chunks written before the call keep running during FUSE_FSYNC. So the `fsync()` that returns 0 here does not show the data stored. Every byte was verified equal after the writer stopped (section 8), but that is after later flushes.
 
 **Load.** The runs ran back to back. Each one started at load 5.8–12.2 (1-minute average), with nothing but the previous run's cluster on the host (`pre.txt`). Durations are from a loaded host. The conclusion rests on the write counts (1–4 against about 80,000 or more), not on times.
 
@@ -51,187 +249,15 @@ The daemon treats the two alike. The difference comes before the daemon: the mea
 - Script: `nuc:$HOME/efs-clientflush/r29.sh`, also in the archive below. It runs `TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE --keep` for shapes 1 and 2, three runs each, after `make all efsd`.
 - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r29-p4` (48 files), SHA256SUMS `2d7a176f3a192550b8b09f3f9cfc414f831412bf35e962e18d61d62699537987`.
 
-## 2. The rule
-
-### What today's rule does (devel `9ade1e880`, `efs_dcache_flush_ino`, `src/client/write.c`)
-1. Pass 1 (`dcache_flush_ino_pass`): list the inode's dirty chunks once (`dcache_dirty_cis_of`), take each, upload it, and drain.
-2. `put_win_wait(ino, 8000)`: wait while any upload window of the inode is open. Windows open at entry renew a wait scope; later ones keep it waiting without renewing it. It ends BUSY `EFS_WAIT_B_MS` (30 s) after the last progress of an entry window.
-3. Pass 2: only if the wait returned 1.
-
-It fails in both directions:
-- **K171 (a false EIO).** A writer that never stops keeps a window of later bytes open, so the wait never sees none open and ends BUSY. `close()` gets `EIO` although every byte written before it can land: harness case e (every chunk landed, rc BUSY) and the reading above. The second-mount readback (section 5) shows only the final content.
-- **K249 (a false 0).** Another flusher, such as the reclaim thread or writeback, holds chunk X of earlier bytes in its window. When that upload fails, X is marked dirty again and the window closes.
-  - If that happens before the wait looks, the wait returns 0, pass 2 does not run, and X stays dirty (orders a and b).
-  - If it happens during the wait and X is taken again before pass 2, X is in a window that nobody waits for (order c).
-
-  In each case the call returns 0 without X.
-
-### Candidates
-
-| candidate | K249 (false 0) | K171 (false EIO) | cost | taken |
-|---|---|---|---|---|
-| sweep: pass and wait again until the inode has no dirty chunk and no open window | passes | fails: beside a nonstop rewriter the inode is never clean | none | no |
-| wait on the set of chunks dirty or uploading at entry, done when none of them is dirty or in a window | fails order c: X taken again by another flusher after its failed upload is in a window, and that window's upload can fail in turn | passes | small | no |
-| exclude other flushers from the inode during a flush (the reclaim thread, writeback and the whole-chunk worker take the file's append lock) | passes | fails: the writer's windows still end the wait | a lock on three upload paths, and the reclaim thread blocks behind a flush | no |
-| hold the file's writers for the length of the flush | passes | passes | a wait on the `write()` path for the length of an upload | no (cost on `write()`) |
-| **per entry chunk, a snapshot sequence that its bytes need; done when each has a landed upload at or past it** | passes | passes | an entry walk as today's, one counter under the window mutex | **yes** |
-
-### The picked rule
-**What it waits for.** At entry, the flush takes the inode's chunks that are dirty, or uploading (an open window of the inode), or whose newest snapshot has not landed (`snap_seq > object_seq`, the test `unit_chunk_state` already uses for a settled chunk). For each it records `need`:
-- dirty: a snapshot taken after entry, that is `need = snap_seq + 1` (the counter is global and monotonic, so every later snapshot is past it, and a snapshot copies the whole entry, so it holds the bytes);
-- not dirty: `need = snap_seq`, the newest snapshot, which holds every byte written before the call.
-
-A chunk is done when `object_seq ≥ need`. `object_seq` is the snapshot of the newest successful upload, which `dcache_put_now_budgeted` records under the slot's mutex only when its sequence is not older. It is not `img_seq`: fetches, accepted bytes and merges also raise `img_seq` (`write.c` ~8032, ~8384, ~8598).
-
-**The event that ends it.** It loops:
-- (i) Take and upload every needed, not-done chunk that is dirty. A failed upload, its own or another flusher's, has made it dirty again.
-- (ii) If none is left, return 0.
-- (iii) Otherwise, wait for a window of the inode to close (`put_win_wait_close(ino, seen)`, where `seen` is a close count read before (i)), then go to (i). The wait answers "a window closed since `seen`" before it answers "none is open": a foreign upload of a needed chunk that lands, or fails and is re-dirtied, between the count in (ii) and the wait's look must make the flush look again (cases f and g), not return.
-
-Windows of later bytes are neither waited for as a set nor counted. A close only makes the flush look again. A needed chunk whose upload of later bytes lands is done, because those later snapshots also hold the entry bytes.
-
-**When it fails (D64).**
-- It returns `EFS_ERR_BUSY` `EFS_WAIT_B_MS` (30 s) after the later of its start, the last landing of a needed chunk, and the last progress of the opener of a needed chunk's window. The flush keeps today's watch of an opener's wait record, but only for the windows of needed chunks; windows of later bytes renew nothing. Without the opener's progress, an upload of a needed chunk that is still moving after 30 s would end the flush BUSY, which today's rule does not do; keeping it is the pick. The sketch does not model it (the harness has no wait scope).
-- It returns at the caller's deadline when there is one.
-- It returns an upload's own error from step (i): QUOTA, IO, and so on, as `dcache_flush_ino_pass` does today.
-- There is no fixed total: a rewriter whose uploads keep landing lets every needed chunk finish.
-- A round with no window closed since `seen`, no needed chunk dirty and none in a window, and one still not landed, cannot happen by reading. The sketch returns `EFS_ERR_IO` there, not 0.
-
-**Capturing the set (owed: a condition on a go).** The sketch's model reads every chunk under one mutex. In write.c the dirty list (per shard) and the window list (`put_win_mu`, a leaf taken under `dcache_mu`, so it cannot be held across the dirty walk) are two walks under different locks:
-- dirty walk first: a chunk clean in a window at the dirty walk can fail, be re-dirtied and close before the window walk, and is in neither: Order A again;
-- window walk first: a chunk dirty at the window walk can be taken (clean, window opened) before the dirty walk: the mirror miss;
-- `snap_seq > object_seq` (the third clause) is not found by either walk: it needs the entry itself.
-
-A fix must see each chunk's state at one instant. Each chunk moves from dirty to in a window, and back on a failure, under its slot's `dcache_mu`. So keeping an entry on its shard's list from dirty until its snapshot lands or is re-dirtied (one per-shard list of unpublished entries, walked under the same lock as the take and the failed keep) gives a capture with no miss and no retry loop beside a rewriter. That the shard lock and the slot mutex order allow this is not yet read. A retry on a moved close count is not enough: beside a rewriter it closes all the time.
-
-**Cost.**
-- `write()`: none. The rule only reads entries, under the slot mutexes that the entry walk and the take already use. No lock, sleep or bound is added to the write path.
-- An upload: one counter increment in `put_win_close`, under `put_win_mu`, which it already holds.
-- The flush: the entry walk costs the inode's dirty list (as `dcache_dirty_cis_of` today) plus the inode's open windows (one walk of the window list under `put_win_mu`, as the wait does today).
-- No raised bound or budget. The 8 s bound of an unscoped wait stays as it is.
-
-**What it logs.** Today a failed background upload prints nothing at the default log level: `dcache_flush_keep` and the reclaim thread are silent, and the `put ino= rc=` line needs `EFS_PUT_TICKET_DBG`. The fix adds one diagnostics key, `dcache-put-redirty ino= ci= rc=` (no flusher name: that would need `struct chunk_put_job`, `dcache_reclaim_main` and `chunk_put_worker`, which k236 edits). It prints where `dcache_flush_keep` re-dirties after a failed upload, rate-limited as `put_upload.c` already does (the first 10, then every 1000th), and gets a row in `docs/how-it-works/diagnostics.md`.
-
-**The two cases the old wait protected still hold.**
-1. *A failed upload sent again.* A chunk in the entry set whose upload fails is dirty again. Step (i) takes it and uploads it, or another flusher has taken it, in which case the flush waits for that window, and `object_seq` decides. This is harness cases a and b (it fails before or during the flush's own pass), case g (it fails when the flush has nothing of its own to upload) and case c (it fails during the wait, and another flusher takes it again).
-2. *A dirty chunk taken under pressure during the wait.* It was dirty at entry, so its need is a snapshot after entry. The pressure flusher's snapshot is one, so the flush waits for its window. If that upload fails, the chunk is dirty again and (i) takes it.
-
-**Both failing cases.** The rule passes K249 (cases a, b, c, g) and K171 (case e: a writer rewrites a needed chunk nonstop, a window always open, and the flush ends 0 when an image at or past the need lands).
-
-## 3. Mutants
-
-- **'window: done once the entry windows are'** and **'window: a later window renews it'** (`scripts/evidence/k171/pool_mutants.py`, `put_window.c` `put_win_look_locked`): the flush stops calling `put_win_wait`. The inode-wide wait has no other caller (`put_win_wait` is only called from `efs_dcache_flush_ino`; readers call `efs_dcache_put_win_wait`), so a fix removes `put_win_wait` and the scoped renewal that only it uses.
-  - 'a later window renews it': today's entry-order filter goes with `put_win_wait`. The new wait keeps the openers' watches for the windows of needed chunks, so the mutant's counterpart is 'a window of later bytes renews the flush' (a fix pins it against the new wait with a scoped case in `test_put_window_deadline.py`).
-  - 'done once the entry windows are' stays, against the reader's range wait (`test_put_window_deadline` reader cases).
-  - The other `WIN` mutants (a window carries no record, any thread closes it, a close keeps the watch, a close wakes nobody, a close renews nothing) stay: the watch, the close match and the wake remain, and the new wait depends on the wake.
-- **New mutants, which pin the new rule** (`scripts/evidence/clientflush/flush_rule_sketch.py --mutants`, Mac and nuc, all killed):
-
-| mutant | killed by |
-|---|---|
-| set: taken again each round (chases later bytes) | e |
-| set: an in-flight chunk left out (dirty ones only) | a, b, c, f, g |
-| need: not raised for a dirty chunk | a, c, d, e |
-| pass: a needed dirty chunk is not uploaded again (wait only) | c, d, e |
-| wait: "none open" answered before "a close since `seen`" | e, f |
-
-Not pinned: the D64 timer of the rule. No case keeps a needed chunk failing for longer than `EFS_WAIT_B_MS`. A fix adds one, with a smaller `EFS_WAIT_B_MS` at compile time.
-
-## 4. The failing case on devel
-
-`tests/test_flush_foreign_put_fail.py`, in NOT_WIRED of `tests/test_make_test_recipe.py` (to be wired with the fix).
-- **Real:** `efs_dcache_flush_ino`, `dcache_flush_ino_pass`, `flush_pipe_*`, `dcache_flush_complete`, `dcache_flush_keep`, `put_window.c`, `progress.c`.
-- **Stubbed:** a 4-chunk cache, the take (it opens the window, then marks clean), the upload pool (a landed upload enters the REPORT set), and atomic landed and in-flight arrays. A background thread is the other flusher. Python 3.9 parses it.
-- **Overrides:** `WRITER_TEST_SOURCE` and `PUT_WINDOW_SOURCE` replace the sources. The hooks name no step of devel's flush (the n-th wait, the first take after a wait), so a rule sketch runs the same cases.
-
-| case | what happens | devel `9ade1e880` | sketch |
-|---|---|---|---|
-| a | X's background upload fails after pass 1, before the wait looks | rc 0, REPORT 3/4, X dirty: **FAIL** | rc 0, 4/4: PASS |
-| b | it fails during pass 1 | rc 0, 3/4: **FAIL** | PASS |
-| c | it fails during the wait, X taken again before pass 2 | rc 0, 3/4, X in a new window: **FAIL** | PASS |
-| d | control: it lands | rc 0, 4/4: PASS | PASS |
-| e | K171: a thread rewrites chunk Y nonstop, a window always open, caller deadline 300 ms | rc -13 (BUSY), 4/4: **FAIL** | rc 0, 4/4: PASS |
-| f | control: X is the only chunk not landed, its upload lands just before the first wait looks | rc 0, 4/4: PASS | PASS |
-| g | as f, but that upload fails | rc 0, 3/4, X dirty: **FAIL** | PASS |
-
-Cases f and g were added after a review of the first sketch: its wait answered "none open" first, so in f it returned `EIO` although X had landed. The mutant of that order is in section 3.
-
-Runs on the Mac with Apple clang, `tsan_warnings=0` in every run (a–e first; a–g again after the review, plain, tsan and asan, same verdicts):
-- devel: plain, repeated;
-- devel: `EFS_TEST_TSAN=1`, twice;
-- sketch: plain and `EFS_TEST_TSAN=1`.
-
-The earlier a–d runs under ASan were also clean.
-
-On nuc (gcc 14.3.1, Python 3.12; tree `3b31d109b`, its `src/` equal to devel), the same:
-- devel: plain, `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1` (asan) each fail a, b, c and e and pass d, with `tsan_warnings=0`;
-- sketch: passes plain and under tsan, mutants 5/5 killed.
-
-That nuc run (r30) predates cases f and g. The seven-case set ran again on nuc as r31, at harness `47bdcfb81` (load 1.27):
-- devel: plain, tsan and asan each fail a, b, c, e and g and pass d and f, with `tsan_warnings=0`;
-- sketch: passes plain, tsan and asan, mutants 5/5 killed.
-
-The first r31 attempt, at `14bd4b6e2`, failed under asan with a leak in the harness's dirty-list stub, which allocated a list when nothing was dirty (cases f, g). The stub now returns none, as write.c does.
-
-Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r31-harness` (9 files), SHA256SUMS `096b41ff5bb1ec03212e0ff8c4f20b44593a539281c9b39a2ef6706423673891`.
-
-Raw: `r30-harness` in the r29 archive (section 1).
-
-Run:
-```
-python3 tests/test_flush_foreign_put_fail.py                        # devel: fails a b c e g
-python3 scripts/evidence/clientflush/flush_rule_sketch.py --mutants # sketch: passes; 5/5 mutants killed
-```
-The sketch replaces `efs_dcache_flush_ino` in a temporary copy of `write.c`. It adds `dcache_flush_needed_pass`, and adds `put_win_close_count` and `put_win_wait_close` to a copy of `put_window.c`. The entry walk (`dcache_entry_needs`) and the landed sequence (`dcache_landed_seq`) are modelled in the harness, because they read cache entries that the harness stubs.
-
-## 5. Readback from a second mount after the failed close() (item 6)
+## 8. Readback from a second mount after the failed close() (item 6)
 
 The driver mounts the same file system a second time, on node 2, at the start of the run. After the writer stops and closes its own descriptor (the failed `close()` calls on the main thread came before), it reads the file there: `stat()` size and every byte, compared with the writer's last image.
 
 - All 6 runs (shapes 1 and 2, 30 failed `close()` calls): size 8,519,680 on both mounts, every byte equal on both (`verify`, `verify2` in `result.json`).
-- This shows the final content only: the writer's own successful `close()` came before the readback and flushes everything. It does not show that the bytes written before each failed `close()` were stored when it returned. That the `EIO` is false rests on harness case e and the reading in section 2.
+- This shows the final content only: the writer's own successful `close()` came before the readback and flushes everything. It does not show that the bytes written before each failed `close()` were stored when it returned. That the `EIO` is false is not shown; section 6 gives the trace counts that bear on it.
 - Not done: a read after a fresh mount of the first node (no unmount between the failed calls and the readback).
 
-## 6. Functions a fix would edit, against `claude/k236-finish` at `710d809b0`
-
-**A fix** (by name):
-- `src/client/write.c`:
-  - `efs_dcache_flush_ino`: rewritten as the loop above.
-  - New `dcache_flush_needed_pass`. It replaces the use of `dcache_flush_ino_pass(ino, 0)` in the flush. `dcache_flush_ino_pass` stays for `efs_dcache_flush_pressure_ino`.
-  - New `dcache_entry_needs`: a walk like `dcache_dirty_cis_of`, plus the chunks of the inode's open windows.
-  - New `dcache_landed_seq` (`object_seq` under the slot mutex).
-  - `dcache_flush_keep`: the `dcache-put-redirty` line.
-  - The capture of the entry set (section 2): if it is a per-shard list of unpublished entries, its link and unlink in the take (`dcache_steal_dirty_budgeted`), in `dcache_flush_keep` and in the landing (`dcache_put_now_budgeted`'s record). k236 edits none of these by name, but `steal_and_put` calls the take.
-  - `efs_dcache_flush_all` and `report_dirty_ino_run` call the flush unchanged.
-- `src/client/put_window.c`, `put_window.h`:
-  - `put_win_close` (the close count);
-  - new `put_win_wait_close`;
-  - new lister of the inode's open window chunks;
-  - `put_win_wait` removed, together with its scoped renewal in `put_win_look_locked` and `put_win_wait_range` (the reader's range wait stays).
-- Tests and documents:
-  - `tests/test_put_window_interface.c` and `tests/test_put_window_deadline.py` (the cases of `put_win_wait` move to the new wait);
-  - `pool_mutants.py` (the two mutants above);
-  - wire `tests/test_flush_foreign_put_fail.py`;
-  - `src/client/README.md` (the put window contract);
-  - `docs/how-it-works/write-path-map.md`.
-
-**`claude/k236-finish`** (`git diff devel...claude/k236-finish -- src/client/write.c`, read only) edits in `write.c`:
-- `struct dcache_ent` (a delegation-grant field) and `struct chunk_put_job` (a reclaim-take flag and its rc);
-- `dcache_reclaim_main`: it no longer takes chunks on its own thread through a `flush_pipe`, but claims them and hands each to a pool worker;
-- `chunk_put_worker` and the new `steal_and_put`;
-- `put_pool_run`, `put_pool_thread`, `put_pool_ensure`, the new `put_pool_pick`;
-- `report_dirty_ino_run`, `report_replay_snapshot`, `stale_repull_replay`;
-- the publication, putid and identity functions.
-
-It does not touch `put_window.c`.
-
-**Both touch:** none of the same functions.
-- Both edit `write.c`.
-- The fix needs no new field in `struct dcache_ent`, which k236 edits.
-- `report_dirty_ino_run` calls the flush in both, but neither branch changes that call.
-
-The interaction is by meaning, not text. On k236 the reclaim thread's takes run in pool workers (`steal_and_put` → `dcache_flush_complete`), which are still flushers without the file's append lock. So K249 holds there too (that session's reading, on K249), and the rule covers them as it does any other flusher: it reads `object_seq` and windows, not who flushes.
-
-## A mounted case of K249 with no change under `src/`
+## 9. A mounted case of K249 with no change under `src/`
 
 None isolates a background upload. The existing hooks fail every upload alike:
 - `EFS_FAULT_PUT_BUSY_FILE` (`src/server/put_upload.c`, EFS_FAULTS builds): one member answers every fragment upload BUSY while a file exists;
@@ -240,12 +266,11 @@ None isolates a background upload. The existing hooks fail every upload alike:
 Either way the flush's own uploads in pass 1 fail too, so `fsync()` returns an error, not 0. A false 0 needs the failure to land on another flusher's chunk inside pass 1 while the flush's own uploads succeed, or, with nothing else to upload, in the microseconds between pass 1 and the wait's look. Neither hook can aim at that. Nothing was added or run.
 
 ## Limits and what is owed
-- The rule is shown on a sketch over stubs, not on a mounted client. The mounted case of K249 is still owed.
-- By reading only:
-  - that `object_seq` is raised by every landed upload of the chunk (including a superseded one, `dcache_snapshot_committed_after`);
-  - that a delta image's landing implies its base is stored (K225's chain);
-  - that a dropped entry (truncate, remove) needs nothing.
-
-  A fix reads each again.
-- The D64 timer is not pinned by a case (section 3).
-- The r29 series ran at load 5.8–12.2 from its own back-to-back runs; its times are from a loaded host (section 1).
+- Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. A mounted K249 case is still owed (section 9).
+- Each stub names its devel lines; a fix reads them again at its own base.
+- The bound on step 1's rounds is not fixed (section 2).
+- The D64 timer is not pinned by a case.
+- D3 has no case. The replay paths were read only as far as section 3 states; whether a failed replay can re-dirty a chunk with entry bytes was not traced.
+- Two flushes of one inode at once: argued by reading (each reads the global count), with no case.
+- r32 is one run of shape 1. The overtaken share is inferred.
+- r29 (section 7) ran at load 5.8–12.2 from its own back-to-back runs; the conclusion rests on write counts.

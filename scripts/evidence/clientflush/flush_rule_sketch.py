@@ -4,7 +4,7 @@ tests/test_flush_foreign_put_fail.py. Evidence for the design note, not a fix: s
 temporary copies of src/client/write.c and src/client/put_window.c and runs the harness on them.
 
 --rule step1 (default): K249 alone, today's window wait kept. A PUT that fails and leaves its chunk to send again is
-counted (put_win_failed, in dcache_flush_keep before its window closes; in a fix also at the other failure exits that
+counted (put_win_failed, in dcache_flush_keep after the re-dirty and before its window closes; in a fix also at the other failure exits that
 re-dirty, write.c 8930-8935, 8951-8956, 9003-9010, 9330-9336, 9350-9362, 9398-9470). The flush reads the count before
 its first pass; when it moved by the end of today's sequence (pass, wait, second pass), it runs the sequence again.
 With no failed PUT it runs exactly devel's sequence. Required: every case but e passes (e is K171, not addressed).
@@ -175,13 +175,14 @@ STEP1_EDITS = [  # (old, new) in write.c; each must occur once
      '         * seen its window. The same sequence again; only a further failed PUT repeats it. */\n'
      '        fails = put_win_failures();\n        rc = dcache_flush_ino_pass(ino, 0);\n        goto again;\n    }\n'
      '    return rc;\n}'),
-    ('    if (!put_ok) {\n        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {',
-     '    if (!put_ok) {\n        put_win_failed(); /* K249: before its window closes */\n'
-     '        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {'),
+    ('            DTRACE(e, "keep-putfail");\n        }\n        pthread_mutex_unlock(mu);',
+     '            DTRACE(e, "keep-putfail");\n        }\n'
+     '        put_win_failed(); /* K249: after the re-dirty, before its window closes */\n'
+     '        pthread_mutex_unlock(mu);'),
 ]
 STEP1_MUTANTS = [
     ('count: not raised in dcache_flush_keep', 'write',
-     '        put_win_failed(); /* K249: before its window closes */\n', ''),
+     '        put_win_failed(); /* K249: after the re-dirty, before its window closes */\n', ''),
     ('count: read after the first pass lists', 'write',
      '    uint64_t fails = put_win_failures(); /* K249: read before the pass lists the dirty chunks */\n'
      '    int rc = dcache_flush_ino_pass(ino, 0);\n',

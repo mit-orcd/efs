@@ -423,7 +423,7 @@ static void *background(void *arg)
         } else if (op == B_FAIL_CLOSE_FIRST) {    /* case j: dcache_flush_slot_inner_budgeted, write.c 9388-9470 */
             pthread_mutex_lock(&mu);              /* io + mu held from 9388 to past the re-dirty */
             __atomic_sub_fetch(&inflight[X], 1, __ATOMIC_ACQ_REL);
-            failure_note();                       /* step 1: counted before the close */
+            failure_note();                       /* step 1: counted before the close, with mu held to the re-dirty */
             put_win_close(INO, X);                /* 9398: the window closes first */
             for (uint64_t t = now_ms(); !ld(&waits_done_pub) && now_ms() - t < 50;) sched_yield();
             g_ent[X].dirty = 1;                   /* 9466-9470: then the failed PUT re-dirties */
