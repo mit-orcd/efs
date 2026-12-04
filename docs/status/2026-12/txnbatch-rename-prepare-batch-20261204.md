@@ -135,6 +135,31 @@ further (bounded by the coordinator to 20 minutes). Raw output: `intel1:~/efs-ar
 (`SHA256SUMS-p2b`, 44 files, sha256 `169ea23af21f6890ba3391fc60a3999d65b5d921433b441464b4bcd55451b04d`; the first
 three runs, `obs-noparse-*`, found no dump because the parser missed the log's timestamp prefix).
 
+**Case A drift, devel against the fix (coordinator's question, intel1).** The same driver, 60 s each, run once on
+a devel `f6dff3c19` tree (built for this run) and then on the fix tree. Load average 1.6 at the start, 4.2 at the end.
+Per window: the renames' median and p90 (ms), the renames done by the window's end, and node 1's memtable size from
+its last `kv-obs` line.
+
+| window | devel median / p90 | devel done | devel memtable | fix median / p90 | fix done | fix memtable |
+|---|---|---|---|---|---|---|
+| 1 | 15.1 / 17.4 | 481 | 0.30 MB | 8.0 / 10.0 | 259 | 0.16 MB |
+| 2 | 15.9 / 18.1 | 1,103 | 0.67 MB | 8.3 / 10.3 | 1,440 | 0.53 MB |
+| 3 | 16.7 / 18.8 | 1,404 | 0.85 MB | 9.8 / 12.2 | 2,447 | 1.48 MB |
+| 4 | 17.0 / 19.3 | 1,696 | 1.03 MB | 11.0 / 13.8 | 2,902 | 1.75 MB |
+| 5 | 17.4 / 19.7 | 1,983 | 1.20 MB | 11.6 / 15.0 | 3,748 | 2.26 MB |
+| 6 | 18.2 / 21.1 | 2,531 | 1.37 MB | 13.3 / 17.2 | 4,486 | 2.70 MB |
+| 7 | 18.6 / 22.1 | 2,797 | 1.69 MB | 14.0 / 18.3 | 4,841 | 2.91 MB |
+| 8 | 19.3 / 22.8 | 3,056 | 1.84 MB | 14.2 / 19.4 | 5,177 | 3.11 MB |
+| 9 | 19.2 / 22.6 | 3,314 | 2.00 MB | 15.3 / 19.6 | 5,500 | 3.31 MB |
+| 10 | 20.1 / 23.8 | 3,802 | 2.29 MB | | | |
+
+**Answer: devel drifts the same way.** Its median rises from 15.1 to 20.1 ms over 3,800 renames. That is about 2.5 ms
+per MB of memtable; the fix's 8.0 to 15.3 ms over 5,500 renames is about 2.3 ms per MB. The drift belongs to devel (a
+growing memtable while one name is renamed back and forth), not to this piece; the fix stays about 5 to 7 ms under
+devel all along. The cause inside the KV is not investigated. Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2c/`
+(`SHA256SUMS-p2c`, 9 files, sha256 `73a9b29a87bff3c6c70b48e6a03b69cf25e2d3648377de228f2b0ddcf0cec487`). The devel
+tree and the run trees were removed afterwards.
+
 **Refusal race** (same driver, rounds 4 and 5, both trees): 40 names. A mount on node 1 and a mount on node 2 rename
 the same file at once to two different names in the other directory.
 - Every time, one call returned 0 and the other ENOENT; the winner's name held the inode and the loser's name did not

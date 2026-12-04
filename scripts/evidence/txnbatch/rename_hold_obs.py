@@ -8,7 +8,8 @@ Three loopback members with EFS_BATCH_OBS=1, node 1 leading both raft groups, on
 fresh directory at the mount root is renamed a -> b -> a ... one call at a time for SECS seconds, and on until node 1 dumps after that; each call's end time
 (CLOCK_MONOTONIC, the clock the dump's mono_us uses) and duration are kept. Node 1 prints a cumulative `batch-obs {...}`
 line at most every 5 s. For each pair of consecutive dumps the script prints the renames that ended between them
-(count, median, p90 in us) next to the counter deltas: sync, hold_skip, hold_open/hold_close, durable_skip, and for
+(count, median, p90 in us, renames done by the window's end, node 1's memtable bytes from its last `kv-obs`
+line) next to the counter deltas: sync, hold_skip, hold_open/hold_close, durable_skip, and for
 the hists hold_us, hold_depth, sync_us, sync_wait_us, sync_waiters: n, mean and the max seen so far (max is
 cumulative, not per window). Windows are labelled fast (median under 10 ms) or slow. Exit 0 when the run produced at
 least two dumps and every rename checked out."""
@@ -25,11 +26,14 @@ HISTS = ('hold_us', 'hold_depth', 'sync_us', 'sync_wait_us', 'sync_waiters')
 
 
 def dumps(log):
-    out = []
+    out, mt = [], 0
     for line in log.splitlines():
+        if 'kv-obs: mt_bytes=' in line:  # printed (when changed) by the same periodic render, before batch-obs
+            mt = int(line.split('mt_bytes=')[1].split()[0])
         at = line.find('batch-obs {')  # after the log's timestamp
         if at >= 0:
             out.append(json.loads(line[at + len('batch-obs '):]))
+            out[-1]['mt_bytes'] = mt
     return out
 
 
@@ -77,7 +81,9 @@ def main():
         if len(xs) < 10:
             continue
         med = statistics.median(xs)
-        row = ['%s n=%d median=%.0f p90=%.0f' % ('fast' if med < 10000 else 'slow', len(xs), med, xs[int(len(xs) * .9)])]
+        done = sum(1 for x in calls if x[0] <= b['mono_us'])
+        row = ['%s n=%d median=%.0f p90=%.0f done=%d mt_bytes=%d' % ('fast' if med < 10000 else 'slow', len(xs), med,
+                                                                     xs[int(len(xs) * .9)], done, b['mt_bytes'])]
         row += ['%s=%d' % (cn, b['counters'][cn] - a['counters'][cn]) for cn in COUNTERS]
         for hn in HISTS:
             dn = b['hist'][hn]['n'] - a['hist'][hn]['n']
