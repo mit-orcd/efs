@@ -24,7 +24,11 @@ written during it, and how many of the writer's write()/pwrite() calls returned 
 'verify {...}' (the first mount), 'verify2 {...}': a second mount, on node 2, opened at the start
 and read only after the writer stopped (size and every byte), and 'result {...}'.
 
-Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE [--cap-mib=N] [--keep]
+--trace (piece 4 revision): the processes get EFS_DCACHE_TRACE=1, the existing cache trace (write.c
+dcache_trace_on): one 'snap-copy' line per chunk taken for a PUT and one 'put-record' line per PUT
+recorded as the chunk's object, so the mount log counts how many PUTs were recorded beside the writer.
+
+Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py SHAPE [--cap-mib=N] [--keep] [--trace]
 """
 import errno
 import json
@@ -56,6 +60,8 @@ assert SHAPE in (1, 2, 3, 4), __doc__
 k.EFSD = ROOT / 'efsd'
 env = {key: v for key, v in os.environ.items() if not key.startswith('EFS_')}
 env['EFS_TRANSPORT'] = 'tcp'
+if '--trace' in sys.argv:
+    env['EFS_DCACHE_TRACE'] = '1'
 work = Path(tempfile.mkdtemp(prefix='efs-cf-cbr-', dir=os.environ.get('TMPDIR')))
 c = k.Cluster(work, 'c', [1, 2, 3], env)
 t_start = time.monotonic()

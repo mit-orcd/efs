@@ -1,22 +1,18 @@
 #!/usr/bin/env python3
-"""clientflush piece 4: a sketch of the flush rule keyed to the bytes present at entry, run against
-tests/test_flush_foreign_put_fail.py. Evidence for the design note, not a fix: src/ is not changed.
+"""clientflush piece 4: two sketches of the flush of fsync()/close(), run against
+tests/test_flush_foreign_put_fail.py. Evidence for the design note, not a fix: src/ is not changed; each sketch edits
+temporary copies of src/client/write.c and src/client/put_window.c and runs the harness on them.
 
-The rule: at entry, the flush of fsync()/close() records each chunk of the file that is dirty or in
-a PUT, with the snapshot sequence that carries its present bytes (need = the entry's snap_seq, +1
-when dirty: the next snapshot). It returns 0 only when each of them has a landed PUT of a snapshot
-at or past its need (object_seq: the snapshot of the newest landed PUT), PUTting itself any of them it finds dirty (a failed PUT re-dirties)
-and otherwise waiting for a PUT window of the file to close. Windows of later bytes neither hold it
-nor are waited for. It fails BUSY EFS_WAIT_B_MS after the last needed chunk landed (D64), or at the
-caller's deadline.
+--rule step1 (default): K249 alone, today's window wait kept. A PUT that fails and leaves its chunk to send again is
+counted (put_win_failed, in dcache_flush_keep before its window closes; in a fix also at the other failure exits that
+re-dirty, write.c 8930-8935, 8951-8956, 9003-9010, 9330-9336, 9350-9362, 9398-9470). The flush reads the count before
+its first pass; when it moved by the end of today's sequence (pass, wait, second pass), it runs the sequence again.
+With no failed PUT it runs exactly devel's sequence. Required: every case but e passes (e is K171, not addressed).
 
-The sketch replaces efs_dcache_flush_ino in a copy of src/client/write.c (adding
-dcache_flush_needed_pass) and adds put_win_wait_close/put_win_close_count to a copy of
-src/client/put_window.c, then runs the harness with WRITER_TEST_SOURCE and PUT_WINDOW_SOURCE.
-The harness models dcache_entry_needs and dcache_landed_seq (in a fix: a walk of the inode's dcache
-entries reading dirty/snap_seq/snapshots, and the entry's object_seq).
-Required: every case of the harness PASS (devel: a, b, c, e FAIL).
-Usage: python3 scripts/evidence/clientflush/flush_rule_sketch.py [--mutants] [harness cases]
+--rule first: the first note's rule (need per entry chunk, done when object_seq >= need), kept as it was reviewed, to
+show it fails the cases the review named (e: D1, h: D2, i: D4).
+
+Usage: python3 scripts/evidence/clientflush/flush_rule_sketch.py [--rule step1|first] [--mutants] [cases]
 --mutants: also run each mutant of the rule; each must make the harness fail (killed).
 """
 import os
@@ -159,6 +155,47 @@ int put_win_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms)
 }
 '''
 
+STEP1_PW = r"""
+/* SKETCH step 1 (clientflush piece 4, K249): failed PUTs that left their chunk to send again, all inodes. */
+static uint64_t put_win_fails;
+void put_win_failed(void) { __atomic_add_fetch(&put_win_fails, 1, __ATOMIC_RELEASE); }
+uint64_t put_win_failures(void) { return __atomic_load_n(&put_win_fails, __ATOMIC_ACQUIRE); }
+"""
+STEP1_EDITS = [  # (old, new) in write.c; each must occur once
+    ('int efs_dcache_flush_ino(efs_ino_t ino)\n{\n    EFS_METRIC_SCOPE(EM_FLUSH);\n    int rc = dcache_flush_ino_pass(ino, 0);\n    int w;\n',
+     'void put_win_failed(void);\nuint64_t put_win_failures(void);\n'
+     'int efs_dcache_flush_ino(efs_ino_t ino)\n{\n    EFS_METRIC_SCOPE(EM_FLUSH);\n'
+     '    uint64_t fails = put_win_failures(); /* K249: read before the pass lists the dirty chunks */\n'
+     '    int rc = dcache_flush_ino_pass(ino, 0);\n    int w;\n\nagain:\n'),
+    ('    if (w == 1)\n        rc = dcache_flush_ino_pass(ino, 0);\n    return rc;\n}',
+     '    if (w == 1)\n        rc = dcache_flush_ino_pass(ino, 0);\n'
+     '    if (rc == EFS_OK && put_win_failures() != fails) {\n'
+     '        /* K249: a PUT failed since the count was read and left its chunk to send again: the pass\n'
+     '         * may have missed it (it was in another flusher\'s window then) and the wait may not have\n'
+     '         * seen its window. The same sequence again; only a further failed PUT repeats it. */\n'
+     '        fails = put_win_failures();\n        rc = dcache_flush_ino_pass(ino, 0);\n        goto again;\n    }\n'
+     '    return rc;\n}'),
+    ('    if (!put_ok) {\n        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {',
+     '    if (!put_ok) {\n        put_win_failed(); /* K249: before its window closes */\n'
+     '        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {'),
+]
+STEP1_MUTANTS = [
+    ('count: not raised in dcache_flush_keep', 'write',
+     '        put_win_failed(); /* K249: before its window closes */\n', ''),
+    ('count: read after the first pass lists', 'write',
+     '    uint64_t fails = put_win_failures(); /* K249: read before the pass lists the dirty chunks */\n'
+     '    int rc = dcache_flush_ino_pass(ino, 0);\n',
+     '    int rc = dcache_flush_ino_pass(ino, 0);\n    uint64_t fails = put_win_failures();\n'),
+    ('again: a further round without a failed PUT', 'write',
+     '    if (rc == EFS_OK && put_win_failures() != fails) {', '    if (rc == EFS_OK && (put_win_failures() != fails || 1)) {'),
+    ('again: the pass only, no wait', 'write',
+     '        rc = dcache_flush_ino_pass(ino, 0);\n        goto again;\n',
+     '        rc = dcache_flush_ino_pass(ino, 0);\n        if (rc == EFS_OK && put_win_failures() != fails) {\n'
+     '            fails = put_win_failures();\n            rc = dcache_flush_ino_pass(ino, 0);\n        }\n        if (0)\n            goto again;\n        return rc;\n'),
+]
+RULE = 'first' if '--rule=first' in sys.argv or ('--rule' in sys.argv and sys.argv[sys.argv.index('--rule') + 1] == 'first') else 'step1'
+
+
 # Mutants of the rule: (name, where, old, new). 'harness' edits the harness's model of the entry walk,
 # which a fix writes in write.c.
 MUTANTS = [
@@ -184,7 +221,7 @@ def build(mutant=None):
         assert h.count(o) == 1, o
         h = h.replace(o, n)
     flush = FLUSH
-    if mutant:
+    if mutant and RULE == 'first':
         if mutant[1] == 'write':
             assert flush.count(mutant[2]) == 1, mutant[0]
             flush = flush.replace(mutant[2], mutant[3])
@@ -193,6 +230,15 @@ def build(mutant=None):
         else:
             assert h.count(mutant[2]) == 1, mutant[0]
             h = h.replace(mutant[2], mutant[3])
+    if RULE == 'step1':
+        w = write
+        for old, new in STEP1_EDITS:
+            assert w.count(old) == 1, old[:60]
+            w = w.replace(old, new)
+        if mutant:
+            assert w.count(mutant[2]) == 1, mutant[0]
+            w = w.replace(mutant[2], mutant[3])
+        return w, pw + STEP1_PW, h
     m = re.search(r'^int efs_dcache_flush_ino\(efs_ino_t ino\)\n\{', write, re.M)
     assert m, 'efs_dcache_flush_ino'
     w = write[:m.start()] + flush + write[write.index('\n}', m.end()) + 2:]
@@ -219,7 +265,10 @@ def run(mutant, args):
                               capture_output=True, text=True, timeout=600)
 
 
-args = [a for a in sys.argv[1:] if a != '--mutants']
+args = [a for a in sys.argv[1:] if a not in ('--mutants', '--rule', 'first', 'step1', '--rule=first', '--rule=step1')]
+if RULE == 'step1' and not args:
+    args = ['a', 'b', 'c', 'd', 'f', 'g', 'h', 'i', 'j', 'k', 'm']  # e is K171: step 1 leaves it as devel has it
+print('rule: %s' % RULE)
 r = run(None, args)
 sys.stdout.write(r.stdout)
 sys.stderr.write(r.stderr[-3000:])
@@ -227,7 +276,7 @@ print('sketch: harness rc=%d' % r.returncode)
 rc = r.returncode
 if '--mutants' in sys.argv[1:]:
     killed = 0
-    for mu in MUTANTS:
+    for mu in (STEP1_MUTANTS if RULE == 'step1' else MUTANTS):
         r = run(mu, args)
         out = r.stdout + r.stderr
         fails = sorted(set(re.findall(r'^case (\w)\b.*(?:FAIL|never saw)', out, re.M)))
@@ -235,6 +284,7 @@ if '--mutants' in sys.argv[1:]:
             fails = ['(no case failed: ' + (out.strip().splitlines() or ['?'])[-1][:120] + ')']
         print('mutant %-58s %s %s' % (mu[0], 'killed' if r.returncode else 'SURVIVED', 'cases ' + ' '.join(fails)))
         killed += r.returncode != 0
-    print('mutants killed %d/%d' % (killed, len(MUTANTS)))
-    rc = rc or killed != len(MUTANTS)
+    n = len(STEP1_MUTANTS if RULE == 'step1' else MUTANTS)
+    print('mutants killed %d/%d' % (killed, n))
+    rc = rc or killed != n
 sys.exit(rc)
