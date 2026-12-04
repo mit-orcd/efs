@@ -38,7 +38,7 @@ No fix is built. No change under `src/`. (Piece 5b, Dec 4, builds step 1 on bran
     - u: devel false 0 in 2/20 plain, 20/20 tsan and 19/20 asan; step 1 honest in 60/60.
   - **Mutants:** 14/14 killed, the two spin mutants and the bound-order mutant included.
   - **The node-move case** (section 15): red on devel, control green.
-- **Not compiled by any case:** the capture. The harness's `dcache_flush_capture` is a one-shard stand-in, and the sketch's own is not compiled. `put_win_failed` runs as real code only in the keep exit (`dcache_flush_keep`); the slot exit is a stub (j). So "all pass" covers the rounds, not the capture or the other failure exits (section 3, by reading).
+- **Not compiled by any case** (piece 4; piece 5b compiles the real capture and every exit, section 18): the capture. The harness's `dcache_flush_capture` is a one-shard stand-in, and the sketch's own is not compiled. `put_win_failed` runs as real code only in the keep exit (`dcache_flush_keep`); the slot exit is a stub (j). So "all pass" covers the rounds, not the capture or the other failure exits (section 3, by reading).
 - **Read** (devel `3121d413d`, `src/client/write.c` unless named):
   - failure sites (section 3);
   - D1–D5 (sections 5, 6);
@@ -60,7 +60,7 @@ No fix is built. No change under `src/`. (Piece 5b, Dec 4, builds step 1 on bran
   - `9acd3977b`: cases p–y;
   - `a7d43d4c2`: the node-move case;
   - earlier: `a62088e4c`, `44884f0c8`, `ea62c7242`.
-- Reproduce, from the repository root. Each command again with `EFS_TEST_TSAN=1` and with `EFS_TEST_SANITIZE=1`:
+- Reproduce, from the root of a tree at `2d25a92ca` (piece 4; from piece 5b on, the fix replaces the sketch, which then refuses, and the test passes: section 18). Each command again with `EFS_TEST_TSAN=1` and with `EFS_TEST_SANITIZE=1`:
 
   | command | result |
   |---|---|
@@ -752,6 +752,8 @@ The sketch's functions are named, not numbered: they live in `scripts/evidence/c
 **The review's differences, fixed:**
 - **(a)** A stored chunk behind a rewriter's overlapping windows: the sketch's wait for a chunk it did not take was renewed by every later window, so it ran to the bound (BUSY) with the chunk stored. The wait now covers only the windows open at its look (`put_win_wait_ci_open`), and the chunk is looked at again after it (requeued when the wait returned 1). Case A.
 - **(b)** The wait for a stored chunk's mark was cut by the further rounds' time (8 s after round 1): with that time spent, a stored chunk taken again by another flusher returned BUSY. The mark wait is now `put_win_wait_ci_open(ino, ci, 8000u)`, devel's own window wait's 8 s; the RPC deadline and a scope's B still cut it. **This is a changed bound, for the lead to rule:** without a scope, the call can now last up to 8 s past the further rounds' time for each stored chunk whose window is open at the look (one look per chunk: the stored chunk leaves the set). Case B.
+
+**What "stored" rests on** (by reading `write.c`): `object_seq` is written by the PUT's record (`dcache_put_now_budgeted`, after the fragments are stored, only for a snapshot not older than the recorded one) and by the lane writer (`efs_writer` publication paths, unreachable on a mount, section 16). A chunk whose stored object is later given up (K217) keeps that `object_seq`; its loss is the lost byte (D71), whose error the call returns (section 2), not a 0 from this test.
 
 **A stored chunk returns no error.** After a failed own send, and after a wait that ended in an error, the stored test runs again; a chunk stored meanwhile (a snapshot since the call began) gives no error and leaves the set at the next pop. Case C.
 

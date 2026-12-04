@@ -9764,6 +9764,7 @@ int efs_dcache_flush_ino(efs_ino_t ino)
         if (rc == EFS_OK) {
             /* Not taken: clean, so in another flusher's window when the take looked, or stored. Wait for the windows
              * open now; a failure puts the chunk back on the list, and after a wait it is looked at again (a)/(b). */
+            now = efs_wait_now_ms(); /* after the take: the wait ends by end */
             w = put_win_wait_ci(ino, ci, now < end ? (unsigned)(end - now) : 0u);
             if (w == 1)
                 put_win_flush_again(&r, ci);

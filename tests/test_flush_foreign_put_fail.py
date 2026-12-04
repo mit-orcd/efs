@@ -78,9 +78,9 @@ Required: d, f, h, i, k, m, w, y, z, A, B, C, D, E: rc 0 and the REPORT carries 
 and rc 0 or BUSY; r: NOMEM; the others: rc != 0 or all 4 carried (no false 0); n, o, q, u also return in time. Under
 a step-1 source the flush lists at most twice (a further round takes one chunk, not the listing over all shards).
 Default set: every case but p, q and u, which are series cases (intermittent on devel; run them by name, repeatedly).
-On devel a, b, c, g, j, n, o, s, x are false 0s every run; u in some; q BUSY with all carried in some, on devel and
+On devel a, b, c, g, j, n, o, s, x, A, C, D are false 0s every run; u in some; q BUSY with all carried in some, on devel and
 step 1 alike; p BUSY in some runs on nuc (round 1's wait, devel's code). Case i's clear is lane code, unreachable on a mount.
-Not wired (red on devel, NOT_WIRED).
+Wired with the K249 fix (piece 5b): make test, both sanitizer lists.
 Usage: test_flush_foreign_put_fail.py [case ...]   (default: every case)
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Sources: WRITER_TEST_SOURCE, PUT_WINDOW_SOURCE (a
 design sketch, scripts/evidence/clientflush/flush_rule_sketch.py, passes both). The model also
