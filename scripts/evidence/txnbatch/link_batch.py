@@ -6,8 +6,9 @@ N (default 50) sets the calls per case, RACE (default 40) the names of the link 
 
 Node 1 leads both raft groups; one mount on node 1. Two directories whose inodes are in different raft groups
 (efs_raft_shard_group: the inode shard's parity) are picked from fresh directories at the mount's root (only the root's
-children are spread over both groups). Files are made in a source directory and sorted by their inode's group. Each case
-times N link(2) calls one at a time and prints the median, p10 and p90 in microseconds:
+children are spread over both groups). Each directory gets 2N files, made in it: a LOCAL directory's new inodes are on
+its own shard, so they are in its group (checked). Each case times N link(2) calls one at a time and prints the
+median, p10 and p90 in microseconds:
   L1  a file linked into the directory in its own inode's group (the transaction touches one group)
   L2  a file linked into the directory in the other group (two groups)
 mkdir is timed as a control. Every link is checked: the new name has the source's inode and st_nlink is 2.
@@ -68,15 +69,14 @@ def main():
             dirs[group(p)] = dirs[group(p)] or p
             if all(dirs.values()):
                 break
-        src = m.path / 'ln-src'
-        src.mkdir()
+        # a LOCAL directory's new inodes are on its own shard, so each directory's files are in its group
         files = {0: [], 2: []}
-        i = 0
-        while len(files[0]) < 2 * N or len(files[2]) < 2 * N:
-            f = src / ('f%d' % i)
-            f.write_bytes(b'f')
-            files[group(f)].append(f)
-            i += 1
+        for g in (0, 2):
+            for i in range(2 * N):
+                f = dirs[g] / ('f%d' % i)
+                f.write_bytes(b'f')
+                assert group(f) == g, ('a file made in a group %d directory is in the other group' % g, f)
+                files[g].append(f)
         print('directories: group 0 ino %d, group 2 ino %d' % (os.stat(dirs[0]).st_ino, os.stat(dirs[2]).st_ino), flush=True)
         # alternate the files' groups so both directories take part in each case
         one = [(f, dirs[g] / ('l1-%s' % f.name)) for g in (0, 2) for f in files[g][:N // 2]]
@@ -113,7 +113,7 @@ def main():
                 except OSError as x:
                     res[key] = x.errno
             ts = [threading.Thread(target=go, args=(fa, dst / ('r%d' % i), 'a')),
-                  threading.Thread(target=go, args=(m2.path / src.name / fb.name, dst2 / ('r%d' % i), 'b'))]
+                  threading.Thread(target=go, args=(m2.path / fb.relative_to(m.path), dst2 / ('r%d' % i), 'b'))]
             for t in ts:
                 t.start()
             for t in ts:
