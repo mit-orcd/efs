@@ -6,7 +6,8 @@ N (default 200) and RACE (default 40) set the counts.
 
 1. Latency: N files with two links each (nlink 2, so every unlink(2) takes host_unlink_txn); unlink(2) of the first
    name, timed one at a time from mount 1 (node 1 leads both groups). Then N mkdir(2) in a fresh directory on the same
-   cluster, timed the same way. Prints the median, p10 and p90 in microseconds.
+   cluster, timed the same way, also split by the child's group (same as the parent: one entry; other: a transaction).
+   Prints the median, p10 and p90 in microseconds.
 2. Refusal race: RACE files with two links; both mounts (node 1 and node 2) unlink the same name at once. Exactly one
    call returns 0 and the other ENOENT; the second link stays with nlink 1. The members' logs count the refused unlink
    transactions (unlink-txn ... rc=<error>; BUSY and STALE lines are limited to 20 a second, so a lower bound). Afterwards every name is created again, the second link unlinked and the new
@@ -34,6 +35,9 @@ def timed(fn, paths):
 
 
 def summary(label, xs):
+    if len(xs) < 2:
+        print('%s: n=%d' % (label, len(xs)), flush=True)
+        return
     xs = sorted(xs)
     q = statistics.quantiles(xs, n=10)
     print('%s: n=%d median=%.0f us p10=%.0f p90=%.0f' % (label, len(xs), statistics.median(xs), q[0], q[-1]), flush=True)
@@ -71,7 +75,13 @@ def main():
             ok = False
         e = m.path / 'mk'
         e.mkdir()
-        summary('mkdir', timed(os.mkdir, [e / ('m%d' % i) for i in range(N)]))
+        mk = timed(os.mkdir, [e / ('m%d' % i) for i in range(N)])
+        summary('mkdir', mk)
+        # the child's group is its inode's parity (efs_raft_shard_group): the same group as the parent is one entry,
+        # the other group is a transaction
+        same = [(os.stat(e / ('m%d' % i)).st_ino & 1) == (os.stat(e).st_ino & 1) for i in range(N)]
+        summary('mkdir child in the parent group (one entry)', [x for x, y in zip(mk, same) if y])
+        summary('mkdir child in the other group (transaction)', [x for x, y in zip(mk, same) if not y])
 
         r = m.path / 'race'
         r.mkdir()

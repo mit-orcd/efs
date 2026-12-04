@@ -3,8 +3,9 @@
 Coordinator's serial-wait review, piece 1 of 4 (`host_unlink_txn`). Performance work, not an alpha gate. **Verdict: PASS
 for the count (0 serial PREPARE waits and 1 batch wait per call, from 4 to 5 serial waits; 1 quorum read per raft group,
 from 2 for the parent's group) and for the behaviour checks on amd; OPEN: with the cohort on its stack the function's
-frame is 28,488 bytes on amd's gcc 15, over its 24,576 row in `tests/test_txn_stack_frames.py` (question to the
-coordinator; the row is not changed here).**
+frame is 28,488 bytes on amd's gcc 15 (7,736 on devel), over its 24,576 row in `tests/test_txn_stack_frames.py`,
+whose numbers are gcc 11 (22,928 on devel; with the cohort about 43 KB by estimate, amd has no gcc 11). Question to
+the coordinator; the row is not changed here.**
 
 Tested source: branch `claude/txn-prepare-batch-680920`, code at `fb3e18fcb` on devel `6166005c2`. Baseline: devel
 `6166005c2`. Host: amd (32 cores, Python 3.14, gcc 15.2), shared with another agent's sanitizer run (named per run below).
@@ -25,6 +26,11 @@ Tested source: branch `claude/txn-prepare-batch-680920`, code at `fb3e18fcb` on 
 - `host_prep_value` takes a reference and `host_dent_drop_prep` takes references and a count; every other caller passes
   `NULL` and proposes and waits as before: `host_dir_migrate_txn`, `host_expiry_update_txn`, `host_expiry_policy_txn`,
   `host_hashed_create_txn`, `server_raft_host_rmdir`, `server_raft_host_link`, `server_raft_host_rename_at`.
+- A participant group this member does not host: the cohort proposes it through `host_propose_mode` ->
+  `host_propose_impl`, which finds no local raft and returns `host_remote_cmd`'s rc, the leader's submit verdict, after
+  the same `host_forward_refused` check; the old `host_propose_wait` used the same `host_remote_cmd` for such a group.
+  A refusal is therefore the proposal's error and goes to the drop; `host_apply_rc` answers OK only for an entry that
+  the leader already accepted. A forwarded entry is proposed alone, outside the shared log hold (cohort flush rule).
 - Unchanged: `host_unlink_impl` (off limits for this piece) still does its own reads before it calls
   `host_unlink_txn`, so a call still reads the groups there and again here.
 
@@ -41,7 +47,11 @@ Measured on amd, three loopback members, one mount on node 1, node 1 leads both 
 | | devel `6166005c2` | fix `fb3e18fcb` |
 |---|---|---|
 | `unlink(2)`, file with 2 links, median (p10, p90) | 3,314 us (3,086, 3,662); 3,251 us (2,987, 3,654) | 1,793 us (1,588, 2,055); 1,652 us (1,463, 1,934) |
-| `mkdir(2)` on the same cluster, median | 470 us; 467 us | 504 us; 463 us |
+| same, third round (load 4.7 to 6.3) | 3,286 us (3,006, 3,679) | 1,729 us (1,507, 2,068) |
+| `mkdir(2)` on the same cluster, median | 470 us; 467 us; 467 us | 504 us; 463 us; 468 us |
+
+Every timed `mkdir(2)` (200 of 200 in round 3, split by the child's group) put the child in the parent's group: the
+figure is the single-entry mkdir, not mkdir's transaction.
 
 Load average at the start of each run was 1.8 to 2.2; another agent's `sanitizer_run.py tsan` ran on the host throughout.
 The second node's handler (forwarding to the leader) and leaders on different members were not timed.
@@ -65,7 +75,7 @@ exactly the proposals made. Refusal: a BUSY verdict and a failed proposal in the
 dseq bump), the batch wait removed, the inode's group read again.
 
 On amd at `fb3e18fcb`, raw output under `amd:~/efs-artifacts/txnbatch-20261204/` (SHA256SUMS sha256
-`48ba5ae98b3e6ef851cf3765e3925208385a0c61b25146d6e2bfeac7bba30ecc`):
+`0983b5a2127e019f18fb759a6466fca42f62a39040ce44b6b7245a9ce732e47d`):
 
 - `make -j16 all`, `make -j16 efsd`, `make test-bins`, `gen_settings.py --check`: 0.
 - `make test`: stops at `test_k161_retained_create_parent.py` on devel and on the fix (devel's own failure: the
@@ -73,7 +83,9 @@ On amd at `fb3e18fcb`, raw output under `amd:~/efs-artifacts/txnbatch-20261204/`
   and make commands fail on both (append paths after the durable-close merge, `test_forward_once`, `test_txn_stack_frames`
   at `src/meta/txn.c` `res_cb` 12,976 on gcc 15, and mounted tests refused by `fusermount3` under `/dev/shm`); the
   multi-line recipe commands cannot run line by line and were not counted. `test_txn_prepare_batch.py` passes.
-- `test_make_test_recipe.py`: 0 once the new test is in the recipe.
+- `test_make_test_recipe.py`: 1 before the new test had its recipe line, 0 at `fb3e18fcb`.
+- Mounted, fix and devel each: `test_expiry_policy_live` (expiry deletes through `host_unlink_txn`),
+  `test_k121_fwd`, `test_k205_prepare_stopped` (K205 PREPARE resend), `test_k209_late_prepare`: all 0 on both.
 - Mounted, `TMPDIR` under `$HOME` (fusermount refuses `/dev/shm`), fix and devel each: `test_k121_unlink_link`,
   `test_k121_dup_entry`, `test_k121_late_entry`, `test_k121_dirop`, `test_k121_pin_recovery`, `test_k126_victim`,
   `test_k126_rename_guard`, `test_k138_split_admission`, `test_k154_foreign_retry cross unlink` and `cross unlink txn`,
@@ -89,10 +101,11 @@ On amd at `fb3e18fcb`, raw output under `amd:~/efs-artifacts/txnbatch-20261204/`
 - The stack-frame row (above): the frame grows by the cohort, as in mkdir. Not changed here.
 - `host_ug_pin` on a one-link file is not reached by the harness (its stub aborts); its position after the wait is
   covered by the K121 mounted tests only.
-- K205 resend of a forwarded batched PREPARE: the cohort path is mkdir's (`host_command_cohort_add`, `host_propose_mode`),
-  not tested separately for this caller.
+- K205 resend of a forwarded batched PREPARE: the cohort path is mkdir's (`host_command_cohort_add`, `host_propose_mode`);
+  `test_k205_prepare_stopped` passes, but no case forces a leader change inside this caller's batch.
 - Leaders on different members, a forwarding handler, and the expiry path (`server_raft_host_expire`) were not timed;
-  the expiry path is in the harness only as code that compiles, no case runs it.
+  the expiry path runs in `test_expiry_policy_live` only, not in the harness.
+- The new test and driver were run on Python 3.14 (amd) and the Mac only, not on 3.9; they use no f-strings or `match`.
 
 ## Reproduce
 
