@@ -418,12 +418,10 @@ int efs_dcache_flush_ino(efs_ino_t ino)
         if (rc <= 0)
             break; /* none failed since it was last sent, or NOMEM */
         rc = EFS_OK;
-        if (efs_wait_over(&loop) || (!efs_wait_current() && efs_wait_now_ms() >= end)) {
-            rc = EFS_ERR_BUSY; /* a fix logs dcache-flush-fail stage=put-retry */
-            break;
-        }
         uint64_t now = efs_wait_now_ms();
         unsigned left = now < end ? (unsigned)(end - now) : 0u;
+        /* Stored first: a chunk stored since the call began needs no further round, so the bound cannot turn a
+         * true 0 into BUSY (z: failed during round 1's wait, stored by its pass 2 as the deadline passed). */
         if (dcache_landed_seq(ino, ci) > seq0) {
             put_win_flush_done(&r, ci); /* a snapshot taken since the call began is stored: it holds the bytes */
             w = put_win_wait_ci_open(ino, ci, left); /* its PUT marks it for the REPORT before its window closes (D2) */
@@ -432,6 +430,10 @@ int efs_dcache_flush_ino(efs_ino_t ino)
                 break;
             }
             continue;
+        }
+        if (efs_wait_over(&loop) || (!efs_wait_current() && now >= end)) {
+            rc = EFS_ERR_BUSY; /* a fix logs dcache-flush-fail stage=put-retry */
+            break;
         }
         rc = dcache_flush_ci(ino, ci, &took, &seq);
         if (rc != EFS_OK)
@@ -491,8 +493,11 @@ STEP1_MUTANTS = [
     ('rounds: a further round runs the listing over all shards (spin ii)', 'write',
      '        rc = dcache_flush_ci(ino, ci, &took, &seq);\n',
      '        rc = dcache_flush_ino_pass(ino, 0);\n        seq = 0;\n'),
+    ('bound: tested before the stored test (a stored chunk ends BUSY)', 'write',
+     '        if (dcache_landed_seq(ino, ci) > seq0) {\n            put_win_flush_done(&r, ci);',
+     '        if (efs_wait_over(&loop) || (!efs_wait_current() && now >= end)) {\n            rc = EFS_ERR_BUSY;\n            break;\n        }\n        if (dcache_landed_seq(ino, ci) > seq0) {\n            put_win_flush_done(&r, ci);'),
     ('bound: no check before a further round', 'write',
-     '        if (efs_wait_over(&loop) || (!efs_wait_current() && efs_wait_now_ms() >= end)) {\n',
+     '        if (efs_wait_over(&loop) || (!efs_wait_current() && now >= end)) {\n',
      '        if (0) {\n'),
     ('nomem: ignored (devel\'s one round)', 'pw',
      '    int rc = r->nomem ? EFS_ERR_NOMEM : EFS_OK;\n', '    int rc = EFS_OK;\n    r->nomem = 0;\n'),
@@ -593,7 +598,7 @@ def run(mutant, args):
 
 args = [a for a in sys.argv[1:] if a not in ('--mutants', '--rule', 'first', 'step1', '--rule=first', '--rule=step1')]
 if RULE == 'step1' and not args:
-    args = list('abcdefghijkmnorstvwxy')  # p, q and u are series cases (intermittent on devel)
+    args = list('abcdefghijkmnorstvwxyz')  # p, q and u are series cases (intermittent on devel)
 print('rule: %s' % RULE)
 r = run(None, args)
 sys.stdout.write(r.stdout)

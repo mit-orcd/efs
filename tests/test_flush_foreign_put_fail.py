@@ -56,8 +56,10 @@ whether the REPORT snapshot would carry every chunk written before the call:
   w  chunk 0, stored by the first round, written again and failed, then taken first at each flush take (as n)
   x  X fails at the first wait (order a, devel's red); after round 1 it is taken again, recorded, not yet marked
   y  as w, on Z, first written after the call began
+  z  X fails while the first wait blocks (wait returns 1); pass 2 stores X and the deadline passes during that upload:
+     devel's true 0, which a bound tested before the stored test would turn into BUSY
 e's writer's PUTs are each overtaken by the next image, so none is recorded and its BUSY is honest in the model.
-Required: d, f, h, i, k, m, w, y: rc 0 and the REPORT carries all 4 chunks (no false error); p, q: all 4 carried
+Required: d, f, h, i, k, m, w, y, z: rc 0 and the REPORT carries all 4 chunks (no false error); p, q: all 4 carried
 and rc 0 or BUSY; r: NOMEM; the others: rc != 0 or all 4 carried (no false 0); n, o, q, u also return in time. Under
 a step-1 source the flush lists at most twice (a further round takes one chunk, not the listing over all shards).
 Default set: every case but p, q and u, which are series cases (intermittent on devel; run them by name, repeatedly).
@@ -84,8 +86,8 @@ root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
 SERIES = 'pqu'  # intermittent on devel: run by name in a series (scripts/evidence/clientflush), not in the default set
-CASES = sys.argv[1:] or [c for c in 'abcdefghijkmnopqrstuvwxy' if c not in SERIES]
-assert all(c in 'abcdefghijkmnopqrstuvwxy' and len(c) == 1 for c in CASES), __doc__
+CASES = sys.argv[1:] or [c for c in 'abcdefghijkmnopqrstuvwxyz' if c not in SERIES]
+assert all(c in 'abcdefghijkmnopqrstuvwxyz' and len(c) == 1 for c in CASES), __doc__
 STEP1 = 'struct put_win_flush {' in write
 
 
@@ -260,7 +262,7 @@ static void (*on_steal_x)(void);      /* before each steal of snatch_ci by the f
 static uint32_t snatch_ci = X;        /* the chunk the background flusher takes (X; W0 in w) */
 static void (*on_capture)(void);      /* step 1: between the capture's first window list and its shard walk (v) */
 static void (*on_waited)(int n);      /* after the flush's n-th PUT-window wait returned (w) */
-static int lists, last_wait, waits, waits_done, steal_fired, x_takes;
+static int lists, last_wait, first_wait, waits, waits_done, steal_fired, x_takes;
 static uint64_t bg_fails; /* atomic: failed background PUTs (u, p) */
 static uint64_t waits_done_pub; /* atomic copy of waits_done for the background thread */
 static pthread_t flush_thread;
@@ -350,6 +352,7 @@ static int hook_wait(efs_ino_t ino, unsigned max_ms)
     ++waits;
     if (on_wait) on_wait(waits);
     last_wait = put_win_wait(ino, max_ms);
+    if (!waits_done) first_wait = last_wait;
     waits_done++;
     st(&waits_done_pub, (uint64_t)waits_done);
     if (on_waited) on_waited(waits_done);
@@ -600,6 +603,7 @@ static void land_at_first_wait(int n) { if (n == 1) land_now(); }
  * that PUT lands only when the flush waits again (never, on devel: it does not wait again). */
 static void wait_then_fail(int n) { if (n == 1) st(&waiting, 1); if (n == 2 && steal_fired) bg_start(B_LAND); } /* only a re-stolen X has a PUT to land */
 static void resteal(void) { bg_do(B_STEAL); }
+static void expire_in_pass2(void) { if (waits_done) st(&g_deadline, now_ms()); } /* z: the deadline passes during pass 2's upload */
 static void publish_now(void) { bg_do(B_PUBLISH); }
 /* k: at the first wait W1 is overtaken (no record) and W2 opens; W2 lands while the flush waits (a thread, so a
  * flush that does not wait returns with W2 open). */
@@ -673,7 +677,7 @@ static void reset(void)
         st(&landed[ci], 0); st(&inflight[ci], 0);
     }
     st(&g_seq, 0);
-    on_put = NULL; on_wait = NULL; on_steal = NULL; on_first_take = NULL; on_steal_x = NULL; on_capture = NULL; on_waited = NULL; lists = 0; fired = 0; last_wait = -99;
+    on_put = NULL; on_wait = NULL; on_steal = NULL; on_first_take = NULL; on_steal_x = NULL; on_capture = NULL; on_waited = NULL; lists = 0; fired = 0; last_wait = -99; first_wait = -99;
     x_takes = 0; st(&bg_fails, 0); st(&failz, 0); snatch_ci = X; st(&t2_done, 0); st(&t2_started, 0); t2_rc = -99; t2_carried = -1;
     st(&recorded, 0); st(&flush_returned, 0); st(&waits_done_pub, 0);
     waits = waits_done = steal_fired = 0;
@@ -736,6 +740,7 @@ static int run_case(char k)
         if (k == 'a') on_wait = fail_at_first_wait;
         if (k == 'b') on_put = put_once_fail;
         if (k == 'c') { on_wait = wait_then_fail; on_steal = resteal; bg_start(B_FAIL_LATE); }
+        if (k == 'z') { on_wait = wait_then_fail; on_put = expire_in_pass2; bg_start(B_FAIL_LATE); } /* X fails while the wait blocks; pass 2 stores it as the deadline passes */
         if (k == 'd') on_put = put_once_land;
         if (k == 'f') on_wait = land_at_first_wait;
         if (k == 'g') on_wait = fail_at_first_wait;
@@ -746,9 +751,9 @@ static int run_case(char k)
         int carried_n = 0;
         for (uint32_t ci = 0; ci < NCH; ci++) carried_n += carried(ci); /* at the call's return */
         st(&flush_returned, 1);
-        if (k == 'c') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
+        if (k == 'c' || k == 'z') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
         if (k == 'e' || k == 'm' || k == 'p' || k == 'q' || k == 'u') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
-        if (k == 'w' || k == 'y') st(&g_deadline, 0);
+        if (k == 'w' || k == 'y' || k == 'z') st(&g_deadline, 0);
         if (k == 'h' || k == 'j' || k == 'k' || k == 'x') bg_join();
         on_steal_x = NULL;
         if (snatched) { snatched = 0; bg_do(B_FAIL); } /* clean up: X back to dirty, its window closed */
@@ -757,12 +762,14 @@ static int run_case(char k)
         int x_dirty, x_window = put_win_busy(INO);
         pthread_mutex_lock(&mu); x_dirty = g_ent[X].dirty; pthread_mutex_unlock(&mu);
         if (k == 'c' && !steal_fired)
-            continue;                                     /* the failure came before the wait looked: try again */
+            continue;
+        if (k == 'z' && first_wait != 1)
+            continue; /* the failure came before the wait saw X's window */                                     /* the failure came before the wait looked: try again */
         if (x_window) bg_do(B_LAND);                     /* clean up (c): the re-stolen PUT */
         if (!put_win_busy(INO) && put_win_wait(INO, 0) != 0) abort();
         /* e: no false 0 only. Its writer's PUTs are each overtaken by the next snapshot (write.c 6916), so none is
          * recorded while it runs and an error is honest; whether a mounted writer's PUTs are is not modelled. */
-        int must0 = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' || k == 'w' || k == 'y';
+        int must0 = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' || k == 'w' || k == 'y' || k == 'z';
         int honest = must0 ? rc == EFS_OK && carried == NCH : rc != EFS_OK || carried == NCH;
         if (k == 't') honest = honest && ld(&t2_started) && (t2_rc != EFS_OK || t2_carried == NCH);
         if (k == 'p' || k == 'q') honest = carried == NCH && (rc == EFS_OK || rc == EFS_ERR_BUSY); /* results devel gives: its wait can hold in shape 3 (K171) */
@@ -828,5 +835,5 @@ assert not tsan and r.returncode in (0, 1), r.stderr[-4000:]
 lines = {m.group(1): m.group(2) for m in re.finditer(r'^case (\w) .* (PASS|FAIL)', r.stdout, re.M)}
 assert set(lines) == set(CASES), r.stdout
 failed = sorted(k for k, v in lines.items() if v != 'PASS')
-assert not failed, 'false 0, false error (d f h i k m w y), a result devel does not give (p q), not NOMEM (r), a further round listing (step 1) or past the bound (n o q u) from the flush of fsync()/close(): cases %s' % failed
+assert not failed, 'false 0, false error (d f h i k m w y z), a result devel does not give (p q), not NOMEM (r), a further round listing (step 1) or past the bound (n o q u) from the flush of fsync()/close(): cases %s' % failed
 print('flush beside other flushers: no false 0 after a failed background PUT, no false error beside a writer that never stops PASS')
