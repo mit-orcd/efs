@@ -9407,35 +9407,22 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             e = &g_dcache.e[s];
             continue;
         }
-        if (held != e || !ours) {
-            /* K250: the node moved (a drop of the slot's head copied it there) or was dropped (a removed inode).
-             * Moved: held is this chunk with this flush's snapshot and its body (the take keeps e->data); a failed
-             * PUT marks it unsent again, as the unmoved node is below. Dropped: no byte comes back; a later entry
-             * of (ino, ci), even at e's old address, is not this flush's and keeps what it holds. e is not read
-             * here: it may be freed. The walk restarts from the head, where every flushed entry is already clean. */
+        if (!ours) {
+            /* K250: dropped (a removed inode, the only drop that frees an entry in upload): no byte comes back. A
+             * later entry of (ino, ci), even at e's old address, is not this flush's and keeps what it holds; e is
+             * not read, it may be freed. The walk restarts from the head, where every flushed entry is clean. */
             if (prc != EFS_OK && rc == EFS_OK)
                 rc = prc;
-            if (prc != EFS_OK && ours && !held->data) {
-                held->data = copy;
-                held->len = len;
-                dcache_set_dirty(held, s);
-                held->have_base = 1;
-                held->nrange = 0;
-                held->base_gen = EFS_CHUNK_BASE_UNCOND;
-                held->whole_seq = dcache_seq_now() + 1;
-                dcache_pin_add(held);
-                dcache_note_dirty_bytes((int64_t)len);
-                copy = NULL;
-            } else if (prc != EFS_OK && ours && !held->dirty) {
-                dcache_set_dirty(held, s);
-                dcache_note_dirty_bytes((int64_t)held->len);
-            }
             efs_buf_free(copy, len);
             if (prc != EFS_OK)
-                break; /* marked unsent again (or dropped); a later flush retries, not this walk */
+                break; /* a later flush retries, not this walk */
             e = &g_dcache.e[s];
             continue;
         }
+        /* K250: held is this flush's entry. It may have moved (a drop of the slot's head copies the node behind it
+         * there and frees the old node): it is the same chunk with the same body and snapshot, so it gets what the
+         * unmoved node gets below, and the walk goes on after it. */
+        e = held;
         if (prc != EFS_OK) {
             if (rc == EFS_OK)
                 rc = prc;

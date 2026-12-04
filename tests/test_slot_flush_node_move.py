@@ -14,7 +14,8 @@ The fix finds the entry by (ino, ci) and tells three states apart by this flush'
   moved           A (head) dropped as efs_dcache_drop_if_clean does; N moved into the head: N must be dirty again
   moved_reused    as moved, and a node of another chunk allocated right after (it may get the freed address): the
                   same (the old pointer is not trusted)
-  moved_landed    as moved, the PUT lands: N stays clean, rc 0
+  moved_landed    as moved, the PUT lands: N stays clean, gets the landed image (as an unmoved node), rc 0 (red on
+                  devel: it skipped dcache_install_image for a moved node)
   removed         N's own inode removed while the PUT ran (dcache_drop_locked(.., -1), as dcache_retire_gone), the
                   PUT fails with an error that is not "gone": nothing of N's comes back
   recreated       as removed, then a later write() made a new dirty entry of (ino, ci) from other bytes: it keeps
@@ -133,7 +134,8 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nr, const u
 static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty);
 static int dcache_snapshot_done_locked(struct dcache_ent *e);
 static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci) { pthread_mutex_lock(&mu); (void)dcache_snapshot_done_locked(dcache_find_meta(0, ino, ci)); pthread_mutex_unlock(&mu); }
-static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q) { (void)q; memcpy(e->data, b, n); }
+static struct dcache_ent *installed; /* the entry the landed snapshot's image went to */
+static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q) { (void)q; memcpy(e->data, b, n); installed = e; }
 static int put_rc = EFS_ERR_IO;
 static const char *kase;
 static struct dcache_ent *reused_node;
@@ -198,8 +200,8 @@ int main(int argc, char **argv)
     int honest;
     const char *want;
     if (!strcmp(kase, "moved_landed")) {
-        honest = rc == EFS_OK && e && !dirty && body == 'W';
-        want = "the PUT landed: the moved chunk stays clean with its body, rc 0";
+        honest = rc == EFS_OK && e && !dirty && body == 'W' && installed == e;
+        want = "the PUT landed: the moved chunk stays clean with its body and gets the landed image, rc 0";
     } else if (!strcmp(kase, "removed")) {
         honest = rc != EFS_OK && !e;
         want = "the inode was removed: nothing of the chunk comes back";
@@ -225,10 +227,9 @@ int main(int argc, char **argv)
 CASES = ('control', 'moved', 'moved_reused', 'moved_landed', 'removed', 'recreated', 'recreated_meta', 'truncated')
 # Mutants of the fix (K250): each must fail a case.
 MUTANTS = [
-    ('moved: the old pointer trusted (devel)', 'if (held != e || !ours) {', 'if (0) {'),
-    ('a later entry at the old address taken for the flush\'s', 'if (held != e || !ours) {', 'if (held != e) {'),
-    ('moved: no re-mark when the moved copy keeps its body',
-     '            } else if (prc != EFS_OK && ours && !held->dirty) {', '            } else if (0) {'),
+    ('moved: the old pointer trusted (devel)', '        e = held;\n', ''),
+    ('a later entry at the old address taken for the flush\'s', 'if (!ours) {', 'if (!ours && held != e) {'),
+    ('moved: handled as dropped (no re-mark, no image)', 'if (!ours) {', 'if (held != e || !ours) {'),
     ('ours: any entry of (ino, ci)', 'int ours = held && held->snapshots;', 'int ours = held != NULL;'),
 ]
 
