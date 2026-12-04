@@ -47,8 +47,8 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_resize_resolve_at': (24304, 25600),
         'server_raft_host_mkdir': (23664, 25600),
         'host_txn_recover_pass': (23552, 24576),
-        'host_unlink_txn': (22928, 24576),
-        'host_unlink_txn_prepare': (21200, 22528),  # provisional, gcc 15 on amd (txnbatch piece 1)
+        'host_unlink_txn': (6872, 8192),  # wave 261: its PREPARE phase and the cohort moved to host_unlink_txn_prepare
+        'host_unlink_txn_prepare': (21152, 22528),  # gcc 11 on node9900 (wave 261): owns the PREPARE cohort (20.6 KB) and the references
         'host_rename_txn_prepare': (21632, 23552),  # provisional, gcc 14 on intel1 (txnbatch piece 2)
         'host_append_close_batched': (22464, 23552),
         'host_append_prune_batched': (22416, 23552),
@@ -76,7 +76,7 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_prep': (9264, 11264),
         'host_prep_raw': (9248, 11264),
         'host_prep_async.constprop': (9216, 10240),
-        'host_prep_async': (9312, 10240),  # provisional, gcc 15 on amd: the same function, no longer cloned once host_unlink_txn_prepare passes a value (txnbatch piece 1); limit of the row above
+        'host_prep_async': (9232, 10240),  # gcc 11 on node9900 (wave 261): no longer cloned once host_unlink_txn_prepare passes a reference
         'host_snap_export_pass': (8496, 10240),
         'host_snap_import_pass': (8368, 10240),
     },

@@ -3,6 +3,8 @@
 Performance work from the coordinator's serial-wait review; it blocks nothing in alpha 1.0. Piece 1 of the
 `commitroots` task. **Verdict: PASS for the failing case and the unchanged contract (harness, mutants, the barrier
 tests); a small measured gain on xorinox, where every usable root shares one file system: median `fsync()` 7% lower with 4 roots (about 8 ms of 115); with 2 roots the ranges overlap (inside the noise), none with 1 (below). Roots on separate devices not measured.**
+Pieces 2 (`retire_some` batching) and 3 (the acceptance `fsync`) were counted on xorinox and **dropped** by the
+coordinator's rules; see their sections below. No code for either.
 
 Tested source: branch `claude/commit-roots-92b79e`, cut from devel `6166005c2`; head named in the hand-over. Host:
 xorinox (16 threads, Rocky Linux, Python 3.12, gcc), `make -j16 all efsd test-bins`.
@@ -144,12 +146,106 @@ four), so the two-pass path waited for one barrier either way and the medians (1
   `k110_barrier_history`, which also runs the real syncers, ran under tsan and asan.
 - No gate run; the coordinator's.
 
+## Piece 2: `retire_some` batching dropped (K count)
+
+The design (`retire_some` in `src/server/reclaim.c`: per retired segment, one `state_write` and one directory sync
+under `rj.mu`) proposed one state write per batch of segments. A batch only helps if one call retires more than one
+segment (K > 1). Rule set by the coordinator: if K > 1 in fewer than 1 of 20 retiring calls, piece 2 is dropped.
+**Verdict: dropped. K > 1 in 0 of 189 retiring calls. No code.**
+
+Method:
+- An evidence patch, [`scripts/evidence/commitroots/retire_k_patch.py`](../../../scripts/evidence/commitroots/retire_k_patch.py),
+  applied only to a copy of the branch tree on xorinox and never committed into `src/`. It adds one telemetry line
+  per `retire_some` call that ran the root sync or retired a segment: K, and the time `rj.mu` was held in that call.
+  The held time excludes the sync but includes re-acquiring the lock after it, so it is slightly high.
+- The load, [`scripts/evidence/commitroots/retire_k.py`](../../../scripts/evidence/commitroots/retire_k.py)
+  `30000 150 16`, built with `make tests/faults/efsd efs-fuse efs-mgmt`:
+  - three loopback members, one root each, on `/home` (XFS);
+  - 16 threads create 30000 files of 4 KiB through one FUSE mount, in 125.5 s;
+  - `shutil.rmtree` removes them, in 115.1 s;
+  - the run waits until every member's `reclaim_retired` equals `reclaim_accepted` and its journal is empty. That
+    took 5 s after the delete.
+
+Results:
+- **Records:** every member accepted and retired 40101 records, about 2.4 segments' worth of 16384.
+- **Distribution:** all three members together logged 252 lines. 63 calls synced and retired nothing (K = 0). 189
+  calls retired 1 segment (K = 1). No call retired 2 or more. Another 14128 calls (4731, 4693 and 4704 per member)
+  had nothing to sync.
+- **`rj.mu` held per K = 1 call:** median 20.8, 21.3 and 21.3 ms per member, maximum 31.4 ms. For K = 0: median 5.2
+  to 6.1 ms.
+- **Segment size:** 55 to 71 segments retired per member, about 600 records each, so no segment filled to 16384. The
+  current segment is sealed by the 1 s idle rule whenever the leader's GC passes leave a gap, and it retires on its
+  own.
+- **Trials before the run:** 5000 files on 1 thread: 57 retiring calls, all K = 1. 4000 files on 8 threads: 36
+  retiring calls, all K = 1.
+
+Limits: one host and one load shape (create, then delete everything). A load that keeps the journal busy without a
+1 s gap, while deleters lag a whole segment behind, could still give K > 1; none was seen. Raw output:
+`k-trial-5000.txt`, `k-trial-4000x8.txt`, `k-run-30000.txt`, `k-build.log` in the raw-log directory below.
+
+## Piece 3: reclaim acceptance `fsync` under `rj.mu`, dropped (count)
+
+The design (`journal_append_locked` in `src/server/reclaim.c`: one `fsync` of the journal segment per acceptance
+batch, under `rj.mu`) had two possible changes: option 1, `fdatasync` for record appends, and option 2, a group commit
+outside `rj.mu`. The coordinator set two rules:
+
+- Option 1 is built only if the append sync under `rj.mu` is at least 5% of the delete phase's wall time on some
+  member, and an A/B of `fsync` against `fdatasync` lowers it by more than the spread of the rounds.
+- Option 2 is reported for a ruling only if acceptance calls overlap in at least 1 of 20 calls.
+
+The fence install stays under `rj.mu`, and the 1 s idle seal is not changed.
+
+**Verdict: dropped.** The append sync is 2.35 to 2.53% of the delete wall time (below 5%, so no A/B was run), and
+acceptance calls overlap in 0 of 324 calls on every member. No code.
+
+Method:
+- An evidence patch, [`scripts/evidence/commitroots/accept_count_patch.py`](../../../scripts/evidence/commitroots/accept_count_patch.py),
+  applied together with the K patch only to another copy of the branch tree on xorinox, never committed into
+  `src/`. It:
+  - times every `pthread_mutex_lock(&rj.mu)` and sums the wait per caller: acceptance, deleters,
+    `reclaim_undeleted` (the disk-full answer of a PUT), and other (checkpoint, retirement, status);
+  - logs one line per acceptance call: items, append sync time, segment opens and their time, fence-install time,
+    and whether another acceptance call was already inside;
+  - prints cumulative totals each second, including the I/O time per retired segment (`state_write`, `unlink`,
+    directory `fsync`).
+- The same load as the K count, `retire_k.py 30000 150 16`: create 30000 files of 4 KiB in 170.7 s, then
+  delete them with `shutil.rmtree` in 116.0 s. The script reports from the delete start to the drained journal.
+- **Reclaim lag:** from the last `unlink()`/`rmdir()` returning until every member's journal is empty, polled
+  every 0.5 s. It was **1.5 s**, so reclaim keeps up with deletes on this host.
+
+Per member, from the delete start to the drained journal (delete wall time 116.0 s):
+
+| member | acceptance calls (overlapping) | items (median per call) | append sync under `rj.mu` (median per call) | segment opens (time) | retired segments (I/O) | fence install | `rj.mu` waits: acceptance, deleters, `reclaim_undeleted`, other | the first three, share of delete wall time |
+|---|---|---|---|---|---|---|---|---|
+| n1 | 324 (0) | 35963 (42) | 2936 ms, 2.53% (9.2 ms) | 41 (1092 ms) | 41 (834 ms) | 4 ms | 423, 631, 0, 504 ms | 0.91% |
+| n2 | 324 (0) | 35963 (42) | 2726 ms, 2.35% (9.0 ms) | 41 (1163 ms) | 41 (857 ms) | 4 ms | 504, 570, 0, 338 ms | 0.93% |
+| n3 | 324 (0) | 35963 (42) | 2812 ms, 2.42% (9.1 ms) | 46 (1252 ms) | 46 (917 ms) | 5 ms | 480, 604, 0, 384 ms | 0.93% |
+
+What a program could see:
+- No full-disk PUT waited on `rj.mu` (`reclaim_undeleted` 0 ms; the disk was not full).
+- Deleters and acceptance waited for the lock for under 1% of the delete phase.
+- Free space trailed the last `unlink()` by 1.5 s.
+
+Segment churn, the open (4 syncs) plus the retirement (3 syncs) of segments of about 800 records, cost about 1.9
+to 2.2 s per member: about as much `rj.mu` time as the 2.7 to 2.9 s of append syncs. It was reported, not changed, as
+ruled. The same run's K count adds 196 retiring calls, all with K = 1. Over both runs, K > 1 in 0 of 385.
+
+Limits for pieces 2 and 3:
+- One host (xorinox, one XFS file system on NVMe), and one load shape: 30000 files of 4 KiB created and then
+  deleted through one FUSE mount, with three loopback members.
+- Acceptance counted 6430 items per member before the delete started. They are outside the window and are not in
+  the table.
+- A host with slower syncs, a busier journal, a full disk (PUTs waiting in `reclaim_undeleted`) or more group leaders
+  (overlapping acceptance) is not measured.
+
+Raw output: `acc-run-30000.txt` and `acc-build.log` in the raw-log directory below.
+
 ## Raw logs
 
 Outside Git, on xorinox: `$HOME/efs-artifacts/commitroots-20261204/` (build and test logs of both trees,
 `measure-run1.txt`, `measure-run2-64k.txt`, `measure.txt` (4 MiB), `mutants.txt` and the control logs, sanitizer runs; the review round's `r1b-results.txt`, `r1b-mut-<source>.log`,
-`r1b-plain.log`, `r1b-eight-*.log`, `r1b-san-*.log`), `SHA256SUMS` (111 files) sha256
-`0b621e3bdd20d6cf04c6255f6c2ddafd63c92d72716e9f78d37fd7061db98d32`.
+`r1b-plain.log`, `r1b-eight-*.log`, `r1b-san-*.log`; the piece 2 K count `k-*.txt`, `k-build.log`; the piece 3 count `acc-run-30000.txt`, `acc-build.log`),
+`SHA256SUMS` (117 files) sha256 `9f1d6382bd47c7671571daf75c24ba27f551ab327e5bfe65f74a57ff86745ede`.
 
 ## Scripts
 

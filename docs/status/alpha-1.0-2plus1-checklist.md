@@ -365,8 +365,9 @@ Historical October 22 legend (retained):
 | K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | OPEN | no | [K239](k/K239.md) |
 | K240 | A REPORT sent without a publication id kills the member that serves it, and the client's retry kills the next: one request takes down every member | server, input a client controls: the metadata REPORT in its wire form without a publication id (crash of every member; nothing stored is damaged) | VERIFY | yes | [K240](k/K240.md) |
 | K241 | fsync() waits for the sum of a storage node's root syncs, not for the slowest one | server, speed: `fsync()` and `fdatasync()` latency on a storage node with more than one storage root (no stored data at risk) | VERIFY | no | [K241](k/K241.md) |
+| K242 | unlink() that runs as a transaction waits for each of its 4 to 5 PREPARE entries in turn | server, speed: `unlink()` latency when the removal runs as a transaction, for example a file with a second link (no stored data at risk) | VERIFY | no | [K242](k/K242.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 117 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (241 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 118 VERIFY / 6 CLOSED / 6 DECIDED / 12 OPEN (242 rows).
 <!-- K-REGISTER:END -->
 
 
