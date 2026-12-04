@@ -505,13 +505,13 @@ MUTANTS = {
     'window: a scope keeps the old bound': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', 'efs_wait_now_ms() + max_ms', WIN),
     'window: no bound without a scope': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', '0 * max_ms', WIN),
     'window: the reader gets a scope of its own': (
-        PW, '    return put_win_wait(ino, 8000u);\n',
+        PW, '    return put_win_wait_range(ino, ci0, ci_last, 8000u);\n',
         '    struct efs_wait_scope scope;\n    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());\n'
-        '    int rc = put_win_wait(ino, 8000u);\n    efs_wait_scope_leave(&scope);\n    return rc;\n', WIN),
+        '    int rc = put_win_wait_range(ino, ci0, ci_last, 8000u);\n    efs_wait_scope_leave(&scope);\n    return rc;\n', WIN),
     'window: the reader waits longer than 8 s': (
-        PW, 'return put_win_wait(ino, 8000u);', 'return put_win_wait(ino, 80000u);', WIN),
-    'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino);', 'int window_rc = EFS_OK;', CALLERS),
-    'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
+        PW, 'return put_win_wait_range(ino, ci0, ci_last, 8000u);', 'return put_win_wait_range(ino, ci0, ci_last, 80000u);', WIN),
+    'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino, ci);', 'int window_rc = EFS_OK;', CALLERS),
+    'window: a direct flush opens none': (PUT, 'if (put_win_open(ino, ci) != EFS_OK) {', 'if (0) {', CALLERS),
     'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
     'batch: the sender is not watched': (
         OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', '(void)0;', TICKET),
@@ -820,7 +820,7 @@ MUTANTS.update({
     'K201: kick: a failed round asks nobody': (
         'src/client/write.c', '        report_snapshot_lock(only_ino);\n        dirty_snap_remark_locked(&ds);\n        report_release(pub, only_ino, &ds);', '        report_snapshot_lock(only_ino);\n        dirty_snap_remark_locked(&ds);\n        pub_release(pub);', SLOTS),
     'K201: kick: a completed upload asks nobody': (
-        'src/client/write.c', '    put_win_close(job->ino);\n    report_idle_ask(job->ino);', '    put_win_close(job->ino);', CALLERS),
+        'src/client/write.c', '    put_win_close(job->ino, job->ci);\n    report_idle_ask(job->ino);', '    put_win_close(job->ino, job->ci);', CALLERS),
     'K201: kick: a failed steal asks nobody': (
         'src/client/write.c', '            report_idle_ask(ino);\n            return fetch_rc;', '            return fetch_rc;', CALLERS),
     'K201: kick: a reclaim upload asks nobody': (

@@ -24,7 +24,7 @@ void efs_client_map_opened(efs_ino_t n){(void)n;opened++;}
 int efs_client_stat_refresh(efs_ino_t n,struct efs_inode *r){(void)n;(void)r;refreshed++;return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;pulls++;return EFS_OK;}
 static uint64_t map_epoch;static int fresh;int efs_client_map_fresh(efs_ino_t n,uint32_t a,uint32_t b){(void)n;assert(a<b);return fresh;}
-int efs_dcache_put_win_wait(efs_ino_t n){(void)n;return window_rc;}
+int efs_dcache_put_win_wait(efs_ino_t n,uint32_t cs,uint64_t o,uint64_t len){(void)n;assert(cs==131072&&len>0&&o%cs==0);return window_rc;}
 int efs_dcache_has(efs_ino_t n,uint32_t ci){(void)n;(void)ci;return 0;}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t n,uint32_t ci,struct efs_chunk_entry*r){(void)e;(void)n;(void)ci;memset(r,0,sizeof(*r));if(map_epoch){r->read_view.count=1;r->read_view.fence_epoch=map_epoch;}return 0;}
 void *efs_rdcache_pin(efs_ino_t n,uint32_t ci,uint32_t len,const uint8_t **p){(void)n;(void)ci;(void)len;pins++;*p=data;return data;}

@@ -101,12 +101,12 @@ Functions: `src/client/write.c`: `put_recv_reply` `dcache_put_now_budgeted` `flu
 ## 7. The link to the PUT window
 
 - The window of a chunk opens in `dcache_steal_dirty_budgeted` (or `dcache_flush_slot_inner_budgeted`) and closes in `flush_pipe_drain` (or after the in-line PUT). So it is open for: later steals of the same pass, each with a possible merge-base fetch; the batch `put_pool_run`; the drain up to this job.
-- A waiter (`put_win_wait` from `efs_dcache_flush_ino`, `efs_dcache_put_win_wait` from the read path) waits for all of that, not for one PUT. It is woken by every `put_win_close`; there is no timed re-check.
+- A window names its chunk. A waiter (`put_win_wait` from `efs_dcache_flush_ino`: every chunk of the inode; `efs_dcache_put_win_wait` from the read path: only the chunks its bytes touch) waits for all of that, not for one PUT. It is woken by every `put_win_close`; there is no timed re-check.
 - In a wait scope (K171) the waiter gives up `EFS_WAIT_B_MS` (30 s) after the later of its start, the close of a window that was open when it started and the progress of such a window's opener (its PUT acknowledgements among them), or at `D` or the scope's end. A window opened later keeps it waiting and renews nothing; a window opened by a thread without a scope renews it only by closing.
 - Without a scope (the unmount path, flush threads that no operation waits for) the bound is the smaller of 8 s and `D`. The owner's work is bounded by its own `D`: up to 30 s for a batch with no caller deadline, after up to 31 more steals. So there the window can outlast the waiter (not measured), and the waiter gets `EFS_ERR_BUSY` (the flusher logs `dcache-flush-fail stage=put-window`).
 - A reader has no scope of its own: `efs_dcache_put_win_wait` enters one that ends at its thread's deadline, so it follows the writers' progress.
 - Only a close or a record's progress wakes a waiter before its bound.
-- An opener that cannot allocate its window leaves the slot dirty and fails with `EFS_ERR_NOMEM`. A close matches the window its own wait record opened, so it is made on the thread and in the scope of the open.
+- An opener that cannot allocate its window leaves the slot dirty and fails with `EFS_ERR_NOMEM`. A close matches the window of its chunk that its own wait record opened, so it is made on the thread and in the scope of the open.
 
 Functions: `src/client/put_window.c`: `put_win_open` `put_win_close` `put_win_wait` `efs_dcache_put_win_wait`; `src/client/write.c`: `dcache_steal_dirty_budgeted` `dcache_flush_slot_inner_budgeted` `flush_pipe_drain` `flush_pipe_add` `efs_dcache_flush_ino`
 

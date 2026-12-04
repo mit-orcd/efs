@@ -11,10 +11,12 @@
  * time (ecopy write→futimens→close, 2 of 5760 files, Sep 30 burst).
  * Every window is counted per inode; efs_dcache_flush_ino waits for the
  * inode's windows to close before it returns. Bounded wait: a PUT that
- * hangs is the RPC deadline's problem, not this one. */
+ * hangs is the RPC deadline's problem, not this one. A window names its chunk;
+ * a reader waits only for windows of the chunks it reads. */
 struct put_win {
     struct put_win *next;
     efs_ino_t ino;
+    uint32_t ci;            /* the chunk its PUT carries */
     uint64_t order;         /* of its opening */
     struct efs_watch watch; /* of the opener's record; unset without a scope */
 };
@@ -24,12 +26,13 @@ static uint32_t put_win_total; /* open windows, all inodes: read fast path */
 static pthread_mutex_t put_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct efs_cv put_win_cv = EFS_CV_INIT;
 
-int put_win_open(efs_ino_t ino)
+int put_win_open(efs_ino_t ino, uint32_t ci)
 {
     struct put_win *w = calloc(1, sizeof(*w));
     if (!w)
         return EFS_ERR_NOMEM;
     w->ino = ino;
+    w->ci = ci;
     pthread_mutex_lock(&put_win_mu);
     w->order = ++put_win_order;
     if (efs_wait_record())
@@ -41,14 +44,14 @@ int put_win_open(efs_ino_t ino)
     return EFS_OK;
 }
 
-void put_win_close(efs_ino_t ino)
+void put_win_close(efs_ino_t ino, uint32_t ci)
 {
     const struct efs_progress *rec = efs_wait_record();
 
     pthread_mutex_lock(&put_win_mu);
     for (struct put_win **at = &put_wins; *at; at = &(*at)->next) {
         struct put_win *w = *at;
-        if (w->ino != ino || w->watch.rec != rec)
+        if (w->ino != ino || w->ci != ci || w->watch.rec != rec)
             continue;
         *at = w->next;
         if (!w->next)
@@ -73,16 +76,18 @@ int put_win_busy(efs_ino_t ino)
     return w != NULL;
 }
 
-/* Caller holds put_win_mu. Is a window of ino open? Of those opened no later
- * than entry: *left counts them, set gets their records. */
-static int put_win_look_locked(efs_ino_t ino, uint64_t entry,
-                               struct efs_progress *set, unsigned *left)
+/* Caller holds put_win_mu. Is a window of ino open for a chunk in [ci0, ci_last]?
+ * Of those opened no later than entry: *left counts them, set gets their
+ * records. Others neither count nor renew the wait. */
+static int put_win_look_locked(efs_ino_t ino, uint32_t ci0, uint32_t ci_last,
+                               uint64_t entry, struct efs_progress *set,
+                               unsigned *left)
 {
     int open = 0;
 
     *left = 0;
     for (struct put_win *w = put_wins; w; w = w->next) {
-        if (w->ino != ino)
+        if (w->ino != ino || w->ci < ci0 || w->ci > ci_last)
             continue;
         open = 1;
         if (w->order > entry)
@@ -97,7 +102,8 @@ static int put_win_look_locked(efs_ino_t ino, uint64_t entry,
 /* 0 = no window was open, 1 = waited and they closed, EFS_ERR_BUSY =
  * still open at the bound. In a wait scope the bound is the lack of progress
  * (K171) and max_ms is not used. */
-int put_win_wait(efs_ino_t ino, unsigned max_ms)
+static int put_win_wait_range(efs_ino_t ino, uint32_t ci0, uint32_t ci_last,
+                              unsigned max_ms)
 {
     const uint64_t end = efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms;
     struct efs_wait wait;
@@ -112,7 +118,7 @@ int put_win_wait(efs_ino_t ino, unsigned max_ms)
     efs_wait_begin(&wait);
     for (;;) {
         efs_progress_set(&holders, &put_win_cv);
-        if (!put_win_look_locked(ino, entry, &holders, &left))
+        if (!put_win_look_locked(ino, ci0, ci_last, entry, &holders, &left))
             break;
         rc = 1;
         if (left < before) /* one of them closed */
@@ -134,18 +140,32 @@ int put_win_wait(efs_ino_t ino, unsigned max_ms)
     return rc;
 }
 
+int put_win_wait(efs_ino_t ino, unsigned max_ms)
+{
+    return put_win_wait_range(ino, 0, UINT32_MAX, max_ms);
+}
+
 /* Read side of the window. A full-image PUT steals the dcache body
  * (snap-steal-full) and the local chunk map names the object only after
  * the PUT lands, so until then the chunk is in no place a reader looks:
  * dcache_copy misses, the map has no row, and the read is a "hole" of
  * zeros (posix writev_readv_chunk_straddle, Oct 1 07:30Z: W30 PUTs the
  * completed chunk 0 during the writev; the readv raced it). A reader
- * waits for the inode's windows first, at most 8 s and no later than the
- * thread's deadline: D64's wait on progress is for write and close, not
- * read. Lock-free when none is open. */
-int efs_dcache_put_win_wait(efs_ino_t ino)
+ * waits first for the inode's windows of the chunks it reads, at most 8 s
+ * and no later than the thread's deadline: D64's wait on progress is for
+ * write and close, not read. Lock-free when none is open. Without a chunk
+ * size or a length it waits for every chunk. */
+int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
+                            uint64_t size)
 {
+    uint32_t ci0 = 0, ci_last = UINT32_MAX;
+
     if (!__atomic_load_n(&put_win_total, __ATOMIC_ACQUIRE))
         return 0;
-    return put_win_wait(ino, 8000u);
+    if (cs && size && offset <= UINT64_MAX - (size - 1)) {
+        uint64_t first = offset / cs, last = (offset + size - 1) / cs;
+        ci0 = first < UINT32_MAX ? (uint32_t)first : UINT32_MAX;
+        ci_last = last < UINT32_MAX ? (uint32_t)last : UINT32_MAX;
+    }
+    return put_win_wait_range(ino, ci0, ci_last, 8000u);
 }
