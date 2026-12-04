@@ -10,7 +10,8 @@ no EFS_* variable but EFS_TRANSPORT=tcp (default cache). Chunk 128 KiB. One shap
   1  writer thread: pwrite() 1 MiB runs over chunks 1..64 of a published file, nonstop, no fsync;
      main thread: CALLS times open(O_RDONLY), pread 4 KiB at 0, close(); each close() timed.
   2  as 1, but the main thread: open(O_WRONLY), fsync(), close(); both calls timed.
-  3  writer: write() 1 MiB appends to a new file, nonstop (at most CAP_MIB, then it stops);
+  3  writer: write() 1 MiB runs at the end of a new file through one descriptor (the streaming case,
+     no O_APPEND), nonstop (at most CAP_MIB, then it stops);
      main thread: as 1 on that file.
   4  control: the writer of 1 runs RUN_S seconds, stops, and its own close() is timed (must be 0).
 The writer starts WARM_S before the first call. Every call of the main thread runs under a
@@ -116,7 +117,7 @@ class Writer:
         self.runs = {}
         self.n = 0
         self.err = None
-        self.fd = os.open(path, os.O_WRONLY | (os.O_APPEND if extend else 0))
+        self.fd = os.open(path, os.O_WRONLY)  # shape 3 streams with write() at the file position, not O_APPEND
         self.t = threading.Thread(target=self.run, daemon=True)
 
     def run(self):
