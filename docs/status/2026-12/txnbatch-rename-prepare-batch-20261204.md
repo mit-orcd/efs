@@ -104,6 +104,62 @@ with a p90 near 21 ms; rounds 1, 3 and 4 have medians of 7.6 to 8.1 ms. Devel's 
 15.2 ms, p90 at most 18.1 ms), and cases B, D and E on the fix are steady. Even the slow rounds stay under devel's
 median. Case A is the only one whose PREPAREs are almost all on one shard (the directory's), in one flush.
 
+**Case A with the batch-observation counters (piece 2b, intel1, fix `b4d1f429d` build plus the piece 2b test and
+driver; no `src/` change).** The candidate cause was `efs_raft_disk_sync_release` skipping the fsync while another
+caller's hold is open, so the batch waits for that caller's release. The counters are readable without a `src/`
+change: `EFS_BATCH_OBS=1` makes each member print a cumulative `batch-obs {...}` line about every 5 s.
+`scripts/evidence/txnbatch/rename_hold_obs.py` renames one file back and forth in one directory for 60 s (about 5,500
+calls) and, per window between two dumps, prints the renames' median and p90 next to the counter deltas. Three runs,
+load average 1.3 to 4.0, about 4 minutes of host time.
+
+| run | first window | last window | windows over 10 ms |
+|---|---|---|---|
+| 1 | 8.0 ms (p90 9.9) | 14.7 ms (p90 20.4) | 5 of 8 |
+| 2 | 8.0 ms (p90 9.9) | 14.5 ms (p90 19.9) | 9 of 11 |
+| 3 | 7.9 ms (p90 9.8) | 14.5 ms (p90 19.9) | 6 of 9 |
+
+In every window, fast or slow:
+- `hold_skip` 0, and `hold_open` = `hold_close`;
+- `hold_us`: mean 28 to 32 us, max 0.4 to 1.7 ms;
+- `hold_depth`: mean 1.6, max 2 or 3;
+- about 4.0 fsyncs per rename (`sync` / renames), `sync_us` mean 1.1 to 1.3 ms;
+- `sync_wait_us` in 8 to 43 waits per window (of 1,300 to 4,000 fsyncs).
+
+**What it shows:** the hold candidate does not explain the slow rounds. Holds last about 30 us, no fsync is skipped
+for a hold, and fsyncs per rename and their time do not change between fast and slow windows. Case A is not two
+modes in these runs: its median climbs steadily with the renames done, from 8 to 14.5 ms within a minute, the same
+way in each run. Node 1's `kv-obs` lines show the memtable growing from 0 to about 3.3 MB over each run with no flush
+(`l0=0`). That matches the climb in time; it is a correlation, not a cause. The earlier timing rounds ran case A
+after other cases on a fresh cluster, so where a round starts on this curve may set its median. Not investigated
+further (bounded by the coordinator to 20 minutes). Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2b/`
+(`SHA256SUMS-p2b`, 44 files, sha256 `169ea23af21f6890ba3391fc60a3999d65b5d921433b441464b4bcd55451b04d`; the first
+three runs, `obs-noparse-*`, found no dump because the parser missed the log's timestamp prefix).
+
+**Case A drift, devel against the fix (coordinator's question, intel1).** The same driver, 60 s each, run once on
+a devel `f6dff3c19` tree (built for this run) and then on the fix tree. Load average 1.6 at the start, 4.2 at the end.
+Per window: the renames' median and p90 (ms), the renames done by the window's end, and node 1's memtable size from
+its last `kv-obs` line.
+
+| window | devel median / p90 | devel done | devel memtable | fix median / p90 | fix done | fix memtable |
+|---|---|---|---|---|---|---|
+| 1 | 15.1 / 17.4 | 481 | 0.30 MB | 8.0 / 10.0 | 259 | 0.16 MB |
+| 2 | 15.9 / 18.1 | 1,103 | 0.67 MB | 8.3 / 10.3 | 1,440 | 0.53 MB |
+| 3 | 16.7 / 18.8 | 1,404 | 0.85 MB | 9.8 / 12.2 | 2,447 | 1.48 MB |
+| 4 | 17.0 / 19.3 | 1,696 | 1.03 MB | 11.0 / 13.8 | 2,902 | 1.75 MB |
+| 5 | 17.4 / 19.7 | 1,983 | 1.20 MB | 11.6 / 15.0 | 3,748 | 2.26 MB |
+| 6 | 18.2 / 21.1 | 2,531 | 1.37 MB | 13.3 / 17.2 | 4,486 | 2.70 MB |
+| 7 | 18.6 / 22.1 | 2,797 | 1.69 MB | 14.0 / 18.3 | 4,841 | 2.91 MB |
+| 8 | 19.3 / 22.8 | 3,056 | 1.84 MB | 14.2 / 19.4 | 5,177 | 3.11 MB |
+| 9 | 19.2 / 22.6 | 3,314 | 2.00 MB | 15.3 / 19.6 | 5,500 | 3.31 MB |
+| 10 | 20.1 / 23.8 | 3,802 | 2.29 MB | | | |
+
+**Answer: devel drifts the same way.** Its median rises from 15.1 to 20.1 ms over 3,800 renames. That is about 2.5 ms
+per MB of memtable; the fix's 8.0 to 15.3 ms over 5,500 renames is about 2.3 ms per MB. The drift belongs to devel (a
+growing memtable while one name is renamed back and forth), not to this piece; the fix stays about 5 to 7 ms under
+devel all along. The cause inside the KV is not investigated. Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2c/`
+(`SHA256SUMS-p2c`, 9 files, sha256 `73a9b29a87bff3c6c70b48e6a03b69cf25e2d3648377de228f2b0ddcf0cec487`). The devel
+tree and the run trees were removed afterwards.
+
 **Refusal race** (same driver, rounds 4 and 5, both trees): 40 names. A mount on node 1 and a mount on node 2 rename
 the same file at once to two different names in the other directory.
 - Every time, one call returned 0 and the other ENOENT; the winner's name held the inode and the loser's name did not
@@ -127,7 +183,7 @@ Fix `77ea92341` and head `3f8165060` differ only in the test-table rows.
 
 ### Count harness
 
-`tests/test_txn_prepare_batch_rename.py` (in `make test`, provisional budget row 3 s; 1.88 / 1.85 / 1.85 s for three
+`tests/test_txn_prepare_batch_rename.py` (in `make test`, budget row 5 s from wave 262; piece 2c: slowest copy 1.03 s, see below; first version 1.88 / 1.85 / 1.85 s for three
 rounds of eight copies on intel1) cuts `server_raft_host_rename_at` from the source with its PREPARE helpers, the
 helper and the command cohort. It compiles them against stubs that count, per call:
 - serial proposal waits;
@@ -156,7 +212,24 @@ What the harness checks in every case:
   pin stubs assert that nothing was proposed before pin A. The lease-check stub asserts that pins A and B came first.
   The first proposal asserts that the lease check ran.
 - **Refusal:** a BUSY verdict and a failed proposal in a cohort flush each reach `host_drop_parts` with all parts, and
-  never DECIDE.
+  never DECIDE. In G (two rounds) a second run refuses only the first round's wait (piece 2b, reviewer N1): the
+  helper returns BUSY after one wait, every part is dropped, and DECIDE is not reached.
+- **Content** (piece 2b, reviewer N2): the pack stubs write the PREPARE's kind, op and the key's first two bytes (key
+  class and shard) into the command; the propose stubs record `group:kind:op:key class:key shard` per PREPARE in
+  proposal order. Each case's list must equal the table `EXPECTED` in the test, and the PREPARE count is exact
+  (A 6, B 8, D 9, E 13, F 15, G 54).
+  - How the table was made: once, by this harness on devel `f6dff3c19`'s serial source, before the helper existed
+    (`git show f6dff3c19:src/server/raft_host.c > f.c`, then the harness with `EFS_RAFT_HOST_SOURCE=f.c` and
+    `TRACE_ONLY=1`, which runs only the success paths and prints a `TRACE` line per case). The fix's lists are
+    identical to devel's in every case: the batch changes when the PREPAREs are waited for, not which are proposed or
+    in what order.
+  - Piece 2c (second review): a GUARD or an EXCL also records its expected version (low 16 bits, `:v<n>`). The
+    version stubs answer a value derived from the key, so another key's version shows. New case H: a file renamed
+    across two HASHED directories, so both lane stamps run (`stamp_src`, `stamp_dst`); the lane-shard stub depends
+    on the directory's inode (10 PREPAREs). `EXPECTED` was regenerated the same way on `f6dff3c19`'s serial source
+    (devel `c6440f028`, with the helper, gives the same lists).
+  - The comparison is strict about order across groups too, although only the order within one group matters for
+    correctness.
 - **K121:** the attempt after a refused one reads both groups again.
 
 Mutants killed:
@@ -168,6 +241,30 @@ Mutants killed:
 6. `host_still_local` before the helper;
 7. the drop limited to the first part;
 8. no drop on refusal.
+
+Added in piece 2b (`b95050fbb`):
+
+9. `room-ignores-wait`: `rc = EFS_OK;` after the wait in `host_rename_room`; killed by G with only the first round
+   refused;
+10. `two-dseq-bump-dropped`: the destination directory's dseq bump removed (count);
+11. `opid-dropped`: the op-id PREPARE on the destination shard removed (count);
+12. `dseq-key-for-ddseq`: `k_dseq` passed where `k_ddseq` belongs (killed by the content list: the key's shard is the
+    old parent's);
+13. `guard-as-excl`: the ancestor GUARD proposed as EXCL (killed by the content list).
+
+Added in piece 2c:
+
+14. `ndseq-guard-ever`: the victim directory's dseq GUARD with `c->ever` where `c->gver2` belongs (content list,
+    case F). In POSIX terms: `rename()` over a directory that has just become non-empty must fail with ENOTEMPTY or
+    EEXIST and never return 0; a GUARD on the wrong version would not see the new entry.
+15. `dst-stamp-uses-prow`: always `c->prow` in place of `c->same ? c->prow : c->dprow` (content list, case H): the
+    old directory's lane row would get the new directory's mtime/ctime stamp.
+
+**Run time (piece 2c).** The test now builds one program for all 16 variants (the source and 15 mutants): each
+variant's `host_rename_room`, `host_rename_txn_prepare` and handler are renamed by macro, and `main` forks one child per
+variant. A failed assert ends a child through a SIGABRT handler with exit status 134 and no core dump; dumping a core
+had cost about 60 ms per mutant on intel1. On intel1, eight copies at once, three rounds: slowest copy 1.03, 0.99 and
+1.02 s (2b: 3.1 to 3.3 s). Solo on the Mac: 0.47 s. One gate command, as before; the 5 s row is unchanged.
 
 ### Harnesses that cut rename
 
@@ -233,11 +330,18 @@ Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2/` (SHA256SUMS ov
   reach the SPLITTING and old-key paths on real members.
 - Not timed: leaders on different members, a forwarding handler, HASHED directories, and a target with a lease.
   Timing is on intel1 only.
-- The new test and driver ran on Python 3.12 (intel1) and the Mac, not on 3.9. They use no f-strings or `match`.
+- The new test and drivers ran on Python 3.12 (intel1) and the Mac, not on 3.9 (intel1 has no 3.9). They use no
+  f-strings, `match` or 3.10+ syntax.
+- Piece 2c on intel1: rc 0, 15 mutants killed (11 by exit status 134, 4 by the content list); raw output
+  `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2c-test/` (`SHA256SUMS-p2c-test`, 28 files, sha256
+  `87ef930628429fb2f9b20e0ab39f4a6f4496152cb7522b78c307536bdf7354e1`).
+- Piece 2b, the count test on intel1: rc 0; eight copies at once, three rounds, 3.12 to 3.28 s each (the 5 s row of
+  wave 262 is unchanged).
 
 ## Reproduce
 
 ```bash
 python3 tests/test_txn_prepare_batch_rename.py
 python3 scripts/evidence/txnbatch/rename_batch.py <built tree>   # make all efsd test-bins in that tree; N=50
+SECS=60 python3 scripts/evidence/txnbatch/rename_hold_obs.py <built tree>   # case A with EFS_BATCH_OBS=1 (piece 2b)
 ```
