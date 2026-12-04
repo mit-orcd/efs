@@ -169,6 +169,7 @@ static int dcache_dirty_cis_of(efs_ino_t ino, uint32_t **out)
         if (g_ent[ci].ino == ino && g_ent[ci].dirty)
             cis[n++] = ci;
     pthread_mutex_unlock(&mu);
+    if (!n) { free(cis); cis = NULL; } /* as write.c: no list when nothing is dirty (the pass frees none then) */
     *out = cis;
     return (int)n;
 }
