@@ -68,7 +68,7 @@ State: the list of open windows (inode, chunk, opening order, watch of the opene
 
 Entry points: `put_win_open` `put_win_close` `put_win_busy` `put_win_wait` `efs_dcache_put_win_wait` (header `put_window.h`).
 
-Functions: `put_win_open` `put_win_close` `put_win_busy` `put_win_look_locked` `put_win_wait` `efs_dcache_put_win_wait`
+Functions: `put_win_open` `put_win_close` `put_win_busy` `put_win_look_locked` `put_win_wait_range` `put_win_wait` `efs_dcache_put_win_wait`
 
 Logs: none.
 
