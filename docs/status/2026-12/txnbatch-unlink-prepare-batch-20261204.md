@@ -70,19 +70,20 @@ returned 0, no refused unlink transaction was logged, and the directory was empt
 
 | function | devel `6166005c2` | cohort in `host_unlink_txn` (`fb3e18fcb`) | helper (`2fa19cff1`) | row |
 |---|---|---|---|---|
-| `host_unlink_txn` | 7,736 | 28,488 | 7,736 | 24,576, unchanged |
-| `host_unlink_txn_prepare` (new) | | | 21,200 | 22,528 new, provisional, gcc 15 on amd |
-| `host_prep_async` | 9,312 (as `.constprop`) | | 9,312 (plain name, no longer cloned) | 10,240 new under the plain name, the `.constprop` row's limit |
+| `host_unlink_txn` | 7,736 | 28,488 | 7,736 | 8,192 (gcc 11 on node9900: 6,872; was 24,576) |
+| `host_unlink_txn_prepare` (new) | | | 21,200 | 22,528 (gcc 11 on node9900: 21,152) |
+| `host_prep_async` | 9,312 (as `.constprop`) | | 9,312 (plain name, no longer cloned) | 10,240 under the plain name (gcc 11 on node9900: 9,232) |
 | `server_raft_host_mkdir` | 25,160 | | 25,160 | unchanged |
 | `server_raft_host_rmdir` | 81,088 | | 81,104 | unchanged |
 | `host_prep_value` | 8,368 | | 8,368 | unchanged |
 
 `test_txn_stack_frames.py` on amd still fails at `src/meta/txn.c` `res_cb` (12,976, gcc 15 only, devel's own failure, K182
-class); every `raft_host.c` row passes. No gcc 11 on amd: the gcc 11 frames were not measured.
+class); every `raft_host.c` row passes. The rows are the coordinator's gcc 11 measurements on node9900 (wave 261), no
+longer provisional; on intel1's gcc 14 the table passes too.
 
 ## Tests
 
-`tests/test_txn_prepare_batch.py` (in `make test`, provisional budget row 21 s: 16.7 s for each of three rounds of eight copies at `2fa19cff1`): `host_unlink_txn` cut from the source
+`tests/test_txn_prepare_batch.py` (in `make test`, budget row 5 s, the fast-suite ceiling: on node9900 under gcc 11 the slowest of eight copies at once took 0.99 s in three rounds; amd under gcc 15 and load took 16.7 s): `host_unlink_txn` cut from the source
 with its PREPARE helpers and the command cohort, against stubs that count, per call, the serial proposal waits, the
 batch waits and the quorum reads per group. Cases: LOCAL parent with parent and inode in one group and the dentry in the
 other; the same without an op-id; a last link whose reap marker's anchor is the parent's shard (the marker after the
@@ -141,7 +142,6 @@ raw output under `intel1:~/efs-artifacts/txnbatch-20261204/intel1/` (SHA256SUMS 
 
 ## Not verified
 
-- The gcc 11 frames (no gcc 11 on amd); the new rows are gcc 15 and provisional.
 - `host_ug_pin` on a one-link file is not reached by the harness (its stub aborts); its position after the wait is
   covered by the K121 mounted tests only.
 - K205 resend of a forwarded batched PREPARE: the cohort path is mkdir's (`host_command_cohort_add`, `host_propose_mode`);

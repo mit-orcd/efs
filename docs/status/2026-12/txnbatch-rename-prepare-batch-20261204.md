@@ -14,9 +14,15 @@ not an alpha gate.
 The ancestor walk's reads (`host_pver_guard_chain`) are unchanged by the coordinator's ruling, and stay for a later
 piece.
 
-**Tested source:** branch `claude/txn-prepare-batch-680920`, code at `3f8165060`, on devel `59e85ef68` (piece 1 merged
-into the branch). **Baseline:** devel `59e85ef68`. Devel's head `3e1983493` changes no line of `raft_host.c`, the tests
-or the Makefile, so the intel1 baseline recorded for piece 1 at `59e85ef68` stands for it.
+**Tested source:** branch `claude/txn-prepare-batch-680920`, on devel `59e85ef68` (piece 1 merged into the branch).
+- The full gate ran at `77ea92341`.
+- At `b4d1f429d` the build, the rename count test, `test_txn_stack_frames`, `test_make_test_recipe`, the three edited
+  K harnesses, timing rounds 4 and 5 and the race were rerun. `src/` is identical to `77ea92341`.
+- devel `f6dff3c19` (wave 261, piece 1 landed) is merged at the head. It changes no line under `src/`: only the
+  piece 1 frame and budget rows, devel's side kept. `test_txn_stack_frames` passes with the merged table on intel1.
+
+**Baseline:** devel `59e85ef68`. Devel's `3e1983493` and `f6dff3c19` change no line of `raft_host.c`; the intel1
+baseline recorded for piece 1 at `59e85ef68` stands.
 
 **Host:** intel1 (8 cores, gcc 14.3.1, Python 3.12, TCP, buffered I/O, nothing else running). amd has been unreachable
 since about 03:15 on Dec 4.
@@ -81,7 +87,32 @@ children spread over both groups.
 | E: directory into a directory three levels down | 31,847; 31,719; 31,621 | 16,633; 17,351; 16,952 |
 | `mkdir(2)` on the same cluster | 2,448; 2,487; 2,406 | 2,455; 2,415; 2,379 |
 
-Load average at the start of the runs was 0.4 to 2.0.
+Rounds 4 and 5, fix at `b4d1f429d` (same `src/`):
+
+| `rename(2)` median, us | devel, rounds 4 / 5 | fix, rounds 4 / 5 |
+|---|---|---|
+| A | 14,417; 14,972 | 8,090; 12,811 (p10 7,090, p90 20,611) |
+| B | 19,308; 19,679 | 10,139; 10,261 |
+| D | 23,564; 23,619 | 14,008; 13,798 |
+| E | 30,965; 32,014 | 16,927; 16,620 |
+| `mkdir(2)` | 2,487; 2,461 | 2,473; 2,435 |
+
+Load average at the start of the runs was 0.4 to 3.6.
+
+**Finding, cause not identified:** case A on the fix is bimodal. Rounds 2 and 5 have medians of 12.6 and 12.8 ms
+with a p90 near 21 ms; rounds 1, 3 and 4 have medians of 7.6 to 8.1 ms. Devel's case A never does this (14.4 to
+15.2 ms, p90 at most 18.1 ms), and cases B, D and E on the fix are steady. Even the slow rounds stay under devel's
+median. Case A is the only one whose PREPAREs are almost all on one shard (the directory's), in one flush.
+
+**Refusal race** (same driver, rounds 4 and 5, both trees): 40 names. A mount on node 1 and a mount on node 2 rename
+the same file at once to two different names in the other directory.
+- Every time, one call returned 0 and the other ENOENT; the winner's name held the inode and the loser's name did not
+  exist.
+- Afterwards every name was used again, and every call returned 0: the winner renamed back, the loser's name created
+  and unlinked, the source unlinked.
+- No name was left, so no PREPARE of a losing transaction stayed in the way.
+
+The handler logs no line for a refused rename, so refusals were not counted.
 
 Each run checks the result, and every run passed:
 - the old name is gone;
@@ -114,7 +145,11 @@ Cases. The old parent is in group 0; the new parent, the inode and the victim ar
 | B: across LOCAL directories, file | 8 serial, reads g2 2 | 0, 1, 1 and 1 |
 | D: B over a one-link file (pin A, pin B, reap marker); also oversize and follower-group variants | 9 serial + 2 pin waits, reads g2 2 | 0, 1, + 2 pin waits, 1 and 1 |
 | E: directory across directories, three hops deep (4 ancestor guards) | 13 serial, reads g2 2, ancestor walk 4 | 0, 1, 1 and 1, ancestor walk 4 |
+| F: E over an empty LOCAL directory (victim row EXCL DEL, victim dseq GUARD) | (added after the red commit) | 15 PREPAREs: 0, 1, 1 and 1 |
 | G: E over an empty HASHED directory with 40 used lanes (54 PREPAREs) | 54 serial, reads g2 3 | 0, 2 (rounds of 32), 1 and 1 |
+
+D also runs with the victim on shard 2. Its reap marker's anchor then aliases the victim's shard, so the marker is
+proposed after the loop.
 
 What the harness checks in every case:
 - **Order:** the stubs of `host_still_local` and DECIDE assert that every proposed PREPARE was covered by a wait. The
@@ -122,6 +157,7 @@ What the harness checks in every case:
   The first proposal asserts that the lease check ran.
 - **Refusal:** a BUSY verdict and a failed proposal in a cohort flush each reach `host_drop_parts` with all parts, and
   never DECIDE.
+- **K121:** the attempt after a refused one reads both groups again.
 
 Mutants killed:
 1. the destination PUT proposed alone (`NULL` reference);
@@ -130,7 +166,8 @@ Mutants killed:
 4. the victim pin after the batch;
 5. the lease check before the pin;
 6. `host_still_local` before the helper;
-7. no drop on refusal.
+7. the drop limited to the first part;
+8. no drop on refusal.
 
 ### Harnesses that cut rename
 
@@ -145,7 +182,7 @@ These source-text harnesses were updated for the helper (the checks are unchange
 ### On intel1 at `77ea92341`
 
 Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2/` (SHA256SUMS over `intel1/` and `intel1-p2/`, sha256
-`765e47955c168d2ce48a5293a41f88c238865d37918d7a7b35ed6567740a9346`).
+`215d294940461435886a764991bd3699693c526ac11bfc560ca513fc9a156886`, 110 files).
 
 - `make -j8 all`, `make -j8 efsd`, `make test-bins`: 0.
 - `make -i test`:
@@ -191,6 +228,9 @@ Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2/` (SHA256SUMS ov
 - No case forces a leader change inside the rename's batch (K205: `test_k205_prepare_stopped` and `forward_cut` pass).
 - The ancestor walk still reads each hop's group (case E: 4 reads for a destination three hops deep). That is a later
   piece, once `test_k161_retained_create_parent.py` is green on devel.
+- Paths the harness does not reach: HASHED parents (lane stamps, tombstones), a SPLITTING destination (the local DEL,
+  K189's old-key guard), expiry, and a victim with a lease (`xput`). The mounted K189 split and name-matrix tests
+  reach the SPLITTING and old-key paths on real members.
 - Not timed: leaders on different members, a forwarding handler, HASHED directories, and a target with a lease.
   Timing is on intel1 only.
 - The new test and driver ran on Python 3.12 (intel1) and the Mac, not on 3.9. They use no f-strings or `match`.
