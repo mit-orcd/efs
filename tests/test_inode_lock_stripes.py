@@ -26,6 +26,8 @@ code = r'''
 #include <stdlib.h>
 static int efs_client_rpc_past_deadline(void){return 0;}
 uint64_t efs_net_deadline_ms(void){return 0;} /* progress.c */
+static void efs_buf_pressure_unlock(struct efs_qlock *l){efs_qlock_unlock(l);}
+static void efs_buf_pressure_watch(struct efs_qlock *l,int on){(void)l;(void)on;}
 ''' + '\n'.join(sections) + r'''
 static pthread_mutex_t start_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t start_cv=PTHREAD_COND_INITIALIZER;
@@ -57,8 +59,17 @@ int main(void){
   }
   assert(count>=48);
  }
- struct efs_qlock *(*queues[])(efs_ino_t)={efs_wb_ino_lock,append_mu};
- for(unsigned table=0;table<3;table++)for(unsigned shard=0;shard<4096;shard+=17){
+ /* clientflush piece 3: the append lock is one per inode, so 256 files of one shard
+  * are all held at once and only the same inode is refused. */
+ for(unsigned shard=0;shard<4096;shard+=17){
+  for(unsigned i=1;i<=256;i++)assert(!append_lock_try(((uint64_t)i<<EFS_KV_SHARD_BITS)|shard,"test",0));
+  assert(append_lock_entries()==256);
+  assert(append_lock_try(((uint64_t)1<<EFS_KV_SHARD_BITS)|shard,"test",0)==EFS_ERR_BUSY);
+  for(unsigned i=1;i<=256;i++)append_unlock(((uint64_t)i<<EFS_KV_SHARD_BITS)|shard);
+  assert(append_lock_entries()==0);
+ }
+ struct efs_qlock *(*queues[])(efs_ino_t)={efs_wb_ino_lock};
+ for(unsigned table=0;table<2;table++)for(unsigned shard=0;shard<4096;shard+=17){
   void *distinct[64];unsigned count=0;
   for(unsigned i=1;i<=256;i++){
    efs_ino_t ino=((uint64_t)i<<EFS_KV_SHARD_BITS)|shard;
@@ -81,7 +92,7 @@ int main(void){
    pthread_mutex_unlock(distinct[0]);
   }
  }
- puts("inode locks: same-shard files spread across the directory and three FUSE production tables; stable same-file exclusion and concurrent initialization PASS");
+ puts("inode locks: same-shard files spread across the directory and two FUSE production tables, a per-inode append lock; stable same-file exclusion and concurrent initialization PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-inode-stripes-') as directory:

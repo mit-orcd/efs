@@ -364,7 +364,7 @@ static int fuse_append_prepared(efs_ino_t ino, const void *bytes, size_t size)
     if (rc == 0) {
         efs_client_append_stage_commit(stage, (uint64_t)offset, bytes);
         efs_client_stage_unpin(ino);
-        efs_buf_pressure_unlock(append_mu(ino));
+        append_unlock(ino);
         rc = (int)size;
     }
     efs_client_append_stage_free(stage);

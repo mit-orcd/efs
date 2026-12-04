@@ -57,7 +57,7 @@ NOMEM outside that pressure scope.
 A call that must publish first (a `write()`'s unit past 64 chunks, `O_APPEND`
 periodic and reservation publications and `O_SYNC`/`O_DSYNC` flush; `fsync`, close,
 `fallocate`, `utimens`, `ftruncate`/`truncate` and `open(O_TRUNC)`) goes through `efs_append_flush_report`: a budget cut
-there waits on the buffer-pressure waiter, with no append stripe held, and
+there waits on the buffer-pressure waiter, with no append lock held, and
 publishes again until the call's deadline, 30 s from its start when it has none
 (`flush-room-wait caller=`, printed with `EFS_DCACHE_TRACE`). An `O_APPEND` write
 waits there, and for another appender's publication, before it takes an operation
@@ -77,7 +77,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 107; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 108; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`

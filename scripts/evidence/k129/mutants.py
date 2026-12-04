@@ -45,7 +45,7 @@ MUTANTS = [
     ('cause-flag-sticky', 'kill', CA, "            foreign = 0; /* K129: only the last refusal counts: an ordinary BUSY after a FOREIGN_OPEN means the owner published */\n", '', r'ssertion', UB),
     ('holder-counts-self', 'kill', CA, "                if (!memcmp(holder.h[i].uuid, q.id.client_uuid, EFS_OPID_UUID_LEN)) continue; /* the caller itself */\n", '', r'ssertion', UB),
     ('holder-h0-last', 'kill', CA, '                if (!h0) h0 = &holder.h[i];', '                h0 = &holder.h[i];', r'ssertion', UB),
-    ('holder-query-under-lock', 'kill', CA, '        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }\n        struct efs_msg_append_holders_reply holder;',
+    ('holder-query-under-lock', 'kill', CA, '        if (held) { append_unlock(ino); held = 0; }\n        struct efs_msg_append_holders_reply holder;',
      '        struct efs_msg_append_holders_reply holder;', r'ssertion', UB),
     ('holder-deadline-not-restored', 'kill', CA, 'efs_client_rpc_append_holders(g_client.export_id, ino, out);\n    efs_client_rpc_set_deadline_ms(saved);',
      'efs_client_rpc_append_holders(g_client.export_id, ino, out);\n    (void)saved;', r'ssertion', UB),

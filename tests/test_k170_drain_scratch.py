@@ -103,6 +103,11 @@ static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **c,uint32_t l)
 #define CH EFS_CHUNK_SIZE
 static struct efs_qlock stripes[NINO+1];
 static struct efs_qlock *append_mu(efs_ino_t ino){return &stripes[ino];}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static void *bodies[NINO+1][PIPE];
 static int ndirty[NINO+1], npend[NINO+1], nclean[NINO+1], nfreed[NINO+1];
 static unsigned reports,flushes,reports_at_second;
