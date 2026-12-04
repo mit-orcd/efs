@@ -10,7 +10,9 @@
  * closes; windows of other inodes do not block a wait; the wait returns at
  * once when nothing is open; a close wakes a blocked wait; the wait gives up
  * at its own bound and at the caller's RPC deadline and releases the mutex;
- * the reader wait ends at the RPC deadline; windows of many inodes block no
+ * the reader wait ends at the RPC deadline; the reader's byte range: a later
+ * window of a chunk in it holds it to its bound, a window outside it neither
+ * holds nor renews it; windows of many inodes block no
  * other inode; a close without an open does nothing; threads opening and
  * closing concurrently end closed (TSan entry). */
 #include "put_window.h"
@@ -152,6 +154,75 @@ static void test_reader_wait(void)
     assert(efs_dcache_put_win_wait(15, 0, 0, 0) == 0);
 }
 
+/* The reader's byte-range form (read.c passes cs, offset and size): chunks of
+ * 100 bytes here. A second thread changes the windows while the reader waits. */
+struct reader_step {
+    efs_ino_t ino;
+    uint32_t open_ci, close_ci, close2_ci; /* 0: none */
+    int started;
+};
+
+static void *reader_step_thread(void *p)
+{
+    struct reader_step *s = p;
+
+    while (!__atomic_load_n(&s->started, __ATOMIC_ACQUIRE))
+        sched_yield();
+    for (uint64_t t = now_ms(); now_ms() - t < 20;) /* let the reader block: busy-wait, no sleep */
+        sched_yield();
+    if (s->open_ci)
+        put_win_open(s->ino, s->open_ci);
+    if (s->close_ci)
+        put_win_close(s->ino, s->close_ci);
+    if (s->close2_ci)
+        put_win_close(s->ino, s->close2_ci);
+    return NULL;
+}
+
+static void test_reader_range(void)
+{
+    struct reader_step s = {0};
+    pthread_t t;
+    uint64_t t0;
+    int rc;
+
+    /* K171 rule 1: a window of a chunk in the range that opens after the reader
+     * began keeps it waiting, and does not renew its bound: bytes 150..249 are
+     * chunks 1 and 2; chunk 1's window (open at entry) closes, chunk 2's opens. */
+    put_win_open(20, 1);
+    s = (struct reader_step){.ino = 20, .open_ci = 2, .close_ci = 1};
+    assert(!pthread_create(&t, NULL, reader_step_thread, &s));
+    t0 = now_ms();
+    __atomic_store_n(&rpc_deadline, t0 + 80, __ATOMIC_RELEASE);
+    __atomic_store_n(&s.started, 1, __ATOMIC_RELEASE);
+    rc = efs_dcache_put_win_wait(20, 100, 150, 100);
+    assert(!pthread_join(t, NULL));
+    assert(rc == EFS_ERR_BUSY);             /* chunk 2's later window held it */
+    assert(now_ms() - t0 >= 80 && now_ms() - t0 < 1000); /* ended at its own bound */
+    __atomic_store_n(&rpc_deadline, 0, __ATOMIC_RELEASE);
+    put_win_close(20, 2);
+    assert(efs_dcache_put_win_wait(20, 100, 150, 100) == 0);
+
+    /* K171 rule 2: windows of chunks outside the range neither hold nor renew it. */
+    put_win_open(21, 5);
+    assert(efs_dcache_put_win_wait(21, 100, 100, 50) == 0); /* chunk 1 only: at once */
+    put_win_open(21, 1);
+    s = (struct reader_step){.ino = 21, .open_ci = 6, .close_ci = 1, .close2_ci = 5};
+    assert(!pthread_create(&t, NULL, reader_step_thread, &s));
+    t0 = now_ms();
+    __atomic_store_n(&rpc_deadline, t0 + 4000, __ATOMIC_RELEASE);
+    __atomic_store_n(&s.started, 1, __ATOMIC_RELEASE);
+    rc = efs_dcache_put_win_wait(21, 100, 100, 50);
+    assert(!pthread_join(t, NULL));
+    /* 1: chunk 1's close ended it while chunk 6 (opened later) stayed open; 0: the
+     * thread ran first. Never BUSY: chunk 6 is outside the range. */
+    assert(rc == 1 || rc == 0);
+    assert(now_ms() - t0 < 3000);
+    __atomic_store_n(&rpc_deadline, 0, __ATOMIC_RELEASE);
+    put_win_close(21, 6);
+    assert(efs_dcache_put_win_wait(21, 0, 0, 0) == 0);
+}
+
 #define MANY 600 /* more than the 512 slots there used to be */
 
 static void test_many_inodes_do_not_block_each_other(void)
@@ -257,6 +328,7 @@ int main(int argc, char **argv)
     RUN(test_wait_gives_up_at_its_bound);
     RUN(test_rpc_deadline_caps_the_wait);
     RUN(test_reader_wait);
+    RUN(test_reader_range);
     RUN(test_many_inodes_do_not_block_each_other);
     RUN(test_stray_close_does_nothing);
     RUN(test_concurrent_open_close_ends_closed);
@@ -270,6 +342,6 @@ int main(int argc, char **argv)
     if (bad)
         return 2;
     puts("put_window interface: open/close, counted opens, other inodes, immediate return, "
-         "close wake, own bound, RPC deadline, reader wait, many inodes, stray close, concurrent churn PASS");
+         "close wake, own bound, RPC deadline, reader wait, reader range, many inodes, stray close, concurrent churn PASS");
     return 0;
 }
