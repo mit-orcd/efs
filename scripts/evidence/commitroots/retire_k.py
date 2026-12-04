@@ -2,9 +2,10 @@
 """Create-then-delete load for the retire_some K count (commit-roots page,
 piece 2). Run it in a tree patched by retire_k_patch.py and built.
 
-Usage: TMPDIR=<dir> python3 scripts/evidence/commitroots/retire_k.py FILES [DEADLINE_S]
+Usage: TMPDIR=<dir> python3 scripts/evidence/commitroots/retire_k.py FILES [DEADLINE_S [THREADS]]
 Three loopback members, one root each under TMPDIR. One client creates
-FILES files of 4 KiB (1000 per directory), then removes the tree with
+FILES files of 4 KiB (1000 per directory; THREADS creators, default 1,
+each taking every THREADS-th directory), then removes the tree with
 shutil.rmtree. Every member journals one reclaim record per dead inode, so
 FILES / 16384 segments fill per member. Waits until every member's
 reclaim_retired equals its reclaim_accepted and its journal has no record
@@ -14,13 +15,14 @@ distribution of `commitroots-k:` lines per member (K = segments one
 retire_some call retired, among calls that synced or retired), with rj.mu
 hold time (median, max) per K. Cleans its work directory on exit.
 """
-import os, re, shutil, statistics, sys, tempfile, time
+import os, re, shutil, statistics, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 from k33_daemons import Cluster, Mount, mgmt  # noqa: E402
 
 files = int(sys.argv[1])
 deadline_s = int(sys.argv[2]) if len(sys.argv) > 2 else 420
+threads = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 work = Path(tempfile.mkdtemp(prefix='efs-commitroots-retire-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT')}
 c = Cluster(work, 'c', [1, 2, 3], env)
@@ -43,17 +45,30 @@ try:
     m = Mount(c, 1, 'mnt')
     top = m.path / 'load'
     t0 = time.monotonic()
-    for d in range((files + 999) // 1000):
-        sub = top / f'd{d:04d}'
-        sub.mkdir(parents=True)
-        for k in range(min(1000, files - d * 1000)):
-            fd = os.open(str(sub / f'f{k:04d}'), os.O_WRONLY | os.O_CREAT, 0o644)
-            os.write(fd, block)
-            os.close(fd)
+    top.mkdir()
+    failed = []
+
+    def creator(t):
+        try:
+            for d in range(t, (files + 999) // 1000, threads):
+                sub = top / f'd{d:04d}'
+                sub.mkdir()
+                for k in range(min(1000, files - d * 1000)):
+                    fd = os.open(str(sub / f'f{k:04d}'), os.O_WRONLY | os.O_CREAT, 0o644)
+                    os.write(fd, block)
+                    os.close(fd)
+        except OSError as e:
+            failed.append(e)
+    ts = [threading.Thread(target=creator, args=(t,)) for t in range(threads)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert not failed, failed
     t1 = time.monotonic()
     shutil.rmtree(top)
     t2 = time.monotonic()
-    print(f'files={files} create_s={t1 - t0:.1f} delete_s={t2 - t1:.1f}', flush=True)
+    print(f'files={files} threads={threads} create_s={t1 - t0:.1f} delete_s={t2 - t1:.1f}', flush=True)
     done = False
     while time.monotonic() - t2 < deadline_s:
         st = {i: status(i) for i in (1, 2, 3)}
