@@ -16,15 +16,15 @@ No fix is built; a fix waits for the coordinator's go. No change under `src/`.
 
   The rounds are bounded by the call's own bound:
   - without a wait scope, every round within the first wait's 8 s;
-  - in a scope, failed rounds' waits are waits in series (progress.h), so they share one B after the last real event.
+  - in a scope, `efs_wait_over` of one wait begun at the flush's start: B after the later of that start and the operation's last real event.
 - **K171's rule: open** (section 10). The two options are written out, with no choice made.
 - **Measured** (harness over the real flush code, Mac clang and nuc gcc, plain, tsan and asan, `tsan_warnings=0`; one mounted trace):
-  - devel: false 0s in a, b, c, g, j, and in n by timing only (Mac plain 6 of 10 runs; nuc 2 of 13); n is the bound case, not a K249 order;
-  - step 1: all 13 cases pass (n ends BUSY within its bound); mutants killed 6/6;
+  - devel: false 0s in a, b, c, g, j, n and o (n and o: rounds with no progress, the bound cases);
+  - step 1: all 14 cases pass (n and o end BUSY within their bounds); mutants killed 8/8;
   - the first rule: false 0 in h (D2), false error in i (D4);
-  - r32, mounted shape 1: 5 of 5 `close()` calls return `EIO`; during each, 48–64 of 64 chunks get a recorded landing and no upload fails (`keep-putfail` 0).
+  - r32, mounted shape 1: 5 of 5 `close()` calls return `EIO`; during each, 48–64 of 64 chunks get a recorded landing, and no `keep-putfail` line (the only failure exit that prints one: writeback's and the take's print none).
 - **What runs as real code in the harness:**
-  - step 1's edits to `efs_dcache_flush_ino`, `put_window.c` (count, pin, series wait) and the keep exit (`dcache_flush_keep`);
+  - step 1's edits to `efs_dcache_flush_ino`, `put_window.c` (count and pin) and the keep exit (`dcache_flush_keep`);
   - writeback's exit (case j) is a stub, its count placement set by hand, and a mutant shows that placement matters;
   - the take exits and writeback's early exits have no case (section 3 gives the line that orders each).
 - **Read** (devel `3121d413d`; `src/client/write.c` unless named):
@@ -43,16 +43,16 @@ No fix is built; a fix waits for the coordinator's go. No change under `src/`.
 - Branch `claude/client-flush-p4`. Its `src/` and `include/` equal devel.
 - Commits:
   - `a62088e4c`: the harness with devel-faithful stubs (cases h–m), the driver's `--trace`;
-  - `44884f0c8`: step 1 per inode and bounded, case n, mutants;
+  - `44884f0c8`, `ea62c7242`: step 1 per inode and bounded, cases n and o, mutants;
   - `10dedf538`, `23c1112a8` and this commit: the page;
   - earlier: `61ed83d07`, `f73c29c8b`, `ae30d3e26`, `fd81d67a7`, `14bd4b6e2`, `47bdcfb81`.
 - Reproduce, from the repository root:
-  - `python3 tests/test_flush_foreign_put_fail.py` (devel: AssertionError naming a b c g j, and n on some runs);
+  - `python3 tests/test_flush_foreign_put_fail.py` (devel: AssertionError naming a b c g j n o);
   - `python3 scripts/evidence/clientflush/flush_rule_sketch.py` (step 1: `sketch: harness rc=0`);
-  - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --mutants` (`mutants killed 6/6`);
+  - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --mutants` (`mutants killed 8/8`);
   - `python3 scripts/evidence/clientflush/flush_rule_sketch.py --rule first` (AssertionError naming h i);
   - each one again with `EFS_TEST_TSAN=1` and with `EFS_TEST_SANITIZE=1`.
-- nuc run r34 (section 2, end) archives this round's output.
+- nuc run r35 (section 2, end) archives this round's output.
 
 ## 1. The harness: stubs and cases
 
@@ -85,68 +85,83 @@ Stubs (each names its devel lines in the test source):
 | j | writeback closes the window (9398), the wait looks, then the re-dirty (9430) | false 0 | pass | pass |
 | k | X overtaken (no record); a newer image lands 20 ms later (D1) | pass | pass | pass |
 | m | shape 3: a streaming writer with 1 ms gaps, deadline 3 s | pass | pass | pass |
-| n | the foreign flusher fails, takes X again, fails again until the call returns; deadline 300 ms; must return within 1 s | false 0 by timing (Mac 6/10, nuc 2/13) | BUSY | BUSY in time |
+| n | rounds with no progress: the foreign flusher takes X just before each take of the flush and fails it just before each wait looks, for 1.5 s; deadline 300 ms, no scope; must return within 1 s | false 0 | BUSY | BUSY in time |
+| o | as n, in a wait scope, B built as 200 ms, no deadline; must return within 0.7 s | false 0 | BUSY | BUSY in time |
 
 **Criteria.**
 - In d, f, h, i, k and m nothing is lost, so the call must return 0 with 4 of 4 chunks carried.
 - In the others it must return an error or carry 4 of 4.
-- Case e's BUSY is honest in the model: X's entry bytes have no recorded landing when the call ends. It is not K171 evidence (the coordinator's point); K171's evidence is the mounted r32 (section 6).
+- Case e's BUSY is honest in the model: X's entry bytes have no recorded landing when the call ends. It is not K171 evidence (the coordinator's point); K171's evidence is the mounted r32 (section 11).
 
 ## 2. Step 1, and condition 1: no other result changes, bounded by the call's bound
 
-**The change** (the sketch's `STEP1_PW`, `STEP1_PW_EDITS` and `STEP1_EDITS`):
-1. **`put_window.c`: a per-inode failure count, pinned by a flush.**
-   - `put_win_flush_begin(ino)` creates or finds the inode's node, adds a pin and notes its count for this thread's flush.
+**The change** (the sketch's `STEP1_PW` and `STEP1_EDITS`; `put_win_wait_range` is unchanged):
+1. **`put_window.c`: a per-inode failure count, pinned by a flush.** All under `put_win_mu`.
+   - `put_win_flush_begin(ino)` creates or finds the inode's node, adds a pin, and notes the count for this thread's flush.
    - `put_win_flush_failed_since(ino)` says whether the count moved since the round began, and starts the next round.
    - `put_win_flush_end(ino)` drops the pin and frees the node at zero.
-   - `put_win_failed(ino)` adds 1 when a node exists. With no flush of the inode pinned there is nobody to tell, and a later flush's pass lists the chunk, which is already dirty.
-   - All under `put_win_mu`. Failure exits already take it under the shard mutex (`put_win_close` at 9398), so there is no new lock order.
-   - A NOMEM at the pin returns `EFS_ERR_NOMEM` from the call.
+   - `put_win_failed(ino)` adds 1 when a node exists. With no flush of the inode pinned there is nobody to tell; a later flush's pass lists the chunk, which is already dirty.
+
+   Failure exits already take `put_win_mu` under the shard mutex (`put_win_close` at 9398), so no lock order is new.
 2. **`efs_dcache_flush_ino`:**
-   - devel's body becomes `dcache_flush_ino_seq(ino, max_ms)`, with only `put_win_wait(ino, 8000u)` changed to `put_win_wait(ino, max_ms)`;
-   - the new body pins, sets `end = now + 8000`, and runs rounds of `dcache_flush_ino_seq(ino, end - now)` while the round returned OK and `put_win_flush_failed_since` is 1;
+   - devel's body becomes `dcache_flush_ino_seq(ino, max_ms)`; the only change is `put_win_wait(ino, 8000u)` → `put_win_wait(ino, max_ms)`;
+   - the new body pins, begins one `struct efs_wait loop`, sets `end = now + 8000`, and runs rounds of `dcache_flush_ino_seq(ino, end - now)`;
+   - after a round it stops if the round failed, or if `put_win_flush_failed_since` is 0;
+   - otherwise, before the next round, it returns `EFS_ERR_BUSY` if `efs_wait_over(&loop)`, or, with no scope, if `end` has passed;
    - then it unpins.
-3. **The series wait.** In `put_win_wait_range`, at the wait's end: if this thread's flush pinned this inode and its count moved during the round, call `efs_wait_operation_stalled(&wait)`. The next wait of the operation then starts at its last real event, not at "now" (progress.h, "Waits in series").
-4. **Each failure exit** raises the count (section 3).
-5. **Log key** `dcache-put-redirty ino= ci= rc=`, rate-limited, at the same exits. Today such a failure prints nothing at the default level.
+   - If the pin cannot allocate its node (NOMEM), the call runs devel's one round, with no count.
+3. **Each failure exit** raises the count (section 3).
+4. **Log keys:**
+   - `dcache-put-redirty ino= ci= rc=` at the failure exits, rate-limited (today such a failure prints nothing at the default level);
+   - `dcache-flush-fail ino= stage=put-retry rc=` when the bound ends the rounds.
 
-**Why it closes K249's orders.** A foreign failure re-dirties X and closes its window. The count rises before the event that ends the flush's wait (section 3), while the flush holds its pin.
-- If the rise falls inside a round, the round's final read sees it, and another round runs. That round lists X dirty, or waits for X's new window.
-- If it falls before the round began, the round's listing comes after the re-dirty, because both are under the shard mutex the listing takes (section 3). So the listing sees X dirty.
+**Why it closes K249's orders.** A foreign failure re-dirties X and closes its window. The count rises before the event that ends the flush's wait (section 3), while the flush holds its pin. Then one of two things holds:
+- the rise falls inside a round: the round's final read sees it, and another round runs. That round lists X dirty, or waits for X's new window;
+- the rise falls before the round began: the round's listing comes after the re-dirty, because both are under the shard mutex the listing takes (section 3), so it sees X dirty.
 
-This argument is by reading; cases a, b, c, g, j and n pin the orders.
+This argument is by reading. Cases a, b, c, g, j, n and o pin the orders.
 
 **Condition 1: what an application sees.**
-- **No failed upload of the inode during the call.** The count does not move, so the call is one round. That round is devel's `efs_dcache_flush_ino` text, with the 8000 ms argument computed (8000 at the first round). The differences:
-  - two `put_win_mu` sections (pin, unpin);
-  - one lookup at the wait's end.
-
-  No result changes, and no timing changes but those lock sections. This covers:
+- **No failed upload of the inode during the call.** The count does not move, so the call is one round: devel's `efs_dcache_flush_ino` text, called with 8000. Added are two `put_win_mu` sections (pin and unpin) and `efs_wait_begin`/`efs_wait_end` of `loop`. That wait sleeps on nothing, stamps nothing and changes no record. So no result changes, and no timing changes except those few instructions. This holds for:
   - shape 3 (case m: 0);
-  - shape 1 (`close()` ends BUSY in the wait as today: r32 had `keep-putfail` 0);
-  - shape 2 (`fsync()` returns 0 as today);
+  - shape 1 (`close()` ends BUSY in the wait);
+  - shape 2 (`fsync()` returns 0);
   - the controls d and f.
 - **A failed upload of the inode during the call:**
-  - If the round returned an error, the call returns it as today. A BUSY of the wait (shape 1 at its bound) comes before the count is looked at, so `close()` beside the rewriter returns `EIO` at the same time as today.
-  - If the round returned 0, another round runs. That round is the change. It either stores the chunk (0, now true), returns the round's error, or ends BUSY at the bound below. The false 0 is the only result that changes, and only such a call can take longer.
-- **The bound:**
-  - **Without a wait scope** (`efs_dcache_flush_all`, background REPORT runs): every round's wait gets what is left of `end`. The first round has the full 8 s, and later rounds what remains; with none left, a wait finding a window returns BUSY.
-  - **In a scope** (close, fsync and every FUSE caller): `max_ms` is not used; a wait ends B after the last progress of what it waits for (D64). A round that saw a failure marks the operation stalled. The next round's wait begins at the last real event, so failed rounds share one B with no new timeout. A failure stamps nothing (progress.h: a refusal is no progress).
-  - **Rounds with no wait:** a round runs without waiting only when its pass uploads X itself, which is progress or the pass's error. So a run of failures with no landing ends BUSY at B after the last landing.
-  - **Not pinned by a case:** the scoped series. The harness has no scope; case n pins the end under the thread deadline that clips every wait (n returns BUSY by about 300 ms; devel returns a false 0).
+  - If the round returned an error, the call returns it as today, at the same time. In shape 1 the wait's BUSY comes first, so `close()` beside the rewriter returns `EIO` as today whether or not an upload failed.
+  - If the round returned 0, another round runs. It either stores the chunk (0, now true), returns that round's error, or ends `EFS_ERR_BUSY` at the bound. Only a call that would have returned 0 after a failed upload changes: it takes longer, or ends with an error.
+  - **One case where an error replaces a true 0** (by reading, no case). The bound ends the rounds before a further round when `efs_wait_over(&loop)` holds: B after the later of the flush's start and the operation's last event. Every round's wait passes the events of the windows it watches up to the operation's record (progress.c `look`: `stamp(self, v.event)`), and the flush's own uploads stamp it too. So `over` holds only when nothing the call waited on moved for B. A true 0 that the bound would turn into BUSY needs all three of these:
+    - the failed chunk to be stored by a window that has no watch (D5: opened on a thread with no wait scope);
+    - its landing seen by no wait of the call;
+    - B with no event.
 
-**Mutants** (`--mutants`, 6/6 killed):
+    Today the same call's wait on such a window already ends BUSY at B (D5), so this needs the window to open after the last wait. Not excluded.
+- **The bound, with no new timeout:**
+  - **In a scope** (close, fsync and every FUSE caller): `efs_wait_over(&loop)`, B after the later of the flush's start and the operation's last real event. A failure stamps nothing (progress.h: a refusal is no progress). Each round's own wait is today's (D64).
+  - **Without a scope:** `efs_wait_over` uses the thread deadline (none for `efs_dcache_flush_all` and background REPORT runs), so `end` (the first wait's 8 s) also ends the rounds; each round's wait gets what is left of it.
+  - **Rounds with no wait at all** (case n's order: the foreign flusher takes X just before the flush does and fails just before the wait looks) spin until the bound. Mac plain: about 350,000 rounds in 300 ms. A real foreign cycle includes a PUT attempt, so far fewer. The CPU cost is bounded in time, not in count.
+  - **Pinned by cases:**
+    - case n (no scope, thread deadline 300 ms: BUSY by then);
+    - case o (in a scope, B built as 200 ms: BUSY by then, no deadline);
+    - mutants "no check before a further round" and "a fresh bound each round" (o).
+
+    The K106 setup (a halted member, a foreign upload that fails after B) is not a case; see the K106 row in section 8.
+- **The stall of the first design is gone:** a series wait that outlived the flush changed the start of the REPORT's and the commit's waits. The loop's `efs_wait` is local, changes no record, and ends with the call.
+
+**Mutants** (`--mutants`, 8/8 killed, Mac and nuc):
 
 | mutant | killed by |
 |---|---|
-| count not raised in `dcache_flush_keep` | a, b, c, g |
+| count not raised in `dcache_flush_keep` | a, b, c, g, n, o |
 | count read after the first pass lists | b |
-| one round only (devel) | a, b, c, g, j, n |
-| a further round without a failed upload | every case (the call never returns) |
-| a further round of the pass only, no wait | c |
+| one round only (devel) | a, b, c, g, j, n, o |
+| a round whenever the round ended OK (no failure check) | every case (without a scope or deadline the call runs to `end`) |
+| no bound check before a further round | o |
+| a fresh bound each round | o |
+| a further round of the pass only, no wait | c, n, o |
 | writeback stub: count raised after the re-dirty, after the call's last read | j |
 
-**nuc r34.** Run as r33, for this commit's harness and sketch: `nuc:$HOME/efs-artifacts/clientflush-20261204-r34-step1b`, 14 files, including `devel-n-x10.log`, ten runs of case n on devel; gcc 14.3.1, load 1.16; the harness and sketch at `44884f0c8` (md5 in `inputs.md5`). SHA256SUMS sha256 `ec3081406a58a374acc90feb815606cbd561cd9876983fd0605ef843fdb388a0`. Results equal the Mac: step 1 passes all 13 plain, tsan and asan, mutants 6/6, the first rule fails h and i.
+**nuc r35.** Same commands, on this commit's harness and sketch: `nuc:$HOME/efs-artifacts/clientflush-20261204-r35-step1c` (13 files; gcc 14.3.1, load 1.00; the harness and sketch at `ea62c7242`, md5 in `inputs.md5`). Results equal the Mac: devel fails a, b, c, g, j, n, o; step 1 passes all 14; mutants 8/8; the first rule fails h and i; plain, tsan and asan, `tsan_warnings=0`. SHA256SUMS sha256 `3d781c87c7ffcd45d55c354ffd7466098bbe8436d037354fea88bd3a3580bd32`.
 
 ## 3. Condition 2: every failure site, its order of close and re-mark, and where the count rises
 
@@ -165,6 +180,24 @@ Every `dcache_set_dirty` in `write.c` is either a new write (7533, 8022, 8060, 8
 | writeback, "node dropped while the PUT ran" (9418–9439) | same | close (9398), then the re-mark of whatever holds (ino, ci) (9430), under mu | under mu, before the close (as above) | j's order; its own branch has no case |
 | a failure turned OK: `dcache_snapshot_committed_after` (9105, 9385) | both | no re-mark: a newer snapshot's publication committed (`committed_seq > seq`, 6599) | none | none: the committed snapshot is a later copy of the same entry's body, which writes patch in place (8060), so it holds the older bytes |
 | a failure that retires the inode (`dcache_retire_gone`, 9108, 9387) | both | drop and a recorded writeback error (9083–9084) | none | none: the call returns the error through `efs_file_sync_error` |
+
+**Arms that close the window and re-mark nothing** (by reading). Step 1 counts at these exits, but the next round finds nothing dirty for that chunk and ends 0. So step 1 does not change them. Each is either safe for the line named, or an open hole:
+
+| arm | line | the failed bytes | verdict |
+|---|---|---|---|
+| keep, `e` gone or another chunk's (`e->ino != ino` or `e->ci != ci`) | 9047 | the copy is freed in `dcache_flush_complete` (9115) | safe when the entry went with a drop: truncate or remove (`dcache_drop_locked`), where the bytes are not wanted. **Open** when the entry was reused for live data (7070–7076): not traced |
+| keep, `e->data` NULL | 9047 | freed | **open**: when the pipeline's entry loses its body before the PUT ends was not traced |
+| keep, `e->dirty` already | 9047 | the body stays | safe: a write during the PUT patched `e->data` in place (8060), so the body holds the older bytes and is dirty |
+| take exits, the same three conditions | 8929, 8950 | the base or copy is freed | as keep |
+| writeback, inode gone (`retired`) | 9403 | freed | safe: the inode is gone and a writeback error is recorded (9083–9084) |
+| writeback, `drop` (K217) | 9408 | only on `prc == EFS_OK` (9396) | not a failure |
+| writeback, node dropped while the PUT ran, `cur` has a body | 9418, 9427, 9439 | freed | **open**: if a write re-created (ino, ci) after the drop, its body was built from the stored object, which lacks the failed bytes |
+| writeback, node dropped, no `cur` | 9427 | freed | safe after a drop for truncate or remove, as above |
+| writeback, full image, `back` absent | 9450, 9461 | freed (9473) | as "node dropped, no `cur`" |
+| writeback, full image, `back` dirty with a body | 9461 | freed | **open**: after a full steal the entry has no body, so a write during the PUT built a new one (8060's comment names that path). Whether it holds the stolen bytes was not traced |
+| writeback, partial, `e->dirty` already | 9468 | the body stays | safe: the body was patched in place (8060) |
+
+The open arms lose bytes at the failure site whether or not anyone calls `fsync()`, so they are not K249's order. They are listed here for the register; this note does not file them.
 
 In the keep exit and the take exits the re-mark comes first, so a count raised after it, in the same locked block, comes before the close. In writeback's exit the close comes first, so the count must rise under the mutex before the close. The mutex is still held at the re-mark, so a listing that follows the count waits for it (section 4).
 
@@ -195,7 +228,7 @@ In the keep exit and the take exits the re-mark comes first, so a count raised a
 | D2, record before mark (6982 / 7016) | no | step 1 ends a round on the window wait, which ends after the close, after the mark (case h passes) |
 | D3, a failed replay | **yes, as today** | a replay takes a sequence with no window (11455, 11578), and its failure re-marks nothing and raises no count. Its rc goes back to the REPORT run (`replay_busy_step`, 11730). Whether it reaches the `fsync()` caller was not traced. This is the "not covered" part of the YES, on [K225](../k/K225.md)'s side. |
 | D4, entry cleared or reused | no | count per inode (above). Each clear has its own reason: a publication commits the bytes (7668–7679); a cut at a lost byte records the error (8815–8826, `wb_error_record_lost`); a drop is truncate or remove. A next round finds nothing to send, which is correct (case i). |
-| D5, timer | as today | the first round's wait is today's. Later rounds are bounded as in section 2. |
+| D5, timer | as today, plus one order | every round's wait is today's. The loop's bound can end the rounds with BUSY where a window with no watch (D5) stored the chunk unseen (section 2, condition 1). |
 
 ## 6. D1–D5 in the first rule
 
@@ -246,9 +279,13 @@ The cases it covers:
    - Replays run inside REPORT runs (`stale_repull_replay` 2292/2993; the replay at 11737), and nothing in `write.c` takes the append lock.
    - A REPORT is serialized per inode by the publication slot (3346–3350), and a synchronous caller waits for it.
    - The background REPORT runs (4382, the meta-flush pool; 4462, the whole set) do not take the file's append lock.
-3. **The kernel claim** (FUSE_FSYNC holds the writer, FUSE_FLUSH does not) is **inferred** from write counts (section 7). The kernel source of the host was not read.
+3. **The kernel claim** (FUSE_FSYNC holds the writer, FUSE_FLUSH does not) is **inferred** from write counts (section 12). The kernel source of the host was not read.
 4. **Other rows on "superseded" or "PUT window".** `grep -ln 'put_win_wait\|PUT window\|superseded' docs/status/k/*.md`, plus `decisions.md` and `known-errors.md`:
-   - [K106](../k/K106.md) (VERIFY): `close()` EIO tied to `put_win_wait(ino, 8000)` timing out beside a halted member. The wait's bound follows D64; step 1 keeps it.
+   - [K106](../k/K106.md) (VERIFY): `close()` EIO tied to `put_win_wait(ino, 8000)` timing out beside a halted member. Step 1 leaves each wait as today. Its loop bound applies only before a further round. The K106 order is: a foreign upload to the halted member fails after B, the wait returns 1, and pass 2 sends X again, all inside round 1, as today.
+     - If pass 2's upload lands, it stamps the operation's record, so `efs_wait_over` is false. The next round finds nothing dirty and ends 0, as today.
+     - If it fails, the round returns that error, as today.
+
+     So K106's results are unchanged, by reading. No case.
    - [K122](../k/K122.md) (FIXED) and [K038](../k/K038.md): a late REPORT copy, and replay of a superseded object. Both are REPORT-side; step 1 does not touch them.
    - The other hits do not bear on the flush: K004, K026, K051, K061 (server GC), K092, K114, K213, and decisions D6, D12 and D59 (candidates or other "superseded" senses).
 
@@ -296,7 +333,7 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
   - D4 (an owned snapshot of a since-cleared entry is still stored, so this is harmless).
 - *Step 1 under B:* for chunks in the owned set, B makes the count redundant: a failure of the flush's own upload is its own error. Chunks in a foreign window at entry need B's capture to include them. Until it does, the count stays. B can drop it once the capture covers foreign windows.
 
-Neither option is chosen here; the coordinator takes the choice to the user. Neither is blocked by step 1: step 1 adds a per-inode count and a series wait, and changes no recorded state.
+Neither option is chosen here; the coordinator takes the choice to the user. Neither is blocked by step 1: step 1 adds a per-inode count and a bounded loop of rounds, and changes no recorded state.
 
 ## 11. Trace r32: recorded landings beside the rewriter (measured)
 
@@ -318,7 +355,7 @@ Neither option is chosen here; the coordinator takes the choice to the user. Nei
 - Outside the windows: 1,289 snapshots and 112 records.
 
 **Reading.**
-- No upload failed during these closes (`keep-putfail` 0), so step 1 changes nothing here: K171 stays.
+- No `keep-putfail` line during these closes. That line exists only in the keep exit, so writeback's or a take's failures would not show. Either way step 1 changes nothing here: the wait's BUSY ends the call before the count is read. K171 stays.
 - 1–6 % of snapshots get a recorded landing. Inferred: the rest were overtaken, since 6916 prints no line.
 - Yet in three of five closes every chunk got a recorded landing during the call. A K171 rule keyed to recorded landings after entry would likely have ended in those closes; in closes 1 and 2 it would not have ended by the BUSY time. This is a count, not a test of any rule.
 
@@ -387,8 +424,8 @@ Either way the flush's own uploads in pass 1 fail too, so `fsync()` returns an e
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. A mounted K249 case is owed (section 14b).
 - Of the failure exits, only `dcache_flush_keep` runs as real code. Writeback's exit is a stub (j). The take exits and writeback's early exits are argued by their lines (section 3).
-- The scoped series bound is by reading: the harness has no wait scope.
-- Case n is red on devel by timing only (Mac plain 6 of 10, nuc 2 of 13); a, b, c, g and j are red every run.
+- The scoped bound is pinned by case o with B built as 200 ms, not with the product's 30 s.
+- One order where step 1's bound can turn a true 0 into BUSY is not excluded (section 2, condition 1).
 - D3 (a failed replay) is not covered and not traced to the caller.
 - Two flushes of one inode at once share the inode's node (pins). Each reads the count for its own round, so neither consumes the other's signal: by reading, no case.
 - r32 is one run of shape 1. The overtaken share is inferred.
