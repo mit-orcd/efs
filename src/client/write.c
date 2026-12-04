@@ -9411,6 +9411,11 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * inode's drop (skip_dirty < 0) frees an entry whose snapshot is outstanding; then held is NULL or a later
          * entry with no snapshot of its own. */
         int ours = held && held->snapshots;
+        /* A newer REPORT that landed after the unlocked test above supersedes this failure too: its commit may have
+         * freed the body (dcache_note_committed's owns_body does not count snapshots), and the older copy must not
+         * come back over the confirmed write as a whole image below. */
+        if (prc != EFS_OK && ours && seq && held->committed_object && held->committed_seq > seq)
+            prc = EFS_OK;
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;

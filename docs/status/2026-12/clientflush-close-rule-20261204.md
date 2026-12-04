@@ -833,6 +833,53 @@ With no failure the record adds about 70 ns to a call over a few chunks (130 ns 
 - **The slot flush has a mounted case** (`tests/test_k249_slot_put_mounted.py`, hook `slot-put` of `EFS_FAULT_U1_HOLD`), below.
 - **The reclaim thread's route has no mounted case.** It is covered by the harness only. A mounted case needs a field in `struct chunk_put_job` to aim a hold at the pool worker's upload, so it waits for K236.
 
+## 19. Piece (c): an older copy put back over a confirmed write (the reviewer's finding)
+
+**In POSIX terms.** `write(W1)` covers all of chunk N and returns n. The slot flush takes snapshot S1, and its upload is slow. `write(W2)` into N returns n. Another flusher (for example `fsync()`'s) takes S2, S2 is stored, its REPORT is accepted, and `fsync()` returns 0. Then S1's upload fails. On devel the slot flush puts S1's copy back as the chunk's whole content, marked unsent, with an unconditional base. `read()` on this mount then returns W1's bytes over W2's range. The next flush publishes them under a newer sequence, and from then on every mount reads them. A write that `fsync()` confirmed is undone.
+
+**The window** (lines at the p5c head):
+- `dcache_note_committed` frees the body under `owns_body` (write.c 11103), which does not count snapshots.
+- The slot flush tests "a newer REPORT covers this failure" without the lock (9398), then relocks (9401-9402). A REPORT that lands between the two is not seen.
+- After the relock, the body-less arm (9467) installs the failed copy.
+
+**Fix** (write.c 9417, one test): the same test again under the relocked mutex, for this flush's entry (`ours`). The failure then counts as superseded: rc 0, nothing installed, the window closed without `put_win_failed`.
+
+**Harness** (`tests/test_slot_flush_node_move.py`):
+- `committed_early`: S2's REPORT lands before the unlocked test, so devel already catches it.
+- `committed_late`: the REPORT lands after the unlocked test, before the relock. Here it lands in `dcache_retire_gone`'s getattr, the only call between the two; S1's PUT is refused with STALE.
+
+| tree | `committed_late` | other 13 cases |
+|---|---|---|
+| devel `a191e6c62` | **FAIL**: rc -14, dirty, body W1 (S1's copy installed) | pass |
+| p5c | pass: rc 0, clean, no body | pass |
+
+- Mutant "tested only before the relock" (devel's form): killed by `committed_late`. All 5 of 5 mutants of the file are killed.
+- Plain, tsan and asan pass on the Mac.
+- The neighbouring harnesses pass: `test_client_memory`, `test_flush_foreign_put_fail`, `test_k122_flush_direct`, `test_k171_report_wait`, `test_pressure_notifications`, `test_put_window_callers`, `test_put_window_chunk`, `test_put_window_deadline`, `test_u1_owned_write` and `test_writer_fence_merge`.
+- `flush_rounds_mutants.py` kills 21 of 21; `gen_settings --check` and `test_sanitizer_run` pass.
+
+**Which routes can leave an entry in upload without its body** (by reading):
+- The upload holds a snapshot reference (`snapshots`).
+- **Writer lanes.** The three lane releases (7429 `efs_dcache_retire_clipped`, 7692 `efs_dcache_complete_publication`, 7795 `efs_dcache_consume_publication`) need `e->writer` of the same generation. A writer attaches only at:
+  - 7482 (`efs_dcache_bind_writer_run`), which refuses at 7470 through `dcache_keep_on_drop` (1 while `snapshots`);
+  - `efs_dcache_write_lane_run` (`efs_writer_state_write_lane(&e->writer, ..)`), which refuses an unowned entry at 7540 through `dcache_keep_on_drop`;
+  - `efs_dcache_admit_lane_write_run` (8547, 8558), which needs `dcache_typed_admission_idle`, that is `dcache_metadata_idle`, false while `snapshots`.
+
+  An entry that was already owned is refused at the take: the slot flush at 9271, the steal at 8886. So no writer attaches after the take.
+- **One lane route stays open in the code.** It needs a writer bound before the take and still unowned: `efs_writer_state_owned` (`include/efs/writer_state.h` 16) is false with no ranges and no publication.
+  - `dcache_patch` (8055-8065) keeps such a writer while `write()` dirties the chunk.
+  - The take refuses only an owned entry.
+  - `efs_dcache_retire_clipped` then frees the body (7429) with no `snapshots` test. `efs_writer_state_retire_clipped` (`writer_state.c` 210) returns OK when no range survives.
+
+  Neither `efs_dcache_bind_writer` nor `efs_dcache_retire_clipped` has a caller in `src`, only tests. So a mount cannot reach this route (section 16), and no case covers it.
+- **Other releases:**
+  - `dcache_body_to_rdcache` (8717) and 11122 run under `owns_body`; that is this finding.
+  - `dcache_drop_locked` (7881, 7924) frees an entry with `snapshots` only for a removed inode (`skip_dirty < 0`); then no entry is the flush's (section 15).
+  - `dcache_take` (8376) replaces the body; it does not empty it.
+- So on a mount the commit is the only route. `moved_bodyless` pins the install arm, which the fix leaves for the lane route above. Its comment now points here.
+
+**Same window on the pipeline route** (by reading, not fixed, no case): `dcache_flush_complete` (9119) tests without a lock too, and the keep that follows re-marks only a chunk with a body (9068). So that route puts no old copy back. But a REPORT that lands in the window leaves the failure counted: `put_win_failed` runs and the error goes to the pipe. That may be a false error for a stored chunk. It is not traced to the caller (`fsync()`'s rounds of section 18).
+
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
 - Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.

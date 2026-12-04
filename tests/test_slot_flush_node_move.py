@@ -19,9 +19,11 @@ The fix finds the entry by (ino, ci) and tells three states apart by this flush'
   moved_landed_merged  as moved_landed for a partial write merged onto a fetched base: the moved entry gets the image
                   and the merged base generation (red on devel)
   moved_bodyless  as moved, and the moved entry's body went while the PUT ran: the failed copy is installed as a whole
-                  image and marked unsent (the arm the removed node_gone loop of test_put_window_callers.py covered;
-                  reachability not shown: the body leaves through dcache_body_to_rdcache, the writer-state lanes and
-                  a reclaim path, not traced for an entry in upload)
+                  image and marked unsent (the arm the removed node_gone loop of test_put_window_callers.py covered).
+                  Pins the install, not that it is right. By reading (piece c), on a mount the only way an entry in
+                  upload loses its body is a newer REPORT in dcache_note_committed (owns_body does not count
+                  snapshots); that REPORT supersedes the failure (committed_late below). In code one more route:
+                  a writer bound before the take and still unowned, then efs_dcache_retire_clipped (no caller in src)
   removed         N's own inode removed while the PUT ran (dcache_drop_locked(.., -1), as dcache_retire_gone), the
                   PUT fails with an error that is not "gone": nothing of N's comes back
   recreated       as removed, then a later write() made a new dirty entry of (ino, ci) from other bytes: it keeps
@@ -36,6 +38,12 @@ The fix finds the entry by (ino, ci) and tells three states apart by this flush'
                   (dcache_drop_locked); the failed PUT marks N unsent again. Pins devel's result (the same without a
                   move), not a statement that it is right; the effect on the size after the truncate is not traced
                   (K249's owed text: the server's epoch refusal, the STALE replay, the published size)
+  committed_early while N's PUT (S1) runs, a write() patches N, another flusher takes S2, S2 lands, and its REPORT
+                  frees the body (dcache_note_committed, owns_body); then S1's PUT fails (STALE): the newer commit
+                  supersedes the failure, rc 0, nothing installed (devel's unlocked test catches it)
+  committed_late  as committed_early, but S2's REPORT lands after that unlocked test, before the relock (here: in
+                  the getattr of dcache_retire_gone): S1's older copy must not come back as a whole image over the
+                  confirmed write (red on devel a191e6c62: installed, dirty, base UNCOND; the next flush publishes it)
   control         no drop: N dirty again
 Every case marked unsent also checks the accounting: on the dirty list, its bytes counted, its body pinned.
 
@@ -43,10 +51,12 @@ Compiled for real: dcache_flush_slot_inner_budgeted, dcache_drop_locked, dcache_
 dcache_snapshot_done_locked, dcache_snapshot_committed_after, dcache_retire_gone, dcache_cut_at_lost,
 dcache_full_overwrite (write.c), and put_window.c and progress.c. Stubbed: one slot whose chain is head A (file 2,
 chunk 0: clean, reported, nothing pinned) and N (file 1, chunk 0: dirty, a whole image, so no merge base is fetched);
-the PUT (runs the case's drop, then fails or lands); the dirty list, pins and metadata allocator. The flush is called
+the PUT (runs the case's drop, then fails or lands); the dirty list, pins and metadata allocator; newer_commit models
+dcache_note_committed's owns_body release (write.c 11103-11125: body freed, nrange cleared; not modelled: wend,
+stored_end, the pin release, whole_seq/sent_whole). The flush is called
 as by one file, (0, 1, 1); devel's callers pass (s, 0, 0): the same here, N has have_base = 1.
 
-Usage: test_slot_flush_node_move.py [--mutants]   --mutants: each mutant of the fix must fail a case.
+Usage: test_slot_flush_node_move.py [--mutants]   --mutants: each mutant of the fixes (K250, piece c) must fail a case.
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Source: WRITER_TEST_SOURCE.
 """
 from pathlib import Path
@@ -136,7 +146,6 @@ void efs_buf_free(void *p, uint32_t n) { (void)n; free(p); }
 static void report_idle_ask(efs_ino_t i) { (void)i; }
 static void meta_flush_queue(efs_ino_t i, unsigned d) { (void)i; (void)d; }
 uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino; return UINT64_MAX; }
-int efs_client_rpc_getattr(uint32_t ex, efs_ino_t ino, struct efs_inode *out) { (void)ex; (void)ino; (void)out; return EFS_OK; }
 static unsigned wb_errors;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino; return wb_errors != 0; }
 static int wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }
@@ -161,6 +170,21 @@ static struct dcache_ent *installed; /* the entry the landed snapshot's image we
 static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q) { (void)q; memcpy(e->data, b, n); installed = e; }
 static int put_rc = EFS_ERR_IO;
 static const char *kase;
+/* committed_*: a write() patched N after S1's take, S2 took it, landed, and S2's REPORT freed the body (owns_body). */
+static void newer_commit(void)
+{
+    pthread_mutex_lock(&mu);
+    struct dcache_ent *x = dcache_find_meta(0, 1, 0);
+    assert(x && x->snapshots == 1);
+    x->snap_seq = x->object_seq = x->committed_seq = 50;
+    x->object_gen = x->committed_object = 6;
+    efs_buf_free(x->data, x->len);
+    x->data = NULL;
+    x->len = 0;
+    x->have_base = 0;
+    x->nrange = 0;
+    pthread_mutex_unlock(&mu);
+}
 static struct dcache_ent *reused_node;
 /* N's PUT: while it runs (no cache lock held), the case's drop. */
 static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *body, uint32_t len, uint64_t bg, uint64_t seq,
@@ -203,9 +227,20 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *body, uint3
         g_dcache.e[0].next = x;
         pthread_mutex_unlock(&mu);
     }
+    if (!strcmp(kase, "committed_early"))
+        newer_commit();
     if (!strcmp(kase, "truncated"))
         dcache_drop_locked(1, 0, 1); /* N's own drop-if-clean: refused while its snapshot is out; pins devel's result */
+    if (!strncmp(kase, "committed", 9))
+        return EFS_ERR_STALE; /* the server holds S2: S1's ticket is refused */
     return strstr(kase, "landed") ? EFS_OK : put_rc;
+}
+int efs_client_rpc_getattr(uint32_t ex, efs_ino_t ino, struct efs_inode *out)
+{
+    (void)ex; (void)ino; (void)out;
+    if (!strcmp(kase, "committed_late"))
+        newer_commit(); /* after the unlocked committed test, before the relock */
+    return EFS_OK;
 }
 ''' + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
         (function('dcache_chain_has') if 'dcache_chain_has(' in write else '') + \
@@ -263,6 +298,10 @@ int main(int argc, char **argv)
         honest = rc == EFS_OK && e && body == 'S' && !dirty && installed != e && !e->snapshots && (void *)e == (void *)n; /* at N's old address */
         want = "devel's result, pinned: the older landed image is not installed over the later entry (its snap_seq is "
                "later); its holder's reference is taken";
+    } else if (!strncmp(kase, "committed", 9)) {
+        honest = rc == EFS_OK && e && !dirty && !e->on_dirty && body == '-' && dirty_bytes == 0 && !e->snapshots && !e->whole_seq;
+        want = "a newer write's REPORT covers the chunk: the failed older copy is not put back (nothing installed, "
+               "not dirty), rc 0";
     } else if (!strcmp(kase, "removed")) {
         honest = rc != EFS_OK && !e;
         want = "the inode was removed: nothing of the chunk comes back";
@@ -286,13 +325,20 @@ int main(int argc, char **argv)
 
 
 CASES = ('control', 'moved', 'moved_reused', 'moved_landed', 'moved_landed_merged', 'moved_bodyless', 'removed',
-         'recreated', 'recreated_meta', 'recreated_snap', 'recreated_snap_landed', 'truncated')
+         'recreated', 'recreated_meta', 'recreated_snap', 'recreated_snap_landed', 'truncated', 'committed_early',
+         'committed_late')
 # Mutants of the fix (K250): each must fail a case.
 MUTANTS = [
     ('moved: the old pointer trusted (devel)', '        e = held;\n', ''),
     ('a later entry at the old address taken for the flush\'s', 'if (!ours) {', 'if (!ours && held != e) {'),
     ('moved: handled as dropped (no re-mark, no image)', 'if (!ours) {', 'if (held != e || !ours) {'),
     ('ours: any entry of (ino, ci)', 'int ours = held && held->snapshots;', 'int ours = held != NULL;'),
+]
+# Mutants of piece (c): the committed test repeated under the relocked mutex.
+MUTANTS += [
+    ('a newer REPORT tested only before the relock (devel)',
+     'if (prc != EFS_OK && ours && seq && held->committed_object && held->committed_seq > seq)\n            prc = EFS_OK;',
+     '(void)0;'),
 ]
 
 
