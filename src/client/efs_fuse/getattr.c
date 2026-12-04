@@ -274,10 +274,15 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
         fill_stat_from_inode(stbuf, &row);
         return 0;
     }
-    rc = efs_client_stat_refresh(ino, &row);
+    struct efs_inode raw;
+    rc = efs_client_rpc_getattr(g_client.export_id, ino, &raw);
     if (rc != EFS_OK)
         return fuse_stat_errno(rc);
-    if (S_ISREG(row.mode)) {
+    int proved = S_ISREG(raw.mode) && efs_metadata_proved(&raw);
+    efs_client_adopt_lookup(&raw, &row);
+    if (proved)
+        row = raw;
+    else if (S_ISREG(row.mode)) {
         const struct efs_inode identified = row;
         for (int optimistic = 1; ; optimistic = 0) {
             struct efs_metadata_barrier barrier = {.allow_shared_observation = optimistic};

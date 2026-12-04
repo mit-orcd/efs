@@ -1384,6 +1384,19 @@ static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s
 
 /* One barrier id spans BEGIN, the metadata operation and END. A successful
  * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
+int efs_metadata_proved(const struct efs_inode *row)
+{
+    if (!efs_client_row_uncached || resuming_attr || (attr_call && attr_call->pending))
+        return 0;
+    int held = 0;
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[row->ino % DELEG_BUCKETS]; f; f = f->next)
+        if (f->ino == row->ino && f->gen == row->generation)
+            held |= f->exclusive;
+    pthread_mutex_unlock(&mu);
+    return !held;
+}
+
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
     if (reading && attr_call && attr_call->pending)

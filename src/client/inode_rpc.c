@@ -1734,11 +1734,13 @@ static int getattr_exhausted(int rc)
     return rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY ? EFS_ERR_NO_QUORUM : rc;
 }
 
+__thread int efs_client_row_uncached;
 int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
     const char *name, struct efs_inode *out, struct efs_inode *parent_out)
 {
     if(!parent || !name || !*name || strlen(name)>=EFS_MAX_NAME || !out || !parent_out)
         return EFS_ERR_INVAL;
+    efs_client_row_uncached = 0;
     memset(parent_out,0,sizeof(*parent_out));
     struct efs_msg_inode_lookup req;
     memset(&req,0,sizeof(req));req.export_id=export_id;req.parent=parent;
@@ -1775,6 +1777,7 @@ int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
        !memchr(r.rpc.inode.name,0,sizeof(r.rpc.inode.name)) || strcmp(r.rpc.inode.name,name))
         return EFS_ERR_PROTO;
     rpc_learn_leader(&r.rpc);
+    efs_client_row_uncached = r.rpc.uncached;
     *out=r.rpc.inode;
     return EFS_OK;
 }
@@ -2074,6 +2077,7 @@ int efs_client_create_cancel(struct efs_client_create_request *r)
 int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
                            struct efs_inode *out)
 {
+    efs_client_row_uncached = 0;
     struct efs_msg_inode_getattr req;
     memset(&req, 0, sizeof(req));
     req.export_id = export_id;
@@ -2086,6 +2090,7 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
     if (r.status != EFS_INODE_RPC_OK)
         return rpc_status_to_efs(r.status);
     rpc_learn_leader(&r);
+    efs_client_row_uncached = r.uncached;
     efs_client_epoch_note(ino, r.inode.content_epoch);
     vic_note(&r.inode);
     if (out)

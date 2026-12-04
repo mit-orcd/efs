@@ -19087,12 +19087,35 @@ int server_raft_host_pack_propose(uint8_t group, const uint8_t *cmd, uint32_t le
  * still admits a new ReadIndex and rechecks all inode/dentry/lane authority. */
 static int host_namespace_leader_hint(struct efs_raft_host *,uint8_t);
 
+/* K236: the row of a LOOKUP/GETATTR reply lacks no returned write when the file's delegation row was SHARED before it
+ * was read. Call after a ReadIndex of the inode's group and before the row and the lanes' own ReadIndexes: a surrender
+ * commits after the last cached write is published, so proofs begun after this observation show those writes. The
+ * caller drops every lane group from its covered mask. Returns the revision, 0 for no proof. Another grant later is
+ * concurrent with this request; host_uncached_same still refuses it. */
+static uint64_t host_uncached(struct efs_raft_host *h, efs_ino_t ino, uint64_t *gen)
+{
+    struct efs_meta_row row;
+    struct efs_delegation d;
+    if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK || !S_ISREG(row.mode))
+        return 0;
+    *gen = row.generation;
+    if (efs_delegation_get(h->kv, ino, row.generation, &d) != EFS_OK || d.phase != EFS_DELEG_SHARED || d.mirror_pending)
+        return 0;
+    return d.revision + 1; /* a file with no row yet is SHARED at revision 0 */
+}
+
+static int host_uncached_same(struct efs_raft_host *h, efs_ino_t ino, uint64_t gen, uint64_t was)
+{
+    uint64_t now_gen = 0;
+    return was && host_uncached(h, ino, &now_gen) == was && now_gen == gen;
+}
+
 void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
 {
     struct efs_raft_host *h = g_host;
     struct host_txn_read_context txn={.host=h};
     struct efs_meta_stat st;
-    uint64_t rev = 0, epoch = 0;
+    uint64_t rev = 0, epoch = 0, uncached = 0, gen = 0;
     int hint = -1;
     int rc;
 
@@ -19120,7 +19143,16 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
             return;
         }
     }
-    rc = host_read_inode_lanes_mask(h, ino, &hint, &txn.covered);
+    if (host_uncached(h, ino, &gen)) { /* unfenced hint: worth the observation */
+        uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino));
+        rc = host_read_index(h, ig, &hint);
+        if (rc == EFS_OK) {
+            uncached = host_uncached(h, ino, &gen);
+            txn.covered = (uint8_t)(1u << ig);
+            rc = host_read_inode_lanes_reuse(h, ino, &hint, &txn.covered);
+        }
+    } else
+        rc = host_read_inode_lanes_mask(h, ino, &hint, &txn.covered);
     if (rc == EFS_ERR_NOT_PRIMARY) {
         uint8_t need[2];
 
@@ -19146,6 +19178,7 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
         out->inode.revision = rev;
         out->inode.content_epoch = epoch;
         out->read_node_id = h->s ? h->s->id : 0;
+        out->uncached = st.generation == gen && host_uncached_same(h, ino, gen, uncached);
     }
     if (prof) {
         uint64_t p2 = now_us_();
@@ -19918,7 +19951,7 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
     struct efs_meta_stat st;
     uint32_t psh;
     uint8_t pg;
-    uint64_t lk_rev = 0, lk_epoch = 0;
+    uint64_t lk_rev = 0, lk_epoch = 0, uncached = 0, gen = 0;
     int hint = -1;
     int rc, found_dentry = 0;
 
@@ -20036,7 +20069,16 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
             }
             return;
         }
-        rc = host_read_inode_lanes_covered(h, dent.ino, &hint, covered);
+        if (host_uncached(h, dent.ino, &gen)) { /* unfenced hint: worth the observation */
+            if (!(covered & (1u << cg)))
+                rc = host_read_index(h, cg, &hint);
+            if (rc == EFS_OK) {
+                uncached = host_uncached(h, dent.ino, &gen);
+                covered = txn.covered = (uint8_t)(1u << cg);
+            }
+        }
+        if (rc == EFS_OK)
+            rc = host_read_inode_lanes_covered(h, dent.ino, &hint, covered);
         if (rc == EFS_ERR_NOT_PRIMARY) {
             uint8_t need[2];
 
@@ -20081,6 +20123,7 @@ static void host_lookup_once(efs_ino_t parent, const char *name,
         out->inode.parent = parent;
         strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
         out->read_node_id = h->s ? h->s->id : 0;
+        out->uncached = st.generation == gen && host_uncached_same(h, dent.ino, gen, uncached);
     }
     if (prof) {
         uint64_t p4 = now_us_();

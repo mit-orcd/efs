@@ -292,6 +292,11 @@ static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct ef
         efs_client_adopt_lookup(row, row);
         return 0;
     }
+    if (efs_metadata_proved(row)) {
+        efs_client_lookup_note(row);
+        efs_client_adopt_lookup(row, NULL);
+        return 0;
+    }
     const struct efs_inode identified = *row;
     for (int optimistic = 1; ; optimistic = 0) {
         struct efs_metadata_barrier barrier = {.allow_shared_observation = optimistic};

@@ -48,6 +48,9 @@ static inline void efs_metadata_read_attrs(const struct efs_metadata_barrier *b,
     }
 }
 
+/* The server proved no mount held cache rights when it read this row, and this mount holds none: the row stands
+ * without a barrier of its own. */
+int efs_metadata_proved(const struct efs_inode *);
 int efs_metadata_begin(struct efs_metadata_barrier *, const struct efs_inode *, int reading);
 int efs_metadata_end(struct efs_metadata_barrier *);
 void efs_delegation_stop_callbacks(void);

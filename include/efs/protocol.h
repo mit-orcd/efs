@@ -1372,6 +1372,9 @@ struct efs_msg_inode_reply {
      * the inode group's leader. A route hint, never cached read authority.
      * Uses former alignment padding; primary_id/inode offsets stay. */
     uint8_t read_node_id;
+    /* Successful LOOKUP/GETATTR of a regular file only: no mount held cache rights on it when the row was read, so no
+     * returned write is missing from it (K236). 0 proves nothing. Former alignment padding too. */
+    uint8_t uncached;
     /* Phase 2b: on EFS_INODE_RPC_NOT_PRIMARY, the server's view of the
      * metadata primary (lowest-id live node) so the client can retry there. */
     efs_node_id_t primary_id;
