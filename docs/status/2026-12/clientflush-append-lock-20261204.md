@@ -20,6 +20,10 @@ Two other client tables use the same hash with 64 slots, so the same pair collid
 - `g_wb_ino_mu` (writeback) is taken only for unaligned writes. The driver writes whole chunks.
 - `g_open_edge_mu` is taken by open, release and flock, not by fsync.
 
+A fourth user of the same hash is on the members: `inode_gc_locks` in `src/server/store.c`.
+- It is a `pthread_rwlock_t` of 4096 slots, keyed with the export id (1) mixed in.
+- A fragment PUT takes it shared (`rdlock`); only GC takes it exclusively. So two files' PUTs never queue on it.
+
 So on this path the gap is the append lock's.
 
 ## Measurement
