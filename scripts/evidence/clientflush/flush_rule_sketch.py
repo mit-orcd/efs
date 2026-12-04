@@ -7,10 +7,10 @@ temporary copies of src/client/write.c and src/client/put_window.c and runs the 
 again is counted while a flush of that inode holds a pin (put_window.c: put_win_flush_begin/_failed_since/_end,
 put_win_failed). Here only dcache_flush_keep counts (after its re-dirty, before dcache_flush_complete closes the
 window); a fix counts at every failure exit that re-dirties (write.c 8930, 8951, 9003, 9330, 9356, and 9398-9470
-under the shard mutex before the close). devel's sequence (pass, wait, second pass) becomes one round; another round
-runs only when this inode's count moved during the round. Bound: every round's wait within what is left of the first
-wait's 8 s (no wait scope), and in a scope the wait of a round that saw a failure is a wait in series (progress.h),
-so failed rounds share one B. With no failed PUT it runs exactly devel's sequence. Required: every case passes.
+under the shard mutex before the close). devel's sequence (pass, wait, second pass) becomes one round;
+another round runs only when this inode's count moved during the round, and only while efs_wait_over (B after the
+later of the flush's start and the operation's last event, or the thread deadline) is false; without a scope also
+within the first wait's 8 s. With no failed PUT it runs exactly devel's sequence. Required: every case passes.
 
 --rule first: the first note's rule (need per entry chunk, done when object_seq >= need), kept as it was reviewed, to
 show it fails the cases the review named (e: D1, h: D2, i: D4).
@@ -171,9 +171,7 @@ struct put_win_fail {
     unsigned pins;
 };
 static struct put_win_fail *put_win_failing;
-static __thread efs_ino_t put_win_t_ino;      /* the flush on this thread, while pinned */
-static __thread uint64_t put_win_t_fails;     /* its count at its round's start */
-static __thread int put_win_t_on;
+static __thread uint64_t put_win_t_fails;     /* this thread's flush: its count at its round's start */
 static struct put_win_fail *put_win_fail_find(efs_ino_t ino)
 {
     struct put_win_fail *f = put_win_failing;
@@ -192,9 +190,7 @@ int put_win_flush_begin(efs_ino_t ino)
     }
     if (f) {
         f->pins++;
-        put_win_t_ino = ino;
         put_win_t_fails = f->fails;
-        put_win_t_on = 1;
     }
     pthread_mutex_unlock(&put_win_mu);
     return f ? EFS_OK : EFS_ERR_NOMEM;
@@ -221,7 +217,6 @@ void put_win_flush_end(efs_ino_t ino)
             }
             break;
         }
-    put_win_t_on = 0;
     pthread_mutex_unlock(&put_win_mu);
 }
 /* A failure exit, before the window closes, with the chunk dirty again or the shard mutex held until it is. */
@@ -234,17 +229,7 @@ void put_win_failed(efs_ino_t ino)
     pthread_mutex_unlock(&put_win_mu);
 }
 """
-# put_window.c: a wait of a flush whose round saw a failed PUT is a wait in series (progress.h): the next
-# wait of the operation starts at its last real event, not at now, so failed rounds share one B.
-STEP1_PW_EDITS = [
-    ('    efs_wait_end(&wait, &holders);\n    pthread_mutex_unlock(&put_win_mu);\n    return rc;\n}',
-     '    if (put_win_t_on && put_win_t_ino == ino) { /* SKETCH step 1 */\n'
-     '        const struct put_win_fail *f = put_win_fail_find(ino);\n'
-     '        if (f && f->fails != put_win_t_fails)\n'
-     '            efs_wait_operation_stalled(&wait);\n'
-     '    }\n'
-     '    efs_wait_end(&wait, &holders);\n    pthread_mutex_unlock(&put_win_mu);\n    return rc;\n}'),
-]
+STEP1_PW_EDITS = []  # put_win_wait_range is devel's
 STEP1_EDITS = [  # (old, new) in write.c; each must occur once
     # devel's whole sequence becomes one round; its wait gets what is left of the first wait's bound
     ('int efs_dcache_flush_ino(efs_ino_t ino)\n{\n    EFS_METRIC_SCOPE(EM_FLUSH);\n',
@@ -256,21 +241,27 @@ STEP1_EDITS = [  # (old, new) in write.c; each must occur once
      'void put_win_flush_end(efs_ino_t ino);\nvoid put_win_failed(efs_ino_t ino);\n'
      '/* K249: a PUT of this inode that failed during a round left its chunk dirty again, perhaps after the\n'
      ' * round\'s pass listed the dirty chunks and after its wait looked: one more round. No failure, one round:\n'
-     ' * devel\'s sequence. Bound: without a wait scope, every round within the first wait\'s 8 s; in a scope,\n'
-     ' * the waits of failed rounds are in series (put_window.c), so they share one B after the last event. */\n'
+     ' * devel\'s sequence. A further round runs only within the call\'s bound: efs_wait_over (B after the\n'
+     ' * later of the flush\'s start and the\n'
+     ' * operation\'s last event, or the thread deadline), and without a scope the first wait\'s 8 s. */\n'
      'int efs_dcache_flush_ino(efs_ino_t ino)\n{\n'
-     '    int rc = put_win_flush_begin(ino); /* K249: pinned before the first pass lists */\n'
+     '    if (put_win_flush_begin(ino) != EFS_OK) /* no node (NOMEM): devel\'s one round */\n'
+     '        return dcache_flush_ino_seq(ino, 8000u);\n'
+     '    struct efs_wait loop;\n'
+     '    efs_wait_begin(&loop);\n'
      '    const uint64_t end = efs_wait_now_ms() + 8000u;\n'
-     '    unsigned rounds = 0;\n\n'
-     '    if (rc != EFS_OK)\n        return rc;\n'
+     '    int rc;\n\n'
      '    for (;;) {\n'
      '        uint64_t now = efs_wait_now_ms();\n'
      '        rc = dcache_flush_ino_seq(ino, now < end ? (unsigned)(end - now) : 0u);\n'
-     '        rounds++;\n'
-     '        if (!put_win_flush_failed_since(ino) || rc != EFS_OK)\n            break;\n'
+     '        if (rc != EFS_OK || !put_win_flush_failed_since(ino))\n            break;\n'
+     '        if (efs_wait_over(&loop) || (!efs_wait_current() && efs_wait_now_ms() >= end)) {\n'
+     '            rc = EFS_ERR_BUSY; /* a fix logs dcache-flush-fail stage=put-retry */\n'
+     '            break;\n'
+     '        }\n'
      '    }\n'
+     '    efs_wait_end(&loop, NULL);\n'
      '    put_win_flush_end(ino);\n'
-     '    (void)rounds;\n'
      '    return rc;\n}\n'),
     ('            DTRACE(e, "keep-putfail");\n        }\n        pthread_mutex_unlock(mu);',
      '            DTRACE(e, "keep-putfail");\n        }\n'
@@ -285,14 +276,21 @@ STEP1_MUTANTS = [
      '    int rc = dcache_flush_ino_pass(ino, 0);\n    int w;\n'
      '    if (max_ms > 7990u)\n        (void)put_win_flush_failed_since(ino);\n'),
     ('rounds: one only (devel)', 'write',
-     '        if (!put_win_flush_failed_since(ino) || rc != EFS_OK)\n',
+     '        if (rc != EFS_OK || !put_win_flush_failed_since(ino))\n',
      '        if (put_win_flush_failed_since(ino) || 1)\n'),
-    ('rounds: a further round without a failed PUT', 'write',
-     '        if (!put_win_flush_failed_since(ino) || rc != EFS_OK)\n',
-     '        if ((!put_win_flush_failed_since(ino) && 0) || rc != EFS_OK)\n'),
+    ('rounds: no failure check (a round whenever the round ended OK)', 'write',
+     '        if (rc != EFS_OK || !put_win_flush_failed_since(ino))\n',
+     '        if (rc != EFS_OK || (!put_win_flush_failed_since(ino) && 0))\n'),
+    ('bound: no check before a further round', 'write',
+     '        if (efs_wait_over(&loop) || (!efs_wait_current() && efs_wait_now_ms() >= end)) {\n',
+     '        if (0) {\n'),
+    ('bound: a fresh bound each round', 'write',
+     '        if (efs_wait_over(&loop) || (!efs_wait_current() && efs_wait_now_ms() >= end)) {\n',
+     '        efs_wait_end(&loop, NULL);\n        efs_wait_begin(&loop);\n'
+     '        if (efs_wait_over(&loop) || (!efs_wait_current() && efs_wait_now_ms() >= end)) {\n'),
     ('rounds: the pass only, no wait', 'write',
      '        rc = dcache_flush_ino_seq(ino, now < end ? (unsigned)(end - now) : 0u);\n',
-     '        rc = rounds ? dcache_flush_ino_pass(ino, 0) : dcache_flush_ino_seq(ino, now < end ? (unsigned)(end - now) : 0u);\n'),
+     '        rc = end - now < 7990u ? dcache_flush_ino_pass(ino, 0) : dcache_flush_ino_seq(ino, now < end ? (unsigned)(end - now) : 0u);\n'),
     ('slot exit (stub): count raised after the re-dirty, outside the close', 'harness',
      '            failure_note();                       /* step 1: counted before the close, with mu held to the re-dirty */\n'
      '            put_win_close(INO, X);                /* 9398: the window closes first */\n'
@@ -390,7 +388,7 @@ def run(mutant, args):
 
 args = [a for a in sys.argv[1:] if a not in ('--mutants', '--rule', 'first', 'step1', '--rule=first', '--rule=step1')]
 if RULE == 'step1' and not args:
-    args = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n']
+    args = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n', 'o']
 print('rule: %s' % RULE)
 r = run(None, args)
 sys.stdout.write(r.stdout)
