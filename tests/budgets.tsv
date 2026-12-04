@@ -620,6 +620,7 @@ python3 tests/test_read_admission.py	30	1	fast suite, 30 s ceiling	test	client/r
 python3 tests/test_rdcache_steal.py	30	1	fast suite, 30 s ceiling	test	client/read	Read cache keeps admitting chunks once its bodies fill the speculative budget
 python3 tests/test_read_failure_admission.py	30	1	fast suite, 30 s ceiling	test	client/read	Production read admission must not turn metadata/PUT-wait failures into EOF
 python3 tests/test_read_refs_window.py	30	1	fast suite, 30 s ceiling	test	client/read	Actual zero-copy read cannot expose cached bytes after a failed PUT-window wait
+python3 tests/test_put_window_chunk.py	1.65	1	clientflush piece 2 (Dec 4): provisional, 1.25x the slowest of three rounds with eight copies at once on nuc (1.32 s); the coordinator measures it again on a gate host	test	client/put_window,client/read,client/write	A read() waits only for the PUT windows of the chunks it reads; closers end their own chunk; flush waits see every chunk
 python3 tests/test_k185_read.py	30	1	fast suite, 30 s ceiling	test	client/read,client/ops	No read exit answers from a size or mapping older than a truncate it has seen
 python3 tests/test_query_capacity_mount.py	30	1	fast suite, 30 s ceiling	test	harness	The live direct-I/O oracle validates its actual mount without forking readers
 python3 tests/test_rollup_allocation_failure.py	30	1	fast suite, 30 s ceiling	test	meta/metadata	Fault the actual rollup queue growth
