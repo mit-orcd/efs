@@ -9,14 +9,19 @@ same - diff is all a per-inode append lock could save, and only for colliding pa
 Three members (./efsd of this tree, TCP), both Raft groups led by node 1, one mount on node 1.
 FILES files are created; st_ino is the EFS inode, and the slot is computed here exactly as
 include/efs/common.h efs_ino_lock_slot does. A, B_same (A's slot) and B_diff (another slot) are
-picked. Each round, for case same then diff (order alternates per round):
-  B is rewritten with B_CHUNKS whole chunks, A with 64 whole chunks (pwrite, no fsync);
+picked, SETS times from distinct slots. Each round, per set, cases same and diff (order
+alternates per round):
+  B is rewritten with B_CHUNKS whole chunks, A with A_CHUNKS whole chunks (pwrite, no fsync);
   a thread calls fsync(A); once its fsync() has started (DELAY_MS after the thread's start
   stamp) the main thread calls fsync(B). Kept: fsync(B) time, fsync(A) time, whether A's fsync
   was still running when B's started and ended.
-Prints the median/min/max of fsync(B) per case over ROUNDS rounds and the same-minus-diff gap.
+  and alone_same, alone_diff: the same B rewritten and fsync()ed with no A, the floor.
+Prints the median/min/max of fsync(B) per case and set over ROUNDS rounds and the gaps.
+fsync() holds the append lock for the flush and REPORT only; its COMMIT
+(efs_client_data_commit) runs after the release, so A may return after B.
 
-Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/fsync_slot_pair.py [ROUNDS] [--keep]
+Usage: TMPDIR=<run dir> python3 scripts/evidence/clientflush/fsync_slot_pair.py [ROUNDS]
+       [--a-chunks=N] [--sets=N] [--keep]   (defaults 20, 64, 1; --keep keeps the mount log)
 """
 import json
 import os
@@ -34,7 +39,9 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 CS = 128 * 1024
-A_CHUNKS = 64
+ARG = dict(a.split('=', 1) for a in sys.argv[1:] if '=' in a)
+A_CHUNKS = int(ARG.get('--a-chunks', 64))
+SETS = int(ARG.get('--sets', 1))
 B_CHUNKS = 3
 FILES = 400
 DELAY_MS = 20
@@ -93,22 +100,32 @@ try:
     by_slot = {}
     for p, ino in inos.items():
         by_slot.setdefault(slot(ino), []).append(p)
-    a = next(p for s, ps in sorted(by_slot.items()) for p in ps if len(ps) >= 2)
-    sa = slot(inos[a])
-    b_same = next(p for p in by_slot[sa] if p != a)
-    b_diff = next(p for p in inos if slot(inos[p]) != sa)
-    picks = {'a': (inos[a], sa), 'b_same': (inos[b_same], slot(inos[b_same])),
-             'b_diff': (inos[b_diff], slot(inos[b_diff]))}
+    pair_slots = [s for s, ps in sorted(by_slot.items()) if len(ps) >= 2]
+    sets, used = [], set()
+    for sa in pair_slots[:SETS]:
+        a, b_same = by_slot[sa][:2]
+        b_diff = next(p for p in inos if slot(inos[p]) not in pair_slots[:SETS] and p not in used)
+        used.add(b_diff)
+        sets.append({'a': a, 'same': b_same, 'diff': b_diff})
+    assert len(sets) == SETS, 'fewer colliding slots than --sets'
+    picks = [{k2: (inos[p], slot(inos[p])) for k2, p in st.items()} for st in sets]
     print('picks %s slots_used=%d' % (json.dumps(picks), len(by_slot)), flush=True)
     phase('created')
     a_data = os.urandom(A_CHUNKS * CS)
     b_data = os.urandom(B_CHUNKS * CS)
-    afd = os.open(a, os.O_WRONLY)
-    bfd = {'same': os.open(b_same, os.O_WRONLY), 'diff': os.open(b_diff, os.O_WRONLY)}
+    fds = [{k2: os.open(p, os.O_WRONLY) for k2, p in st.items()} for st in sets]
     rows = []
 
-    def one(case, r):
-        os.pwrite(bfd[case], b_data, 0)
+    def one(si, case, r):
+        bfd = fds[si]['same' if case.endswith('same') else 'diff']
+        afd = fds[si]['a']
+        os.pwrite(bfd, b_data, 0)
+        if case.startswith('alone'):
+            b0 = time.monotonic()
+            os.fsync(bfd)
+            rows.append({'set': si, 'round': r, 'case': case, 'b_ms': round((time.monotonic() - b0) * 1000, 2)})
+            print('row %s' % json.dumps(rows[-1]), flush=True)
+            return
         os.pwrite(afd, a_data, 0)
         ta = {}
 
@@ -124,29 +141,40 @@ try:
         while time.monotonic() < ta['t0'] + DELAY_MS / 1000.0:
             time.sleep(0.001)
         b0 = time.monotonic()
-        os.fsync(bfd[case])
+        os.fsync(bfd)
         b1 = time.monotonic()
         th.join()
-        rows.append({'round': r, 'case': case, 'b_ms': round((b1 - b0) * 1000, 2),
+        rows.append({'set': si, 'round': r, 'case': case, 'b_ms': round((b1 - b0) * 1000, 2),
                      'a_ms': round((ta['t1'] - ta['t0']) * 1000, 2),
                      'a_running_at_b_start': ta['t1'] > b0, 'a_ended_before_b': ta['t1'] <= b1})
         print('row %s' % json.dumps(rows[-1]), flush=True)
 
+    CASES = ('same', 'diff', 'alone_same', 'alone_diff')
     for r in range(ROUNDS):
-        for case in (('same', 'diff') if r % 2 == 0 else ('diff', 'same')):
-            one(case, r)
-    for fd in [afd] + list(bfd.values()):
-        os.close(fd)
+        for si in range(SETS):
+            for case in (CASES if r % 2 == 0 else CASES[::-1]):
+                one(si, case, r)
+    for f in fds:
+        for fd in f.values():
+            os.close(fd)
     phase('rounds')
     signal.alarm(0)
-    res = {'rounds': ROUNDS, 'a_chunks': A_CHUNKS, 'b_chunks': B_CHUNKS, 'delay_ms': DELAY_MS, 'picks': picks}
-    for case in ('same', 'diff'):
-        b = [x['b_ms'] for x in rows if x['case'] == case]
-        av = [x['a_ms'] for x in rows if x['case'] == case]
-        res[case] = {'b_median_ms': round(statistics.median(b), 2), 'b_min_ms': min(b), 'b_max_ms': max(b),
-                     'a_median_ms': round(statistics.median(av), 2),
-                     'a_running_at_b_start': sum(x['a_running_at_b_start'] for x in rows if x['case'] == case)}
-    res['gap_median_ms'] = round(res['same']['b_median_ms'] - res['diff']['b_median_ms'], 2)
+    res = {'rounds': ROUNDS, 'sets': SETS, 'a_chunks': A_CHUNKS, 'b_chunks': B_CHUNKS, 'delay_ms': DELAY_MS,
+           'picks': picks}
+
+    def summary(sel):
+        out = {}
+        for case in CASES:
+            got = [x for x in rows if x['case'] == case and sel(x)]
+            b = [x['b_ms'] for x in got]
+            out[case] = {'b_median_ms': round(statistics.median(b), 2), 'b_min_ms': min(b), 'b_max_ms': max(b)}
+            if not case.startswith('alone'):
+                out[case]['a_median_ms'] = round(statistics.median(x['a_ms'] for x in got), 2)
+                out[case]['a_ended_before_b'] = sum(x['a_ended_before_b'] for x in got)
+        out['gap_median_ms'] = round(out['same']['b_median_ms'] - out['diff']['b_median_ms'], 2)
+        return out
+    res['per_set'] = [summary(lambda x, si=si: x['set'] == si) for si in range(SETS)]
+    res['all'] = summary(lambda x: True)
     print('result %s' % json.dumps(res), flush=True)
     (work / 'result.json').write_text(json.dumps({'res': res, 'rows': rows}, indent=1))
     ok = True
