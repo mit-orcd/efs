@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""clientflush piece 5b (K249): each mutant of the flush rounds must fail the test that names it.
+
+exits: tests/test_put_window_callers.py exits (the real capture, every failure exit, the set).
+rounds: tests/test_flush_foreign_put_fail.py, default set (A and B included).
+The mutated file goes to a temporary directory (put_window.h beside put_window.c) and is handed to the test
+through WRITER_TEST_SOURCE or PUT_WINDOW_SOURCE; the tree is not changed. A build error counts as survived.
+Equivalent, not listed: put_win_flush_done after the flush's own landed send (the next pop's stored test removes
+the chunk; one more wait for windows open at that look).
+Usage: flush_rounds_mutants.py [ROUNDS]   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass through)
+"""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[3]
+PW, WR = 'src/client/put_window.c', 'src/client/write.c'
+VAR = {PW: 'PUT_WINDOW_SOURCE', WR: 'WRITER_TEST_SOURCE'}
+TEST = {'exits': ['tests/test_put_window_callers.py', 'exits'], 'rounds': ['tests/test_flush_foreign_put_fail.py']}
+EXIT = 'put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */'
+EXITS = ['take alloc', 'take fetch', 'take fault hold', 'keep', 'slot alloc', 'slot fetch']
+# name: (test, file, old, new, occurrence of old: None = exactly one)
+MUTANTS = {'exit %s: no put_win_failed' % n: ('exits', WR, EXIT, ';', i) for i, n in enumerate(EXITS)}
+MUTANTS.update({
+    'exit slot put: no put_win_failed': ('exits', WR, 'if (prc != EFS_OK && !retired) /* K249: the window closes',
+                                         'if (0) /* K249: the window closes', None),
+    'exit slot put: after the close': ('exits', WR, '            put_win_failed(ino, ci);\n        put_win_close(ino, ci);',
+                                       '            ;\n        put_win_close(ino, ci);\n        if (prc != EFS_OK && !retired) put_win_failed(ino, ci);', None),
+    'set: a failure while capturing not taken in': ('exits', PW, 'if (r->capturing)\n            put_win_flush_add_locked(r, ci);', '', None),
+    'set: queued twice': ('exits', PW, '(r->flag[at] & (PWF_SET | PWF_PENDING)) != PWF_SET', '(r->flag[at] & PWF_SET) != PWF_SET', None),
+    'set: done ignored': ('exits', PW, 'r->flag[at] &= (uint8_t)~PWF_SET;', ';', None),
+    'set: probe stops at the first slot': ('exits', PW, 'if (r->key[i] == ci)\n            return i;', 'return r->key[i] == ci ? (int64_t)i : -1;', None),
+    'set: NOMEM ignored': ('exits', PW, 'int rc = r->nomem ? EFS_ERR_NOMEM : r->nfailed ? 1 : 0;', 'int rc = r->nfailed ? 1 : 0;', None),
+    'rounds: no round 1': ('rounds', WR, 'rc = dcache_flush_ino_devel(ino);', 'rc = EFS_OK;', None),
+    'rounds: no stored test first': ('rounds', WR, '        if (dcache_landed_seq(ino, ci) > seq0) {', '        if (0) {', None),
+    'rounds: no stored test before an error': ('rounds', WR, 'if (rc != EFS_OK && dcache_landed_seq(ino, ci) > seq0)', 'if (0)', None),
+    'rounds: no look again after a wait (a)': ('rounds', WR, 'if (w == 1)\n                put_win_flush_again(&r, ci);',
+                                               'if (w == 1)\n                ;', None),
+    'rounds: wait renewed by later windows (a)': ('rounds', PW, 'return put_win_wait_ci_open(ino, ci, max_ms);',
+                                                  'return put_win_wait_range(ino, ci, ci, max_ms);', None),
+    'rounds: mark wait cut by the rounds time (b)': ('rounds', WR, 'w = put_win_wait_ci_open(ino, ci, 8000u);',
+                                                     'w = put_win_wait_ci_open(ino, ci, efs_wait_now_ms() < end ? (unsigned)(end - efs_wait_now_ms()) : 0u);', None),
+    'rounds: stored chunk left in the set': ('rounds', WR, '        if (dcache_landed_seq(ino, ci) > seq0) {\n            put_win_flush_done(&r, ci);',
+                                             '        if (dcache_landed_seq(ino, ci) > seq0) {\n            ;', None),
+})
+
+
+def apply(src, old, new, nth):
+    if nth is None:
+        return src.replace(old, new) if src.count(old) == 1 else None
+    at = -1
+    for _ in range(nth + 1):
+        at = src.find(old, at + 1)
+        if at < 0:
+            return None
+    return src[:at] + new + src[at + len(old):]
+
+
+def run(test, path, old, new, nth):
+    src = apply((root / path).read_text(), old, new, nth)
+    if src is None:
+        return 'not applied'
+    with tempfile.TemporaryDirectory(prefix='efs-k249-mut-') as d:
+        f = Path(d) / Path(path).name
+        f.write_text(src)
+        if path == PW:
+            shutil.copy(root / 'src/client/put_window.h', d)
+        env = dict(os.environ, **{VAR[path]: str(f)})
+        try:
+            r = subprocess.run([sys.executable, str(root / TEST[test][0])] + TEST[test][1:], env=env,
+                               capture_output=True, text=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            return 'killed'
+    if r.returncode == 0:
+        return 'SURVIVED'
+    return 'build error' if ' error:' in r.stderr and 'Assertion' not in r.stderr and 'FAIL' not in r.stdout + r.stderr else 'killed'
+
+
+rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+bad = 0
+for name, m in MUTANTS.items():
+    res = [run(*m) for _ in range(rounds)]
+    k = res.count('killed')
+    bad += k != rounds
+    print('%-50s killed %d of %d %s' % (name, k, rounds, '' if k == rounds else sorted(set(res))), flush=True)
+print('mutants: %d of %d killed in every round' % (len(MUTANTS) - bad, len(MUTANTS)))
+sys.exit(1 if bad else 0)
