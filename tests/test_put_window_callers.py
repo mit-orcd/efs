@@ -13,7 +13,8 @@ exits (K249): the real entry-set capture (dcache_flush_capture) and every failur
 base fetch, fault hold; keep after a failed PUT; slot: base alloc, base fetch, PUT): put_win_failed exactly once,
 before the window closes, with the chunk dirty again or its shard mutex held; a flush record that captured the chunk
 pops it once; one still capturing takes it into its set; another inode's record gets nothing; a chunk taken between
-the capture's first window pass and its dirty scan is in the set (the second pass).
+the capture's first window pass and its dirty scan is in the set (the second pass); a pipeline PUT failure that a
+newer REPORT covers, landing after dcache_flush_complete's unlocked test, is no error (K251, tested under the lock).
 marked (K249; exits runs it too): the window a take (steal, slot flush) opens carries the snapshot's sequence, and the real dcache_put_now
 wrapper marks it when the PUT returns OK. Probed with the real put_win_wait_marked under a deadline already past (it
 returns at once): during the upload an unmarked window of that sequence is open; after the slot PUT returned OK and
@@ -173,8 +174,11 @@ static __thread int t_slot_put; /* write.c, EFS_FAULTS: set around the slot flus
 static int u1_fault_hold(const char *ph,efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;return strcmp(ph,"detached")?EFS_OK:fault_hold_rc; }
 
 static void dcache_install_image(struct dcache_ent *e,uint8_t *b,uint32_t n,uint64_t q) { (void)q;memcpy(e->data,b,n); }
+static int commit_in_retire; /* K251 pipeline: a newer REPORT lands after flush_complete's unlocked test */
 int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
-    (void)ex;(void)ino;(void)out;retire_checks++;return gone?EFS_ERR_NOT_FOUND:EFS_OK;
+    (void)ex;(void)ino;(void)out;retire_checks++;
+    if(commit_in_retire){struct dcache_ent *e=&g_dcache.e[0];e->committed_object=9;e->committed_seq=e->snap_seq+5;}
+    return gone?EFS_ERR_NOT_FOUND:EFS_OK;
 }
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;(void)ino;(void)ci;drops++;g_dcache.e[0].dirty=0; }
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino;return wb_errors!=0; }
@@ -364,6 +368,16 @@ static void exits_case(void) {
       (put_win_failed)(1,0);
       if(put_win_flush_next(&r,&ci)!=1||ci!=0){fprintf(stderr,"FAIL exits: a chunk taken during the capture is not in the set\n");exit(1);}
       real_close(1,0);put_win_flush_end(&r);assert(!put_win_busy(1)); }
+    /* K251, the pipeline route: S1's PUT is refused (STALE) and a newer snapshot's REPORT lands between
+     * dcache_flush_complete's unlocked committed test and the keep (here: in dcache_retire_gone's getattr). The failure
+     * is superseded: rc 0, no put_win_failed, the chunk not marked unsent. */
+    { struct flush_pipe p;int added;
+      reset();expect_failed=0;put_rc=EFS_ERR_STALE;commit_in_retire=1;flush_pipe_init(&p);
+      assert(steal_add(&p,&added)==EFS_OK&&added);
+      int prc=flush_pipe_drain(&p);commit_in_retire=0;
+      if(prc!=EFS_OK||failed_calls||g_dcache.e[0].dirty){
+          fprintf(stderr,"FAIL exits: a PUT failure a newer REPORT covers: rc=%d failed=%u dirty=%d\n",prc,failed_calls,g_dcache.e[0].dirty);exit(1);}
+      check("superseded pipe"); }
     /* A retired PUT and a stored one call nothing. */
     reset();expect_failed=0;put_rc=EFS_ERR_NOT_FOUND;gone=1;(void)dcache_flush_slot_inner_budgeted(0,1,1);
     check("retired");assert(!failed_calls);

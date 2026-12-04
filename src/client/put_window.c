@@ -28,6 +28,7 @@ static uint64_t put_win_order;
 static uint32_t put_win_total; /* open windows, all inodes: read fast path */
 static pthread_mutex_t put_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct efs_cv put_win_cv = EFS_CV_INIT;
+unsigned put_win_mark_waiters; /* K249: threads asleep in put_win_wait_marked; changed under put_win_mu, atomic for a test's read */
 
 int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq)
 {
@@ -193,7 +194,8 @@ void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
     for (struct put_win *w = put_wins; w; w = w->next)
         if (w->ino == ino && w->ci == ci && w->seq == seq)
             w->marked = 1;
-    efs_cv_broadcast(&put_win_cv);
+    if (__atomic_load_n(&put_win_mark_waiters, __ATOMIC_RELAXED)) /* every upload of the mount marks; only a mark waiter needs the wake */
+        efs_cv_broadcast(&put_win_cv);
     pthread_mutex_unlock(&put_win_mu);
 }
 
@@ -220,7 +222,9 @@ int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
         efs_progress_set(&holders, &put_win_cv);
         if (w->watch.rec)
             efs_progress_merge(&holders, w->watch.rec, &put_win_cv);
+        __atomic_add_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);
         int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, 0);
+        __atomic_sub_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);
         if (slept != EFS_OK) {
             rc = slept;
             break;

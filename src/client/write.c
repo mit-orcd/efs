@@ -9052,8 +9052,9 @@ static int dcache_steal_dirty(efs_ino_t ino, uint32_t ci, uint8_t **copy_out,
 /* After a pipelined dcache_put_now: keep published bytes as have_base=1
  * (same as flush_slot_inner — dropping the slot made concurrent_appends
  * read zeros). Re-dirty on PUT failure. */
-static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
-                              uint32_t len, int put_ok, uint64_t seq)
+/* 1: the failed PUT is superseded by a newer REPORT seen under the lock; nothing was changed. */
+static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
+                             uint32_t len, int put_ok, uint64_t seq)
 {
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
@@ -9062,6 +9063,13 @@ static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
     pthread_mutex_lock(mu);
     e = dcache_find(s, ino, ci);
     if (!put_ok) {
+        /* The caller's committed test runs without the lock: a newer REPORT that landed since covers this failure too
+         * (as the slot flush's test under its relock). */
+        struct dcache_ent *m = dcache_find_meta(s, ino, ci);
+        if (seq && m && m->committed_object && m->committed_seq > seq) {
+            pthread_mutex_unlock(mu);
+            return 1;
+        }
         if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
@@ -9069,7 +9077,7 @@ static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
         }
         put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
         pthread_mutex_unlock(mu);
-        return;
+        return 0;
     }
     /* Every snapshot keeps its local body through REPORT. */
     if (e && e->ino == ino && e->ci == ci)
@@ -9079,6 +9087,7 @@ static void dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
      * recovery metadata after the dirty snapshot detaches its marks.
      * dcache_note_committed releases the pin after the matching ACK. */
     pthread_mutex_unlock(mu);
+    return 0;
 }
 
 /* K102: a flush of (ino, ci) failed with rc. NOT_FOUND (the chunk's merge-base
@@ -9126,9 +9135,8 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
         rc = EFS_OK; /* a newer ACK, not a dirty body, superseded this failure */
     if (rc != EFS_OK && dcache_retire_gone(job->ino, job->ci, rc))
         rc = EFS_OK;
-    else
-        dcache_flush_keep(job->ino, job->ci, *copy, len,
-                          rc == EFS_OK, job->flush_seq);
+    else if (dcache_flush_keep(job->ino, job->ci, *copy, len, rc == EFS_OK, job->flush_seq))
+        rc = EFS_OK; /* a newer ACK seen under the lock superseded it */
     if (rc == EFS_OK)
         __atomic_add_fetch(&g_puts_done, 1, __ATOMIC_RELAXED);
     efs_buf_free(*copy, len);
@@ -9186,7 +9194,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
         if (drc != EFS_OK) {
             /* This snapshot already cleared dirty state before the pipe
              * drained. Restore retry eligibility even with a retained body. */
-            dcache_flush_keep(ino, ci, copy, len, 0, seq);
+            (void)dcache_flush_keep(ino, ci, copy, len, 0, seq);
             efs_buf_free(copy, len);
             dcache_snapshot_done(ino, ci);
             put_win_close(ino, ci);

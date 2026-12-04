@@ -399,7 +399,7 @@ int main(void) {
     e=entry(0);e->dirty=0;e->on_dirty=0;dirty_bytes-=EFS_CHUNK_SIZE;
     uint8_t *failed_copy=efs_buf_alloc(EFS_CHUNK_SIZE);assert(failed_copy);
     memcpy(failed_copy,p,EFS_CHUNK_SIZE);
-    dcache_flush_keep(1,0,failed_copy,EFS_CHUNK_SIZE,0,7);
+    dcache_flush_keep(1,0,failed_copy,EFS_CHUNK_SIZE,0,e->committed_seq+1); /* a snapshot newer than the last REPORT */
     assert(e->data==p && e->dirty && e->data[0]==44);
     assert(g_live==2*EFS_CHUNK_SIZE);
     efs_buf_free(failed_copy,EFS_CHUNK_SIZE);
