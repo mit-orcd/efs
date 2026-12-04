@@ -938,15 +938,15 @@ int efs_delegation_surrender_all(void)
  * command. RECHECK follows a confirmed BEGIN and can run immediately. */
 enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
 
-/* This mount is asking for cache rights on the file right now, or holds them
- * locally already (the ask ended after this barrier began). */
+/* 1: this mount is asking for cache rights on the file right now; 2: it holds
+ * them locally already (the ask ended after this barrier began); 0: neither. */
 static int ask_in_flight(efs_ino_t ino, uint64_t gen)
 {
     int asking = 0;
     pthread_mutex_lock(&mu);
     for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
         if (f->ino == ino && f->gen == gen)
-            asking = f->asking || (f->exclusive && !f->blocked);
+            asking = f->asking ? 1 : f->exclusive && !f->blocked ? 2 : 0;
     pthread_mutex_unlock(&mu);
     return asking;
 }
@@ -1092,6 +1092,21 @@ static void run_attr_step(struct pending_attr *p, int stop)
     p->barrier.cleanup->until = rewalk_until;
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
+    if (rc == METADATA_LOCAL && ask_in_flight(p->barrier.ino, p->barrier.generation) != 2)
+        rc = METADATA_WAIT; /* still asking, or the ask failed: look again */
+    if (rc == METADATA_LOCAL) {
+        /* Exclusive here now: no barrier was sent. Run the syscall afresh;
+         * its entry point reads the local file. */
+        abandon_attr(p);
+        efs_client_rpc_set_deadline_ms(rewalk_until);
+        if (p->lookup)
+            ll_lookup(p->req, p->ino, p->name);
+        else
+            ll_getattr(p->req, p->ino, NULL);
+        efs_client_rpc_set_deadline_ms(previous);
+        efs_buf_metadata_free(p, sizeof(*p));
+        return;
+    }
     if (rc == METADATA_WAIT || rc == METADATA_RECHECK) {
         p->retry_at = efs_wait_now_ms() + (rc == METADATA_WAIT ? 20 : 0);
         pthread_mutex_lock(&mu);

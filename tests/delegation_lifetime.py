@@ -70,7 +70,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         if (reconciles++)
             inherited_ms = efs_wait_now_ms() - w.from_ms;
         else {
-            assert(opening);
+            assert(opening && f->asking==1); /* a stat beside this ask reads locally (K236) */
             usleep(120000);
             f->blocked = 1;
             if (stuck == 2)
@@ -118,7 +118,8 @@ static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
 ''' + ''.join(func(d, s) for s in [
         'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
         'int efs_delegation_detach(', 'int efs_delegation_enter(',
-        'void efs_delegation_leave(', 'int efs_metadata_begin(', 'int efs_metadata_end(']) + r'''
+        'void efs_delegation_leave(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
+        'static int ask_in_flight(']) + r'''
 static void *release_after_reply(void *arg)
 {
     struct fuse_file_info *fi=arg;
@@ -177,6 +178,21 @@ int main(void)
         assert(!live);
     }
 
+    /* K236: what a stat that sees this mount's own EXCLUSIVE grant does: wait for an ask in flight (1), read the
+     * local exclusive file (2), or recall a grant that is blocked or not exclusive here (0). */
+    description(&fi,1);
+    assert(ask_in_flight(4097,3)==2);
+    fi.handle->delegation->blocked=1;
+    assert(ask_in_flight(4097,3)==0);
+    fi.handle->delegation->blocked=0;
+    fi.handle->delegation->exclusive=0;
+    assert(ask_in_flight(4097,3)==0);
+    fi.handle->delegation->asking=1;
+    assert(ask_in_flight(4097,3)==1 && ask_in_flight(4097,4)==0);
+    fi.handle->delegation->asking=0;
+    release_after_reply(&fi);
+    assert(!live);
+
     /* Two admitted syscalls retain independent ownership after last close. */
     description(&fi,0);
     struct efs_delegation_use a={0}, b={0};
@@ -202,6 +218,7 @@ int main(void)
         fi.handle->delegation->lost=0;
         fi.handle->delegation->uses=CACHE_AFTER_USES-1;
         assert(efs_delegation_enter(&fi,&a)==EFS_ERR_NO_QUORUM && !a.file && reconciles==2);
+        assert(!fi.handle->delegation->asking); /* every exit of the ask clears it */
         assert(stuck==1 ? inherited_ms>=120 : inherited_ms<100);
     }
     stuck=0;
