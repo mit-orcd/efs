@@ -48,7 +48,7 @@ def cut(s, head, end='\n}\n'):
     return s[a:s.index(end, a) + len(end)]
 
 
-def program(s):
+def program(s, variants=None):
     a = s.index('#define HOST_CMD_COHORT_MAX')
     b = s.index('/* DECIDE COMMIT at the coordinator', a)
     st = s.index('#define HOST_STAGED_TXNS')
@@ -61,12 +61,33 @@ def program(s):
     body = '\n'.join(cut(s, f) for f in fns)
     ug = cut(s, 'struct host_ug {', '\n};\n')
     pg = cut(s, 'struct host_pver_guard {', '\n};\n')
-    ha = hb = 0  # devel (the red case) has no PREPARE helper
+    common = HEAD + s[a:b] + s[st:st_end] + body + ug + pg + STUBS + variant(s)[0]
+    # One program for every variant: each variant's helper and handler are renamed by macro; main forks one child
+    # per variant (one compile and one exec in all, the time budget's sake).
+    out, names = [common], []
+    for k, v in enumerate(variants or [s]):
+        types, fns = variant(v)
+        assert types == variant(s)[0], 'a mutant may change functions only'
+        out.append('\n'.join('#define %s %s_v%d' % (f, f, k) for f in RENAMED) + '\n' + fns + '\n' +
+                   '\n'.join('#undef %s' % f for f in RENAMED) + '\n')
+        names.append('server_raft_host_rename_at_v%d' % k)
+    out.append('typedef __typeof__(server_raft_host_rename_at_v0) rename_fn_t;\n'
+               'static rename_fn_t *const variants[] = {%s};\nstatic rename_fn_t *rename_fn;\nstatic int VARIANT;\n'
+               % ', '.join(names))
+    return ''.join(out) + MAIN
+
+
+RENAMED = ('host_rename_room', 'host_rename_txn_prepare', 'server_raft_host_rename_at')
+
+
+def variant(s):
+    """(the helper's types, the helper's functions and the handler); devel (the red case) has no helper"""
+    ha = hb = hf = 0
     if 'struct host_rename_prep {' in s:
         ha = s.index('#define HOST_RENAME_REFS')
+        hf = s.index('static int host_rename_room(', ha)
         hb = s.index('\n}\n', s.index('static int host_rename_txn_prepare(', ha)) + 3
-    rename = cut(s, 'void server_raft_host_rename_at(')
-    return HEAD + s[a:b] + s[st:st_end] + body + ug + pg + STUBS + s[ha:hb] + rename + MAIN
+    return s[ha:hf], s[hf:hb] + cut(s, 'void server_raft_host_rename_at(')
 
 
 HEAD = r'''
@@ -90,6 +111,9 @@ HEAD = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 struct efs_raft {int role;unsigned voters;};
 struct efs_raft_disk {unsigned depth;};
 struct efs_raft_host {pthread_mutex_t mu;struct efs_raft_disk *disk;struct efs_kv *kv;struct efs_raft r[3];};
@@ -104,12 +128,15 @@ static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,pin_
 static unsigned packs,oversize_at,last_seq,alone;
 static int verdict,final_rc;
 static unsigned refuse_wait_at;  /* 0: every wait answers `verdict`; n: only the n-th host_wait_refs answers BUSY */
-/* the PREPAREs in proposal order: group, kind, op (255: a REDUCE payload), key class and key shard */
+/* the PREPAREs in proposal order: group, kind, op (255: a REDUCE payload), key class and key shard; a GUARD or an
+ * EXCL adds its expected version (low 16 bits) */
 static char trace[8192];
 static void trace_add(uint8_t group,const uint8_t *cmd){
- size_t l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,"%s%u:%u:%u:%u:%u",l?" ":"",group,cmd[2],cmd[3],cmd[4],cmd[5]);}
+ size_t l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,"%s%u:%u:%u:%u:%u",l?" ":"",group,cmd[2],cmd[3],cmd[4],cmd[5]);
+ if(cmd[3]!=255 && (cmd[2]==EFS_TXN_GUARD || cmd[2]==EFS_TXN_EXCL)){
+  l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":v%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8);}}
 /* the case */
-static efs_ino_t OP,NP,S_INO,V_INO;static int IS_DIR,XIST,HASHED_V,DEPTH;static unsigned VLANES;
+static efs_ino_t OP,NP,S_INO,V_INO;static int IS_DIR,XIST,HASHED_V,HASHED_P,DEPTH;static unsigned VLANES;
 static uint64_t now_ns(void){return 1000;}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=(uint8_t)v;v>>=8;}}
@@ -148,9 +175,9 @@ static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int 
 }
 static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,uint64_t expected,int op,const uint8_t *val,uint32_t vlen){
- (void)t;(void)p;(void)klen;(void)expected;(void)val;(void)vlen;
+ (void)t;(void)p;(void)klen;(void)val;(void)vlen;
  memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];return packs==oversize_at?3000:32;}
+ out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];out[6]=(uint8_t)expected;out[7]=(uint8_t)(expected>>8);return packs==oversize_at?3000:32;}
 static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
  (void)t;(void)p;(void)klen;(void)pay;(void)plen;
@@ -178,7 +205,7 @@ static void host_opid_reply_ino(struct efs_raft_host *h,efs_ino_t parent,const c
  int x,struct efs_msg_inode_reply *out){(void)h;(void)parent;(void)name;(void)rep;(void)x;(void)out;abort();}
 static void row_of(efs_ino_t ino,struct efs_meta_row *r){
  memset(r,0,sizeof(*r));r->ino=ino;r->generation=1;
- if(ino==OP||ino==NP){r->mode=S_IFDIR|0755;r->nlink=4;r->layout=EFS_META_LAYOUT_LOCAL;}
+ if(ino==OP||ino==NP){r->mode=S_IFDIR|0755;r->nlink=4;r->layout=HASHED_P?EFS_META_LAYOUT_HASHED:EFS_META_LAYOUT_LOCAL;}
  else if(ino==S_INO){r->mode=(IS_DIR?S_IFDIR:S_IFREG)|0755;r->nlink=IS_DIR?2:1;}
  else if(ino==V_INO){r->mode=(IS_DIR?S_IFDIR:S_IFREG)|0755;r->nlink=IS_DIR?2:1;
   if(HASHED_V){r->layout=EFS_META_LAYOUT_HASHED;for(unsigned l=0;l<VLANES;l++)r->used_shards|=1ull<<l;}}
@@ -241,7 +268,7 @@ static void set_inode_rc(struct efs_msg_inode_reply *out,int rc,int hint){(void)
 static void stat_to_inode(const struct efs_meta_stat *st,struct efs_inode *ino){(void)st;(void)ino;}
 uint32_t efs_kv_dentry_shard(efs_ino_t parent,const char *name,uint8_t layout){(void)name;(void)layout;return efs_kv_inode_shard(parent);}
 uint8_t efs_kv_dir_lane(const char *name){(void)name;return 5;}
-uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){(void)ino;return 100u+lane;}
+uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){return 100u+lane+(uint32_t)(ino&0xFu);}
 int efs_kv_key_dentry(uint32_t shard,efs_ino_t parent,const char *name,uint8_t *out,uint32_t *len){(void)parent;(void)name;out[0]=6;out[1]=(uint8_t)shard;*len=4;return EFS_OK;}
 int efs_txn_read(struct efs_kv *kv,const uint8_t *key,uint32_t klen,efs_txn_coord_fn coord,void *ctx,uint8_t *val,uint32_t *vlen){
  (void)kv;(void)key;(void)klen;(void)coord;(void)ctx;if(!XIST)return EFS_ERR_NOT_FOUND;memset(val,0,EFS_META_DENT_BYTES);*vlen=EFS_META_DENT_BYTES;return EFS_OK;}
@@ -258,8 +285,9 @@ int efs_kv_key_lane(uint32_t shard,efs_ino_t ino,uint64_t gen,uint8_t lane,uint8
  (void)ino;(void)gen;(void)lane;out[0]=4;out[1]=(uint8_t)shard;*len=4;return EFS_OK;}
 int efs_kv_key_opid(uint32_t shard,const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t epoch,uint8_t *out,uint32_t *len){
  (void)uuid;(void)epoch;out[0]=5;out[1]=(uint8_t)shard;*len=4;return EFS_OK;}
-int efs_txn_ver_get(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)key;(void)klen;*ver=0;return EFS_OK;}
-int efs_txn_dseq_observe(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)key;(void)klen;*ver=0;return EFS_OK;}
+/* a version per key (class and shard), so a PREPARE with another key's version shows in the trace */
+int efs_txn_ver_get(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)klen;*ver=0x100u*key[0]+key[1]+1;return EFS_OK;}
+int efs_txn_dseq_observe(struct efs_kv *kv,const uint8_t *key,uint32_t klen,uint64_t *ver){(void)kv;(void)klen;*ver=0x100u*key[0]+key[1]+1;return EFS_OK;}
 int efs_meta_apply_readdir(struct efs_kv *kv,efs_ino_t dir,struct efs_meta_dir_cursor *cur,struct efs_meta_dir_ent *out,
  uint32_t max,uint32_t *n){(void)kv;(void)dir;(void)cur;(void)out;(void)max;*n=0;return EFS_OK;}
 void efs_meta_pack_reap(uint8_t *p,uint64_t generation,uint64_t active_lanes){(void)generation;(void)active_lanes;p[0]=0;}
@@ -288,21 +316,21 @@ static void reset(void){
  for(int g=0;g<3;g++){g_h.r[g].role=EFS_RAFT_LEADER;g_h.r[g].voters=7;}
 }
 static uint32_t VSH=8;
-static void setup(int cross,int is_dir,int xist,int hashed_v,int depth,unsigned vlanes){
+static void setup(int cross,int is_dir,int xist,int hashed_v,int depth,unsigned vlanes,int hashed_p){
  OP=(7ull<<EFS_KV_SHARD_BITS)|3u;NP=cross?((8ull<<EFS_KV_SHARD_BITS)|4u):OP;
  S_INO=(9ull<<EFS_KV_SHARD_BITS)|6u;V_INO=(10ull<<EFS_KV_SHARD_BITS)|VSH;
- IS_DIR=is_dir;XIST=xist;HASHED_V=hashed_v;DEPTH=depth;VLANES=vlanes;
+ IS_DIR=is_dir;XIST=xist;HASHED_V=hashed_v;HASHED_P=hashed_p;DEPTH=depth;VLANES=vlanes;
 }
 static void run(const char *label){
  struct efs_opid_req q;struct efs_msg_inode_reply out;struct efs_victim v;
  memset(&q,0,sizeof(q));q.id.seq=11;memset(&v,0,sizeof(v));
  if(XIST){v.ino=V_INO;v.generation=1;v.nlink=IS_DIR?2:1;}
- server_raft_host_rename_at(OP,"a",NP,"b",&q,&v,&out);
+ rename_fn(OP,"a",NP,"b",&q,&v,&out);
  printf("%s: rc=%d preps=%u blocking=%u batch_waits=%u alone=%u pins=%u+%u reads_g0=%u reads_g2=%u chain_reads=%u commits=%u drops=%u\n",
         label,final_rc,proposals,blocking,batch_waits,alone,pin_a,pin_b,reads[0],reads[2],chain_reads,commits,drops);
 }
-int main(void){
- struct {const char *label;int cross,is_dir,xist,hashed_v,depth;unsigned vlanes,preps,over;int follower;uint32_t vsh;} cs[]={
+static int suite(void){
+ struct {const char *label;int cross,is_dir,xist,hashed_v,depth;unsigned vlanes,preps,over;int follower;uint32_t vsh;int hashed_p;} cs[]={
   {"A-same-dir-file",0,0,0,0,0,0,6,0,0},
   {"B-cross-dir-file",1,0,0,0,0,0,8,0,0},
   {"D-cross-dir-over-file",1,0,1,0,0,0,9,0,0},
@@ -312,14 +340,15 @@ int main(void){
   {"E-cross-dir-directory-depth3",1,1,0,0,3,0,13,0,0},
   {"F-over-empty-local-dir",1,1,1,0,3,0,15,0,0}, /* the victim row's EXCL DEL and its dseq GUARD */
   {"G-over-hashed-dir-40-lanes",1,1,1,1,3,40,54,0,0},
+  {"H-cross-hashed-parents-file",1,0,0,0,0,0,10,0,0,0,1}, /* both parents HASHED: the lane stamps of both run */
  };
  int bad=0,trace_only=getenv("TRACE_ONLY")!=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
   VSH=cs[i].vsh?cs[i].vsh:8u;
-  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);
   oversize_at=cs[i].over;if(cs[i].follower)g_h.r[2].role=EFS_RAFT_FOLLOWER;
   run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
-  printf("TRACE %s %s\n",cs[i].label,trace);
+  printf("TRACE %d %s %s\n",VARIANT,cs[i].label,trace);
   if(trace_only)continue; /* generating the expected table from a serial source */
   assert(final_rc==EFS_OK && commits==1 && !drops && p==cs[i].preps);
   assert(still_local_calls==(cs[i].cross?2u:1u));
@@ -330,15 +359,15 @@ int main(void){
   if(!batch_waits || batch_waits>most){printf("P1 FAIL %s: %u batch waits for %u PREPAREs, want 1 to %u\n",cs[i].label,batch_waits,p,most);bad=1;}
   if(reads[0]>1 || reads[2]>1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want at most 1 each\n",cs[i].label,reads[0],reads[2]);bad=1;}
   /* P3: a refused PREPARE, then a proposal that fails in a flush */
-  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);verdict=EFS_ERR_BUSY;run("refused");
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);verdict=EFS_ERR_BUSY;run("refused");
   assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==np_all);
   /* K121: the next attempt reads again (nothing carried from the refused one) */
   assert(reads[0]==1 && reads[2]==1);
-  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);fail_propose_at=2;run("flush-fails");
+  reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);fail_propose_at=2;run("flush-fails");
   assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==np_all);
   if(cs[i].vlanes>32){
    /* only the first round's wait refuses: the helper returns BUSY, every part is dropped, no DECIDE */
-   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes);refuse_wait_at=1;run("first-round-refused");
+   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);refuse_wait_at=1;run("first-round-refused");
    assert(final_rc==EFS_ERR_BUSY && batch_waits==1 && !commits && drops==1 && drop_parts_n==np_all);
   }
  }
@@ -346,13 +375,29 @@ int main(void){
  puts("rename: PREPAREs batched (rounds of 32), one quorum read per group, K165 pin first, refusal drops every part PASS");
  return 0;
 }
+/* a failed assert ends the child with 128+SIGABRT without a core dump (dumping a core took ~60 ms per mutant) */
+static void on_abort(int sig){_exit(128+sig);}
+int main(void){
+ for(VARIANT=0;VARIANT<(int)(sizeof(variants)/sizeof(variants[0]));VARIANT++){
+  int st=0;pid_t pid;
+  fflush(stdout);
+  /* line-buffered: a child that aborts leaves no half line for the status line to join */
+  if(!(pid=fork())){setvbuf(stdout,NULL,_IOLBF,0);signal(SIGABRT,on_abort);rename_fn=variants[VARIANT];int rc=suite();fflush(stdout);_exit(rc);}
+  if(pid<0 || waitpid(pid,&st,0)!=pid)return 2;
+  printf("\nVARIANT %d %d\n",VARIANT,WIFEXITED(st)?WEXITSTATUS(st):-WTERMSIG(st));
+ }
+ return 0;
+}
 '''
 
 
-# The PREPAREs per case in proposal order, "group:kind:op:key class:key shard" (op 255: a REDUCE payload; key classes
-# as the key stubs write them: 1 inode, 2 dseq, 3 reap, 4 lane, 5 opid, 6 dentry, 7 chain guard, 8 pver). Produced
-# once by this harness with TRACE_ONLY=1 on devel f6dff3c19's serial source (`git show
-# f6dff3c19:src/server/raft_host.c > f.c; EFS_RAFT_HOST_SOURCE=f.c`, the printed TRACE lines), before the helper.
+# The PREPAREs per case in proposal order, "group:kind:op:key class:key shard", and ":v<version>" (low 16 bits of the
+# expected version) on a GUARD or an EXCL (op 255: a REDUCE payload; key classes as the key stubs write them: 1 inode,
+# 2 dseq, 3 reap, 4 lane, 5 opid, 6 dentry, 7 chain guard, 8 pver). Produced by this harness with TRACE_ONLY=1 on
+# devel f6dff3c19's serial source, before the helper (`git show f6dff3c19:src/server/raft_host.c > f.c`, then
+# EFS_RAFT_HOST_SOURCE=f.c; the TRACE lines of variant 0); regenerated the same way in piece 2c with the versions and
+# case H. The comparison is strict about the order across groups too, although only the order within one group
+# matters for correctness.
 EXPECTED = {
     'A-same-dir-file': (
         '0:7:255:6:3', '0:7:255:6:3', '0:5:255:2:3', '0:6:255:5:3', '0:4:255:1:3', '2:4:255:1:6',),
@@ -361,31 +406,38 @@ EXPECTED = {
         '2:4:255:1:6',),
     'D-cross-dir-over-file': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:3:2',),
+        '2:4:255:1:6', '2:1:0:3:2:v771',),
     'D-oversize': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:3:2',),
+        '2:4:255:1:6', '2:1:0:3:2:v771',),
     'D-follower': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:3:2',),
+        '2:4:255:1:6', '2:1:0:3:2:v771',),
     'D-reap-aliased': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:3:2',),
+        '2:4:255:1:6', '2:1:0:3:2:v771',),
     'E-cross-dir-directory-depth3': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6', '0:3:0:7:11', '2:3:0:7:12', '0:3:0:7:13', '2:3:0:7:14',),
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '0:3:0:7:11:v1', '2:3:0:7:12:v1', '0:3:0:7:13:v1', '2:3:0:7:14:v1',),
     'F-over-empty-local-dir': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6', '2:1:1:1:8', '2:3:0:2:8', '0:3:0:7:11', '2:3:0:7:12', '0:3:0:7:13', '2:3:0:7:14',),
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '2:3:0:2:8:v521', '0:3:0:7:11:v1', '2:3:0:7:12:v1',
+        '0:3:0:7:13:v1', '2:3:0:7:14:v1',),
     'G-over-hashed-dir-40-lanes': (
         '0:7:255:6:3', '0:5:255:2:3', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:6:255:5:4', '2:4:255:1:4',
-        '2:4:255:1:6', '2:1:0:8:6', '2:1:1:1:8', '0:3:0:7:11', '2:3:0:7:12', '0:3:0:7:13', '2:3:0:7:14',
-        '2:3:0:2:100', '0:3:0:2:101', '2:3:0:2:102', '0:3:0:2:103', '2:3:0:2:104', '0:3:0:2:105', '2:3:0:2:106',
-        '0:3:0:2:107', '2:3:0:2:108', '0:3:0:2:109', '2:3:0:2:110', '0:3:0:2:111', '2:3:0:2:112', '0:3:0:2:113',
-        '2:3:0:2:114', '0:3:0:2:115', '2:3:0:2:116', '0:3:0:2:117', '2:3:0:2:118', '0:3:0:2:119', '2:3:0:2:120',
-        '0:3:0:2:121', '2:3:0:2:122', '0:3:0:2:123', '2:3:0:2:124', '0:3:0:2:125', '2:3:0:2:126', '0:3:0:2:127',
-        '2:3:0:2:128', '0:3:0:2:129', '2:3:0:2:130', '0:3:0:2:131', '2:3:0:2:132', '0:3:0:2:133', '2:3:0:2:134',
-        '0:3:0:2:135', '2:3:0:2:136', '0:3:0:2:137', '2:3:0:2:138', '0:3:0:2:139',),
+        '2:4:255:1:6', '2:1:0:8:6:v2055', '2:1:1:1:8:v265', '0:3:0:7:11:v1', '2:3:0:7:12:v1', '0:3:0:7:13:v1',
+        '2:3:0:7:14:v1', '2:3:0:2:108:v621', '0:3:0:2:109:v622', '2:3:0:2:110:v623', '0:3:0:2:111:v624',
+        '2:3:0:2:112:v625', '0:3:0:2:113:v626', '2:3:0:2:114:v627', '0:3:0:2:115:v628', '2:3:0:2:116:v629',
+        '0:3:0:2:117:v630', '2:3:0:2:118:v631', '0:3:0:2:119:v632', '2:3:0:2:120:v633', '0:3:0:2:121:v634',
+        '2:3:0:2:122:v635', '0:3:0:2:123:v636', '2:3:0:2:124:v637', '0:3:0:2:125:v638', '2:3:0:2:126:v639',
+        '0:3:0:2:127:v640', '2:3:0:2:128:v641', '0:3:0:2:129:v642', '2:3:0:2:130:v643', '0:3:0:2:131:v644',
+        '2:3:0:2:132:v645', '0:3:0:2:133:v646', '2:3:0:2:134:v647', '0:3:0:2:135:v648', '2:3:0:2:136:v649',
+        '0:3:0:2:137:v650', '2:3:0:2:138:v651', '0:3:0:2:139:v652', '2:3:0:2:140:v653', '0:3:0:2:141:v654',
+        '2:3:0:2:142:v655', '0:3:0:2:143:v656', '2:3:0:2:144:v657', '0:3:0:2:145:v658', '2:3:0:2:146:v659',
+        '0:3:0:2:147:v660',),
+    'H-cross-hashed-parents-file': (
+        '0:7:255:6:3', '0:5:255:2:3', '0:2:255:4:108', '0:4:255:1:3', '2:7:255:6:4', '2:5:255:2:4', '2:2:255:4:109',
+        '2:6:255:5:4', '2:4:255:1:4', '2:4:255:1:6',),
 }
 
 
@@ -400,8 +452,15 @@ def compile_run(src, d, name):
     return subprocess.run([str(exe)], capture_output=True, text=True)
 
 
-def traces(out):
-    return {l.split(' ')[1]: tuple(l.split(' ')[2:]) for l in out.splitlines() if l.startswith('TRACE ')}
+def traces(out, k=0):
+    """variant k's PREPARE lists by case"""
+    w = out.splitlines()
+    return {x[2]: tuple(x[3:]) for x in (l.split(' ') for l in w) if x[0] == 'TRACE' and x[1] == str(k)}
+
+
+def verdicts(out):
+    """variant -> the exit status of its child (a negative number: the signal)"""
+    return {int(x[1]): int(x[2]) for x in (l.split(' ') for l in out.splitlines()) if x[0] == 'VARIANT'}
 
 
 def mutants(s):
@@ -431,35 +490,43 @@ def mutants(s):
     yield 'opid-dropped', sub(r'if \(rc == EFS_OK && host_has_opid\(c->q\)\)\n\s*rc = host_prep_opid\([^;]*;', ';')
     yield 'dseq-key-for-ddseq', sub(r'(c->two_dseq\)\n\s*rc = host_prep_dseq_bump\(h, c->dsh, t, parts,) c->k_ddseq, c->kdsq,', r'\1 c->k_dseq, c->kq,')
     yield 'guard-as-excl', sub(r'(host_prep_async\(h, c->gv\[i\]\.shard,) EFS_TXN_GUARD,', r'\1 EFS_TXN_EXCL,')
+    # (2c) the victim directory's dseq GUARD with the pver's version: a rename over a directory that just became
+    # non-empty would not see the change
+    yield 'ndseq-guard-ever', sub(r'(c->k_ndseq, c->knd,) c->gver2,', r'\1 c->ever,')
+    # (2c) the destination's lane stamp on the old parent's row
+    t = u.replace('c->same ? c->prow : c->dprow', 'c->prow')
+    yield 'dst-stamp-uses-prow', s[:a] + t + s[b:] if t != u else None
     yield 'no-drop-on-refusal', sub(r'if \(rc != EFS_OK\)\n\s*\(void\)host_drop_parts\(h, &t, &parts, &hint\);\n(\s*)else \{', r'if (rc != EFS_OK) ;\n\1else {')
 
 
 WANT = ['dest-put-alone', 'no-batch-wait', 'inode-group-read-again', 'pin-after-batch', 'lease-before-pin',
         'still-local-before-wait', 'drop-first-part-only', 'room-ignores-wait', 'two-dseq-bump-dropped', 'opid-dropped',
-        'dseq-key-for-ddseq', 'guard-as-excl', 'no-drop-on-refusal']
+        'dseq-key-for-ddseq', 'guard-as-excl', 'ndseq-guard-ever', 'dst-stamp-uses-prow', 'no-drop-on-refusal']
 
 
 def main():
     s = csrc.module('raft_host')
+    ms = list(mutants(s))
+    for name, text in ms:
+        assert text is not None, ('mutant did not apply', name)
+    assert [n for n, _ in ms] == WANT, [n for n, _ in ms]
     with tempfile.TemporaryDirectory(prefix='efs-txn-prepare-batch-rename-') as d:
-        r = compile_run(program(s), d, 'good')
-        sys.stdout.write(r.stdout)
+        r = compile_run(program(s, [s] + [t for _, t in ms]), d, 'variants')
         assert r.returncode == 0, ('rename batch', r.returncode, r.stdout[-3000:], r.stderr[-2000:])
+        rc = verdicts(r.stdout)
+        assert sorted(rc) == list(range(len(ms) + 1)), sorted(rc)
+        sys.stdout.write(r.stdout.split('\n\nVARIANT 0 ', 1)[0] + '\n')
+        assert rc[0] == 0, ('rename batch', rc[0], r.stdout[-3000:])
         got = traces(r.stdout)
         for lab, want in EXPECTED.items():
             assert got.get(lab) == want, ('PREPAREs differ from the serial source', lab, got.get(lab), want)
         assert set(got) == set(EXPECTED), sorted(got)
-        names = []
-        for name, text in mutants(s):
-            assert text is not None, ('mutant did not apply', name)
-            m = compile_run(program(text), d, name)
-            how = 'rc=%d' % m.returncode if m.returncode else ''
-            if not how and traces(m.stdout) != EXPECTED:
+        for k, (name, _) in enumerate(ms, 1):
+            how = 'rc=%d' % rc[k] if rc[k] else ''
+            if not how and traces(r.stdout, k) != EXPECTED:
                 how = 'PREPAREs differ'
-            assert how, ('mutant survived', name, m.stdout[-2000:])
-            names.append(name)
+            assert how, ('mutant survived', name)
             print('mutant %s killed (%s)' % (name, how))
-        assert names == WANT, names
     print('txn prepare batch rename: PASS')
 
 

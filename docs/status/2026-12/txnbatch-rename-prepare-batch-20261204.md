@@ -183,7 +183,7 @@ Fix `77ea92341` and head `3f8165060` differ only in the test-table rows.
 
 ### Count harness
 
-`tests/test_txn_prepare_batch_rename.py` (in `make test`, budget row 5 s from wave 262; 1.88 / 1.85 / 1.85 s for three
+`tests/test_txn_prepare_batch_rename.py` (in `make test`, budget row 5 s from wave 262; piece 2c: slowest copy 1.03 s, see below; first version 1.88 / 1.85 / 1.85 s for three
 rounds of eight copies on intel1) cuts `server_raft_host_rename_at` from the source with its PREPARE helpers, the
 helper and the command cohort. It compiles them against stubs that count, per call:
 - serial proposal waits;
@@ -223,6 +223,13 @@ What the harness checks in every case:
     `TRACE_ONLY=1`, which runs only the success paths and prints a `TRACE` line per case). The fix's lists are
     identical to devel's in every case: the batch changes when the PREPAREs are waited for, not which are proposed or
     in what order.
+  - Piece 2c (second review): a GUARD or an EXCL also records its expected version (low 16 bits, `:v<n>`). The
+    version stubs answer a value derived from the key, so another key's version shows. New case H: a file renamed
+    across two HASHED directories, so both lane stamps run (`stamp_src`, `stamp_dst`); the lane-shard stub depends
+    on the directory's inode (10 PREPAREs). `EXPECTED` was regenerated the same way on `f6dff3c19`'s serial source
+    (devel `c6440f028`, with the helper, gives the same lists).
+  - The comparison is strict about order across groups too, although only the order within one group matters for
+    correctness.
 - **K121:** the attempt after a refused one reads both groups again.
 
 Mutants killed:
@@ -244,6 +251,20 @@ Added in piece 2b (`b95050fbb`):
 12. `dseq-key-for-ddseq`: `k_dseq` passed where `k_ddseq` belongs (killed by the content list: the key's shard is the
     old parent's);
 13. `guard-as-excl`: the ancestor GUARD proposed as EXCL (killed by the content list).
+
+Added in piece 2c:
+
+14. `ndseq-guard-ever`: the victim directory's dseq GUARD with `c->ever` where `c->gver2` belongs (content list,
+    case F). In POSIX terms: `rename()` over a directory that has just become non-empty must fail with ENOTEMPTY or
+    EEXIST and never return 0; a GUARD on the wrong version would not see the new entry.
+15. `dst-stamp-uses-prow`: always `c->prow` in place of `c->same ? c->prow : c->dprow` (content list, case H): the
+    old directory's lane row would get the new directory's mtime/ctime stamp.
+
+**Run time (piece 2c).** The test now builds one program for all 16 variants (the source and 15 mutants): each
+variant's `host_rename_room`, `host_rename_txn_prepare` and handler are renamed by macro, and `main` forks one child per
+variant. A failed assert ends a child through a SIGABRT handler with exit status 134 and no core dump; dumping a core
+had cost about 60 ms per mutant on intel1. On intel1, eight copies at once, three rounds: slowest copy 1.03, 0.99 and
+1.02 s (2b: 3.1 to 3.3 s). Solo on the Mac: 0.47 s. One gate command, as before; the 5 s row is unchanged.
 
 ### Harnesses that cut rename
 
@@ -311,6 +332,9 @@ Raw output: `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2/` (SHA256SUMS ov
   Timing is on intel1 only.
 - The new test and drivers ran on Python 3.12 (intel1) and the Mac, not on 3.9 (intel1 has no 3.9). They use no
   f-strings, `match` or 3.10+ syntax.
+- Piece 2c on intel1: rc 0, 15 mutants killed (11 by exit status 134, 4 by the content list); raw output
+  `intel1:~/efs-artifacts/txnbatch-20261204/intel1-p2c-test/` (`SHA256SUMS-p2c-test`, 28 files, sha256
+  `87ef930628429fb2f9b20e0ab39f4a6f4496152cb7522b78c307536bdf7354e1`).
 - Piece 2b, the count test on intel1: rc 0; eight copies at once, three rounds, 3.12 to 3.28 s each (the 5 s row of
   wave 262 is unchanged).
 
