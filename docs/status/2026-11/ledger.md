@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 269 merge](ledger/20261204-011-wave-269.md): **merged into devel Dec 4 (gate `9d3c1ae7e`)**
 - [Wave 268 merge](ledger/20261204-010-wave-268.md): **merged into devel Dec 4 (documents only, no gate)**
 - [Wave 267 merge](ledger/20261204-009-wave-267.md): **merged into devel Dec 4 (gate `5e57e5ffb`)**
 - [Wave 266 merge](ledger/20261204-008-wave-266.md): **merged into devel Dec 4 (documents only, no gate)**
