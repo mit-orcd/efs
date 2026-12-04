@@ -392,15 +392,6 @@ static int uncached_view(const struct efs_delegation_view *v)
     return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
 }
 
-/* A read may skip the barrier. Besides an uncached file, this mount's own
- * unacknowledged OFFER: it carries shared publication rights only, so no mount
- * holds unpublished data. A barrier here would end the offer this mount just
- * asked for (the kernel's GETATTR beside the asking read) and nothing asks again. */
-static int observable_view(const struct efs_delegation_view *v)
-{
-    return uncached_view(v) || (v->phase == EFS_DELEG_OFFER && v->owner && !v->barrier);
-}
-
 /* The explicit stop path passes 1. Only final description RELEASE may
  * retain an unresolved FLUSH and leave a later real recall to drain it. */
 enum { CLOSE_DESCRIPTION = 2 };
@@ -937,6 +928,15 @@ int efs_delegation_surrender_all(void)
 /* WAIT requires a later authoritative view, including after an ambiguous
  * command. RECHECK follows a confirmed BEGIN and can run immediately. */
 enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
+
+/* A read may skip the barrier. Besides an uncached file, this mount's own
+ * unacknowledged OFFER: it carries shared publication rights only, so no mount
+ * holds unpublished data. A barrier here would end the offer this mount just
+ * asked for (the kernel's GETATTR beside the asking read) and nothing asks again. */
+static int observable_view(const struct efs_delegation_view *v)
+{
+    return uncached_view(v) || (v->phase == EFS_DELEG_OFFER && v->owner && !v->barrier);
+}
 
 /* 1: this mount is asking for cache rights on the file right now; 2: it holds
  * them locally already (the ask ended after this barrier began); 0: neither. */
