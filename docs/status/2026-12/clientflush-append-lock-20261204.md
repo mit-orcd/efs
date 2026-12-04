@@ -7,7 +7,7 @@
 - Fix: one lock per inode. With it, on a quiet nuc, the same-slot median is **101.7 ms** against **108.1 ms** in another slot (other-slot range 57–162 ms): the slot no longer costs anything measurable.
 - Test: `tests/test_append_lock_per_inode.py`, red on devel (8 of 8 waits, the first form at `02d70cad0`), green on the fix and wired into `make test`; tsan and asan entries pass.
 
-## The wait, in POSIX terms
+## The wait, in POSIX terms (before the fix, devel)
 `fsync(fd_B)` and `close(fd_B)` hold `append_mu(B)` across B's PUTs and its REPORT. That is one of 64 `efs_qlock`s picked by `efs_ino_lock_slot(ino, 64)`.
 
 When an unrelated file A's inode falls in the same slot, `fsync(B)` blocks while another thread's `fsync(A)` flushes and reports A. It then returns 0, later. It returns -1 EIO only if the lock wait gives up (K171).
@@ -88,7 +88,7 @@ The kept work tree of the large-A run was removed with `edelete` after the copy.
 - `append_unlock(ino)` releases `q` through `efs_buf_pressure_unlock` and then drops the share. At zero the entry is unlinked, its mutex destroyed and freed, under the bucket mutex.
 - No sweep: an entry lives exactly while a taker holds or waits for it.
 - The 11 release lines became `append_unlock(ino)`: 10 in `append.c`, one in `write.c`.
-- No memory: `EFS_ERR_NOMEM` from the take. Every caller already treats a non-OK take as "not held" (checked by reading each of the 11 take sites).
+- No memory: `EFS_ERR_NOMEM` from the take. Every caller already treats a non-OK take as "not held" (checked by reading each of the 10 take sites).
 
 **`append_lock_try` has a third argument, `watch`.** The pressure flush registers its watch on the entry's qlock before the trylock; only `append.c` can name that address now. The coordinator's form `(ino, op)` had no way to pass it; idle publication passes 0.
 
@@ -99,9 +99,11 @@ The kept work tree of the large-A run was removed with `edelete` after the copy.
 ## The pressure watch (`stripes[16]` in bufpool.c), by reading
 The watch list stores qlock addresses. With entries freed, an address can be reused by a later inode's entry.
 - `fuse_pressure_flush` raises its share, then registers the watch on `&e->q`, then trylocks. While it registers, its own share keeps `e` alive.
-- If the trylock is refused, another thread holds `q`, and that holder's share keeps `e` alive until its `append_unlock`. That call runs `efs_buf_pressure_unlock(&e->q)` first: it clears every watch slot equal to `&e->q` and wakes the watchers under `g_bp_mu`, and only then drops the share and may free `e`. So the wake happens before the address can be reused: no lost wake.
+- `efs_qlock_trylock` refuses when `q` is held or a waiter is queued on it (`l->held || l->head`).
+- **Held:** the holder's share keeps `e` alive until its `append_unlock`. That runs `efs_buf_pressure_unlock(&e->q)` first, which clears every watch slot equal to `&e->q` and wakes the watchers under `g_bp_mu`; only then does it drop the share and possibly free `e`. The wake comes before the address can be reused.
+- **Queued, not held** (between a release and the waiter's take): if that waiter takes `q`, its own release wakes the watcher as above. If it gives up instead (BUSY at its deadline), no release of `q` follows, so the watcher gets no wake from this lock. On devel that case gave no wake either (nobody released the static stripe). The waiter drops its share, so `e` can be freed and the watch slot keeps a dead address. If a later entry reuses that address, its release wakes the watcher: a spurious wake and one more pass, never a lost one.
 - If the trylock succeeds, `append_take` clears its own watch.
-- A stale address can stay only if no release of that qlock follows the watch. That needs a holder that never releases, which is a leak caught by the entry count. A stale address that matches a reused entry costs a spurious wake and one more pass, never a lost one.
+- So no lost-wake order is added; a reused address costs at most a spurious pass.
 - There is no harness case for this against the real bufpool: the per-inode test stubs `efs_buf_pressure_watch` as a no-op. Shown by reading only.
 
 ## Tests
@@ -111,7 +113,7 @@ The watch list stores qlock addresses. With entries freed, an address can be reu
 - Case 3, two at once by trylock.
 - Case 4, 4 threads × 400 takes of 3 inodes of one bucket (bounded, unbounded and trylock with and without a watch), each checking it is alone in its inode's section.
 - After every case `append_lock_entries() == 0`.
-- Wired: Makefile line after `test_append_lock_attribution`; removed from `NOT_WIRED`; `budgets.tsv` row 0.7 s (provisional: 8 copies at once × 3 on nuc, slowest copy 0.535 s, × 1.25).
+- Wired: Makefile line after `test_append_lock_attribution`; removed from `NOT_WIRED`; `budgets.tsv` row 0.45 s (provisional: 8 copies at once × 3 on nuc at load 0.76, slowest copy 0.335 s, × 1.25; a first series at load 10.4 gave 0.535 s and is not used).
 - Sanitizer entries: tsan and asan `append_lock_per_inode`. `tests/sanitizer_run.py` EXPECTED: asan 126, tsan 111 (devel 125/110).
 
 Other test changes:
@@ -121,21 +123,21 @@ Other test changes:
 - Evidence scripts with append.c texts: `scripts/evidence/k171/pool_mutants.py` (9 texts), `scripts/evidence/k129/mutants.py` (1), `scripts/evidence/enomem-branches/run.py` (macros; already broken on devel, unchanged in that).
 - `scripts/evidence/clientflush/append_lock_designs.py` was removed: it compared design sketches against the red test and is obsolete with the fix (its nuc run stays recorded below).
 
-**Piece 2 review follow-up (tests only, `e9da9a60e`).** `tests/test_put_window_interface.c` case `test_reader_range` calls the reader with a chunk size and a byte range, as `read.c` does. A window of a chunk in the range opened after the reader began keeps it waiting to its own bound (BUSY at its 80 ms deadline, after the entry window closed). Windows of chunks outside the range neither hold it (0 at once) nor keep it after the in-range window closes. PASS on the Mac and on nuc plain, tsan and asan (`r26-pwi`). Two mutants of `put_window.c` (the range ignored; later windows not counted as open) abort it.
+**Piece 2 review follow-up (tests only, `e9da9a60e`).** `tests/test_put_window_interface.c` case `test_reader_range` calls the reader with a chunk size and a byte range, as `read.c` does. A window of a chunk in the range opened after the reader began keeps it waiting to its own bound (BUSY at its 80 ms deadline, after the entry window closed). Windows of chunks outside the range neither hold it (0 at once) nor keep it after the in-range window closes. PASS on the Mac and on nuc plain, tsan and asan (`r26-pwi`). Two mutants of `put_window.c` (the range ignored; later windows not counted as open) abort it. The "does not renew its bound" half is not pinned: a reader has no wait scope, so its bound is fixed, and neither mutant renews it.
 
 **Mutants**, `scripts/evidence/clientflush/append_lock_mutants.py` (each applied to a copy of the module through `EFS_FUSE_SOURCE`, then the per-inode test):
 
 | mutant | result |
 |---|---|
 | key back to the bucket (the lookup ignores the inode) | killed: case 1, 8 of 8 waits |
-| share not raised on a find | killed: the program aborts (rc -6) after an `append-wait-timeout ... holder_op=holder` line in case 1 |
-| share kept on the refused / BUSY exit | killed: `append_lock_entries() == 0` after case 1 |
+| share not raised on a find | killed: the program aborts (rc -6) after an `append-wait-timeout ... holder_ino=<same> holder_op=holder` line in case 2 (same inode) |
+| share kept on the refused / BUSY exit | killed: `append_lock_entries() == 0` after case 2 (same inode) |
 | share kept on release | killed: `append_lock_entries() == 0` after case 1 |
 
 4 of 4 killed on nuc, plain and under asan (`EFS_TEST_SANITIZE=1`).
 
 ## Results
-**Tree.** `claude/client-flush-p3` at `04b417b20` (piece 3 `e6575f278` merged with devel `29ee9ea0d`), built on nuc. `src/` is the same at the final head: later commits change tests, evidence scripts, `budgets.tsv` and documents only (and merge devel `548a6eaaa`, documents only).
+**Tree.** `claude/client-flush-p3` at `04b417b20` (piece 3 `e6575f278` merged with devel `29ee9ea0d`), built on nuc. No `.c` or `.h` differs at the final head (`git diff --stat 04b417b20 HEAD -- src include`: only `src/client/README.md` and `src/client/efs_fuse/README.md`, catalogue counts); later commits change tests, evidence scripts, `budgets.tsv` and documents (and merge devel `548a6eaaa`, documents only).
 
 **Acceptance: PASS.** `fsync_slot_pair.py 20 --sets=3`, same workload and environment as the measurement above. `fsync(B)` median in ms over 20 rounds:
 
@@ -159,9 +161,12 @@ Other test changes:
 - `scripts/evidence/k171/pool_mutants.py`: its full run stops on devel already ('PUT: a BUSY third member never ends it': the pattern is found twice in devel's `write.c`; 'append: a running publication is not waited for' matches nothing on devel). Its 35 mutants on `append.c` and `efs_fuse/write.c` (all but the stale one) run alone on the Mac: 35 of 35 killed, after one text followed `append_lock`'s new form (`190a53fa1`).
 - `scripts/evidence/k129/mutants.py` rebuilds a mounted tree per mutant; only its changed text (`holder-query-under-lock`) was applied alone on the Mac: `test_append_reserve_budget` fails with an assertion (killed), and passes restored.
 
+**The head** (`r28-head`, `git archive` of the head before this page's last edit, same `src/`): `make all`, `make tests/test_put_window_interface` (the Makefile rule) and the binary rc 0; `test_make_test_recipe` PASS; `test_k171_cap_removed.py slow` PASS (after `make tests/faults/efsd`). The changed Python files parse under Python 3.9.6 (the Mac's `/usr/bin/python3`).
+
 **Mounted** (`r24-mounted`, the 13 K190/K171 tests of piece 2): 13 of 13 rc 0 (2–34 s each).
 
 **Raw logs:** `nuc:$HOME/efs-artifacts/clientflush-20261204-r19-p3` (136 files: the run scripts, `r20-budget`, `r21-p3m`, `r22-shape1`, `r23-measure`, `r24-mounted`, `r26-pwi`, `r27-measure-quiet`), SHA256SUMS `0ca593ae5768a2c0831fcba816a9d62460020b03996eb13a32610c15e25ac4a7`.
+Head checks and the quiet budget series: `nuc:$HOME/efs-artifacts/clientflush-20261204-r28-head` (37 files), SHA256SUMS `b87c62551965c194b3f43c7f954ab0081f41213fa665ac4989c49d6249acf181`.
 
 **Reproduce:**
 ```
