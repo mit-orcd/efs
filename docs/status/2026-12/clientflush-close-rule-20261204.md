@@ -880,6 +880,80 @@ With no failure the record adds about 70 ns to a call over a few chunks (130 ns 
 
 **Same window on the pipeline route** (by reading, not fixed, no case): `dcache_flush_complete` (9119) tests without a lock too, and the keep that follows re-marks only a chunk with a body (9068). So that route puts no old copy back. But a REPORT that lands in the window leaves the failure counted: `put_win_failed` runs and the error goes to the pipe. That may be a false error for a stored chunk. It is not traced to the caller (`fsync()`'s rounds of section 18).
 
+## 20. The review of 5b (GO with conditions): what changed, and the readings
+
+5b and piece (c) (row K251) land as one wave from `claude/client-flush-p5c`. Lines are at the p5c head.
+
+**A. Wiring.** `tests/test_k249_slot_put_mounted.py` is NOT_WIRED: it needs Linux FUSE and an `EFS_FAULTS=1` build, as the U1 mounted test does. `tests/test_make_test_recipe.py` now fails only on the two budget rows the lead adds: `test_put_window_callers.py exits` and `test_flush_foreign_put_fail.py`. The marked probe runs inside `exits`, so it needs no row of its own.
+
+**B. Mutants and the test that kills each** (`scripts/evidence/clientflush/flush_rounds_mutants.py`: 31 of 31 on the Mac):
+- (1) no `put_win_marked` in `dcache_put_now` (write.c 7052);
+- (2) `put_win_marked` before the upload;
+- (3) sequence 0 at the take's open (8919);
+- (4) sequence 0 at the slot flush's open (9309).
+
+  Mutants (1) to (4) are killed by `callers exits`, its marked part. It compiles the real `dcache_put_now` wrapper over a stubbed `dcache_put_now_budgeted`, and the real steal and slot flush. It probes the real `put_win_wait_marked` under a deadline already past, which returns at once. During the upload an unmarked window of the snapshot's sequence must be open; before the slot close, after a PUT that returned OK, that window must be marked.
+- (5) `==` to `>=` in `put_win_wait_marked`'s match: killed by rounds F.
+- (6) the capture's second `put_win_flush_add_windows` removed: killed by `callers exits`. A take lands between the first window pass and the dirty scan, so the chunk is only in a window.
+- (7) capture NOMEM still running round 1: killed by rounds r, which now also asserts that round 1 does not list.
+- Also killed: D's two mutants (no broadcast for a mark waiter; a mark waiter not counted) by rounds H, and the K251 pipeline test under the keep's lock by `callers exits`.
+
+What each harness compiles:
+- **`test_flush_foreign_put_fail.py`:**
+  - Real: `efs_dcache_flush_ino`, `dcache_flush_ino_devel`, `dcache_flush_ino_pass`, `dcache_flush_needed_pass`, `dcache_flush_ci`, `flush_pipe_*`, `dcache_flush_complete`, `dcache_flush_keep`, `put_window.c`, `progress.c`.
+  - Stubs: `dcache_flush_capture`, `dcache_landed_seq`, the steal (it opens with the sequence itself), the PUT pool and the PUT (it calls `put_win_marked` itself), `dcache_snapshot_committed_after`, `dcache_retire_gone`, the cache, the deadline.
+- **`test_put_window_callers.py`:**
+  - Real: `dcache_steal_dirty_budgeted`, `dcache_flush_slot_inner_budgeted`, `dcache_put_now` (the wrapper), `dcache_flush_keep`, `dcache_flush_complete`, `dcache_flush_capture`, `flush_pipe_*`, `dcache_snapshot_done_locked`, `dcache_full_overwrite`, `dcache_fetch_merge_base`, `dcache_cut_at_lost`, `dcache_snapshot_committed_after`, `dcache_retire_gone`, `put_window.c`, `progress.c`.
+  - Stubs: `dcache_put_now_budgeted`, `put_pool_run`, the cache lookups, the dirty list, pins, the allocator and RPCs. `put_win_open`, `put_win_close` and `put_win_failed` are wrapped to count calls.
+
+**C. The mark wait once the thread's RPC deadline has passed** (by reading; no change). The question is whether `fsync()` could have returned 0 after the mark wait returns BUSY at write.c 9785-9787. It cannot: with the deadline passed, every step after the flush refuses before any RPC.
+- `efs_append_flush_report_run` refuses at append.c 203 and 217, before the append lock.
+- The flush's caller then runs `efs_client_report_dirty_ino(ino, 1)` (append.c 237). There `report_dirty_ino_run` returns BUSY first thing (write.c 3346-3347).
+- `report_dirty_ino_complete` does not replace a passed outer deadline (4044 sets its 8 s only when it comes before the outer one). Its retry rounds run only for AGAIN or a resolved STALE, and AGAIN ends as BUSY or IO (4152-4156), so nothing turns that BUSY into OK.
+- So devel's `fsync()` gets BUSY (EIO) as well, and the mark wait's BUSY is not a false error.
+
+**Not asked, open:** a plain `fsync()` has no RPC deadline but runs in a wait scope (`efs_fuse_fsync_ino`; `efs_append_flush_report`, append.c 316-318). RPCs are bounded only by the net deadline (`efs_recv_all`, network.c 412; `send_iov_run`, protocol.c 23). Two links are not checked:
+- whether `put_win_wait_marked` returns at once in a scope whose rule is spent;
+- whether devel's own path (round 1's window wait, the REPORT's slot wait) gets through that same scope.
+
+If both hold, the REPORT could succeed where the mark wait gave BUSY. Returning 0 there without the mark would let the REPORT miss the record, the false 0 the wait exists for.
+
+**D. `put_win_marked` broadcasts only to mark waiters.**
+- `put_win_mark_waiters` (put_window.c 31) counts threads asleep in `put_win_wait_marked` (225-227). It is changed under `put_win_mu` and atomic so that a test can read it.
+- `put_win_marked` keeps the flag on every window of the snapshot and broadcasts only while the count is not 0 (197).
+- The walk is over the mount's open windows. A window is open from a take to its PUT's end. Windows are opened only at the steal (write.c 8919: up to `EFS_WRITE_PIPELINE` = 32 per pipe, closed by the pipe's drain) and at the slot flush (9309: one at a time per walker). So the walk is bounded by the uploads in flight: at most 32 for each thread draining a pipe, plus one for each slot-flush walker.
+- Case H: the flush sleeps in the mark wait, and the storing window stays open past the call, so only the mark can wake it. Result 0 with 4/4 within 1 s.
+
+Cost of one upload's window work (open, mark, close), median ns, with the real `put_window.c` (`scripts/evidence/clientflush/mark_cost.py`; before = `9ba18b009`'s `put_window.c`):
+
+| other windows | threads asleep in a window wait | before | after |
+|---|---|---|---|
+| 0 | 0 | 49 | 42 |
+| 0 | 4 | 831 | 751 |
+| 64 | 0 | 142 | 136 |
+| 64 | 4 | 2,744 | 2,462 |
+
+These are Mac runs (clang, 7 rounds, one copy); nuc r47 is below. The gain is small because `put_win_close` still broadcasts on every upload (put_window.c 69); the mark's broadcast was the other half.
+
+**E. Limits, by reading.**
+1. **A span replay can take a chunk out of the set.**
+   - A span replay of the same inode can run during this flush's rounds. A background REPORT (`meta_flush_main`, write.c 4388: `efs_client_report_dirty_ino(ino, 0)`) takes the inode's publication slot (3374) whenever it is free. `fsync()` takes it only for its own REPORT after the rounds (append.c 237). The append stripe the flush holds (append.c 217-218) is not taken by that REPORT, and the unit gate is raised only around `fsync()`'s own REPORT (4052).
+   - On STALE, that REPORT replays: `report_replay_snapshot` → `stale_repull_replay` (2999) → `replay_fan_run` (2506) → `replay_span_without_body`. The replay takes a new sequence (11607) for an image that stores nothing new (11608), and its record sets `object_seq` above `seq0`.
+   - A set chunk queued as failed then leaves the set at the stored test (9781) while its later bytes are still unsent. `fsync()` returns 0, as on devel. This is a limit of the fix.
+2. **The replay uploads open no window** (11607 and 11730), so a chunk they store is not waited for between its record and its mark. This is unchanged and was already stated in section 18.
+3. **`dcache_flush_complete`'s unlocked committed test** (9133) is now fixed. It was the same test, repeated under the lock.
+   - Before the fix, a REPORT of a newer snapshot landing after that test ran the keep's failure branch: `put_win_failed`, the chunk marked unsent again, and the error returned (9172-9178). `flush_pipe_drain` then gave the error to its caller: `dcache_flush_ino_pass` → `dcache_flush_ino_devel` → `efs_dcache_flush_ino` → append.c 234, with no REPORT. That is EIO from `fsync()` for a chunk whose newer bytes are committed. On devel this happens in round 1, and 5b returns a round-1 error unchanged.
+   - Now `dcache_flush_keep` repeats the test under the shard mutex (write.c 9069) and returns 1 when superseded, and `dcache_flush_complete` returns 0 (9139).
+   - A new `callers exits` part checks this: the REPORT lands in `dcache_retire_gone`'s getattr, which is between the two tests. It is red before the fix (rc -14, `put_win_failed` called, the chunk marked unsent) and green now; its mutant is killed.
+
+**The reviewer's other readings, recorded:**
+- All seven exits call `put_win_failed` before the close, with the chunk unsent or the mutex held.
+- No lock inversion: the shard mutex, then `put_win_mu`; `put_win_mu` is never held while taking a shard, io or dirty mutex.
+- The record is unlinked on the single exit.
+- Nothing between the record and the flag blocks on the network.
+- The eleven changed harnesses changed only stubs and signatures.
+- The test seam `put_win_test_nomem` (put_window.c 248) is compiled into release builds, where it is always 0; it is left as is.
+
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
 - Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.
