@@ -3869,6 +3869,77 @@ static void test_ae_duplicate_ack_preserves_newer_window(void)
  * rewound next_index and rebuilt the batch. Under sustained appends every
  * commit advance did this (K15 live gates, Oct 23). A probe must claim only
  * the follower's acknowledged prefix. */
+/* Single-entry small arenas must preserve exact bytes at and above their
+ * boundary, including a command larger than the usual catch-up window. */
+static void test_single_entry_arena_boundaries(void)
+{
+    struct net n = {.n=3};
+    struct efs_raft_store *st[3];
+    struct app app[3] = {{0}};
+    struct efs_raft_cfg cfg = {0};
+    cfg.n=3; cfg.send=send_now; cfg.net=&n; cfg.apply=apply_cmd;
+    cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        st[i]=efs_raft_mem_create(); cfg.id=i; cfg.store=st[i]; cfg.store_ctx=st[i];
+        cfg.election_ticks=(uint32_t)(4+i*4); cfg.app=&app[i];
+        n.r[i]=test_raft_new(&cfg); CHECK(n.r[i]!=NULL,"arena raft");
+    }
+    CHECK(elect(&n,20)==1,"arena election");
+    int leader=leader_id(&n);
+    const uint32_t sizes[]={1,4084,4085,4096,8192,EFS_RAFT_AE_BYTES+1};
+    for(unsigned k=0;k<sizeof(sizes)/sizeof(sizes[0]);k++) {
+        uint32_t size=sizes[k]; uint64_t idx=0;
+        uint8_t *data=malloc(size), *got=malloc(size);
+        CHECK(data && got,"arena allocation");
+        for(uint32_t j=0;j<size;j++)data[j]=(uint8_t)(j*37u+k);
+        CHECK(efs_raft_propose(n.r[leader],data,size,&idx)==EFS_OK,"arena propose");
+        CHECK(elect(&n,4)==1,"arena settle");
+        for(int i=0;i<3;i++) {
+            uint64_t term=0; uint32_t len=size;
+            CHECK(st[i]->get(st[i],idx,&term,got,&len)==EFS_OK && len==size &&
+                  !memcmp(data,got,size),"arena exact replicated bytes");
+            CHECK(efs_raft_commit(n.r[i])>=idx,"arena committed");
+        }
+        free(data);free(got);
+    }
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(st[i]);}
+}
+
+/* Mixed-size queued entries exercise reallocating an arena with existing
+ * command pointers, then the ordinary byte-window and oversized-first paths. */
+static void test_multi_entry_arena_growth(void)
+{
+    struct net n={.n=3};struct efs_raft_store *st[3];struct app app[3]={{0}};
+    struct efs_raft_cfg cfg={0};cfg.n=3;cfg.send=send_now;cfg.net=&n;
+    cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;cfg.send_ready=pressure_send_ready;
+    for(int i=0;i<3;i++) {
+        st[i]=efs_raft_mem_create();cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=4+i*4;n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"multi arena election");int leader=leader_id(&n);
+    const uint32_t sizes[]={1,4084,4085,4096,8192,131072,600000,EFS_RAFT_AE_BYTES+1};
+    uint64_t indexes[sizeof(sizes)/sizeof(sizes[0])];
+    n.flow_refuse_data=1;
+    for(unsigned k=0;k<sizeof(sizes)/sizeof(sizes[0]);k++) {
+        uint8_t *data=malloc(sizes[k]);CHECK(data!=NULL,"multi arena data");
+        for(uint32_t j=0;j<sizes[k];j++)data[j]=(uint8_t)(k+j*37u);
+        CHECK(efs_raft_propose(n.r[leader],data,sizes[k],&indexes[k])==EFS_OK,"multi arena queue");free(data);
+    }
+    n.flow_refuse_data=0;CHECK(efs_raft_flush(n.r[leader])==EFS_OK,"multi arena flush");
+    CHECK(elect(&n,20)==1,"multi arena settle");
+    for(unsigned k=0;k<sizeof(sizes)/sizeof(sizes[0]);k++) {
+        uint8_t *got=malloc(sizes[k]);CHECK(got!=NULL,"multi arena read");
+        for(int i=0;i<3;i++) {
+            uint64_t term=0;uint32_t len=sizes[k];
+            CHECK(st[i]->get(st[i],indexes[k],&term,got,&len)==EFS_OK&&len==sizes[k],"multi arena replicated length");
+            for(uint32_t j=0;j<len;j++)if(got[j]!=(uint8_t)(k+j*37u)){CHECK(0,"multi arena replicated bytes");break;}
+            CHECK(efs_raft_commit(n.r[i])>=indexes[k],"multi arena committed");
+        }
+        free(got);
+    }
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(st[i]);}
+}
+
 static void test_commit_probe_overtakes_batch(void)
 {
     struct net n = {.n = 3};
@@ -4390,6 +4461,8 @@ int main(int argc, char **argv)
         RUN(test_ae_duplicate_ack_preserves_newer_window);
         RUN(test_ae_full_window_not_resent_per_propose);
         RUN(test_commit_probe_overtakes_batch);
+        RUN(test_single_entry_arena_boundaries);
+        RUN(test_multi_entry_arena_growth);
         RUN(test_step_down_no_campaign);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);

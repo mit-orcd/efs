@@ -1,0 +1,50 @@
+config = { max_map_keys = 16384; stack_mode = perf; }
+BEGIN { OWNED_INIT printf("TRACE_READY\n"); }
+uprobe:BIN:server_raft_host_append /@owned[pid]/ { @op[tid]=1; @ino[tid]=arg0; @begin[tid]=nsecs; }
+uprobe:BIN:server_raft_host_report /@owned[pid]/ { @op[tid]=2; @ino[tid]=arg1 ? *(uint64*)uptr(arg0) : 0; @begin[tid]=nsecs; }
+uretprobe:BIN:server_raft_host_append,
+uretprobe:BIN:server_raft_host_report /@owned[pid]/ {
+ if (@begin[tid]) { @rpc_ns[pid,@op[tid],@ino[tid]]=sum(nsecs-@begin[tid]); @rpc_n[pid,@op[tid],@ino[tid]]=count(); }
+ delete(@begin[tid]); delete(@op[tid]); delete(@ino[tid]);
+}
+tracepoint:sched:sched_switch {
+ $next=args->next_pid;
+ if (@off[$next]) {
+  @offcpu_ns[@tgid[$next],@saved_op[$next],@saved_ino[$next],@state[$next],@stack[$next]]=sum(nsecs-@off[$next]);
+  delete(@off[$next]); delete(@stack[$next]); delete(@state[$next]); delete(@tgid[$next]); delete(@saved_op[$next]); delete(@saved_ino[$next]);
+ }
+ if (@owned[pid]) {
+  @off[tid]=nsecs; @stack[tid]=ustack(perf,24); @state[tid]=args->prev_state;
+  @tgid[tid]=pid; @saved_op[tid]=@op[tid]; @saved_ino[tid]=@ino[tid];
+ }
+}
+tracepoint:syscalls:sys_enter_fdatasync /@owned[pid]/ { @sync_start[tid]=nsecs; @sync_fd[tid]=args->fd; }
+tracepoint:syscalls:sys_exit_fdatasync /@sync_start[tid]/ {
+ @sync_ns[pid,@sync_fd[tid],args->ret]=sum(nsecs-@sync_start[tid]); @sync_n[pid,@sync_fd[tid],args->ret]=count();
+ delete(@sync_start[tid]);delete(@sync_fd[tid]);
+}
+
+uprobe:FUSE:efs_append_flush_report /@owned[pid]/ { @op[tid]=10; @ino[tid]=arg1; @begin[tid]=nsecs; }
+uretprobe:FUSE:efs_append_flush_report /@owned[pid] && @begin[tid]/ {
+ @rpc_ns[pid,@op[tid],@ino[tid]]=sum(nsecs-@begin[tid]); @rpc_n[pid,@op[tid],@ino[tid]]=count();
+ delete(@begin[tid]);delete(@op[tid]);delete(@ino[tid]);
+}
+uprobe:BIN:server_raft_host_submit /@owned[pid] && arg1>=3/ {
+ @submit_start[tid]=nsecs; @tag[tid]=*(uint8*)uptr(arg0+1); @subtag[tid]=*(uint8*)uptr(arg0+2);
+}
+uretprobe:BIN:server_raft_host_submit /@submit_start[tid]/ {
+ @submit_ns[pid,@tag[tid],@subtag[tid]]=sum(nsecs-@submit_start[tid]); @submit_n[pid,@tag[tid],@subtag[tid]]=count();
+ delete(@submit_start[tid]);delete(@tag[tid]);delete(@subtag[tid]);
+}
+uprobe:FUSE:efs_wb_sync_ino /@owned[pid] && @op[tid]==10/ { @part_start[tid,1]=nsecs; }
+uretprobe:FUSE:efs_wb_sync_ino /@part_start[tid,1]/ { @part_ns[pid,@ino[tid],1]=sum(nsecs-@part_start[tid,1]); @part_n[pid,@ino[tid],1]=count(); delete(@part_start[tid,1]); }
+uprobe:FUSE:efs_dcache_flush_ino /@owned[pid] && @op[tid]==10/ { @part_start[tid,2]=nsecs; }
+uretprobe:FUSE:efs_dcache_flush_ino /@part_start[tid,2]/ { @part_ns[pid,@ino[tid],2]=sum(nsecs-@part_start[tid,2]); @part_n[pid,@ino[tid],2]=count(); delete(@part_start[tid,2]); }
+uprobe:FUSE:efs_client_report_dirty_ino /@owned[pid] && @op[tid]==10/ { @part_start[tid,3]=nsecs; }
+uretprobe:FUSE:efs_client_report_dirty_ino /@part_start[tid,3]/ { @part_ns[pid,@ino[tid],3]=sum(nsecs-@part_start[tid,3]); @part_n[pid,@ino[tid],3]=count(); delete(@part_start[tid,3]); }
+
+interval:s:120 { printf("TRACE_DEADLINE\n"); exit(); }
+END {
+ clear(@owned);clear(@off);clear(@stack);clear(@state);clear(@tgid);clear(@saved_op);clear(@saved_ino);
+ clear(@begin);clear(@op);clear(@ino);clear(@sync_start);clear(@sync_fd);
+}

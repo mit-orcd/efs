@@ -56,7 +56,7 @@ static int scoped_chain(struct efs_raft_host *h,const struct efs_chunk_rec *recs
 {
  int rc=0,hint=0;
 ''' +entry+admit+resolve+r'''
- if(!no_resolve)rc=host_resolve_caught_up(h,irecs,session,&hint);
+ if(!no_resolve)rc=host_resolve_caught_up(h,irecs,session,&hint,0);
 ''' +leave+r'''
  return rc;
 }
@@ -71,11 +71,11 @@ int main(void){
  fresh_diag();unsetenv("EFS_RESOLVE_DIAG");rd_init();assert(!rd_on());
  struct efs_raft_host h={.mu=PTHREAD_MUTEX_INITIALIZER,.telemetry=(void*)1,.raft_id=1};
  struct efs_opid id={.client_uuid={42},.session_epoch=3};struct efs_ino_size_rec claim={11,100,108,9};int hint;
- reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint));assert(!clocks&&!emits&&!rd_reserved&&!rd_current);
+ reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0));assert(!clocks&&!emits&&!rd_reserved&&!rd_current);
  fresh_diag();setenv("EFS_RESOLVE_DIAG","1",1);errno=EINTR;rd_init();assert(rd_on()&&errno==EINTR);setenv("EFS_RESOLVE_DIAG","0",1);rd_init();assert(rd_on());
  assert(!regression_main());assert(emits>0&&!rd_current&&!rd_suppressed);
  fresh_diag();setenv("EFS_RESOLVE_DIAG","1",1);rd_init();reset();errno=EINTR;
- assert(!host_resolve_caught_up(&h,&claim,&id,&hint)&&errno==EINTR);
+ assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0)&&errno==EINTR);
  assert(emits==1&&strstr(line," fx=8 ")&&strstr(line," pc=1 q=1 ")&&strstr(line," cov=0 ")&&strstr(line," fs=14 bs=0"));
  assert(!strstr(line," w0=0 ")&&!rd_current);
  /* Actual REPORT entry/admit/pre-resolve/leave hooks, matching source tuple.
@@ -95,22 +95,22 @@ int main(void){
  for(unsigned failed=0;failed<3;failed++){
   fail_clock=failed==0;rd_report_begin(&rp,&h,11,&id);fail_clock=failed==1;rd_report_stamp(&rp,1);
   fail_clock=failed==2;rd_report_stamp(&rp,2);fail_clock=0;
-  reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint)&&strstr(line," cov=1 "));rd_report_end(&rp);assert(!rd_report_current);
+  reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0)&&strstr(line," cov=1 "));rd_report_end(&rp);assert(!rd_report_current);
  }
  rd_report_begin(&rp,&h,11,&id);rd_report_stamp(&rp,1);uint64_t kept=rp.stamp[1];rd_report_stamp(&rp,1);assert(rp.stamp[1]==kept&&(rp.cov&RD_DUP));rd_report_stamp(&rp,3);assert(rp.cov&RD_STAGE);rd_report_end(&rp);
  rd_report_begin(&rp,&h,11,&id);rd_report_stamp(&rp,1);rd_report_stamp(&rp,2);
  struct efs_opid wrong_id=id;wrong_id.client_uuid[15]++;
- reset();assert(!host_resolve_caught_up(&h,&claim,&wrong_id,&hint));assert(strstr(line," cov=32 ")&&strstr(line," rb=0 ra=0 rr=0 "));rd_report_end(&rp);
+ reset();assert(!host_resolve_caught_up(&h,&claim,&wrong_id,&hint,0));assert(strstr(line," cov=32 ")&&strstr(line," rb=0 ra=0 rr=0 "));rd_report_end(&rp);
  rd_report_begin(&rp,&h,11,&id);rd_report_stamp(&rp,1);rd_report_stamp(&rp,2);rp.stamp[1]=rp.stamp[2]+100;
- reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint)&&strstr(line," cov=2 "));rd_report_end(&rp);
+ reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0)&&strstr(line," cov=2 "));rd_report_end(&rp);
  rd_report_begin(&rp,&h,11,&id);rd_report_begin(&rnested,&h,11,&id);assert(rd_report_current==&rnested&&(rp.cov&RD_NESTED)&&!rnested.eligible);
- reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint)&&strstr(line," cov=4 "));rd_report_end(&rnested);assert(rd_report_current==&rp);rd_report_end(&rp);assert(!rd_report_current);
+ reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0)&&strstr(line," cov=4 "));rd_report_end(&rnested);assert(rd_report_current==&rp);rd_report_end(&rp);assert(!rd_report_current);
  rd_report_reserved=RD_LIMIT;unsigned report_clocks=clocks;rd_report_begin(&rp,&h,11,&id);rd_report_stamp(&rp,1);rd_report_stamp(&rp,2);rd_report_end(&rp);assert(clocks==report_clocks);
  rd_report_reserved=0;
- reset();submit_rc=EFS_ERR_IO;assert(host_resolve_caught_up(&h,&claim,&id,&hint)==EFS_ERR_IO&&!pair_proofs);assert(strstr(line," w0=0 w1=0 ")&&strstr(line," fh=1 "));
- reset();verdict_rc=EFS_ERR_STALE;assert(host_resolve_caught_up(&h,&claim,&id,&hint)==EFS_ERR_BUSY&&!pair_proofs);
- reset();fail_clock=1;errno=EINTR;assert(!host_resolve_caught_up(&h,&claim,&id,&hint)&&errno==EINTR);assert(strstr(line," b=0 e=0 ")&&strstr(line," cov=1 "));fail_clock=0;
- h.telemetry=NULL;unsigned before=clocks,slots=rd_reserved;reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint)&&clocks==before&&rd_reserved==slots);h.telemetry=(void*)1;
+ reset();submit_rc=EFS_ERR_IO;assert(host_resolve_caught_up(&h,&claim,&id,&hint,0)==EFS_ERR_IO&&!pair_proofs);assert(strstr(line," w0=0 w1=0 ")&&strstr(line," fh=1 "));
+ reset();verdict_rc=EFS_ERR_STALE;assert(host_resolve_caught_up(&h,&claim,&id,&hint,0)==EFS_ERR_BUSY&&!pair_proofs);
+ reset();fail_clock=1;errno=EINTR;assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0)&&errno==EINTR);assert(strstr(line," b=0 e=0 ")&&strstr(line," cov=1 "));fail_clock=0;
+ h.telemetry=NULL;unsigned before=clocks,slots=rd_reserved;reset();assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0)&&clocks==before&&rd_reserved==slots);h.telemetry=(void*)1;
  struct resolve_diag d,nested;rd_begin(&d,&h,11,&id,1,1);assert(rd_current==&d);rd_begin(&nested,&h,11,&id,1,1);assert(rd_current==&d&&rd_suppressed==1&&(d.cov&RD_NESTED));rd_finish(&nested,0,1);assert(!rd_suppressed&&rd_current==&d);
  uint8_t cmd[101]={54};wr64be(cmd+1,11);wr64be(cmd+9,7);wr64be(cmd+17,100);memcpy(cmd+25,id.client_uuid,16);wr32be(cmd+41,3);wr64be(cmd+45,9);
  d.selector=1;d.fg=7;d.fe=9;d.mask|=RD_BIT(8);rd_command(&h,0,cmd,101,108,100,8);rd_begin(&nested,&h,11,&id,1,1);rd_command_end(&h,cmd);assert(d.command_active&&rd_current==&d);rd_finish(&nested,0,1);assert(d.command_active&&!rd_suppressed&&rd_current==&d);assert(rd_enter(&h,0,cmd,101)==&d&&d.pc==1);rd_command_end(&h,cmd);
@@ -122,7 +122,7 @@ int main(void){
  rd_reserved=RD_LIMIT;rd_cap=0;before=clocks;unsigned emitted=emits;rd_begin(&d,&h,11,&id,1,1);rd_finish(&d,0,1);rd_begin(&d,&h,11,&id,1,1);rd_finish(&d,0,1);assert(rd_reserved==RD_LIMIT&&clocks==before&&emits==emitted+1&&!strcmp(line,"RESOLVE-DIAG v=2 CAP limit=16384\n"));
 
  /* Reversed endpoints are coverage failure, not a different operation result. */
- rd_reserved=0;reset();reverse_clock=1;assert(!host_resolve_caught_up(&h,&claim,&id,&hint));assert(strstr(line," cov=2 "));reverse_clock=0;
+ rd_reserved=0;reset();reverse_clock=1;assert(!host_resolve_caught_up(&h,&claim,&id,&hint,0));assert(strstr(line," cov=2 "));reverse_clock=0;
  rd_begin(&d,&h,11,&id,1,1);fail_clock=1;rd_stamp(&d,&d.p0,19);assert(!(d.mask&RD_BIT(19))&&(d.cov&RD_CLOCK));fail_clock=0;rd_finish(&d,0,1);
  /* Malformed/mismatched slots cannot be promoted, saturation cannot wrap. */
  rd_begin(&d,&h,11,&id,1,1);rd_command(&h,0,cmd,100,108,100,8);assert(!d.command_active&&(d.cov&RD_KEY));d.selector=1;d.fg=7;d.fe=9;d.mask|=RD_BIT(8);rd_command(&h,0,cmd,101,108,100,8);d.pc=UINT32_MAX;assert(!rd_enter(&h,0,cmd,101)&&d.pc==UINT32_MAX&&(d.cov&RD_COUNT));rd_command_end(&h,cmd);rd_finish(&d,0,1);

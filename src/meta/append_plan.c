@@ -1036,6 +1036,27 @@ static int append_atomic_resolve(void *user,const struct efs_txid *tx,
     if(decision!=EFS_TXN_COMMIT || c->replay)return EFS_OK;
     return efs_kv_batch(c->kv,c->items,c->count);
 }
+/* Cleanup never changes a frontier or a live reservation. Reuse the exact
+ * existing page capture and guarded/versioned image checks, but install all
+ * its single-shard deletes in one physical batch instead of PREP/COMMIT/RESOLVE.
+ * File incarnation and truncate epoch are bound before proposing the command. */
+int efs_meta_apply_append_prune_atomic(struct efs_kv *kv,efs_ino_t ino,
+    uint64_t generation,uint64_t content_epoch)
+{
+    if(!kv || !ino || !generation)return EFS_ERR_INVAL;
+    struct efs_meta_row row;
+    int rc=efs_meta_apply_get_inode(kv,ino,&row);
+    if(rc!=EFS_OK)return rc;
+    if(row.generation!=generation || row.content_epoch!=content_epoch)return EFS_ERR_STALE;
+    struct finish_capture page={.base=kv};unsigned count=0;
+    rc=prune_capture(kv,ino,&page,&count,0);
+    struct append_atomic_context atomic={.kv=kv,.shard=efs_kv_inode_shard(ino)};
+    struct efs_txid tx={{0}};
+    const struct efs_meta_append_ops ops={append_atomic_prepare,append_atomic_decide,append_atomic_resolve};
+    if(rc==EFS_OK && count)rc=finish_execute(&page,&tx,&ops,&atomic);
+    finish_free(&page);return rc;
+}
+
 int efs_meta_apply_append_atomic(struct efs_kv *kv,const struct efs_meta_append_plan *p,
     const struct efs_opid_req *q)
 {

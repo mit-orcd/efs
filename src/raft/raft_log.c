@@ -142,10 +142,11 @@ static int write_all(int fd, const uint8_t *p, size_t n, uint64_t off)
  * own. Caller holds d->mu. honor_hold: a shared hold means "more appends
  * are coming, do not fsync yet". The AE batch end passes 0 so a follower
  * still fsyncs its batch while proposers on the other group hold. */
-static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
+static int log_sync_prefix_locked(struct efs_raft_disk *d, int honor_hold,
+                                   uint64_t target)
 {
     EFS_METRIC_SCOPE(EM_RAFT_SYNC);
-    uint64_t want, target;
+    uint64_t want;
 
     if (d->sync_mode != EFS_RAFT_DISK_SYNC)
         return EFS_OK;
@@ -157,11 +158,10 @@ static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
         return EFS_ERR_IO;
     /* A concurrent batch may already have persisted this tail. Creating
      * a fresh round here would issue a barrier with no new log bytes. */
-    if (d->synced_bytes >= d->bytes) {
+    if (d->base + d->synced_bytes >= target) {
         BO_COUNT(BO_SYNC_DURABLE_SKIP);
         return EFS_OK;
     }
-    target = d->base + d->bytes; /* this caller's logical prefix, across rotation */
     want = ++d->sync_want;
     for (;;) {
         if (d->io_failed)
@@ -225,6 +225,11 @@ static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
             return EFS_ERR_IO;
         return EFS_OK;
     }
+}
+
+static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
+{
+    return log_sync_prefix_locked(d, honor_hold, d->base + d->bytes);
 }
 
 /* Reserve the EOF ahead of small appends. On XFS, growing EOF on every
@@ -1253,15 +1258,16 @@ int efs_raft_disk_sync_release_wait(struct efs_raft_disk *d)
             rc = EFS_ERR_IO;
             break;
         }
-        if (d->sync_hold == 0 && d->sync_need) {
-            d->sync_need = 0;
-            rc = log_sync_locked(d, 1);
-            break;
-        }
+        /* A follower batch may have covered our prefix while another batch
+         * wrote a newer suffix. That suffix keeps its own durability duty;
+         * do not replace this caller's boundary with the moving log tail. */
         if (d->base + d->synced_bytes >= mine)
             break;
-        if (d->sync_hold == 0)
+        if (d->sync_hold == 0) {
+            d->sync_need = 0;
+            rc = log_sync_prefix_locked(d, 1, mine);
             break;
+        }
         pthread_cond_wait(&d->cv, &d->mu);
     }
     pthread_mutex_unlock(&d->mu);
