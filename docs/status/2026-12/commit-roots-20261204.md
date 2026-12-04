@@ -1,0 +1,138 @@
+# DATA_COMMIT asks every storage root before it waits (Dec 4)
+
+Performance work from the coordinator's serial-wait review; it blocks nothing in alpha 1.0. Piece 1 of the
+`commitroots` task. **Verdict: PASS for the failing case and the unchanged contract (harness, mutants, the barrier
+tests); no gain measurable on xorinox, where every usable root shares one file system (below).**
+
+Tested source: branch `claude/commit-roots-92b79e`, cut from devel `6166005c2`; head named in the hand-over. Host:
+xorinox (16 threads, Rocky Linux, Python 3.12, gcc), `make -j16 all efsd test-bins`.
+
+## What a program sees
+
+`fsync(fd)` or `fdatasync(fd)` of written data ends in a DATA_COMMIT request to every storage node that holds the
+file's unproven fragments; the node replies after `server_put_sync_commit`. That function waited for each storage
+root in turn: ask root 0's syncer thread for a barrier (`syncfs` of the root, then the root's durability record
+written and `fdatasync`ed), wait until it ends, then ask root 1, and so on. With N roots on separate file systems the
+reply, and so the `fsync`, waited for the sum of N barriers. It now asks every active root first and then waits for
+each, so the reply waits for the slowest barrier. Return values are unchanged: 0 when every root's barrier
+completed, `EIO` when any root's barrier failed or the root is in error, stopped or recovery-uncertain.
+
+## The change (`src/server/store.c`)
+
+- `put_sync_commit_root` is split into `put_sync_commit_ask` (under the root's `mu`: compute `want` exactly as
+  before, set `want_now` and broadcast when the root holds unsynced fragments) and `put_sync_commit_wait` (under the
+  root's `mu`: the same wait loop and the same return rule). `put_sync_commit_root` is now ask then wait; the stop
+  path (`server_put_sync_stop`) and the unit tests still call it. The two helpers are new functions beside the two
+  the brief names.
+- `server_put_sync_commit`: pass 1 reads each slot's state under `put_sync_mu` (as before), counts it and calls
+  `put_sync_commit_ask`; pass 2 calls `put_sync_commit_wait` for each slot pass 1 found active. `roots` is the same
+  count.
+
+Nothing inside one root changed: the syncer thread, `put_sync_barrier_locked` (`syncfs`, then the record write and
+its sync, the K110 taint rule after a failed barrier), the epoch and boot rules (K110, D49; D42 F22 and F23).
+
+## Why every `want` still covers what was acknowledged before the call
+
+- A PUT is acknowledged after `put_sync_note` returns (`finish_fragment_put`): the fragment is counted in its root's
+  `cur_frags` under that root's `mu` before the reply leaves. So for every fragment acknowledged before the
+  DATA_COMMIT arrived, the count happened before pass 1 takes that root's `mu`.
+- `want` is computed under the same `mu` from the same fields as before: `seq` when the root has unsynced fragments
+  (the open epoch holds them), `seq - 1` when only an in-flight barrier holds them, `durable_seq` otherwise. A
+  failed barrier moves its fragments back into `cur_frags`; nothing leaves the count without becoming durable.
+  `durable_seq` only grows within a boot. So `durable_seq >= want` still implies every fragment counted at pass 1 is
+  durable, for each root.
+- Before the change, root k's `want` was computed later (after roots 0..k-1 were waited for) and so also covered
+  fragments acknowledged *during* the call. No caller relies on that: the client counts a fragment durable only when
+  its acknowledgement was received before the COMMIT was sent (`stripe_prove` snapshots
+  `node_acked[node]` into `target` before sending; header of `src/client/data_commit.c`), root 0 already had this
+  narrower `want`, and the local caller `dg_put_fragment` (`raft_host.c`) stores its fragment synchronously before
+  the call. The reply's K110 history (`server_put_sync_history`) is read after pass 2, from the predecessors'
+  ring, which this change does not touch.
+- It never reports less: `EFS_OK` needs `durable_seq >= want && !error && !recovery_uncertain` for every active root,
+  the same predicate, evaluated after that root's wait as before.
+
+Locks: pass 1 holds `put_sync_mu`, then each root's `mu`, one at a time and never together, as before. Pass 2 holds
+one root's `mu` across its `pthread_cond_wait`, as before. No new lock, no new order, nothing held across a wait that
+was not held before.
+
+## Test that failed on devel
+
+`tests/test_put_sync_commit_roots.py` slices `server_put_sync_commit` and every `put_sync_commit_*` helper out of
+`store.c` and runs them against stub roots whose stub syncer makes root 0 durable only after every other active root
+has been asked (`want_now` seen). Cases: 2 and 3 roots (each holding fragments in the open and in-flight epochs),
+a failed barrier, a recovery-uncertain root, a stopped root, idle roots; an unattached and a non-async slot must be
+neither asked nor counted; 20 rounds. The bound is test-side (2 s, scaled by `sanitize_env.timeout` under a
+sanitizer).
+
+| source | result |
+|---|---|
+| devel `6166005c2` (`git show 6166005c2:src/server/store.c > /tmp/devel-store.c`) | FAIL: `roots asked before root 0 became durable: 1 of 2` |
+| this branch | PASS: `2 of 2`, `3 of 3` |
+| mutant 1: pass 1 skips root 1 (`want[i] = i == 1 ? 0 : put_sync_commit_ask(...)`) | killed: `1 of 2` |
+| mutant 2: root 1 asked in pass 2 instead (serial again for that root) | killed: `1 of 2` |
+| mutant 3: pass 1 skips root 0 | killed: `root 0 returned with durable_seq 3 < 5` (reported durable without a barrier) |
+
+Count of one call: roots asked before the first wait, 1 on devel, N (all active roots) on the branch.
+
+Reproduce a row: write the source to a file and run `EFS_PUT_SYNC_COMMIT_SOURCE=<file> python3
+tests/test_put_sync_commit_roots.py`. The mutants are the replacement lines above applied to the branch's
+`store.c` (mutant 2 also replaces `want[i]` in the pass-2 call by `i == 1 ? put_sync_commit_ask(&put_sync_roots[i])
+: want[i]`).
+
+## What was run (xorinox, branch tree; devel `6166005c2` tree for the baseline)
+
+| command | exit |
+|---|---|
+| `make -j16 all`, `make -j16 efsd`, `make -j16 test-bins` | 0, 0, 0 |
+| `python3 tests/test_put_sync_commit_roots.py` | 0 |
+| `make -i test` (every recipe line run) | 8 failing lines, the same 8 as on devel: `test_k161_retained_create_parent`, `test_append_cohort`, `test_forward_once`, `test_report_session_apply`, `test_k190_cut`, `test_append_extent`, `test_append_prepare_batch`, `test_publication_persistence` (slicing tests on raft_host/append code; devel's own) |
+| barrier tests: `test_k110_barrier_history`, `./tests/test_store_durability`, `test_shutdown_stuck_worker`, `test_read_proof_shutdown`, `test_server_processes`, `test_k33_payload`, `test_shutdown_bounded`, `test_rebuild_local_authority`, `test_k106_commit_cut`, `test_k170_open_flush`, `test_k171_commit_wait`, `test_not_running_reply`, `test_k106_inflight_live.py commit / report / reportrewrite` | 0 each, none NOTRUN |
+| `python3 tests/test_make_test_recipe.py`, `python3 scripts/gen_settings.py --check`, `python3 tests/test_sanitizer_run.py` | 0, 0, 0 |
+| `EFS_SAN_ONLY="put_sync_commit_roots k110_barrier_history" bash tests/sanitizer_check.sh tsan`, then `asan` | 0 (2 run, 0 failed), 0 (2 run, 0 failed) |
+| eight copies at once, three rounds (budget row) | 0; 0.14 s, 0.14 s, 0.13 s each round; row kept at the 5 s fast-suite placeholder, provisional |
+| `EFS_TEST_TSAN=1 EFS_PUT_SYNC_COMMIT_ROUNDS=200`, eight at once | 0, no ThreadSanitizer warning |
+
+On the Mac: the sliced tests (`test_put_sync_commit_roots`, `test_rebuild_local_authority`, `test_shutdown_bounded`,
+`test_k106_commit_cut`, `test_k170_open_flush`, `test_k171_commit_wait`, `test_not_running_reply`) 0; the others
+stop at "build first" (Linux only). `sh scripts/rebuild-code-graph.sh`, `python3 tests/test_code_graph.py`,
+`make docs-check` 0; the regenerators changed nothing.
+
+## Measured `fsync()` latency
+
+`scripts/evidence/commitroots/fsync_roots.py ROOTS 60` on xorinox, three members on loopback, each member with ROOTS
+roots, every root under `$HOME/efs-commitroots/tmp`: **one file system** (`/dev/mapper/rl-home`, XFS). tmpfs cannot
+be a root (fragment I/O is `O_DIRECT`; efsd refuses storage without it), `/data1` (the second disk) is off-limits on
+this host, and the root file system is outside the task's prefix. So this measures the case where the gain is
+smallest: one `syncfs` per root of the same file system, the later ones finding little dirty. Three alternating
+rounds, median of 60 `fsync()` calls each after five warm-up calls, all 1,080 calls returned 0. Load average 1.2 to
+2.6 (decaying after a sanitizer build; nothing else of this user running).
+
+| roots per member | devel `6166005c2` median ms (3 rounds) | branch median ms (3 rounds) |
+|---|---|---|
+| 1 | 25.0, 22.7, 18.8 | 23.6, 22.3, 18.3 |
+| 2 | 21.6, 23.3, 23.8 | 23.1, 19.4, 22.3 |
+| 4 | 24.7, 23.6, 23.2 | 23.5, 20.2, 24.1 |
+
+No difference beyond the round-to-round spread (about 5 ms), and devel shows no growth with the root count either:
+on one file system the per-root barriers after the first are cheap, so there is little sum to remove. An earlier
+pass during the end of the sanitizer build (load 6.8 to 4.2) gave the same picture (18 to 24 ms, both trees). The
+gain the change is for, roots on separate disks each paying a full `syncfs`, is not measured here.
+
+## Limits
+
+- Not measured: roots on separate file systems or devices, the case the change is for. It needs a host with two or
+  more data disks a test may use.
+- `tests/test_store_durability` (whole `store.c`, real syncer threads) has no sanitizer entry; it ran plain.
+  `k110_barrier_history`, which also runs the real syncers, ran under tsan and asan.
+- No gate run; the coordinator's.
+
+## Raw logs
+
+Outside Git, on xorinox: `$HOME/efs-artifacts/commitroots-20261204/` (build and test logs of both trees,
+`measure-run1.txt`, `measure.txt`, sanitizer runs), `SHA256SUMS` sha256 `cdeb3abbb9119b4a`.
+
+## Scripts
+
+- [`scripts/evidence/commitroots/fsync_roots.py`](../../../scripts/evidence/commitroots/fsync_roots.py): three
+  loopback members, each with ROOTS roots under `TMPDIR`; one client writes 64 KiB and times `fsync()`, CALLS times
+  after five warm-up calls; prints any non-zero result, then median, p90 and max.
