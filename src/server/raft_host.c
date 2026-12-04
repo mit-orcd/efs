@@ -25036,7 +25036,11 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     uint8_t expiry_policy_key[EFS_EXPIRY_KEY_BYTES], expiry_policy[EFS_EXPIRY_POLICY_BYTES];
     uint32_t expiry_policy_len=sizeof(expiry_policy), expiry_policy_shard=0;
     int hint = -1;
-    int rc, i, held = 0, last = 0, put_ino = 0;
+    int rc, i, held = 0, last = 0, put_ino = 0, np = 0;
+    /* One per PREPARE step below, each at most once per call (parts holds a
+     * shard once): two dentry-drop values, dseq, lane, opid, parent delta,
+     * three expiry rows, the inode row, the reap marker = 11. */
+    struct host_idx_ref prefs[12];
     int touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
     uint8_t covered = 0; /* groups read in this call (one attempt): each is read once */
@@ -25237,57 +25241,92 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
             t = ug.txid;
         } else
             fill_txid(h, &t);
+        /* Every PREPARE is proposed into one cohort and waited for once, as
+         * in server_raft_host_mkdir; all have applied before the pin, the
+         * still-local check and DECIDE. A refusal or a failed proposal drops
+         * every part below (host_drop_parts is by txid over all parts). */
+        struct host_command_cohort cohort;
+        host_command_cohort_begin(&cohort, h);
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
-            rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, NULL, NULL, &hint);
+            rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, prefs, &np, &hint);
             if (rc == EFS_OK && sh == dsh) {
-                rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks, NULL,
-                                         &hint);
+                rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks,
+                                         &prefs[np], &hint);
+                if (rc == EFS_OK)
+                    np++;
                 if (rc == EFS_OK && stamp_lane)
                     rc = host_prep_lane_stamp(h, dsh, &t, &parts, &prow, name,
-                                              now, NULL, &hint);
-                if (rc == EFS_OK)
+                                              now, &prefs[np], &hint);
+                if (rc == EFS_OK && stamp_lane)
+                    np++;
+                if (rc == EFS_OK && host_has_opid(q))
                     rc = host_prep_opid(h, dsh, &t, &parts, q, row.ino,
-                                        last ? 0 : row.nlink - 1, NULL, &hint);
+                                        last ? 0 : row.nlink - 1, &prefs[np], &hint);
+                if (rc == EFS_OK && host_has_opid(q))
+                    np++;
             }
-            if (rc == EFS_OK && touch_parent && sh == psh)
+            if (rc == EFS_OK && touch_parent && sh == psh) {
                 rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
-                                         NULL, &hint);
-            if (rc == EFS_OK && expiry && sh == ish)
+                                         &prefs[np], &hint);
+                if (rc == EFS_OK)
+                    np++;
+            }
+            if (rc == EFS_OK && expiry && sh == ish) {
                 rc=host_prep_value(h,ish,&t,&parts,expiry_change.record_key,
                      EFS_EXPIRY_KEY_BYTES,expiry_before,sizeof(expiry_before),
-                     EFS_TXN_PUT,expiry_change.value,EFS_EXPIRY_RECORD_BYTES, NULL,&hint);
-            if (rc == EFS_OK && expiry && sh == expiry_anchor)
+                     EFS_TXN_PUT,expiry_change.value,EFS_EXPIRY_RECORD_BYTES,&prefs[np],&hint);
+                if (rc == EFS_OK)
+                    np++;
+            }
+            if (rc == EFS_OK && expiry && sh == expiry_anchor) {
                 rc=host_prep_value(h,expiry_anchor,&t,&parts,expiry_change.old_index,
-                     EFS_EXPIRY_INDEX_BYTES,expiry_before,EFS_EXPIRY_RECORD_BYTES,EFS_TXN_DEL,NULL,0, NULL,&hint);
-            if (rc == EFS_OK && expiry && sh == expiry_policy_shard)
+                     EFS_EXPIRY_INDEX_BYTES,expiry_before,EFS_EXPIRY_RECORD_BYTES,EFS_TXN_DEL,NULL,0,&prefs[np],&hint);
+                if (rc == EFS_OK)
+                    np++;
+            }
+            if (rc == EFS_OK && expiry && sh == expiry_policy_shard) {
                 rc=host_prep_value(h,sh,&t,&parts,expiry_policy_key,sizeof(expiry_policy_key),
-                     expiry_policy,expiry_policy_len,EFS_TXN_PUT,expiry_policy,expiry_policy_len, NULL,&hint);
+                     expiry_policy,expiry_policy_len,EFS_TXN_PUT,expiry_policy,expiry_policy_len,&prefs[np],&hint);
+                if (rc == EFS_OK)
+                    np++;
+            }
             if (rc == EFS_OK && sh == ish) {
                 if (put_ino)
                     rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki,
-                                             &id, NULL, &hint);
+                                             &id, &prefs[np], &hint);
                 else
-                    rc = host_prep(h, ish, EFS_TXN_EXCL, &t, &parts, k_ino, ki,
-                                   iver, EFS_TXN_DEL, NULL, 0, &hint);
+                    rc = host_prep_async(h, ish, EFS_TXN_EXCL, &t, &parts, k_ino, ki,
+                                         iver, EFS_TXN_DEL, NULL, 0, &prefs[np], &hint);
+                if (rc == EFS_OK)
+                    np++;
             }
             if (rc == EFS_OK && last && !held && sh == ash && ash != dsh &&
                 ash != ish && (!touch_parent || ash != psh) &&
-                (!drop.del_loc || ash != drop.psh))
-                rc = host_prep(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
-                               rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
-                               &hint);
+                (!drop.del_loc || ash != drop.psh)) {
+                rc = host_prep_async(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
+                                     rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
+                                     &prefs[np], &hint);
+                if (rc == EFS_OK)
+                    np++;
+            }
         }
         if (rc == EFS_OK && last && !held &&
             (ash == dsh || ash == ish || (touch_parent && ash == psh) ||
-             (drop.del_loc && ash == drop.psh)))
+             (drop.del_loc && ash == drop.psh))) {
             /* The anchor shard is already a participant; its marker PREP
              * still has to ride the log of ITS OWN group. When ash aliases
              * another participant the loop above skipped the dedicated
              * branch, so issue it here against the anchor's group. */
-            rc = host_prep(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
-                           rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
-                           &hint);
+            rc = host_prep_async(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
+                                 rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
+                                 &prefs[np], &hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+        rc = host_command_cohort_end(&cohort, rc, &hint);
+        if (rc == EFS_OK)
+            rc = host_wait_refs(h, prefs, np, &hint);
         if (rc == EFS_OK && ug.on && ug.plan->npins)
             rc = host_ug_pin(h, &ug, &hint);
         if (rc == EFS_OK)

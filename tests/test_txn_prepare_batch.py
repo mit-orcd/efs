@@ -84,7 +84,7 @@ struct host_idx_ref {uint8_t group;uint64_t idx;uint64_t term;};
 struct host_ug {struct efs_meta_pin_plan *plan;struct efs_txid txid;int on;};
 /* counters of one call */
 static unsigned proposals,blocking,batch_waits,waited_upto,commits,drops,drop_parts_n,reads[3],lane_reads;
-static unsigned still_local_calls,fail_propose_at,phase_done,depth_max;
+static unsigned still_local_calls,fail_propose_at,phase_done,depth_max,commit_parts_n;
 static int verdict;           /* host_wait_refs / host_propose_wait verdict for PREPAREs */
 static int final_rc;
 /* the case */
@@ -148,7 +148,7 @@ static int host_still_local(struct efs_raft_host *h,efs_ino_t dir,uint8_t routed
 static int host_drop_parts(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,int *hint){
  (void)h;(void)t;(void)hint;phase_done=1;drops++;drop_parts_n=p->n;return EFS_OK;}
 static int host_txn_commit(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,int *hint){
- (void)h;(void)t;(void)p;(void)coord;(void)hint;assert(waited_upto==proposals);phase_done=1;commits++;return EFS_OK;}
+ (void)h;(void)t;(void)coord;(void)hint;assert(waited_upto==proposals);phase_done=1;commits++;commit_parts_n=p->n;return EFS_OK;}
 static int host_txn_commit_ex(struct efs_raft_host *h,const struct efs_txid *t,const struct efs_txn_parts *p,uint32_t coord,
  int *hint,const uint8_t *d,uint32_t dn){(void)d;(void)dn;return host_txn_commit(h,t,p,coord,hint);}
 static int host_aborted_busy(struct efs_raft_host *h,const struct efs_txid *t,uint32_t coord,int rc){(void)h;(void)t;(void)coord;return rc;}
@@ -228,16 +228,16 @@ int main(int argc,char **argv){
  int bad=0;
  for(unsigned i=0;i<sizeof(cs)/sizeof(cs[0]);i++){
   unsigned n;reset();layout_case(cs[i].layout,cs[i].nlink,cs[i].tomb);
-  unsigned b=run(cs[i].label,cs[i].opid,&n);
+  unsigned b=run(cs[i].label,cs[i].opid,&n);unsigned np_all=commit_parts_n;
   assert(final_rc==EFS_OK && commits==1 && !drops && still_local_calls==1 && n>=cs[i].min_preps);
   if(b){printf("P1 FAIL %s: %u PREPAREs proposed and waited one at a time\n",cs[i].label,b);bad=1;}
   if(batch_waits!=1){printf("P1 FAIL %s: %u batch waits, want 1\n",cs[i].label,batch_waits);bad=1;}
   if(reads[0]!=1 || reads[2]!=1){printf("R1 FAIL %s: quorum reads per group g0=%u g2=%u, want 1 and 1\n",cs[i].label,reads[0],reads[2]);bad=1;}
   /* P3: a refused PREPARE, then a proposal that fails in the flush */
   reset();verdict=EFS_ERR_BUSY;run("refused",1,&n);
-  assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==3);
+  assert(final_rc==EFS_ERR_BUSY && !commits && drops==1 && drop_parts_n==np_all);
   reset();fail_propose_at=2;run("flush-fails",1,&n);
-  assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==3);
+  assert(final_rc!=EFS_OK && !commits && drops==1 && drop_parts_n==np_all);
  }
  if(bad)return 1;
  puts("unlink-txn: PREPAREs batched (one wait), one quorum read per group, refusal drops every part PASS");
