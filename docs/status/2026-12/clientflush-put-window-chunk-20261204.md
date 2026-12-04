@@ -34,7 +34,7 @@ Call lines (argument changes only):
 Every opener names its chunk, so no window "covers all chunks"; the cover-all case exists on the waiting side only (`put_win_wait`, and a reader with `cs` or `size` 0).
 
 Not changed, by reading:
-- **Prefetch (`prefetch_ahead`)** never waited for windows. It needs a map row, which a chunk under a full-image upload does not yet have.
+- **Prefetch (`prefetch_ahead`)** never waited for windows, on devel either. A new chunk under a full-image upload has no map row, so it is skipped. A published chunk being overwritten still has its old row, so prefetch can fetch the old body; whether that body is served rests on the read cache's generation check, not on the window. Not run: a sequential reader with read-ahead over chunks being overwritten.
 - **A read's own bytes** come only from the requested range.
 - **A window opened after a read's wait started** was not waited for before either.
 
@@ -132,8 +132,10 @@ On nuc, trees `p2dev` (devel `f27326313`) and `p2` (`a354d4e2a`):
   - `gen_settings --check`.
 - `sanitizer_check tsan` (11 entries: `put_window_interface`, `u1_owned_write`, the 7 `put_window_callers_*`, `k171_report_wait`, `k122_flush_direct`): PASS 11/0.
 - `sanitizer_check asan`, the same entries and `client_memory`: PASS 12/0.
+- With the committed `tests/budgets.tsv`: `test_make_test_recipe` 0. `put_window_mutants.py` under gcc: 9 of 9 killed.
+- Mounted K190 and K171 tests (the list of piece 1b), rc 0 each: `test_k225_patched_image`, `test_k237_again_wait`, `test_k171_idle_kick`, `test_k201_mounted`, `test_k190_unmount_hold`, `test_k190_wave` (`none`, `lost`), `test_k190_dead_set` (`prepare-pwrite`, `commit`), `test_k190_split split-live`, `test_k171_exit_overwrite`, `test_k190_swept_base_live`, `test_k190_drain_wait`.
 
-On the Mac: the 20 tests that slice a touched function or use the window, rc 0. The new test is single-threaded, so it has no sanitizer entry.
+On the Mac at `e1e139174`: the 20 tests that slice a touched function or use the window, rc 0, and the mutants 9 of 9. The new test is single-threaded, so it has no sanitizer entry. `scripts/evidence/k171/pool_mutants.py` had five mutant texts updated to the new call lines (the two openers, the completion close, the two reader-wait lines in `put_window.c`). It was not run. One text in `scripts/evidence/k170/drain_scratch_mutants.py` already matched nothing on devel; it is left as it was.
 
 Budget row for the new `make test` command (`tests/budgets.tsv`): 1.65 s, provisional. That is 1.25 × 1.32 s, the slowest of three rounds of eight copies at once on nuc (1.29-1.32 s, all rc 0). `test_make_test_recipe` passes on the Mac.
 
@@ -145,11 +147,12 @@ Budget row for the new `make test` command (`tests/budgets.tsv`): 1.65 s, provis
 4. The mutants: `python3 scripts/evidence/clientflush/put_window_mutants.py [ROUNDS]` (rc 0 when every mutant is killed).
 5. The timing: `TMPDIR=<run dir> python3 scripts/evidence/clientflush/read_beside_put.py 10` and `... 10 --idle` in each tree, alternated. It needs FUSE and free local ports, and it removes its work directory unless a byte mismatched (`--keep` keeps it).
 
-Raw logs: nuc `$HOME/efs-artifacts/clientflush-20261204-r7/`. This includes the client log of the failed devel read (`measure1/p2dev-writer-3-load.log`) and the first driver's hang (`smoke-hang/`). That hang came from an earlier driver form that rewrote the same 64 chunks without pause: a flush of the file waited for windows the writer kept opening and ended `EBUSY` every 40 s or so. It was a driver error, and that form is not used. The archive holds 94 files; its SHA256SUMS has sha256 `4b4519f5b94a4ea7b3713d36d21527ad92c495c3e9a64101cef7bd76d2cc2187`.
+Raw logs: nuc `$HOME/efs-artifacts/clientflush-20261204-r7/`. This includes the client log of the failed devel read (`measure1/p2dev-writer-3-load.log`) and the first driver's hang (`smoke-hang/`). That hang came from an earlier driver form (`1b060680e`) that rewrote the same 64 chunks without pause: a flush of the file waited for windows the writer kept opening and ended `EBUSY` every 40 s or so. The same form on the devel tree `f27326313` hangs the same way: 4 `dcache-flush-fail stage=put-window rc=-13` lines on the same cycle, plus one `read: resource busy` (`smoke-hang-devel/`). So it is devel behaviour under that load, not a change of this piece. It is a matter for the coordinator; K106 records `stage=put-window` only with a member halted. Later series use a writer that extends the file. The archive holds 113 files; its SHA256SUMS has sha256 `4973068623df1a85f4b6ef7caf35f15da02124af63641352b9171330d8e0f9e9`.
 
 ## Not verified
 
 - Over RDMA, on a host that is not disk-bound, or with two mounts.
 - A gate host. `test-long` and the full sanitizer lists.
 - A reader of the chunk under upload, timed (the count shows that it waits).
+- A sequential reader with read-ahead over chunks being overwritten (the runs read 4 KiB of chunk 0 while the file grows).
 - Piece 1 together with this piece (separate branches). Piece 1 moves the base fetch inside the put-pool job, but the window still opens in the steal, so no interaction is expected; not run.
