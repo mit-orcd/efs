@@ -16,15 +16,28 @@ The fix finds the entry by (ino, ci) and tells three states apart by this flush'
                   same (the old pointer is not trusted)
   moved_landed    as moved, the PUT lands: N stays clean, gets the landed image (as an unmoved node), rc 0 (red on
                   devel: it skipped dcache_install_image for a moved node)
+  moved_landed_merged  as moved_landed for a partial write merged onto a fetched base: the moved entry gets the image
+                  and the merged base generation (red on devel)
+  moved_bodyless  as moved, and the moved entry's body went while the PUT ran: the failed copy is installed as a whole
+                  image and marked unsent (the arm the removed node_gone loop of test_put_window_callers.py covered;
+                  reachability not shown: the body leaves through dcache_body_to_rdcache, the writer-state lanes and
+                  a reclaim path, not traced for an entry in upload)
   removed         N's own inode removed while the PUT ran (dcache_drop_locked(.., -1), as dcache_retire_gone), the
                   PUT fails with an error that is not "gone": nothing of N's comes back
   recreated       as removed, then a later write() made a new dirty entry of (ino, ci) from other bytes: it keeps
                   its bytes and its own state
   recreated_meta  as removed, then a body-less entry of (ino, ci) that is not the flush's (no snapshot of it): the
                   failed bytes must not be installed into it (red on devel: it installed them and marked it dirty)
+  recreated_snap  as recreated_meta, but the later entry at N's old address carries another flusher's snapshot:
+                  pins devel's result (it is taken as the flush's: marked unsent with its own bytes, and its holder's
+                  snapshot reference is taken; the inode is removed, so its own PUT gets the gone answer)
+  recreated_snap_landed  as recreated_snap, the PUT lands: the older image is not installed over it (snap_seq)
   truncated       N's own drop-if-clean (a truncate below N) while the PUT ran: refused, N has a snapshot
-                  (dcache_drop_locked); the failed PUT marks N unsent again, as for any failed PUT
+                  (dcache_drop_locked); the failed PUT marks N unsent again. This pins devel's result (the same
+                  without a move); whether a later flush and REPORT then bring bytes back above the new size is not
+                  traced
   control         no drop: N dirty again
+Every case marked unsent also checks the accounting: on the dirty list, its bytes counted, its body pinned.
 
 Compiled for real: dcache_flush_slot_inner_budgeted, dcache_drop_locked, dcache_keep_on_drop,
 dcache_snapshot_done_locked, dcache_snapshot_committed_after, dcache_retire_gone, dcache_cut_at_lost,
@@ -107,7 +120,8 @@ static uint64_t dcache_seq_now(void) { return g_seq; }
 static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty = 0; }
 static void dcache_dirty_link(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty = 1; }
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = e->on_dirty = 1; }
-static void dcache_note_dirty_bytes(int64_t n) { (void)n; }
+static int64_t dirty_bytes; /* as g_dcache's count: N's body is dirty at the start */
+static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes += n; }
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }
 static void dcache_pin_release(struct dcache_ent *e) { if (!e->snapshots) e->pin_held = 0; }
 static void dcache_uncount_extra(efs_ino_t ino) { (void)ino; }
@@ -127,8 +141,17 @@ static unsigned wb_errors;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino; return wb_errors != 0; }
 static int wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq) { (void)ino; (void)ci; (void)gen; (void)seq; abort(); }
+static int merged; /* moved_landed_merged: N is a partial write; its base is generation 8 */
 static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base, uint32_t len, struct efs_chunk_entry *obs, int *have)
-{ (void)ino; (void)ci; (void)base; (void)len; (void)obs; (void)have; abort(); } /* N is a whole image: no base */
+{
+    (void)ino; (void)ci;
+    if (!merged)
+        abort(); /* N is a whole image: no base */
+    memset(base, 'B', len);
+    obs->generation = 8;
+    *have = 1;
+    return EFS_OK;
+}
 static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nr, const uint32_t *off, const uint32_t *len, uint32_t cs, uint32_t *o, uint32_t *l)
 { (void)ino; (void)ci; (void)bg; (void)nr; (void)off; (void)len; (void)cs; *o = *l = 0; }
 static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty);
@@ -157,11 +180,23 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *body, uint3
     }
     if (!strncmp(kase, "removed", 7) || !strncmp(kase, "recreated", 9))
         dcache_drop_locked(1, 0, -1); /* N's inode removed, as dcache_retire_gone */
-    if (!strncmp(kase, "recreated", 9)) { /* a later entry of (1, 0), not this flush's */
+    if (!strcmp(kase, "moved_bodyless")) { /* the moved entry's body went while the PUT ran (handed off, freed) */
+        pthread_mutex_lock(&mu);
+        efs_buf_free(g_dcache.e[0].data, g_dcache.e[0].len);
+        g_dcache.e[0].data = NULL;
+        g_dcache.e[0].pin_held = 0;
+        pthread_mutex_unlock(&mu);
+    }
+    if (!strncmp(kase, "recreated", 9)) { /* a later entry of (1, 0), not this flush's, at N's freed address */
         struct dcache_ent *x = node_alloc();
-        int meta = !strcmp(kase, "recreated_meta");
-        *x = (struct dcache_ent){.ino = 1, .ci = 0, .len = meta ? 0 : CS, .have_base = !meta, .dirty = !meta,
-                                 .on_dirty = !meta, .base_gen = 9};
+        int meta = !strcmp(kase, "recreated_meta"), snap = !strncmp(kase, "recreated_snap", 14);
+        *x = (struct dcache_ent){.ino = 1, .ci = 0, .len = meta ? 0 : CS, .have_base = !meta, .dirty = !meta && !snap,
+                                 .on_dirty = !meta && !snap, .base_gen = 9};
+        if (snap) { /* another flusher has taken it: its own snapshot, a later sequence, its PUT in flight */
+            x->snapshots = 1;
+            x->snap_seq = 1000;
+            x->pin_held = 1;
+        }
         if (!meta) { x->data = malloc(CS); memset(x->data, 'S', CS); }
         pthread_mutex_lock(&mu);
         x->next = g_dcache.e[0].next;
@@ -170,7 +205,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *body, uint3
     }
     if (!strcmp(kase, "truncated"))
         dcache_drop_locked(1, 0, 1); /* N's own drop-if-clean: refused while its snapshot is out */
-    return !strcmp(kase, "moved_landed") ? EFS_OK : put_rc;
+    return strstr(kase, "landed") ? EFS_OK : put_rc;
 }
 ''' + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
         (function('dcache_chain_has') if 'dcache_chain_has(' in write else '') + \
@@ -189,19 +224,45 @@ int main(int argc, char **argv)
     /* N: file 1 chunk 0, dirty, a whole image written by write() */
     struct dcache_ent *n = calloc(1, sizeof(*n));
     *n = (struct dcache_ent){.ino = 1, .ci = 0, .len = CS, .have_base = 1, .dirty = 1, .on_dirty = 1,
-                             .base_gen = EFS_CHUNK_BASE_UNCOND, .wend = CS};
+                             .base_gen = EFS_CHUNK_BASE_UNCOND, .wend = CS, .pin_held = 1};
     n->data = malloc(CS);
     memset(n->data, 'W', CS);
+    dirty_bytes = CS;
+    merged = !strcmp(kase, "moved_landed_merged");
+    if (merged) { /* a partial write of 10 bytes onto generation 7 */
+        n->base_gen = 7;
+        n->nrange = 1;
+        n->roff[0] = 0;
+        n->rlen[0] = 10;
+    }
     head->next = n;
     int rc = dcache_flush_slot_inner_budgeted(0, 1, 1);
     struct dcache_ent *e = dcache_find_meta(0, 1, 0);
     int dirty = e && e->dirty, in_head = e == head;
     char body = e && e->data ? (char)e->data[0] : '-';
+    /* The accounting of a chunk marked unsent: on the dirty list, its bytes counted, its body pinned. */
+    int unsent = e && dirty && e->on_dirty && e->pin_held && dirty_bytes == (int64_t)CS;
     int honest;
     const char *want;
     if (!strcmp(kase, "moved_landed")) {
-        honest = rc == EFS_OK && e && !dirty && body == 'W' && installed == e;
-        want = "the PUT landed: the moved chunk stays clean with its body and gets the landed image, rc 0";
+        honest = rc == EFS_OK && e && !dirty && !e->on_dirty && dirty_bytes == 0 && e->pin_held && body == 'W' &&
+                 installed == e;
+        want = "the PUT landed: the moved chunk stays clean (off the dirty list, uncounted, pinned until REPORT) with "
+               "its body and gets the landed image, rc 0";
+    } else if (!strcmp(kase, "moved_landed_merged")) {
+        honest = rc == EFS_OK && e && !dirty && dirty_bytes == 0 && installed == e && e->base_gen == 8 && body == 'W';
+        want = "a partial write landed after the move: the moved entry gets the image and the merged base generation 8";
+    } else if (!strcmp(kase, "moved_bodyless")) {
+        honest = rc != EFS_OK && unsent && body == 'W' && e->whole_seq && e->base_gen == EFS_CHUNK_BASE_UNCOND;
+        want = "the moved entry lost its body: the failed copy is installed as a whole image and marked unsent";
+    } else if (!strcmp(kase, "recreated_snap")) {
+        honest = rc != EFS_OK && e && body == 'S' && dirty && e->on_dirty && !e->snapshots && (void *)e == (void *)n; /* at N's old address */
+        want = "devel's result, pinned: the later entry (removed inode) keeps its own bytes, is marked unsent, and "
+               "this flush takes its holder's snapshot reference (bounded: its PUT gets the gone answer)";
+    } else if (!strcmp(kase, "recreated_snap_landed")) {
+        honest = rc == EFS_OK && e && body == 'S' && !dirty && installed != e && !e->snapshots && (void *)e == (void *)n; /* at N's old address */
+        want = "devel's result, pinned: the older landed image is not installed over the later entry (its snap_seq is "
+               "later); its holder's reference is taken";
     } else if (!strcmp(kase, "removed")) {
         honest = rc != EFS_OK && !e;
         want = "the inode was removed: nothing of the chunk comes back";
@@ -212,7 +273,7 @@ int main(int argc, char **argv)
         honest = rc != EFS_OK && e && !dirty && body == '-';
         want = "the failed bytes are not installed into an entry that is not the flush's";
     } else {
-        honest = rc != EFS_OK && e && dirty && body == 'W';
+        honest = rc != EFS_OK && unsent && body == 'W';
         want = "the failed PUT's chunk is marked unsent again with its body (a later fsync()/close() sends it)";
     }
     printf("%s: flush rc=%d chunk(1,0) found=%d in_head=%d dirty=%d body=%c %s\n", kase, rc, e != NULL,
@@ -224,7 +285,8 @@ int main(int argc, char **argv)
 '''
 
 
-CASES = ('control', 'moved', 'moved_reused', 'moved_landed', 'removed', 'recreated', 'recreated_meta', 'truncated')
+CASES = ('control', 'moved', 'moved_reused', 'moved_landed', 'moved_landed_merged', 'moved_bodyless', 'removed',
+         'recreated', 'recreated_meta', 'recreated_snap', 'recreated_snap_landed', 'truncated')
 # Mutants of the fix (K250): each must fail a case.
 MUTANTS = [
     ('moved: the old pointer trusted (devel)', '        e = held;\n', ''),
