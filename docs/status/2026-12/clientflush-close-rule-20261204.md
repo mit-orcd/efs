@@ -235,14 +235,14 @@ Kinds:
   - `dcache_flush_ci` steals one chunk: `dcache_steal_dirty` takes that chunk's shard mutex. `dcache_dirty_cis_of`, which takes every shard's mutex (9547–9573), is not called.
   - The harness fails any case in which the flush lists more than twice.
   - Mutant "a further round runs the listing over all shards": killed by c, n, o.
-- **The rate, case u** (a free-running taker failing 20 µs after each take; 10,000–14,400 foreign failures in 300 ms):
+- **The rate, case u** (a free-running taker failing 20 µs after each take; up to 14,400 foreign failures in 300 ms, mean about 10,100 in r38):
   - further rounds per run, nuc r39, 60 runs over three builds:
     - 0 in 18 runs, 1–3 in 14;
     - 5–43 in 13;
     - 131–383 in 15;
     - median 3.
   - Mac, 20 runs: 0–2.
-  - Each further round is one popped failure of X, a set chunk. With 10,000 or more failures available, rounds run at most at about 1 per 26 failures (383 of 10,000 or more), so each round waits on one.
+  - Each further round is one popped failure of X, a set chunk. Rounds run well below the failure count: at most 383 in a run, against a mean of about 10,100 failures, so each round waits on one.
   - The call ends at the 300 ms deadline, mostly in round 1's wait, which is devel's `put_win_wait`. The result is BUSY with X unsent, or 0 with X stored, both honest. Devel returns a false 0 in some runs.
 - **n and o** are lock-step by construction: the harness takes X inside each of the flush's takes and fails it before each wait looks, so every round pops a failure. 200,000–300,000 rounds in 300 ms there count those failures, not a spin.
 - No sleep and no pacing beyond this.
