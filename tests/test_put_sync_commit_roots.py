@@ -181,7 +181,7 @@ static void run(int n, int failing, int uncertain, int stopped, int expect_rc) {
         }
     for (int i = n; i < n + 2; i++)
         if (put_sync_roots[i].want_now) { printf("FAIL roots=%d: slot %d not active but asked\n", n, i); bad = 1; }
-    if (bad) _exit(1);
+    if (bad) { fflush(stdout); _exit(1); }
     if (failing < 0 && uncertain < 0 && stopped < 0 && !quiet)
         printf("roots=%d: asked before root 0 became durable: %d of %d\n", n, LOAD(seen_by_first), n);
 }
@@ -218,7 +218,7 @@ with tempfile.TemporaryDirectory() as d:
     src, exe = Path(d) / 'h.c', Path(d) / 'h'
     src.write_text(code)
     bound = timeout(2) * 1000
-    subprocess.run(cc + ['-std=gnu11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-pthread',
+    subprocess.run(cc + ['-std=gnu11', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-pthread',
                          '-DBOUND_MS=%d' % bound, '-I' + str(root / 'include')] + cflags() +
                    [str(src), '-o', str(exe)], check=True)
     rounds = os.environ.get('EFS_PUT_SYNC_COMMIT_ROUNDS', '20')
