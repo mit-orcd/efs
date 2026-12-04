@@ -11,7 +11,7 @@ reads (`host_expiry_collect`, one per folder) stay as on devel; the coordinator 
   are pinned to devel's, per case.
 - **Behaviour:** the mounted tests on intel1 pass, and so does the new driver's O_EXCL race of two mounts.
 - **Timing:** `open(O_CREAT|O_EXCL)` medians on intel1 fall from 25.6 to 16.4 ms in a HASHED directory, from 27.9 to
-  12.8 ms for a birth one folder below a policy, and from 105.6 to 36.0 ms 20 folders below it. mkdir, the control, is
+  12.8 ms for a birth in the policy's folder, and from 105.6 to 36.0 ms 20 folders below it. mkdir, the control, is
   unchanged.
 - **Stack frames:** the new helper has a provisional row. The caller's frame grows by 304 bytes, the helper's argument
   struct, and its row is unchanged. `host_create_ex` is unchanged.
@@ -206,8 +206,8 @@ Medians in ms; the middle round's p10 to p90 is in parentheses.
 | case | devel 1 / 2 / 3 | fix 1 / 2 / 3 |
 |---|---|---|
 | H: HASHED directory, first use of a lane in the other group (7 PREPAREs) | 25.1 / 25.6 (23.6–29.2) / 26.5 | 17.1 / 16.4 (14.6–19.1) / 16.3 |
-| E1: a birth one folder below the policy (1 source) | 27.6 / 28.2 (25.3–31.1) / 27.9 | 12.8 / 12.8 (11.1–15.5) / 13.2 |
-| E20: a birth 20 folders below it (21 sources, 50 PREPAREs, 2 rounds) | 105.0 / 106.6 (101.0–111.8) / 105.6 | 35.3 / 36.0 (33.1–39.3) / 36.2 |
+| E1: a birth in the policy's folder (1 source; the driver's label says "one folder below") | 27.6 / 28.2 (25.3–31.1) / 27.9 | 12.8 / 12.8 (11.1–15.5) / 13.2 |
+| E20: a birth 20 folders below the policy's folder (21 sources, 50 PREPAREs, 2 rounds) | 105.0 / 106.6 (101.0–111.8) / 105.6 | 35.3 / 36.0 (33.1–39.3) / 36.2 |
 | mkdir (control, not changed) | 2.5 / 2.4 / 2.5 | 2.1 / 2.4 / 2.5 |
 
 E20 still pays its 23 quorum reads (11 + 12), one per folder: that is the deferred collect piece.
@@ -229,12 +229,12 @@ E20 still pays its 23 quorum reads (11 + 12), one per folder: that is the deferr
 No PREPARE guards `row.mode`, `row.nlink` or `row.generation` of a folder above the parent, in devel or with the fix;
 this piece does not change that.
 
-In POSIX terms, nothing was found:
+In POSIX terms, nothing was found (by reading the code; not tested):
 - Such a folder has a descendant, so `rmdir(2)` on it fails with ENOTEMPTY, and its inode number cannot be freed and
   reused with a new generation.
 - `chmod(2)` cannot change `S_IFMT`.
-- `rename(2)` of any folder in the chain rewrites that folder's `pver`, which each source GUARDs. That create's
-  transaction aborts, and the server retries it.
+- `rename(2)` of any folder in the chain rewrites that folder's `pver`, which each source GUARDs. The GUARD
+  refuses that create's PREPARE: STALE maps to BUSY, and every part is dropped.
 
 So a create cannot inherit a deadline from a folder that is no longer above it.
 
@@ -248,6 +248,7 @@ So a create cannot inherit a deadline from a folder that is no longer above it.
 - The new test and driver ran on Python 3.12 (intel1) and on the Mac, not on 3.9. They use no f-strings, `match` or
   3.10+ syntax.
 - The collect reads, one per folder, are deferred (ruling A). They are pinned, not reduced.
+- Finding H comes from reading the code; no case changes a folder above the parent during a create.
 
 ## Reproduce
 
