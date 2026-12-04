@@ -25039,6 +25039,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     int rc, i, held = 0, last = 0, put_ino = 0;
     int touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
+    uint8_t covered = 0; /* groups read in this call (one attempt): each is read once */
     struct host_ug ug;
 
     memset(&ug, 0, sizeof(ug));
@@ -25060,6 +25061,8 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     psh = efs_kv_inode_shard(parent);
     rc = host_read_index(h, efs_raft_shard_group(psh), &hint);
     if (rc == EFS_OK)
+        covered = (uint8_t)(1u << efs_raft_shard_group(psh));
+    if (rc == EFS_OK)
         rc = efs_meta_apply_get_inode(h->kv, parent, &prow);
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -25069,8 +25072,11 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK) {
         dsh = efs_kv_dentry_shard(parent, name, prow.layout);
-        if (efs_raft_shard_group(dsh) != efs_raft_shard_group(psh))
+        if (!(covered & (1u << efs_raft_shard_group(dsh)))) {
             rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
+            if (rc == EFS_OK)
+                covered |= (uint8_t)(1u << efs_raft_shard_group(dsh));
+        }
     } else
         dsh = 0;
     if (rc == EFS_OK)
@@ -25093,8 +25099,10 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         if(rc==EFS_OK) {
             struct efs_meta_row root;
             expiry_policy_shard=efs_kv_inode_shard(record.root);
-            if(efs_raft_shard_group(expiry_policy_shard)!=efs_raft_shard_group(dsh))
+            if(!(covered & (1u<<efs_raft_shard_group(expiry_policy_shard)))) {
                 rc=host_read_index(h,efs_raft_shard_group(expiry_policy_shard),&hint);
+                if(rc==EFS_OK)covered|=(uint8_t)(1u<<efs_raft_shard_group(expiry_policy_shard));
+            }
             if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,record.root,&root);
             if(rc==EFS_ERR_NOT_FOUND ||
                (rc==EFS_OK && (!S_ISDIR(root.mode) || !root.nlink ||
@@ -25120,7 +25128,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         expiry_anchor=efs_kv_anchor_shard(efs_kv_inode_shard(row.ino));
     }
     ish = (rc == EFS_OK) ? efs_kv_inode_shard(row.ino) : 0;
-    if (rc == EFS_OK && efs_raft_shard_group(ish) != efs_raft_shard_group(dsh))
+    if (rc == EFS_OK && !(covered & (1u << efs_raft_shard_group(ish))))
         rc = host_read_index(h, efs_raft_shard_group(ish), &hint);
     if (rc == EFS_OK && !host_row_lanes_hosted(h, row.ino, &row)) {
         if(expiry) {set_inode_rc(out,EFS_ERR_NOT_PRIMARY,hint);return;}
