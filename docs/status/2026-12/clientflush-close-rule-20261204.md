@@ -773,7 +773,17 @@ E pins that a stored chunk leaves the set: otherwise the later bytes' failures w
 
 **Mutants** (`python3 scripts/evidence/clientflush/flush_rounds_mutants.py`): 20 of 20 killed on the Mac, plain: each exit's `put_win_failed` removed (7), the slot PUT exit's call after the close, the set's capture, dedupe, done, probe and NOMEM, no round 1, no stored test first, none before an error, no look again after a wait, the wait renewed by later windows, the mark wait cut by the rounds' time, a stored chunk left in the set. One equivalent mutant is named in the script's header.
 
-**Measured on the Mac** (clang, plain, tsan, asan): the default set passes, `tsan_warnings=0`; `test_put_window_callers.py` all ten scenarios pass in each build; the neighbouring harnesses pass. nuc runs, the timings (few chunks and 65,536 unsent chunks, eight copies at once) and the mounted case are owed (section 14b; the hook's aim is with the lead).
+**Measured on the Mac** (clang, plain, tsan, asan): the default set passes, `tsan_warnings=0`; `test_put_window_callers.py` all ten scenarios pass in each build; the neighbouring harnesses pass. nuc runs and the mounted case are owed (section 14b; the hook's aim is with the lead).
+
+**Cost of a call with no failure** (`python3 scripts/evidence/clientflush/flush_record_cost.py`: the real `dcache_flush_capture` and `put_window.c` with begin, one `next` and end, beside the real `dcache_dirty_cis_of`, which each pass of round 1 runs; `-O3 -march=native`; median ns per call; before = the same script on `a3fde9209`'s sources, which has no record). Mac, one copy, 5 rounds:
+
+| row | listing (before and after) | record (added) |
+|---|---|---|
+| few: 4 dirty chunks of the file | 317 | 379 |
+| many: 65,536 dirty chunks of the file | 3,652,950 | 766,200 |
+| few_beside: 4 of the file, 65,536 of other inodes | 393,400 | 395,750 |
+
+The capture walks every shard's dirty list as the listing does, so it costs one more listing walk per call (no sort); with many chunks of the file it is about a fifth of the listing, which sorts. nuc at quiet load, one copy and eight at once: owed.
 
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
