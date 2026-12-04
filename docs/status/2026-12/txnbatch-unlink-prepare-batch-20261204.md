@@ -1,13 +1,12 @@
 # txnbatch piece 1: unlink by transaction proposes its PREPAREs as one batch (Dec 4)
 
 Coordinator's serial-wait review, piece 1 of 4 (`host_unlink_txn`). Performance work, not an alpha gate. **Verdict: PASS
-for the count (0 serial PREPARE waits and 1 batch wait per call, from 4 to 5 serial waits; 1 quorum read per raft group,
-from 2 for the parent's group) and for the behaviour checks on amd; OPEN: with the cohort on its stack the function's
-frame is 28,488 bytes on amd's gcc 15 (7,736 on devel), over its 24,576 row in `tests/test_txn_stack_frames.py`,
-whose numbers are gcc 11 (22,928 on devel; with the cohort about 43 KB by estimate, amd has no gcc 11). Question to
-the coordinator; the row is not changed here.**
+for the count (0 serial PREPARE waits and 1 batch wait per flush per group, from 4 to 5 serial waits; 1 quorum read per
+raft group, from 2 for the parent's group) and for the behaviour checks on amd. Stack frame (coordinator's ruling,
+option (b) form 1): the PREPARE phase moved to a `noinline` helper that owns the cohort, so `host_unlink_txn` keeps its
+devel frame; no existing row in `tests/test_txn_stack_frames.py` rises.**
 
-Tested source: branch `claude/txn-prepare-batch-680920`, code at `fb3e18fcb` on devel `6166005c2`. Baseline: devel
+Tested source: branch `claude/txn-prepare-batch-680920`, code at `2fa19cff1` on devel `6166005c2` (first round at `fb3e18fcb`, before the helper). Baseline: devel
 `6166005c2`. Host: amd (32 cores, Python 3.14, gcc 15.2), shared with another agent's sanitizer run (named per run below).
 
 ## What changed (`src/server/raft_host.c`)
@@ -20,6 +19,11 @@ Tested source: branch `claude/txn-prepare-batch-680920`, code at `fb3e18fcb` on 
 - The op-id step is counted only when the request has an op-id (`host_has_opid`); the dentry drop counts the 0, 1 or 2
   values it proposes. The `prefs` array holds 12: each of the 11 steps happens at most once per call, because
   `parts` holds a shard once.
+- New functions: `struct host_unlink_prep` (pointers to the caller's locals, no keys or values copied) and
+  `static __attribute__((noinline)) int host_unlink_txn_prepare(const struct host_unlink_prep *)`, which owns the
+  `host_command_cohort` and the `prefs` array, proposes every PREPARE, ends the cohort and waits with `host_wait_refs`,
+  and returns the rc. `host_ug_pin`, `host_still_local`, the drop (`host_drop_parts`, `host_aborted_busy`), DECIDE and
+  RESOLVE stay in `host_unlink_txn`, in their places.
 - A covered mask local to the call: the parent's group is read once (before, the inode's group was compared only with
   the dentry's group and was read a second time when it was the parent's group). Nothing is carried across a
   proposal or a retry (K121).
@@ -48,26 +52,44 @@ Measured on amd, three loopback members, one mount on node 1, node 1 leads both 
 |---|---|---|
 | `unlink(2)`, file with 2 links, median (p10, p90) | 3,314 us (3,086, 3,662); 3,251 us (2,987, 3,654) | 1,793 us (1,588, 2,055); 1,652 us (1,463, 1,934) |
 | same, third round (load 4.7 to 6.3) | 3,286 us (3,006, 3,679) | 1,729 us (1,507, 2,068) |
-| `mkdir(2)` on the same cluster, median | 470 us; 467 us; 467 us | 504 us; 463 us; 468 us |
+| fourth round, fix at `2fa19cff1` (the helper; load 1.4 to 1.7) | 3,299 us (3,023, 3,567) | 1,688 us (1,466, 1,936) |
+| `mkdir(2)` on the same cluster, median | 470 us; 467 us; 467 us; 462 us | 504 us; 463 us; 468 us; 459 us |
 
-Every timed `mkdir(2)` (200 of 200 in round 3, split by the child's group) put the child in the parent's group: the
+Every timed `mkdir(2)` (200 of 200 in rounds 3 and 4, split by the child's group) put the child in the parent's group: the
 figure is the single-entry mkdir, not mkdir's transaction.
 
 Load average at the start of each run was 1.8 to 2.2; another agent's `sanitizer_run.py tsan` ran on the host throughout.
 The second node's handler (forwarding to the leader) and leaders on different members were not timed.
 
-Refusal race (same script): 40 names with two links; both mounts `unlink(2)` the same name at once. In every case one
+Refusal race (same script, in every round on both trees, at `2fa19cff1` too): 40 names with two links; both mounts `unlink(2)` the same name at once. In every case one
 call returned 0 and the other -1 ENOENT, the second link kept `st_nlink` 1, and the members logged at least 40 refused
 unlink transactions (one loser per name). Afterwards each name was created again and both names unlinked: every call
 returned 0, no refused unlink transaction was logged, and the directory was empty (nothing stayed prepared).
 
+## Stack frames (gcc 15.2 on amd, `-fstack-usage`, bytes)
+
+| function | devel `6166005c2` | cohort in `host_unlink_txn` (`fb3e18fcb`) | helper (`2fa19cff1`) | row |
+|---|---|---|---|---|
+| `host_unlink_txn` | 7,736 | 28,488 | 7,736 | 24,576, unchanged |
+| `host_unlink_txn_prepare` (new) | | | 21,200 | 22,528 new, provisional, gcc 15 on amd |
+| `host_prep_async` | 9,312 (as `.constprop`) | | 9,312 (plain name, no longer cloned) | 10,240 new under the plain name, the `.constprop` row's limit |
+| `server_raft_host_mkdir` | 25,160 | | 25,160 | unchanged |
+| `server_raft_host_rmdir` | 81,088 | | 81,104 | unchanged |
+| `host_prep_value` | 8,368 | | 8,368 | unchanged |
+
+`test_txn_stack_frames.py` on amd still fails at `src/meta/txn.c` `res_cb` (12,976, gcc 15 only, devel's own failure, K182
+class); every `raft_host.c` row passes. No gcc 11 on amd: the gcc 11 frames were not measured.
+
 ## Tests
 
-`tests/test_txn_prepare_batch.py` (in `make test`, provisional budget row 23 s): `host_unlink_txn` cut from the source
+`tests/test_txn_prepare_batch.py` (in `make test`, provisional budget row 21 s: 16.7 s for each of three rounds of eight copies at `2fa19cff1`): `host_unlink_txn` cut from the source
 with its PREPARE helpers and the command cohort, against stubs that count, per call, the serial proposal waits, the
 batch waits and the quorum reads per group. Cases: LOCAL parent with parent and inode in one group and the dentry in the
 other; the same without an op-id; a last link whose reap marker's anchor is the parent's shard (the marker after the
-loop); a HASHED parent whose drop puts a tombstone and stamps the lane. On devel: 4 to 5 serial waits, 0 batch waits,
+loop); a HASHED parent whose drop puts a tombstone and stamps the lane; a HASHED parent with an expiry policy, nine
+PREPAREs (more than the cohort's eight, so two flushes and a wait per flush per group); the same with one oversize
+command (proposed alone, in order, as in `tests/test_cohort_oversize.py`); and the same with the second group led by
+another member (forwarded entries proposed alone). On devel: 4 to 5 serial waits, 0 batch waits,
 2 reads of the parent's group (red). With the fix: 0, 1, 1. Order: the stubs of `host_still_local` and DECIDE assert
 that every proposed PREPARE was covered by a wait before them, and the `host_wait_refs` stub asserts its references are
 exactly the proposals made. Refusal: a BUSY verdict and a failed proposal in the cohort flush both reach
@@ -98,7 +120,7 @@ On amd at `fb3e18fcb`, raw output under `amd:~/efs-artifacts/txnbatch-20261204/`
 
 ## Not verified
 
-- The stack-frame row (above): the frame grows by the cohort, as in mkdir. Not changed here.
+- The gcc 11 frames (no gcc 11 on amd); the new rows are gcc 15 and provisional.
 - `host_ug_pin` on a one-link file is not reached by the harness (its stub aborts); its position after the wait is
   covered by the K121 mounted tests only.
 - K205 resend of a forwarded batched PREPARE: the cohort path is mkdir's (`host_command_cohort_add`, `host_propose_mode`);
