@@ -62,9 +62,9 @@ Tests: `tests/test_pressure_cohort.py` `tests/test_client_memory.py` `tests/test
 
 ## PUT window
 
-Does: Counts, per inode, the PUTs that have already marked a slot clean but not yet recorded the chunk in a dirty set. During that gap a REPORT snapshot sees nothing dirty. The flusher waits for the inode's windows to close (`put_win_wait`: in a wait scope until the windows open at entry stop closing and advancing for `EFS_WAIT_B_MS`, K171; without one 8 s or the RPC deadline) and readers wait via `efs_dcache_put_win_wait` so a stolen body is never read as a hole. Owned by `src/client/put_window.c` behind [`put_window.h`](../../src/client/put_window.h), which carries the contract; `write.c` calls `put_win_open`, `put_win_close`, `put_win_busy` and `put_win_wait` and never reads the state. What bounds the PUT itself (deadline, retries, quorum, completion) is in [put-lifecycle.md](put-lifecycle.md).
+Does: Counts, per inode, the PUTs that have already marked a slot clean but not yet recorded the chunk in a dirty set. During that gap a REPORT snapshot sees nothing dirty. The flusher waits for the inode's windows to close (`put_win_wait`: in a wait scope until the windows open at entry stop closing and advancing for `EFS_WAIT_B_MS`, K171; without one 8 s or the RPC deadline) and readers wait via `efs_dcache_put_win_wait`, for the windows of the chunks they read only, so a stolen body is never read as a hole. Owned by `src/client/put_window.c` behind [`put_window.h`](../../src/client/put_window.h), which carries the contract; `write.c` calls `put_win_open`, `put_win_close`, `put_win_busy` and `put_win_wait` and never reads the state. What bounds the PUT itself (deadline, retries, quorum, completion) is in [put-lifecycle.md](put-lifecycle.md).
 
-State: the list of open windows (inode, opening order, watch of the opener's wait record) under `put_win_mu`/`put_win_cv` (all private to `put_window.c`); `put_win_total` atomic (lock-free fast path for readers).
+State: the list of open windows (inode, chunk, opening order, watch of the opener's wait record) under `put_win_mu`/`put_win_cv` (all private to `put_window.c`); `put_win_total` atomic (lock-free fast path for readers).
 
 Entry points: `put_win_open` `put_win_close` `put_win_busy` `put_win_wait` `efs_dcache_put_win_wait` (header `put_window.h`).
 
@@ -72,7 +72,7 @@ Functions: `put_win_open` `put_win_close` `put_win_busy` `put_win_look_locked` `
 
 Logs: none.
 
-Tests: `tests/test_put_window_interface.c` `tests/test_put_window_callers.py` `tests/test_put_window_deadline.py` `tests/test_writer_fence_merge.py` `tests/test_read_failure_admission.py` `tests/test_read_refs_window.py` `tests/test_client_memory.py`
+Tests: `tests/test_put_window_interface.c` `tests/test_put_window_callers.py` `tests/test_put_window_deadline.py` `tests/test_writer_fence_merge.py` `tests/test_read_failure_admission.py` `tests/test_read_refs_window.py` `tests/test_client_memory.py` `tests/test_put_window_chunk.py`
 
 ## Dcache publication hand-off
 
