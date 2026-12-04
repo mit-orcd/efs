@@ -155,7 +155,7 @@ Not pinned: the D64 timer of the rule. No case keeps a needed chunk failing for 
 
 Cases f and g were added after a review of the first sketch: its wait answered "none open" first, so in f it returned `EIO` although X had landed. The mutant of that order is in section 3.
 
-Runs, all on the Mac with Apple clang, `tsan_warnings=0` in every run:
+Runs on the Mac with Apple clang, `tsan_warnings=0` in every run (a–e first; a–g again after the review, plain, tsan and asan, same verdicts):
 - devel: plain, repeated;
 - devel: `EFS_TEST_TSAN=1`, twice;
 - sketch: plain and `EFS_TEST_TSAN=1`.
@@ -166,7 +166,13 @@ On nuc (gcc 14.3.1, Python 3.12; tree `3b31d109b`, its `src/` equal to devel), t
 - devel: plain, `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1` (asan) each fail a, b, c and e and pass d, with `tsan_warnings=0`;
 - sketch: passes plain and under tsan, mutants 5/5 killed.
 
-That nuc run (r30) predates cases f and g; the seven-case set ran again on nuc as r31 (below).
+That nuc run (r30) predates cases f and g. The seven-case set ran again on nuc as r31, at harness `47bdcfb81` (load 1.27):
+- devel: plain, tsan and asan each fail a, b, c, e and g and pass d and f, with `tsan_warnings=0`;
+- sketch: passes plain, tsan and asan, mutants 5/5 killed.
+
+The first r31 attempt, at `14bd4b6e2`, failed under asan with a leak in the harness's dirty-list stub, which allocated a list when nothing was dirty (cases f, g). The stub now returns none, as write.c does.
+
+Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r31-harness` (9 files), SHA256SUMS `096b41ff5bb1ec03212e0ff8c4f20b44593a539281c9b39a2ef6706423673891`.
 
 Raw: `r30-harness` in the r29 archive (section 1).
 
