@@ -63,7 +63,6 @@ int put_win_busy(efs_ino_t ino) { (void)ino;return windows!=0; }
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t ino) { (void)ino; }
 static __attribute__((unused)) void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) { (void)ino; (void)delay_ms; }
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;(void)rc;return 0; }
-static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }
 void *efs_buf_alloc(uint32_t n) { return malloc(n); }
 static int alloc_fail_at,alloc_seen,alloc_error;
 void *efs_buf_alloc_result(uint32_t n,int *rc){if(++alloc_seen==alloc_fail_at){*rc=alloc_error;return NULL;}void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
