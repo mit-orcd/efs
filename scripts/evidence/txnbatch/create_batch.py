@@ -128,8 +128,9 @@ def expiry_on(c, env):
 def hashed_case(base):
     """N creates, each the first use of an odd lane in a HASHED directory; returns the times"""
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_EXPIRY'))}
-    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4')
-    c = cluster(base / 'h', 'h', env)
+    # the serve file is never made (migration not held); setting it prints the `dir step` lines, as tests/test_k189_name_matrix.py
+    env.update(EFS_TRANSPORT='tcp', EFS_FAULT_DIR_SPREAD_MIN='4', EFS_FAULT_DIR_SERVE_FILE=str(base / 'hold-migration'))
+    c = cluster(base, 'h', env)
     try:
         m = k.Mount(c, 1, 'mnt')
         names, d = [], 0
@@ -165,7 +166,7 @@ def main():
     ok = ok and hok
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_EXPIRY'))}
     env['EFS_TRANSPORT'] = 'tcp'
-    c = cluster(base / 'e', 'e', env)
+    c = cluster(base, 'e', env)
     try:
         m = k.Mount(c, 1, 'mnt')
         pol = m.path / 'pol'
