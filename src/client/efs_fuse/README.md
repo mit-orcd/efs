@@ -23,7 +23,7 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 | LOOKUP memo, GETATTR row cache, READDIR collection | `getattr.c` | `getattr.h` | `t_lookup_memo_serial`, `t_getattr_row`, `t_getattr_ino`, `struct efs_dirh` | `.getattr` (3) |
 | OPEN / CREATE references, lease acquire, retry fairness, BUSY, READ; retained last closes and their background drain | `open.c` | `open.h`: `efs_open_acquire_*`, `efs_close_note`, `efs_open_release_pending`, `efs_open_retry_pass`, `efs_client_ino_is_open`, `efs_open_retained`, `efs_open_append_*` | the open-ref table (`static`, private with its mutex; rows are never handed out), `struct efs_pending_create` | `.open` (19; `tests/test_open_interface.c` links the real `open.c`) |
 | Write-back pool, bounce buffers, drain budgets, the sticky PUT error, worker stop | `writeback.c` | `writeback.h`: `efs_wb_enqueue_owned`, `efs_wb_pending`, `efs_wb_sync`, `efs_wb_sync_ino`, `efs_wb_stop` | the pool (`static g_wb`, private with its mutex) | `.writeback` (4; `tests/test_wb_interface.c` links the real `writeback.c`) |
-| Append reservation, publication, pressure flush and background worker | `append.c` | `append.h` | — | `.append` (23) |
+| Append reservation, publication, pressure flush and background worker | `append.c` | `append.h` | — | `.append` (24) |
 | WRITE admission, store, buffer, FSYNC, FLUSH | `write.c` | `write.h` | none | `.write` (11) |
 | CREATE, MKDIR, UNLINK, STATFS, chmod/chown, SYMLINK, LINK, utimens, TRUNCATE | `namespace.c` | `namespace.h` | — | `.namespace` (10) |
 | RELEASE (last-close lease edge, `CLOSE_ADMIT_SPINS`), control drain, RENAME, LSEEK | `release.c` | `release.h` | — | `.release` (6, with `test_k235_ofd_release_mounted.py`); the retained-release table and its drain are `open.c`, `.open` |
@@ -86,7 +86,7 @@ stop-control standalone compile).
 
 ## Tests
 
-- `python3 scripts/tests_for.py client/efs_fuse` lists all 107 rows; the dotted
+- `python3 scripts/tests_for.py client/efs_fuse` lists all 108 rows; the dotted
   forms above select one file's rows (add `--run` after `make all`).
 - Contract → case maps (Task EU): one row per operation or invariant the
   owner's header states, the case that proves it and the command that runs

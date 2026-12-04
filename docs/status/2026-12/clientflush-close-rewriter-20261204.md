@@ -45,4 +45,6 @@ TMPDIR=<run dir> python3 scripts/evidence/clientflush/close_beside_rewriter.py S
 | r17 | `723c05641692251ad7fb0ce268129b34659217e225189881797c9490d1775171` |
 | r18 | `1e972ed6eb949469d8ca35b553d81404a1b4ecb383d3018ec91be9b8621eb93e` |
 
+**Again on devel `29ee9ea0d`** (piece 2 landed, Dec 4, r22): shape 1 once. `pread()` now returns at once (piece 2), and `close()` returns -1 EIO in **5 of 5** calls after 33.9–45.9 s; size and every byte equal. Load before: 6.72. Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r19-p3/r22-shape1` (SHA256SUMS of that archive `0ca593ae5768a2c0831fcba816a9d62460020b03996eb13a32610c15e25ac4a7`).
+
 **Limits.** One host, default cache, three runs per shape. In shape 2 the difference between `fsync()` and `close()` was not explained.

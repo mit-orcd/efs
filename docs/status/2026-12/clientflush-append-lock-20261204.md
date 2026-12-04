@@ -1,11 +1,11 @@
-# clientflush piece 3: the append lock is shared by unrelated files: measured gap and red test (Dec 4)
+# clientflush piece 3: the append lock is per inode (Dec 4)
 
-**Purpose.** This page covers clientflush piece 3. The question is whether `fsync()` of a file waits for an unrelated file's flush only because the two inodes share one of the 64 append-lock slots. The coordinator ruled: no fix yet; measure first, then write a red counting test.
+**Purpose.** This page covers clientflush piece 3: `fsync()` of a file waited for an unrelated file's flush only because the two inodes shared one of the 64 append-lock slots. The coordinator ruled: measure, write a red test, then GO for the fix with one design condition (no sweep: a share per taker, the entry freed at the last share).
 
-**Verdict.**
-- Measurement: the gap is not small. It is **76 ms** at the median over all pick sets, on fsync(B) of 101 ms in another slot. It holds in each of 3 pick sets (69, 79, 81 ms).
-- Test: **red on devel**, 8 of 8 waits. It is green on a sketch of the per-inode design, and tsan and asan are clean.
-- No fix is written. The coordinator rules on a go.
+**Verdict: PASS (fix on `claude/client-flush-p3`).**
+- Measurement on devel: a gap of **76 ms** at the median over all pick sets, on fsync(B) of 101 ms in another slot.
+- Fix: one lock per inode. With it, on a quiet nuc, the same-slot median is **101.7 ms** against **108.1 ms** in another slot (other-slot range 57–162 ms): the slot no longer costs anything measurable.
+- Test: `tests/test_append_lock_per_inode.py`, red on devel (8 of 8 waits, the first form at `02d70cad0`), green on the fix and wired into `make test`; tsan and asan entries pass.
 
 ## The wait, in POSIX terms
 `fsync(fd_B)` and `close(fd_B)` hold `append_mu(B)` across B's PUTs and its REPORT. That is one of 64 `efs_qlock`s picked by `efs_ino_lock_slot(ino, 64)`.
@@ -79,40 +79,110 @@ TMPDIR=<run dir> python3 scripts/evidence/clientflush/fsync_slot_pair.py 5 --a-c
 
 The kept work tree of the large-A run was removed with `edelete` after the copy.
 
-## Red counting test
-`tests/test_append_lock_per_inode.py` is a sliced harness.
-- **What is compiled:** the real `progress.c` (`efs_qlock`) and append.c's lock section, from `#define APPEND_MU_N` to `/* Close:`.
-- **Stubs:** only the clock, a per-thread deadline (atomics) and `efs_buf_pressure_unlock` → `efs_qlock_unlock`.
-- **Surface used:** only what both designs keep, `append_lock(ino, op)` and `efs_buf_pressure_unlock(append_mu(ino))`.
+## The fix
+**Source:** `src/client/efs_fuse/append.c`, `append.h`, and line 367 of `src/client/efs_fuse/write.c` (`fuse_append_prepared`), commit `e6575f278`. `src/client/README.md` changed one phrase ("append stripe" → "append lock").
 
-**Case 1, another inode.** A thread holds `append_lock(a)`, and the main thread calls `append_lock(b)` under a 30 ms deadline.
-- b ≠ a, and `efs_ino_lock_slot` is equal modulo 65536, so b shares a's slot in any power-of-two table up to 65536.
-- It runs over 8 pairs from 8 slots.
-- devel: **8/8 wait** (BUSY at the deadline). Required: 0/8.
+**The entry.** `struct append_ent { ino, shares, struct efs_qlock q, next }`, in 64 buckets by `efs_ino_lock_slot(ino, 64)`, each with a mutex (a leaf lock) and a list head. `append_lock_entries()` counts live entries.
+- `append_lock(ino, op)`, `append_lock_flush(ino)` and `append_lock_try(ino, op, watch)` find or create the entry and raise `shares` under the bucket mutex, then take `q`.
+- A take that gives up (BUSY at the deadline, or a refused trylock) drops its share in the same call.
+- `append_unlock(ino)` releases `q` through `efs_buf_pressure_unlock` and then drops the share. At zero the entry is unlinked, its mutex destroyed and freed, under the bucket mutex.
+- No sweep: an entry lives exactly while a taker holds or waits for it.
+- The 11 release lines became `append_unlock(ino)`: 10 in `append.c`, one in `write.c`.
+- No memory: `EFS_ERR_NOMEM` from the take. Every caller already treats a non-OK take as "not held" (checked by reading each of the 11 take sites).
 
-**Case 2, the same inode.** The same with b = a. Required and devel: 8/8 BUSY.
+**`append_lock_try` has a third argument, `watch`.** The pressure flush registers its watch on the entry's qlock before the trylock; only `append.c` can name that address now. The coordinator's form `(ino, op)` had no way to pass it; idle publication passes 0.
 
-**Not wired.** The test is listed in `tests/test_make_test_recipe.py` `NOT_WIRED` until the fix, with no `budgets.tsv` row: it is red on devel.
+**`append_mu(ino)` is kept.** It returns the held entry's qlock and aborts when there is none. No production caller uses it; `tests/test_append_lock_attribution.py` reads the holder's attribution through it.
 
-**Design check.** `scripts/evidence/clientflush/append_lock_designs.py` hands the test a temporary module copy through `EFS_FUSE_SOURCE`.
+**Two at once** (`append.h`): a thread that holds one inode's lock takes another only with `append_lock_try` (pressure, idle), never by waiting. Case 3 of the test takes a bucket neighbour by trylock while holding and checks another thread is refused both.
 
-| module | result | why |
-|---|---|---|
-| devel | FAIL, 8/8 | |
-| per-inode table sketch | PASS, 0/8 and 8/8 | entries keyed by inode in 64 buckets, `takers` count, no sweep |
-| `APPEND_MU_N 4096` | FAIL, 8/8 | a larger table is not a fix |
-| no exclusion | FAIL | killed by the qlock's ownership `require` (abort), not by the case 2 count |
+## The pressure watch (`stripes[16]` in bufpool.c), by reading
+The watch list stores qlock addresses. With entries freed, an address can be reused by a later inode's entry.
+- `fuse_pressure_flush` raises its share, then registers the watch on `&e->q`, then trylocks. While it registers, its own share keeps `e` alive.
+- If the trylock is refused, another thread holds `q`, and that holder's share keeps `e` alive until its `append_unlock`. That call runs `efs_buf_pressure_unlock(&e->q)` first: it clears every watch slot equal to `&e->q` and wakes the watchers under `g_bp_mu`, and only then drops the share and may free `e`. So the wake happens before the address can be reused: no lost wake.
+- If the trylock succeeds, `append_take` clears its own watch.
+- A stale address can stay only if no release of that qlock follows the watch. That needs a holder that never releases, which is a leak caught by the entry count. A stale address that matches a reused entry costs a spurious wake and one more pass, never a lost one.
+- There is no harness case for this against the real bufpool: the per-inode test stubs `efs_buf_pressure_watch` as a no-op. Shown by reading only.
 
-Results on nuc, from the plain, `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1` runs: 4 of 4 as expected each time, `tsan_warnings=0`. Archive: `nuc:$HOME/efs-artifacts/clientflush-20261204-r15/out.log` (SHA256SUMS `579e3d6414de127e044eb50e1167a0a9130dc285da2b39b0a0e94fa851b1ee58`).
+## Tests
+`tests/test_append_lock_per_inode.py` (sliced: real `progress.c` and append.c's lock section, from `#define APPEND_MU_N` to `/* Close:`; stubs for the clock, a per-thread deadline and `efs_buf_pressure_unlock`/`_watch`).
+- Case 1, another inode of the same bucket (equal `efs_ino_lock_slot` modulo 65536): 0 of 8 wait. devel: 8 of 8.
+- Case 2, the same inode: 8 of 8 BUSY.
+- Case 3, two at once by trylock.
+- Case 4, 4 threads × 400 takes of 3 inodes of one bucket (bounded, unbounded and trylock with and without a watch), each checking it is alone in its inode's section.
+- After every case `append_lock_entries() == 0`.
+- Wired: Makefile line after `test_append_lock_attribution`; removed from `NOT_WIRED`; `budgets.tsv` row 0.7 s (provisional: 8 copies at once × 3 on nuc, slowest copy 0.535 s, × 1.25).
+- Sanitizer entries: tsan and asan `append_lock_per_inode`. `tests/sanitizer_run.py` EXPECTED: asan 126, tsan 111 (devel 125/110).
+
+Other test changes:
+- `tests/test_append_lock_attribution.py`: the `collision` case (BUSY for another inode in the slot) is replaced by `same-inode` (BUSY, `append-wait-timeout ... holder_op=holder`) and `bucket-neighbour` (rc 0, no wait).
+- `tests/test_inode_lock_stripes.py`: 256 same-shard inodes are all held at once, the same inode is refused, entries return to 0.
+- 15 sliced harnesses that stub `append_mu` got macros for the new calls (`append_take`, `append_lock_flush`, `append_lock_try`, `append_unlock`).
+- Evidence scripts with append.c texts: `scripts/evidence/k171/pool_mutants.py` (9 texts), `scripts/evidence/k129/mutants.py` (1), `scripts/evidence/enomem-branches/run.py` (macros; already broken on devel, unchanged in that).
+- `scripts/evidence/clientflush/append_lock_designs.py` was removed: it compared design sketches against the red test and is obsolete with the fix (its nuc run stays recorded below).
+
+**Mutants**, `scripts/evidence/clientflush/append_lock_mutants.py` (each applied to a copy of the module through `EFS_FUSE_SOURCE`, then the per-inode test):
+
+| mutant | result |
+|---|---|
+| key back to the bucket (the lookup ignores the inode) | killed: case 1, 8 of 8 waits |
+| share not raised on a find | killed: the program aborts (rc -6) after an `append-wait-timeout ... holder_op=holder` line in case 1 |
+| share kept on the refused / BUSY exit | killed: `append_lock_entries() == 0` after case 1 |
+| share kept on release | killed: `append_lock_entries() == 0` after case 1 |
+
+4 of 4 killed on nuc, plain and under asan (`EFS_TEST_SANITIZE=1`).
+
+## Results
+**Tree.** `claude/client-flush-p3` at `04b417b20` (piece 3 `e6575f278` merged with devel `29ee9ea0d`), built on nuc. `src/` is the same at the final head: later commits change tests, evidence scripts, `budgets.tsv` and documents only (and merge devel `548a6eaaa`, documents only).
+
+**Acceptance: PASS.** `fsync_slot_pair.py 20 --sets=3`, same workload and environment as the measurement above. `fsync(B)` median in ms over 20 rounds:
+
+| run | set | same slot (min–max) | other slot (min–max) | gap | B alone (same / other file) |
+|---|---|---|---|---|---|
+| r27, quiet | 0 | 110.7 (86–222) | 101.3 (57–162) | +9.4 | 52.8 / 41.1 |
+| | 1 | 101.4 (81–135) | 108.1 (68–144) | -6.8 | 48.9 / 43.6 |
+| | 2 | 96.5 (81–127) | 109.9 (80–138) | -13.4 | 50.9 / 54.7 |
+| | all 60 | **101.7** (81–222) | **108.1** (57–162) | **-6.5** | 51.2 / 46.8 |
+| r23, **disturbed** (load 10.4 at start, after the budget run) | all 60 | 119.9 (72–456) | 133.7 (70–365) | -13.8 | 58.8 / 55.6 |
+
+- r27: before it, `uptime` load 0.92 (1 min), 5.13 (5 min, the runs before it); `pgrep -u $USER -af 'make|efsd|efs-fuse|python3'` empty. A's fsync median 206 ms.
+- r23's per-set gaps (-1.3, -0.6, -43.3 ms) are noise of a loaded host; r27 reads them: the gap scatters around zero in both directions.
+- Before the fix (r14): 177.3 against 101.0, gap +76.3.
+
+**Units on nuc** (`r21-p3m`): `make all`, `efsd`, `test-bins` rc 0.
+- `make -i test`: 5 failures, all also failing on a devel `29ee9ea0d` tree on nuc (server and meta harness texts, none in the client): `test_k161_retained_create_parent`, `test_append_cohort`, `test_forward_once`, `test_append_prepare_batch`, `test_publication_persistence`.
+- `test_append_*`, `test_k171_*`, `test_pressure_*`, `test_write_budget`, `test_k170_open_flush`, `test_k170_drain_scratch`, `test_k191_one_file`, `test_inode_lock_stripes`, `test_sanitizer_run`, `test_put_window_chunk`: all rc 0 except the devel failures above, `test_append_extent` (fails on devel too) and `test_k171_cap_removed` (run without its required argument).
+- `gen_settings --check` rc 0; `test_make_test_recipe` rc 0 on the Mac after the budget row.
+- tsan (`append_lock_per_inode k170_drain_scratch k170_open_flush k171_append_handoff k171_append_identity k191_one_file k171_reclaim_count k171_report_wait`): all PASS, EXPECTED 111 checked. asan (the same plus `inode_lock_stripes append_cohort`): all PASS but `append_cohort`, which fails on devel (it does not compile: a server symbol).
+- `scripts/evidence/k171/pool_mutants.py`: its full run stops on devel already ('PUT: a BUSY third member never ends it': the pattern is found twice in devel's `write.c`; 'append: a running publication is not waited for' matches nothing on devel). Its 35 mutants on `append.c` and `efs_fuse/write.c` (all but the stale one) run alone on the Mac: 35 of 35 killed, after one text followed `append_lock`'s new form (`190a53fa1`).
+- `scripts/evidence/k129/mutants.py` rebuilds a mounted tree per mutant; only its changed text (`holder-query-under-lock`) was applied alone on the Mac: `test_append_reserve_budget` fails with an assertion (killed), and passes restored.
+
+**Mounted** (`r24-mounted`, the 13 K190/K171 tests of piece 2): 13 of 13 rc 0 (2–34 s each).
+
+**Raw logs:** `nuc:$HOME/efs-artifacts/clientflush-20261204-r19-p3` (136 files: the run scripts, `r20-budget`, `r21-p3m`, `r22-shape1`, `r23-measure`, `r24-mounted`, `r26-pwi`, `r27-measure-quiet`), SHA256SUMS `0ca593ae5768a2c0831fcba816a9d62460020b03996eb13a32610c15e25ac4a7`.
 
 **Reproduce:**
 ```
 python3 tests/test_append_lock_per_inode.py
-EFS_TEST_TSAN=1 python3 scripts/evidence/clientflush/append_lock_designs.py
+EFS_TEST_TSAN=1 python3 tests/test_append_lock_per_inode.py
+python3 scripts/evidence/clientflush/append_lock_mutants.py
+TMPDIR=<run dir> python3 scripts/evidence/clientflush/fsync_slot_pair.py 20 --sets=3
 ```
 
+## Earlier: red test and design check (before the fix)
+`scripts/evidence/clientflush/append_lock_designs.py` (removed with the fix) handed the red test temporary module copies:
+
+| module | result |
+|---|---|
+| devel | FAIL, 8/8 |
+| per-inode table sketch | PASS, 0/8 and 8/8 |
+| `APPEND_MU_N 4096` | FAIL, 8/8 (a larger table is not a fix) |
+| no exclusion | FAIL (the qlock's ownership `require`) |
+
+Plain, `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1` on nuc: 4 of 4 as expected each time. Archive: `nuc:$HOME/efs-artifacts/clientflush-20261204-r15/out.log` (SHA256SUMS `579e3d6414de127e044eb50e1167a0a9130dc285da2b39b0a0e94fa851b1ee58`). The script is read with `git show 02d70cad0:scripts/evidence/clientflush/append_lock_designs.py`.
+
 ## Limits
-- **A fix's release could need another stub.** If the release path gains a taker share in `bufpool.c`'s `efs_buf_pressure_unlock`, the test's stub of it must follow.
-- **`tests/test_append_lock_attribution.py` case `collision` asserts the devel behaviour:** BUSY for another inode in the slot. That case must change with the fix.
-- **The gain applies only to colliding pairs.** About 76 ms per colliding `fsync()` at 8 MiB per A; it grows with the time A holds the lock.
-- **No direct `append-wait` proof.** A's hold stayed under 1 s in every run.
+- **The gain applies only to colliding pairs.** Before, about 76 ms per colliding `fsync()` at 8 MiB per A; it grows with the time A holds the lock.
+- **The watch address is shown by reading only** (above).
+- **An entry is allocated per take of a fresh inode.** One `malloc` and `free` per uncontended take; the bucket mutex is held only for the list walk.
+- **Not changed:** `g_wb_ino_mu` and `g_open_edge_mu` keep their 64 slots (not on the fsync path). `docs/how-it-works/write-path-map.md` items 13 and 14 still say "append stripe".
