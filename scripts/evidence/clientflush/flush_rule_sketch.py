@@ -9,7 +9,7 @@ Round 1 is devel's body unchanged (pass, put_win_wait over every window of the i
 set whose PUT failed since the call began (put_win_failed at each failure exit; here dcache_flush_keep) is sent
 again or waited for in the window of the flusher that took it; it leaves the set once a snapshot taken after the call
 began is stored (object_seq > seq0). Bound before each further round: efs_wait_over, and without a scope 8 s after
-round 1. NOMEM fails closed. Required: every case of the default set passes (q and u are series cases).
+round 1. NOMEM fails closed. Required: every case of the default set passes (p, q and u are series cases).
 
 --rule first: the first note's rule (need per entry chunk, done when object_seq >= need), kept as it was reviewed, to
 show it fails the cases the review named (e: D1, h: D2, i: D4).
@@ -593,7 +593,7 @@ def run(mutant, args):
 
 args = [a for a in sys.argv[1:] if a not in ('--mutants', '--rule', 'first', 'step1', '--rule=first', '--rule=step1')]
 if RULE == 'step1' and not args:
-    args = list('abcdefghijkmnoprstvwxy')  # q and u are series cases (intermittent on devel)
+    args = list('abcdefghijkmnorstvwxy')  # p, q and u are series cases (intermittent on devel)
 print('rule: %s' % RULE)
 r = run(None, args)
 sys.stdout.write(r.stdout)

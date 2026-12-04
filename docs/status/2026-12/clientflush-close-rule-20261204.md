@@ -24,18 +24,18 @@ No fix is built. No change under `src/`.
 - **The bar** (condition 1 as first written): apart from the false 0, no result that devel does not already give.
   - With no failure of a set chunk, the call is devel's call.
   - With one, the call returns 0 once the chunk is stored, the error of its own send, or BUSY at the bound (section 2).
-  - Case q, run as a series: BUSY with 4/4 carried in 4/20 runs on devel and 4/20 under step 1 (Mac). That is K171 in shape 3, through today's wait.
+  - Case q, run as a series: BUSY with 4/4 carried on both trees in some runs (nuc r39 plain: devel 15/20, step 1 11/20; Mac: 16/20 and 16/20; 0 under the sanitizers). That is K171 in shape 3, through today's wait, which both run.
 - **The bound** is stated as it is in section 2:
   - in a scope, `efs_wait_over`, which can start at an inherited stall (case s);
   - without one, the thread deadline, and no further round starts 8 s after the first round ended.
 - **K171's rule: open** (section 10). The set-only first wait is candidate C there.
 - **Measured** (harness over the real flush code; Mac clang and nuc gcc 14.3.1; plain, tsan and asan, `tsan_warnings=0`):
-  - **The default set** (22 cases; q and u are series cases):
-    - devel returns a false 0 in a, b, c, g, j, n, o, s and x, 10/10 runs;
-    - step 1 passes 220/220.
-  - **Series** (20 runs):
-    - q gives the same results on both trees;
-    - u: devel false 0 in 6/20; step 1 passes 20/20.
+  - **The default set** (21 cases; p, q and u are series cases):
+    - devel returns a false 0 in a, b, c, g, j, n, o, s and x on every run (nuc r39: 20/20 in each build);
+    - step 1 passes 420/420 in each build.
+  - **Series** (20 runs per build):
+    - p and q give results devel gives, on both trees;
+    - u: devel false 0 in 2/20 plain, 20/20 tsan and 19/20 asan; step 1 honest in 60/60.
   - **Mutants:** 13/13 killed, the two spin mutants included.
   - **The node-move case** (section 15): red on devel, control green.
 - **Read** (devel `3121d413d`, `src/client/write.c` unless named):
@@ -54,7 +54,7 @@ No fix is built. No change under `src/`.
 **Source.**
 - Branch `claude/client-flush-p4`. Its `src/` and `include/` equal devel.
 - Commits:
-  - this commit: the sketch (round 1 back to devel's body), the series split, the spin cases and the page;
+  - `a87d39595` and this commit: the sketch (round 1 back to devel's body), the series split (p, q, u), the spin cases, a harness race fixed, and the page;
   - `d1013b6ee`: t reworked, node-move stubs;
   - `9acd3977b`: cases p–y;
   - `a7d43d4c2`: the node-move case;
@@ -70,9 +70,9 @@ No fix is built. No change under `src/`.
   | `python3 tests/test_slot_flush_node_move.py` | devel: AssertionError, node move |
 
 - **Series:**
-  - `for i in $(seq 20); do python3 tests/test_flush_foreign_put_fail.py q u; done`, and the same with the sketch;
+  - `for i in $(seq 20); do python3 tests/test_flush_foreign_put_fail.py p q u; done`, and the same with the sketch;
   - count `rc=` per case.
-- nuc runs r37 and r38 (section 2, end).
+- nuc runs r37 and r39 (section 2, end); the method is `$HOME/efs-clientflush/r39.sh` there (r38's script with 20 runs and p in the series).
 
 ## 1. The harness: stubs and cases
 
@@ -96,7 +96,7 @@ Stubs (each names its devel lines in the test source):
 - **"Carried":** read at the call's return. The chunk is marked and its recorded image holds the entry's bytes, or a commit holds them.
 
 Kinds:
-- **red:** fails on devel every run, the K249 cases;
+- **red:** fails on devel every run, the K249 cases; the default set is the reds and safety cases;
 - **safety:** passes on both, and guards a result devel gives;
 - **series:** intermittent on devel, run by name and counted, out of the default set.
 
@@ -116,12 +116,12 @@ Kinds:
 | m | shape 3: a streaming writer with 1 ms gaps, deadline 3 s | safety | pass | pass |
 | n | lock-step taker: takes X before each take of the flush and fails it before each wait looks, 1.5 s; deadline 300 ms; within 1 s | red | false 0 | BUSY in time |
 | o | as n, in a scope, B built as 200 ms; within 0.7 s | red | false 0 | BUSY in time |
-| p | shape 3 writer, plus a later chunk Z (clean and landed at entry) failing fast in the writer's gaps from the flush's first take; deadline 3 s | safety | pass | pass, 0 |
-| q | as p, in a scope. Criterion: 4/4 carried with 0 or BUSY (results devel gives) | series | BUSY with 4/4 carried 4/20 (Mac), 0 otherwise | the same, 4/20 (Mac) |
+| p | shape 3 writer, plus a later chunk Z (clean and landed at entry) failing fast in the writer's gaps from the flush's first take; deadline 3 s. Criterion as q | series | 0, 4/4 (nuc r39 60/60) | 0, 4/4 (60/60); BUSY with 4/4 once in r38 (round 1's wait, devel's code) |
+| q | as p, in a scope. Criterion: 4/4 carried with 0 or BUSY (results devel gives) | series | BUSY with 4/4 carried in 15/20 plain (nuc r39), 16/20 (Mac); 0 under sanitizers | 11/20 plain (nuc), 16/20 (Mac); 0 under sanitizers |
 | r | NOMEM at the record's first allocation | step 1 only | n/a | `EFS_ERR_NOMEM` |
 | s | in a scope, the operation stalled 250 ms (> B) before the call (progress.c 507–510), X fails at the first wait | red | false 0 | BUSY at once, no retry |
 | t | a second flush starts inside the first's round (captures X in a foreign window), then X fails; each is sampled at its own return | safety | pass, 20/20 | pass, 20/20 |
-| u | a free-running taker of X whose upload fails 20 µs after each take; deadline 300 ms | series | false 0 in 6/20 (Mac), 6/20 (nuc r36) | BUSY at the deadline, honest, 20/20 |
+| u | a free-running taker of X whose upload fails 20 µs after each take; deadline 300 ms | series | false 0 in 2/20 plain, 20/20 tsan, 19/20 asan (nuc r39) | honest 60/60: BUSY, or 0 with 4/4 |
 | v | X taken while the flush captures (between its first window list and its walk), fails at the first wait | safety | pass | pass |
 | w | chunk 0, stored by the first round, written and failed again, then lock-step taken as n; deadline 300 ms | safety | pass | pass, 0 |
 | x | X fails at the first wait (K249's order a); after round 1 it is taken again, its landing recorded but not marked | red | false 0 | pass |
@@ -130,8 +130,8 @@ Kinds:
 **x on devel** is red through the failure at the first wait (order a), not through the record-to-mark gap: devel's call has returned before the second take. D2 is not a devel defect. Case x pins step 1's own wait for a chunk found stored after round 1 (`put_win_wait_ci_open`; its mutant is killed only by x).
 
 **Criteria.**
-- In d, f, h, i, k, m, p, w and y nothing written before the call is lost, so the call must return 0 with 4 of 4 carried.
-- In q: 4 of 4 carried, and 0 or BUSY.
+- In d, f, h, i, k, m, w and y nothing written before the call is lost, so the call must return 0 with 4 of 4 carried.
+- In p and q: 4 of 4 carried, and 0 or BUSY (round 1 is devel's wait, which a later chunk's windows can hold to the bound).
 - In r it must return `EFS_ERR_NOMEM`.
 - In the others it must return an error or carry 4 of 4.
 - n, o and u must also return within their bounds.
@@ -199,14 +199,14 @@ Kinds:
 
 **What an application sees** (A1; condition 1 as first written).
 - **No failure of a set chunk during the call.** The call is round 1, devel's body: the same waits, the same passes, the same result. The capture and `put_win_failed` add a lock of `put_win_mu` per window and per dirty chunk at entry, and one per failure exit.
-  - That includes devel's BUSY beside a writer: shapes 1 and 2 (`close()` returns `EIO`, K171), and q's BUSY in shape 3 when a later chunk keeps a window open (4/20 on devel, 4/20 under step 1, Mac).
+  - That includes devel's BUSY beside a writer: shapes 1 and 2 (`close()` returns `EIO`, K171), and p's and q's BUSY in shape 3 when a later chunk keeps a window open (q nuc r39: devel 15/20, step 1 11/20, plain).
 - **A failure of a set chunk:**
   - the call returns 0 once the chunk is stored (by this flush or another, a snapshot after the call began);
   - or this flush's own send's error;
   - or BUSY at the bound.
 
   Where devel returned 0 here, that 0 was false (the K249 cases), except in one order: the chunk stored unseen by a window with no watch (D5), as today's wait already can.
-- **A failure of a chunk first written after the call began** starts nothing (p, q, y). Of a chunk stored since the call began: one look at its landing (w).
+- **A failure of a chunk first written after the call began** starts no round (p, q, y); round 1's wait still sees its windows, as devel's does. Of a chunk stored since the call began: one look at its landing (w).
 - **The node-move arm** (section 15):
   - step 1's count at the slot exit (`put_win_failed` before 9398) covers this arm too, so N goes on the flush's list;
   - the next round then finds N clean and out of any window, and the call returns 0, as on devel;
@@ -234,9 +234,15 @@ Kinds:
   - `dcache_flush_ci` steals one chunk: `dcache_steal_dirty` takes that chunk's shard mutex. `dcache_dirty_cis_of`, which takes every shard's mutex (9547–9573), is not called.
   - The harness fails any case in which the flush lists more than twice.
   - Mutant "a further round runs the listing over all shards": killed by c, n, o.
-- **The rate, case u** (a free-running taker failing 20 µs after each take; about 14,200 failures in 300 ms):
-  - step 1 runs 0 further rounds in 16 of 20 runs, 1 in 3, and 4 in 1 (Mac);
-  - the call ends BUSY at the deadline inside round 1's wait, which is devel's `put_win_wait`: devel gives the same BUSY when its wait holds (and a false 0 in 6/20 when it does not).
+- **The rate, case u** (a free-running taker failing 20 µs after each take; 10,000–14,400 foreign failures in 300 ms):
+  - further rounds per run, nuc r39, 60 runs over three builds:
+    - 0 in 18 runs, 1–3 in 14;
+    - 5–43 in 13;
+    - 131–383 in 15;
+    - median 3.
+  - Mac, 20 runs: 0–2.
+  - Each further round is one popped failure of X, a set chunk. With 10,000 or more failures available, rounds run at most at about 1 per 26 failures (383 of 10,000 or more), so each round waits on one.
+  - The call ends at the 300 ms deadline, mostly in round 1's wait, which is devel's `put_win_wait`. The result is BUSY with X unsent, or 0 with X stored, both honest. Devel returns a false 0 in some runs.
 - **n and o** are lock-step by construction: the harness takes X inside each of the flush's takes and fails it before each wait looks, so every round pops a failure. 200,000–300,000 rounds in 300 ms there count those failures, not a spin.
 - No sleep and no pacing beyond this.
 
@@ -254,19 +260,38 @@ Kinds:
 | stored since the call began: no wait for its open window | x |
 | spin (i): a further round that does not send does not block on the window's close | c, n, o |
 | spin (ii): a further round runs the listing over all shards | c, n, o |
-| no bound check before a further round | n, o, p |
+| no bound check before a further round | n, o |
 | NOMEM ignored | r |
 | slot-exit stub: failure counted after the re-dirty, outside the close | j |
 
-**Mac, this commit** (plain; tsan 3 runs and the q/u series once, `tsan_warnings=0`):
-- **The default set, 10 runs:**
-  - devel: a, b, c, g, j, n, o, s and x false 0, 10/10;
-  - step 1: 220/220 pass.
-- **q, 20 runs:** devel 16 × 0 and 4 × BUSY, all with 4/4 carried; step 1 the same, 16 and 4.
-- **u, 20 runs:** devel false 0 in 6/20; step 1 BUSY honest, 20/20.
-- **`--rule first`:** h false 0, i false error.
+**Mac, this commit** (plain 10 runs of the default set; the p/q/u series 20 runs plain and 20 under tsan, `tsan_warnings=0`):
+- devel: a, b, c, g, j, n, o, s and x false 0, 10/10; step 1 210/210 pass.
+- p: 0 with 4/4 on both. q: BUSY with 4/4 in 16/20 on both (0 under tsan). u: devel false 0 5/20 plain, 19/20 tsan; step 1 honest 40/40.
+- `--rule first`: h false 0, i false error.
 
-R38_PLACEHOLDER
+**A harness race, fixed in this commit.** The take stub read the flush thread's hook pointers (`on_first_take`, `on_steal`, `on_steal_x`, and `on_put` in the upload stub) before testing the thread. The background streamer of p and q takes through the same stub. tsan reported it in 3/20 q/u runs on each tree in nuc r38. The thread is now tested first. r39: 0 warnings in every run.
+
+**nuc r39** (gcc 14.3.1, Python 3.12; load 1.35 before, 2.33 after; inputs md5 in `inputs.md5`, the harness and sketch of this commit):
+- **The default set, 20 runs per build** (plain, tsan, asan):
+  - devel: a, b, c, g, j, n, o, s and x false 0 in 20/20 in each build;
+  - step 1: 420/420 in each build.
+- **The p/q/u series, 20 runs per build:**
+
+  | case | build | devel | step 1 |
+  |---|---|---|---|
+  | p | all | 0, 4/4, 20/20 | 0, 4/4, 20/20 |
+  | q | plain | 15 BUSY + 5 × 0, all 4/4 | 11 BUSY + 9 × 0, all 4/4 |
+  | q | tsan, asan | 0, 4/4, 20/20 | 0, 4/4, 20/20 |
+  | u | plain | **false 0 2/20**, BUSY 18 | BUSY 20, honest |
+  | u | tsan | **false 0 20/20** | BUSY 19, 0 with 4/4 1 |
+  | u | asan | **false 0 19/20** | BUSY 13, 0 with 4/4 7 |
+
+- Mutants 13/13; `--rule first`: h and i fail.
+- Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r39-step1v4b` (17 files), SHA256SUMS sha256 `39ec71db23d2e6257dcea7f3fd0d5415ed993e0f894dca8617717ef61ab28ad2`.
+- **r38** (`…-r38-step1v4`, SHA256SUMS `d9cc98bf4a7ef158be912c5025eeeaa9da4f8df2d6494351e294cccc8ea76318`) ran `a87d39595`, before the race fix and with p in the default set. Results:
+  - step 1 failed p once (BUSY with 4/4, from round 1's devel wait), which moved p to the series;
+  - tsan reported the race above;
+  - otherwise as r39.
 
 **nuc r37** (gcc 14.3.1, load 1.00 before, 1.57 after; inputs at `d1013b6ee`, md5 in `inputs.md5`):
 - the reworked t, 20 runs each on devel and on the sketch before the checkpoint ruling: 20/20 pass in plain, tsan and asan;
@@ -277,7 +302,7 @@ R38_PLACEHOLDER
 - devel q BUSY with 4/4 carried in 14/20;
 - that design passed q 20/20.
 
-Its devel counts for a, b, c, g, j, n, o, s and x match r38.
+Its devel counts for a, b, c, g, j, n, o, s and x match r39.
 - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r36-step1v3`, SHA256SUMS sha256 `67a9d019565774651e576df6bbab7af82e648f12497786c0e2a707982eb97984`.
 
 ## 3. Condition 2: every failure site, its order of close and re-mark, and where the count rises
@@ -457,7 +482,7 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
 - *What it fixes:* K171 in shape 3 when a later chunk keeps a window open. Case q:
   - devel: BUSY with 4/4 carried in 4/20 (Mac) and 14/20 (nuc r36);
   - under C: 0 with 4/4 carried in 20/20 (Mac) and 20/20 (nuc r36).
-  - Today's step 1, with devel's wait: 4/20 (Mac), the same as devel.
+  - Today's step 1, with devel's wait: BUSY with 4/4 in 11/20 (nuc r39 plain; devel 15/20 there) and 16/20 (Mac, devel 16/20): results devel gives.
 - *What it does not fix:* shapes 1 and 2. The rewritten chunk is in the set, so its rewriter's windows still hold the wait.
 - *Section 7, item by item:*
   1. Another flusher's upload in flight at entry: the chunk is in the set (in a window at the capture), so it is waited on. Kept.
