@@ -11923,6 +11923,9 @@ static struct {
     uint64_t full_kicks;
     /* Whole chunks claimed and not stored (K171). Under `mu`. */
     uint64_t owed;
+    /* Dirty bytes all sweepers claimed and their batches have not finished
+     * (atomic): each sweeper's cap check counts the others' claims too. */
+    uint64_t planned;
     /* Workers inside cond_wait. A kick takes `mu` only when this is
      * non-zero (Oct 1 2026, fstor007 20 GiB dd: `dcache_kick_complete`
      * ran 8× per 1 MiB write and every finished sweep broadcast to the
@@ -12034,7 +12037,7 @@ static void *dcache_reclaim_main(void *arg)
         {
             struct chunk_put_job jobs[EFS_WRITE_PIPELINE];
             int whole_of[EFS_WRITE_PIPELINE];
-            uint64_t planned = 0; /* dirty bytes claimed, not yet stolen */
+            uint64_t planned = 0; /* this sweep's share of g_reclaim.planned */
             uint32_t n = 0, i;
             int rc = EFS_OK, take_rc = EFS_OK;
 
@@ -12049,7 +12052,9 @@ static void *dcache_reclaim_main(void *arg)
                 int sh;
                 uint64_t kicked;
 
-                dirty = dirty > planned ? dirty - planned : 0;
+                uint64_t others = __atomic_load_n(&g_reclaim.planned,
+                                                  __ATOMIC_RELAXED);
+                dirty = dirty > others ? dirty - others : 0;
                 if (comp == 0 && dirty <= low)
                     break;
                 kicked = __atomic_load_n(&g_reclaim.full_kicks,
@@ -12103,6 +12108,7 @@ static void *dcache_reclaim_main(void *arg)
                     break;
                 }
                 planned += plen;
+                __atomic_add_fetch(&g_reclaim.planned, plen, __ATOMIC_RELAXED);
                 memset(&jobs[n], 0, sizeof(jobs[n]));
                 jobs[n].ino = pino;
                 jobs[n].ci = pci;
@@ -12113,6 +12119,7 @@ static void *dcache_reclaim_main(void *arg)
                 n++;
             }
             put_pool_run(jobs, n);
+            __atomic_sub_fetch(&g_reclaim.planned, planned, __ATOMIC_RELAXED);
             for (i = 0; i < n; i++) {
                 int st = jobs[i].take_rc, jrc;
 
