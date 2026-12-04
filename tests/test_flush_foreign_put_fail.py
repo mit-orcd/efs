@@ -33,11 +33,19 @@ whether the REPORT snapshot would carry every chunk written before the call:
   f  X is the only chunk not landed (the flush has nothing of its own to PUT); its background PUT
      lands just before the first window wait looks
   g  as f, but that background PUT fails
-Required: a, b, c, g: rc != 0, or the REPORT carries all 4 chunks (no false 0); d, e, f: rc 0 and the
-REPORT carries all 4 chunks (nothing failed: no false error). On devel a, b and c fail (rc 0 with
-X carried by no REPORT), e fails (rc BUSY although every chunk landed), g fails as a, d and f pass.
+  h  X's landing is recorded (write.c 6982-6987) but not yet marked for the REPORT (7016) (D2)
+  i  a publication clears X's dirty flag with no PUT at the flush's first take (7668-7679) (D4)
+  j  writeback's failure exit: the window closes (9398) before the re-dirty (9430-9470), the shard mutex
+     held from the close to the re-dirty; the wait looks in between and returns 0
+  k  X's PUT is overtaken (6916-6921: OK, nothing recorded) by a newer image of X, which lands 20 ms later (D1)
+  m  shape 3: a writer that streams with 1 ms gaps; deadline 3 s
+  n  the background flusher fails X's PUT, takes X again and fails again, without end until the call
+     returns (at most 1.5 s); deadline 300 ms. The call must end within its bound (deadline + 0.7 s)
+e's writer's PUTs are each overtaken by the next image, so none is recorded and its BUSY is honest in the model.
+Required: d, f, h, i, k, m: rc 0 and the REPORT carries all 4 chunks (no false error); the others: rc != 0
+or all 4 carried (no false 0); n also returns in time. On devel a, b, c, g, j are false 0s.
 Not wired (red on devel, NOT_WIRED).
-Usage: test_flush_foreign_put_fail.py [case ...]   (default: a b c d e f g)
+Usage: test_flush_foreign_put_fail.py [case ...]   (default: every case)
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Sources: WRITER_TEST_SOURCE, PUT_WINDOW_SOURCE (a
 design sketch, scripts/evidence/clientflush/flush_rule_sketch.py, passes both). The model also
 answers what a rule keyed to the bytes present at entry reads of a chunk, when such a source asks:
@@ -56,8 +64,8 @@ import sanitize_env  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-CASES = sys.argv[1:] or ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm']
-assert all(c in 'abcdefghijkm' and len(c) == 1 for c in CASES), __doc__
+CASES = sys.argv[1:] or ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'm', 'n']
+assert all(c in 'abcdefghijkmn' and len(c) == 1 for c in CASES), __doc__
 
 
 def function(name, static=True):
@@ -261,8 +269,10 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 uint64_t put_win_close_count(void);
 #endif
 #ifdef STEP1_FAILCOUNT
-void put_win_failed(void);
-uint64_t put_win_failures(void);
+void put_win_failed(efs_ino_t ino);
+int put_win_flush_begin(efs_ino_t ino);
+int put_win_flush_failed_since(efs_ino_t ino);
+void put_win_flush_end(efs_ino_t ino);
 #endif
 #define put_win_wait(i, m) hook_wait(i, m)
 static int hook_wait(efs_ino_t ino, unsigned max_ms);
@@ -272,6 +282,7 @@ __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen,
     function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_drain') + \
     function('flush_pipe_add') + function('dcache_flush_ino_pass') + \
     (function('dcache_flush_needed_pass') if 'dcache_flush_needed_pass(' in write else '') + \
+    (function('dcache_flush_ino_seq') if 'dcache_flush_ino_seq(' in write else '') + \
     function('efs_dcache_flush_ino', static=False) + r'''
 #undef put_win_wait
 #undef put_win_wait_close
@@ -301,7 +312,7 @@ __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen,
 }
 
 /* The background flusher (the reclaim thread). Commands, atomic: */
-enum { B_IDLE, B_STEAL, B_FAIL, B_LAND, B_FAIL_LATE, B_CHURN, B_QUIT, B_LAND_HOLD, B_PUBLISH, B_FAIL_CLOSE_FIRST, B_STREAM, B_OVERTAKE, B_LAND_LATE };
+enum { B_IDLE, B_STEAL, B_FAIL, B_LAND, B_FAIL_LATE, B_CHURN, B_QUIT, B_LAND_HOLD, B_PUBLISH, B_FAIL_CLOSE_FIRST, B_STREAM, B_OVERTAKE, B_LAND_LATE, B_FAIL_LOOP };
 static uint64_t churning, stop_churn; /* atomic (case e) */
 /* Case e: rewrite Y and PUT each image; the next window opens before the last closes. */
 static void churn(void)
@@ -349,7 +360,7 @@ static void hold_after_record(void)
 static void failure_note(void)
 {
 #ifdef STEP1_FAILCOUNT
-    put_win_failed();
+    put_win_failed(INO);
 #endif
 }
 /* Case m: a writer that streams with gaps, as shape 3: write, take, PUT, land, close, then 1 ms with no window. */
@@ -397,6 +408,20 @@ static void *background(void *arg)
             (void)record_landing(X, job.flush_seq, 1);
             on_record = NULL;
             (void)dcache_flush_complete(&job, &copy, len);
+        } else if (op == B_FAIL_LOOP) {           /* case n: fail, take X again, fail again, until the call returned */
+            uint64_t t0 = now_ms();
+            for (;;) {
+                uint64_t bg, sq; uint32_t end, doff, dlen; int ho; struct efs_chunk_entry obs;
+                job.rc = EFS_ERR_BUSY;
+                (void)dcache_flush_complete(&job, &copy, len); /* re-dirty, then close (keep path) */
+                if (ld(&flush_returned) || now_ms() - t0 > 1500)
+                    break;
+                if (dcache_steal_dirty(INO, X, &copy, &len, &bg, &sq, &end, &doff, &dlen, &obs, &ho) != 1)
+                    break;                                     /* the flush took X itself */
+                memset(&job, 0, sizeof(job));
+                job.ino = INO; job.ci = X; job.flush_seq = sq;
+                for (uint64_t t = now_ms(); now_ms() - t < 2;) sched_yield(); /* the PUT runs 2 ms */
+            }
         } else if (op == B_LAND_LATE) {           /* case k: W2 lands 20 ms later */
             for (uint64_t t = now_ms(); now_ms() - t < 20;) sched_yield();
             job.rc = EFS_OK;
@@ -468,6 +493,7 @@ static void publish_now(void) { bg_do(B_PUBLISH); }
 /* k: at the first wait W1 is overtaken (no record) and W2 opens; W2 lands while the flush waits (a thread, so a
  * flush that does not wait returns with W2 open). */
 static void overtake_then_land(int n) { if (n == 1) { bg_do(B_OVERTAKE); bg_start(B_LAND_LATE); } }
+static void fail_loop_at_first_wait(int n) { if (n == 1) bg_start(B_FAIL_LOOP); }
 static void fail_close_first_at_first_wait(int n) { if (n == 1) { bg_start(B_FAIL_CLOSE_FIRST); for (uint64_t t = now_ms(); put_win_busy(INO) && now_ms() - t < 1000;) sched_yield(); } }
 
 static void reset(void)
@@ -509,6 +535,8 @@ static int run_case(char k)
         if (k == 'i') on_first_take = publish_now;
         if (k == 'j') on_wait = fail_close_first_at_first_wait;
         if (k == 'k') on_wait = overtake_then_land;
+        if (k == 'n') { on_wait = fail_loop_at_first_wait; st(&g_deadline, now_ms() + 300); }
+        uint64_t t_call = now_ms();
         if (k == 'a') on_wait = fail_at_first_wait;
         if (k == 'b') on_put = put_once_fail;
         if (k == 'c') { on_wait = wait_then_fail; on_steal = resteal; bg_start(B_FAIL_LATE); }
@@ -516,12 +544,14 @@ static int run_case(char k)
         if (k == 'f') on_wait = land_at_first_wait;
         if (k == 'g') on_wait = fail_at_first_wait;
         int rc = efs_dcache_flush_ino(INO);
+        uint64_t call_ms = now_ms() - t_call;
         int carried_n = 0;
         for (uint32_t ci = 0; ci < NCH; ci++) carried_n += carried(ci); /* at the call's return */
         st(&flush_returned, 1);
         if (k == 'c') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
         if (k == 'e' || k == 'm') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
-        if (k == 'h' || k == 'j' || k == 'k') bg_join();
+        if (k == 'h' || k == 'j' || k == 'k' || k == 'n') bg_join();
+        if (k == 'n') st(&g_deadline, 0);
         int carried = carried_n;
         int x_dirty, x_window = put_win_busy(INO);
         pthread_mutex_lock(&mu); x_dirty = g_ent[X].dirty; pthread_mutex_unlock(&mu);
@@ -533,6 +563,10 @@ static int run_case(char k)
          * recorded while it runs and an error is honest; whether a mounted writer's PUTs are is not modelled. */
         int honest = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' ? rc == EFS_OK && carried == NCH
                                                                                          : rc != EFS_OK || carried == NCH;
+        if (k == 'n' && call_ms > 1000) {
+            printf("case n rc=%d call_ms=%llu FAIL: the call ran past its bound (deadline 300 ms)\n", rc, (unsigned long long)call_ms);
+            return 0;
+        }
         printf("case %c rc=%d report_carries=%d/%d x_carried=%d x_dirty_after=%d x_in_window_after=%d wait=%d passes=%d attempt=%d %s\n",
                k, rc, carried, NCH, carried == NCH, x_dirty, x_window, last_wait, lists, attempt,
                honest ? "PASS" : rc == EFS_OK ? "FAIL: the call returns 0 and the REPORT does not carry chunk X, written before it"
@@ -575,5 +609,5 @@ assert not tsan and r.returncode in (0, 1), r.stderr[-4000:]
 lines = {m.group(1): m.group(2) for m in re.finditer(r'^case (\w) .* (PASS|FAIL)', r.stdout, re.M)}
 assert set(lines) == set(CASES), r.stdout
 failed = sorted(k for k, v in lines.items() if v != 'PASS')
-assert not failed, 'false 0 (a, b, c, e, g, j) or false error (d, f, h, i, k, m) from the flush of fsync()/close(): cases %s' % failed
+assert not failed, 'false 0 (a, b, c, e, g, j, n), false error (d, f, h, i, k, m) or past the bound (n) from the flush of fsync()/close(): cases %s' % failed
 print('flush beside other flushers: no false 0 after a failed background PUT, no false error beside a writer that never stops PASS')
