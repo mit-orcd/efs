@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 276 merge](ledger/20261204-018-wave-276.md): **merged into devel Dec 4 (documents only, no gate)**
 - [Wave 275 merge](ledger/20261204-017-wave-275.md): **merged into devel Dec 4 (gate `8a66cd1d9`)**
 - [Wave 274 merge](ledger/20261204-016-wave-274.md): **merged into devel Dec 4 (documents only, no gate)**
 - [Wave 273 merge](ledger/20261204-015-wave-273.md): **merged into devel Dec 4 (tests and documents, no source change; checked on node9900 instead of a full gate)**
