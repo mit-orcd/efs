@@ -38,12 +38,12 @@ try:
  elif op=='chmod':os.chmod(p,int(args[0],8))
  elif op=='chown':os.chown(p,int(args[0]),int(args[1]))
  elif op=='utime':os.utime(p,ns=(int(args[0]),int(args[1])))
- elif op=='utimensat':
+ elif op in ('utimensat', 'utimensat_null'):
   # Linux 64-bit time_t ABI, including UTIME_NOW and UTIME_OMIT.
   assert ctypes.sizeof(ctypes.c_long)==8
   class Timespec(ctypes.Structure):
    _fields_=[('sec',ctypes.c_long),('nsec',ctypes.c_long)]
-  ts=(Timespec*2)(Timespec(0,int(args[0])),Timespec(0,int(args[1])))
+  ts=None if op=='utimensat_null' else (Timespec*2)(Timespec(0,int(args[0])),Timespec(0,int(args[1])))
   call=ctypes.CDLL(None,use_errno=True).utimensat
   call.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.POINTER(Timespec),ctypes.c_int]
   if call(-100,os.fsencode(p),ts,0):

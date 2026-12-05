@@ -43,6 +43,7 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define FUSE_SET_ATTR_ATIME_NOW 64
 #define FUSE_SET_ATTR_MTIME_NOW 128
 static int r_chmod, r_chown, r_trunc, r_utimens;
+static unsigned trunc_calls, timestamp_calls;
 #define EFS_OK 0
 #define EFS_ERR_NOT_FOUND (-2)
 typedef uint64_t efs_ino_t;
@@ -57,13 +58,14 @@ static int check_access(const struct efs_inode *r, uid_t u, gid_t g, int mask) /
 { (void)g; if (u == r->uid) return 0; return (mask & W_OK) && !(r->mode & 2) ? -EACCES : 0; }
 int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
 int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) { (void)i; (void)u; (void)g; return r_chown; }
-int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { (void)i; (void)n; (void)f; return r_trunc; }
-int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) { (void)i; (void)tv; return r_utimens; }
+int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { (void)i; (void)n; (void)f; ++trunc_calls; return r_trunc; }
+int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) { (void)i; (void)tv; ++timestamp_calls; return r_utimens; }
 '''
 MAIN = r'''
 static int go(int set, int c, int o, int t, int u, int handle)
 {
     struct stat st = {0}; struct fuse_file_info fi = {5};
+    trunc_calls = timestamp_calls = 0;
     r_chmod = c; r_chown = o; r_trunc = t; r_utimens = u;
     return efs_fuse_setattr_ino(7, &st, set, handle ? &fi : 0);
 }
@@ -86,6 +88,7 @@ int main(void)
     const int A = FUSE_SET_ATTR_ATIME, M = FUSE_SET_ATTR_MTIME, AN = FUSE_SET_ATTR_ATIME_NOW, MN = FUSE_SET_ATTR_MTIME_NOW;
     held.uid = 200; held.gid = 200;
     assert(go(A | M, 0, 0, 0, 0, 0) == -EPERM);                 /* explicit times */
+    assert(timestamp_calls == 0 && trunc_calls == 0);
     assert(go(A | M, 0, 0, 0, 0, 1) == -EPERM);                 /* futimens: same */
     assert(go(A | AN, 0, 0, 0, 0, 0) == -EPERM);                /* (UTIME_NOW, UTIME_OMIT) */
     assert(go(M | MN, 0, 0, 0, 0, 0) == -EPERM);                /* (UTIME_OMIT, UTIME_NOW) */
@@ -93,9 +96,22 @@ int main(void)
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* both UTIME_NOW, writable */
     held.mode = 0100644;
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);      /* both UTIME_NOW, not writable */
+    assert(timestamp_calls == 0 && trunc_calls == 0);
+    held.ino = 1; held.uid = 0; held.mode = 0040755;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);
+    assert(timestamp_calls == 0);
+    held.mode = 0040777;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);
+    assert(timestamp_calls == 1);
+    held.ino = 7; held.uid = 200; held.mode = 0100644;
     assert(go(FUSE_SET_ATTR_SIZE | M | MN, 0, 0, 0, 0, 1) == 0); /* the truncate's own times */
+    assert(timestamp_calls == 1 && trunc_calls == 1);
     r_getattr = EFS_ERR_NOT_FOUND;
     assert(go(A | M, 0, 0, 0, 0, 0) == -ESTALE);                /* a removed inode by path */
+    assert(timestamp_calls == 0);
+    r_getattr = -99;
+    assert(go(A | M, 0, 0, 0, 0, 0) == -EIO);
+    assert(timestamp_calls == 0);
     r_getattr = EFS_OK;
     context.uid = 0;
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* root: CAP_FOWNER */
@@ -127,6 +143,9 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('no utimens check', fn.replace('setattr_gone_by_path(check_utimens_perm(ino, to_set), fi)', '0')),
         ('one NOW is a touch', fn.replace('(to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set', '(to_set & FUSE_SET_ATTR_ATIME_NOW) || (to_set')),
         ('a touch needs the owner', fn.replace('touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM', '-EPERM')),
+        ('export root write check bypassed', fn.replace(
+            'touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM',
+            'touch ? (row.ino == 1 ? 0 : check_access(&row, ctx->uid, ctx->gid, W_OK)) : -EPERM')),
         ('root checked', fn.replace('virt_kind(ino) || !ctx || ctx->uid == 0)\n        return 0;\n    struct efs_inode row;', 'virt_kind(ino) || !ctx)\n        return 0;\n    struct efs_inode row;')),
         ('truncate times checked', fn.replace('if (!(to_set & FUSE_SET_ATTR_SIZE)) {', 'if (1) {')))
 for n, m in muts:

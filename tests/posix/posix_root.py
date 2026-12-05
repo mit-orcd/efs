@@ -183,28 +183,148 @@ def root_explicit_timestamps(d, args):
     assert p.read_bytes() == PAYLOAD
 
 
-@case
-def timestamp_now_and_omit_permissions(d, args):
-    p = owned(d / 'file', A, 0o666)
+def timestamp_file(d, mode=0o666):
+    p = owned(d / 'file', A, mode)
     os.utime(p, ns=EXPLICIT)
-    before = snapshot(p)
-    denied(actor(B, 'utime', p, *EXPLICIT), errno.EPERM)
-    denied(actor(B, 'utimensat', p, NOW, OMIT), errno.EPERM)
-    ok(actor(B, 'utimensat', p, OMIT, OMIT))
-    assert snapshot(p) == before
+    return p
+
+
+def deny_timestamp(uid, operation, path, error, *times, **creds):
+    before = snapshot(path)
+    denied(actor(uid, operation, path, *times, **creds), error)
+    assert snapshot(path) == before
+
+
+def check_touch(uid, operation, path, *times, **creds):
     start = time.time_ns()
-    ok(actor(B, 'utimensat', p, NOW, NOW))
-    after = snapshot(p)
+    ok(actor(uid, operation, path, *times, **creds))
+    after = snapshot(path)
     end = time.time_ns()
-    # Whole-second granularity is sufficient for UTIME_NOW.
     assert all(start // 10**9 <= after[key] // 10**9 <= end // 10**9
                for key in ('atime', 'mtime')), (start, after, end)
-    p.chmod(0o644)
-    before = snapshot(p)
-    denied(actor(B, 'utimensat', p, NOW, NOW), errno.EACCES)
-    assert snapshot(p) == before
+
+
+@case
+def timestamp_nonowner_explicit_same(d, args):
+    p = timestamp_file(d)
+    deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT)
+
+
+@case
+def timestamp_nonowner_explicit_changed(d, args):
+    p = timestamp_file(d)
+    deny_timestamp(B, 'utime', p, errno.EPERM, *(t + 10**9 for t in EXPLICIT))
+
+
+@case
+def timestamp_nonowner_mixed_now_omit(d, args):
+    p = timestamp_file(d)
+    deny_timestamp(B, 'utimensat', p, errno.EPERM, NOW, OMIT)
+
+
+@case
+def timestamp_nonowner_both_omit(d, args):
+    p = timestamp_file(d, 0o600)
+    ok(actor(B, 'utimensat', p, OMIT, OMIT))
+    expect(snapshot(p), atime=EXPLICIT[0], mtime=EXPLICIT[1])
+
+
+@case
+def timestamp_nonowner_both_now_writable(d, args):
+    check_touch(B, 'utimensat', timestamp_file(d), NOW, NOW)
+
+
+@case
+def timestamp_nonowner_both_now_readonly(d, args):
+    deny_timestamp(B, 'utimensat', timestamp_file(d, 0o644), errno.EACCES, NOW, NOW)
+
+
+@case
+def timestamp_nonowner_null_group_write(d, args):
+    p = timestamp_file(d, 0o660)
+    os.chown(p, A, C)
+    deny_timestamp(B, 'utimensat_null', p, errno.EACCES)
+    check_touch(B, 'utimensat_null', p, groups=(C,))
+
+
+@case
+def timestamp_root_mixed_now_omit(d, args):
+    p = timestamp_file(d, 0o644)
     ok(actor(0, 'utimensat', p, NOW, OMIT))
-    expect(snapshot(p), mtime=before['mtime'])
+    after = snapshot(p)
+    assert after['atime'] > EXPLICIT[0], after
+    expect(after, mtime=EXPLICIT[1])
+
+
+@case
+def timestamp_owner_readonly(d, args):
+    p = timestamp_file(d, 0o400)
+    times = tuple(t + 10**9 for t in EXPLICIT)
+    ok(actor(A, 'utime', p, *times))
+    expect(snapshot(p), atime=times[0], mtime=times[1])
+
+
+@case
+def timestamp_root_owned_directory(d, args):
+    child = d / 'dir'
+    child.mkdir(0o755)
+    expect(snapshot(child), uid=0, mode=0o755)
+    deny_timestamp(B, 'utimensat', child, errno.EACCES, NOW, NOW)
+    child.chmod(0o777)
+    check_touch(B, 'utimensat_null', child)
+
+
+@case
+def timestamp_export_root_readonly(d, args):
+    root = args.mount
+    original = stat.S_IMODE(root.stat().st_mode)
+    try:
+        root.chmod(0o755)
+        expect(snapshot(root), uid=0, mode=0o755)
+        deny_timestamp(B, 'utimensat_null', root, errno.EACCES)
+        deny_timestamp(B, 'utime', root, errno.EPERM, *EXPLICIT)
+    finally:
+        root.chmod(original)
+
+
+@case
+def timestamp_export_root_writable(d, args):
+    root = args.mount
+    original = stat.S_IMODE(root.stat().st_mode)
+    try:
+        root.chmod(0o777)
+        expect(snapshot(root), uid=0, mode=0o777)
+        check_touch(B, 'utimensat', root, NOW, NOW)
+        deny_timestamp(B, 'utime', root, errno.EPERM, *EXPLICIT)
+    finally:
+        root.chmod(original)
+
+
+@case
+def export_root_create_requires_write(d, args):
+    """The EFS export-root creation exemption is a separate POSIX assertion."""
+    root = args.mount
+    original = stat.S_IMODE(root.stat().st_mode)
+    child = root / (d.parent.name + '-root-create')
+    try:
+        root.chmod(0o755)
+        expect(snapshot(root), uid=0, mode=0o755)
+        denied(actor(B, 'create', child), errno.EACCES)
+    finally:
+        child.unlink(missing_ok=True)
+        root.chmod(original)
+
+
+@case
+def timestamp_dirty_write_sequence(d, args):
+    p = timestamp_file(d)
+    with open(p, 'r+b', buffering=0) as stream:
+        assert os.pwrite(stream.fileno(), b'Z', 0) == 1
+        deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT)
+        ok(actor(A, 'utime', p, *EXPLICIT))
+        os.fsync(stream.fileno())
+    expect(snapshot(p), mtime=EXPLICIT[1])
+    assert p.read_bytes() == b'Z' + PAYLOAD[1:]
 
 
 @case
@@ -323,7 +443,7 @@ def mount_record(path, control):
     options = set(fields[5].split(',')) | set(fields[split + 3].split(','))
     assert {'nosuid', 'nodev'} <= options and 'noexec' not in options, fields
     if control:
-        assert fstype == 'xfs', fields
+        assert fstype in ('xfs', 'ext4'), fields
     else:
         assert fstype.startswith('fuse') and {'allow_other', 'user_id=0'} <= options, fields
         assert 'default_permissions' not in options, fields
@@ -413,7 +533,7 @@ def main():
     p.add_argument('--tag', required=True)
     p.add_argument('--evidence', type=Path, required=True)
     p.add_argument('--peer', type=Path)
-    p.add_argument('--xfs-control', action='store_true')
+    p.add_argument('--native-control', '--xfs-control', dest='xfs_control', action='store_true')
     p.add_argument('--after-remount', action='store_true')
     p.add_argument('--worker', help=argparse.SUPPRESS)
     p.add_argument('--worker-result', type=Path, help=argparse.SUPPRESS)
