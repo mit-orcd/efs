@@ -2865,6 +2865,16 @@ static uint32_t shared_window(uint32_t ci, uint32_t left)
 /* The GETATTRs bracket all mapping reads. A shrink moves the content
  * epoch, even if a subsequent grow restores the initial EOF. For a read
  * crossing groups, compare earlier windows after reading the final one. */
+/* K236 (review C2): did the file change under a shared read's round? Another mount's append moves the size on every
+ * round; the bytes below both sizes are the same before and after it, so only a size that is, or was, inside the
+ * range read asks for another round. A truncate moves the content epoch. */
+static int shared_read_moved(const struct efs_inode *before, const struct efs_inode *after, uint64_t offset, size_t size)
+{
+    uint64_t end = offset + size;
+    return after->generation != before->generation || after->content_epoch != before->content_epoch ||
+           (after->size != before->size && (before->size < end || after->size < end));
+}
+
 static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *buf,
                              size_t *out_len, int *moved)
 {
@@ -3016,8 +3026,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
     if (rc == EFS_OK && !*moved) {
         if (!checked)
             return EFS_ERR_PROTO; /* every completed round ran the check */
-        *moved = after.generation != before.generation || after.size != before.size ||
-                 after.content_epoch != before.content_epoch;
+        *moved = shared_read_moved(&before, &after, offset, size);
         if (!*moved)
             *out_len = size;
     }
@@ -3029,9 +3038,9 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
 {
     EFS_METRIC_SCOPE(EM_READ);
     int asked = 0;
+    int shared = ino == efs_client_strict_ino;
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         int moved = 0;
-        int shared = ino == efs_client_strict_ino;
         int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
                           client_read_run(ino, offset, size, buf, out_len, &moved);
         if (rc != EFS_OK) /* a shared read out of its budget is EIO (D64), never EBUSY */
@@ -3057,6 +3066,7 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
         }
         return EFS_OK;
     }
-    /* Never a splice of two states: the reader retries. */
-    return EFS_ERR_BUSY;
+    /* Never a splice of two states: the reader retries. A shared read out of rounds is EIO as out of budget (D64):
+     * EBUSY is no read() errno. */
+    return shared ? EFS_ERR_NO_QUORUM : EFS_ERR_BUSY;
 }

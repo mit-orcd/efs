@@ -663,6 +663,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k176_flush_park.py
 	python3 tests/test_k171_reclaim_count.py
 	python3 tests/test_k236_own_offer_stat.py
+	python3 tests/test_k236_shared_read_growth.py
+	python3 tests/test_k236_shared_read_growth.py old
 	python3 tests/test_b6_log_accounting.py
 	python3 tests/test_b6_full_oracle.py
 	python3 tests/test_decoder_inputs.py
