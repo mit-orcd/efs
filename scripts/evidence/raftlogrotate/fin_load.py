@@ -90,8 +90,14 @@ def main():
                 for g in (0, 2):
                     cur = place[g]
                     want = order[(order.index(cur) + 1) % 3] if cur in order else order[0]
-                    rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(ids[cur]), str(g), str(want))
+                    for _ in range(50):  # as place_leaders: BUSY while the target catches up, retry every 0.1 s
+                        rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(ids[cur]), str(g), str(want))
+                        if rc == 0 or not re.search(r'\brc=-13\b', out):
+                            break
+                        time.sleep(.1)
                     steps.append((g, rc))
+                    if rc and sum(1 for x in steps if x[1]) <= 3:
+                        print('step-down g=%d from=%s to=%s rc=%d: %s' % (g, cur, want, rc, out.strip()[:300]), flush=True)
         ts = [threading.Thread(target=worker, args=(t,)) for t in range(THREADS)]
         if STEP > 0:
             ts.append(threading.Thread(target=stepper))
