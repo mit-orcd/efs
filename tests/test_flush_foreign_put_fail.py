@@ -81,11 +81,16 @@ whether the REPORT snapshot would carry every chunk written before the call:
   H  round 1 stores every chunk; X fails at another flusher, a third flusher takes it and records its landing, and marks
      it only once the flush sleeps in the mark wait (put_win_mark_waiters); its window stays open past the call;
      deadline 2 s. Must be 0 within 1 s: the mark wakes a sleeping mark waiter (the broadcast is kept for mark waiters)
+  I  (the reviewer's follow-up to 5b) as H, in a wait scope stalled 250 ms (> B) before the call, as s, and with no
+     deadline. Must be 0 within 1 s: X is stored and only its mark is outstanding, with no RPC between record and mark.
+     A stalled scope's rule must not turn that wait into BUSY (fsync() EIO for bytes that are stored). Red on devel
+     057029962: put_win_wait_marked returns BUSY at its first look. Kept out of the default set (OPEN) until its fix.
 e's writer's PUTs are each overtaken by the next image, so none is recorded and its BUSY is honest in the model.
-Required: d, f, h, i, k, m, w, y, z, A, B, C, D, E, F, G, H: rc 0 and the REPORT carries all 4 chunks (no false error); p, q: all 4 carried
+Required: d, f, h, i, k, m, w, y, z, A, B, C, D, E, F, G, H, I: rc 0 and the REPORT carries all 4 chunks (no false error); p, q: all 4 carried
 and rc 0 or BUSY; r: NOMEM; the others: rc != 0 or all 4 carried (no false 0); n, o, q, u (and A within 200 ms) also return in time. Under
 a step-1 source the flush lists at most twice (a further round takes one chunk, not the listing over all shards).
-Default set: every case but p, q and u, which are series cases (intermittent on devel; run them by name, repeatedly).
+Default set: every case but p, q and u, which are series cases (intermittent on devel; run them by name, repeatedly),
+and I, open (red on devel, run by name).
 On devel a, b, c, g, j, n, o, s, x, A, C, D are false 0s every run; u in some; q BUSY with all carried in some, on devel and
 step 1 alike; p BUSY in some runs on nuc (round 1's wait, devel's code). Case i's clear is lane code, unreachable on a mount.
 Wired with the K249 fix (piece 5b): make test, both sanitizer lists.
@@ -109,8 +114,10 @@ root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
 SERIES = 'pqu'  # intermittent on devel: run by name in a series (scripts/evidence/clientflush), not in the default set
-CASES = sys.argv[1:] or [c for c in 'abcdefghijkmnopqrstuvwxyzABCDEFGH' if c not in SERIES]
-assert all(c in 'abcdefghijkmnopqrstuvwxyzABCDEFGH' and len(c) == 1 for c in CASES), __doc__
+OPEN = 'I'  # red on devel until its fix: run by name
+ALL = 'abcdefghijkmnopqrstuvwxyzABCDEFGHI'
+CASES = sys.argv[1:] or [c for c in ALL if c not in SERIES + OPEN]
+assert all(c in ALL and len(c) == 1 for c in CASES), __doc__
 # The further rounds' time without a scope (8 s) is built as a variable the cases set (B spends it). A source that
 # writes it as a literal (the sketch at 2d25a92ca) is read with the literal replaced by the macro the fix defines.
 write = write.replace('efs_wait_now_ms() + 8000u;', 'efs_wait_now_ms() + EFS_FLUSH_ROUNDS_MS;')
@@ -888,7 +895,7 @@ static int run_case(char k)
             st(&g_deadline, now_ms() + 300);
         } else if (k == 'v') {
             on_capture = steal_now; on_wait = fail_at_first_wait; /* X taken while the flush captures */
-        } else if (k != 'i' && k != 'n' && k != 'o' && k != 'r' && k != 'F' && k != 'G' && k != 'H')
+        } else if (k != 'i' && k != 'n' && k != 'o' && k != 'r' && k != 'F' && k != 'G' && k != 'H' && k != 'I')
             bg_do(B_STEAL);                               /* X: clean, in the background flusher's window */
         if (k == 'h') { bg_start(B_LAND_HOLD); spin_until(&recorded, 1); } /* X recorded, not yet marked */
         if (k == 'x') { on_wait = fail_at_first_wait; on_waited = resteal_land_hold; }
@@ -896,7 +903,7 @@ static int run_case(char k)
         if (k == 'C') { on_wait = fail_at_first_wait; on_waited = cd_resteal; on_steal_x = c_land_rewrite; }
         if (k == 'D') { on_wait = d_wait; on_waited = cd_resteal; }
         if (k == 'F' || k == 'G') { fired = k; on_waited = fg_fail_then_hold; st(&g_deadline, now_ms() + 2000); }
-        if (k == 'H') { st(&mark_landed, 0); st(&mark_wait_passes, 0); on_waited = h_fail_then_land_marked; st(&g_deadline, now_ms() + 2000); }
+        if (k == 'H' || k == 'I') { st(&mark_landed, 0); st(&mark_wait_passes, 0); on_waited = h_fail_then_land_marked; st(&g_deadline, k == 'H' ? now_ms() + 2000 : 0); }
         if (k == 'E') { taker_hold_us = 2000; on_wait = fail_at_first_wait; on_waited = e_store_then_taker; st(&g_deadline, now_ms() + 300); }
         if (k == 'i') on_first_take = publish_now;
         if (k == 'j') on_wait = fail_close_first_at_first_wait;
@@ -904,14 +911,14 @@ static int run_case(char k)
         if (k == 'n' || k == 'o') { snatch_until = now_ms() + 1500; snatched = 0; on_steal_x = snatch_x; on_wait = fail_snatched; }
         if (k == 'n') st(&g_deadline, now_ms() + 300);
         struct efs_wait_scope scope;
-        if (k == 'o' || k == 'q' || k == 's') efs_wait_scope_enter(&scope, 0);
-        if (k == 's') { /* the operation stalled 250 ms (> B) before the call, nothing advanced since (progress.c 507-510) */
+        if (k == 'o' || k == 'q' || k == 's' || k == 'I') efs_wait_scope_enter(&scope, 0);
+        if (k == 's' || k == 'I') { /* the operation stalled 250 ms (> B) before the call, nothing advanced since (progress.c 507-510) */
             struct efs_wait w0;
             efs_wait_begin(&w0);
             for (uint64_t t = now_ms(); now_ms() - t < 250;) sched_yield();
             efs_wait_operation_stalled(&w0);
             efs_wait_end(&w0, NULL);
-            on_wait = fail_at_first_wait;
+            if (k == 's') on_wait = fail_at_first_wait;
         }
 #ifdef STEP1_FAILCOUNT
         if (k == 'r') put_win_test_nomem = 1; /* the record's first allocation fails */
@@ -928,13 +935,13 @@ static int run_case(char k)
         if (k == 'g') on_wait = fail_at_first_wait;
         int rc = efs_dcache_flush_ino(INO);
         uint64_t call_ms = now_ms() - t_call;
-        if (k == 'o' || k == 'q' || k == 's') efs_wait_scope_leave(&scope);
+        if (k == 'o' || k == 'q' || k == 's' || k == 'I') efs_wait_scope_leave(&scope);
         if (k == 't') { if (ld(&t2_started)) assert(!pthread_join(t2, NULL)); }
         int carried_n = 0;
         for (uint32_t ci = 0; ci < NCH; ci++) carried_n += carried(ci); /* at the call's return */
         st(&flush_returned, 1);
         if (k == 'F' || k == 'G') { release_held(); st(&g_deadline, 0); }
-        if (k == 'H') { spin_until(&mark_landed, 1); st(&g_deadline, 0); }
+        if (k == 'H' || k == 'I') { spin_until(&mark_landed, 1); st(&g_deadline, 0); }
         if (k == 'c' || k == 'z' || k == 'B') { st(&waiting, 1); bg_join(); } /* a flush that never waited still lets the thread finish */
         if (k == 'e' || k == 'm' || k == 'p' || k == 'q' || k == 'u' || k == 'A' || k == 'E') { st(&stop_churn, 1); bg_join(); st(&g_deadline, 0); }
         if (k == 'w' || k == 'y' || k == 'z') st(&g_deadline, 0);
@@ -954,7 +961,7 @@ static int run_case(char k)
         /* e: no false 0 only. Its writer's PUTs are each overtaken by the next snapshot (write.c 6916), so none is
          * recorded while it runs and an error is honest; whether a mounted writer's PUTs are is not modelled. */
         int must0 = k == 'd' || k == 'f' || k == 'h' || k == 'i' || k == 'k' || k == 'm' || k == 'w' || k == 'y' || k == 'z' ||
-                    k == 'A' || k == 'B' || k == 'C' || k == 'D' || k == 'E' || k == 'F' || k == 'G' || k == 'H';
+                    k == 'A' || k == 'B' || k == 'C' || k == 'D' || k == 'E' || k == 'F' || k == 'G' || k == 'H' || k == 'I';
         int honest = must0 ? rc == EFS_OK && carried == NCH : rc != EFS_OK || carried == NCH;
         if (k == 't') honest = honest && ld(&t2_started) && (t2_rc != EFS_OK || t2_carried == NCH);
         if (k == 'p' || k == 'q') honest = carried == NCH && (rc == EFS_OK || rc == EFS_ERR_BUSY); /* results devel gives: its wait can hold in shape 3 (K171) */
@@ -973,7 +980,7 @@ static int run_case(char k)
             printf("case %c rounds: flush takes of X=%d window waits=%d background failures=%llu call_ms=%llu\n", k, x_takes, waits,
                    (unsigned long long)ld(&bg_fails), (unsigned long long)call_ms);
         if (k == 't') printf("case t second flush rc=%d carried_at_its_return=%d/%d\n", t2_rc, t2_carried, NCH);
-        if ((k == 'n' && call_ms > 1000) || (k == 'o' && call_ms > 700) || (k == 'u' && call_ms > 1000) || (k == 'E' && call_ms > 1000) || (k == 'A' && call_ms > 200) || ((k == 'F' || k == 'G' || k == 'H') && call_ms > 1000) ||
+        if ((k == 'n' && call_ms > 1000) || (k == 'o' && call_ms > 700) || (k == 'u' && call_ms > 1000) || (k == 'E' && call_ms > 1000) || (k == 'A' && call_ms > 200) || ((k == 'F' || k == 'G' || k == 'H' || k == 'I') && call_ms > 1000) ||
             (k == 'q' && call_ms > 3000)) {
             printf("case %c rc=%d call_ms=%llu FAIL: the call ran past its bound\n", k, rc, (unsigned long long)call_ms);
             return 0;

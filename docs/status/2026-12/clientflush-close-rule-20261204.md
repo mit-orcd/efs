@@ -1024,6 +1024,42 @@ Branch `claude/client-flush-p5d`, cut from `b9485d6d3`. Line numbers are at `b94
 - It is test-only and follows once wave 277 has landed and devel is merged.
 - No fix and no row: the lead holds the D53 finding.
 
+## 22. Next piece 1: the mark wait in a stalled wait scope (the reviewer's follow-up to 5b)
+
+Branch `claude/client-flush-p5d`, devel `057029962` merged. Line numbers are at that tree. Test only: no source change before the lead's go.
+
+**In POSIX terms.**
+- `fsync(fd)` from a caller whose wait scope has already stalled longer than its allowance B, with no RPC deadline on the thread.
+- Before the call, another flusher's PUT stored chunk X: its record is written and its mark is not yet set, and no RPC lies between the two.
+- Devel returns `-1`/EIO (BUSY inside) although every byte written before the call is stored, and the REPORT would carry it.
+- POSIX expects `fsync()` to return 0 once the data written before it is durable.
+- On disk nothing is lost: X's bytes are stored. The caller is told otherwise, and an application that retries or aborts on EIO does so needlessly.
+
+**Why.**
+- `efs_dcache_flush_ino` (write.c 9785) waits for the storing PUT's mark with `put_win_wait_marked` (put_window.c 206).
+- In a scope that is not `follow_only`, `efs_wait_begin` starts the wait's B at the scope's stall (progress.c 510, `w->from_ms = stalled`), so the first look finds B spent and `efs_wait_cond` returns BUSY without sleeping.
+- The REPORT that would follow does not refuse there:
+  - `report_dirty_ino_run` refuses only past the deadline (3346);
+  - its slot wait (`pub_get_locked`, 1342) waits only behind another REPORT;
+  - a reply that has arrived is judged by the deadline alone (progress.h 238–239).
+- So with a free slot devel would return 0, and the mark wait's BUSY is the only reason for the error.
+
+**The case.** `tests/test_flush_foreign_put_fail.py I`: case H, in a wait scope stalled 250 ms (> B = 200) as in case s, with no deadline.
+- Required: 0 within 1 s with 4/4 carried.
+- Devel `057029962`: `rc=-13`, `report_carries=4/4`, FAIL in plain, tsan and asan, 3 of 3 each.
+- Run it by name: it is kept out of the default set (`OPEN = 'I'`) until the fix, so `make test` stays green.
+
+**Design line (the reviewer's proposal; waiting for the lead's go).**
+- The mark wait starts its B at its own begin, not at the scope's stall: one line after `efs_wait_begin` in `put_win_wait_marked`, `wait.from_ms = wait.since_ms`.
+- The wait has no RPC in it (put_window.h), so a stall of the operation before it says nothing about it.
+- It stays bounded:
+  - B without progress from its own begin;
+  - the thread deadline;
+  - cancellation (`look` returns 1 for a cancelled operation).
+- A sketch with that one line passes I, and the default set, in plain, tsan and asan on the Mac. It is not committed.
+- With the fix, I joins the default set.
+- Not chosen: running the mark wait outside the scope (`follow_only`). It would also drop the scope's absolute end and its record's events.
+
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
 - Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.
