@@ -23358,7 +23358,8 @@ static int host_regular_mtime_once(struct efs_raft_host *h, efs_ino_t ino,
             rc = efs_delegation_metadata(h->kv, ino, u->expect_gen, &q->id, u->barrier_seq, &guard);
             if (rc == EFS_OK)
                 rc = host_mtime_prepare(&ctx, &t, &plan->parts, &guard);
-        }
+        } else if (rc == EFS_OK && u->expect_gen) /* K236: refused at the capture; no guard row rides with it */
+            rc = efs_delegation_unbarred(h->kv, ino, u->expect_gen);
         if (rc == EFS_OK)
             rc = efs_meta_execute_mtime_identified(h->kv, plan, q, &t, &ops, &ctx);
     }

@@ -136,6 +136,18 @@ int efs_delegation_metadata(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     return EFS_OK;
 }
 
+/* K236 (review A2): a client's chmod, chown or utimens that carries no barrier is taken only while no mount holds,
+ * is offered or is giving back cache rights and no mirror is owed, as a truncate (meta_apply/append.c). Otherwise its
+ * apply would order before a holder's unpublished writes: STALE. */
+int efs_delegation_unbarred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    struct efs_delegation s;
+    int rc = efs_delegation_get(kv, ino, gen, &s);
+    if (rc != EFS_OK)
+        return rc;
+    return s.phase == EFS_DELEG_SHARED && !s.mirror_pending ? EFS_OK : EFS_ERR_STALE;
+}
+
 /* The same publication right has the same bytes on either group. An
  * exclusive owner drains its old grant throughout RECALL and PAUSING.
  * An OFFER grants nothing until its receiver has acknowledged it. */

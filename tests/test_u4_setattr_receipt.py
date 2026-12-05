@@ -20,6 +20,11 @@ code=r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+int efs_delegation_unbarred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    (void)kv; (void)ino; (void)gen;
+    return EFS_OK; /* no mount holds cache rights in this fixture */
+}
 /* The original receipt cases use the internal request with barrier_seq=0. */
 int efs_delegation_metadata(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             const struct efs_opid *id, uint64_t seq,

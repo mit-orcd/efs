@@ -1091,6 +1091,8 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         rc = EFS_ERR_STALE;
     if (rc == EFS_OK && sa->barrier_seq)
         rc = efs_delegation_metadata(kv, ino, row.generation, &sa->request.id, sa->barrier_seq, NULL);
+    else if (rc == EFS_OK && identified)
+        rc = efs_delegation_unbarred(kv, ino, row.generation);
     if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
         return rc; /* storage/intent failure is retryable, never receipted */
     reply.rc = rc;

@@ -2138,6 +2138,19 @@ static void failed_close_pin(int unlink_order, int outcome)
           state.revision == 2 && state.grant == 1 &&
           !memcmp(&state.owner.client_uuid, a.client_uuid, sizeof(a.client_uuid)) &&
           state.owner.session_epoch == a.session_epoch, "same exclusive incarnation survives last CLOSE");
+    /* K236 (review A2): a chmod() or utimensat() command that carries no barrier is refused while a mount holds
+     * cache rights: its apply would order before the holder's unpublished writes. */
+    struct efs_meta_setattr bare_mode = {.request = guarded_request(uuid, 50, 1), .mask = EFS_META_SET_MODE,
+                                         .mode = 0640, .expect_gen = row.generation};
+    CHECK(efs_meta_apply_setattr(home, ino, T0, &bare_mode) == EFS_ERR_STALE,
+          "chmod without a barrier refused under cache rights");
+    struct efs_meta_utimens bare_time = {.request = guarded_request(uuid, 51, 1), .mask = EFS_META_SET_MTIME,
+                                         .mtime = 5, .mtime_gen = row.mtime_gen + 1, .expect_gen = row.generation};
+    CHECK(efs_meta_apply_utimens(home, ino, T0, &bare_time) == EFS_ERR_STALE,
+          "utimens without a barrier refused under cache rights");
+    struct efs_meta_row same;
+    CHECK(!efs_meta_apply_get_inode(home, ino, &same) && same.mode == row.mode && same.mtime_gen == row.mtime_gen,
+          "the refused commands changed nothing");
     if (unlink_order) {
         if (unlink_order == 2)
             CHECK(!efs_meta_apply_unlink(home, EFS_ROOT_INO, "late", T0),

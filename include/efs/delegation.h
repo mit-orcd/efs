@@ -59,6 +59,7 @@ int efs_delegation_reclaim(struct efs_kv *, efs_ino_t, uint64_t,
 struct efs_meta_mtime_image;
 int efs_delegation_metadata(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                             uint64_t seq, struct efs_meta_mtime_image *guard);
+int efs_delegation_unbarred(struct efs_kv *, efs_ino_t, uint64_t);
 int efs_delegation_publish(struct efs_kv *, efs_ino_t, uint64_t gen,
                            const struct efs_opid *, uint64_t grant);
 /* The home freezes the new rights until the foreign group has applied the

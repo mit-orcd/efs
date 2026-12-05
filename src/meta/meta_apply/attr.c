@@ -470,7 +470,8 @@ int efs_meta_apply_utimens(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
         rc = efs_delegation_metadata(kv, ino, row.generation, &u->request.id, u->barrier_seq, NULL);
         if (rc != EFS_OK)
             return rc;
-    }
+    } else if (identified && (rc = efs_delegation_unbarred(kv, ino, row.generation)) != EFS_OK)
+        return rc;
     if ((u->mask & EFS_META_SET_MTIME) && u->mtime_gen < row.mtime_gen) {
         /* A newer stamp of this inode already landed: POSIX keeps it (W45),
          * so an identified caller is answered OK. An ATIME that came with it

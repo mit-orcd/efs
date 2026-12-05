@@ -68,6 +68,7 @@ struct efs_opid_req {int id;};
 struct efs_kv {int x;};
 struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime,expect_gen,barrier_seq;};
 /* These batch/STALE cases have no enclosing mounted metadata operation. */
+static int efs_delegation_unbarred(struct efs_kv *kv,efs_ino_t ino,uint64_t gen){(void)kv;(void)ino;(void)gen;return EFS_OK;}
 static int efs_delegation_metadata(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
                                    const int *id,uint64_t seq,struct efs_meta_mtime_image *image)
 { (void)kv;(void)ino;(void)gen;(void)id;(void)seq;(void)image;assert(0);return EFS_ERR_INVAL; }
