@@ -97,8 +97,25 @@ def before_open(a, b, name):
         contents = bytearray()
         overwrite(owner, contents, b'V' * PART, 0)
         peer = opened(stack, b / name, os.O_RDWR)
+        # D83: the creating mount holds the file's cache rights from open(O_CREAT); its pwrite() above was not stored yet
+        assert os.stat(b / name).st_size == PART and os.fstat(peer).st_size == PART
         verify(peer, contents)
         overwrite(peer, contents, b'W' * PART, 0)
+        verify(owner, contents)
+
+
+def peer_first(a, b, name):
+    """D83: another mount opens a new file and completes a write before the creating mount's first pwrite(): that
+    pwrite() is then stored inside the call (no fsync()), and the other mount's stat() and pread() return it."""
+    with ExitStack() as stack:
+        owner = opened(stack, a / name, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        peer = opened(stack, b / name, os.O_RDWR)
+        contents = bytearray()
+        overwrite(peer, contents, b'P' * PART, 0)
+        os.fsync(peer)
+        overwrite(owner, contents, b'O' * PART, PART)
+        assert os.stat(b / name).st_size == 2 * PART
+        verify(peer, contents)
         verify(owner, contents)
 
 
@@ -213,6 +230,8 @@ def exercise(a, b, c):
         cases.append((name, ordered, (first, second, name, PART, PART, True)))
         name = f'before-open-{direction}'
         cases.append((name, before_open, (first, second, name)))
+        name = f'peer-first-{direction}'
+        cases.append((name, peer_first, (first, second, name)))
     cases.extend([('readers', existing_readers, (a, b, c, 'readers')),
                   ('append', append_order, (a, b, 'append')),
                   ('upgrade', existing_readers, (a, b, a, 'upgrade')),
