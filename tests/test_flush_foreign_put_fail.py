@@ -93,7 +93,8 @@ e's writer's PUTs are each overtaken by the next image, so none is recorded and 
 Required: d, f, h, i, k, m, w, y, z, A, B, C, D, E, F, G, H, I, J: rc 0 and the REPORT carries all 4 chunks (no false error); p, q: all 4 carried
 and rc 0 or BUSY; r: NOMEM; the others: rc != 0 or all 4 carried (no false 0); n, o, q, u (and A within 200 ms) also return in time. Under
 a step-1 source the flush lists at most twice (a further round takes one chunk, not the listing over all shards).
-Default set: every case but p, q and u, which are series cases (intermittent on devel; run them by name, repeatedly).
+Default set: every case but p, q and u, which are series cases (intermittent on devel; run them by name, repeatedly),
+and I and J, which run under their own command (make test: test_flush_foreign_put_fail.py I J).
 On devel a, b, c, g, j, n, o, s, x, A, C, D are false 0s every run; u in some; q BUSY with all carried in some, on devel and
 step 1 alike; p BUSY in some runs on nuc (round 1's wait, devel's code). Case i's clear is lane code, unreachable on a mount.
 Wired with the K249 fix (piece 5b): make test, both sanitizer lists.
@@ -117,8 +118,9 @@ root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
 SERIES = 'pqu'  # intermittent on devel: run by name in a series (scripts/evidence/clientflush), not in the default set
+STALL = 'IJ'  # a stalled scope each (250 ms): their own make test command, test_flush_foreign_put_fail.py I J
 ALL = 'abcdefghijkmnopqrstuvwxyzABCDEFGHIJ'
-CASES = sys.argv[1:] or [c for c in ALL if c not in SERIES]
+CASES = sys.argv[1:] or [c for c in ALL if c not in SERIES + STALL]
 assert all(c in ALL and len(c) == 1 for c in CASES), __doc__
 # The further rounds' time without a scope (8 s) is built as a variable the cases set (B spends it). A source that
 # writes it as a literal (the sketch at 2d25a92ca) is read with the literal replaced by the macro the fix defines.

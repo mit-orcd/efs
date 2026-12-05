@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """D53 (clientflush piece c2): a write() piece whose upload failed must not be stored later.
 
-In POSIX terms: pwrite() of a piece the cache refused at first goes to the write-back pool, and the call gets the
+In POSIX terms: pwrite() of a piece smaller than a chunk whose direct copy the cache refused (not -EAGAIN) goes to
+the write-back pool, and the call gets the
 job's result (efs_fuse/write.c 794, writeback.c 554-558). The job (chunk_put_worker) patches the cache with the
 piece, takes the chunk and uploads it. When that upload fails, the call returns -1 (first piece) or the count of
 the pieces before it (efs_fuse/write.c 813), so it reports the piece's bytes as not written. By D53 a failed call
@@ -17,7 +18,7 @@ Compiles the real chunk_put_worker, dcache_flush_complete and dcache_flush_keep 
   - the windows (put_win_failed, put_win_close) and the dirty accounting are no-ops.
 The next flush is modelled as "the entry is dirty: its bytes are uploaded".
 Red on devel 057029962: job rc EIO and the entry dirty with the piece's bytes. Not in make test: red until a fix
-is chosen (the lead holds the D53 finding). See docs/status/2026-12/clientflush-close-rule-20261204.md section 21.
+is chosen (row K252; the fix belongs to the K236 work). See docs/status/2026-12/clientflush-close-rule-20261204.md section 21.
 Usage: test_d53_failed_piece.py   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass through; WRITER_TEST_SOURCE for write.c)
 """
 from pathlib import Path

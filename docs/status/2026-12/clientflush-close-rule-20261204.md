@@ -959,13 +959,15 @@ These are Mac runs (clang, 7 rounds, one copy); nuc r47 is below. The gain is sm
 Branch `claude/client-flush-p5d`, cut from `b9485d6d3`. Line numbers are at `b9485d6d3`. Nothing was run and no source was changed: the lead asked for a reading only until wave 277 lands.
 
 **In POSIX terms.**
-- `pwrite(fd, buf, n, off)` on a file without `O_APPEND`, where the request is one chunk piece or a later piece of a multi-chunk request.
-- The cache refuses the piece at once, so it goes to the write-back pool.
+- `pwrite(fd, buf, n, off)` on a file without `O_APPEND`, for a piece smaller than a chunk (the head or tail of the request, or a short request).
+- The direct copy into the cache (`efs_dcache_try_patch`) refuses that piece with something other than `-EAGAIN`, so it goes to the write-back pool.
+  - A whole-chunk piece never takes this route. If its store fails, it is patched and counted as written, or the request fails with EIO/EAGAIN (`efs_fuse/write.c` 730–762 at `057029962`).
 - The pool's job writes the piece's bytes into the cache, then uploads the chunk, and the upload fails.
 - What the call returns:
   - **first piece:** `-1`, with `errno` from that upload's error (EIO, ENOSPC for QUOTA, EAGAIN for BUSY);
   - **later piece:** the byte count of the pieces before it (a short write).
 - Either way the call reports the failed piece's bytes as not written.
+- The failed job also fills the mount's one write-back error slot, but only when that slot is free (`efs_fuse/writeback.c` 388–403 at `057029962`). The file's next `fsync()`/`close()` takes that error once (670–673).
 - What POSIX expects:
   - a `write()` that fails changes nothing;
   - a short write of `k` bytes changes only those `k` bytes (D53: a failed call has no effect, later either).
@@ -976,7 +978,7 @@ Branch `claude/client-flush-p5d`, cut from `b9485d6d3`. Line numbers are at `b94
 
 **The route.**
 - `efs_fuse_write_buf_store` (`efs_fuse/write.c` 701) walks the request in pieces of at most one chunk.
-  - A piece the cache neither stores nor patches goes to `efs_wb_enqueue_owned` (794).
+  - Only a piece smaller than a chunk whose direct patch is refused (not `-EAGAIN`) goes to `efs_wb_enqueue_owned` (794). A whole chunk whose store fails is patched and counted, or ends the request with EIO/EAGAIN (730–762).
   - A refusal ends the request: it returns the prefix count (813), or the error.
   - The comment at 809–811 holds only for a piece the cache refused at the first try, which accepted none of its bytes.
 - `efs_wb_enqueue_owned` waits for its job (`writeback.c` 554) and returns the job's result (558), so the write-back job is synchronous for the `write()`.
@@ -1029,7 +1031,9 @@ Branch `claude/client-flush-p5d`, cut from `b9485d6d3`. Line numbers are at `b94
 - **Devel `057029962`:** `job_rc=-1`, the entry dirty and holding the piece's bytes: FAIL in plain, tsan and asan.
 - **Direction 1 as a sketch** (the job returns 0 after the patch; not committed) passes.
 - Not in `make test`: it is red by design until a direction is chosen (`NOT_WIRED` in `tests/test_make_test_recipe.py`).
-- No fix and no row: the lead holds the D53 finding.
+- It is row K252 (OPEN, blocks alpha; the lead's ruling, which the user can overrule). The lead ran the case against devel `057029962`'s sources: rc 1.
+  - It stays `NOT_WIRED` on `claude/client-flush-p5d`.
+  - No fix from this branch: `chunk_put_worker` is the K236 work's.
 
 ## 22. Next piece 1: the mark wait in a stalled wait scope (the reviewer's follow-up to 5b)
 
@@ -1130,6 +1134,47 @@ The defect for that route, in POSIX terms:
   - Case I into the default set, plus the lead's three further checks (the hooked-clock case, the next-wait case, the mutant).
   - A companion case (I with a scoped storing flusher and its event) is green on devel and stays so.
   - Waiting for the go.
+
+**The fix (the lead's go, on `claude/client-flush-p5d`).**
+- **In POSIX terms:**
+  - `fsync(fd)`, or the flush of `close()`, from a caller whose wait scope has stalled longer than B, with no RPC deadline.
+  - Chunk X of the file failed in the call's flush and was stored by an uploader without a scope (the reclaim thread, or the background REPORT's held-unit flush), which is between its record and its mark.
+  - Before: -1/EIO although every byte written before the call is stored.
+  - After: 0, once the mark comes.
+- **The allowance:** that call can now wait up to one more B in that mark wait, from the wait's own begin, for local work only. Between its record and its mark the uploader sends nothing.
+  - If the mark does not come within B, the call fails BUSY/EIO as before.
+  - The thread deadline and a cancel still end it.
+- **Source:**
+  - `put_win_wait_marked`, one line: a window without a record (`!w->watch.rec`) sets `wait.from_ms = wait.since_ms`. A window with a record keeps the series rule.
+  - The sentence under "Waits in series" in `src/client/progress.h` names the exception and the allowance.
+- **Cases:**
+  - `test_flush_foreign_put_fail.py`:
+    - I: red on devel, 0 now.
+    - J, the companion: a scoped storing flusher with an event before its record; 0 on devel and now.
+  - `test_put_window_deadline.py`, hooked clock (all three red on devel `put_window.c`, which aborts):
+    - `a_mark_wait_behind_no_record_gets_its_own_b`: the mark never comes; still waiting at B-1 after its begin, BUSY at B, no hang;
+    - `a_mark_wait_behind_an_old_record_ends_at_its_first_look`: a window with a record, its last event 2 B old, in a stalled scope; BUSY without a sleep;
+    - `the_next_wait_still_starts_at_the_stall`: after a mark wait that got its mark, the scope's next window wait ends at its first look. It began at the stall, after `efs_wait_end` stamped the scope with the mark wait's source.
+- **Mutants**, in `flush_rounds_mutants.py`, each killed by its named case:
+  - the line removed (I);
+  - the line without its condition (`a_mark_wait_behind_an_old_record_ends_at_its_first_look`);
+  - every wait exempt in `efs_wait_begin` (`test_k171_progress.py stalled_series`).
+- **Budget:** I and J cost about 0.5 s on nuc, so the default set without them stays under its row and they run as their own command, `python3 tests/test_flush_foreign_put_fail.py I J` (make test, both sanitizer lists).
+  - Provisional row 1.33 s: nuc, gcc 14, eight copies at once, three rounds; slowest copy 1.061 s, × 1.25.
+  - On nuc the default set without I and J: slowest 1.875 s with eight at once, 1.643 s alone. Its row is 2.03 s from node9900.
+  - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r48-p5d`.
+- **Checks (PASS):**
+  - Mac:
+    - the mutant driver, three rounds: 34 of 34 killed in every round, with the three above;
+    - all 58 `tests/*.py` that slice `put_window.c` or `progress.c`;
+    - the I/J command and `test_put_window_deadline.py` in plain, tsan and asan;
+    - `test_env_inventory.py`, `test_make_test_recipe.py`, `test_sanitizer_run.py` (asan 130, tsan 115);
+    - `check_doc_links.py`, `check-architecture.py`.
+  - nuc (gcc 14, run r48), `tests/sanitizer_check.sh` by name: `put_window_callers_exits`, `flush_foreign_put_fail`, `flush_foreign_put_fail_stall` and `k171_progress`.
+    - tsan: 4 run, 0 failed.
+    - asan: 4 run, 0 failed.
+    - SHA256SUMS sha256 `c3e07d87877973ad4a8676ab88de75ee8a03b64d3b45149455667471bcfea988`.
+- Lands as wave 279.
 
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
