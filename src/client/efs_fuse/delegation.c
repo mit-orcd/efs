@@ -23,6 +23,7 @@ struct efs_file_delegation {
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
+    int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
     pthread_mutex_t transition;
@@ -107,17 +108,38 @@ static void cleanup_add(struct barrier_cleanup *c)
     pthread_mutex_unlock(&mu);
 }
 
+static int identity(struct efs_opid *id);
+
+/* The grant a publication of the file goes under. D83: rights taken at the create are published under only after
+ * both groups know them (the members answer the rights query when they do); a worker asks right after the open, and
+ * the first flush asks here if that has not ended. Without an answer the publication goes out as it is and the
+ * member refuses it: nothing is stored under rights one group does not know. */
 static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
 {
     uint64_t grant = 0;
+    int due = 0;
     pthread_mutex_lock(&mu);
     for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next) {
         if (f->ino == ino && f->gen == gen) {
             grant = f->grant;
+            due = f->mirror_due;
             break;
         }
     }
     pthread_mutex_unlock(&mu);
+    struct efs_opid id;
+    struct efs_delegation_view v;
+    int rc = due ? identity(&id) : EFS_ERR_INVAL;
+    while (rc == EFS_OK && (rc = efs_client_delegation_view(ino, gen, &id, &v)) == EFS_ERR_BUSY &&
+           !efs_client_rpc_past_deadline())
+        rc = EFS_OK;
+    if (due && rc == EFS_OK) {
+        pthread_mutex_lock(&mu);
+        for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
+            if (f->ino == ino && f->gen == gen)
+                f->mirror_due = 0;
+        pthread_mutex_unlock(&mu);
+    }
     return grant;
 }
 
@@ -467,6 +489,7 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
             f->flush_cookie = 0;
         f->exclusive_revision = v.revision;
         f->grant = v.grant;
+        f->mirror_due = 0; /* the members answer a rights query only when both groups know the rights */
         pthread_mutex_unlock(&mu);
         set_mode(f, 1, 0, 1);
         return EFS_OK;
@@ -696,7 +719,7 @@ static int start_callbacks(void)
     return started && !stopping;
 }
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi)
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
     if (!h || !gen)
@@ -712,7 +735,19 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     f->handles++;
     pthread_mutex_unlock(&mu);
     int rc = EFS_ERR_IO;
-    if (ok)
+    if (ok && created) {
+        /* D83: the open step's reply is the grant (revision 1). A worker tells the other group now; open() does not
+         * wait for it, since nothing is published under the grant before file_grant has seen it done. */
+        pthread_mutex_lock(&mu);
+        f->exclusive_revision = f->grant = 1;
+        f->mirror_due = 1;
+        f->references++;
+        pthread_mutex_unlock(&mu);
+        set_mode(f, 1, 0, 1);
+        if (!schedule_callback(f))
+            file_put(f);
+        rc = EFS_OK;
+    } else if (ok)
         rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);
     if (rc == EFS_OK) {
         h->delegation = f;

@@ -16,7 +16,8 @@ struct efs_delegation_use {
     int writing; /* between efs_delegation_write_begin and _end */
 };
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *);
+/* created: the create's open step gave this mount the cache rights (D83): no request is sent. */
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *, int created);
 uint64_t efs_delegation_shared_write_begin(struct fuse_file_info *);
 int efs_delegation_shared_write_failed(struct fuse_file_info *, struct efs_wait_scope *);
 uint64_t efs_delegation_flush_begin(struct fuse_file_info *);

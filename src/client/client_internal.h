@@ -423,6 +423,7 @@ struct efs_client_lease_request {
     uint64_t generation, pending_token;
     unsigned flags;
     int slot, active, admitted, attempted, complete, result, revoked;
+    int granted; /* D83: the create's open step gave this mount the file's cache rights */
 };
 /* Retained WAIT ownership primitive. Caller serializes and owns the object
  * across unknown outcomes; a transport callback must prove an exact terminal

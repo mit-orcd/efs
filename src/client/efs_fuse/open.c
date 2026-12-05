@@ -37,6 +37,7 @@ struct efs_open_ref {
     struct efs_watch *append_pub; /* the running publication's, on its stack; NULL none */
     int leased; /* first open took HOLD; last close must release it */
     int close_pending; /* retain ownership until release is confirmed */
+    int created_grant; /* D83: the create's open step granted the cache rights; taken by the attach that follows */
     uint64_t lease_generation;
     uint64_t retry_order; /* published under g_open_mu; edge is stripe-owned */
     uint64_t retry_turn; /* fair retry visits, protected by g_open_mu */
@@ -822,8 +823,12 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
                  * reuse it instead of fetching the same generation again. */
                 if (rc == EFS_OK)
                     efs_client_put_fileid_note(ino, generation);
-                if (rc == EFS_OK && pending_token)
+                if (rc == EFS_OK && pending_token) {
+                    pthread_mutex_lock(&g_open_mu);
+                    owner->created_grant = request->granted;
+                    pthread_mutex_unlock(&g_open_mu);
                     (void)efs_client_lease_reset(request);
+                }
             }
         }
         if (rc != EFS_OK) {
@@ -868,9 +873,12 @@ int efs_open_attach_delegation(efs_ino_t ino, struct fuse_file_info *fi)
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *owner = open_ref_find(ino);
     uint64_t generation = owner && owner->leased ? owner->lease_generation : 0;
+    int granted = owner && owner->leased && owner->created_grant;
+    if (owner)
+        owner->created_grant = 0;
     pthread_mutex_unlock(&g_open_mu);
     pthread_mutex_unlock(edge);
-    return efs_delegation_attach(ino, generation, fi);
+    return efs_delegation_attach(ino, generation, fi, granted);
 }
 
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation)

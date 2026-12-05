@@ -2464,10 +2464,11 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
         if(reply.rc==EFS_OK) efs_wait_event(); /* answered: progress */
         if(probe==2 && reply.rc==EFS_OK){*known=reply.salt;return EFS_OK;}
         if(known && probe!=2) {
-            if(reply.salt>1 || (reply.salt &&
+            /* 3 (D83): a stored verdict of a create's open step that also gave the caller the file's cache rights */
+            if((reply.salt>1 && !(reply.salt==3 && reply.rc==EFS_OK)) || (reply.salt &&
                (reply.rc==EFS_ERR_NOT_PRIMARY || reply.rc==EFS_ERR_NO_QUORUM)))
                 return EFS_ERR_PROTO;
-            if(reply.salt) {*known=1;return reply.rc;}
+            if(reply.salt) {*known=reply.salt;return reply.rc;}
             if(reply.rc==EFS_OK)return EFS_ERR_PROTO; /* no proof of stored result */
             if(probe && reply.rc==EFS_ERR_BUSY)return EFS_ERR_BUSY;
         }
@@ -2954,9 +2955,10 @@ static int lease_request_result(struct efs_client_lease_request *r,int rc,
     if(!known && env_opid_trace)
         fprintf(stderr,"opid-lease: unresolved seq=%llu ino=%llu flags=%u rc=%d\n",
             (unsigned long long)r->q.id.seq,(unsigned long long)r->ino,r->flags,rc);
-    if (known == 1) {
+    if (known & 1) {
         r->complete=1;
         r->result=rc;
+        r->granted=rc==EFS_OK && known==3;
         opid_end(r->slot);
         r->slot=-1;
     }
@@ -3000,7 +3002,7 @@ int efs_client_lease_resume(struct efs_client_lease_request *r,int probe_only)
      * reply. Leave the exact request active so normal cleanup must prove its
      * receipt before compensating CLOSE; no descriptor was acknowledged. */
     const char *marker=getenv("EFS_FAULT_CREATE_ADOPT_REPLY_FILE");
-    if (rc==EFS_OK && known==1 &&
+    if (rc==EFS_OK && (known&1) &&
         r->flags==(EFS_LEASE_EDGE_OPEN|EFS_LEASE_EDGE_CLEAR_PENDING) &&
         marker && unlink(marker)==0) {
         fprintf(stderr,"test-create-adopt-reply-loss seq=%llu ino=%llu known=1 hidden=1\n",

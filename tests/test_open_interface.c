@@ -30,8 +30,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi)
+int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
 {
+    (void)created;
     assert(ino && gen && fi);
     return EFS_OK;
 }

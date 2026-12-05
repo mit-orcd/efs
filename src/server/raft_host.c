@@ -16804,7 +16804,14 @@ static int host_lease_submission_result(struct efs_raft_host *h,const uint8_t *c
         int rc=host_unpack_lease_edge(cmd,clen,&q,&ino,&gen,&flags,&token);
         if(rc!=EFS_OK)return rc;
         if(group!=efs_raft_shard_group(efs_kv_inode_shard(ino)))return EFS_ERR_INVAL;
-        *known=1;return EFS_OK;
+        *known=1;
+        /* D83: bit 1 tells a create's open step that the file's rights are the caller's, from the row as applied here. A
+         * replayed step reads the same row; once anything changed it (revision above 1) the caller asks as any opener. */
+        struct efs_delegation made;
+        if(flags==(EFS_LEASE_EDGE_OPEN|EFS_LEASE_EDGE_CLEAR_PENDING) && efs_delegation_get(h->kv,ino,gen,&made)==EFS_OK &&
+           made.phase==EFS_DELEG_EXCLUSIVE && made.revision==1 && made.owner.session_epoch==q.id.session_epoch &&
+           !memcmp(made.owner.client_uuid,q.id.client_uuid,EFS_OPID_UUID_LEN))*known=3;
+        return EFS_OK;
     }
     return host_lease_edge_result(h,cmd,clen,group,hint,known);
 }
