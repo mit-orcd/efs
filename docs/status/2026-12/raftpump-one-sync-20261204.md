@@ -2,17 +2,22 @@
 
 Coordinator's serial-wait review (Dec 3), item `raftpump`. This is performance work, not an alpha gate.
 
-**Verdict: drop for the reviewed design (section 5, variant A); variant B is the lead's ruling.**
-- **Prototype:** on nuc, one log sync per pump pass raised files/s by 47% and cut the median latency of
-  `open(O_CREAT)`, `rename()` and `unlink()` by 29 to 38% (section 4b).
-- **Reviewed design (step 0, section 4c):** replayed on devel's own passes, the follower that completes the quorum
-  makes a median of 3 `fdatasync()` calls per both-new pass (mean 2.38) where devel makes 3 (mean 2.97); the
-  lagging follower makes 4 (4.11) where devel makes 6 (5.56). That is about 30% of the prototype's saving on the
-  quorum path. The cause is one rule: a noop frame (empty heartbeat or duplicate AppendEntries) may only join an
-  open cohort, so each one for a group with no open cohort forces a joint release and a sync.
-- **Variant B, not reviewed:** a noop frame may also open its group's cohort; it writes nothing. The replay then
-  gives 1 (1.00) and 2 (1.64), near the prototype's 1. It is a best case: this load has no reads, and a heartbeat
-  carrying a read probe still forces a release.
+**Verdict: measured and dropped (Dec 4 night, lead's ruling on step 0b). No source change was made.**
+- **The wait is real** (sections 1 to 4b): on a member that follows both groups, a pump pass syncs `raft.log`
+  once per contiguous group run. With both leaders on one member, a prototype with one sync per pass gave +47%
+  files/s on nuc.
+- **The reviewed design (section 5, variant A) keeps too little of it** (step 0, section 4c): on the follower that
+  completes the quorum it makes a median of 3 `fdatasync()` per both-new pass where devel makes 3. Dropped by the
+  drop rule.
+- **Variant B (a noop frame may open its group's cohort) fails both fixed checks** (step 0b, section 4d):
+  - (a) With the leaders on different members, which is what elections alone give (D42 A9), the prototype gained
+    3.8% (36.20 against 34.86 files/s) and the ranges overlap. PASS needed at least 10% and no overlap.
+  - (b) Under a load with readers, B's mean on the quorum follower is 1.54 and 1.68 `fdatasync()` per both-new
+    pass where devel's is 2.93 and 3.08. PASS needed at most 1.5.
+- **What would revive it:** leader placement that puts both groups' leaders on one member (a co-location policy,
+  which D42 A9 removed for alpha); or a design whose replay stays near 1 sync per pass under reads, for example one
+  where heartbeats with read probes and full cohorts do not force a sync; and a split-leader end-to-end gain of at
+  least 10%. More groups per member would also raise the share of passes with several groups.
 
 - **The wait is real.** On a member that follows both groups, a pump pass with entries for both groups calls
   `fdatasync()` on the one raft log once per contiguous group run. The red count test measures 2 syncs for g0, g2
@@ -40,7 +45,7 @@ Coordinator's serial-wait review (Dec 3), item `raftpump`. This is performance w
   an upper bound for intel1.
 - No source change in `src/`.
 
-Tested source: branch `claude/raft-pump-sync-b3112d`, devel `c79a587b9` plus test commit `b404bd3f8`. The
+Tested source: devel `c79a587b9` plus test commit `b404bd3f8`. The
 measurement build adds the uncommitted counting patch `scripts/evidence/raftpump/obs.patch` (sha256 `3afdf009…`,
 full hash below). Host: intel1 (Intel Core Ultra 7 256V, 8 cores, 15 GiB, gcc 14.4.1, kernel 6.12, Python 3.12).
 The raft log is on XFS on NVMe (`$HOME`). The build is `-O3`, TCP transport and buffered I/O.
@@ -106,7 +111,10 @@ advertised durable until batch_end". So the rule for this piece is:
   `target = base + bytes` after both groups' appends. Then comes the prefix skip `base + synced_bytes >= target`
   (161, added by the merge). It also depends on `cover = d->bytes` (196) being taken when the sync starts.
 
-## 3. The red count test (`tests/test_raftpump_one_sync.py`, not wired)
+## 3. The red count test (`scripts/evidence/raftpump/red_count.py`, evidence only)
+
+It was `tests/test_raftpump_one_sync.py` until the drop; it moved unchanged except for its path setup. Not wired,
+no budget row.
 
 **What it runs.**
 - From `raft_host.c`, unchanged: `drain_inbox`, `host_inbox_batch_handoff`, `host_receive_persist` (with
@@ -372,10 +380,10 @@ n2 devel 5 (5.35), A 3 (3.42), B 2 (1.62); n3 devel 3 (3.03), A 2 (2.15), B 1 (1
 **Leaders in the six pairs of section 4b.** Node 1 led both groups in every round (`load.py` `place_leaders(c, 1,
 groups=(0, 2))`, `leaders {0: 1, 2: 1}` in each `load.txt`). So both followers followed both groups.
 
-**Split-leader pairs (plain against the gated prototype): not yet clean.** `split-plain1` gave 36.03 files/s (load
-5.59 before). `split-proto1` (32.27) ran beside the client-flush session's `make -j8`, and rounds 2 and 3 of both
-(5.5 to 6.4 files/s, load 12 to 19) ran beside its cluster. Three new pairs are queued on nuc to start when no
-client-flush process is left (`artifacts/stage0b`).
+**Split-leader pairs (plain against the gated prototype): not clean in this series.** `split-plain1` gave 36.03
+files/s (load 5.59 before). `split-proto1` (32.27) ran beside the client-flush session's `make -j8`, and rounds 2
+and 3 of both (5.5 to 6.4 files/s, load 12 to 19) ran beside its cluster. Not used; the clean pairs are in
+section 4d. A queued rerun (`stage0b`) was stopped before it ran and is empty.
 
 **Estimate, not measured, for 0.9 ms syncs (intel1 class).** Section 4b's estimate is the prototype's: roughly
 +10 to +20%. The design keeps only the share of the prototype's saving that it actually removes on the follower
@@ -395,7 +403,62 @@ that completes the quorum: (2.97 - 2.38) / (2.97 - 1) = 30% for A, about 100% fo
 - Which node is the quorum follower flips between rounds (n3 in section 4b's counts, n2 in `dc-one1`); the tables
   name the node and its role.
 
-## 5. Design note, revised after the Dec 4 review (C1 to C4), for the go
+## 4d. Step 0b (lead's checks for variant B, numbers fixed before the runs): both fail
+
+**Rules fixed by the lead before the runs.** (a) Three clean split-leader pairs, plain against the gated
+prototype: no client-flush process and 1-minute load under 2 before each round. PASS: the prototype's mean at least
+10% above plain's and the ranges do not overlap. (b) B's replay under a load with readers, both leaders on node 1,
+two rounds. PASS: on the quorum-completing follower, B's mean at most 1.5 `fdatasync()` per both-new pass in rounds
+where devel's mean is at least 2.5. DROP if (a) fails with election-only placement, or (b) fails.
+
+Tested head `6b4ceeb08` (`dc.patch` with a read-probe field, `load.py` `READERS`), nuc, 60 s rounds. Each round
+waited for the gate in `stage1.sh` (no client-flush process, load under 2).
+
+**How a real cluster places the two leaders: elections only.**
+- `docs/status/decisions.md` 243 (D42, A9): "Elections only for alpha"; the co-location pump and
+  `EFS_METADATA_BALANCE` were removed. `src/common/common.c` 145-146 keeps the variable only as a refusal: elections
+  alone place metadata leaders.
+- `src/server/raft_host.c` moves leadership only on faults or by the operator: an accept-starved leader hands over
+  (K106, 9712-9776), a stopping member steps down (9778-9783), an incompatible entry (4104-4105), a retired replica
+  (10360-10361), and `raft-step-down` (18382). Nothing co-locates or spreads leaders.
+- So each group elects its own leader, and two leaders on different members is the common placement. Check (a)
+  decides.
+
+**(a) Split-leader pairs** (group 0 led by node 1, group 2 by node 2; only node 3 follows both):
+
+| round | load before / after | files/s | create median | rename median | unlink median |
+|---|---|---|---|---|---|
+| plain 1 | 1.49 / 3.94 | 34.62 | 54.8 ms | 43.0 ms | 15.1 ms |
+| proto 1 | 1.44 / 6.10 | 34.82 | 55.1 ms | 40.9 ms | 15.5 ms |
+| plain 2 | 1.82 / 3.64 | 34.82 | 54.5 ms | 42.6 ms | 15.3 ms |
+| proto 2 | 1.33 / 4.50 | 36.87 | 51.3 ms | 39.3 ms | 15.1 ms |
+| plain 3 | 1.65 / 4.28 | 35.15 | 54.6 ms | 42.2 ms | 14.9 ms |
+| proto 3 | 1.57 / 4.76 | 36.90 | 51.7 ms | 38.4 ms | 14.9 ms |
+
+- Plain 34.62 to 35.15 (mean 34.86); prototype 34.82 to 36.90 (mean 36.20): +3.8%, and the ranges meet at 34.82.
+  **FAIL.**
+- The client-flush session started a new run (`run3.sh`) by the end of proto 1 (`after.txt`); without that round
+  the prototype's mean is 36.89, +5.8%, still under 10%.
+- Why: a group's quorum completes at the member that follows only that group (one sync per pass there), so the
+  member that follows both is off the quorum path for most commits (section 4c, `dc-split1`).
+
+**(b) B under reads** (`READERS=4`: each loops `readdir()` of a directory of 32 existing files, `stat()` of each,
+and `readdir()` of one writer's directory; both leaders on node 1):
+
+| round | load before | files/s | reads/s at the mount (stat median) | read-probe frames/s at n2 / n3 | quorum follower | devel mean | A mean | B mean |
+|---|---|---|---|---|---|---|---|---|
+| read1 | 1.75 | 38.50 | 3,598 (467 us) | 136 / 233 | n2 | 2.93 | 2.45 | **1.54** |
+| read2 | 1.60 | 36.22 | 3,564 (499 us) | 237 / 148 | n3 | 3.08 | 2.48 | **1.68** |
+
+- Means are `fdatasync()` per pass with new entries for both groups. The lagging follower: read1 n3 devel 6.23, B
+  3.36; read2 n2 devel 5.87, B 3.25.
+- The replay's self-check held in both rounds (0 mismatches).
+- **FAIL** in both rounds: B is above 1.5 where devel is above 2.5. Read-probe heartbeats are not noop-eligible and
+  force joint releases, as section 4c expected.
+
+**Result: drop.** (a) fails with election-only placement and (b) fails.
+
+## 5. Design note, revised after the Dec 4 review (C1 to C4); not built (dropped)
 
 **New order in one pass** (`drain_inbox`, `efs_raft_recv_batch`, `recv_batch_finish`):
 
@@ -456,7 +519,7 @@ the last one.
 - During the joint sync both groups are fenced. A read-index vote for either group in that window is answered
   only if `recv_vote_safe` allows it, as one group's is today.
 
-**C2: tests the fix must add** (all in `tests/test_raftpump_one_sync.py`; the threaded case also under tsan):
+**C2: tests the fix must add** (all in the red count test; the threaded case also under tsan):
 1. The counts: 1 sync for g0, g2 and for g0, g2, g0, g2. The test asserts "syncs before the last group's first
    reply" as well as printing it.
 2. An inbox of g2 AE, then g0 VOTE_REQ at a higher term, then g0 conflicting AE (truncates). The vote reply and
@@ -533,7 +596,15 @@ Review round (nuc):
 - Patch sha256 at `9ace8a2ee`: `obs.patch` `eb7489f02ac4792b5213dec2e3583660d772293df11c356e258b74ff0e929dc3`, `proto.patch` `a99d79cb5120cb786e8639af8e2bd16e04f1a8c693db793bf788f7e5725b059e`, `proto-count.patch` `fa9caaa8475a464acc3ee59377845f78281ae12bada475e10983264a1154499a`. The ungated versions are in commit `1069a334a`.
 - The first series is at head `16a0be025`. The gated series is at `9ace8a2ee` (`gated/`), with the patch hashes
   at that head.
-- The stable copy is the lead's chosen path above. The working tree `$HOME/efs-raftpump` stays for the after-measurement.
+- Step 0 and 0b (sections 4c, 4d) were added on Dec 4 at 22:40: `stage0/` (`dc-one1`, `dc-one2`, `dc-split1`,
+  `dc-split2` and the unclean split pairs) and `stage1/` (the clean split pairs and `read1`, `read2`), each round
+  with per-pass lines, `load.txt`, `before.txt`, `after.txt` and, for `dc` rounds, `summary.txt`. The whole
+  directory's `SHA256SUMS` is now sha256 `182b81e21032092a96cc9963248f65f1844cbaa4478f01e37b920fc9ce809eb0`
+  (185 files, `sha256sum -c` all OK); the 98 entries of the earlier `7690b55f…` file are unchanged in it.
+- `dc.patch` sha256: step 0 (`0eb3afa39`) `15ddfee6c52ae1dbc30a4b361f5f98e323b20fe074c22f41b73e59b237431696`; step 0b
+  (`6b4ceeb08`, adds the read-probe field) `f6eedc8dc6a9cb3c843f64c586e85b73ac11ef33d090f53af8e8986137bb3ea7`.
+- The working tree `nuc:$HOME/efs-raftpump` (builds and scratch) was removed after the drop. Builds are recreated
+  from the commits and the method under Reproduce.
 
 intel1, first round (section 4):
 
@@ -547,6 +618,8 @@ intel1, first round (section 4):
 - intel1 also holds `r2/`: builds of the review round's trees, and the counting round that was stopped when the
   other agent's bench started. Those numbers are not used.
 - Node 1's lines are the leader's passes and carry no entries.
+- `intel1:$HOME/efs-raftpump` (working trees `src`, `plain`, `proto`, `obs`, `smoke`, `tmp`, `screen` and five
+  scripts, about 2.2 GiB) is left in place while another agent's bench runs there; the lead removes it later.
 
 ## Baseline (devel on intel1)
 
@@ -554,22 +627,22 @@ intel1, first round (section 4):
 - `make test`: 2. It stops at `test_k161_retained_create_parent` (host_append_transaction /
   host_report_append_pack plain reads), one of devel's eight known failures.
 - `gen_settings.py --check`: 0. `test_env_inventory.py`: 0.
-- `test_make_test_recipe.py`: 0, with the new test in `NOT_WIRED`.
+- `test_make_test_recipe.py`: 0, then with the red count test in `NOT_WIRED`; after the drop the test moved to
+  `scripts/evidence/raftpump/red_count.py` and its `NOT_WIRED` line was removed (rc 0 on the Mac). The moved script
+  gives the same red result on nuc (rc 1; 1, 2 and 4 syncs).
 
 ## Not verified
 
 - No end-to-end round on intel1, because the other agent's bench was running there.
-- The design itself: there is no `src/` implementation. The prototype stands in for it and is not crash-safe.
-- How often non-cohort frames force a joint release under load.
-- A real `src/` implementation of section 5; there is none. The prototype stands in for it.
+- No `src/` implementation of section 5 or of variant B. The prototype stands in for them and is not crash-safe.
 - Python 3.9: intel1 has 3.12 only, and the Mac has no 3.9. The scripts use no f-strings or `match`.
-- Leaders on different members, RDMA, and direct I/O.
+- RDMA and direct I/O. Leaders on different members are measured only on nuc (section 4d).
 - No mutant was run: there is no fix yet. The harness is single-threaded, so it had no tsan run.
 
 ## Reproduce
 
 ```bash
-python3 tests/test_raftpump_one_sync.py   # Linux; rc 1 on devel (2 and 4 syncs, target 1)
+python3 scripts/evidence/raftpump/red_count.py   # Linux; rc 1 on devel (2 and 4 syncs, target 1)
 ```
 
 ```bash
@@ -600,7 +673,10 @@ The scripts:
   devel cohort, design eligibility, bytes, own `fdatasync()` calls) and per devel cohort close.
 - `scripts/evidence/raftpump/design_count.py` (step 0): replays each pass under the section 5 design and counts its
   `fdatasync()` calls; its devel replay must equal the measured count.
-- `load.py` takes `LEADERS=split` (group 0 led by node 1, group 2 by node 2).
+- `load.py` takes `LEADERS=split` (group 0 led by node 1, group 2 by node 2) and `READERS=<n>` (reader threads,
+  step 0b). Step 0b's rounds: `LEADERS=split` plain and gated-prototype trees alternately, three each; then
+  `READERS=4` on the `dc.patch` tree twice, each followed by `design_count.py` on `obs-n{1,2,3}.txt`. Start each
+  round only with no other cluster on the host and a 1-minute load under 2.
 - All four patches are files in the repository and are never applied to `src/`.
 
 Cleanup: `~/bin/edelete --force --delete <dir>` for the obs directory and the patched tree. `load.py` stops its

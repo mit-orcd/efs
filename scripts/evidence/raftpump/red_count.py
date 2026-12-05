@@ -10,14 +10,16 @@ both groups. fdatasync is wrapped by the linker and counted. Only the inbox
 Every successful AppendEntries reply and every apply must be covered by a
 completed fdatasync; that check holds on devel and must hold after the fix.
 Red on devel: two groups in one pass take 2 syncs (target 1), an interleaved
-inbox takes 4 (target 1). Not wired into make test (piece 1).
+inbox takes 4 (target 1). Evidence only since the piece was dropped (Dec 4):
+not wired, no budget row. Run: python3 scripts/evidence/raftpump/red_count.py
 """
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 if not sys.platform.startswith('linux'):
     print('raftpump one sync: Linux linker-wrap gate NOTRUN on this platform'); raise SystemExit(0)
-import csrc
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(root / 'tests'))
+import csrc  # noqa: E402
 s = csrc.module('raft_host')
 
 
