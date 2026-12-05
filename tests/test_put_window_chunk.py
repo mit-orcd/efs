@@ -75,7 +75,8 @@ static uint64_t now_ms(void)
 struct job_s { efs_ino_t ino; uint32_t ci; };
 '''
 for i, a in enumerate(opens):
-    code += 'static int open%d(efs_ino_t ino, uint32_t ci) { (void)ci; return put_win_open(%s); }\n' % (i, a)
+    code += ('static int open%d(efs_ino_t ino, uint32_t ci) { uint64_t s0 = 0, *seq_out = &s0, seq = 0; (void)ci; (void)seq_out; '
+             '(void)seq; return put_win_open(%s); }\n' % (i, a))
 for i, a in enumerate(closes):
     code += ('static void close%d(efs_ino_t ino, uint32_t ci) { struct job_s j = {ino, ci}, *job = &j; '
              '(void)job; (void)ci; (void)ino; put_win_close(%s); }\n') % (i, a)

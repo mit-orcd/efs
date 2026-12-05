@@ -27,6 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 write = (ROOT / 'src/client/write.c').read_text()
 pw = (ROOT / 'src/client/put_window.c').read_text()
+if 'void put_win_failed(' in pw:
+    sys.exit('flush_rule_sketch: this tree carries the K249 fix (piece 5b), which replaces the sketch; run the sketch '
+             'on a tree without it, e.g. git archive 2d25a92ca (tests/test_flush_foreign_put_fail.py tests the fix)')
 
 FLUSH = r'''/* SKETCH (clientflush piece 4): PUT the chunks the flush needs that are dirty; *left counts
  * the needed chunks not yet landed at the pass's start, *stole the PUTs it sent. */
