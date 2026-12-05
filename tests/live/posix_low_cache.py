@@ -30,7 +30,7 @@ DATA_LOW = dict(zip(KEYS[1:], (MIB, 32 * MIB, 32 * MIB, 32 * MIB)))
 PROFILES = {'default': {}, 'metadata-low': META_LOW, 'buffers-low': DATA_LOW,
             'combined-low': dict(META_LOW, **DATA_LOW)}
 COUNTS = {'basic-a': 224, 'basic-b': 224, 'peer': 72, 'prepare': 27, 'verify': 27,
-          'identity': 29, 'root': 59}
+          'identity': 29, 'root': 62}
 MOUNTS = ('fixture-hot', 'fixture-peer', 'fixture-rewrite', 'fixture-cold', 'main-a0', 'main-b0', 'main-a1', 'main-b1',
           'identity', 'persistence-prepare', 'persistence-verify', 'root-first', 'root-peer', 'root-cold')
 STATUSES = {'PASS', 'FAIL', 'SKIP', 'NOTRUN'}

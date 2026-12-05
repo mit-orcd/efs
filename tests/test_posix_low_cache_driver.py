@@ -109,7 +109,7 @@ class DriverTests(unittest.TestCase):
                     if suite == 'identity':
                         payload['selected'] = selected
                     else:
-                        payload.update(legacy=29, additional=30, counts={'PASS': 58, 'FAIL': 1})
+                        payload.update(legacy=29, additional=33, counts={'PASS': 61, 'FAIL': 1})
                     name.write_text(json.dumps(payload))
                 else:
                     name = path / f'{suite}.tsv'
@@ -118,9 +118,9 @@ class DriverTests(unittest.TestCase):
                     lines.extend([f'# summary pass={selected} fail=0 skip=0 total={selected}', '# complete'])
                     name.write_text('\n'.join(lines) + '\n')
                 report['suites'][suite] = gate.suite_rows(name, selected)
-            self.assertEqual(sum(sum(counts.values()) for counts in report['suites'].values()), 662)
+            self.assertEqual(sum(sum(counts.values()) for counts in report['suites'].values()), 665)
             self.assertEqual(gate.verdict('combined-low', report)[0], 'FAIL')
-            report['suites']['root'] = {'PASS': 59}
+            report['suites']['root'] = {'PASS': 62}
             self.assertEqual(gate.verdict('combined-low', report)[0], 'INCOMPLETE')
             report['suites']['identity'] = {'PASS': 29}
             self.assertEqual(gate.verdict('combined-low', report)[0], 'PASS')

@@ -440,44 +440,62 @@ os.close(fd)
         assert proc.returncode == 0, proc.returncode
     expect(snapshot(p), uid=B, gid=B, mode=0, size=4)
     assert p.read_bytes() == b'held'
-    if args.peer:
-        # An independent descriptor/peer probe must not suppress the cold
-        # metadata case, which depends on the separate peer metadata receipt.
-        peer_old_fd_seek(d, args)
 
 
-def peer_old_fd_seek(d, args):
-    primary = d / 'seek'
+def peer_descriptor(d, args, seed=b'a' * 4096):
+    if not args.peer:
+        raise NotRun('requires independent clients')
+    primary = d / 'file'
     peer = args.peer / d.parent.name / d.name / primary.name
-    primary.write_bytes(b'a' * 4096)
-    problems = []
-    with primary.open('rb', buffering=0) as stream:
-        fd = stream.fileno()
+    primary.write_bytes(seed)
+    return os.open(primary, os.O_RDONLY), peer
+
+
+def peer_write(path, offset, data):
+    writer = os.open(path, os.O_WRONLY)
+    try:
+        assert os.pwrite(writer, data, offset) == len(data)
+        os.fsync(writer)
+    finally:
+        os.close(writer)
+
+
+@case
+def held_descriptor_peer_reads(d, args):
+    fd, peer = peer_descriptor(d, args)
+    try:
+        assert os.pread(fd, 1, 4096) == b''  # warm the original EOF
+        peer_write(peer, 8191, b'Z')
+        assert os.pread(fd, 1, 8191) == b'Z', 'first read after peer growth'
+        os.truncate(peer, 128)
+        assert os.pread(fd, 2, 127) == b'a', 'short read after peer shrink'
+        assert os.pread(fd, 1, 128) == b'', 'EOF after peer shrink'
+        peer_write(peer, 0, b'Q')
+        assert os.pread(fd, 1, 0) == b'Q', 'same-size peer write'
+    finally:
+        os.close(fd)
+
+
+@case
+def held_descriptor_peer_seeks(d, args):
+    fd, peer = peer_descriptor(d, args)
+    try:
         assert os.lseek(fd, 0, os.SEEK_HOLE) == 4096
         os.truncate(peer, 128)
         for how in (os.SEEK_HOLE, os.SEEK_DATA):
+            position = os.lseek(fd, 0, os.SEEK_CUR)
             try:
-                result = os.lseek(fd, 128, how)
-            except OSError as exc:
-                if exc.errno != errno.ENXIO:
-                    problems.append(f'peer shrink seek {how}: errno={exc.errno}')
+                answer = os.lseek(fd, 128, how)
+            except OSError as error:
+                assert error.errno == errno.ENXIO, error
             else:
-                problems.append(f'peer shrink seek {how}: returned {result}')
-        with peer.open('r+b', buffering=0) as writer:
-            assert os.pwrite(writer.fileno(), b'Z', 8191) == 1
-            os.fsync(writer.fileno())
-        for how, expected in ((os.SEEK_DATA, 8191), (os.SEEK_HOLE, 8192)):
-            try:
-                result = os.lseek(fd, 8191, how)
-            except OSError as exc:
-                problems.append(f'peer growth seek {how}: errno={exc.errno}')
-            else:
-                if result != expected:
-                    problems.append(f'peer growth seek {how}: {result} != {expected}')
-        data = os.pread(fd, 1, 8191)
-        if data != b'Z':
-            problems.append(f'peer growth pread: {data!r} != b\'Z\'')
-    assert not problems, problems
+                raise AssertionError(f'peer shrink seek {how}: returned {answer}')
+            assert os.lseek(fd, 0, os.SEEK_CUR) == position
+        peer_write(peer, 8191, b'Z')
+        assert os.lseek(fd, 8191, os.SEEK_DATA) == 8191
+        assert os.lseek(fd, 8191, os.SEEK_HOLE) == 8192
+    finally:
+        os.close(fd)
 
 
 @case
@@ -704,7 +722,7 @@ def main():
         print(row['result'], name, row['detail'], flush=True)
         atomic_json(summary, report)
 
-    if args.xfs_control or not args.peer:
+    if not args.after_remount and (args.xfs_control or not args.peer):
         by_name['remounted_client_metadata']['detail'] = 'requires independent EFS peer and remount'
     report['complete'] = all(row['detail'] != 'pending' for row in report['rows'])
     report['counts'] = {status: sum(row['result'] == status for row in report['rows'])
