@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """D74 syscall ordering on mounts of one cluster, with descriptors held open."""
 import argparse
+import ctypes
+import mmap
+import platform
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import errno
@@ -696,6 +699,109 @@ def failed_shared_write(cluster, work):
           'write, size kept, fsync and close send nothing, retry works', flush=True)
 
 
+class Aio:
+    """Linux native AIO by system call (x86-64): the kernel sends the submitted writes of one direct-I/O file
+    to a FUSE mount without waiting for the first (FUSE_ASYNC_DIO), which write() from two threads does not."""
+    SETUP, DESTROY, GETEVENTS, SUBMIT, PWRITE = 206, 207, 208, 209, 1
+
+    class Iocb(ctypes.Structure):
+        _fields_ = [('data', ctypes.c_uint64), ('key', ctypes.c_uint32), ('rw_flags', ctypes.c_uint32),
+                    ('opcode', ctypes.c_uint16), ('reqprio', ctypes.c_int16), ('fd', ctypes.c_uint32),
+                    ('buf', ctypes.c_uint64), ('nbytes', ctypes.c_uint64), ('offset', ctypes.c_int64),
+                    ('reserved2', ctypes.c_uint64), ('flags', ctypes.c_uint32), ('resfd', ctypes.c_uint32)]
+
+    class Event(ctypes.Structure):
+        _fields_ = [('data', ctypes.c_uint64), ('obj', ctypes.c_uint64), ('res', ctypes.c_int64), ('res2', ctypes.c_int64)]
+
+    def __init__(self):
+        assert platform.machine() == 'x86_64', 'system call numbers are x86-64'
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.libc.syscall.restype = ctypes.c_long
+        self.context = ctypes.c_ulong(0)
+        assert self.libc.syscall(self.SETUP, 8, ctypes.byref(self.context)) == 0, os.strerror(ctypes.get_errno())
+        self.kept = []
+
+    def submit(self, fd, writes):
+        """writes: (payload, offset). One io_submit() for all of them."""
+        blocks = (self.Iocb * len(writes))()
+        for i, (payload, offset) in enumerate(writes):
+            page = mmap.mmap(-1, len(payload))
+            page.write(payload)
+            self.kept.append(page)
+            blocks[i] = self.Iocb(data=i, opcode=self.PWRITE, fd=fd, nbytes=len(payload), offset=offset,
+                                  buf=ctypes.addressof(ctypes.c_char.from_buffer(page)))
+        pointers = (ctypes.POINTER(self.Iocb) * len(writes))(*[ctypes.pointer(b) for b in blocks])
+        self.kept.append((blocks, pointers))
+        assert self.libc.syscall(self.SUBMIT, self.context, len(writes), pointers) == len(writes), \
+            os.strerror(ctypes.get_errno())
+
+    def results(self, count):
+        """The return value of each write, by its index: bytes written, or -errno."""
+        events = (self.Event * count)()
+        got = self.libc.syscall(self.GETEVENTS, self.context, count, count, events, None)
+        assert got == count, (got, os.strerror(ctypes.get_errno()))
+        return {e.data: e.res for e in events}
+
+
+def concurrent_shared_writes(cluster, work):
+    """Two pwrite() calls of one file in the mount at once, one of them failing: the one that returned its count is
+    stored, the one that returned -1 is not (D53, and no acknowledged write is lost)."""
+    peer = k.Mount(cluster, 2, 'peer')
+    control = work / 'hold'
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    with ExitStack() as fds:
+        a = opened(fds, owner.path / 'pair', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        contents = bytearray(b'0' * (2 * PART))
+        overwrite(a, contents, bytes(contents), 0)
+        os.fsync(a)
+        b = opened(fds, peer.path / 'pair', os.O_RDWR)
+        verify(b, contents)
+        direct = opened(fds, owner.path / 'pair', os.O_RDWR | os.O_DIRECT)
+        ino = os.fstat(a).st_ino
+        waiting = Path(f'/sys/fs/fuse/connections/{os.minor(os.stat(owner.path).st_dev)}/waiting')
+        aio = Aio()
+
+        def pair(round_, release_after_both_wait):
+            first, second = bytes([65 + round_ % 26]) * PART, bytes([97 + round_ % 26]) * PART
+            fifo = work / f'pair-{round_}'
+            os.mkfifo(fifo)
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            if not release_after_both_wait:
+                os.write(release, b'L')
+            held = owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n')
+            control.write_text(f'report-send 0 {fifo} {ino}\n')
+            aio.submit(direct, [(first, 0), (second, PART)])
+            if release_after_both_wait:
+                # One write is held in its commit. The kernel counts both as sent to the mount and unanswered.
+                deadline = time.monotonic() + 5
+                while owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n') == held or int(waiting.read_text()) < 2:
+                    assert time.monotonic() < deadline, f'the two writes did not reach the mount at once: {waiting.read_text()}'
+                    time.sleep(0.01)
+                os.write(release, b'L')
+            results = aio.results(2)
+            assert not control.exists(), 'no commit of the pair met the refusal'
+            assert sorted(results.values()) == [-errno.EIO, PART], results
+            for index, payload in enumerate((first, second)):
+                if results[index] == PART:
+                    contents[index * PART:(index + 1) * PART] = payload
+            # The acknowledged write is stored, the failed one is not, on both mounts and after a flush.
+            verify(b, contents)
+            os.fsync(a)
+            verify(b, contents)
+            verify(a, contents)
+
+        pair(0, True)
+        for round_ in range(1, 25):
+            pair(round_, False)
+    print('PASS two shared pwrite() calls at once, one failing: the acknowledged one stored, the failed one not, 25 pairs',
+          flush=True)
+
+
 def metadata_revision(cluster, work):
     """Replace the leader between the two read views, with and without a new grant."""
     owner = k.Mount(cluster, 1, 'owner')
@@ -903,6 +1009,7 @@ def main():
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
+    mode.add_argument('--concurrent-shared-writes', action='store_true', help='two pwrite() calls of one file at once, one failing')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
@@ -951,6 +1058,8 @@ def main():
             lost_access_reply(cluster, work)
         elif args.failed_shared_write:
             failed_shared_write(cluster, work)
+        elif args.concurrent_shared_writes:
+            concurrent_shared_writes(cluster, work)
         elif args.metadata_revision:
             metadata_revision(cluster, work)
         elif args.quota_observation:
