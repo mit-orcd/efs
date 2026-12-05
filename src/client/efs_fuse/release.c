@@ -171,11 +171,8 @@ static off_t inode_seek_data_hole(const struct efs_inode *ino, off_t off, int wh
 {
     if (off < 0)
         return -EINVAL;
-    if ((uint64_t)off >= ino->size) {
-        if (whence == SEEK_HOLE)
-            return (off_t)ino->size;
+    if ((uint64_t)off >= ino->size)
         return -ENXIO;
-    }
     uint32_t cs = fuse_chunk_size();
     if (cs == 0)
         return (whence == SEEK_HOLE) ? (off_t)ino->size : -ENXIO;

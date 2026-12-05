@@ -3043,12 +3043,25 @@ def opt_seek_hole_data(d):
         eq(os.lseek(fd, payload_offset, os.SEEK_DATA), payload_offset, "written data")
         eq(os.lseek(fd, payload_offset, os.SEEK_HOLE), eof, "implicit EOF hole")
         for how in (os.SEEK_HOLE, os.SEEK_DATA):
-            expect_err(errno.ENXIO, os.lseek, fd, eof + 1, how)
-            eq(os.lseek(fd, 0, os.SEEK_CUR), eof, "failed seek leaves offset unchanged")
+            for offset in (eof, eof + 1):
+                expect_err(errno.ENXIO, os.lseek, fd, offset, how)
+                eq(os.lseek(fd, 0, os.SEEK_CUR), eof, "failed seek leaves offset unchanged")
+            # Linux handlers can report ENXIO before applying the generic
+            # negative-offset check. The EFS unit test pins its EINVAL path.
+            expect_err((errno.EINVAL, errno.ENXIO), os.lseek, fd, -1, how)
+            eq(os.lseek(fd, 0, os.SEEK_CUR), eof, "negative seek leaves offset unchanged")
         eq(os.fstat(fd).st_size, eof, "seek does not extend the file")
+        eq(rd(p), bytes(payload_offset) + b"END", "sparse file contents")
+        os.ftruncate(fd, 0)
+        for how in (os.SEEK_HOLE, os.SEEK_DATA):
+            expect_err(errno.ENXIO, os.lseek, fd, 0, how)
+        eq(os.fstat(fd).st_size, 0, "empty file remains empty")
+        eq(os.pwrite(fd, b"DATA", 0), 4, "dense write")
+        eq(os.lseek(fd, 0, os.SEEK_DATA), 0, "dense data")
+        eq(os.lseek(fd, 0, os.SEEK_HOLE), 4, "virtual hole reachable from below EOF")
+        eq(os.fstat(fd).st_size, 4, "dense seek does not extend the file")
     finally:
         os.close(fd)
-    eq(rd(p), bytes(payload_offset) + b"END", "sparse file contents")
 
 
 @test
