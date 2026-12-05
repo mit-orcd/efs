@@ -6,9 +6,11 @@ and success are unchanged. (The truncate's own ESTALE is tests/test_k167_truncat
 Also utimensat(2)'s authorization (check_utimens_perm): explicit times, or one time with the other UTIME_OMIT, by a
 non-owner: EPERM; both UTIME_NOW: owner or write permission, else EACCES; root passes; the times that come with a
 truncate's SIZE are not checked again; the export root takes no write check (as check_dir_wx), its explicit times
-stay the owner's. The check_access stub models only the "other" class (callers here have no group).
+stay the owner's. The real check_access (support.c) decides write permission; only the caller's supplementary
+groups are stubbed. A touch through the owning group's write bit is allowed, and the group class wins over "other".
 Mutants (each must fail): a handle gets ESTALE too; chmod, chown or utimens not mapped; no utimens check; one UTIME_NOW
-taken for a touch; a touch needs the owner; root checked; a truncate's times checked; export root write-checked.
+taken for a touch; a touch needs the owner; root checked; a truncate's times checked; export root write-checked;
+the file's group passed as the caller's; group compared the wrong way; supplementary groups ignored.
 EFS_FUSE_SOURCE=<old files> is the negative control."""
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
@@ -19,6 +21,8 @@ assert 'static int setattr_gone_by_path(' in s, \
 a = s.index('static int setattr_gone_by_path(')
 b = s.index('int efs_fuse_setattr_ino(')
 fn = s[a:s.index('\n}\n', b) + 3]
+c0 = s.index('\nint check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,\n') + 1  # the definition, not the prototype
+CA = s[c0:s.index('\n}\n', c0) + 3]
 PRE = r'''
 #include <assert.h>
 #include <errno.h>
@@ -55,8 +59,9 @@ static int r_getattr;
 static int virt_kind(fuse_ino_t i) { (void)i; return 0; }
 static int fuse_stat_errno(int rc) { return rc == EFS_ERR_NOT_FOUND ? -ENOENT : -EIO; }
 static int efs_client_rpc_getattr_permissions(int e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; *r = held; return r_getattr; }
-static int check_access(const struct efs_inode *r, uid_t u, gid_t g, int mask) /* "other" class only */
-{ (void)g; if (u == r->uid) return 0; return (mask & W_OK) && !(r->mode & 2) ? -EACCES : 0; }
+static gid_t supp = (gid_t)-1; /* the caller's one supplementary group, (gid_t)-1 for none */
+static int caller_in_group(gid_t g) { return g == supp; }
+static int efs_mode_is_dir(uint32_t m) { return S_ISDIR(m); }
 int efs_fuse_chmod_ino(fuse_ino_t i, mode_t m) { (void)i; (void)m; return r_chmod; }
 int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) { (void)i; (void)u; (void)g; return r_chown; }
 int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { (void)i; (void)n; (void)f; return r_trunc; }
@@ -109,13 +114,24 @@ int main(void)
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* the owner, mode 0644 */
     held.mode = 0100400;
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* the owner needs no write bit */
+    /* touch through the group class (caller 100, file uid 200 gid 300) */
+    context.uid = 100; context.gid = 300; held.uid = 200; held.gid = 300;
+    held.mode = 0100664;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* primary group may write */
+    held.mode = 0100646;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);      /* group class wins over "other" */
+    context.gid = 100; supp = 300; held.mode = 0100664;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* supplementary group may write */
+    supp = (gid_t)-1;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);      /* no group: "other" has no write bit */
+    assert(go(A | M, 0, 0, 0, 0, 0) == -EPERM);                 /* explicit times stay the owner's */
     return 0;
 }
 '''
-def run(f):
+def run(f, ca=CA):
     d = tempfile.mkdtemp()
     try:
-        c = Path(d) / 'a.c'; c.write_text(PRE + f + MAIN)
+        c = Path(d) / 'a.c'; c.write_text(PRE + ca + f + MAIN)
         r = subprocess.run(['cc', '-o', d + '/a', str(c)], capture_output=True, text=True)
         if r.returncode: print(r.stderr[-400:]); return -1
         return subprocess.run([d + '/a'], stderr=subprocess.DEVNULL).returncode
@@ -136,9 +152,15 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('export root write-checked', fn.replace('row.ino == EFS_ROOT_INO ? 0 : check_access', 'check_access')),
         ('root checked', fn.replace('virt_kind(ino) || !ctx || ctx->uid == 0)\n        return 0;\n    struct efs_inode row;', 'virt_kind(ino) || !ctx)\n        return 0;\n    struct efs_inode row;')),
         ('truncate times checked', fn.replace('if (!(to_set & FUSE_SET_ATTR_SIZE)) {', 'if (1) {')))
+muts += (('file group passed as the caller\'s', fn.replace('check_access(&row, ctx->uid, ctx->gid, W_OK)', 'check_access(&row, ctx->uid, row.gid, W_OK)')),)
+ca_muts = (('group compared the wrong way', CA.replace('gid == ino->gid ||', 'gid != ino->gid ||')),
+           ('supplementary groups ignored', CA.replace(' || caller_in_group(ino->gid))', ')')))
 for n, m in muts:
     if m == fn: fails.append('mutant did not apply: ' + n)
     elif run(m) == 0: fails.append('mutant survived: ' + n)
+for n, m in ca_muts:
+    if m == CA: fails.append('mutant did not apply: ' + n)
+    elif run(fn, m) == 0: fails.append('mutant survived: ' + n)
 if fails: print('FAIL', fails); sys.exit(1)
 print('PASS k167 setattr: ESTALE without a handle for chmod, chown, utimens; ENOENT beside an ftruncate; utimensat '
-      'authorization EPERM/EACCES/owner/root/truncate; %d mutants killed' % len(muts))
+      'authorization EPERM/EACCES/owner/root/truncate/group; %d mutants killed' % (len(muts) + len(ca_muts)))
