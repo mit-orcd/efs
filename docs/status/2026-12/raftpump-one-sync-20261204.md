@@ -408,6 +408,19 @@ the last one.
   scheduling, which also stayed inside its spread. The NUC disk then was slower again (W93 round 7: mean
   `fdatasync()` 7.2 ms). So the size of the gain depends on the disk, and intel1 will gain less.
 
+**The raft log rotation session (xorinox, `docs/status/2026-12/raftlogrotate-lock-20261204.md` on devel
+`3f1b7fbae`).**
+- The follower's batch sync is what waits behind a rotation. A rotation's final step holds `d->mu` across
+  `fdatasync()` of the new file, `rename()` and `fsync()` of the directory: a median of 6.1 to 11.4 ms by member,
+  longest 15.2 ms. The pump waited behind it 10 times in 300 s, 8 of them over 1 ms. In run 2 its next log call
+  after such a wait was `raft_log_defer_end`, 0.1 ms later, with no append between.
+- Their `fdatasync(new)` under the lock took 1,394 to 6,687 µs by member (longest 11,695 µs). Beside it: nuc's
+  first `fdatasync()` of a pass, median 2.9 to 3.8 ms (section 4b), and intel1's barrier median 0.92 ms (section 4).
+  The three hosts differ by up to a factor of 7; the gain of one sync per pass scales with that time.
+- Link to this piece: with one `fdatasync()` per pass instead of up to six, a follower's pass enters
+  `raft_log_defer_end` once, so it has one chance per pass, not several, to queue behind a rotation's final step.
+  Not measured here: the nuc rounds did not count rotations.
+
 ## Raw evidence (outside Git)
 
 Review round (nuc):
