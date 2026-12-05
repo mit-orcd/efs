@@ -11,7 +11,8 @@ are made, the mount is replaced, then measured), so no number comes from the ker
   open_write_close, open_read_close  open(), one 4 KiB call, close(), as one figure
   create_write_close    the same on a new file (O_CREAT | O_EXCL)
   new_Nx4k, new_1x1m    a NEW file: open(O_CREAT | O_EXCL), N pwrite() of 4 KiB one after another (or one of
-              1 MiB), close(), as one figure; NAME_files_per_s is that loop's rate; new_then_stat is stat() after it
+              1 MiB), close(), as one figure; NAME_files_per_s is that loop's rate; new_then_stat is stat() after it;
+              new_0 has no write; newtrunc_* opens with O_CREAT | O_TRUNC (shell redirect, cp, tar)
   idle_sends_per_s  send-family system calls of the efs-fuse process per second while it holds one file open and
               nothing calls into it (strace -f -c for 10 s): its requests to the members
 Run the same file in a build of devel and of the branch, in turn, on one idle host; compare the medians with the
@@ -81,15 +82,17 @@ def main():
         out['create_write_close'] = statistics.median(
             timed(cycle, mount.path / f'n{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 1)[0] for i in range(q))
 
-        def new_file(path, count, block):   # a NEW file: create, count writes one after another, close
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        def new_file(path, count, block, how=os.O_EXCL):   # a NEW file: create, count writes one after another, close
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | how, 0o644)
             for nth in range(count):
                 os.pwrite(fd, block, nth * len(block))
             os.close(fd)
-        for name, count, block in (('new_1x4k', 1, BLOCK), ('new_2x4k', 2, BLOCK), ('new_3x4k', 3, BLOCK),
-                                   ('new_8x4k', 8, BLOCK), ('new_1x1m', 1, BLOCK * 256)):
+        for name, count, block, how in (('new_0', 0, BLOCK, os.O_EXCL), ('new_1x4k', 1, BLOCK, os.O_EXCL),
+                                        ('new_2x4k', 2, BLOCK, os.O_EXCL), ('new_3x4k', 3, BLOCK, os.O_EXCL),
+                                        ('new_8x4k', 8, BLOCK, os.O_EXCL), ('new_1x1m', 1, BLOCK * 256, os.O_EXCL),
+                                        ('newtrunc_1x4k', 1, BLOCK, os.O_TRUNC), ('newtrunc_3x4k', 3, BLOCK, os.O_TRUNC)):
             start = time.perf_counter_ns()
-            took = [timed(new_file, mount.path / f'{name}-{i}', count, block)[0] for i in range(q)]
+            took = [timed(new_file, mount.path / f'{name}-{i}', count, block, how)[0] for i in range(q)]
             out[name] = statistics.median(took)
             out[name + '_files_per_s'] = q * 1e9 / (time.perf_counter_ns() - start)
             if count == 1 and block is BLOCK:
