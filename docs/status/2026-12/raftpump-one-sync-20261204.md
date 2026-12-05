@@ -71,8 +71,10 @@ advertised durable until batch_end". So the rule for this piece is:
 
 - A sync proves only the bytes written before it started. A reply or an apply may rely only on such a sync.
 - A follower batch's records keep their own durability duty until a sync whose `cover` includes them returns 0.
-- The fix needs no line that merge added. It relies on `cover = d->bytes` being taken at the start of the sync,
-  which was there before the merge.
+- The fix edits nothing in `raft_log.c`, but it depends on lines that merge added. The one sync per pass runs
+  `raft_log_defer_end` (339), then the `log_sync_locked` wrapper (230-232, added by the merge), which passes
+  `target = base + bytes` after both groups' appends. Then comes the prefix skip `base + synced_bytes >= target`
+  (161, added by the merge). It also depends on `cover = d->bytes` (196) being taken when the sync starts.
 
 ## 3. The red count test (`tests/test_raftpump_one_sync.py`, not wired)
 
@@ -90,7 +92,8 @@ advertised durable until batch_end". So the rule for this piece is:
   `efs_raft_disk_covered_index(synced_bytes) >= match_index`.
 - That check holds on devel and must hold after the fix.
 
-**Result on intel1, devel (rc 1, three runs, same counts):**
+**Result on intel1, devel (rc 1 in each of three runs, same counts; the output is in `redtest-{1,2,3}.txt` with
+the raw evidence):**
 
 | inbox in one pass | log `fdatasync()` in the pass | syncs before the last group's first reply | target |
 |---|---|---|---|
@@ -146,25 +149,41 @@ second per thread.
 - n3 is behind n2 (fewer, larger passes). With 11 runs per pass, its inbox alternates between the groups. Merging
   runs of the same group is part of the design below.
 - No client-visible latency was measured. That is the fix's before-and-after (rule 4).
+- `place_leaders` put both leaders on node 1, so both followers follow both groups. With the leaders split, a
+  group's quorum ack can come from a member that follows only that group, and the gain at the client is smaller.
+  The drop rule is met; the client gain is not established.
 
 ## 5. Design note (for the go; no code yet)
 
 **New order in one pass.** In `drain_inbox`, `efs_raft_recv_batch` and `recv_batch_finish`:
 
-1. **Append.** Split the inbox by group and keep each group's message order. Cross-group order carries no meaning
-   on a follower; each group's AppendEntries are checked against that group's log only. For each group, open
-   its receive cohort (`batch_begin`, `recv_replies`) and run `efs_raft_recv` for its messages. Each append
-   `write()`s its records and defers the sync. The existing limits still close a cohort early, as today:
-   `EFS_RAFT_RECV_MAX`, `EFS_RAFT_AE_BYTES`, an ineligible message, a term change. Such a close costs its own
-   sync.
+1. **Append.** Walk the inbox in its order, as today: no message is reordered. Each group keeps one receive
+   cohort (`batch_begin`, `recv_replies`) open for the whole pass. A frame of group 0 after a frame of group 2
+   joins group 0's open cohort instead of closing group 2's. So g0, g2, g0, g2 is two cohorts, not four runs.
+   Each append `write()`s its records and defers the sync. The existing limits still close a cohort early, as
+   today: `EFS_RAFT_RECV_MAX`, `EFS_RAFT_AE_BYTES`, an ineligible message, a term change. Such a close costs its
+   own sync.
 2. **Sync once.** One barrier for the whole pass: one `host_receive_persist` around one `raft_log_defer_end`
    whose `cover` includes both groups' records. While it runs, both groups are fenced (`recv_persisting`), as
    one group is today.
 3. **Release.** Check each group's term and boot against its cohort, as `recv_batch_finish` does today. Then send
    the replies of group 0, then of group 2. Then apply group 0, then group 2. Then do the handoff.
 
-`recv_batch_finish` splits into a persist half and a release half. `efs_raft_recv_batch` keeps its current
-single-group behaviour for its other callers and tests.
+**What the fix touches, and what is outside the brief's list.**
+- `src/server/raft_host.c`: `drain_inbox` (edited); `host_receive_persist` (outside the list, see below).
+- `src/raft/raft.c`: `efs_raft_recv_batch` and `recv_batch_finish` (edited). `recv_batch_finish` splits into a
+  persist half and a release half, and the release half becomes a new function. `efs_raft_recv_batch` keeps its
+  current single-group behaviour for its other callers and tests. A new entry point opens a cohort, adds frames
+  and closes it with the shared barrier. The cohort (`struct recv_replies`) moves from
+  `efs_raft_recv_batch`'s stack to the caller's (`drain_inbox`), because it must outlive one call.
+- `src/raft/raft_log.c`, `raft_disk.c`: no edit.
+- **Outside the list:** the joint fence. Today `receive_persist` (`raft.c:274`) fences one group
+  (`recv_persisting`) and calls the hook `host_receive_persist` (`raft_host.c:8676`), which drops `h->mu`.
+  Group 0's open cohort must also be fenced while the shared sync runs. Otherwise a handler thread that takes
+  `h->mu` in that window could drive group 0 in the middle of its cohort. That needs `receive_persist` (or a
+  sibling of it) to fence both groups. **The lead decides whether `receive_persist` may be changed.** Without it
+  the piece cannot be done safely. `raftlog-rotate` works in `rotate_run` in `raft_log.c` and `readdir-reads` in
+  `server_raft_host_readdir`; neither is touched here.
 
 **No reply promises durability before its sync.**
 - Every reply and every apply is issued in step 3. Step 3 runs only after the barrier of step 2 returned
@@ -211,15 +230,18 @@ single-group behaviour for its other callers and tests.
 2. Release a group after its own `batch_end` but before the pass's last append. The coverage check kills it.
 3. On a failed sync, fence only the last group. A new failing-sync case (wrapped `fdatasync` returns `EIO`) asserts
    no reply, no apply and `EFS_ERR_IO` on both groups.
-4. Reorder messages within one group when merging runs. The interleaved case expects 4 successful replies; a
-   wrong `prev_index` fails the reply.
+4. Close a group's cohort when the other group's frame arrives (devel's contiguous runs). The interleaved case
+   counts 2 syncs instead of 1.
 5. Keep one barrier per run (devel). Both counts fail.
+6. Leave group 0 unfenced during the shared sync. A threaded case, like `test_receive_persist.py`'s, takes
+   `h->mu` during the stalled sync and asserts that group 0 answers BUSY. That case runs under tsan.
 
 ## Raw evidence (outside Git)
 
 - Location: `intel1:$HOME/efs-artifacts/raftpump-20261204/`. It holds `obs.patch`, `run1/` and `run2/` (per pass
-  lines `obs-n{1,2,3}.txt`, `load.txt`, `summary.txt`, `before.txt`, `after.txt`) and `base-rc.txt`.
-- `SHA256SUMS` sha256 `58512297cb47b6d3af7d73fb8d9dd4f986f77392ebb0d6c36c4d0ced7a1e90fa`.
+  lines `obs-n{1,2,3}.txt`, `load.txt`, `summary.txt`, `before.txt`, `after.txt`), `base-rc.txt` and
+  `redtest-{1,2,3}.txt`.
+- `SHA256SUMS` sha256 `e931015bad43e85ad52c4de2f5a1e6d30f0b1db1676d460e2038d25a57d6eb27`.
 - `obs.patch` sha256 `3afdf0099d3f4e3e73d64903d1bc0c8227ca34d6c493ba6c6d5a1b5c8246affc`.
 - Node 1's lines are the leader's passes and carry no entries.
 
@@ -238,6 +260,7 @@ single-group behaviour for its other callers and tests.
   syscalls.
 - Python 3.9: intel1 has 3.12 only, and the Mac has no 3.9. The scripts use no f-strings or `match`.
 - Leaders on different members, RDMA, and direct I/O.
+- No mutant was run: there is no fix yet. The harness is single-threaded, so it had no tsan run.
 
 ## Reproduce
 
