@@ -92,9 +92,13 @@ newer libfuse releases do not reach a host this way. Once deps/libfuse exists,
 `make` uses it by itself, also on a host whose system libfuse is newer or has
 the io_uring transport; to go back, remove deps/libfuse or pass
 `EFS_FUSE_PREFIX=` (empty: the system library). The private build has the
-io_uring transport of libfuse 3.18 only if the liburing development files are
-on the host when `make libfuse` runs (on nuc they were not, so it was built
-without); its last lines say which.
+io_uring transport of libfuse 3.18 only if both the liburing and the libnuma
+development files are on the host when `make libfuse` runs (Debian and Ubuntu:
+`liburing-dev` and `libnuma-dev`; RHEL and Rocky: `liburing-devel` and
+`numactl-devel`); on nuc they were not, so it was built without. Its last
+lines say which. A libfuse built without them still accepts `-o io_uring` and
+only logs "fuse: failed to start io-uring" at mount, so that option and string
+do not show that a library has the transport.
 
 ## Configuration
 
