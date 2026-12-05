@@ -53,7 +53,7 @@ sha256() {
 }
 pc_version() { sed -n "s/^Version: *//p" "$1/lib/pkgconfig/fuse3.pc" 2>/dev/null || true; }
 remove_tree() {
-    if [ -x ~/bin/edelete ]; then ~/bin/edelete --force --delete "$1"; else rm -rf "$1"; fi
+    if [ -x ~/bin/edelete ]; then ~/bin/edelete --force --delete "$1" >/dev/null; else rm -rf "$1"; fi
 }
 
 if [ -n "$version" ]; then

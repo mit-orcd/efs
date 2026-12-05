@@ -1241,6 +1241,8 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--gc-sections -o $@ $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB) $(LDFLAGS)
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
+# A new private libfuse (make libfuse) recompiles and relinks the client.
+$(CLIENT_OBJS) efs-fuse: $(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)
