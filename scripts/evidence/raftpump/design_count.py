@@ -5,7 +5,7 @@ Usage: python3 scripts/evidence/raftpump/design_count.py OBS_FILE [START_US END_
 
 Input: pass lines from a member built with scripts/evidence/raftpump/dc.patch (obs.patch plus a per-frame record
 `fr=`). Each frame record is f<g>,<type>,<nentries>,<in_devel_cohort>,<kind>,<bytes>,<own_fsyncs>,<rc>,<role>,
-<read_boundary>; kind is 1 tail-extending AE, 2 noop (joins an open cohort only), 3 overlap suffix, 0 not
+<read_boundary>[,<read_probe>]; kind is 1 tail-extending AE, 2 noop (joins an open cohort only), 3 overlap suffix, 0 not
 eligible. Each devel cohort close is b<g>,<fsyncs>,<rc>.
 
 Design rule replayed (section 5 with review conditions B1/B2): one cohort per group, open only for an eligible
@@ -69,7 +69,7 @@ def replay(recs, noop_opens=False):
     for i, (t, v) in enumerate(recs):
         if t != 'f':
             continue
-        g, typ, nent, indev, kind, nbytes, fs, rc, role, rb = v
+        g, typ, nent, indev, kind, nbytes, fs, rc, role, rb = v[:10]
         if rc != 0:
             release('error')
             syncs += fs
@@ -112,6 +112,11 @@ def main():
     bad = sum(1 for kv, recs in rows if replay(recs)[0] != kv['fsyncs'])
     print('passes %d (buffer overflow, skipped: %d); self-check: devel count != measured fsyncs in %d passes'
           % (len(rows), over, bad))
+    probes = sum(1 for kv, recs in rows for t, v in recs if t == 'f' and len(v) > 10 and v[10])
+    if rows:
+        secs = max((rows[-1][0]['t'] - rows[0][0]['t']) / 1e6, 1e-9)
+        print('AppendEntries frames carrying a read probe (last_log_index set): %d, %.1f per second'
+              % (probes, probes / secs))
     for variant, noop_opens in (('A: section 5 as written (a noop joins only an open cohort)', False),
                                 ('B: a noop frame may open its group\'s cohort', True)):
         print('-- design variant %s' % variant)

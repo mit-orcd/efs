@@ -1,5 +1,5 @@
 diff --git a/src/raft/raft.c b/src/raft/raft.c
-index c9db658..87a8f27 100644
+index c9db658..c34894c 100644
 --- a/src/raft/raft.c
 +++ b/src/raft/raft.c
 @@ -4,6 +4,7 @@
@@ -68,17 +68,18 @@ index c9db658..87a8f27 100644
          if (r->recv_replies && (!eligible || total + bytes > EFS_RAFT_AE_BYTES)) {
              BO_COUNT(!eligible ? BO_FOLLOW_INELIGIBLE : BO_FOLLOW_BYTES);
              if (!eligible && reject==BO_TAIL_BEHIND && BO_ON())
-@@ -2936,7 +2980,13 @@ int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
+@@ -2936,7 +2980,14 @@ int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
              r->recv_replies = &replies;
          }
          if (overlap) BO_COUNT(BO_BATCH_OVERLAP);
 +        unsigned rp_a = rp_fsyncs;
 +        int rp_in = r->recv_replies != NULL;
          rc = efs_raft_recv(r, &msgs[i]);
-+        /* g,type,nentries,in_devel_cohort,kind,bytes,own_fsyncs,rc,role,read_boundary */
-+        rp_put("f%u,%u,%u,%d,%d,%llu,%u,%d,%u,%d;", (unsigned)r->group, (unsigned)msgs[i].type,
++        /* g,type,nentries,in_devel_cohort,kind,bytes,own_fsyncs,rc,role,read_boundary,read_probe */
++        rp_put("f%u,%u,%u,%d,%d,%llu,%u,%d,%u,%d,%d;", (unsigned)r->group, (unsigned)msgs[i].type,
 +               (unsigned)msgs[i].nentries, rp_in, rp_c ? rp_kind : 0, (unsigned long long)rp_bytes,
-+               rp_fsyncs - rp_a, rc, (unsigned)r->role, rp_ov && msgs[i].last_log_index != 0);
++               rp_fsyncs - rp_a, rc, (unsigned)r->role, rp_ov && msgs[i].last_log_index != 0,
++               msgs[i].last_log_index != 0);
          if (rc != EFS_OK) {
              if (r->recv_replies) BO_COUNT(BO_FOLLOW_ERROR);
              return r->recv_replies ? recv_batch_finish(r, rc) : rc;

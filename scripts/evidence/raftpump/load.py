@@ -6,6 +6,8 @@ TREE is a built tree (make all, make tests/faults/efsd), plain or with scripts/e
 (counts) or proto.patch (the one-sync prototype) applied.
 RUN_SECONDS (default 70) and THREADS (default 4) set the load. Node 1 leads both groups, so nodes 2 and 3
 follow both. LEADERS=split puts group 0 on node 1 and group 2 on node 2, so only node 3 follows both.
+READERS (default 0) adds reader threads: each loops readdir() of a directory of 32 existing files, stat() of
+each of them, and readdir() of one writer's directory; it prints reads/s and the stat() median.
 Each member writes one line per pump pass to <dir>/obs-n<i>.txt (the patch's EFS_RAFTPUMP_OBS).
 Each thread works in its own directory: open(O_CREAT) and write 1 byte, close, rename() within the
 directory, unlink(), in a loop until the deadline. Prints uptime before and after, the loop count, files/s
@@ -20,6 +22,8 @@ import k33_daemons as k  # noqa: E402
 
 SECONDS = int(os.environ.get('RUN_SECONDS', '70'))
 SPLIT = os.environ.get('LEADERS', 'one') == 'split'
+READERS = int(os.environ.get('READERS', '0'))
+FIXED = 32
 THREADS = int(os.environ.get('THREADS', '4'))
 OBS = Path(os.environ['EFS_RAFTPUMP_OBS_DIR']).resolve()
 
@@ -41,6 +45,24 @@ def worker(d, deadline, out, idx, lat):
         lat['create'].append(t1 - t0)
         lat['rename'].append(t2 - t1)
         lat['unlink'].append(t3 - t2)
+        n += 1
+    out[idx] = n
+
+
+def reader(ro, dirs, deadline, out, idx, lat):
+    n = 0
+    pc = time.perf_counter
+    k_ = idx
+    while time.monotonic() < deadline:
+        names = os.listdir(ro)
+        n += 1
+        for name in names:
+            t0 = pc()
+            os.stat(ro / name)
+            lat['stat'].append(pc() - t0)
+            n += 1
+        os.listdir(dirs[k_ % len(dirs)])
+        k_ += 1
         n += 1
     out[idx] = n
 
@@ -70,6 +92,10 @@ def main():
             d = m.path / ('d%d' % t)
             d.mkdir()
             dirs.append(d)
+        ro = m.path / 'ro'
+        ro.mkdir()
+        for j in range(FIXED):
+            (ro / ('s%d' % j)).write_bytes(b'x')
         print('uptime before:', subprocess.check_output(['uptime'], text=True).strip(), flush=True)
         t0 = time.monotonic()
         print('load start %d' % int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6), flush=True)
@@ -77,6 +103,9 @@ def main():
         out = [0] * THREADS
         lat = {'create': [], 'rename': [], 'unlink': []}
         ts = [threading.Thread(target=worker, args=(dirs[t], deadline, out, t, lat)) for t in range(THREADS)]
+        rout = [0] * READERS
+        rlat = {'stat': []}
+        ts += [threading.Thread(target=reader, args=(ro, dirs, deadline, rout, t, rlat)) for t in range(READERS)]
         for t in ts:
             t.start()
         for t in ts:
@@ -87,6 +116,11 @@ def main():
         print('loops per thread (open+write+close, rename, unlink each): %r, total %d in %.1f s' %
               (out, sum(out), time.monotonic() - t0), flush=True)
         print('files/s %.2f' % (sum(out) / SECONDS), flush=True)
+        if READERS:
+            xs = sorted(rlat['stat'])
+            print('readers %d: reads/s %.1f (readdir and stat calls); stat us: n=%d median %.0f p90 %.0f' % (
+                READERS, sum(rout) / SECONDS, len(xs), 1e6 * statistics.median(xs) if xs else 0,
+                1e6 * xs[int(0.9 * (len(xs) - 1))] if xs else 0), flush=True)
         for op in ('create', 'rename', 'unlink'):
             xs = sorted(lat[op])
             print('%s us: n=%d median %.0f p90 %.0f' % (op, len(xs), 1e6 * statistics.median(xs),
