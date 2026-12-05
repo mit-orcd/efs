@@ -415,6 +415,9 @@ sudo python3 scripts/qualify.py low-cache-posix --candidate "$revision" \
   --out /data1/efs/evidence/posix-cache-RUN-ID
 ```
 
+The separate privileged-suite reproduction from the first qualification
+is retained at [scripts/evidence/amd-root-posix/run.sh](../../scripts/evidence/amd-root-posix/run.sh).
+
 The launcher is [the qualification subcommand](../../scripts/qualify.py),
 which calls [the standalone gate](../../tests/live/posix_low_cache.py).
 Use the approved root launcher on hosts that provide root through a
