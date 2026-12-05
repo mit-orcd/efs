@@ -144,7 +144,7 @@ between; the one `disk_append` that followed a wait came 174 us after a 71 us wa
 
 Raw output: `xorinox:~/efs-artifacts/raftlogrotate-20261204/` (`run1.out`, `run2.out`, the member and mount logs of
 each run, `count-patch.diff` and `count-patch-run2.diff`, `pre-run*.txt`, `SOURCE`), `SHA256SUMS` sha256
-`0b0c3b62b71155e9208667db427303bbec122e2acddb8c824e0bef6e7b0bfd84`. Resolve a `bt=` line with
+`32ceb6cf225ea5c1896b236a46e19b69808790b1ec763ab0288d21cec12149ee`. Resolve a `bt=` line with
 `addr2line -f -e TREE/tests/faults/efsd 0x<offset + 0x400000>` per address.
 
 ## Design (for the coordinator's go; nothing written yet)
@@ -241,10 +241,67 @@ ring exceeds the held item's processing time (devel: every item queued behind it
 The reclaim journal's sync under its lock is left out: measured and dropped on Dec 4
 ([commit-roots-20261204.md](commit-roots-20261204.md)).
 
+## Piece 2: the transaction finisher's queue (measured, no source change)
+
+**First line: in an ordinary run no item an application can notice ever waited in the finisher's ring; only
+retire-only items did (median 26 ms, invisible to programs). The stall is fault-time only.** With leader changes,
+ready items waited behind slower ones for at most 0.5 s on xorinox; the 1 s and 10 s waits the code allows were
+reached only in the harness.
+
+**What a program sees.** A transaction (a `link()`, an `unlink()` of a file with two links, a `rename()` across
+groups, a hashed `open(O_CREAT)`) whose coordinator could not finish it is put on the member's finisher ring
+(`host_fin_add`, `raft_host.c` 11151) with one of three kinds: retire-only (every RESOLVE seen; only the decision
+record's RETIRE is left, nothing a program can see), full finish (DECIDE answered BUSY or a RESOLVE wait failed),
+or ABORT hand-off (the coordinator's DECIDE failed across a leader change). In the last two the program's call has
+already returned, and the transaction's PREPAREs still hold its names (inode row, directory entry, lanes) until
+the finisher RESOLVEs them. A later call on one of those names (`rename()`, `unlink()`, `open(O_CREAT)`, `link()`) is
+answered BUSY by the server and retried by the client, so that call blocks; past the client's budget (8 s in the
+W64 text, `docs/backlog/work-items.md` 2690-2697) it fails with `EBUSY`. It succeeds again once the finisher has
+resolved the transaction, or, if the finisher dropped it, once the recovery scan aborts it (`HOST_REC_AGE_NS`, 5 s,
+`raft_host.c` 11556). One thread serves the ring (`host_fin_thread`, 11499): it takes the retire-only items at the
+head in one batch, and any other item alone (`host_fin_take`, 11481). So a slow item holds every item behind it.
+
+**Red case on devel** (`scripts/evidence/raftlogrotate/fin_queue_red.py`, the real `host_fin_thread`,
+`host_fin_take`, `host_fin_one`, `host_resolve_send`, `host_txn_retire_many` and `pack_retire` cut from devel
+`057029962`, a scripted cluster, a simulated clock: `usleep()` advances it). One slow item, then 8 ready items
+(4 ABORT hand-offs, 4 retire-only), all enqueued at t = 0. Exit 1 on devel.
+
+| slow item | ready items that waited behind it | their wait in the ring | dropped unresolved |
+|---|---|---|---|
+| decision lost: a BUSY COMMIT truncated by a leader change, ~1 s election (`HOST_FIN_DECIDE_NS`, then DECIDE ABORT) | 8 of 8 | 2,005 ms each | 0 |
+| one RESOLVE answers BUSY until `HOST_FIN_MAX_NS` (10 s) | 8 of 8 | 10,005 ms | 4 of 4 ABORT hand-offs: taken past their own 10 s deadline, `host_fin_one` drops them to recovery at once |
+
+In the second row the names of the 4 dropped transactions stay held until the recovery scan: a later call on them
+blocks for over 10 s and, past the client's 8 s budget, fails with `EBUSY`. By reading; not seen on a mount.
+
+**Measured on xorinox** (`fin_count_patch.py` logs each item's wait from enqueue to take and each `host_fin_one`;
+`fin_load.py`: three loopback members, one mount on node 1, 8 threads looping create, `link()`, `rename()`,
+`unlink()` of the two-link file, `unlink()`, 90 s; devel `057029962`):
+
+| run | `uptime` before / after | items (kind: n, ring wait median / max) | `host_fin_one` | calls |
+|---|---|---|---|---|
+| ordinary, no leader change | 1.14 / 3.77 | retire-only 6,780, 26 / 217 ms; full 0; ABORT 0 | none | 8,465, no error, none over 1 s |
+| 11 leader changes: the group-0 leader stopped (`SIGSTOP`) for 2 s every 6 s | 6.01 / 6.35 (the readdir session was building) | retire-only 3,798, 9.9 / 2,111 ms (the paused member's own finisher was stopped too); full 26, 149 / 495 ms; ABORT 11, 160 / 252 ms | full: median 47 ms, max 469 ms; ABORT: median 22 ms, max 44 ms; 0 dropped | 4,770, no error, 83 over 1 s (max 2.5 s, the pauses themselves) |
+
+Two runs with `efs-mgmt raft-step-down` every 3 s made no leader change: 72 transfers asked, 1 accepted; the rest
+answered BUSY ("target not caught up") under the load. No item in any live run waited 1 s behind another item that
+an application could notice; no `host_fin_one` reached `HOST_FIN_DECIDE_NS`. Raw: the run directories `rlf-*` and
+`fin*.out` beside the piece 1 files (same `SHA256SUMS` below).
+
+**Prior art.** [K148](../k/K148.md) (VERIFY, blocks alpha): its invariant is that after a leader change a dead
+coordinator's intents do not stall live clients beyond the A11 bound of 3 s per leader change; it covers the
+recovery hand-off, not items queued behind a slow one. W64 and [K015](../k/K015.md) introduced the ABORT
+hand-off (`tests/test_fin_abort_handoff.py`, which already pins that a RESOLVE that stays BUSY "holds the finisher
+to the item's end, nothing behind it is sent"). [K124](../k/K124.md) is a counter race in the same thread. No row,
+decision or limit page names a ready item waiting behind a slow one.
+
 ## Scripts and reproduction
 
 - [`scripts/evidence/raftlogrotate/rotate_lock_red.py`](../../../scripts/evidence/raftlogrotate/rotate_lock_red.py): the red test (Linux, `cc`; `EFS_TEST_TSAN=1` for tsan).
 - [`scripts/evidence/raftlogrotate/count_patch.py`](../../../scripts/evidence/raftlogrotate/count_patch.py)` TREE`: the counting patch (evidence only, never committed into `src/`).
+- [`scripts/evidence/raftlogrotate/fin_queue_red.py`](../../../scripts/evidence/raftlogrotate/fin_queue_red.py): piece 2's red case (any host with `cc`).
+- [`scripts/evidence/raftlogrotate/fin_count_patch.py`](../../../scripts/evidence/raftlogrotate/fin_count_patch.py)` TREE`: the finisher counting patch (evidence only).
+- [`scripts/evidence/raftlogrotate/fin_load.py`](../../../scripts/evidence/raftlogrotate/fin_load.py)` TREE`: the transaction load (`SECS`, `THREADS`, `STEP`, `PAUSE`); `STEP=6 PAUSE=2` for the leader changes.
 - [`scripts/evidence/raftlogrotate/rotate_load.py`](../../../scripts/evidence/raftlogrotate/rotate_load.py)` TREE`: the load and the summary (`SECS`, `THREADS`, `NAME`, `SNAP`).
 
 ```
