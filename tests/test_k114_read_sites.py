@@ -45,7 +45,8 @@ if case=='report':
  def callers(pat):
   return sorted({re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)[-1] for m in re.finditer(pat,body)})
  got=callers(r'(?<!int )\brpc_mkfs_exchange\(')
- assert got==sorted(['rpc_put_ticket','session_command_reply','efs_client_rpc_degraded_mark','delegation_query']),('helper callers',got)
+ assert got==sorted(['rpc_put_ticket','session_command_reply','efs_client_rpc_degraded_mark','delegation_query',
+                     'efs_client_delegation_unpark']),('helper callers',got)   # K236 W2: ends this mount's own waits at a member; repeating it changes nothing
  got=callers(r'(?<!int )\bsession_command_reply\(')
  assert got==sorted(['session_owner_view','efs_client_rpc_identity_revoked','efs_client_rpc_lease_edge','publication_session_command']),('session_command_reply callers',got)
  got=callers(r'(?<!int )\bpublication_session_command\(')
@@ -131,7 +132,8 @@ if case == 'query':
  # These additional controls retain every original snapshot-query case below.
  exchange = cut(r, 'static int rpc_mkfs_exchange(', '\n}\n') + '\n}\n'
  raw_revoke = cut(r, 'static int session_revoke_submit(', '\n}\n') + '\n}\n'
- query = cut(r, 'static int delegation_query(', '\n}\n') + '\n}\n'
+ query = cut(r, 'static int park_at(', '\n}\n') + '\n}\n' + cut(r, 'static int delegation_query(', '\n}\n') + '\n}\n'
+ query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\n' + query
  build2(r'''
 #include "client_internal.h"
 #include "efs/raft.h"

@@ -33,7 +33,8 @@ struct efs_file_delegation {
 static struct efs_file_delegation *files[DELEG_BUCKETS];
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
-static pthread_t watcher;
+static pthread_t watchers[3]; /* one per metadata group, and the barrier cleaner */
+static unsigned watching;
 static int started, stopping;
 static pthread_cond_t attr_ready;
 static pthread_t attr_thread;
@@ -102,7 +103,7 @@ static void cleanup_add(struct barrier_cleanup *c)
     c->next = NULL;
     *cleanup_tail = c;
     cleanup_tail = &c->next;
-    pthread_cond_signal(&work);
+    pthread_cond_broadcast(&work);
     pthread_mutex_unlock(&mu);
 }
 
@@ -142,7 +143,7 @@ static struct efs_file_delegation *file_get(efs_ino_t ino, uint64_t gen)
             f->next = *list;
             *list = f;
             live++;
-            pthread_cond_signal(&work);
+            pthread_cond_broadcast(&work);
         }
     }
     if (f)
@@ -598,62 +599,83 @@ static int schedule_callback(struct efs_file_delegation *f)
     return accept;
 }
 
-static void *callbacks(void *ignored)
+/* The 50 ms pause between two looks; a stop or new work ends it. */
+static void pause_work(int ms)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += ms * 1000000L;
+    if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&mu);
+    if (!stopping)
+        pthread_cond_timedwait(&work, &mu, &until);
+    pthread_mutex_unlock(&mu);
+}
+
+/* Barrier cancels that failed are retried here every 50 ms, apart from the watchers: a watcher waits at a
+ * member and the `work` condition cannot reach it there. */
+static void *cleaner(void *ignored)
 {
     (void)ignored;
-    struct efs_opid id;
-    if (identity(&id) != EFS_OK)
-        return NULL;
-    efs_ino_t cursor[2] = {0};
-    uint64_t gen[2] = {0};
     for (;;) {
         pthread_mutex_lock(&mu);
-        while (!stopping && !live && !cleanups)
+        while (!stopping && !cleanups)
             pthread_cond_wait(&work, &mu);
-        struct barrier_cleanup *c = cleanups;
-        if (c && !stopping) {
+        struct barrier_cleanup *c = stopping ? NULL : cleanups;
+        if (c) {
             cleanups = c->next;
             if (!cleanups)
                 cleanup_tail = &cleanups;
         }
+        pthread_mutex_unlock(&mu);
+        if (!c)
+            return NULL;
+        if (cancel_barrier(c, 0) == EFS_OK) {
+            if (efs_dcache_trace_on())
+                fprintf(stderr, "delegation cancel complete ino=%llu gen=%llu seq=%llu\n",
+                        (unsigned long long)c->ino, (unsigned long long)c->generation,
+                        (unsigned long long)c->id.seq);
+            efs_buf_metadata_free(c, sizeof(*c));
+            continue;
+        }
+        cleanup_add(c);
+        pause_work(50);
+    }
+}
+
+/* One watcher per metadata group (K236 W2). With nothing outstanding its request waits at the member until
+ * an event for this mount is written (at most 0.9 s, then it asks again), so an idle mount sends about one
+ * request per second and group in place of twenty. While an event is outstanding it is looked at again
+ * every 50 ms as before: that is the retry of a recall this mount could not answer yet. */
+static void *callbacks(void *group)
+{
+    unsigned g = (unsigned)(uintptr_t)group;
+    struct efs_opid id;
+    if (identity(&id) != EFS_OK)
+        return NULL;
+    efs_ino_t cursor = 0;
+    uint64_t gen = 0;
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        while (!stopping && !live)
+            pthread_cond_wait(&work, &mu);
         int done = stopping;
         pthread_mutex_unlock(&mu);
         if (done)
             break;
-        if (c) {
-            int rc = cancel_barrier(c, 0);
-            if (rc == EFS_OK) {
-                if (efs_dcache_trace_on())
-                    fprintf(stderr, "delegation cancel complete ino=%llu gen=%llu seq=%llu\n",
-                            (unsigned long long)c->ino, (unsigned long long)c->generation,
-                            (unsigned long long)c->id.seq);
-                efs_buf_metadata_free(c, sizeof(*c));
-            } else
-                cleanup_add(c);
-        }
         int found = 0;
-        for (unsigned g = 0; g < 2; g++) {
-            int rc = efs_client_delegation_next(g + 1, &id, &cursor[g], &gen[g]);
-            if (rc == EFS_OK && cursor[g]) {
-                struct efs_file_delegation *f = file_get(cursor[g], gen[g]);
-                if (!f)
-                    continue;
-                if (schedule_callback(f))
-                    found = 1;
-                else
-                    file_put(f);
-            }
-        }
-        if (!found) {
-            struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
-            until.tv_nsec += 50000000;
-            if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
-            pthread_mutex_lock(&mu);
-            if (!stopping)
-                pthread_cond_timedwait(&work, &mu, &until);
-            pthread_mutex_unlock(&mu);
-        }
+        uint64_t asked = efs_wait_now_ms();
+        int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen);
+        if (rc == EFS_OK && cursor) {
+            struct efs_file_delegation *f = file_get(cursor, gen);
+            if (f && schedule_callback(f))
+                found = 1;
+            else if (f)
+                file_put(f);
+        } else if (rc != EFS_OK)
+            cursor = gen = 0;
+        if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
+            pause_work(50);
     }
     return NULL;
 }
@@ -665,8 +687,11 @@ static int start_callbacks(void)
         while (drain_workers < RECALL_WORKERS &&
                !pthread_create(&drain_threads[drain_workers], NULL, drain_callbacks, NULL))
             drain_workers++;
-        if (drain_workers)
-            started = pthread_create(&watcher, NULL, callbacks, NULL) == 0;
+        static void *(*const entry[3])(void *) = {callbacks, callbacks, cleaner};
+        while (drain_workers && watching < 3 &&
+               !pthread_create(&watchers[watching], NULL, entry[watching], (void *)(uintptr_t)watching))
+            watching++;
+        started = watching == 3;
     }
     return started && !stopping;
 }
@@ -898,7 +923,6 @@ static void stop_callbacks(void)
 {
     pthread_mutex_lock(&mu);
     stopping = 1;
-    int join = started;
     int join_attrs = attr_started;
     int join_opens = open_started;
     if (join_opens)
@@ -914,8 +938,11 @@ static void stop_callbacks(void)
         pthread_join(attr_thread, NULL);
         pthread_cond_destroy(&attr_ready);
     }
-    if (join)
-        pthread_join(watcher, NULL);
+    struct efs_opid id;
+    if (watching && identity(&id) == EFS_OK)
+        efs_client_delegation_unpark(&id);
+    for (unsigned i = 0; i < watching; ++i)
+        pthread_join(watchers[i], NULL);
     for (unsigned i = 0; i < drain_workers; ++i)
         pthread_join(drain_threads[i], NULL);
     if (join_opens)

@@ -73,4 +73,5 @@ int efs_delegation_publish_group(struct efs_kv *, uint8_t group, efs_ino_t, uint
                                  const struct efs_opid *, uint64_t grant);
 int efs_delegation_next(struct efs_kv *, uint32_t anchor, const struct efs_opid *,
                         efs_ino_t *after_ino, uint64_t *after_gen);
+uint64_t efs_delegation_changes(void);
 #endif

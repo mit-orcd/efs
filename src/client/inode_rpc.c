@@ -5064,6 +5064,52 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
     return out->rc;
 }
 
+/* K236 W2: a NEXT request can wait at the member (HOST_DELEGATION_PARK_MS). Unmount ends that wait with
+ * one request to the same member, on any transport: NEXT with every cursor bit set. */
+static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;
+static efs_node_id_t parked[2];
+static int unparked;
+
+static int park_at(uint8_t tag, uint32_t anchor, efs_node_id_t nid)
+{
+    if (tag != EFS_MD_REQ_DELEGATION_NEXT)
+        return 1;
+    pthread_mutex_lock(&parked_mu);
+    int go = !unparked || !nid;
+    if (go)
+        parked[anchor & 1] = nid;
+    pthread_mutex_unlock(&parked_mu);
+    return go;
+}
+
+void efs_client_delegation_unpark(const struct efs_opid *id)
+{
+    for (uint32_t anchor = 1; anchor <= 2; anchor++) {
+        pthread_mutex_lock(&parked_mu);
+        unparked = 1;
+        efs_node_id_t nid = parked[anchor & 1];
+        pthread_mutex_unlock(&parked_mu);
+        struct efs_conn *conn = nid ? efs_client_conn_get(nid) : NULL;
+        if (!conn)
+            continue; /* nothing waits there, or the member is gone: its wait ends by itself within the bound */
+        uint8_t p[1 + EFS_MD_DELEGATION_QUERY_LEN], type = 0;
+        uint32_t len = 0;
+        void *reply = NULL;
+        p[0] = efs_raft_shard_group(anchor);
+        p[1] = EFS_MD_REQ_DELEGATION_NEXT;
+        memcpy(p + 2, id->client_uuid, 16);
+        efs_store_be32(p + 18, id->session_epoch);
+        efs_store_be64(p + 22, id->seq);
+        efs_store_be64(p + 30, UINT64_MAX);
+        efs_store_be64(p + 38, UINT64_MAX);
+        if (rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len))
+            efs_client_conn_drop(nid, conn);
+        else
+            efs_client_conn_release(nid, conn);
+        free(reply);
+    }
+}
+
 static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t gen,
                             const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out)
 {
@@ -5101,7 +5147,13 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
             uint8_t type = 0;
             uint32_t len = 0;
             void *reply = NULL;
-            if (rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len)) {
+            if (!park_at(tag, shard, nid)) { /* unmounting: the watcher asks no more */
+                efs_client_conn_release(nid, conn);
+                return out->rc = EFS_ERR_BUSY;
+            }
+            int lost = rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len);
+            (void)park_at(tag, shard, 0);
+            if (lost) {
                 free(reply);
                 efs_client_conn_drop(nid, conn);
                 out->rc = EFS_ERR_NET;

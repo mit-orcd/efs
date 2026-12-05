@@ -5349,11 +5349,76 @@ static void host_publish_group(struct efs_raft_host *h, uint8_t group)
  * handoffs. Not folded, because they differ: host_pending_reads publishes
  * only the groups a read ACK touched and wakes only if one was; the read-ACK
  * path in host_read_control publishes the one group of the ACK. */
+/* K236 W2: a mount's NEXT request with nothing to report waits here for a delegation change, in place of
+ * the mount asking every 50 ms. The pump publishes the change count after the cycle that applied it, so a
+ * waiter that read the published count before its ReadIndex either sees the row or is woken for it.
+ * The bound stays under the client's 1 s probe of a member that owes a reply (EFS_NODE_PROBE_MS). */
+#define HOST_DELEGATION_PARK_MS 900
+static int host_hosts(struct efs_raft_host *h, uint8_t group);
+static pthread_mutex_t deleg_park_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t deleg_park_cv = PTHREAD_COND_INITIALIZER;
+static uint64_t deleg_park_published;
+static uint64_t deleg_park_kicks;   /* a mount that unmounts ends its own waits: NEXT with every cursor bit set */
+static struct efs_opid deleg_park_kicked;
+
+static uint64_t host_delegation_published(void)
+{
+    pthread_mutex_lock(&deleg_park_mu);
+    uint64_t seen = deleg_park_published;
+    pthread_mutex_unlock(&deleg_park_mu);
+    return seen;
+}
+
+static void host_delegation_wake(int stop)
+{
+    uint64_t now = efs_delegation_changes();
+    pthread_mutex_lock(&deleg_park_mu);
+    if (stop || now != deleg_park_published) {
+        deleg_park_published = now;
+        pthread_cond_broadcast(&deleg_park_cv);
+    }
+    pthread_mutex_unlock(&deleg_park_mu);
+}
+
+static void host_delegation_kick(const struct efs_opid *id)
+{
+    pthread_mutex_lock(&deleg_park_mu);
+    deleg_park_kicks++;
+    deleg_park_kicked = *id;
+    pthread_cond_broadcast(&deleg_park_cv);
+    pthread_mutex_unlock(&deleg_park_mu);
+}
+
+/* 1: the count moved past *seen (now updated). 0: the bound passed, the mount ended the wait, or this member
+ * stops or lost the group. Two mounts that end their waits in the same instant: one may wait out the bound. */
+static int host_delegation_park(struct efs_raft_host *h, uint8_t group, const struct efs_opid *id,
+                                uint64_t *seen, const struct timespec *end)
+{
+    int moved = 0;
+    pthread_mutex_lock(&deleg_park_mu);
+    uint64_t kicks = deleg_park_kicks;
+    while (deleg_park_published == *seen && host_accepting(h) && host_hosts(h, group)) {
+        if (pthread_cond_timedwait(&deleg_park_cv, &deleg_park_mu, end))
+            break;
+        if (deleg_park_kicks != kicks && deleg_park_kicked.session_epoch == id->session_epoch &&
+            !memcmp(deleg_park_kicked.client_uuid, id->client_uuid, sizeof(id->client_uuid)))
+            break;
+        kicks = deleg_park_kicks;
+    }
+    if (deleg_park_published != *seen && deleg_park_kicks == kicks) {
+        *seen = deleg_park_published;
+        moved = 1;
+    }
+    pthread_mutex_unlock(&deleg_park_mu);
+    return moved && host_accepting(h) && host_hosts(h, group);
+}
+
 static void host_publish_hosted_and_wake(struct efs_raft_host *h)
 {
     for (int gi=0; gi<HOST_NGROUPS; gi++)
         if (h->g[gi].hosted) host_publish_view(&h->gv,gi,h->g[gi].r);
     host_waiters_wake(&h->gv);
+    host_delegation_wake(0);
 }
 
 static int host_group_retired(struct efs_raft_host *h, uint8_t group)
@@ -15549,6 +15614,7 @@ void server_raft_host_stop(void)
     if (!h)
         return;
     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
+    host_delegation_wake(1);
 #if EFS_FAULTS
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     /* a held MKDIR resolve (K161 hook) polls `stopping` and ends within a poll step; nothing it touches is freed before it is gone */
@@ -17728,10 +17794,25 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->leader_hint = host_hint_leader(h, group);
             return;
         }
+        if (cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && file == UINT64_MAX && gen == UINT64_MAX) {
+            host_delegation_kick(&id);
+            out->rc = EFS_OK;
+            return;
+        }
+        int park = cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && !file && !gen; /* asked from the start: nothing known */
+        uint64_t seen = park ? host_delegation_published() : 0; /* before the ReadIndex: see above */
         rc = host_read_index(h, group, &hint);
         if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT) {
-            rc = efs_delegation_next(h->kv, group == EFS_RAFT_GROUP_SHARD ? 1 : 2,
-                                     &id, &file, &gen);
+            struct timespec end;
+            clock_gettime(CLOCK_REALTIME, &end);
+            end.tv_nsec += HOST_DELEGATION_PARK_MS * 1000000L;
+            if (end.tv_nsec >= 1000000000L) {
+                end.tv_sec++;
+                end.tv_nsec -= 1000000000L;
+            }
+            do
+                rc = efs_delegation_next(h->kv, group == EFS_RAFT_GROUP_SHARD ? 1 : 2, &id, &file, &gen);
+            while (rc == EFS_OK && !file && park && host_delegation_park(h, group, &id, &seen, &end));
             out->index = file;
             out->salt = gen;
         } else if (rc == EFS_OK) {

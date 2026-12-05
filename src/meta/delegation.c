@@ -267,9 +267,18 @@ int efs_delegation_mirror_proof(struct efs_kv *kv, const uint8_t *cmd)
     return memcmp(expected + 18, cmd + 18, 37) ? EFS_ERR_STALE : EFS_OK;
 }
 
+/* K236 W2: rows and events written by this process. A parked NEXT looks again when it moved. */
+static uint64_t changes;
+
+uint64_t efs_delegation_changes(void)
+{
+    return __atomic_load_n(&changes, __ATOMIC_ACQUIRE);
+}
+
 static int put(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                const struct efs_delegation *old, const struct efs_delegation *s)
 {
+    __atomic_add_fetch(&changes, 1, __ATOMIC_RELEASE);
     uint8_t key[EFS_KV_KEY_MAX], prior[EVENT_LEN], next[EVENT_LEN], v[ROW_LEN];
     uint32_t len, n = 0;
     struct efs_kv_item items[3];
@@ -335,6 +344,7 @@ static int append_event(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, struct e
     if (rc != EFS_OK)
         return rc;
     state->revision++;
+    __atomic_add_fetch(&changes, 1, __ATOMIC_RELEASE);
     pack(state, storage->value);
     event_key(ino, gen, &state->owner, storage->event);
     items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->file, len, storage->value, ROW_LEN};

@@ -15,7 +15,7 @@ W = 'src/client/efs_fuse/write.c'
 BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/faults/fullwait-client']
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 # The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
-SHARED = '--recovery --unknown-outcome'
+SHARED = '--recovery --unknown-outcome --idle-requests'
 SERIES = '--cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision'
 MUTANTS = [
     ('', 'a write without cache rights is not committed inside the call',
@@ -42,6 +42,8 @@ MUTANTS = [
      [(W, '    if (staged && fi && (fi->flags & O_APPEND))\n        append_shared_begin();\n', '', 2)], 'red'),
     ('--failed-shared-append', 'the bytes of the failed O_APPEND call stay staged',
      [(W, '            efs_dcache_take_back(ino, off / cs, (off + len - 1) / cs + 1);\n', '', 1)], 'red'),
+    (SHARED, 'a member answers a mount\'s question for recalls at once when it has none (W2: 40 requests per second)',
+     [('src/server/raft_host.c', '#define HOST_DELEGATION_PARK_MS 900', '#define HOST_DELEGATION_PARK_MS 0', 1)], 'red'),
     (SERIES, 'the second read of the cache state after a stat() is not compared',
      [(D, '        return observable_view(&v) && v.revision == b->shared_revision ?\n            EFS_OK : EFS_ERR_STALE;', '        return EFS_OK;', 1)], 'red'),
 ]

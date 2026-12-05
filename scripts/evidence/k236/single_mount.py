@@ -6,9 +6,10 @@ microseconds over N files (default 200), each file touched once per measure by a
 are made, the mount is replaced, then measured), so no number comes from the kernel's or the mount's cache:
   stat        os.stat(path): lookup and attributes of a regular file
   open_close  os.open(path, O_RDONLY) and os.close()
-  pread_first 4 KiB os.pread() at 0, the descriptor's first data call (the mount holds no cache rights yet)
-  pwrite_first 4 KiB os.pwrite() at 0, the same for a write
-  pread_later, pwrite_later  the fifth call on one descriptor (median over the same files)
+  pread_1 to pread_5    4 KiB os.pread() at 0, the first to fifth data call on one descriptor
+  pwrite_1 to pwrite_5  4 KiB os.pwrite() at 0, the same for a write
+  open_write_close, open_read_close  open(), one 4 KiB call, close(), as one figure
+  create_write_close    the same on a new file (O_CREAT | O_EXCL)
   idle_sends_per_s  send-family system calls of the efs-fuse process per second while it holds one file open and
               nothing calls into it (strace -f -c for 10 s): its requests to the members
 Run the same file in a build of devel and of the branch, in turn, on one idle host; compare the medians with the
@@ -53,23 +54,30 @@ def main():
             t2, _ = timed(os.close, fd)
             took.append(t + t2)
         out['open_close'] = statistics.median(took)
-        first_r, later_r, first_w, later_w = [], [], [], []
-        for p in paths[:N // 2]:
+        q = N // 4
+        reads, writes = [[] for _ in range(5)], [[] for _ in range(5)]
+        for p in paths[:q]:
             fd = os.open(p, os.O_RDONLY)
-            first_r.append(timed(os.pread, fd, 4096, 0)[0])
-            for _ in range(3):
-                os.pread(fd, 4096, 0)
-            later_r.append(timed(os.pread, fd, 4096, 0)[0])
+            for nth in range(5):
+                reads[nth].append(timed(os.pread, fd, 4096, 0)[0])
             os.close(fd)
-        for p in paths[N // 2:]:
+        for p in paths[q:2 * q]:
             fd = os.open(p, os.O_WRONLY)
-            first_w.append(timed(os.pwrite, fd, BLOCK, 0)[0])
-            for _ in range(3):
-                os.pwrite(fd, BLOCK, 0)
-            later_w.append(timed(os.pwrite, fd, BLOCK, 0)[0])
+            for nth in range(5):
+                writes[nth].append(timed(os.pwrite, fd, BLOCK, 0)[0])
             os.close(fd)
-        out.update(pread_first=statistics.median(first_r), pread_later=statistics.median(later_r),
-                   pwrite_first=statistics.median(first_w), pwrite_later=statistics.median(later_w))
+        for nth in range(5):
+            out[f'pread_{nth + 1}'] = statistics.median(reads[nth])
+            out[f'pwrite_{nth + 1}'] = statistics.median(writes[nth])
+
+        def cycle(path, flags, data):
+            fd = os.open(path, flags, 0o644)
+            os.pwrite(fd, BLOCK, 0) if data else os.pread(fd, 4096, 0)
+            os.close(fd)
+        out['open_write_close'] = statistics.median(timed(cycle, p, os.O_WRONLY, 1)[0] for p in paths[2 * q:3 * q])
+        out['open_read_close'] = statistics.median(timed(cycle, p, os.O_RDONLY, 0)[0] for p in paths[3 * q:])
+        out['create_write_close'] = statistics.median(
+            timed(cycle, mount.path / f'n{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 1)[0] for i in range(q))
         os.sync()
         held = os.open(paths[0], os.O_RDONLY)
         time.sleep(3)   # the mount's own work after the writes above ends first

@@ -173,6 +173,34 @@ def metadata_mutations(a, b, name):
         assert os.pread(peer, PART, 0) == b'A' * PART
 
 
+def idle_requests(cluster):
+    """W2: a mount that holds a file open, with cache rights, and has nothing to do sends a few requests per
+    second. It asked both metadata groups for recalls every 50 ms before (40 requests per second). The mount is one
+    over TCP, whatever the others use: the count is of its socket sends."""
+    if not shutil.which('strace'):
+        print('NOTRUN idle_requests: strace is not installed', flush=True)
+        return
+    one = mount(cluster, 1, 'tcp', env=dict(cluster.env, EFS_TRANSPORT='tcp'))
+    pid = one.p.pid
+    with ExitStack() as stack:
+        fd = opened(stack, one.path / 'idle', os.O_RDWR | os.O_CREAT)
+        for _ in range(4):
+            os.pwrite(fd, b'i' * PART, 0)
+        os.fsync(fd)
+        seconds = 3
+        for window in (2, seconds):   # the first window is not judged: the mount still settles its own writes
+            trace = subprocess.run(['timeout', '-s', 'INT', str(window), 'strace', '-f', '-c', '-e',
+                                    'trace=sendto,sendmsg,sendmmsg,writev', '-p', str(pid)],
+                                   capture_output=True, text=True)
+        if 'total' not in trace.stderr:
+            print(f'NOTRUN idle_requests: strace could not count: {trace.stderr[-200:]!r}', flush=True)
+            return
+        sends = sum(int(m[1]) for m in re.finditer(
+            r'^\s*[\d.]+\s+[\d.]+\s+\d+\s+(\d+)\s+(?:\d+\s+)?(?:sendto|sendmsg|sendmmsg|writev)\s*$', trace.stderr, re.M))
+        assert sends <= 20 * seconds, f'an idle mount sent {sends} requests in {seconds} s'  # 3 per second; 40 before
+        print(f'idle: {sends} requests in {seconds} s', flush=True)
+
+
 def exercise(a, b, c):
     cases = []
     for direction, (first, second) in enumerate(((a, b), (b, a))):
@@ -1328,7 +1356,7 @@ def mount(cluster, node, name, *rest, **kw):
 
 IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
              'metadata_revision')
-SIDE_BY_SIDE = ('recovery', 'unknown_outcome')
+SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests')
 
 
 def main():
@@ -1355,6 +1383,7 @@ def main():
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
+    mode.add_argument('--idle-requests', action='store_true', help='count the requests of a mount that has nothing to do')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     chosen = [action.dest for action in mode._group_actions if getattr(args, action.dest)]
@@ -1415,6 +1444,8 @@ def main():
                 failed_shared_append(cluster)
             elif name == 'independent_recall':
                 independent_recall(cluster, work)
+            elif name == 'idle_requests':
+                idle_requests(cluster)
             elif name in ('attestation', 'attestation_restart'):
                 attestation(cluster, mount(cluster, 1, 'owner'), count, name == 'attestation_restart')
             else:
