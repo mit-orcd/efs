@@ -162,6 +162,7 @@ static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)dcache_snaps
  * lock held. */
 static int give_up_in_put, body_gone;
 static unsigned given_up_drops;
+static int shared_take_back_chunk(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;abort(); } /* K236: no entry here is taken back */
 static void dcache_given_up_drop(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {
     assert(ino==1&&!ci&&gen==9&&seq==g_dcache.e[0].object_seq&&!g_dcache.e[0].snapshots);
     assert(!pthread_mutex_trylock(&io)&&!pthread_mutex_trylock(MU));

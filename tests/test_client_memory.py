@@ -72,6 +72,7 @@ static void dcache_ensure(void) {}
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
 static void wb_error_record_resolve(efs_ino_t ino) { (void)ino; }
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
+static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(0);return 0;} /* K236: no entry here is taken back */
 static void dcache_pin_release(struct dcache_ent *e) { if(!e->snapshots)e->pin_held=0; }
 static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=0; }
 static void dcache_dirty_link(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=1; }

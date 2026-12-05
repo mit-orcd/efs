@@ -41,11 +41,13 @@ void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie)
 {
     (void)fi; (void)cookie; assert(0 && "sole writer captured a shared error");
 }
-static int shared_write_publish(efs_ino_t ino,int bytes,uint64_t cookie,int *unknown)
+static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off,size_t size,int rc,uint64_t cookie,int *unknown)
 {
-    (void)ino; (void)bytes; (void)cookie; (void)unknown;
-    assert(0 && "sole writer published a shared write"); return EFS_ERR_IO;
+    (void)ino; (void)fi; (void)off; (void)size; (void)rc; (void)cookie; (void)unknown;
+    assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
 }
+int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
+void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
 {
     (void)ino; (void)fi; (void)off; (void)size; (void)cookie;

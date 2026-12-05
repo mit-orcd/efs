@@ -10,6 +10,18 @@ root=Path(__file__).resolve().parents[1];s=csrc.module('efs_fuse')
 def fn(name):
  m=re.search(r'^(?:static )?int '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
+# K236 C1: both write entry points end a shared-mode write through the one function that discards a failed call's
+# bytes; a mounted test reaches only the entry libfuse picks.
+for name, size in (('efs_fuse_write', 'size'), ('efs_fuse_write_buf', 'buf ? fuse_buf_size(buf) : 0')):
+ body=fn(name)
+ assert 'int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;' in body, name
+ assert re.search(r'if \(staged\)\n\s+rc = shared_write_finish\(ino, fi, offset, '+re.escape(size)+r', rc, shared_cookie,\s+&failed_shared_report\);\n\s+efs_dcache_shared_write_end\(listed\);', body), name
+ assert 'shared_write_publish' not in body, name
+finish=fn('shared_write_finish')
+assert 'rc = shared_write_publish(ino, rc, cookie, unknown);' in finish and 'efs_dcache_take_back(ino, ' in finish
+assert 'if (rc < 0 && cs && size && offset >= 0 && !(fi && (fi->flags & O_APPEND)))' in finish
+refresh=fn('shared_write_refresh')
+assert refresh.index('efs_dcache_taken_back_pending(ino, first, end)') < refresh.index('efs_append_flush_report("shared-entry", ino)') < refresh.index('efs_dcache_drop_if_clean(ino, ci)')
 flags=['-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),'-pthread']
 sole_writer = r'''
 #include "efs_fuse/delegation.h"
@@ -33,11 +45,13 @@ void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie)
 {
     (void)fi; (void)cookie; assert(0 && "sole writer captured a shared error");
 }
-static int shared_write_publish(efs_ino_t ino,int bytes,uint64_t cookie,int *unknown)
+static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off,size_t size,int rc,uint64_t cookie,int *unknown)
 {
-    (void)ino; (void)bytes; (void)cookie; (void)unknown;
-    assert(0 && "sole writer published a shared write"); return EFS_ERR_IO;
+    (void)ino; (void)fi; (void)off; (void)size; (void)rc; (void)cookie; (void)unknown;
+    assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
 }
+int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
+void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
 {
     (void)ino; (void)fi; (void)off; (void)size; (void)cookie;

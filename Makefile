@@ -1754,6 +1754,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --attestation
+	python3 tests/test_k236_cross_mount.py --failed-shared-write
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k190_wave.py none
