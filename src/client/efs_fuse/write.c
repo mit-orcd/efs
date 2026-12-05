@@ -631,6 +631,14 @@ static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t 
     if (!cs || start > UINT64_MAX - size || (start + size - 1) / cs >= UINT32_MAX)
         return -EOVERFLOW;
     uint32_t first = start / cs, end = (start + size - 1) / cs + 1;
+    /* K236: a failed call's discard takes whole chunks and every REPORT mark of the file. So what an earlier call left
+     * unpublished (a failed append keeps its bytes) is published first, or this call stages nothing; and a chunk
+     * still held by a failed write's running upload is refused. */
+    if (efs_dcache_taken_back_pending(ino, first, end))
+        return -EIO;
+    int left = efs_append_flush_report("shared-entry", ino); /* a clean file returns at once */
+    if (left != EFS_OK)
+        return efs_rc_to_errno(left);
     for (uint32_t ci = first; ci < end; ci++) {
         efs_dcache_drop_if_clean(ino, ci);
         efs_rdcache_invalidate(ino, ci);

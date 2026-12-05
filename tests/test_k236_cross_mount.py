@@ -614,7 +614,7 @@ def failed_shared_write(cluster, work):
         ino = os.fstat(a).st_ino
         rounds = iter(range(100))
 
-        def refused(payload, offset, phase='report-send', ci=0):
+        def refused(payload, offset, phase='report-send', ci=0, fd=None, discards=1):
             """One write on the owner that fails inside the call: its metadata commit (or its upload) is refused."""
             fifo = work / f'refuse-{next(rounds)}'
             os.mkfifo(fifo)
@@ -625,14 +625,15 @@ def failed_shared_write(cluster, work):
             taken = owner.text().count(f'shared-take-back ino={ino} ')
             control.write_text(f'{phase} {ci} {fifo} {ino}\n')
             try:
-                count = os.pwrite(a, payload, offset)
+                count = os.write(fd, payload) if fd is not None else os.pwrite(a, payload, offset)
             except OSError as exc:
                 assert exc.errno == errno.EIO, exc
             else:
                 raise AssertionError(f'write returned {count}: the mount did not commit inside the call (not shared?)')
             # The failure was inside the call (the mount was in shared mode), and the call discarded its bytes.
             assert owner.text().count(line) == held + 1
-            assert owner.text().count(f'shared-take-back ino={ino} ') == taken + 1
+            if discards is not None:
+                assert owner.text().count(f'shared-take-back ino={ino} ') == taken + discards
             assert not control.exists()
 
         # D53 alone: no other call follows the failed one.
@@ -667,6 +668,21 @@ def failed_shared_write(cluster, work):
         refused(b'X' * (2 * PART), CHUNK - PART, ci=1)
         os.fsync(a)
         assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
+        verify(b, contents)
+        verify(a, contents)
+        # O_APPEND keeps its old route (its bytes lie in its own reservation and are stored by a later commit). A
+        # pwrite() that then fails before it staged anything discards nothing, so that commit still closes the
+        # reservation and the other mount's append is not refused.
+        ap = opened(fds, owner.path / 'failed', os.O_WRONLY | os.O_APPEND)
+        refused(b'A' * PART, 0, fd=ap, discards=0)
+        refused(b'X' * PART, PART, discards=None)  # 0, or 1 if the append's commit got in first
+        bp = opened(fds, peer.path / 'failed', os.O_WRONLY | os.O_APPEND)
+        assert os.write(bp, b'P' * PART) == PART
+        size = os.fstat(b).st_size
+        assert size == os.fstat(a).st_size and size in (len(contents) + PART, len(contents) + 2 * PART), size
+        tail = os.pread(b, size - len(contents), len(contents))
+        assert tail[-PART:] == b'P' * PART and tail[:-PART] in (b'', b'A' * PART), tail[:8]
+        contents.extend(tail)
         verify(b, contents)
         verify(a, contents)
         # The cause is gone: the same calls succeed, and nothing fails late.

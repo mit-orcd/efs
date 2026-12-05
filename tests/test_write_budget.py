@@ -10,6 +10,18 @@ root=Path(__file__).resolve().parents[1];s=csrc.module('efs_fuse')
 def fn(name):
  m=re.search(r'^(?:static )?int '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
+# K236 C1: both write entry points end a shared-mode write through the one function that discards a failed call's
+# bytes; a mounted test reaches only the entry libfuse picks.
+for name, size in (('efs_fuse_write', 'size'), ('efs_fuse_write_buf', 'buf ? fuse_buf_size(buf) : 0')):
+ body=fn(name)
+ assert 'int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;' in body, name
+ assert re.search(r'if \(staged\)\n\s+rc = shared_write_finish\(ino, fi, offset, '+re.escape(size)+r', rc, shared_cookie,\s+&failed_shared_report\);\n\s+efs_dcache_shared_write_end\(listed\);', body), name
+ assert 'shared_write_publish' not in body, name
+finish=fn('shared_write_finish')
+assert 'rc = shared_write_publish(ino, rc, cookie, unknown);' in finish and 'efs_dcache_take_back(ino, ' in finish
+assert 'if (rc < 0 && cs && size && offset >= 0 && !(fi && (fi->flags & O_APPEND)))' in finish
+refresh=fn('shared_write_refresh')
+assert refresh.index('efs_dcache_taken_back_pending(ino, first, end)') < refresh.index('efs_append_flush_report("shared-entry", ino)') < refresh.index('efs_dcache_drop_if_clean(ino, ci)')
 flags=['-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),'-pthread']
 sole_writer = r'''
 #include "efs_fuse/delegation.h"

@@ -19,7 +19,10 @@ mutants = [
     ('stalled kept', fn, fn.replace('        e->stalled = 0;\n', '')),
     ('loss recorded', fn, fn.replace('wb_error_record_resolve(ino);', 'wb_error_record_lost(ino);')),
     ('mark ignored at PUT end', '        e->given_up_seq = 0;\n        return 2;', '        e->given_up_seq = 0;\n        return 0;'),
-    ('mark kept at PUT end', '        e->taken_back = 0;\n        e->given_up_seq = 0;', '        e->given_up_seq = 0;'),
+    ('marked twice', 'if (e && e->snapshots && !e->taken_back) {', 'if (e && e->snapshots) {'),
+    ('mark count kept after the discard', fn, fn.replace('        __atomic_sub_fetch(&g_taken_back, 1, __ATOMIC_RELEASE);\n', '')),
+    ('pending without a look', '    if (!__atomic_load_n(&g_taken_back, __ATOMIC_ACQUIRE))\n        return 0;', '    if (__atomic_load_n(&g_taken_back, __ATOMIC_ACQUIRE))\n        return 1;'),
+    ('pending ignores the mark', '        pending = e && e->taken_back;', '        pending = 0;'),
 ]
 survived = 0
 try:

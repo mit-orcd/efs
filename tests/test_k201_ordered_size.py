@@ -46,7 +46,7 @@ product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
-    'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'dcache_identity_abandon',
+    'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'efs_dcache_taken_back_pending', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead',
     # how a REPORT takes a dirty chunk's record, and what ends an older PUT's hold on the entry
@@ -135,7 +135,7 @@ static void unit_retire_dead(efs_ino_t ino);
 static void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,const struct efs_ino_size_rec *ir,uint32_t in,
  struct report_held **h,uint32_t *nh);
 /* What a drop asks of the rest of the client, counted. */
-static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reopened;
+static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reopened,g_taken_back;
 static void efs_wb_loss_cleared(efs_ino_t i){(void)i;__atomic_add_fetch(&cleared,1,__ATOMIC_RELAXED);}
 static void wb_error_given_up(efs_ino_t i){(void)i;given_up++;}
 static void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
@@ -701,10 +701,14 @@ int main(void){
  CHECK(shared_take_back_chunk(7,0)==1&&shared_take_back_chunk(7,1)==1&&shared_take_back_chunk(7,2)==1);
  CHECK(!entry(7,0)&&!entry(7,1)&&!entry(7,2)&&putids==3&&forgot==3&&invalid==3&&reopened==3&&resolved==1);
  CHECK(!losses&&!given_up&&!marks&&efs_client_lost_byte(7)==UINT64_MAX);
+ CHECK(!efs_dcache_taken_back_pending(7,0,4));
  CHECK(shared_take_back_chunk(7,3)==0&&entry(7,3)&&entry(7,3)->taken_back&&putids==3&&forgot==3);
+ CHECK(shared_take_back_chunk(7,3)==0&&g_taken_back==1); /* marked once */
+ CHECK(efs_dcache_taken_back_pending(7,3,4)&&efs_dcache_taken_back_pending(7,0,4)&&!efs_dcache_taken_back_pending(7,0,3)&&!efs_dcache_taken_back_pending(9,3,4));
  entry(7,3)->given_up_seq=1;
- CHECK(dcache_snapshot_done_locked(entry(7,3))==2&&!entry(7,3)->taken_back&&!entry(7,3)->given_up_seq);
- CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4);
+ CHECK(dcache_snapshot_done_locked(entry(7,3))==2&&!entry(7,3)->given_up_seq);
+ CHECK(efs_dcache_taken_back_pending(7,3,4)); /* until the discard itself */
+ CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;

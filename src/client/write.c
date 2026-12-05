@@ -400,6 +400,8 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
                              struct report_held **held, uint32_t *nheld);
 static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept);
 static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci);
+/* K236: entries marked taken_back, so that a write looks for one only while there is one. */
+static unsigned g_taken_back;
 static int unit_wait_idle(efs_ino_t ino);
 static void unit_wake(void);
 static uint64_t unit_change_gen(void);
@@ -6707,8 +6709,7 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e)
         dcache_pin_release(e);
     if (e->snapshots)
         return 0;
-    if (e->taken_back) { /* K236: whatever the PUT did, nothing of the chunk is published */
-        e->taken_back = 0;
+    if (e->taken_back) { /* K236: whatever the PUT did, nothing of the chunk is published; the mark goes with the entry */
         e->given_up_seq = 0;
         return 2;
     }
@@ -11707,8 +11708,14 @@ static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     int held = e && (efs_writer_state_owned(e->writer) || e->snapshots);
-    if (e && e->snapshots)
+    if (e && e->snapshots && !e->taken_back) {
         e->taken_back = 1;
+        __atomic_add_fetch(&g_taken_back, 1, __ATOMIC_RELEASE);
+    }
+    if (e && !held && e->taken_back) {
+        e->taken_back = 0;
+        __atomic_sub_fetch(&g_taken_back, 1, __ATOMIC_RELEASE);
+    }
     if (e && !held && e->stalled) { /* its pending error ends with the bytes: the write() returned it */
         e->stalled = 0;
         wb_error_record_resolve(ino);
@@ -11725,11 +11732,29 @@ static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
     return 1;
 }
 
+/* K236: 1 while a chunk of [first, end) still holds the bytes of a failed write() whose upload runs. A write() staged
+ * into it would carry them, or lose its own with them at that upload's end: the caller refuses it. */
+int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end)
+{
+    int pending = 0;
+    if (!__atomic_load_n(&g_taken_back, __ATOMIC_ACQUIRE))
+        return 0;
+    for (uint32_t ci = first; ci < end && !pending; ci++) {
+        uint32_t s = dcache_slot(ino, ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+        pending = e && e->taken_back;
+        pthread_mutex_unlock(dcache_mu(s));
+    }
+    return pending;
+}
+
 /* K236 (D53, D74): a shared-mode write() of ino returns -1, and nothing it staged may be published after that return:
  * another mount's later write() orders after this call. The chunks [first, end) it wrote are discarded and the file's
  * REPORT marks dropped, under the file's REPORT slot: a REPORT in flight ends first, and none follows with them. In
- * shared mode every write() publishes before it returns and the kernel sends one write() of a file at a time, so
- * nothing else of the file is unpublished.
+ * shared mode every write() publishes before it returns, the kernel sends one write() of a file at a time, and the
+ * caller published what an earlier call left before it staged (shared_write_refresh), so nothing else of the file is
+ * unpublished.
  * shortcut: asynchronous direct I/O can run two write() calls of one file at once; a failing one then discards the
  * other's bytes in a chunk they share while that one may still return success. Serialize shared writes per file if
  * such callers appear. The same write() may succeed next: no lost byte, no writeback error. */

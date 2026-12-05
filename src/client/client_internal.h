@@ -901,6 +901,7 @@ void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);
 int efs_dcache_shared_write_begin(efs_ino_t ino);
 void efs_dcache_shared_write_end(int cell);
 void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end);
+int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.
  * 0 = cached (size updated if the write grew the file), -1 = cannot cache.
  * -EAGAIN = acceptance gate expired before any byte was accepted. */
