@@ -11753,7 +11753,7 @@ int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end)
  * another mount's later write() orders after this call. The chunks [first, end) it wrote are discarded and the file's
  * REPORT marks dropped, under the file's REPORT slot: a REPORT in flight ends first, and none follows with them. In
  * shared mode every write() publishes before it returns, the mount runs one shared write() of a file at a time
- * (shared_write_lock), and the caller published what an earlier call left before it staged (shared_write_refresh),
+ * (efs_delegation_write_begin), and the caller published what an earlier call left before it staged (shared_write_refresh),
  * so nothing else of the file is unpublished. The same write() may succeed next: no lost byte, no writeback error. */
 void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
 {

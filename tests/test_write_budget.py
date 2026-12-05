@@ -18,8 +18,8 @@ for name, size in (('efs_fuse_write', 'size'), ('efs_fuse_write_buf', 'buf ? fus
  assert re.search(r'if \(staged\)\n\s+rc = shared_write_finish\(ino, fi, offset, '+re.escape(size)+r', rc, shared_cookie,\s+&failed_shared_report\);\n\s+efs_dcache_shared_write_end\(listed\);', body), name
  assert 'shared_write_publish' not in body, name
  # one shared write of a file at a time: taken before the refresh, given back after the discard
- lock='pthread_mutex_t *one = rc == 0 && use.shared ? shared_write_lock(ino) : NULL;'
- assert body.index(lock) < body.index('rc = shared_write_refresh(') < body.index('rc = shared_write_finish(') < body.index('efs_dcache_shared_write_end(listed);\n    if (one)\n        pthread_mutex_unlock(one);'), name
+ lock='rc = efs_rc_to_errno(efs_delegation_write_begin(&use));'
+ assert body.index(lock) < body.index('rc = shared_write_refresh(') < body.index('rc = shared_write_finish(') < body.index('efs_dcache_shared_write_end(listed);\n    efs_delegation_write_end(&use);'), name
 finish=fn('shared_write_finish')
 assert 'rc = shared_write_publish(ino, rc, cookie, unknown);' in finish and 'efs_dcache_take_back(ino, ' in finish
 assert 'if (rc < 0 && cs && size && offset >= 0 && !(fi && (fi->flags & O_APPEND)))' in finish
@@ -54,7 +54,8 @@ static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off
     assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
 }
 int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
-static pthread_mutex_t *shared_write_lock(efs_ino_t ino) { (void)ino; assert(0 && "sole writer took the shared write lock"); return NULL; }
+int efs_delegation_write_begin(struct efs_delegation_use *use) { (void)use; return 0; }
+void efs_delegation_write_end(struct efs_delegation_use *use) { (void)use; }
 void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
 {

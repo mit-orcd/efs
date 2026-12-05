@@ -17,6 +17,7 @@ struct efs_file_delegation {
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
+    unsigned shared_write, cached_writes; /* K236: write() calls in the mount, see efs_delegation_write_begin */
     uint64_t grant, callback_pass, exclusive_revision;
     uint64_t flush_cookie; /* sole description, invalidated under mu */
     struct efs_unknown_report failed_flush;
@@ -847,6 +848,50 @@ void efs_delegation_leave(struct efs_delegation_use *use)
         efs_cv_broadcast(&f->changed);
     pthread_mutex_unlock(&mu);
     file_put(f);
+}
+
+/* K236 (D53): a shared-mode write() of a file runs alone among the mount's writes of that file, from its entry
+ * flush to its publication or discard; cached writes run beside each other. The kernel sends plain write() calls of
+ * a file one at a time, but not those of asynchronous direct I/O (FUSE_ASYNC_DIO): two at once shared a chunk and a
+ * REPORT, and the failing one's discard took the bytes of one that had returned its count. A cached write is kept
+ * out too: the file can turn exclusive while a shared write that entered before is still running.
+ * The wait ends without progress as every wait of the operation does (D64). */
+int efs_delegation_write_begin(struct efs_delegation_use *use)
+{
+    struct efs_file_delegation *f = use->file;
+    if (!f)
+        return EFS_OK;
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    int rc = EFS_OK;
+    pthread_mutex_lock(&mu);
+    while (rc == EFS_OK && (f->shared_write || (use->shared && f->cached_writes)))
+        rc = efs_wait_cond(&w, &f->changed, &mu, NULL, 0);
+    if (rc == EFS_OK) {
+        if (use->shared)
+            f->shared_write = 1;
+        else
+            f->cached_writes++;
+        use->writing = 1;
+    }
+    pthread_mutex_unlock(&mu);
+    efs_wait_end(&w, NULL);
+    return rc == EFS_OK ? EFS_OK : EFS_ERR_NO_QUORUM; /* EIO, as a metadata wait */
+}
+
+void efs_delegation_write_end(struct efs_delegation_use *use)
+{
+    struct efs_file_delegation *f = use->file;
+    if (!f || !use->writing)
+        return;
+    use->writing = 0;
+    pthread_mutex_lock(&mu);
+    if (use->shared)
+        f->shared_write = 0;
+    else
+        f->cached_writes--;
+    efs_cv_broadcast(&f->changed);
+    pthread_mutex_unlock(&mu);
 }
 
 static void stop_callbacks(void)

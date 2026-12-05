@@ -13,6 +13,7 @@ struct efs_delegation_use {
      * the interval after a FUSE reply allows the description to close. */
     struct efs_file_delegation *file;
     int shared;
+    int writing; /* between efs_delegation_write_begin and _end */
 };
 
 int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *);
@@ -24,6 +25,8 @@ int efs_delegation_detach(struct fuse_file_info *);
 void efs_delegation_more_coming(struct fuse_file_info *);
 int efs_delegation_enter(struct fuse_file_info *, struct efs_delegation_use *);
 void efs_delegation_leave(struct efs_delegation_use *);
+int efs_delegation_write_begin(struct efs_delegation_use *);
+void efs_delegation_write_end(struct efs_delegation_use *);
 struct efs_metadata_barrier {
     efs_ino_t ino;
     uint64_t generation;

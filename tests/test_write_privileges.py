@@ -47,8 +47,8 @@ static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off
     assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
 }
 int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
-#include <pthread.h>
-static pthread_mutex_t *shared_write_lock(efs_ino_t ino) { (void)ino; assert(0 && "sole writer took the shared write lock"); return NULL; }
+int efs_delegation_write_begin(struct efs_delegation_use *use) { (void)use; return 0; }
+void efs_delegation_write_end(struct efs_delegation_use *use) { (void)use; }
 void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }
 static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
 {

@@ -31,6 +31,7 @@ def lifetime_source(root):
 #include "efs/protocol.h"
 #include "efs_fuse/delegation.h"
 #include <assert.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -119,7 +120,29 @@ static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
         'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
         'int efs_delegation_detach(', 'int efs_delegation_enter(',
         'void efs_delegation_leave(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
-        'static int ask_in_flight(']) + r'''
+        'static int ask_in_flight(', 'int efs_delegation_write_begin(', 'void efs_delegation_write_end(']) + r'''
+static struct efs_file_delegation *gated;
+static int in_shared, in_cached, cached_together;
+static void *gated_writer(void *arg)
+{
+    for (int i=0;i<4000;++i) {
+        struct efs_delegation_use u={.file=gated,.shared=((long)arg+i)%4==0};
+        assert(efs_delegation_write_begin(&u)==EFS_OK && u.writing);
+        if (u.shared) {
+            assert(__atomic_add_fetch(&in_shared,1,__ATOMIC_SEQ_CST)==1 && "two shared writes of one file at once");
+            assert(!__atomic_load_n(&in_cached,__ATOMIC_SEQ_CST) && "a shared write beside a cached one");
+        } else {
+            if (__atomic_add_fetch(&in_cached,1,__ATOMIC_SEQ_CST)>1)
+                __atomic_store_n(&cached_together,1,__ATOMIC_SEQ_CST);
+            assert(!__atomic_load_n(&in_shared,__ATOMIC_SEQ_CST) && "a cached write beside a shared one");
+        }
+        sched_yield();
+        __atomic_sub_fetch(u.shared?&in_shared:&in_cached,1,__ATOMIC_SEQ_CST);
+        efs_delegation_write_end(&u);
+        efs_delegation_write_end(&u); /* once only */
+    }
+    return NULL;
+}
 static void *release_after_reply(void *arg)
 {
     struct fuse_file_info *fi=arg;
@@ -205,6 +228,19 @@ int main(void)
     efs_delegation_leave(&b);
     assert(!b.file && !live);
 
+    /* K236: a shared-mode write() runs alone among the writes of its file; cached ones run beside each other. */
+    description(&fi,0);
+    gated=fi.handle->delegation;
+    pthread_t writers[4];
+    for (long i=0;i<4;++i) assert(!pthread_create(&writers[i],NULL,gated_writer,(void *)i));
+    for (int i=0;i<4;++i) assert(!pthread_join(writers[i],NULL));
+    assert(!gated->shared_write && !gated->cached_writes && cached_together);
+    struct efs_delegation_use none={0};
+    assert(efs_delegation_write_begin(&none)==EFS_OK && !none.writing);
+    efs_delegation_write_end(&none);
+    release_after_reply(&fi);
+    assert(!live);
+
     /* A failed admission and a non-file request acquire no token. */
     description(&fi,0);
     fi.handle->delegation->blocked=1;
@@ -241,4 +277,4 @@ if __name__ == '__main__':
                         *cflags(), f'-I{root}/include', f'-I{root}/src/client', str(path),
                         str(root / 'src/client/progress.c'), '-o', str(exe)], check=True)
         subprocess.run(wrap() + [str(exe)], check=True, timeout=timeout(10))
-    print('delegation lifetime: reply/RELEASE, metadata, multiple uses, refusal PASS')
+    print('delegation lifetime: reply/RELEASE, metadata, multiple uses, refusal, write gate PASS')

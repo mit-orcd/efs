@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""K236 C1: mutants of the chunk take-back (src/client/write.c) against tests/test_k201_ordered_size.py.
+"""K236 C1: mutants of the chunk take-back (src/client/write.c) against tests/test_k201_ordered_size.py, and of
+the write gate (src/client/efs_fuse/delegation.c) against tests/delegation_lifetime.py.
 
 Run from the repository root. Each mutant is written into write.c, the test is run, and the file is restored.
 Prints KILLED or SURVIVED per mutant; exit status 1 if one survives."""
@@ -34,4 +35,19 @@ try:
         survived += not rc
 finally:
     path.write_text(orig)
+gate = root / 'src/client/efs_fuse/delegation.c'
+whole = gate.read_text()
+wait = '    while (rc == EFS_OK && (f->shared_write || (use->shared && f->cached_writes)))'
+try:
+    for name, b in (('gate: shared writes not alone', wait.replace('f->shared_write || ', '')),
+                    ('gate: shared beside cached', wait.replace(' || (use->shared && f->cached_writes)', '')),
+                    ('gate: cached not counted', None)):
+        a = wait if b else '            f->cached_writes++;'
+        assert whole.count(a) == 1, name + ' did not apply'
+        gate.write_text(whole.replace(a, b or '            (void)0;'))
+        rc = subprocess.run([sys.executable, str(root / 'tests/delegation_lifetime.py')], capture_output=True).returncode
+        print(name, 'KILLED' if rc else 'SURVIVED', flush=True)
+        survived += not rc
+finally:
+    gate.write_text(whole)
 sys.exit(1 if survived else 0)

@@ -795,11 +795,44 @@ def concurrent_shared_writes(cluster, work):
             verify(b, contents)
             verify(a, contents)
 
+        def beside(name, other):
+            """A pwrite() held in its commit, another call of the file arrives in the mount, the commit is refused:
+            the other call must not store what the pwrite() gives up."""
+            fifo = work / f'beside-{name}'
+            os.mkfifo(fifo)
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            held = owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n')
+            control.write_text(f'report-send 0 {fifo} {ino}\n')
+            aio.submit(direct, [(b'X' * PART, 0)])
+            with ThreadPoolExecutor(1) as pool:
+                deadline = time.monotonic() + 5
+                while owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n') == held:
+                    assert time.monotonic() < deadline, 'the write did not reach its commit'
+                    time.sleep(0.01)
+                call = pool.submit(other)
+                while int(waiting.read_text()) < 2:
+                    assert time.monotonic() < deadline, f'{name} did not reach the mount beside the write'
+                    time.sleep(0.01)
+                time.sleep(0.1)  # the second call queues behind the held commit
+                os.write(release, b'L')
+                results = aio.results(1)
+                call.result(timeout=30)
+            assert results[0] == -errno.EIO, results
+            verify(b, contents)
+            os.fsync(a)
+            verify(b, contents)
+            verify(a, contents)
+
         pair(0, True)
         for round_ in range(1, 25):
             pair(round_, False)
-    print('PASS two shared pwrite() calls at once, one failing: the acknowledged one stored, the failed one not, 25 pairs',
-          flush=True)
+        extra = os.open(owner.path / 'pair', os.O_RDWR)
+        beside('close', lambda: os.close(extra))
+        beside('ftruncate', lambda: os.ftruncate(a, 2 * PART))
+        beside('fallocate', lambda: os.posix_fallocate(a, 0, 2 * PART))
+        beside('fsync', lambda: os.fsync(a))
+    print('PASS two shared pwrite() calls at once, one failing: the acknowledged one stored, the failed one not, 25 pairs;'
+          ' close(), ftruncate(), fallocate() and fsync() beside a failing pwrite() do not store it', flush=True)
 
 
 def metadata_revision(cluster, work):

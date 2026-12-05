@@ -664,21 +664,6 @@ static int shared_write_publish(efs_ino_t ino, int bytes, uint64_t cookie, int *
     return rc == EFS_OK ? bytes : efs_rc_to_errno(rc);
 }
 
-/* K236: shared-mode writes of one file run one at a time in the mount, from the refresh to the publication or the
- * discard. The kernel sends plain write() calls of a file one at a time, but not those of asynchronous direct I/O
- * (FUSE_ASYNC_DIO): two at once shared a chunk and a REPORT, and the failing one's discard took the other's bytes
- * after that one had returned its count. The holder ends within its own no-progress bounds.
- * shortcut: a striped lock, so two files can share a stripe and wait for each other; one lock per open file if
- * shared writes of many files at once matter. */
-static pthread_mutex_t shared_write_mu[64] = { [0 ... 63] = PTHREAD_MUTEX_INITIALIZER };
-
-static pthread_mutex_t *shared_write_lock(efs_ino_t ino)
-{
-    pthread_mutex_t *one = &shared_write_mu[ino % 64];
-    pthread_mutex_lock(one);
-    return one;
-}
-
 /* K236 (D53, D74): the end of a shared-mode write() that staged bytes (rc: the staging's result). It publishes them
  * before it returns. If it returns -1, nothing of the call is published later: what it left in the cache is discarded
  * here, so no later flush sends it, over another mount's later write() or at all.
@@ -714,7 +699,8 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
         fuse_write_remove_privileges(ino, fi, size, offset);
     uint64_t shared_cookie = 0;
-    pthread_mutex_t *one = rc == 0 && use.shared ? shared_write_lock(ino) : NULL;
+    if (rc == 0)
+        rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, size, &shared_cookie);
     int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
@@ -724,8 +710,7 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     if (staged)
         rc = shared_write_finish(ino, fi, offset, size, rc, shared_cookie, &failed_shared_report);
     efs_dcache_shared_write_end(listed);
-    if (one)
-        pthread_mutex_unlock(one);
+    efs_delegation_write_end(&use);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     if (rc == -EIO && failed_shared_report)
@@ -990,7 +975,8 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
     uint64_t shared_cookie = 0;
-    pthread_mutex_t *one = rc == 0 && use.shared ? shared_write_lock(ino) : NULL;
+    if (rc == 0)
+        rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, &shared_cookie);
     int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
@@ -1001,8 +987,7 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
         rc = shared_write_finish(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, rc, shared_cookie,
                                  &failed_shared_report);
     efs_dcache_shared_write_end(listed);
-    if (one)
-        pthread_mutex_unlock(one);
+    efs_delegation_write_end(&use);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     if (rc == -EIO && failed_shared_report)
