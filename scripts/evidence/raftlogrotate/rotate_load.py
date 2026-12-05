@@ -127,6 +127,15 @@ def main():
             all_waits += w
             sz = [(p.name, p.stat().st_size) for p in sorted((c.dir / ('n%d' % i)).rglob('raft.log'))]
             print('  raft.log now:', sz)
+        after = []
+        for i in (1, 2, 3):
+            after += [(m.group(1), int(m.group(2)), int(m.group(3)))
+                      for m in re.finditer(r'raftlogrotate-after: fn=(\S+) gap_us=(\d+) waited_us=(\d+)', c.log(i))]
+        for fn in sorted(set(a[0] for a in after)):
+            xs = [a for a in after if a[0] == fn]
+            print('AFTER %s n=%d gap_us median=%d max=%d; the wait before it: over_1ms=%d max=%d us' % (
+                fn, len(xs), statistics.median(a[1] for a in xs), max(a[1] for a in xs),
+                sum(1 for a in xs if a[2] > 1000), max(a[2] for a in xs)), flush=True)
         for label, sel in (('store_writer', lambda fn, c: fn in WRITERS),
                            ('append_path', lambda fn, c: fn in WRITERS or 'append_local' in c or 'efs_raft_recv' in c or 'efs_raft_propose' in c),
                            ('any', lambda fn, c: True)):

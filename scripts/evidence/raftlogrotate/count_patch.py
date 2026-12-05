@@ -8,6 +8,9 @@ Patches TREE/src/raft/raft_log.c, raft_disk.c and raft_disk_internal.h in place:
   wait is timed. A wait that began while the rotation thread held d->mu is logged:
   raftlogrotate-wait: fn=<caller> us=<wait> phase=final|other bt=<return offsets in the binary>
   (rotate_load.py resolves bt with addr2line against TREE/tests/faults/efsd)
+- a thread that waited behind a final step logs its next disk_append, raft_log_defer_end or
+  efs_raft_disk_sync_release_wait: raftlogrotate-after: fn= gap_us=<from the end of that wait to this call>
+  waited_us=<that wait> own_wait_us=<this call's own wait for d->mu>
   (final: the rotation's last tail copy, fdatasync, rename and directory fsync; other: its capture
   and chunk scans). Waits behind anything else are not logged.
 - one line per rotation that reached the final step:
@@ -45,24 +48,43 @@ rep('#include "efs/telemetry.h"\n', '''#include "efs/telemetry.h"
 #include <execinfo.h>
 /* raftlogrotate evidence counters (count_patch.py) */
 static int rlr_final, rlr_other;
+static __thread uint64_t rlr_mark, rlr_mark_wait; /* end and length of this thread's last final-step wait */
 static uint64_t rlr_now(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
 }
+/* The next append or sync of a thread that waited behind a final step: was the wait on its way to one? */
+static void rlr_after(const char *fn, uint64_t w)
+{
+    if (!rlr_mark || (strcmp(fn, "disk_append") && strcmp(fn, "raft_log_defer_end") &&
+                      strcmp(fn, "efs_raft_disk_sync_release_wait")))
+        return;
+    efs_telemetry_log(0, "raftlogrotate-after: fn=%s gap_us=%llu waited_us=%llu own_wait_us=%llu\\n", fn,
+                      (unsigned long long)(rlr_now() - w - rlr_mark), (unsigned long long)rlr_mark_wait,
+                      (unsigned long long)w);
+    rlr_mark = 0;
+}
 void rlr_lock(pthread_mutex_t *m, const char *fn)
 {
     uint64_t t, w;
     int fin, oth;
 
-    if (pthread_mutex_trylock(m) == 0)
+    if (pthread_mutex_trylock(m) == 0) {
+        rlr_after(fn, 0);
         return;
+    }
     fin = __atomic_load_n(&rlr_final, __ATOMIC_RELAXED);
     oth = __atomic_load_n(&rlr_other, __ATOMIC_RELAXED);
     t = rlr_now();
     pthread_mutex_lock(m);
     w = rlr_now() - t;
+    rlr_after(fn, w);
+    if (fin) {
+        rlr_mark = rlr_now();
+        rlr_mark_wait = w;
+    }
     if (fin || oth) {
         void *bt[10];
         char where[256];
