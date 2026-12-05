@@ -8,16 +8,17 @@ The hook does not let the syscall go on until that append has returned or is
 seen blocked in pthread_mutex_lock(&d->mu): a count, not a clock.
 On devel c79a587b9 the final fdatasync, the rename and the directory fsync
 run under d->mu, so the count of blocked appends is 3. The fix must make it 0.
-Page: docs/status/2026-12/raftlogrotate-lock-20261204.md. Not wired into make test yet.
+Page: docs/status/2026-12/raftlogrotate-lock-20261204.md. Evidence for the page (piece dropped), not a gate test.
+Usage: python3 scripts/evidence/raftlogrotate/rotate_lock_red.py   (Linux; EFS_TEST_TSAN=1 for tsan)
 """
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 from sanitize_env import cflags, timeout
 if not sys.platform.startswith('linux'):
     print('raftlogrotate lock: Linux linker-wrap gate NOTRUN on this platform')
     raise SystemExit(0)
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[3]
 code = r'''
 #include "efs/raft.h"
 #include "efs/raft_disk.h"

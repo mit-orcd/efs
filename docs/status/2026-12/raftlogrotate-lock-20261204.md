@@ -2,7 +2,16 @@
 
 Performance work from the coordinator's serial-wait review (Dec 3, marked "not verified"); it blocks nothing in alpha
 1.0. Piece 1 of the `raftlogrotate` task: confirm, red test, measurement, design. **No source change.**
-**Verdict: the wait is real on devel; by the literal drop rule the piece is dropped, and the coordinator rules.**
+**Verdict: DROPPED (coordinator's ruling, Dec 4, by the drop rule). No source change.** Reasons, checked against
+`src/raft/raft_log.c` on `c79a587b9`: (1) 0 of 15 waits behind a final step were an append, and the design below
+would give the follower's acknowledgement back only the first `fdatasync()`'s share; (2) the bytes copied and
+synced under `d->mu` in the final step are bounded: the unlocked suffix loop (980-996) runs until the remainder is at
+most `RAFT_ROTATE_TAIL_LOCKED` (256 KiB, line 574) or `RAFT_ROTATE_TAIL_PASSES` (16, line 575) passes are used.
+So the hold time does not grow with the snapshot window, and the 1 MiB-window runs are representative for the hold
+(production window, 512 MiB, not run; there rotations are far rarer). One limit of that bound: after 16 passes the
+remainder is whatever arrived during the 16th pass, which can exceed 256 KiB under a heavy append rate; in these runs
+the locked tail was at most 2,398 bytes.
+
 No log append (`disk_append`) waited behind a rotation in two runs on xorinox (0 of 15 waits in a final step). What
 did wait: in run 1 (300 s) 18 rotations held `d->mu` in their final step for a median of 6.1 to 11.4 ms by member
 (longest 15.2 ms), and the member's host pump thread waited behind them 10 times, 8 of them over 1 ms (longest
@@ -68,7 +77,8 @@ and must not touch `sync_done` (a waiter's round number would pass without its b
 
 ## Test that fails on devel
 
-`tests/test_raftlog_rotate_lock.py` (not wired; listed in `tests/test_make_test_recipe.py` with its reason). Real
+`scripts/evidence/raftlogrotate/rotate_lock_red.py` (evidence for this page, not a gate test: the piece is dropped, so
+no fix follows it). Real
 `raft_disk.c` and `raft_log.c` in SYNC mode, linked with `--wrap` of `fdatasync`, `rename`, `fsync` and
 `pthread_mutex_lock`. A thread calls `efs_raft_disk_rotate()` (`drop=1`). While that thread is inside each of its
 `fdatasync`/`rename`/`fsync` calls, a second thread appends one entry under `batch_begin` (a follower batch: the
@@ -164,7 +174,7 @@ the rotation), or a fix could show 3 to 0 with the pump's acknowledgement still 
 
 | crash after | files on disk | what recovery reads |
 |---|---|---|
-| image or suffix written, step 1 sync | `raft.log` (old, every acknowledged entry: syncs still ran on it), partial `raft.log.new` | `raft.log`; the next rotation truncates `raft.log.new` (`O_TRUNC`); whether open removes it was not checked |
+| image or suffix written, step 1 sync | `raft.log` (old, every acknowledged entry: syncs still ran on it), partial `raft.log.new` | `raft.log`; `efs_raft_disk_open` (`raft_disk.c` 690-741) opens only `raft.log` and leaves `raft.log.new`; the next rotation truncates it (`O_TRUNC`, 897) |
 | step 2 copy, flag set | same; acknowledged entries are at or before `e2` (no sync completed past it: the step waits `!syncing` first and no sync starts after) | `raft.log` |
 | step 2 `fdatasync(new)` | same; `raft.log.new` durable to `e2` | `raft.log` |
 | `rename()`, not yet `fsync(dir)` | either name may survive: old `raft.log` holds everything acknowledged; or the new file, durable to `e2`, which also holds everything acknowledged | whichever `raft.log` exists, both complete |
@@ -181,7 +191,7 @@ the three calls, then swap or unwind as above; never leave the flag set.
 1. `synced_bytes = bytes` at the swap: an entry appended during step 2 is reported covered (`efs_raft_disk_covered_index`) with no sync of it.
 2. The flag not set in step 2: a sync started in the rename window completes on the old fd after `rename()` (the harness counts an old-fd `fdatasync` returning between `rename` and `fsync(dir)`).
 3. The second `fdatasync(new)` dropped: the harness counts `fdatasync(new)` between the last copy and `rename` (must be 1).
-4. The lock held across `rename` again: `test_raftlog_rotate_lock.py` counts 1 or more.
+4. The lock held across `rename` again: `rotate_lock_red.py` counts 1 or more.
 5. `fsync(dir)` failure without `io_failed`: wrapped `fsync` fails; the next `batch_end` must return `EFS_ERR_IO`.
 6. `sync_done` advanced at the swap: a `release_wait` with a later round returns without its bytes covered.
 
@@ -200,8 +210,20 @@ the leader proposes (`host_propose_hinted`, 10802) and then waits for that entry
 10810): one log append, its `fdatasync`, a quorum round trip and the apply per item, one after another, up to
 `TRUNC_PASS_PROPOSALS` (128) per pass and `TRUNC_PASS_INODES` (32) inodes, within `GC_FRAG_BUDGET_US`. Other GC
 passes already have batched forms (`REAP_MULTI`, `LANE_SWEEP_MULTI`); this one has none. Effect: after many
-`ftruncate()` calls the space is reclaimed at one commit round per item (whether a foreground call ever waits on
-this pass was not read). How to
+`ftruncate()` calls the space is reclaimed at one commit round per item . **A foreground call can wait on it, in one
+case.** A shrinking `ftruncate()` appends `(epoch, size)` to the inode's fence history after dropping every entry
+with a size at least the new one (`efs_fence_history_append_pruned`, `include/efs/fence_view.h` 80-97, applied in
+`src/meta/meta_apply/append.c` 431). Only this pass retires entries (`RETIRE`, after every lane's `SWEEP_DONE`), and
+not before an entry is `TRUNC_SWEEP_MIN_AGE_NS` (2 s) old. If 32 entries survive the pruning, the apply answers BUSY
+and writes nothing. The handler `host_truncate_lazy` retries up to `HOST_TRUNC_LAZY_TRIES` (16) with backoff
+(`raft_host.c` 26131, 26173), then answers BUSY, which the client retries with the same identity. So the 33rd
+`ftruncate()` in a burst of shrinks of one file to sizes that each stay above the earlier surviving ones (for example
+truncate to 1, extend, truncate to 2, ... within 2 s) blocks until the pass has retired one entry; what it returns
+if its budget runs out first was not read. Ordinary truncates (to 0, or to a size below every earlier one) prune the
+history to one entry and never wait. No `ENOSPC` path waits on this pass (space is
+reclaimed by the fragment GC, not here). Not read: `src/meta/meta_apply/lanes.c` 144 and 297 also append to a
+fence history and pass its BUSY up; whether a `write()`'s publication can meet a full history there is open. So item
+(a) is background except for that burst case, and possibly that lane path. How to
 count: a counting patch around `host_bg_propose` inside the pass (proposals and verdict waits per pass), with N files
 with data on several lanes each truncated to 0, then the pass's count per inode (devel: 2 x lanes + 1 or 2) against one
 batch.
@@ -221,7 +243,7 @@ The reclaim journal's sync under its lock is left out: measured and dropped on D
 
 ## Scripts and reproduction
 
-- [`tests/test_raftlog_rotate_lock.py`](../../../tests/test_raftlog_rotate_lock.py)``: the red test (Linux, `cc`; `EFS_TEST_TSAN=1` for tsan).
+- [`scripts/evidence/raftlogrotate/rotate_lock_red.py`](../../../scripts/evidence/raftlogrotate/rotate_lock_red.py): the red test (Linux, `cc`; `EFS_TEST_TSAN=1` for tsan).
 - [`scripts/evidence/raftlogrotate/count_patch.py`](../../../scripts/evidence/raftlogrotate/count_patch.py)` TREE`: the counting patch (evidence only, never committed into `src/`).
 - [`scripts/evidence/raftlogrotate/rotate_load.py`](../../../scripts/evidence/raftlogrotate/rotate_load.py)` TREE`: the load and the summary (`SECS`, `THREADS`, `NAME`, `SNAP`).
 

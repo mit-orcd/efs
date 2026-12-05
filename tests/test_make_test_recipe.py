@@ -31,7 +31,6 @@ NOT_WIRED = {
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
     'tests/test_k211_turn_content.py': 'K211 piece 2 mounted content check (writer turns taken, both writers\' bytes intact; three members, 30 s): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_k211_pack_apply_race.py': 'K211 mounted case (a unit\'s RESOLVE applies while its resend is packed; three members): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
-    'tests/test_raftlog_rotate_lock.py': 'raftlogrotate piece 1 red test: a log append waits behind the rotation\'s final fdatasync, rename and directory fsync under d->mu (3 blocked on devel); wired with the fix, see docs/status/2026-12/raftlogrotate-lock-20261204.md',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path
