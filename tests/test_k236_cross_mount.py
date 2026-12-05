@@ -1309,6 +1309,9 @@ def attestation(cluster, mount, other, restart=False):
     check(1, 'attest-terminated', old, 0)
     if restart:
         replace_leader(3, 2)
+    # First the stored answer, read on a member that was killed and restarted after the attestation; then that a
+    # second attestation changes nothing.
+    check(other, 'termination-status', old, 0)
     check(other, 'attest-terminated', old, 0)
     check(other, 'termination-status', old, 0)
     check(1, 'termination-status', str(int(old) + 1), -3)

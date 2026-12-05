@@ -82,7 +82,18 @@ KEPT = [('src/meta/delegation.c', '        } else if (s.phase == EFS_DELEG_OFFER
          '        } else if (0)\n            shared(&s);\n', 1)]
 ACKED = [('src/meta/delegation.c', '            if (foreign)\n                shared(&s);\n            else {',
           '            if (0)\n                shared(&s);\n            else {', 1)]
+# What only the restart shows: the attestation is read back from the store by a member that was killed and restarted
+# after it. Kept in memory instead, every member that applied it still answers, so the run without a restart passes.
+MEMORY = [('src/meta/session.c',
+           '    if (value[0] == SESSION_TERMINATED)\n        return EFS_OK;\n    if (!attest)\n        return EFS_ERR_BUSY;\n'
+           '    value[0] = SESSION_TERMINATED;\n    return efs_kv_put(kv, key, len, value, 1);\n',
+           '    static uint8_t kept[EFS_OPID_UUID_LEN];\n    static uint32_t kept_epoch;\n'
+           '    if (kept_epoch == epoch && !memcmp(kept, uuid, sizeof(kept)))\n        return EFS_OK;\n'
+           '    if (!attest)\n        return EFS_ERR_BUSY;\n'
+           '    memcpy(kept, uuid, sizeof(kept));\n    kept_epoch = epoch;\n    return EFS_OK;\n', 1)]
 MUTANTS += [
+    ('--attestation-restart', 'the attestation is kept in memory, not in the store', MEMORY, 'red'),
+    ('--members 6 --attestation', 'the attestation is kept in memory, not in the store', MEMORY, 'green'),
     ('--attestation-restart', 'a fenced session counts as terminated without the attestation', ATTEST, 'red'),
     ('--members 6 --attestation', 'a fenced session counts as terminated without the attestation', ATTEST, 'red'),
     ('--cancel-regrant', 'an unacknowledged offer of cache rights survives another mount\'s access', KEPT, 'green'),
