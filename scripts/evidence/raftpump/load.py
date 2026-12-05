@@ -2,13 +2,15 @@
 """raftpump piece 1: a mixed metadata load from one mount on three loopback members.
 
 Usage: EFS_RAFTPUMP_OBS_DIR=<dir> python3 scripts/evidence/raftpump/load.py [TREE]
-TREE is a built tree (make all, make tests/faults/efsd) with scripts/evidence/raftpump/obs.patch applied.
+TREE is a built tree (make all, make tests/faults/efsd), plain or with scripts/evidence/raftpump/obs.patch
+(counts) or proto.patch (the one-sync prototype) applied.
 RUN_SECONDS (default 70) and THREADS (default 4) set the load. Node 1 leads both groups, so nodes 2 and 3
 follow both; each writes one line per pump pass to <dir>/obs-n<i>.txt (the patch's EFS_RAFTPUMP_OBS).
 Each thread works in its own directory: open(O_CREAT) and write 1 byte, close, rename() within the
-directory, unlink(), in a loop until the deadline. Prints uptime before and after and the op counts.
+directory, unlink(), in a loop until the deadline. Prints uptime before and after, the loop count, files/s
+(loops per second) and the median and p90 latency of the create (open+write+close), rename and unlink calls.
 Summarize with scripts/evidence/raftpump/summarize.py <dir>/obs-n2.txt."""
-import os, subprocess, sys, tempfile, threading, time
+import os, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[3]
@@ -20,15 +22,23 @@ THREADS = int(os.environ.get('THREADS', '4'))
 OBS = Path(os.environ['EFS_RAFTPUMP_OBS_DIR']).resolve()
 
 
-def worker(d, deadline, out, idx):
+def worker(d, deadline, out, idx, lat):
     n = 0
+    pc = time.perf_counter
     while time.monotonic() < deadline:
         a, b = d / ('f%d' % n), d / ('r%d' % n)
+        t0 = pc()
         fd = os.open(a, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
         os.write(fd, b'x')
         os.close(fd)
+        t1 = pc()
         os.rename(a, b)
+        t2 = pc()
         os.unlink(b)
+        t3 = pc()
+        lat['create'].append(t1 - t0)
+        lat['rename'].append(t2 - t1)
+        lat['unlink'].append(t3 - t2)
         n += 1
     out[idx] = n
 
@@ -58,7 +68,8 @@ def main():
         print('load start %d' % int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6), flush=True)
         deadline = t0 + SECONDS
         out = [0] * THREADS
-        ts = [threading.Thread(target=worker, args=(dirs[t], deadline, out, t)) for t in range(THREADS)]
+        lat = {'create': [], 'rename': [], 'unlink': []}
+        ts = [threading.Thread(target=worker, args=(dirs[t], deadline, out, t, lat)) for t in range(THREADS)]
         for t in ts:
             t.start()
         for t in ts:
@@ -68,6 +79,11 @@ def main():
         print('uptime after:', subprocess.check_output(['uptime'], text=True).strip(), flush=True)
         print('loops per thread (open+write+close, rename, unlink each): %r, total %d in %.1f s' %
               (out, sum(out), time.monotonic() - t0), flush=True)
+        print('files/s %.2f' % (sum(out) / SECONDS), flush=True)
+        for op in ('create', 'rename', 'unlink'):
+            xs = sorted(lat[op])
+            print('%s us: n=%d median %.0f p90 %.0f' % (op, len(xs), 1e6 * statistics.median(xs),
+                                                       1e6 * xs[int(0.9 * (len(xs) - 1))]), flush=True)
     finally:
         c.stop_all()
     return 0

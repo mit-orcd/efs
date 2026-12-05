@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""raftpump piece 1: summarize one member's pump-pass lines (scripts/evidence/raftpump/obs.patch).
+"""raftpump: summarize one member's pump-pass lines (scripts/evidence/raftpump/obs.patch).
 
 Usage: python3 scripts/evidence/raftpump/summarize.py OBS_FILE [START_US END_US]
-Only passes whose monotonic start lies in [START_US, END_US] count (load.py prints both). Counts
-passes, passes with appended entries for one or both groups, the log barriers per pass, and for
-passes with both groups the time of every barrier after the first as a share of the pass.
-Drop rule (brief): both-group passes under 1 in 20 of passes with entries, or that share under 5 percent."""
+Only passes whose monotonic start lies in [START_US, END_US] count (load.py prints both).
+A pass "appended new entries" for a group when that group's last log index grew during the pass
+(retransmits and duplicates do not count). Time is the pump thread's own fdatasync() time:
+f1 the first call of the pass, frest every later one (what one sync per pass could save).
+Drop rule (brief): passes with new entries for both groups under 1 in 20 of passes with new entries,
+or frest under 5 percent of those passes' time."""
 import re, statistics, sys
 
 pat = re.compile(r'(\w+)=(-?\d+)')
@@ -16,31 +18,27 @@ for line in open(sys.argv[1]):
 if len(sys.argv) > 3:
     lo, hi = int(sys.argv[2]), int(sys.argv[3])
     rows = [r for r in rows if lo <= r['t'] <= hi]
-entries = [r for r in rows if r['groups']]
-both = [r for r in rows if r['groups'] == 3]
-print('passes %d, with appended entries %d (group 0 only %d, group 2 only %d, both %d)' % (
-    len(rows), len(entries), sum(r['groups'] == 1 for r in rows), sum(r['groups'] == 2 for r in rows), len(both)))
-print('roles seen (0 follower, 1 candidate, 2 leader): group0 %s group2 %s' % (
-    sorted({r['role0'] for r in rows}), sorted({r['role2'] for r in rows})))
-if entries:
-    print('both-group passes per pass with entries: 1 in %.1f (%.1f%%)' % (
-        len(entries) / max(len(both), 1), 100.0 * len(both) / len(entries)))
-for name, sel in (('one group', [r for r in entries if r['groups'] != 3]), ('both groups', both)):
+new = [r for r in rows if r['new']]
+both = [r for r in rows if r['new'] == 3]
+carried_both = sum(r['carried'] == 3 for r in rows)
+print('passes %d; carried entries for both groups %d; new entries %d (group 0 only %d, group 2 only %d, both %d)' % (
+    len(rows), carried_both, len(new), sum(r['new'] == 1 for r in rows), sum(r['new'] == 2 for r in rows), len(both)))
+if new:
+    print('both-new passes per pass with new entries: %.1f%%' % (100.0 * len(both) / len(new)))
+for name, sel in (('one group new', [r for r in new if r['new'] != 3]), ('both groups new', both)):
     if not sel:
         continue
     us = sorted(r['us'] for r in sel)
-    print('%s: n=%d pass us median %d p90 %d; runs median %d max %d; barriers median %d max %d; '
-          'first barrier us median %d; later barriers us median %d' % (
+    print('%s: n=%d pass us median %d p90 %d; runs median %d; fdatasync per pass median %d max %d; '
+          'first fdatasync us median %d; later fdatasync us median %d' % (
               name, len(sel), statistics.median(us), us[int(0.9 * (len(us) - 1))],
-              statistics.median(r['runs'] for r in sel), max(r['runs'] for r in sel),
-              statistics.median(r['barriers'] for r in sel), max(r['barriers'] for r in sel),
-              statistics.median(r['b1'] for r in sel), statistics.median(r['brest'] for r in sel)))
+              statistics.median(r['runs'] for r in sel), statistics.median(r['fsyncs'] for r in sel),
+              max(r['fsyncs'] for r in sel), statistics.median(r['f1'] for r in sel),
+              statistics.median(r['frest'] for r in sel)))
 if both:
     tot = sum(r['us'] for r in both)
-    rest = sum(r['brest'] for r in both)
-    shares = sorted(100.0 * r['brest'] / r['us'] for r in both if r['us'])
-    print('both-group passes: later barriers %d us of %d us pass time = %.1f%% (per-pass share median %.1f%%)' % (
-        rest, tot, 100.0 * rest / tot if tot else 0.0, statistics.median(shares) if shares else 0.0))
-    if entries:
-        print('share of all entry-pass time on this member: %.1f%%' % (
-            100.0 * rest / max(sum(r['us'] for r in entries), 1)))
+    rest = sum(r['frest'] for r in both)
+    print('both-new passes: later fdatasync %d us of %d us pass time = %.1f%%' % (
+        rest, tot, 100.0 * rest / tot if tot else 0.0))
+    print('later fdatasync per second of load window: %.1f ms/s' % (
+        rest / 1000.0 / max((rows[-1]['t'] - rows[0]['t']) / 1e6, 1e-9)))

@@ -1,56 +1,92 @@
---- a/src/server/raft_host.c	2026-12-04 19:57:49
-+++ b/src/server/raft_host.c	2026-12-04 19:57:49
-@@ -8673,6 +8673,17 @@
-     }
+diff -ru a/src/raft/raft_log.c obs/src/raft/raft_log.c
+--- a/src/raft/raft_log.c	2026-12-04 20:33:42
++++ obs/src/raft/raft_log.c	2026-12-04 20:33:42
+@@ -137,6 +137,9 @@
+     return EFS_OK;
  }
  
-+/* raftpump evidence (uncommitted counting patch): log barrier times per pump pass. */
-+static __thread int rp_on;
-+static __thread unsigned rp_barriers;
-+static __thread uint64_t rp_b1, rp_brest;
++extern __thread unsigned rp_fsyncs;
++extern __thread uint64_t rp_fsync_first_us, rp_fsync_rest_us;
++
+ /* One fsync serves every append that was already written when it started:
+  * a caller needing round R waits for sync_done >= R rather than issuing its
+  * own. Caller holds d->mu. honor_hold: a shared hold means "more appends
+@@ -205,7 +208,16 @@
+             pthread_mutex_unlock(&d->mu);
+             /* Recovery requires the log bytes and length; fdatasync
+              * persists both without unrelated timestamp metadata. */
+-            if (fdatasync(d->fd) != 0) {
++            struct timespec rp_a, rp_b;
++            clock_gettime(CLOCK_MONOTONIC, &rp_a);
++            int rp_rc = fdatasync(d->fd);
++            clock_gettime(CLOCK_MONOTONIC, &rp_b);
++            {
++                uint64_t rp_us = (uint64_t)(rp_b.tv_sec - rp_a.tv_sec) * 1000000u +
++                                 (uint64_t)((rp_b.tv_nsec - rp_a.tv_nsec) / 1000);
++                if (!rp_fsyncs++) rp_fsync_first_us += rp_us; else rp_fsync_rest_us += rp_us;
++            }
++            if (rp_rc != 0) {
+                 pthread_mutex_lock(&d->mu);
+                 d->io_failed = 1;
+                 BO_COUNT(BO_SYNC_ERROR);
+@@ -226,6 +238,10 @@
+         return EFS_OK;
+     }
+ }
++
++/* raftpump evidence: per-thread fdatasync count and time (read by drain_inbox). */
++__thread unsigned rp_fsyncs;
++__thread uint64_t rp_fsync_first_us, rp_fsync_rest_us;
+ 
+ static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
+ {
+diff -ru a/src/server/raft_host.c obs/src/server/raft_host.c
+--- a/src/server/raft_host.c	2026-12-04 20:33:42
++++ obs/src/server/raft_host.c	2026-12-04 20:33:42
+@@ -8736,6 +8736,22 @@
+     pthread_mutex_lock(&h->mu);
+ }
+ 
++extern __thread unsigned rp_fsyncs;
++extern __thread uint64_t rp_fsync_first_us, rp_fsync_rest_us;
 +static uint64_t rp_now(void)
 +{
 +    struct timespec t;
 +    clock_gettime(CLOCK_MONOTONIC, &t);
 +    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
 +}
++static uint64_t rp_last(struct efs_raft_host *h, uint32_t group)
++{
++    uint64_t idx = 0, term = 0;
++    struct efs_raft_store *st = h->disk ? efs_raft_disk_group(h->disk, group) : NULL;
++    if (!st || st->last(st, &idx, &term) != EFS_OK) return 0;
++    return idx;
++}
 +
- static int host_receive_persist(void *net, int (*persist)(void *), void *ctx)
+ static void drain_inbox(struct efs_raft_host *h)
  {
-     struct efs_raft_host *h = net;
-@@ -8709,7 +8720,12 @@
-         }
-     }
- #endif
-+    uint64_t rp_t0 = rp_on ? rp_now() : 0;
-     int rc = persist(ctx);
-+    if (rp_on) {
-+        uint64_t dt = rp_now() - rp_t0;
-+        if (!rp_barriers++) rp_b1 += dt; else rp_brest += dt;
-+    }
-     pthread_mutex_lock(&h->mu);
-     return rc;
- }
-@@ -8743,6 +8759,9 @@
+     struct host_inbox_item local[HOST_INBOX_MAX];
+@@ -8743,6 +8759,10 @@
  
      n=host_inbox_take(h,local);
      host_note_queued_reads(h,local,n);
 +    uint64_t rp_t0 = rp_now();
-+    unsigned rp_groups = 0, rp_runs = 0;
-+    rp_on = 1; rp_barriers = 0; rp_b1 = rp_brest = 0;
++    uint64_t rp_l0 = rp_last(h, EFS_RAFT_GROUP_SHARD), rp_l2 = rp_last(h, EFS_RAFT_GROUP_SHARD2);
++    unsigned rp_carried = 0, rp_runs = 0;
++    rp_fsyncs = 0; rp_fsync_first_us = rp_fsync_rest_us = 0;
  
      if (n) BO_HIST(BH_INBOX, n);
      else BO_COUNT(BO_INBOX_EMPTY);
-@@ -8769,6 +8788,8 @@
+@@ -8769,6 +8789,8 @@
                                             &msg, cmd, cmd_cap);
              free(local[i].buf);
              if (rc == EFS_OK) r = group_raft(h, msg.group);
 +            if (rc == EFS_OK && msg.type == EFS_RAFT_MSG_AE_REQ && msg.nentries)
-+                rp_groups |= msg.group == EFS_RAFT_GROUP_SHARD ? 1u : 2u;
++                rp_carried |= msg.group == EFS_RAFT_GROUP_SHARD ? 1u : 2u;
          }
          if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
                        bytes + cmd_cap > EFS_RAFT_AE_BYTES)) {
-@@ -8777,6 +8798,7 @@
+@@ -8777,6 +8799,7 @@
              else if (r != pending) BO_COUNT(BO_HOST_GROUP);
              else if (count == EFS_RAFT_RECV_MAX) BO_COUNT(BO_HOST_COUNT);
              else BO_COUNT(BO_HOST_BYTES);
@@ -58,27 +94,26 @@
              (void)efs_raft_recv_batch(pending, msgs, count);
              for (uint32_t j = 0; j < count; j++) free(commands[j]);
              count = 0;
-@@ -8789,6 +8811,25 @@
+@@ -8789,6 +8812,24 @@
              commands[count++] = cmd;
              bytes += cmd_cap;
          } else free(cmd);
 +    }
-+    rp_on = 0;
 +    if (n) {
 +        static FILE *rp_f;
 +        static int rp_tried;
 +        uint64_t rp_us = rp_now() - rp_t0;
++        unsigned rp_new = (rp_last(h, EFS_RAFT_GROUP_SHARD) > rp_l0 ? 1u : 0u) |
++                          (rp_last(h, EFS_RAFT_GROUP_SHARD2) > rp_l2 ? 2u : 0u);
 +        if (!rp_tried) {
 +            const char *path = getenv("EFS_RAFTPUMP_OBS");
 +            rp_tried = 1;
 +            if (path && *path) rp_f = fopen(path, "a");
 +        }
 +        if (rp_f) {
-+            struct efs_raft *g0 = group_raft(h, EFS_RAFT_GROUP_SHARD), *g2 = group_raft(h, EFS_RAFT_GROUP_SHARD2);
-+            fprintf(rp_f, "pass t=%llu us=%llu n=%d groups=%u runs=%u barriers=%u b1=%llu brest=%llu role0=%d role2=%d\n",
-+                    (unsigned long long)rp_t0, (unsigned long long)rp_us, n, rp_groups, rp_runs, rp_barriers,
-+                    (unsigned long long)rp_b1, (unsigned long long)rp_brest,
-+                    g0 ? (int)efs_raft_role(g0) : -1, g2 ? (int)efs_raft_role(g2) : -1);
++            fprintf(rp_f, "pass t=%llu us=%llu n=%d carried=%u new=%u runs=%u fsyncs=%u f1=%llu frest=%llu\n",
++                    (unsigned long long)rp_t0, (unsigned long long)rp_us, n, rp_carried, rp_new, rp_runs,
++                    rp_fsyncs, (unsigned long long)rp_fsync_first_us, (unsigned long long)rp_fsync_rest_us);
 +            fflush(rp_f);
 +        }
      }
