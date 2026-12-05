@@ -1884,8 +1884,9 @@ static void put_sync_note(struct put_sync_root *r, uint64_t bytes)
     pthread_mutex_unlock(&r->mu);
 }
 
-/* Wait until everything acknowledged before this call is durable. */
-static int put_sync_commit_root(struct put_sync_root *r)
+/* Ask for a barrier over everything acknowledged before now; returns the seq
+ * whose durability covers it (put_sync_note counts a fragment before its ACK). */
+static uint64_t put_sync_commit_ask(struct put_sync_root *r)
 {
     pthread_mutex_lock(&r->mu);
     uint64_t want = r->cur_frags ? r->seq
@@ -1894,11 +1895,24 @@ static int put_sync_commit_root(struct put_sync_root *r)
         r->want_now = 1;
         pthread_cond_broadcast(&r->cv);
     }
+    pthread_mutex_unlock(&r->mu);
+    return want;
+}
+
+static int put_sync_commit_wait(struct put_sync_root *r, uint64_t want)
+{
+    pthread_mutex_lock(&r->mu);
     while (r->durable_seq < want && !r->error && !r->stop)
         pthread_cond_wait(&r->cv, &r->mu);
     int rc = r->durable_seq >= want && !r->error && !r->recovery_uncertain ? EFS_OK : EFS_ERR_IO;
     pthread_mutex_unlock(&r->mu);
     return rc;
+}
+
+/* Wait until everything acknowledged before this call is durable. */
+static int put_sync_commit_root(struct put_sync_root *r)
+{
+    return put_sync_commit_wait(r, put_sync_commit_ask(r));
 }
 
 /* Attach one root. Reads the previous record and starts a new boot; an
@@ -2056,16 +2070,22 @@ int server_put_sync_commit(struct efsd_server *s, uint32_t *roots)
     (void)s;
     int rc = EFS_OK;
     uint32_t n = 0;
+    int on[EFS_MAX_STORAGE_PATHS];
+    uint64_t want[EFS_MAX_STORAGE_PATHS];
+    /* Ask every root first: their syncers run at once, so N roots cost the
+     * slowest barrier, not the sum. */
     for (uint32_t i = 0; i < EFS_MAX_STORAGE_PATHS; ++i) {
         pthread_mutex_lock(&put_sync_mu);
-        int on = put_sync_state[i] > 0;
+        on[i] = put_sync_state[i] > 0;
         pthread_mutex_unlock(&put_sync_mu);
-        if (!on)
+        if (!on[i])
             continue;
         n++;
-        if (put_sync_commit_root(&put_sync_roots[i]) != EFS_OK)
-            rc = EFS_ERR_IO;
+        want[i] = put_sync_commit_ask(&put_sync_roots[i]);
     }
+    for (uint32_t i = 0; i < EFS_MAX_STORAGE_PATHS; ++i)
+        if (on[i] && put_sync_commit_wait(&put_sync_roots[i], want[i]) != EFS_OK)
+            rc = EFS_ERR_IO;
     if (roots)
         *roots = n;
     return rc;

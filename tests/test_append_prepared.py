@@ -62,6 +62,11 @@ static unsigned fail_copy, reserve_calls, old_store_calls, old_unit_calls, pins;
 static uint64_t owner_end=100;
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==1);return &stripe;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ((void)(w),efs_qlock_trylock(append_mu(i),i,op))
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static int append_lock(efs_ino_t ino,const char *op){return efs_qlock_lock(append_mu(ino),ino,op);}
 static int burst_rc, flush_rc;
 static int append_publish_burst(efs_ino_t ino){assert(ino==1);return burst_rc;}

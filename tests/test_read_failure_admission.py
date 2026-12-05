@@ -29,7 +29,7 @@ int efs_client_stat_ino(efs_ino_t i,struct efs_inode *r) {(void)i;r->size=100;re
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t *p,uint32_t n) {(void)i;(void)ci;(void)o;if(!kept)return -1;memset(p,'x',n);return 0;}
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t *p,uint32_t n) {(void)i;(void)ci;(void)o;(void)p;(void)n;return -1;}
 void efs_client_stage_touch(efs_ino_t i) {(void)i;}
-int efs_dcache_put_win_wait(efs_ino_t i) {(void)i;return window_rc;}
+int efs_dcache_put_win_wait(efs_ino_t i,uint32_t cs,uint64_t o,uint64_t n) {(void)i;(void)cs;(void)o;(void)n;return window_rc;}
 int efs_client_epoch_seen(efs_ino_t i,uint64_t *s) {(void)i;*s=0;return EFS_OK;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i) {(void)i;return 0;}
 void efs_client_map_opened(efs_ino_t i) {(void)i;}

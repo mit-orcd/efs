@@ -75,6 +75,11 @@ static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(efs_ino_t ino){(void)ino;return &stripe;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static int fuse_pressure_kick(void){return 1;}
 static unsigned trims,trim_calls,unpin_on_call;
 static int held_pins;

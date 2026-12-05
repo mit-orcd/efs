@@ -27,6 +27,8 @@ int __wrap_fdatasync(int fd){pthread_mutex_lock(&gate_mu);sync_calls++;if(stall)
 struct writer {struct efs_raft_store*s;int rc;};
 struct syncer {struct efs_raft_disk*d;int rc;};
 static void *sync_same_prefix(void*p){struct syncer*w=p;w->rc=raft_log_defer_end(w->d);return NULL;}
+struct release_waiter {struct efs_raft_disk*d;int rc;int done;};
+static void *release_prefix(void*p){struct release_waiter*w=p;w->rc=efs_raft_disk_sync_release_wait(w->d);__atomic_store_n(&w->done,1,__ATOMIC_RELEASE);return NULL;}
 static void *write_one(void*p){struct writer*w=p;w->rc=w->s->append(w->s,1,2,(uint8_t*)"target",6);return NULL;}
 static void check(struct efs_raft_store*s,uint64_t index,const uint8_t*want,uint32_t n){uint8_t b[256];uint32_t len=sizeof(b);uint64_t term;assert(s->get(s,index,&term,b,&len)==EFS_OK&&len==n&&!memcmp(b,want,n));}
 int main(void){char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-sync-rotate-XXXXXX");assert(efs_test_mkdtemp(dir));struct efs_raft_disk*d=efs_raft_disk_open(dir,EFS_RAFT_DISK_SYNC);assert(d);
@@ -57,6 +59,38 @@ int main(void){char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-sync-r
  assert(efs_raft_disk_rotate(d)==EFS_OK);efs_raft_disk_close(d);
  d=efs_raft_disk_open(dir,EFS_RAFT_DISK_SYNC);assert(d);a=efs_raft_disk_group(d,0);b=efs_raft_disk_group(d,2);check(a,1,(uint8_t*)"target",6);check(b,1,payload,sizeof(payload));check(b,2,payload,sizeof(payload));efs_raft_disk_close(d);
  DIR*dp=opendir(dir);assert(dp);struct dirent*e;char path[EFS_TEST_PATH+256];while((e=readdir(dp))){if(e->d_name[0]=='.')continue;snprintf(path,sizeof(path),"%s/%s",dir,e->d_name);assert(!unlink(path));}closedir(dp);assert(!rmdir(dir));
+ /* The public release waiter captures A under another holder. A follower
+  * sync covers A, while its next deferred batch adds B. A's waiter must not
+  * issue B's barrier. B still cannot be advertised durable until batch_end. */
+ char prefix_dir[EFS_TEST_PATH];efs_test_path(prefix_dir,sizeof(prefix_dir),"efs-release-prefix-XXXXXX");assert(efs_test_mkdtemp(prefix_dir));
+ d=efs_raft_disk_open(prefix_dir,EFS_RAFT_DISK_SYNC);assert(d);a=efs_raft_disk_group(d,0);
+ assert(!efs_raft_disk_sync_hold(d));assert(!efs_raft_disk_sync_hold(d));
+ assert(!a->append(a,1,2,(uint8_t*)"A",1));
+ struct release_waiter own={d,999,0};pthread_t own_thread;
+ assert(!pthread_create(&own_thread,NULL,release_prefix,&own));
+ seen=0;for(int i=0;i<1000;i++){if(efs_raft_disk_sync_depth(d)==1){seen=1;break;}usleep(1000);}assert(seen);
+ pthread_mutex_lock(&gate_mu);calls_before=sync_calls;stall=1;began=release=0;pthread_mutex_unlock(&gate_mu);
+ struct syncer follower={d,999};pthread_t follower_thread;assert(!pthread_create(&follower_thread,NULL,sync_same_prefix,&follower));
+ seen=0;for(int i=0;i<1000;i++){pthread_mutex_lock(&gate_mu);seen=began;pthread_mutex_unlock(&gate_mu);if(seen)break;usleep(1000);}assert(seen);
+ assert(!__atomic_load_n(&own.done,__ATOMIC_ACQUIRE));
+ assert(!efs_raft_disk_sync_release(d)); /* drop the other hold; A still syncing */
+ /* A second waiter with no outstanding hold must still wait for A's syscall. */
+ pthread_mutex_lock(&d->mu);wanted=d->sync_want;pthread_mutex_unlock(&d->mu);
+ struct release_waiter bare={d,999,0};pthread_t bare_thread;assert(!pthread_create(&bare_thread,NULL,release_prefix,&bare));
+ seen=0;for(int i=0;i<1000;i++){pthread_mutex_lock(&d->mu);seen=d->sync_want>wanted;pthread_mutex_unlock(&d->mu);if(seen || __atomic_load_n(&bare.done,__ATOMIC_ACQUIRE))break;usleep(1000);}assert(seen&&!__atomic_load_n(&bare.done,__ATOMIC_ACQUIRE));
+ assert(!a->batch_begin(a));assert(!a->append(a,2,2,(uint8_t*)"B",1));
+ pthread_mutex_lock(&gate_mu);release=1;pthread_mutex_unlock(&gate_mu);
+ assert(!pthread_join(follower_thread,NULL)&&follower.rc==EFS_OK);
+ assert(!pthread_join(own_thread,NULL)&&own.rc==EFS_OK);
+ assert(!pthread_join(bare_thread,NULL)&&bare.rc==EFS_OK);
+ assert(sync_calls==calls_before+1 && "captured-prefix release chased a later batch");
+ assert(efs_raft_disk_covered_index(d,0,efs_raft_disk_synced_bytes(d))==1);
+ pthread_mutex_lock(&gate_mu);stall=0;pthread_mutex_unlock(&gate_mu);
+ assert(!a->batch_end(a));assert(sync_calls==calls_before+2);
+ assert(efs_raft_disk_covered_index(d,0,efs_raft_disk_synced_bytes(d))==2);
+ efs_raft_disk_close(d);d=efs_raft_disk_open(prefix_dir,EFS_RAFT_DISK_SYNC);assert(d);a=efs_raft_disk_group(d,0);
+ check(a,1,(uint8_t*)"A",1);check(a,2,(uint8_t*)"B",1);efs_raft_disk_close(d);
+ dp=opendir(prefix_dir);assert(dp);while((e=readdir(dp))){if(e->d_name[0]=='.')continue;snprintf(path,sizeof(path),"%s/%s",prefix_dir,e->d_name);assert(!unlink(path));}closedir(dp);assert(!rmdir(prefix_dir));
  /* A real syscall error cannot certify the newly written record, and the
   * prior acknowledged prefix survives reopen. An unacknowledged suffix may
   * survive in page cache: never require its absence after a process crash. */

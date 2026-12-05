@@ -57,7 +57,7 @@ NOMEM outside that pressure scope.
 A call that must publish first (a `write()`'s unit past 64 chunks, `O_APPEND`
 periodic and reservation publications and `O_SYNC`/`O_DSYNC` flush; `fsync`, close,
 `fallocate`, `utimens`, `ftruncate`/`truncate` and `open(O_TRUNC)`) goes through `efs_append_flush_report`: a budget cut
-there waits on the buffer-pressure waiter, with no append stripe held, and
+there waits on the buffer-pressure waiter, with no append lock held, and
 publishes again until the call's deadline, 30 s from its start when it has none
 (`flush-room-wait caller=`, printed with `EFS_DCACHE_TRACE`). An `O_APPEND` write
 waits there, and for another appender's publication, before it takes an operation
@@ -77,7 +77,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 107; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 108; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`
@@ -88,7 +88,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/stage_evict`
 - `python3 scripts/tests_for.py client/write`
 
-**PUT window (`put_window.c`).** Owns the per-inode count of PUTs that have marked a dcache slot clean but not yet recorded the chunk in a dirty set: the list of open windows (inode, opening order, watch of the opener's wait record), the all-inode total, one private mutex and condition variable. `write.c` calls `put_win_open` and `put_win_close` around a PUT and `put_win_wait` (flush) or `efs_dcache_put_win_wait` (readers) to wait; it never reads the state. Contract in [`put_window.h`](put_window.h): `put_win_mu` is a leaf (opens run with `dcache_io_mu` and `dcache_mu` held, closes with both or neither, waits with none); every open that returned `EFS_OK` is closed once on every exit, in the same wait scope (a close matching no open window does nothing); a wait returns 0, 1, `EFS_ERR_BUSY` at its bound (without a wait scope the earlier of `max_ms` and the RPC deadline; in one, `EFS_WAIT_B_MS` after the later of its start and the progress or close of a window open at entry, K171), or `EFS_ERR_IO`, and a close wakes it. The window does not say what bounds the PUT itself (deadline, retries, quorum, completion): see [`put-lifecycle.md`](../../docs/how-it-works/put-lifecycle.md). Interface test: [`tests/test_put_window_interface.c`](../../tests/test_put_window_interface.c), every case a `test_...` function, `./tests/test_put_window_interface --list` names them.
+**PUT window (`put_window.c`).** Owns the per-inode, per-chunk count of PUTs that have marked a dcache slot clean but not yet recorded the chunk in a dirty set: the list of open windows (inode, chunk, opening order, watch of the opener's wait record), the all-inode total, one private mutex and condition variable. `write.c` calls `put_win_open` and `put_win_close` around a PUT and `put_win_wait` (flush, every chunk of the inode) or `efs_dcache_put_win_wait` (readers, the chunks of the bytes read) to wait; it never reads the state. Contract in [`put_window.h`](put_window.h): `put_win_mu` is a leaf (opens run with `dcache_io_mu` and `dcache_mu` held, closes with both or neither, waits with none); every open that returned `EFS_OK` is closed once on every exit, in the same wait scope (a close matching no open window does nothing); a wait returns 0, 1, `EFS_ERR_BUSY` at its bound (without a wait scope the earlier of `max_ms` and the RPC deadline; in one, `EFS_WAIT_B_MS` after the later of its start and the progress or close of a window open at entry, K171), or `EFS_ERR_IO`, and a close wakes it. The window does not say what bounds the PUT itself (deadline, retries, quorum, completion): see [`put-lifecycle.md`](../../docs/how-it-works/put-lifecycle.md). Interface test: [`tests/test_put_window_interface.c`](../../tests/test_put_window_interface.c), every case a `test_...` function, `./tests/test_put_window_interface --list` names them.
 
 | Operation or invariant | Cases | Command |
 |---|---|---|

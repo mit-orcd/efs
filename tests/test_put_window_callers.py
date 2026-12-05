@@ -64,18 +64,18 @@ static int expect_completion, expect_dirty, expect_retired;
 static unsigned release_before;
 struct efs_client g_client;
 static int open_fails;
-static int t_open(efs_ino_t i) {
-    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i);
+static int t_open(efs_ino_t i, uint32_t ci) {
+    int rc = open_fails ? EFS_ERR_NOMEM : put_win_open(i, ci);
     if (rc == EFS_OK) opens++;
     return rc;
 }
-static void t_close(efs_ino_t i) {
+static void t_close(efs_ino_t i, uint32_t ci) {
     if (expect_completion) {
         assert(releases == ++release_before);
         if (expect_dirty) assert(g_dcache.e[0].dirty);
         if (expect_retired) assert(drops && wb_errors);
     }
-    closes++; put_win_close(i);
+    closes++; put_win_close(i, ci);
 }
 #define put_win_open t_open
 #define put_win_close t_close
@@ -107,7 +107,7 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e);
 static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)dcache_snapshot_done_locked(dcache_find(0,ino,ci)); }
 /* K217: a newer object of the chunk given up while this flush's PUT ran; its copies go after the PUT, with no cache
  * lock held. */
-static int give_up_in_put, body_gone, node_gone;
+static int give_up_in_put, body_gone;
 static unsigned given_up_drops;
 static void dcache_given_up_drop(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {
     assert(ino==1&&!ci&&gen==9&&seq==g_dcache.e[0].object_seq&&!g_dcache.e[0].snapshots);
@@ -117,7 +117,6 @@ static void dcache_given_up_drop(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 
 static void dcache_install_image(struct dcache_ent *e,uint8_t *b,uint32_t n,uint64_t q) { (void)q;memcpy(e->data,b,n); }
-static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;if(node_gone){node_gone=0;return 0;}return e==&g_dcache.e[0]; }
 int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
     (void)ex;(void)ino;(void)out;retire_checks++;return gone?EFS_ERR_NOT_FOUND:EFS_OK;
 }
@@ -151,7 +150,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
     if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     if(body_gone){struct dcache_ent *e=&g_dcache.e[0];free(e->data);e->data=NULL;e->len=0;
-        e->have_base=0;e->nrange=0;e->dirty=0;e->on_dirty=0;if(body_gone==2)node_gone=1;body_gone=0;}
+        e->have_base=0;e->nrange=0;e->dirty=0;e->on_dirty=0;body_gone=0;}
     if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=e->given_up_seq=++e->snap_seq;}
     return put_rc;
 }
@@ -185,7 +184,7 @@ static void reset(void) {
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
     fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=open_fails=0;dirty_bytes=CS;
     releases=retire_checks=drops=wb_errors=0;
-    give_up_in_put=0;given_up_drops=0;body_gone=node_gone=0;
+    give_up_in_put=0;given_up_drops=0;body_gone=0;
     expect_completion=expect_dirty=expect_retired=0;
     lost_byte=UINT64_MAX;want_end=504;nputs=give_up_at=0;
 }
@@ -203,7 +202,7 @@ static void check(const char *what) {
         fprintf(stderr,"FAIL %s: opens=%u closes=%u wait=%d\n",what,opens,closes,put_win_wait(1,0));
         exit(1);
     }
-    assert(efs_dcache_put_win_wait(1)==0);
+    assert(efs_dcache_put_win_wait(1, 0, 0, 0)==0);
     assert(!g_dcache.e[0].snapshots);
     if(asks+silent!=closes) { fprintf(stderr,"FAIL %s: asks=%u silent=%u closes=%u\n",what,asks,silent,closes); exit(1); }
     opens=closes=asks=silent=0;
@@ -311,12 +310,11 @@ int main(int argc,char **argv) {
         assert(g_dcache.e[0].dirty && g_dcache.e[0].on_dirty && dirty_bytes==CS);
         for(unsigned j=0;j<CS;j++)assert(g_dcache.e[0].data[j]=='N');
         /* K225: the body put back after a failed full PUT is a whole write() again. */
-        for(int gone_node=0;gone_node<2;gone_node++) {
-            reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
-            body_gone=1+gone_node;put_rc=EFS_ERR_IO;
-            assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);check("failed full, body gone");
-            assert(g_dcache.e[0].data&&g_dcache.e[0].dirty&&g_dcache.e[0].whole_seq>40);
-        }
+        /* (A node moved or dropped while the PUT ran: tests/test_slot_flush_node_move.py, K250.) */
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
+        body_gone=1;put_rc=EFS_ERR_IO;
+        assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);check("failed full, body gone");
+        assert(g_dcache.e[0].data&&g_dcache.e[0].dirty&&g_dcache.e[0].whole_seq>40);
         given_up_cases();
     } else if(!strcmp(sc,"retired")) {
         put_rc=EFS_ERR_NOT_FOUND;gone=1;pipe_one(0);check("retired pipe");

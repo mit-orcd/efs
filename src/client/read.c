@@ -2447,7 +2447,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
         efs_client_pull_chunks_range(ino, rci0,
             refresh_end(rci0, rci1, sequential, inode.size)) != EFS_OK)
         return 0;
-    int window_rc = efs_dcache_put_win_wait(ino);
+    int window_rc = efs_dcache_put_win_wait(ino, cs, offset, size);
     if (window_rc < 0)
         return window_rc;
     int n = (int)(size / cs);
@@ -2554,7 +2554,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
     /* A full-image PUT in flight for this inode has the chunk's body and
      * no map row yet; read it after the window closes (efs_dcache_put_win_wait).
      * One check per read; lock-free when no window is open anywhere. */
-    int window_rc = efs_dcache_put_win_wait(ino);
+    int window_rc = efs_dcache_put_win_wait(ino, data_chunk_size(), offset, size);
     if (window_rc < 0)
         return window_rc;
     /* K195: unpublished data makes the row refuse a peer's shrink. Once a reply has shown a newer truncate, this

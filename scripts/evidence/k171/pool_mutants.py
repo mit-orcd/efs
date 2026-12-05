@@ -283,10 +283,10 @@ MUTANTS = {
     'identity: the probe keeps it': (
         APPEND, 'efs_client_append_end(slot); slot = -1;\n                if (pr ==', 'if (pr ==', RESERVE),
     'identity: the stage is kept through the sleep': (
-        APPEND, '    if (stage) efs_client_append_stage_leave(stage);\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n',
-        '    (void)stage;\n    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n', IDENT),
+        APPEND, '    if (stage) efs_client_append_stage_leave(stage);\n    append_unlock(ino);\n    *held = 0;\n',
+        '    (void)stage;\n    append_unlock(ino);\n    *held = 0;\n', IDENT),
     'identity: the stripe is kept through the sleep': (
-        APPEND, '    efs_buf_pressure_unlock(append_mu(ino));\n    *held = 0;\n    if (slot == -2)',
+        APPEND, '    append_unlock(ino);\n    *held = 0;\n    if (slot == -2)',
         '    if (slot == -2)', IDENT),
     'identity: any sleeper leaves': (
         TURN, 'if (opid_turns == me && ', 'if (', IDENT),
@@ -343,7 +343,7 @@ MUTANTS = {
     'append: a running publication is not waited for': (
         APPEND, 'rc=efs_open_append_published_wait(ino);', 'rc=EFS_OK;', 'test_append_reserve_budget'),
     'append: the publication wait keeps the stripe': (
-        APPEND, '            efs_buf_pressure_unlock(append_mu(ino));*held=0;\n            append_release_sent(ino,id);\n',
+        APPEND, '            append_unlock(ino);*held=0;\n            append_release_sent(ino,id);\n',
         '            append_release_sent(ino,id);\n', 'test_append_reserve_budget'),
     'handoff: the wait ignores the publisher': (
         OPEN, 'efs_progress_merge(&publisher, r->append_pub->rec, &g_append_pub_cv);', '(void)0;', HANDOFF),
@@ -384,11 +384,11 @@ MUTANTS = {
     'lock: the idle publisher holds it outside a scope': (
         APPEND, '        efs_wait_scope_enter(&scope, now + 1000);\n', '', 'test_append_idle_publish'),
     'lock: an append takes it past the deadline': (
-        APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY :\n           efs_qlock_lock',
-        'return efs_qlock_lock', 'test_append_reserve_budget'),
+        APPEND, 'return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : append_take(',
+        'return append_take(', 'test_append_reserve_budget'),
     'lock: the flush takes it past the deadline': (
-        APPEND, 'rc = expired ? EFS_ERR_BUSY : efs_qlock_lock(amu, ino, "flush");',
-        'rc = efs_qlock_lock(amu, ino, "flush");', 'test_append_lock_attribution'),
+        APPEND, 'rc = expired ? EFS_ERR_BUSY : append_lock_flush(ino);',
+        'rc = append_lock_flush(ino);', 'test_append_lock_attribution'),
     'lock: a writeback worker keeps its inode lock': (
         WB, '            efs_qlock_unlock(ilock);', '            (void)0;', 'test_wb_worker_budget'),
     'admission: a scope keeps the 800 ms': (
@@ -492,7 +492,7 @@ MUTANTS = {
     'window: a window carries no record': (
         PW, 'efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);', '(void)0;', WIN),
     'window: any thread closes it': (
-        PW, 'if (w->ino != ino || w->watch.rec != rec)', 'if (w->ino != ino + 0u * !rec)', WIN),
+        PW, 'if (w->ino != ino || w->ci != ci || w->watch.rec != rec)', 'if (w->ino != ino || w->ci != ci + 0u * !rec)', WIN),
     'window: a close keeps the watch': (PW, '        efs_watch_drop(&w->watch); /* before', '        /* before', WIN),
     'window: a close wakes nobody': (PW, '    efs_cv_broadcast(&put_win_cv);\n    pthread_mutex_unlock', '    pthread_mutex_unlock', WIN),
     'window: a later window renews it': (PW, '        if (w->order > entry)\n            continue;\n', '        (void)entry;\n', WIN),
@@ -505,13 +505,13 @@ MUTANTS = {
     'window: a scope keeps the old bound': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', 'efs_wait_now_ms() + max_ms', WIN),
     'window: no bound without a scope': (PW, 'efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms', '0 * max_ms', WIN),
     'window: the reader gets a scope of its own': (
-        PW, '    return put_win_wait(ino, 8000u);\n',
+        PW, '    return put_win_wait_range(ino, ci0, ci_last, 8000u);\n',
         '    struct efs_wait_scope scope;\n    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());\n'
-        '    int rc = put_win_wait(ino, 8000u);\n    efs_wait_scope_leave(&scope);\n    return rc;\n', WIN),
+        '    int rc = put_win_wait_range(ino, ci0, ci_last, 8000u);\n    efs_wait_scope_leave(&scope);\n    return rc;\n', WIN),
     'window: the reader waits longer than 8 s': (
-        PW, 'return put_win_wait(ino, 8000u);', 'return put_win_wait(ino, 80000u);', WIN),
-    'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino);', 'int window_rc = EFS_OK;', CALLERS),
-    'window: a direct flush opens none': (PUT, 'if (put_win_open(ino) != EFS_OK) {', 'if (0) {', CALLERS),
+        PW, 'return put_win_wait_range(ino, ci0, ci_last, 8000u);', 'return put_win_wait_range(ino, ci0, ci_last, 80000u);', WIN),
+    'window: a steal opens none': (PUT, 'int window_rc = put_win_open(ino, ci);', 'int window_rc = EFS_OK;', CALLERS),
+    'window: a direct flush opens none': (PUT, 'if (put_win_open(ino, ci) != EFS_OK) {', 'if (0) {', CALLERS),
     'window: a steal goes on without one': (PUT, 'if (window_rc != EFS_OK) {', 'if (0) {', CALLERS),
     'batch: the sender is not watched': (
         OWNER, 'efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);', '(void)0;', TICKET),
@@ -820,7 +820,7 @@ MUTANTS.update({
     'K201: kick: a failed round asks nobody': (
         'src/client/write.c', '        report_snapshot_lock(only_ino);\n        dirty_snap_remark_locked(&ds);\n        report_release(pub, only_ino, &ds);', '        report_snapshot_lock(only_ino);\n        dirty_snap_remark_locked(&ds);\n        pub_release(pub);', SLOTS),
     'K201: kick: a completed upload asks nobody': (
-        'src/client/write.c', '    put_win_close(job->ino);\n    report_idle_ask(job->ino);', '    put_win_close(job->ino);', CALLERS),
+        'src/client/write.c', '    put_win_close(job->ino, job->ci);\n    report_idle_ask(job->ino);', '    put_win_close(job->ino, job->ci);', CALLERS),
     'K201: kick: a failed steal asks nobody': (
         'src/client/write.c', '            report_idle_ask(ino);\n            return fetch_rc;', '            return fetch_rc;', CALLERS),
     'K201: kick: a reclaim upload asks nobody': (
@@ -833,13 +833,13 @@ MUTANTS.update({
         APPEND, '                held = 1;\n                attempt--;\n                continue;\n            }\n            if (slot < 0)',
         '                held = 1;\n                continue;\n            }\n            if (slot < 0)', RESERVE),
     'K191: the gate keeps the stage': (
-        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                efs_buf_pressure_unlock(append_mu(ino)); held = 0;\n',
-        '                efs_buf_pressure_unlock(append_mu(ino)); held = 0;\n', STAGE),
+        APPEND, '                if (stage) efs_client_append_stage_leave(stage);\n                append_unlock(ino); held = 0;\n',
+        '                append_unlock(ino); held = 0;\n', STAGE),
     'K191: owed only after the stripe is given back': (
         APPEND, '''        append_owe(o);
         file = NULL; slot = -1;
-        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
-''', '''        if (held) { efs_buf_pressure_unlock(append_mu(ino)); held = 0; }
+        if (held) { append_unlock(ino); held = 0; }
+''', '''        if (held) { append_unlock(ino); held = 0; }
         append_owe(o);
         file = NULL; slot = -1;
 ''', RESERVE),

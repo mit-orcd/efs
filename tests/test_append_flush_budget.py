@@ -28,6 +28,11 @@ static int virt_kind(efs_ino_t n){(void)n;return 0;}
 static int efs_ino_has_unpublished(efs_ino_t n){(void)n;return dirty;}
 static int efs_wb_sync_ino(efs_ino_t n){(void)n;syncs++;if(expire_sync)deadline=now_ms();return sync_rc;}
 static struct efs_qlock *append_mu(efs_ino_t n){(void)n;return &stripe;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ((void)(w),efs_qlock_trylock(append_mu(i),i,op))
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 int efs_dcache_flush_ino(efs_ino_t n){(void)n;flushes++;return flush_rc;}
 int efs_client_report_dirty_ino(efs_ino_t n,int sync){(void)n;(void)sync;reports++;return EFS_OK;}
 '''+fn('static int efs_append_flush_report_run(')+r'''

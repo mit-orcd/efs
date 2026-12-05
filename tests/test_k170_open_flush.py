@@ -172,6 +172,11 @@ static int efs_ino_has_unpublished(efs_ino_t i){return dirty[i];}
 static int efs_wb_sync_ino(efs_ino_t i){(void)i;return EFS_OK;}
 static struct efs_qlock stripes[NINO];
 struct efs_qlock *append_mu(efs_ino_t i){return &stripes[i];}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 #define APPEND_MU_N 64
 struct flush_pipe {int rc;};
 static void dcache_ensure(void){}

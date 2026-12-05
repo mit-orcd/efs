@@ -79,7 +79,7 @@ int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_
  if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=map[ci].gen;r->read_view.count=map[ci].view;r->read_view.fence_epoch=map[ci].fence;}return EFS_OK;}
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
-int efs_dcache_put_win_wait(efs_ino_t i){(void)i;return 0;}
+int efs_dcache_put_win_wait(efs_ino_t i,uint32_t cs,uint64_t o,uint64_t n){(void)i;(void)cs;(void)o;(void)n;return 0;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return unpub;}
 void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=size_fresh=0;}
 int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return a==SIZE_ASKED_CI?size_fresh:fresh;}

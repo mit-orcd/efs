@@ -197,3 +197,11 @@ K230	b	G	test_k190_wave,test_k190_unmount_hold	-	-	tcp	3	30
 K237	b	G	test_k237_again_wait,test_k171_held_unit_deadline	-	-	tcp	3	30
 K190	b	G	test_k190_cut,test_k190_dead_set,test_k190_wave	-	-	tcp	3	30
 K240	b	G	test_k240_report_no_id	-	-	tcp	3	30
+K241	b	G	test_put_sync_commit_roots	-	-	tcp	3	30
+K242	b	G	test_txn_prepare_batch	-	-	tcp	3	30
+K243	b	G	test_txn_prepare_batch_rename	-	-	tcp	3	30
+K245	b	G	test_txn_prepare_batch_link	-	-	tcp	3	30
+K246	b	G	test_txn_prepare_batch_create	-	-	tcp	3	30
+K247	b	G	test_put_window_chunk	-	-	tcp	3	30
+K248	b	G	test_append_lock_per_inode	-	-	tcp	3	30
+K250	b	G	test_slot_flush_node_move	-	-	tcp	3	30

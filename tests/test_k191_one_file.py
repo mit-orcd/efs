@@ -128,6 +128,11 @@ int efs_client_append_turn_wait(struct efs_append_turn *t, unsigned ms) { (void)
 void efs_client_opid_notify(void) {}
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(efs_ino_t ino) { (void)ino; return &stripe; }
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ((void)(w),efs_qlock_trylock(append_mu(i),i,op))
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 void efs_buf_pressure_unlock(struct efs_qlock *l) { efs_qlock_unlock(l); }
 int efs_client_append_stage_enter(struct efs_append_stage *p) { (void)p; return EFS_OK; }
 void efs_client_append_stage_leave(struct efs_append_stage *p) { (void)p; }

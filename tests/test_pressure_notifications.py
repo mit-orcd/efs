@@ -62,7 +62,7 @@ static void *producer(void *unused){
  if(action==3){assert(!efs_buf_reserve_request(4096,4096));efs_buf_unreserve();}
  if(action==4){assert(!efs_buf_reserve_request(4096,4096));} /* TLS destructor */
  if(action==5){assert(!efs_qlock_lock(&stripe,42,"test"));efs_buf_pressure_unlock(&stripe);}
- if(action==6){put_win_open(42);put_win_close(42);}
+ if(action==6){put_win_open(42, 0);put_win_close(42, 0);}
  return NULL;
 }
 static void produce(void){pthread_t t;assert(!pthread_create(&t,NULL,producer,NULL));assert(!pthread_join(t,NULL));}
@@ -91,6 +91,11 @@ int efs_client_rpc_past_deadline(void){return deadline&&ms()>=deadline;}
 static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static int fuse_pressure_kick(void){return 1;}
 void efs_rdcache_trim(void){}
 void efs_dcache_trim_metadata(void){}
@@ -125,7 +130,7 @@ int main(void){
  efs_buf_pressure_watch(&stripe,1);assert(!efs_qlock_lock(&stripe,42,"test"));
  efs_buf_pressure_watch(&stripe,0);efs_buf_pressure_unlock(&stripe);assert(!w.changed);
  /* Own PUT completion DOES advance the bounded cohort walk. */
- put_win_open(42);put_win_close(42);assert(w.changed);
+ put_win_open(42, 0);put_win_close(42, 0);assert(w.changed);
  efs_buf_pressure_reset();
  /* Interest precedes trylock: unlock even before trylock is not missed. */
  efs_buf_pressure_watch(&stripe,1);action=5;produce();

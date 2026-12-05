@@ -96,6 +96,11 @@ static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size
 #define FUSE_PRESSURE_CONTENDED 1
 static struct efs_qlock stripe;
 static struct efs_qlock *append_mu(uint64_t ino) {(void)ino;return &stripe;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;})
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static void efs_buf_pressure_watch(struct efs_qlock *m,int on) {(void)m;(void)on;}
 static void efs_buf_pressure_unlock(struct efs_qlock *m) {efs_qlock_unlock(m);}
 static int pressure_flush_locked(uint64_t ino) {(void)ino;assert(scoped());seen=deadline;return 7;}

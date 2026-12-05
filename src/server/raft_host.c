@@ -3831,6 +3831,51 @@ static int apply_report_publish_cmd(struct efs_raft_host *h, const uint8_t *cmd,
     return result;
 }
 
+/* Single-record publication and an EXACT previously captured reservation.
+ * Never select a replica-local reservation during replay: an abandoned offset
+ * can be reused by another sequence in the same session. Both subcommands run
+ * inside host_apply's existing atomic KV scope and durable cursor barrier. */
+#define HOST_REPORT_APPEND_PUB_LEN (HOST_REPORT_PREFIX_LEN + HOST_REPORT_REC_LEN)
+#define HOST_REPORT_APPEND_LEN (1u + HOST_REPORT_APPEND_PUB_LEN + EFS_MD_APPEND_COMPLETE_ATOMIC_LEN)
+static int host_report_append_decode(const uint8_t *cmd,uint32_t clen,uint8_t group,
+                                     struct efs_meta_pub *p,struct efs_opid *owner)
+{
+    if(clen!=HOST_REPORT_APPEND_LEN || cmd[0]!=EFS_MD_CMD_REPORT_APPEND)return EFS_ERR_PROTO;
+    const uint8_t *report=cmd+1,*c=report+HOST_REPORT_APPEND_PUB_LEN;
+    if(report[0]!=EFS_MD_CMD_REPORT_PUBLISH || c[0]!=EFS_MD_CMD_APPEND_COMPLETE_ATOMIC ||
+       !efs_report_session_unpack(owner,report+1))return EFS_ERR_PROTO;
+    const uint8_t *rec=report+HOST_REPORT_PREFIX_LEN;
+    if(rec[0]!=EFS_MD_CMD_PUBLISH || (rec[HOST_PUBLISH_LEN-1]&HOST_PUB_F_REJECT_GONE))return EFS_ERR_PROTO;
+    unpack_publication(rec,p,0,0,group);unpack_report_ticket(rec,owner,p);
+    uint64_t offset=rd64be(c+17),length=rd64be(c+61);
+    if(!p->ino || !p->inode_gen || p->lane_local || !p->fresh_object || p->unconditional ||
+       p->chunk_index!=0 || p->ino!=rd64be(c+1) || p->inode_gen!=rd64be(c+9) ||
+       p->content_epoch!=rd64be(c+45) || !length || offset>UINT64_MAX-length ||
+       offset+length!=p->new_size || p->new_size>4096 ||
+       rd64be(c+53)!=offset || c[97]!=0 || c[98]!=0 ||
+       memcmp(c+25,owner->client_uuid,16) || rd32be(c+41)!=owner->session_epoch ||
+       memcmp(c+69,owner->client_uuid,16) || rd32be(c+85)!=owner->session_epoch ||
+       efs_kv_lane_shard(p->ino,0)!=efs_kv_inode_shard(p->ino) ||
+       group!=efs_raft_shard_group(efs_kv_inode_shard(p->ino)))return EFS_ERR_INVAL;
+    /* A delta must itself cover the entire reserved range. A full chunk-zero
+     * image covers [0,new_size); its ordinary ticket/CAS validation still runs. */
+    if(p->delta_len && (p->delta_off>offset ||
+       (uint64_t)p->delta_off+p->delta_len<offset+length))return EFS_ERR_INVAL;
+    return EFS_OK;
+}
+static int apply_report_append_cmd(struct efs_raft_host *h,const uint8_t *cmd,
+                                    uint32_t clen,uint8_t group)
+{
+    struct efs_meta_pub p;struct efs_opid owner;
+    int rc=host_report_append_decode(cmd,clen,group,&p,&owner);
+    if(rc!=EFS_OK)return rc; /* validate the entire envelope before mutation */
+    rc=apply_report_publish_cmd(h,cmd+1,HOST_REPORT_APPEND_PUB_LEN,group);
+    if(rc!=EFS_OK)return rc; /* rejected publication never completes a reserve */
+    const uint8_t *c=cmd+1+HOST_REPORT_APPEND_PUB_LEN;
+    return efs_meta_apply_append_complete_atomic(h->kv,p.ino,p.inode_gen,
+        rd64be(c+17),&owner,p.content_epoch,c+53);
+}
+
 /* Same encoding as sim_txn_apply. Returns the apply layer's real verdict
  * (a rejected PREP is intent-conflict BUSY / version STALE); host_apply
  * records it in the group ring and is what keeps txn apply from stalling
@@ -4216,10 +4261,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     ret = (cmd[0] == EFS_MD_CMD_PREPARE || cmd[0] == EFS_MD_CMD_DECIDE ||
            cmd[0] == EFS_MD_CMD_RESOLVE || cmd[0] == EFS_MD_CMD_DROP ||
            cmd[0] == EFS_MD_CMD_TXN_RETIRE || cmd[0] == EFS_MD_CMD_TXN_BATCH ||
-           cmd[0] == EFS_MD_CMD_RMDIR || cmd[0] == EFS_MD_CMD_APPEND_COMPLETE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_ATOMIC ||
+           cmd[0] == EFS_MD_CMD_RMDIR || cmd[0] == EFS_MD_CMD_APPEND_PRUNE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_COMPLETE_ATOMIC || cmd[0] == EFS_MD_CMD_APPEND_ATOMIC ||
            cmd[0] == EFS_MD_CMD_APPEND_CATCHUP ||
            cmd[0] == EFS_MD_CMD_CREATE || cmd[0] == EFS_MD_CMD_PUBLISH ||
-           cmd[0] == EFS_MD_CMD_REPORT_PUBLISH ||
+           cmd[0] == EFS_MD_CMD_REPORT_PUBLISH || cmd[0] == EFS_MD_CMD_REPORT_APPEND ||
            cmd[0] == EFS_MD_CMD_PUBLICATION || cmd[0] == EFS_MD_CMD_PUBLICATION_RETIRE || cmd[0] == EFS_MD_CMD_PUBLICATION_ADMIT || cmd[0] == EFS_MD_CMD_PUT_TICKET_ADMIT ||
            cmd[0] == EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH || cmd[0] == EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH ||
            cmd[0] == EFS_MD_CMD_XATTR || cmd[0] == EFS_MD_CMD_SALT ||
@@ -5159,6 +5204,10 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         return apply_put_ticket_settle_cmd(h,cmd,clen,group);
     if(cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH || cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)
         return apply_put_ticket_batch_cmd(h,cmd,clen,group);
+    if(cmd[0]==EFS_MD_CMD_REPORT_APPEND) {
+        server_fault_crash_point("publish-apply");
+        return apply_report_append_cmd(h,cmd,clen,group);
+    }
     if (cmd[0] == EFS_MD_CMD_REPORT_PUBLISH) {
         server_fault_crash_point("publish-apply"); /* committed, not yet applied here */
         return apply_report_publish_cmd(h, cmd, clen, group);
@@ -5185,6 +5234,11 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         return apply_sweep_done_cmd(h, cmd, clen, group);
     if (cmd[0] == EFS_MD_CMD_RETIRE)
         return apply_retire_cmd(h, cmd, clen, group);
+    if(cmd[0]==EFS_MD_CMD_APPEND_PRUNE_ATOMIC) {
+        if(clen!=25 || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))
+            return EFS_ERR_INVAL;
+        return efs_meta_apply_append_prune_atomic(h->kv,rd64be(cmd+1),rd64be(cmd+9),rd64be(cmd+17));
+    }
     if(cmd[0]==EFS_MD_CMD_APPEND_COMPLETE_ATOMIC) {
         if(clen!=EFS_MD_APPEND_COMPLETE_ATOMIC_LEN || group!=efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd+1))))
             return EFS_ERR_INVAL;
@@ -16517,6 +16571,24 @@ static int host_session_establish_admit(struct efs_raft_host *h,
     return host_session_establish_admit_covered(h,cmd,clen,group,hint,0);
 }
 
+/* STATUS is read-only: establish both fresh barriers before reading either
+ * session or ticket. Overlap owner/lane waits through the existing bounded
+ * pair mechanism; a missing local owner retains its authoritative RPC path.
+ * The mask is request-local and is never carried across a proposal. */
+static int host_ticket_status_admit(struct efs_raft_host *h,const uint8_t *admission,
+    uint32_t len,uint8_t group,int *hint,uint8_t *covered)
+{
+    *covered=0;
+    if(len!=HOST_SESS_REG_LEN)return EFS_ERR_INVAL;
+    uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(admission+2));
+    if(host_hosts(h,owner)) {
+        int rc=host_read_index_pair(h,owner,group,hint);
+        if(rc!=EFS_OK)return rc;
+        *covered=(uint8_t)((1u<<owner)|(1u<<group));
+    }
+    return host_session_establish_admit_covered(h,admission,len,group,hint,*covered);
+}
+
 /* Forwarded co-commit commands need the same fresh owner proof as ESTABLISH.
  * Same-group authority is checked in log order by the atomic apply. */
 static int host_mkdir_admission_admit(struct efs_raft_host *h,
@@ -17494,12 +17566,13 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         if(rc!=EFS_OK || group!=efs_raft_shard_group(shard)) {
             out->rc=rc==EFS_OK?EFS_ERR_INVAL:rc;return;
         }
-        /* A lagging storage member still stores its fragment, but must not
-         * keep proving STATUS against its own frozen KV prefix. Delegate
-         * the ENTIRE session + exact-ticket read to the lane leader; its
-         * fresh proofs cover the KV it actually inspects. A forwarded
-         * request never forwards again, including during an election. */
-        if(cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS) {
+        /* Route the whole exact-ticket operation to the lane leader before
+         * session admission. A follower otherwise proves the owner, forwards
+         * the mutation (which proves it again), then waits for local apply.
+         * The leader retains every session/floor/ticket check and durable
+         * proposal wait. Forwarded requests never forward again, including
+         * elections; retired replicas must not supply frozen leader hints. */
+        {
             struct host_view authority;host_view_get(&h->gv,group,&authority);
             if(!host_hosts(h,group) || !authority.has || authority.role!=EFS_RAFT_LEADER) {
                 /* K204: a retired replica's leader is frozen at formation; a preferred member skips host_pick_peer's heartbeat check. */
@@ -17538,7 +17611,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         uint8_t admission[HOST_SESS_REG_LEN]={EFS_MD_CMD_SESSION,EFS_MD_SESS_ESTABLISH};
         memcpy(admission+2,ticket->id.client_uuid,16);
         wr32be(admission+18,ticket->id.session_epoch);wr32be(admission+22,shard);
-        rc=host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
+        uint8_t ticket_read_covered=0;
+        rc=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS ?
+            host_ticket_status_admit(h,admission,sizeof(admission),group,&hint,&ticket_read_covered):
+            host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
         if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
         if(cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS)
             rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
@@ -17549,12 +17625,13 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * fresh participant read. Never reuse pre-submit owner authority
          * as settlement, or infer success from a zero index. */
         int settled=cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK && idx;
-        /* STATUS has performed no proposal since its fresh owner read.
-         * When owner and lane share this hosted group, that same request's
-         * ReadIndex covers the local floor and exact ticket too. A foreign
-         * owner or any ambiguous mutation still needs its own lane proof. */
+        /* STATUS has performed no proposal since its fresh paired proofs.
+         * Reuse only this request's covered lane (or the owner proof when
+         * they are the same group). A remote-only owner leaves the lane
+         * uncovered; ambiguous mutations still need a fresh lane proof. */
         int status_covered=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK &&
-            group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid));
+            ((ticket_read_covered&(1u<<group)) ||
+             group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid)));
         if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
             int proof=(settled || status_covered)?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
             if(proof==EFS_OK)proof=efs_session_accept(h->kv,shard,ticket->id.client_uuid,ticket->id.session_epoch);
@@ -22182,7 +22259,8 @@ static int host_prep_value(struct efs_raft_host *h, uint32_t shard,
                            const struct efs_txid *t, const struct efs_txn_parts *parts,
                            const uint8_t *key, uint32_t kl,
                            const uint8_t *expected, uint32_t en, int op,
-                           const uint8_t *value, uint32_t vn, int *hint)
+                           const uint8_t *value, uint32_t vn,
+                           struct host_idx_ref *ref, int *hint)
 {
     uint8_t pay[9 + 2 * EFS_TXN_VALUE_MAX];
     uint32_t pn = 0;
@@ -22191,7 +22269,7 @@ static int host_prep_value(struct efs_raft_host *h, uint32_t shard,
     if (rc != EFS_OK)
         return rc;
     return host_prep_raw(h, shard, EFS_TXN_EXCL_VALUE, t, parts, key, kl,
-                          pay, pn, NULL, hint);
+                          pay, pn, ref, hint);
 }
 
 /* Capture the allocator before selecting an inode. Sidecar counters can
@@ -22847,9 +22925,11 @@ static int host_append_execute_atomic(struct efs_raft_host *h,
     int rc=efs_meta_append_atomic_encode(p,q,cmd+1,EFS_META_APPEND_ATOMIC_MAX,&length);
     uint64_t index=0,term=0;
     uint8_t group=efs_raft_shard_group(p->parts.shard[0]);
-    /* Captured offsets cannot use a generic forwarded reply. A role change
-     * retains the caller identity and asks it to redirect to the new leader. */
-    if(rc==EFS_OK)rc=host_propose_mode(h,group,cmd,length+1,&index,&term,hint,1);
+    /* Unlike legacy APPEND allocation, this command carries the exact offset
+     * and expected images. The leader either installs that plan or rejects
+     * it; no allocation value is needed from the generic submit reply. Keep
+     * the exact local (index, term) apply verdict before returning the plan. */
+    if(rc==EFS_OK)rc=host_propose_mode(h,group,cmd,length+1,&index,&term,hint,0);
     free(cmd);
     return rc==EFS_OK?host_wait_verdict(h,group,index,term,hint):rc;
 }
@@ -22858,7 +22938,8 @@ static int host_append_execute_atomic(struct efs_raft_host *h,
 /* A node hosting both groups may follow the inode shard's primary. Do not
  * redirect its complete append plan to a primary that hosts only one group:
  * that primary would forward the request back here. Keep ordinary cohort
- * forwarding for this coordinator; atomic verdicts require local leadership. */
+ * forwarding for this coordinator, including single-shard atomic plans.
+ * A serving replica can verify the forwarded command's exact apply verdict. */
 static int host_append_atomic_eligible(struct efs_raft_host *h,
     const struct efs_meta_append_plan *p)
 {
@@ -22868,9 +22949,9 @@ static int host_append_atomic_eligible(struct efs_raft_host *h,
     struct efs_raft *r=group_raft(h,group);
     uint32_t voters=r?efs_raft_voters(r):0;
     int nonsolo=voters && (voters & (voters-1));
-    int leader=r && nonsolo && efs_raft_role(r)==EFS_RAFT_LEADER;
+    int serving=r && nonsolo && host_hosts(h,group);
     pthread_mutex_unlock(&h->mu);
-    return leader;
+    return serving;
 }
 
 struct host_append_batch {
@@ -22934,23 +23015,6 @@ static int host_append_execute_batched(struct efs_raft_host *h,
      * Every append is session-owned (K5): there is no unregistered path. */
     struct host_append_reserve_ctx batch={.base={h,hint},.leading=2,.once=1};
     return efs_meta_execute_append_owned(h->kv,plan,q,t,&host_append_reserve_ops,&batch);
-}
-
-/* Pruning uses immutable captured images just like reserve.
- * Last-close cleanup deliberately keeps its synchronous first PREP: it checks
- * outstanding leases only after that obligation is actually installed. */
-static int host_append_prune_batched(struct efs_raft_host *h,efs_ino_t ino,
-    const struct efs_txid *t,int *hint,unsigned *removed)
-{
-    if(host_command_capture)return EFS_ERR_BUSY;
-    struct host_append_batch c={.base={h,hint}};
-    const struct efs_meta_append_ops ops={host_append_batch_prepare,
-        host_append_batch_decide,host_append_batch_resolve};
-    host_command_cohort_begin(&c.cohort,h);
-    int rc=efs_meta_prune_append(h->kv,ino,t,&ops,&c,removed);
-    if(host_command_capture==&c.cohort)
-        (void)host_command_cohort_end(&c.cohort,EFS_ERR_BUSY,hint);
-    return rc;
 }
 
 /* CLOSE_STEP ownership must actually settle before finish_execute checks
@@ -23028,8 +23092,12 @@ static int host_append_transaction(struct efs_raft_host *h,efs_ino_t ino,uint64_
     for(unsigned page=0;page<32;++page) {
         rc=efs_meta_append_prune_due(h->kv,ino);
         if(rc<=0)break;
-        unsigned removed;fill_txid(h,&t);
-        rc=host_append_prune_batched(h,ino,&t,hint,&removed);
+        struct efs_meta_row row;
+        rc=efs_meta_apply_get_inode(h->kv,ino,&row);
+        if(rc!=EFS_OK)return rc;
+        uint8_t cmd[25]={EFS_MD_CMD_APPEND_PRUNE_ATOMIC};
+        wr64be(cmd+1,ino);wr64be(cmd+9,row.generation);wr64be(cmd+17,row.content_epoch);
+        rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,sizeof(cmd),hint);
         if(rc!=EFS_OK)return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;
         if(page==31)return EFS_ERR_BUSY;
     }
@@ -23471,7 +23539,7 @@ static int host_dir_migrate_txn(struct efs_raft_host *h, efs_ino_t dir,
             rc = host_prep_value(h, psh, &t, &parts, k_loc, kl, loc_buf, locn,
                                  cleanup ? EFS_TXN_DEL : EFS_TXN_PUT,
                                  cleanup ? NULL : v_dent,
-                                 cleanup ? 0 : sizeof(v_dent), hint);
+                                 cleanup ? 0 : sizeof(v_dent), NULL, hint);
             if (rc == EFS_OK && stamp_ino)
                 rc = host_prep_ino_delta(h, psh, &t, &parts, k_ino, ki, &pd,
                                          NULL, hint);
@@ -23481,7 +23549,7 @@ static int host_dir_migrate_txn(struct efs_raft_host *h, efs_ino_t dir,
                                  cleanup ? hash_buf : NULL,
                                  cleanup ? hashn : EFS_TXN_ABSENT, EFS_TXN_PUT,
                                  cleanup ? hash_buf : v_dent,
-                                 cleanup ? hashn : sizeof(v_dent), hint);
+                                 cleanup ? hashn : sizeof(v_dent), NULL, hint);
             if (rc == EFS_OK)
                 rc = host_prep_dseq_bump(h, hsh, &t, &parts, k_dseq, ks, NULL,
                                          hint);
@@ -23658,18 +23726,26 @@ static void host_dir_spread_pass(struct efs_raft_host *h)
 static int host_dent_drop_prep(struct efs_raft_host *h, uint32_t sh,
                                const struct efs_meta_dentry_drop *d,
                                const struct efs_txid *t,
-                               const struct efs_txn_parts *parts, int *hint)
+                               const struct efs_txn_parts *parts,
+                               struct host_idx_ref *refs, int *np, int *hint)
 {
     int rc = EFS_OK;
+    /* refs NULL: propose and wait each; else propose into refs[*np] and count it. */
     if ((d->put_tomb || d->del_hash) && sh == d->hsh)
         rc = host_prep_value(h, d->hsh, t, parts, d->k_hash, d->kh,
                               d->hash_value, d->hash_len,
                               d->put_tomb ? EFS_TXN_PUT : EFS_TXN_DEL,
                               d->put_tomb ? d->v_tomb : NULL,
-                              d->put_tomb ? sizeof(d->v_tomb) : 0, hint);
+                              d->put_tomb ? sizeof(d->v_tomb) : 0,
+                              refs ? &refs[*np] : NULL, hint);
+    if (rc == EFS_OK && refs && (d->put_tomb || d->del_hash) && sh == d->hsh)
+        (*np)++;
     if (rc == EFS_OK && d->del_loc && sh == d->psh)
         rc = host_prep_value(h, d->psh, t, parts, d->k_loc, d->kl,
-                              d->loc_value, d->loc_len, EFS_TXN_DEL, NULL, 0, hint);
+                              d->loc_value, d->loc_len, EFS_TXN_DEL, NULL, 0,
+                              refs ? &refs[*np] : NULL, hint);
+    if (rc == EFS_OK && refs && d->del_loc && sh == d->psh)
+        (*np)++;
     return rc;
 }
 
@@ -23754,28 +23830,28 @@ static int host_expiry_update_txn(struct efs_raft_host *h,const uint8_t *cmd,
                 v->policy_len==EFS_TXN_ABSENT?NULL:v->policy_value,v->policy_len,
                 v->policy_len==EFS_TXN_ABSENT?EFS_TXN_DEL:EFS_TXN_PUT,
                 v->policy_len==EFS_TXN_ABSENT?NULL:v->policy_value,
-                v->policy_len==EFS_TXN_ABSENT?0:v->policy_len,hint);
+                v->policy_len==EFS_TXN_ABSENT?0:v->policy_len, NULL,hint);
     }
     if(rc==EFS_OK && binding.del_loc)rc=host_prep_value(h,binding.psh,&tx,&parts,binding.k_loc,binding.kl,
         binding.loc_value,binding.loc_len,binding.loc_len==EFS_TXN_ABSENT?EFS_TXN_DEL:EFS_TXN_PUT,
         binding.loc_len==EFS_TXN_ABSENT?NULL:binding.loc_value,
-        binding.loc_len==EFS_TXN_ABSENT?0:binding.loc_len,hint);
+        binding.loc_len==EFS_TXN_ABSENT?0:binding.loc_len, NULL,hint);
     if(rc==EFS_OK && (binding.put_tomb || binding.del_hash))rc=host_prep_value(h,binding.hsh,&tx,&parts,binding.k_hash,binding.kh,
         binding.hash_value,binding.hash_len,binding.hash_len==EFS_TXN_ABSENT?EFS_TXN_DEL:EFS_TXN_PUT,
         binding.hash_len==EFS_TXN_ABSENT?NULL:binding.hash_value,
-        binding.hash_len==EFS_TXN_ABSENT?0:binding.hash_len,hint);
-    if(rc==EFS_OK)rc=host_prep_value(h,ish,&tx,&parts,ik,il,iv,in,EFS_TXN_PUT,iv,in,hint);
-    if(rc==EFS_OK)rc=host_prep_value(h,psh,&tx,&parts,pk,sizeof(pk),pv,pn,EFS_TXN_PUT,pv,pn,hint);
+        binding.hash_len==EFS_TXN_ABSENT?0:binding.hash_len, NULL,hint);
+    if(rc==EFS_OK)rc=host_prep_value(h,ish,&tx,&parts,ik,il,iv,in,EFS_TXN_PUT,iv,in, NULL,hint);
+    if(rc==EFS_OK)rc=host_prep_value(h,psh,&tx,&parts,pk,sizeof(pk),pv,pn,EFS_TXN_PUT,pv,pn, NULL,hint);
     if(rc==EFS_OK)rc=host_prep_value(h,ish,&tx,&parts,change.record_key,EFS_EXPIRY_KEY_BYTES,
-                       bn==EFS_TXN_ABSENT?NULL:before,bn,EFS_TXN_PUT,change.value,EFS_EXPIRY_RECORD_BYTES,hint);
+                       bn==EFS_TXN_ABSENT?NULL:before,bn,EFS_TXN_PUT,change.value,EFS_EXPIRY_RECORD_BYTES, NULL,hint);
     if(rc==EFS_OK && old.deadline_ns && old.deadline_ns!=deadline)
         rc=host_prep_value(h,anchor,&tx,&parts,change.old_index,EFS_EXPIRY_INDEX_BYTES,
-                           before,sizeof(before),EFS_TXN_DEL,NULL,0,hint);
+                           before,sizeof(before),EFS_TXN_DEL,NULL,0, NULL,hint);
     if(rc==EFS_OK && deadline)
         rc=host_prep_value(h,anchor,&tx,&parts,change.new_index,EFS_EXPIRY_INDEX_BYTES,
                            old.deadline_ns==deadline?before:NULL,
                            old.deadline_ns==deadline?sizeof(before):EFS_TXN_ABSENT,
-                           EFS_TXN_PUT,change.value,EFS_EXPIRY_RECORD_BYTES,hint);
+                           EFS_TXN_PUT,change.value,EFS_EXPIRY_RECORD_BYTES, NULL,hint);
     if(rc!=EFS_OK){(void)host_drop_parts(h,&tx,&parts,hint);return rc;}
     return host_txn_commit(h,&tx,&parts,efs_txn_coordinator(&tx,&parts),hint);
 }
@@ -23835,11 +23911,11 @@ static int host_expiry_policy_txn(struct efs_raft_host *h,const uint8_t *cmd,int
         fill_txid(h,&tx);
         rc=host_prep(h,shard,EFS_TXN_GUARD,&tx,&parts,pver_key,pver_len,pver,0,NULL,0,hint);
         if(rc==EFS_OK)rc=host_prep_value(h,shard,&tx,&parts,c.key,sizeof(c.key),
-            c.old_len==EFS_TXN_ABSENT?NULL:c.old_value,c.old_len,EFS_TXN_PUT,c.value,sizeof(c.value),hint);
+            c.old_len==EFS_TXN_ABSENT?NULL:c.old_value,c.old_len,EFS_TXN_PUT,c.value,sizeof(c.value), NULL,hint);
         for(unsigned i=0;i<2 && c.delta && rc==EFS_OK;i++)
             rc=host_prep_value(h,i+1,&tx,&parts,c.folders_key[i],EFS_EXPIRY_FOLDERS_KEY_BYTES,
                 c.folders_old_len[i]==EFS_TXN_ABSENT?NULL:c.folders_old[i],c.folders_old_len[i],
-                EFS_TXN_PUT,c.folders_new[i],8,hint);
+                EFS_TXN_PUT,c.folders_new[i],8, NULL,hint);
         if(rc!=EFS_OK) {
             int aborted=host_drop_parts(h,&tx,&parts,hint);
             if(rc==EFS_ERR_STALE && aborted==EFS_OK)rc=EFS_ERR_BUSY;
@@ -23929,6 +24005,188 @@ static int host_still_local(struct efs_raft_host *h, efs_ino_t dir, uint8_t rout
     return rc;
 }
 
+/* txnbatch piece 4: the PREPARE phase of host_hashed_create_txn. Everything it reads is the caller's (pointers, no
+ * copies of keys or values); it proposes every PREPARE into a command cohort with a reference and waits with
+ * host_wait_refs, in rounds of HOST_CREATE_REFS references (an expiry birth guards up to EFS_TXN_NAMESPACE_MAX_PART
+ * folders, two PREPAREs each). Each helper call below proposes at most one entry (host_prep_async, host_prep_raw,
+ * host_prep_value, host_prep_alloc_value, host_prep_ino_delta, host_prep_dseq_bump, host_prep_lane_stamp,
+ * host_old_key_prep; host_prep_opid only under host_has_opid), so each takes room for one. A refused or failed round
+ * stops the phase; the caller drops every part. noinline: the cohort stays off the caller's frame while it decides. */
+#define HOST_CREATE_REFS 32
+struct host_create_prep {
+    struct efs_raft_host *h;
+    const struct efs_txid *t;
+    const struct efs_txn_parts *parts;
+    const struct host_expiry_birth *birth;
+    const struct efs_expiry_change *expiry_change;
+    const struct efs_meta_row *prow;
+    const struct efs_opid_req *q;
+    const char *name;
+    efs_ino_t parent, ino;
+    uint64_t now, fence_ver, old_ver, hold;
+    uint32_t psh, dsh, fence_anchor, expiry_anchor;
+    int pending, old_guard;
+    const uint8_t *fence_key;
+    const struct efs_txn_ino_delta *pd;
+    const uint8_t *k_pino; uint32_t kpi;
+    const uint8_t *session_key; uint32_t session_len; const uint8_t *session_value; uint32_t session_bytes;
+    const uint8_t *k_dent; uint32_t kd; const uint8_t *d_before; uint32_t d_before_bytes; const uint8_t *v_dent;
+    const uint8_t *k_cino; uint32_t kci; const uint8_t *v_cino;
+    const uint8_t *target; uint32_t target_len; const uint8_t *k_target; uint32_t kt;
+    const uint8_t *k_alloc; uint32_t ka; const uint8_t *alloc_before; uint32_t alloc_before_bytes;
+    const uint8_t *v_alloc;
+    const uint8_t *k_dseq; uint32_t ks;
+    const uint8_t *k_lease; uint32_t lease_len; const uint8_t *lease_value; uint32_t lease_value_len;
+    int *hint;
+};
+
+struct host_create_round {
+    struct host_command_cohort cohort;
+    struct host_idx_ref refs[HOST_CREATE_REFS];
+    int np;
+};
+
+/* Mirrors host_rename_room: room for `need` more references; a full round is flushed and waited for first. */
+static int host_create_room(const struct host_create_prep *c, struct host_create_round *w, int need)
+{
+    int rc;
+
+    if (w->np + need <= HOST_CREATE_REFS)
+        return EFS_OK;
+    rc = host_command_cohort_end(&w->cohort, EFS_OK, c->hint);
+    if (rc == EFS_OK)
+        rc = host_wait_refs(c->h, w->refs, w->np, c->hint);
+    w->np = 0;
+    if (rc == EFS_OK)
+        host_command_cohort_begin(&w->cohort, c->h);
+    return rc;
+}
+
+__attribute__((noinline))
+static int host_create_txn_prepare(const struct host_create_prep *c)
+{
+    struct efs_raft_host *h = c->h;
+    const struct efs_txid *t = c->t;
+    const struct efs_txn_parts *parts = c->parts;
+    const struct host_expiry_birth *birth = c->birth;
+    struct host_create_round w;
+    int rc = EFS_OK, i;
+
+    w.np = 0;
+    host_command_cohort_begin(&w.cohort, h);
+    for (i = 0; i < parts->n && rc == EFS_OK; i++) {
+        uint32_t sh = parts->shard[i];
+        if (birth)
+            for (uint32_t j = 0; j < birth->count && rc == EFS_OK; j++) {
+                const struct host_expiry_source *v = &birth->source[j];
+                if (v->shard != sh)
+                    continue;
+                rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_async(h, sh, EFS_TXN_GUARD, t, parts, v->pver_key, v->pver_len, v->pver, 0, NULL, 0,
+                                         &w.refs[w.np++], c->hint);
+                if (rc == EFS_OK)
+                    rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_value(h, sh, t, parts, v->policy_key, sizeof(v->policy_key),
+                                         v->policy_len == EFS_TXN_ABSENT ? NULL : v->policy_value, v->policy_len,
+                                         v->policy_len == EFS_TXN_ABSENT ? EFS_TXN_DEL : EFS_TXN_PUT,
+                                         v->policy_len == EFS_TXN_ABSENT ? NULL : v->policy_value,
+                                         v->policy_len == EFS_TXN_ABSENT ? 0 : v->policy_len, &w.refs[w.np++], c->hint);
+            }
+        if (rc == EFS_OK && c->fence_anchor && sh == c->fence_anchor) {
+            rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_async(h, sh, EFS_TXN_GUARD, t, parts, c->fence_key, EFS_EXPIRY_FOLDERS_KEY_BYTES,
+                                     c->fence_ver, 0, NULL, 0, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->expiry_anchor && sh == c->dsh) {
+            rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, sh, t, parts, c->expiry_change->record_key, EFS_EXPIRY_KEY_BYTES, NULL,
+                                     EFS_TXN_ABSENT, EFS_TXN_PUT, c->expiry_change->value, EFS_EXPIRY_RECORD_BYTES,
+                                     &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->expiry_anchor && sh == c->expiry_anchor) {
+            rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, sh, t, parts, c->expiry_change->new_index, EFS_EXPIRY_INDEX_BYTES, NULL,
+                                     EFS_TXN_ABSENT, EFS_TXN_PUT, c->expiry_change->value, EFS_EXPIRY_RECORD_BYTES,
+                                     &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->psh) {
+            rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_ino_delta(h, c->psh, t, parts, c->k_pino, c->kpi, c->pd, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->psh && c->old_guard) {
+            rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_old_key_prep(h, c->parent, c->name, t, parts, c->old_ver, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->dsh) {
+            /* Value-guarded ownership blocks FENCE_LOC until decision
+             * resolution; a fence winning first rejects this snapshot. */
+            if (c->pending) { /* K132: reads the row only: a shared guard */
+                uint8_t gp[4 + EFS_SESS_LOCAL_VAL];
+                wr32be(gp, c->session_bytes);
+                memcpy(gp + 4, c->session_value, c->session_bytes);
+                rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_raw(h, c->dsh, EFS_TXN_GUARD_VALUE, t, parts, c->session_key, c->session_len, gp,
+                                       4u + c->session_bytes, &w.refs[w.np++], c->hint);
+            }
+            if (rc == EFS_OK)
+                rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, c->dsh, t, parts, c->k_dent, c->kd,
+                                     c->d_before_bytes == EFS_TXN_ABSENT ? NULL : c->d_before, c->d_before_bytes,
+                                     EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK)
+                rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_async(h, c->dsh, EFS_TXN_EXCL, t, parts, c->k_cino, c->kci, 0, EFS_TXN_PUT, c->v_cino,
+                                     EFS_META_INO_BYTES, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->target) {
+                rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_value(h, c->dsh, t, parts, c->k_target, c->kt, NULL, EFS_TXN_ABSENT, EFS_TXN_PUT,
+                                         c->target, c->target_len, &w.refs[w.np++], c->hint);
+            }
+            if (rc == EFS_OK)
+                rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_alloc_value(h, c->dsh, t, parts, c->k_alloc, c->ka, c->alloc_before,
+                                           c->alloc_before_bytes, c->v_alloc, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK)
+                rc = host_create_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_dseq_bump(h, c->dsh, t, parts, c->k_dseq, c->ks, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->prow->layout != EFS_META_LAYOUT_LOCAL) {
+                rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_lane_stamp(h, c->dsh, t, parts, c->prow, c->name, c->now, &w.refs[w.np++],
+                                              c->hint);
+            }
+            if (rc == EFS_OK && (c->hold || c->pending)) {
+                rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_async(h, c->dsh, EFS_TXN_EXCL, t, parts, c->k_lease, c->lease_len, 0, EFS_TXN_PUT,
+                                         c->lease_value, c->lease_value_len, &w.refs[w.np++], c->hint);
+            }
+            if (rc == EFS_OK && host_has_opid(c->q)) {
+                rc = host_create_room(c, &w, 1);
+                if (rc == EFS_OK)
+                    rc = host_prep_opid(h, c->dsh, t, parts, c->q, c->ino, 0, &w.refs[w.np++], c->hint);
+            }
+        }
+    }
+    rc = host_command_cohort_end(&w.cohort, rc, c->hint);
+    if (rc == EFS_OK && w.np)
+        rc = host_wait_refs(h, w.refs, w.np, c->hint);
+    return rc;
+}
+
 static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                                   const char *name, uint32_t mode,
                                   const struct efs_meta_attrs *at,
@@ -23962,7 +24220,7 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     uint64_t bit;
     uint8_t lane;
     efs_ino_t next = 0, ino = 0;
-    int rc, i;
+    int rc;
     struct efs_expiry_change expiry_change;
     uint32_t expiry_anchor=0,fence_anchor=0;
     uint8_t fence_key[EFS_EXPIRY_FOLDERS_KEY_BYTES];
@@ -24086,72 +24344,25 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
         }
         if(rc!=EFS_OK)return rc;
         fill_txid(h, &t);
-        for (i = 0; i < parts.n && rc == EFS_OK; i++) {
-            uint32_t sh = parts.shard[i];
-            if(birth)for(uint32_t j=0;j<birth->count && rc==EFS_OK;j++) {
-                const struct host_expiry_source *v=&birth->source[j];
-                if(v->shard!=sh)continue;
-                rc=host_prep(h,sh,EFS_TXN_GUARD,&t,&parts,v->pver_key,v->pver_len,
-                             v->pver,0,NULL,0,hint);
-                if(rc==EFS_OK)rc=host_prep_value(h,sh,&t,&parts,v->policy_key,sizeof(v->policy_key),
-                     v->policy_len==EFS_TXN_ABSENT?NULL:v->policy_value,v->policy_len,
-                     v->policy_len==EFS_TXN_ABSENT?EFS_TXN_DEL:EFS_TXN_PUT,
-                     v->policy_len==EFS_TXN_ABSENT?NULL:v->policy_value,
-                     v->policy_len==EFS_TXN_ABSENT?0:v->policy_len,hint);
-            }
-            if(rc==EFS_OK && fence_anchor && sh==fence_anchor)
-                rc=host_prep(h,sh,EFS_TXN_GUARD,&t,&parts,fence_key,sizeof(fence_key),
-                             fence_ver,0,NULL,0,hint);
-            if(rc==EFS_OK && expiry_anchor && sh==dsh)
-                rc=host_prep_value(h,sh,&t,&parts,expiry_change.record_key,EFS_EXPIRY_KEY_BYTES,
-                     NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,expiry_change.value,EFS_EXPIRY_RECORD_BYTES,hint);
-            if(rc==EFS_OK && expiry_anchor && sh==expiry_anchor)
-                rc=host_prep_value(h,sh,&t,&parts,expiry_change.new_index,EFS_EXPIRY_INDEX_BYTES,
-                     NULL,EFS_TXN_ABSENT,EFS_TXN_PUT,expiry_change.value,EFS_EXPIRY_RECORD_BYTES,hint);
-            if (rc==EFS_OK && sh == psh)
-                rc = host_prep_ino_delta(h, psh, &t, &parts, k_pino, kpi, &pd,
-                                         NULL, hint);
-            if (rc == EFS_OK && sh == psh && old_guard)
-                rc = host_old_key_prep(h, parent, name, &t, &parts, old_ver, NULL, hint);
-            if (rc == EFS_OK && sh == dsh) {
-                /* Value-guarded ownership blocks FENCE_LOC until decision
-                 * resolution; a fence winning first rejects this snapshot. */
-                if(pending) { /* K132: reads the row only: a shared guard */
-                    uint8_t gp[4+EFS_SESS_LOCAL_VAL];
-                    wr32be(gp,session_bytes);memcpy(gp+4,session_value,session_bytes);
-                    rc=host_prep_raw(h,dsh,EFS_TXN_GUARD_VALUE,&t,&parts,session_key,
-                                     session_len,gp,4u+session_bytes,NULL,hint);
-                }
-                if(rc==EFS_OK)
-                    rc=host_prep_value(h,dsh,&t,&parts,k_dent,kd,
-                        d_before_bytes==EFS_TXN_ABSENT?NULL:d_before,d_before_bytes,
-                        EFS_TXN_PUT,v_dent,sizeof(v_dent),hint);
-                if (rc == EFS_OK)
-                    rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_cino,
-                                   kci, 0, EFS_TXN_PUT, v_cino, sizeof(v_cino),
-                                   hint);
-                if (rc == EFS_OK && target)
-                    rc = host_prep_value(h,dsh,&t,&parts,k_target,kt,NULL,
-                        EFS_TXN_ABSENT,EFS_TXN_PUT,target,target_len,hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_alloc_value(h, dsh, &t, &parts, k_alloc,
-                                   ka, alloc_before, alloc_before_bytes, v_alloc,
-                                   NULL, hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks,
-                                             NULL, hint);
-                if (rc == EFS_OK && prow->layout!=EFS_META_LAYOUT_LOCAL)
-                    rc = host_prep_lane_stamp(h, dsh, &t, &parts, prow, name,
-                                              at->now, NULL, hint);
-                if (rc == EFS_OK && (hold || pending))
-                    rc = host_prep(h, dsh, EFS_TXN_EXCL, &t, &parts, k_lease,
-                                   lease_len, 0, EFS_TXN_PUT,
-                                   pending?pending_value:&lease_one,
-                                   pending?sizeof(pending_value):1, hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_opid(h, dsh, &t, &parts, q, ino, 0, NULL,
-                                        hint);
-            }
+        {
+            struct host_create_prep cp = {
+                .h = h, .t = &t, .parts = &parts, .birth = birth, .expiry_change = &expiry_change, .prow = prow,
+                .q = q, .name = name, .parent = parent, .ino = ino, .now = at->now, .fence_ver = fence_ver,
+                .old_ver = old_ver, .hold = hold, .psh = psh, .dsh = dsh, .fence_anchor = fence_anchor,
+                .expiry_anchor = expiry_anchor, .pending = pending, .old_guard = old_guard, .fence_key = fence_key,
+                .pd = &pd, .k_pino = k_pino, .kpi = kpi,
+                .session_key = session_key, .session_len = session_len, .session_value = session_value,
+                .session_bytes = session_bytes,
+                .k_dent = k_dent, .kd = kd, .d_before = d_before, .d_before_bytes = d_before_bytes, .v_dent = v_dent,
+                .k_cino = k_cino, .kci = kci, .v_cino = v_cino,
+                .target = target, .target_len = target_len, .k_target = k_target, .kt = kt,
+                .k_alloc = k_alloc, .ka = ka, .alloc_before = alloc_before, .alloc_before_bytes = alloc_before_bytes,
+                .v_alloc = v_alloc, .k_dseq = k_dseq, .ks = ks,
+                .k_lease = k_lease, .lease_len = lease_len, .lease_value = pending ? pending_value : &lease_one,
+                .lease_value_len = pending ? (uint32_t)sizeof(pending_value) : 1u,
+                .hint = hint,
+            };
+            rc = host_create_txn_prepare(&cp);
         }
         if (rc == EFS_OK)
             rc = host_still_local(h, parent, prow->layout);
@@ -25157,7 +25368,7 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         for (i = 0; i < parts.n && rc == EFS_OK; i++) {
             uint32_t sh = parts.shard[i];
             int g;
-            rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, &hint);
+            rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, NULL, NULL, &hint);
             if (rc == EFS_OK && sh == dsh) {
                 if (npref >= (int)(sizeof(prefs) / sizeof(prefs[0])))
                     rc = EFS_ERR_BUSY;
@@ -25282,6 +25493,132 @@ rmdir_done:
  * Last-link on one group stays on EFS_MD_CMD_UNLINK unless a SPLITTING
  * leftover lives on another group. The receiving node must lead every
  * participant group. */
+/* host_unlink_txn's PREPARE phase, out of line so the cohort (about 20 KB) is
+ * off the stack while DECIDE runs: every PREPARE is proposed into one
+ * host_command_cohort with a reference (it flushes itself at
+ * HOST_CMD_COHORT_MAX and sends an oversize command alone, in order), and
+ * host_wait_refs waits once. Fields point at the caller's locals. */
+struct host_unlink_prep {
+    struct efs_raft_host *h;
+    const struct efs_txid *t;
+    const struct efs_txn_parts *parts;
+    const struct efs_meta_dentry_drop *drop;
+    const struct efs_opid_req *q;
+    const struct efs_meta_row *prow, *row;
+    const char *name;
+    uint64_t now, iver, rver;
+    uint32_t dsh, psh, ish, ash, expiry_anchor, expiry_policy_shard;
+    int expiry, stamp_lane, touch_parent, put_ino, last, held;
+    const uint8_t *k_dseq, *k_par, *k_ino, *k_reap, *v_reap;
+    uint32_t ks, kp, ki, krl;
+    const struct efs_txn_ino_delta *pd, *id;
+    const struct efs_expiry_change *expiry_change;
+    const uint8_t *expiry_before, *expiry_policy_key, *expiry_policy;
+    uint32_t expiry_policy_len;
+    int *hint;
+};
+
+__attribute__((noinline))
+static int host_unlink_txn_prepare(const struct host_unlink_prep *c)
+{
+    struct efs_raft_host *h = c->h;
+    const struct efs_txid *t = c->t;
+    const struct efs_txn_parts *parts = c->parts;
+    const struct efs_meta_dentry_drop *drop = c->drop;
+    struct host_command_cohort cohort;
+    /* One per PREPARE step below, each at most once per call (parts holds a
+     * shard once): two dentry-drop values, dseq, lane, opid, parent delta,
+     * three expiry rows, the inode row, the reap marker = 11. */
+    struct host_idx_ref prefs[12];
+    int rc = EFS_OK, i, np = 0;
+    int reap = c->last && !c->held;
+    int reap_aliased = c->ash == c->dsh || c->ash == c->ish ||
+                       (c->touch_parent && c->ash == c->psh) ||
+                       (drop->del_loc && c->ash == drop->psh);
+
+    host_command_cohort_begin(&cohort, h);
+    for (i = 0; i < parts->n && rc == EFS_OK; i++) {
+        uint32_t sh = parts->shard[i];
+        rc = host_dent_drop_prep(h, sh, drop, t, parts, prefs, &np, c->hint);
+        if (rc == EFS_OK && sh == c->dsh) {
+            rc = host_prep_dseq_bump(h, c->dsh, t, parts, c->k_dseq, c->ks,
+                                     &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+            if (rc == EFS_OK && c->stamp_lane)
+                rc = host_prep_lane_stamp(h, c->dsh, t, parts, c->prow, c->name,
+                                          c->now, &prefs[np], c->hint);
+            if (rc == EFS_OK && c->stamp_lane)
+                np++;
+            if (rc == EFS_OK && host_has_opid(c->q))
+                rc = host_prep_opid(h, c->dsh, t, parts, c->q, c->row->ino,
+                                    c->last ? 0 : c->row->nlink - 1, &prefs[np], c->hint);
+            if (rc == EFS_OK && host_has_opid(c->q))
+                np++;
+        }
+        if (rc == EFS_OK && c->touch_parent && sh == c->psh) {
+            rc = host_prep_ino_delta(h, c->psh, t, parts, c->k_par, c->kp, c->pd,
+                                     &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+        if (rc == EFS_OK && c->expiry && sh == c->ish) {
+            rc = host_prep_value(h, c->ish, t, parts, c->expiry_change->record_key,
+                                 EFS_EXPIRY_KEY_BYTES, c->expiry_before, EFS_EXPIRY_RECORD_BYTES,
+                                 EFS_TXN_PUT, c->expiry_change->value, EFS_EXPIRY_RECORD_BYTES,
+                                 &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+        if (rc == EFS_OK && c->expiry && sh == c->expiry_anchor) {
+            rc = host_prep_value(h, c->expiry_anchor, t, parts, c->expiry_change->old_index,
+                                 EFS_EXPIRY_INDEX_BYTES, c->expiry_before, EFS_EXPIRY_RECORD_BYTES,
+                                 EFS_TXN_DEL, NULL, 0, &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+        if (rc == EFS_OK && c->expiry && sh == c->expiry_policy_shard) {
+            rc = host_prep_value(h, sh, t, parts, c->expiry_policy_key, EFS_EXPIRY_KEY_BYTES,
+                                 c->expiry_policy, c->expiry_policy_len, EFS_TXN_PUT,
+                                 c->expiry_policy, c->expiry_policy_len, &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+        if (rc == EFS_OK && sh == c->ish) {
+            if (c->put_ino)
+                rc = host_prep_ino_delta(h, c->ish, t, parts, c->k_ino, c->ki,
+                                         c->id, &prefs[np], c->hint);
+            else
+                rc = host_prep_async(h, c->ish, EFS_TXN_EXCL, t, parts, c->k_ino, c->ki,
+                                     c->iver, EFS_TXN_DEL, NULL, 0, &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+        if (rc == EFS_OK && reap && sh == c->ash && !reap_aliased) {
+            rc = host_prep_async(h, c->ash, EFS_TXN_EXCL, t, parts, c->k_reap, c->krl,
+                                 c->rver, EFS_TXN_PUT, c->v_reap, EFS_META_REAP_VAL,
+                                 &prefs[np], c->hint);
+            if (rc == EFS_OK)
+                np++;
+        }
+    }
+    if (rc == EFS_OK && reap && reap_aliased) {
+        /* The anchor shard is already a participant; its marker PREP
+         * still has to ride the log of ITS OWN group. When ash aliases
+         * another participant the loop above skipped the dedicated
+         * branch, so issue it here against the anchor's group. */
+        rc = host_prep_async(h, c->ash, EFS_TXN_EXCL, t, parts, c->k_reap, c->krl,
+                             c->rver, EFS_TXN_PUT, c->v_reap, EFS_META_REAP_VAL,
+                             &prefs[np], c->hint);
+        if (rc == EFS_OK)
+            np++;
+    }
+    rc = host_command_cohort_end(&cohort, rc, c->hint);
+    if (rc == EFS_OK)
+        rc = host_wait_refs(h, prefs, np, c->hint);
+    return rc;
+}
+
 static void host_unlink_txn(efs_ino_t parent, const char *name,
                             const struct efs_opid_req *q,
                             const struct efs_victim *v,
@@ -25312,9 +25649,10 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     uint8_t expiry_policy_key[EFS_EXPIRY_KEY_BYTES], expiry_policy[EFS_EXPIRY_POLICY_BYTES];
     uint32_t expiry_policy_len=sizeof(expiry_policy), expiry_policy_shard=0;
     int hint = -1;
-    int rc, i, held = 0, last = 0, put_ino = 0;
+    int rc, held = 0, last = 0, put_ino = 0;
     int touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
+    uint8_t covered = 0; /* groups read in this call (one attempt): each is read once */
     struct host_ug ug;
 
     memset(&ug, 0, sizeof(ug));
@@ -25336,6 +25674,8 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
     psh = efs_kv_inode_shard(parent);
     rc = host_read_index(h, efs_raft_shard_group(psh), &hint);
     if (rc == EFS_OK)
+        covered = (uint8_t)(1u << efs_raft_shard_group(psh));
+    if (rc == EFS_OK)
         rc = efs_meta_apply_get_inode(h->kv, parent, &prow);
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -25345,8 +25685,11 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK) {
         dsh = efs_kv_dentry_shard(parent, name, prow.layout);
-        if (efs_raft_shard_group(dsh) != efs_raft_shard_group(psh))
+        if (!(covered & (1u << efs_raft_shard_group(dsh)))) {
             rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
+            if (rc == EFS_OK)
+                covered |= (uint8_t)(1u << efs_raft_shard_group(dsh));
+        }
     } else
         dsh = 0;
     if (rc == EFS_OK)
@@ -25369,8 +25712,10 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         if(rc==EFS_OK) {
             struct efs_meta_row root;
             expiry_policy_shard=efs_kv_inode_shard(record.root);
-            if(efs_raft_shard_group(expiry_policy_shard)!=efs_raft_shard_group(dsh))
+            if(!(covered & (1u<<efs_raft_shard_group(expiry_policy_shard)))) {
                 rc=host_read_index(h,efs_raft_shard_group(expiry_policy_shard),&hint);
+                if(rc==EFS_OK)covered|=(uint8_t)(1u<<efs_raft_shard_group(expiry_policy_shard));
+            }
             if(rc==EFS_OK)rc=efs_meta_apply_get_inode(h->kv,record.root,&root);
             if(rc==EFS_ERR_NOT_FOUND ||
                (rc==EFS_OK && (!S_ISDIR(root.mode) || !root.nlink ||
@@ -25396,7 +25741,7 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
         expiry_anchor=efs_kv_anchor_shard(efs_kv_inode_shard(row.ino));
     }
     ish = (rc == EFS_OK) ? efs_kv_inode_shard(row.ino) : 0;
-    if (rc == EFS_OK && efs_raft_shard_group(ish) != efs_raft_shard_group(dsh))
+    if (rc == EFS_OK && !(covered & (1u << efs_raft_shard_group(ish))))
         rc = host_read_index(h, efs_raft_shard_group(ish), &hint);
     if (rc == EFS_OK && !host_row_lanes_hosted(h, row.ino, &row)) {
         if(expiry) {set_inode_rc(out,EFS_ERR_NOT_PRIMARY,hint);return;}
@@ -25505,57 +25850,33 @@ static void host_unlink_txn(efs_ino_t parent, const char *name,
             t = ug.txid;
         } else
             fill_txid(h, &t);
-        for (i = 0; i < parts.n && rc == EFS_OK; i++) {
-            uint32_t sh = parts.shard[i];
-            rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, &hint);
-            if (rc == EFS_OK && sh == dsh) {
-                rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks, NULL,
-                                         &hint);
-                if (rc == EFS_OK && stamp_lane)
-                    rc = host_prep_lane_stamp(h, dsh, &t, &parts, &prow, name,
-                                              now, NULL, &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_opid(h, dsh, &t, &parts, q, row.ino,
-                                        last ? 0 : row.nlink - 1, NULL, &hint);
-            }
-            if (rc == EFS_OK && touch_parent && sh == psh)
-                rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
-                                         NULL, &hint);
-            if (rc == EFS_OK && expiry && sh == ish)
-                rc=host_prep_value(h,ish,&t,&parts,expiry_change.record_key,
-                     EFS_EXPIRY_KEY_BYTES,expiry_before,sizeof(expiry_before),
-                     EFS_TXN_PUT,expiry_change.value,EFS_EXPIRY_RECORD_BYTES,&hint);
-            if (rc == EFS_OK && expiry && sh == expiry_anchor)
-                rc=host_prep_value(h,expiry_anchor,&t,&parts,expiry_change.old_index,
-                     EFS_EXPIRY_INDEX_BYTES,expiry_before,EFS_EXPIRY_RECORD_BYTES,EFS_TXN_DEL,NULL,0,&hint);
-            if (rc == EFS_OK && expiry && sh == expiry_policy_shard)
-                rc=host_prep_value(h,sh,&t,&parts,expiry_policy_key,sizeof(expiry_policy_key),
-                     expiry_policy,expiry_policy_len,EFS_TXN_PUT,expiry_policy,expiry_policy_len,&hint);
-            if (rc == EFS_OK && sh == ish) {
-                if (put_ino)
-                    rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki,
-                                             &id, NULL, &hint);
-                else
-                    rc = host_prep(h, ish, EFS_TXN_EXCL, &t, &parts, k_ino, ki,
-                                   iver, EFS_TXN_DEL, NULL, 0, &hint);
-            }
-            if (rc == EFS_OK && last && !held && sh == ash && ash != dsh &&
-                ash != ish && (!touch_parent || ash != psh) &&
-                (!drop.del_loc || ash != drop.psh))
-                rc = host_prep(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
-                               rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
-                               &hint);
+        /* Every PREPARE goes into one cohort and is waited for once
+         * (host_unlink_txn_prepare); all have applied before the pin, the
+         * still-local check and DECIDE. A refusal or a failed proposal drops
+         * every part below (host_drop_parts is by txid over all parts). */
+        {
+            struct host_unlink_prep up = {
+                .h = h, .t = &t, .parts = &parts, .drop = &drop, .q = q,
+                .prow = &prow, .row = &row, .name = name, .now = now,
+                .dsh = dsh, .psh = psh, .ish = ish, .ash = ash,
+                .expiry_anchor = expiry_anchor,
+                .expiry_policy_shard = expiry_policy_shard,
+                .expiry = expiry != NULL, .stamp_lane = stamp_lane,
+                .touch_parent = touch_parent, .put_ino = put_ino,
+                .last = last, .held = held,
+                .k_dseq = k_dseq, .ks = ks, .k_par = k_par, .kp = kp,
+                .k_ino = k_ino, .ki = ki, .k_reap = k_reap, .krl = krl,
+                .v_reap = v_reap, .pd = &pd, .id = &id,
+                .iver = iver, .rver = rver,
+                .expiry_change = &expiry_change,
+                .expiry_before = expiry_before,
+                .expiry_policy_key = expiry_policy_key,
+                .expiry_policy = expiry_policy,
+                .expiry_policy_len = expiry_policy_len,
+                .hint = &hint,
+            };
+            rc = host_unlink_txn_prepare(&up);
         }
-        if (rc == EFS_OK && last && !held &&
-            (ash == dsh || ash == ish || (touch_parent && ash == psh) ||
-             (drop.del_loc && ash == drop.psh)))
-            /* The anchor shard is already a participant; its marker PREP
-             * still has to ride the log of ITS OWN group. When ash aliases
-             * another participant the loop above skipped the dedicated
-             * branch, so issue it here against the anchor's group. */
-            rc = host_prep(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
-                           rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
-                           &hint);
         if (rc == EFS_OK && ug.on && ug.plan->npins)
             rc = host_ug_pin(h, &ug, &hint);
         if (rc == EFS_OK)
@@ -27127,6 +27448,84 @@ void server_raft_host_append_holders(efs_ino_t ino,
     }
 }
 
+/* host_link's PREPARE phase, out of line so the cohort (about 20 KB) is off
+ * the stack while DECIDE runs: every PREPARE is proposed into one
+ * host_command_cohort with a reference (it flushes itself at
+ * HOST_CMD_COHORT_MAX and sends an oversize command alone, in order), and
+ * host_wait_refs waits once. Fields point at the caller's locals. */
+struct host_link_prep {
+    struct efs_raft_host *h;
+    const struct efs_txid *t;
+    const struct efs_txn_parts *parts;
+    const struct efs_opid_req *q;
+    const struct efs_meta_row *dprow;
+    const char *new_name;
+    efs_ino_t new_parent, src_ino;
+    uint64_t now, old_ver;
+    uint32_t dsh, psh, ish, kd, ks, kp, ki, d_before_bytes, expiry_len;
+    int stamp_lane, touch_parent, old_guard;
+    const uint8_t *k_dent, *k_dseq, *k_par, *k_ino, *d_before, *v_dent, *expiry_key, *expiry_value;
+    const struct efs_txn_ino_delta *pd, *id;
+    int *hint;
+};
+
+/* One reference per PREPARE step below, each at most once per call (parts
+ * holds a shard once; dsh == psh only merges iterations): the dentry, dseq,
+ * lane stamp and op-id on the dentry shard, the parent delta and the K189
+ * old-key guard on the parent's home shard, the expiry record and the inode
+ * row on the inode shard = 8. */
+#define HOST_LINK_REFS 8
+
+__attribute__((noinline))
+static int host_link_txn_prepare(const struct host_link_prep *c)
+{
+    struct efs_raft_host *h = c->h;
+    const struct efs_txid *t = c->t;
+    const struct efs_txn_parts *parts = c->parts;
+    struct host_command_cohort cohort;
+    struct host_idx_ref refs[HOST_LINK_REFS];
+    int rc = EFS_OK, i, np = 0;
+    int absent = c->expiry_len == EFS_TXN_ABSENT;
+
+    host_command_cohort_begin(&cohort, h);
+    for (i = 0; i < parts->n && rc == EFS_OK; i++) {
+        uint32_t sh = parts->shard[i];
+        /* a ninth step fails closed before it is proposed, as a failed proposal: the caller drops every part */
+        if (sh == c->dsh) {
+            rc = np + 4 <= HOST_LINK_REFS ? EFS_OK : EFS_ERR_INVAL;
+            if (rc == EFS_OK)
+                rc = host_prep_dentry_value(h, c->dsh, t, parts, c->k_dent, c->kd, c->d_before,
+                                            c->d_before_bytes, c->v_dent, &refs[np++], c->hint);
+            if (rc == EFS_OK)
+                rc = host_prep_dseq_bump(h, c->dsh, t, parts, c->k_dseq, c->ks, &refs[np++], c->hint);
+            if (rc == EFS_OK && c->stamp_lane)
+                rc = host_prep_lane_stamp(h, c->dsh, t, parts, c->dprow, c->new_name, c->now,
+                                          &refs[np++], c->hint);
+            if (rc == EFS_OK && host_has_opid(c->q))
+                rc = host_prep_opid(h, c->dsh, t, parts, c->q, c->src_ino, 0, &refs[np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->psh && (c->touch_parent || c->old_guard))
+            rc = np + 2 <= HOST_LINK_REFS ? EFS_OK : EFS_ERR_INVAL;
+        if (rc == EFS_OK && c->touch_parent && sh == c->psh)
+            rc = host_prep_ino_delta(h, c->psh, t, parts, c->k_par, c->kp, c->pd, &refs[np++], c->hint);
+        if (rc == EFS_OK && c->old_guard && sh == c->psh)
+            rc = host_old_key_prep(h, c->new_parent, c->new_name, t, parts, c->old_ver, &refs[np++], c->hint);
+        if (rc == EFS_OK && sh == c->ish)
+            rc = np + 2 <= HOST_LINK_REFS ? EFS_OK : EFS_ERR_INVAL;
+        if (rc == EFS_OK && sh == c->ish)
+            rc = host_prep_value(h, c->ish, t, parts, c->expiry_key, EFS_EXPIRY_KEY_BYTES,
+                                 absent ? NULL : c->expiry_value, c->expiry_len,
+                                 absent ? EFS_TXN_DEL : EFS_TXN_PUT, absent ? NULL : c->expiry_value,
+                                 absent ? 0 : c->expiry_len, &refs[np++], c->hint);
+        if (rc == EFS_OK && sh == c->ish)
+            rc = host_prep_ino_delta(h, c->ish, t, parts, c->k_ino, c->ki, c->id, &refs[np++], c->hint);
+    }
+    rc = host_command_cohort_end(&cohort, rc, c->hint);
+    if (rc == EFS_OK && np)
+        rc = host_wait_refs(h, refs, np, c->hint);
+    return rc;
+}
+
 /* Hard link: dest dentry + inode nlink++ as a txn (same PREPARE/DECIDE/
  * RESOLVE as MKDIR). LOCAL dest stamps the parent row; HASHED/SPLITTING
  * stamp the dir-lane (parent row only for used_shards first-use).
@@ -27153,7 +27552,7 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     uint32_t dsh, ish, psh, coord;
     uint64_t now;
     int hint = -1;
-    int rc, i, touch_parent = 0, stamp_lane = 0;
+    int rc, touch_parent = 0, stamp_lane = 0;
     uint8_t d_lane = 0;
     uint64_t old_ver = 0;
     int old_guard = 0;
@@ -27328,36 +27727,17 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
         if (rc != EFS_OK)
             goto link_done;
         fill_txid(h, &t);
-        for (i = 0; i < parts.n && rc == EFS_OK; i++) {
-            uint32_t sh = parts.shard[i];
-            if (sh == dsh) {
-                rc = host_prep_dentry_value(h, dsh, &t, &parts, k_dent, kd,
-                                            d_before, d_before_bytes, v_dent,
-                                            NULL, &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_dseq, ks,
-                                             NULL, &hint);
-                if (rc == EFS_OK && stamp_lane)
-                    rc = host_prep_lane_stamp(h, dsh, &t, &parts, &dprow,
-                                              new_name, now, NULL, &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_opid(h, dsh, &t, &parts, q, src_ino, 0,
-                                        NULL, &hint);
-            }
-            if (rc == EFS_OK && touch_parent && sh == psh)
-                rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
-                                         NULL, &hint);
-            if (rc == EFS_OK && old_guard && sh == psh)
-                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
-            if (rc == EFS_OK && sh == ish)
-                rc=host_prep_value(h,ish,&t,&parts,expiry_key,sizeof(expiry_key),
-                     expiry_len==EFS_TXN_ABSENT?NULL:expiry_value,expiry_len,
-                     expiry_len==EFS_TXN_ABSENT?EFS_TXN_DEL:EFS_TXN_PUT,
-                     expiry_len==EFS_TXN_ABSENT?NULL:expiry_value,
-                     expiry_len==EFS_TXN_ABSENT?0:expiry_len,&hint);
-            if (rc == EFS_OK && sh == ish)
-                rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki, &id,
-                                         NULL, &hint);
+        {
+            struct host_link_prep lp = {
+                .h = h, .t = &t, .parts = &parts, .q = q, .dprow = &dprow, .new_name = new_name,
+                .new_parent = new_parent, .src_ino = src_ino, .now = now, .old_ver = old_ver,
+                .dsh = dsh, .psh = psh, .ish = ish, .kd = kd, .ks = ks, .kp = kp, .ki = ki,
+                .d_before_bytes = d_before_bytes, .expiry_len = expiry_len, .stamp_lane = stamp_lane,
+                .touch_parent = touch_parent, .old_guard = old_guard, .k_dent = k_dent, .k_dseq = k_dseq,
+                .k_par = k_par, .k_ino = k_ino, .d_before = d_before, .v_dent = v_dent,
+                .expiry_key = expiry_key, .expiry_value = expiry_value, .pd = &pd, .id = &id, .hint = &hint,
+            };
+            rc = host_link_txn_prepare(&lp);
         }
         if (rc == EFS_OK)
             rc = host_still_local(h, new_parent, dprow.layout);
@@ -27383,6 +27763,209 @@ link_done:
         out->inode.parent = new_parent;
         strncpy(out->inode.name, new_name, EFS_MAX_NAME - 1);
     }
+}
+
+/* txnbatch piece 2: the rename's PREPARE phase. Everything it reads is the caller's (pointers, no copies of keys or
+ * values); it proposes every PREPARE into a command cohort with a reference and waits with host_wait_refs, in rounds
+ * of HOST_RENAME_REFS references (a directory's ancestor and lane guards can reach 2 x EFS_TXN_NAMESPACE_MAX_PART).
+ * A refused round stops the phase; the caller drops every part. noinline: the cohort stays off the caller's frame
+ * while it decides. */
+#define HOST_RENAME_REFS 32
+struct host_rename_prep {
+    struct efs_raft_host *h;
+    const struct efs_txid *t;
+    const struct efs_txn_parts *parts;
+    const struct efs_meta_dentry_drop *drop;
+    const struct efs_opid_req *q;
+    const struct efs_meta_row *prow, *dprow;
+    const char *old_name, *new_name;
+    efs_ino_t new_parent, ino;
+    uint64_t now;
+    uint32_t ssh, dsh, ish, psh, dpsh, nsh, ash, expiry_anchor;
+    int same, is_dir, xist, xdir, xput, hashed_xdir, ug_on;
+    int touch_src, touch_dst, stamp_src, stamp_dst, two_dseq, dest_del_loc, old_guard;
+    uint64_t old_ver, ever, nver, gver2, rver;
+    const struct efs_expiry_change *expiry_move;
+    const uint8_t *expiry_before;
+    const uint8_t *k_dst; uint32_t kd; const uint8_t *dst_before; uint32_t dst_bytes;
+    const uint8_t *k_dloc; uint32_t kdl; const uint8_t *dloc_before; uint32_t dloc_bytes;
+    const uint8_t *v_dent;
+    const uint8_t *k_dseq; uint32_t kq;
+    const uint8_t *k_ddseq; uint32_t kdsq;
+    const uint8_t *k_par; uint32_t kp;
+    const uint8_t *k_dpar; uint32_t kdp;
+    const uint8_t *k_ino; uint32_t ki;
+    const uint8_t *k_pver; uint32_t kpv; const uint8_t *v_pver;
+    const uint8_t *k_nino; uint32_t kn;
+    const uint8_t *k_ndseq; uint32_t knd;
+    const uint8_t *k_reap; uint32_t krl; const uint8_t *v_reap;
+    const struct efs_txn_ino_delta *pd, *dd, *id, *nd;
+    const struct host_pver_guard *gv; int ngv;
+    const struct host_pver_guard *xdseq; int nxd;
+    int *hint;
+};
+
+struct host_rename_round {
+    struct host_command_cohort cohort;
+    struct host_idx_ref refs[HOST_RENAME_REFS];
+    int np;
+};
+
+/* Room for `need` more references: a full round is flushed and waited for first (devel waited after every PREPARE,
+ * so a wait between rounds changes no order). On an error the cohort is left closed. */
+static int host_rename_room(const struct host_rename_prep *c, struct host_rename_round *w, int need)
+{
+    int rc;
+
+    if (w->np + need <= HOST_RENAME_REFS)
+        return EFS_OK;
+    rc = host_command_cohort_end(&w->cohort, EFS_OK, c->hint);
+    if (rc == EFS_OK)
+        rc = host_wait_refs(c->h, w->refs, w->np, c->hint);
+    w->np = 0;
+    if (rc == EFS_OK)
+        host_command_cohort_begin(&w->cohort, c->h);
+    return rc;
+}
+
+__attribute__((noinline))
+static int host_rename_txn_prepare(const struct host_rename_prep *c)
+{
+    struct efs_raft_host *h = c->h;
+    const struct efs_txid *t = c->t;
+    const struct efs_txn_parts *parts = c->parts;
+    struct host_rename_round w;
+    int rc = EFS_OK, i;
+    int reap = c->xist && !c->xdir && !c->xput;
+    int reap_aliased = c->ash == c->ssh || c->ash == c->dsh || c->ash == c->ish || c->ash == c->nsh ||
+                       c->ash == c->psh || c->ash == c->dpsh;
+
+    w.np = 0;
+    host_command_cohort_begin(&w.cohort, h);
+    for (i = 0; i < parts->n && rc == EFS_OK; i++) {
+        uint32_t sh = parts->shard[i];
+        if (rc == EFS_OK && c->expiry_anchor && sh == c->ish) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, sh, t, parts, c->expiry_move->record_key, EFS_EXPIRY_KEY_BYTES,
+                                     c->expiry_before, EFS_EXPIRY_RECORD_BYTES, EFS_TXN_PUT,
+                                     c->expiry_move->value, EFS_EXPIRY_RECORD_BYTES, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->expiry_anchor && sh == c->expiry_anchor && rd64be(c->expiry_before)) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, sh, t, parts, c->expiry_move->new_index, EFS_EXPIRY_INDEX_BYTES,
+                                     c->expiry_before, EFS_EXPIRY_RECORD_BYTES, EFS_TXN_PUT,
+                                     c->expiry_move->value, EFS_EXPIRY_RECORD_BYTES, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK)
+            rc = host_rename_room(c, &w, 2);
+        if (rc == EFS_OK)
+            rc = host_dent_drop_prep(h, sh, c->drop, t, parts, w.refs, &w.np, c->hint);
+        if (rc == EFS_OK && c->dest_del_loc && sh == c->dpsh) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, c->dpsh, t, parts, c->k_dloc, c->kdl, c->dloc_before, c->dloc_bytes,
+                                     EFS_TXN_DEL, NULL, 0, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->old_guard && sh == c->dpsh) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_old_key_prep(h, c->new_parent, c->new_name, t, parts, c->old_ver,
+                                       &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->ssh) {
+            /* at most six steps on the source dentry's shard: one room check for all of them */
+            rc = host_rename_room(c, &w, 6);
+            if (rc == EFS_OK && c->dsh == c->ssh)
+                rc = host_prep_value(h, c->ssh, t, parts, c->k_dst, c->kd, c->dst_before, c->dst_bytes,
+                                     EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK)
+                rc = host_prep_dseq_bump(h, c->ssh, t, parts, c->k_dseq, c->kq, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->stamp_src)
+                rc = host_prep_lane_stamp(h, c->ssh, t, parts, c->prow, c->old_name, c->now,
+                                          &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->stamp_dst && c->dsh == c->ssh)
+                rc = host_prep_lane_stamp(h, c->ssh, t, parts, c->same ? c->prow : c->dprow, c->new_name,
+                                          c->now, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->two_dseq && c->dsh == c->ssh)
+                rc = host_prep_dseq_bump(h, c->ssh, t, parts, c->k_ddseq, c->kdsq, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->dsh == c->ssh && host_has_opid(c->q))
+                rc = host_prep_opid(h, c->dsh, t, parts, c->q, c->ino, 0, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->dsh && c->dsh != c->ssh) {
+            rc = host_rename_room(c, &w, 4);
+            if (rc == EFS_OK)
+                rc = host_prep_value(h, c->dsh, t, parts, c->k_dst, c->kd, c->dst_before, c->dst_bytes,
+                                     EFS_TXN_PUT, c->v_dent, EFS_META_DENT_BYTES, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->two_dseq)
+                rc = host_prep_dseq_bump(h, c->dsh, t, parts, c->k_ddseq, c->kdsq, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->stamp_dst)
+                rc = host_prep_lane_stamp(h, c->dsh, t, parts, c->same ? c->prow : c->dprow, c->new_name,
+                                          c->now, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && host_has_opid(c->q))
+                rc = host_prep_opid(h, c->dsh, t, parts, c->q, c->ino, 0, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->touch_src && sh == c->psh) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_ino_delta(h, c->psh, t, parts, c->k_par, c->kp, c->pd, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->touch_dst && sh == c->dpsh) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_ino_delta(h, c->dpsh, t, parts, c->k_dpar, c->kdp, c->dd, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && sh == c->ish) {
+            rc = host_rename_room(c, &w, 2);
+            if (rc == EFS_OK)
+                rc = host_prep_ino_delta(h, c->ish, t, parts, c->k_ino, c->ki, c->id, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->is_dir)
+                rc = host_prep_async(h, c->ish, EFS_TXN_EXCL, t, parts, c->k_pver, c->kpv, c->ever, EFS_TXN_PUT,
+                                     c->v_pver, 8, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && c->xist && sh == c->nsh && !c->ug_on) {
+            rc = host_rename_room(c, &w, 2);
+            if (rc == EFS_OK && c->xput)
+                rc = host_prep_ino_delta(h, c->nsh, t, parts, c->k_nino, c->kn, c->nd, &w.refs[w.np++], c->hint);
+            else if (rc == EFS_OK)
+                rc = host_prep_async(h, c->nsh, EFS_TXN_EXCL, t, parts, c->k_nino, c->kn, c->nver, EFS_TXN_DEL,
+                                     NULL, 0, &w.refs[w.np++], c->hint);
+            if (rc == EFS_OK && c->xdir && !c->hashed_xdir)
+                rc = host_prep_async(h, c->nsh, EFS_TXN_GUARD, t, parts, c->k_ndseq, c->knd, c->gver2, 0,
+                                     NULL, 0, &w.refs[w.np++], c->hint);
+        }
+        if (rc == EFS_OK && reap && sh == c->ash && !reap_aliased) {
+            rc = host_rename_room(c, &w, 1);
+            if (rc == EFS_OK)
+                rc = host_prep_async(h, c->ash, EFS_TXN_EXCL, t, parts, c->k_reap, c->krl, c->rver, EFS_TXN_PUT,
+                                     c->v_reap, EFS_META_REAP_VAL, &w.refs[w.np++], c->hint);
+        }
+    }
+    if (rc == EFS_OK && reap && reap_aliased) {
+        /* The anchor shard aliases another participant; the loop's dedicated branch skipped it, so the marker
+         * PREP goes to the anchor's own group here. */
+        rc = host_rename_room(c, &w, 1);
+        if (rc == EFS_OK)
+            rc = host_prep_async(h, c->ash, EFS_TXN_EXCL, t, parts, c->k_reap, c->krl, c->rver, EFS_TXN_PUT,
+                                 c->v_reap, EFS_META_REAP_VAL, &w.refs[w.np++], c->hint);
+    }
+    for (i = 0; i < c->ngv && rc == EFS_OK; i++) {
+        rc = host_rename_room(c, &w, 1);
+        if (rc == EFS_OK)
+            rc = host_prep_async(h, c->gv[i].shard, EFS_TXN_GUARD, t, parts, c->gv[i].key, c->gv[i].klen,
+                                 c->gv[i].ver, 0, NULL, 0, &w.refs[w.np++], c->hint);
+    }
+    for (i = 0; i < c->nxd && rc == EFS_OK; i++) {
+        rc = host_rename_room(c, &w, 1);
+        if (rc == EFS_OK)
+            rc = host_prep_async(h, c->xdseq[i].shard, EFS_TXN_GUARD, t, parts, c->xdseq[i].key,
+                                 c->xdseq[i].klen, c->xdseq[i].ver, 0, NULL, 0, &w.refs[w.np++], c->hint);
+    }
+    rc = host_command_cohort_end(&w.cohort, rc, c->hint);
+    if (rc == EFS_OK && w.np)
+        rc = host_wait_refs(h, w.refs, w.np, c->hint);
+    return rc;
 }
 
 /* RENAME: src dentry drop + dest dentry PUT + inode parent/ctime as a
@@ -27435,6 +28018,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     int xist = 0, xdir = 0, xput = 0, same = 0;
     int touch_src = 0, stamp_src = 0, touch_dst = 0, stamp_dst = 0, two_dseq = 0;
     uint8_t s_lane = 0, d_lane = 0;
+    uint8_t covered = 0; /* groups ReadIndexed in this attempt */
     /* K182: EFS_TXN_NAMESPACE_MAX_PART guards each, 48 KB, allocated only by a directory rename that fills them;
      * freed at rename_done (no return follows either allocation). */
     struct host_pver_guard *gv = NULL, *xdseq = NULL;
@@ -27498,6 +28082,8 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     }
     rc = host_read_index(h, efs_raft_shard_group(psh), &hint);
     if (rc == EFS_OK)
+        covered |= (uint8_t)(1u << efs_raft_shard_group(psh));
+    if (rc == EFS_OK)
         rc = efs_meta_apply_get_inode(h->kv, old_parent, &prow);
     if (rc == EFS_OK && !S_ISDIR(prow.mode))
         rc = EFS_ERR_INVAL;
@@ -27506,8 +28092,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         prow.layout != EFS_META_LAYOUT_SPLITTING)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && !same) {
-        if (efs_raft_shard_group(dpsh) != efs_raft_shard_group(psh))
+        if (!(covered & (1u << efs_raft_shard_group(dpsh))))
             rc = host_read_index(h, efs_raft_shard_group(dpsh), &hint);
+        if (rc == EFS_OK)
+            covered |= (uint8_t)(1u << efs_raft_shard_group(dpsh));
         if (rc == EFS_OK)
             rc = host_get_dir_row(h, new_parent, NULL, &dprow);
         if (rc == EFS_OK && !S_ISDIR(dprow.mode))
@@ -27541,12 +28129,16 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             return;
         }
     }
-    if (rc == EFS_OK && efs_raft_shard_group(ssh) != efs_raft_shard_group(psh))
+    /* K121: one quorum read per group in this attempt (all of them before the first PREPARE); nothing is carried
+     * across a proposal or a retry. */
+    if (rc == EFS_OK && !(covered & (1u << efs_raft_shard_group(ssh))))
         rc = host_read_index(h, efs_raft_shard_group(ssh), &hint);
-    if (rc == EFS_OK && efs_raft_shard_group(dsh) != efs_raft_shard_group(psh) &&
-        efs_raft_shard_group(dsh) != efs_raft_shard_group(ssh) &&
-        efs_raft_shard_group(dsh) != efs_raft_shard_group(dpsh))
+    if (rc == EFS_OK)
+        covered |= (uint8_t)(1u << efs_raft_shard_group(ssh));
+    if (rc == EFS_OK && !(covered & (1u << efs_raft_shard_group(dsh))))
         rc = host_read_index(h, efs_raft_shard_group(dsh), &hint);
+    if (rc == EFS_OK)
+        covered |= (uint8_t)(1u << efs_raft_shard_group(dsh));
     if (rc == EFS_OK) {
         /* I16: the retry of a committed rename finds old_name gone
          * (ENOENT) or new_name present. The window is on the dest dentry
@@ -27662,8 +28254,10 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
     if (rc == EFS_OK && is_dir && row.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
     ish = (rc == EFS_OK) ? efs_kv_inode_shard(row.ino) : 0;
-    if (rc == EFS_OK && efs_raft_shard_group(ish) != efs_raft_shard_group(psh))
+    if (rc == EFS_OK && !(covered & (1u << efs_raft_shard_group(ish))))
         rc = host_read_index(h, efs_raft_shard_group(ish), &hint);
+    if (rc == EFS_OK)
+        covered |= (uint8_t)(1u << efs_raft_shard_group(ish));
     /* Existing dest's inode row. Dir dest: rmdir rules (LOCAL empty by
      * nlink + readdir, HASHED empty by readdir + used-lane dseq GUARDs,
      * no open leases; parent loses a subdir). File dest: unlink rules
@@ -27681,9 +28275,7 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
      * the nlink delta, so it is read after the ReadIndex of the victim's group. */
     /* The groups this attempt already ReadIndexed (psh, dpsh unless same, ssh, dsh, ish) are not
      * read again; the victim's group joins the mask so the capture and the check do not either. */
-    uint8_t rcov = (uint8_t)((1u << efs_raft_shard_group(psh)) | (1u << efs_raft_shard_group(dpsh)) |
-                             (1u << efs_raft_shard_group(ssh)) | (1u << efs_raft_shard_group(dsh)) |
-                             (1u << efs_raft_shard_group(ish)));
+    uint8_t rcov = covered;
     if (rc == EFS_OK && xist && !(rcov & (1u << efs_raft_shard_group(nsh))))
         rc = host_read_index(h, efs_raft_shard_group(nsh), &hint);
     if (rc == EFS_OK && xist)
@@ -27770,7 +28362,11 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                                 q, v, out, need, 2);
                 return;
             }
-            rc = host_read_inode_lanes(h, nrow.ino, &hint);
+            if (rc == EFS_OK) {
+                uint8_t lcov = rcov;
+
+                rc = host_read_inode_lanes_reuse(h, nrow.ino, &hint, &lcov);
+            }
         }
         if (rc == EFS_OK) {
             memset(&cur, 0, sizeof(cur));
@@ -28050,106 +28646,27 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
         if (ug.on)
             host_fault_hold_file("EFS_FAULT_RENAME_HOLD_PINNED_FILE");
 #endif
-        for (i = 0; i < parts.n && rc == EFS_OK; i++) {
-            uint32_t sh = parts.shard[i];
-            if(rc==EFS_OK && expiry_anchor && sh==ish)
-                rc=host_prep_value(h,sh,&t,&parts,expiry_move.record_key,EFS_EXPIRY_KEY_BYTES,
-                     expiry_before,sizeof(expiry_before),EFS_TXN_PUT,
-                     expiry_move.value,EFS_EXPIRY_RECORD_BYTES,&hint);
-            if(rc==EFS_OK && expiry_anchor && sh==expiry_anchor && rd64be(expiry_before))
-                rc=host_prep_value(h,sh,&t,&parts,expiry_move.new_index,EFS_EXPIRY_INDEX_BYTES,
-                     expiry_before,sizeof(expiry_before),EFS_TXN_PUT,
-                     expiry_move.value,EFS_EXPIRY_RECORD_BYTES,&hint);
-            if(rc==EFS_OK)rc = host_dent_drop_prep(h, sh, &drop, &t, &parts, &hint);
-            if (rc == EFS_OK && dest_del_loc && sh == dpsh)
-                rc = host_prep_value(h, dpsh, &t, &parts, k_dloc, kdl,
-                                     dloc_before, dloc_bytes, EFS_TXN_DEL, NULL, 0, &hint);
-            if (rc == EFS_OK && old_guard && sh == dpsh)
-                rc = host_old_key_prep(h, new_parent, new_name, &t, &parts, old_ver, NULL, &hint);
-            if (rc == EFS_OK && sh == ssh) {
-                if (dsh == ssh)
-                    rc = host_prep_value(h, ssh, &t, &parts, k_dst, kd,
-                                         dst_before, dst_bytes, EFS_TXN_PUT,
-                                         v_dent, sizeof(v_dent), &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_dseq_bump(h, ssh, &t, &parts, k_dseq, kq,
-                                             NULL, &hint);
-                if (rc == EFS_OK && stamp_src)
-                    rc = host_prep_lane_stamp(h, ssh, &t, &parts, &prow,
-                                              old_name, now, NULL, &hint);
-                if (rc == EFS_OK && stamp_dst && dsh == ssh)
-                    rc = host_prep_lane_stamp(h, ssh, &t, &parts,
-                                              same ? &prow : &dprow, new_name,
-                                              now, NULL, &hint);
-                if (rc == EFS_OK && two_dseq && dsh == ssh)
-                    rc = host_prep_dseq_bump(h, ssh, &t, &parts, k_ddseq, kdsq,
-                                             NULL, &hint);
-                if (rc == EFS_OK && dsh == ssh)
-                    rc = host_prep_opid(h, dsh, &t, &parts, q, row.ino, 0,
-                                        NULL, &hint);
-            }
-            if (rc == EFS_OK && sh == dsh && dsh != ssh) {
-                rc = host_prep_value(h, dsh, &t, &parts, k_dst, kd,
-                                     dst_before, dst_bytes, EFS_TXN_PUT,
-                                     v_dent, sizeof(v_dent), &hint);
-                if (rc == EFS_OK && two_dseq)
-                    rc = host_prep_dseq_bump(h, dsh, &t, &parts, k_ddseq, kdsq,
-                                             NULL, &hint);
-                if (rc == EFS_OK && stamp_dst)
-                    rc = host_prep_lane_stamp(h, dsh, &t, &parts,
-                                              same ? &prow : &dprow, new_name,
-                                              now, NULL, &hint);
-                if (rc == EFS_OK)
-                    rc = host_prep_opid(h, dsh, &t, &parts, q, row.ino, 0,
-                                        NULL, &hint);
-            }
-            if (rc == EFS_OK && touch_src && sh == psh)
-                rc = host_prep_ino_delta(h, psh, &t, &parts, k_par, kp, &pd,
-                                         NULL, &hint);
-            if (rc == EFS_OK && touch_dst && sh == dpsh)
-                rc = host_prep_ino_delta(h, dpsh, &t, &parts, k_dpar, kdp, &dd,
-                                         NULL, &hint);
-            if (rc == EFS_OK && sh == ish) {
-                rc = host_prep_ino_delta(h, ish, &t, &parts, k_ino, ki, &id,
-                                         NULL, &hint);
-                if (rc == EFS_OK && is_dir)
-                    rc = host_prep(h, ish, EFS_TXN_EXCL, &t, &parts, k_pver,
-                                   kpv, ever, EFS_TXN_PUT, v_pver, 8, &hint);
-            }
-            if (rc == EFS_OK && xist && sh == nsh && !ug.on) {
-                if (xput)
-                    rc = host_prep_ino_delta(h, nsh, &t, &parts, k_nino, kn,
-                                             &nd, NULL, &hint);
-                else
-                    rc = host_prep(h, nsh, EFS_TXN_EXCL, &t, &parts, k_nino,
-                                   kn, nver, EFS_TXN_DEL, NULL, 0, &hint);
-                if (rc == EFS_OK && xdir && !hashed_xdir)
-                    rc = host_prep(h, nsh, EFS_TXN_GUARD, &t, &parts, k_ndseq,
-                                   knd, gver2, 0, NULL, 0, &hint);
-            }
-            if (rc == EFS_OK && xist && !xdir && !xput && sh == ash &&
-                ash != ssh && ash != dsh && ash != ish && ash != nsh &&
-                ash != psh && ash != dpsh)
-                rc = host_prep(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
-                               rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
-                               &hint);
+        if (rc == EFS_OK) {
+            struct host_rename_prep rp = {
+                .h = h, .t = &t, .parts = &parts, .drop = &drop, .q = q, .prow = &prow, .dprow = &dprow,
+                .old_name = old_name, .new_name = new_name, .new_parent = new_parent, .ino = row.ino, .now = now,
+                .ssh = ssh, .dsh = dsh, .ish = ish, .psh = psh, .dpsh = dpsh, .nsh = nsh, .ash = ash,
+                .expiry_anchor = expiry_anchor, .same = same, .is_dir = is_dir, .xist = xist, .xdir = xdir,
+                .xput = xput, .hashed_xdir = hashed_xdir, .ug_on = ug.on, .touch_src = touch_src,
+                .touch_dst = touch_dst, .stamp_src = stamp_src, .stamp_dst = stamp_dst, .two_dseq = two_dseq,
+                .dest_del_loc = dest_del_loc, .old_guard = old_guard, .old_ver = old_ver, .ever = ever,
+                .nver = nver, .gver2 = gver2, .rver = rver, .expiry_move = &expiry_move,
+                .expiry_before = expiry_before, .k_dst = k_dst, .kd = kd, .dst_before = dst_before,
+                .dst_bytes = dst_bytes, .k_dloc = k_dloc, .kdl = kdl, .dloc_before = dloc_before,
+                .dloc_bytes = dloc_bytes, .v_dent = v_dent, .k_dseq = k_dseq, .kq = kq, .k_ddseq = k_ddseq,
+                .kdsq = kdsq, .k_par = k_par, .kp = kp, .k_dpar = k_dpar, .kdp = kdp, .k_ino = k_ino, .ki = ki,
+                .k_pver = k_pver, .kpv = kpv, .v_pver = v_pver, .k_nino = k_nino, .kn = kn, .k_ndseq = k_ndseq,
+                .knd = knd, .k_reap = k_reap, .krl = krl, .v_reap = v_reap, .pd = &pd, .dd = &dd, .id = &id,
+                .nd = &nd, .gv = gv, .ngv = ngv, .xdseq = xdseq, .nxd = nxd, .hint = &hint,
+            };
+
+            rc = host_rename_txn_prepare(&rp);
         }
-        if (rc == EFS_OK && xist && !xdir && !xput &&
-            (ash == ssh || ash == dsh || ash == ish || ash == nsh ||
-             ash == psh || ash == dpsh))
-            /* The anchor shard aliases another participant; the loop's
-             * dedicated branch skipped it, so the marker PREP goes to the
-             * anchor's own group here. */
-            rc = host_prep(h, ash, EFS_TXN_EXCL, &t, &parts, k_reap, krl,
-                           rver, EFS_TXN_PUT, v_reap, sizeof(v_reap),
-                           &hint);
-        for (i = 0; i < ngv && rc == EFS_OK; i++)
-            rc = host_prep(h, gv[i].shard, EFS_TXN_GUARD, &t, &parts, gv[i].key,
-                           gv[i].klen, gv[i].ver, 0, NULL, 0, &hint);
-        for (i = 0; i < nxd && rc == EFS_OK; i++)
-            rc = host_prep(h, xdseq[i].shard, EFS_TXN_GUARD, &t, &parts,
-                           xdseq[i].key, xdseq[i].klen, xdseq[i].ver, 0, NULL, 0,
-                           &hint);
         if (rc == EFS_OK)
             rc = host_still_local(h, old_parent, prow.layout);
         if (rc == EFS_OK && !same)
@@ -28436,7 +28953,7 @@ static uint64_t host_size_claim(const struct efs_ino_size_rec *s, uint64_t epoch
  * and reload all row/state/claim inputs. Both groups must still be hosted. */
 static int host_try_single_append_inode(struct efs_raft_host *h,
     const struct efs_ino_size_rec *size,const struct efs_opid *session,
-    int *hint,int *handled)
+    int *hint,int *handled,uint8_t covered)
 {
     *handled=0;
 #if EFS_RESOLVE_DIAG
@@ -28454,7 +28971,12 @@ static int host_try_single_append_inode(struct efs_raft_host *h,
 #if EFS_RESOLVE_DIAG
     if(rd)rd_stamp(rd,&rd->pf0,5);
 #endif
-    int rc=host_read_index(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),hint);
+    uint8_t group=efs_raft_shard_group(efs_kv_inode_shard(ino));
+    /* A successful REPORT already proved this group in this same RPC and
+     * waited for its publication to apply. Reuse only that boundary, never
+     * cached rows: reload below and let the exact completion command check
+     * current generation/epoch/reservation and guards at apply. */
+    int rc=(covered&(1u<<group))?EFS_OK:host_read_index(h,group,hint);
 #if EFS_RESOLVE_DIAG
     if(rd)rd_stamp(rd,&rd->pf1,6);
 #endif
@@ -28493,7 +29015,7 @@ static int host_try_single_append_inode(struct efs_raft_host *h,
 }
 
 static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_size_rec *size,
-                                  const struct efs_opid *session, int *hint)
+                                  const struct efs_opid *session, int *hint,uint8_t covered)
 {
     efs_ino_t ino=size->ino;
     uint64_t watermark=0;uint32_t open=0;
@@ -28515,7 +29037,7 @@ static int host_resolve_caught_up(struct efs_raft_host *h, const struct efs_ino_
         if(rd && rd->active){rd->selector=1;rd->mask|=RD_BIT(4);}
 #endif
         int fast_hint=-1,handled=0;
-        int fast_rc=host_try_single_append_inode(h,size,session,&fast_hint,&handled);
+        int fast_rc=host_try_single_append_inode(h,size,session,&fast_hint,&handled,covered);
 #if EFS_RESOLVE_DIAG
         if(rd && rd->active){rd->frc=fast_rc;rd->fh=(uint8_t)handled;rd->mask|=RD_BIT(7)|RD_BIT(11);if(handled)rd->fx=8;}
 #endif
@@ -29257,6 +29779,42 @@ static void host_pub_batch_reset(struct host_pub_batch *b)
     b->overflow = 0;
 }
 
+/* Optional co-commit: only a single tiny chunk-zero publication with one
+ * OPEN reservation owned by this REPORT session. Failure to capture leaves
+ * the original publication/completion path unchanged. No cached
+ * authority replaces the request's existing fresh proofs. */
+static int host_report_append_pack(struct efs_raft_host *h,const uint8_t *entry,
+    uint32_t len,uint8_t group,uint8_t out[HOST_REPORT_APPEND_LEN])
+{
+    if(len!=HOST_REPORT_APPEND_PUB_LEN || entry[0]!=EFS_MD_CMD_REPORT_PUBLISH)return 0;
+    struct efs_opid owner;struct efs_meta_pub p;struct efs_meta_row row;
+    if(!efs_report_session_unpack(&owner,entry+1))return 0;
+    unpack_publication(entry+HOST_REPORT_PREFIX_LEN,&p,0,0,group);
+#if EFS_FAULTS
+    /* Preserve the existing deliberately-held completion in fault tests. */
+    if(host_fault_append_hold(p.ino,0))return 0;
+#endif
+    if(p.chunk_index || p.lane_local || p.new_size>4096 ||
+       efs_kv_lane_shard(p.ino,0)!=efs_kv_inode_shard(p.ino))return 0;
+    if(efs_meta_apply_get_inode(h->kv,p.ino,&row)!=EFS_OK ||
+       row.generation!=p.inode_gen || row.content_epoch!=p.content_epoch)return 0;
+    uint64_t offset=0,length=0;uint32_t count=1;
+    /* append_open's count is a page capacity, not a total. Do not turn a
+     * multi-reservation publication into this optional single-open path. */
+    uint32_t total=0;
+    if(efs_meta_apply_append_state(h->kv,p.ino,NULL,NULL,&total)!=EFS_OK || total!=1)return 0;
+    if(efs_meta_apply_append_open(h->kv,p.ino,&offset,&length,&count)!=EFS_OK || count!=1)return 0;
+    uint8_t key[EFS_KV_KEY_MAX],value[48];uint32_t kl=0,vl=sizeof(value);
+    if(efs_kv_key_append_rsv(efs_kv_inode_shard(p.ino),p.ino,row.generation,offset,key,&kl)!=EFS_OK ||
+       efs_kv_get(h->kv,key,kl,value,&vl)!=EFS_OK || vl!=sizeof(value) || rd64be(value+8)!=length)return 0;
+    out[0]=EFS_MD_CMD_REPORT_APPEND;memcpy(out+1,entry,len);
+    uint8_t *c=out+1+len;memset(c,0,EFS_MD_APPEND_COMPLETE_ATOMIC_LEN);
+    c[0]=EFS_MD_CMD_APPEND_COMPLETE_ATOMIC;wr64be(c+1,p.ino);wr64be(c+9,row.generation);wr64be(c+17,offset);
+    memcpy(c+25,owner.client_uuid,16);wr32be(c+41,owner.session_epoch);
+    wr64be(c+45,row.content_epoch);memcpy(c+53,value,48);
+    return host_report_append_decode(out,HOST_REPORT_APPEND_LEN,group,&p,&owner)==EFS_OK;
+}
+
 static int host_pub_batch_propose(struct efs_raft_host *h, struct host_pub_batch *b,
                                   int *hint)
 {
@@ -29282,7 +29840,10 @@ static int host_pub_batch_propose(struct efs_raft_host *h, struct host_pub_batch
             entry[0] = EFS_MD_CMD_REPORT_PUBLISH;
             efs_report_session_pack(entry + 1, b->session);
         }
-        rc = host_propose(h, b->group, entry, n + prefix, &idx, &term, hint);
+        uint8_t combined[HOST_REPORT_APPEND_LEN];
+        int joined=host_report_append_pack(h,entry,n+prefix,b->group,combined);
+        rc = host_propose(h, b->group, joined?combined:entry,
+                         joined?HOST_REPORT_APPEND_LEN:n+prefix, &idx, &term, hint);
         if (rc != EFS_OK) {
             b->len = 0;
             return rc;
@@ -30465,7 +31026,7 @@ static int host_report_file_held(struct efs_raft_host *h, const struct efs_chunk
  * the pass ran and the client's identical resend runs it again. */
 static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_rec *recs, uint32_t count,
                                const struct efs_ino_size_rec *irecs, uint32_t ino_count,
-                               const struct efs_opid *session, int verdict, int *hint)
+                               const struct efs_opid *session, int verdict, int *hint,uint8_t covered)
 {
     for (uint32_t k = 0; irecs && k < ino_count; k++) {
         efs_ino_t ino = irecs[k].ino;
@@ -30494,7 +31055,7 @@ static int host_report_resolve(struct efs_raft_host *h, const struct efs_chunk_r
             }
         }
         if (rc == EFS_OK)
-            rc = host_resolve_caught_up(h, &irecs[k], session, hint);
+            rc = host_resolve_caught_up(h, &irecs[k], session, hint,verdict==EFS_OK?covered:0);
         if (rc != EFS_OK) {
             efs_telemetry_log(0,
                     "raft-host: report resolve ino=%llu rc=%d why=%s (retry)\n",
@@ -31061,8 +31622,11 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
     /* One ReadIndex per touched group for the whole batch (§8 amortize).
      * A per-rec ReadIndex is a quorum round each and times out a 2g
      * end_fsync (16k chunks) as EFS_ERR_NET. */
-    for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++)
+    uint8_t report_covered=0;
+    for (i = 0; i < (uint32_t)nn && rc == EFS_OK; i++) {
         rc = host_read_index(h, need[i], &hint);
+        if(rc==EFS_OK)report_covered|=(uint8_t)(1u<<need[i]);
+    }
     /* Register first-touch participants before lane activation or publication.
      * Existing floors are checked under the group ReadIndex above; no quorum
      * round per chunk. Missing local state is never authority to resurrect. */
@@ -31510,7 +32074,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             rd_report_stamp(rp,2);
 #endif
         if (!no_resolve && (rc == EFS_OK || rc == EFS_ERR_STALE))
-            rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);
+            rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint,report_covered);
         /* Same bounded slow-call policy as report-split. Unlike that line,
          * these disjoint phases include ReadIndex/admission and append
          * completion; finish alone must not be mistaken for all REPORT work. */

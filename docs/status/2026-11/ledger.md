@@ -4,6 +4,24 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 276 merge](ledger/20261204-018-wave-276.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 275 merge](ledger/20261204-017-wave-275.md): **merged into devel Dec 4 (gate `8a66cd1d9`)**
+- [Wave 274 merge](ledger/20261204-016-wave-274.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 273 merge](ledger/20261204-015-wave-273.md): **merged into devel Dec 4 (tests and documents, no source change; checked on node9900 instead of a full gate)**
+- [Wave 272 merge](ledger/20261204-014-wave-272.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 271 merge](ledger/20261204-013-wave-271.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 270 merge](ledger/20261204-012-wave-270.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 269 merge](ledger/20261204-011-wave-269.md): **merged into devel Dec 4 (gate `9d3c1ae7e`)**
+- [Wave 268 merge](ledger/20261204-010-wave-268.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 267 merge](ledger/20261204-009-wave-267.md): **merged into devel Dec 4 (gate `5e57e5ffb`)**
+- [Wave 266 merge](ledger/20261204-008-wave-266.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 265 merge](ledger/20261204-007-wave-265.md): **merged into devel Dec 4 (gate `ea4dbd9ba`)**
+- [Wave 264 merge](ledger/20261204-006-wave-264.md): **merged into devel Dec 4 (gate `d93be5e17`)**
+- [Wave 263 merge](ledger/20261204-005-wave-263.md): **merged into devel Dec 4 (tree `c83bf433d`)**
+- [Wave 262 merge](ledger/20261204-004-wave-262.md): **merged into devel Dec 4 (gate `2f7efbcd8`)**
+- [Wave 261 merge](ledger/20261204-003-wave-261.md): **merged into devel Dec 4 (gate `7cfa0133d`)**
+- [Wave 260 merge (documents)](ledger/20261204-002-wave-260.md): **merged into devel Dec 4, documents and evidence scripts only, no gate**
+- [Wave 259 merge](ledger/20261204-001-wave-259.md): **merged into devel Dec 4 (gate `53afcab4b`)**
 - [Wave 258 merge (documents)](ledger/20261203-004-wave-258.md): **merged into devel Dec 3, documents only, no gate**
 - [Wave 257 merge (documents)](ledger/20261203-003-wave-257.md): **merged into devel Dec 3, documents only, no gate**
 - [Wave 256 merge (documents)](ledger/20261203-002-wave-256.md): **merged into devel Dec 3, documents only, no gate**

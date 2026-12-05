@@ -73,6 +73,8 @@ void efs_client_put_full_asked(void){}
 static uint64_t stats_now_ms(void){return now;}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &stripe;}
+#define append_lock_try(i,op,w) ({struct efs_qlock *q_=append_mu(i);if(w)efs_buf_pressure_watch(q_,1);int r_=efs_qlock_trylock(q_,i,op);if(!r_&&(w))efs_buf_pressure_watch(q_,0);r_;}) /* clientflush piece 3 */
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 static int fuse_pressure_kick(void){return 1;}
 void efs_rdcache_trim(void){}
 void efs_dcache_trim_metadata(void){}

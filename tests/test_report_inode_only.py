@@ -27,7 +27,7 @@ def check(fn):
     allowed = ('host_fwd_report(h, recs, count, irecs, ino_count', 'efs_telemetry_log(0, "raft-host: report count=%u ino_count=%u',
                'count, ino_count);', 'for (j = 0; j < ino_count && irecs; j++) {', 'if (irecs[j].ino == recs[i].ino) {',
                'size = &irecs[j];', 'for (i = 0; irecs && i < ino_count; i++)', 'if (!irecs[i].owed_end && irecs[i].owed_epoch)',
-               'rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint);',
+               'rc = host_report_resolve(h, recs, count, irecs, ino_count, session, rc, &hint,report_covered);',
                # merge e0516c81d (Dec 2): inside #if EFS_RESOLVE_DIAG only; reads irecs[0].ino to choose the inode a diagnostic build times, proposes nothing
                'rd_report_begin(rp,h,count==1 && ino_count==1 && irecs &&', 'recs[0].ino==irecs[0].ino ? recs[0].ino : 0,session);')
     for u in uses:
@@ -48,10 +48,10 @@ def check(fn):
 fn = body(src)
 bad = check(fn)
 assert not bad, bad
-a = src.index('static int host_report_resolve(')
+a = src.index('static int host_report_resolve(',0)
 pass_ = src[a:src.index('\n}\n', a)]
 skip = pass_.index('while (i < count && recs[i].ino != ino)')
-assert skip < pass_.index('if (i == count)\n            continue;') < pass_.index('host_resolve_caught_up('), \
+assert skip < pass_.index('if (i == count)\n            continue;') < pass_.index('host_resolve_caught_up(',0), \
     'the resolve pass must skip a size record without a chunk record before it resolves'
 assert not re.search(r'\b(mtime|atime|flags)\b', pass_), 'the resolve pass reads a size record field it must not'
 mut = fn.replace('size = &irecs[j];', 'size = &irecs[j]; (void)irecs[j].mtime;', 1)

@@ -77,8 +77,8 @@ struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t i,uint32_t c){(void)s;r
 void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
 void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 void dcache_note_dirty_bytes(int64_t n){(void)n;}
-int put_win_open(efs_ino_t i){assert(i==7);windows++;return 0;}
-void put_win_close(efs_ino_t i){assert(i==7&&windows>0);windows--;}
+int put_win_open(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows++;return 0;}
+void put_win_close(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7&&windows>0);windows--;}
 static __attribute__((unused)) void report_idle_ask(efs_ino_t i){(void)i;}
 int put_win_busy(efs_ino_t i){(void)i;return windows!=0;}
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t i){(void)i;}
@@ -144,7 +144,7 @@ int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
 void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n;}
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}
-''' + fn(v, 'steal_and_put') + '\n' + fn(v, 'chunk_put_worker') + '\n' + fn(w, 'dcache_chain_has') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
+''' + fn(v, 'steal_and_put') + '\n' + fn(v, 'chunk_put_worker') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
  free(g_dcache.e[0].data);memset(&g_dcache,0,sizeof(g_dcache));
  g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1,.wend=CS};

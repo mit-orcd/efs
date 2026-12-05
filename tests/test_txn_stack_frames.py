@@ -47,11 +47,15 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_resize_resolve_at': (24304, 25600),
         'server_raft_host_mkdir': (23664, 25600),
         'host_txn_recover_pass': (23552, 24576),
-        'host_unlink_txn': (22928, 24576),
+        'host_unlink_txn': (6872, 8192),  # wave 261: its PREPARE phase and the cohort moved to host_unlink_txn_prepare
+        'host_unlink_txn_prepare': (21152, 22528),  # gcc 11 on node9900 (wave 261): owns the PREPARE cohort (20.6 KB) and the references
+        'host_rename_txn_prepare': (21648, 23552),
+        'host_link_txn_prepare': (21104, 22528),  # gcc 11 on node9900 (wave 264): owns the PREPARE cohort and eight references
         'host_append_close_batched': (22464, 23552),
         'host_append_prune_batched': (22416, 23552),
         'host_resolve_caught_up': (21808, 23552),
-        'host_hashed_create_txn': (21760, 23552),
+        'host_hashed_create_txn': (4944, 6144),  # wave 265: its PREPARE phase and the cohort moved to host_create_txn_prepare
+        'host_create_txn_prepare': (21664, 23552),  # gcc 11 on node9900 (wave 265): owns the PREPARE cohort and 32 references
         'host_expiry_update_txn': (21360, 22528),
         'host_gc_expiry_pass': (21008, 22528),
         'host_gc_close_retire_batch': (20960, 22528),
@@ -74,6 +78,7 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'host_prep': (9264, 11264),
         'host_prep_raw': (9248, 11264),
         'host_prep_async.constprop': (9216, 10240),
+        'host_prep_async': (9232, 10240),  # gcc 11 on node9900 (wave 261): no longer cloned once host_unlink_txn_prepare passes a reference
         'host_snap_export_pass': (8496, 10240),
         'host_snap_import_pass': (8368, 10240),
     },

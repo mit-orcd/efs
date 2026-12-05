@@ -40,9 +40,9 @@ static void *hold(void *arg) {
     for (unsigned n = 1;; n++) {
         UNTIL(LOAD(h->seq) >= n);
         int cmd = h->cmd;
-        if (cmd == OPEN) assert(put_win_open(h->ino) == EFS_OK);
+        if (cmd == OPEN) assert(put_win_open(h->ino, 0) == EFS_OK);
         if (cmd == EVENT) efs_wait_event();
-        if (cmd == CLOSE) put_win_close(h->ino);
+        if (cmd == CLOSE) put_win_close(h->ino, 0);
         if (cmd == QUIT && h->scoped) efs_wait_scope_leave(&scope);
         STORE(h->ack, n);
         if (cmd == QUIT) return NULL;
@@ -65,7 +65,7 @@ static void *wait_for(void *arg) {
     struct efs_wait_scope scope;
     deadline = w->deadline;
     if (w->scoped) efs_wait_scope_enter(&scope, 0);
-    w->rc = w->reader ? efs_dcache_put_win_wait(w->ino) : put_win_wait(w->ino, w->max_ms);
+    w->rc = w->reader ? efs_dcache_put_win_wait(w->ino, 0, 0, 0) : put_win_wait(w->ino, w->max_ms);
     if (w->scoped) efs_wait_scope_leave(&scope);
     STORE(w->done, 1);
     return NULL;
@@ -159,7 +159,7 @@ static void a_window_without_a_scope_renews_by_closing(void) {
 static void only_its_opener_closes_a_window(void) {
     struct holder h = { .ino = 7, .scoped = 1 }, stray = { .ino = 8, .scoped = 1 };
     start(&h); start(&stray);
-    put_win_close(7);                       /* no scope: not the opener */
+    put_win_close(7, 0);                       /* no scope: not the opener */
     stray.ino = 7; tell(&stray, CLOSE);     /* another operation: nor this */
     struct waiter w = { .ino = 7, .scoped = 1 };
     block(&w); tell(&h, CLOSE); end(&w, 1);

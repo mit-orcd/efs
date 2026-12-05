@@ -79,6 +79,10 @@ print("k121 malformed guard: truncate, unlink and DECIDE guards all refuse with 
 # in test_k126_rename_guard.py (test-long).
 a = s.index('void server_raft_host_rename_at(')
 rb = s[a:s.index('\n}\n', a)]
+# txnbatch: the PREPAREs are proposed by host_rename_txn_prepare, called after the pin: read its body in place of the call
+hp = s.index('static int host_rename_txn_prepare(')
+assert rb.count('rc = host_rename_txn_prepare(&rp);') == 1
+rb = rb.replace('rc = host_rename_txn_prepare(&rp);', re.sub(r'\bc->', '', s[hp:s.index('\n}\n', hp)]))
 assert rb.count('host_ug_capture_own(') == 1 and 'host_ug_capture(' not in rb
 assert rb.count('host_ug_pack(') == 1
 assert rb.index('host_ug_capture_own(') < rb.index('host_victim_check(')
@@ -88,8 +92,8 @@ for key in ('k_dst, kd', 'k_dloc, kdl'):
     assert rb.count('efs_txn_read(h->kv, ' + key) == 1
     assert rb.index('efs_txn_read(h->kv, ' + key) < lookup < hold
 assert 'dloc_ver' not in rb and '&dver' not in rb
-assert rb.count('dst_before, dst_bytes, EFS_TXN_PUT') == 2
-assert rb.count('dloc_before, dloc_bytes, EFS_TXN_DEL') == 1
+assert len(re.findall(r'dst_before, dst_bytes,\s*EFS_TXN_PUT', rb)) == 2
+assert len(re.findall(r'dloc_before, dloc_bytes,\s*EFS_TXN_DEL', rb)) == 1
 assert rb.index('dest_del_loc = 1;') < lookup
 assert rb.index('host_ug_capture_own(') < hold < rb.index('host_ug_txid(')
 assert rb.index('t = ug.txid;') < rb.index('host_dent_drop_prep(')

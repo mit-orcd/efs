@@ -159,6 +159,8 @@ put_window_callers_drain|tests/test_put_window_callers.py drain
 put_window_callers_nomem|tests/test_put_window_callers.py nomem
 put_window_callers_fetch|tests/test_put_window_callers.py fetch
 put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
+# K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
+slot_flush_node_move|tests/test_slot_flush_node_move.py
 # Harnesses that build their own TSan binary (W138 rules: run or fail).
 apply_ring|tests/test_apply_ring.py
 session_latch|tests/test_session_latch_tsan.py
@@ -177,11 +179,13 @@ k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
 k171_reclaim_count|tests/test_k171_reclaim_count.py
+append_lock_per_inode|tests/test_append_lock_per_inode.py
 k171_append_handoff|tests/test_k171_append_handoff.py
 k171_append_identity|tests/test_k171_append_identity.py
 k191_owed_abandon|tests/test_k191_owed_abandon.py
 k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
+put_sync_commit_roots|tests/test_put_sync_commit_roots.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
@@ -279,6 +283,7 @@ checkpoint_worker|tests/test_checkpoint_worker.py
 cursor_checkpoint|tests/test_cursor_checkpoint.py
 host_inbox|tests/test_host_inbox.py
 inode_lock_stripes|tests/test_inode_lock_stripes.py
+append_lock_per_inode|tests/test_append_lock_per_inode.py
 k206_namespace_size|tests/test_k206_namespace_size.py
 k224_table_race|tests/test_k224_table_race.py
 k211_turn|tests/test_k211_turn.py
@@ -336,6 +341,7 @@ k171_append_identity|tests/test_k171_append_identity.py
 k191_owed_abandon|tests/test_k191_owed_abandon.py
 k191_one_file|tests/test_k191_one_file.py
 k171_commit_wait|tests/test_k171_commit_wait.py
+put_sync_commit_roots|tests/test_put_sync_commit_roots.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 u1_refusal_error|tests/test_u1_refusal_error.py
@@ -356,6 +362,8 @@ put_window_callers_drain|tests/test_put_window_callers.py drain
 put_window_callers_nomem|tests/test_put_window_callers.py nomem
 put_window_callers_fetch|tests/test_put_window_callers.py fetch
 put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
+# K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
+slot_flush_node_move|tests/test_slot_flush_node_move.py
 frag_record|tests/test_frag_record
 small_segment|tests/test_small_segment
 packed_segment|tests/test_packed_segment

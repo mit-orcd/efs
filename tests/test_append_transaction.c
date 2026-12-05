@@ -853,7 +853,7 @@ static void caught_up(unsigned count,int cold)
   closedir(d);assert(!rmdir(directory));
  }else efs_kv_mem_free(kv);
 }
-static void bounded_completed_bursts(int cold)
+static void bounded_completed_bursts(int cold,int atomic)
 {
  char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-append-bursts-XXXXXX");
  struct efs_kv *kv;
@@ -874,9 +874,33 @@ static void bounded_completed_bursts(int cold)
  }
  q=identity(9,8);assert(efs_meta_capture_append(kv,ino,8,&q,decision,kv,plan)==EFS_ERR_BUSY);
  unsigned removed=0;tx.bytes[0]=30;tx.bytes[1]=0;
- assert(!efs_meta_prune_append(kv,ino,&tx,&ops,kv,&removed) && removed==8);
+ if(atomic) {
+  struct efs_meta_row row;assert(!efs_meta_apply_get_inode(kv,ino,&row));
+  assert(efs_meta_apply_append_prune_atomic(kv,ino,gen+1,row.content_epoch)==EFS_ERR_STALE);
+  assert(efs_meta_apply_append_prune_atomic(kv,ino,gen,row.content_epoch+1)==EFS_ERR_STALE);
+  uint8_t key[EFS_KV_KEY_MAX];uint32_t kl;uint64_t version;
+  assert(!efs_kv_key_append_rsv(efs_kv_inode_shard(ino),ino,gen,200,key,&kl));
+  assert(!efs_txn_ver_get(kv,key,kl,&version));
+  struct efs_txn_parts parts={.n=1,.shard={efs_kv_inode_shard(ino)}};
+  assert(!efs_txn_prepare_guard(kv,&tx,&parts,key,kl,version));
+  assert(efs_meta_apply_append_prune_atomic(kv,ino,gen,row.content_epoch)==EFS_ERR_BUSY);
+  assert(!efs_txn_resolve(kv,&tx,parts.shard[0],EFS_TXN_ABORT));
+  if(!cold){assert(!efs_kv_mem_fail_next_batch(kv));assert(efs_meta_apply_append_prune_atomic(kv,ino,gen,row.content_epoch)==EFS_ERR_IO);}
+  assert(efs_meta_append_prune_due(kv,ino)==1);
+  assert(!efs_meta_apply_append_prune_atomic(kv,ino,gen,row.content_epoch));
+  if(cold){efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);}
+  assert(!efs_meta_append_prune_pending(kv,ino));
+  assert(!efs_meta_apply_append_prune_atomic(kv,ino,gen,row.content_epoch));
+  uint64_t after;assert(!efs_txn_ver_get(kv,key,kl,&after) && after==version+1);
+  /* Reservation receipt remains canonical after cleanup. */
+  struct efs_opid_req old=identity(8,7);assert(!efs_meta_append_result(kv,ino,8,&old,&off)&&off==256);
+ } else { assert(!efs_meta_prune_append(kv,ino,&tx,&ops,kv,&removed) && removed==8); }
  assert(!efs_meta_capture_append(kv,ino,8,&q,decision,kv,plan) && plan->offset==264);
  tx.bytes[0]=31;assert(!efs_meta_execute_append(plan,&tx,&ops,kv));
+ if(atomic) {struct efs_meta_row row;uint32_t open;assert(!efs_meta_apply_get_inode(kv,ino,&row));
+  assert(!efs_meta_apply_append_prune_atomic(kv,ino,gen,row.content_epoch));
+  assert(!efs_meta_apply_append_state(kv,ino,NULL,NULL,&open)&&open==1);}
+
  tx.bytes[1]=1;assert(!efs_meta_finish_append(kv,ino,264,EFS_META_APPEND_COMPLETED,&tx,&ops,kv));
  assert(!efs_meta_append_prune_due(kv,ino));
  assert(!trunc_to(kv,ino,0));
@@ -1023,6 +1047,12 @@ static void atomic_completion(int cold)
  /* Out-of-order completion cannot advance over an unresolved reservation. */
  assert(!completion_apply(kv,ino,gen,208,&q.id));
  assert(!efs_meta_apply_append_state(kv,ino,NULL,&frontier,&open) && open==1 && frontier==200);
+ /* A completed range still participates in an unresolved frontier. Atomic
+  * cleanup must retain it while any reservation is OPEN. */
+ assert(!efs_meta_apply_append_prune_atomic(kv,ino,gen,binding_epoch));
+ assert(!completion_apply(kv,ino,gen,208,&q.id));
+ assert(!efs_meta_apply_append_state(kv,ino,NULL,&frontier,&open) && open==1 && frontier==200);
+
  assert(!efs_txn_ver_get(kv,ik,ikl,&version));
  if(cold){efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);}
  assert(!completion_apply(kv,ino,gen,208,&q.id));
@@ -1527,4 +1557,4 @@ static void late_catchup(void)
  puts("append catch-up: a late or second copy leaves rows, frontier, nopen, watermark and size as they were PASS");
 }
 int main(int argc,char **argv)
-{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}late_catchup();k114_append_identity();k137_foreign_open_fence();k137_probe_and_copies();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0);bounded_completed_bursts(1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();k205_lane_counter();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}
+{if(argc==2&&!strcmp(argv[1],"k114")){k114_append_identity();puts("append transaction: K114 identity sent twice, three orders PASS");return 0;}late_catchup();k114_append_identity();k137_foreign_open_fence();k137_probe_and_copies();atomic_owner_guard();atomic_completion(0);atomic_completion(1);bounded_completed_bursts(0,0);bounded_completed_bursts(1,0);bounded_completed_bursts(0,1);bounded_completed_bursts(1,1);atomic_reservation(0);atomic_reservation(1);caught_up(20000,0);caught_up(20000,1);caught_up(EFS_META_APPEND_CATCHUP_MAX,1);completion_batch_gaps();for(int cold=0;cold<2;cold++)for(int owned=0;owned<2;owned++)for(int reverse=0;reverse<2;reverse++)completion_batch(cold,owned,reverse,0);for(int cold=0;cold<2;cold++)completion_batch(cold,1,1,1);for(unsigned v=0;v<3;v++){receipt_capture_race(v,0);receipt_capture_race(v,1);}session_owned_completion(0);session_owned_completion(1);retired_append_receipts(0);retired_append_receipts(1);session_owned_append(0);session_owned_append(1);fenced_completion();lagging_lanes();k205_lane_counter();unit();bounds_and_pending();completion();close_completion();recovery(0);recovery(1);puts("append transaction: fixed EOF, exact lane/inode guards, conflict abort, lost COMMIT and partial resolution recovery PASS");return 0;}

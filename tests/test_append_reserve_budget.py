@@ -112,6 +112,11 @@ static int append_abandon_identity(efs_ino_t ino,uint64_t len,const struct efs_o
  return abandon_ok;
 }
 static struct efs_qlock *append_mu(efs_ino_t ino) {(void)ino;return &stripe;}
+/* clientflush piece 3: the per-inode lock's entry points as this harness's stripe calls */
+#define append_take(i,op,t,w) efs_qlock_lock(append_mu(i),i,op) /* only the sliced append_lock calls it */
+#define append_lock_flush(i) efs_qlock_lock(append_mu(i),i,"flush")
+#define append_lock_try(i,op,w) ((void)(w),efs_qlock_trylock(append_mu(i),i,op))
+#define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 /* K191: the file table (test_k191_owed_abandon.py), scripted. owed_now: waits left
  * while another write holds the file or an abandon of it is owed; owed_wait_rc ends
  * the wait. file_held: this writer's hold, or what it left owed. */

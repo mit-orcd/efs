@@ -275,6 +275,7 @@ test-report-pressure:
 	python3 tests/test_k191_owed_abandon.py
 	python3 tests/test_k191_one_file.py
 	python3 tests/test_k171_commit_wait.py
+	python3 tests/test_put_sync_commit_roots.py
 	python3 tests/test_k171_progress.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
@@ -356,6 +357,7 @@ test-report-pressure:
 	python3 tests/test_wb_drain_budget.py
 	python3 tests/test_append_flush_budget.py
 	python3 tests/test_append_lock_attribution.py
+	python3 tests/test_append_lock_per_inode.py
 	python3 tests/test_append_burst_clock.py
 	python3 tests/test_append_oracle.py
 	python3 tests/test_append_failover_accounting.py
@@ -391,6 +393,7 @@ test-report-pressure:
 	python3 tests/test_put_window_callers.py fetch_retired
 	python3 tests/test_put_window_callers.py mixed
 	python3 tests/test_put_window_callers.py retry
+	python3 tests/test_slot_flush_node_move.py
 	python3 tests/test_write_budget.py
 	python3 tests/test_append_session_admission.py
 	python3 tests/test_append_session_host.py
@@ -867,6 +870,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_faults_env_ignored.py
 	python3 tests/test_live_ticket_retry.py
 	python3 tests/test_put_submission_proof.py
+	python3 tests/test_ticket_status_pair.py
+	python3 tests/test_ticket_operation_route.py
+	python3 tests/test_report_append_join.py
 	python3 tests/test_put_identity.py
 	python3 tests/test_create_request.py
 	python3 tests/test_retained_create_authority.py
@@ -957,6 +963,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_rdcache_steal.py
 	python3 tests/test_read_failure_admission.py
 	python3 tests/test_read_refs_window.py
+	python3 tests/test_put_window_chunk.py
 	python3 tests/test_k185_read.py
 	python3 tests/test_query_capacity_mount.py
 	python3 tests/test_rollup_allocation_failure.py
@@ -998,6 +1005,10 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k165_rename_stale_pause.py
 	python3 tests/test_k165_pin_source.py
 	python3 tests/test_k165_drop_faults.py
+	python3 tests/test_txn_prepare_batch.py
+	python3 tests/test_txn_prepare_batch_rename.py
+	python3 tests/test_txn_prepare_batch_link.py
+	python3 tests/test_txn_prepare_batch_create.py
 	python3 tests/test_k167_victim_lease_recheck.py
 	python3 tests/test_k167_truncate_estale.py
 	python3 tests/test_k167_setattr_estale.py

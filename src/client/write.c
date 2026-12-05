@@ -8994,7 +8994,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     }
     /* Window open before the entry turns clean: until flush_pipe_drain /
      * flush_pipe_add after the PUT, the chunk may be in no dirty set. */
-    int window_rc = put_win_open(ino);
+    int window_rc = put_win_open(ino, ci);
     if (window_rc != EFS_OK) {
         efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
         pthread_mutex_unlock(mu);
@@ -9025,7 +9025,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             }
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
-            put_win_close(ino);
+            put_win_close(ino, ci);
             report_idle_ask(ino);
             return alloc_rc;
         }
@@ -9046,7 +9046,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             }
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
-            put_win_close(ino);
+            put_win_close(ino, ci);
             report_idle_ask(ino);
             return fetch_rc;
         }
@@ -9100,7 +9100,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
         efs_buf_free(copy, len);
         *copy_out = NULL;
         dcache_snapshot_done(ino, ci);
-        put_win_close(ino);
+        put_win_close(ino, ci);
         report_idle_ask(ino);
         return held;
     }
@@ -9208,7 +9208,7 @@ static int dcache_flush_complete(struct chunk_put_job *job, uint8_t **copy,
     efs_buf_free(*copy, len);
     *copy = NULL;
     dcache_snapshot_done(job->ino, job->ci);
-    put_win_close(job->ino);
+    put_win_close(job->ino, job->ci);
     report_idle_ask(job->ino);
     return rc;
 }
@@ -9263,7 +9263,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
             dcache_flush_keep(ino, ci, copy, len, 0, seq);
             efs_buf_free(copy, len);
             dcache_snapshot_done(ino, ci);
-            put_win_close(ino);
+            put_win_close(ino, ci);
             report_idle_ask(ino);
             p->rc = drc;
             return drc;
@@ -9324,20 +9324,6 @@ uint64_t efs_dcache_pending_records(const char *discard_cause)
     return n;
 }
 
-/* 1 if e is still a node of slot s's chain. A drop under dcache_mu frees
- * chain nodes; a flush that released the lock for a GET or PUT must not
- * touch its saved pointer until this says so. The head is an array
- * element and is never freed. */
-static int dcache_chain_has(uint32_t s, const struct dcache_ent *e)
-{
-    const struct dcache_ent *p;
-
-    for (p = &g_dcache.e[s]; p; p = p->next)
-        if (p == e)
-            return 1;
-    return 0;
-}
-
 static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int have_only)
 {
     pthread_mutex_t *io = dcache_io_mu(s);
@@ -9394,7 +9380,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(io);
             return EFS_ERR_NOMEM;
         }
-        if (put_win_open(ino) != EFS_OK) {
+        if (put_win_open(ino, ci) != EFS_OK) {
             efs_buf_free(copy, len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
@@ -9426,7 +9412,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
-                put_win_close(ino);
+                put_win_close(ino, ci);
                 report_idle_ask(ino);
                 return EFS_ERR_NOMEM;
             }
@@ -9440,7 +9426,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(mu);
                 if (retired) { /* K102: nothing left to re-dirty; walk on from the head */
                     (void)dcache_snapshot_done_locked(dcache_find_meta(s, ino, ci)); /* the entry went with the inode */
-                    put_win_close(ino);
+                    put_win_close(ino, ci);
                     e = &g_dcache.e[s];
                     continue;
                 }
@@ -9452,7 +9438,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
                 dcache_snapshot_done(ino, ci);
-                put_win_close(ino);
+                put_win_close(ino, ci);
                 report_idle_ask(ino);
                 return rrc;
             }
@@ -9485,10 +9471,16 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
          * hold the locks again. A failed PUT re-dirties under these
          * locks before any snapshot can run. */
         struct dcache_ent *held = dcache_find_meta(s, ino, ci);
+        /* K250: this flush's entry is the one of (ino, ci) that still holds its snapshot reference. A drop of the
+         * slot's head moves the node behind it into the head and frees it (dcache_drop_locked), so e may be freed
+         * memory now, and a node allocated since may sit at its address, also for (ino, ci). Only a removed
+         * inode's drop (skip_dirty < 0) frees an entry whose snapshot is outstanding; then held is NULL or a later
+         * entry with no snapshot of its own. */
+        int ours = held && held->snapshots;
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
-        put_win_close(ino);
+        put_win_close(ino, ci);
         /* As report_idle_ask, but under the cache locks: leaf mutexes only, so
          * not meta_flush_enqueue, which takes dirty_mu without a pool. */
         if (g_client.meta_flush_started && !put_win_busy(ino))
@@ -9508,33 +9500,22 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             e = &g_dcache.e[s];
             continue;
         }
-        if (!dcache_chain_has(s, e)) {
-            /* The node was dropped while the PUT ran. Whatever holds
-             * (ino,ci) now, if anything, gets the result; the walk
-             * restarts from the head, where every flushed entry is
-             * already clean. */
-            struct dcache_ent *cur = dcache_find_meta(s, ino, ci);
-
+        if (!ours) {
+            /* K250: dropped (a removed inode, the only drop that frees an entry in upload): no byte comes back. A
+             * later entry of (ino, ci), even at e's old address, is not this flush's and keeps what it holds; e is
+             * not read, it may be freed. The walk restarts from the head, where every flushed entry is clean. */
             if (prc != EFS_OK && rc == EFS_OK)
                 rc = prc;
-            if (prc != EFS_OK && cur && !cur->data) {
-                cur->data = copy;
-                cur->len = len;
-                dcache_set_dirty(cur, s);
-                cur->have_base = 1;
-                cur->nrange = 0;
-                cur->base_gen = EFS_CHUNK_BASE_UNCOND;
-                cur->whole_seq = dcache_seq_now() + 1;
-                dcache_pin_add(cur);
-                dcache_note_dirty_bytes((int64_t)len);
-                copy = NULL;
-            }
             efs_buf_free(copy, len);
             if (prc != EFS_OK)
-                break; /* re-dirtied; a later flush retries, not this walk */
+                break; /* a later flush retries, not this walk */
             e = &g_dcache.e[s];
             continue;
         }
+        /* K250: held is this flush's entry. It may have moved (a drop of the slot's head copies the node behind it
+         * there and frees the old node): it is the same chunk with the same body and snapshot, so it gets what the
+         * unmoved node gets below, and the walk goes on after it. */
+        e = held;
         if (prc != EFS_OK) {
             if (rc == EFS_OK)
                 rc = prc;

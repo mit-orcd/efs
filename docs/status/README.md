@@ -26,6 +26,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
+| AMD mtime / durable close | Integrated as-is at user request; timeout remains OPEN, latest unprofiled 3/3 timeout at original 15s. Investigation paused; durability checks and 10 metadata cases passed. Failure evidence retained. Recipe: `scripts/evidence/amd-mtime-close-20261203/run.py`, `scripts/evidence/amd-mtime-close-20261203/close.bt`. | [Source-bound results and reproduction](../../results/amd-mtime-close-20261203.txt) |
 | Test efficiency round 2 | Scoped qualification PASS on combined wave 190; task scratch pruned: 990 native commands, 113 ASan/UBSan/LSan, 100 TSan, 8 live modes and 4 hardware RDMA cases plus identity. Coverage and limits preserved; timings, original failures and release-wide open gates remain source-bound. | [Current qualification](../testing/test-efficiency-round2-20261130.md), [previous qualification](../testing/test-gates-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](k/K174.md) |
@@ -34,12 +35,12 @@ K register, catalog and ledgers above retain the other efforts.
 | Stage 3 G/H | Scoped integration/capture PASS on recorded source; P1, A/B and affected acceptance gates remain open. | [Integration qualification](2026-11/stage3-gh-devel-integration-20261127.md) |
 | Prepared append admission | Scoped qualification PASS on `65615f71e`; retained failures and host limits qualify the result. Broader acceptance not implied. | [Append qualification](2026-11/append-linux-qualification-20261127.md) |
 | T1/T4 transport and rehearsal | Scoped merge gates complete on `5c8975062`; candidate cells, hardware, endurance/memory and unrelated defects remain owed. | [Final qualification](2026-11/t1-t4-final-qualification-20261128.md) |
-| K170 refusal qualification | Historical scoped PASS on `7aed3306`; full-suite and unrelated open gates are not closed by that result. | [Source-bound qualification](2026-11/k170-linux-qualification-20261125.md) |
 | W123 crash recovery | Not accepted; dated runtime/performance evidence is not a current process inventory. Standalone ports do not accept the feature. | [W123 state](w123-current.md) |
 
 Completed scoped work remains routed through the [work queue](work-queue.md),
 including [W173 qualification and cleanup](../evidence/2026-11-29-efficiency-fixes4.md)
-and [Windows permission, guard and REPORT corrections](2026-11/windows-final-corrections-20261130.md).
+[Windows permission, guard and REPORT corrections](2026-11/windows-final-corrections-20261130.md)
+and the historical [K170 refusal qualification](2026-11/k170-linux-qualification-20261125.md).
 Their source-specific failures and remaining broader gates remain in those records;
 the Windows report retains historical gaps and K217 OPEN.
 
