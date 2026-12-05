@@ -1095,6 +1095,9 @@ static int pub_slot_holds(int i, efs_ino_t ino)
  * more threads than this. */
 #define SHARED_CALLS 64
 static efs_ino_t g_shared_call[SHARED_CALLS];
+/* The listed call of this thread. A close(), fsync() or truncate of another thread that waited for the file behind the
+ * call's failed REPORT runs before the discard: its REPORT leaves the call's records alone as well. */
+static __thread efs_ino_t t_shared_call;
 
 static int shared_call_locked(efs_ino_t ino)
 {
@@ -1115,6 +1118,8 @@ int efs_dcache_shared_write_begin(efs_ino_t ino)
             cell = i;
         }
     pthread_mutex_unlock(&g_client.dirty_mu);
+    if (cell >= 0)
+        t_shared_call = ino;
     return cell;
 }
 
@@ -1125,6 +1130,7 @@ void efs_dcache_shared_write_end(int cell)
     pthread_mutex_lock(&g_client.dirty_mu);
     g_shared_call[cell] = 0;
     pthread_mutex_unlock(&g_client.dirty_mu);
+    t_shared_call = 0;
 }
 
 /* Caller holds dirty_mu. */
@@ -1970,7 +1976,7 @@ static void dirty_snap_save_locked(struct dirty_snap *ds, efs_ino_t only_ino)
     if (only_ino) {
         struct ino_dirty *r = idirty_find(only_ino);
 
-        if (r)
+        if (r && (t_shared_call == only_ino || !shared_call_locked(only_ino))) /* K236: as below */
             (void)dirty_snap_take_record(ds, r);
         return;
     }

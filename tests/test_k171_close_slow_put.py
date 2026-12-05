@@ -52,6 +52,12 @@ def run(c, faults):
     path = m.path / 'f'
     a = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     b = os.open(path, os.O_WRONLY)
+    # K236: a mount asks for a file's cache rights with its third data operation. Without them write() commits
+    # inside the call and close() has nothing left to upload: two reads first, so A's write is cached.
+    warm = os.open(path, os.O_RDONLY)
+    for _ in range(2):
+        os.pread(warm, 1, 0)
+    os.close(warm)
     for i in ((3,) if GUARD else (1, 2, 3)):
         set_fault(faults[i], f'slow:{120000 if GUARD else SLOW_MS} put')
     first, second = os.urandom(LEN), os.urandom(LEN)

@@ -6,6 +6,7 @@ import mmap
 import platform
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from itertools import groupby
 import errno
 import multiprocessing
 import os
@@ -205,32 +206,35 @@ def exercise(a, b, c):
 
 
 def recovery(cluster, a, b):
-    """Production no-progress waits. SIGSTOP is reversible; SIGKILL plus wait proves death."""
-    path = 'recovery'
+    """Production no-progress waits. SIGSTOP is reversible; SIGKILL plus wait proves death.
+    Three holders of cache rights, each on its own file, and one bound for all three: a foreign open() of each file
+    fails with EIO after the no-progress bound while its holder is stopped, killed and not fenced, or fenced and not
+    attested. Then the stopped holder goes on, and the operator's attestation admits the open of the fenced one."""
     stable = b'S' * PART
-    with ExitStack() as stack:
-        def owner_fd(path):
-            fd = os.open(a.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    constants = (k.root / 'include/efs/common.h').read_text()
+    budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
+    unfenced, fenced = mount(cluster, 1, 'killed-unfenced'), mount(cluster, 1, 'killed-fenced')
+    with ExitStack() as stack, ThreadPoolExecutor(3) as pool:
+        def owner_fd(mount, path):
+            fd = os.open(mount.path / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
             def close():
                 try:
                     os.close(fd)
                 except OSError as exc:
-                    if a.p.returncode != -signal.SIGKILL or exc.errno != errno.ENOTCONN:
+                    if mount.p.returncode != -signal.SIGKILL or exc.errno != errno.ENOTCONN:
                         raise
             stack.callback(close)
             warm(fd)
+            assert os.write(fd, stable) == PART
+            os.fsync(fd)
             return fd
 
-        a_fd = owner_fd(path)
-        assert os.write(a_fd, stable) == PART
-        os.fsync(a_fd)
-        assert os.pwrite(a_fd, b'P' * PART, 0) == PART
-        match = re.search(r'session uuid=([0-9a-f]{32}) epoch=([0-9]+)', a.text())
-        assert match, 'missing mount session identity'
-        constants = (k.root / 'include/efs/common.h').read_text()
-        budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
+        def session(mount):
+            match = re.search(r'session uuid=([0-9a-f]{32}) epoch=([0-9]+)', mount.text())
+            assert match, 'missing mount session identity'
+            return match[1], match[2]
 
-        def refused(label):
+        def refused(label, path):
             start = time.monotonic()
             try:
                 fd = os.open(b.path / path, os.O_RDWR)
@@ -243,30 +247,32 @@ def recovery(cluster, a, b):
             print(f'{label} refused in {elapsed:.3f}s', flush=True)
             assert budget * 0.9 <= elapsed < budget * 2, (label, elapsed)
 
+        a_fd = owner_fd(a, 'paused')
+        assert os.pwrite(a_fd, b'P' * PART, 0) == PART
+        owner_fd(unfenced, 'unfenced')
+        owner_fd(fenced, 'fenced')
+        uuid, epoch = session(fenced)
+        for dead in (unfenced, fenced):
+            dead.closing = True
+            dead.p.kill()
+            assert dead.p.wait() == -signal.SIGKILL
+        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'fence', uuid],
+                       env=cluster.env, check=True, timeout=120)
         a.p.send_signal(signal.SIGSTOP)
         try:
             pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
             assert pid == a.p.pid and os.WIFSTOPPED(status)
-            refused('paused')
+            waits = [pool.submit(refused, 'paused', 'paused'),
+                     pool.submit(refused, 'terminated before fence', 'unfenced'),
+                     pool.submit(refused, 'fenced without termination attestation', 'fenced')]
+            for wait in waits:
+                wait.result(timeout=budget * 3)
         finally:
             a.p.send_signal(signal.SIGCONT)
         verify(a_fd, b'P' * PART)
-        # A may have answered a pending recall after resuming. Use a new inode
-        # so the crash is exercised on an undisputed sole-writer delegation.
-        path = 'crash'
-        crash_fd = owner_fd(path)
-        assert os.write(crash_fd, stable) == PART
-        os.fsync(crash_fd)
-        a.closing = True
-        a.p.kill()
-        assert a.p.wait() == -signal.SIGKILL
-        refused('terminated before fence')
-        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'fence', match[1]],
+        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'attest-terminated', uuid, epoch],
                        env=cluster.env, check=True, timeout=120)
-        refused('fenced without termination attestation')
-        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'attest-terminated', match[1], match[2]],
-                       env=cluster.env, check=True, timeout=120)
-        peer = opened(stack, b.path / path, os.O_RDWR)
+        peer = opened(stack, b.path / 'fenced', os.O_RDWR)
         verify(peer, stable)
         assert os.pwrite(peer, b'B' * PART, 0) == PART
         os.fsync(peer)
@@ -357,11 +363,11 @@ def cancel_regrant(cluster, a, b, c):
 
 def worker_pressure(cluster, separate_parents=False):
     """Two files on a paused owner must leave an unrelated syscall runnable."""
-    owner = k.Mount(cluster, 1, 'owner')
+    owner = mount(cluster, 1, 'owner')
     options = ('-omax_threads=2,max_idle_threads=2',)
     if separate_parents:
         options += ('-d',)  # libfuse prints the kernel and reply INIT flags.
-    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'), extra_args=options)
+    peer = mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'), extra_args=options)
     peer.wait_log('workers max=2 idle=2')
     if separate_parents:
         mappings = Path(f'/proc/{peer.p.pid}/maps').read_text().splitlines()
@@ -410,8 +416,8 @@ def worker_pressure(cluster, separate_parents=False):
 
 def open_pressure(cluster):
     """Use O_PATH to reach two regular OPEN callbacks without sibling lookup serialization."""
-    owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
-    peer = k.Mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'),
+    owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    peer = mount(cluster, 3, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'),
                    extra_args=('-omax_threads=2,max_idle_threads=2',))
     peer.wait_log('workers max=2 idle=2')
     with ExitStack() as files, ThreadPoolExecutor(3) as pool:
@@ -459,8 +465,8 @@ def held_cancel_writer(path, data, control):
 
 def cancel_stat(cluster):
     """Interrupt a parked lookup. Its durable cancellation leaves A's bytes protected."""
-    owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
-    peer = k.Mount(cluster, 2, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    peer = mount(cluster, 2, 'peer', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
     path = peer.path / 'cancel-stat'
     data = b'Q' * PART
     ctx = multiprocessing.get_context('spawn')
@@ -521,14 +527,14 @@ def cancel_stat(cluster):
 
 def lost_access_reply(cluster, work):
     """A fresh view resolves an ambiguous ACCESS after a leader handoff."""
-    first = k.Mount(cluster, 1, 'first')
-    second = k.Mount(cluster, 2, 'second')
+    first = mount(cluster, 1, 'first')
+    second = mount(cluster, 2, 'second')
     control, fifo = work / 'hold', work / 'release'
     os.mkfifo(fifo)
     normal = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        third = k.Mount(cluster, 3, 'third', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+        third = mount(cluster, 3, 'third', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
     finally:
         k.FUSE = normal
     with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
@@ -572,10 +578,10 @@ def lost_owner_replies(cluster, work):
     regular = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+        owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
     finally:
         k.FUSE = regular
-    peer = k.Mount(cluster, 2, 'peer')
+    peer = mount(cluster, 2, 'peer')
     with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
         def drop(phase, leader, call, *args):
             fifo = work / phase
@@ -625,12 +631,12 @@ def lost_owner_replies(cluster, work):
 
 def failed_shared_write(cluster, work):
     """D53 and D74: a pwrite() that returned -1 on a file two mounts hold open is never stored later."""
-    peer = k.Mount(cluster, 2, 'peer')
+    peer = mount(cluster, 2, 'peer')
     control = work / 'hold'
     normal = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+        owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
     finally:
         k.FUSE = normal
     settle = 1.0  # ten times the 100 ms background round that re-sent the bytes
@@ -696,7 +702,7 @@ def failed_shared_write(cluster, work):
             refused(b'X' * PART, PART, on=last)
         finally:
             os.close(last)  # raises if close() fails
-        fresh = k.Mount(cluster, 3, 'fresh')
+        fresh = mount(cluster, 3, 'fresh')
         assert (fresh.path / 'failed').read_bytes() == bytes(contents), 'a mount started after close() reads the failed write'
         verify(b, contents)
         # The upload fails instead of the commit.
@@ -789,12 +795,12 @@ class Aio:
 def concurrent_shared_writes(cluster, work):
     """Two pwrite() calls of one file in the mount at once, one of them failing: the one that returned its count is
     stored, the one that returned -1 is not (D53, and no acknowledged write is lost)."""
-    peer = k.Mount(cluster, 2, 'peer')
+    peer = mount(cluster, 2, 'peer')
     control = work / 'hold'
     normal = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+        owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
     finally:
         k.FUSE = normal
     with ExitStack() as fds:
@@ -884,12 +890,12 @@ def metadata_revision(cluster, work):
     that completes between the two ends the offer: the stat() must notice and read again, not return the size it
     read under the offer. The leaders are replaced between the two reads as well, so the second one is answered
     from the stored state of another member."""
-    owner = k.Mount(cluster, 1, 'owner')
+    owner = mount(cluster, 1, 'owner')
     control = work / 'hold'
     plain = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        observer = k.Mount(cluster, 3, 'observer', env=dict(cluster.env,
+        observer = mount(cluster, 3, 'observer', env=dict(cluster.env,
                            EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
     finally:
         k.FUSE = plain
@@ -938,8 +944,8 @@ def quota_observation(cluster):
     original = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = k.Mount(cluster, 1, 'owner', env=env)
-        peer = k.Mount(cluster, 2, 'peer', env=env)
+        owner = mount(cluster, 1, 'owner', env=env)
+        peer = mount(cluster, 2, 'peer', env=env)
     finally:
         k.FUSE = original
 
@@ -1010,8 +1016,8 @@ def failed_shared_append(cluster):
     original = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = k.Mount(cluster, 1, 'owner', env=env)
-        peer = k.Mount(cluster, 2, 'peer', env=env)
+        owner = mount(cluster, 1, 'owner', env=env)
+        peer = mount(cluster, 2, 'peer', env=env)
     finally:
         k.FUSE = original
 
@@ -1054,7 +1060,7 @@ def failed_shared_append(cluster):
         os.fsync(a)  # returns 0 and stores nothing of the failed call
         assert os.fstat(b).st_size == os.fstat(a).st_size == PART
         verify(b, stable)
-        fresh = k.Mount(cluster, 3, 'fresh')
+        fresh = mount(cluster, 3, 'fresh')
         assert (fresh.path / 'log').read_bytes() == stable, 'a fresh mount reads the failed append'
         # The other mount's next append returns in normal time and lands exactly at that size: no hole.
         start = time.monotonic()
@@ -1077,17 +1083,21 @@ def unknown_outcome(cluster, work):
     Three files at once, so the three bounds run side by side:
     write     A's pwrite(); B's pwrite() of the same range and fsync().
     truncate  A's pwrite(); B's ftruncate() to a size inside that range, later an extension (a hole).
-    append    A's O_APPEND write(); B's O_APPEND write(), which lands at the old size, in normal time."""
-    owner = k.Mount(cluster, 1, 'owner')
-    peer = k.Mount(cluster, 2, 'peer')
-    cases = ('write', 'truncate', 'append')
+    append    A's O_APPEND write(); B's O_APPEND write(), which lands at the old size, in normal time.
+    write-close, append-close  as write and append, and a close() of a duplicate of A's descriptor that starts halfway
+              through the hold (what a child process started meanwhile does to the descriptors it inherits): it
+              waits for the file behind A's call and must not store what that call leaves when it fails."""
+    owner = mount(cluster, 1, 'owner')
+    peer = mount(cluster, 2, 'peer')
+    cases = ('write', 'truncate', 'append', 'write-close', 'append-close')
+    beside = [case for case in cases if case.endswith('-close')]
     files = {}
 
     def failed(case):
         a = files[case][0]
         start = time.monotonic()
         try:
-            count = os.write(a, b'X' * PART) if case == 'append' else os.pwrite(a, b'X' * PART, PART)
+            count = os.write(a, b'X' * PART) if case.startswith('append') else os.pwrite(a, b'X' * PART, PART)
         except OSError as exc:
             return exc.errno, time.monotonic() - start
         raise AssertionError(f'setup: {case}: the call returned {count}: its commit was not held (not shared, or re-sent)')
@@ -1095,9 +1105,21 @@ def unknown_outcome(cluster, work):
     def logs():
         return ''.join(cluster.log(i) for i in (1, 2, 3))
 
-    with ExitStack() as fds, ThreadPoolExecutor(len(cases)) as pool:
+    def close_beside(fd, ino):
+        end = time.monotonic() + 20
+        while f'host-fault: report held ino={ino}\n' not in logs():
+            assert time.monotonic() < end, 'setup: no member held the commit request'
+            time.sleep(0.05)
+        time.sleep(15)   # half of A's bound: this close() is still inside its own bound when A's call fails
+        try:
+            os.close(os.dup(fd))
+        except OSError as exc:
+            return errno.errorcode[exc.errno]
+        return 0
+
+    with ExitStack() as fds, ThreadPoolExecutor(len(cases) + len(beside)) as pool:
         for case in cases:
-            flags = os.O_APPEND if case == 'append' else 0
+            flags = os.O_APPEND if case.startswith('append') else 0
             a = opened(fds, owner.path / case, os.O_CREAT | os.O_EXCL | os.O_RDWR | flags)
             contents = bytearray(b'0' * (3 * PART))
             assert os.write(a, bytes(contents)) == len(contents)
@@ -1109,6 +1131,7 @@ def unknown_outcome(cluster, work):
             (work / f'pause.{ino}.held').write_text('')
             (work / f'pause.{ino}').write_text('')
         calls = {case: pool.submit(failed, case) for case in cases}
+        closed = {case: pool.submit(close_beside, files[case][0], files[case][3]) for case in beside}
         for case in cases:
             err, took = calls[case].result(timeout=120)
             print(f'{case}: A\'s call with its commit held on the member: errno={errno.errorcode[err]} after {took:.1f} s',
@@ -1118,17 +1141,21 @@ def unknown_outcome(cluster, work):
         for case, (a, b, contents, ino) in files.items():
             assert f'host-fault: report held ino={ino}\n' in seen, f'setup: {case}: no member held the commit request'
             assert f'host-fault: report released ino={ino}\n' not in seen, f'setup: {case}: let go before B\'s call'
-        a, b, contents, ino = files['write']
-        overwrite(b, contents, b'Y' * PART, PART)
-        os.fsync(b)
+        for case in beside:
+            print(f'{case}: close() of the duplicate beside A\'s call returned {closed[case].result(timeout=60)}', flush=True)
+        for case in ('write', 'write-close'):
+            a, b, contents, ino = files[case]
+            overwrite(b, contents, b'Y' * PART, PART)
+            os.fsync(b)
         a, b, contents, ino = files['truncate']
         os.ftruncate(b, PART + PART // 2)
         del contents[PART + PART // 2:]
-        a, b, contents, ino = files['append']
-        start = time.monotonic()
-        assert os.write(b, b'Y' * PART) == PART
-        assert time.monotonic() - start < 5, 'B\'s append waited for the failed one'
-        contents += b'Y' * PART
+        for case in ('append', 'append-close'):
+            a, b, contents, ino = files[case]
+            start = time.monotonic()
+            assert os.write(b, b'Y' * PART) == PART
+            assert time.monotonic() - start < 5, f'{case}: B\'s append waited for the failed one'
+            contents += b'Y' * PART
         for a, b, contents, ino in files.values():
             (work / f'pause.{ino}.held').unlink()
         # The member answers the held request (its verdict line), then the files are read.
@@ -1140,12 +1167,14 @@ def unknown_outcome(cluster, work):
                                 cluster.log(member))
             print(f'{case}: the member answered the held request {verdict[1]}', flush=True)
             stored[case] = verdict[1] == 'rc=0'
-        fresh = k.Mount(cluster, 3, 'fresh')
+        fresh = mount(cluster, 3, 'fresh')
 
         def same(case):
             a, b, contents, ino = files[case]
             sizes = os.fstat(a).st_size, os.fstat(b).st_size, (fresh.path / case).stat().st_size
-            assert sizes == (len(contents),) * 3, f'st_size on A, B and a fresh mount: {sizes}, expected {len(contents)}'
+            holds = ' '.join(f'{chr(byte)}x{len(list(run))}' for byte, run in groupby((fresh.path / case).read_bytes()))
+            assert sizes == (len(contents),) * 3, (f'st_size on A, B and a fresh mount: {sizes}, expected {len(contents)}; '
+                                                   f'a fresh mount reads {holds}')
             verify(b, contents)
             verify(a, contents)
             assert (fresh.path / case).read_bytes() == bytes(contents), 'a fresh mount reads the failed call'
@@ -1165,10 +1194,11 @@ def unknown_outcome(cluster, work):
         contents += bytes(3 * PART - len(contents))
         same('truncate')
         # A's own retry appends one copy.
-        a, b, contents, ino = files['append']
-        assert os.write(a, b'X' * PART) == PART
-        contents += b'X' * PART
-        same('append')
+        for case in ('append', 'append-close'):
+            a, b, contents, ino = files[case]
+            assert os.write(a, b'X' * PART) == PART
+            contents += b'X' * PART
+            same(case)
     print('PASS a call with unknown outcome does not take effect after the other mount\'s pwrite(), ftruncate() or append', flush=True)
 
 
@@ -1181,12 +1211,12 @@ def independent_recall(cluster, work):
         plain = k.FUSE
         try:
             k.FUSE = k.root / 'tests/faults/fullwait-client'
-            a = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1',
+            a = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1',
                         EFS_FAULT_U1_HOLD=str(control), EFS_FAULT_BG_REPORT_HOLD='1'))
         finally:
             k.FUSE = plain
-        b = k.Mount(cluster, 2, 'waiter')
-        c = k.Mount(cluster, 3, 'unrelated')
+        b = mount(cluster, 2, 'waiter')
+        c = mount(cluster, 3, 'unrelated')
         slow = opened(fds, a.path / 'slow', os.O_CREAT | os.O_RDWR)
         fast = opened(fds, a.path / 'fast', os.O_CREAT | os.O_RDWR)
         warm(slow)
@@ -1265,8 +1295,40 @@ NOT_WIRED_MODES = {
     '--directory-pressure': '47 of 48 at eight copies on amd (Dec 5, two series): in one copy of the first series '
                             'member 3 exited 1 at start with an empty log; not seen again, cause not found',
     '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s: a 50 s row at two slots adds '
-                           '12.5 s to the budgeted gate, which has 2 s left of 1750 s; the lead rules',
+                           '12.5 s to the budgeted gate, which has 43 s left of 1750 s (about 30 s with it); the lead rules',
 }
+
+
+# Modes that may share one run (one cluster start). IN_SERIES: client-side holds on files of their own, no member is
+# stopped. SIDE_BY_SIDE: each waits for the 30 s no-progress bound on mounts and files of its own.
+class Within:
+    """A mount as one mode of a shared run sees it: `path` is the mode's own directory in the filesystem."""
+
+    def __init__(self, mount, mode):
+        vars(self).update(mount=mount, path=mount.path / mode)
+        self.path.mkdir(exist_ok=True)
+
+    def __getattr__(self, name):
+        return getattr(self.mount, name)
+
+    def __setattr__(self, name, value):   # `closing` is read by the harness on the mount itself
+        setattr(self.mount, name, value)
+
+
+MODE = threading.local()
+
+
+def mount(cluster, node, name, *rest, **kw):
+    """k.Mount; as one mode of a shared run, under a name and in a directory of the mode's own."""
+    mode = getattr(MODE, 'name', None)
+    if mode is None:
+        return k.Mount(cluster, node, name, *rest, **kw)
+    return Within(k.Mount(cluster, node, f'{mode}-{name}', *rest, **kw), mode)
+
+
+IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
+             'metadata_revision')
+SIDE_BY_SIDE = ('recovery', 'unknown_outcome')
 
 
 def main():
@@ -1274,7 +1336,8 @@ def main():
     parser.add_argument('--members', type=int, choices=(3, 6), default=3)
     parser.add_argument('--split-leaders', action='store_true',
                         help='place the inode and foreign lane leaders on distinct members')
-    mode = parser.add_mutually_exclusive_group()
+    mode = parser.add_argument_group('modes', 'one mode; or several of IN_SERIES (one after the other on one cluster) '
+                                     'or of SIDE_BY_SIDE (at once, so their no-progress bounds overlap)')
     mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
     mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
     mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
@@ -1294,6 +1357,9 @@ def main():
     mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
+    chosen = [action.dest for action in mode._group_actions if getattr(args, action.dest)]
+    if len(chosen) > 1 and not (set(chosen) <= set(IN_SERIES) or set(chosen) <= set(SIDE_BY_SIDE)):
+        parser.error(f'these modes do not share a run: {chosen}')
     count = args.members
     if not k.fuse_ok():
         print('NOTRUN: needs /dev/fuse, fusermount3 and efs-fuse')
@@ -1306,7 +1372,7 @@ def main():
             parser.error('quota-observation requires three members')
         env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
     if args.unknown_outcome:
-        env['EFS_FAULT_REPORT_PAUSE_FILE'] = str(work / 'pause')
+        env['EFS_FAULT_REPORT_PAUSE_FILE'] = str((work / 'unknown_outcome' if len(chosen) > 1 else work) / 'pause')
     if args.contended_recall or args.cancel_regrant:
         env['EFS_DCACHE_TRACE'] = '1'
     cluster = k.Cluster(work, 'cluster', nodes, env)
@@ -1324,42 +1390,81 @@ def main():
         if args.split_leaders:
             k.place_leaders(cluster, 1, groups=(0,))
             k.place_leaders(cluster, 2, groups=(2,))
-        if args.cancel_stat:
-            cancel_stat(cluster)
-        elif args.open_pressure:
-            open_pressure(cluster)
-        elif args.worker_pressure or args.directory_pressure:
-            worker_pressure(cluster, separate_parents=args.directory_pressure)
-        elif args.lost_owner_replies:
-            lost_owner_replies(cluster, work)
-        elif args.lost_access_reply:
-            lost_access_reply(cluster, work)
-        elif args.failed_shared_write:
-            failed_shared_write(cluster, work)
-        elif args.concurrent_shared_writes:
-            concurrent_shared_writes(cluster, work)
-        elif args.unknown_outcome:
-            unknown_outcome(cluster, work)
-        elif args.metadata_revision:
-            metadata_revision(cluster, work)
-        elif args.quota_observation:
-            quota_observation(cluster)
-        elif args.failed_shared_append:
-            failed_shared_append(cluster)
-        elif args.independent_recall:
-            independent_recall(cluster, work)
-        elif args.attestation or args.attestation_restart:
-            attestation(cluster, k.Mount(cluster, 1, 'owner'), count, args.attestation_restart)
-        else:
-            mounts = [k.Mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
-            if args.contended_recall:
-                contended_recall(cluster, *mounts)
-            elif args.cancel_regrant:
-                cancel_regrant(cluster, *mounts)
-            elif args.recovery:
-                recovery(cluster, mounts[0], mounts[1])
+        def run(name, work):
+            if name == 'cancel_stat':
+                cancel_stat(cluster)
+            elif name == 'open_pressure':
+                open_pressure(cluster)
+            elif name in ('worker_pressure', 'directory_pressure'):
+                worker_pressure(cluster, separate_parents=name == 'directory_pressure')
+            elif name == 'lost_owner_replies':
+                lost_owner_replies(cluster, work)
+            elif name == 'lost_access_reply':
+                lost_access_reply(cluster, work)
+            elif name == 'failed_shared_write':
+                failed_shared_write(cluster, work)
+            elif name == 'concurrent_shared_writes':
+                concurrent_shared_writes(cluster, work)
+            elif name == 'unknown_outcome':
+                unknown_outcome(cluster, work)
+            elif name == 'metadata_revision':
+                metadata_revision(cluster, work)
+            elif name == 'quota_observation':
+                quota_observation(cluster)
+            elif name == 'failed_shared_append':
+                failed_shared_append(cluster)
+            elif name == 'independent_recall':
+                independent_recall(cluster, work)
+            elif name in ('attestation', 'attestation_restart'):
+                attestation(cluster, mount(cluster, 1, 'owner'), count, name == 'attestation_restart')
             else:
-                exercise(*(mount.path for mount in mounts))
+                mounts = [mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
+                if name == 'contended_recall':
+                    contended_recall(cluster, *mounts)
+                elif name == 'cancel_regrant':
+                    cancel_regrant(cluster, *mounts)
+                elif name == 'recovery':
+                    recovery(cluster, mounts[0], mounts[1])
+                else:
+                    exercise(*(mount.path for mount in mounts))
+
+        def apart(name):
+            """One mode of several in a run: its own directory for fault files and its own mount names."""
+            place = work / name
+            place.mkdir()
+            MODE.name = name
+            run(name, place)
+            print(f'PASS {name} (one of {len(chosen)} in this run)', flush=True)
+
+        if len(chosen) < 2:
+            run(chosen[0] if chosen else None, work)
+        elif set(chosen) <= set(IN_SERIES):
+            for name in chosen:
+                apart(name)
+        else:
+            # A process each, forked before any file is open: a child process that one mode starts (a mount, the
+            # operator's tool) would otherwise close the other mode's held descriptors and wait for them.
+            def alone(name):
+                # The members are the parent's children and it watches them (poll() here reports them ended). The
+                # mounts are this process's: its own watcher fails the mode when one dies unexpectedly.
+                cluster.procs, cluster._wd_stop = {}, threading.Event()
+                threading.Thread(target=cluster._watch, daemon=True).start()
+                try:
+                    apart(name)
+                finally:
+                    cluster._cleanup_mounts()
+                    cluster._wd_stop.set()
+                    cluster._report()
+
+            modes = [multiprocessing.get_context('fork').Process(target=alone, args=(name,), name=name) for name in chosen]
+            for one in modes:
+                one.start()
+            for one in modes:
+                one.join()
+            # for stop_all's transport lines: the mounts the mode processes made
+            cluster.mount_logs += [log for log in sorted(cluster.dir.glob('*.log')) if not re.fullmatch(r'n\d+\.log', log.name)]
+            failed = [one.name for one in modes if one.exitcode]
+            assert not failed, f'failed in this run: {failed}'
     finally:
         cluster.stop_all()
         print(f'run directory {work}', flush=True)

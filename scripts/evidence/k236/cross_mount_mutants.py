@@ -14,22 +14,25 @@ D = 'src/client/efs_fuse/delegation.c'
 W = 'src/client/efs_fuse/write.c'
 BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/faults/fullwait-client']
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
+# The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
+SHARED = '--recovery --unknown-outcome'
+SERIES = '--cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision'
 MUTANTS = [
     ('', 'a write without cache rights is not committed inside the call',
      [(D, '        use->shared = !f->exclusive;', '        use->shared = 0;', 1)], 'red'),
-    ('--recovery', 'a fenced session counts as terminated without the attestation',
+    (SHARED, 'a fenced session counts as terminated without the attestation',
      [('src/meta/session.c', '    if (!attest)\n        return EFS_ERR_BUSY;', '    if (!attest)\n        return EFS_OK;', 1)], 'red'),
-    ('--cancel-stat', 'a killed stat() is not noticed while parked',
+    (SERIES, 'a killed stat() is not noticed while parked',
      [(D, 'int interrupted = !stop && fuse_req_interrupted(p->req);', 'int interrupted = 0;', 2)], 'red'),
-    ('--worker-pressure', 'a waiting stat() keeps its FUSE worker',
+    (SERIES, 'a waiting stat() keeps its FUSE worker',
      [(D, '            rc = park_attr(b, &seen, &w, last);\n            break;', '            (void)park_attr;', 1)], 'red'),
-    ('--open-pressure', 'a waiting open() keeps its FUSE worker',
+    (SERIES, 'a waiting open() keeps its FUSE worker',
      [(D, 'rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);', 'rc = reconcile(f, 1, 0);', 1)], 'red'),
-    ('--independent-recall', 'one recall worker for all files',
+    (SERIES, 'one recall worker for all files',
      [(D, '#define RECALL_WORKERS 4', '#define RECALL_WORKERS 1', 1)], 'red'),
     ('--lost-owner-replies', 'a lost grant or surrender reply is final',
      [(D, '    *waiting = rc == EFS_OK ? 2 : 1;\n    return rc;', '    *waiting = rc == EFS_OK ? 2 : 0;\n    return rc;', 1)], 'red'),
-    ('--lost-access-reply', 'no second look after a lost reply or an election',
+    (SERIES, 'no second look after a lost reply or an election',
      [(D, 'if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc)))) {', 'if (rc != EFS_OK) {', 1)], 'red'),
     ('--contended-recall', 'a lookup passes a recall the holder has not answered',
      [(D, '    if (v.barrier && v.phase == EFS_DELEG_PAUSED)\n        return rc;', '    if (v.barrier)\n        return rc;', 1)], 'red'),
@@ -39,7 +42,7 @@ MUTANTS = [
      [(W, '    if (staged && fi && (fi->flags & O_APPEND))\n        append_shared_begin();\n', '', 2)], 'red'),
     ('--failed-shared-append', 'the bytes of the failed O_APPEND call stay staged',
      [(W, '            efs_dcache_take_back(ino, off / cs, (off + len - 1) / cs + 1);\n', '', 1)], 'red'),
-    ('--metadata-revision', 'the second read of the cache state after a stat() is not compared',
+    (SERIES, 'the second read of the cache state after a stat() is not compared',
      [(D, '        return observable_view(&v) && v.revision == b->shared_revision ?\n            EFS_OK : EFS_ERR_STALE;', '        return EFS_OK;', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
@@ -56,10 +59,33 @@ BASE = [(P, '    if (!p->delta_len && expect != committed)\n        PUB_STALE(EF
 EPOCH = [(P, 'PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);', ';', 1)]
 LATE = [(P, '    if (rc)\n        PUB_STALE(EFS_PUB_STALE_LATE_IMAGE);\n', '', 1)]
 MUTANTS += [
-    ('--unknown-outcome', 'a retired upload ticket still publishes (the other checks stand)', TICKET, 'green'),
-    ('--unknown-outcome', 'and no newer-image and no base compare: A\'s bytes over B\'s pwrite()', TICKET + LATE + BASE, 'red'),
-    ('--unknown-outcome', 'and no content-epoch compare: A\'s record after B\'s ftruncate()',
+    (SHARED, 'a retired upload ticket still publishes (the other checks stand)', TICKET, 'green'),
+    (SHARED, 'and no newer-image and no base compare: A\'s bytes over B\'s pwrite()', TICKET + LATE + BASE, 'red'),
+    (SHARED, 'and no content-epoch compare: A\'s record after B\'s ftruncate()',
      TICKET + LATE + BASE + EPOCH, 'red'),
+]
+# The guard of the per-file REPORT snapshot (src/client/write.c): without it a close() of another thread that waited
+# behind the failed call commits what the call left (the append-close case).
+MUTANTS += [
+    (SHARED, 'another thread\'s close() commits what a failed shared O_APPEND write() left',
+     [('src/client/write.c', '        if (r && (t_shared_call == only_ino || !shared_call_locked(only_ino))) /* K236: as below */\n',
+       '        if (r)\n', 1)], 'red'),
+]
+# The operator's attestation, and an offer of cache rights that another mount's access cancels. No mutant tried turns
+# --cancel-regrant red (the three below stay green: the recall path gives the same bytes): it has no red-once.
+ATTEST = [('src/meta/session.c', '    if (!attest)\n        return EFS_ERR_BUSY;', '    if (!attest)\n        return EFS_OK;', 1)]
+KEPT = [('src/meta/delegation.c', '        } else if (s.phase == EFS_DELEG_OFFER && (!self || foreign))\n            shared(&s);\n',
+         '        } else if (0)\n            shared(&s);\n', 1)]
+ACKED = [('src/meta/delegation.c', '            if (foreign)\n                shared(&s);\n            else {',
+          '            if (0)\n                shared(&s);\n            else {', 1)]
+MUTANTS += [
+    ('--attestation-restart', 'a fenced session counts as terminated without the attestation', ATTEST, 'red'),
+    ('--members 6 --attestation', 'a fenced session counts as terminated without the attestation', ATTEST, 'red'),
+    ('--cancel-regrant', 'an unacknowledged offer of cache rights survives another mount\'s access', KEPT, 'green'),
+    ('--cancel-regrant', 'and its late acknowledgement grants the rights beside the other mount\'s open file', KEPT + ACKED, 'green'),
+    ('--cancel-regrant', 'a mount that opens does not ask for another mount\'s unacknowledged offer to end',
+     [(D, '    if (opening && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_EXCLUSIVE))',
+       '    if (opening && v.phase == EFS_DELEG_EXCLUSIVE)', 1)], 'green'),
 ]
 only = sys.argv[1:]
 bad = 0
@@ -90,15 +116,17 @@ try:
                 bad += 1
                 continue
             try:
-                run = subprocess.run([sys.executable, 'tests/test_k236_cross_mount.py'] + ([mode] if mode else []),
+                run = subprocess.run([sys.executable, 'tests/test_k236_cross_mount.py'] + mode.split(),
                                      cwd=root, capture_output=True, text=True, timeout=600)
                 rc, out = run.returncode, run.stdout + run.stderr
             except subprocess.TimeoutExpired:
                 rc, out = 'timeout', ''
             # A red that is a setup failure or a timeout shows nothing: the line says which assertion it was.
-            why = [line.strip() for line in out.splitlines() if 'Error' in line][-1:]
+            # (a shared run ends with the name of the mode that failed: the mode's own assertion is the line before)
+            done = re.findall(r'^PASS (\w+) \(one of', out, re.M)   # a shared run: the modes that passed before the red
+            why = [line.strip() for line in out.splitlines() if 'Error' in line and 'failed in this run' not in line][-1:]
             ok = bool(rc) == (expect == 'red') and 'setup:' not in ''.join(why) and rc != 'timeout'
-            print(label, f'RED (rc={rc}) {why[0][:200] if why else ""}' if rc else 'GREEN',
+            print(label, f'RED (rc={rc}) {why[0][:200] if why else ""}{f" after PASS of {done}" if done else ""}' if rc else 'GREEN',
                   'as expected' if ok else 'NOT EXPECTED', flush=True)
             bad += not ok
         finally:
