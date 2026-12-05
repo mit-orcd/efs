@@ -6,7 +6,8 @@ Usage: python3 scripts/evidence/raftlogrotate/count_patch.py TREE
 Patches TREE/src/raft/raft_log.c, raft_disk.c and raft_disk_internal.h in place:
 - every pthread_mutex_lock(&d->mu) in raft_log.c and raft_disk.c is a trylock first; on EBUSY the
   wait is timed. A wait that began while the rotation thread held d->mu is logged:
-  raftlogrotate-wait: fn=<caller> us=<wait> phase=final|other
+  raftlogrotate-wait: fn=<caller> us=<wait> phase=final|other bt=<return offsets in the binary>
+  (rotate_load.py resolves bt with addr2line against TREE/tests/faults/efsd)
   (final: the rotation's last tail copy, fdatasync, rename and directory fsync; other: its capture
   and chunk scans). Waits behind anything else are not logged.
 - one line per rotation that reached the final step:
@@ -40,6 +41,8 @@ hdr.write_text(h)
 
 rep('#include "efs/telemetry.h"\n', '''#include "efs/telemetry.h"
 #include <time.h>
+#include <dlfcn.h>
+#include <execinfo.h>
 /* raftlogrotate evidence counters (count_patch.py) */
 static int rlr_final, rlr_other;
 static uint64_t rlr_now(void)
@@ -60,9 +63,21 @@ void rlr_lock(pthread_mutex_t *m, const char *fn)
     t = rlr_now();
     pthread_mutex_lock(m);
     w = rlr_now() - t;
-    if (fin || oth)
-        efs_telemetry_log(0, "raftlogrotate-wait: fn=%s us=%llu phase=%s\\n", fn,
-                          (unsigned long long)w, fin ? "final" : "other");
+    if (fin || oth) {
+        void *bt[10];
+        char where[256];
+        int nb = backtrace(bt, 10), o = 0;
+
+        where[0] = 0;
+        for (int i = 1; i < nb && o < 200; i++) {
+            Dl_info di;
+            if (dladdr(bt[i], &di) && di.dli_fbase)
+                o += snprintf(where + o, sizeof(where) - o, "%s0x%lx", i > 1 ? "," : "",
+                              (unsigned long)((char *)bt[i] - (char *)di.dli_fbase - 1));
+        }
+        efs_telemetry_log(0, "raftlogrotate-wait: fn=%s us=%llu phase=%s bt=%s\\n", fn,
+                          (unsigned long long)w, fin ? "final" : "other", where);
+    }
 }
 #define RLR_SET(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELAXED)
 ''')

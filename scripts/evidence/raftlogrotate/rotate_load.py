@@ -5,7 +5,8 @@ Usage: python3 scripts/evidence/raftlogrotate/rotate_load.py TREE
 TREE is a tree patched with scripts/evidence/raftlogrotate/count_patch.py and built with
 `make -j16 efs-fuse efs-mgmt tests/faults/efsd` (k33_daemons runs tests/faults/efsd).
 Environment: SECS (default 300) load duration, THREADS (default 8) workers,
-SNAP (default 4194304) EFS_FAULT_SNAP_BYTES: each member snapshots after that many bytes of new
+NAME (default 200) file name length,
+SNAP (default 1048576) EFS_FAULT_SNAP_BYTES: each member snapshots after that many bytes of new
 commands and keeps that window, so its log file reaches the rotation trigger (file >= check_at,
 at least 4 MiB, and >= 3 x live bytes) within seconds instead of after about 1.5 GiB.
 
@@ -16,7 +17,7 @@ rotations, the lock time of each final step and of each of its calls, and the wa
 began while the rotation thread held it (count, count over 1 ms, longest, by caller).
 Exit 0 when the run completed; the verdict (drop rule: no append waits over 1 ms) is the page's.
 """
-import os, re, statistics, sys, threading, time
+import os, re, statistics, subprocess, sys, threading, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
@@ -25,7 +26,8 @@ import k33_daemons as k  # noqa: E402
 
 SECS = float(os.environ.get('SECS', '300'))
 THREADS = int(os.environ.get('THREADS', '8'))
-SNAP = os.environ.get('SNAP', str(4 << 20))
+SNAP = os.environ.get('SNAP', str(1 << 20))
+NAME = int(os.environ.get('NAME', '200'))  # file name length: a longer name makes each raft entry larger
 WRITERS = {'disk_append', 'disk_save_hard', 'disk_truncate_from', 'disk_save_snap', 'disk_save_cfg'}
 
 
@@ -34,12 +36,27 @@ def q(xs, p):
     return xs[min(len(xs) - 1, int(p * len(xs)))] if xs else 0
 
 
+_names = {}
+
+
+def chain(bt):
+    """caller chain of a wait, from the efsd binary's return offsets"""
+    offs = [x for x in bt.split(',') if x]
+    new = [x for x in offs if x not in _names]
+    if new:
+        out = subprocess.run(['addr2line', '-f', '-e', str(tree / 'tests/faults/efsd')] + new,
+                             capture_output=True, text=True).stdout.split('\n')
+        for i, x in enumerate(new):
+            _names[x] = out[2 * i] if 2 * i < len(out) else '?'
+    return '<'.join(_names[x] for x in offs[:6])
+
+
 def summarize(label, text):
     rots = [dict(kv.split('=') for kv in m.group(1).split())
             for m in re.finditer(r'raftlogrotate-rot: (ok=1 [^\n]*)', text)]
     bad = len(re.findall(r'raftlogrotate-rot: ok=0', text))
-    waits = [(m.group(1), int(m.group(2)), m.group(3))
-             for m in re.finditer(r'raftlogrotate-wait: fn=(\S+) us=(\d+) phase=(\w+)', text)]
+    waits = [(m.group(1), int(m.group(2)), m.group(3), m.group(4))
+             for m in re.finditer(r'raftlogrotate-wait: fn=(\S+) us=(\d+) phase=(\w+) bt=(\S*)', text)]
     print('%s: rotations=%d failed_final=%d' % (label, len(rots), bad))
     for f in ('x', 'tail', 'copy_us', 'fdatasync_us', 'rename_us', 'dirsync_us', 'final_us', 'hold_max_us'):
         xs = [int(r[f]) for r in rots]
@@ -48,16 +65,17 @@ def summarize(label, text):
     for phase in ('final', 'other'):
         for kind, sel in (('append', lambda fn: fn in WRITERS), ('sync', lambda fn: 'sync' in fn or 'defer' in fn),
                           ('read/other', lambda fn: fn not in WRITERS and 'sync' not in fn and 'defer' not in fn)):
-            ws = [us for fn, us, ph in waits if ph == phase and sel(fn)]
+            ws = [us for fn, us, ph, bt in waits if ph == phase and sel(fn)]
             if ws:
                 print('  waits phase=%s %-10s n=%d over_1ms=%d median=%d max=%d us' % (
                     phase, kind, len(ws), sum(1 for w in ws if w > 1000), statistics.median(ws), max(ws)))
         fns = {}
-        for fn, us, ph in waits:
+        for fn, us, ph, bt in waits:
             if ph == phase:
-                fns.setdefault(fn, []).append(us)
-        for fn in sorted(fns):
-            print('    %s %s n=%d max=%d us' % (phase, fn, len(fns[fn]), max(fns[fn])))
+                fns.setdefault((fn, chain(bt) if phase == 'final' else ''), []).append(us)
+        for key in sorted(fns):
+            print('    %s %s n=%d over_1ms=%d max=%d us %s' % (phase, key[0], len(fns[key]),
+                  sum(1 for w in fns[key] if w > 1000), max(fns[key]), key[1]))
     return rots, waits
 
 
@@ -83,7 +101,7 @@ def main():
             d.mkdir()
             n = 0
             while time.time() < stop:
-                p = d / ('f%d' % n)
+                p = d / ('f%d-' % n).ljust(NAME, 'x')
                 os.close(os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
                 os.unlink(p)
                 n += 1
@@ -105,9 +123,12 @@ def main():
             all_waits += w
             sz = [(p.name, p.stat().st_size) for p in sorted((c.dir / ('n%d' % i)).rglob('raft.log'))]
             print('  raft.log now:', sz)
-        fin = [us for fn, us, ph in all_waits if ph == 'final' and fn in WRITERS]
-        print('TOTAL rotations=%d append_waits_final=%d over_1ms=%d max_us=%d' % (
-            len(all_rots), len(fin), sum(1 for w in fin if w > 1000), max(fin) if fin else 0), flush=True)
+        for label, sel in (('store_writer', lambda fn, c: fn in WRITERS),
+                           ('append_path', lambda fn, c: fn in WRITERS or 'append_local' in c or 'efs_raft_recv' in c or 'efs_raft_propose' in c),
+                           ('any', lambda fn, c: True)):
+            fin = [us for fn, us, ph, bt in all_waits if ph == 'final' and sel(fn, chain(bt))]
+            print('TOTAL rotations=%d final_waits_%s=%d over_1ms=%d max_us=%d' % (
+                len(all_rots), label, len(fin), sum(1 for w in fin if w > 1000), max(fin) if fin else 0), flush=True)
     finally:
         c.stop_all()
 
