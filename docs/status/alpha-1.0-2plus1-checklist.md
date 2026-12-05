@@ -372,10 +372,12 @@ Historical October 22 legend (retained):
 | K246 | open(O_CREAT) that runs as a transaction waits for each of its 6 to 130 PREPARE entries in turn | server, speed: latency of `open(O_CREAT)`, `mknod()` and `symlink()` when the create runs as a transaction (no stored data at risk) | VERIFY | no | [K246](k/K246.md) |
 | K247 | read() waits for the same client's uploads of other chunks of the file, up to 8 s, then EBUSY | client, speed and an errno: `read()` of a file while the same mount uploads other chunks of it (no stored data at risk) | VERIFY | no | [K247](k/K247.md) |
 | K248 | fsync() and close() of a file wait for an unrelated file's flush when both inodes share one of 64 append-lock slots | client, speed: `fsync()` and `close()` of one file beside the flush of another file on the same mount (no stored data at risk) | VERIFY | no | [K248](k/K248.md) |
-| K249 | fsync() and close() return 0 while a whole chunk written before the call is not stored, after another uploader's upload of it failed | client, durability: the flush of `fsync()` and `close()` beside the mount's background uploads (stored data at risk only if the client dies) | OPEN | yes | [K249](k/K249.md) |
-| K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | OPEN | yes | [K250](k/K250.md) |
+| K249 | fsync() and close() return 0 while a whole chunk written before the call is not stored, after another uploader's upload of it failed | client, durability: the flush of `fsync()` and `close()` beside the mount's background uploads (stored data at risk only if the client dies) | VERIFY | yes | [K249](k/K249.md) |
+| K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | VERIFY | yes | [K250](k/K250.md) |
+| K251 | After a failed background upload an older copy of a chunk can be put back over a newer write that fsync() already confirmed | client, durability: the slot flush beside the commit of a newer upload of the same chunk (a confirmed write undone on storage) | VERIFY | yes | [K251](k/K251.md) |
+| K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | OPEN | yes | [K252](k/K252.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 122 VERIFY / 6 CLOSED / 6 DECIDED / 16 OPEN (250 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 125 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (252 rows).
 <!-- K-REGISTER:END -->
 
 

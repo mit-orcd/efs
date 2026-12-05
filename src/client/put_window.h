@@ -30,7 +30,16 @@
  *   path).
  * Guarantees:
  *   put_win_open     counts one window for the inode's chunk ci, any number
- *                    of inodes and chunks.
+ *                    of inodes and chunks, carrying the snapshot sequence seq
+ *                    its PUT sends.
+ *   put_win_marked   the PUT of snapshot seq returned OK (dcache_put_now): a
+ *                    record it made (write.c, dcache_put_now_budgeted) is
+ *                    marked for the REPORT, which follows the record with no
+ *                    RPC between (shard mutex, then g_bp_mu, g_ledger.mu,
+ *                    g_settle.mu, dirty_mu: none held across an RPC).
+ *   put_win_wait_marked  until no unmarked window of ci carries seq; a window
+ *                    of another snapshot neither holds nor renews it. No bound
+ *                    of its own: a scope's, else the thread's RPC deadline.
  *                    EFS_ERR_NOMEM: no window was opened. After EFS_OK the
  *                    caller owes exactly one put_win_close for it, on every
  *                    exit of the flusher, after the put-record or after the
@@ -66,7 +75,47 @@
  * The window does not tell you what bounds the PUT itself (its deadline,
  * retries, quorum and completion): that is docs/how-it-works/put-lifecycle.md. */
 
-int put_win_open(efs_ino_t ino, uint32_t ci);
+/* K249: one flush of fsync()/close() while it runs, on its caller's stack (efs_dcache_flush_ino). Its fields are
+ * put_window.c's, under put_win_mu, while the record is linked (put_win_flush_begin to put_win_flush_end).
+ *   the set      the chunks dirty or in a window when the flush began (put_win_flush_add/_add_windows), and, while
+ *                capturing, every chunk whose PUT fails (put_win_failed); a chunk leaves it at put_win_flush_done.
+ *                Membership is O(1): open addressing over the chunk number, load at most one half.
+ *   the failed   chunks of the set whose PUT failed since they were last popped (put_win_failed, put_win_flush_again),
+ *                each at most once; popped by put_win_flush_next.
+ *   nomem        a table or list that could not grow: put_win_flush_captured and put_win_flush_next then return
+ *                EFS_ERR_NOMEM (the flush fails closed).
+ * put_win_failed is called at every failure exit of a flusher, before its window closes, with the chunk dirty again or
+ * its shard mutex held until it is; it takes put_win_mu only, so it may be called under any lock. */
+struct put_win_flush {
+    struct put_win_flush *next;
+    efs_ino_t ino;
+    int capturing;
+    int nomem;
+    uint32_t *key;
+    uint8_t *flag;
+    uint32_t cap, used;
+    uint32_t *failed, nfailed, capfailed;
+};
+void put_win_flush_begin(struct put_win_flush *r, efs_ino_t ino);
+void put_win_flush_add(struct put_win_flush *r, uint32_t ci);
+void put_win_flush_add_windows(struct put_win_flush *r);
+int put_win_flush_captured(struct put_win_flush *r);
+void put_win_flush_end(struct put_win_flush *r);
+/* 1 and *ci: a chunk of the set that failed; 0 none; EFS_ERR_NOMEM. */
+int put_win_flush_next(struct put_win_flush *r, uint32_t *ci);
+void put_win_flush_again(struct put_win_flush *r, uint32_t ci);
+void put_win_flush_done(struct put_win_flush *r, uint32_t ci);
+void put_win_failed(efs_ino_t ino, uint32_t ci);
+/* The windows of chunk ci open at the call; 0 none, 1 waited, EFS_ERR_BUSY at the bound (as put_win_wait). */
+int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms);
+int put_win_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
+/* The PUT of snapshot seq returned OK (dcache_put_now, after its record and mark). */
+void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);
+/* Until the window carrying snapshot seq of ci is closed or marked; 0 none, 1 waited, else the wait's error. */
+int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);
+extern int put_win_test_nomem; /* test seam: the record's next allocation fails */
+
+int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq);
 void put_win_close(efs_ino_t ino, uint32_t ci);
 int put_win_busy(efs_ino_t ino);
 int put_win_wait(efs_ino_t ino, unsigned max_ms);

@@ -56,14 +56,14 @@ static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci
 static int dcache_snapshot_done_locked(struct dcache_ent *e) { (void)e;return 0; }
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
-static int put_win_open(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows++;return 0; }
+static int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t q) { (void)ino;(void)ci;(void)q;windows++;return 0; }
 static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows--; }
+static void put_win_failed(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci; } /* K249: no flush of fsync()/close() runs here */
 static __attribute__((unused)) void report_idle_ask(efs_ino_t ino) { (void)ino; }
 int put_win_busy(efs_ino_t ino) { (void)ino;return windows!=0; }
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t ino) { (void)ino; }
 static __attribute__((unused)) void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) { (void)ino; (void)delay_ms; }
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc) { (void)ino;(void)ci;(void)rc;return 0; }
-static int dcache_chain_has(uint32_t s,const struct dcache_ent *e) { (void)s;return e==&g_dcache.e[0]; }
 void *efs_buf_alloc(uint32_t n) { return malloc(n); }
 static int alloc_fail_at,alloc_seen,alloc_error;
 void *efs_buf_alloc_result(uint32_t n,int *rc){if(++alloc_seen==alloc_fail_at){*rc=alloc_error;return NULL;}void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}

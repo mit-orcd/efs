@@ -77,8 +77,9 @@ struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t i,uint32_t c){(void)s;r
 void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_dirty=0;}
 void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 void dcache_note_dirty_bytes(int64_t n){(void)n;}
-int put_win_open(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows++;return 0;}
+int put_win_open(efs_ino_t i,uint32_t ci,uint64_t q){(void)ci;(void)q;assert(i==7);windows++;return 0;}
 void put_win_close(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7&&windows>0);windows--;}
+void put_win_failed(efs_ino_t i,uint32_t ci){(void)i;(void)ci;} /* K249: no flush of fsync()/close() runs here */
 static __attribute__((unused)) void report_idle_ask(efs_ino_t i){(void)i;}
 int put_win_busy(efs_ino_t i){(void)i;return windows!=0;}
 static __attribute__((unused)) void meta_flush_enqueue(efs_ino_t i){(void)i;}
@@ -94,6 +95,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;r
 void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;*off=*len=0;}
 int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 uint32_t data_chunk_size(void){return CS;}
+static __attribute__((unused)) __thread int t_slot_put; /* write.c, EFS_FAULTS: the slot flush's upload (K249) */
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 ''' + '\n'.join(fn(w, name) for name in (
     'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
@@ -144,7 +146,7 @@ int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
 void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n;}
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}
-''' + fn(v, 'chunk_put_worker') + '\n' + fn(w, 'dcache_chain_has') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
+''' + fn(v, 'chunk_put_worker') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
  free(g_dcache.e[0].data);memset(&g_dcache,0,sizeof(g_dcache));
  g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1,.wend=CS};
@@ -190,6 +192,12 @@ int main(void){
  assert(access(control,F_OK)<0 && !access(ready,F_OK));assert(!unlink(ready));
  ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"detached 0 %s\n",fifo);fclose(ctl);
  fault_deadline=1;assert(u1_fault_hold("detached",7,0)==EFS_ERR_BUSY);fault_deadline=0;
+ assert(!unlink(ready));
+ /* K249: with an inode named, another inode's chunk is not held; the named one is, and L fails it. */
+ ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"slot-put 0 %s 99\n",fifo);fclose(ctl);
+ assert(u1_fault_hold("slot-put",7,0)==EFS_OK && !access(control,F_OK));
+ ctl=fopen(control,"w");assert(ctl);fprintf(ctl,"slot-put 0 %s 7\n",fifo);fclose(ctl);
+ assert(write(gate,"L",1)==1);assert(u1_fault_hold("slot-put",7,0)==EFS_ERR_IO&&access(control,F_OK)<0);
  assert(!unlink(ready));
  /* A timed-out real detachment restores dirty ownership and closes its
   * exact window/reference, rather than publishing without the gate. */

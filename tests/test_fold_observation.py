@@ -165,6 +165,7 @@ static void report_landed_note(efs_ino_t ino) { (void)ino; }
 static unsigned renews; /* K171: the cache room queue told of a body's first upload (bufpool.c) */
 void efs_buf_pressure_renew(void) { ++renews; }
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
+static void put_win_failed(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;} /* K249: no flush of fsync()/close() runs here */
 #define replay_unheard(...) (assert(!"no image here awaits a verdict"), EFS_OK) /* K225: test_k38_stale_span_replay.py */
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
