@@ -2,17 +2,17 @@
 
 Coordinator's serial-wait review (Dec 3), item `raftpump`. This is performance work, not an alpha gate.
 
-**Verdict: the piece lives. On nuc, a prototype with one log sync per pump pass raised files/s by 47% and cut
-the median latency of `open(O_CREAT)`, `rename()` and `unlink()` by 29 to 38%. It is far outside the run-to-run
-spread. Source go is the lead's; the design (section 5) covers review conditions C1 to C4.**
-
-**Step 0 of the second review (section 4c): the design as written in section 5 does not keep that gain.**
-Replayed on devel's own passes, it makes a median of 3 and 4 `fdatasync()` calls per both-new pass where devel
-makes 3 and 6. On the follower that completes the quorum that is about 30% of the prototype's saving: drop, for
-that design. The cause is one rule: a noop frame (empty heartbeat or duplicate AppendEntries) may only join an
-open cohort, so each one that arrives for a group with no open cohort forces a joint release and a sync. If a noop
-frame may also open its group's cohort (variant B, which writes nothing), the replay gives 1 and 2, near the
-prototype's 1. Variant B is not reviewed.
+**Verdict: drop for the reviewed design (section 5, variant A); variant B is the lead's ruling.**
+- **Prototype:** on nuc, one log sync per pump pass raised files/s by 47% and cut the median latency of
+  `open(O_CREAT)`, `rename()` and `unlink()` by 29 to 38% (section 4b).
+- **Reviewed design (step 0, section 4c):** replayed on devel's own passes, the follower that completes the quorum
+  makes a median of 3 `fdatasync()` calls per both-new pass (mean 2.38) where devel makes 3 (mean 2.97); the
+  lagging follower makes 4 (4.11) where devel makes 6 (5.56). That is about 30% of the prototype's saving on the
+  quorum path. The cause is one rule: a noop frame (empty heartbeat or duplicate AppendEntries) may only join an
+  open cohort, so each one for a group with no open cohort forces a joint release and a sync.
+- **Variant B, not reviewed:** a noop frame may also open its group's cohort; it writes nothing. The replay then
+  gives 1 (1.00) and 2 (1.64), near the prototype's 1. It is a best case: this load has no reads, and a heartbeat
+  carrying a read probe still forces a release.
 
 - **The wait is real.** On a member that follows both groups, a pump pass with entries for both groups calls
   `fdatasync()` on the one raft log once per contiguous group run. The red count test measures 2 syncs for g0, g2
@@ -389,6 +389,11 @@ that completes the quorum: (2.97 - 2.38) / (2.97 - 1) = 30% for A, about 100% fo
   covered by another thread's `fdatasync()` counts as clean.
 - B's safety is argued here, not reviewed: its reply covers only entries already in the log, and a noop cohort
   that writes nothing adds no sync.
+- This load issues no reads. A heartbeat that carries a read probe (`last_log_index` set) is never noop-eligible,
+  so it forces a release under B as well (115 of n3's B syncs in `dc-one1`). A read load, or K236's ReadIndex
+  requests, would raise B's count.
+- Which node is the quorum follower flips between rounds (n3 in section 4b's counts, n2 in `dc-one1`); the tables
+  name the node and its role.
 
 ## 5. Design note, revised after the Dec 4 review (C1 to C4), for the go
 
