@@ -954,6 +954,76 @@ These are Mac runs (clang, 7 rounds, one copy); nuc r47 is below. The gain is sm
 - The eleven changed harnesses changed only stubs and signatures.
 - The test seam `put_win_test_nomem` (put_window.c 248) is compiled into release builds, where it is always 0; it is left as is.
 
+## 21. Piece (c2): D53 — a failed piece of a `write()` is stored later (by reading)
+
+Branch `claude/client-flush-p5d`, cut from `b9485d6d3`. Line numbers are at `b9485d6d3`. Nothing was run and no source was changed: the lead asked for a reading only until wave 277 lands.
+
+**In POSIX terms.**
+- `pwrite(fd, buf, n, off)` on a file without `O_APPEND`, where the request is one chunk piece or a later piece of a multi-chunk request.
+- The cache refuses the piece at once, so it goes to the write-back pool.
+- The pool's job writes the piece's bytes into the cache, then uploads the chunk, and the upload fails.
+- What the call returns:
+  - **first piece:** `-1`, with `errno` from that upload's error (EIO, ENOSPC for QUOTA, EAGAIN for BUSY);
+  - **later piece:** the byte count of the pieces before it (a short write).
+- Either way the call reports the failed piece's bytes as not written.
+- What POSIX expects:
+  - a `write()` that fails changes nothing;
+  - a short write of `k` bytes changes only those `k` bytes (D53: a failed call has no effect, later either).
+- What happens instead: the failed piece's bytes stay in the cache, marked dirty.
+  - The file's next flush (`fsync()`, `close()`, the background flush) uploads them.
+  - On disk, bytes the caller was told were not written replace the old contents of that range.
+  - If the old contents differ, the file ends up differing from what any sequence of successful calls could produce.
+
+**The route.**
+- `efs_fuse_write_buf_store` (`efs_fuse/write.c` 701) walks the request in pieces of at most one chunk.
+  - A piece the cache neither stores nor patches goes to `efs_wb_enqueue_owned` (794).
+  - A refusal ends the request: it returns the prefix count (813), or the error.
+  - The comment at 809–811 holds only for a piece the cache refused at the first try, which accepted none of its bytes.
+- `efs_wb_enqueue_owned` waits for its job (`writeback.c` 554) and returns the job's result (558), so the write-back job is synchronous for the `write()`.
+- The pool worker runs `efs_client_write_no_replicate` (`writeback.c` 360), then `write_chunks_no_replicate`, which returns the first failed job's rc (`write.c` 12641).
+- The job (`chunk_put_worker`, `write.c` 12468):
+  1. patches the cache with the piece (12484); from here the bytes are in the cache and dirty;
+  2. takes the chunk (`dcache_steal_dirty`, 12501) and uploads it (`dcache_put_now`, 12516);
+  3. returns `dcache_flush_complete`'s rc (12522).
+- On a failed upload `dcache_flush_complete` (9128) calls `dcache_flush_keep` (9056), which:
+  - marks the chunk dirty again (9073) when it still has its body;
+  - returns the upload's error, unless a newer REPORT covers it (K251) or the inode is gone (`dcache_retire_gone`).
+- So the error reaches the `write()` while the bytes stay queued for the next flush.
+- When the patch itself fails (12484–12495), the bytes were not accepted, and the error with `wb_error_record_lost` is right.
+- Also not affected:
+  - a job refused before it starts (a passed deadline or a cancelled call, `writeback.c` 336–337);
+  - a take that finds the chunk owned by another flusher (`st <= 0`, 12507–12514), which returns OK.
+
+**`O_APPEND` does not take this route.**
+- Both write callbacks send an `O_APPEND` descriptor to `fuse_append_prepared` before any cache or write-back step: `efs_fuse/write.c` 410–411 (`write`) and 674–687 (`write_buf`).
+- `fuse_append_prepared` (351–372) fails only before `efs_client_append_stage_commit` (365):
+  - allocating the stage;
+  - the publish burst;
+  - the lock;
+  - reserving the offset.
+- None of those places bytes. The commit returns nothing, and after it the call returns the full count (368), so an upload failure there belongs to `fsync()`.
+- So an `O_APPEND` `write()` has no form of this breach.
+- The ordinary `write` callback (`efs_fuse_write_store`, 426) has the same route with one piece: it returns the job's error at 442–449. `main.c` 1138–1141 selects it only for the mounted U1 fault test.
+
+**Which direction the code allows cheaply.** Not decided here. Two candidates, and only a reading of what each costs:
+1. **Count the accepted piece and leave its upload failure to `fsync()`.**
+   - Once step 1 has patched the cache, the job returns OK whenever `dcache_flush_complete` kept the bytes, so the `write()` counts the piece.
+   - That is what the direct cache patch in the same function already does (the `patch_rc == 0` arms): the bytes are accepted and their upload is the flush's business.
+   - Size: the job's return after a successful patch.
+   - Needs a check that every failure path of `dcache_flush_complete` either keeps the bytes dirty or records the loss for `fsync()`:
+     - `dcache_flush_keep` re-dirties only an entry that still has its body (`e->data`, 9073);
+     - an entry without one would lose the bytes with no error for `fsync()`.
+     - Whether the take can leave the entry without a body is not traced (compare section 19's body-less arm).
+2. **The cache gives the piece back.**
+   - Undo step 1's patch after a failed upload.
+   - The cache keeps no copy of the bytes the patch replaced, and other `write()`s may have patched the same chunk since. So this needs a pre-image per job and a merge against later patches.
+   - Not cheap. Not looked at further.
+
+**Owed.**
+- A harness case for the plain form, red on devel: one piece, the cache refuses it, the job patches it and the upload fails; the call returns an error; the next flush stores the piece's bytes.
+- It is test-only and follows once wave 277 has landed and devel is merged.
+- No fix and no row: the lead holds the D53 finding.
+
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
 - Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.
