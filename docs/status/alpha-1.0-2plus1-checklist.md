@@ -375,8 +375,9 @@ Historical October 22 legend (retained):
 | K249 | fsync() and close() return 0 while a whole chunk written before the call is not stored, after another uploader's upload of it failed | client, durability: the flush of `fsync()` and `close()` beside the mount's background uploads (stored data at risk only if the client dies) | VERIFY | yes | [K249](k/K249.md) |
 | K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | VERIFY | yes | [K250](k/K250.md) |
 | K251 | After a failed background upload an older copy of a chunk can be put back over a newer write that fsync() already confirmed | client, durability: the slot flush beside the commit of a newer upload of the same chunk (a confirmed write undone on storage) | VERIFY | yes | [K251](k/K251.md) |
+| K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | OPEN | yes | [K252](k/K252.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 125 VERIFY / 6 CLOSED / 6 DECIDED / 14 OPEN (251 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 125 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (252 rows).
 <!-- K-REGISTER:END -->
 
 
