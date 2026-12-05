@@ -1780,7 +1780,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests
 	python3 tests/test_k236_cross_mount.py --cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision
 	python3 tests/test_k236_cross_mount.py --attestation-restart
-	python3 tests/test_k236_cross_mount.py --cancel-regrant
 	python3 tests/test_k236_cross_mount.py --concurrent-shared-writes
 	python3 tests/test_k236_cross_mount.py
 	python3 tests/test_k236_cross_mount.py --contended-recall

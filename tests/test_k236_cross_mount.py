@@ -1317,6 +1317,9 @@ def attestation(cluster, mount, other, restart=False):
 # Modes that make test-long does not run, each with its reason (tests/test_make_test_recipe.py checks that every mode
 # is either in the Makefile or here).
 NOT_WIRED_MODES = {
+    '--cancel-regrant': 'passes with the cancel removed (three mutants, Dec 5, amd): the offer then ends at the '
+                        'acknowledgement or by the recall, with the same bytes; the lead unwired it until a mutant '
+                        'turns it red',
     '--lost-owner-replies': 'passes with b3e5aac65 undone in two ways (Dec 5, amd): both calls return within 0.02 s of '
                             'the lost reply with the same bytes, so the mode shows nothing an application sees; see '
                             'docs/testing/k236-finish-20261204.md',
