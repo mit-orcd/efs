@@ -1054,9 +1054,9 @@ Branch `claude/client-flush-p5d`, devel `057029962` merged. Line numbers are at 
 **The case.** `tests/test_flush_foreign_put_fail.py I`: case H, in a wait scope stalled 250 ms (> B = 200) as in case s, with no deadline.
 - Required: 0 within 1 s with 4/4 carried.
 - Devel `057029962`: `rc=-13`, `report_carries=4/4`, FAIL in plain, tsan and asan, 3 of 3 each.
-- Run it by name: it is kept out of the default set (`OPEN = 'I'`) until the fix, so `make test` stays green.
+- Until the fix it ran by name, kept out of the default set (`OPEN = 'I'`). With the fix (section 23) it is in the default set.
 
-**Design line (the reviewer's proposal; waiting for the lead's go).**
+**Design line (the reviewer's proposal). Superseded by section 23:** the line taken is the narrow form, only behind a window without a record. The unconditional form below was not taken.
 - The mark wait starts its B at its own begin, not at the scope's stall: one line after `efs_wait_begin` in `put_win_wait_marked`, `wait.from_ms = wait.since_ms`.
 - The wait has no RPC in it (put_window.h), so a stall of the operation before it says nothing about it.
 - It stays bounded:
