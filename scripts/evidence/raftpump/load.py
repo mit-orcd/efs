@@ -5,7 +5,8 @@ Usage: EFS_RAFTPUMP_OBS_DIR=<dir> python3 scripts/evidence/raftpump/load.py [TRE
 TREE is a built tree (make all, make tests/faults/efsd), plain or with scripts/evidence/raftpump/obs.patch
 (counts) or proto.patch (the one-sync prototype) applied.
 RUN_SECONDS (default 70) and THREADS (default 4) set the load. Node 1 leads both groups, so nodes 2 and 3
-follow both; each writes one line per pump pass to <dir>/obs-n<i>.txt (the patch's EFS_RAFTPUMP_OBS).
+follow both. LEADERS=split puts group 0 on node 1 and group 2 on node 2, so only node 3 follows both.
+Each member writes one line per pump pass to <dir>/obs-n<i>.txt (the patch's EFS_RAFTPUMP_OBS).
 Each thread works in its own directory: open(O_CREAT) and write 1 byte, close, rename() within the
 directory, unlink(), in a loop until the deadline. Prints uptime before and after, the loop count, files/s
 (loops per second) and the median and p90 latency of the create (open+write+close), rename and unlink calls.
@@ -18,6 +19,7 @@ sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 SECONDS = int(os.environ.get('RUN_SECONDS', '70'))
+SPLIT = os.environ.get('LEADERS', 'one') == 'split'
 THREADS = int(os.environ.get('THREADS', '4'))
 OBS = Path(os.environ['EFS_RAFTPUMP_OBS_DIR']).resolve()
 
@@ -56,7 +58,12 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1, extra_env={'EFS_RAFTPUMP_OBS': str(OBS / ('obs-n%d.txt' % i))})
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
-        print('leaders', k.place_leaders(c, 1, groups=(0, 2), timeout=15), flush=True)
+        if SPLIT:
+            print('leaders g0', k.place_leaders(c, 1, groups=(0,), timeout=15), flush=True)
+            print('leaders g2', k.place_leaders(c, 2, groups=(2,), timeout=15), flush=True)
+            print('placement', c.leader_placement(1), flush=True)
+        else:
+            print('leaders', k.place_leaders(c, 1, groups=(0, 2), timeout=15), flush=True)
         m = k.Mount(c, 1, 'mnt')
         dirs = []
         for t in range(THREADS):

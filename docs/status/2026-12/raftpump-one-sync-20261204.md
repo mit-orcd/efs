@@ -512,7 +512,12 @@ The scripts:
 - `scripts/evidence/raftpump/proto-count.patch`: the prototype with the counter.
 - `scripts/evidence/raftpump/leader_syncs.py`: the pump's own `fdatasync()` calls on one member, used to check the
   leader.
-- All three patches are files in the repository and are never applied to `src/`.
+- `scripts/evidence/raftpump/dc.patch` (step 0): `obs.patch` plus one record per frame of a pump pass (group, type,
+  devel cohort, design eligibility, bytes, own `fdatasync()` calls) and per devel cohort close.
+- `scripts/evidence/raftpump/design_count.py` (step 0): replays each pass under the section 5 design and counts its
+  `fdatasync()` calls; its devel replay must equal the measured count.
+- `load.py` takes `LEADERS=split` (group 0 led by node 1, group 2 by node 2).
+- All four patches are files in the repository and are never applied to `src/`.
 
 Cleanup: `~/bin/edelete --force --delete <dir>` for the obs directory and the patched tree. `load.py` stops its
 members itself.
