@@ -1060,6 +1060,70 @@ Branch `claude/client-flush-p5d`, devel `057029962` merged. Line numbers are at 
 - With the fix, I joins the default set.
 - Not chosen: running the mark wait outside the scope (`follow_only`). It would also drop the scope's absolute end and its record's events.
 
+## 23. Piece 1, the lead's question: can a real window be in case I's state? (by reading)
+
+At `2449aa12e`, devel `057029962`. Nothing was run on a host.
+
+**The rule.**
+- The mark wait ends B after the later of its own start (`from_ms`, the scope's stall in a stalled scope) and the last event of its source (progress.c 584).
+- `put_win_wait_marked` merges into that source the record the storing window watches (put_window.c 223–224).
+- A window gets that record at its opening, from the opener's scope (put_window.c 43–44: `efs_wait_record()`, NULL without a scope).
+- An upload stamps its scope's record at every fragment acknowledgement: `put_recv_reply`, write.c 4772, `efs_wait_event()`, which stamps `t_scope->rec` (progress.c 426–430).
+- The last acknowledgement comes inside `efs_client_put_fragments_parallel` (6853). After it there is local work only:
+  - the record of the stored chunk (`object_seq`, 7000), with no RPC between;
+  - the mark (`put_win_marked`, 7052).
+- So a window that carries a record has an event moments before its record, and a mark wait on it does not end at its first look, even in a stalled scope. It ends only if the storing thread stays more than B between its last acknowledgement and its mark: local work, under the rule.
+
+**1. The openers and their records.** Windows are opened in two places: the take (`dcache_steal_dirty_budgeted`, 8919) and the slot flush (`dcache_flush_slot_inner_budgeted`, 9317).
+
+| route | where the window is opened | scope, so record | event on it |
+|---|---|---|---|
+| `fsync()` | the take in `dcache_flush_ino_pass` (9638) and `dcache_flush_ci` (9734); pipeline jobs join the submitter (`jobs[i].rec`, 12422; the pool's join, 12311) | `efs_fuse_fsync_ino` (`efs_fuse/write.c` 951) | the acks, on the fsync's record |
+| `close()` | the same take | `efs_append_flush_report` (`efs_fuse/append.c` 318) | the same |
+| write-back of a `write()` | the take in `chunk_put_worker` (12501) on a write-back worker | the worker joins the write's record (`writeback.c` 320); `write_buf` enters a scope (`efs_fuse/write.c` 878), the ordinary write callback at 621 | the acks, on the write's record |
+| inline reclaim from a `write()` | the slot flush via `efs_dcache_maybe_reclaim` (12246), called from the write callbacks (`efs_fuse/write.c` 434, 816) | the write's | the acks |
+| unmount drain | `efs_dcache_drain_pending` | `main.c` 100 | the acks |
+| **the reclaim thread** | the take in `dcache_reclaim_main` (12109), pipe at 12136 | **none**: no scope anywhere in 11973–12210; its pipe jobs get `rec` = NULL (12422), and the pool installs nothing | **none** |
+| **the meta flush thread** | a held-unit flush of an async REPORT, `efs_dcache_flush_ino(only_ino)` at 4104 via `meta_flush_main` (4388), when the REPORT returns AGAIN; also `fuse_pressure_flush`'s callers if unscoped (append.c 355 enters one) | **none** (no scope in `meta_flush_main` outside its shutdown arm, 4467) | **none** |
+| `efs_client_shutdown` | `efs_dcache_flush_all` (node_cache.c 1339), after the drain's scope has left (`main.c` 163) | none | none; nothing waits on a mark then |
+
+**2. The last event.**
+- It is the acknowledgement of the last fragment (4772), stamped before the record (7000) and the mark (7052).
+- `efs_client_put_done`, the ticket release (7028), `efs_client_mark_chunk_dirty` and `report_landed_note` follow the record, before the mark; none stamps an event or sends an RPC.
+- Without a scope, `efs_wait_event()` stamps nothing (progress.c 428).
+
+**3. Case I's stub window.**
+- It is opened by the harness's background thread (`background`, test line 588; `bg_do(B_STEAL)`), which enters no scope. So it carries no record.
+- The stub landing (`record_landing`) stamps no event.
+- So case I models the reclaim thread, or the meta flush thread, as the storing flusher.
+- **Check (Mac, scratch copy, not committed):** with the background thread in a scope and `efs_wait_event()` just before the record (as 4772 → 7000), devel `057029962` passes I in 3 of 3. With the stub as committed it is red.
+
+**Outcome: b.** Only the unscoped openers leave the mark wait without a fresh event: the reclaim thread, and by reading the meta flush thread's held-unit flush.
+
+The defect for that route, in POSIX terms:
+- `fsync(fd)` from a caller whose scope has stalled longer than B, with no deadline. Chunk X of the file failed in the call's flush and was taken by the reclaim thread.
+- The reclaim thread's PUT has stored X and recorded it, and is between its record (7000) and its mark (7052).
+- `fsync()` returns -1/EIO. POSIX expects 0: every byte written before the call is stored, and the REPORT would carry it.
+- The window is microseconds long unless the reclaim thread is descheduled or waits on a lock there. Rare, not observed on a mount.
+
+**Weighed.**
+- **My line** (`wait.from_ms = wait.since_ms` in `put_win_wait_marked`):
+  - covers every opener, the unscoped ones included;
+  - is one line in one function;
+  - adds an exception to "waits in series": a mark wait in a stalled scope may take up to one more B, of local work only;
+  - needs the header sentence and the checks the lead listed under c.
+  - A narrower form changes `from_ms` only when the storing window carries no record (`!w->watch.rec`). It acts exactly where the defect is, and leaves the scoped routes under the plain rule.
+- **Giving those windows an event:** a scope on the reclaim thread and the meta flush thread.
+  - `follow_only` keeps their RPCs' bounds (progress.c 423), and `efs_wait_begin` skips its stall (507).
+  - But `look()` (552; only `!t_scope` returns the plain deadline, 556) treats a `follow_only` scope as a scope, so every wait of those two threads would end B after its last event. Today they run to their deadline, or with none.
+  - That changes two background threads' waits, K171's ground, and needs its own reading and cases. It keeps "waits in series" without an exception.
+- **Recommendation:** my line in its narrow form, `if (!w->watch.rec) wait.from_ms = wait.since_ms`.
+  - Set once, at the first look that finds the window.
+  - With the header sentence: a mark wait for a window that carries no record starts its B at its own begin. Up to one more B, local work only.
+  - Case I into the default set, plus the lead's three further checks (the hooked-clock case, the next-wait case, the mutant).
+  - A companion case (I with a scoped storing flusher and its event) is green on devel and stays so.
+  - Waiting for the go.
+
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
 - Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.
