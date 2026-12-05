@@ -4,20 +4,30 @@
 # Environment (the Makefile target passes its variables through):
 #   LIBFUSE_VERSION  3.X.Y to build; empty = the latest fuse-3.X.Y release tag
 #   LIBFUSE_PREFIX   install path; default deps/libfuse in the source tree
-#   LIBFUSE_FORCE    1 = replace an existing prefix
+#   LIBFUSE_FORCE    1 = replace an existing libfuse prefix
 #   LIBFUSE_TARBALL  offline route: a fuse-3.X.Y.tar.gz with a pinned sha256
-#   LIBFUSE_REMOTE   git repository to read tags from (tests only)
+#   LIBFUSE_REMOTE   a file:// git repository to read tags from (tests only)
 # Without -Dutils no fusermount3 is built: the system helper performs the mount.
 set -euo pipefail
 
 die() { echo "build_libfuse: $*" >&2; exit 1; }
 say() { echo "build_libfuse: $*"; }
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+# Meson and Ninja for the private venv when the host has none. meson 1.11.2 is
+# the newest release that still runs on Python 3.9 (RHEL 9); 1.12 needs 3.10.
+MESON_PIP=meson==1.11.2
+NINJA_PIP=ninja==1.13.2
+
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
+deps=$root/deps
 MIN=3.17.4
-remote=${LIBFUSE_REMOTE:-https://github.com/libfuse/libfuse.git}
+remote=https://github.com/libfuse/libfuse.git
+if [ -n "${LIBFUSE_REMOTE:-}" ]; then
+    case $LIBFUSE_REMOTE in file://*) remote=$LIBFUSE_REMOTE ;; *) die "LIBFUSE_REMOTE must be a file:// URL (tests only)" ;; esac
+fi
 version=${LIBFUSE_VERSION:-}
-prefix=${LIBFUSE_PREFIX:-$root/deps/libfuse}
+default_prefix=$deps/libfuse
+prefix=${LIBFUSE_PREFIX:-$default_prefix}
 case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
 tarball=${LIBFUSE_TARBALL:-}
 
@@ -55,7 +65,16 @@ pc_version() { sed -n "s/^Version: *//p" "$1/lib/pkgconfig/fuse3.pc" 2>/dev/null
 remove_tree() {
     if [ -x ~/bin/edelete ]; then ~/bin/edelete --force --delete "$1" >/dev/null; else rm -rf "$1"; fi
 }
+# canon PATH: PATH with its existing leading part resolved (symlinks, ..).
+canon() {
+    local p=$1 rest= r
+    while [ ! -d "$p" ]; do rest=/$(basename "$p")$rest; p=$(dirname "$p"); done
+    p=$(cd "$p" && pwd -P)
+    r=${p%/}$rest
+    echo "${r:-/}"
+}
 
+# Inputs first: nothing below touches the disk before they are valid.
 if [ -n "$version" ]; then
     is_version "$version" || die "LIBFUSE_VERSION=$version is not a 3.X.Y release version"
     ! ver_lt "$version" "$MIN" || die "libfuse $version is below the minimum $MIN (D81)"
@@ -71,20 +90,49 @@ if [ -n "$tarball" ]; then
     [ -n "$want" ] || die "no pinned sha256 for fuse-$version.tar.gz; use the git route or a pinned version"
 fi
 
-# An existing prefix: a no-op if good enough, replaced only with LIBFUSE_FORCE=1.
-if [ -e "$prefix" ] && [ "${LIBFUSE_FORCE:-}" != 1 ]; then
+# The prefix: never /, $HOME, the source tree, deps/ or a parent of one of them.
+prefix=$(canon "$prefix")
+for keep in / "$HOME" "$root" "$deps"; do
+    k=$(canon "$keep")
+    case "${k%/}/" in "${prefix%/}/"*) die "LIBFUSE_PREFIX $prefix is $keep or a parent of it; choose a directory of its own" ;; esac
+done
+
+# One run at a time per source tree.
+mkdir -p "$deps"
+lock=$deps/.libfuse.lock
+if ! mkdir "$lock" 2>/dev/null; then
+    die "another make libfuse holds $lock (pid $(cat "$lock/pid" 2>/dev/null || echo unknown)); if that process is gone, remove the directory"
+fi
+echo $$ > "$lock/pid"
+build= stage=
+cleanup() {
+    [ -z "$build" ] || [ ! -e "$build" ] || remove_tree "$build"
+    [ -z "$stage" ] || [ ! -e "$stage" ] || remove_tree "$stage"
+    rm -f "$lock/pid"; rmdir "$lock"
+}
+trap cleanup EXIT
+
+# An existing prefix: a libfuse prefix is a no-op if good enough and replaced
+# only with LIBFUSE_FORCE=1; an empty directory is used; anything else is refused.
+replace=0
+if [ -L "$prefix" ] || { [ -e "$prefix" ] && [ ! -d "$prefix" ]; }; then
+    die "LIBFUSE_PREFIX $prefix exists and is not a directory; remove it yourself"
+elif [ -d "$prefix" ] && [ -n "$(ls -A "$prefix")" ]; then
     have=$(pc_version "$prefix")
-    is_version "$have" || die "$prefix exists but holds no libfuse 3 (no lib/pkgconfig/fuse3.pc); LIBFUSE_FORCE=1 replaces it"
-    ! ver_lt "$have" "$MIN" || die "$prefix holds libfuse $have, below the minimum $MIN; LIBFUSE_FORCE=1 replaces it"
-    [ -z "$version" ] || [ "$version" = "$have" ] || die "$prefix holds libfuse $have, not $version; LIBFUSE_FORCE=1 replaces it"
-    say "$prefix already holds libfuse $have (minimum $MIN); nothing to do, LIBFUSE_FORCE=1 rebuilds"
-    exit 0
+    is_version "$have" || die "LIBFUSE_PREFIX $prefix is not empty and holds no libfuse 3 (no lib/pkgconfig/fuse3.pc); remove it yourself"
+    if [ "${LIBFUSE_FORCE:-}" = 1 ]; then
+        replace=1
+    else
+        ! ver_lt "$have" "$MIN" || die "$prefix holds libfuse $have, below the minimum $MIN; LIBFUSE_FORCE=1 replaces it"
+        [ -z "$version" ] || [ "$version" = "$have" ] || die "$prefix holds libfuse $have, not $version; LIBFUSE_FORCE=1 replaces it"
+        say "$prefix already holds libfuse $have (minimum $MIN); nothing to do, LIBFUSE_FORCE=1 rebuilds"
+        exit 0
+    fi
 fi
 
 build=${TMPDIR:-/tmp}/efs-libfuse-$$
 [ ! -e "$build" ] || die "build directory $build already exists"
 mkdir "$build"
-trap 'remove_tree "$build"' EXIT
 
 if [ -n "$tarball" ]; then
     [ -f "$tarball" ] || die "$tarball not found"
@@ -93,8 +141,8 @@ if [ -n "$tarball" ]; then
     tar -xzf "$tarball" -C "$build"
     say "source: $tarball (sha256 $got)"
 else
+    tags=$(git ls-remote --tags -- "$remote" 'refs/tags/fuse-3.*') || die "cannot list tags of $remote"
     if [ -z "$version" ]; then
-        tags=$(git ls-remote --tags "$remote" 'refs/tags/fuse-3.*') || die "cannot list tags of $remote"
         for t in $(printf '%s\n' "$tags" | sed -n 's|^[0-9a-f]*[[:space:]]*refs/tags/fuse-\(3\.[0-9]*\.[0-9]*\)$|\1|p'); do
             if [ -z "$version" ] || ver_lt "$version" "$t"; then version=$t; fi
         done
@@ -103,10 +151,14 @@ else
         ! ver_lt "$version" "$MIN" || die "latest release $version is below the minimum $MIN (D81)"
     fi
     tag=fuse-$version
-    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$remote" "$build/fuse-$version" \
+    # The commit the tag names: its peeled (^{}) line, else the tag line itself.
+    tagged=$(printf '%s\n' "$tags" | awk -v r="refs/tags/$tag" '$2 == r "^{}" {p = $1} $2 == r {t = $1} END {print (p != "" ? p : t)}')
+    [ -n "$tagged" ] || die "$remote has no tag $tag"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" -- "$remote" "$build/fuse-$version" \
         || die "cannot clone $tag from $remote"
     commit=$(git -C "$build/fuse-$version" rev-parse HEAD)
     say "source: $tag at commit $commit"
+    [ "$commit" = "$tagged" ] || die "the clone of $tag is at $commit, but the tag names $tagged (a branch of the same name?)"
     checked=$(checked_commit "$tag")
     if [ -z "$checked" ]; then
         say "$tag is not in the checked table"
@@ -117,11 +169,11 @@ fi
 
 # Meson and Ninja: the host's, else a private venv under deps/.
 if ! command -v meson >/dev/null || ! { command -v ninja || command -v ninja-build; } >/dev/null; then
-    venv=$root/deps/meson-venv
+    venv=$deps/meson-venv
     if [ ! -x "$venv/bin/meson" ] || [ ! -x "$venv/bin/ninja" ]; then
-        say "meson or ninja missing: installing both with pip into $venv"
+        say "meson or ninja missing: installing $MESON_PIP and $NINJA_PIP with pip into $venv"
         python3 -m venv "$venv" || die "python3 -m venv $venv failed"
-        "$venv/bin/pip" install -q meson ninja || die "pip install meson ninja into $venv failed"
+        "$venv/bin/pip" install -q --no-cache-dir "$MESON_PIP" "$NINJA_PIP" || die "pip install into $venv failed"
     else
         say "meson or ninja missing: using $venv"
     fi
@@ -132,15 +184,32 @@ ninja=$(command -v ninja || command -v ninja-build)
 meson setup "$build/build" "$build/fuse-$version" --prefix="$prefix" --libdir=lib \
     -Dexamples=false -Dtests=false -Dutils=false -Duseroot=false --wrap-mode=nodownload
 "$ninja" -C "$build/build"
-if [ -e "$prefix" ]; then
-    say "LIBFUSE_FORCE=1: replacing $prefix (held libfuse $(pc_version "$prefix"))"
-    remove_tree "$prefix"
-fi
-meson install -C "$build/build" || die "meson install failed; $prefix may be partial, LIBFUSE_FORCE=1 replaces it"
+# --destdir keeps fuse3.pc (prefix=) and every recorded path at the final
+# prefix; the stage sits beside it, so the move into place is a rename.
+mkdir -p "$(dirname "$prefix")"
+stage=$(dirname "$prefix")/.libfuse-stage-$$
+meson install -C "$build/build" --destdir "$stage" >/dev/null || die "meson install failed; $prefix is unchanged"
+staged=$stage$prefix
 
-installed=$(PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig pkg-config --modversion fuse3) || die "pkg-config finds no fuse3 in $prefix"
-lib=$prefix/lib/libfuse3.so.$version
-[ -f "$lib" ] || die "$lib not installed"
+installed=$(PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --modversion fuse3) || die "pkg-config finds no fuse3 in the staged install"
+[ "$installed" = "$version" ] || die "installed version $installed, want $version; $prefix is unchanged"
+libdir=$(PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --variable=libdir fuse3)
+libs=$(find "$stage$libdir" -maxdepth 1 -type f -name 'libfuse3.so.*')
+[ -n "$libs" ] && [ "$(printf '%s\n' "$libs" | wc -l)" -eq 1 ] || die "want one libfuse3.so.* file in $libdir, found: ${libs:-none}"
+soname=$(readelf -d "$libs" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
+[ -n "$soname" ] || die "no soname in $libs"
+lib=$libdir/$(basename "$libs")
+sum=$(sha256 "$libs")
+
+if [ $replace = 1 ]; then
+    say "LIBFUSE_FORCE=1: replacing $prefix (held libfuse $(pc_version "$prefix"))"
+    mv "$prefix" "$stage/old"
+elif [ -d "$prefix" ]; then
+    rmdir "$prefix"   # the empty directory checked above
+fi
+mv "$staged" "$prefix"
 say "installed fuse3 $installed in $prefix"
-say "sha256 $(sha256 "$lib")  $lib"
-[ "$installed" = "$version" ] || die "installed version $installed, want $version"
+say "library $lib soname $soname sha256 $sum"
+if [ "$prefix" != "$(canon "$default_prefix")" ]; then
+    say "make needs EFS_FUSE_PREFIX=$prefix to build against it"
+fi

@@ -238,8 +238,9 @@ MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 # System fuse3 (>= 3.12, bounded active-worker API). pkg-config supplies -I and -lfuse3.
 # `make libfuse` builds a private libfuse into deps/libfuse; when it is there and
-# EFS_FUSE_PREFIX is not given, the build takes fuse3 from it.
-ifeq ($(EFS_FUSE_PREFIX),)
+# EFS_FUSE_PREFIX is not given at all (an empty value means the system fuse3),
+# the build takes fuse3 from it.
+ifeq ($(origin EFS_FUSE_PREFIX),undefined)
 ifneq ($(wildcard $(CURDIR)/deps/libfuse/lib/pkgconfig/fuse3.pc),)
 EFS_FUSE_PREFIX := $(CURDIR)/deps/libfuse
 endif
@@ -1242,7 +1243,7 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
 # A new private libfuse (make libfuse) recompiles and relinks the client.
-$(CLIENT_OBJS) efs-fuse: $(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)
+$(CLIENT_OBJS) efs-fuse: $(if $(EFS_FUSE_PREFIX),$(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc))
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)
