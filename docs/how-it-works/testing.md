@@ -460,9 +460,9 @@ and checks rename/unlink/recreate, exact bytes, mode, IDs, size and timestamps
 on another cold mount. Metadata eviction counters identify an owning mount
 and interval, but do not name the individual row involved in the overwrite.
 
-Each profile also retains 662 suite receipts: two 224-case all/basic lanes,
+Each profile also retains 665 suite receipts: two 224-case all/basic lanes,
 72 peer, 27 persistence prepare plus 27 clean-remount verify, 29 identity,
-and 59 extended root including its cold verification. The three ordinary
+and 62 extended root including its cold verification. The three ordinary
 lanes use the non-root account, and privileged tests use their real
 credential-dropped actors. The stock persistence remount uses the same
 mount path because its symlink fixture records an absolute target. The
