@@ -399,6 +399,7 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
                              const struct efs_ino_size_rec *irecs, uint32_t in,
                              struct report_held **held, uint32_t *nheld);
 static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept);
+static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci);
 static int unit_wait_idle(efs_ino_t ino);
 static void unit_wake(void);
 static uint64_t unit_change_gen(void);
@@ -1085,6 +1086,45 @@ static int pub_slot_holds(int i, efs_ino_t ino)
            dirty_set_has(pub_slots[i].keys, pub_slots[i].mask, ino));
 }
 
+/* K236 (D53, D74): the files with a shared-mode write() in progress, under dirty_mu. A background REPORT leaves such a
+ * file to its caller: what the call staged is published by the call's own REPORT or discarded by it
+ * (efs_dcache_take_back), never sent by a drain between the call's failed REPORT and the discard.
+ * shortcut: a call that finds every cell taken is not listed and has that window, raise the count if FUSE runs
+ * more threads than this. */
+#define SHARED_CALLS 64
+static efs_ino_t g_shared_call[SHARED_CALLS];
+
+static int shared_call_locked(efs_ino_t ino)
+{
+    for (int i = 0; ino && i < SHARED_CALLS; i++)
+        if (g_shared_call[i] == ino)
+            return 1;
+    return 0;
+}
+
+/* The cell to pass back at the call's end, or -1. */
+int efs_dcache_shared_write_begin(efs_ino_t ino)
+{
+    int cell = -1;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    for (int i = 0; i < SHARED_CALLS && cell < 0; i++)
+        if (!g_shared_call[i]) {
+            g_shared_call[i] = ino;
+            cell = i;
+        }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return cell;
+}
+
+void efs_dcache_shared_write_end(int cell)
+{
+    if (cell < 0)
+        return;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    g_shared_call[cell] = 0;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+}
+
 /* Caller holds dirty_mu. */
 static int pub_has_locked(efs_ino_t ino)
 {
@@ -1342,6 +1382,8 @@ static int pub_enter_locked(efs_ino_t ino, int report,
 /* A background REPORT's slot: it waits for none. Caller holds dirty_mu. */
 static int pub_try_report_locked(efs_ino_t ino)
 {
+    if (shared_call_locked(ino)) /* K236: its write() publishes or discards */
+        return PUB_HELD;
     int slot = pub_enter_locked(ino, 1, NULL, 0);
     if (slot == PUB_FULL)
         pub_miss_locked(ino);
@@ -1939,7 +1981,7 @@ static void dirty_snap_save_locked(struct dirty_snap *ds, efs_ino_t only_ino)
 
         while (r) {
             next = r->next;
-            if (!pub_has_locked(r->ino))
+            if (!pub_has_locked(r->ino) && !shared_call_locked(r->ino))
                 (void)dirty_snap_take_record(ds, r);
             r = next;
         }
@@ -6417,6 +6459,7 @@ struct dcache_ent {
     uint32_t recovery_cycles;
     uint8_t stalled;
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
+    unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
@@ -6651,7 +6694,8 @@ out:
 /* Caller holds the cache mutex. A newer ACK may already have freed its body,
  * but its sequence cannot be evicted while an older copy can still land.
  * 1: that was the last copy and the entry still names the given-up object: the caller runs dcache_given_up_drop, which
- * looks for newer bytes, once it holds no cache lock. */
+ * looks for newer bytes, once it holds no cache lock. 2 (K236): the last copy of a chunk taken back: the caller runs
+ * shared_take_back_chunk instead. */
 static int dcache_snapshot_done_locked(struct dcache_ent *e)
 {
     if (!e || !e->snapshots)
@@ -6663,6 +6707,11 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e)
         dcache_pin_release(e);
     if (e->snapshots)
         return 0;
+    if (e->taken_back) { /* K236: whatever the PUT did, nothing of the chunk is published */
+        e->taken_back = 0;
+        e->given_up_seq = 0;
+        return 2;
+    }
     uint64_t seq = e->given_up_seq;
     e->given_up_seq = 0;
     return seq && seq == e->object_seq && e->object_gen;
@@ -6676,7 +6725,9 @@ static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci)
     int drop = dcache_snapshot_done_locked(e);
     uint64_t gen = drop ? e->object_gen : 0, seq = drop ? e->object_seq : 0;
     pthread_mutex_unlock(dcache_mu(s));
-    if (drop)
+    if (drop == 2)
+        (void)shared_take_back_chunk(ino, ci);
+    else if (drop)
         dcache_given_up_drop(ino, ci, gen, seq);
 }
 
@@ -6956,6 +7007,11 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
 #if EFS_FAULTS
     /* K249 mounted case: the slot flush's upload, its fragments stored, held; released with L, its reply is lost. */
     if (t_slot_put && u1_fault_hold("slot-put", ino, ci) == EFS_ERR_IO) {
+        efs_client_put_release(ticket.id.seq, 0);
+        return EFS_ERR_IO;
+    }
+    /* test-only (K236): any upload of the chunk, its fragments stored; released with L, it fails. */
+    if (u1_fault_hold("put", ino, ci) == EFS_ERR_IO) {
         efs_client_put_release(ticket.id.seq, 0);
         return EFS_ERR_IO;
     }
@@ -9530,7 +9586,9 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         if (prc != EFS_OK && ours && seq && held->committed_object && held->committed_seq > seq)
             prc = EFS_OK;
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
-        int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
+        int drop = dcache_snapshot_done_locked(held);
+        if (drop != 2) /* K236: a chunk taken back goes whether its PUT landed or not */
+            drop = drop && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
@@ -9550,7 +9608,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
             efs_buf_free(copy, len);
-            dcache_given_up_drop(ino, ci, drop_gen, drop_seq);
+            if (drop == 2)
+                (void)shared_take_back_chunk(ino, ci);
+            else
+                dcache_given_up_drop(ino, ci, drop_gen, drop_seq);
             pthread_mutex_lock(io);
             pthread_mutex_lock(mu);
             e = &g_dcache.e[s];
@@ -11635,6 +11696,64 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     *bytes += had && !still ? wend : 0;
     *kept += still;
     return 1;
+}
+
+/* K236: one chunk of efs_dcache_take_back: body, uploaded object's identity (and its ticket), row and read image go. No
+ * lost byte and no writeback error. 0: a PUT of it is in flight or an append owns it; marked, a PUT's end comes back.
+ * Caller holds no cache lock. */
+static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    int held = e && (efs_writer_state_owned(e->writer) || e->snapshots);
+    if (e && e->snapshots)
+        e->taken_back = 1;
+    if (e && !held && e->stalled) { /* its pending error ends with the bytes: the write() returned it */
+        e->stalled = 0;
+        wb_error_record_resolve(ino);
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    if (held)
+        return 0;
+    if (e)
+        dcache_drop_locked(ino, ci, 0);
+    putid_drop(ino, ci, 0);
+    export_forget_unreported(ino, ci);
+    dcache_forget_images(ino, ci);
+    efs_client_map_opened(ino); /* the next read() asks for the row again */
+    return 1;
+}
+
+/* K236 (D53, D74): a shared-mode write() of ino returns -1, and nothing it staged may be published after that return:
+ * another mount's later write() orders after this call. The chunks [first, end) it wrote are discarded and the file's
+ * REPORT marks dropped, under the file's REPORT slot: a REPORT in flight ends first, and none follows with them. In
+ * shared mode every write() publishes before it returns and the kernel sends one write() of a file at a time, so
+ * nothing else of the file is unpublished.
+ * shortcut: asynchronous direct I/O can run two write() calls of one file at once; a failing one then discards the
+ * other's bytes in a chunk they share while that one may still return success. Serialize shared writes per file if
+ * such callers appear. The same write() may succeed next: no lost byte, no writeback error. */
+void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
+{
+    struct dirty_snap ds;
+    uint32_t left = 0;
+
+    memset(&ds, 0, sizeof(ds));
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int pub = pub_get_locked(ino, 1, 0);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    report_snapshot_lock(ino);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    dirty_snap_save_locked(&ds, ino);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    report_snapshot_unlock(ino);
+    for (uint32_t ci = first; ci < end; ci++)
+        left += !shared_take_back_chunk(ino, ci);
+    fprintf(stderr, "shared-take-back ino=%llu chunks=[%u,%u) marked=%llu in_upload=%u slot=%d: of a failed write(), "
+            "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)ds.chunk_count, left, pub);
+    if (pub >= 0)
+        pub_release(pub);
+    dirty_snap_free(&ds);
 }
 
 /* The entries past the byte that this REPORT never carried (not put yet): listed by a walk of the cache, then each

@@ -614,22 +614,25 @@ def failed_shared_write(cluster, work):
         ino = os.fstat(a).st_ino
         rounds = iter(range(100))
 
-        def refused(payload, offset):
-            """One pwrite() on the owner whose own metadata commit fails inside the call."""
+        def refused(payload, offset, phase='report-send', ci=0):
+            """One write on the owner that fails inside the call: its metadata commit (or its upload) is refused."""
             fifo = work / f'refuse-{next(rounds)}'
             os.mkfifo(fifo)
             release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
             os.write(release, b'L')
-            held = owner.text().count(f'u1-released phase=report-send ino={ino} ci=0 rc=-1\n')
-            control.write_text(f'report-send 0 {fifo} {ino}\n')
+            line = f'u1-released phase={phase} ino={ino} ci={ci} rc=-1\n'
+            held = owner.text().count(line)
+            taken = owner.text().count(f'shared-take-back ino={ino} ')
+            control.write_text(f'{phase} {ci} {fifo} {ino}\n')
             try:
                 count = os.pwrite(a, payload, offset)
             except OSError as exc:
                 assert exc.errno == errno.EIO, exc
             else:
-                raise AssertionError(f'pwrite returned {count}: the mount did not commit inside the call (not shared?)')
-            # The commit failed inside the call: the mount was in shared mode.
-            assert owner.text().count(f'u1-released phase=report-send ino={ino} ci=0 rc=-1\n') == held + 1
+                raise AssertionError(f'write returned {count}: the mount did not commit inside the call (not shared?)')
+            # The failure was inside the call (the mount was in shared mode), and the call discarded its bytes.
+            assert owner.text().count(line) == held + 1
+            assert owner.text().count(f'shared-take-back ino={ino} ') == taken + 1
             assert not control.exists()
 
         # D53 alone: no other call follows the failed one.
@@ -649,14 +652,32 @@ def failed_shared_write(cluster, work):
         assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
         verify(b, contents)
         verify(a, contents)
-        # The cause is gone: the same calls succeed, and nothing fails late.
-        overwrite(a, contents, b'Z' * PART, PART)
-        contents.extend(b'E' * PART)
-        assert os.pwrite(a, b'E' * PART, 3 * PART) == PART
+        # No wait: the owner's own fsync() and close() succeed and send nothing of the failed call.
+        refused(b'X' * PART, PART)
+        os.fsync(a)
+        os.close(os.dup(a))
+        verify(b, contents)
+        verify(a, contents)
+        # The upload fails instead of the commit.
+        refused(b'X' * PART, PART, phase='put')
         os.fsync(a)
         verify(b, contents)
         verify(a, contents)
-    print('PASS failed shared pwrite: not stored later, not over a later write, size kept, retry works', flush=True)
+        # One write over two chunks whose second chunk is refused: neither chunk is stored, the size stays.
+        refused(b'X' * (2 * PART), CHUNK - PART, ci=1)
+        os.fsync(a)
+        assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
+        verify(b, contents)
+        verify(a, contents)
+        # The cause is gone: the same calls succeed, and nothing fails late.
+        overwrite(a, contents, b'Z' * PART, PART)
+        contents.extend(b'E' * PART)
+        assert os.pwrite(a, b'E' * PART, len(contents) - PART) == PART
+        os.fsync(a)
+        verify(b, contents)
+        verify(a, contents)
+    print('PASS failed shared pwrite: not stored later (commit or upload refused, one or two chunks), not over a later '
+          'write, size kept, fsync and close send nothing, retry works', flush=True)
 
 
 def metadata_revision(cluster, work):

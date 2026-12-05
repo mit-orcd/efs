@@ -97,6 +97,7 @@ int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;r
 uint32_t data_chunk_size(void){return CS;}
 static __attribute__((unused)) __thread int t_slot_put; /* write.c, EFS_FAULTS: the slot flush's upload (K249) */
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
+static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(0);return 0;} /* K236: no entry here is taken back */
 ''' + '\n'.join(fn(w, name) for name in (
     'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
     'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_snapshot_superseded', 'dcache_snapshot_committed_after',

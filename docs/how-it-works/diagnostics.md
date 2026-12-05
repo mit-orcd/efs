@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 141 diagnostic keys in 346 (key, function) rows, 36 error codes; 420 `fprintf(stderr` calls carry no key and are not listed.
+Found: 142 diagnostic keys in 347 (key, function) rows, 36 error codes; 420 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -375,6 +375,7 @@ Found: 141 diagnostic keys in 346 (key, function) rows, 36 error codes; 420 `fpr
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_one` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_say_unrecoverable` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_skip` | `server/segment_rebuild` |
+| `shared-take-back` | `src/client/write.c` | `efs_dcache_take_back` | `client/write` |
 | `stage-evict` | `src/client/stage_evict.c` | `evict_cold_tabs` | `client/stage_evict` |
 | `stage-evict` | `src/client/stage_evict.c` | `evict_pass` | `client/stage_evict` |
 | `stop-refused` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |

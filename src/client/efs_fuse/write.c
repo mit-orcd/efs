@@ -656,6 +656,23 @@ static int shared_write_publish(efs_ino_t ino, int bytes, uint64_t cookie, int *
     return rc == EFS_OK ? bytes : efs_rc_to_errno(rc);
 }
 
+/* K236 (D53, D74): the end of a shared-mode write() that staged bytes (rc: the staging's result). It publishes them
+ * before it returns. If it returns -1, nothing of the call is published later: what it left in the cache is discarded
+ * here, so no later flush sends it, over another mount's later write() or at all.
+ * shortcut: an O_APPEND write keeps its bytes for a later REPORT, as before: they lie in its own reservation, which
+ * no other mount's write() can reach, and only that REPORT closes the reservation (a discard left it open, and the
+ * other mount's next append failed with EIO). Give it the append abandon when D53 is to hold for appends too. */
+static int shared_write_finish(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size, int rc,
+                               uint64_t cookie, int *unknown)
+{
+    if (rc > 0)
+        rc = shared_write_publish(ino, rc, cookie, unknown);
+    uint32_t cs = fuse_chunk_size();
+    if (rc < 0 && cs && size && offset >= 0 && !(fi && (fi->flags & O_APPEND)))
+        efs_dcache_take_back(ino, (uint64_t)offset / cs, ((uint64_t)offset + size - 1) / cs + 1);
+    return rc;
+}
+
 int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
@@ -676,11 +693,13 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     uint64_t shared_cookie = 0;
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, size, &shared_cookie);
+    int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
     if (rc == 0)
         rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
     int failed_shared_report = 0;
-    if (rc > 0 && use.shared)
-        rc = shared_write_publish(ino, rc, shared_cookie, &failed_shared_report);
+    if (staged)
+        rc = shared_write_finish(ino, fi, offset, size, rc, shared_cookie, &failed_shared_report);
+    efs_dcache_shared_write_end(listed);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     if (rc == -EIO && failed_shared_report)
@@ -947,11 +966,14 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     uint64_t shared_cookie = 0;
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, &shared_cookie);
+    int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
     if (rc == 0)
         rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
     int failed_shared_report = 0;
-    if (rc > 0 && use.shared)
-        rc = shared_write_publish(ino, rc, shared_cookie, &failed_shared_report);
+    if (staged)
+        rc = shared_write_finish(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, rc, shared_cookie,
+                                 &failed_shared_report);
+    efs_dcache_shared_write_end(listed);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
     if (rc == -EIO && failed_shared_report)
