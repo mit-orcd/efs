@@ -320,11 +320,17 @@ def timestamp_dirty_write_sequence(d, args):
     p = timestamp_file(d)
     with open(p, 'r+b', buffering=0) as stream:
         assert os.pwrite(stream.fileno(), b'Z', 0) == 1
-        deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT)
+        # The earlier write can update mtime while the denied call runs.
+        # A handler unit check covers whether denial reaches the flush path.
+        denied(actor(B, 'utime', p, *EXPLICIT), errno.EPERM)
         ok(actor(A, 'utime', p, *EXPLICIT))
         os.fsync(stream.fileno())
     expect(snapshot(p), mtime=EXPLICIT[1])
     assert p.read_bytes() == b'Z' + PAYLOAD[1:]
+    if args.peer:
+        peer = args.peer / d.parent.name / d.name / p.name
+        expect(snapshot(peer), mtime=EXPLICIT[1])
+        assert peer.read_bytes() == b'Z' + PAYLOAD[1:]
 
 
 @case
