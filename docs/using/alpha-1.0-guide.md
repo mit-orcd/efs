@@ -61,6 +61,26 @@ with another build identity is refused at connection. Upgrades therefore
 stop everything, replace all binaries and start again. A change of the store
 format needs a fresh format; there is no migration.
 
+### When the system libfuse is too old
+
+Alpha 1.0 needs libfuse 3.17.4 or newer (decision D81). Rocky Linux 10 ships
+3.16.2 and RHEL 9 ships 3.10.2. On such a host, build a private libfuse
+without root from the pinned release tarball, then build EFS against it:
+
+```bash
+mkdir -p ~/efs-deps/src     # put fuse-3.17.4.tar.gz here
+EFS_DEPS_SRC=~/efs-deps/src scripts/deps/build_libfuse.sh 3.17.4 ~/efs-deps/libfuse-3.17.4
+make EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse-3.17.4 all
+```
+
+The script needs `meson` and `ninja`. It checks the tarball's sha256 against
+its pinned table before it unpacks anything, refuses a prefix that already
+exists, and with `--fetch` downloads the tarball from the libfuse release page
+first. `efs-fuse` records the prefix path as its library search path (rpath),
+so the prefix must exist at the same path on every host where that binary
+runs; `ldd ./efs-fuse` shows which `libfuse3.so.3` it loads. The private
+build has no setuid helper: the system `fusermount3` still performs the mount.
+
 ## Configuration
 
 Configuration is the command line. There is no configuration file, node id,
