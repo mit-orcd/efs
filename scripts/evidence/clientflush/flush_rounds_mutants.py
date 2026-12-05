@@ -4,7 +4,8 @@
 exits: tests/test_put_window_callers.py exits (the real capture, every failure exit, the set).
 rounds: tests/test_flush_foreign_put_fail.py, default set (A and B included).
 I, deadline, stalled_series (the stalled-scope mark wait): tests/test_flush_foreign_put_fail.py I; tests/test_put_window_deadline.py
-(its case a_mark_wait_behind_an_old_record_ends_at_its_first_look); tests/test_k171_progress.py stalled_series.
+(its cases a_mark_wait_behind_an_old_record_ends_at_its_first_look and, for the B re-anchored at every look,
+a_foreign_close_does_not_move_its_b); tests/test_k171_progress.py stalled_series.
 marked: tests/test_put_window_callers.py exits, its marked part (the real dcache_put_now wrapper and the real opens of the take and
 the slot flush; the rounds harness stubs both, so F and G show the wait, not that the product marks and passes the
 sequence).
@@ -84,6 +85,8 @@ MUTANTS.update({
     'deadline: every mark wait starts at its own begin': ('deadline', PW,
         '        else /* no record, so no event: a stall before this wait says nothing of it ("Waits in series") */\n            wait.from_ms = wait.since_ms;\n',
         '        wait.from_ms = wait.since_ms;\n', None),
+    'deadline: the B re-anchored at every look': ('deadline', PW,
+        '            wait.from_ms = wait.since_ms;\n', '            wait.from_ms = efs_wait_now_ms();\n', None),
     'stalled_series: every wait exempt in efs_wait_begin': ('stalled_series', PR,
         '        if (stalled && advanced_at(t_scope->rec, stalled) == stalled)\n            w->from_ms = stalled;',
         '        (void)stalled;', None),

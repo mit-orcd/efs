@@ -1091,11 +1091,12 @@ At `2449aa12e`, devel `057029962`. Nothing was run on a host.
 |---|---|---|---|
 | `fsync()` | the take in `dcache_flush_ino_pass` (9638) and `dcache_flush_ci` (9734); pipeline jobs join the submitter (`jobs[i].rec`, 12422; the pool's join, 12311) | `efs_fuse_fsync_ino` (`efs_fuse/write.c` 951) | the acks, on the fsync's record |
 | `close()` | the same take | `efs_append_flush_report` (`efs_fuse/append.c` 318) | the same |
-| write-back of a `write()` | the take in `chunk_put_worker` (12501) on a write-back worker | the worker joins the write's record (`writeback.c` 320); `write_buf` enters a scope (`efs_fuse/write.c` 878), the ordinary write callback at 621 | the acks, on the write's record |
-| inline reclaim from a `write()` | the slot flush via `efs_dcache_maybe_reclaim` (12246), called from the write callbacks (`efs_fuse/write.c` 434, 816) | the write's | the acks |
+| write-back of a `write()` | the take in `chunk_put_worker` (12501 → `dcache_steal_dirty` → 8919) on a write-back worker | the worker joins the write's record (`writeback.c` 320), taken at the enqueue (`efs_wait_record()`, `writeback.c` 543). Both enqueues (`efs_fuse/write.c` 442, 794) run inside the write callbacks' scopes (621, 878), so the record is the write's. The job runs on a put pool thread that joins `job->rec` (12311), or inline in the submitter (12408). Checked again in piece (d): a record. Without a scope only through `efs_client_write` (12547 → `client_write_run`), whose callers are `efs_bench.c` 514 and 731, not a mount route | the acks, on the write's record |
+| inline reclaim from a `write()` | the slot flush via `efs_dcache_maybe_reclaim` (12246), called from the write callbacks (`efs_fuse/write.c` 434, 816) | the write's. Checked in piece (d): 434 and 816 are in `efs_fuse_write_store` / `efs_fuse_write_buf_store`, reached only from `efs_fuse_write_admitted_run_inner` (387) / `efs_fuse_write_buf_admitted_run_inner` (649), which run from `efs_fuse_write_run` (627) / `efs_fuse_write_buf_run` (884) inside the scopes entered at 621 / 878 | the acks |
 | unmount drain | `efs_dcache_drain_pending` | `main.c` 100 | the acks |
 | **the reclaim thread** | the take in `dcache_reclaim_main` (12109), pipe at 12136 | **none**: no scope anywhere in 11973–12210; its pipe jobs get `rec` = NULL (12422), and the pool installs nothing | **none** |
 | **the meta flush thread** | a held-unit flush of an async REPORT, `efs_dcache_flush_ino(only_ino)` at 4104 via `meta_flush_main` (4388), when the REPORT returns AGAIN; also `fuse_pressure_flush`'s callers if unscoped (append.c 355 enters one) | **none** (no scope in `meta_flush_main` outside its shutdown arm, 4467) | **none** |
+| **the meta flush thread, whole mount** (added in piece (d), the wave 279 review) | the same held-unit flush for a whole-mount REPORT (`only_ino` 0): `efs_dcache_flush_all` (4104 → 9917) → `dcache_flush_all_slots` → `dcache_flush_slot` (9550) → the slot flush's open (9317) | **none**, as the row above | **none** |
 | `efs_client_shutdown` | `efs_dcache_flush_all` (node_cache.c 1339), after the drain's scope has left (`main.c` 163) | none | none; nothing waits on a mark then |
 
 **2. The last event.**
@@ -1141,7 +1142,8 @@ The defect for that route, in POSIX terms:
   - Chunk X of the file failed in the call's flush and was stored by an uploader without a scope (the reclaim thread, or the background REPORT's held-unit flush), which is between its record and its mark.
   - Before: -1/EIO although every byte written before the call is stored.
   - After: 0, once the mark comes.
-- **The allowance:** that call can now wait up to one more B in that mark wait, from the wait's own begin, for local work only. Between its record and its mark the uploader sends nothing.
+- **The allowance:** that call can now wait up to one more B in each such mark wait, from the wait's own begin, for local work only. Between its record and its mark the uploader sends nothing.
+  - Correction (wave 279 review, piece (d)): the allowance is one B per mark wait, not per call. The flush makes one mark wait per stored chunk (`put_win_wait_marked`, write.c 9785) and fails at the first that runs out. So a call whose k failed chunks were all stored by uploaders without a scope can block up to k × B in the worst case. The `progress.h` sentence says so since `a1ea96ee2`.
   - If the mark does not come within B, the call fails BUSY/EIO as before.
   - The thread deadline and a cancel still end it.
 - **Source:**
@@ -1155,12 +1157,17 @@ The defect for that route, in POSIX terms:
     - `a_mark_wait_behind_no_record_gets_its_own_b`: the mark never comes; still waiting at B-1 after its begin, BUSY at B, no hang;
     - `a_mark_wait_behind_an_old_record_ends_at_its_first_look`: a window with a record, its last event 2 B old, in a stalled scope; BUSY without a sleep;
     - `the_next_wait_still_starts_at_the_stall`: after a mark wait that got its mark, the scope's next window wait ends at its first look. It began at the stall, after `efs_wait_end` stamped the scope with the mark wait's source.
+    - `a_foreign_close_does_not_move_its_b` (added in piece (d), the wave 279 review): another chunk's window closes B/2 after the mark wait began; the wait looks and sleeps again. It is still waiting at B-1 and BUSY at B, not B after the wake.
 - **Mutants**, in `flush_rounds_mutants.py`, each killed by its named case:
   - the line removed (I);
   - the line without its condition (`a_mark_wait_behind_an_old_record_ends_at_its_first_look`);
-  - every wait exempt in `efs_wait_begin` (`test_k171_progress.py stalled_series`).
+  - every wait exempt in `efs_wait_begin` (`test_k171_progress.py stalled_series`);
+  - added in piece (d): the B re-anchored at every look (`wait.from_ms = efs_wait_now_ms()`), killed by `a_foreign_close_does_not_move_its_b`.
+    - It also fails `a_mark_wait_behind_no_record_gets_its_own_b`, whose clock step wakes the waiter too.
+    - Before piece (d) that case hung there until the test's 5 s timeout, which the review counted as a survivor. Both cases now end on an assertion at B (`ends_now`).
 - **Budget:** I and J cost about 0.5 s on nuc, so the default set without them stays under its row and they run as their own command, `python3 tests/test_flush_foreign_put_fail.py I J` (make test, both sanitizer lists).
   - Provisional row 1.33 s: nuc, gcc 14, eight copies at once, three rounds; slowest copy 1.061 s, × 1.25.
+  - The lead set the row in wave 279 from node9900 (gcc 11): 0.98 s, slowest of 24 copies 0.781 s. nuc is the slower host, so an OVERBUDGET there under eight copies is not a regression.
   - On nuc the default set without I and J: slowest 1.875 s with eight at once, 1.643 s alone. Its row is 2.03 s from node9900.
   - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r48-p5d`.
 - **Checks (PASS):**
@@ -1175,6 +1182,89 @@ The defect for that route, in POSIX terms:
     - asan: 4 run, 0 failed.
     - SHA256SUMS sha256 `c3e07d87877973ad4a8676ab88de75ee8a03b64d3b45149455667471bcfea988`.
 - Lands as wave 279.
+
+## 24. Piece (d): K250's tests-only follow-up, and the wave 279 review's conditions a, b, c
+
+Branch `claude/client-flush-p6`, cut from devel `f24681371`. Tests and this page only; no change under `src/`. Line numbers are at `f24681371`.
+
+**K250 (owed: "a case with a third unsent chunk behind the moved one"; "the test calls the flush with other arguments than its two callers").** `tests/test_slot_flush_node_move.py`:
+- Every case now calls `dcache_flush_slot_inner_budgeted(0, 0, 0)`, as its two callers do: `dcache_flush_slot` for all slots (9550) and the inline help of a `write()` (12246). That means no file and every entry; the clean head A is skipped. All 14 earlier cases give the same results as with `(0, 1, 1)`.
+- New case `moved_third`: a third dirty chunk M (another file) behind N, and N's PUT fails after the move.
+  - N is marked unsent again with its body.
+  - The walk goes on after it (`e = held; … e = e->next`, the arm after the re-mark), so M is sent: clean, its image installed, its bytes uncounted.
+  - The rc is N's error.
+  - In POSIX terms: the failure of one chunk's background PUT leaves that chunk for the next `fsync()`/`close()` of its file, and does not stop the same flush from storing the other files' chunks behind it.
+- New mutant "moved: the walk stops after the re-mark" (`break` instead of `e = e->next`): killed by `moved_third` only. Mutants are 6 of 6 killed.
+- On devel `3bebe3641` (before the K250 fix) the test no longer builds: `put_win_open` now takes three arguments. The mutant "the old pointer trusted (devel)" models that source and also fails `moved_third`.
+- Not covered by this piece, still owed in K250: the mounted case, the candidate run, the rate and the trigger.
+
+**(a) The allowance is per mark wait.** Section 23's allowance now says one B per mark wait and up to k × B for a call whose k failed chunks were all stored by uploaders without a scope. The flush makes one mark wait per stored chunk (write.c 9785) and fails at the first that runs out. Same wording as `progress.h` since `a1ea96ee2`.
+
+**(b) The openers table (section 23, part 1), checked by reading:**
+- **The whole-mount REPORT's slot flush in the meta flush thread: no record**, added to the table.
+  - The route: `report_dirty_ino_complete` with `only_ino` 0 → `efs_dcache_flush_all` (4104 → 9917) → `dcache_flush_all_slots` → `dcache_flush_slot` (9550) → the open at 9317.
+  - `meta_flush_main` enters no scope there. The same path runs at shutdown (node_cache.c 1339), already in the table.
+- **`chunk_put_worker`'s take for a write-back job** (12501 → `dcache_steal_dirty` → 8919): **a record** on a mount.
+  - The write-back job carries `efs_wait_record()` from its enqueue (`writeback.c` 543), and the worker joins it (320).
+  - Both enqueues (`efs_fuse/write.c` 442, 794) are inside the write callbacks' scopes (621, 878).
+  - The put pool joins `job->rec` (12311), or the job runs inline in the submitter (12408).
+  - Without a record only through `efs_client_write` (12547), whose callers are `efs_bench.c` 514 and 731: not a mount route.
+- **The inline help in `write()`** (`efs_dcache_maybe_reclaim` → `dcache_flush_slot`, 12246 → 9317): inside the FUSE write scope, so **a record**.
+  - Its two calls (`efs_fuse/write.c` 434, 816) are reached only from the admitted-run paths (387, 649), which `efs_fuse_write_run` (627) and `efs_fuse_write_buf_run` (884) call after entering the scope at 621 / 878.
+- So the unscoped openers are:
+  - the reclaim thread;
+  - the meta flush thread (one inode or the whole mount);
+  - shutdown;
+  - outside a mount, `efs_client_write` (the benchmark tool).
+
+  All of these are covered by the K249 line, which looks only at whether the window carries a record.
+
+**(c) The surviving mutant.** `wait.from_ms = efs_wait_now_ms()` re-anchors B at every look.
+- Before this piece no case failed it cleanly. `a_mark_wait_behind_no_record_gets_its_own_b` hung until the harness's 5 s timeout, because each hooked clock step also wakes the waiter.
+- New case `a_foreign_close_does_not_move_its_b` in `tests/test_put_window_deadline.py`:
+  - a window of another chunk, opened without a scope, closes B/2 after the mark wait began, and the wait looks and sleeps again;
+  - it is still waiting at B-1, and BUSY at B.
+- Both cases now end through `ends_now`, an assertion at B instead of an unbounded spin.
+- The mutant is in `flush_rounds_mutants.py` ("deadline: the B re-anchored at every look"). It is killed by the new case alone (checked with the older case left out) and by the full test.
+
+**Checks (PASS):**
+- Mac:
+  - the mutant driver, three rounds: 35 of 35 killed in every round;
+  - `test_slot_flush_node_move.py --mutants`: 15 cases, 6 of 6 mutants;
+  - `test_put_window_deadline.py` and `test_slot_flush_node_move.py` in plain, tsan and asan;
+  - `test_make_test_recipe.py`, `test_env_inventory.py`, `test_sanitizer_run.py`, `check_doc_links.py`, `check-architecture.py`.
+- nuc r49 (gcc 14.4.1, Python 3.12; uptime 5 h 41 min, load 0.0–0.5; the raft pump session's tree untouched): eight copies at once, three rounds, devel `f24681371` against this piece. All 24 pass on each side.
+
+  | test | devel | this piece |
+  |---|---|---|
+  | `test_slot_flush_node_move.py`, slowest copy | 0.486 s | 0.506 s |
+  | `test_put_window_deadline.py`, alone | 0.183 s | 0.191 s |
+
+  - Devel is already over the 0.33 s row on nuc (the row is from node9900, slowest copy 0.261 s), so nuc is the slower host. The new case adds about 4%, about 0.272 s scaled to the row's host. The row stays.
+  - The nuc copy of the slot-flush test differs from the committed one only in its docstring.
+  - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r49-p6`, SHA256SUMS sha256 `ca5e603685df90e622cec8f019f7575f8ad2931a3a0326f117021e5d6aabcc98`.
+- Reproduce: `python3 tests/test_slot_flush_node_move.py --mutants`; `python3 tests/test_put_window_deadline.py`; `python3 scripts/evidence/clientflush/flush_rounds_mutants.py 3`.
+
+**Budget, the lead's ruling after the hand-over.**
+- On node9900 (gcc 11, eight copies at once, three rounds) the slot-flush test with `moved_third` was 0.269–0.282 s. That is above the 0.33 s row with the × 1.25 margin.
+- So `moved_third` runs under its own command, `python3 tests/test_slot_flush_node_move.py moved_third`: in `make test`, in both lists of `tests/sanitizer_check.sh` (`slot_flush_node_move_third`) and in `tests/sanitizer_run.py` (asan 131, tsan 116).
+  - Provisional row 0.60 s: nuc r50, slowest of 24 copies 0.477 s, × 1.25. The lead sets the final row on node9900.
+  - `--mutants` still runs every case, and the walk-stop mutant is killed by `moved_third`.
+- **Measured on nuc (r50; gcc 14.4.1, Python 3.12, uptime 5 h 57 min, load below 1.7), eight copies at once, interleaved by round:**
+
+  | command | rounds | slowest | median | mean |
+  |---|---|---|---|---|
+  | devel default | 3 | 0.491 s | 0.476 s | |
+  | this piece's default (no `moved_third`) | 3 | 0.510 s | 0.480 s | |
+  | `moved_third` alone | 3 | 0.477 s | 0.466 s | |
+  | devel default | 6 | 0.504 s | 0.481 s | 0.485 s |
+  | this piece's default | 6 | 0.506 s | 0.484 s | 0.483 s |
+  | this piece's default, the call put back to `(0, 1, 1)` | 6 | 0.503 s | 0.487 s | 0.488 s |
+
+  - On nuc neither the callers' arguments nor `moved_third` changes the cost measurably; nearly all of a command's time is its compile.
+  - The separate command adds one more compile, about 0.48 s, to the gate.
+  - r49 had measured the default set with `moved_third` at 0.506 s against devel's 0.486 s.
+  - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r50-p6`, SHA256SUMS sha256 `9f98e60b3e96fd728d49a4ebe6fba0ff3a2bb5b4fb663fa37fae5384e42eee95`.
 
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).

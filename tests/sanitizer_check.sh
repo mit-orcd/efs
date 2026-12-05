@@ -162,6 +162,7 @@ put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 put_window_callers_exits|tests/test_put_window_callers.py exits
 # K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
 slot_flush_node_move|tests/test_slot_flush_node_move.py
+slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
 # K249: fsync()/close() beside other flushers whose PUTs fail (real flush rounds and put_window.c).
 flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py
 flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J
@@ -369,6 +370,7 @@ put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 put_window_callers_exits|tests/test_put_window_callers.py exits
 # K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
 slot_flush_node_move|tests/test_slot_flush_node_move.py
+slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
 # K249: fsync()/close() beside other flushers whose PUTs fail (real flush rounds and put_window.c).
 flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py
 flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J

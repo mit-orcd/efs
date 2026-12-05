@@ -12,6 +12,8 @@ clean, a later fsync()/close() of F returned 0 with the bytes on no storage node
 The fix finds the entry by (ino, ci) and tells three states apart by this flush's outstanding snapshot reference
 (dcache_drop_locked keeps an entry with snapshots unless the inode was removed, skip_dirty < 0):
   moved           A (head) dropped as efs_dcache_drop_if_clean does; N moved into the head: N must be dirty again
+  moved_third     as moved, with a third dirty chunk M (file 4) behind N whose PUT lands: N is marked unsent again
+                  and the walk goes on after it, so M is sent (clean, its image installed, uncounted)
   moved_reused    as moved, and a node of another chunk allocated right after (it may get the freed address): the
                   same (the old pointer is not trusted)
   moved_landed    as moved, the PUT lands: N stays clean, gets the landed image (as an unmoved node), rc 0 (red on
@@ -53,10 +55,11 @@ dcache_full_overwrite (write.c), and put_window.c and progress.c. Stubbed: one s
 chunk 0: clean, reported, nothing pinned) and N (file 1, chunk 0: dirty, a whole image, so no merge base is fetched);
 the PUT (runs the case's drop, then fails or lands); the dirty list, pins and metadata allocator; newer_commit models
 dcache_note_committed's owns_body release (write.c 11103-11125: body freed, nrange cleared; not modelled: wend,
-stored_end, the pin release, whole_seq/sent_whole). The flush is called
-as by one file, (0, 1, 1); devel's callers pass (s, 0, 0): the same here, N has have_base = 1.
+stored_end, the pin release, whole_seq/sent_whole). The flush is called as its two callers call it (dcache_flush_slot
+for all slots, and the inline help of write()): (s, 0, 0), no file, every entry; A is clean and skipped.
 
-Usage: test_slot_flush_node_move.py [--mutants]   --mutants: each mutant of the fixes (K250, piece c) must fail a case.
+Usage: test_slot_flush_node_move.py [CASE...] [--mutants]   default: every case but moved_third, which make test runs
+by name; --mutants: every case, and each mutant of the fixes (K250, piece c) must fail a case.
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Source: WRITER_TEST_SOURCE.
 """
 from pathlib import Path
@@ -190,8 +193,10 @@ static struct dcache_ent *reused_node;
 static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *body, uint32_t len, uint64_t bg, uint64_t seq,
                           uint32_t end, uint32_t off, uint32_t span, const struct efs_chunk_entry *obs)
 {
-    (void)ino; (void)ci; (void)body; (void)len; (void)bg; (void)seq; (void)end; (void)off; (void)span; (void)obs;
+    (void)ci; (void)body; (void)len; (void)bg; (void)seq; (void)end; (void)off; (void)span; (void)obs;
     assert(!pthread_mutex_trylock(&mu)); pthread_mutex_unlock(&mu);
+    if (ino == 4) /* M, the third chunk: the walk went on after N; its PUT lands */
+        return EFS_OK;
     if (!strncmp(kase, "moved", 5))
         dcache_drop_locked(2, 0, 1); /* A at the head, as efs_dcache_drop_if_clean (truncate, attribute refresh) */
     if (!strcmp(kase, "moved_reused")) { /* another chunk's node, allocated right after the free */
@@ -271,7 +276,18 @@ int main(int argc, char **argv)
         n->rlen[0] = 10;
     }
     head->next = n;
-    int rc = dcache_flush_slot_inner_budgeted(0, 1, 1);
+    struct dcache_ent *m = NULL;
+    if (!strcmp(kase, "moved_third")) { /* M: file 4 chunk 0, dirty, a whole image, behind N */
+        m = calloc(1, sizeof(*m));
+        *m = (struct dcache_ent){.ino = 4, .ci = 0, .len = CS, .have_base = 1, .dirty = 1, .on_dirty = 1,
+                                 .base_gen = EFS_CHUNK_BASE_UNCOND, .wend = CS, .pin_held = 1};
+        m->data = malloc(CS);
+        memset(m->data, 'M', CS);
+        dirty_bytes += CS;
+        n->next = m;
+    }
+    /* As devel's two callers (dcache_flush_slot for all slots and the inline help): no file, all entries. */
+    int rc = dcache_flush_slot_inner_budgeted(0, 0, 0);
     struct dcache_ent *e = dcache_find_meta(0, 1, 0);
     int dirty = e && e->dirty, in_head = e == head;
     char body = e && e->data ? (char)e->data[0] : '-';
@@ -298,6 +314,12 @@ int main(int argc, char **argv)
         honest = rc == EFS_OK && e && body == 'S' && !dirty && installed != e && !e->snapshots && (void *)e == (void *)n; /* at N's old address */
         want = "devel's result, pinned: the older landed image is not installed over the later entry (its snap_seq is "
                "later); its holder's reference is taken";
+    } else if (!strcmp(kase, "moved_third")) {
+        m = dcache_find_meta(0, 4, 0);
+        honest = rc != EFS_OK && unsent && body == 'W' && m && !m->dirty && !m->on_dirty && m->data &&
+                 m->data[0] == 'M' && installed == m;
+        want = "N's PUT failed after the move: N is marked unsent again, and the walk goes on after it: M behind it "
+               "is sent (clean, its image installed, uncounted)";
     } else if (!strncmp(kase, "committed", 9)) {
         honest = rc == EFS_OK && e && !dirty && !e->on_dirty && body == '-' && dirty_bytes == 0 && !e->snapshots && !e->whole_seq;
         want = "a newer write's REPORT covers the chunk: the failed older copy is not put back (nothing installed, "
@@ -324,15 +346,24 @@ int main(int argc, char **argv)
 '''
 
 
-CASES = ('control', 'moved', 'moved_reused', 'moved_landed', 'moved_landed_merged', 'moved_bodyless', 'removed',
+ALL = ('control', 'moved', 'moved_third', 'moved_reused', 'moved_landed', 'moved_landed_merged', 'moved_bodyless', 'removed',
          'recreated', 'recreated_meta', 'recreated_snap', 'recreated_snap_landed', 'truncated', 'committed_early',
          'committed_late')
+# moved_third runs under its own command (make test: test_slot_flush_node_move.py moved_third), so the default set costs
+# what it did before it; --mutants runs every case.
+OWN = ('moved_third',)
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+assert all(a in ALL for a in ARGS), ARGS
+CASES = ALL if '--mutants' in sys.argv else tuple(ARGS) or tuple(c for c in ALL if c not in OWN)
 # Mutants of the fix (K250): each must fail a case.
 MUTANTS = [
     ('moved: the old pointer trusted (devel)', '        e = held;\n', ''),
     ('a later entry at the old address taken for the flush\'s', 'if (!ours) {', 'if (!ours && held != e) {'),
     ('moved: handled as dropped (no re-mark, no image)', 'if (!ours) {', 'if (held != e || !ours) {'),
     ('ours: any entry of (ino, ci)', 'int ours = held && held->snapshots;', 'int ours = held != NULL;'),
+    ('moved: the walk stops after the re-mark',
+     '            efs_buf_free(copy, len);\n            e = e->next;\n            continue;\n        }\n        if (e->ino == ino',
+     '            efs_buf_free(copy, len);\n            break;\n        }\n        if (e->ino == ino'),
 ]
 # Mutants of piece (c): the committed test repeated under the relocked mutex.
 MUTANTS += [
