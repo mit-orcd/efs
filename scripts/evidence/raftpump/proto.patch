@@ -1,6 +1,6 @@
 diff -ru a/src/server/raft_host.c proto/src/server/raft_host.c
 --- a/src/server/raft_host.c	2026-12-04 20:33:42
-+++ proto/src/server/raft_host.c	2026-12-04 20:33:42
++++ proto/src/server/raft_host.c	2026-12-04 21:03:38
 @@ -18,6 +18,8 @@
  #include "apply_ring.h"
  #include "apply_wait.h"
@@ -53,16 +53,21 @@ diff -ru a/src/server/raft_host.c proto/src/server/raft_host.c
      if (msg->wire && msg->wire_len >= EFS_WIRE_RAFT_HDR_LEN) {
          host_fill_ae_hdr(msg->wire, msg);
          buf = msg->wire;
-@@ -8743,6 +8774,8 @@
+@@ -8743,6 +8774,13 @@
  
      n=host_inbox_take(h,local);
      host_note_queued_reads(h,local,n);
 +    if (!pj_q) pj_q = calloc(PJ_MAX, sizeof(*pj_q));
-+    if (pj_q && h->disk) { raft_log_defer_begin(); pj_on = 1; pj_n = 0; }
++    {
++        /* Only a member that follows both groups: a leader's pump must not sync. */
++        struct efs_raft *pj0 = group_raft(h, EFS_RAFT_GROUP_SHARD), *pj2 = group_raft(h, EFS_RAFT_GROUP_SHARD2);
++        if (pj_q && h->disk && pj0 && pj2 && efs_raft_role(pj0) == EFS_RAFT_FOLLOWER &&
++            efs_raft_role(pj2) == EFS_RAFT_FOLLOWER) { raft_log_defer_begin(); pj_on = 1; pj_n = 0; }
++    }
  
      if (n) BO_HIST(BH_INBOX, n);
      else BO_COUNT(BO_INBOX_EMPTY);
-@@ -8790,6 +8823,7 @@
+@@ -8790,6 +8828,7 @@
              bytes += cmd_cap;
          } else free(cmd);
      }

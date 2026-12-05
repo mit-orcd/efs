@@ -42,7 +42,7 @@ diff -ru a/src/raft/raft_log.c both/src/raft/raft_log.c
  {
 diff -ru a/src/server/raft_host.c both/src/server/raft_host.c
 --- a/src/server/raft_host.c	2026-12-04 20:33:42
-+++ both/src/server/raft_host.c	2026-12-04 20:55:26
++++ both/src/server/raft_host.c	2026-12-04 21:03:38
 @@ -18,6 +18,8 @@
  #include "apply_ring.h"
  #include "apply_wait.h"
@@ -118,7 +118,7 @@ diff -ru a/src/server/raft_host.c both/src/server/raft_host.c
  static void drain_inbox(struct efs_raft_host *h)
  {
      struct host_inbox_item local[HOST_INBOX_MAX];
-@@ -8743,6 +8790,12 @@
+@@ -8743,6 +8790,17 @@
  
      n=host_inbox_take(h,local);
      host_note_queued_reads(h,local,n);
@@ -127,11 +127,16 @@ diff -ru a/src/server/raft_host.c both/src/server/raft_host.c
 +    unsigned rp_carried = 0, rp_runs = 0;
 +    rp_fsyncs = 0; rp_fsync_first_us = rp_fsync_rest_us = 0;
 +    if (!pj_q) pj_q = calloc(PJ_MAX, sizeof(*pj_q));
-+    if (pj_q && h->disk) { raft_log_defer_begin(); pj_on = 1; pj_n = 0; }
++    {
++        /* Only a member that follows both groups: a leader's pump must not sync. */
++        struct efs_raft *pj0 = group_raft(h, EFS_RAFT_GROUP_SHARD), *pj2 = group_raft(h, EFS_RAFT_GROUP_SHARD2);
++        if (pj_q && h->disk && pj0 && pj2 && efs_raft_role(pj0) == EFS_RAFT_FOLLOWER &&
++            efs_raft_role(pj2) == EFS_RAFT_FOLLOWER) { raft_log_defer_begin(); pj_on = 1; pj_n = 0; }
++    }
  
      if (n) BO_HIST(BH_INBOX, n);
      else BO_COUNT(BO_INBOX_EMPTY);
-@@ -8769,6 +8822,8 @@
+@@ -8769,6 +8827,8 @@
                                             &msg, cmd, cmd_cap);
              free(local[i].buf);
              if (rc == EFS_OK) r = group_raft(h, msg.group);
@@ -140,7 +145,7 @@ diff -ru a/src/server/raft_host.c both/src/server/raft_host.c
          }
          if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
                        bytes + cmd_cap > EFS_RAFT_AE_BYTES)) {
-@@ -8777,6 +8832,7 @@
+@@ -8777,6 +8837,7 @@
              else if (r != pending) BO_COUNT(BO_HOST_GROUP);
              else if (count == EFS_RAFT_RECV_MAX) BO_COUNT(BO_HOST_COUNT);
              else BO_COUNT(BO_HOST_BYTES);
@@ -148,7 +153,7 @@ diff -ru a/src/server/raft_host.c both/src/server/raft_host.c
              (void)efs_raft_recv_batch(pending, msgs, count);
              for (uint32_t j = 0; j < count; j++) free(commands[j]);
              count = 0;
-@@ -8789,6 +8845,25 @@
+@@ -8789,6 +8850,25 @@
              commands[count++] = cmd;
              bytes += cmd_cap;
          } else free(cmd);
