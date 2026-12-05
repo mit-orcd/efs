@@ -976,7 +976,7 @@ int fuse_open_access_mask(int flags)
 
 int check_dir_wx(const struct efs_inode *dir)
 {
-    if (!dir || dir->ino == EFS_ROOT_INO)
+    if (!dir)
         return 0;
     const struct fuse_ctx *ctx = ll_ctx();
     if (!ctx)
@@ -986,7 +986,7 @@ int check_dir_wx(const struct efs_inode *dir)
 
 int check_dir_x(const struct efs_inode *dir)
 {
-    if (!dir || dir->ino == EFS_ROOT_INO)
+    if (!dir)
         return 0;
     const struct fuse_ctx *ctx = ll_ctx();
     if (!ctx)

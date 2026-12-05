@@ -35,6 +35,8 @@ try:
   try:os.fchmod(fd,int(args[0],8))
   finally:os.close(fd)
  elif op=='rename':os.rename(p,args[0])
+ elif op=='link':os.link(p,args[0])
+ elif op=='symlink':os.symlink(args[0],p)
  elif op=='chmod':os.chmod(p,int(args[0],8))
  elif op=='chown':os.chown(p,int(args[0]),int(args[1]))
  elif op=='utime':os.utime(p,ns=(int(args[0]),int(args[1])))

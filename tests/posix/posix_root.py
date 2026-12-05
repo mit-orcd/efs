@@ -302,17 +302,60 @@ def timestamp_export_root_writable(d, args):
 
 @case
 def export_root_create_requires_write(d, args):
-    """The EFS export-root creation exemption is a separate POSIX assertion."""
+    """Apply ordinary search, mutation and sticky DAC at the export root."""
     root = args.mount
-    original = stat.S_IMODE(root.stat().st_mode)
-    child = root / (d.parent.name + '-root-create')
+    admin = args.peer or root
+    original = root.stat()
+    prefix = d.parent.name + '-dac-'
+    victim = owned(root / (prefix + 'victim'), B)
+    foreign = owned(root / (prefix + 'foreign'), A)
+    empty = root / (prefix + 'dir')
+    empty.mkdir()
+    d.chmod(0o777)
+    local = owned(d / 'local', B)
+    move = d / 'move'
+    create = root / (prefix + 'new')
+    mutations = (
+        ('create', create, ()), ('mkdir', create, ()), ('symlink', create, (victim.name,)),
+        ('link', victim, (create,)), ('unlink', victim, ()), ('rmdir', empty, ()),
+        ('rename', victim, (move,)), ('rename', local, (create,)),
+    )
     try:
-        root.chmod(0o755)
-        expect(snapshot(root), uid=0, mode=0o755)
-        denied(actor(B, 'create', child), errno.EACCES)
+        for mode in (0o755, 0o555):
+            admin.chmod(mode)
+            expect(snapshot(root), uid=0, mode=mode)
+            for operation, path, params in mutations:
+                denied(actor(B, operation, path, *params), errno.EACCES)
+            assert not os.path.lexists(create) and not move.exists()
+            assert empty.is_dir() and not list(empty.iterdir())
+            assert victim.read_bytes() == local.read_bytes() == PAYLOAD
+            expect(snapshot(victim), links=1)
+        # Warm lookups on this mount before the peer changes search permission.
+        ok(actor(B, 'read', victim))
+        for mode in (0o700, 0o600):
+            admin.chmod(mode)
+            denied(actor(B, 'read', victim), errno.EACCES)
+        admin.chmod(0o777)
+        ok(actor(B, 'create', create))
+        ok(actor(B, 'unlink', create))
+        admin.chmod(0o1777)
+        denied(actor(B, 'unlink', foreign), errno.EPERM, errno.EACCES)
+        assert foreign.read_bytes() == PAYLOAD
+        os.chown(admin, A, C)
+        admin.chmod(0o770)
+        denied(actor(B, 'create', create), errno.EACCES)
+        ok(actor(B, 'create', create, groups=(C,)))
+        ok(actor(B, 'unlink', create, groups=(C,)))
+        admin.chmod(0o700)
+        ok(actor(A, 'create', create))
+        ok(actor(A, 'unlink', create))
     finally:
-        child.unlink(missing_ok=True)
-        root.chmod(original)
+        os.chown(admin, original.st_uid, original.st_gid)
+        admin.chmod(stat.S_IMODE(original.st_mode))
+        for path in (victim, foreign, create, move):
+            path.unlink(missing_ok=True)
+        if empty.exists():
+            empty.rmdir()
 
 
 @case
