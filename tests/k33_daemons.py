@@ -487,8 +487,8 @@ def client_cut_re(node_id):
 
 
 class Mount:
-    def __init__(self, c, node, name, env=None, *, options=()):
-        self.path = c.dir / name
+    def __init__(self, c, node, name, env=None, *, options=(), path_name=None):
+        self.path = c.dir / (name if path_name is None else path_name)
         self.path.mkdir()
         self.logp = c.dir / f'{name}.log'
         self.log = open(self.logp, 'w')

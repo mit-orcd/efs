@@ -180,8 +180,8 @@ class Round:
     def own(self, proc, role):
         self.owned.append((proc, start_ticks(proc.pid), role))
 
-    def mount(self, node, name):
-        mount = k.Mount(self.cluster, node, name, self.client_env,
+    def mount(self, node, name, *, path_name=None):
+        mount = k.Mount(self.cluster, node, name, self.client_env, path_name=path_name,
                         options=('-o', 'allow_other,nosuid,nodev'))
         self.own(mount.p, name)
         # Force initialization of lazy body/reclaim accounting before reading effective values.
@@ -195,7 +195,7 @@ class Round:
         return mount
 
     def check_settings(self, mount, phase):
-        label = f'{mount.path.name}-{phase}'
+        label = f'{mount.logp.stem}-{phase}'
         try:
             receipt = subprocess.run([str(ROOT / 'efs-mgmt'), 'settings', '--mount', str(mount.path)],
                                      env=self.env, capture_output=True, text=True, timeout=30)
@@ -344,12 +344,16 @@ class Round:
                            '--parent', 'low-cache-peer', '--keep', '--results', paths['peer']],
                   unprivileged=True, expected=(0, 1))
         for phase in ('prepare', 'verify'):
-            mounted = self.mount(1, 'persistence-' + phase)
+            # The stock symlink oracle stores the absolute mount path on prepare.
+            # Keep it stable while preserving separate logs and effective-setting receipts.
+            mounted = self.mount(1, 'persistence-' + phase, path_name='persistence')
             paths[phase] = self.protected_output(f'{phase}.tsv')
             self.step(phase, [tests / 'posix_persist.py', mounted.path / stock_dir, '--phase', phase,
                               '--timeout-s', '60', '--tag', 'persistence', '--keep',
                               '--results', paths[phase]], unprivileged=True, expected=(0, 1))
             self.stop_mount(mounted)
+            if phase == 'prepare':
+                mounted.path.rmdir()
         for label, job in basics:
             self.collect(label, job, expected=(0, 1))
         self.collect('identity', identity, expected=(0, 1))
