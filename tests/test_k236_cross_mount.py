@@ -593,7 +593,9 @@ def lost_owner_replies(cluster, work):
                 assert f'u1-released phase={phase} ' not in owner.text()
             finally:
                 os.write(release, b'L')
+            lost = time.monotonic()
             result = pending.result(timeout=30)
+            print(f'{phase}: the call returned {time.monotonic() - lost:.2f} s after its reply was lost', flush=True)
             owner.wait_log(rf'u1-released phase={phase} ino={ino} ci=0 rc=-1\n')
             return result
 
@@ -880,7 +882,8 @@ def metadata_revision(cluster, work):
     """A stat() on the mount that was just offered a file's cache rights reads the file's cache state before and
     after its attribute request (since 1725b065a every other stat() is one request). Another mount's truncate()
     that completes between the two ends the offer: the stat() must notice and read again, not return the size it
-    read under the offer."""
+    read under the offer. The leaders are replaced between the two reads as well, so the second one is answered
+    from the stored state of another member."""
     owner = k.Mount(cluster, 1, 'owner')
     control = work / 'hold'
     plain = k.FUSE
@@ -892,6 +895,7 @@ def metadata_revision(cluster, work):
         k.FUSE = plain
     path = owner.path / 'revision'
     path.write_bytes(b'A' * PART)
+    k.place_leaders(cluster, 2)
     ino = path.stat().st_ino
     asked, looked = work / 'asked.fifo', work / 'looked.fifo'
     os.mkfifo(asked)
@@ -911,6 +915,9 @@ def metadata_revision(cluster, work):
             try:
                 # Held after the attribute request and before the second read of the cache state.
                 observer.wait_log(rf'u1-held phase=metadata-read ino={ino} ci=0')
+                before = cluster.leader_placement(2)
+                after = k.place_leaders(cluster, 3)  # the second read is answered by another leader than the first
+                assert all(before[group] != after[group] for group in (0, 2)), (before, after)
                 os.truncate(path, 3 * PART)
                 assert not stat.done()
             finally:
@@ -1252,8 +1259,9 @@ def attestation(cluster, mount, other, restart=False):
 # Modes that make test-long does not run, each with its reason (tests/test_make_test_recipe.py checks that every mode
 # is either in the Makefile or here).
 NOT_WIRED_MODES = {
-    '--lost-owner-replies': 'passes, but not shown red: it still passes with a lost grant or surrender reply made '
-                            'final (scripts/evidence/k236/cross_mount_mutants.py history, Dec 5); the lead rules',
+    '--lost-owner-replies': 'passes with b3e5aac65 undone in two ways (Dec 5, amd): both calls return within 0.02 s of '
+                            'the lost reply with the same bytes, so the mode shows nothing an application sees; see '
+                            'docs/testing/k236-finish-20261204.md',
     '--directory-pressure': '47 of 48 at eight copies on amd (Dec 5, two series): in one copy of the first series '
                             'member 3 exited 1 at start with an empty log; not seen again, cause not found',
     '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s: a 50 s row at two slots adds '
