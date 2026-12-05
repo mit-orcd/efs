@@ -40,7 +40,7 @@ static void *hold(void *arg) {
     for (unsigned n = 1;; n++) {
         UNTIL(LOAD(h->seq) >= n);
         int cmd = h->cmd;
-        if (cmd == OPEN) assert(put_win_open(h->ino, 0) == EFS_OK);
+        if (cmd == OPEN) assert(put_win_open(h->ino, 0, 0) == EFS_OK);
         if (cmd == EVENT) efs_wait_event();
         if (cmd == CLOSE) put_win_close(h->ino, 0);
         if (cmd == QUIT && h->scoped) efs_wait_scope_leave(&scope);

@@ -23,7 +23,7 @@ MUTANTS = {
     'close ignores the chunk': (PW, 'if (w->ino != ino || w->ci != ci || w->watch.rec != rec)',
                                 'if ((void)ci, w->ino != ino || w->watch.rec != rec)'),
     'reader range from the first byte only': (PW, 'last = (offset + size - 1) / cs;', 'last = offset / cs;'),
-    'steal opens chunk 0': (WR, 'int window_rc = put_win_open(ino, ci);', 'int window_rc = put_win_open(ino, 0);'),
+    'steal opens chunk 0': (WR, 'int window_rc = put_win_open(ino, ci, *seq_out);', 'int window_rc = put_win_open(ino, 0, *seq_out);'),
     'completion closes chunk 0': (WR, 'put_win_close(job->ino, job->ci);', 'put_win_close(job->ino, 0);'),
     'read() line names no range': (RD, 'efs_dcache_put_win_wait(ino, data_chunk_size(), offset, size)',
                                    'efs_dcache_put_win_wait(ino, 0, offset, size)'),
