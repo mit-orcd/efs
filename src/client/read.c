@@ -2435,10 +2435,15 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 
     struct efs_inode inode;
     int have_row = 1;
-    if (open_view)
+    if (open_view) {
         inode = *open_view;
-    else
-        have_row = efs_client_stat_local(ino, &inode) == EFS_OK;
+    } else {
+        efs_client_lock_dir(ino);
+        pthread_mutex_lock(&g_client.idx_mu);
+        have_row = efs_export_get_inode(&g_client.export, ino, &inode) == 0;
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(ino);
+    }
     if (!have_row) {
         /* Row miss on an open fd: the staging-table evictor (client-cache
          * design Part A) may have dropped a clean row — refetch from the
