@@ -634,7 +634,7 @@ def failed_shared_write(cluster, work):
         ino = os.fstat(a).st_ino
         rounds = iter(range(100))
 
-        def refused(payload, offset, phase='report-send', ci=0, fd=None, discards=1):
+        def refused(payload, offset, phase='report-send', ci=0, fd=None, discards=1, on=None):
             """One write on the owner that fails inside the call: its metadata commit (or its upload) is refused."""
             fifo = work / f'refuse-{next(rounds)}'
             os.mkfifo(fifo)
@@ -645,7 +645,7 @@ def failed_shared_write(cluster, work):
             taken = owner.text().count(f'shared-take-back ino={ino} ')
             control.write_text(f'{phase} {ci} {fifo} {ino}\n')
             try:
-                count = os.write(fd, payload) if fd is not None else os.pwrite(a, payload, offset)
+                count = os.write(fd, payload) if fd is not None else os.pwrite(a if on is None else on, payload, offset)
             except OSError as exc:
                 assert exc.errno == errno.EIO, exc
             else:
@@ -679,6 +679,16 @@ def failed_shared_write(cluster, work):
         os.close(os.dup(a))
         verify(b, contents)
         verify(a, contents)
+        # C10: the failed pwrite() is the last call on its open description; close() returns 0 and a mount that
+        # starts afterwards reads none of it.
+        last = os.open(owner.path / 'failed', os.O_RDWR)
+        try:
+            refused(b'X' * PART, PART, on=last)
+        finally:
+            os.close(last)  # raises if close() fails
+        fresh = k.Mount(cluster, 3, 'fresh')
+        assert (fresh.path / 'failed').read_bytes() == bytes(contents), 'a mount started after close() reads the failed write'
+        verify(b, contents)
         # The upload fails instead of the commit.
         refused(b'X' * PART, PART, phase='put')
         os.fsync(a)
@@ -713,7 +723,8 @@ def failed_shared_write(cluster, work):
         verify(b, contents)
         verify(a, contents)
     print('PASS failed shared pwrite: not stored later (commit or upload refused, one or two chunks), not over a later '
-          'write, size kept, fsync and close send nothing, retry works', flush=True)
+          'write, size kept, fsync and close send nothing (also the last close, read by a fresh mount), retry works',
+          flush=True)
 
 
 class Aio:
@@ -963,6 +974,68 @@ def quota_observation(cluster):
     print('PASS retained-quota-observation, denied data/mutation and exact recovery', flush=True)
 
 
+def failed_shared_append(cluster):
+    """D53 for O_APPEND: a write() of a file two mounts have open that returned -1 for lack of space is not stored
+    when space comes back."""
+    quota = 4 << 20
+    env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000')
+    original = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=env)
+        peer = k.Mount(cluster, 2, 'peer', env=env)
+    finally:
+        k.FUSE = original
+
+    def used():
+        rc, reply = k.mgmt(env, 'gc-status', cluster.ep(3))
+        match = re.search(r'\bdata_usage_bytes=(\d+)', reply)
+        assert not rc and match, reply
+        return int(match[1])
+
+    stable = b'S' * PART
+    with ExitStack() as fds:
+        a = opened(fds, owner.path / 'log', os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_APPEND)
+        assert os.write(a, stable) == PART
+        os.fsync(a)
+        b = opened(fds, peer.path / 'log', os.O_RDWR | os.O_APPEND)
+        verify(b, stable)
+        prior = used()
+        charge = 0
+        for i in range(16):
+            if charge and quota - prior < charge:
+                break
+            with (owner.path / f'fill-{i}').open('xb') as f:
+                assert f.write(k.payload(f'fill-{i}', 1 << 20)) == 1 << 20
+                f.flush()
+                os.fsync(f.fileno())
+            current = used()
+            charge, prior = max(charge, current - prior), current
+        assert charge and quota - prior < charge
+        try:
+            count = os.write(a, k.payload('refused-append', 1 << 20))
+        except OSError as err:
+            print(f'append on the full member: errno={errno.errorcode[err.errno]}', flush=True)
+            assert err.errno in (errno.ENOSPC, errno.EDQUOT), err
+        else:
+            raise AssertionError(f'append on a full member returned {count}')
+        assert os.fstat(b).st_size == PART
+        cluster.stop(3)
+        cluster.start(3, quota='1G')
+        cluster.wait_members([1, 2, 3], 3)
+        try:
+            os.fsync(a)
+        except OSError as err:
+            print(f'fsync after the failed append: errno={errno.errorcode[err.errno]}', flush=True)
+        verify(b, stable)
+        assert os.write(b, b'B' * PART) == PART
+        verify(b, stable + b'B' * PART)
+        verify(a, stable + b'B' * PART)
+        assert os.write(a, b'A' * PART) == PART
+        verify(b, stable + b'B' * PART + b'A' * PART)
+    print('PASS a shared O_APPEND write() refused for lack of space is not stored when space returns', flush=True)
+
+
 def independent_recall(cluster, work):
     """A stopped chunk flush on one file must leave another callback runnable."""
     control, fifo = work / 'hold', work / 'release'
@@ -1061,6 +1134,7 @@ def main():
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
+    mode.add_argument('--failed-shared-append', action='store_true', help='an O_APPEND write() refused for lack of space is never stored later')
     mode.add_argument('--concurrent-shared-writes', action='store_true', help='two pwrite() calls of one file at once, one failing')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
@@ -1077,7 +1151,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
     nodes = list(range(1, count + 1))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
-    if args.quota_observation:
+    if args.quota_observation or args.failed_shared_append:
         if count != 3:
             parser.error('quota-observation requires three members')
         env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
@@ -1087,7 +1161,7 @@ def main():
     try:
         for node in nodes[:3]:
             cluster.start(node, join=None if node == 1 else 1,
-                          quota='4M' if args.quota_observation and node == 3 else '1G')
+                          quota='4M' if (args.quota_observation or args.failed_shared_append) and node == 3 else '1G')
         cluster.wait_members(nodes[:3], 3)
         for node in nodes[3:]:
             cluster.start(node, join=1)
@@ -1116,6 +1190,8 @@ def main():
             metadata_revision(cluster, work)
         elif args.quota_observation:
             quota_observation(cluster)
+        elif args.failed_shared_append:
+            failed_shared_append(cluster)
         elif args.independent_recall:
             independent_recall(cluster, work)
         elif args.attestation or args.attestation_restart:
