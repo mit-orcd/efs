@@ -5,9 +5,10 @@ fchown or futimens either: the same call, ESTALE, no retry. A handle comes with 
 and success are unchanged. (The truncate's own ESTALE is tests/test_k167_truncate_estale.py.)
 Also utimensat(2)'s authorization (check_utimens_perm): explicit times, or one time with the other UTIME_OMIT, by a
 non-owner: EPERM; both UTIME_NOW: owner or write permission, else EACCES; root passes; the times that come with a
-truncate's SIZE are not checked again. The check_access stub models only the "other" class (callers here have no group).
+truncate's SIZE are not checked again; the export root takes no write check (as check_dir_wx), its explicit times
+stay the owner's. The check_access stub models only the "other" class (callers here have no group).
 Mutants (each must fail): a handle gets ESTALE too; chmod, chown or utimens not mapped; no utimens check; one UTIME_NOW
-taken for a touch; a touch needs the owner; root checked; a truncate's times checked.
+taken for a touch; a touch needs the owner; root checked; a truncate's times checked; export root write-checked.
 EFS_FUSE_SOURCE=<old files> is the negative control."""
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
@@ -45,6 +46,7 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 static int r_chmod, r_chown, r_trunc, r_utimens;
 #define EFS_OK 0
 #define EFS_ERR_NOT_FOUND (-2)
+#define EFS_ROOT_INO 1
 typedef uint64_t efs_ino_t;
 struct efs_inode { efs_ino_t ino; uint32_t mode, uid, gid; };
 static struct { int export_id; } g_client;
@@ -93,6 +95,10 @@ int main(void)
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* both UTIME_NOW, writable */
     held.mode = 0100644;
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);      /* both UTIME_NOW, not writable */
+    held.ino = EFS_ROOT_INO; held.mode = 040755; held.uid = 0;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* touch of the export root (root-owned, 0755) */
+    assert(go(A | M, 0, 0, 0, 0, 0) == -EPERM);                 /* its explicit times: the owner's */
+    held.ino = 7; held.mode = 0100644; held.uid = 200;
     assert(go(FUSE_SET_ATTR_SIZE | M | MN, 0, 0, 0, 0, 1) == 0); /* the truncate's own times */
     r_getattr = EFS_ERR_NOT_FOUND;
     assert(go(A | M, 0, 0, 0, 0, 0) == -ESTALE);                /* a removed inode by path */
@@ -126,7 +132,8 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('utimens unmapped', fn.replace('setattr_gone_by_path(efs_fuse_utimens_ino(ino, tv), fi)', 'efs_fuse_utimens_ino(ino, tv)')),
         ('no utimens check', fn.replace('setattr_gone_by_path(check_utimens_perm(ino, to_set), fi)', '0')),
         ('one NOW is a touch', fn.replace('(to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set', '(to_set & FUSE_SET_ATTR_ATIME_NOW) || (to_set')),
-        ('a touch needs the owner', fn.replace('touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM', '-EPERM')),
+        ('a touch needs the owner', fn.replace('if (!touch)\n        return -EPERM;', 'return -EPERM;')),
+        ('export root write-checked', fn.replace('row.ino == EFS_ROOT_INO ? 0 : check_access', 'check_access')),
         ('root checked', fn.replace('virt_kind(ino) || !ctx || ctx->uid == 0)\n        return 0;\n    struct efs_inode row;', 'virt_kind(ino) || !ctx)\n        return 0;\n    struct efs_inode row;')),
         ('truncate times checked', fn.replace('if (!(to_set & FUSE_SET_ATTR_SIZE)) {', 'if (1) {')))
 for n, m in muts:
