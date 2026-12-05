@@ -121,6 +121,7 @@ static struct efs_qlock *append_mu(efs_ino_t ino) {(void)ino;return &stripe;}
  * while another write holds the file or an abandon of it is owed; owed_wait_rc ends
  * the wait. file_held: this writer's hold, or what it left owed. */
 struct append_owed {int slot;};
+static __thread int t_shared_keep;static __thread struct append_owed *t_shared_kept;static __thread uint64_t t_shared_off;
 static struct append_owed owe_rec;
 static int append_abandon_owed_wait(efs_ino_t ino) {
  assert(ino==1 && owed_now && !file_held && !inflight);

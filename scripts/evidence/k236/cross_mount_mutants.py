@@ -4,63 +4,106 @@ of the behaviour it guards.
 
 Run from the repository root of a built tree on a Linux gate host (FUSE, libfuse 3.17.4 or newer), TMPDIR private.
 Each mutant is written into the source, the daemons and clients are rebuilt, the mode is run (it must fail), and
-the file is restored; the last step rebuilds the unchanged tree. Prints KILLED or SURVIVED per mutant; exit status 1
-if one survives or does not apply. Takes about 15 minutes."""
+the file is restored; the last step rebuilds the unchanged tree. Prints RED with the failing assertion, or GREEN, per
+mutant; exit status 1 if one is not as expected (a setup failure or a timeout is never an expected red) or does not
+apply. Takes about 15 minutes."""
 import pathlib, subprocess, sys
 
 root = pathlib.Path(__file__).resolve().parents[3]
 D = 'src/client/efs_fuse/delegation.c'
+W = 'src/client/efs_fuse/write.c'
 BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/faults/fullwait-client']
-# (mode, what the mutant takes away, file, old, new, occurrences)
+# (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 MUTANTS = [
-    ('', 'a write without cache rights is not committed inside the call', D,
-     '        use->shared = !f->exclusive;', '        use->shared = 0;', 1),
-    ('--recovery', 'a fenced session counts as terminated without the attestation', 'src/meta/session.c',
-     '    if (!attest)\n        return EFS_ERR_BUSY;', '    if (!attest)\n        return EFS_OK;', 1),
-    ('--cancel-stat', 'a killed stat() is not noticed while parked', D,
-     'int interrupted = !stop && fuse_req_interrupted(p->req);', 'int interrupted = 0;', 2),
-    ('--worker-pressure', 'a waiting stat() keeps its FUSE worker', D,
-     '            rc = park_attr(b, &seen, &w, last);\n            break;', '            (void)park_attr;', 1),
-    ('--open-pressure', 'a waiting open() keeps its FUSE worker', D,
-     'rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);', 'rc = reconcile(f, 1, 0);', 1),
-    ('--independent-recall', 'one recall worker for all files', D,
-     '#define RECALL_WORKERS 4', '#define RECALL_WORKERS 1', 1),
-    ('--lost-owner-replies', 'a lost grant or surrender reply is final', D,
-     '    *waiting = rc == EFS_OK ? 2 : 1;\n    return rc;', '    *waiting = rc == EFS_OK ? 2 : 0;\n    return rc;', 1),
-    ('--lost-access-reply', 'no second look after a lost reply or an election', D,
-     'if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc)))) {', 'if (rc != EFS_OK) {', 1),
-    ('--contended-recall', 'a lookup passes a recall the holder has not answered', D,
-     '    if (v.barrier && v.phase == EFS_DELEG_PAUSED)\n        return rc;', '    if (v.barrier)\n        return rc;', 1),
+    ('', 'a write without cache rights is not committed inside the call',
+     [(D, '        use->shared = !f->exclusive;', '        use->shared = 0;', 1)], 'red'),
+    ('--recovery', 'a fenced session counts as terminated without the attestation',
+     [('src/meta/session.c', '    if (!attest)\n        return EFS_ERR_BUSY;', '    if (!attest)\n        return EFS_OK;', 1)], 'red'),
+    ('--cancel-stat', 'a killed stat() is not noticed while parked',
+     [(D, 'int interrupted = !stop && fuse_req_interrupted(p->req);', 'int interrupted = 0;', 2)], 'red'),
+    ('--worker-pressure', 'a waiting stat() keeps its FUSE worker',
+     [(D, '            rc = park_attr(b, &seen, &w, last);\n            break;', '            (void)park_attr;', 1)], 'red'),
+    ('--open-pressure', 'a waiting open() keeps its FUSE worker',
+     [(D, 'rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);', 'rc = reconcile(f, 1, 0);', 1)], 'red'),
+    ('--independent-recall', 'one recall worker for all files',
+     [(D, '#define RECALL_WORKERS 4', '#define RECALL_WORKERS 1', 1)], 'red'),
+    ('--lost-owner-replies', 'a lost grant or surrender reply is final',
+     [(D, '    *waiting = rc == EFS_OK ? 2 : 1;\n    return rc;', '    *waiting = rc == EFS_OK ? 2 : 0;\n    return rc;', 1)], 'red'),
+    ('--lost-access-reply', 'no second look after a lost reply or an election',
+     [(D, 'if (rc != EFS_OK && !(waiting && (rc == EFS_ERR_STALE || election_in_progress(rc)))) {', 'if (rc != EFS_OK) {', 1)], 'red'),
+    ('--contended-recall', 'a lookup passes a recall the holder has not answered',
+     [(D, '    if (v.barrier && v.phase == EFS_DELEG_PAUSED)\n        return rc;', '    if (v.barrier)\n        return rc;', 1)], 'red'),
+    ('--failed-shared-append', 'a shared O_APPEND call that returned -1 keeps its reservation',
+     [(W, '    if (staged && fi && (fi->flags & O_APPEND))\n        append_shared_begin();\n', '', 2)], 'red'),
+    ('--failed-shared-write', 'a shared O_APPEND call that returned -1 keeps its reservation',
+     [(W, '    if (staged && fi && (fi->flags & O_APPEND))\n        append_shared_begin();\n', '', 2)], 'red'),
+    ('--failed-shared-append', 'the bytes of the failed O_APPEND call stay staged',
+     [(W, '            efs_dcache_take_back(ino, off / cs, (off + len - 1) / cs + 1);\n', '', 1)], 'red'),
+    ('--metadata-revision', 'the second read of the cache state after a stat() is not compared',
+     [(D, '        return observable_view(&v) && v.revision == b->shared_revision ?\n            EFS_OK : EFS_ERR_STALE;', '        return EFS_OK;', 1)], 'red'),
+]
+# --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
+# (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's
+# discard retires its upload ticket (checked at two sites). Until that retire has arrived, and behind it: the
+# newer-image compare and the base compare for an overwritten chunk, the content-epoch compare after a truncate.
+P = 'src/meta/meta_apply/publish.c'
+TICKET = [(P, '    if (state != EFS_PUT_TICKET_ADMITTED)\n        return EFS_ERR_STALE;\n    pub_stale_why', '    pub_stale_why', 1),
+          (P, '            rc = efs_put_ticket_publish_item(kv, &ticket, ticket_key, ticket_val, &it[n]);\n'
+              '        if (rc != EFS_OK) return rc;\n        n++;\n',
+              '            rc = efs_put_ticket_publish_item(kv, &ticket, ticket_key, ticket_val, &it[n]);\n'
+              '        if (rc == EFS_OK) n++;\n        rc = EFS_OK;\n', 1)]
+BASE = [(P, '    if (!p->delta_len && expect != committed)\n        PUB_STALE(EFS_PUB_STALE_BASE_CAS);\n', '', 1)]
+EPOCH = [(P, 'PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);', ';', 1)]
+LATE = [(P, '    if (rc)\n        PUB_STALE(EFS_PUB_STALE_LATE_IMAGE);\n', '', 1)]
+MUTANTS += [
+    ('--unknown-outcome', 'a retired upload ticket still publishes (the other checks stand)', TICKET, 'green'),
+    ('--unknown-outcome', 'and no newer-image and no base compare: A\'s bytes over B\'s pwrite()', TICKET + LATE + BASE, 'red'),
+    ('--unknown-outcome', 'and no content-epoch compare: A\'s record after B\'s ftruncate()',
+     TICKET + LATE + BASE + EPOCH, 'red'),
 ]
 only = sys.argv[1:]
 bad = 0
 touched = {}
 try:
-    for mode, what, name, old, new, count in MUTANTS:
+    for mode, what, edits, expect in MUTANTS:
         if only and (mode or 'default') not in only:
             continue
-        path = root / name
-        orig = touched.setdefault(path, path.read_text())
         label = f'{mode or "default"}: {what}'
-        if orig.count(old) != count:
-            print(label, 'DID NOT APPLY', flush=True)
+        texts = {}
+        for name, old, new, count in edits:
+            path = root / name
+            touched.setdefault(path, path.read_text())
+            text = texts.get(path, touched[path])
+            if text.count(old) != count:
+                print(label, 'DID NOT APPLY', flush=True)
+                texts = None
+                break
+            texts[path] = text.replace(old, new)
+        if texts is None:
             bad += 1
             continue
-        path.write_text(orig.replace(old, new))
+        for path, text in texts.items():
+            path.write_text(text)
         try:
             if subprocess.run(BUILD, cwd=root, capture_output=True).returncode:
                 print(label, 'DID NOT BUILD', flush=True)
                 bad += 1
                 continue
             try:
-                rc = subprocess.run([sys.executable, 'tests/test_k236_cross_mount.py'] + ([mode] if mode else []),
-                                    cwd=root, capture_output=True, timeout=600).returncode
+                run = subprocess.run([sys.executable, 'tests/test_k236_cross_mount.py'] + ([mode] if mode else []),
+                                     cwd=root, capture_output=True, text=True, timeout=600)
+                rc, out = run.returncode, run.stdout + run.stderr
             except subprocess.TimeoutExpired:
-                rc = 'timeout'
-            print(label, f'KILLED (rc={rc})' if rc else 'SURVIVED', flush=True)
-            bad += not rc
+                rc, out = 'timeout', ''
+            # A red that is a setup failure or a timeout shows nothing: the line says which assertion it was.
+            why = [line.strip() for line in out.splitlines() if 'Error' in line][-1:]
+            ok = bool(rc) == (expect == 'red') and 'setup:' not in ''.join(why) and rc != 'timeout'
+            print(label, f'RED (rc={rc}) {why[0][:200] if why else ""}' if rc else 'GREEN',
+                  'as expected' if ok else 'NOT EXPECTED', flush=True)
+            bad += not ok
         finally:
-            path.write_text(orig)
+            for path in texts:
+                path.write_text(touched[path])
 finally:
     for path, orig in touched.items():
         path.write_text(orig)

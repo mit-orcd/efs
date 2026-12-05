@@ -708,21 +708,26 @@ def failed_shared_write(cluster, work):
         assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
         verify(b, contents)
         verify(a, contents)
-        # O_APPEND keeps its old route (its bytes lie in its own reservation and are stored by a later commit). A
-        # pwrite() that then fails before it staged anything discards nothing, so that commit still closes the
-        # reservation and the other mount's append is not refused.
+        # O_APPEND (commit refused, EIO): the failed call gives its reservation back, so nothing of it is stored,
+        # the size stays, and the other mount's next append returns in normal time and lands at that size.
         ap = opened(fds, owner.path / 'failed', os.O_WRONLY | os.O_APPEND)
-        refused(b'A' * PART, 0, fd=ap, discards=0)
-        refused(b'X' * PART, PART, discards=None)  # 0, or 1 if the append's commit got in first
+        refused(b'A' * PART, 0, fd=ap)
+        os.fsync(ap)
+        assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
         bp = opened(fds, peer.path / 'failed', os.O_WRONLY | os.O_APPEND)
+        start = time.monotonic()
         assert os.write(bp, b'P' * PART) == PART
-        size = os.fstat(b).st_size
-        assert size == os.fstat(a).st_size and size in (len(contents) + PART, len(contents) + 2 * PART), size
-        tail = os.pread(b, size - len(contents), len(contents))
-        assert tail[-PART:] == b'P' * PART and tail[:-PART] in (b'', b'A' * PART), tail[:8]
-        contents.extend(tail)
+        assert time.monotonic() - start < 5, 'the other mount\'s append waited for the failed one'
+        contents.extend(b'P' * PART)
+        assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
         verify(b, contents)
         verify(a, contents)
+        # The owner's retry appends one copy.
+        assert os.write(ap, b'A' * PART) == PART
+        contents.extend(b'A' * PART)
+        verify(b, contents)
+        verify(a, contents)
+        assert (fresh.path / 'failed').read_bytes() == bytes(contents)
         # The cause is gone: the same calls succeed, and nothing fails late.
         overwrite(a, contents, b'Z' * PART, PART)
         contents.extend(b'E' * PART)
@@ -872,7 +877,10 @@ def concurrent_shared_writes(cluster, work):
 
 
 def metadata_revision(cluster, work):
-    """Replace the leader between the two read views, with and without a new grant."""
+    """A stat() on the mount that was just offered a file's cache rights reads the file's cache state before and
+    after its attribute request (since 1725b065a every other stat() is one request). Another mount's truncate()
+    that completes between the two ends the offer: the stat() must notice and read again, not return the size it
+    read under the offer."""
     owner = k.Mount(cluster, 1, 'owner')
     control = work / 'hold'
     plain = k.FUSE
@@ -882,33 +890,38 @@ def metadata_revision(cluster, work):
                            EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
     finally:
         k.FUSE = plain
-    for grant in (False, True):
-        name = f'revision-{int(grant)}'
-        path = owner.path / name
-        path.write_bytes(b'A' * PART)
-        ino = path.stat().st_ino
-        k.place_leaders(cluster, 2)
-        fifo = work / (name + '.fifo')
-        os.mkfifo(fifo)
-        with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
-            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
-            control.write_text(f'metadata-read 0 {fifo}\n')
-            read = pool.submit(os.stat, observer.path / name)
+    path = owner.path / 'revision'
+    path.write_bytes(b'A' * PART)
+    ino = path.stat().st_ino
+    asked, looked = work / 'asked.fifo', work / 'looked.fifo'
+    os.mkfifo(asked)
+    os.mkfifo(looked)
+    with ExitStack() as fds, ThreadPoolExecutor(2) as pool:
+        ask_release = opened(fds, asked, os.O_RDWR | os.O_NONBLOCK)
+        look_release = opened(fds, looked, os.O_RDWR | os.O_NONBLOCK)
+        fd = opened(fds, observer.path / 'revision', os.O_RDWR)
+        warm(fd)
+        # The third data operation asks; the reply (the offer) is held, so the offer stays unacknowledged.
+        control.write_text(f'access-reply 0 {asked}\n')
+        ask = pool.submit(os.pread, fd, PART, 0)
+        try:
+            observer.wait_log(rf'u1-held phase=access-reply ino={ino} ci=0')
+            control.write_text(f'metadata-read 0 {looked}\n')
+            stat = pool.submit(os.fstat, fd)  # one request; a stat() by name is a lookup and may ask twice
             try:
+                # Held after the attribute request and before the second read of the cache state.
                 observer.wait_log(rf'u1-held phase=metadata-read ino={ino} ci=0')
-                k.place_leaders(cluster, 3)
-                if grant:
-                    fd = opened(fds, path, os.O_RDWR)
-                    assert os.pwrite(fd, b'B' * PART, PART) == PART
-                assert not read.done()
+                os.truncate(path, 3 * PART)
+                assert not stat.done()
             finally:
-                os.write(release, b'R')
-            assert read.result(timeout=30).st_size == (2 if grant else 1) * PART
+                os.write(look_release, b'R')
+            assert stat.result(timeout=30).st_size == 3 * PART, 'stat() returned the size read under an offer that had ended'
             observer.wait_log(rf'u1-released phase=metadata-read ino={ino} ci=0 rc=0')
-            if grant:
-                observer.wait_log(rf'delegation metadata ino={ino} .*phase=4 ')
-                verify(fd, b'A' * PART + b'B' * PART)
-        print(f'PASS metadata read across leader replacement, new grant={grant}', flush=True)
+        finally:
+            os.write(ask_release, b'R')
+        assert ask.result(timeout=30) == b'A' * PART
+        verify(fd, b'A' * PART + bytes(2 * PART))
+    print('PASS stat() on an offered mount across another mount\'s truncate()', flush=True)
 
 
 def quota_observation(cluster):
@@ -1027,21 +1040,129 @@ def failed_shared_append(cluster):
             assert err.errno in (errno.ENOSPC, errno.EDQUOT), err
         else:
             raise AssertionError(f'append on a full member returned {count}')
-        assert os.fstat(b).st_size == PART
+        assert os.fstat(b).st_size == os.fstat(a).st_size == PART
         cluster.stop(3)
         cluster.start(3, quota='1G')
         cluster.wait_members([1, 2, 3], 3)
-        try:
-            os.fsync(a)
-        except OSError as err:
-            print(f'fsync after the failed append: errno={errno.errorcode[err.errno]}', flush=True)
+        os.fsync(a)  # returns 0 and stores nothing of the failed call
+        assert os.fstat(b).st_size == os.fstat(a).st_size == PART
         verify(b, stable)
+        fresh = k.Mount(cluster, 3, 'fresh')
+        assert (fresh.path / 'log').read_bytes() == stable, 'a fresh mount reads the failed append'
+        # The other mount's next append returns in normal time and lands exactly at that size: no hole.
+        start = time.monotonic()
         assert os.write(b, b'B' * PART) == PART
+        assert time.monotonic() - start < 5, 'the other mount\'s append waited for the failed one'
         verify(b, stable + b'B' * PART)
         verify(a, stable + b'B' * PART)
-        assert os.write(a, b'A' * PART) == PART
-        verify(b, stable + b'B' * PART + b'A' * PART)
+        # The owner's own retry appends one copy.
+        again = k.payload('refused-append', 1 << 20)
+        assert os.write(a, again) == len(again)
+        verify(b, stable + b'B' * PART + again)
+        assert (fresh.path / 'log').read_bytes() == stable + b'B' * PART + again
     print('PASS a shared O_APPEND write() refused for lack of space is not stored when space returns', flush=True)
+
+
+def unknown_outcome(cluster, work):
+    """D53 and D74 when the outcome of the failed call is unknown: A's commit request reaches the member and is held
+    there before it is proposed (EFS_FAULT_REPORT_PAUSE_FILE); A's call returns -1 after its bound. Then B completes
+    a call on the same range and the member lets A's request go on: it must not take effect after B's call.
+    Three files at once, so the three bounds run side by side:
+    write     A's pwrite(); B's pwrite() of the same range and fsync().
+    truncate  A's pwrite(); B's ftruncate() to a size inside that range, later an extension (a hole).
+    append    A's O_APPEND write(); B's O_APPEND write(), which lands at the old size, in normal time."""
+    owner = k.Mount(cluster, 1, 'owner')
+    peer = k.Mount(cluster, 2, 'peer')
+    cases = ('write', 'truncate', 'append')
+    files = {}
+
+    def failed(case):
+        a = files[case][0]
+        start = time.monotonic()
+        try:
+            count = os.write(a, b'X' * PART) if case == 'append' else os.pwrite(a, b'X' * PART, PART)
+        except OSError as exc:
+            return exc.errno, time.monotonic() - start
+        raise AssertionError(f'setup: {case}: the call returned {count}: its commit was not held (not shared, or re-sent)')
+
+    def logs():
+        return ''.join(cluster.log(i) for i in (1, 2, 3))
+
+    with ExitStack() as fds, ThreadPoolExecutor(len(cases)) as pool:
+        for case in cases:
+            flags = os.O_APPEND if case == 'append' else 0
+            a = opened(fds, owner.path / case, os.O_CREAT | os.O_EXCL | os.O_RDWR | flags)
+            contents = bytearray(b'0' * (3 * PART))
+            assert os.write(a, bytes(contents)) == len(contents)
+            os.fsync(a)
+            b = opened(fds, peer.path / case, os.O_RDWR | flags)
+            verify(b, contents)
+            files[case] = (a, b, contents, os.fstat(a).st_ino)
+        for a, b, contents, ino in files.values():
+            (work / f'pause.{ino}.held').write_text('')
+            (work / f'pause.{ino}').write_text('')
+        calls = {case: pool.submit(failed, case) for case in cases}
+        for case in cases:
+            err, took = calls[case].result(timeout=120)
+            print(f'{case}: A\'s call with its commit held on the member: errno={errno.errorcode[err]} after {took:.1f} s',
+                  flush=True)
+            assert err == errno.EIO, case
+        seen = logs()
+        for case, (a, b, contents, ino) in files.items():
+            assert f'host-fault: report held ino={ino}\n' in seen, f'setup: {case}: no member held the commit request'
+            assert f'host-fault: report released ino={ino}\n' not in seen, f'setup: {case}: let go before B\'s call'
+        a, b, contents, ino = files['write']
+        overwrite(b, contents, b'Y' * PART, PART)
+        os.fsync(b)
+        a, b, contents, ino = files['truncate']
+        os.ftruncate(b, PART + PART // 2)
+        del contents[PART + PART // 2:]
+        a, b, contents, ino = files['append']
+        start = time.monotonic()
+        assert os.write(b, b'Y' * PART) == PART
+        assert time.monotonic() - start < 5, 'B\'s append waited for the failed one'
+        contents += b'Y' * PART
+        for a, b, contents, ino in files.values():
+            (work / f'pause.{ino}.held').unlink()
+        # The member answers the held request (its verdict line), then the files are read.
+        stored = {}
+        for case, (a, b, contents, ino) in files.items():
+            member = next(i for i in (1, 2, 3) if f'host-fault: report held ino={ino}\n' in cluster.log(i))
+            cluster.wait_log(member, rf'host-fault: report released ino={ino}\n(?s:.*?)report-receipt \S+ ino={ino} [^\n]*\n')
+            verdict = re.search(rf'host-fault: report released ino={ino}\n(?s:.*?)report-receipt \S+ ino={ino} [^\n]* (rc=-?\d+)',
+                                cluster.log(member))
+            print(f'{case}: the member answered the held request {verdict[1]}', flush=True)
+            stored[case] = verdict[1] == 'rc=0'
+        fresh = k.Mount(cluster, 3, 'fresh')
+
+        def same(case):
+            a, b, contents, ino = files[case]
+            sizes = os.fstat(a).st_size, os.fstat(b).st_size, (fresh.path / case).stat().st_size
+            assert sizes == (len(contents),) * 3, f'st_size on A, B and a fresh mount: {sizes}, expected {len(contents)}'
+            verify(b, contents)
+            verify(a, contents)
+            assert (fresh.path / case).read_bytes() == bytes(contents), 'a fresh mount reads the failed call'
+
+        wrong = []
+        for case in cases:
+            if stored[case]:
+                wrong.append(f'{case}: the member stored the held request after B\'s call')
+            try:
+                same(case)
+            except AssertionError as exc:
+                wrong.append(f'{case}: {exc}')
+        assert not wrong, '; '.join(wrong)
+        # Bytes past the new size read as a hole after a later extension: nothing of A's record reappears.
+        a, b, contents, ino = files['truncate']
+        os.ftruncate(b, 3 * PART)
+        contents += bytes(3 * PART - len(contents))
+        same('truncate')
+        # A's own retry appends one copy.
+        a, b, contents, ino = files['append']
+        assert os.write(a, b'X' * PART) == PART
+        contents += b'X' * PART
+        same('append')
+    print('PASS a call with unknown outcome does not take effect after the other mount\'s pwrite(), ftruncate() or append', flush=True)
 
 
 def independent_recall(cluster, work):
@@ -1133,15 +1254,10 @@ def attestation(cluster, mount, other, restart=False):
 NOT_WIRED_MODES = {
     '--lost-owner-replies': 'passes, but not shown red: it still passes with a lost grant or surrender reply made '
                             'final (scripts/evidence/k236/cross_mount_mutants.py history, Dec 5); the lead rules',
-    '--directory-pressure': '23 of 24 at eight copies on amd (Dec 5): in one copy member 3 exited 1 at start with an '
-                            'empty log, cause not found',
-    '--metadata-revision': 'fails: it holds a stat() between two reads of the cache state, and since 1725b065a a '
-                           'stat() of an uncached file is one request (tests/test_k236_one_request_proof.py covers '
-                           'that); retire or rebuild is the lead\'s ruling',
-    '--failed-shared-append': 'red by design: the open O_APPEND finding (D53), see docs/testing/k236-finish-20261204.md',
-    '--quota-observation': 'passes on amd once per run (Dec 4, Dec 5); not measured at eight copies, no budget row',
-    '--attestation-restart': 'passed on amd once (Dec 5); not measured at eight copies, no budget row',
-    '--cancel-regrant': 'passed on amd once (Dec 5); not measured at eight copies, no budget row',
+    '--directory-pressure': '47 of 48 at eight copies on amd (Dec 5, two series): in one copy of the first series '
+                            'member 3 exited 1 at start with an empty log; not seen again, cause not found',
+    '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s: a 50 s row at two slots adds '
+                           '12.5 s to the budgeted gate, which has 2 s left of 1750 s; the lead rules',
 }
 
 
@@ -1159,6 +1275,7 @@ def main():
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
+    mode.add_argument('--unknown-outcome', action='store_true', help='a call whose commit a member held past the bound does not take effect after another mount\'s later call')
     mode.add_argument('--failed-shared-append', action='store_true', help='an O_APPEND write() refused for lack of space is never stored later')
     mode.add_argument('--concurrent-shared-writes', action='store_true', help='two pwrite() calls of one file at once, one failing')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
@@ -1180,6 +1297,8 @@ def main():
         if count != 3:
             parser.error('quota-observation requires three members')
         env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
+    if args.unknown_outcome:
+        env['EFS_FAULT_REPORT_PAUSE_FILE'] = str(work / 'pause')
     if args.contended_recall or args.cancel_regrant:
         env['EFS_DCACHE_TRACE'] = '1'
     cluster = k.Cluster(work, 'cluster', nodes, env)
@@ -1211,6 +1330,8 @@ def main():
             failed_shared_write(cluster, work)
         elif args.concurrent_shared_writes:
             concurrent_shared_writes(cluster, work)
+        elif args.unknown_outcome:
+            unknown_outcome(cluster, work)
         elif args.metadata_revision:
             metadata_revision(cluster, work)
         elif args.quota_observation:

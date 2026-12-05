@@ -29652,6 +29652,27 @@ static int host_fault_report_paused(efs_ino_t ino)
     return n==1 && named==(unsigned long long)ino;
 }
 
+/* Test-only (K236): while "<gate>.<inode>" exists, the first REPORT of that file, lost record or not, is held: it
+ * removes that file (the claim) and waits while "<gate>.<inode>.held" exists, at most 60 s. Later REPORTs pass. */
+static int host_fault_report_one(efs_ino_t ino, char *held, size_t cap)
+{
+    const char *gate=getenv("EFS_FAULT_REPORT_PAUSE_FILE");
+    char claim[4096];
+    if(!gate || snprintf(claim,sizeof claim,"%s.%llu",gate,(unsigned long long)ino)>=(int)sizeof claim ||
+       snprintf(held,cap,"%s.held",claim)>=(int)cap)return 0;
+    return !unlink(claim);
+}
+
+static void host_fault_report_one_wait(efs_ino_t ino, const char *held)
+{
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr,"host-fault: report held ino=%llu\n",(unsigned long long)ino);
+    /* sync: test-only fault or debug hook */
+    for(int k=0;k<6000 && !access(held,F_OK);k++)usleep(10000);
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr,"host-fault: report released ino=%llu\n",(unsigned long long)ino);
+}
+
 static void host_fault_report_pause(efs_ino_t ino)
 {
     /* sync: test-only fault or debug hook */
@@ -31969,6 +31990,12 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             (void)host_report_release(h, held); /* the wait must not hold this member's log back */
             held = 0;
             host_fault_report_pause(paused);
+        }
+        char one[4200];
+        if (!paused && rc == EFS_OK && count && host_fault_report_one(recs[0].ino, one, sizeof one)) {
+            (void)host_report_release(h, held);
+            held = 0;
+            host_fault_report_one_wait(recs[0].ino, one);
         }
 #endif
         int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;

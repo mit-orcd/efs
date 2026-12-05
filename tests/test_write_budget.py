@@ -22,7 +22,11 @@ for name, size in (('efs_fuse_write', 'size'), ('efs_fuse_write_buf', 'buf ? fus
  assert body.index(lock) < body.index('rc = shared_write_refresh(') < body.index('rc = shared_write_finish(') < body.index('efs_dcache_shared_write_end(listed);\n    efs_delegation_write_end(&use);'), name
 finish=fn('shared_write_finish')
 assert 'rc = shared_write_publish(ino, rc, cookie, unknown);' in finish and 'efs_dcache_take_back(ino, ' in finish
-assert 'if (rc < 0 && cs && size && offset >= 0 && !(fi && (fi->flags & O_APPEND)))' in finish
+# K236: a shared O_APPEND call settles its own reservation: kept on success, abandoned and discarded when it returned -1
+assert finish.index('if (fi && (fi->flags & O_APPEND)) {') < finish.index('append_shared_end(rc > 0, &off, &len)') < finish.index('} else if (rc < 0 && cs && size && offset >= 0)')
+for name in ('efs_fuse_write', 'efs_fuse_write_buf'):
+ body=fn(name)
+ assert body.index('if (staged && fi && (fi->flags & O_APPEND))\n        append_shared_begin();') < body.index('rc = shared_write_finish('), name
 refresh=fn('shared_write_refresh')
 assert refresh.index('efs_dcache_taken_back_pending(ino, first, end)') < refresh.index('efs_append_flush_report("shared-entry", ino)') < refresh.index('efs_dcache_drop_if_clean(ino, ci)')
 flags=['-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),'-pthread']
@@ -54,6 +58,7 @@ static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off
     assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
 }
 int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
+void append_shared_begin(void) { assert(0 && "sole writer kept a shared append"); }
 int efs_delegation_write_begin(struct efs_delegation_use *use) { (void)use; return 0; }
 void efs_delegation_write_end(struct efs_delegation_use *use) { (void)use; }
 void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }

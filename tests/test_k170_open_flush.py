@@ -268,6 +268,7 @@ static unsigned fences,abandons;static int sent_full,fence_answer=1;
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;abandons++;fences+=b!=0;return b?fence_answer:1;}
 /* K191: no file here is owed an abandon (test_k191_owed_abandon.py holds the table). */
 struct append_owed {int slot;};
+static __thread int t_shared_keep;static __thread struct append_owed *t_shared_kept;static __thread uint64_t t_shared_off;
 static int append_abandon_owed_wait(efs_ino_t i){(void)i;return EFS_OK;}
 static int append_file_taken(efs_ino_t i){(void)i;return 0;}
 void efs_client_append_end(int slot);

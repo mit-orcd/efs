@@ -1774,6 +1774,11 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --attestation
 	python3 tests/test_k236_cross_mount.py --failed-shared-write
+	python3 tests/test_k236_cross_mount.py --failed-shared-append
+	python3 tests/test_k236_cross_mount.py --metadata-revision
+	python3 tests/test_k236_cross_mount.py --unknown-outcome
+	python3 tests/test_k236_cross_mount.py --attestation-restart
+	python3 tests/test_k236_cross_mount.py --cancel-regrant
 	python3 tests/test_k236_cross_mount.py --concurrent-shared-writes
 	python3 tests/test_k236_cross_mount.py
 	python3 tests/test_k236_cross_mount.py --recovery
