@@ -208,6 +208,26 @@ def timestamp_now_and_omit_permissions(d, args):
 
 
 @case
+def timestamp_touch_group_write(d, args):
+    # Both UTIME_NOW needs the owner or write permission; the group class decides for a member.
+    p = owned(d / 'file', A, 0o664)
+    os.chown(p, A, C)
+    os.utime(p, ns=EXPLICIT)
+    before = snapshot(p)
+    denied(actor(B, 'utimensat', p, NOW, NOW), errno.EACCES)            # "other" has no write bit
+    assert snapshot(p) == before
+    ok(actor(B, 'utimensat', p, NOW, NOW, gid=C))                       # primary group may write
+    assert snapshot(p)['mtime'] != before['mtime']
+    ok(actor(B, 'utimensat', p, NOW, NOW, groups=(C,)))                 # supplementary group may write
+    denied(actor(B, 'utime', p, *EXPLICIT, groups=(C,)), errno.EPERM)   # explicit times stay the owner's
+    p.chmod(0o646)
+    before = snapshot(p)
+    denied(actor(B, 'utimensat', p, NOW, NOW, groups=(C,)), errno.EACCES)  # the group class wins over "other"
+    assert snapshot(p) == before
+    ok(actor(B, 'utimensat', p, NOW, NOW))                              # a non-member gets "other": writable
+
+
+@case
 def symlink_nofollow_timestamps(d, args):
     p = owned(d / 'target', A)
     link = d / 'link'
