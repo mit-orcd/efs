@@ -4,6 +4,11 @@ bound and the caller's deadline; in one (K171) it ends B after the later of its
 start and the progress of the windows open at entry. A reader has no scope: its
 wait ends at 8 s or the thread's deadline, whatever the openers do.
 
+K249's mark wait (put_win_wait_marked) in a scope stalled past B, no deadline: behind a window without a
+record (an uploader with no scope) it starts its B at its own begin and ends B later without its mark; behind a
+window with a record whose last event is old it ends at its first look ("Waits in series" kept); the next wait
+of the same scope still starts at the scope's stall.
+
 The real put_window.c over the real progress.c, the clock stopped for the scoped
 cases. Every case ends with no window open and the mutex free.
 """
@@ -32,7 +37,7 @@ void efs_buf_pressure_progress(void) {}
 
 /* A flusher: opens, progresses and closes when told to, in one wait scope. */
 enum { OPEN = 1, EVENT, CLOSE, QUIT };
-struct holder { pthread_t th; efs_ino_t ino; int scoped, cmd; unsigned seq, ack; };
+struct holder { pthread_t th; efs_ino_t ino; int scoped, cmd; unsigned seq, ack; uint64_t wseq; };
 static void *hold(void *arg) {
     struct holder *h = arg;
     struct efs_wait_scope scope;
@@ -40,7 +45,7 @@ static void *hold(void *arg) {
     for (unsigned n = 1;; n++) {
         UNTIL(LOAD(h->seq) >= n);
         int cmd = h->cmd;
-        if (cmd == OPEN) assert(put_win_open(h->ino, 0, 0) == EFS_OK);
+        if (cmd == OPEN) assert(put_win_open(h->ino, 0, h->wseq) == EFS_OK);
         if (cmd == EVENT) efs_wait_event();
         if (cmd == CLOSE) put_win_close(h->ino, 0);
         if (cmd == QUIT && h->scoped) efs_wait_scope_leave(&scope);
@@ -195,8 +200,70 @@ static void a_reader_waits_8s_whatever_the_openers_do(void) {
     tell(&h, CLOSE); quit(&h);
 }
 
+/* K249: a waiter whose scope stalled 2 B before its mark wait (as test_flush_foreign_put_fail.py case s). */
+struct marker { pthread_t th; efs_ino_t ino, next_ino; int rc, next_rc, done; unsigned passes; };
+static void *mark_wait_stalled(void *arg) {
+    struct marker *m = arg;
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
+    struct efs_wait w0;
+    efs_wait_begin(&w0);
+    __atomic_add_fetch(&fake_now, 2 * B, __ATOMIC_ACQ_REL); /* nothing advanced since its begin */
+    efs_wait_operation_stalled(&w0);
+    efs_wait_end(&w0, NULL);
+    m->rc = put_win_wait_marked(m->ino, 0, 7);
+    if (m->next_ino) m->next_rc = put_win_wait(m->next_ino, 8000); /* the scope's next wait */
+    efs_wait_scope_leave(&scope);
+    STORE(m->done, 1);
+    return NULL;
+}
+/* Start m; returns once it sleeps or has ended. */
+static void run_marker(struct marker *m) {
+    unsigned n = SLEPT();
+    assert(!pthread_create(&m->th, NULL, mark_wait_stalled, m));
+    UNTIL(LOAD(m->done) || SLEPT() > n);
+}
+static void a_mark_wait_behind_no_record_gets_its_own_b(void) {
+    assert(put_win_open(12, 0, 7) == EFS_OK);          /* opened without a scope (the reclaim thread): no record */
+    struct marker m = { .ino = 12 };
+    run_marker(&m);
+    assert(!LOAD(m.done));                             /* not BUSY at its first look */
+    advance(B - 1, 1); assert(!LOAD(m.done));
+    advance(1, 0); UNTIL(LOAD(m.done));                /* the mark never came: BUSY B after its own begin, no hang */
+    assert(!pthread_join(m.th, NULL) && m.rc == EFS_ERR_BUSY);
+    put_win_close(12, 0);
+}
+static void a_mark_wait_behind_an_old_record_ends_at_its_first_look(void) {
+    struct holder h = { .ino = 13, .scoped = 1, .wseq = 7 };
+    start(&h);                                         /* (13, 0, seq 7), its record */
+    tell(&h, EVENT);                                   /* its last event; the waiter's 2 B of stall follow */
+    struct marker m = { .ino = 13 };
+    run_marker(&m);
+    assert(LOAD(m.done));                              /* no sleep: the series rule holds for a window with a record */
+    assert(!pthread_join(m.th, NULL) && m.rc == EFS_ERR_BUSY);
+    tell(&h, CLOSE); quit(&h);
+}
+static void the_next_wait_still_starts_at_the_stall(void) {
+    struct holder g = { .ino = 15 };
+    start(&g);                                         /* (15, 0): open, no record, not closed during the wait */
+    assert(put_win_open(14, 0, 7) == EFS_OK);          /* (14, 0, seq 7): no record */
+    struct marker m = { .ino = 14, .next_ino = 15 };
+    run_marker(&m);
+    assert(!LOAD(m.done));
+    unsigned n = SLEPT();
+    put_win_marked(14, 0, 7);                          /* the mark comes */
+    UNTIL(LOAD(m.done) || SLEPT() > n);
+    assert(LOAD(m.done));                              /* the window wait ended at its first look: it began at the stall */
+    assert(!pthread_join(m.th, NULL) && m.rc == 1 && m.next_rc == EFS_ERR_BUSY);
+    put_win_close(14, 0);
+    tell(&g, CLOSE); quit(&g);
+}
+
 int main(void) {
     fake_now = 1000;
+    a_mark_wait_behind_no_record_gets_its_own_b();
+    a_mark_wait_behind_an_old_record_ends_at_its_first_look();
+    the_next_wait_still_starts_at_the_stall();
     without_a_scope();
     a_holders_progress_renews();
     another_inodes_progress_does_not();
@@ -207,7 +274,8 @@ int main(void) {
     a_reader_waits_8s_whatever_the_openers_do();
     assert(!put_wins && !put_win_total);
     puts("PUT window: own bound and caller deadline without a scope; in one, B after the entry "
-         "windows' progress or close; a reader 8 s; closes by the opener only PASS");
+         "windows' progress or close; a reader 8 s; closes by the opener only; a mark wait in a stalled scope: "
+         "own B behind no record, first look behind an old record, the next wait at the stall PASS");
     return 0;
 }
 '''

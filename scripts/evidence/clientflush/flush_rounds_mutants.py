@@ -3,6 +3,8 @@
 
 exits: tests/test_put_window_callers.py exits (the real capture, every failure exit, the set).
 rounds: tests/test_flush_foreign_put_fail.py, default set (A and B included).
+I, deadline, stalled_series (the stalled-scope mark wait): tests/test_flush_foreign_put_fail.py I; tests/test_put_window_deadline.py
+(its case a_mark_wait_behind_an_old_record_ends_at_its_first_look); tests/test_k171_progress.py stalled_series.
 marked: tests/test_put_window_callers.py exits, its marked part (the real dcache_put_now wrapper and the real opens of the take and
 the slot flush; the rounds harness stubs both, so F and G show the wait, not that the product marks and passes the
 sequence).
@@ -22,10 +24,12 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[3]
-PW, WR = 'src/client/put_window.c', 'src/client/write.c'
-VAR = {PW: 'PUT_WINDOW_SOURCE', WR: 'WRITER_TEST_SOURCE'}
+PW, WR, PR = 'src/client/put_window.c', 'src/client/write.c', 'src/client/progress.c'
+VAR = {PW: 'PUT_WINDOW_SOURCE', WR: 'WRITER_TEST_SOURCE', PR: 'EFS_PROGRESS_SOURCE'}
 TEST = {'exits': ['tests/test_put_window_callers.py', 'exits'], 'rounds': ['tests/test_flush_foreign_put_fail.py'],
-        'marked': ['tests/test_put_window_callers.py', 'exits']}
+        'marked': ['tests/test_put_window_callers.py', 'exits'],
+        'I': ['tests/test_flush_foreign_put_fail.py', 'I'], 'deadline': ['tests/test_put_window_deadline.py'],
+        'stalled_series': ['tests/test_k171_progress.py', 'stalled_series']}
 EXIT = 'put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */'
 EXITS = ['take alloc', 'take fetch', 'take fault hold', 'keep', 'slot alloc', 'slot fetch']
 # name: (test, file, old, new, occurrence of old: None = exactly one)
@@ -74,6 +78,15 @@ MUTANTS.update({
         '        if (seq && m && m->committed_object && m->committed_seq > seq) {', '        if (0 && m) {', None),
     'rounds: capture NOMEM still runs round 1 (r)': ('rounds', WR, '    if (rc == EFS_OK)\n        rc = dcache_flush_ino_devel(ino);',
         '    (void)dcache_flush_ino_devel(ino);', None),
+    'I: mark wait behind no record starts at the stall': ('I', PW,
+        '        else /* no record, so no event: a stall before this wait says nothing of it ("Waits in series") */\n            wait.from_ms = wait.since_ms;\n',
+        '', None),
+    'deadline: every mark wait starts at its own begin': ('deadline', PW,
+        '        else /* no record, so no event: a stall before this wait says nothing of it ("Waits in series") */\n            wait.from_ms = wait.since_ms;\n',
+        '        wait.from_ms = wait.since_ms;\n', None),
+    'stalled_series: every wait exempt in efs_wait_begin': ('stalled_series', PR,
+        '        if (stalled && advanced_at(t_scope->rec, stalled) == stalled)\n            w->from_ms = stalled;',
+        '        (void)stalled;', None),
 })
 
 
