@@ -528,7 +528,7 @@ def lost_access_reply(cluster, work):
     normal = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        third = k.Mount(cluster, 3, 'third', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+        third = k.Mount(cluster, 3, 'third', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
     finally:
         k.FUSE = normal
     with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
@@ -546,6 +546,7 @@ def lost_access_reply(cluster, work):
         pending = pool.submit(os.pread, fd, PART, 0)
         try:
             third.wait_log(rf'u1-held phase=access-reply ino={ino} ci=0')
+            looks = third.text().count(f'delegation observe ino={ino} ')
             k.place_leaders(cluster, 3)
             assert os.pwrite(b, b'B' * PART, 0) == PART and not pending.done()
             assert f'u1-released phase=access-reply ino={ino} ' not in third.text()
@@ -553,6 +554,11 @@ def lost_access_reply(cluster, work):
             os.write(release, b'L')
         assert pending.result(timeout=30) == b'B' * PART, 'the read held across the handoff returned bytes older than a completed write'
         third.wait_log(rf'u1-released phase=access-reply ino={ino} ci=0 rc=-1\n')
+        # The lost reply is not the end: the mount reads the file's cache state again.
+        deadline = time.monotonic() + 8
+        while third.text().count(f'delegation observe ino={ino} ') == looks:
+            assert time.monotonic() < deadline, 'no fresh view after the lost ACCESS reply'
+            time.sleep(0.02)
         verify(fd, b'B' * PART)
         assert os.pwrite(fd, b'C' * PART, 0) == PART
         verify(a, b'C' * PART)
@@ -566,7 +572,7 @@ def lost_owner_replies(cluster, work):
     regular = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
     finally:
         k.FUSE = regular
     peer = k.Mount(cluster, 2, 'peer')
@@ -603,6 +609,8 @@ def lost_owner_replies(cluster, work):
         ino = os.fstat(a).st_ino
         warm(a)
         assert drop('grant-reply', 2, os.pwrite, a, b'A' * PART, 0) == PART
+        # The grant was applied although its reply was lost: the owner finds that out from the stored state.
+        owner.wait_log(rf'delegation observe ino={ino} rev=\d+ phase=2 owner=1', timeout=8)
         b = drop('surrender-reply', 3, os.open, peer.path/'lost-owner', os.O_RDWR)
         fds.callback(os.close, b)
         verify(b, b'A' * PART)
@@ -1118,6 +1126,23 @@ def attestation(cluster, mount, other, restart=False):
     check(other, 'attest-terminated', old, 0)
     check(other, 'termination-status', old, 0)
     check(1, 'termination-status', str(int(old) + 1), -3)
+
+
+# Modes that make test-long does not run, each with its reason (tests/test_make_test_recipe.py checks that every mode
+# is either in the Makefile or here).
+NOT_WIRED_MODES = {
+    '--lost-owner-replies': 'passes, but not shown red: it still passes with a lost grant or surrender reply made '
+                            'final (scripts/evidence/k236/cross_mount_mutants.py history, Dec 5); the lead rules',
+    '--directory-pressure': '23 of 24 at eight copies on amd (Dec 5): in one copy member 3 exited 1 at start with an '
+                            'empty log, cause not found',
+    '--metadata-revision': 'fails: it holds a stat() between two reads of the cache state, and since 1725b065a a '
+                           'stat() of an uncached file is one request (tests/test_k236_one_request_proof.py covers '
+                           'that); retire or rebuild is the lead\'s ruling',
+    '--failed-shared-append': 'red by design: the open O_APPEND finding (D53), see docs/testing/k236-finish-20261204.md',
+    '--quota-observation': 'passes on amd once per run (Dec 4, Dec 5); not measured at eight copies, no budget row',
+    '--attestation-restart': 'passed on amd once (Dec 5); not measured at eight copies, no budget row',
+    '--cancel-regrant': 'passed on amd once (Dec 5); not measured at eight copies, no budget row',
+}
 
 
 def main():

@@ -1759,7 +1759,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k236_cross_mount.py
 	python3 tests/test_k236_cross_mount.py --recovery
 	python3 tests/test_k236_cross_mount.py --lost-access-reply
-	python3 tests/test_k236_cross_mount.py --lost-owner-replies
 	python3 tests/test_k236_cross_mount.py --cancel-stat
 	python3 tests/test_k236_cross_mount.py --worker-pressure
 	python3 tests/test_k236_cross_mount.py --independent-recall

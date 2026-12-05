@@ -66,6 +66,16 @@ assert not unrun, 'unit binaries built by `all` but never run by `make test-all`
 
 scripts = sorted(str(p.relative_to(root)) for p in list((root / 'tests').glob('test_*.py')) + list((root / 'tests/faults').glob('test_*.py')))
 unrun = [s for s in scripts if s not in tokens and s not in NOT_WIRED]
+# K236 review condition D1: every mode of the cross-mount test is wired or carries its reason in the test file.
+import ast
+cross = (root / 'tests/test_k236_cross_mount.py').read_text()
+cross_modes = re.findall(r"mode\.add_argument\('(--[a-z0-9-]+)'", cross)
+cross_reasons = ast.literal_eval(re.search(r'^NOT_WIRED_MODES = (\{.*?^\})', cross, re.S | re.M).group(1))
+cross_wired = {flag for line in (root / 'Makefile').read_text().splitlines() if 'tests/test_k236_cross_mount.py' in line
+               for flag in re.findall(r'--[a-z0-9-]+', line)}
+assert cross_modes and not [m for m in cross_modes if (m in cross_wired) == (m in cross_reasons)], \
+    'k236 cross-mount modes neither wired nor explained, or both: %s' % [m for m in cross_modes if (m in cross_wired) == (m in cross_reasons)]
+assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode: %s' % (set(cross_reasons) - set(cross_modes))
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
