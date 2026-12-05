@@ -438,8 +438,12 @@ def main():
     mount = mount_record(args.mount, args.xfs_control)
     if args.after_remount:
         report = json.loads(summary.read_text())
-        assert report['fixture'] == str(base) and not report['complete']
-        assert report['mountinfo'][0][0] != mount[0], 'mount ID did not change'
+        old_base = Path(report['fixture'])
+        assert old_base.name == base.name and not report['complete']
+        # Linux can immediately recycle mount IDs. The launcher stops the
+        # original client and mounts the export at a new, owned path.
+        assert args.mount != old_base.parent, 'requires a distinct remount path'
+        assert not os.path.ismount(old_base.parent), 'original mount remains active'
         report['remountinfo'] = mount
     else:
         assert not summary.exists()

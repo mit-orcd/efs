@@ -1,18 +1,35 @@
 #!/bin/bash
 # Run from an exact, fresh source export as root on the AMD test host.
 set -Eeuo pipefail
-[[ $# == 4 && $EUID == 0 ]]
+[[ ( $# == 4 || $# == 5 ) && $EUID == 0 ]]
 git_id=$1
 scratch=$(realpath "$2")
 evidence=$(realpath "$3")
 port=$4
+mode=${5:-fresh}
+[[ $mode == fresh || $mode == remount-only ]]
 source=$(pwd -P)
 [[ $git_id =~ ^[a-f0-9]{40}$ && $port =~ ^[0-9]{5}$ && $port -lt 65533 ]]
 [[ $source == "$scratch/src" && $scratch == /tmp/efs-root-posix-* ]]
 [[ $evidence == /data1/efs/evidence/* && $evidence != /data1/efs/evidence/ ]]
 [[ $(stat -c '%u' "$scratch" "$evidence") == $'0\n0' ]]
-mkdir "$evidence/efs" "$scratch"/{mnt-a,mnt-b}
-run=$evidence/efs
+original=$evidence/efs
+primary=$scratch/mnt-a
+runner=tests/posix/posix_root.py
+if [[ $mode == fresh ]]; then
+    run=$original
+    mkdir "$run" "$scratch"/{mnt-a,mnt-b,mnt-c}
+else
+    run=$evidence/efs-remount-recovery
+    runner=$scratch/recovery-source/posix_root.py
+    [[ $(cat "$original/source-commit.txt") == "$git_id" && -f $runner ]]
+    grep -q 'cleanup_failed=0' "$original/closure.txt"
+    ! findmnt -rn -M "$scratch/mnt-a" >/dev/null
+    ! findmnt -rn -M "$scratch/mnt-b" >/dev/null
+    mkdir "$run" "$run/cases" "$scratch/mnt-c"
+    cp "$original/results.json" "$run/results.json"
+    sha256sum "$scratch"/recovery-source/*.py > "$run/recovery-source.sha256"
+fi
 exec > >(tee -a "$run/controller.log") 2>&1
 set -x
 export EFS_TRANSPORT=tcp
@@ -27,10 +44,14 @@ gcc --version > "$run/compiler.txt"
 findmnt -T "$evidence"
 df -h "$evidence" "$scratch"
 printf '%s\n' "$git_id" > "$run/source-commit.txt"
-find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$run/source-files.sha256"
-nice -n 10 make -j6 efsd efs-fuse efs-mgmt > "$run/build.log" 2>&1
-gcc -Wall -Wextra -Werror tests/posix/identity_probe.c -o "$scratch/identity_probe"
-sha256sum efsd efs-fuse efs-mgmt "$scratch/identity_probe" > "$run/binaries.sha256"
+if [[ $mode == fresh ]]; then
+    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$run/source-files.sha256"
+    nice -n 10 make -j6 efsd efs-fuse efs-mgmt > "$run/build.log" 2>&1
+    gcc -Wall -Wextra -Werror tests/posix/identity_probe.c -o "$scratch/identity_probe"
+    sha256sum efsd efs-fuse efs-mgmt "$scratch/identity_probe" > "$run/binaries.sha256"
+else
+    sha256sum -c "$original/binaries.sha256" | tee "$run/binaries.verified"
+fi
 for v in efsd efs-fuse efs-mgmt; do "./$v" --version; done
 
 declare -a servers=() clients=()
@@ -75,9 +96,9 @@ cleanup() {
     local rc=$? bad=0 pid path
     trap - EXIT HUP INT TERM
     set +e
-    for path in "$scratch/mnt-b" "$scratch/mnt-a"; do
+    for path in "$scratch/mnt-b" "$primary"; do
         pid=${clients[1]:-}
-        [[ $path == */mnt-a ]] && pid=${clients[0]:-}
+        [[ $path == "$primary" ]] && pid=${clients[0]:-}
         [[ -n $pid ]] || continue
         if ! stop_client "$path" "$pid"; then
             bad=1
@@ -86,7 +107,7 @@ cleanup() {
         fi
     done
     for pid in "${servers[@]}"; do stop_owned "$pid" || bad=1; done
-    for path in "$scratch/mnt-a" "$scratch/mnt-b"; do
+    for path in "$scratch/mnt-a" "$scratch/mnt-b" "$scratch/mnt-c"; do
         if findmnt -rn -M "$path"; then bad=1; fi
     done
     for pid in "${servers[@]}" "${clients[@]}"; do
@@ -106,11 +127,11 @@ for i in 1 2 3; do
 done
 seed="127.0.0.1:$((port+1))"
 for i in 1 2 3; do
-    store="$run/node-$i"
-    mkdir "$store"
+    store="$original/node-$i"
+    if [[ $mode == fresh ]]; then mkdir "$store"; fi
     ep="127.0.0.1:$((port+i))"
     endpoint=("$ep")
-    if ((i > 1)); then endpoint=(--join "$seed" --listen "$ep"); fi
+    if [[ $mode == fresh ]] && ((i > 1)); then endpoint=(--join "$seed" --listen "$ep"); fi
     ./efsd "${endpoint[@]}" "$store" --quota 2G --discovery-port 0 > "$run/node-$i.log" 2>&1 &
     servers+=("$!")
     record "$!" efsd "$store"
@@ -129,6 +150,7 @@ for _ in {1..30}; do
     sleep 1
 done
 grep -q 'Cluster nodes (3)' "$run/members.txt"
+if [[ $mode == fresh ]]; then
 # Membership can be visible before the Raft leader can admit mkfs.
 for attempt in {1..40}; do
     timeout 8 ./efs-mgmt raft-mkfs "$seed" > "$run/mkfs-$attempt.txt" 2>&1 || :
@@ -139,6 +161,7 @@ for attempt in {1..40}; do
     sleep 0.5
 done
 grep -q 'raft-mkfs rc=0 ' "$run/mkfs-$attempt.txt"
+fi
 for i in 1 2 3; do
     timeout 10 ./efs-mgmt raft-status "127.0.0.1:$((port+i))" > "$run/raft-$i.txt"
 done
@@ -159,13 +182,17 @@ start_client() {
     done
     return 1
 }
-start_client "$scratch/mnt-a" 0 mount-a
-start_client "$scratch/mnt-b" 1 mount-b
-args=("$scratch/mnt-a" "$scratch/identity_probe" --tag amd --evidence "$run" --peer "$scratch/mnt-b")
 status=0
-python3 tests/posix/posix_root.py "${args[@]}" || status=$?
-stop_client "$scratch/mnt-a" "${clients[0]}"
-unset 'clients[0]'
-start_client "$scratch/mnt-a" 0 mount-a-remount
-python3 tests/posix/posix_root.py "${args[@]}" --after-remount || status=$?
+if [[ $mode == fresh ]]; then
+    start_client "$primary" 0 mount-a
+    start_client "$scratch/mnt-b" 1 mount-b
+    python3 "$runner" "$primary" "$scratch/identity_probe" --tag amd --evidence "$run" \
+        --peer "$scratch/mnt-b" || status=$?
+    stop_client "$primary" "${clients[0]}"
+    unset 'clients[0]'
+fi
+primary=$scratch/mnt-c
+start_client "$primary" 0 mount-c-remount
+python3 "$runner" "$primary" "$scratch/identity_probe" --tag amd --evidence "$run" \
+    --after-remount || status=$?
 exit "$status"
