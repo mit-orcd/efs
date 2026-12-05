@@ -40,17 +40,27 @@ try:
  elif op=='chmod':os.chmod(p,int(args[0],8))
  elif op=='chown':os.chown(p,int(args[0]),int(args[1]))
  elif op=='utime':os.utime(p,ns=(int(args[0]),int(args[1])))
- elif op in ('utimensat', 'utimensat_null'):
+ elif op in ('utimensat', 'utimensat_null', 'futimens', 'futimens_null'):
   # Linux 64-bit time_t ABI, including UTIME_NOW and UTIME_OMIT.
   assert ctypes.sizeof(ctypes.c_long)==8
   class Timespec(ctypes.Structure):
    _fields_=[('sec',ctypes.c_long),('nsec',ctypes.c_long)]
-  ts=None if op=='utimensat_null' else (Timespec*2)(Timespec(0,int(args[0])),Timespec(0,int(args[1])))
-  call=ctypes.CDLL(None,use_errno=True).utimensat
-  call.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.POINTER(Timespec),ctypes.c_int]
-  if call(-100,os.fsencode(p),ts,0):
+  ts=None if op.endswith('_null') else (Timespec*2)(Timespec(0,int(args[0])),Timespec(0,int(args[1])))
+  libc=ctypes.CDLL(None,use_errno=True)
+  if op.startswith('futimens'):
+   call=libc.futimens
+   call.argtypes=[ctypes.c_int,ctypes.POINTER(Timespec)]
+   fd=os.open(p,os.O_RDONLY)
+   try:
+    rc=call(fd,ts)
+    error=ctypes.get_errno()
+   finally:os.close(fd)
+  else:
+   call=libc.utimensat
+   call.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.POINTER(Timespec),ctypes.c_int]
+   rc=call(-100,os.fsencode(p),ts,0)
    error=ctypes.get_errno()
-   raise OSError(error,os.strerror(error),p)
+  if rc:raise OSError(error,os.strerror(error),p)
  elif op=='mkdir':os.mkdir(p,0o777)
  elif op=='exec':
   import subprocess

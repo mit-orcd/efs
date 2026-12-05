@@ -277,14 +277,28 @@ def timestamp_root_owned_directory(d, args):
 @case
 def timestamp_export_root_readonly(d, args):
     root = args.mount
-    original = stat.S_IMODE(root.stat().st_mode)
+    admin = args.peer or root
+    original = root.stat()
     try:
-        root.chmod(0o755)
+        admin.chmod(0o755)
         expect(snapshot(root), uid=0, mode=0o755)
         deny_timestamp(B, 'utimensat_null', root, errno.EACCES)
+        deny_timestamp(B, 'futimens', root, errno.EACCES, NOW, NOW)
         deny_timestamp(B, 'utime', root, errno.EPERM, *EXPLICIT)
+        deny_timestamp(B, 'futimens', root, errno.EPERM, NOW, OMIT)
+        before = snapshot(root)
+        ok(actor(B, 'futimens', root, OMIT, OMIT))
+        expect(snapshot(root), atime=before['atime'], mtime=before['mtime'])
+        ok(actor(0, 'futimens', root, NOW, OMIT))
+
+        os.chown(admin, 0, C)
+        admin.chmod(0o775)
+        check_touch(B, 'futimens_null', root, groups=(C,))
+        admin.chmod(0o757)
+        deny_timestamp(B, 'futimens_null', root, errno.EACCES, groups=(C,))
     finally:
-        root.chmod(original)
+        os.chown(admin, original.st_uid, original.st_gid)
+        admin.chmod(stat.S_IMODE(original.st_mode))
 
 
 @case
