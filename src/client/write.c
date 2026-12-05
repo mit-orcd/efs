@@ -11752,12 +11752,9 @@ int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end)
 /* K236 (D53, D74): a shared-mode write() of ino returns -1, and nothing it staged may be published after that return:
  * another mount's later write() orders after this call. The chunks [first, end) it wrote are discarded and the file's
  * REPORT marks dropped, under the file's REPORT slot: a REPORT in flight ends first, and none follows with them. In
- * shared mode every write() publishes before it returns, the kernel sends one write() of a file at a time, and the
- * caller published what an earlier call left before it staged (shared_write_refresh), so nothing else of the file is
- * unpublished.
- * shortcut: asynchronous direct I/O can run two write() calls of one file at once; a failing one then discards the
- * other's bytes in a chunk they share while that one may still return success. Serialize shared writes per file if
- * such callers appear. The same write() may succeed next: no lost byte, no writeback error. */
+ * shared mode every write() publishes before it returns, the mount runs one shared write() of a file at a time
+ * (shared_write_lock), and the caller published what an earlier call left before it staged (shared_write_refresh),
+ * so nothing else of the file is unpublished. The same write() may succeed next: no lost byte, no writeback error. */
 void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
 {
     struct dirty_snap ds;
