@@ -2,22 +2,34 @@
 
 Coordinator's serial-wait review (Dec 3), item `raftpump`. This is performance work, not an alpha gate.
 
-**Verdict: DROP. The wait exists and the prototype removes it, but the client does not get faster.**
+**Verdict: the piece lives. On nuc, a prototype with one log sync per pump pass raised files/s by 47% and cut
+the median latency of `open(O_CREAT)`, `rename()` and `unlink()` by 29 to 38%. It is far outside the run-to-run
+spread. Source go is the lead's; the design (section 5) covers review conditions C1 to C4.**
 
 - **The wait is real.** On a member that follows both groups, a pump pass with entries for both groups calls
-  `fdatasync()` on the one raft log once per contiguous group run. The red count test measures 2 syncs for an
-  inbox of g0, g2 and 4 for g0, g2, g0, g2, where 1 is the target.
-- **It takes most of a follower's pass.** Corrected count on nuc: only passes in which both groups' last log index
-  grew, and only time spent inside `fdatasync()`. Those passes were 99% of n2's passes with new entries and 61 to
-  69% of n3's. The second and later `fdatasync()` calls took 80% (n2) and 64 to 65% (n3) of those passes.
-- **The prototype removes it.** The evidence-only prototype (one sync per pass, every reply held until it) brought
-  this to at most 1 `fdatasync()` per pass on both followers. n2's median pass time fell from 19.3 ms to 3.3 ms.
-- **The client gains nothing measurable.** Files/s on nuc, three 60 s rounds each, interleaved: plain 40.28, 43.18,
-  41.92 (mean 41.79); prototype 42.17, 42.35, 42.47 (mean 42.33). That is +1.3%, inside plain's own spread of
-  40.28 to 43.18. The median `rename()` and `unlink()` latencies are within the plain spread. The `create`
-  median is lower: 44.1 to 44.7 ms against 45.3 to 49.6 ms plain.
-- By the lead's drop rule, a gain within the run-to-run spread is a drop. The design in section 5 is recorded,
-  not to be built.
+  `fdatasync()` on the one raft log once per contiguous group run. The red count test measures 2 syncs for g0, g2
+  and 4 for g0, g2, g0, g2, where 1 is the target.
+- **It takes most of a follower's pass** (corrected count on nuc, section 4b).
+  - Only passes where both groups' last log index grew count, and only time inside `fdatasync()`.
+  - Those passes were 99% of n2's passes with new entries, and 61 to 69% of n3's.
+  - The second and later `fdatasync()` calls took 80% (n2) and 64 to 65% (n3) of those passes.
+- **End to end on nuc**, six interleaved pairs of 60 s each:
+
+  | | plain devel | prototype |
+  |---|---|---|
+  | files/s | 39.08 to 42.10, mean 41.15 | 60.15 to 60.75, mean 60.47 |
+  | `create` (open+write+close) median | 46.9 to 50.5 ms | 33.1 to 33.8 ms |
+  | `rename()` median | 35.3 to 38.6 ms | 23.2 to 23.8 ms |
+  | `unlink()` median | 11.3 to 12.7 ms | 7.4 to 7.5 ms |
+
+- **The prototype is evidence only** (`scripts/evidence/raftpump/proto.patch`). It runs on a member that follows
+  both groups. It holds every reply of a pass until one `fdatasync()` at the end of the pass. Its applies run
+  before that sync, so it is not crash-safe and it is not the design; section 4b says why the design should do no
+  worse.
+- **A first, ungated prototype showed no gain (+1.3%).** It also bracketed the leader's pump, which then made 695
+  `fdatasync()` calls a minute against 0 on devel. That confound is recorded in section 4b.
+- nuc's `fdatasync()` (median about 3.6 ms) is slower than intel1's (barrier median 0.92 ms), so the nuc gain is
+  an upper bound for intel1.
 - No source change in `src/`.
 
 Tested source: branch `claude/raft-pump-sync-b3112d`, devel `c79a587b9` plus test commit `b404bd3f8`. The
@@ -62,7 +74,8 @@ behind `fsync()`.
   KV applies.
 - The leader commits on a quorum. In a three-member cluster that means the faster follower. Then the leader
   answers the client.
-- In principle the client's syscall then returns that much later. Measured end to end, it does not (section 4b). Nothing different is on disk: the same records reach
+- So the client's syscall returns that much later. Measured on nuc: `rename()` 36 ms on devel against 23 ms with one
+  sync per pass (section 4b). Nothing different is on disk: the same records reach
   `raft.log` either way.
 
 ## 2. What merge `457d35b51` (durable-close) requires of the sync order
@@ -147,8 +160,8 @@ The client did 4,964 and 4,990 loops (three metadata calls and a `close()` each)
 second per thread.
 
 **Drop rule.** The brief drops the piece if under 1 pass in 20 carries both groups, or if the second sync is under
-5% of those passes. Here it is 1 pass in 1.3 and 67%, so the piece lived for a review. The review round (section 4b) corrected
-these counts and added the end-to-end test that dropped it.
+5% of those passes. Here it is 1 pass in 1.3 and 67%. These counts overstated the wait; section 4b corrects them and adds the
+end-to-end rounds.
 
 **Limits of these numbers.**
 - A "barrier" is one `host_receive_persist` call. Its time includes waiting for an `fdatasync()` already in flight
@@ -170,7 +183,8 @@ The lead's review found that section 4 overstates the wait:
 - every `host_receive_persist` call counted as a barrier;
 - on n3 most barriers were not syncs.
 
-intel1 was then busy with another agent's bench, so these rounds ran on nuc.
+intel1 was then busy with another agent's bench, so these rounds ran on nuc. The intel1 data of section 4
+could not be re-cut: its lines have no new-entry or `fdatasync()` fields. So the corrected count is from nuc.
 
 **Setup on nuc.**
 - Hardware: Intel i5-1135G7, 8 threads, 30 GiB; kernel 6.12; `$HOME` on XFS on LVM.
@@ -217,7 +231,8 @@ intel1 was then busy with another agent's bench, so these rounds ran on nuc.
   arrive in each pass, so only 26% of passes carry new entries for both groups.
 - Files/s in that round was 42.77.
 
-**End to end, devel and prototype interleaved** (plain1, proto1, plain2, proto2, plain3, proto3):
+**First end-to-end series, with the ungated prototype** (plain1, proto1, plain2, proto2, plain3, proto3). Confounded;
+see below.
 
 | round | load avg before | files/s | create median / p90 | rename median | unlink median |
 |---|---|---|---|---|---|
@@ -231,14 +246,56 @@ intel1 was then busy with another agent's bench, so these rounds ran on nuc.
 Load averages of 4.8 to 6.4 come from the cluster and the load itself; no other process of this user ran. The
 counting rounds gave 40.42 and 41.78 files/s.
 
-**Why the follower's second sync does not reach the client.**
-- A `create` here takes about 45 ms, `rename` about 36 ms and `unlink` about 12 ms. A follower's whole pass is
-  9 to 19 ms, and the leader needs only one follower's ACK.
-- When the follower's pass gets shorter, the frames just spread over more passes: 20,609 passes instead of about
-  3,000 on n2. The client's rate does not change.
-- Something other than the follower's serial syncs limits these calls. This was not traced here.
+**Why that first series showed nothing: the prototype also changed the leader.**
+- The ungated prototype opened its defer bracket on every member's pump, the leader's too.
+- `raft_log_defer_end` syncs whenever `synced_bytes < bytes`, ignoring the shared hold (`raft_log.c:336-339`).
+  So the leader's pump called `fdatasync()` itself for bytes its proposers had appended under their hold.
+  It made 695 calls in 2.2 s per minute (`leader_syncs.py` on `proto-count1/obs-n1.txt`); devel's leader pump
+  made 0 (`count1`, `count2`).
+- Those calls blocked ACK processing on the leader and split its proposers' group commits. That cost ate the
+  followers' gain.
+- The prototype was then gated to a member whose two groups are both followers (`proto.patch` at `9ace8a2ee`).
 
-## 5. Design note, revised after the Dec 4 review (C1 to C4); recorded, not to be built (dropped)
+**Gated prototype** (`gated/proto-count`, one round with the counter):
+- The leader's pump made 0 `fdatasync()` calls.
+- n2 and n3 made at most 1 `fdatasync()` per pass; the median pass with both groups new was 3.9 ms.
+- Files/s in that round was 62.22.
+
+**End to end, gated prototype, six interleaved pairs** (plain1, proto1, ..., plain6, proto6; `gated/`):
+
+| round | load avg before | files/s | create median / p90 | rename median | unlink median |
+|---|---|---|---|---|---|
+| plain 1 | 6.45 | 41.43 | 47.4 / 60.4 ms | 36.5 ms | 11.6 ms |
+| proto 1 | 6.02 | 60.47 | 33.8 / 41.5 ms | 23.2 ms | 7.4 ms |
+| plain 2 | 6.10 | 42.10 | 46.9 / 60.2 ms | 35.3 ms | 11.4 ms |
+| proto 2 | 6.77 | 60.50 | 33.5 / 41.3 ms | 23.4 ms | 7.5 ms |
+| plain 3 | 6.76 | 41.20 | 49.0 / 60.5 ms | 36.4 ms | 12.1 ms |
+| proto 3 | 5.43 | 60.43 | 33.4 / 41.4 ms | 23.3 ms | 7.5 ms |
+| plain 4 | 5.81 | 41.05 | 48.5 / 61.8 ms | 36.9 ms | 12.0 ms |
+| proto 4 | 6.02 | 60.53 | 33.2 / 40.9 ms | 23.8 ms | 7.4 ms |
+| plain 5 | 6.30 | 42.05 | 47.0 / 60.5 ms | 35.5 ms | 11.3 ms |
+| proto 5 | 6.06 | 60.15 | 33.7 / 41.6 ms | 23.7 ms | 7.5 ms |
+| plain 6 | 6.28 | 39.08 | 50.5 / 63.4 ms | 38.6 ms | 12.7 ms |
+| proto 6 | 6.56 | 60.75 | 33.1 / 40.7 ms | 23.4 ms | 7.5 ms |
+
+- Plain ranges from 39.08 to 42.10 files/s; the prototype from 60.15 to 60.75. The ranges do not overlap.
+- Load averages of 5.4 to 6.8 come from the cluster and the load itself; no other process of this user ran.
+
+**Why the design should do no worse than the prototype.**
+- In the prototype, a reply waits for both groups' appends, both groups' applies and the one sync.
+- In the design (section 5), a reply waits for both groups' appends and the one sync. Applies come after the
+  replies.
+- The design adds a joint release at every non-cohort frame (C1). Vote requests and conflicts are rare under
+  steady load; the counts above (median 5 runs in a both-new pass) say nothing about how rare. The fix's
+  before-and-after measurement must show it.
+
+**In POSIX terms, on nuc.**
+- `open(O_CREAT)`, the 1-byte `write()` and `close()` took a median of 48 ms on devel and 33 ms with one sync per
+  pass. `rename()` took 36 ms against 23 ms, and `unlink()` 12 ms against 7.5 ms.
+- The same records reach `raft.log` either way, and every reply still follows an `fdatasync()` that covers it. A
+  follower's pass takes one `fdatasync()` of more bytes instead of up to ten in series.
+
+## 5. Design note, revised after the Dec 4 review (C1 to C4), for the go
 
 **New order in one pass** (`drain_inbox`, `efs_raft_recv_batch`, `recv_batch_finish`):
 
@@ -347,8 +404,9 @@ the last one.
   group's `fdatasync()` itself.
 - The answer to the W93 objection is section 5. No reply, vote or apply goes out before the one sync. A non-cohort
   frame closes both cohorts first (C1).
-- Whether the gain is larger than 2% is measured, not argued. Section 4 has the end-to-end rounds. If the gain is
-  within the run-to-run spread, the piece is dropped.
+- Measured, not argued (section 4b): the gated prototype gave +47% files/s on nuc, against about 2% for group
+  scheduling, which also stayed inside its spread. The NUC disk then was slower again (W93 round 7: mean
+  `fdatasync()` 7.2 ms). So the size of the gain depends on the disk, and intel1 will gain less.
 
 ## Raw evidence (outside Git)
 
@@ -356,9 +414,11 @@ Review round (nuc):
 - Location: `nuc:$HOME/efs-raftpump/artifacts/`. It holds `count1`, `count2`, `e2e-plain{1,2,3}`,
   `e2e-proto{1,2,3}` and `proto-count1` (per-pass lines, `load.txt`, `summary.txt`, `before.txt`, `after.txt`),
   plus the build logs.
-- `SHA256SUMS` sha256 `626f0dfa4239c5eaaebf44fa1284166bf94a69d3698cbb17fe90b6f5f3b8aaea`.
-- Patch sha256: `obs.patch` `eb7489f0…29dc3`, `proto.patch` `68b94b78…ae4c`, `proto-count.patch` `a5b18f0c…d1d9`.
-- Tested at head `16a0be025`.
+- `SHA256SUMS` (whole `artifacts/` tree, including `gated/`) sha256 `7690b55f0c3b9c7b41e03445d9214dd77cb2098984027dab93d5c4d3740609e3`.
+- Patch sha256 at `9ace8a2ee`: `obs.patch` `eb7489f02ac4792b5213dec2e3583660d772293df11c356e258b74ff0e929dc3`, `proto.patch` `a99d79cb5120cb786e8639af8e2bd16e04f1a8c693db793bf788f7e5725b059e`, `proto-count.patch` `fa9caaa8475a464acc3ee59377845f78281ae12bada475e10983264a1154499a`. The ungated versions are in commit `1069a334a`.
+- The first series is at head `16a0be025`. The gated series is at `9ace8a2ee` (`gated/`), with the patch hashes
+  at that head.
+- Kept on nuc, which reboots and whose tree is to be cleaned: the lead is asked for a stable path.
 
 intel1, first round (section 4):
 
@@ -384,7 +444,8 @@ intel1, first round (section 4):
 ## Not verified
 
 - No end-to-end round on intel1, because the other agent's bench was running there.
-- Not traced: what limits the client's calls instead of the follower syncs.
+- The design itself: there is no `src/` implementation. The prototype stands in for it and is not crash-safe.
+- How often non-cohort frames force a joint release under load.
 - A real `src/` implementation of section 5; there is none. The prototype stands in for it.
 - Python 3.9: intel1 has 3.12 only, and the Mac has no 3.9. The scripts use no f-strings or `match`.
 - Leaders on different members, RDMA, and direct I/O.
@@ -418,6 +479,8 @@ The scripts:
 - `scripts/evidence/raftpump/obs.patch`: the counting patch.
 - `scripts/evidence/raftpump/proto.patch`: the one-sync prototype.
 - `scripts/evidence/raftpump/proto-count.patch`: the prototype with the counter.
+- `scripts/evidence/raftpump/leader_syncs.py`: the pump's own `fdatasync()` calls on one member, used to check the
+  leader.
 - All three patches are files in the repository and are never applied to `src/`.
 
 Cleanup: `~/bin/edelete --force --delete <dir>` for the obs directory and the patched tree. `load.py` stops its
