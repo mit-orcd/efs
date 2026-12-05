@@ -483,7 +483,7 @@ Each function's body was compared at k236's merge base with devel (`a4c8f2daf`) 
   - [D73](../decisions.md) (user, Dec 1: `fsync()` waits until every record of a file's extension is applied; the commit step does not publish the size early) bears on accepting "stored, not yet reported": a recorded overtaken landing is a stored record that is not yet applied for readers.
 - *Step 1 under A:* the set and the rounds stay. A changes what ends a wait, not failures.
 
-**Option B: a snapshot the flush owns, which nothing can overtake.** At entry the flush takes its own copy of each chunk with entry bytes, uploads it with the superseded test (6582–6590) skipped for it, and waits for its record and mark.
+**Option B: a snapshot the flush owns, which nothing can overtake.** Chosen by D80; designed, with its cost measured, in [K171 rule B](k171-rule-b-20261204.md). At entry the flush takes its own copy of each chunk with entry bytes, uploads it with the superseded test (6582–6590) skipped for it, and waits for its record and mark.
 - *Touches:*
   - the take (`dcache_steal_dirty_budgeted`), to copy without clearing dirty (the writer-owned BUSY at 8871 is lane code, unreachable on a mount: section 16);
   - `dcache_snapshot_superseded` and the landing (6916, 6982–6987, `seq >= object_seq`): an older owned snapshot landing after a newer one must neither lower `object_seq` nor be published over it (K122);
