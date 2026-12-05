@@ -1385,6 +1385,16 @@ static void overlay_local_size(struct efs_inode *child, int more)
     }
 }
 
+/* Data operations use an operation-local owner row. A transport failure is
+ * not an EOF answer, and no shared inode or replay image is replaced here. */
+int efs_client_data_view(efs_ino_t ino, struct efs_inode *out)
+{
+    int rc = efs_client_rpc_getattr(g_client.export_id, ino, out);
+    if (rc == EFS_OK)
+        overlay_local_size(out, 0);
+    return rc;
+}
+
 /* Open-handle getattr always asks the authority. Only locally accepted data
  * (EOF/mtime while unpublished) overlays that
  * reply. Permissions, ownership, names, link count and content epoch are never

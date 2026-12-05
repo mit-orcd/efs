@@ -1648,7 +1648,7 @@ int efs_fuse_read_ino(fuse_ino_t ino, char *buf, size_t size, off_t offset,
         return -EINVAL;
 
     size_t got = 0;
-    int rc = efs_client_read(file, (uint64_t)offset, size, buf, &got);
+    int rc = efs_client_read_open(file, (uint64_t)offset, size, buf, &got);
     if (rc != 0) {
         efs_fuse_log_err("read", rc, file, (uint64_t)offset, size, NULL);
         return efs_rc_to_errno(rc);
