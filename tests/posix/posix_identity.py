@@ -7,9 +7,11 @@ Usage: posix_identity.py MOUNT HELPER_ELF --results FILE --tag UNIQUE
 import argparse,ctypes,errno,json,os,pathlib,shutil,signal,stat,subprocess,sys,time
 A=65534;B=65533;C=65532
 CHILD=r'''
-import os,sys,json
+import ctypes,os,sys,json
 op,p,*args=sys.argv[1:]
-r={'uid':os.getuid(),'euid':os.geteuid(),'gid':os.getgid(),'groups':os.getgroups(),'op':op}
+caps={k:v.strip() for k,v in (line.split(':',1) for line in open('/proc/self/status') if line.startswith('Cap'))}
+r={'uids':os.getresuid(),'gids':os.getresgid(),'groups':os.getgroups(),'caps':caps,
+   'uid':os.getuid(),'euid':os.geteuid(),'gid':os.getgid(),'op':op,'path':p,'args':args}
 try:
  if op=='create':
   with open(p,'xb') as f:f.write(b'identity fixture')
@@ -34,6 +36,19 @@ try:
   finally:os.close(fd)
  elif op=='rename':os.rename(p,args[0])
  elif op=='chmod':os.chmod(p,int(args[0],8))
+ elif op=='chown':os.chown(p,int(args[0]),int(args[1]))
+ elif op=='utime':os.utime(p,ns=(int(args[0]),int(args[1])))
+ elif op=='utimensat':
+  # Linux 64-bit time_t ABI, including UTIME_NOW and UTIME_OMIT.
+  assert ctypes.sizeof(ctypes.c_long)==8
+  class Timespec(ctypes.Structure):
+   _fields_=[('sec',ctypes.c_long),('nsec',ctypes.c_long)]
+  ts=(Timespec*2)(Timespec(0,int(args[0])),Timespec(0,int(args[1])))
+  call=ctypes.CDLL(None,use_errno=True).utimensat
+  call.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.POINTER(Timespec),ctypes.c_int]
+  if call(-100,os.fsencode(p),ts,0):
+   error=ctypes.get_errno()
+   raise OSError(error,os.strerror(error),p)
  elif op=='mkdir':os.mkdir(p,0o777)
  elif op=='exec':
   import subprocess
@@ -51,7 +66,10 @@ def actor(uid,op,path,*args,gid=None,groups=()):
     def drop():os.setgroups(list(groups));os.setgid(gid);os.setuid(uid)
     p=subprocess.run([sys.executable,'-c',CHILD,op,str(path),*[str(x) for x in args]],preexec_fn=drop,capture_output=True,text=True,timeout=10)
     assert p.returncode==0,p.stderr
-    r=json.loads(p.stdout);assert r['uid']==uid and r['euid']==uid and r['gid']==gid,r
+    r=json.loads(p.stdout)
+    if os.environ.get('EFS_POSIX_ACTOR_TRACE')=='1': print(p.stdout.strip(),flush=True)
+    assert r.get('uids')==[uid]*3 and r.get('gids')==[gid]*3 and sorted(r['groups'])==sorted(groups),r
+    if uid: assert all(int(r['caps'][k],16)==0 for k in ('CapEff','CapPrm','CapAmb')),r
     return r
 
 def ok(r):assert r['errno']==0,r;return r
