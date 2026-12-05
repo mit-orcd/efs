@@ -37,6 +37,13 @@ def overwrite(fd, contents, payload, offset):
     contents[offset:offset + count] = payload
 
 
+def warm(fd):
+    """A mount asks for a file's cache rights with its third data operation, not with open(): two reads here, so
+    the caller's next read or write is the one that asks."""
+    for _ in range(2):
+        os.pread(fd, 1, 0)
+
+
 def verify(fd, contents):
     actual = os.pread(fd, len(contents) + 1, 0)
     if actual != contents:
@@ -211,6 +218,7 @@ def recovery(cluster, a, b):
                     if a.p.returncode != -signal.SIGKILL or exc.errno != errno.ENOTCONN:
                         raise
             stack.callback(close)
+            warm(fd)
             return fd
 
         a_fd = owner_fd(path)
@@ -270,6 +278,7 @@ def contended_recall(cluster, a, b, c):
     with ExitStack() as fds:
         fd = opened(fds, a.path / 'concurrent', os.O_RDWR | os.O_CREAT | os.O_EXCL)
         first = b'A' * PART
+        warm(fd)
         assert os.pwrite(fd, first, 0) == PART
         ino = os.fstat(fd).st_ino
         k.place_leaders(cluster, 2)
@@ -368,6 +377,7 @@ def worker_pressure(cluster, separate_parents=False):
                 (owner.path/name).mkdir()
                 name = f'{name}/file'
             fd = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
+            warm(fd)
             assert os.pwrite(fd, b'P', 0) == 1
             items.append((name, os.fstat(fd).st_ino))
         owner.p.send_signal(signal.SIGSTOP)
@@ -412,6 +422,7 @@ def open_pressure(cluster):
             writer = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
             path_fd = opened(files, peer.path/name, os.O_PATH)
             ino = os.fstat(writer).st_ino
+            warm(writer)
             assert os.pwrite(writer, b'P', 0) == 1
             targets.append((path_fd, ino))
         owner.p.send_signal(signal.SIGSTOP)
@@ -439,6 +450,7 @@ def held_cancel_writer(path, data, control):
     # process while the mount that would service its close is stopped.
     with ExitStack() as files, control:
         fd = opened(files, path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        warm(fd)
         assert os.write(fd, data) == PART
         control.send(os.fstat(fd).st_ino)
         if control.recv() == 'read':
@@ -527,8 +539,11 @@ def lost_access_reply(cluster, work):
         ino = os.fstat(a).st_ino
         k.place_leaders(cluster, 2)
         release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        # The third mount's third data operation asks (ACCESS); its reply is the one dropped.
+        fd = opened(fds, third.path/'access', os.O_RDWR)
+        warm(fd)
         control.write_text(f'access-reply 0 {fifo}\n')
-        pending = pool.submit(os.open, third.path/'access', os.O_RDWR)
+        pending = pool.submit(os.pread, fd, PART, 0)
         try:
             third.wait_log(rf'u1-held phase=access-reply ino={ino} ci=0')
             k.place_leaders(cluster, 3)
@@ -536,8 +551,7 @@ def lost_access_reply(cluster, work):
             assert f'u1-released phase=access-reply ino={ino} ' not in third.text()
         finally:
             os.write(release, b'L')
-        fd = pending.result(timeout=30)
-        fds.callback(os.close, fd)
+        assert pending.result(timeout=30) == b'B' * PART, 'the read held across the handoff returned bytes older than a completed write'
         third.wait_log(rf'u1-released phase=access-reply ino={ino} ci=0 rc=-1\n')
         verify(fd, b'B' * PART)
         assert os.pwrite(fd, b'C' * PART, 0) == PART
@@ -557,12 +571,12 @@ def lost_owner_replies(cluster, work):
         k.FUSE = regular
     peer = k.Mount(cluster, 2, 'peer')
     with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
-        def drop(phase, leader, path, flags):
+        def drop(phase, leader, call, *args):
             fifo = work / phase
             os.mkfifo(fifo)
             release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
             control.write_text(f'{phase} 0 {fifo}\n')
-            pending = pool.submit(os.open, path, flags, 0o600)
+            pending = pool.submit(call, *args)
             try:
                 owner.wait_log(rf'u1-held phase={phase} ino=\d+ ci=0')
                 before = cluster.leader_placement(2)
@@ -573,10 +587,9 @@ def lost_owner_replies(cluster, work):
                 assert f'u1-released phase={phase} ' not in owner.text()
             finally:
                 os.write(release, b'L')
-            fd = pending.result(timeout=30)
-            fds.callback(os.close, fd)
-            owner.wait_log(rf'u1-released phase={phase} ino={os.fstat(fd).st_ino} ci=0 rc=-1\n')
-            return fd
+            result = pending.result(timeout=30)
+            owner.wait_log(rf'u1-released phase={phase} ino={ino} ci=0 rc=-1\n')
+            return result
 
         # Group 2 retires logical member 1 when member 4 joins. Use
         # the third voter of each group, leaving 2 and 3 for the two
@@ -585,9 +598,13 @@ def lost_owner_replies(cluster, work):
         for group, member in initial.items():
             placed = k.place_leaders(cluster, member, groups=(group,))
             assert placed[group] == cluster.node_id(member), (group, placed)
-        a = drop('grant-reply', 2, owner.path/'lost-owner', os.O_CREAT | os.O_EXCL | os.O_RDWR)
-        assert os.pwrite(a, b'A' * PART, 0) == PART
-        b = drop('surrender-reply', 3, peer.path/'lost-owner', os.O_RDWR)
+        # The owner's third data operation asks for the grant, its reply is dropped; the peer's open() recalls it.
+        a = opened(fds, owner.path/'lost-owner', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        ino = os.fstat(a).st_ino
+        warm(a)
+        assert drop('grant-reply', 2, os.pwrite, a, b'A' * PART, 0) == PART
+        b = drop('surrender-reply', 3, os.open, peer.path/'lost-owner', os.O_RDWR)
+        fds.callback(os.close, b)
         verify(b, b'A' * PART)
         assert os.pwrite(b, b'B' * PART, 0) == PART
         verify(a, b'B' * PART)
@@ -963,6 +980,8 @@ def independent_recall(cluster, work):
         c = k.Mount(cluster, 3, 'unrelated')
         slow = opened(fds, a.path / 'slow', os.O_CREAT | os.O_RDWR)
         fast = opened(fds, a.path / 'fast', os.O_CREAT | os.O_RDWR)
+        warm(slow)
+        warm(fast)
         assert os.pwrite(fast, b'F' * PART, 0) == PART
         os.fsync(fast)
         ino = os.fstat(slow).st_ino
