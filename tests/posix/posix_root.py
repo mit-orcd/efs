@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Run the legacy identity inventory and privileged Linux POSIX cases."""
+import argparse
+import errno
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+import traceback
+
+from posix_identity import A, B, C, CASES as IDENTITY, NotRun, acl, actor, denied, executable, ok, owned
+
+NEW = []
+NOW = (1 << 30) - 1
+OMIT = NOW - 1
+EXPLICIT = (946684800_000000000, 946684801_000000000)
+PAYLOAD = b'identity fixture'
+CASE_SECONDS = 15
+
+
+def case(fn):
+    NEW.append(fn)
+    return fn
+
+
+def metadata(st):
+    return dict(inode=st.st_ino, uid=st.st_uid, gid=st.st_gid,
+                mode=stat.S_IMODE(st.st_mode), size=st.st_size, links=st.st_nlink,
+                atime=st.st_atime_ns, mtime=st.st_mtime_ns, ctime=st.st_ctime_ns)
+
+
+def snapshot(path, follow=True):
+    result = metadata(path.stat(follow_symlinks=follow))
+    print(str(path), result, flush=True)
+    return result
+
+
+def expect(st, **wanted):
+    assert {k: st[k] for k in wanted} == wanted, (st, wanted)
+
+
+@case
+def chown_path_unchanged_ids(d, args):
+    p = owned(d / 'file', A)
+    for uid, gid, want_uid, want_gid in [(B, -1, B, A), (-1, C, B, C), (-1, -1, B, C)]:
+        os.chown(p, uid, gid)
+        expect(snapshot(p), uid=want_uid, gid=want_gid)
+    assert p.read_bytes() == PAYLOAD
+
+
+@case
+def chown_at_and_symlink(d, args):
+    p = owned(d / 'target', A)
+    link = d / 'link'
+    link.symlink_to(p.name)
+    os.lchown(link, A, B)
+    expect(snapshot(link, False), uid=A, gid=B)
+    expect(snapshot(p), uid=A, gid=A)
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.chown(link.name, B, -1, dir_fd=fd, follow_symlinks=False)
+        expect(snapshot(link, False), uid=B, gid=B)
+        expect(snapshot(p), uid=A, gid=A)
+        os.chown(link.name, -1, C, dir_fd=fd)
+        expect(snapshot(link, False), uid=B, gid=B)
+        expect(snapshot(p), uid=A, gid=C)
+        os.chown(link, C, -1)
+        expect(snapshot(link, False), uid=B, gid=B)
+        expect(snapshot(p), uid=C, gid=C)
+    finally:
+        os.close(fd)
+
+
+@case
+def fchown_renamed_and_unlinked(d, args):
+    p = owned(d / 'file', A)
+    renamed = d / 'renamed'
+    with p.open('rb') as stream:
+        fd = stream.fileno()
+        p.rename(renamed)
+        os.fchown(fd, B, -1)
+        expect(snapshot(renamed), uid=B, gid=A)
+        p.write_bytes(b'replacement')
+        renamed.unlink()
+        os.fchown(fd, -1, C)
+        st = metadata(os.fstat(fd))
+        print('unlinked fd', st, flush=True)
+        expect(st, uid=B, gid=C)
+        assert stream.read() == PAYLOAD
+        expect(snapshot(p), uid=0, gid=0)
+        assert p.read_bytes() == b'replacement'
+
+
+@case
+def owner_chgrp_and_chown_denials(d, args):
+    p = owned(d / 'file', A, 0o6755)
+    for group in (B, C):
+        ok(actor(A, 'chown', p, -1, group, gid=B, groups=(C,)))
+        expect(snapshot(p), uid=A, gid=group, mode=0o755)
+    before = snapshot(p)
+    for uid, target_uid, target_gid, gid, groups in [
+        (A, -1, A, B, (C,)), (A, B, -1, B, (C,)), (B, -1, B, B, (C,)),
+    ]:
+        denied(actor(uid, 'chown', p, target_uid, target_gid, gid=gid, groups=groups), errno.EPERM)
+        assert snapshot(p) == before
+    assert p.read_bytes() == PAYLOAD
+
+
+@case
+def chown_hardlink_ctime_and_setid(d, args):
+    p = owned(d / 'file', A, 0o6755)
+    alias = d / 'alias'
+    os.link(p, alias)
+    before = snapshot(alias)
+    os.chown(p, B, -1)
+    after = snapshot(alias)
+    expect(after, uid=B, gid=A, mode=0o755, inode=before['inode'],
+           mtime=before['mtime'], links=2, size=before['size'])
+    assert after['ctime'] > before['ctime'], (before, after)
+    assert snapshot(p) == after
+    assert alias.read_bytes() == PAYLOAD
+
+
+@case
+def root_dac_mode_zero(d, args):
+    p = owned(d / 'file', A, 0)
+    sub = d / 'private'
+    sub.mkdir()
+    inner = owned(sub / 'inside', A, 0o666)
+    os.chown(sub, A, A)
+    sub.chmod(0)
+    probe = owned(d / 'public', A, 0o666)
+    ok(actor(B, 'read', probe))
+    ok(actor(B, 'write', probe))
+    for op, target in [('read', p), ('write', p), ('read', inner), ('write', inner)]:
+        denied(actor(B, op, target), errno.EACCES)
+    for target in (p, inner):
+        assert ok(actor(0, 'read', target))['text'].encode() == PAYLOAD
+        ok(actor(0, 'write', target))
+        assert target.read_bytes() == PAYLOAD + b'changed'
+    with p.open('rb') as stream:
+        os.fchmod(stream.fileno(), 0o640)
+    expect(snapshot(p), uid=A, gid=A, mode=0o640)
+    p.chmod(0o604)
+    expect(snapshot(p), uid=A, gid=A, mode=0o604)
+
+
+@case
+def root_sticky_rename_foreign(d, args):
+    d.chmod(0o1777)
+    src = owned(d / 'source', A)
+    dst = owned(d / 'destination', B)
+    before = snapshot(src)
+    ok(actor(0, 'rename', src, dst))
+    assert not src.exists()
+    expect(snapshot(dst), inode=before['inode'], uid=A, gid=A)
+
+
+@case
+def root_exec_requires_execute_bit(d, args):
+    p = executable(d, args.helper, uid=A, mode=0o644)
+    denied(actor(0, 'exec', p), errno.EACCES)
+    p.chmod(0o001)
+    r = ok(actor(0, 'exec', p))
+    assert r['exit'] == 0 and r['stdout'].split() == ['0'] * 4, r
+
+
+@case
+def root_explicit_timestamps(d, args):
+    p = owned(d / 'file', A, 0o600)
+    os.utime(p, ns=EXPLICIT)
+    expect(snapshot(p), atime=EXPLICIT[0], mtime=EXPLICIT[1], uid=A, gid=A)
+    with p.open('rb') as stream:
+        times = tuple(t + 4_000_000_000 for t in EXPLICIT)
+        os.utime(stream.fileno(), ns=times)
+        expect(metadata(os.fstat(stream.fileno())), atime=times[0], mtime=times[1])
+    expect(snapshot(p), atime=times[0], mtime=times[1])
+    assert p.read_bytes() == PAYLOAD
+
+
+@case
+def timestamp_now_and_omit_permissions(d, args):
+    p = owned(d / 'file', A, 0o666)
+    os.utime(p, ns=EXPLICIT)
+    before = snapshot(p)
+    denied(actor(B, 'utime', p, *EXPLICIT), errno.EPERM)
+    denied(actor(B, 'utimensat', p, NOW, OMIT), errno.EPERM)
+    ok(actor(B, 'utimensat', p, OMIT, OMIT))
+    assert snapshot(p) == before
+    start = time.time_ns()
+    ok(actor(B, 'utimensat', p, NOW, NOW))
+    after = snapshot(p)
+    end = time.time_ns()
+    # Whole-second granularity is sufficient for UTIME_NOW.
+    assert all(start // 10**9 <= after[key] // 10**9 <= end // 10**9
+               for key in ('atime', 'mtime')), (start, after, end)
+    p.chmod(0o644)
+    before = snapshot(p)
+    denied(actor(B, 'utimensat', p, NOW, NOW), errno.EACCES)
+    assert snapshot(p) == before
+    ok(actor(0, 'utimensat', p, NOW, OMIT))
+    expect(snapshot(p), mtime=before['mtime'])
+
+
+@case
+def symlink_nofollow_timestamps(d, args):
+    p = owned(d / 'target', A)
+    link = d / 'link'
+    link.symlink_to(p.name)
+    before = snapshot(p)
+    os.utime(link, ns=EXPLICIT, follow_symlinks=False)
+    expect(snapshot(link, False), atime=EXPLICIT[0], mtime=EXPLICIT[1])
+    assert snapshot(p) == before
+
+
+@case
+def authorized_fd_survives_chown_and_chmod(d, args):
+    fd = os.open(d / 'file', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    try:
+        os.fchown(fd, A, A)
+    finally:
+        os.close(fd)
+    # Open under A, then authorize the root controller to change metadata.
+    child = """
+import os, sys
+p, uid = sys.argv[1], int(sys.argv[2])
+assert os.getresuid() == os.getresgid() == (uid,)*3 and not os.getgroups()
+print('credentials', os.getresuid(), os.getresgid(), os.getgroups(), flush=True)
+fd = os.open(p, os.O_RDWR)
+print('ready', flush=True)
+assert sys.stdin.readline().strip() == 'changed'
+assert os.pwrite(fd, b'held', 0) == 4 and os.pread(fd, 4, 0) == b'held'
+os.fsync(fd)
+os.close(fd)
+"""
+    p = d / 'file'
+    with subprocess.Popen([sys.executable, '-c', child, str(p), str(A)],
+                          user=A, group=A, extra_groups=[], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as proc:
+        print(proc.stdout.readline().strip(), flush=True)
+        assert proc.stdout.readline().strip() == 'ready'
+        os.chown(p, B, B)
+        p.chmod(0)
+        denied(actor(A, 'write', p), errno.EACCES)
+        proc.communicate('changed\n', timeout=10)
+        assert proc.returncode == 0, proc.returncode
+    expect(snapshot(p), uid=B, gid=B, mode=0, size=4)
+    assert p.read_bytes() == b'held'
+
+
+@case
+def persistence_prepare(d, args):
+    if not args.peer:
+        raise NotRun('requires independent EFS peer and remount')
+    parent = d / 'sgid'
+    parent.mkdir()
+    os.chown(parent, A, C)
+    parent.chmod(0o2775)
+    child = parent / 'child'
+    ok(actor(B, 'create', child, groups=(C,)))
+    expect(snapshot(child), uid=B, gid=C)
+    child.chmod(0o640)
+    with child.open('r+b') as stream:
+        os.fsync(stream.fileno())
+    expect(snapshot(parent), uid=A, gid=C, mode=0o2775)
+    expect(snapshot(child), uid=B, gid=C, mode=0o640, size=len(PAYLOAD))
+
+
+def verify_persistence(d):
+    expect(snapshot(d / 'sgid'), uid=A, gid=C, mode=0o2775)
+    child = d / 'sgid' / 'child'
+    expect(snapshot(child), uid=B, gid=C, mode=0o640, size=len(PAYLOAD))
+    assert ok(actor(A, 'read', child, groups=(C,)))['text'].encode() == PAYLOAD
+    denied(actor(A, 'write', child, groups=(C,)), errno.EACCES)
+    denied(actor(C, 'read', child, gid=B), errno.EACCES)
+
+
+@case
+def independent_client_metadata(d, args):
+    verify_persistence(args.peer / d.parent.name / 'persistence_prepare')
+
+
+@case
+def remounted_client_metadata(d, args):
+    verify_persistence(args.mount / d.parent.name / 'persistence_prepare')
+
+
+@case
+def acl_named_group_and_chmod_mask(d, args):
+    p = owned(d / 'file', A, 0o600)
+    acl(p, f'u::rw-,g::---,g:{C}:rw-,m::rw-,o::---')
+    ok(actor(B, 'read', p, groups=(C,)))
+    ok(actor(B, 'write', p, groups=(C,)))
+    denied(actor(B, 'read', p), errno.EACCES)
+    p.chmod(0o640)
+    ok(actor(B, 'read', p, groups=(C,)))
+    denied(actor(B, 'write', p, groups=(C,)), errno.EACCES)
+
+
+@case
+def acl_default_named_group(d, args):
+    parent = d / 'inherit'
+    parent.mkdir()
+    parent.chmod(0o777)
+    acl(parent, f'u::rwx,g::---,g:{C}:rwx,m::rwx,o::---', default=True)
+    p = parent / 'child'
+    ok(actor(A, 'create', p))
+    ok(actor(B, 'read', p, groups=(C,)))
+    ok(actor(B, 'write', p, groups=(C,)))
+    denied(actor(B, 'read', p), errno.EACCES)
+
+
+def mount_record(path, control):
+    fields = next(row.split() for row in Path('/proc/self/mountinfo').read_text().splitlines()
+                  if row.split()[4] == str(path))
+    split = fields.index('-')
+    fstype = fields[split + 1]
+    options = set(fields[5].split(',')) | set(fields[split + 3].split(','))
+    assert {'nosuid', 'nodev'} <= options and 'noexec' not in options, fields
+    if control:
+        assert fstype == 'xfs', fields
+    else:
+        assert fstype.startswith('fuse') and {'allow_other', 'user_id=0'} <= options, fields
+        assert 'default_permissions' not in options, fields
+    return fields
+
+
+def preflight(base, args):
+    assert os.getresuid() == os.getresgid() == (0, 0, 0)
+    status = Path('/proc/self/status').read_text().splitlines()
+    print('\n'.join(line for line in status if line.startswith(('Uid:', 'Gid:', 'Groups:', 'Cap'))))
+    cap_eff = int(next(line.split()[1] for line in status if line.startswith('CapEff:')), 16)
+    # CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETGID, SETUID.
+    needed = sum(1 << bit for bit in (0, 1, 3, 4, 6, 7))
+    assert cap_eff & needed == needed, hex(cap_eff)
+    base.mkdir()
+    base.chmod(0o777)
+    for uid in (A, B, C):
+        probe = base / f'access-{uid}'
+        ok(actor(uid, 'create', probe))
+        assert ok(actor(uid, 'read', probe))['text'].encode() == PAYLOAD
+    if args.peer:
+        other = args.peer / base.name
+        for uid in (A, B, C):
+            probe = other / f'peer-{uid}'
+            ok(actor(uid, 'create', probe))
+            assert ok(actor(uid, 'read', probe))['text'].encode() == PAYLOAD
+
+
+def worker(name, args, base, result):
+    os.environ['EFS_POSIX_ACTOR_TRACE'] = '1'
+    try:
+        if name == 'preflight':
+            preflight(base, args)
+        else:
+            fn = next(fn for fn in IDENTITY + NEW if fn.__name__ == name)
+            d = base / name
+            d.mkdir()
+            d.chmod(0o755)
+            fn(d, args.helper if fn in IDENTITY else args)
+        row = dict(result='PASS', detail='')
+    except NotRun as exc:
+        row = dict(result='SKIP', detail=str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        row = dict(result='FAIL', detail=f'{type(exc).__name__}: {exc}')
+    atomic_json(result, row)
+
+
+def atomic_json(path, payload):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(payload, indent=2) + '\n')
+    tmp.replace(path)
+
+
+def run_worker(name, args, log_dir):
+    result = log_dir / f'{name}.json'
+    assert not result.exists(), result
+    cmd = [sys.executable, '-u', *sys.argv, '--worker', name, '--worker-result', str(result)]
+    start = time.monotonic()
+    with (log_dir / f'{name}.log').open('x') as log:
+        print(json.dumps(cmd), file=log, flush=True)
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            proc.wait(timeout=CASE_SECONDS)
+            if proc.returncode == 0 and result.exists():
+                row = json.loads(result.read_text())
+            else:
+                row = dict(result='FAIL', detail=f'worker exit {proc.returncode} without result')
+        except subprocess.TimeoutExpired:
+            row = dict(result='FAIL', detail=f'case exceeded {CASE_SECONDS}s')
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                row = dict(result='FAIL', detail=f'worker {proc.pid} still blocked after SIGKILL')
+    return dict(case=name, seconds=round(time.monotonic() - start, 6), **row)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('mount', type=Path)
+    p.add_argument('helper', type=Path)
+    p.add_argument('--tag', required=True)
+    p.add_argument('--evidence', type=Path, required=True)
+    p.add_argument('--peer', type=Path)
+    p.add_argument('--xfs-control', action='store_true')
+    p.add_argument('--after-remount', action='store_true')
+    p.add_argument('--worker', help=argparse.SUPPRESS)
+    p.add_argument('--worker-result', type=Path, help=argparse.SUPPRESS)
+    args = p.parse_args()
+    assert not sys.flags.optimize, 'assertions must be enabled'
+    assert re.fullmatch(r'[A-Za-z0-9_-]+', args.tag), args.tag
+    args.mount = args.mount.resolve()
+    args.helper = args.helper.resolve(strict=True)
+    if args.peer:
+        args.peer = args.peer.resolve()
+        assert args.peer != args.mount
+    assert not (args.xfs_control and (args.peer or args.after_remount))
+    base = args.mount / ('posix-root-' + args.tag)
+    if args.worker:
+        worker(args.worker, args, base, args.worker_result)
+        return 0
+
+    args.evidence.mkdir(exist_ok=True)
+    names = [fn.__name__ for fn in IDENTITY + NEW]
+    summary = args.evidence / 'results.json'
+    logs = args.evidence / 'cases'
+    mount = mount_record(args.mount, args.xfs_control)
+    if args.after_remount:
+        report = json.loads(summary.read_text())
+        assert report['fixture'] == str(base) and not report['complete']
+        assert report['mountinfo'][0][0] != mount[0], 'mount ID did not change'
+        report['remountinfo'] = mount
+    else:
+        assert not summary.exists()
+        mounts = [mount]
+        if args.peer:
+            mounts.append(mount_record(args.peer, False))
+            assert mounts[0][0] != mounts[1][0] and mounts[0][2] != mounts[1][2], mounts
+        logs.mkdir()
+        report = dict(fixture=str(base), mountinfo=mounts, complete=False,
+                      legacy=len(IDENTITY), additional=len(NEW),
+                      rows=[dict(case=name, result='NOTRUN', detail='pending') for name in names])
+        atomic_json(summary, report)
+        report['preflight'] = run_worker('preflight', args, logs)
+        atomic_json(summary, report)
+    by_name = dict(zip(names, report['rows']))
+
+    for i, name in enumerate(names):
+        if (name == 'remounted_client_metadata') != args.after_remount:
+            continue
+        reason = None
+        if report['preflight']['result'] != 'PASS':
+            reason = 'positive credential/mount access preflight failed'
+        if name in ('independent_client_metadata', 'remounted_client_metadata'):
+            if by_name['persistence_prepare']['result'] != 'PASS':
+                reason = 'persistence_prepare did not pass'
+            elif name == 'remounted_client_metadata' and by_name['independent_client_metadata']['result'] != 'PASS':
+                reason = 'independent_client_metadata did not pass'
+        row = (dict(case=name, result='NOTRUN', detail=reason) if reason
+               else run_worker(name, args, logs))
+        by_name[name] = report['rows'][i] = row
+        print(row['result'], name, row['detail'], flush=True)
+        atomic_json(summary, report)
+
+    if args.xfs_control or not args.peer:
+        by_name['remounted_client_metadata']['detail'] = 'requires independent EFS peer and remount'
+    report['complete'] = all(row['detail'] != 'pending' for row in report['rows'])
+    report['counts'] = {status: sum(row['result'] == status for row in report['rows'])
+                        for status in ('PASS', 'FAIL', 'SKIP', 'NOTRUN')}
+    atomic_json(summary, report)
+    print(json.dumps(report['counts']), flush=True)
+    return int(report['preflight']['result'] != 'PASS' or report['counts']['FAIL'] > 0)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
