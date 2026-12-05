@@ -89,7 +89,7 @@
  * admission and fresh views as the two cleanup phases, reply salt = the
  * masked shards that still owe lease/lock or append cleanup for epoch; a
  * shard left out is proven empty for both phases. */
-#define EFS_MD_REQ_SESSION_TERMINATED 106 /* ReadIndex on session authority: uuid[16], old epoch (BE32) */
+#define EFS_MD_REQ_SESSION_TERMINATED 111 /* ReadIndex on session authority: uuid[16], old epoch (BE32) */
 #define EFS_MD_REQ_SESSION_CLEANUP_PROBE 94
 #define EFS_MD_SESSION_CLEANUP_PROBE_LEN 33u
 #define EFS_MD_REQ_CLOSE_APPEND_NEXT 37 /* RPC only: [ino:8][identity:36] */
@@ -230,7 +230,7 @@
 #define EFS_MD_DELEG_MIRROR_LEN 55u /* tag, sub, ino, generation, revision, grant, uuid, epoch, shared */
 #define EFS_MD_DELEGATE_LEN 75u /* tag, sub, uuid, epoch, seq, ino, gen, action, revision, detail, mtime, nsec */
 #define EFS_MD_REQ_DELEGATION_ATTRS 110
-#define EFS_MD_REQ_DELEGATION 107
+#define EFS_MD_REQ_DELEGATION 112
 #define EFS_MD_REQ_DELEGATION_NEXT 108
 #define EFS_MD_DELEGATION_QUERY_LEN 45u /* tag, uuid, epoch, seq, ino, gen */
 #define EFS_MD_SESS_HEADER_LEN 18u /* command, subcommand, mount UUID */
