@@ -2,14 +2,23 @@
 
 Coordinator's serial-wait review (Dec 3), item `raftpump`. This is performance work, not an alpha gate.
 
-**Verdict: the wait exists on devel and it costs a lot (PASS for piece 1; the piece lives).**
+**Verdict: DROP. The wait exists and the prototype removes it, but the client does not get faster.**
 
-- On a member that follows both groups, a pump pass with entries for both groups calls `fdatasync()` on the one
-  raft log once per contiguous group run. The red count test measures 2 syncs for an inbox of g0, g2 and 4 for
-  g0, g2, g0, g2. The target is 1 in both cases.
-- Under a mixed metadata load on intel1, 76% of follower n2's passes with entries carried both groups. The log
-  barriers after the first took 67% of those passes' time.
-- No source change in `src/`. The fix waits for the coordinator's go.
+- **The wait is real.** On a member that follows both groups, a pump pass with entries for both groups calls
+  `fdatasync()` on the one raft log once per contiguous group run. The red count test measures 2 syncs for an
+  inbox of g0, g2 and 4 for g0, g2, g0, g2, where 1 is the target.
+- **It takes most of a follower's pass.** Corrected count on nuc: only passes in which both groups' last log index
+  grew, and only time spent inside `fdatasync()`. Those passes were 99% of n2's passes with new entries and 61 to
+  69% of n3's. The second and later `fdatasync()` calls took 80% (n2) and 64 to 65% (n3) of those passes.
+- **The prototype removes it.** The evidence-only prototype (one sync per pass, every reply held until it) brought
+  this to at most 1 `fdatasync()` per pass on both followers. n2's median pass time fell from 19.3 ms to 3.3 ms.
+- **The client gains nothing measurable.** Files/s on nuc, three 60 s rounds each, interleaved: plain 40.28, 43.18,
+  41.92 (mean 41.79); prototype 42.17, 42.35, 42.47 (mean 42.33). That is +1.3%, inside plain's own spread of
+  40.28 to 43.18. The median `rename()` and `unlink()` latencies are within the plain spread. The `create`
+  median is lower: 44.1 to 44.7 ms against 45.3 to 49.6 ms plain.
+- By the lead's drop rule, a gain within the run-to-run spread is a drop. The design in section 5 is recorded,
+  not to be built.
+- No source change in `src/`.
 
 Tested source: branch `claude/raft-pump-sync-b3112d`, devel `c79a587b9` plus test commit `b404bd3f8`. The
 measurement build adds the uncommitted counting patch `scripts/evidence/raftpump/obs.patch` (sha256 `3afdf009…`,
@@ -53,7 +62,7 @@ behind `fsync()`.
   KV applies.
 - The leader commits on a quorum. In a three-member cluster that means the faster follower. Then the leader
   answers the client.
-- So the client's syscall returns that much later. Nothing different is on disk: the same records reach
+- In principle the client's syscall then returns that much later. Measured end to end, it does not (section 4b). Nothing different is on disk: the same records reach
   `raft.log` either way.
 
 ## 2. What merge `457d35b51` (durable-close) requires of the sync order
@@ -138,7 +147,8 @@ The client did 4,964 and 4,990 loops (three metadata calls and a `close()` each)
 second per thread.
 
 **Drop rule.** The brief drops the piece if under 1 pass in 20 carries both groups, or if the second sync is under
-5% of those passes. Here it is 1 pass in 1.3 and 67%. The piece lives.
+5% of those passes. Here it is 1 pass in 1.3 and 67%, so the piece lived for a review. The review round (section 4b) corrected
+these counts and added the end-to-end test that dropped it.
 
 **Limits of these numbers.**
 - A "barrier" is one `host_receive_persist` call. Its time includes waiting for an `fdatasync()` already in flight
@@ -153,96 +163,214 @@ second per thread.
   group's quorum ack can come from a member that follows only that group, and the gain at the client is smaller.
   The drop rule is met; the client gain is not established.
 
-## 5. Design note (for the go; no code yet)
+## 4b. Review round (Dec 4 evening): corrected count and end to end on nuc
 
-**New order in one pass.** In `drain_inbox`, `efs_raft_recv_batch` and `recv_batch_finish`:
+The lead's review found that section 4 overstates the wait:
+- retransmits counted as "both groups";
+- every `host_receive_persist` call counted as a barrier;
+- on n3 most barriers were not syncs.
 
-1. **Append.** Walk the inbox in its order, as today: no message is reordered. Each group keeps one receive
-   cohort (`batch_begin`, `recv_replies`) open for the whole pass. A frame of group 0 after a frame of group 2
-   joins group 0's open cohort instead of closing group 2's. So g0, g2, g0, g2 is two cohorts, not four runs.
-   Each append `write()`s its records and defers the sync. The existing limits still close a cohort early, as
-   today: `EFS_RAFT_RECV_MAX`, `EFS_RAFT_AE_BYTES`, an ineligible message, a term change. Such a close costs its
-   own sync.
-2. **Sync once.** One barrier for the whole pass: one `host_receive_persist` around one `raft_log_defer_end`
-   whose `cover` includes both groups' records. While it runs, both groups are fenced (`recv_persisting`), as
-   one group is today.
-3. **Release.** Check each group's term and boot against its cohort, as `recv_batch_finish` does today. Then send
-   the replies of group 0, then of group 2. Then apply group 0, then group 2. Then do the handoff.
+intel1 was then busy with another agent's bench, so these rounds ran on nuc.
 
-**What the fix touches, and what is outside the brief's list.**
-- `src/server/raft_host.c`: `drain_inbox` (edited); `host_receive_persist` (outside the list, see below).
-- `src/raft/raft.c`: `efs_raft_recv_batch` and `recv_batch_finish` (edited). `recv_batch_finish` splits into a
-  persist half and a release half, and the release half becomes a new function. `efs_raft_recv_batch` keeps its
-  current single-group behaviour for its other callers and tests. A new entry point opens a cohort, adds frames
-  and closes it with the shared barrier. The cohort (`struct recv_replies`) moves from
-  `efs_raft_recv_batch`'s stack to the caller's (`drain_inbox`), because it must outlive one call.
-- `src/raft/raft_log.c`, `raft_disk.c`: no edit.
-- **Outside the list:** the joint fence. Today `receive_persist` (`raft.c:274`) fences one group
-  (`recv_persisting`) and calls the hook `host_receive_persist` (`raft_host.c:8676`), which drops `h->mu`.
-  Group 0's open cohort must also be fenced while the shared sync runs. Otherwise a handler thread that takes
-  `h->mu` in that window could drive group 0 in the middle of its cohort. That needs `receive_persist` (or a
-  sibling of it) to fence both groups. **The lead decides whether `receive_persist` may be changed.** Without it
-  the piece cannot be done safely. `raftlog-rotate` works in `rotate_run` in `raft_log.c` and `readdir-reads` in
-  `server_raft_host_readdir`; neither is touched here.
+**Setup on nuc.**
+- Hardware: Intel i5-1135G7, 8 threads, 30 GiB; kernel 6.12; `$HOME` on XFS on LVM.
+- Same loopback cluster and load as section 4, 60 s per round. Each round has `uptime` before and after.
+- Tested source: head `16a0be025`, devel `c79a587b9` with wave 277 merged; the client code differs from section 4.
+
+**The new counter** (`scripts/evidence/raftpump/obs.patch`, replacing the first one):
+- A group "appended new entries" in a pass only when its last log index (`last()` on the disk store) grew.
+- The time is the pump thread's own `fdatasync()` time, around the syscall in `log_sync_prefix_locked`.
+- `f1` is the first call of the pass; `frest` is every later call.
+
+**The prototype** (`scripts/evidence/raftpump/proto.patch`, evidence only, never for `src/`):
+- `drain_inbox` opens one log defer bracket for the whole pass.
+- `host_send` holds every AppendEntries and vote reply the pump produces.
+- At the end of the pass, the pump drops `h->mu`, runs the one `raft_log_defer_end`, and then sends the held
+  replies.
+- No reply leaves before that `fdatasync()`. If it fails, they are dropped.
+- Applies still run before the sync, so it is not crash-safe for the applied cursor, and it is not the section 5
+  design.
+- Its replies wait for both groups' applies as well, so if anything it understates the real design's gain.
+- `scripts/evidence/raftpump/proto-count.patch` is the prototype plus the counter, used to check that it works.
+
+**Corrected count, devel (counting round 1 / round 2, before and after the pairs):**
+
+| | n2 | n3 |
+|---|---|---|
+| passes with new entries | 3,073 / 3,036 | 7,381 / 7,947 |
+| ... with new entries for both groups | **3,051 (99.3%) / 3,025 (99.6%)** | 5,071 (68.7%) / 4,826 (60.7%) |
+| both-new pass, median time | 19.3 / 19.3 ms | 9.5 / 9.3 ms |
+| `fdatasync()` per both-new pass, median (max) | 6 (10) / 6 (10) | 3 (7) / 3 (6) |
+| first `fdatasync()` of the pass, median | 2.94 / 3.04 ms | 2.91 / 2.96 ms |
+| later `fdatasync()` calls, share of both-new pass time | **80.1% / 79.6%** | 65.4% / 64.4% |
+| later `fdatasync()` per second of load | 800 / 794 ms/s | 546 / 499 ms/s |
+
+**For scaling to intel1.**
+- Median `fdatasync()` on nuc is 2.9 to 3.7 ms (first call of a pass, one-group and both-group passes).
+- intel1 has no pure `fdatasync()` figure: its counter (section 4) timed barriers, waits included, at a median of
+  0.92 ms on n2.
+- So a gain on nuc is an upper bound for intel1.
+
+**The prototype works** (`proto-count1`, one round):
+- n2 and n3 each did at most 1 `fdatasync()` per pass (median 1, max 1). Later-sync time was 0.
+- n2's median pass fell to 3.3 ms, and its passes rose from about 3,000 to 20,609 in the minute. Fewer frames now
+  arrive in each pass, so only 26% of passes carry new entries for both groups.
+- Files/s in that round was 42.77.
+
+**End to end, devel and prototype interleaved** (plain1, proto1, plain2, proto2, plain3, proto3):
+
+| round | load avg before | files/s | create median / p90 | rename median | unlink median |
+|---|---|---|---|---|---|
+| plain 1 | 4.80 | 40.28 | 49.6 / 61.2 ms | 37.5 ms | 12.0 ms |
+| proto 1 | 5.71 | 42.17 | 44.7 / 55.7 ms | 36.3 ms | 12.5 ms |
+| plain 2 | 6.43 | 43.18 | 45.3 / 59.7 ms | 34.1 ms | 11.5 ms |
+| proto 2 | 5.44 | 42.35 | 44.6 / 55.2 ms | 36.2 ms | 12.1 ms |
+| plain 3 | 4.80 | 41.92 | 47.2 / 60.7 ms | 36.0 ms | 11.5 ms |
+| proto 3 | 5.66 | 42.47 | 44.1 / 54.4 ms | 35.8 ms | 12.4 ms |
+
+Load averages of 4.8 to 6.4 come from the cluster and the load itself; no other process of this user ran. The
+counting rounds gave 40.42 and 41.78 files/s.
+
+**Why the follower's second sync does not reach the client.**
+- A `create` here takes about 45 ms, `rename` about 36 ms and `unlink` about 12 ms. A follower's whole pass is
+  9 to 19 ms, and the leader needs only one follower's ACK.
+- When the follower's pass gets shorter, the frames just spread over more passes: 20,609 passes instead of about
+  3,000 on n2. The client's rate does not change.
+- Something other than the follower's serial syncs limits these calls. This was not traced here.
+
+## 5. Design note, revised after the Dec 4 review (C1 to C4); recorded, not to be built (dropped)
+
+**New order in one pass** (`drain_inbox`, `efs_raft_recv_batch`, `recv_batch_finish`):
+
+1. **Append.** Walk the inbox in its order; no message is reordered. Each group keeps one receive cohort
+   (`batch_begin`, `recv_replies`) open for the pass. An eligible AppendEntries frame joins its group's open
+   cohort. Its records are `write()`n, and the sync is deferred.
+2. **Sync once.** A new sibling of `receive_persist` in `raft.c` runs one barrier for every open cohort:
+   - It sets `recv_persisting` and `recv_vote_safe` on each group, computing `recv_vote_safe` per group from that
+     cohort's term and boot, as `raft.c:2847` does (C4).
+   - It calls the persist hook once. The persist function ends every group's bracket; the last
+     `raft_log_defer_end` runs the one `fdatasync()`.
+   - It clears the fences, then runs `receive_persist`'s per-group checks (owner, term, boot) for each group.
+   - `receive_persist` itself and `host_receive_persist` stay unchanged.
+3. **Release.** For each group, run `recv_batch_finish`'s release half: replies first, then `apply_committed`.
+   Then the handoff.
+
+**C1: a frame that does not join a cohort closes both cohorts first.** A vote request, an AE that conflicts and
+truncates, an AE that falls back to a single append, and anything that saves hard state all count.
+- Before `efs_raft_recv` handles such a frame, the pass runs steps 2 and 3 for every open cohort.
+- The thread-local defer depth is then 0. That frame's own store call (`receive_store`, `raft.c:331`) syncs
+  before its reply leaves, as on devel.
+- Reason: while the other group's bracket is open, `raft_log_defer_end` returns 0 without a sync (`raft_log.c:296`,
+  `331-334`). A vote reply (`VOTE_REP` granted) or an AE success could then leave with no `fdatasync()` behind it.
+  If a crash then loses the saved vote, the member can vote again in the same term, and two leaders in one term
+  become possible.
+- The same applies when a cohort is full: `EFS_RAFT_RECV_MAX` frames or `EFS_RAFT_AE_BYTES`. A full cohort closes
+  every open cohort with the joint barrier, not only its own.
 
 **No reply promises durability before its sync.**
-- Every reply and every apply is issued in step 3. Step 3 runs only after the barrier of step 2 returned
-  `EFS_OK`, and that barrier's `cover` was taken after the last append of step 1.
-- `raft_log_defer_end` returns `EFS_OK` without syncing while the thread-local depth is above zero
-  (`raft_log.c:332`). So no group's release may run at its own bracket end, only after the pass's last one. This
-  is mutant 1.
+- Every reply of a cohort is issued in step 3. Step 3 runs only after the joint barrier returned `EFS_OK`, and that
+  barrier's `cover` was taken after the last append of step 1.
+- Every non-cohort frame runs with depth 0, after the joint release.
 
-**When the sync fails.**
-- `fdatasync()` returns -1. The log sets `io_failed` (`raft_log.c:210`) and every later append and sync returns
-  `EFS_ERR_IO`.
-- Both cohorts take the failure path that `recv_batch_finish` takes today: `fence_storage`, no reply, no apply.
-  `efs_raft_recv` on either group then returns `EFS_ERR_IO`.
-- Fail closed for both groups, not only the group whose bracket ended last.
+**When the sync fails.** `fdatasync()` returns -1, and the log sets `io_failed` (`raft_log.c:210`). The joint
+barrier returns `EFS_ERR_IO` to every group. Each group takes `recv_batch_finish`'s failure path: `fence_storage`,
+no reply, no apply. `efs_raft_recv` on either group then returns `EFS_ERR_IO`. All groups fail closed, not only
+the last one.
 
 **A crash between the two appends.**
-- `raft.log` holds group 0's records, written but perhaps not on disk. Group 2's records are not written.
-- No reply went out for either group. After restart, replay keeps a complete record and drops a torn tail, as it
-  does today.
-- The leader still holds those entries and resends them. Nothing was promised, so nothing is lost that was
-  acknowledged.
-- Today the same crash between run A's `write()` and run A's `fdatasync()` leaves the same state.
+- `raft.log` holds group 0's records, written but perhaps not on disk. Group 2's are not written.
+- No reply has gone out for either group. Replay keeps complete records and drops a torn tail. The leader resends.
+- Nothing that was acknowledged is lost.
+
+**C3: the handoff contract changes, and `tests/test_host_batch_handoff.py` changes with it.**
+- Today, per commit `382d537d6`, an inbox of five alternating frames makes 5 batches and 4 handoffs, one handoff
+  between two complete batches.
+- New contract: a handoff follows every joint release that is not the end of the pass. A joint release happens at
+  a non-cohort frame, at a full cohort, and at the end of the pass.
+- For the same five eligible alternating frames: 2 cohorts (one per group), 1 joint barrier, 1 release, 0 handoffs
+  inside the pass. `host_pump` already runs `host_pending_reads` after `drain_inbox`.
+- With a vote request as the third frame: one release before it, one handoff, then the vote. Then 2 new cohorts
+  and the release at the end.
+- The test's stubs then count cohorts, joint barriers and handoffs, and keep the existing check that a handoff
+  sees only completed batches.
 
 **Costs to accept.**
-- Group 0's apply now waits for group 2's appends and the one sync. That is bounded by the time saved.
-- During the one sync, group 2 is fenced too. A read-index vote or a probe for group 2 that arrives in that window
-  is refused with BUSY and served at the handoff (`host_pending_reads`), as group 0's are today. Today group 2 is
-  free during group 0's sync.
-- `test_receive_persist.py` drives the core API with one group in a cohort while the other group progresses. That
-  is unchanged; the joint fence applies only to the pump's joint pass.
+- Group 0's apply waits for group 2's appends and the one sync.
+- During the joint sync both groups are fenced. A read-index vote for either group in that window is answered
+  only if `recv_vote_safe` allows it, as one group's is today.
 
-**Existing tests that cover the order:**
-- `tests/test_receive_persist.py`: fenced core during the barrier, ACK only after the durable point, failed-sync
-  fencing.
-- `tests/test_host_batch_handoff.py`: handoff only after a complete batch, KV hold kept.
-- `tests/test_raft_sync_rotation.py`: prefix coverage, coalesced syncs, failed sync.
-- `tests/test_raft_store.c` `test_recv_batch_crash`: ACKed bytes survive a cold crash, with the other group's
-  deferred append.
-- `tests/test_raft.c` `test_recv_batch`, `test_recv_batch_overlap`, `test_follower_apply_retry`.
+**C2: tests the fix must add** (all in `tests/test_raftpump_one_sync.py`; the threaded case also under tsan):
+1. The counts: 1 sync for g0, g2 and for g0, g2, g0, g2. The test asserts "syncs before the last group's first
+   reply" as well as printing it.
+2. An inbox of g2 AE, then g0 VOTE_REQ at a higher term, then g0 conflicting AE (truncates). The vote reply and
+   every AE success must be covered by a completed sync (`covered_index >= match_index`; for the vote, the hard
+   state's record end at or below `synced_bytes`).
+3. Failing sync (the wrapped `fdatasync` returns `EIO`) with both cohorts open: no reply, no apply, `EFS_ERR_IO` on
+   both groups.
+4. Threaded: the joint sync stalls in the wrapped `fdatasync` while a second thread takes `h->mu`. Both groups
+   answer BUSY, and neither group's cohort changes.
 
-**Mutants the fix's test will kill:**
-1. An outer defer bracket in `drain_inbox` that releases each group at its own bracket end. This gives 1 sync,
-   but group 0's reply goes out before any sync. The coverage check kills it.
-2. Release a group after its own `batch_end` but before the pass's last append. The coverage check kills it.
-3. On a failed sync, fence only the last group. A new failing-sync case (wrapped `fdatasync` returns `EIO`) asserts
-   no reply, no apply and `EFS_ERR_IO` on both groups.
-4. Close a group's cohort when the other group's frame arrives (devel's contiguous runs). The interleaved case
-   counts 2 syncs instead of 1.
-5. Keep one barrier per run (devel). Both counts fail.
-6. Leave group 0 unfenced during the shared sync. A threaded case, like `test_receive_persist.py`'s, takes
-   `h->mu` during the stalled sync and asserts that group 0 answers BUSY. That case runs under tsan.
+**Mutants, each killed by a case above:**
+1. An outer defer bracket in `drain_inbox` that releases each group at its own bracket end. Case 1's coverage
+   check kills it.
+2. A non-cohort frame handled without closing the other group's cohort first. Case 2 kills it.
+3. A failed sync that fences only the last group. Case 3 kills it.
+4. Group 0 left unfenced during the joint sync. Case 4 kills it.
+5. Cohorts closed at every group change (devel's runs). Case 1 counts 4 syncs for the interleaved inbox.
+6. A full cohort that closes only itself. A variant of case 1 at `EFS_RAFT_RECV_MAX` kills it.
+
+**Files the fix touches.**
+- `src/raft/raft.c`: `efs_raft_recv_batch`, `recv_batch_finish` (split into a persist half and a release half), and
+  a new joint-barrier sibling of `receive_persist`. `receive_persist` itself is unchanged.
+- `src/server/raft_host.c`: `drain_inbox`. `host_receive_persist` is unchanged.
+- `tests/test_host_batch_handoff.py` changes (C3).
+- `raft_log.c` and `raft_disk.c`: no edit.
+- Per the lead, `readdir-reads` goes first in `raft_host.c`.
+
+## 6. Prior art: W93 and the Oct 9 group scheduling
+
+**What was tried.**
+- `docs/backlog/work-items.md` 4411 (W93, Oct 8 review): deferring the sync around `drain_inbox` alone is unsafe.
+  Each receive can apply state and send messages before it returns. Replies, visibility and hard-state saves need
+  the same gate as data ACKs.
+- 4341 and 4406: `EFS_RAFT_GROUP_DRAIN`, the Oct 9 "bounded noncommitting-prefix group scheduling". It regrouped a
+  pass's frames by group, so fewer runs. Each group still ended in its own barrier.
+- `docs/status/2026-10/w93-persistence-efficiency-20261009.md` 115: on NUC, four 240 s trials gave 75.50 files/s
+  against a baseline of 73.69, about 2%.
+- The baseline's own three 80 s rates ranged from 48.82 to 121.94 files/s, so 2% was well inside the spread.
+  D42 (`docs/status/decisions.md` 257-258) kept the no-op and overlap batching and did not adopt group scheduling.
+- `docs/status/2026-10/w97-solution-investigation-20261009.md` 315: any per-group scheduling must prove term,
+  configuration, read and ACK order with the real async host before a live trial.
+
+**Why this attempt might gain more.**
+- Group scheduling removed runs, not syncs: one barrier per group per pass stayed. This piece removes the second
+  group's `fdatasync()` itself.
+- The answer to the W93 objection is section 5. No reply, vote or apply goes out before the one sync. A non-cohort
+  frame closes both cohorts first (C1).
+- Whether the gain is larger than 2% is measured, not argued. Section 4 has the end-to-end rounds. If the gain is
+  within the run-to-run spread, the piece is dropped.
 
 ## Raw evidence (outside Git)
+
+Review round (nuc):
+- Location: `nuc:$HOME/efs-raftpump/artifacts/`. It holds `count1`, `count2`, `e2e-plain{1,2,3}`,
+  `e2e-proto{1,2,3}` and `proto-count1` (per-pass lines, `load.txt`, `summary.txt`, `before.txt`, `after.txt`),
+  plus the build logs.
+- `SHA256SUMS` sha256 `626f0dfa4239c5eaaebf44fa1284166bf94a69d3698cbb17fe90b6f5f3b8aaea`.
+- Patch sha256: `obs.patch` `eb7489f0…29dc3`, `proto.patch` `68b94b78…ae4c`, `proto-count.patch` `a5b18f0c…d1d9`.
+- Tested at head `16a0be025`.
+
+intel1, first round (section 4):
 
 - Location: `intel1:$HOME/efs-artifacts/raftpump-20261204/`. It holds `obs.patch`, `run1/` and `run2/` (per pass
   lines `obs-n{1,2,3}.txt`, `load.txt`, `summary.txt`, `before.txt`, `after.txt`), `base-rc.txt` and
   `redtest-{1,2,3}.txt`.
 - `SHA256SUMS` sha256 `e931015bad43e85ad52c4de2f5a1e6d30f0b1db1676d460e2038d25a57d6eb27`.
-- `obs.patch` sha256 `3afdf0099d3f4e3e73d64903d1bc0c8227ca34d6c493ba6c6d5a1b5c8246affc`.
+- That round's first counting patch, sha256 `3afdf0099d3f4e3e73d64903d1bc0c8227ca34d6c493ba6c6d5a1b5c8246affc`,
+  is kept there and in commit `9e4cefd50` (`git show 9e4cefd50:scripts/evidence/raftpump/obs.patch`). The
+  summarize script of that round is in the same commit.
+- intel1 also holds `r2/`: builds of the review round's trees, and the counting round that was stopped when the
+  other agent's bench started. Those numbers are not used.
 - Node 1's lines are the leader's passes and carry no entries.
 
 ## Baseline (devel on intel1)
@@ -255,9 +383,9 @@ second per thread.
 
 ## Not verified
 
-- No client latency before and after. That belongs to the fix.
-- Real `fdatasync()` syscalls per pass under load. The patch counts barriers, not syscalls; the red test counts
-  syscalls.
+- No end-to-end round on intel1, because the other agent's bench was running there.
+- Not traced: what limits the client's calls instead of the follower syncs.
+- A real `src/` implementation of section 5; there is none. The prototype stands in for it.
 - Python 3.9: intel1 has 3.12 only, and the Mac has no 3.9. The scripts use no f-strings or `match`.
 - Leaders on different members, RDMA, and direct I/O.
 - No mutant was run: there is no fix yet. The harness is single-threaded, so it had no tsan run.
@@ -269,8 +397,11 @@ python3 tests/test_raftpump_one_sync.py   # Linux; rc 1 on devel (2 and 4 syncs,
 ```
 
 ```bash
-git apply scripts/evidence/raftpump/obs.patch   # in a copy of the tree, then: make -j8 all tests/faults/efsd
+git apply scripts/evidence/raftpump/obs.patch   # counts; or proto.patch (prototype) or proto-count.patch (both)
 ```
+
+Apply in a copy of the tree, then run `make -j8 all tests/faults/efsd`. Run plain and prototype trees
+alternately with `RUN_SECONDS=60`.
 
 ```bash
 EFS_EVIDENCE_PORTS=20100-20199 EFS_RAFTPUMP_OBS_DIR=<dir> python3 scripts/evidence/raftpump/load.py <patched tree>
@@ -281,11 +412,13 @@ python3 scripts/evidence/raftpump/summarize.py <dir>/obs-n2.txt <load start> <lo
 ```
 
 The scripts:
-- `scripts/evidence/raftpump/load.py`: the three-member cluster, the mount and the 70 s load (RUN_SECONDS,
+- `scripts/evidence/raftpump/load.py`: the three-member cluster, the mount and the load (RUN_SECONDS, default 70,
   THREADS).
 - `scripts/evidence/raftpump/summarize.py`: per-member counts within the load window.
-- `scripts/evidence/raftpump/obs.patch`: the counting patch. It is a file in the repository and is never applied
-  to `src/`.
+- `scripts/evidence/raftpump/obs.patch`: the counting patch.
+- `scripts/evidence/raftpump/proto.patch`: the one-sync prototype.
+- `scripts/evidence/raftpump/proto-count.patch`: the prototype with the counter.
+- All three patches are files in the repository and are never applied to `src/`.
 
 Cleanup: `~/bin/edelete --force --delete <dir>` for the obs directory and the patched tree. `load.py` stops its
 members itself.
