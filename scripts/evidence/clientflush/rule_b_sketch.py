@@ -18,8 +18,12 @@ What the sketch changes (design note: docs/status/2026-12/k171-rule-b-20261204.m
     for its windows open at that moment (put_win_wait_ci_open). K249's further rounds stay; their takes are owned too.
   - counting lines on stderr: 'ruleb-force', 'ruleb-owned-put', 'ruleb-flush' (one per flush, with the set size,
     owned uploads, forced chunks, fallbacks and duration).
-Known gaps of the sketch, by design (the note lists them): the owned landing's test and the table update are not one
-step against a newer non-owned landing (needs a table sequence); every caller of efs_dcache_flush_ino gets the rule.
+Who gets it: efs_append_flush_report sets a thread-local for the callers close, fsync and o_sync; efs_dcache_flush_ino
+runs the owned pass only on such a thread, so also for the REPORT's held-unit flush inside the call, and today's round 1
+for every other caller (truncate, utimens, fallocate, the append callers, the background REPORT).
+Known gap of the sketch, by design (the note lists it): the owned landing's test and the table update are not one step
+against a newer non-owned landing (needs a table sequence). Its first version (r51b, commit b0a7bd2e9) gave the owned pass
+to every caller of efs_dcache_flush_ino.
 
 Usage: rule_b_sketch.py TREE
 """
@@ -127,7 +131,11 @@ static int dcache_landed_after(efs_ino_t ino, uint32_t ci, uint64_t seq)
     if (st > 0)
         put_win_set_owned(ino, ci, seq);'''),
     ('''#ifndef EFS_FLUSH_ROUNDS_MS''',
-     '''/* K171 rule B sketch: a clean whole chunk with a body (in another flusher's window) is marked dirty again, so the
+     '''/* K171 rule B sketch: set by efs_append_flush_report for close(), fsync() and an O_SYNC write() on this thread, so
+ * also for the REPORT's held-unit flush inside such a call (report_dirty_ino_complete); NULL: today's flush. */
+__thread const char *efs_ruleb_caller;
+
+/* K171 rule B sketch: a clean whole chunk with a body (in another flusher's window) is marked dirty again, so the
  * flush's take copies it; its bytes are those of the call's start or later (writes patch the body in place). */
 static int dcache_force_dirty(efs_ino_t ino, uint32_t ci)
 {
@@ -203,24 +211,32 @@ static int dcache_flush_owned_pass(efs_ino_t ino, struct put_win_flush *r, uint6
 }
 
 #ifndef EFS_FLUSH_ROUNDS_MS'''),
-    ('static int dcache_flush_ino_devel(efs_ino_t ino)\n{',
-     '__attribute__((unused)) static int dcache_flush_ino_devel(efs_ino_t ino)\n{'),
     ('''    int rc = dcache_flush_capture(ino, &r);
     if (rc == EFS_OK)
         rc = dcache_flush_ino_devel(ino);''',
      '''    int rc = dcache_flush_capture(ino, &r);
     unsigned b_set = 0, b_owned = 0, b_forced = 0, b_fallback = 0;
     const uint64_t b_t0 = efs_wait_now_ms();
+    const char *b_caller = efs_ruleb_caller;
     if (rc == EFS_OK)
-        rc = dcache_flush_owned_pass(ino, &r, seq0, &b_set, &b_owned, &b_forced, &b_fallback);'''),
+        rc = b_caller ? dcache_flush_owned_pass(ino, &r, seq0, &b_set, &b_owned, &b_forced, &b_fallback)
+                      : dcache_flush_ino_devel(ino);'''),
     ('''    efs_wait_end(&loop, NULL);
     put_win_flush_end(&r);
     return rc;''',
      '''    efs_wait_end(&loop, NULL);
     put_win_flush_end(&r);
-    fprintf(stderr, "ruleb-flush ino=%llu set=%u owned=%u forced=%u fallback=%u rc=%d ms=%llu\\n",
-            (unsigned long long)ino, b_set, b_owned, b_forced, b_fallback, rc,
+    fprintf(stderr, "ruleb-flush caller=%s ino=%llu set=%u owned=%u forced=%u fallback=%u rc=%d ms=%llu\\n",
+            b_caller ? b_caller : "-", (unsigned long long)ino, b_set, b_owned, b_forced, b_fallback, rc,
             (unsigned long long)(efs_wait_now_ms() - b_t0));
     return rc;'''),
 ])
+edit('src/client/efs_fuse/append.c', [(
+    '''    rc = append_flush_room_run(caller, ino, previous, &waiter);''',
+    '''    extern __thread const char *efs_ruleb_caller; /* K171 rule B sketch: close(), fsync(), O_SYNC only */
+    const char *ruleb_prev = efs_ruleb_caller;
+    if (!strcmp(caller, "close") || !strcmp(caller, "fsync") || !strcmp(caller, "o_sync"))
+        efs_ruleb_caller = caller;
+    rc = append_flush_room_run(caller, ino, previous, &waiter);
+    efs_ruleb_caller = ruleb_prev;''')])
 print('rule B sketch applied to', tree)
