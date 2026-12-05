@@ -15,6 +15,10 @@ from devel: the devel close of that frame's cohort synced, or the frame's own sy
 runs at: a non-cohort frame (which then makes its own devel syncs at depth 0), an error (B1), a read boundary or
 full cohort (EFS_RAFT_RECV_MAX frames or EFS_RAFT_AE_BYTES) of the frame's group, and the end of the pass.
 
+Variant B (printed second): a noop frame (recv_batch_noop: follower, current term, from the leader, every entry
+already in the log with its term) may also open its group's cohort. It writes nothing, so its cohort adds no sync;
+only its reply and apply move to the joint release.
+
 Self-check: devel's own count (own syncs plus devel closes) must equal the measured fsyncs of the pass."""
 import collections, re, statistics, sys
 
@@ -36,7 +40,7 @@ def parse(line):
     return kv, recs
 
 
-def replay(recs):
+def replay(recs, noop_opens=False):
     # Dirty bit of each devel-cohort frame: did the devel close of its cohort sync?
     dirty = {}
     pend = collections.defaultdict(list)
@@ -70,7 +74,7 @@ def replay(recs):
             release('error')
             syncs += fs
             continue
-        cohort = kind in (1, 3) or (kind == 2 and g in st['open']) or (indev and kind == 0)
+        cohort = kind in (1, 3) or (kind == 2 and (noop_opens or g in st['open'])) or (indev and kind == 0)
         if cohort:
             if g in st['open'] and (rb or st['open'][g] >= RECV_MAX or st['bytes'][g] + nbytes > AE_BYTES):
                 release('read boundary' if rb else 'full cohort')
@@ -105,21 +109,26 @@ def main():
         rows = [r for r in rows if lo <= r[0]['t'] <= hi]
     over = sum(1 for kv, _ in rows if kv.get('fo'))
     rows = [r for r in rows if not r[0].get('fo')]
-    bad = 0
+    bad = sum(1 for kv, recs in rows if replay(recs)[0] != kv['fsyncs'])
+    print('passes %d (buffer overflow, skipped: %d); self-check: devel count != measured fsyncs in %d passes'
+          % (len(rows), over, bad))
+    for variant, noop_opens in (('A: section 5 as written (a noop joins only an open cohort)', False),
+                                ('B: a noop frame may open its group\'s cohort', True)):
+        print('-- design variant %s' % variant)
+        report(rows, noop_opens)
+
+
+def report(rows, noop_opens):
     out = {'new': [], 'both': []}
     why_all = collections.Counter()
     for kv, recs in rows:
-        devel, syncs, releases, why = replay(recs)
-        if devel != kv['fsyncs']:
-            bad += 1
+        devel, syncs, releases, why = replay(recs, noop_opens)
         if not kv['new']:
             continue
         out['new'].append((kv['fsyncs'], syncs, releases))
         why_all.update(why)
         if kv['new'] == 3:
             out['both'].append((kv['fsyncs'], syncs, releases))
-    print('passes %d (buffer overflow, skipped: %d); self-check: devel count != measured fsyncs in %d passes'
-          % (len(rows), over, bad))
     for name, sel in (('passes with new entries', out['new']), ('passes with new entries for both groups',
                                                                  out['both'])):
         if not sel:

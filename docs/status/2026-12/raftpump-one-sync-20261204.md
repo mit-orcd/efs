@@ -6,6 +6,14 @@ Coordinator's serial-wait review (Dec 3), item `raftpump`. This is performance w
 the median latency of `open(O_CREAT)`, `rename()` and `unlink()` by 29 to 38%. It is far outside the run-to-run
 spread. Source go is the lead's; the design (section 5) covers review conditions C1 to C4.**
 
+**Step 0 of the second review (section 4c): the design as written in section 5 does not keep that gain.**
+Replayed on devel's own passes, it makes a median of 3 and 4 `fdatasync()` calls per both-new pass where devel
+makes 3 and 6. On the follower that completes the quorum that is about 30% of the prototype's saving: drop, for
+that design. The cause is one rule: a noop frame (empty heartbeat or duplicate AppendEntries) may only join an
+open cohort, so each one that arrives for a group with no open cohort forces a joint release and a sync. If a noop
+frame may also open its group's cohort (variant B, which writes nothing), the replay gives 1 and 2, near the
+prototype's 1. Variant B is not reviewed.
+
 - **The wait is real.** On a member that follows both groups, a pump pass with entries for both groups calls
   `fdatasync()` on the one raft log once per contiguous group run. The red count test measures 2 syncs for g0, g2
   and 4 for g0, g2, g0, g2, where 1 is the target.
@@ -313,6 +321,75 @@ counting rounds gave 40.42 and 41.78 files/s.
   sat on node 1; and a faster disk also means fewer frames per pass, which this does not model. The fix's
   before-and-after on intel1 replaces this estimate.
 
+## 4c. Step 0 (second review, Dec 4 night): the design's own syncs per pass
+
+**Purpose.** The +47% is the prototype's, which folds every write of a pass into one sync. The section 5 design
+gives each non-cohort frame its own sync after a joint release. Step 0 counts the design's `fdatasync()` calls
+before any source change.
+
+**Method** (no `src/` change; tested head `0eb3afa39`, nuc, same setup as section 4b).
+- `scripts/evidence/raftpump/dc.patch` (`obs.patch` plus records) logs, for every frame a pump pass hands to
+  `efs_raft_recv_batch`: the group, the message type, whether devel put it in a cohort, whether it is eligible under
+  the design rule (`recv_can_batch`, the overlap suffix, or `recv_batch_noop` as if its cohort were open), its bytes
+  and its own `fdatasync()` calls. It also logs each devel cohort close with its `fdatasync()` calls.
+- `scripts/evidence/raftpump/design_count.py` replays each pass. Under the design, one cohort per group is open
+  for the pass. The joint barrier runs at a non-cohort frame (which then makes its own devel syncs at depth 0), at
+  an error (B1), at a read boundary or a full cohort (`EFS_RAFT_RECV_MAX` frames or `EFS_RAFT_AE_BYTES`) of the
+  frame's group, and at the end of the pass. It syncs only if a cohort frame wrote, taken from devel's own syncs.
+- Self-check: the replay of devel's own order gives devel's measured `fdatasync()` count in every pass of every
+  round (0 mismatches).
+- Only passes with new entries and inside the load window count. 60 s rounds; `uptime` before and after.
+
+**Variant A** is section 5 as written: a noop frame joins only its group's open cohort, as `recv_batch_noop` does
+on devel. **Variant B**: a noop frame may also open its group's cohort. `recv_batch_noop` already proves every entry
+of such a frame is in the log with its term, at the current term from the leader, so the frame writes nothing; only
+its reply and apply move to the joint release.
+
+**Both leaders on node 1** (`dc-one1`, load 1.79 before, 4.43 after; 42.50 files/s). `fdatasync()` per pass with
+new entries for both groups:
+
+| member | passes | devel median (mean) | A median (mean) | B median (mean) |
+|---|---|---|---|---|
+| n2 (the faster follower, 9.2 ms median pass) | 4,989 | 3 (2.97) | 3 (2.38) | 1 (1.00) |
+| n3 (18.6 ms median pass) | 3,149 | 6 (5.56) | 4 (4.11) | 2 (1.64) |
+
+- Causes of A's syncs: on n2, 50% end of pass, 47% a noop AppendEntries with entries for a group with no open
+  cohort, 3% an empty heartbeat in the same position; on n3, 82% empty heartbeats, 16% end of pass, 2% full cohorts.
+- No frame outside a devel cohort made its own `fdatasync()` in this round: all of A's extra syncs are joint
+  releases forced by noop frames, which write nothing.
+- B: n2 99.6% end of pass; n3 50% full cohorts (noops now fill cohorts) and 48% end of pass.
+
+**Split leaders** (`dc-split1`, `LEADERS=split`: group 0 led by node 1, group 2 by node 2; load 4.15 before, 5.59
+after; 37.63 files/s). Only n3 follows both groups.
+- n3, both-new passes (3,881): devel median 2 (mean 2.58), A 2 (1.83), B 1 (1.35).
+- n1 and n2 each follow one group: devel, A and B all make a mean of 0.94 to 0.96 per pass. A group's quorum can
+  complete at the member that follows only that group, so with split leaders the joint barrier is off the quorum
+  path for most commits.
+
+**A repeat under foreign load** (`dc-one2`, load 18.6 before; the client-flush session's cluster was running):
+n2 devel 5 (5.35), A 3 (3.42), B 2 (1.62); n3 devel 3 (3.03), A 2 (2.15), B 1 (1.03). Same shape; not a clean round.
+
+**Leaders in the six pairs of section 4b.** Node 1 led both groups in every round (`load.py` `place_leaders(c, 1,
+groups=(0, 2))`, `leaders {0: 1, 2: 1}` in each `load.txt`). So both followers followed both groups.
+
+**Split-leader pairs (plain against the gated prototype): not yet clean.** `split-plain1` gave 36.03 files/s (load
+5.59 before). `split-proto1` (32.27) ran beside the client-flush session's `make -j8`, and rounds 2 and 3 of both
+(5.5 to 6.4 files/s, load 12 to 19) ran beside its cluster. Three new pairs are queued on nuc to start when no
+client-flush process is left (`artifacts/stage0b`).
+
+**Estimate, not measured, for 0.9 ms syncs (intel1 class).** Section 4b's estimate is the prototype's: roughly
++10 to +20%. The design keeps only the share of the prototype's saving that it actually removes on the follower
+that completes the quorum: (2.97 - 2.38) / (2.97 - 1) = 30% for A, about 100% for B. So about +3 to +6% for A and
++10 to +20% for B, if the gain scales with the removed syncs. On nuc the same scaling gives A about +14%.
+
+**Limits.**
+- The replay keeps devel's passes. With fewer syncs, passes get shorter and carry fewer frames (the prototype's
+  n2 went from about 3,000 to 20,609 passes a minute), so the mix of noop frames per pass would change.
+- The dirty bit of a joint release is taken from devel's own closes; a write that devel's close found already
+  covered by another thread's `fdatasync()` counts as clean.
+- B's safety is argued here, not reviewed: its reply covers only entries already in the log, and a noop cohort
+  that writes nothing adds no sync.
+
 ## 5. Design note, revised after the Dec 4 review (C1 to C4), for the go
 
 **New order in one pass** (`drain_inbox`, `efs_raft_recv_batch`, `recv_batch_finish`):
@@ -410,10 +487,12 @@ the last one.
   the same gate as data ACKs.
 - 4341 and 4406: `EFS_RAFT_GROUP_DRAIN`, the Oct 9 "bounded noncommitting-prefix group scheduling". It regrouped a
   pass's frames by group, so fewer runs. Each group still ended in its own barrier.
-- `docs/status/2026-10/w93-persistence-efficiency-20261009.md` 115: on NUC, four 240 s trials gave 75.50 files/s
-  against a baseline of 73.69, about 2%.
+- `docs/status/2026-10/w93-persistence-efficiency-20261009.md` 102-103 and 115: four four-minute cases on NUC, one
+  per mode, each reported as three 80 s rates. Group scheduling's mean was 75.50 files/s against the baseline's
+  73.69, about 2%.
 - The baseline's own three 80 s rates ranged from 48.82 to 121.94 files/s, so 2% was well inside the spread.
-  D42 (`docs/status/decisions.md` 257-258) kept the no-op and overlap batching and did not adopt group scheduling.
+  D42 (`docs/status/decisions.md` 257-258) lists only `EFS_RAFT_BATCH_NOOP` and `EFS_RAFT_BATCH_OVERLAP` (both
+  always on). The non-adoption of group scheduling is in `docs/backlog/work-items.md` 4406.
 - `docs/status/2026-10/w97-solution-investigation-20261009.md` 315: any per-group scheduling must prove term,
   configuration, read and ACK order with the real async host before a live trial.
 
