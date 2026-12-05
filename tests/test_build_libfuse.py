@@ -22,7 +22,10 @@ or this checkout's deps/.
 5. Tarball route with FORCE over the marked prefix: replaced (new version and
    marker, nothing left in deps/ or beside the prefix); a failed version check,
    a failed meson install and a failed final rename each leave the old prefix
-   as it was; an empty directory is used, and kept empty when the rename fails.
+   as it was; a marked prefix that also holds other entries is refused; an
+   empty directory is used, kept empty when the rename fails, and a prefix that
+   did not exist is not created by a failed rename. Each install reports
+   whether the library links liburing (the io_uring transport).
 6. Makefile: deps/libfuse/lib/pkgconfig/fuse3.pc makes it the fuse prefix; an
    explicit EFS_FUSE_PREFIX wins, an empty one means the system fuse3.
 
@@ -52,7 +55,8 @@ install)
 *) exit 2 ;;
 esac
 '''
-STUB_READELF = '#!/bin/sh\necho " 0x000000000000000e (SONAME)             Library soname: [libfuse3.so.4]"\n'
+STUB_READELF = ('#!/bin/sh\n[ -z "$STUB_URING" ] || echo " 0x0000000000000001 (NEEDED)             Shared library: [liburing.so.2]"\n'
+                'echo " 0x000000000000000e (SONAME)             Library soname: [libfuse3.so.4]"\n')
 # Fails only the final rename of the staged install into place.
 STUB_MV = '#!/bin/sh\ncase $1 in *.libfuse-stage-*/old) ;; *.libfuse-stage-*) exit 1 ;; esac\nexec /bin/mv "$@"\n'
 
@@ -131,6 +135,10 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
         assert rc == 0 and 'installed fuse3 %s in %s' % (version, at) in out, (env, rc, out)
         assert 'library %s/lib/libfuse3.so.%s soname libfuse3.so.4 sha256' % (at, version) in out, out
         assert 'make needs EFS_FUSE_PREFIX=%s to build against it' % at in out, out
+        uring = ('not built (libfuse 3.17.4 has none; it comes with 3.18)' if version == '3.17.4' else
+                 'built (the library links liburing)' if env.get('STUB_URING') else
+                 'not built (no liburing in the library; install the liburing development files')
+        assert 'io_uring transport: %s' % uring in out, out
         assert 'Version: %s\n' % version in (at / 'lib/pkgconfig/fuse3.pc').read_text()
         return out
 
@@ -185,6 +193,8 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     git(remote, 'commit', '-q', '-am', 'fuse-3.20.0')
     git(remote, 'tag', '-a', '-m', 'fuse-3.20.0', 'fuse-3.20.0')
     c3200 = git(remote, 'rev-parse', 'HEAD')
+    refused('cannot move the new install into %s' % prefix, path='%s:%s' % (mvstub, stub))
+    assert not prefix.exists()
     out = installed(prefix, '3.20.0')
     assert 'source: fuse-3.20.0 at commit %s' % c3200 in out and 'fuse-3.20.0 is not in the checked table' in out, out
     assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.20.0 commit %s\n' % c3200
@@ -200,6 +210,12 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.17.4 tarball sha256 %s\n' % fake_sha
     assert not (prefix / 'lib/libfuse3.so.3.20.0').exists()
     kept = tree_of(prefix)
+    (prefix / 'bin').mkdir()
+    (prefix / 'bin/later-tool').write_text('keep')
+    refused('holds more than make libfuse installed (bin); LIBFUSE_FORCE will not replace it', LIBFUSE_TARBALL=str(fake),
+            LIBFUSE_FORCE='1')
+    shutil.rmtree(prefix / 'bin')
+    assert tree_of(prefix) == kept
     refused('installed version 3.99.0, want 3.17.4; %s is unchanged' % prefix, LIBFUSE_TARBALL=str(fake),
             LIBFUSE_FORCE='1', STUB_PC_VERSION='3.99.0')
     refused('meson install failed; %s is unchanged' % prefix, LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1',
@@ -213,6 +229,8 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
             path='%s:%s' % (mvstub, stub))
     assert empty.is_dir() and not any(empty.iterdir())
     installed(empty, '3.17.4', LIBFUSE_TARBALL=str(fake))
+    git(remote, 'branch', '-D', 'fuse-3.20.0')
+    installed(empty, '3.20.0', LIBFUSE_FORCE='1', STUB_URING='1')
 
 # 6. Makefile auto-use, in a copy with a fake deps/libfuse.
 with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:

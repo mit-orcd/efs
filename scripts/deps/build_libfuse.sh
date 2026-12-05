@@ -126,6 +126,8 @@ elif [ -d "$prefix" ] && [ -n "$(ls -A "$prefix")" ]; then
     have=$(pc_version "$prefix")
     if [ "${LIBFUSE_FORCE:-}" = 1 ]; then
         [ -f "$prefix/$MARKER" ] || die "LIBFUSE_PREFIX $prefix was not installed by make libfuse (no $MARKER); LIBFUSE_FORCE replaces only such a prefix, remove it yourself"
+        extra=$(ls -A "$prefix" | grep -vx -e include -e lib -e "$MARKER" || true)
+        [ -z "$extra" ] || die "LIBFUSE_PREFIX $prefix holds more than make libfuse installed ($(echo $extra)); LIBFUSE_FORCE will not replace it, remove it yourself"
         replace=1
     else
         if [ -f "$prefix/$MARKER" ]; then hint="LIBFUSE_FORCE=1 replaces it"; else hint="make libfuse did not install it, so LIBFUSE_FORCE=1 will not replace it"; fi
@@ -206,25 +208,38 @@ installed=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config 
 libdir=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --variable=libdir fuse3)
 libs=$(find "$stage$libdir" -maxdepth 1 -type f -name 'libfuse3.so.*')
 [ -n "$libs" ] && [ "$(printf '%s\n' "$libs" | wc -l)" -eq 1 ] || die "want one libfuse3.so.* file in $libdir, found: ${libs:-none}"
-soname=$(readelf -d "$libs" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
+dynamic=$(readelf -d "$libs")
+soname=$(printf '%s\n' "$dynamic" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
+# The io_uring transport (libfuse 3.18 on) is built only with liburing: read it
+# from the library's own NEEDED entries, not from what Meson was asked for.
+if printf '%s\n' "$dynamic" | grep -q '(NEEDED).*\[liburing\.so'; then
+    uring="built (the library links liburing)"
+elif ver_lt "$version" 3.18.0; then
+    uring="not built (libfuse $version has none; it comes with 3.18)"
+else
+    uring="not built (no liburing in the library; install the liburing development files, then make libfuse LIBFUSE_FORCE=1)"
+fi
 [ -n "$soname" ] || die "no soname in $libs"
 lib=$libdir/$(basename "$libs")
 sum=$(sha256 "$libs")
 echo "$origin" > "$staged/$MARKER"
 
+was_empty=0
 if [ $replace = 1 ]; then
     say "LIBFUSE_FORCE=1: replacing $prefix (held libfuse $(pc_version "$prefix"))"
     mv "$prefix" "$stage/old"
 elif [ -d "$prefix" ]; then
     rmdir "$prefix"   # the empty directory checked above
+    was_empty=1
 fi
 if ! mv "$staged" "$prefix"; then
     # Put back what was there before the exit trap removes the stage.
-    if [ $replace = 1 ]; then mv "$stage/old" "$prefix"; elif [ ! -e "$prefix" ]; then mkdir "$prefix"; fi
+    if [ $replace = 1 ]; then mv "$stage/old" "$prefix"; elif [ $was_empty = 1 ]; then mkdir "$prefix"; fi
     die "cannot move the new install into $prefix; $prefix is unchanged"
 fi
 say "installed fuse3 $installed in $prefix"
 say "library $lib soname $soname sha256 $sum"
+say "io_uring transport: $uring"
 if [ "$prefix" != "$(canon "$default_prefix")" ]; then
     say "make needs EFS_FUSE_PREFIX=$prefix to build against it"
 fi

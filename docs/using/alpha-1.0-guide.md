@@ -66,7 +66,8 @@ format needs a fresh format; there is no migration.
 libfuse 3.17.4 or newer is required from the K236 landing on (decision D81);
 `make libfuse` installs the newest release. Rocky Linux 10 ships 3.16.2 and
 RHEL 9 ships 3.10.2. On such a host, two commands build EFS against a private
-libfuse, without root:
+libfuse, without root (run on Rocky Linux 10; RHEL 9 with its Python 3.9 not
+yet):
 
 ```bash
 make libfuse    # latest libfuse 3 release from github.com/libfuse/libfuse into deps/libfuse
@@ -87,7 +88,13 @@ where that binary runs; `ldd ./efs-fuse` shows which library it loads: the
 private 3.17.4 and 3.18.3 builds are `libfuse3.so.4`, the system 3.16.2 is
 `libfuse3.so.3`. The private build has no `fusermount3`: the system one still
 performs the mount and keeps its own version, so fixes to the setuid helper in
-newer libfuse releases do not reach a host this way.
+newer libfuse releases do not reach a host this way. Once deps/libfuse exists,
+`make` uses it by itself, also on a host whose system libfuse is newer or has
+the io_uring transport; to go back, remove deps/libfuse or pass
+`EFS_FUSE_PREFIX=` (empty: the system library). The private build has the
+io_uring transport of libfuse 3.18 only if the liburing development files are
+on the host when `make libfuse` runs (on nuc they were not, so it was built
+without); its last lines say which.
 
 ## Configuration
 
