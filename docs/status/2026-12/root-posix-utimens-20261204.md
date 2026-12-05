@@ -22,17 +22,33 @@ Root (UID 0) passes, as in chmod and chown. Cost: one permission read per time c
 ## Evidence
 
 - Unit: `tests/test_k167_setattr_estale.py` (in `make test`) compiles the real `efs_fuse_setattr_ino` with the check: 14 new assertions, 11 mutants killed (6 new). Against devel `c79a587b9`'s source it fails (Mac, clang).
-- Full privileged suite on windows (WSL2, kernel 6.18.58.1, 8 CPUs, gcc 14.4.1, Python 3.12; three loopback members, TCP, two clients and a remount), runner `scripts/evidence/amd-root-posix/run.sh` with only its evidence-path guard pointed at the windows directory (diff kept as `run-win.diff`):
+- Full privileged suite on windows (WSL2, kernel 6.18.58.1, 8 CPUs, gcc 14.4.1, Python 3.12; three loopback members, TCP, two clients and a remount), runner `scripts/evidence/amd-root-posix/run.sh` with only its evidence-path guard pointed at a windows directory:
 
-| Tree | PASS | FAIL | SKIP | Evidence (`windows:/home/mike/efs-artifacts/`) | SHA256SUMS sha256 |
-| --- | ---: | ---: | ---: | --- | --- |
-| fix `eac22f599` | 42 | 0 | 4 | `root-posix-win-eac22f599-20261204` | `e9737d91438cc52778ee4b18c7e6ad62f4185fe9fb4bda640be884ba55a117ff` |
-| fix + export root `1422cd0a7` | 42 | 0 | 4 | `root-posix-win-1422cd0a7-20261204` | `32ca3f3356bdd6eaff638a31603881888b6a06b1bc5f07f33081572feeb09913` |
-| unfixed `1a4dbcca2` (devel source) | 41 | 1 | 4 | `root-posix-win-1a4dbcca2-20261204` | `0a688037e4ef4c61d89e908811d510f061e35c550eb63d225e9b9c87167e708c` |
+| Tree | PASS | FAIL | SKIP |
+| --- | ---: | ---: | ---: |
+| fix `eac22f599` | 42 | 0 | 4 |
+| fix + export root `1422cd0a7` | 42 | 0 | 4 |
+| unfixed `1a4dbcca2` (devel `c79a587b9` source) | 41 | 1 | 4 |
+
+Raw run output was not kept (summaries only).
 
 The four skips are the ACL cases: `acl_set_file` returns `EOPNOTSUPP` (95) on EFS, as on AMD. Every run ended with `cleanup_failed=0`.
 
 - Non-root mount (UID 1000, fixed binaries, export root UID 0 mode 0755): `utime(root, NULL)` 0; explicit times on the root `EPERM`; explicit times on an own file 0; create in the root 0.
+
+## How to reproduce
+
+On a Linux host with FUSE 3.16, libacl and passwordless root, from an export of the tree under test (for windows, send the archive and the commands on stdin: `ssh -T windows < script`; it takes no command argument). The runner needs root, a scratch path `/tmp/efs-root-posix-*` and an empty evidence directory; on a host without `/data1/efs/evidence` change only its evidence-path guard (line 14) to that directory.
+
+```bash
+rev=$(git rev-parse HEAD); scratch=/tmp/efs-root-posix-$(date +%s); evidence=$scratch-evidence; port=24190
+git archive --format=tar.gz "$rev" > /tmp/src.tar.gz    # copy to the host, then as root there:
+mkdir -m 755 "$scratch" "$evidence" "$scratch/src"; tar -xzf /tmp/src.tar.gz -C "$scratch/src"; cd "$scratch/src"
+sed "s#^\[\[ \$evidence == /data1/efs/evidence/.*#[[ \$evidence == $evidence ]]#" scripts/evidence/amd-root-posix/run.sh > "$scratch/run.sh"
+bash "$scratch/run.sh" "$rev" "$scratch" "$evidence" "$port"   # exit 0 = no FAIL; per case: $evidence/efs/results.json
+```
+
+Unit check, no root: `python3 tests/test_k167_setattr_estale.py`; with `EFS_FUSE_SOURCE=<devel's efs_fuse sources in one file>` it must fail.
 
 ## Changed behaviour to know
 
