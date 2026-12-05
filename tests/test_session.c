@@ -612,12 +612,34 @@ static void test_guarded_pending_and_fence(void)
     guarded_batch_fail=0;
     CHECK(efs_lease_guarded_edge(kv,ino,1,&q,combined,1)==EFS_OK && efs_lease_any(kv,ino,1)==1,"atomic combined edge adopts normal ownership");
     CHECK(efs_lease_guarded_probe(kv,ino,1,&q,combined,1,&combined_verdict)==1 && combined_verdict==EFS_OK,"lost combined reply has exact durable verdict");
+    struct efs_delegation made;
+    CHECK(efs_delegation_get(kv,ino,1,&made)==EFS_OK && made.phase==EFS_DELEG_EXCLUSIVE && made.grant==1 && made.revision==1 &&
+          made.mirror_pending && made.owner.session_epoch==1 && !memcmp(made.owner.client_uuid,uuid,16),
+          "D83: the create's open step gives the creator the rights, mirror pending");
+    CHECK(efs_delegation_publish(kv,ino,1,&q.id,1)==EFS_ERR_BUSY,"D83: nothing is published under the grant before the mirror");
     CHECK(efs_lease_guarded_edge(kv,ino,1,&q,combined,1)==EFS_OK,"identical combined retry survives cleared pending token");
+    CHECK(efs_delegation_get(kv,ino,1,&made)==EFS_OK && made.revision==1 && made.phase==EFS_DELEG_EXCLUSIVE,"D83: a replayed open step changes nothing");
     CHECK(efs_lease_guarded_edge(kv,ino,1,&q,combined,2)==EFS_ERR_PROTO,"changed combined pending token cannot replay success");
     q.id.seq=3;q.ack=2;
     CHECK(efs_lease_guarded_edge(kv,ino,1,&q,EFS_LEASE_EDGE_CLOSE,0)==EFS_OK && efs_lease_any(kv,ino,1)==0,"combined adoption leaves no pending hold after final CLOSE");
     kv->ops=combined_original;
     efs_kv_mem_free(kv);
+    {
+        /* D83: another mount holds a lease before the creator's open step: no rights, shared mode. */
+        struct efs_kv *two=efs_kv_mem_create();CHECK(two!=NULL,"D83 shared KV");if(!two)return;
+        uint8_t other[16];uuid_of(other,21);efs_ino_t shared=0;
+        guarded_session_init(two,uuid);
+        CHECK(efs_session_create(two,other,1)==EFS_OK && efs_session_register(two,other,1,1)==EFS_OK &&
+              efs_session_establish(two,1,other,1)==EFS_OK,"D83 second mount");
+        struct efs_opid_req c2=guarded_request(uuid,1,0);
+        CHECK(efs_meta_apply_create_file_log_pending(two,&g_at,EFS_ROOT_INO,S_IFREG|0600,"combined-shared",0,-1,&c2,uuid,1,&shared)==EFS_OK,"D83 shared fixture");
+        struct efs_opid_req o2=guarded_request(other,1,0);
+        CHECK(efs_lease_guarded_edge(two,shared,1,&o2,EFS_LEASE_EDGE_OPEN,0)==EFS_OK,"D83: another mount opens first");
+        struct efs_opid_req e2=guarded_request(uuid,2,1);
+        CHECK(efs_lease_guarded_edge(two,shared,1,&e2,combined,1)==EFS_OK,"D83: the creator's open step still succeeds");
+        CHECK(efs_delegation_get(two,shared,1,&made)==EFS_OK && !made.revision && made.phase==EFS_DELEG_SHARED,"D83: no rights when another mount holds the file");
+        efs_kv_mem_free(two);
+    }
     kv=efs_kv_mem_create();CHECK(kv!=NULL,"negative combined adoption KV");if(!kv)return;
     guarded_session_init(kv,uuid);ino=0;create=guarded_request(uuid,1,0);
     CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0600,"negative-combined",0,-1,&create,uuid,1,&ino)==EFS_OK,"negative adoption pending fixture");

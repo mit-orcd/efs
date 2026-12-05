@@ -1499,13 +1499,22 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
                 return rc;
         }
     }
-    if (verdict == EFS_OK && flags == (EFS_LEASE_EDGE_OPEN | EFS_LEASE_EDGE_CLEAR_PENDING)) { /* SPIKE (D83) */
-        struct efs_opid other;
-        rc = efs_lease_sole(kv, ino, gen, lkey, &other);
-        if (rc == EFS_OK && !other.session_epoch)
+    /* D83: the creating mount's first open starts with the file's cache rights when no other mount has a lease on the
+     * file (pending ones count), nothing was published for it that is still undecided, and the file never had a rights
+     * row. Otherwise nothing is written and the creator opens in shared mode, as before. */
+    if (verdict == EFS_OK && flags == (EFS_LEASE_EDGE_OPEN | EFS_LEASE_EDGE_CLEAR_PENDING)) {
+        struct membership_scan scan = {lkey, lklen};
+        int other = efs_kv_scan_prefix(kv, lkey, lklen - EFS_OPID_UUID_LEN - 4, membership_other, &scan);
+        if (other < 0)
+            return other;
+        int pinned = other ? EFS_OK : efs_meta_pub_pinned(kv, ino, gen);
+        if (pinned != EFS_OK && pinned != EFS_ERR_BUSY)
+            return pinned;
+        if (!other && pinned == EFS_OK) {
             rc = efs_delegation_created(kv, ino, gen, &q->id, &offer, items, &count);
-        if (rc != EFS_OK)
-            return rc;
+            if (rc != EFS_OK)
+                return rc; /* BUSY: retried, never recorded as a verdict */
+        }
     }
     struct edge_reply *reply=&window.replies[window.count++];
     reply->seq=q->id.seq;reply->ino=ino;reply->gen=gen;reply->rc=verdict;

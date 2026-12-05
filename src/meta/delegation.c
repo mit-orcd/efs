@@ -366,8 +366,9 @@ int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const s
     return append_event(kv, ino, gen, &state, storage, items, n);
 }
 
-/* SPIKE (D83): the creating mount's first open of a file nobody else holds starts EXCLUSIVE. No event row: the owner
- * has nothing to answer. The rights changed from none, so the mirror is pending as after a GRANT_ACK. */
+/* D83: the creating mount's first open of a file nobody else holds starts EXCLUSIVE, in the batch of that open's lease
+ * edge. Only for a file that never had a row. No event row: the owner has nothing to drain or answer. The rights
+ * changed from shared, so the mirror is pending as after a GRANT_ACK. */
 int efs_delegation_created(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
                            struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
 {
