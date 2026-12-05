@@ -193,7 +193,9 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     refused('the clone of fuse-3.20.0 is at %s, but the tag names %s' % (c399, c3200), LIBFUSE_PREFIX=str(d / 'p3'))
 
     # 5. Tarball route, FORCE over the marked prefix, and the failures that keep it.
-    out = installed(prefix, '3.17.4', LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1')
+    # make exports PKG_CONFIG_PATH with the old prefix (deps/libfuse in use): the staged check must not read it.
+    out = installed(prefix, '3.17.4', LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1',
+                    PKG_CONFIG_PATH=str(prefix / 'lib/pkgconfig'))
     assert 'LIBFUSE_FORCE=1: replacing %s (held libfuse 3.20.0)' % prefix in out, out
     assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.17.4 tarball sha256 %s\n' % fake_sha
     assert not (prefix / 'lib/libfuse3.so.3.20.0').exists()

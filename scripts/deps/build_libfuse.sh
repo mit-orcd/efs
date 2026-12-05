@@ -200,9 +200,10 @@ stage=$(dirname "$prefix")/.libfuse-stage-$$
 meson install -C "$build/build" --destdir "$stage" >/dev/null || die "meson install failed; $prefix is unchanged"
 staged=$stage$prefix
 
-installed=$(PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --modversion fuse3) || die "pkg-config finds no fuse3 in the staged install"
+# Only the staged fuse3.pc: make exports PKG_CONFIG_PATH with the prefix in use.
+installed=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --modversion fuse3) || die "pkg-config finds no fuse3 in the staged install"
 [ "$installed" = "$version" ] || die "installed version $installed, want $version; $prefix is unchanged"
-libdir=$(PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --variable=libdir fuse3)
+libdir=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=$staged/lib/pkgconfig pkg-config --variable=libdir fuse3)
 libs=$(find "$stage$libdir" -maxdepth 1 -type f -name 'libfuse3.so.*')
 [ -n "$libs" ] && [ "$(printf '%s\n' "$libs" | wc -l)" -eq 1 ] || die "want one libfuse3.so.* file in $libdir, found: ${libs:-none}"
 soname=$(readelf -d "$libs" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
