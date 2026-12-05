@@ -420,6 +420,44 @@ os.close(fd)
         assert proc.returncode == 0, proc.returncode
     expect(snapshot(p), uid=B, gid=B, mode=0, size=4)
     assert p.read_bytes() == b'held'
+    if args.peer:
+        # An independent descriptor/peer probe must not suppress the cold
+        # metadata case, which depends on the separate peer metadata receipt.
+        peer_old_fd_seek(d, args)
+
+
+def peer_old_fd_seek(d, args):
+    primary = d / 'seek'
+    peer = args.peer / d.parent.name / d.name / primary.name
+    primary.write_bytes(b'a' * 4096)
+    problems = []
+    with primary.open('rb', buffering=0) as stream:
+        fd = stream.fileno()
+        assert os.lseek(fd, 0, os.SEEK_HOLE) == 4096
+        os.truncate(peer, 128)
+        for how in (os.SEEK_HOLE, os.SEEK_DATA):
+            try:
+                result = os.lseek(fd, 128, how)
+            except OSError as exc:
+                if exc.errno != errno.ENXIO:
+                    problems.append(f'peer shrink seek {how}: errno={exc.errno}')
+            else:
+                problems.append(f'peer shrink seek {how}: returned {result}')
+        with peer.open('r+b', buffering=0) as writer:
+            assert os.pwrite(writer.fileno(), b'Z', 8191) == 1
+            os.fsync(writer.fileno())
+        for how, expected in ((os.SEEK_DATA, 8191), (os.SEEK_HOLE, 8192)):
+            try:
+                result = os.lseek(fd, 8191, how)
+            except OSError as exc:
+                problems.append(f'peer growth seek {how}: errno={exc.errno}')
+            else:
+                if result != expected:
+                    problems.append(f'peer growth seek {how}: {result} != {expected}')
+        data = os.pread(fd, 1, 8191)
+        if data != b'Z':
+            problems.append(f'peer growth pread: {data!r} != b\'Z\'')
+    assert not problems, problems
 
 
 @case
@@ -452,35 +490,6 @@ def verify_persistence(d):
 @case
 def independent_client_metadata(d, args):
     verify_persistence(args.peer / d.parent.name / 'persistence_prepare')
-    primary = d / 'seek'
-    peer = args.peer / d.parent.name / d.name / primary.name
-    primary.write_bytes(b'a' * 4096)
-    problems = []
-    with primary.open('rb', buffering=0) as stream:
-        fd = stream.fileno()
-        assert os.lseek(fd, 0, os.SEEK_HOLE) == 4096
-        os.truncate(peer, 128)
-        for how in (os.SEEK_HOLE, os.SEEK_DATA):
-            try:
-                result = os.lseek(fd, 128, how)
-            except OSError as exc:
-                if exc.errno != errno.ENXIO:
-                    problems.append(f'peer shrink seek {how}: errno={exc.errno}')
-            else:
-                problems.append(f'peer shrink seek {how}: returned {result}')
-        with peer.open('r+b', buffering=0) as writer:
-            assert os.pwrite(writer.fileno(), b'Z', 8191) == 1
-            os.fsync(writer.fileno())
-        for how, expected in ((os.SEEK_DATA, 8191), (os.SEEK_HOLE, 8192)):
-            try:
-                result = os.lseek(fd, 8191, how)
-            except OSError as exc:
-                problems.append(f'peer growth seek {how}: errno={exc.errno}')
-            else:
-                if result != expected:
-                    problems.append(f'peer growth seek {how}: {result} != {expected}')
-        assert os.pread(fd, 1, 8191) == b'Z'
-    assert not problems, problems
 
 
 @case
