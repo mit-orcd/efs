@@ -7,7 +7,7 @@ Each mutant is written into the source, the daemons and clients are rebuilt, the
 the file is restored; the last step rebuilds the unchanged tree. Prints RED with the failing assertion, or GREEN, per
 mutant; exit status 1 if one is not as expected (a setup failure or a timeout is never an expected red) or does not
 apply. Takes about 15 minutes."""
-import pathlib, subprocess, sys
+import pathlib, re, subprocess, sys
 
 root = pathlib.Path(__file__).resolve().parents[3]
 D = 'src/client/efs_fuse/delegation.c'
@@ -57,12 +57,14 @@ TICKET = [(P, '    if (state != EFS_PUT_TICKET_ADMITTED)\n        return EFS_ERR
               '        if (rc == EFS_OK) n++;\n        rc = EFS_OK;\n', 1)]
 BASE = [(P, '    if (!p->delta_len && expect != committed)\n        PUB_STALE(EFS_PUB_STALE_BASE_CAS);\n', '', 1)]
 EPOCH = [(P, 'PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);', ';', 1)]
+OVERLAP = [(P, '                PUB_STALE(EFS_PUB_STALE_OVERLAP);\n', '                ;\n', 1)]   # what refuses the late O_APPEND record
 LATE = [(P, '    if (rc)\n        PUB_STALE(EFS_PUB_STALE_LATE_IMAGE);\n', '', 1)]
 MUTANTS += [
     (SHARED, 'a retired upload ticket still publishes (the other checks stand)', TICKET, 'green'),
     (SHARED, 'and no newer-image and no base compare: A\'s bytes over B\'s pwrite()', TICKET + LATE + BASE, 'red'),
     (SHARED, 'and no content-epoch compare: A\'s record after B\'s ftruncate()',
      TICKET + LATE + BASE + EPOCH, 'red'),
+    (SHARED, 'and no span-overlap check: A\'s O_APPEND record over B\'s append', TICKET + LATE + BASE + EPOCH + OVERLAP, 'red'),
 ]
 # The guard of the per-file REPORT snapshot (src/client/write.c): without it a close() of another thread that waited
 # behind the failed call commits what the call left (the append-close case).
@@ -126,7 +128,7 @@ try:
             done = re.findall(r'^PASS (\w+) \(one of', out, re.M)   # a shared run: the modes that passed before the red
             why = [line.strip() for line in out.splitlines() if 'Error' in line and 'failed in this run' not in line][-1:]
             ok = bool(rc) == (expect == 'red') and 'setup:' not in ''.join(why) and rc != 'timeout'
-            print(label, f'RED (rc={rc}) {why[0][:200] if why else ""}{f" after PASS of {done}" if done else ""}' if rc else 'GREEN',
+            print(label, f'RED (rc={rc}) {why[0][:700] if why else ""}{f" after PASS of {done}" if done else ""}' if rc else 'GREEN',
                   'as expected' if ok else 'NOT EXPECTED', flush=True)
             bad += not ok
         finally:
