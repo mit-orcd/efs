@@ -4,7 +4,9 @@
 Usage: python3 scripts/evidence/raftlogrotate/fin_load.py TREE
 TREE is a tree patched with scripts/evidence/raftlogrotate/fin_count_patch.py and built with
 `make -j16 efs-fuse efs-mgmt tests/faults/efsd`. Environment: SECS (default 90) load duration,
-THREADS (default 8), STEP (default 0) seconds between leader transfers (0: none).
+THREADS (default 8), STEP (default 0) seconds between leader changes (0: none), PAUSE (default 0): with PAUSE > 0 a
+leader change is made by stopping the member that leads group 0 with SIGSTOP (its exact pid, a child of this
+script) for PAUSE seconds and then SIGCONT, instead of an efs-mgmt transfer (transfers answer BUSY under load).
 
 Three loopback members (node 1 leads both groups at the start), one mount on node 1. Each worker loops, in
 its own directories a/ and b/: open(O_CREAT|O_EXCL) and close a/f, link(a/f, b/l), rename(b/l, b/m),
@@ -14,7 +16,7 @@ group 2 to the next member every STEP seconds (efs-mgmt raft-step-down), so DECI
 Prints, from every member's log: the finisher's items by kind with their wait in the ring, the
 host_fin_one durations and drops; and from the workers: calls by kind, errors by errno, calls over 1 s.
 """
-import errno, os, re, statistics, sys, threading, time
+import errno, os, re, signal, statistics, sys, threading, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
@@ -24,6 +26,7 @@ import k33_daemons as k  # noqa: E402
 SECS = float(os.environ.get('SECS', '90'))
 THREADS = int(os.environ.get('THREADS', '8'))
 STEP = float(os.environ.get('STEP', '0'))
+PAUSE = float(os.environ.get('PAUSE', '0'))  # seconds every leader-group member is held stopped (SIGSTOP) per STEP
 KINDS = {0: 'full finish', 1: 'retire-only', 2: 'ABORT hand-off'}
 
 
@@ -86,6 +89,24 @@ def main():
             while time.time() < stop - STEP:
                 time.sleep(STEP)
                 r += 1
+                if PAUSE > 0:
+                    place = {}
+                    for i in (1, 2, 3):
+                        try:
+                            place = c.leader_placement(i)
+                            break
+                        except Exception:  # a member that just resumed may not answer yet
+                            continue
+                    lead = ids.get(place.get(0))
+                    if not lead:
+                        steps.append((0, 1))
+                        continue
+                    pid = c.procs[lead].pid
+                    os.kill(pid, signal.SIGSTOP)
+                    time.sleep(PAUSE)
+                    os.kill(pid, signal.SIGCONT)
+                    steps.append((0, 0))
+                    continue
                 place = c.leader_placement(1)
                 for g in (0, 2):
                     cur = place[g]
