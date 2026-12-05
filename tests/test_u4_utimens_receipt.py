@@ -29,13 +29,15 @@ code=r'''
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-/* The original receipt cases use the internal request with barrier_seq=0. */
+/* The original receipt cases use the internal request with barrier_seq=0; the barrier case (A4) expects the guard. */
+static int guard_asked, guard_expected;
 int efs_delegation_metadata(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             const struct efs_opid *id, uint64_t seq,
                             struct efs_meta_mtime_image *guard)
 {
     (void)kv; (void)ino; (void)gen; (void)id; (void)seq; (void)guard;
-    assert(0 && "receipt fixture unexpectedly requested a delegation guard");
+    assert(guard_expected && "receipt fixture unexpectedly requested a delegation guard");
+    guard_asked++;
     return EFS_ERR_STALE;
 }
 
@@ -137,8 +139,8 @@ static int transactions;
 static int host_regular_mtime(struct efs_raft_host*h,efs_ino_t ino,const struct efs_meta_utimens*u,const struct efs_opid_req*q,int*hint){(void)hint;transactions++;int rc=change(h->kv,ino,q->id.seq,q->ack,u->mtime);return rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;}
 '''
 propose=r'''
-static int last_apply_rc;
-static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,uint64_t*idx,uint64_t*term,int*hint){(void)hint;proposals++;*idx=1;*term=1;last_apply_rc=apply_utimens_cmd(h,cmd,n,1,g);return 0;}
+static int last_apply_rc,unsupported;
+static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,uint64_t*idx,uint64_t*term,int*hint){(void)hint;proposals++;*idx=1;*term=1;last_apply_rc=apply_utimens_cmd(h,cmd,n,1,g);if(last_apply_rc==EFS_ERR_UNSUPPORTED)unsupported++;return 0;}
 static int host_propose_wait(struct efs_raft_host*h,uint8_t g,const uint8_t*cmd,uint32_t n,int*hint){uint64_t idx,term;(void)host_propose(h,g,cmd,n,&idx,&term,hint);return last_apply_rc;}
 static int host_wait_verdict(struct efs_raft_host*h,uint8_t g,uint64_t idx,uint64_t term,int*hint){(void)h;(void)g;(void)idx;(void)term;(void)hint;return last_apply_rc;}
 static int host_wait_settled(struct efs_raft_host*h,uint8_t g,uint64_t idx,uint64_t term,int*hint){(void)h;(void)g;(void)idx;(void)term;(void)hint;return 0;}
@@ -166,6 +168,13 @@ static void host_cases(void){
  seed(h.kv,70,0);struct efs_opid_req cov=request(9,0),above=request(10,0);int tr=transactions,pr=proposals;cover_op=9;
  host_utimens(70,EFS_SETATTR_MTIME,9,0,0,0,0,&cov,&out);assert(host_rc==EFS_ERR_STALE&&transactions==tr&&proposals==pr);
  host_utimens(70,EFS_SETATTR_MTIME,10,0,0,0,0,&above,&out);assert(!host_rc&&transactions==tr+1);cover_op=0;
+ /* K236 (review A4): utimens with a barrier on an inode whose lanes live in the other group: the lane copy carries no barrier.
+  * apply_utimens_cmd answers UNSUPPORTED for a barrier beside lane bits, and an UNSUPPORTED apply halts the group on every member. */
+ seed(h.kv,77,0);struct efs_meta_row fifo;assert(!efs_meta_apply_get_inode(h.kv,77,&fifo));uint8_t home=efs_raft_shard_group(efs_kv_inode_shard(77));int far=-1;
+ for(int i=0;i<EFS_META_LANES&&far<0;i++)if(efs_raft_shard_group(efs_kv_lane_shard(77,(uint8_t)i))!=home)far=i;
+ assert(far>=0);fifo.mode=S_IFIFO|0644;fifo.active_lanes=1ull<<far;uint8_t fk[EFS_KV_KEY_MAX],fv[INO_VAL];uint32_t fkn=0;assert(!efs_kv_key_inode(efs_kv_inode_shard(77),77,fk,&fkn));pack_inode(fv,&fifo);assert(!efs_kv_put(h.kv,fk,fkn,fv,INO_VAL));
+ struct efs_opid_req barred=request(11,0);unsupported=0;pr=proposals;guard_expected=1;host_utimens(77,EFS_SETATTR_MTIME,11,0,0,0,7,&barred,&out);guard_expected=0;
+ assert(proposals==pr+2&&!unsupported&&guard_asked==1); /* the lane copy applied; the inode group's entry asked for the barrier */
  efs_kv_mem_free(h.kv);g_host=NULL;
 }
 '''

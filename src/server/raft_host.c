@@ -26369,11 +26369,12 @@ static void host_utimens(efs_ino_t ino, uint32_t mask, uint64_t mtime,
             }
             u.expect_gen = row.generation;
             u.lane_bits = cross;
+            u.barrier_seq = 0; /* K236: the barrier is the inode group's; the apply refuses one beside lane bits */
             rc = pack_utimens_cmd(cmd, &clen, ino, now_ns(), &u, q);
             if (rc == EFS_OK)
                 rc = host_propose_wait(h, fg, cmd, clen, &hint);
             u.barrier_seq = barrier_seq;
-    u.expect_gen = 0;
+            u.expect_gen = 0;
             u.lane_bits = 0;
         }
     }
