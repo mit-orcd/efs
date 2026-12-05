@@ -464,9 +464,14 @@ Each profile also retains 662 suite receipts: two 224-case all/basic lanes,
 72 peer, 27 persistence prepare plus 27 clean-remount verify, 29 identity,
 and 59 extended root including its cold verification. The three ordinary
 lanes use the non-root account, and privileged tests use their real
-credential-dropped actors. The orchestrator provisions an owned writable subdirectory for ordinary
+credential-dropped actors. The stock persistence remount uses the same
+mount path because its symlink fixture records an absolute target. The
+root suite uses its own distinct remount path and relative fixtures. The orchestrator provisions an owned writable subdirectory for ordinary
 non-root lanes. Those lanes use four separate FUSE mounts, and the extended
-suite retains dedicated checks at the actual export root. Both original
+suite retains dedicated checks at the actual export root. A new root-owned
+export at mode 0755 permits lookup by other users and requires owner or
+administrator provisioning for their writes. Give users an appropriately
+owned writable subdirectory or configure the root DAC intentionally. Both original
 four-worker background groups are recorded.
 Original 15-second basic/root, 75-second directory override, 60-second
 persistence and 1200-second outer suite limits apply. Supplemental pressure
