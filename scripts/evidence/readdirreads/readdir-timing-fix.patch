@@ -1,0 +1,54 @@
+--- a/src/server/raft_host.c	2026-12-04 20:30:57
++++ b/src/server/raft_host.c	2026-12-04 20:30:57
+@@ -32704,6 +32704,8 @@
+     uint8_t covered = 0;
+     int hint = -1;
+     int rc;
++    uint64_t rr_t0 = now_ns(), rr_r1 = 0, rr_r2 = 0, rr_r3 = 0, rr_t;
++    unsigned rr_n2 = 0;
+ 
+     memset(out, 0, sizeof(*out));
+     out->format = EFS_READDIR_FORMAT;
+@@ -32736,7 +32738,9 @@
+     }
+     /* One paired wait for the parent's group and a lane group the unfenced row hint names; the row is read again
+      * below, under the fences, and host_read_inode_lanes_reuse proves any group the hint missed (K121). */
++    rr_t = now_ns();
+     rc = host_read_inode_lanes_mask(h, parent, &hint, &covered);
++    rr_r1 = now_ns() - rr_t;
+     if (rc == EFS_OK)
+         rc = host_get_dir_row(h, parent, NULL, &row);
+     if (rc == EFS_OK && !S_ISDIR(row.mode))
+@@ -32764,7 +32768,10 @@
+         /* Keep this RPC's proof mask: a concurrent split can introduce a
+          * lane group after this read but before the guarded KV scan. */
+         covered |= (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
++        rr_t = now_ns();
+         rc = host_read_inode_lanes_reuse(h, parent, &hint, &covered);
++        rr_r2 = now_ns() - rr_t;
++        rr_n2 = covered;
+     }
+ scan_covered:
+     out->count = 0;
+@@ -32811,7 +32818,9 @@
+             /* A KV retry is not authority to read a previously unfenced
+              * group. Fence it, then rescan from the request's original
+              * cookie. Each restart adds a group to the finite proof mask. */
++            rr_t = now_ns();
+             rc = host_read_inode_lanes_reuse(h, parent, &hint, &covered);
++            rr_r3 += now_ns() - rr_t;
+             if (rc == EFS_OK && (need & ~covered))
+                 rc = EFS_ERR_BUSY; /* no proof progress: never loop or serve */
+             if (rc == EFS_OK && scan_left < 6)
+@@ -32840,6 +32849,11 @@
+         out->count = 0;
+         out->status = rc_to_inode_status(rc);
+     }
++    fprintf(stderr, "readdirreads rpc parent=%llu layout=%u covered=0x%x after_src=%u count=%u done=%u rc=%d "
++            "r1_us=%llu r2_us=%llu r3_us=%llu total_us=%llu\n", (unsigned long long)parent, (unsigned)row.layout,
++            rr_n2, after_src, out->count, out->next_done, rc, (unsigned long long)(rr_r1 / 1000),
++            (unsigned long long)(rr_r2 / 1000), (unsigned long long)(rr_r3 / 1000),
++            (unsigned long long)((now_ns() - rr_t0) / 1000));
+ }
+ 
+ /* LOOKUP_PATH: hop-by-hop ReadIndex + lookup, same as the in-sim walk.
