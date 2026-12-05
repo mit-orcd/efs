@@ -709,6 +709,8 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, size, &shared_cookie);
     int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
+    if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */
+        staged = 0, rc = -EIO;
     if (staged && fi && (fi->flags & O_APPEND))
         append_shared_begin();
     if (rc == 0)
@@ -987,6 +989,8 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     if (rc == 0 && use.shared)
         rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, &shared_cookie);
     int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
+    if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */
+        staged = 0, rc = -EIO;
     if (staged && fi && (fi->flags & O_APPEND))
         append_shared_begin();
     if (rc == 0)

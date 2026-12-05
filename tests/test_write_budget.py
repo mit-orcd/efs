@@ -17,6 +17,8 @@ for name, size in (('efs_fuse_write', 'size'), ('efs_fuse_write_buf', 'buf ? fus
  assert 'int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;' in body, name
  assert re.search(r'if \(staged\)\n\s+rc = shared_write_finish\(ino, fi, offset, '+re.escape(size)+r', rc, shared_cookie,\s+&failed_shared_report\);\n\s+efs_dcache_shared_write_end\(listed\);', body), name
  assert 'shared_write_publish' not in body, name
+ # the full call table refuses the call before a byte is staged (R1)
+ assert "efs_dcache_shared_write_begin(ino) : -1;\n    if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */\n        staged = 0, rc = -EIO;\n" in body, name
  # one shared write of a file at a time: taken before the refresh, given back after the discard
  lock='rc = efs_rc_to_errno(efs_delegation_write_begin(&use));'
  assert body.index(lock) < body.index('rc = shared_write_refresh(') < body.index('rc = shared_write_finish(') < body.index('efs_dcache_shared_write_end(listed);\n    efs_delegation_write_end(&use);'), name

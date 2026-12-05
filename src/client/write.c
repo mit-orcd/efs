@@ -1091,11 +1091,11 @@ static int pub_slot_holds(int i, efs_ino_t ino)
 /* K236 (D53, D74): the files with a shared-mode write() in progress, under dirty_mu. A background REPORT leaves such a
  * file to its caller: what the call staged is published by the call's own REPORT or discarded by it
  * (efs_dcache_take_back), never sent by a drain between the call's failed REPORT and the discard.
- * No call runs unlisted: with every cell taken a call waits for one, and the calls that hold them each end
- * within their own no-progress bound (D64). */
+ * No call runs unlisted: with every cell taken a call waits for one as every wait of the operation does (D64),
+ * and without one it stages nothing. */
 #define SHARED_CALLS 64
 static efs_ino_t g_shared_call[SHARED_CALLS];
-static pthread_cond_t g_shared_call_free = PTHREAD_COND_INITIALIZER;
+static struct efs_cv g_shared_call_free = EFS_CV_INIT;
 /* The listed call of this thread. A close(), fsync() or truncate of another thread that waited for the file behind the
  * call's failed REPORT runs before the discard: its REPORT leaves the call's records alone as well. */
 static __thread efs_ino_t t_shared_call;
@@ -1108,12 +1108,14 @@ static int shared_call_locked(efs_ino_t ino)
     return 0;
 }
 
-/* The cell to pass back at the call's end. */
+/* The cell to pass back at the call's end, or -1: none came free and the call must stage nothing. */
 int efs_dcache_shared_write_begin(efs_ino_t ino)
 {
-    int cell = -1;
+    struct efs_wait w;
+    int cell = -1, rc = EFS_OK;
+    efs_wait_begin(&w);
     pthread_mutex_lock(&g_client.dirty_mu);
-    for (;;) {
+    while (rc == EFS_OK) {
         for (int i = 0; i < SHARED_CALLS && cell < 0; i++)
             if (!g_shared_call[i]) {
                 g_shared_call[i] = ino;
@@ -1121,10 +1123,12 @@ int efs_dcache_shared_write_begin(efs_ino_t ino)
             }
         if (cell >= 0)
             break;
-        pthread_cond_wait(&g_shared_call_free, &g_client.dirty_mu);
+        rc = efs_wait_cond(&w, &g_shared_call_free, &g_client.dirty_mu, NULL, 0);
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
-    t_shared_call = ino;
+    efs_wait_end(&w, NULL);
+    if (cell >= 0)
+        t_shared_call = ino;
     return cell;
 }
 
@@ -1134,8 +1138,8 @@ void efs_dcache_shared_write_end(int cell)
         return;
     pthread_mutex_lock(&g_client.dirty_mu);
     g_shared_call[cell] = 0;
-    pthread_cond_signal(&g_shared_call_free);
     pthread_mutex_unlock(&g_client.dirty_mu);
+    efs_cv_broadcast(&g_shared_call_free);
     t_shared_call = 0;
 }
 
