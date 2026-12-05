@@ -84,7 +84,6 @@ def stale_append(c, case):
     told = r'report-stale: chunks=1 runs=1 committed=1 replayed=0 retained=0'
     before = len(re.findall(told, A.text()))
     x = f'{case}-x'
-    (A.path / x).touch()
     xfd = cached_open(A.path / x)
     skip = ' skip' if case in ('rewrite', 'cut') else ''
     stale.write_text(f'{os.fstat(xfd).st_ino}{skip}')
@@ -166,8 +165,9 @@ def unpark():
 
 
 def cached_open(path):
-    """An appending descriptor whose mount may keep writes back: it asks for that at its third use (K236)."""
-    fd = os.open(path, os.O_RDWR | os.O_APPEND)
+    """An appending descriptor whose mount may keep writes back: a file it creates here starts that way (D83), any
+    other asks for it at its third use (K236)."""
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
     for _ in range(3):
         assert os.pread(fd, 1, 0) == b''
     return fd
@@ -178,7 +178,6 @@ def park_appends(c, case):
     records) holds it before dispatch: stored by A, published by nobody, until unpark()."""
     A = mount(c, 'a')
     x = f'{case}-x'
-    (A.path / x).touch()
     xfd = cached_open(A.path / x)
     one_, two = content('a-w1', CHUNK), content('a-w2', SMALL)
     ino = os.fstat(xfd).st_ino
@@ -318,7 +317,6 @@ def held(c, case):
     try:
         A, B = mount(c, 'a'), mount(c, 'b')
         x = f'{case}-x'
-        (A.path / x).touch()
         xfd = cached_open(A.path / x)
         ino = os.fstat(xfd).st_ino
         hold.write_text(f'{ino}')

@@ -456,7 +456,16 @@ def open_pressure(cluster):
             writer = opened(files, owner.path/name, os.O_RDWR | os.O_CREAT | os.O_EXCL)
             path_fd = opened(files, peer.path/name, os.O_PATH)
             ino = os.fstat(writer).st_ino
-            warm(writer)
+            # D83: the create gave the owner the rights and the peer's lookup just took them back (a barrier);
+            # the owner asks again with its data operations until it holds them, so the peer's open() recalls.
+            held = rf'delegation observe ino={ino} rev=\d+ phase=2 owner=1'
+            had = len(re.findall(held, owner.text()))
+            for _ in range(64):
+                if len(re.findall(held, owner.text())) > had:
+                    break
+                os.pread(writer, 1, 0)
+            else:
+                raise AssertionError(f'owner did not regain the rights of {name}')
             assert os.pwrite(writer, b'P', 0) == 1
             targets.append((path_fd, ino))
         owner.p.send_signal(signal.SIGSTOP)
