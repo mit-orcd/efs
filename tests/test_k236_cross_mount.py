@@ -609,6 +609,44 @@ def lost_access_reply(cluster, work):
     print('PASS lost shared ACCESS reply across leader handoff', flush=True)
 
 
+def created_lost_reply(cluster, work):
+    """D83: the members gave a create's open step the file's cache rights and the reply never reached the mount.
+    open(O_CREAT) on that mount returns -1 or a descriptor; either way another mount's open(), pwrite(), fsync()
+    and stat() of the file complete, and the first mount never has the file open in between."""
+    marker = work / 'create-adopt-reply'
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/symlink-replay-client'
+        creator = mount(cluster, 1, 'creator', env=dict(cluster.env, EFS_FAULT_CREATE_ADOPT_REPLY_FILE=str(marker), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = normal
+    other = mount(cluster, 2, 'other')
+    marker.write_text('')
+    try:
+        os.close(os.open(creator.path/'lost', os.O_CREAT | os.O_EXCL | os.O_RDWR))
+        outcome = 'a descriptor'
+    except OSError as e:
+        outcome = errno.errorcode[e.errno]
+    assert 'test-create-adopt-reply-loss' in creator.text(), 'the reply was not dropped'
+    print(f'open(O_CREAT) with its reply dropped returned {outcome}', flush=True)
+    started = time.monotonic()
+    with ExitStack() as fds:
+        try:
+            b = opened(fds, other.path/'lost', os.O_RDWR)
+        except FileNotFoundError:
+            assert outcome != 'a descriptor', 'a create that returned a descriptor left no file'
+            b = opened(fds, other.path/'lost', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        assert os.pwrite(b, b'B' * PART, 0) == PART
+        os.fsync(b)
+        assert os.stat(other.path/'lost').st_size == PART
+        verify(b, b'B' * PART)
+        took = time.monotonic() - started
+        assert took < 5, f'the other mount waited {took:.1f} s on rights no descriptor holds'
+        a = opened(fds, creator.path/'lost', os.O_RDWR)
+        verify(a, b'B' * PART)
+    print('PASS a create whose open step reply was lost leaves no rights behind', flush=True)
+
+
 def lost_owner_replies(cluster, work):
     """Drop confirmed grant and surrender replies while leadership changes."""
     control = work / 'hold'
@@ -1387,6 +1425,7 @@ def main():
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
     mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
+    mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
     mode.add_argument('--unknown-outcome', action='store_true', help='a call whose commit a member held past the bound does not take effect after another mount\'s later call')
@@ -1441,6 +1480,8 @@ def main():
                 open_pressure(cluster)
             elif name in ('worker_pressure', 'directory_pressure'):
                 worker_pressure(cluster, separate_parents=name == 'directory_pressure')
+            elif name == 'created_lost_reply':
+                created_lost_reply(cluster, work)
             elif name == 'lost_owner_replies':
                 lost_owner_replies(cluster, work)
             elif name == 'lost_access_reply':

@@ -220,6 +220,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
             (void)efs_client_create_reset(&pending_create->request);
             efs_pending_create_free(pending_create);
             if(stage_rc!=EFS_OK) {
+                (void)efs_open_attach_delegation(ino, fi); /* D83: rights the open step gave go back with the release */
                 (void)efs_fuse_release_ino(ino,fi);
                 return fuse_stat_errno_create(stage_rc, "stage-open", parent.ino, name);
             }

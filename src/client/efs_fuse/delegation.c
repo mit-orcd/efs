@@ -762,6 +762,22 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     return rc;
 }
 
+/* D83: a create's open step may have given this mount the rights while no descriptor will hold them (the reply was
+ * lost, or the open failed after it). A worker reads the rights and gives them back. If it cannot reach the members,
+ * the file stays listed here, so the watcher still answers another mount's request and unmount gives the rights back. */
+void efs_delegation_abandon(efs_ino_t ino, uint64_t gen)
+{
+    struct efs_file_delegation *f = gen ? file_get(ino, gen) : NULL;
+    if (!f)
+        return; /* shortcut: without memory the rights stay until unmount of a mount that has no record of them (D78's error for others), upgrade if seen */
+    pthread_mutex_lock(&mu);
+    int ok = start_callbacks();
+    f->retain = 1;
+    pthread_mutex_unlock(&mu);
+    if (!ok || !schedule_callback(f))
+        file_put(f);
+}
+
 uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi)
 {
     struct efs_file_handle *h = efs_file_handle(fi);

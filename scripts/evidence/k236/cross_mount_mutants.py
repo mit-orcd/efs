@@ -12,7 +12,8 @@ import pathlib, re, subprocess, sys
 root = pathlib.Path(__file__).resolve().parents[3]
 D = 'src/client/efs_fuse/delegation.c'
 W = 'src/client/efs_fuse/write.c'
-BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/faults/fullwait-client']
+BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/faults/fullwait-client',
+         'tests/faults/symlink-replay-client']
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 # The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
 SHARED = '--recovery --unknown-outcome --idle-requests'
@@ -46,6 +47,8 @@ MUTANTS = [
      [('src/server/raft_host.c', '#define HOST_DELEGATION_PARK_MS 900', '#define HOST_DELEGATION_PARK_MS 0', 1)], 'red'),
     (SERIES, 'the second read of the cache state after a stat() is not compared',
      [(D, '        return observable_view(&v) && v.revision == b->shared_revision ?\n            EFS_OK : EFS_ERR_STALE;', '        return EFS_OK;', 1)], 'red'),
+    ('--created-lost-reply', 'rights a create\'s open step gave stay with a mount that has no descriptor for them (D83)',
+     [('src/client/efs_fuse/open.c', '            if (sent)\n                efs_delegation_abandon(ino, generation);\n', '', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
 # (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's

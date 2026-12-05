@@ -776,6 +776,7 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
     rc = first < 0 ? first : EFS_OK;
     if (first > 0) {
         uint64_t generation = create_generation;
+        int sent = 0; /* a create's open step went out */
         uint32_t count = 1;
         /* A completed retained CREATE supplies authoritative FileID. Other
          * opens fetch it; cached attrs must not invent a generation. The
@@ -815,6 +816,7 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
             if(rc==EFS_ERR_BUSY && !request->active)*admission_busy=1;
             if (rc == EFS_OK) {
                 if (pending_token) *handed_off = 1;
+                sent = !!pending_token;
                 owner->lease_generation = generation;
                 efs_open_set_leased(ino);
                 rc = efs_open_lease_resume_wait(request);
@@ -834,6 +836,9 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
         if (rc != EFS_OK) {
             (void)efs_close_note(ino, NULL);
             (void)efs_open_release_pending(ino);
+            /* D83: the step may be applied with its reply lost: the members may have given this mount the rights */
+            if (sent)
+                efs_delegation_abandon(ino, generation);
         }
     }
     pthread_mutex_unlock(edge);
