@@ -129,8 +129,16 @@ for _ in {1..30}; do
     sleep 1
 done
 grep -q 'Cluster nodes (3)' "$run/members.txt"
-timeout 30 ./efs-mgmt raft-mkfs "$seed" | tee "$run/mkfs.txt"
-grep -q 'raft-mkfs rc=0 ' "$run/mkfs.txt"
+# Membership can be visible before the Raft leader can admit mkfs.
+for attempt in {1..40}; do
+    timeout 8 ./efs-mgmt raft-mkfs "$seed" > "$run/mkfs-$attempt.txt" 2>&1 || :
+    if grep -q 'raft-mkfs rc=0 ' "$run/mkfs-$attempt.txt"; then
+        break
+    fi
+    grep -q 'raft-mkfs rc=-15 ' "$run/mkfs-$attempt.txt"
+    sleep 0.5
+done
+grep -q 'raft-mkfs rc=0 ' "$run/mkfs-$attempt.txt"
 for i in 1 2 3; do
     timeout 10 ./efs-mgmt raft-status "127.0.0.1:$((port+i))" > "$run/raft-$i.txt"
 done
