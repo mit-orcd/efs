@@ -1,0 +1,86 @@
+--- a/src/server/raft_host.c	2026-12-04 19:57:49
++++ b/src/server/raft_host.c	2026-12-04 19:57:49
+@@ -8673,6 +8673,17 @@
+     }
+ }
+ 
++/* raftpump evidence (uncommitted counting patch): log barrier times per pump pass. */
++static __thread int rp_on;
++static __thread unsigned rp_barriers;
++static __thread uint64_t rp_b1, rp_brest;
++static uint64_t rp_now(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
++}
++
+ static int host_receive_persist(void *net, int (*persist)(void *), void *ctx)
+ {
+     struct efs_raft_host *h = net;
+@@ -8709,7 +8720,12 @@
+         }
+     }
+ #endif
++    uint64_t rp_t0 = rp_on ? rp_now() : 0;
+     int rc = persist(ctx);
++    if (rp_on) {
++        uint64_t dt = rp_now() - rp_t0;
++        if (!rp_barriers++) rp_b1 += dt; else rp_brest += dt;
++    }
+     pthread_mutex_lock(&h->mu);
+     return rc;
+ }
+@@ -8743,6 +8759,9 @@
+ 
+     n=host_inbox_take(h,local);
+     host_note_queued_reads(h,local,n);
++    uint64_t rp_t0 = rp_now();
++    unsigned rp_groups = 0, rp_runs = 0;
++    rp_on = 1; rp_barriers = 0; rp_b1 = rp_brest = 0;
+ 
+     if (n) BO_HIST(BH_INBOX, n);
+     else BO_COUNT(BO_INBOX_EMPTY);
+@@ -8769,6 +8788,8 @@
+                                            &msg, cmd, cmd_cap);
+             free(local[i].buf);
+             if (rc == EFS_OK) r = group_raft(h, msg.group);
++            if (rc == EFS_OK && msg.type == EFS_RAFT_MSG_AE_REQ && msg.nentries)
++                rp_groups |= msg.group == EFS_RAFT_GROUP_SHARD ? 1u : 2u;
+         }
+         if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
+                       bytes + cmd_cap > EFS_RAFT_AE_BYTES)) {
+@@ -8777,6 +8798,7 @@
+             else if (r != pending) BO_COUNT(BO_HOST_GROUP);
+             else if (count == EFS_RAFT_RECV_MAX) BO_COUNT(BO_HOST_COUNT);
+             else BO_COUNT(BO_HOST_BYTES);
++            rp_runs++;
+             (void)efs_raft_recv_batch(pending, msgs, count);
+             for (uint32_t j = 0; j < count; j++) free(commands[j]);
+             count = 0;
+@@ -8789,6 +8811,25 @@
+             commands[count++] = cmd;
+             bytes += cmd_cap;
+         } else free(cmd);
++    }
++    rp_on = 0;
++    if (n) {
++        static FILE *rp_f;
++        static int rp_tried;
++        uint64_t rp_us = rp_now() - rp_t0;
++        if (!rp_tried) {
++            const char *path = getenv("EFS_RAFTPUMP_OBS");
++            rp_tried = 1;
++            if (path && *path) rp_f = fopen(path, "a");
++        }
++        if (rp_f) {
++            struct efs_raft *g0 = group_raft(h, EFS_RAFT_GROUP_SHARD), *g2 = group_raft(h, EFS_RAFT_GROUP_SHARD2);
++            fprintf(rp_f, "pass t=%llu us=%llu n=%d groups=%u runs=%u barriers=%u b1=%llu brest=%llu role0=%d role2=%d\n",
++                    (unsigned long long)rp_t0, (unsigned long long)rp_us, n, rp_groups, rp_runs, rp_barriers,
++                    (unsigned long long)rp_b1, (unsigned long long)rp_brest,
++                    g0 ? (int)efs_raft_role(g0) : -1, g2 ? (int)efs_raft_role(g2) : -1);
++            fflush(rp_f);
++        }
+     }
+ }
+ 

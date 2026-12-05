@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""raftpump piece 1: a mixed metadata load from one mount on three loopback members.
+
+Usage: EFS_RAFTPUMP_OBS_DIR=<dir> python3 scripts/evidence/raftpump/load.py [TREE]
+TREE is a built tree (make all, make tests/faults/efsd) with scripts/evidence/raftpump/obs.patch applied.
+RUN_SECONDS (default 70) and THREADS (default 4) set the load. Node 1 leads both groups, so nodes 2 and 3
+follow both; each writes one line per pump pass to <dir>/obs-n<i>.txt (the patch's EFS_RAFTPUMP_OBS).
+Each thread works in its own directory: open(O_CREAT) and write 1 byte, close, rename() within the
+directory, unlink(), in a loop until the deadline. Prints uptime before and after and the op counts.
+Summarize with scripts/evidence/raftpump/summarize.py <dir>/obs-n2.txt."""
+import os, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+tree = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(tree / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+SECONDS = int(os.environ.get('RUN_SECONDS', '70'))
+THREADS = int(os.environ.get('THREADS', '4'))
+OBS = Path(os.environ['EFS_RAFTPUMP_OBS_DIR']).resolve()
+
+
+def worker(d, deadline, out, idx):
+    n = 0
+    while time.monotonic() < deadline:
+        a, b = d / ('f%d' % n), d / ('r%d' % n)
+        fd = os.open(a, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
+        os.write(fd, b'x')
+        os.close(fd)
+        os.rename(a, b)
+        os.unlink(b)
+        n += 1
+    out[idx] = n
+
+
+def main():
+    if not k.fuse_ok():
+        print('NOTRUN: needs FUSE')
+        return 0
+    OBS.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix='efs-raftpump-', dir=os.environ.get('TMPDIR')))
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_') and x != 'EFS_RAFTPUMP_OBS'}
+    env['EFS_TRANSPORT'] = 'tcp'
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1, extra_env={'EFS_RAFTPUMP_OBS': str(OBS / ('obs-n%d.txt' % i))})
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        print('leaders', k.place_leaders(c, 1, groups=(0, 2), timeout=15), flush=True)
+        m = k.Mount(c, 1, 'mnt')
+        dirs = []
+        for t in range(THREADS):
+            d = m.path / ('d%d' % t)
+            d.mkdir()
+            dirs.append(d)
+        print('uptime before:', subprocess.check_output(['uptime'], text=True).strip(), flush=True)
+        t0 = time.monotonic()
+        print('load start %d' % int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6), flush=True)
+        deadline = t0 + SECONDS
+        out = [0] * THREADS
+        ts = [threading.Thread(target=worker, args=(dirs[t], deadline, out, t)) for t in range(THREADS)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        end = int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6)
+        print('load end %d' % end, flush=True)
+        print('uptime after:', subprocess.check_output(['uptime'], text=True).strip(), flush=True)
+        print('loops per thread (open+write+close, rename, unlink each): %r, total %d in %.1f s' %
+              (out, sum(out), time.monotonic() - t0), flush=True)
+    finally:
+        c.stop_all()
+    return 0
+
+
+sys.exit(main())
