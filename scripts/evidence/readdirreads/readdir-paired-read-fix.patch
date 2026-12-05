@@ -1,0 +1,25 @@
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 15925c682..837a0926b 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -32734,8 +32734,9 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
+             return;
+         }
+     }
+-    rc = host_read_index(h, efs_raft_shard_group(efs_kv_inode_shard(parent)),
+-                         &hint);
++    /* One paired wait for the parent's group and a lane group the unfenced row hint names; the row is read again
++     * below, under the fences, and host_read_inode_lanes_reuse proves any group the hint missed (K121). */
++    rc = host_read_inode_lanes_mask(h, parent, &hint, &covered);
+     if (rc == EFS_OK)
+         rc = host_get_dir_row(h, parent, NULL, &row);
+     if (rc == EFS_OK && !S_ISDIR(row.mode))
+@@ -32762,7 +32763,7 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
+     if (rc == EFS_OK) {
+         /* Keep this RPC's proof mask: a concurrent split can introduce a
+          * lane group after this read but before the guarded KV scan. */
+-        covered = (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
++        covered |= (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
+         rc = host_read_inode_lanes_reuse(h, parent, &hint, &covered);
+     }
+ scan_covered:

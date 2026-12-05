@@ -39,10 +39,12 @@ AUDITED = frozenset([
     'append_lock_per_inode|tests/test_append_lock_per_inode.py',
     'raft|tests/test_raft',
     'slot_flush_node_move|tests/test_slot_flush_node_move.py',
+    'slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third',
     'flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py',
+    'flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J',
 ] + [f'put_window_callers_{case}|tests/test_put_window_callers.py {case}'
      for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'exits')])
-EXPECTED = {'asan': 129, 'tsan': 114}
+EXPECTED = {'asan': 131, 'tsan': 116}
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 NOTRUN = re.compile(rb'^(?:[^:\r\n]+: )?NOTRUN(?=[: \t(]|$)')
 OPTIONAL_LEAK_PROBE = (b'NOTRUN: independent ASan/LSan runtime probe: host refuses '

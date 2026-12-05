@@ -202,7 +202,8 @@ void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
 /* K249: the stored chunk's mark. Waits only for the window of the PUT that carries snapshot seq (the one whose record
  * wrote object_seq) until that PUT has returned: from its record to its mark it makes no RPC (put_window.h). A later
  * taker's window neither holds it nor renews it. No bound of its own: in a wait scope the scope's rule, else the
- * caller's RPC deadline. 0 none open, 1 waited, else the wait's error. */
+ * caller's RPC deadline; behind an uploader without a scope (no record) its B starts at its own begin, not at the
+ * scope's stall (progress.h, "Waits in series"). 0 none open, 1 waited, else the wait's error. */
 int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
 {
     struct efs_wait wait;
@@ -222,6 +223,8 @@ int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq)
         efs_progress_set(&holders, &put_win_cv);
         if (w->watch.rec)
             efs_progress_merge(&holders, w->watch.rec, &put_win_cv);
+        else /* no record, so no event: a stall before this wait says nothing of it ("Waits in series") */
+            wait.from_ms = wait.since_ms;
         __atomic_add_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);
         int slept = efs_wait_cond(&wait, &put_win_cv, &put_win_mu, &holders, 0);
         __atomic_sub_fetch(&put_win_mark_waiters, 1, __ATOMIC_RELAXED);

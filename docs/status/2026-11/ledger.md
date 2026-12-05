@@ -4,6 +4,15 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 285 merge](ledger/20261204-028-wave-285.md): **merged into devel Dec 4 (documents only, no gate)**
+- [Wave 283 merge](ledger/20261204-027-wave-283.md): **merged into devel Dec 4 (gate `fa3766ec3`)**
+- [Wave 284 merge](ledger/20261204-026-wave-284.md): **merged into devel Dec 4 (documents and evidence scripts only, no gate)**
+- [Wave 282 merge](ledger/20261204-025-wave-282.md): **merged into devel Dec 4 (documents and evidence scripts only, no gate)**
+- [Wave 281 merge](ledger/20261204-024-wave-281.md): **merged into devel Dec 4 (gate `1b0d8fcb4`)**
+- [Results committed on devel by another agent](ledger/20261204-023-other-agent-results.md): **on devel Dec 4, not through a wave, not gated or reviewed by the coordinator**
+- [Wave 280 merge](ledger/20261204-022-wave-280.md): **merged into devel Dec 4 (documents and evidence scripts only, no gate)**
+- [Wave 279 merge](ledger/20261204-021-wave-279.md): **merged into devel Dec 4 (gate `9ba95ec75`)**
+- [Wave 278 (documents)](ledger/20261204-020-wave-278.md): **documents only, on devel Dec 4, no gate**
 - [Wave 277 merge](ledger/20261204-019-wave-277.md): **merged into devel Dec 4 (gate `8404b2c34`)**
 - [Wave 276 merge](ledger/20261204-018-wave-276.md): **merged into devel Dec 4 (documents only, no gate)**
 - [Wave 275 merge](ledger/20261204-017-wave-275.md): **merged into devel Dec 4 (gate `8a66cd1d9`)**
