@@ -1019,9 +1019,16 @@ Branch `claude/client-flush-p5d`, cut from `b9485d6d3`. Line numbers are at `b94
    - The cache keeps no copy of the bytes the patch replaced, and other `write()`s may have patched the same chunk since. So this needs a pre-image per job and a merge against later patches.
    - Not cheap. Not looked at further.
 
-**Owed.**
-- A harness case for the plain form, red on devel: one piece, the cache refuses it, the job patches it and the upload fails; the call returns an error; the next flush stores the piece's bytes.
-- It is test-only and follows once wave 277 has landed and devel is merged.
+**The case** (piece 2, after wave 277): `tests/test_d53_failed_piece.py`.
+- It compiles the real `chunk_put_worker`, `dcache_flush_complete` and `dcache_flush_keep` over a one-entry cache, with these stubs:
+  - the patch writes the piece and marks it dirty;
+  - the take copies the body and marks it clean;
+  - the upload fails with EIO;
+  - there is no newer REPORT, and the inode exists.
+- The `write()`'s answer is read from the job's rc (efs_fuse/write.c 794, 813). That mapping is by reading, not compiled: the FUSE callback needs libfuse.
+- **Devel `057029962`:** `job_rc=-1`, the entry dirty and holding the piece's bytes: FAIL in plain, tsan and asan.
+- **Direction 1 as a sketch** (the job returns 0 after the patch; not committed) passes.
+- Not in `make test`: it is red by design until a direction is chosen (`NOT_WIRED` in `tests/test_make_test_recipe.py`).
 - No fix and no row: the lead holds the D53 finding.
 
 ## 22. Next piece 1: the mark wait in a stalled wait scope (the reviewer's follow-up to 5b)
