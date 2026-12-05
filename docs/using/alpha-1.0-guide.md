@@ -63,23 +63,27 @@ format needs a fresh format; there is no migration.
 
 ### When the system libfuse is too old
 
-Alpha 1.0 needs libfuse 3.17.4 or newer (decision D81). Rocky Linux 10 ships
-3.16.2 and RHEL 9 ships 3.10.2. On such a host, build a private libfuse
-without root from the pinned release tarball, then build EFS against it:
+Alpha 1.0 needs libfuse 3.17.4 or newer (decision D81); Rocky Linux 10 ships
+3.16.2 and RHEL 9 ships 3.10.2. On such a host, two commands build EFS
+against a private libfuse, without root:
 
 ```bash
-mkdir -p ~/efs-deps/src     # put fuse-3.17.4.tar.gz here
-EFS_DEPS_SRC=~/efs-deps/src scripts/deps/build_libfuse.sh 3.17.4 ~/efs-deps/libfuse-3.17.4
-make EFS_FUSE_PREFIX=$HOME/efs-deps/libfuse-3.17.4 all
+make libfuse    # latest libfuse 3 release from github.com/libfuse/libfuse into deps/libfuse
+make            # takes fuse3 from deps/libfuse when it is there
 ```
 
-The script needs `meson` and `ninja`. It checks the tarball's sha256 against
-its pinned table before it unpacks anything, refuses a prefix that already
-exists, and with `--fetch` downloads the tarball from the libfuse release page
-first. `efs-fuse` records the prefix path as its library search path (rpath),
-so the prefix must exist at the same path on every host where that binary
-runs; `ldd ./efs-fuse` shows which `libfuse3.so.3` it loads. The private
-build has no setuid helper: the system `fusermount3` still performs the mount.
+`make libfuse LIBFUSE_VERSION=3.17.4` builds a named release instead; a
+second `make libfuse` does nothing while the installed one is new enough, and
+`LIBFUSE_FORCE=1` rebuilds it. If Meson or Ninja is missing, it installs both
+with pip into a private Python environment under `deps/`. A host without
+internet uses a copied release tarball instead:
+`make libfuse LIBFUSE_TARBALL=/path/fuse-3.17.4.tar.gz` (only versions whose
+sha256 the script pins). `efs-fuse` records the prefix path as its library
+search path (rpath), so the prefix must exist at the same path on every host
+where that binary runs; `ldd ./efs-fuse` shows which `libfuse3.so.3` it
+loads. The private build has no `fusermount3`: the system one still performs
+the mount and keeps its own version, so fixes to the setuid helper in newer
+libfuse releases do not reach a host this way.
 
 ## Configuration
 

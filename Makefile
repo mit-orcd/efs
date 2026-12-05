@@ -237,6 +237,13 @@ MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 
 # System fuse3 (>= 3.12, bounded active-worker API). pkg-config supplies -I and -lfuse3.
+# `make libfuse` builds a private libfuse into deps/libfuse; when it is there and
+# EFS_FUSE_PREFIX is not given, the build takes fuse3 from it.
+ifeq ($(EFS_FUSE_PREFIX),)
+ifneq ($(wildcard $(CURDIR)/deps/libfuse/lib/pkgconfig/fuse3.pc),)
+EFS_FUSE_PREFIX := $(CURDIR)/deps/libfuse
+endif
+endif
 # EFS_FUSE_PREFIX=<dir> takes fuse3 from <dir>/lib64 or <dir>/lib first and links an rpath
 # to it. Make < 4.4 does not export to $(shell), so the path is passed there inline.
 # LD_LIBRARY_PATH reaches recipes for tests that build their own fuse3 binary.
@@ -1218,9 +1225,17 @@ efsd: $(SERVER_OBJS) $(LIB)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
 	@pkg-config --atleast-version=3.12 fuse3 || { \
-	  echo "efs-fuse needs fuse3-devel >= 3.12 (pkg-config fuse3)" >&2; \
+	  echo "efs-fuse needs fuse3-devel >= 3.12 (pkg-config fuse3); run: make libfuse" >&2; \
 	  exit 1; }
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
+
+# make libfuse [LIBFUSE_VERSION=3.X.Y] [LIBFUSE_PREFIX=dir] [LIBFUSE_FORCE=1]
+#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: private libfuse >= 3.17.4 (D81), latest
+#   release by default, into deps/libfuse; then `make` builds against it.
+.PHONY: libfuse
+libfuse:
+	LIBFUSE_VERSION='$(LIBFUSE_VERSION)' LIBFUSE_PREFIX='$(LIBFUSE_PREFIX)' LIBFUSE_FORCE='$(LIBFUSE_FORCE)' \
+	  LIBFUSE_TARBALL='$(LIBFUSE_TARBALL)' bash scripts/deps/build_libfuse.sh
 
 efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--gc-sections -o $@ $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB) $(LDFLAGS)
