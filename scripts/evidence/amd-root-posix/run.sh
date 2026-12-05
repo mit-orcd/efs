@@ -63,7 +63,7 @@ stop_owned() {
 }
 stop_client() {
     local path=$1 pid=$2
-    if mountpoint -q "$path"; then
+    if findmnt -rn -M "$path" >/dev/null; then
         timeout 100 bash scripts/client.sh stop "$path" || return 1
     fi
     if alive "$pid"; then
@@ -108,18 +108,20 @@ seed="127.0.0.1:$((port+1))"
 for i in 1 2 3; do
     store="$run/node-$i"
     mkdir "$store"
-    join=()
-    if ((i > 1)); then join=(--join "$seed"); fi
-    ./efsd --node-id "$i" --addr 127.0.0.1 --port "$((port+i))" \
-        --storage "$store" --quota 2G "${join[@]}" > "$run/node-$i.log" 2>&1 &
+    ep="127.0.0.1:$((port+i))"
+    endpoint=("$ep")
+    if ((i > 1)); then endpoint=(--join "$seed" --listen "$ep"); fi
+    ./efsd "${endpoint[@]}" "$store" --quota 2G --discovery-port 0 > "$run/node-$i.log" 2>&1 &
     servers+=("$!")
     record "$!" efsd "$store"
+done
+for i in 1 2 3; do
     for _ in {1..120}; do
-        grep -q 'listening' "$run/node-$i.log" && break
-        alive "$!" || exit 1
+        grep -q 'listening on' "$run/node-$i.log" && break
+        alive "${servers[i-1]}" || exit 1
         sleep 0.25
     done
-    grep -q 'listening' "$run/node-$i.log"
+    grep -q 'listening on' "$run/node-$i.log"
 done
 for _ in {1..30}; do
     timeout 8 ./efs-mgmt status "$seed" > "$run/members.txt" 2>&1 || :
