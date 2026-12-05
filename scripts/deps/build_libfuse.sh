@@ -29,6 +29,10 @@ version=${LIBFUSE_VERSION:-}
 default_prefix=$deps/libfuse
 prefix=${LIBFUSE_PREFIX:-$default_prefix}
 case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
+case /$prefix/ in */./*|*/../*) die "LIBFUSE_PREFIX $prefix has a . or .. component; give a plain path" ;; esac
+# Every install writes this file at the prefix's top: LIBFUSE_FORCE replaces
+# only a prefix that carries it.
+MARKER=.efs-libfuse
 tarball=${LIBFUSE_TARBALL:-}
 
 # Release tags the project has checked: tag -> commit id. A clone of a listed
@@ -112,20 +116,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# An existing prefix: a libfuse prefix is a no-op if good enough and replaced
-# only with LIBFUSE_FORCE=1; an empty directory is used; anything else is refused.
+# An existing prefix: a good libfuse prefix is a no-op; LIBFUSE_FORCE=1
+# replaces only one this script installed (marker); an empty directory is used;
+# anything else is refused.
 replace=0
 if [ -L "$prefix" ] || { [ -e "$prefix" ] && [ ! -d "$prefix" ]; }; then
     die "LIBFUSE_PREFIX $prefix exists and is not a directory; remove it yourself"
 elif [ -d "$prefix" ] && [ -n "$(ls -A "$prefix")" ]; then
     have=$(pc_version "$prefix")
-    is_version "$have" || die "LIBFUSE_PREFIX $prefix is not empty and holds no libfuse 3 (no lib/pkgconfig/fuse3.pc); remove it yourself"
     if [ "${LIBFUSE_FORCE:-}" = 1 ]; then
+        [ -f "$prefix/$MARKER" ] || die "LIBFUSE_PREFIX $prefix was not installed by make libfuse (no $MARKER); LIBFUSE_FORCE replaces only such a prefix, remove it yourself"
         replace=1
     else
-        ! ver_lt "$have" "$MIN" || die "$prefix holds libfuse $have, below the minimum $MIN; LIBFUSE_FORCE=1 replaces it"
-        [ -z "$version" ] || [ "$version" = "$have" ] || die "$prefix holds libfuse $have, not $version; LIBFUSE_FORCE=1 replaces it"
-        say "$prefix already holds libfuse $have (minimum $MIN); nothing to do, LIBFUSE_FORCE=1 rebuilds"
+        if [ -f "$prefix/$MARKER" ]; then hint="LIBFUSE_FORCE=1 replaces it"; else hint="make libfuse did not install it, so LIBFUSE_FORCE=1 will not replace it"; fi
+        is_version "$have" || die "LIBFUSE_PREFIX $prefix is not empty and holds no libfuse 3 (no lib/pkgconfig/fuse3.pc); remove it yourself"
+        ! ver_lt "$have" "$MIN" || die "$prefix holds libfuse $have, below the minimum $MIN; $hint"
+        [ -z "$version" ] || [ "$version" = "$have" ] || die "$prefix holds libfuse $have, not $version; $hint"
+        say "$prefix already holds libfuse $have (minimum $MIN); nothing to do ($hint)"
         exit 0
     fi
 fi
@@ -140,6 +147,7 @@ if [ -n "$tarball" ]; then
     [ "$got" = "$want" ] || die "sha256 mismatch for $tarball: want $want, got $got"
     tar -xzf "$tarball" -C "$build"
     say "source: $tarball (sha256 $got)"
+    origin="fuse-$version tarball sha256 $got"
 else
     tags=$(git ls-remote --tags -- "$remote" 'refs/tags/fuse-3.*') || die "cannot list tags of $remote"
     if [ -z "$version" ]; then
@@ -158,6 +166,7 @@ else
         || die "cannot clone $tag from $remote"
     commit=$(git -C "$build/fuse-$version" rev-parse HEAD)
     say "source: $tag at commit $commit"
+    origin="$tag commit $commit"
     [ "$commit" = "$tagged" ] || die "the clone of $tag is at $commit, but the tag names $tagged (a branch of the same name?)"
     checked=$(checked_commit "$tag")
     if [ -z "$checked" ]; then
@@ -200,6 +209,7 @@ soname=$(readelf -d "$libs" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
 [ -n "$soname" ] || die "no soname in $libs"
 lib=$libdir/$(basename "$libs")
 sum=$(sha256 "$libs")
+echo "$origin" > "$staged/$MARKER"
 
 if [ $replace = 1 ]; then
     say "LIBFUSE_FORCE=1: replacing $prefix (held libfuse $(pc_version "$prefix"))"
@@ -207,7 +217,11 @@ if [ $replace = 1 ]; then
 elif [ -d "$prefix" ]; then
     rmdir "$prefix"   # the empty directory checked above
 fi
-mv "$staged" "$prefix"
+if ! mv "$staged" "$prefix"; then
+    # Put back what was there before the exit trap removes the stage.
+    if [ $replace = 1 ]; then mv "$stage/old" "$prefix"; elif [ ! -e "$prefix" ]; then mkdir "$prefix"; fi
+    die "cannot move the new install into $prefix; $prefix is unchanged"
+fi
 say "installed fuse3 $installed in $prefix"
 say "library $lib soname $soname sha256 $sum"
 if [ "$prefix" != "$(canon "$default_prefix")" ]; then

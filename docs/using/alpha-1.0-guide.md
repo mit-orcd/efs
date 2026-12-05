@@ -73,20 +73,21 @@ make libfuse    # latest libfuse 3 release from github.com/libfuse/libfuse into 
 make            # takes fuse3 from deps/libfuse when it is there
 ```
 
-`make libfuse LIBFUSE_VERSION=3.17.4` builds a named release instead; a
-second `make libfuse` does nothing while the installed one is new enough, and
-`LIBFUSE_FORCE=1` rebuilds it. If Meson or Ninja is missing, it installs both
-with pip into a private Python environment under `deps/`. A host without
-internet uses a copied release tarball instead:
-`make libfuse LIBFUSE_TARBALL=/path/fuse-3.17.4.tar.gz` (only versions whose
-sha256 the script pins); that route still needs Meson and Ninja on the host,
-or network access for pip. `efs-fuse` records the prefix path as its library
+`make libfuse LIBFUSE_VERSION=3.17.4` builds a named release instead. A second
+`make libfuse` does nothing while the installed one is new enough; to put
+another version over an existing install, add `LIBFUSE_FORCE=1`, which
+replaces only a prefix that `make libfuse` itself installed. If Meson or Ninja
+is missing, it installs both with pip into a private Python environment under
+`deps/`. A host without internet uses a copied release tarball instead: `make
+libfuse LIBFUSE_TARBALL=/path/fuse-3.17.4.tar.gz` (only versions whose sha256
+the script pins); that route still needs Meson and Ninja on the host, or
+network access for pip. `efs-fuse` records the prefix path as its library
 search path (rpath), so the prefix must exist at the same path on every host
-where that binary runs; `ldd ./efs-fuse` shows which `libfuse3.so` it loads
-(the soname is `libfuse3.so.3` for 3.17 and `libfuse3.so.4` for 3.18). The
-private build has no `fusermount3`: the system one still performs the mount
-and keeps its own version, so fixes to the setuid helper in newer libfuse
-releases do not reach a host this way.
+where that binary runs; `ldd ./efs-fuse` shows which library it loads: the
+private 3.17.4 and 3.18.3 builds are `libfuse3.so.4`, the system 3.16.2 is
+`libfuse3.so.3`. The private build has no `fusermount3`: the system one still
+performs the mount and keeps its own version, so fixes to the setuid helper in
+newer libfuse releases do not reach a host this way.
 
 ## Configuration
 
