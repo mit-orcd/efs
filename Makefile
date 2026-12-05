@@ -241,6 +241,14 @@ MGMT_OBJ = $(MGMT_SRC:.c=.o)
 # fuse3 >= 3.17.4: bounded workers and PARALLEL_DIROPS in the INIT reply.
 # Older libraries can serialize sibling lookups behind a parked recall.
 # pkg-config supplies -I and -lfuse3.
+# `make libfuse` builds a private libfuse into deps/libfuse; when it is there and
+# EFS_FUSE_PREFIX is not given at all (an empty value means the system fuse3),
+# the build takes fuse3 from it.
+ifeq ($(origin EFS_FUSE_PREFIX),undefined)
+ifneq ($(wildcard $(CURDIR)/deps/libfuse/lib/pkgconfig/fuse3.pc),)
+EFS_FUSE_PREFIX := $(CURDIR)/deps/libfuse
+endif
+endif
 # EFS_FUSE_PREFIX=<dir> takes fuse3 from <dir>/lib64 or <dir>/lib first and links an rpath
 # to it. Make < 4.4 does not export to $(shell), so the path is passed there inline.
 # LD_LIBRARY_PATH reaches recipes for tests that build their own fuse3 binary.
@@ -661,6 +669,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k37_events.py
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
+	python3 tests/test_build_libfuse.py
 	python3 scripts/gen_settings.py --check
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
@@ -1223,14 +1232,24 @@ efsd: $(SERVER_OBJS) $(LIB)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
 	@pkg-config --atleast-version=3.17.4 fuse3 || { \
-	  echo "efs-fuse needs fuse3-devel >= 3.17.4 (bounded workers and parallel directory operations)" >&2; \
+	  echo "efs-fuse needs fuse3-devel >= 3.17.4 (bounded workers and parallel directory operations; pkg-config fuse3); run: make libfuse" >&2; \
 	  exit 1; }
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
+
+# make libfuse [LIBFUSE_VERSION=3.X.Y] [LIBFUSE_PREFIX=dir] [LIBFUSE_FORCE=1]
+#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: private libfuse >= 3.17.4 (D81), latest
+#   release by default, into deps/libfuse; then `make` builds against it.
+.PHONY: libfuse
+libfuse:
+	LIBFUSE_VERSION='$(LIBFUSE_VERSION)' LIBFUSE_PREFIX='$(LIBFUSE_PREFIX)' LIBFUSE_FORCE='$(LIBFUSE_FORCE)' \
+	  LIBFUSE_TARBALL='$(LIBFUSE_TARBALL)' bash scripts/deps/build_libfuse.sh
 
 efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--gc-sections -o $@ $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB) $(LDFLAGS)
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
+# A new private libfuse (make libfuse) recompiles and relinks the client.
+$(CLIENT_OBJS) efs-fuse: $(if $(EFS_FUSE_PREFIX),$(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc))
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)
