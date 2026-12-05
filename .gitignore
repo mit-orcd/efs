@@ -10,6 +10,10 @@
 *.la
 build.log
 libefs.a
+# make libfuse: private libfuse prefix and its Meson/Ninja venv
+/deps/libfuse/
+/deps/meson-venv/
+/deps/.libfuse*
 
 # tests (built binaries; keep sources and scripts)
 tests/test_publication_session

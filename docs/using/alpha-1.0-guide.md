@@ -61,6 +61,41 @@ with another build identity is refused at connection. Upgrades therefore
 stop everything, replace all binaries and start again. A change of the store
 format needs a fresh format; there is no migration.
 
+### When the system libfuse is too old
+
+libfuse 3.17.4 or newer is required from the K236 landing on (decision D81);
+`make libfuse` installs the newest release. Rocky Linux 10 ships 3.16.2 and
+RHEL 9 ships 3.10.2. On such a host, two commands build EFS against a private
+libfuse, without root (run on Rocky Linux 10; RHEL 9 with its Python 3.9 not
+yet):
+
+```bash
+make libfuse    # latest libfuse 3 release from github.com/libfuse/libfuse into deps/libfuse
+make            # takes fuse3 from deps/libfuse when it is there
+```
+
+`make libfuse LIBFUSE_VERSION=3.17.4` builds a named release instead. A second
+`make libfuse` does nothing while the installed one is new enough; to put
+another version over an existing install, add `LIBFUSE_FORCE=1`, which
+replaces only a prefix that `make libfuse` itself installed. If Meson or Ninja
+is missing, it installs both with pip into a private Python environment under
+`deps/`. A host without internet uses a copied release tarball instead: `make
+libfuse LIBFUSE_TARBALL=/path/fuse-3.17.4.tar.gz` (only versions whose sha256
+the script pins); that route still needs Meson and Ninja on the host, or
+network access for pip. `efs-fuse` records the prefix path as its library
+search path (rpath), so the prefix must exist at the same path on every host
+where that binary runs; `ldd ./efs-fuse` shows which library it loads: the
+private 3.17.4 and 3.18.3 builds are `libfuse3.so.4`, the system 3.16.2 is
+`libfuse3.so.3`. The private build has no `fusermount3`: the system one still
+performs the mount and keeps its own version, so fixes to the setuid helper in
+newer libfuse releases do not reach a host this way. Once deps/libfuse exists,
+`make` uses it by itself, also on a host whose system libfuse is newer or has
+the io_uring transport; to go back, remove deps/libfuse or pass
+`EFS_FUSE_PREFIX=` (empty: the system library). The private build has the
+io_uring transport of libfuse 3.18 only if the liburing development files are
+on the host when `make libfuse` runs (on nuc they were not, so it was built
+without); its last lines say which.
+
 ## Configuration
 
 Configuration is the command line. There is no configuration file, node id,
