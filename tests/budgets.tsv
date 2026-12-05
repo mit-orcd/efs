@@ -1064,6 +1064,7 @@ python3 tests/test_write_privileges.py	30	1	fast suite, 30 s ceiling	test	client
 python3 tests/test_permission_metadata_question.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Permission metadata question cannot consume writer epoch or victim hints
 python3 tests/test_k204_getattr_eio.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	An attribute read with no serving member ends as EIO, never EBUSY (K204)
 python3 tests/test_k236_one_request_proof.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,client/efs_fuse/delegation	A LOOKUP/GETATTR row is accepted alone only when no mount held cache rights (K236)
+python3 tests/test_k236_shared_call_table.py	30	1	fast suite, 30 s ceiling	test	client/write	A shared-mode write() waits for a cell of the full call table and never runs unlisted (K236 R1)
 python3 tests/test_k204_lookup_eio.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse	A name read with no serving member ends as EIO for lookup, unlink, rmdir and rename, a served BUSY stays EBUSY (K204)
 python3 tests/test_k171_fixture_barrier.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	K171: raw-reserve identity selector, normal-build hook exclusion, owned FIFO and failed-writer cleanup
 python3 tests/test_pack_progress_refusal_oracle.py	5	1	Deterministic held-source refusal oracle, Linux below one second	test	server/packer	Repeated validation at a frozen model clock is rejected; advancing time and unheld sources still pass
