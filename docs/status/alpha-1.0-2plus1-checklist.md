@@ -376,8 +376,9 @@ Historical October 22 legend (retained):
 | K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | VERIFY | yes | [K250](k/K250.md) |
 | K251 | After a failed background upload an older copy of a chunk can be put back over a newer write that fsync() already confirmed | client, durability: the slot flush beside the commit of a newer upload of the same chunk (a confirmed write undone on storage) | VERIFY | yes | [K251](k/K251.md) |
 | K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | OPEN | yes | [K252](k/K252.md) |
+| K253 | utimensat() by a caller who is not the file's owner succeeds: explicit times are stored, and a touch needs no write permission | client, POSIX permissions: the mount did not authorize time changes (it does not use `default_permissions`, so the kernel checks nothing) | VERIFY | yes | [K253](k/K253.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 125 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (252 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 126 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (253 rows).
 <!-- K-REGISTER:END -->
 
 
