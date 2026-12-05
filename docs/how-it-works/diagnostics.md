@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 141 diagnostic keys in 345 (key, function) rows, 36 error codes; 420 `fprintf(stderr` calls carry no key and are not listed.
+Found: 141 diagnostic keys in 346 (key, function) rows, 36 error codes; 420 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -70,6 +70,7 @@ Found: 141 diagnostic keys in 345 (key, function) rows, 36 error codes; 420 `fpr
 | `create-eio` | `src/client/efs_fuse/support.c` | `fuse_create_eio_note` | `client/efs_fuse.support` |
 | `cwi-fail` | `src/meta/metadata.c` | `efs_export_create_with_ino` | `meta/metadata` |
 | `data-commit` | `src/client/data_commit.c` | `efs_client_stripe_note` | `client/data_commit` |
+| `dcache-flush-fail` | `src/client/write.c` | `dcache_flush_ino_devel` | `client/write` |
 | `dcache-flush-fail` | `src/client/write.c` | `efs_dcache_flush_ino` | `client/write` |
 | `dcache-inode-gone` | `src/client/write.c` | `dcache_retire_gone` | `client/write` |
 | `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |

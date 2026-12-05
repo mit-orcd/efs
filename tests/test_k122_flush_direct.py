@@ -62,8 +62,9 @@ static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)s;e->on_d
 static void dcache_note_dirty_bytes(int64_t n){(void)n;}
 static void dcache_snapshot_done(efs_ino_t i,uint32_t c){(void)i;(void)c;}
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
-static int put_win_open(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows++;return 0;}
+static int put_win_open(efs_ino_t i,uint32_t ci,uint64_t q){(void)ci;(void)q;assert(i==7);windows++;return 0;}
 static void put_win_close(efs_ino_t i,uint32_t ci){(void)ci;assert(i==7);windows--;}
+static void put_win_failed(efs_ino_t i,uint32_t ci){(void)i;(void)ci;} /* K249: no flush of fsync()/close() runs here */
 static void report_idle_ask(efs_ino_t i){(void)i;}
 void *efs_buf_alloc(uint32_t n){return malloc(n);}
 void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
