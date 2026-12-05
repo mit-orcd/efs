@@ -1856,8 +1856,10 @@ facts for A6, not decisions.
   profiles on fresh owned Linux clusters. Full basic, peer, persistence,
   identity and extended root receipts, actual eviction/pressure when
   required, exact cold bytes and attributes, and independently checked
-  closure are required. **Live NOTRUN.** Known strict failures remain
-  blocking, including platform `pwrite` behavior. Use the opt-in
+  closure are required. **Private candidate WSL2: FAIL in all four profiles.**
+  Known strict failures remain blocking, including platform `pwrite`
+  behavior. See [candidate evidence](../../results/held-descriptor-wsl2-20261205.md)
+  and use the opt-in
   [gate command and evidence procedure](../how-it-works/testing.md#alpha-10-low-cache-posix-gate).
 
 ## D. Packing, reclaim and enabled `.efs`
