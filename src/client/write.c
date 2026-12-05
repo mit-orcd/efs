@@ -3739,6 +3739,18 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             break;
         }
         rounds++;
+#if EFS_FAULTS
+        {
+            /* test-only (K236): released with L, a sync REPORT is not sent and fails: a definite refusal, nothing to resolve */
+            int unsent = 0;
+            for (uint32_t k = 0; sync && k < cn; k++)
+                unsent |= u1_fault_hold("report-send", crecs[k].ino, crecs[k].chunk_index) == EFS_ERR_IO;
+            if (unsent) {
+                rc = EFS_ERR_IO;
+                break;
+            }
+        }
+#endif
         {
             uint64_t t0 = report_mono_ms();
 

@@ -593,6 +593,72 @@ def lost_owner_replies(cluster, work):
     print('PASS dropped owner grant and surrender replies across leader handoffs', flush=True)
 
 
+def failed_shared_write(cluster, work):
+    """D53 and D74: a pwrite() that returned -1 on a file two mounts hold open is never stored later."""
+    peer = k.Mount(cluster, 2, 'peer')
+    control = work / 'hold'
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        owner = k.Mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    settle = 1.0  # ten times the 100 ms background round that re-sent the bytes
+    with ExitStack() as fds:
+        a = opened(fds, owner.path / 'failed', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        contents = bytearray(b'0' * (3 * PART))
+        overwrite(a, contents, bytes(contents), 0)
+        os.fsync(a)
+        b = opened(fds, peer.path / 'failed', os.O_RDWR)
+        verify(b, contents)
+        ino = os.fstat(a).st_ino
+        rounds = iter(range(100))
+
+        def refused(payload, offset):
+            """One pwrite() on the owner whose own metadata commit fails inside the call."""
+            fifo = work / f'refuse-{next(rounds)}'
+            os.mkfifo(fifo)
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            os.write(release, b'L')
+            held = owner.text().count(f'u1-released phase=report-send ino={ino} ci=0 rc=-1\n')
+            control.write_text(f'report-send 0 {fifo} {ino}\n')
+            try:
+                count = os.pwrite(a, payload, offset)
+            except OSError as exc:
+                assert exc.errno == errno.EIO, exc
+            else:
+                raise AssertionError(f'pwrite returned {count}: the mount did not commit inside the call (not shared?)')
+            # The commit failed inside the call: the mount was in shared mode.
+            assert owner.text().count(f'u1-released phase=report-send ino={ino} ci=0 rc=-1\n') == held + 1
+            assert not control.exists()
+
+        # D53 alone: no other call follows the failed one.
+        refused(b'X' * PART, PART)
+        time.sleep(settle)
+        verify(b, contents)
+        verify(a, contents)
+        # D74: the other mount's later completed pwrite() stays.
+        refused(b'X' * PART, PART)
+        overwrite(b, contents, b'Y' * PART, PART)
+        time.sleep(settle)
+        verify(b, contents)
+        verify(a, contents)
+        # A failed extension leaves the size alone on both mounts.
+        refused(b'X' * PART, len(contents))
+        time.sleep(settle)
+        assert os.fstat(a).st_size == os.fstat(b).st_size == len(contents)
+        verify(b, contents)
+        verify(a, contents)
+        # The cause is gone: the same calls succeed, and nothing fails late.
+        overwrite(a, contents, b'Z' * PART, PART)
+        contents.extend(b'E' * PART)
+        assert os.pwrite(a, b'E' * PART, 3 * PART) == PART
+        os.fsync(a)
+        verify(b, contents)
+        verify(a, contents)
+    print('PASS failed shared pwrite: not stored later, not over a later write, size kept, retry works', flush=True)
+
+
 def metadata_revision(cluster, work):
     """Replace the leader between the two read views, with and without a new grant."""
     owner = k.Mount(cluster, 1, 'owner')
@@ -799,6 +865,7 @@ def main():
     mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
+    mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')
@@ -845,6 +912,8 @@ def main():
             lost_owner_replies(cluster, work)
         elif args.lost_access_reply:
             lost_access_reply(cluster, work)
+        elif args.failed_shared_write:
+            failed_shared_write(cluster, work)
         elif args.metadata_revision:
             metadata_revision(cluster, work)
         elif args.quota_observation:
