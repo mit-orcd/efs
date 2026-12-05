@@ -25,8 +25,9 @@
  * wait for the mark of a stored chunk whose uploader had no scope (the reclaim
  * thread, the background REPORT's flush: its window carries no record, so no
  * event) starts its B at its own begin, so a call in a stalled scope can wait
- * up to one more B there; between the record and the mark that uploader sends
- * nothing (put_window.h).
+ * up to one more B in each such wait (the flush makes one per stored chunk and
+ * fails at the first that runs out); between the record and the mark that
+ * uploader sends nothing (put_window.h).
  *
  * Steps. A source inside a step that has its own bound, ending at or after the
  * waiter's expiry, keeps the waiter while it is in that step; at the latest B
