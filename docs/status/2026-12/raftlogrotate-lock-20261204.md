@@ -2,12 +2,17 @@
 
 Performance work from the coordinator's serial-wait review (Dec 3, marked "not verified"); it blocks nothing in alpha
 1.0. Piece 1 of the `raftlogrotate` task: confirm, red test, measurement, design. **No source change.**
-**Verdict: the wait is real on devel and it lives by the drop rule.** In a 5-minute run on xorinox, 18 rotations
-(6 per member) held `d->mu` in their final step for a median of 6.1 to 11.4 ms by member (longest 15.2 ms). The
-member's host pump thread waited behind them 10 times, 8 of them over 1 ms (longest 15.2 ms). The pump is the thread that appends the entries it
-receives; it waited in its first store call of that receive (`disk_last`, `disk_get`), not in `disk_append` itself
-(0 waits there). The design below takes the three syscalls out from under the lock; a sync asked for during the
-rename window still waits for it. The coordinator decides the go.
+**Verdict: the wait is real on devel; by the literal drop rule the piece is dropped, and the coordinator rules.**
+No log append (`disk_append`) waited behind a rotation in two runs on xorinox (0 of 15 waits in a final step). What
+did wait: in run 1 (300 s) 18 rotations held `d->mu` in their final step for a median of 6.1 to 11.4 ms by member
+(longest 15.2 ms), and the member's host pump thread waited behind them 10 times, 8 of them over 1 ms (longest
+15.2 ms), in its first store call of a receive (`disk_last`, `disk_get`). Run 2 (120 s) followed that thread: its
+next append or sync after such a wait was, in both cases over 1 ms, the follower batch's `fdatasync`
+(`raft_log_defer_end`) 0.1 ms later, with no append in between. So the rotation delays the pump's receive and the
+follower's durability acknowledgement, not an append's write. A design is below in case the coordinator keeps the
+piece; it frees reads and appends entirely, but a sync asked for during the rename window still waits for the second
+`fdatasync`, the `rename` and the directory `fsync`. Measured, that window is most of the final step: the gain for
+the pump's acknowledgement is only the first `fdatasync`'s share (median 1.4 to 6.7 ms of 6.1 to 11.4).
 
 Tested source: devel `c79a587b9` (branch `claude/raftlog-rotate-b0a25a`, head named in the hand-over). Host xorinox
 (16 threads, Rocky Linux, gcc 14.4.1, Python 3.12), stores on XFS (`/dev/mapper/rl-home`, `noatime`), log opened
@@ -50,7 +55,7 @@ Who else takes `d->mu` (`src/raft/raft_disk.c`): `disk_append` (363), `disk_save
 (401), `disk_save_snap` (497), `disk_save_cfg` (547), reads `disk_get` (434), `disk_last` (478), `disk_load_*`,
 `disk_log_floor`, `disk_log_new_bytes`, the watermark getters (800, 815); syncs in `raft_log.c`:
 `log_sync_prefix_locked` (drops it around its own `fdatasync`, 207-213), `raft_log_defer_end` (334, `batch_end`),
-`efs_raft_disk_sync_release_wait` and the hold functions (1173-1243).
+`efs_raft_disk_sync_release_wait` (1236) and the hold functions (1181-1236).
 
 **What merge `457d35b51` (durable-close) requires of the order.** It made every sync target logical:
 `log_sync_prefix_locked(d, hold, target)` returns once `d->base + d->synced_bytes >= target`, and
@@ -116,13 +121,20 @@ because efsd is not PIE, fixed after the run, the chains below by the same arith
 | connection thread: `host_read_control` > `log_term` > `disk_get` | 1 | 1 | 5,633 |
 | `disk_append`, `disk_truncate_from`, `disk_save_*` | 0 | 0 | |
 
-The pump waits once per rotation, in its first store call; the entries of that receive are appended after it in
-the same call, and every other group's work on that member (sends, applies, proposals' submission) waits with it.
+The pump waits at most once per rotation, in its first store call of a receive or a flush; while it waits, the
+member's other pump work (sends, applies) waits with it. Whether an append follows in the same call was counted in
+run 2: it did not (below).
 Waits of a thread woken from `pthread_cond_wait(&d->cv)` are not counted (they reacquire inside the wait).
 
-Raw output: `xorinox:~/efs-artifacts/raftlogrotate-20261204/` (`run1.out`, the three member logs, the mount log,
-`count-patch.diff`, `pre-run.txt`, `SOURCE`), `SHA256SUMS` sha256
-`2336ddbd7acdf8995ac9bb8307c9296375250f6d9746434f842d94148dc0f0a0`. Resolve a `bt=` line with
+**Run 2** (120 s, same setup, the patch also logging a waiting thread's next `disk_append`, `raft_log_defer_end` or
+`efs_raft_disk_sync_release_wait`; `uptime` before 0.25, 0.61, 1.37, after 5.37, 2.42, 1.95; 22,338 pairs): 6
+rotations, 4 waits in a final step (3 over 1 ms, longest 11,131 us, a connection thread's `log_term`). The pump's
+two waits in `disk_last` (5,222 and 2,230 us) were followed by `raft_log_defer_end` after 132 and 83 us with no append
+between; the one `disk_append` that followed a wait came 174 us after a 71 us wait.
+
+Raw output: `xorinox:~/efs-artifacts/raftlogrotate-20261204/` (`run1.out`, `run2.out`, the member and mount logs of
+each run, `count-patch.diff` and `count-patch-run2.diff`, `pre-run*.txt`, `SOURCE`), `SHA256SUMS` sha256
+`0b0c3b62b71155e9208667db427303bbec122e2acddb8c824e0bef6e7b0bfd84`. Resolve a `bt=` line with
 `addr2line -f -e TREE/tests/faults/efsd 0x<offset + 0x400000>` per address.
 
 ## Design (for the coordinator's go; nothing written yet)
@@ -146,7 +158,9 @@ logical target afterwards; `raft_log_maybe_rotate_locked` and `raft_log_rotate_l
 State an append sees: its `pwrite` goes to the old fd until step 3 and to the new fd after; it never waits for a
 syscall of the rotation. A sync asked for during step 2 waits for the second `fdatasync`, the rename and the
 directory sync (about 5 ms measured), as long as on devel but with `d->mu` free: the pump's reads and appends do not
-wait, only its durability waits.
+wait, only its durability waits. The after-measurement must therefore also time sync callers that wait while the
+rotation holds the flag (the counting patch here sees only lock waits, and the red test defers its sync until after
+the rotation), or a fix could show 3 to 0 with the pump's acknowledgement still stalled.
 
 | crash after | files on disk | what recovery reads |
 |---|---|---|
@@ -180,21 +194,22 @@ they already have for another sync. `rotator_main` does not change.
 ## Background items (read only; no test, no fix)
 
 **(a) `host_gc_trunc_pass()`** (`src/server/raft_host.c` 12998, devel `c79a587b9`). Real. For each pending truncate
-inode it calls `host_gc_propose()` per item: `RETIRE` (13058), one `TRUNC_SWEEP` per active lane (13090),
-`SWEEP_DONE` per lane (13107), then `RETIRE`. `host_gc_propose` (10831) calls `host_bg_propose` (10784), which on
+inode it calls `host_gc_propose()` per item: `RETIRE` (13058), one `TRUNC_SWEEP` per active lane (13086),
+`SWEEP_DONE` per lane (13100), then `RETIRE` (13111). `host_gc_propose` (10831) calls `host_bg_propose` (10784), which on
 the leader proposes (`host_propose_hinted`, 10802) and then waits for that entry's verdict (`host_wait_verdict`,
 10810): one log append, its `fdatasync`, a quorum round trip and the apply per item, one after another, up to
 `TRUNC_PASS_PROPOSALS` (128) per pass and `TRUNC_PASS_INODES` (32) inodes, within `GC_FRAG_BUDGET_US`. Other GC
 passes already have batched forms (`REAP_MULTI`, `LANE_SWEEP_MULTI`); this one has none. Effect: after many
-`ftruncate()` calls the space is reclaimed at one commit round per item; foreground calls do not wait on it. How to
+`ftruncate()` calls the space is reclaimed at one commit round per item (whether a foreground call ever waits on
+this pass was not read). How to
 count: a counting patch around `host_bg_propose` inside the pass (proposals and verdict waits per pass), with N files
-of data on 8 lanes each truncated to 0, then the pass's count per inode (devel: 2 x lanes + 1 or 2) against one
+with data on several lanes each truncated to 0, then the pass's count per inode (devel: 2 x lanes + 1 or 2) against one
 batch.
 
 **(b) `host_fin_thread()`** (11499). Real. One thread takes items from the ring under `fin_mu`. Retire-only items at
 the head are batched (`host_fin_take`, up to `EFS_MD_TXN_BATCH_MAX`); any other item goes alone to `host_fin_one()`
 (11312), which can poll the decision every `HOST_FIN_POLL_US` (5 ms) with a quorum read until `HOST_FIN_MAX_NS`
-(10 s), propose `DECIDE ABORT` and wait (11337, 11378), then send one `RESOLVE` per participant shard serially
+(10 s), propose `DECIDE ABORT` and wait (11337, 11380), then send one `RESOLVE` per participant shard serially
 (`host_resolve_send`, retried on BUSY). So a transaction whose decision is not yet readable (a leader change
 truncated its COMMIT) holds every item queued behind it, including ready ones, for up to 10 s; their intents stay
 and later calls on those names answer BUSY until then. How to count: stamp each item at `host_fin_add` and at take;
@@ -223,8 +238,9 @@ script prints its work directory under `TMPDIR`; remove it with `edelete --force
 
 ## Not verified
 
-- One run, one host, one file system (XFS on one device); no repeat. A slower device makes the final step longer.
+- Two runs, one host, one file system (XFS on one device). A slower device makes the final step longer.
 - The production snapshot window (512 MiB) was not run; rotations were made frequent with `EFS_FAULT_SNAP_BYTES`.
 - Waits of threads woken from `pthread_cond_wait` (sync waiters) behind the rotation are not counted.
+- No Python 3.9 interpreter was used (Mac and xorinox have 3.12 or later); the files avoid 3.10+ syntax by reading.
 - The design is read, not built: no mutant run yet, and the crash table is by reading.
 - How much a metadata call's latency moves: not measured (the stall is one per rotation per member, every ~50 s here).
