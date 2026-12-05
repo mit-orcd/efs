@@ -1499,6 +1499,14 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
                 return rc;
         }
     }
+    if (verdict == EFS_OK && flags == (EFS_LEASE_EDGE_OPEN | EFS_LEASE_EDGE_CLEAR_PENDING)) { /* SPIKE (D83) */
+        struct efs_opid other;
+        rc = efs_lease_sole(kv, ino, gen, lkey, &other);
+        if (rc == EFS_OK && !other.session_epoch)
+            rc = efs_delegation_created(kv, ino, gen, &q->id, &offer, items, &count);
+        if (rc != EFS_OK)
+            return rc;
+    }
     struct edge_reply *reply=&window.replies[window.count++];
     reply->seq=q->id.seq;reply->ino=ino;reply->gen=gen;reply->rc=verdict;
     memcpy(reply->digest,digest,32);

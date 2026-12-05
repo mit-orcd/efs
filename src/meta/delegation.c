@@ -366,6 +366,31 @@ int efs_delegation_offer(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const s
     return append_event(kv, ino, gen, &state, storage, items, n);
 }
 
+/* SPIKE (D83): the creating mount's first open of a file nobody else holds starts EXCLUSIVE. No event row: the owner
+ * has nothing to answer. The rights changed from none, so the mirror is pending as after a GRANT_ACK. */
+int efs_delegation_created(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
+                           struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
+{
+    struct efs_delegation state;
+    uint32_t len;
+    int rc = efs_delegation_get(kv, ino, gen, &state);
+    if (rc != EFS_OK || state.revision)
+        return rc;
+    rc = row_key(ino, gen, storage->file, &len);
+    if (rc == EFS_OK)
+        rc = efs_txn_key_exclusive(kv, storage->file, len);
+    if (rc != EFS_OK)
+        return rc;
+    state.phase = EFS_DELEG_EXCLUSIVE;
+    state.owner = *holder;
+    state.grant = state.revision = 1;
+    state.mirror_pending = 1;
+    __atomic_add_fetch(&changes, 1, __ATOMIC_RELEASE);
+    pack(&state, storage->value);
+    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->file, len, storage->value, ROW_LEN};
+    return EFS_OK;
+}
+
 int efs_delegation_reclaim(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                            struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
 {
