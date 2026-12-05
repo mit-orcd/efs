@@ -295,6 +295,24 @@ counting rounds gave 40.42 and 41.78 files/s.
 - The same records reach `raft.log` either way, and every reply still follows an `fdatasync()` that covers it. A
   follower's pass takes one `fdatasync()` of more bytes instead of up to ten in series.
 
+**Estimate, not measured: what remains of the +47% on an intel1-class disk.**
+- Model. Four threads in a closed loop, so files/s is about 4 divided by one file's latency. On nuc this holds:
+  4 / 41.15 = 97 ms against the summed medians create + rename + unlink of 96 ms; 4 / 60.47 = 66 ms against 64.5 ms.
+  One sync per pass saved 31 ms per file on nuc.
+- Assume the saved time scales with what one sync per pass removes from the faster follower's pass (n2, whose
+  acknowledgement completes the quorum). On nuc that is the later `fdatasync()` calls: 80% of a 19.3 ms both-new
+  pass, 15.5 ms.
+- On intel1 (section 4, n2) the later barriers took 67% of a 4.0 ms both-group pass, 2.7 ms, at 3 barriers per
+  pass instead of 6 syncs. That is 0.17 of nuc's 15.5 ms. It is an upper bound for intel1's removable time, because
+  a barrier includes waits and empty barriers. The ratio of the first-sync medians, 0.92 / 2.95 ms = 0.31, is a
+  looser upper bound that ignores the fewer syncs per pass.
+- So one sync per pass would save about 5 to 10 ms per file on intel1. Its plain rate was about 71 files/s
+  (4,964 loops in 70 s, section 4), 56 ms per file. 46 to 51 ms per file gives about 78 to 86 files/s:
+  **roughly +10 to +20%, likely nearer the lower end**.
+- Weak points: the proportional model; section 4 ran older client code (`c79a587b9`, before wave 277); both leaders
+  sat on node 1; and a faster disk also means fewer frames per pass, which this does not model. The fix's
+  before-and-after on intel1 replaces this estimate.
+
 ## 5. Design note, revised after the Dec 4 review (C1 to C4), for the go
 
 **New order in one pass** (`drain_inbox`, `efs_raft_recv_batch`, `recv_batch_finish`):
@@ -424,14 +442,14 @@ the last one.
 ## Raw evidence (outside Git)
 
 Review round (nuc):
-- Location: `nuc:$HOME/efs-raftpump/artifacts/`. It holds `count1`, `count2`, `e2e-plain{1,2,3}`,
+- Location: `nuc:$HOME/efs-artifacts/raftpump-20261204/` (copied with `cp -a` from `$HOME/efs-raftpump/artifacts/` on Dec 4; `sha256sum -c` 98 of 98 OK). It holds `count1`, `count2`, `e2e-plain{1,2,3}`,
   `e2e-proto{1,2,3}` and `proto-count1` (per-pass lines, `load.txt`, `summary.txt`, `before.txt`, `after.txt`),
   plus the build logs.
 - `SHA256SUMS` (whole `artifacts/` tree, including `gated/`) sha256 `7690b55f0c3b9c7b41e03445d9214dd77cb2098984027dab93d5c4d3740609e3`.
 - Patch sha256 at `9ace8a2ee`: `obs.patch` `eb7489f02ac4792b5213dec2e3583660d772293df11c356e258b74ff0e929dc3`, `proto.patch` `a99d79cb5120cb786e8639af8e2bd16e04f1a8c693db793bf788f7e5725b059e`, `proto-count.patch` `fa9caaa8475a464acc3ee59377845f78281ae12bada475e10983264a1154499a`. The ungated versions are in commit `1069a334a`.
 - The first series is at head `16a0be025`. The gated series is at `9ace8a2ee` (`gated/`), with the patch hashes
   at that head.
-- Kept on nuc, which reboots and whose tree is to be cleaned: the lead is asked for a stable path.
+- The stable copy is the lead's chosen path above. The working tree `$HOME/efs-raftpump` stays for the after-measurement.
 
 intel1, first round (section 4):
 
