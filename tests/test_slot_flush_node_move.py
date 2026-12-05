@@ -58,7 +58,8 @@ dcache_note_committed's owns_body release (write.c 11103-11125: body freed, nran
 stored_end, the pin release, whole_seq/sent_whole). The flush is called as its two callers call it (dcache_flush_slot
 for all slots, and the inline help of write()): (s, 0, 0), no file, every entry; A is clean and skipped.
 
-Usage: test_slot_flush_node_move.py [--mutants]   --mutants: each mutant of the fixes (K250, piece c) must fail a case.
+Usage: test_slot_flush_node_move.py [CASE...] [--mutants]   default: every case but moved_third, which make test runs
+by name; --mutants: every case, and each mutant of the fixes (K250, piece c) must fail a case.
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Source: WRITER_TEST_SOURCE.
 """
 from pathlib import Path
@@ -345,9 +346,15 @@ int main(int argc, char **argv)
 '''
 
 
-CASES = ('control', 'moved', 'moved_third', 'moved_reused', 'moved_landed', 'moved_landed_merged', 'moved_bodyless', 'removed',
+ALL = ('control', 'moved', 'moved_third', 'moved_reused', 'moved_landed', 'moved_landed_merged', 'moved_bodyless', 'removed',
          'recreated', 'recreated_meta', 'recreated_snap', 'recreated_snap_landed', 'truncated', 'committed_early',
          'committed_late')
+# moved_third runs under its own command (make test: test_slot_flush_node_move.py moved_third), so the default set costs
+# what it did before it; --mutants runs every case.
+OWN = ('moved_third',)
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+assert all(a in ALL for a in ARGS), ARGS
+CASES = ALL if '--mutants' in sys.argv else tuple(ARGS) or tuple(c for c in ALL if c not in OWN)
 # Mutants of the fix (K250): each must fail a case.
 MUTANTS = [
     ('moved: the old pointer trusted (devel)', '        e = held;\n', ''),

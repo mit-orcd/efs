@@ -1245,6 +1245,27 @@ Branch `claude/client-flush-p6`, cut from devel `f24681371`. Tests and this page
   - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r49-p6`, SHA256SUMS sha256 `ca5e603685df90e622cec8f019f7575f8ad2931a3a0326f117021e5d6aabcc98`.
 - Reproduce: `python3 tests/test_slot_flush_node_move.py --mutants`; `python3 tests/test_put_window_deadline.py`; `python3 scripts/evidence/clientflush/flush_rounds_mutants.py 3`.
 
+**Budget, the lead's ruling after the hand-over.**
+- On node9900 (gcc 11, eight copies at once, three rounds) the slot-flush test with `moved_third` was 0.269–0.282 s. That is above the 0.33 s row with the × 1.25 margin.
+- So `moved_third` runs under its own command, `python3 tests/test_slot_flush_node_move.py moved_third`: in `make test`, in both lists of `tests/sanitizer_check.sh` (`slot_flush_node_move_third`) and in `tests/sanitizer_run.py` (asan 131, tsan 116).
+  - Provisional row 0.60 s: nuc r50, slowest of 24 copies 0.477 s, × 1.25. The lead sets the final row on node9900.
+  - `--mutants` still runs every case, and the walk-stop mutant is killed by `moved_third`.
+- **Measured on nuc (r50; gcc 14.4.1, Python 3.12, uptime 5 h 57 min, load below 1.7), eight copies at once, interleaved by round:**
+
+  | command | rounds | slowest | median | mean |
+  |---|---|---|---|---|
+  | devel default | 3 | 0.491 s | 0.476 s | |
+  | this piece's default (no `moved_third`) | 3 | 0.510 s | 0.480 s | |
+  | `moved_third` alone | 3 | 0.477 s | 0.466 s | |
+  | devel default | 6 | 0.504 s | 0.481 s | 0.485 s |
+  | this piece's default | 6 | 0.506 s | 0.484 s | 0.483 s |
+  | this piece's default, the call put back to `(0, 1, 1)` | 6 | 0.503 s | 0.487 s | 0.488 s |
+
+  - On nuc neither the callers' arguments nor `moved_third` changes the cost measurably; nearly all of a command's time is its compile.
+  - The separate command adds one more compile, about 0.48 s, to the gate.
+  - r49 had measured the default set with `moved_third` at 0.506 s against devel's 0.486 s.
+  - Raw: `nuc:$HOME/efs-artifacts/clientflush-20261204-r50-p6`, SHA256SUMS sha256 `9f98e60b3e96fd728d49a4ebe6fba0ff3a2bb5b4fb663fa37fae5384e42eee95`.
+
 ## Limits and what is owed
 - Step 1 is shown on the real flush code with stubbed landings, takes and uploads, not on a mounted client. The mounted case is piece 5 (section 14b). Piece 5b compiles the real capture and every failure exit (section 18).
 - Before piece 5b, of the failure exits only `dcache_flush_keep` ran as real code in the K249 harness; `test_put_window_callers.py exits` now runs all seven.
