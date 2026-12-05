@@ -44,7 +44,11 @@ def chain(bt):
     offs = [x for x in bt.split(',') if x]
     new = [x for x in offs if x not in _names]
     if new:
-        out = subprocess.run(['addr2line', '-f', '-e', str(tree / 'tests/faults/efsd')] + new,
+        exe = tree / 'tests/faults/efsd'
+        with open(exe, 'rb') as f:
+            exec_type = f.read(18)[16]  # ELF e_type: 2 = ET_EXEC, loaded at 0x400000 (x86-64); 3 = PIE
+        base = 0x400000 if exec_type == 2 else 0
+        out = subprocess.run(['addr2line', '-f', '-e', str(exe)] + ['0x%x' % (int(x, 16) + base) for x in new],
                              capture_output=True, text=True).stdout.split('\n')
         for i, x in enumerate(new):
             _names[x] = out[2 * i] if 2 * i < len(out) else '?'
