@@ -114,35 +114,6 @@ static int identity(struct efs_opid *id);
  * both groups know them (the members answer the rights query when they do); a worker asks right after the open, and
  * the first flush asks here if that has not ended. Without an answer the publication goes out as it is and the
  * member refuses it: nothing is stored under rights one group does not know. */
-static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
-{
-    uint64_t grant = 0;
-    int due = 0;
-    pthread_mutex_lock(&mu);
-    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next) {
-        if (f->ino == ino && f->gen == gen) {
-            grant = f->grant;
-            due = f->mirror_due;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&mu);
-    struct efs_opid id;
-    struct efs_delegation_view v;
-    int rc = due ? identity(&id) : EFS_ERR_INVAL;
-    while (rc == EFS_OK && (rc = efs_client_delegation_view(ino, gen, &id, &v)) == EFS_ERR_BUSY &&
-           !efs_client_rpc_past_deadline())
-        rc = EFS_OK;
-    if (due && rc == EFS_OK) {
-        pthread_mutex_lock(&mu);
-        for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
-            if (f->ino == ino && f->gen == gen)
-                f->mirror_due = 0;
-        pthread_mutex_unlock(&mu);
-    }
-    return grant;
-}
-
 static int identity(struct efs_opid *id)
 {
     return efs_client_publication_id(__atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED), id);
@@ -408,6 +379,57 @@ static int election_in_progress(int rc)
            rc == EFS_ERR_NET || rc == EFS_ERR_BUSY;
 }
 
+/* The grant a publication of this file is sent under. D83: nothing is published under a create's grant before both
+ * metadata groups know it (a rights query makes the members tell the other group). An election or a lost reply is
+ * asked again inside one no-progress budget (D64): with the grant handed out unasked the members answer the
+ * publication "busy" until this mount's worker has asked, and a new file's first fsync() waits for that worker. */
+static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
+{
+    uint64_t grant = 0;
+    struct efs_file_delegation *due = NULL;
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next) {
+        if (f->ino == ino && f->gen == gen) {
+            grant = f->grant;
+            if (f->mirror_due) {
+                due = f;
+                f->references++;
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    if (!due)
+        return grant;
+    struct efs_opid id;
+    struct efs_delegation_view v;
+    struct efs_wait_scope scope;
+    struct efs_wait w;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    efs_wait_begin(&w);
+    int rc = identity(&id);
+    while (rc == EFS_OK) {
+#if EFS_FAULTS
+        rc = efs_fault_delegation_hold("grant-view", ino) == EFS_ERR_IO ? EFS_ERR_NET : recall_view(due, &id, &v, &w);
+#else
+        rc = recall_view(due, &id, &v, &w);
+#endif
+        if (!election_in_progress(rc))
+            break;
+        pthread_mutex_lock(&mu);
+        rc = efs_wait_cond(&w, &due->changed, &mu, NULL, efs_wait_now_ms() + 20);
+        pthread_mutex_unlock(&mu);
+    }
+    efs_wait_end(&w, NULL);
+    efs_wait_scope_leave(&scope);
+    pthread_mutex_lock(&mu);
+    if (rc == EFS_OK)
+        due->mirror_due = 0;
+    pthread_mutex_unlock(&mu);
+    file_put(due);
+    return grant;
+}
+
 /* A PAUSED barrier with grant zero has no cache owner. Its mutation is
  * guarded at commit, while peers can continue ordinary write-through I/O.
  * A nonzero grant still names an owner quiesced through that operation. */
@@ -430,6 +452,11 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
 {
     struct efs_delegation_view v;
     *waiting = 0;
+#if EFS_FAULTS
+    /* Keeps the other group unaware of a create's grant until a test lets the worker go. */
+    if (__atomic_load_n(&f->mirror_due, __ATOMIC_RELAXED))
+        (void)efs_fault_delegation_hold("created-view", f->ino);
+#endif
     int rc = recall_view(f, id, &v, w);
     if (rc != EFS_OK) {
         *waiting = election_in_progress(rc);

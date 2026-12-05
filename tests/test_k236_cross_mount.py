@@ -666,6 +666,48 @@ def created_lost_reply(cluster, work):
     print('PASS a create whose open step reply was lost leaves no rights behind', flush=True)
 
 
+def created_first_flush(cluster, work):
+    """D83: the creating mount's first flush of a new file asks the members whether both metadata groups know the
+    create's grant. Here the mount's own worker has not asked yet and the flush's first question fails (as in an
+    election or with a lost request): fsync() returns 0 without waiting for the worker, and another mount's stat() and
+    pread() return the bytes."""
+    control, held, fail = work / 'hold', work / 'worker', work / 'ask'
+    os.mkfifo(held)
+    os.mkfifo(fail)
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        creator = mount(cluster, 1, 'creator', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = normal
+    other = mount(cluster, 2, 'other')
+    with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+        worker = opened(fds, held, os.O_RDWR | os.O_NONBLOCK)
+        ask = opened(fds, fail, os.O_RDWR | os.O_NONBLOCK)
+        control.write_text(f'created-view 0 {held}\n')
+        a = opened(fds, creator.path/'first', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        try:
+            creator.wait_log(r'u1-held phase=created-view ')
+            control.write_text(f'grant-view 0 {fail}\n')
+            assert os.pwrite(a, b'A' * PART, 0) == PART
+            started = time.monotonic()
+            pending = pool.submit(os.fsync, a)
+            try:
+                creator.wait_log(r'u1-held phase=grant-view ')
+            finally:
+                os.write(ask, b'L')
+            pending.result(timeout=30)
+            took = time.monotonic() - started
+            # The worker is still held: the flush asked again by itself. Left to the worker, fsync() returns only
+            # when the worker gets through (here when its hold runs out, about 7 s).
+            assert took < 3, f'fsync() of a new file waited {took:.1f} s for the mount\'s worker'
+        finally:
+            os.write(worker, b'G')
+        assert os.stat(other.path/'first').st_size == PART
+        verify(opened(fds, other.path/'first', os.O_RDWR), b'A' * PART)
+    print('PASS a failed rights query in a new file\'s first flush is asked again', flush=True)
+
+
 def lost_owner_replies(cluster, work):
     """Drop confirmed grant and surrender replies while leadership changes."""
     control = work / 'hold'
@@ -1426,6 +1468,7 @@ def mount(cluster, node, name, *rest, **kw):
     return Within(k.Mount(cluster, node, f'{mode}-{name}', *rest, **kw), mode)
 
 
+CREATED = ('created_lost_reply', 'created_first_flush')   # D83, one after the other on one cluster
 IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
              'metadata_revision')
 SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests')
@@ -1445,6 +1488,7 @@ def main():
     mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
+    mode.add_argument('--created-first-flush', action='store_true', help='D83: a new file\'s first flush meets a failed rights query')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
     mode.add_argument('--unknown-outcome', action='store_true', help='a call whose commit a member held past the bound does not take effect after another mount\'s later call')
@@ -1460,7 +1504,7 @@ def main():
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     chosen = [action.dest for action in mode._group_actions if getattr(args, action.dest)]
-    if len(chosen) > 1 and not (set(chosen) <= set(IN_SERIES) or set(chosen) <= set(SIDE_BY_SIDE)):
+    if len(chosen) > 1 and not (set(chosen) <= set(IN_SERIES) or set(chosen) <= set(SIDE_BY_SIDE) or set(chosen) <= set(CREATED)):
         parser.error(f'these modes do not share a run: {chosen}')
     count = args.members
     if not k.fuse_ok():
@@ -1501,6 +1545,8 @@ def main():
                 worker_pressure(cluster, separate_parents=name == 'directory_pressure')
             elif name == 'created_lost_reply':
                 created_lost_reply(cluster, work)
+            elif name == 'created_first_flush':
+                created_first_flush(cluster, work)
             elif name == 'lost_owner_replies':
                 lost_owner_replies(cluster, work)
             elif name == 'lost_access_reply':
@@ -1544,7 +1590,7 @@ def main():
 
         if len(chosen) < 2:
             run(chosen[0] if chosen else None, work)
-        elif set(chosen) <= set(IN_SERIES):
+        elif set(chosen) <= set(IN_SERIES) or set(chosen) <= set(CREATED):
             for name in chosen:
                 apart(name)
         else:
