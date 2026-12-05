@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 284 merge](ledger/20261204-026-wave-284.md): **merged into devel Dec 4 (documents and evidence scripts only, no gate)**
 - [Wave 282 merge](ledger/20261204-025-wave-282.md): **merged into devel Dec 4 (documents and evidence scripts only, no gate)**
 - [Wave 281 merge](ledger/20261204-024-wave-281.md): **merged into devel Dec 4 (gate `1b0d8fcb4`)**
 - [Results committed on devel by another agent](ledger/20261204-023-other-agent-results.md): **on devel Dec 4, not through a wave, not gated or reviewed by the coordinator**

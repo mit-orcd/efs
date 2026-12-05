@@ -1,0 +1,212 @@
+diff --git a/src/raft/raft.c b/src/raft/raft.c
+index c9db658..c34894c 100644
+--- a/src/raft/raft.c
++++ b/src/raft/raft.c
+@@ -4,6 +4,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <stdarg.h>
+ #include "efs/telemetry.h"
+ 
+ struct recv_replies {
+@@ -2832,7 +2833,29 @@ static int recv_overlap_batch(struct efs_raft *r,const struct efs_raft_msg *m,
+     return 1;
+ }
+ 
++/* raftpump design count (evidence only): per-frame records for the pump pass. */
++extern __thread unsigned rp_fsyncs;
++__thread char rp_fr[32768];
++__thread unsigned rp_fl, rp_fover;
++static void rp_put(const char *fmt, ...)
++{
++    va_list ap;
++    if (rp_fl + 64 >= sizeof(rp_fr)) { rp_fover = 1; return; }
++    va_start(ap, fmt);
++    int k = vsnprintf(rp_fr + rp_fl, sizeof(rp_fr) - rp_fl, fmt, ap);
++    va_end(ap);
++    if (k > 0 && rp_fl + (unsigned)k < sizeof(rp_fr)) rp_fl += (unsigned)k; else rp_fover = 1;
++}
++static int recv_batch_finish_real(struct efs_raft *r, int prior);
+ static int recv_batch_finish(struct efs_raft *r, int prior)
++{
++    unsigned a = rp_fsyncs;
++    int rc = recv_batch_finish_real(r, prior);
++    rp_put("b%u,%u,%d;", (unsigned)r->group, rp_fsyncs - a, rc);
++    return rc;
++}
++
++static int recv_batch_finish_real(struct efs_raft *r, int prior)
+ {
+     struct recv_replies *q = r->recv_replies;
+     if (BO_ON()) {
+@@ -2911,6 +2934,27 @@ int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
+             if (BO_ON()) recv_overlap_observe(r,&msgs[i],shape);
+             eligible=overlap=recv_overlap_batch(r,&msgs[i],shape,&bytes,&novel);
+         }
++        /* Design eligibility: as if this group's cohort were open (noop and the
++         * overlap read boundary depend on it). */
++        int rp_c = eligible, rp_ov = overlap;
++        /* kind: 1 tail-extending AE, 2 noop (joins an open cohort only), 3 overlap suffix */
++        int rp_kind = noop ? 2 : overlap ? 3 : eligible ? 1 : 0;
++        uint64_t rp_bytes = bytes;
++        if (!rp_c) {
++            struct recv_replies *rp_sv = r->recv_replies, rp_dummy;
++            uint64_t b2 = 0; uint32_t nv2 = 0;
++            if (!rp_sv) { memset(&rp_dummy, 0, sizeof(rp_dummy)); r->recv_replies = &rp_dummy; }
++            rp_c = recv_batch_noop(r, &msgs[i]);
++            r->recv_replies = rp_sv;
++            if (rp_c) rp_kind = 2;
++            if (!rp_c && reject==BO_TAIL_BEHIND && rp_sv) {
++                r->recv_replies = NULL;
++                rp_c = rp_ov = recv_overlap_batch(r,&msgs[i],recv_overlap_shape(r,&msgs[i]),&b2,&nv2);
++                r->recv_replies = rp_sv;
++                if (rp_c) rp_kind = 3;
++                rp_bytes = b2;
++            }
++        }
+         if (r->recv_replies && (!eligible || total + bytes > EFS_RAFT_AE_BYTES)) {
+             BO_COUNT(!eligible ? BO_FOLLOW_INELIGIBLE : BO_FOLLOW_BYTES);
+             if (!eligible && reject==BO_TAIL_BEHIND && BO_ON())
+@@ -2936,7 +2980,14 @@ int efs_raft_recv_batch(struct efs_raft *r, const struct efs_raft_msg *msgs,
+             r->recv_replies = &replies;
+         }
+         if (overlap) BO_COUNT(BO_BATCH_OVERLAP);
++        unsigned rp_a = rp_fsyncs;
++        int rp_in = r->recv_replies != NULL;
+         rc = efs_raft_recv(r, &msgs[i]);
++        /* g,type,nentries,in_devel_cohort,kind,bytes,own_fsyncs,rc,role,read_boundary,read_probe */
++        rp_put("f%u,%u,%u,%d,%d,%llu,%u,%d,%u,%d,%d;", (unsigned)r->group, (unsigned)msgs[i].type,
++               (unsigned)msgs[i].nentries, rp_in, rp_c ? rp_kind : 0, (unsigned long long)rp_bytes,
++               rp_fsyncs - rp_a, rc, (unsigned)r->role, rp_ov && msgs[i].last_log_index != 0,
++               msgs[i].last_log_index != 0);
+         if (rc != EFS_OK) {
+             if (r->recv_replies) BO_COUNT(BO_FOLLOW_ERROR);
+             return r->recv_replies ? recv_batch_finish(r, rc) : rc;
+diff --git a/src/raft/raft_log.c b/src/raft/raft_log.c
+index 0be6b77..25263bb 100644
+--- a/src/raft/raft_log.c
++++ b/src/raft/raft_log.c
+@@ -137,6 +137,9 @@ static int write_all(int fd, const uint8_t *p, size_t n, uint64_t off)
+     return EFS_OK;
+ }
+ 
++extern __thread unsigned rp_fsyncs;
++extern __thread uint64_t rp_fsync_first_us, rp_fsync_rest_us;
++
+ /* One fsync serves every append that was already written when it started:
+  * a caller needing round R waits for sync_done >= R rather than issuing its
+  * own. Caller holds d->mu. honor_hold: a shared hold means "more appends
+@@ -205,7 +208,16 @@ static int log_sync_prefix_locked(struct efs_raft_disk *d, int honor_hold,
+             pthread_mutex_unlock(&d->mu);
+             /* Recovery requires the log bytes and length; fdatasync
+              * persists both without unrelated timestamp metadata. */
+-            if (fdatasync(d->fd) != 0) {
++            struct timespec rp_a, rp_b;
++            clock_gettime(CLOCK_MONOTONIC, &rp_a);
++            int rp_rc = fdatasync(d->fd);
++            clock_gettime(CLOCK_MONOTONIC, &rp_b);
++            {
++                uint64_t rp_us = (uint64_t)(rp_b.tv_sec - rp_a.tv_sec) * 1000000u +
++                                 (uint64_t)((rp_b.tv_nsec - rp_a.tv_nsec) / 1000);
++                if (!rp_fsyncs++) rp_fsync_first_us += rp_us; else rp_fsync_rest_us += rp_us;
++            }
++            if (rp_rc != 0) {
+                 pthread_mutex_lock(&d->mu);
+                 d->io_failed = 1;
+                 BO_COUNT(BO_SYNC_ERROR);
+@@ -227,6 +239,10 @@ static int log_sync_prefix_locked(struct efs_raft_disk *d, int honor_hold,
+     }
+ }
+ 
++/* raftpump evidence: per-thread fdatasync count and time (read by drain_inbox). */
++__thread unsigned rp_fsyncs;
++__thread uint64_t rp_fsync_first_us, rp_fsync_rest_us;
++
+ static int log_sync_locked(struct efs_raft_disk *d, int honor_hold)
+ {
+     return log_sync_prefix_locked(d, honor_hold, d->base + d->bytes);
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 15925c6..02b3653 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -8736,6 +8736,24 @@ static void host_inbox_batch_handoff(struct efs_raft_host *h)
+     pthread_mutex_lock(&h->mu);
+ }
+ 
++extern __thread unsigned rp_fsyncs;
++extern __thread uint64_t rp_fsync_first_us, rp_fsync_rest_us;
++extern __thread char rp_fr[32768];
++extern __thread unsigned rp_fl, rp_fover;
++static uint64_t rp_now(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
++}
++static uint64_t rp_last(struct efs_raft_host *h, uint32_t group)
++{
++    uint64_t idx = 0, term = 0;
++    struct efs_raft_store *st = h->disk ? efs_raft_disk_group(h->disk, group) : NULL;
++    if (!st || st->last(st, &idx, &term) != EFS_OK) return 0;
++    return idx;
++}
++
+ static void drain_inbox(struct efs_raft_host *h)
+ {
+     struct host_inbox_item local[HOST_INBOX_MAX];
+@@ -8743,6 +8761,11 @@ static void drain_inbox(struct efs_raft_host *h)
+ 
+     n=host_inbox_take(h,local);
+     host_note_queued_reads(h,local,n);
++    uint64_t rp_t0 = rp_now();
++    uint64_t rp_l0 = rp_last(h, EFS_RAFT_GROUP_SHARD), rp_l2 = rp_last(h, EFS_RAFT_GROUP_SHARD2);
++    unsigned rp_carried = 0, rp_runs = 0;
++    rp_fsyncs = 0; rp_fsync_first_us = rp_fsync_rest_us = 0;
++    rp_fl = 0; rp_fover = 0; rp_fr[0] = 0;
+ 
+     if (n) BO_HIST(BH_INBOX, n);
+     else BO_COUNT(BO_INBOX_EMPTY);
+@@ -8769,6 +8792,8 @@ static void drain_inbox(struct efs_raft_host *h)
+                                            &msg, cmd, cmd_cap);
+             free(local[i].buf);
+             if (rc == EFS_OK) r = group_raft(h, msg.group);
++            if (rc == EFS_OK && msg.type == EFS_RAFT_MSG_AE_REQ && msg.nentries)
++                rp_carried |= msg.group == EFS_RAFT_GROUP_SHARD ? 1u : 2u;
+         }
+         if (count && (r != pending || count == EFS_RAFT_RECV_MAX ||
+                       bytes + cmd_cap > EFS_RAFT_AE_BYTES)) {
+@@ -8777,6 +8802,7 @@ static void drain_inbox(struct efs_raft_host *h)
+             else if (r != pending) BO_COUNT(BO_HOST_GROUP);
+             else if (count == EFS_RAFT_RECV_MAX) BO_COUNT(BO_HOST_COUNT);
+             else BO_COUNT(BO_HOST_BYTES);
++            rp_runs++;
+             (void)efs_raft_recv_batch(pending, msgs, count);
+             for (uint32_t j = 0; j < count; j++) free(commands[j]);
+             count = 0;
+@@ -8790,6 +8816,25 @@ static void drain_inbox(struct efs_raft_host *h)
+             bytes += cmd_cap;
+         } else free(cmd);
+     }
++    if (n) {
++        static FILE *rp_f;
++        static int rp_tried;
++        uint64_t rp_us = rp_now() - rp_t0;
++        unsigned rp_new = (rp_last(h, EFS_RAFT_GROUP_SHARD) > rp_l0 ? 1u : 0u) |
++                          (rp_last(h, EFS_RAFT_GROUP_SHARD2) > rp_l2 ? 2u : 0u);
++        if (!rp_tried) {
++            const char *path = getenv("EFS_RAFTPUMP_OBS");
++            rp_tried = 1;
++            if (path && *path) rp_f = fopen(path, "a");
++        }
++        if (rp_f) {
++            fprintf(rp_f, "pass t=%llu us=%llu n=%d carried=%u new=%u runs=%u fsyncs=%u f1=%llu frest=%llu fo=%u fr=%s\n",
++                    (unsigned long long)rp_t0, (unsigned long long)rp_us, n, rp_carried, rp_new, rp_runs,
++                    rp_fsyncs, (unsigned long long)rp_fsync_first_us, (unsigned long long)rp_fsync_rest_us,
++                    rp_fover, rp_fr);
++            fflush(rp_f);
++        }
++    }
+ }
+ 
+ /* Persist last_applied without compacting the log. Restart restores it so
