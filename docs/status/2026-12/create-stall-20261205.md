@@ -251,6 +251,7 @@ reserve is 16 MiB for every quota here (1/64 of the quota is below 16 MiB, `segm
   suspect (the physical-floor check in `server_phys_admit_locked` returns the same `EFS_ERR_QUOTA`,
   `segment_store.c:374-388`) beside the fill rate, which XFS cannot reach. A tmpfs run with the quota far below the
   free space, and one with a quota above it, would tell them apart; not made (outside `$HOME`).
+- **Both reproductions so far are on tmpfs.** The K236 agent's amd runs (reported by the tech lead, Dec 5) had the members' stores under `/tmp`, a 60 GiB tmpfs on amd; ours used `/dev/shm` or `/run/user` on xorinox and nuc. The XFS runs of this section are the only disk evidence, and they did not stall.
 - **A2 (partly).** On XFS, `written degraded` lines: 0 per member in all 15 runs. Other packer lines counted: five runs
   had one or two, the two read (runs 114 and 115) were `packer: compact group=0 sources=N moved=N/N`, a normal compaction
   line, not a failure. For the stalled tmpfs runs the per-member counts and the segment bytes at the first stalled
