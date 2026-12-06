@@ -18,6 +18,13 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 | Superseded records | [Status archive](archive/README.md), [project archive](../archive/README.md) |
 | Rare defects parked for alpha | [Known errors](known-errors.md) |
 
+## Alpha 1.1 planning
+
+[Architectural consolidation](alpha-1.1-consolidation.md) now includes a
+[compact-span gate proposal and summary](alpha-1.1-compact-span-gate.md).
+Proposal only: product implementation and runtime qualification remain NOTRUN.
+Existing Alpha 1.0 blockers and release verdicts are unchanged.
+
 ## Current
 
 One row per effort; the owner supplies the exact-source verdict and remaining

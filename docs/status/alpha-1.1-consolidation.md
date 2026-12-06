@@ -9,6 +9,15 @@ performance result. No product binary, cluster or release was changed.
 [Distributed roadmap](2026-10/distributed-cluster-roadmap-20261022.md) ·
 [Release placement ladder D38](decisions.md#d38--metadata-placement-ladder-across-the-alpha-releases-accepted-oct-22)
 
+## December 6 proposal: compact span payloads
+
+[Proposed A11-G gate and release summary](alpha-1.1-compact-span-gate.md) adds
+compact physical payloads for existing immutable spans to the Alpha 1.1 plan.
+It preserves 128 KiB logical chunks, 2+1 protection and fsync durability; it
+changes representation, not the POSIX contract. Status: PROPOSED, implementation
+and runtime gates NOTRUN. A11-A–F and Alpha 1.0 blockers remain unchanged;
+implementation order and the proposed performance bounds require design review.
+
 ## Purpose and release boundary
 
 Alpha 1.1 makes the qualified alpha 1.0 behavior easier to understand, maintain
@@ -237,6 +246,9 @@ mixed-build running cluster is required.
 
 ## Alpha 1.1 exit checklist
 
+- [ ] Proposed A11-G compact-span work has an explicit scope decision and, if
+  included, satisfies its [G0–G6 gates](alpha-1.1-compact-span-gate.md). Deferral
+  requires a recorded release-scope decision; it is not a PASS or waiver of A11-A–F.
 - [ ] A11-A through A11-F complete, with every listed lifecycle and authority
   boundary documented and linked to executable coverage.
 - [ ] Before/after review shows removed duplicate ownership/transitions, not just
