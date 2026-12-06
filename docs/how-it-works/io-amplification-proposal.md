@@ -38,7 +38,47 @@ gate. The external motivating analysis is retained under
 Raw evidence stays outside Git and remains preserved for the investigation.
 Understanding or evaluating this proposal does not require those private captures.
 
-## Proposed direction: protected delta log, then coalesced encoding
+## Existing EFS design: this is not a blank slate
+
+Source inspection: `e25da8d36aed59a4dda7c6bb8a5ac35810b954a2` (the
+previous documentation commit; no new runtime test). EFS already has client
+read caching, a dirty-write cache, immutable delta spans, base-plus-span reads,
+folding, and sparse/truncate validity rules. D1/W17's partial-span work dates to
+September; see [the historical design](../backlog/work-items.md#w17--nine-writers-on-one-file-publish-stale-storm-fsync-eio-and-a-fuse-request-that-outlives-its-process).
+Historical gate results are not qualification of a proposed payload format.
+
+| Existing mechanism | Purpose | Remaining distinction |
+| --- | --- | --- |
+| Dirty ranges and `delta_off` / `delta_len` | Describe a logical subrange update and preserve other writers' bytes | A logical span is not yet a compact physical payload |
+| Base plus immutable spans; bounded folding | Readers assemble versions, and folds consolidate span history | Reading/folding still costs I/O and must retain exact publication identities |
+| Holes, content epochs and truncate fences | Absent/fenced bytes read as zeros; shrink/extend does not resurrect old data | Sparse-file semantics do not shrink the stored object for every small overwrite |
+| Client read and dirty caches | Reuse reads and accumulate pending writes | Cache pressure and fsync boundaries limit coalescing |
+
+The current [chunk upload path](../../src/client/write.c),
+`dcache_put_now_budgeted`, explicitly describes a span as a distinct generation
+of a **full chunk image**. It encodes `chunk_size` bytes, creates fragments of
+`chunk_size / 2`, and carries the logical span offset/length separately. The
+[architecture scaling table](architecture.md) states the same limitation for
+4 KiB updates in 128 KiB chunks. The partial-update merge path can fetch the old
+base; `span_of` permits a span only for eligible ranges and otherwise falls back
+to full-image publication. This is source inspection, not a measurement of the
+frequency of each path in the MariaDB run.
+
+The preferred next investigation is **compact payloads for existing spans**:
+retain the logical 128 KiB chunk and existing publication semantics, but encode
+and store only the changed subrange when eligible. This is different from both
+shrinking every logical chunk and overwriting parity in place. It also avoids
+assuming that EFS needs a second data log. The wire/store format, aligned length,
+checksum scope, read overlay, repair and reclamation implications still require
+review. Existing durability, retry/fencing, hole masking and fold rules remain
+requirements; a byte saving is not permission to weaken them.
+
+## Alternative: protected delta log, then coalesced encoding
+
+This was the initial architectural suggestion. It is now an alternative to
+compare only after the existing compact-span opportunity is understood, not the
+selected implementation direction. EFS's existing immutable spans must not be
+confused with a proposed additional replicated log.
 
 For small overwrites, first persist the changed byte ranges and their identity,
 ordering and checksums in an append-only log. Once the required replicas and
