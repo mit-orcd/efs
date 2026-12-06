@@ -2,7 +2,7 @@
 
 **Purpose:** find why devel stalled under a parallel create load in another agent's K236 measurements (amd, three loopback
 members, each thread `open(O_CREAT|O_EXCL)` + one 4 KiB `pwrite()` + `close()`). Facts only: no fix, no design.
-**Verdict: REPRODUCED and explained on xorinox; NOTRUN on nuc (too slow to reach the cause); amd not used (not allowed).**
+**Verdict: REPRODUCED and explained on xorinox. nuc ran (section A) and did not reproduce it: its fsync-bound rate never filled the quota. amd not used (not allowed).**
 No row, decision, known error or limit states this behaviour; [K151](../k/K151.md), [K147](../k/K147.md) and
 [K176](../k/K176.md) cover its parts (section "Rows that touch it").
 
@@ -34,15 +34,17 @@ One chain, each step measured on the page below.
    writers fill it again within 2 to 3 s, and each member reports 1,024 MiB used of a 1,024 MiB quota.
 3. The packer's next segment upload is refused as full. Its log says `packer: segment g0 id=... written degraded:
    fragment 2 for node 3 not acknowledged (rc=-11); marked for rebuild on return` (`rc=-11` is `EFS_ERR_QUOTA`). That
-   path sets `pk.g[group].backoff_until_ns = now + PK_FAIL_BACKOFF_NS` ([`src/server/packer.c:1111`](../../../src/server/packer.c);
-   the other two failure paths at 1096 and 1122 do the same; the pass is skipped while it runs at 1737). The back-off is
+   path (the segment is written on two fragments because the third member refused as full) sets `pk.g[group].backoff_until_ns = now + PK_FAIL_BACKOFF_NS` ([`src/server/packer.c:1111`](../../../src/server/packer.c);
+   the other four failure sites, 1009, 1023, 1096 and 1122, do the same; the pass is skipped while it runs at 1737). The code comment at that site speaks of an unreachable member; the member here was up and full. The back-off is
    **30 s** (`backoff_ms = 30000`, `packer.c:2096`; header comment `packer.c:53`).
 4. While the group is backed off nothing frees space: no `packer: group=` line for 25 to 30 s (runs 72 and 73, `4x8:1`:
    lines at seconds 3 and 4 of the shape, the next at second 34; run 72, `2x8:1`: first line at 27, `1x32:1`: 27 and 28),
    then one burst packs 2,200 to 15,900 files in a second and usage falls (to 545 to 649 MiB, or 73.7 %).
 5. Meanwhile every `close()` waits in the client's full-store loop. All threads sit in
    `usleep` in `report_retry_pause` ([`src/client/write.c:3107`](../../../src/client/write.c)), called from
-   `put_fragments_parallel_run` (the `PUT_FULL_ASK_MS` = 50 ms ask, calls at `write.c:5857` and `write.c:5901`) through
+   `put_fragments_parallel_run` (the `PUT_FULL_ASK_MS` = 50 ms ask; gdb did not print the line inside the inlined function, so the call
+   is `write.c:5857` or `write.c:5901`, the two sites that pause on a full member; the mount's `put quota backpressure` line,
+   `write.c:5811`, comes from the same function) through
    `chunk_put_worker` (`write.c:12472`), `put_pool_run` (12408) and `flush_pipe_drain` (9170). The loop asks the full
    member again every 50 ms. It ends when a fragment is accepted, when the members' verdict is final (30 s,
    `EFS_WAIT_B_MS`, `put_full_slots_final` `write.c:4619`; a quota refusal always says `wait=1`, `reclaim.c:869-883`), or
@@ -66,14 +68,14 @@ per-member quota 1 GiB unless stated. Shapes are MOUNTSxTHREADS; `:1` is with `p
 | OS, libfuse, Python | Linux 6.12.0-264.22.1.el10_3, fusermount3 3.16.2, 3.12.16 | same |
 | `/home` | XFS on `rl-home` (NVMe) | XFS on `rl-home` |
 | tree and build | `git archive` of the branch head at the time, `make all`, `make tests/faults/efsd`; source of `src/` = devel `1adbb98c2` | same |
-| sha256 `efsd` | `acd2b3cb9d9d6f69...` | `17489f96842b2a5f...` |
-| sha256 `efs-fuse` | `563cd27c1f9540654...` | `5ee04236532a8bfb...` |
-| sha256 `efs-mgmt` | `c84b43ce7622adccec...` | `cc021342e11c32b2...` |
-| sha256 `tests/faults/efsd` | `4e344cf161e7e0173...` | `c1bab95181ec76bb...` |
-| ports | kernel-picked by `EFS_EVIDENCE_PORTS=40100-40199` (`k33_daemons.free_port`) | same; discovery off (`--discovery-port 0`) |
+| sha256 `efsd` (first 16 hex digits; the binaries were deleted with the trees) | `acd2b3cb9d9d6f69` | `17489f96842b2a5f` |
+| sha256 `efs-fuse` | `563cd27c1f954065` | `5ee04236532a8bfb` |
+| sha256 `efs-mgmt` | `c84b43ce7622adcc` | `cc021342e11c32b2` |
+| sha256 `tests/faults/efsd` | `4e344cf161e7e01e` | `c1bab95181ec76bb` |
+| ports | `EFS_EVIDENCE_PORTS=40100-40199` (`k33_daemons.free_port`); `efs-mgmt status` showed 40100 to 40104 | same; `ss -ltnp` showed only `efsd` on 40100, 40101, 40102 |
 
 Both hosts were idle (load 0.00, no foreign `efsd`, no FUSE mount but the desktop portal) at the start. Ports 17000 to
-17999, 27432 and 27433 were never used (`ss -ltnp` showed only 40100 to 40104 for my processes). Members' stores and the
+17999, 27432 and 27433 were never picked (the range above; discovery off, `--discovery-port 0`; `ss` was run once, on nuc). Members' stores and the
 mounts' working directories were under `TMPDIR`: `$HOME/efs-createstall-tmp` (XFS) for section A, `/dev/shm/efs-createstall-tmp`
 (tmpfs) for everything after it. **`/dev/shm` is outside `$HOME`**: a deviation from the host rule, taken because the
 XFS runs were disk-bound (section A); the directory was private to this work and is removed. The first tmpfs try under
@@ -104,7 +106,7 @@ Three fresh clusters, 4 s per shape, three shape orders (`step1.sh`). Files per 
 ### B. xorinox on tmpfs: the stall
 
 Same three orders (`step1.sh`, 4 s per shape), in the `/dev/shm` run. Files per second; **bold** is a stalled shape
-(longest `close()` over 20 s).
+(longest `close()` over 10 s).
 
 | shape | run 1 | run 2 | run 3 |
 | --- | --- | --- | --- |
@@ -114,13 +116,14 @@ Same three orders (`step1.sh`, 4 s per shape), in the `/dev/shm` run. Files per 
 | 2x8:1 | **564** | 3,373 | 3,509 |
 | 4x8:1 | **1,924** | 3,934 | 4,180 |
 
-Run 1 of the first tmpfs try (`/run/user`, gone): no stall. Run 2: 2x8, 1x32, 1x8 and 1x16 stalled (1,914 to 1,926 files/s
-in a 4 s shape). Run 3: 1x8 and 1x32 stalled. In both tries the `:0` shapes were never stalled: 5,889 to 6,006 (1x8),
-6,852 to 6,940 (1x32), 8,306 to 8,584 (2x8), 11,118 to 11,598 (4x8), 7,552 to 8,018 (1x16) files/s, longest `close()`
-1.2 ms, longest `open()` 53.7 ms.
+First tmpfs try (`/run/user`, raw files gone, summary printed at the time): run 1 no stall. Run 2: 2x8, 1x32, 1x8 and
+1x16 stalled (1,914 to 1,926 files/s in a 4 s shape). Run 3: 1x8 and 1x32 stalled, and 1x16 ended with a late stall
+(3,218 files/s, longest `close()` 24.9 s). The `:0` shapes of that try were never stalled: 5,889 to 6,006 (1x8), 6,852
+to 6,940 (1x32), 8,306 to 8,584 (2x8), 11,118 to 11,598 (4x8), 7,552 to 8,018 (1x16) files/s, longest `close()` 1.2 ms,
+longest `open()` 53.7 ms. (The `:0` lines of the `/dev/shm` run were not printed; run 31 below is a 30 s `:0` shape.)
 
 Frequency, quota 1 GiB, default packer back-off, 8 s per shape, sequences of four or five shapes (`scripts/evidence/create-stall/step2.sh`; a run is
-"stalled" when any `close()` took over 20 s): the batches were runs 1-3: 2 of 3; 41 and 43: 1 of 2; 51 to 53: 3 of 3;
+"stalled" when any `close()` took over 10 s): the batches were runs 1-3: 2 of 3; 41 and 43: 1 of 2; 51 to 53: 3 of 3;
 61 to 65 (with read-back): 1 of 5; 71 to 73: 3 of 3; 81 and 82: 2 of 2; 92 and 94: 1 of 2. **13 of 20 runs.** The
 differences between batches are not explained.
 
@@ -134,11 +137,23 @@ differences between batches are not explained.
 | 1x32:1 stalled | 471 | 3.41 / 9.91 / 27.16 | 0.06 / 0.28 / 0.48 | 3.77 / 28.97 / **24,535.90** | 3738 0 0 0 0 0 0 0 |
 | 2x8:1 stalled | 958 | 2.07 / 3.40 / 12.94 | 0.04 / 0.14 / 0.28 | 2.04 / 3.38 / **26,078.35** | 3756 3686 205 0 0 0 0 0 |
 
+Per mount and per thread (files per second per mount; files per thread over the 4 s shape):
+
+| shape and run | files/s per mount | files per thread, min to max |
+| --- | --- | --- |
+| 4x8:1 stalled (`/dev/shm` run 1) | 480, 481, 483, 480 | 231 to 250 |
+| 4x8:1 normal (run 2) | 982, 975, 976, 1,002 | 441 to 590 |
+| 2x8:1 stalled (run 1) | 282, 282 | 136 to 147 |
+| 1x16:1 stalled (run 1) | 1,916 | 467 to 490 |
+| 4x8:1 on nuc (XFS, run 3, disk-bound) | 34, 34, 47, 46 | 7 to 52 |
+
+All mounts and threads of a stalled shape stop together; none is spared.
+
 It stalls after 2 to 5 s, not from the first second: the first seconds run at the normal rate until the quota is full.
 At the sample after 2 s without a completed file, `efs-mgmt status` showed `used=1.00 GiB quota=1.00 GiB (100.0%)
 available=0` on all three members and `Usable bytes: used=2147483648 free=0`; member 1 led groups 0 and 2, members 2
 and 3 none; no member was down. The mount log repeats `put quota backpressure ino=... retaining object and ACKs within
-existing retry budget`. The packer thread of every member sat in its idle sleep (`pk_main`, `packer.c:2086`).
+existing retry budget`. Member 1's packer thread sat in its idle sleep (`pk_main`, `packer.c:2086`); the other members' backtraces were not read.
 
 ### D. Confirmation: the stalls move with the packer's back-off, and go away with room
 
@@ -149,7 +164,7 @@ build `tests/faults/efsd`, which `k33_daemons` runs), set for the members and mo
 | back-off | runs | longest `close()` per run | stalled runs |
 | --- | --- | --- | --- |
 | 30,000 ms (default) | 92, 94 | 275 ms; 25,268 ms | 1 of 2 (13 of 20 above) |
-| 10,000 ms | 95, 96, 97 | 8,260; 7,025; 7,296 ms | 3 of 3, all shapes shorter |
+| 10,000 ms | 95, 96, 97 | 8,260; 7,025; 7,296 ms | 3 of 3 stalled, each 3.8 to 8.3 s, shorter than the 10 s back-off |
 | 3,000 ms | 91, 93, 98, 99 | 1,405; 1,383; 585; 1,243 ms | 0 of 4 (zero-file seconds: 0 or 1) |
 
 | quota | runs | result |
@@ -169,9 +184,15 @@ I grepped `docs/status/k/*.md`, `docs/status/decisions.md`, `docs/status/known-e
 - `put_fragments_parallel_run`: [K096](../k/K096.md), [K176](../k/K176.md). K176 (VERIFY) says a full cluster gives
   `ENOSPC` to `write()`, `fsync()` and `close()`; here `close()` waits 26 s and then succeeds because room came back, which
   that row does not describe.
+- `written degraded`: [K041](../k/K041.md) (a segment written degraded on a member stopped 27 s earlier; fixed by probing
+  destinations) and [K036](../k/K036.md) (restart windows). `quota backpressure`: the log line is named in
+  [K176](../k/K176.md) and [K177](../k/K177.md). None says it can hold a writer.
 - `report_retry_pause`, `PK_FAIL_BACKOFF`, `fail_backoff`, `put_full_slots_final`, `EFS_WAIT_B_MS`: **no match** in any of
-  the five places. The only mention of the 30 s packer pause is [gate-profile-20261104](../2026-11/gate-profile-20261104.md)
-  (a test-time cost, `EFS_PACK_FAIL_BACKOFF_MS` then; the setting is now `EFS_FAULT_PACK_FAIL_BACKOFF_MS`).
+  the five places. The 30 s packer pause is
+  described in [gate-profile-20261104](../2026-11/gate-profile-20261104.md): item 2 (a fixed 30 s pause per group after any
+  failed or degraded upload, then `EFS_PACK_FAIL_BACKOFF_MS`, now `EFS_FAULT_PACK_FAIL_BACKOFF_MS`; the K37 and B6 tests set
+  2 s) and its table line for `EFS_B6_MODES=full`: "packer waits with node 3 at quota (30 s backoff per failed upload)".
+  So the pause on a full member is known as a **test-time cost**; nothing there says that a client waits for it.
 - [K151](../k/K151.md) and [D56](../decisions.md#d56--k151-the-packers-remaining-lag-is-a-known-limit-for-alpha-user-nov-23)
   (known limit, `alpha-1.0-posix.md` line 164): the packer trails a create load by tens of seconds and "catches up when
   the load drops or quota pressure rises". Here the packer ramped to its full rate (`rate=5000 pressure=1.00` in every
@@ -204,7 +225,7 @@ ssh HOST 'mkdir -p /dev/shm/efs-createstall-tmp; cd $HOME/efs-createstall; expor
 #   XFS runs of section A: TMPDIR under $HOME, bash scripts/evidence/create-stall/step1.sh, then summarize.py
 ```
 
-A run is a stall when `scripts/evidence/create-stall/summarize2.py` shows `close_max_ms` above 20,000 or `zero_seconds` above 2. About half of the runs at
+A run is a stall when `scripts/evidence/create-stall/summarize2.py` shows `close_max_ms` above 10,000 or `zero_seconds` above 2. About half of the runs at
 1 GiB stall; run until one does. Each shape's JSON line also has the per-second file counts, the per-call latencies, the
 used bytes per second of every member, the packer's telemetry per second and, after a stall, `snapshot` (who waits in which
 call) and the files `snap-N/sK-*.bt` (gdb backtraces of the three members and the mounts) and `sK-status.txt`. Cleanup: kill
@@ -221,6 +242,11 @@ gdb snapshot, `--quota`, `--env`, `--fsync`, `--size`), `scripts/evidence/create
 - **amd.** Not used (not allowed). That the K236 agent's `4x8` and `1x32` stalls were this one is the best fit, not shown:
   its shapes ran in the order 1x8, 1x32, 4x8 on one cluster, 4 s each, 16,384 files fill the quota, and its `1x32`
   stalled in 1 of 3 runs, which fits a stall that occurs in about half of the runs.
+- Whether `close()` can return `ENOSPC` in this state: none was seen, but the client's verdict (30 s, `EFS_WAIT_B_MS`)
+  and the packer's pause (30 s) are the same length, and a stall that outlasts the verdict ends the wait with
+  `EFS_ERR_QUOTA` (put-lifecycle section 3). Not tried with a back-off above 30 s.
+- A segment written degraded because a member is full, not unreachable: the packer's own upload is refused while the
+  writers' retries hold the freed room. Listed as a follow-up, not studied.
 - What ends the writers' wait: a fragment accepted after the packer burst, or the 30 s verdict. Not measured separately.
   The closes all returned 0 and the data was intact, which points to room coming back.
 - Which of the three packer back-off sites fired in each stall. Only run 81's log shows the line (`written degraded ...
