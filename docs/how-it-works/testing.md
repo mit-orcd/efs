@@ -489,7 +489,14 @@ same `--candidate`, `--work`, `--out` and `--as-user` arguments as the gate.
 The control only records target worker elapsed time. The traced cycle
 adds target-only strace, phase markers and time-bounded scheduler and I/O
 samples. It requires `/usr/bin/strace`. Neither cycle qualifies the four-profile
-release gate. Preserve failures, trace gaps and closure receipts. Supplemental pressure
+release gate. Preserve failures, trace gaps and closure receipts.
+
+For the integrated 3.18.3 investigation, the bounded tracefs observer is
+`scripts/evidence/mtime-comparison/trace-pair.py`. Its per-mount verification
+uses `scripts/evidence/mtime-comparison/check_library.py` and the offline join
+uses `scripts/evidence/mtime-comparison/time-join.py`.
+See [the integrated WSL2 evidence](../../results/mtime-integrated-libfuse318-wsl2-20261206.md)
+for tool prerequisites, the candidate identity and trace limits. Supplemental pressure
 runs before the full stock round, so its duration does not consume a stock
 case deadline. Baseline and all three low profiles are independently reported.
 
