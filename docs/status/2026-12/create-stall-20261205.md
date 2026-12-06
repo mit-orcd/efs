@@ -11,7 +11,8 @@ many threads create such files in parallel on three loopback members whose per-m
 (median 1.4 to 4 ms and 0.03 to 0.07 ms). A caller expects `close()` to return promptly, with 0, or with `ENOSPC` if the
 file system is full. Nothing on disk is wrong: the data is intact afterwards (8,800 files read back, 0 wrong). The same
 wait ends with `ENOSPC` (or `EIO`) if a client bound that is 1.4 to 5.5 s longer than the measured stalls wins; no
-`ENOSPC` was seen (section "Cause", step 5).
+`ENOSPC` was seen (section "Cause", step 5). By the code that `ENOSPC` would come while the members hold about 64 MiB of
+file data in a 1 GiB quota (the reserve is the part of the quota not yet freed; by the code, not observed).
 
 - Every writer thread ends in its own `close()`: at the first sample taken after 2 s without any completed file, 8, 16 or
   32 of 8, 16 or 32 threads were in `close()` and none in `open()` or `pwrite()`. Files per second fall to 0 for 5 to 7 of
@@ -20,19 +21,22 @@ wait ends with `ENOSPC` (or `EIO`) if a client bound that is 1.4 to 5.5 s longer
   in the stalled shapes the longest `close()` was 24.5 to 28.6 s, except two shapes with 10.7 s and 11.2 s (runs 43 and 71,
   the end of an earlier stall). Not a property of a shape: 1 mount x 8, x 16, x 32 threads, 2 x 8 and 4 x 8 all stalled.
 - Without `pwrite()` it never happens in the runs made (no data fills the quota).
-- **It was not reproduced on XFS.** Fifteen runs under `$HOME` on xorinox with the quota cut to 16 MiB to 256 MiB so that
-  the XFS rate (70 to 180 files/s) fills it in under a minute: longest `close()` 0.3 to 4.2 s, no `written degraded` line,
-  0 errors (section E). So the stall is measured on tmpfs only; whether it needs tmpfs (shared free space, the physical
-  floor check) or only a fill rate that XFS cannot reach is **not determined**.
+- **It was not reproduced on a disk.** Fifteen runs under `$HOME` on xorinox (XFS) with the quota cut to 16 MiB to
+  256 MiB: longest `close()` 0.3 to 4.2 s, no `written degraded` line, 0 errors (section E). Those runs do not show that
+  tmpfs is required: with these quotas the segment reserve is its 16 MiB minimum, 6 to 100 % of the quota against 1.6 % at
+  1 GiB, and at 70 to 180 files/s the used bytes stayed below the quota, which the stall needs (cause, step 3).
 
-**Verdict.** Measured: the stall on tmpfs, its size, that every thread waits in `close()` in the client's retry on a full
-member, that the members and the packer log nothing for 25 to 30 s while used bytes stay flat at the quota, one packer
-failure line (`written degraded ... rc=-11`), and that the stall length follows `EFS_FAULT_PACK_FAIL_BACKOFF_MS`
-(3 s, 10 s, 30 s). Inferred: that the 30 s packer back-off is what keeps space from being freed in every stall. Open: why
-the packer's segment is refused when used is 16 MiB below quota plus reserve, whether the refusal is the quota or the
-physical-floor check, what ends the writers' wait, what `close()` returns when the client bound wins (A3: not run),
-and whether XFS can show it. No row, decision, known error or limit states this behaviour; [K151](../k/K151.md),
-[K147](../k/K147.md) and [K176](../k/K176.md) cover its parts (section "Rows that touch it").
+**Verdict.** Measured on tmpfs-backed members only. By the code it is not specific to tmpfs: no admission branch depends on
+the file system; it needs a fill rate that holds used bytes at the quota while the packer's segments outrun the deleter.
+Not reproduced on a disk, where the two hosts' fill rate was 20 to 40 times lower (XFS 70 to 180 files/s against 2,300 to
+4,450 on tmpfs). A disk-backed run at a high fill rate with a quota of 1 GiB or more was not made. Measured: the stall, its
+size, that every thread waits in `close()` in the client's retry on a full member, that the members and the packer log
+nothing for 25 to 30 s while used bytes stay flat at the quota, one packer failure line (`written degraded ... rc=-11`),
+and that the stall length follows `EFS_FAULT_PACK_FAIL_BACKOFF_MS` (3 s, 10 s, 30 s). Inferred: that the 30 s packer
+back-off keeps space from being freed in every stall. Supported by the code and by one figure, not measured at the moment
+of the refusal: that the segment reserve was used up (step 3). Open: what ends the writers' wait, what `close()` returns
+when the client bound wins (A3: not run). No row, decision, known error or limit states this behaviour;
+[K151](../k/K151.md), [K147](../k/K147.md) and [K176](../k/K176.md) cover its parts (section "Rows that touch it").
 
 ## Cause
 
@@ -51,13 +55,23 @@ Each step says whether it was measured or inferred.
    member) belongs to site 1122; site 1111 carries the K37 comment, and here the member was up and full. A group in
    back-off packs nothing: the check is at `packer.c:1499` and the pass is skipped at 1737. The back-off is **30 s**
    (`backoff_ms = 30000`, `packer.c:2096`; header comment `packer.c:53`).
-   *Segment reserve.* A segment may go above the quota by a reserve of 1/64 of it, at least 16 MiB, at most 256 MiB
-   (`src/server/segment_store.c:230-237`; the check is at 374-388), and the same `EFS_ERR_QUOTA` also comes from
-   `server_phys_admit_locked`, the physical-floor check on the file system the members share. The used bytes I have are
-   1,024 MiB flat during the pause (step 4) and 1,036 to 1,040 MiB right at the end: quota is 1,024 and quota plus reserve
-   1,040 MiB. So by used bytes the reserve was **not** used up during the pause (a segment is about 124 KiB), which does
-   not explain the refusal; which of the two checks refused was **not measured**. The count of such lines per member in
-   every stalled run (A2) was **not made**: the raw logs of those runs were not kept, and the new counters were only run on XFS.
+   *Segment reserve (supported by the code and by this figure, not yet measured at the moment of the refusal).* Client
+   fragments are admitted up to the quota (`src/server/store.c:3455-3458`); a segment up to the quota plus a reserve of
+   1/64 of it, at least 16 MiB, at most 256 MiB (`src/server/segment_store.c:230-237`, check at `382-388`). The reserve is
+   used by segment fragments written while the used bytes sit at the quota, and comes back only when the deleter removes
+   the files those segments replaced (`reclaim.c:482-483`, `store.c:2452-2458`, `deleter_main` `reclaim.c:647`); clients
+   take every freed byte at once. A segment fragment is at most 64 KiB (a segment image is at most 128 KiB, each member
+   stores half: `erasure.h:38`, `common.h:28`, `packer.c:1000`), so 16 MiB is about 260 segment fragments, about 8,000
+   files packed while deletes lag. The used bytes I have are 1,024 MiB flat during the pause (step 4) and 1,036 to
+   1,040 MiB right at the end; quota plus reserve is 1,040 MiB, so the figure points to an exhausted reserve and does not
+   rule one out. **The physical-floor check cannot refuse here, and is no longer an open explanation:** the same
+   `EFS_ERR_QUOTA` also comes from `server_phys_admit_locked` (`segment_store.c:385`), but that check is per member
+   against the whole device's free space, with a floor of max(1/20 of the device, 1 GiB) plus the 256 MiB journal minimum
+   (`phys_floor`, `src/server/reclaim.c:886-938`), resampled every 500 ms. On a 31 GiB tmpfs with a few GiB used, or on
+   XFS with hundreds of GiB free, a refusal is impossible. The count of `written degraded` lines per member in every
+   stalled run (A2) was **not made**: the raw logs of those runs were not kept, and the new counters were only run on XFS.
+   Step 4 and the first line of step 3 also stand as measured in one run only; the back-off is per group
+   (`packer.c:110`) and member 1 led two groups, so one member's line does not describe all groups.
 4. **Measured: silence and flat used bytes. Inferred: that the back-off is the reason.** During the pause there is no
    `packer: group=` line for 25 to 30 s (runs 72 and 73, `4x8:1`: lines at seconds 3 and 4 of the shape, the next at second
    34; run 72, `2x8:1`: first line at 27, `1x32:1`: 27 and 28), and used bytes stay at 1,024 MiB each second (run 72,
@@ -77,7 +91,8 @@ Each step says whether it was measured or inferred.
    | the members' verdict is final (`put_full_slots_final`, `write.c:4619`) | 30 s (`EFS_WAIT_B_MS`) after the member's verdict last restarted: its first refusal, or the last rise of its reclaimed total (`put_full.h:31-36`, `45-49`); a quota refusal always says `wait=1` (`reclaim.c:869-883`) | `EFS_ERR_QUOTA` |
    | the PUT's own wait expired (`scoped && own_wait_expired`, `write.c:5856`, `5900`) | 30 s after the later of the PUT's start and its last new acknowledgement (`write.c:5997-5998`, `progress.c:584-585`; the start can be backdated, `progress.c:507-510`); not renewed by reclaimed room; `close()` runs in a wait scope (`efs_fuse/append.c:317-318`), so this exit applies | `EFS_ERR_QUOTA` |
    | the call's deadline (`efs_client_rpc_past_deadline`) | `close()` has none ([put-lifecycle](../../how-it-works/put-lifecycle.md) section 2, K171) | not reached |
-   | cancel (`efs_wait_cancelled`, `write.c:3108`) | a stop of the mount | `EFS_ERR_BUSY` |
+   | cancel (`efs_wait_cancelled`, `write.c:3108`) | a stop of the mount | `EFS_ERR_QUOTA` (`write.c:5855-5858`, `5899-5902`) |
+   | 128 attempts without an answer (`write.c:5862`; answered-full resends do not count, `5903`) | unanswered resends only | `EFS_ERR_QUOTA` |
    | a spare member (`put_quota_has_spares`, `write.c:5854`) | none with three members | not reached |
 
    `write.c:5859-5861` names [K171](../k/K171.md) for "none after the PUT's own wait: room reclaimed and refilled by
@@ -246,11 +261,10 @@ reserve is 16 MiB for every quota here (1/64 of the quota is below 16 MiB, `segm
 - **A1: no stall on XFS.** 0 of 15 runs had a `close()` over 4.2 s. The XFS rates (70 to 180 files/s) filled the 16 MiB
   quotas in about 5 to 10 s. At 16 MiB and 32 MiB the rate ran in waves with dips to 3 to 20 files/s lasting 1 to 3 s
   (the packer reclaiming), not 25 s. At the one sample taken (run 105, after 2 s without a completed file, at 30.8 s)
-  the members showed 15 MiB used each, below the quota. Per the instruction, **the page's verdict is therefore
-  limited to tmpfs**: the stall is not shown to come from the quota alone, and the tmpfs shared by the three members is a
-  suspect (the physical-floor check in `server_phys_admit_locked` returns the same `EFS_ERR_QUOTA`,
-  `segment_store.c:374-388`) beside the fill rate, which XFS cannot reach. A tmpfs run with the quota far below the
-  free space, and one with a quota above it, would tell them apart; not made (outside `$HOME`).
+  the members showed 15 MiB used each, below the quota. Section E does not show that tmpfs is required: with quotas of 16 to 256 MiB the reserve is its 16 MiB minimum
+  (6 to 100 % of the quota, against 1.6 % at 1 GiB), and at 70 to 180 files/s the used bytes stayed below the quota. The
+  physical-floor check cannot explain the difference (cause, step 3). A disk-backed run at a high fill rate with a quota of
+  1 GiB or more was not made.
 - **Both reproductions so far are on tmpfs.** The K236 agent's amd runs (reported by the tech lead, Dec 5) had the members' stores under `/tmp`, a 60 GiB tmpfs on amd; ours used `/dev/shm` or `/run/user` on xorinox and nuc. The XFS runs of this section are the only disk evidence, and they did not stall.
 - **A2 (partly).** On XFS, `written degraded` lines: 0 per member in all 15 runs. Other packer lines counted: five runs
   had one or two, the two read (runs 114 and 115) were `packer: compact group=0 sources=N moved=N/N`, a normal compaction
@@ -305,8 +319,8 @@ idle.** The coordinator decides whether that is a new row.
 Prerequisites: a Linux host with FUSE (`fusermount3`), `make`, `gcc`, Python 3.9 or newer, `screen`, `gdb` with ptrace
 permission for your own processes (`/proc/sys/kernel/yama/ptrace_scope` was 0; the gdb snapshot after a stall needs it), and a
 private `TMPDIR` that **exists** (the scripts abort under `set -u` if it is unset, and nothing creates it). For the
-stall itself a tmpfs directory (outside `$HOME` on these hosts: ask first). Ports: only the kernel-picked ones in the
-range given. Raw output stays outside Git.
+stall itself a tmpfs directory (outside `$HOME` on these hosts: ask first). Ports: only ones taken from the
+range given by `free_port` (`tests/k33_daemons.py:43`). Raw output stays outside Git.
 
 ```bash
 # on the host: copy the tree (git archive, not a piped macOS tar), build
@@ -326,8 +340,7 @@ ssh HOST 'cd $HOME/efs-createstall && make -j8 all && make -j8 tests/faults/efsd
 #   XFS runs of section A: TMPDIR under $HOME, bash scripts/evidence/create-stall/step1.sh, then summarize.py
 ```
 
-A run is a stall when `scripts/evidence/create-stall/summarize2.py` shows `close_max_ms` above 10,000 or `zero_seconds` above 2. About half of the runs at
-1 GiB stall; run until one does. Each shape's JSON line also has the per-second file counts, the per-call latencies, the
+A run is a stall when `scripts/evidence/create-stall/summarize2.py` shows `close_max_ms` above 10,000. At 1 GiB, 16 of 29 runs stalled; run until one does. Each shape's JSON line also has the per-second file counts, the per-call latencies, the
 used bytes per second of every member, the packer's telemetry per second and, after a stall, `snapshot` (who waits in which
 call) and the files `snap-N/sK-*.bt` (gdb backtraces of the three members and the mounts) and `sK-status.txt`. Cleanup: kill
 nothing by pattern; the script stops its own cluster (`Cluster.stop_all`); then `~/bin/edelete --force --delete
@@ -340,11 +353,12 @@ gdb snapshot, `--quota`, `--env`, `--fsync`, `--size`), `scripts/evidence/create
 
 ## Not determined
 
-- **Whether tmpfs or the fill rate is needed (A1).** XFS did not stall (section E). A tmpfs run with a quota far below the
-  free space and one close to it would separate the quota from the physical-floor check; not made, outside `$HOME`.
-- **Why the packer's segment is refused** with used 1,024 MiB, 16 MiB below quota plus reserve: which check returned
-  `EFS_ERR_QUOTA`, and what used the reserve (A2). The per-member `written degraded` counts and segment bytes at the first
-  stalled second were not taken for any stalled run. Only run 81 kept the failure line.
+- **Whether the segment reserve was exhausted at the refusal.** The one measurement that decides it, for whoever runs it
+  next: `efs-mgmt status` every 100 ms on the refusing member around the failure, recording `phys_refused`
+  (`src/mgmt/efs_mgmt.c:814-821`) and the used bytes; `phys_refused` 0 with used bytes at quota plus reserve is the reserve.
+  Not run. The per-member `written degraded` counts and segment bytes at the first stalled second were not taken for any
+  stalled run; only run 81 kept the failure line.
+- **Whether a disk shows the stall at a high fill rate with a quota of 1 GiB or more.** Not made.
 - **What `close()` returns when the 30 s bound wins (A3).** Not run: it needs the stall (tmpfs) with a back-off of 40,000 ms.
   No `ENOSPC` or `EIO` was seen in any run.
 - What ends the writers' wait in the stalls measured: a fragment accepted after the packer burst, or one of the 30 s bounds.
