@@ -394,7 +394,7 @@ int efs_delegation_created(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const
 
 static void shared(struct efs_delegation *s);
 
-/* K236 spike: the closing mount's last lease edge of the file gives its cache rights back in the same batch, in
+/* K236: the closing mount's last lease edge of the file gives its cache rights back in the same batch, in
  * place of a SURRENDER command of its own. Only a settled EXCLUSIVE row of that mount (no barrier, error, pending
  * mirror or undecided publication): anything else is left for the mount's SURRENDER, which it sends when its view
  * after the close still shows it as owner. The other group is told as after a SURRENDER (mirror pending). */

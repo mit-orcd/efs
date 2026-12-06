@@ -352,7 +352,7 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_map_opened(f->ino);
     pthread_mutex_lock(&mu);
-    /* K236 spike: the last close() of a settled exclusive file sends no SURRENDER: the members give the rights back
+    /* K236: the last close() of a settled exclusive file sends no SURRENDER: the members give the rights back
      * in the commit of the lease's close edge (efs_delegation_closed). Admission stays closed (quiesce above), the
      * file stays listed, and efs_delegation_closed_edge looks again once that edge is done: it tells the other
      * group, or surrenders here if the members left the row alone. */
@@ -581,6 +581,9 @@ static void *drain_callbacks(void *unused)
         int stop = stopping;
         pthread_mutex_unlock(&mu);
         int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
+#if EFS_FAULTS
+        (void)efs_fault_delegation_hold("pass-end", f->ino); /* a test's last close() meets a pass still running */
+#endif
         pthread_mutex_lock(&mu);
         f->callback_pass++;
         int again = f->look_again && !stopping; /* the last close() came while this pass ran: its look is owed */
@@ -812,7 +815,7 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     return rc;
 }
 
-/* K236 spike: the file's lease close edge is done. If this mount still lists the file as its own with no descriptor,
+/* K236: the file's lease close edge is done. If this mount still lists the file as its own with no descriptor,
  * a worker reads the rights: that tells the other group about the give-back, or gives back here. */
 void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
 {

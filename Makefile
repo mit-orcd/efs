@@ -1784,7 +1784,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k236_cross_mount.py --concurrent-shared-writes
 	python3 tests/test_k236_cross_mount.py
 	python3 tests/test_k236_cross_mount.py --contended-recall
-	python3 tests/test_k236_cross_mount.py --created-lost-reply --created-first-flush --created-commits
+	python3 tests/test_k236_cross_mount.py --created-lost-reply --created-first-flush --created-commits --give-back-holds
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k190_wave.py none

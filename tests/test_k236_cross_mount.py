@@ -666,28 +666,95 @@ def created_lost_reply(cluster, work):
     print('PASS a create whose open step reply was lost leaves no rights behind', flush=True)
 
 
+def settled_commits(cluster):
+    """The members' commit sum over both groups, read when two reads 0.1 s apart are equal."""
+    def commits():
+        status, out = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))
+        return sum(int(c) for c in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
+    seen, end = commits(), time.monotonic() + 10
+    while time.monotonic() < end:
+        time.sleep(0.1)
+        now = commits()
+        if now == seen:
+            return now
+        seen = now
+    raise AssertionError('the members\' commit sum did not stop moving in 10 s')
+
+
+def give_back_holds(cluster, work):
+    """K236: the last close() of a new file gives its cache rights back in the lease's close commit, and the mount
+    then looks at the rights once more: that look tells the other metadata group and drops the mount's record of the
+    file. The look is owed in two orders where it was once dropped: the close() arrives while a worker pass for the
+    file is still running, and while the mount's worker queue is at its limit. Read from the mount's trace, per
+    file (the members' commit sum also counts every mount's lease renewal, one per group and second)."""
+    control = work / 'hold'
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        creator = mount(cluster, 1, 'creator', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = normal
+    directory = creator.path / 'g'
+    os.mkdir(directory)
+    new = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    seen = r'delegation observe ino={} rev=\d+ phase={} owner={} open=0 close={}'
+
+    def closed(fd):
+        ino = os.fstat(fd).st_ino
+        os.close(fd)
+        creator.wait_log(rf'release ino={ino} rc=0', timeout=5)   # close() returns before the mount has released
+        return ino
+
+    def looked(ino, name):
+        """What the mount saw: its own rights at the close (phase 2), then, in the look after the close commit, the
+        rights given back by the members (phase 0, not ours); no record of the file is left on the mount."""
+        creator.wait_log(seen.format(ino, 2, 1, 2), timeout=5)
+        creator.wait_log(seen.format(ino, 0, 0, 1), timeout=5)
+        creator.wait_log(rf'reclaim: freed local delegation ino={ino} ', timeout=5)
+        assert not re.search(seen.format(ino, 2, 1, 1), creator.text()), f'{name}: the mount gave back in a commit of its own'
+
+    with ExitStack() as fds:
+        def hold_next_pass(name):
+            fifo = work / name
+            os.mkfifo(fifo)
+            release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+            control.write_text(f'pass-end 0 {fifo}\n')
+            fd = os.open(directory / name, new, 0o644)
+            end = time.monotonic() + 10
+            while not Path(f'{fifo}.ready').exists():   # the pass told the other group and is held before it ends
+                assert time.monotonic() < end, f'no worker pass was held for {name}'
+                time.sleep(0.01)
+            return fd, release
+
+        fd, release = hold_next_pass('running')
+        ino = closed(fd)
+        os.write(release, b'G')
+        looked(ino, 'running')
+        print('PASS a last close() during a worker pass of the file: the look after it is not dropped', flush=True)
+
+        # Four held passes are all of the mount's workers; sixteen more new files fill the queue to its limit.
+        busy = [hold_next_pass(f'w{i}') for i in range(4)]
+        queue = [os.open(directory / f'q{i}', new, 0o644) for i in range(16)]
+        ino = closed(os.open(directory / 'full', new, 0o644))
+        for _, release in busy:
+            os.write(release, b'G')
+        looked(ino, 'full')
+        for fd in queue + [fd for fd, _ in busy]:
+            os.close(fd)
+    print('PASS a last close() with the worker queue at its limit: the look after it is not dropped', flush=True)
+
+
 def created_commits(cluster, work):
     """D83: a new file written once and closed at once. The flush then meets the telling of the other metadata group
     that the create's worker has begun. The members tell once: the file costs 10 commits (create, open step, close
-    with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice and
-    under 11 on average (11 is every give-back in a commit of its own). Counts are read when the commit sum has stopped moving."""
+    with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice, nor
+    11 with every give-back in a commit of its own. The sum also counts the mounts' lease renewals (one per group
+    and second), so it is 10 per file and fewer than one more; --give-back-holds reads the give-back per file."""
     creator = mount(cluster, 1, 'creator')
     directory = creator.path / 'd'   # not the root: a desktop's trash daemon looks new files up there
     os.mkdir(directory)
 
-    def commits():
-        status, out = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))
-        return sum(int(c) for c in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
-
-    def settled():
-        seen, end = commits(), time.monotonic() + 10
-        while time.monotonic() < end:
-            time.sleep(0.1)
-            now = commits()
-            if now == seen:
-                return now
-            seen = now
-        raise AssertionError('the members\' commit sum did not stop moving in 10 s')
+    settled = lambda: settled_commits(cluster)
     before, files = settled(), 12
     for i in range(files):
         fd = os.open(directory / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -695,33 +762,14 @@ def created_commits(cluster, work):
         os.close(fd)
     spent = settled() - before
     print(f'created_commits: {spent} commits for {files} written files', flush=True)
-    # 10 per file, or 11 when the close edge arrives before the file's publication is decided: the members then
-    # leave the rights alone and the mount gives them back in a commit of its own.
     assert 10 * files <= spent < 11 * files, f'{spent / files} commits per new written file, not 10 to under 11'
     before = settled()
     for i in range(files):
         os.close(os.open(directory / f'u{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
     spent = settled() - before
     print(f'created_commits: {spent} commits for {files} unwritten files', flush=True)
-    # create, open step, close with the give-back, telling 2 + 2; 8 for a file whose close edge came too early
+    # create, open step, close with the give-back, telling 2 + 2
     assert 7 * files <= spent < 8 * files, f'{spent / files} commits per new unwritten file, not 7 to under 8'
-    # Unwritten files closed under load: the give-back in the close commit is refused while the other group is still
-    # being told, and the mount's look after the close was dropped: the files kept their rights with no descriptor.
-    def load(t):
-        os.mkdir(creator.path / f't{t}')
-        for i in range(25):
-            os.close(os.open(creator.path / f't{t}' / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
-    threads = [threading.Thread(target=load, args=(t,)) for t in range(8)]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    other = mount(cluster, 2, 'other')
-    before = settled()
-    assert all(e.stat().st_size == 0 for t in range(8) for e in os.scandir(other.path / f't{t}'))
-    took = settled() - before
-    print(f'created_commits: {took} commits for another mount\'s ls -l of 200 closed new files', flush=True)
-    # 0 or 2 are seen: the 2 come with a longer settle too and are not traced (other cases ran on this cluster). One
-    # file that kept its rights costs 5 or more (take-back and its telling).
-    assert took < 5, f'{took} commits for another mount\'s ls -l of 200 closed new files: rights were left behind'
 
 
 def created_first_flush(cluster, work):
@@ -1526,7 +1574,7 @@ def mount(cluster, node, name, *rest, **kw):
     return Within(k.Mount(cluster, node, f'{mode}-{name}', *rest, **kw), mode)
 
 
-CREATED = ('created_lost_reply', 'created_first_flush', 'created_commits')   # D83, one after the other on one cluster
+CREATED = ('created_lost_reply', 'created_first_flush', 'created_commits', 'give_back_holds')   # D83, one after the other on one cluster
 IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
              'metadata_revision')
 SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests')
@@ -1547,6 +1595,7 @@ def main():
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
     mode.add_argument('--created-commits', action='store_true', help='D83: commits per new file written once and closed at once')
+    mode.add_argument('--give-back-holds', action='store_true', help='K236: the look after a new file\'s last close() with a worker pass running and with the worker queue full')
     mode.add_argument('--created-first-flush', action='store_true', help='D83: a new file\'s first flush meets a failed rights query')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
@@ -1608,6 +1657,8 @@ def main():
                 created_first_flush(cluster, work)
             elif name == 'created_commits':
                 created_commits(cluster, work)
+            elif name == 'give_back_holds':
+                give_back_holds(cluster, work)
             elif name == 'lost_owner_replies':
                 lost_owner_replies(cluster, work)
             elif name == 'lost_access_reply':

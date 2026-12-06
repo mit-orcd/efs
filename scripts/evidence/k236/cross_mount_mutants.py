@@ -17,7 +17,7 @@ BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 't
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 # The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
 SHARED = '--recovery --unknown-outcome --idle-requests'
-CREATED = '--created-lost-reply --created-first-flush --created-commits'
+CREATED = '--created-lost-reply --created-first-flush --created-commits --give-back-holds'
 SERIES = '--cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision'
 MUTANTS = [
     ('', 'a write without cache rights is not committed inside the call',
@@ -56,6 +56,11 @@ MUTANTS = [
     (CREATED, 'a second rights query for a file does not wait for the one that is telling the other group (D83)',
      [('src/server/raft_host.c', '        if (!busy) {\n            if (spare)\n                *(mine = spare) = file;',
        '        if (1) {\n            if (spare)\n                *(mine = spare) = file;', 1)], 'red'),
+    (CREATED, 'a last close() during a worker pass of the file leaves no look after the close commit (K236 give-back)',
+     [(D, '    if (f->scheduled) {\n        f->look_again = 1;', '    if (f->scheduled) {\n        ;', 1)], 'red'),
+    (CREATED, 'the look after the last close() is dropped while the worker queue is at its limit (K236 give-back)',
+     [(D, '    } else {\n        f->references++;\n        f->scheduled = f->uncounted = 1;',
+       '    } else if (queued < RECALL_WORKERS * 4) {\n        f->references++;\n        f->scheduled = f->uncounted = 1;', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
 # (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's
