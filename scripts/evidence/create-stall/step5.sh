@@ -36,7 +36,7 @@ else
   say "part 2 NOT RUN (time)"
 fi
 { say "end"; df -m "$T" | tail -1; } >> "$OUT"
-rm -f "$T"/p1-*.jsonl "$T"/p1-*.err "$T"/p2.jsonl "$T"/p2.err
+# the private directory, with the run files in it, is removed by name below
 ~/bin/edelete --force --delete "$T" >> "$OUT" 2>&1
 echo "removed rc=$?" >> "$OUT"
 echo done >> "$OUT"

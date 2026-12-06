@@ -124,19 +124,21 @@ def degraded_times(cluster, wall_start):
 
 def recover(directory, seconds, size):
     """After the shape: create one new file after another (open, pwrite, close) for up to SECONDS; [seconds since the
-    start, close errno or 0, seconds the call took]. Stops after three successes in a row."""
-    t0, rows, ok = time.monotonic(), [], 0
-    n = 0
+    start, errno of the first failing call or 0, seconds the attempt took]. Stops after three successes in a row."""
+    t0, rows, ok, n = time.monotonic(), [], 0, 0
     while time.monotonic() - t0 < seconds and ok < 3:
         n += 1
-        t = time.monotonic()
-        fd = os.open(directory / f'r{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        os.pwrite(fd, b'd' * size, 0)
+        t, e, fd = time.monotonic(), 0, None
         try:
-            os.close(fd)
-            e = 0
+            fd = os.open(directory / f'r{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            os.pwrite(fd, b'd' * size, 0)
         except OSError as ex:
-            e = errno.errorcode.get(ex.errno, ex.errno)
+            e = 'open:' + errno.errorcode.get(ex.errno, str(ex.errno)) if fd is None else 'pwrite:' + errno.errorcode.get(ex.errno, str(ex.errno))
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError as ex:
+                e = e or errno.errorcode.get(ex.errno, ex.errno)
         rows.append([round(t - t0, 1), e, round(time.monotonic() - t, 2)])
         ok = ok + 1 if e == 0 else 0
     return rows
