@@ -18,6 +18,13 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 | Superseded records | [Status archive](archive/README.md), [project archive](../archive/README.md) |
 | Rare defects parked for alpha | [Known errors](known-errors.md) |
 
+## Current-design performance investigation
+
+[General filesystem performance proposal](current-design-performance.md): dirty-cache
+waits and durability-path investigation authorized; findings require review before
+product changes. No database-specific optimization or Alpha 1.1 features. New runtime
+and implementation gates NOTRUN; historical evidence and durability preserved.
+
 ## Alpha 1.1 planning
 
 [Architectural consolidation](alpha-1.1-consolidation.md) now includes a
