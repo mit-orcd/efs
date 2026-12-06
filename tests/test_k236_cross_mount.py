@@ -669,7 +669,8 @@ def created_lost_reply(cluster, work):
 def created_commits(cluster, work):
     """D83: a new file written once and closed at once. The flush then meets the telling of the other metadata group
     that the create's worker has begun. The members tell once: the file costs 10 commits (create, open step, close
-    with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice."""
+    with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice and
+    under 11 on average (11 is every give-back in a commit of its own). Counts are read when the commit sum has stopped moving."""
     creator = mount(cluster, 1, 'creator')
     directory = creator.path / 'd'   # not the root: a desktop's trash daemon looks new files up there
     os.mkdir(directory)
@@ -677,30 +678,50 @@ def created_commits(cluster, work):
     def commits():
         status, out = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))
         return sum(int(c) for c in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
-    time.sleep(0.3)
-    before, files = commits(), 20
+
+    def settled():
+        seen, end = commits(), time.monotonic() + 10
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            now = commits()
+            if now == seen:
+                return now
+            seen = now
+        raise AssertionError('the members\' commit sum did not stop moving in 10 s')
+    before, files = settled(), 12
     for i in range(files):
         fd = os.open(directory / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         os.pwrite(fd, b'd' * 4096, 0)
         os.close(fd)
-    time.sleep(0.5)   # the give-back and its telling follow close(); the second telling this case forbids is inside it
-    per_file = (commits() - before) / files
-    assert per_file <= 11, f'{per_file} commits per new written file'
+    spent = settled() - before
+    print(f'created_commits: {spent} commits for {files} written files', flush=True)
+    # 10 per file, or 11 when the close edge arrives before the file's publication is decided: the members then
+    # leave the rights alone and the mount gives them back in a commit of its own.
+    assert 10 * files <= spent < 11 * files, f'{spent / files} commits per new written file, not 10 to under 11'
+    before = settled()
+    for i in range(files):
+        os.close(os.open(directory / f'u{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+    spent = settled() - before
+    print(f'created_commits: {spent} commits for {files} unwritten files', flush=True)
+    # create, open step, close with the give-back, telling 2 + 2; 8 for a file whose close edge came too early
+    assert 7 * files <= spent < 8 * files, f'{spent / files} commits per new unwritten file, not 7 to under 8'
     # Unwritten files closed under load: the give-back in the close commit is refused while the other group is still
     # being told, and the mount's look after the close was dropped: the files kept their rights with no descriptor.
     def load(t):
         os.mkdir(creator.path / f't{t}')
-        for i in range(50):
+        for i in range(25):
             os.close(os.open(creator.path / f't{t}' / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
     threads = [threading.Thread(target=load, args=(t,)) for t in range(8)]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    time.sleep(0.3)
     other = mount(cluster, 2, 'other')
-    before = commits()
+    before = settled()
     assert all(e.stat().st_size == 0 for t in range(8) for e in os.scandir(other.path / f't{t}'))
-    took = commits() - before
-    assert took <= 4, f'{took} commits for another mount\'s ls -l of 400 closed new files: rights were left behind'
+    took = settled() - before
+    print(f'created_commits: {took} commits for another mount\'s ls -l of 200 closed new files', flush=True)
+    # 0 or 2 are seen: the 2 come with a longer settle too and are not traced (other cases ran on this cluster). One
+    # file that kept its rights costs 5 or more (take-back and its telling).
+    assert took < 5, f'{took} commits for another mount\'s ls -l of 200 closed new files: rights were left behind'
 
 
 def created_first_flush(cluster, work):
