@@ -686,7 +686,7 @@ def give_back_holds(cluster, work):
     then looks at the rights once more: that look tells the other metadata group and drops the mount's record of the
     file. The look is owed in two orders where it was once dropped: the close() arrives while a worker pass for the
     file is still running, and while the mount's worker queue is at its limit. Read from the mount's trace, per
-    file (the members' commit sum also counts every mount's lease renewal, one per group and second)."""
+    file (the members' commit sum also counts a periodic commit, one per group and second)."""
     control = work / 'hold'
     normal = k.FUSE
     try:
@@ -748,8 +748,8 @@ def created_commits(cluster, work):
     """D83: a new file written once and closed at once. The flush then meets the telling of the other metadata group
     that the create's worker has begun. The members tell once: the file costs 10 commits (create, open step, close
     with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice, nor
-    11 with every give-back in a commit of its own. The sum also counts the mounts' lease renewals (one per group
-    and second), so it is 10 per file and fewer than one more; --give-back-holds reads the give-back per file."""
+    11 with every give-back in a commit of its own. The sum also counts a periodic commit (one per group and
+    second), so it is 10 per file and fewer than one more; --give-back-holds reads the give-back per file."""
     creator = mount(cluster, 1, 'creator')
     directory = creator.path / 'd'   # not the root: a desktop's trash daemon looks new files up there
     os.mkdir(directory)
