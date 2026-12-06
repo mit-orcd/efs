@@ -44,12 +44,13 @@ def main():
             cluster.start(node, join=None if node == 1 else 1)
         cluster.wait_members([1, 2, 3], 3)
         maker = k.Mount(cluster, 1, 'maker')
+        os.mkdir(maker.path / 'd')   # not the mount's root: a desktop's trash daemon looks up every new file there
         for i in range(N):
-            with open(maker.path / f'f{i}', 'wb') as f:
+            with open(maker.path / 'd' / f'f{i}', 'wb') as f:
                 f.write(BLOCK * 4)
         maker.close()
         mount = k.Mount(cluster, 1, 'one')
-        paths = [mount.path / f'f{i}' for i in range(N)]
+        paths = [mount.path / 'd' / f'f{i}' for i in range(N)]
         out['stat'] = statistics.median(timed(os.stat, p)[0] for p in paths)
         fds, took = [], []
         for p in paths:
@@ -80,7 +81,7 @@ def main():
         out['open_write_close'] = statistics.median(timed(cycle, p, os.O_WRONLY, 1)[0] for p in paths[2 * q:3 * q])
         out['open_read_close'] = statistics.median(timed(cycle, p, os.O_RDONLY, 0)[0] for p in paths[3 * q:])
         out['create_write_close'] = statistics.median(
-            timed(cycle, mount.path / f'n{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 1)[0] for i in range(q))
+            timed(cycle, mount.path / 'd' / f'n{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 1)[0] for i in range(q))
 
         def new_file(path, count, block, how=os.O_EXCL):   # a NEW file: create, count writes one after another, close
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | how, 0o644)
@@ -92,11 +93,11 @@ def main():
                                         ('new_8x4k', 8, BLOCK, os.O_EXCL), ('new_1x1m', 1, BLOCK * 256, os.O_EXCL),
                                         ('newtrunc_1x4k', 1, BLOCK, os.O_TRUNC), ('newtrunc_3x4k', 3, BLOCK, os.O_TRUNC)):
             start = time.perf_counter_ns()
-            took = [timed(new_file, mount.path / f'{name}-{i}', count, block, how)[0] for i in range(q)]
+            took = [timed(new_file, mount.path / 'd' / f'{name}-{i}', count, block, how)[0] for i in range(q)]
             out[name] = statistics.median(took)
             out[name + '_files_per_s'] = q * 1e9 / (time.perf_counter_ns() - start)
             if count == 1 and block is BLOCK:
-                out['new_then_stat'] = statistics.median(timed(os.stat, mount.path / f'{name}-{i}')[0] for i in range(q))
+                out['new_then_stat'] = statistics.median(timed(os.stat, mount.path / 'd' / f'{name}-{i}')[0] for i in range(q))
         os.sync()
         held = os.open(paths[0], os.O_RDONLY)
         time.sleep(3)   # the mount's own work after the writes above ends first
