@@ -152,7 +152,7 @@ int efs_export_set_size(struct efs_export *e, efs_ino_t i, uint64_t n) { (void)e
 ''' + line(r'^struct append_sent \{.*$') + line(r'^static void append_release_sent\([^{]*;$') + \
     fn('append_lock') + fn('append_retry_wait') + fn('append_publication_wait') + fn('append_identity_take') + \
     table + fn('append_holder_query') + fn('append_abandon_identity') + fn('append_release_sent') + \
-    fn('append_reserve_offset') + r'''
+    'static __thread int t_shared_keep;static __thread struct append_owed *t_shared_kept;static __thread uint64_t t_shared_off;\n' + fn('append_reserve_offset') + r'''
 struct writer { int rc; off_t off; int done; };
 static void *append(void *arg) {
     struct writer *w = arg;

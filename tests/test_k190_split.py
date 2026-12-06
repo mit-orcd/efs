@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
-"""K190 D: a file's records that publish as more than one set (the cap, a repeated chunk) or whose set falls back unit by
-unit after a STALE answer never let another mount see a size over chunks that are not published.
+"""K190/D74 integration trial: six original writes retain six publication units.
 
-Every record of a file carries the file's whole size claim. Fault build (tests/faults/efsd): EFS_FAULT_PUB_SET_MAX caps a
-set at 2 units, EFS_FAULT_PUB_BARRIER parks or answers (docs/how-it-works/settings.md). A writer extends A by six
-128 KiB records (one REPORT, the mount's background REPORTs held); at every look another mount reads [0, st_size) and it
-must be the written bytes, never zeros. Modes:
-  split-live   three sets; the barrier parks the second one after its PREPAREs, the first is resolved: the size is what
-               the first set reaches, not the file's end; then the REPORT goes on, fsync() returns 0 and the file is whole.
-  split-dead   the same, and the writer mount and the coordinator member are killed while the second set is parked: after
-               the recovery scan aborts it the size stays what the first set reaches, the bytes are the written ones, and
-               ftruncate() up reads zeros in the gap.
-  stale-live   the set answers STALE once and, committed unit by unit, the second unit again: the first unit's claim is its
-               own, the later units wait for the mount's resend; fsync() returns 0 and the file is whole.
-  stale-sets-dead   the same with the set cap at 2: three sets, the lost unit in the first, the writer killed; the later sets
-               are not published unit by unit over it: the file stays at the first unit (a live writer's resend repairs the zeros
-               within one look, so the dead writer is the case that fails without the fix).
-  stale-dead   the same, the writer mount killed once the second unit was answered STALE: the file stays at the first unit
-               (size and bytes), nothing zero inside the size, ftruncate() up reads zeros in the gap.
-Skipped (NOTRUN) without FUSE.
+The cap, original chunk payloads, held PREPARE and STALE fallback are unchanged.
+A peer mounted read after those completed writes must wait for their cached
+owner and then observe the whole file. Live modes therefore retain the held
+publication and every final read, and explicitly reject premature peer answers.
+The former live partial-EOF observation is not a legal D74 completed-write
+history; the capped intermediate EOF and bytes remain checked in dead modes.
+
+split-live: second two-unit set held; peer waits, release, full fsync and bytes.
+split-dead: original writer and coordinator killed; stages retire without an
+operator command, then actual owner death is attested and twenty mounted looks
+require at most three chunks, all written bytes, before zero-filled growth.
+stale-live: first fallback unit completed, second held; peer waits for release
+and the writer's resend, then the whole original file must be visible.
+stale-dead/stale-sets-dead: kill the original writer at the same held fallback,
+release it, verify stage retirement before owner attestation, then retain all
+partial-image, final-size and zero-gap assertions. Original limits unchanged.
+
+Review-only oracle change, not an accepted replacement until every mode and
+historical size-cut/fallback negative is independently qualified.
 """
-import os, shutil, signal, subprocess, sys, tempfile, threading, time
+import errno, os, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, fuse_ok, kv_digest, payload,  # noqa: E402
-                         place_leaders)
+                         attest_exited_mount, place_leaders)
 
 import k33_daemons  # noqa: E402
 k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'  # write.c's hook EFS_FAULT_BG_REPORT_HOLD
@@ -46,6 +47,9 @@ if mode.startswith('split') or 'sets' in mode:
 t0 = time.time()
 c = Cluster(work, 'c', [1, 2, 3], env)
 survivors = (2, 3) if mode == 'split-dead' else (1, 2, 3)
+owned_threads = []
+join_deadline = None
+fd = None
 
 
 def stages_left():
@@ -69,6 +73,64 @@ def look(r, whole, what):
     return size
 
 
+def start_ordered_read(r, whole, ino, deadline):
+    """A completed-write observer cannot return a partial cached-owner image."""
+    observation = {}
+    def read():
+        try:
+            observation['size'] = look(r, whole, 'completed writes after recall')
+        except BaseException as exc:
+            observation['error'] = exc
+    seen = len(r.text())
+    reader = threading.Thread(target=read, daemon=True)
+    owned_threads.append(reader)  # cleanup also owns a reader whose setup assertion fails
+    reader.start()
+    # Existing hold deadline; no new wait allowance. Trace proves this
+    # precise inode's mounted LOOKUP reached exclusive-owner authority. A
+    # prepared publication may itself prevent BEGIN until the fault releases.
+    while time.time() < deadline:
+        import re
+        if re.search(rf'delegation metadata ino={ino} .*phase=(?:2 barrier=0|4 barrier=1) owner=0', r.text()[seen:]):
+            break
+        assert reader.is_alive(), ('observer completed before recall release', observation)
+        time.sleep(0.02)
+    else:
+        raise AssertionError('observer did not reach the held inode authority')
+    assert reader.is_alive() and not observation, observation
+    return observation, reader
+
+
+def join_owned_threads():
+    global join_deadline
+    if join_deadline is None:
+        join_deadline = time.monotonic() + 60 * SLOW
+    for thread in owned_threads:
+        if thread.ident is not None:
+            thread.join(timeout=max(0, join_deadline - time.monotonic()))
+    assert not any(thread.is_alive() for thread in owned_threads), 'owned fsync/observer did not retire'
+
+
+def finish_ordered_read(observation, reader, whole):
+    assert not reader.is_alive(), 'recalled mounted observer did not return'
+    if 'error' in observation:
+        raise observation['error']
+    assert observation.get('size') == len(whole), observation
+
+
+def repeated_looks(r, whole, what, count, sizes):
+    complete = errors = 0
+    for _ in range(count):
+        size = look(r, whole, what)
+        if size is None:
+            errors += 1
+        else:
+            complete += 1
+            sizes.add(size)
+        time.sleep(0.05)
+    print(f'{what}: complete mounted reads={complete}, caught read errors={errors}', flush=True)
+    assert complete > 0, f'{what}: every mounted read failed'
+
+
 try:
     c.start(1)
     c.start(2, join=1)
@@ -85,10 +147,11 @@ try:
     fd = os.open(w.path / 'A', os.O_RDWR | os.O_CREAT, 0o644)
     os.write(fd, base)
     os.fsync(fd)  # size CHUNK, published
-    r = Mount(c, 2, 'r')
+    ino = os.fstat(fd).st_ino
+    r = Mount(c, 2, 'r', env=dict(c.env, EFS_DCACHE_TRACE='1'))
     barrier.write_text({'split-live': 'prepare:2', 'split-dead': 'prepare:2'}.get(mode, 'stale-split') + '\n')
     for k in range(1, 7):  # six plain records past the size: one REPORT, one run of one file
-        os.pwrite(fd, recs[k - 1], k * CHUNK)
+        assert os.pwrite(fd, recs[k - 1], k * CHUNK) == CHUNK
     result = {}
 
     def sync():
@@ -99,6 +162,7 @@ try:
             result['sync'] = e.errno
 
     th = threading.Thread(target=sync, daemon=True)
+    owned_threads.append(th)
     th.start()
     sizes = set()
     if mode.startswith('split'):
@@ -107,16 +171,15 @@ try:
         while not ready.exists() and time.time() < end:  # the first set resolved, the second parked
             time.sleep(0.02)
         assert ready.exists(), 'the second set never parked'
-        for _ in range(20):
-            s = look(r, whole, 'parked between the sets')
-            if s is not None:
-                sizes.add(s)
-            time.sleep(0.05)
-        assert sizes and max(sizes) <= 3 * CHUNK, f'size {sorted(sizes)} while the second of three sets is parked: want at most {3 * CHUNK}'
         if mode == 'split-live':
+            assert th.is_alive() and 'sync' not in result, ('publication hold ended before observer', result)
+            observation, reader = start_ordered_read(r, whole, ino, end)
             barrier.unlink()
-            th.join(timeout=60 * SLOW)
+            join_owned_threads()
+            finish_ordered_read(observation, reader, whole)
             assert result.get('sync') == 0, f'fsync() returned {result}'
+            repeated_looks(r, whole, 'after the held completed writes became visible', 20, sizes)
+            assert sizes == {len(whole)}, sizes
         else:
             c.expect_exit(1)
             w.closing = True
@@ -128,30 +191,25 @@ try:
             r = Mount(c, 2, 'r2')
             end = time.time() + 90 * SLOW
             while True:
-                s = look(r, whole, 'after the writer died')
                 left = {k: v for k, v in stages_left().items() if v}
-                if s is not None:
-                    sizes.add(s)
                 if not left or time.time() > end:
                     break
                 time.sleep(0.5)
-            assert not left, f'the parked set was never aborted: {left}'
+            assert not left, f'the parked set was never aborted before owner recovery: {left}'
+            print('transaction stages retired before owner attestation', flush=True)
+            attest_exited_mount(c, w, member=2)
+            repeated_looks(r, whole, 'after the writer died and its owner was recovered', 20, sizes)
+            assert sizes and max(sizes) <= 3 * CHUNK, f'partial committed size {sorted(sizes)} exceeds {3 * CHUNK}'
     else:
         ready = Path(str(barrier) + '.ready')
         end = time.time() + 60 * SLOW
         while not ready.exists() and time.time() < end:  # the first unit committed alone, the second waits to be answered STALE
-            s = look(r, whole, 'during the fallback')
-            if s is not None:
-                sizes.add(s)
             time.sleep(0.02)
         assert ready.exists(), 'the STALE hooks never fired'
         assert 'answered STALE' in ''.join(c.log(i) for i in (1, 2, 3)), 'the set was never answered STALE'
-        for _ in range(10):
-            s = look(r, whole, 'with the second unit parked')
-            if s is not None:
-                sizes.add(s)
-            time.sleep(0.05)
-        assert sizes, 'no look of another mount answered before the second unit was parked'
+        if mode.endswith('live'):
+            assert th.is_alive() and 'sync' not in result, ('publication hold ended before observer', result)
+            observation, reader = start_ordered_read(r, whole, ino, end)
         if mode.endswith('dead'):
             w.closing = True
             w.p.send_signal(signal.SIGKILL)
@@ -159,7 +217,8 @@ try:
             subprocess.run(['fusermount3', '-uz', str(w.path)], capture_output=True)
         barrier.unlink()
         if mode.endswith('live'):
-            th.join(timeout=60 * SLOW)
+            join_owned_threads()
+            finish_ordered_read(observation, reader, whole)
             assert result.get('sync') == 0, f'fsync() returned {result}'
         else:
             end = time.time() + 30 * SLOW
@@ -169,6 +228,11 @@ try:
             end = time.time() + 30 * SLOW
             while any(stages_left().values()) and time.time() < end:
                 time.sleep(0.3)
+            assert not any(stages_left().values()), 'fallback stages survived before owner recovery'
+            print('fallback stages retired before owner attestation', flush=True)
+            attest_exited_mount(c, w, member=2)
+        repeated_looks(r, whole, 'after the fallback outcome and owner recovery', 10, sizes)
+        assert sizes, 'no complete mounted read after fallback'
     for _ in range(5):
         s = look(r, whole, 'at the end')
         if s is not None:
@@ -176,6 +240,7 @@ try:
         time.sleep(0.1)
     if mode.endswith('live'):
         os.close(fd)  # the writer's mount unmounts clean, not by the harness's lazy fallback
+        fd = None
     for _ in range(100):  # an errno of the resolve window is no answer: ask again
         try:
             final = os.stat(r.path / 'A').st_size
@@ -196,8 +261,42 @@ try:
     print(f'K190 split {mode}: sizes seen {sorted(s // CHUNK for s in sizes)} chunks, final {final // CHUNK} chunks, '
           f'no zeros inside the size PASS ({time.time() - t0:.1f} s: cluster {t_ready:.1f} s, test {time.time() - t0 - t_ready:.1f} s)')
 finally:
-    c.stop_all()
-    if sys.exc_info()[0] is not None:
+    primary = sys.exc_info()[1]
+    cleanup_errors = []
+    # Release the owned fault before joining either syscall. One absolute
+    # join bound is shared by writer, observer and any failure cleanup.
+    try:
+        barrier.unlink(missing_ok=True)
+    except BaseException as exc:
+        cleanup_errors.append(exc)
+    try:
+        join_owned_threads()
+    except BaseException as exc:
+        cleanup_errors.append(exc)
+    if fd is not None and not any(thread.is_alive() for thread in owned_threads):
+        try:
+            os.close(fd)
+            fd = None
+        except OSError as exc:
+            if (exc.errno == errno.ENOTCONN and mode.endswith('dead') and
+                    w.p.poll() == -signal.SIGKILL and not os.path.ismount(w.path)):
+                print('expected cleanup ENOTCONN on confirmed SIGKILL/withdrawn writer descriptor', flush=True)
+                fd = None
+            else:
+                cleanup_errors.append(exc)
+        except BaseException as exc:
+            cleanup_errors.append(exc)
+    # Always retire the fixture even if a join or close failed; do not hide
+    # the primary test assertion with a later cleanup error.
+    try:
+        c.stop_all()
+    except BaseException as exc:
+        cleanup_errors.append(exc)
+    for exc in cleanup_errors:
+        print(f'K190 cleanup error: {exc!r}', file=sys.stderr, flush=True)
+    if primary is not None or cleanup_errors:
         print('kept', work)
     else:
         shutil.rmtree(work, ignore_errors=True)
+    if primary is None and cleanup_errors:
+        raise cleanup_errors[0]

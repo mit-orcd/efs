@@ -17,9 +17,9 @@ file), which leaves what a client that stops between apply and completion leaves
   stale-cut  A keeps X open. B cuts X to 0; A writes 4 KiB at 0 and fsyncs; B must see 4 KiB: the host completed the
              append, so the end A still owes is from before the cut and must not be taken.
   lost       A appends one chunk, then 4 KiB, and fsync()s; the member holds that publication before dispatch
-             (EFS_FAULT_HOLD_REQUEST_FILE). B writes 4 KiB inside the second range and fsyncs: a third mount must not see
-             the file as long as A's second append. Released, A's fsync() returns 0 and A's bytes read back (recorded
-             behaviour, not POSIX: see the line in lost()). B cuts X, A writes 4 KiB at 0: 4 KiB.
+             (EFS_FAULT_HOLD_REQUEST_FILE). B attempts a later 4 KiB overwrite. D74 waits for recall, while an old
+             owner may let B fsync before A is released. The held publication cannot extend the committed image.
+             After release and both fsyncs a third mount must see B's bytes. B cuts X, A writes 4 KiB at 0: 4 KiB.
   relen      as stale-cut, but B first pwrite()s 4 KiB inside A's append and fsyncs, then cuts.
   held       the member cannot complete the append (EFS_FAULT_APPEND_HOLD_FILE) in the STALE round: it answers BUSY, A's
              fsync() waits and resends; with the hold removed it returns 0 and B sees the append and appends at once.
@@ -33,7 +33,7 @@ file), which leaves what a client that stops between apply and completion leaves
 A "SETUP:" failure means that state was not made and says nothing about the product. Skipped (NOTRUN, exit 0) without
 /dev/fuse, fusermount3 or efs-fuse.
 """
-import errno, hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
+import errno, hashlib, os, re, select, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,7 +71,10 @@ mounts = {}
 def mount(c, name):
     """Mount a, b or c (member 1, 2 or 3), made once and used by every case: each case has its own file."""
     if name not in mounts:
-        mounts[name] = Mount(c, 'abc'.index(name) + 1, name, env=dict(env, EFS_REPORT_DBG='1') if name == 'a' else None)
+        options = dict(env, EFS_REPORT_DBG='1') if name == 'a' else None
+        if name == 'b' and 'lost' in cases:
+            options = dict(env, EFS_DCACHE_TRACE='1')
+        mounts[name] = Mount(c, 'abc'.index(name) + 1, name, env=options)
     return mounts[name]
 
 
@@ -81,8 +84,7 @@ def stale_append(c, case):
     told = r'report-stale: chunks=1 runs=1 committed=1 replayed=0 retained=0'
     before = len(re.findall(told, A.text()))
     x = f'{case}-x'
-    (A.path / x).touch()
-    xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+    xfd = cached_open(A.path / x)
     skip = ' skip' if case in ('rewrite', 'cut') else ''
     stale.write_text(f'{os.fstat(xfd).st_ino}{skip}')
     assert os.write(xfd, content('a-x', CHUNK)) == CHUNK, 'short append'
@@ -162,14 +164,23 @@ def unpark():
         assert e.errno == errno.ENXIO, e  # no member is waiting
 
 
+def cached_open(path):
+    """An appending descriptor whose mount may keep writes back: a file it creates here starts that way (D83), any
+    other asks for it at its third use (K236)."""
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+    for _ in range(3):
+        assert os.pread(fd, 1, 0) == b''
+    return fd
+
+
 def park_appends(c, case):
     """A write()s two appends to a new file and fsync()s them in a thread; the member that takes that REPORT (two chunk
     records) holds it before dispatch: stored by A, published by nobody, until unpark()."""
     A = mount(c, 'a')
     x = f'{case}-x'
-    (A.path / x).touch()
-    xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+    xfd = cached_open(A.path / x)
     one_, two = content('a-w1', CHUNK), content('a-w2', SMALL)
+    ino = os.fstat(xfd).st_ino
     before = parked(c)
     park.write_text(f'{REPORT} {COUNT_AT} 2 {release}\n')
     assert os.write(xfd, one_) == CHUNK and os.write(xfd, two) == SMALL, 'short append'
@@ -188,7 +199,7 @@ def park_appends(c, case):
     while parked(c) == before:
         assert time.monotonic() < end and not answer, f'no member holds A\'s REPORT; fsync() answered {answer}'
         time.sleep(0.01)
-    return A, x, xfd, one_, two, th, answer
+    return A, x, xfd, one_, two, th, answer, ino
 
 
 def b_writes_inside(B, x):
@@ -200,48 +211,105 @@ def b_writes_inside(B, x):
 
 def lost(c, case):
     """B writes inside A's second append before A's publication of it."""
+    snapshot = None
+    xfd = None
+    peer = th = None
+    join_end = None
+    def join(worker):
+        nonlocal join_end
+        if join_end is None:
+            join_end = time.monotonic() + 60
+        worker.join(max(0, join_end-time.monotonic()))
     try:
         B, C = mount(c, 'b'), mount(c, 'c')
-        A, x, xfd, one_, two, th, answer = park_appends(c, case)
+        image = work / 'lost-committed-image'
+        if case == 'lost':
+            helper = Path(__file__).resolve().parent / 'live/k201_committed_read'
+            assert os.access(helper, os.X_OK), f'missing test prerequisite {helper}'
+            snapshot = subprocess.Popen([helper, c.ep(1), image], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True)
+            assert select.select([snapshot.stdout], [], [], 20)[0]
+            assert snapshot.stdout.readline() == 'observer ready\n'
+        A, x, xfd, one_, two, th, answer, ino = park_appends(c, case)
         if case == 'lost-parked':
-            th.join(60)
+            join(th)
             print(f'{case}: A fsync() with its REPORT held answered {answer}; C sees size={os.stat(C.path / x).st_size}',
                   flush=True)
             unpark()
-            os.close(xfd)
             return None
-        b_writes_inside(B, x)
-        seen = os.stat(C.path / x).st_size
+        done = threading.Event()
+        failures = []
+        def overwrite():
+            try:
+                b_writes_inside(B, x)
+            except BaseException as exc:
+                failures.append(exc)
+            finally:
+                done.set()
+        mark = len(B.text())
+        peer = threading.Thread(target=overwrite, daemon=True)
+        peer.start()
+        end = time.monotonic() + 20
+        phase = rf'delegation (?:metadata ino={ino} .*phase=4 barrier=1|observe ino={ino} .*phase=3 owner=0 open=1)'
+        while not done.is_set() and not re.search(phase, B.text()[mark:]):
+            assert time.monotonic() < end and not answer, 'no recall wait or completed later write with A held'
+            done.wait(min(0.01, max(0, end-time.monotonic())))
+        if done.is_set():
+            assert not failures, failures
+            seen = os.stat(C.path / x).st_size
+            history = 'B completed pwrite/fsync before release'
+        else:
+            assert peer.is_alive() and not answer
+            print(ino, file=snapshot.stdin, flush=True)
+            assert select.select([snapshot.stdout], [], [], max(0, end-time.monotonic()))[0]
+            assert snapshot.stdout.readline() == 'read complete\n'
+            seen = image.stat().st_size
+            history = 'B waiting for recall before release'
         assert not answer, f'A\'s publication was not held: fsync() answered {answer}'
-    except Exception as e:
+        print(f'{case}: with A\'s publication held, {history}: size={seen}', flush=True)
+        bad = []
+        if seen > CHUNK:
+            bad.append(f'{case}: size {seen}: A\'s append counted before A published it')
         unpark()
-        raise AssertionError(f'SETUP: {case}: {e!r}') from e
-    print(f'{case}: with A\'s publication held, after B wrote inside A\'s second append: size={seen}', flush=True)
-    bad = []
-    if seen > CHUNK:
-        bad.append(f'{case}: size {seen}: A\'s append counted before A published it')
-    unpark()
-    th.join(60)
-    assert answer and answer[0][0] == 0, f'{case}: A fsync() after the hold: {answer}'
-    size = os.stat(C.path / x).st_size
-    data = (C.path / x).read_bytes()
-    print(f'{case}: after A\'s fsync: size={size}', flush=True)
-    if size != CHUNK + SMALL or len(data) != size or data[:CHUNK] != one_:
-        bad.append(f'{case}: size {size} read {len(data)} after A\'s fsync, want A\'s {CHUNK + SMALL} bytes')
-    # RECORDS TODAY'S BEHAVIOUR (devel's too), WHICH IS NOT POSIX: B's pwrite() began after A's write() of that range
-    # returned and B fsync()ed it, so a local file system reads B's bytes at CHUNK; EFS reads A's. A row is open for it.
-    # This line holds the behaviour visible, it does not require it: change it with that row's fix.
-    elif data[CHUNK:] != two:
-        bad.append(f'{case}: the recorded non-POSIX result changed: after A\'s fsync the bytes at {CHUNK} are '
-                   f'{"B" if data[CHUNK:] == content("b-x", SMALL) else "neither writer"}\'s, not A\'s')
-    else:
-        print(f'{case}: recorded, not POSIX: A\'s earlier write() is read where B\'s later fsynced pwrite() was',
-              flush=True)
-    after = small_at_zero_after_cut(case, A, B, C, x)
-    if after:
-        bad.append(after)
-    os.close(xfd)
-    return '; '.join(bad) or None
+        join(peer)
+        assert not peer.is_alive() and not failures, failures
+        join(th)
+        assert answer and answer[0][0] == 0, f'{case}: A fsync() after the hold: {answer}'
+        size = os.stat(C.path / x).st_size
+        data = (C.path / x).read_bytes()
+        print(f'{case}: after A\'s fsync: size={size}', flush=True)
+        if size != CHUNK + SMALL or len(data) != size or data[:CHUNK] != one_:
+            bad.append(f'{case}: size {size} read {len(data)} after A\'s fsync, want A\'s {CHUNK + SMALL} bytes')
+        elif data[CHUNK:] != content('b-x', SMALL):
+            bad.append(f'{case}: A restored its earlier append over B after B fsynced')
+        after = small_at_zero_after_cut(case, A, B, C, x)
+        if after:
+            bad.append(after)
+        return '; '.join(bad) or None
+    finally:
+        primary = sys.exc_info()[1]
+        problems = []
+        def cleanup(fn, *args):
+            try: fn(*args)
+            except BaseException as exc: problems.append(exc)
+        cleanup(unpark)
+        for worker in (peer, th):
+            if worker is not None and worker.ident is not None:
+                cleanup(join, worker)
+                if worker.is_alive(): problems.append(RuntimeError('owned worker remained active'))
+        if xfd is not None and not any(t and t.is_alive() for t in (peer, th)):
+            cleanup(os.close, xfd)
+        if snapshot:
+            cleanup(snapshot.stdin.close)
+            try: snapshot.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                cleanup(snapshot.kill)
+                cleanup(snapshot.wait)
+            except BaseException as exc: problems.append(exc)
+            if snapshot.returncode != 0: problems.append(RuntimeError(f'observer exit {snapshot.returncode}'))
+        if problems:
+            print(f'{case}: cleanup {problems}', file=sys.stderr)
+            if primary is None: raise RuntimeError(problems)
 
 
 def held(c, case):
@@ -249,8 +317,7 @@ def held(c, case):
     try:
         A, B = mount(c, 'a'), mount(c, 'b')
         x = f'{case}-x'
-        (A.path / x).touch()
-        xfd = os.open(A.path / x, os.O_WRONLY | os.O_APPEND)
+        xfd = cached_open(A.path / x)
         ino = os.fstat(xfd).st_ino
         hold.write_text(f'{ino}')
         stale.write_text(f'{ino}')
@@ -276,9 +343,27 @@ def held(c, case):
         early = list(answer)
     except Exception as e:
         raise AssertionError(f'SETUP: {case}: {e!r}') from e
-    size = os.stat(B.path / x).st_size
+    # D74: A's write() returned, so B's stat() may wait for A's held publication but may not answer an older size.
+    # It starts inside the hold and is answered after the release (D64: the wait is bounded by no progress).
+    looks = []
+
+    def look():
+        try:
+            looks.append(os.stat(B.path / x).st_size)
+        except OSError as e:
+            looks.append(errno.errorcode.get(e.errno, e.errno))
+    peer = threading.Thread(target=look, daemon=True)
+    peer.start()
+    peer.join(1)
+    early = list(answer)
+    size = looks[0] if looks else 'waiting'
     print(f'{case}: completion attempted and failed: {seen}; B sees size={size}, A fsync() returned: {early}',
           flush=True)
+    if looks and looks[0] != CHUNK:
+        hold.unlink(missing_ok=True)
+        th.join(90)
+        os.close(xfd)
+        return f'{case}: B stat() answered {looks[0]} after A\'s write() of {CHUNK} returned'
     if not seen or (early and early[0][0] == 0):
         hold.unlink(missing_ok=True)
         th.join(90)
@@ -288,6 +373,11 @@ def held(c, case):
         hold.unlink()
     th.join(90)
     assert answer, f'{case}: A fsync() did not return in 90 s'
+    if case == 'held':
+        peer.join(60)
+        if looks != [CHUNK]:
+            os.close(xfd)
+            return f'{case}: B stat() begun in the hold answered {looks or "nothing in 60 s"}, want {CHUNK}'
     rc, waited = answer[0]
     for line in A.text()[before:].split('\n'):
         if re.search(r'report-resolve .*outcome=|report-sync-fail', line):
@@ -317,7 +407,7 @@ def held(c, case):
 
 def kill_parked(c, case):
     """A dies holding two appends it never published."""
-    A, x, xfd, _, _, th, _ = park_appends(c, case)
+    A, x, xfd, _, _, th, _, _ = park_appends(c, case)
     A.closing = True
     A.p.kill()
     A.p.wait()

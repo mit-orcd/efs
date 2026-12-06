@@ -117,6 +117,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/meta/metadata.c \
               $(META_APPLY_SRCS) src/meta/pack_mapping.c \
               src/meta/txn.c \
+              src/meta/delegation.c \
               src/meta/session.c \
               src/meta/put_ticket.c src/meta/put_orphan.c \
               src/meta/lock.c \
@@ -198,6 +199,7 @@ SERVER_OBJS = $(SERVER_SRCS:.c=.o)
 CLIENT_SRCS = src/client/efs_fuse/support.c \
               src/client/efs_fuse/find_res.c \
               src/client/efs_fuse/getattr.c \
+              src/client/efs_fuse/delegation.c \
               src/client/efs_fuse/open.c \
               src/client/efs_fuse/writeback.c \
               src/client/efs_fuse/append.c \
@@ -236,7 +238,9 @@ MGMT_SRC = src/mgmt/efs_mgmt.c
 MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 
-# System fuse3 (>= 3.12, bounded active-worker API). pkg-config supplies -I and -lfuse3.
+# fuse3 >= 3.17.4: bounded workers and PARALLEL_DIROPS in the INIT reply.
+# Older libraries can serialize sibling lookups behind a parked recall.
+# pkg-config supplies -I and -lfuse3.
 # `make libfuse` builds a private libfuse into deps/libfuse; when it is there and
 # EFS_FUSE_PREFIX is not given at all (an empty value means the system fuse3),
 # the build takes fuse3 from it.
@@ -584,7 +588,7 @@ all: $(LIB) efsd efs-fuse efs-bench efs-mgmt tests
 # helpers built with extra flags). They are real prerequisites of test and
 # test-long, never built inside a recipe, so test-long works on its own and a
 # parallel make cannot start a test before its binary exists.
-TEST_SPECIAL_BINS = tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
+TEST_SPECIAL_BINS = tests/live/k201_committed_read tests/test_read_proof_shutdown_client tests/faults/efsd tests/test_k88_chunk_hints tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/fullwait-client tests/nodirect_fs tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server tests/test_data_commit tests/test_data_commit_index tests/faults/test_kv_compact_crash tests/test_ba_delete_accounting tests/test_ba_upload_retire
 
 # blake3-bench always relinks so a stale binary cannot linger after CPU changes.
 FORCE:
@@ -658,6 +662,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k176_full_ask.py
 	python3 tests/test_k176_flush_park.py
 	python3 tests/test_k171_reclaim_count.py
+	python3 tests/test_k236_own_offer_stat.py
+	python3 tests/test_k236_shared_read_growth.py
+	python3 tests/test_k236_shared_read_growth.py old
 	python3 tests/test_b6_log_accounting.py
 	python3 tests/test_b6_full_oracle.py
 	python3 tests/test_decoder_inputs.py
@@ -736,6 +743,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_write_privileges.py
 	python3 tests/test_permission_metadata_question.py
 	python3 tests/test_k204_getattr_eio.py
+	python3 tests/test_k236_one_request_proof.py
+	python3 tests/test_k236_shared_call_table.py
 	python3 tests/test_k204_lookup_eio.py
 	python3 tests/test_posix_identity.py
 	python3 tests/test_rename_flags.py
@@ -1225,8 +1234,8 @@ efsd: $(SERVER_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SERVER_OBJS) $(LIB) $(LDFLAGS)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
-	@pkg-config --atleast-version=3.12 fuse3 || { \
-	  echo "efs-fuse needs fuse3-devel >= 3.12 (pkg-config fuse3); run: make libfuse" >&2; \
+	@pkg-config --atleast-version=3.17.4 fuse3 || { \
+	  echo "efs-fuse needs fuse3-devel >= 3.17.4 (bounded workers and parallel directory operations; pkg-config fuse3); run: make libfuse" >&2; \
 	  exit 1; }
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
 
@@ -1361,6 +1370,9 @@ tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/serve
 tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -include tests/read_proof_wait_probe.h -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
+tests/live/k201_committed_read: tests/live/k201_committed_read.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 # K88 Task DK: the slot-less library writer on real daemons (test_k88_chunk_hints_live.py).
 tests/test_k88_chunk_hints: tests/test_k88_chunk_hints.c $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/client -o $@ $< $(LIB) $(LDFLAGS)
@@ -1436,7 +1448,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
-	rm -f tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire
@@ -1614,7 +1626,11 @@ tests/faults/mapttl-client: tests/faults/mapttl_ops.o $(filter-out src/client/op
 tests/faults/fullwait_write.o: src/client/write.c $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) -Isrc/client -c -o $@ $<
-tests/faults/fullwait-client: tests/faults/fullwait_write.o $(filter-out src/client/write.o,$(CLIENT_OBJS)) $(LIB)
+# The metadata-read hold spans write.c and the second shared-view check.
+tests/faults/fullwait_delegation.o: src/client/efs_fuse/delegation.c $(wildcard src/client/efs_fuse/*.h) $(wildcard src/client/*.h) $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(INCLUDES) $(FUSE_CFLAGS) -Isrc/client/efs_fuse -c -o $@ $<
+tests/faults/fullwait-client: tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o $(filter-out src/client/write.o src/client/efs_fuse/delegation.o,$(CLIENT_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $^ $(LDFLAGS) $(FUSE_LIBS)
 
 tests/faults/efsd: $(FAULT_SERVER_OBJS) $(FAULT_KV_OBJS) $(FAULT_RAFT_OBJS) $(FAULT_META_OBJS) $(LIB)
@@ -1670,6 +1686,23 @@ test: test-apply-wait
 # 8-core host). Not part of `make test`, the fast unit suite; `make test-all`
 # runs both and is what the gates run.
 .PHONY: test-long test-all
+# Isolated K122 retained-close qualification. Each mounted history uses a fresh cluster.
+.PHONY: k122-retained-check
+k122-retained-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/test_put_ticket tests/test_session
+	./tests/test_put_ticket
+	./tests/test_session
+	python3 tests/test_w155_report_resolve.py
+	python3 tests/test_k171_progress.py
+	K122_RETAINED_CASE=unlink-before python3 tests/test_k122_retained.py
+	K122_RETAINED_CASE=unlink-after python3 tests/test_k122_retained.py
+	K122_RETAINED_CASE=late-live python3 tests/test_k122_retained.py
+	K122_RETAINED_CASE=late-dead python3 tests/test_k122_retained.py
+
+.PHONY: k122-retained-cleanup-check
+k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client
+	python3 tests/test_k122_retained_cleanup.py
+	K122_RETAINED_CASE=free python3 tests/test_k122_retained.py
+
 test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
@@ -1742,6 +1775,16 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k237_again_wait.py
+	python3 tests/test_k236_cross_mount.py --members 6 --attestation
+	python3 tests/test_k236_cross_mount.py --failed-shared-write
+	python3 tests/test_k236_cross_mount.py --failed-shared-append
+	python3 tests/test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests
+	python3 tests/test_k236_cross_mount.py --cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision
+	python3 tests/test_k236_cross_mount.py --attestation-restart
+	python3 tests/test_k236_cross_mount.py --concurrent-shared-writes
+	python3 tests/test_k236_cross_mount.py
+	python3 tests/test_k236_cross_mount.py --contended-recall
+	python3 tests/test_k236_cross_mount.py --created-lost-reply --created-first-flush --created-commits
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
 	python3 tests/test_k190_wave.py none

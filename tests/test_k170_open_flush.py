@@ -108,6 +108,8 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
 
 code = r'''
 #include "client_internal.h"
+#include "tests/delegation_fixture.h"
+__thread uint64_t efs_client_metadata_seq;
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -266,6 +268,7 @@ static unsigned fences,abandons;static int sent_full,fence_answer=1;
 static int append_abandon_identity(efs_ino_t i,uint64_t l,const struct efs_opid_req *q,int b){(void)i;(void)l;(void)q;abandons++;fences+=b!=0;return b?fence_answer:1;}
 /* K191: no file here is owed an abandon (test_k191_owed_abandon.py holds the table). */
 struct append_owed {int slot;};
+static __thread int t_shared_keep;static __thread struct append_owed *t_shared_kept;static __thread uint64_t t_shared_off;
 static int append_abandon_owed_wait(efs_ino_t i){(void)i;return EFS_OK;}
 static int append_file_taken(efs_ino_t i){(void)i;return 0;}
 void efs_client_append_end(int slot);
@@ -291,9 +294,14 @@ static int efs_export_get_inode_stub(efs_ino_t i,struct efs_inode *r){(void)i;r-
 /* The fsync path around the flush. */
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info {int flags;uint64_t fh;};
+__thread struct efs_unknown_report efs_last_unknown_report;
+int efs_delegation_shared_write_failed(struct fuse_file_info *fi,struct efs_wait_scope *s){(void)fi;(void)s;return 0;}
+uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){(void)fi;return 0;}
+void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie){(void)fi;(void)cookie;assert(0);}
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi,efs_ino_t i){return fi?fi->fh:i;}
 int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
 static int efs_file_sync_error(struct fuse_file_info *fi,efs_ino_t i,int s,int rc){(void)fi;(void)i;(void)s;return rc;}
+static int efs_file_sync_error_detail(struct fuse_file_info *fi,efs_ino_t i,int s,int rc,int *wb){*wb=0;(void)fi;(void)i;(void)s;return rc;}
 int efs_client_data_commit(efs_ino_t i){(void)i;return EFS_OK;}
 static void efs_fuse_log_err(const char *op,int rc,fuse_ino_t i,uint64_t o,size_t n,const char *p){(void)op;(void)rc;(void)i;(void)o;(void)n;(void)p;}
 /* fallocate around its flush: the range is inside the file, so the flush's result is the answer. */
@@ -306,6 +314,7 @@ static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;replied=e;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *r){r->ino=i;r->mode=0100644;r->size=1u<<30;return EFS_OK;}
+int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode *r){(void)e;return efs_client_stat_refresh(i,r);}
 int efs_fuse_truncate_ino(fuse_ino_t i,off_t s,struct fuse_file_info *fi);
 /* ftruncate(): a handle, no access check; the server's cut is counted. */
 struct fuse_ctx {unsigned uid,gid;};
@@ -314,6 +323,7 @@ static int check_access(const struct efs_inode *r,unsigned u,unsigned g,int m){(
 /* Permission policy is covered separately; this fixture isolates flush admission. */
 static int fuse_kill_privileges(fuse_ino_t i){(void)i;return 0;}
 static unsigned truncates;
+int efs_client_extend(efs_ino_t i,uint64_t s){(void)i;(void)s;abort();}
 int efs_client_truncate(efs_ino_t i,uint64_t s){(void)i;(void)s;truncates++;return EFS_OK;}
 int efs_fuse_fsync_ino(fuse_ino_t ino,int isdatasync,struct fuse_file_info *fi);
 int append_publish_burst(efs_ino_t ino);

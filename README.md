@@ -19,7 +19,7 @@ before choosing a workload.
 ## Build and start
 
 Requires Linux, a C compiler, `make`, `pkg-config`, Python ≥3.9,
-**libfuse3 ≥3.12** and **libibverbs** development libraries. Build on the
+**libfuse3 ≥3.17.4** and **libibverbs** development libraries. Build on the
 machine class that runs the binaries (`-march=native`).
 
 ```bash

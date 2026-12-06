@@ -70,6 +70,8 @@ uint64_t lookup_memo_start(void);
 void lookup_memo_mutation_begin(void);
 void lookup_memo_mutation_end(void);
 void lookup_memo_put(const struct efs_inode *row);
+struct efs_metadata_barrier;
+int efs_fuse_getattr_paused(const struct efs_metadata_barrier *, struct stat *);
 int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
                                 struct fuse_file_info *fi);
 struct efs_dirh *dirh_new(efs_ino_t ino);

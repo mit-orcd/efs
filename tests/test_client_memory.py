@@ -72,6 +72,7 @@ static void dcache_ensure(void) {}
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held=1; }
 static void wb_error_record_resolve(efs_ino_t ino) { (void)ino; }
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
+static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(0);return 0;} /* K236: no entry here is taken back */
 static void dcache_pin_release(struct dcache_ent *e) { if(!e->snapshots)e->pin_held=0; }
 static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=0; }
 static void dcache_dirty_link(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=1; }
@@ -89,6 +90,7 @@ for name in ['wr32','wr64','ticket_shard','ticket_key','efs_put_ticket_encode','
     source+='\n'+function(ticket_source,name)
 for name in ['dcache_slot','dcache_mu','dcache_find','dcache_find_meta','dcache_snapshot_done_locked','dcache_snapshot_done','dcache_snapshot_committed_after','dcache_metadata_idle','dcache_chain_reuse','dcache_keep_on_drop','efs_dcache_bind_writer_run','efs_dcache_bind_writer','dcache_typed_admission_idle','efs_dcache_write_lane_run','efs_dcache_write_lane','dcache_snapshot_lane','efs_dcache_snapshot_lane','efs_dcache_snapshot_publication','efs_dcache_begin_publication','efs_dcache_finish_publication','efs_dcache_publication_report','efs_dcache_complete_publication','efs_dcache_publication_request_ticketed','efs_dcache_publication_request','efs_dcache_consume_publication','efs_dcache_publication_result','dcache_take']:
     source += '\n'+function(w,name)
+source += '\n'+function(w,'efs_client_shared_snapshot_matches')
 source += '\nstatic uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}'
 source += '\n'+function(w,'efs_client_ino_written_end')
 source += '\n'+function(w,'efs_dcache_trim_metadata')
@@ -169,6 +171,34 @@ int efs_client_put_full_ask(int c){(void)c;return 0;}void efs_client_put_full_as
 source += r'''
 static struct dcache_ent *entry(uint32_t ci) { return dcache_find_meta(dcache_slot(1,ci),1,ci); }
 int main(void) {
+    /* The real shard and lookup must name the original unheard whole snapshot. */
+    {
+        struct efs_unknown_report unknown = {.ino=1, .ci=0, .object=81, .cache_seq=7, .put_sequence=24};
+        struct dcache_ent *owned=&g_dcache.e[dcache_slot(1,0)];
+        assert(!owned->ino);
+        for (int change = 0; change <= 13; change++) {
+            *owned = (struct dcache_ent){.ino=1, .ci=0, .object_gen=81, .object_seq=7,
+                       .unheard=81, .unheard_seq=7, .unheard_put=24};
+            struct efs_unknown_report r = unknown;
+            switch (change) {
+            case 1: owned->dirty=1; break;
+            case 2: owned->snapshots=1; break;
+            case 3: owned->stalled=1; break;
+            case 4: owned->given_up_seq=7; break;
+            case 5: owned->object_delta_len=1; break;
+            case 6: owned->object_gen++; break;
+            case 7: owned->object_seq++; break;
+            case 8: owned->unheard++; break;
+            case 9: owned->unheard_put++; break;
+            case 10: owned->unheard_seq++; break;
+            case 11: r.grant=5; break;
+            case 12: r.ino++; break;
+            case 13: r.ci++; break;
+            }
+            assert(efs_client_shared_snapshot_matches(&r) == (change == 0));
+        }
+        *owned = (struct dcache_ent){0};
+    }
     deadline=stats_now_ms();assert(fuse_write_admit(1,0)==-EAGAIN);
     /* K176: no room because nothing can be stored is ENOSPC, not EAGAIN. */
     cluster_full=1;assert(fuse_write_admit(1,0)==-ENOSPC);cluster_full=0;deadline=0;

@@ -5,8 +5,8 @@ overwrites and holes below the published size are published as before.
 Three private daemons. The writing mount is tests/faults/fullwait-client, which holds one chunk's flush (chunk 0
 unless said; EFS_FAULT_U1_HOLD, at most 8 s) until the test releases it; the other chunks are written meanwhile and
 their PUTs land (waited for above the held chunk; one below it can queue behind the held one).
-Every look happens inside the hold, after the writer logged those PUTs, wrote one byte past the end and logged the
-REPORT that write() asked for.
+The committed-image observation happens inside the hold after the requested REPORT. The mounted reader enters
+recall inside that same fault and checks every acknowledged byte after release.
 - new: a new file. The second mount sees size 0, and all of it after the release and close(). Without the rule: size
   1 MiB with zeros below it.
 - killed: the same, then the writer is killed. A fresh mount sees size 0.
@@ -35,12 +35,13 @@ chunk whose PUT is in flight at the discard, writes merged into one unit (all un
 stored, the forced unmount (tests/test_k201_ordered_size.py and scripts/evidence/k201/repro.py), a granted append, a file
 written by several mounts at once, and publication while the writer makes no further call (it has none, with or without
 the rule: scripts/evidence/k201/repro.py late).
-- window (run by name, no gate row): 100 bytes stored. A write() of all of chunk 0 whose PUT is held, then 200 bytes at
+- window (shares a gate with tail): 100 bytes stored. A write() of all of chunk 0 whose PUT is held, then 200 bytes at
   50, stored by a close() of a second descriptor that then waits for the held PUT; their record is given up. Inside the
-  hold: no later REPORT names the chunk, each claims size 0, and the second mount reads the 100 stored bytes. After it:
+  hold: no later REPORT names the chunk, each claims size 0, and the raw committed image is the 100 stored bytes.
+  A real second-mount read enters recall inside the hold and returns those same bytes after manual release. After it:
   close() and fsync() return EIO and the second mount reads the same. ftruncate(100), 200 bytes at 100, fsync(): the
   second mount reads 300 bytes.
-- tail (run by name, no gate row): window's writes, but the held PUT is never released: the hook ends it after 8 s as a
+- tail (shares a gate with window): window's writes, but the held PUT is never released: the hook ends it after 8 s as a
   failure before it sends, and the chunk is dirtied again with the given-up bytes in it. close() and fsync() return EIO,
   ftruncate(300) succeeds, and both mounts read zeros from the old size 100 up; bytes 50 to 99 are the given-up write()'s, below 50 those stored
   before it. Then
@@ -48,6 +49,8 @@ the rule: scripts/evidence/k201/repro.py late).
 Arguments: the cases to run (default all but dropped, window and tail). On a tree without the rule new, killed and rewrite fail and overwrite and
 hole pass. Skipped (NOTRUN) without FUSE.
 """
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+import select, subprocess
 import errno, itertools, os, re, resource, signal, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -206,25 +209,117 @@ def see(mount, name):
         os.close(fd)
 
 
+def observe_held(w, peer, name, ino, release):
+    """Check what reached storage while a real peer waits for the held write."""
+    observer.stdin.write(f'{ino}\n')
+    observer.stdin.flush()
+    reply = observer.stdout.readline()
+    assert reply == 'read complete\n', (name, 'committed observation failed', reply, observer.poll())
+    stored = image.read_bytes()
+    mark = len(peer.text())
+    with ThreadPoolExecutor(1) as pool:
+        reader = pool.submit(see, peer, name)
+        try:
+            # Wait for evidence the syscall reached the mount or completed.
+            # An immediate exact answer also satisfies D74.
+            deadline = time.monotonic() + 5 * k33_daemons.SLOW
+            while not reader.done() and not re.search(
+                    rf'delegation metadata ino={ino} .*phase=4 barrier=1', peer.text()[mark:]):
+                remaining = deadline - time.monotonic()
+                assert remaining > 0, (name, 'missing mounted access inside the fault')
+                wait([reader], timeout=min(remaining, 0.05))
+            still_held(w)
+        finally:
+            os.write(release, b'R')
+        assert reader.result() == (SIZE + 1, new + TAIL), (name, 'mounted read across recall')
+    return len(stored), stored
+
+
+
+# Window/tail workers own their descriptors. On failure they are daemon
+# threads so unwind can retire the fixture mounts before bounded joins.
+drop_workers = []
+
+def committed_drop_image(ino, name, deadline):
+    observer.stdin.write(f'{ino}\n')
+    observer.stdin.flush()
+    reply = bytearray()
+    while not reply.endswith(b'\n'):
+        remaining = deadline - time.monotonic()
+        assert remaining > 0 and select.select([observer.stdout], [], [], remaining)[0], \
+            (name, 'committed observer deadline', bytes(reply), observer.poll())
+        byte = os.read(observer.stdout.fileno(), 1)
+        assert byte and len(reply) < 64, (name, 'committed observer reply', bytes(reply), observer.poll())
+        reply += byte
+    assert reply == b'read complete\n', (name, 'committed observation failed', bytes(reply), observer.poll())
+    data = image.read_bytes()
+    return len(data), data
+
+
+def observe_drop_window(w, peer, name, ino, release, closer, deadline):
+    """Witness the stored window and a real mounted read spanning recall."""
+    stored = committed_drop_image(ino, name, min(deadline, time.monotonic() + 5 * k33_daemons.SLOW))
+    reader = Future()
+    def read_peer():
+        try:
+            reader.set_result(see(peer, name))
+        except BaseException as exc:
+            reader.set_exception(exc)
+    mark = len(peer.text())
+    thread = threading.Thread(target=read_peer, daemon=True)
+    drop_workers.append((thread, deadline))
+    thread.start()
+    entered = min(deadline, time.monotonic() + 5 * k33_daemons.SLOW)
+    while not reader.done() and not re.search(
+            rf'delegation metadata ino={ino} .*phase=4 barrier=1', peer.text()[mark:]):
+        remaining = entered - time.monotonic()
+        assert remaining > 0, (name, 'mounted peer did not enter the held recall')
+        wait([reader], timeout=min(remaining, 0.05))
+    still_held(w)
+    if reader.done():
+        try:
+            early = reader.result()
+        except BaseException as exc:
+            raise AssertionError((name, 'peer failed before held publication settled', repr(exc))) from exc
+        raise AssertionError((name, 'peer completed before held publication settled', shape(early)))
+    log = w.text()
+    print(f'{name}: committed {stored[0]} bytes; mounted read pending inside hold', flush=True)
+    if name == 'window':
+        os.write(release, b'R')
+    closer.join(max(0, deadline - time.monotonic()))
+    assert not closer.is_alive(), 'close() did not return'
+    mounted = reader.result(timeout=max(0, deadline - time.monotonic()))
+    thread.join(max(0, deadline - time.monotonic()))
+    assert not thread.is_alive(), 'mounted observer did not retire'
+    print(f'{name}: mounted read spanning recall {shape(mounted)}', flush=True)
+    return stored, mounted, log
+
+
 def still_held(m):
     assert not re.search(r'u1-released phase=detached', m.text()), 'the hold ended during the look'
 
 
+observer = None
+image = work / "committed-image"
 try:
     for i in (1, 2, 3):
         c.start(i, join=None if i == 1 else 1)
     c.wait_members([1, 2, 3], 3)
-    other = Mount(c, 1, 'other', env=env)
+    other = Mount(c, 1, 'other', env=dict(env, EFS_DCACHE_TRACE='1'))
+    if set(CASES) & {'new', 'overwrite', 'hole', 'rewrite', 'window', 'tail'}:
+        observer = subprocess.Popen([k33_daemons.root / 'tests/live/k201_committed_read', c.ep(1), image],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+        ready = observer.stdout.readline()
+        assert ready == 'observer ready\n', ('observer start', ready, observer.poll())
+        print(f'committed observer ready pid={observer.pid}', flush=True)
     new = payload('new', SIZE)
 
     if 'new' in CASES:
         w, hold, fifo, release = held_writer('w-new')
         fd = os.open(w.path / 'new', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        write_held(w, hold, fifo, fd, new)
-        got = see(other, 'new')
-        still_held(w)
+        ino = write_held(w, hold, fifo, fd, new)
+        got = observe_held(w, other, 'new', ino, release)
         assert got == (0, b''), ('new, held', got[0])
-        os.write(release, b'R')
         os.close(fd)
         got = see(other, 'new')
         assert got == (SIZE + 1, new + TAIL), ('new, after close', got[0])
@@ -243,6 +338,7 @@ try:
             pass  # the mount is gone
         os.close(release)
         w.close()
+        k33_daemons.attest_exited_mount(c, w)
         fresh = Mount(c, 1, 'fresh', env=env)
         got = see(fresh, 'killed')
         assert got == (0, b''), ('killed', got[0])
@@ -260,12 +356,10 @@ try:
             os.ftruncate(fd, SIZE)
         else:
             fd = os.open(w.path / name, os.O_WRONLY)
-        write_held(w, hold, fifo, fd, new)
-        got = see(other, name)
-        still_held(w)
+        ino = write_held(w, hold, fifo, fd, new)
+        got = observe_held(w, other, name, ino, release)
         assert got == (SIZE, want_first + new[BLK:]), (
             name, got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
-        os.write(release, b'R')
         os.close(fd)
         assert see(other, name) == (SIZE + 1, new + TAIL), (name, 'after close')
         os.close(release)
@@ -276,13 +370,11 @@ try:
             f.write(old)
         w, hold, fifo, release = held_writer('w-rewrite')
         fd = os.open(w.path / 'rewrite', os.O_WRONLY | os.O_TRUNC)
-        write_held(w, hold, fifo, fd, new, 3)
-        got = see(other, 'rewrite')
-        still_held(w)
+        ino = write_held(w, hold, fifo, fd, new, 3)
+        got = observe_held(w, other, 'rewrite', ino, release)
         assert got[0] <= 3 * BLK and got[1] == new[:got[0]], (
             'rewrite', got[0], [got[1][i * BLK:(i + 1) * BLK] == new[i * BLK:(i + 1) * BLK] for i in range(N)])
         print(f'K201 rewrite: size {got[0]} while chunk 3 was held')
-        os.write(release, b'R')
         os.close(fd)
         assert see(other, 'rewrite') == (SIZE + 1, new + TAIL), ('rewrite', 'after close')
         os.close(release)
@@ -431,7 +523,11 @@ try:
                     return
             assert not until, (case, 'no REPORT of every file', until)
 
-        closes(4000)  # primes that count: fewer closes are left to do inside the hold
+        prime_start = time.monotonic()
+        with CloseBank(w.path / 'g', count=4000) as bank:
+            closes(4000)
+        bank = None
+        print(f'{case}: 4000 priming descriptions released in {time.monotonic()-prime_start:.3f}s', flush=True)
         with CloseBank(w.path / 'g') as bank:
             hold.write_text(f'detached 0 {fifo}\n')
             older = b'1' * BLK  # a whole chunk: write-behind stores it with no further call, and the hook holds that PUT
@@ -443,7 +539,9 @@ try:
             mark = len(w.text())
             assert os.pwrite(fd, b'2' * 200, 50) == 200
             flushed = []
-            t = threading.Thread(target=lambda: flushed.append(result(os.close, os.dup(fd))))
+            closer_deadline = time.monotonic() + 30
+            t = threading.Thread(target=lambda: flushed.append(result(os.close, os.dup(fd))), daemon=True)
+            drop_workers.append((t, closer_deadline))
             t.start()  # stores the newer bytes, then waits for the held PUT
             after(mark, rf'dcache ino={ino} ci=0 put-record')
             closes(6000, rf'fault-give-up ino={ino} ci=0\n', mark)
@@ -451,18 +549,17 @@ try:
             after(given, rf'report-irec ino={ino} ')
             mark = len(w.text())
             closes(6000, rf'report-irec ino={ino} ', mark)  # the REPORT of the window
-            during = see(other, case)
-            log = w.text()
-            assert 'u1-released' not in log, 'setup: the hold ended before the look'
+            during, held_mounted, log = observe_drop_window(w, other, case, ino, release, t, closer_deadline)
+            assert during == (100, stored), (case, 'committed image inside hold', shape(during))
             sent = re.findall(rf' report ino={ino} ci=0 .*', log[given:])
             claims = re.findall(rf' report-irec ino={ino} size=(\d+) ', log[given:])
-            if case == 'window':
-                os.write(release, b'R')
-            t.join(30)
-            assert not t.is_alive(), 'close() did not return'
             after(given, rf'u1-released phase=detached ino={ino} ci=0 rc={0 if case == "window" else "-[0-9]+"}\n')
             got = [flushed[0], result(os.fsync, fd)]
             if case == 'tail':
+                # Same allowed old prefix and given-up bytes as the existing
+                # post-grow oracle; now also check the held mounted read.
+                assert held_mounted[0] == 100 and held_mounted[1][:50] in (b'0' * 50, b'1' * 50) and \
+                    held_mounted[1][50:] == b'2' * 50, ('tail', 'mounted read spanning recall', shape(held_mounted))
                 grow = [result(os.ftruncate, fd, 300), result(os.fsync, fd)]
                 kept = b'2' * 50 + bytes(200)  # from byte 50 on; below it, either writer's stored bytes
                 there, here = see(other, case), os.pread(fd, 400, 0)
@@ -490,7 +587,7 @@ try:
             print(f'K201 window: during the hold: records of the chunk sent after the give-up {len(sent)}, size claims '
                   f'{claims}, other mount {shape(during)}; after it: close()/fsync() {got}, other mount {shape(ended)}, '
                   f'drop lines {drops}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
-            assert during == (100, stored), ('window', 'held', shape(during))
+            assert held_mounted == (100, stored), ('window', 'mounted read spanning recall', shape(held_mounted))
             assert not sent and claims and set(claims) == {'0'}, ('window', 'nothing of the given-up write() is named',
                                                                   sent, claims)
             assert got == ['EIO', 'EIO'] and ended == (100, stored), ('window', 'released', got, shape(ended))
@@ -501,4 +598,44 @@ try:
     other.close()
     print('K201 mounted PASS:', ' '.join(CASES))
 finally:
-    c.stop_all()
+    primary = sys.exc_info()[0] is not None
+    cleanup_errors = []
+    if observer:
+        try:
+            observer.stdin.close()
+        except BaseException as exc:
+            cleanup_errors.append(f'committed observer stdin close: {exc!r}')
+        try:
+            try:
+                observer.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cleanup_errors.append('committed observer did not retire')
+                observer.terminate()
+                try:
+                    observer.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    observer.kill()
+                    observer.wait(timeout=1)
+        except BaseException as exc:
+            cleanup_errors.append(f'committed observer cleanup: {exc!r}')
+        finally:
+            try:
+                observer.stdout.close()
+            except BaseException as exc:
+                cleanup_errors.append(f'committed observer stdout close: {exc!r}')
+    # No executor context can hold this unwind behind a blocked FUSE read.
+    # Ordinary owned fixture retirement wakes its pending syscalls first.
+    try:
+        c.stop_all()
+    except BaseException as exc:
+        cleanup_errors.append(f'cluster cleanup: {exc!r}')
+    for worker, deadline in drop_workers:
+        if worker.ident is not None:
+            worker.join(max(0, deadline - time.monotonic()))
+            if worker.is_alive():
+                cleanup_errors.append(f'window worker did not retire: {worker.name}')
+    if cleanup_errors:
+        if primary:
+            print(f'K201 supplemental cleanup failures: {cleanup_errors}', file=sys.stderr)
+        else:
+            raise AssertionError(cleanup_errors)

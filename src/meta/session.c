@@ -1,4 +1,5 @@
 /* Pure session + open-lease SM. One KV, no I/O. */
+#include "efs/delegation.h"
 #include "efs/session.h"
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
@@ -288,6 +289,8 @@ int efs_session_begin_fence(struct efs_kv *kv,
         return EFS_OK;
     if (r.state != EFS_SESSION_ACTIVE)
         return EFS_ERR_INVAL;
+    if (r.epoch == UINT32_MAX)
+        return EFS_ERR_OVERFLOW;
     r.epoch++;
     r.state = EFS_SESSION_FENCING;
     memset(r.acked, 0, sizeof(r.acked));
@@ -344,6 +347,55 @@ int efs_session_ack_fence_word(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UU
     return changed ? store_rec(kv, uuid, &r) : EFS_OK;
 }
 
+/* A receipt for the epoch that actually passed FINISH. CREATE can seed a
+ * session at an arbitrary epoch, so ACTIVE at a higher epoch alone cannot
+ * prove that a particular incarnation ever passed a fencing barrier. */
+enum session_end_state { SESSION_FENCE_COMPLETE = 1, SESSION_TERMINATED = 2 };
+
+static int session_end_key(const uint8_t *uuid, uint32_t epoch, uint8_t *key, uint32_t *len)
+{
+    if (!uuid || !epoch)
+        return EFS_ERR_INVAL;
+    int rc = efs_kv_key_opid(efs_kv_session_shard(uuid), uuid, epoch, key, len);
+    if (rc == EFS_OK)
+        key[2] = EFS_KV_KIND_SESSION_END;
+    return rc;
+}
+
+static int session_end_record(struct efs_kv *kv, const uint8_t *uuid, uint32_t epoch,
+                              int attest)
+{
+    uint8_t key[EFS_KV_KEY_MAX], value[2];
+    uint32_t len, size = sizeof(value);
+    if (!kv)
+        return EFS_ERR_INVAL;
+    int rc = session_end_key(uuid, epoch, key, &len);
+    if (rc == EFS_OK)
+        rc = efs_kv_get(kv, key, len, value, &size);
+    if (rc != EFS_OK)
+        return rc;
+    if (size != 1 || (value[0] != SESSION_FENCE_COMPLETE && value[0] != SESSION_TERMINATED))
+        return EFS_ERR_PROTO;
+    if (value[0] == SESSION_TERMINATED)
+        return EFS_OK;
+    if (!attest)
+        return EFS_ERR_BUSY;
+    value[0] = SESSION_TERMINATED;
+    return efs_kv_put(kv, key, len, value, 1);
+}
+
+int efs_session_attest_terminated(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                                  uint32_t old_epoch)
+{
+    return session_end_record(kv, uuid, old_epoch, 1);
+}
+
+int efs_session_terminated(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                           uint32_t old_epoch)
+{
+    return session_end_record(kv, uuid, old_epoch, 0);
+}
+
 static int finish_fence(struct efs_kv *kv,
                          const uint8_t uuid[EFS_OPID_UUID_LEN],uint32_t expected_epoch)
 {
@@ -367,7 +419,20 @@ static int finish_fence(struct efs_kv *kv,
     old_epoch = r.epoch > 0 ? r.epoch - 1 : 0;
     r.state = EFS_SESSION_ACTIVE;
     memset(r.acked, 0, sizeof(r.acked));
-    rc = store_rec(kv, uuid, &r);
+    uint8_t owner_key[EFS_KV_KEY_MAX], ended_key[EFS_KV_KEY_MAX], packed[EFS_SESSION_VAL];
+    uint32_t owner_len, ended_len;
+    uint8_t complete = SESSION_FENCE_COMPLETE;
+    rc = sess_key(uuid, owner_key, &owner_len);
+    if (rc == EFS_OK)
+        rc = session_end_key(uuid, old_epoch, ended_key, &ended_len);
+    if (rc != EFS_OK)
+        return rc;
+    pack_rec(packed, &r);
+    struct efs_kv_item finish[] = {
+        {EFS_KV_PUT, owner_key, owner_len, packed, sizeof(packed)},
+        {EFS_KV_PUT, ended_key, ended_len, &complete, sizeof(complete)}
+    };
+    rc = efs_kv_batch(kv, finish, 2);
     if (rc != EFS_OK)
         return rc;
     /* Fenced epoch's dedup window is dropped wholesale (I16 / §7.5). */
@@ -876,6 +941,49 @@ int efs_lease_any(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     return rc;
 }
 
+struct membership_scan {
+    const uint8_t *self;
+    uint32_t len;
+};
+
+static int membership_other(void *ctx, const uint8_t *key, uint32_t len,
+                            const uint8_t *value, uint32_t n)
+{
+    const struct membership_scan *scan = ctx;
+    if (len != scan->len)
+        return EFS_ERR_PROTO;
+    return memcmp(key, scan->self, len) && any_cb(NULL, key, len, value, n);
+}
+
+/* A normal lease admits its holder. Pending creates and any foreign
+ * ownership conservatively prevent an exclusive grant. Replay tombstones
+ * are excluded using the same check as last-close cleanup. */
+int efs_lease_membership(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                         const struct efs_opid *id, int *foreign)
+{
+    uint8_t key[EFS_KV_KEY_MAX], value[LEASE_READ_VALUE_LEN], flags;
+    uint32_t len;
+    uint64_t token;
+    int sequenced;
+    if (!kv || !ino || !gen || !id || !id->session_epoch || !foreign)
+        return EFS_ERR_INVAL;
+    int rc = efs_kv_key_lease(efs_kv_inode_shard(ino), ino, gen, id->client_uuid,
+                              id->session_epoch, key, &len);
+    if (rc == EFS_OK)
+        rc = lease_value_read(kv, key, len, value, &flags, &token, &sequenced);
+    if (rc != EFS_OK)
+        return rc;
+    if (!(flags & LEASE_NORMAL))
+        return EFS_ERR_STALE;
+    struct membership_scan scan = {key, len};
+    rc = efs_kv_scan_prefix(kv, key, len - EFS_OPID_UUID_LEN - 4,
+                            membership_other, &scan);
+    if (rc < 0)
+        return rc;
+    *foreign = rc != 0;
+    return EFS_OK;
+}
+
 /* Exact-key cleanup never selects again during replay. The local rejection
  * floor cannot decrease, so an old owner cannot recreate a deleted key. */
 int efs_session_cleanup_floor(struct efs_kv *kv, uint32_t shard,
@@ -1234,6 +1342,45 @@ static int close_empty_proof(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
     return rc==EFS_ERR_NOT_FOUND?1:rc;
 }
 
+struct remaining_lease {
+    const uint8_t *closing;
+    unsigned count;
+    struct efs_opid holder;
+};
+
+static int remaining_lease_cb(void *ctx, const uint8_t *key, uint32_t len,
+                              const uint8_t *value, uint32_t n)
+{
+    struct remaining_lease *r = ctx;
+    if (len != 39)
+        return EFS_ERR_PROTO;
+    if ((r->closing && !memcmp(key, r->closing, len)) || !any_cb(NULL, key, len, value, n))
+        return 0;
+    if (++r->count > 1)
+        return 1;
+    if ((n == 1 && value[0] == 1) || (n >= 2 && value[1] == LEASE_NORMAL)) {
+        memcpy(r->holder.client_uuid, key + 19, 16);
+        r->holder.session_epoch = efs_load_be32(key + 35);
+        r->holder.seq = 1;
+    }
+    return 0;
+}
+
+int efs_lease_sole(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const uint8_t *closing_key,
+                   struct efs_opid *holder)
+{
+    uint8_t prefix[EFS_KV_KEY_MAX];
+    uint32_t len;
+    struct remaining_lease scan = {.closing=closing_key};
+    int rc = efs_kv_key_lease_prefix(efs_kv_inode_shard(ino), ino, gen, prefix, &len);
+    if (rc == EFS_OK)
+        rc = efs_kv_scan_prefix(kv, prefix, len, remaining_lease_cb, &scan);
+    if (rc < 0)
+        return rc;
+    *holder = scan.count == 1 ? scan.holder : (struct efs_opid){0};
+    return EFS_OK;
+}
+
 static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
                           const struct efs_opid_req *q,unsigned flags,uint64_t token,int deferred)
 {
@@ -1264,7 +1411,7 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
 
     /* At most 16 old closed rows are considered, and all retirement is atomic
      * with the new floor/effect. A later OPEN on the same key is preserved. */
-    struct efs_kv_item items[EDGE_SLOTS+3];uint32_t count=0;
+    struct efs_kv_item items[EDGE_SLOTS+5];uint32_t count=0;
     uint8_t retired[EDGE_SLOTS][EFS_KV_KEY_MAX];uint32_t rlen[EDGE_SLOTS];
     uint64_t floor=q->ack>window.floor?q->ack:window.floor;
     if(q->id.seq-floor>EFS_OPID_BITMAP_BITS)return EFS_ERR_BUSY;
@@ -1339,6 +1486,36 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
         if(flags&EFS_LEASE_EDGE_CLEAR_PENDING){lease.flags&=~LEASE_PENDING;lease.token=0;}
         lease.seq=q->id.seq;edge_lease_pack(&lease,lvalue);
         items[count++]=(struct efs_kv_item){EFS_KV_PUT,lkey,lklen,lvalue,sizeof(lvalue)};
+    }
+    struct efs_delegation_event_items offer;
+    if (verdict == EFS_OK && (flags & EFS_LEASE_EDGE_CLOSE) && !lease.flags) {
+        struct efs_opid remaining;
+        rc = efs_lease_sole(kv, ino, gen, lkey, &remaining);
+        if (rc != EFS_OK)
+            return rc;
+        if (remaining.session_epoch)
+            rc = efs_delegation_offer(kv, ino, gen, &remaining, &offer, items, &count);
+        else
+            rc = efs_delegation_closed(kv, ino, gen, &q->id, &offer, items, &count);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    /* D83: the creating mount's first open starts with the file's cache rights when no other mount has a lease on the
+     * file (pending ones count), nothing was published for it that is still undecided, and the file never had a rights
+     * row. Otherwise nothing is written and the creator opens in shared mode, as before. */
+    if (verdict == EFS_OK && flags == (EFS_LEASE_EDGE_OPEN | EFS_LEASE_EDGE_CLEAR_PENDING)) {
+        struct membership_scan scan = {lkey, lklen};
+        int other = efs_kv_scan_prefix(kv, lkey, lklen - EFS_OPID_UUID_LEN - 4, membership_other, &scan);
+        if (other < 0)
+            return other;
+        int pinned = other ? EFS_OK : efs_meta_pub_pinned(kv, ino, gen);
+        if (pinned != EFS_OK && pinned != EFS_ERR_BUSY)
+            return pinned;
+        if (!other && pinned == EFS_OK) {
+            rc = efs_delegation_created(kv, ino, gen, &q->id, &offer, items, &count);
+            if (rc != EFS_OK)
+                return rc; /* BUSY: retried, never recorded as a verdict */
+        }
     }
     struct edge_reply *reply=&window.replies[window.count++];
     reply->seq=q->id.seq;reply->ino=ino;reply->gen=gen;reply->rc=verdict;

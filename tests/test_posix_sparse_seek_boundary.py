@@ -30,6 +30,14 @@ typedef uint64_t fuse_ino_t;
 typedef uint64_t efs_ino_t;
 typedef void *fuse_req_t;
 struct fuse_file_info { fuse_ino_t held; };
+struct efs_delegation_use { int held; };
+static int delegation_error, delegation_depth;
+static int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{(void)fi;if(delegation_error)return delegation_error;use->held=1;delegation_depth++;return EFS_OK;}
+static void efs_delegation_leave(struct efs_delegation_use *use)
+{assert(use->held&&delegation_depth==1);delegation_depth--;}
+static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
+
 static fuse_req_t t_req;
 static int reply_errno;
 static off_t reply_offset;
@@ -113,6 +121,11 @@ int main(void)
     moving=0;windows=views=0;now_ms=100;deadline=150;window_ms=30;
     ll_lseek(NULL,99,0,SEEK_DATA,&held);
     assert(reply_offset==-1&&reply_errno==EIO&&windows==2&&views==1&&deadline==150);
+    assert(!delegation_depth);
+    delegation_error=-1;windows=views=0;
+    ll_lseek(NULL,99,0,SEEK_DATA,&held);
+    assert(reply_errno==EIO&&!windows&&!views&&!delegation_depth&&deadline==150);
+
 
     return 0;
 }

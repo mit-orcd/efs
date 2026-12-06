@@ -21,6 +21,13 @@ struct fuse_file_info { uint64_t fh; int flags; };
 struct fuse_entry_param { uint64_t ino; };
 struct efs_inode { uint64_t ino; };
 static void *t_req;
+struct open_call { fuse_req_t req; };
+static int park;
+static void efs_open_call_begin(struct open_call *call) {(void)call;}
+static int efs_open_call_parked(struct open_call *call,fuse_ino_t ino,const char *name,
+                                struct fuse_file_info *fi,const struct efs_inode *row) {
+ (void)call;(void)ino;(void)name;(void)fi;(void)row;return park;
+}
 static int operation_rc,lookup_rc,reply_rc,has_created,release_count,error_count,reply_count;
 static uint64_t released_ino;
 #include <errno.h>
@@ -44,7 +51,7 @@ static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi) {asser
 static void fuse_reply_err(fuse_req_t req,int err) {(void)req;assert(err);error_count++;}
 static int fuse_reply_create(fuse_req_t req,const struct fuse_entry_param *e,struct fuse_file_info *fi) {(void)req;assert(e->ino==fi->fh);reply_count++;return reply_rc;}
 static int fuse_reply_open(fuse_req_t req,struct fuse_file_info *fi) {(void)req;assert(fi->fh);reply_count++;return reply_rc;}
-'''+function('ll_open_run')+'\n'+function('ll_create_run')+r'''
+'''+function('ll_finish_open')+'\n'+function('ll_finish_create')+'\n'+function('ll_open_run')+'\n'+function('ll_create_run')+r'''
 int main(void) {
  for(int existing=0;existing<2;existing++)for(int rejected=0;rejected<2;rejected++) {
   struct fuse_file_info fi={0};has_created=!existing;reply_rc=rejected?-2:0;
@@ -70,6 +77,18 @@ int main(void) {
  assert(!armed_pid&&done_rc==-EACCES);
  fi=(struct fuse_file_info){0};operation_rc=0;ll_open_run(NULL,42,&fi);
  assert(!armed_pid&&done_rc==0);
+ /* A returned, parked callback leaves the reply and handle to its continuation. */
+ park=1;operation_rc=lookup_rc=reply_rc=0;release_count=error_count=reply_count=0;
+ ll_open_run(NULL,42,&fi);
+ assert(fi.fh==42 && !reply_count && !error_count && !release_count && !t_req);
+ ll_finish_open(NULL,42,&fi,0);
+ assert(reply_count==1 && !release_count);
+ fi=(struct fuse_file_info){0};reply_count=0;has_created=1;
+ ll_create_run(NULL,1,"f",0600,&fi);
+ assert(fi.fh==42 && !reply_count && !error_count && !release_count && !t_req);
+ struct efs_inode row={.ino=42};reply_rc=-2;
+ ll_finish_create(NULL,&fi,&row,0);
+ assert(reply_count==1 && release_count==1 && !fi.fh);
  puts("FUSE CREATE/OPEN: rejected replies and failed reply construction release exactly once PASS");
 }
 '''

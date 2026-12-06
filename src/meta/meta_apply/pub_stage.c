@@ -1,6 +1,7 @@
 /* meta_apply/pub_stage.c: staged publication (W77) and its transaction
  * resolve and retire. */
 
+#include "efs/delegation.h"
 #include "apply_internal.h"
 #include "pub_stage.h"
 #include "publish.h"
@@ -62,6 +63,7 @@ int efs_meta_pub_stage_encode(const struct efs_meta_pub *p, const struct efs_opi
     be64(q, p->put_id.seq);
     efs_store_be32(q + 8, p->put_fragment_len);
     efs_store_be32(q + 12, p->put_member_mask);
+    be64(q + 16, p->delegation_grant);
     return EFS_OK;
 }
 
@@ -107,6 +109,7 @@ int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub
     p->put_id.seq = rd64(q + EFS_OPID_UUID_LEN + 4);
     p->put_fragment_len = efs_load_be32(q + EFS_OPID_UUID_LEN + 12);
     p->put_member_mask = efs_load_be32(q + EFS_OPID_UUID_LEN + 16);
+    p->delegation_grant = rd64(in + EFS_PUB_STAGE_LEN - 8);
     p->publication_id = p->put_id;
     if (session) {
         memset(session, 0, sizeof(*session));
@@ -122,6 +125,7 @@ int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub
 void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch, uint64_t claim,
                              uint8_t out[EFS_PUB_PIN_LEN])
 {
+    memset(out, 0, EFS_PUB_PIN_LEN);
     out[0] = EFS_PUB_PIN_VERSION;
     be64(out + 1, inode_gen);
     be64(out + 9, content_epoch);
@@ -507,6 +511,18 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
     if (rc == EFS_OK)
         return pub_record_same(have, hl, t, pay, plen);
     if (rc != EFS_ERR_NOT_FOUND)
+        return rc;
+    struct efs_opid sender = {.session_epoch=efs_load_be32(pay + 41)};
+    memcpy(sender.client_uuid, pay + 25, 16);
+    rc = efs_delegation_publish(kv, ino, gen, &sender, rd64(pay + 45));
+    if (rc == EFS_ERR_DELEGATION) {
+        int decision;
+        int open = pub_txn_open(kv, shard, t, &decision);
+        if (open < 0)
+            return open;
+        if (open && decision != EFS_TXN_COMMIT)
+            return rc;
+    } else if (rc != EFS_OK)
         return rc;
     /* K211: past an open reservation's bound no apply of this publication could succeed. */
     struct append_cur cur;

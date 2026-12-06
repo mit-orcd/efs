@@ -89,6 +89,9 @@ int efs_utimens_flush_dirty(efs_ino_t ino);
 off_t append_end_offset(efs_ino_t ino);
 int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                           struct efs_append_stage *stage);
+/* K236: a shared-mode O_APPEND write() keeps its reservation's hold until its end; see append.c. */
+void append_shared_begin(void);
+int append_shared_end(int stored, uint64_t *off, uint64_t *len);
 int append_publish_burst(efs_ino_t ino);
 void append_publish_idle(void);
 int append_abandon_owed(efs_ino_t ino); /* ino 0: of any file */

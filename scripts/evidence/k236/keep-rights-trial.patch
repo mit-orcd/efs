@@ -1,0 +1,82 @@
+diff --git a/src/client/efs_fuse/delegation.c b/src/client/efs_fuse/delegation.c
+index a17cfa1a3..d3f981f99 100644
+--- a/src/client/efs_fuse/delegation.c
++++ b/src/client/efs_fuse/delegation.c
+@@ -23,6 +23,7 @@ struct efs_file_delegation {
+     struct efs_unknown_report failed_flush;
+     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
+     int exclusive, blocked, retain, scheduled, closed_unknown;
++    int created; /* D83 trial: rights from this mount's create; kept past the last close() while exclusive */
+     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
+     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
+     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
+@@ -189,6 +190,8 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked,
+         rearm(f);
+     if (!exclusive && !retain)
+         f->grant = 0;
++    if (!exclusive)
++        f->created = 0;
+     f->exclusive = exclusive;
+     f->blocked = blocked;
+     f->retain = retain;
+@@ -293,6 +296,10 @@ static int quiesce(struct efs_file_delegation *f, struct efs_wait *w)
+     return rc;
+ }
+ 
++/* The explicit stop path passes 1. Only final description RELEASE may
++ * retain an unresolved FLUSH and leave a later real recall to drain it. */
++enum { CLOSE_DESCRIPTION = 2 };
++
+ /* The caller owns transition. An uncertain surrender leaves admission
+  * closed. A fresh read of the durable state resolves that uncertainty. */
+ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
+@@ -348,6 +355,20 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
+     }
+     efs_client_map_opened(f->ino);
+     pthread_mutex_lock(&mu);
++    /* D83 trial: the last close() of a file this mount created stores everything (above) and keeps the rights: no
++     * give-back. Another mount's request, an unlink or unmount ends them through the watcher as for an open file.
++     * shortcut: no bound on the files kept (memory, 257 lists, unmount one by one, a killed mount); not to land so. */
++    if (closing == CLOSE_DESCRIPTION && f->created && !f->handles && v->phase == EFS_DELEG_EXCLUSIVE &&
++        !v->error && !v->reclaimed && !v->barrier) {
++        f->exclusive_revision = v->revision;
++        f->grant = v->grant;
++        f->mirror_due = 0;
++        f->blocked = 0; /* quiesce() closed admission for a give-back that does not come */
++        efs_cv_broadcast(&f->changed);
++        pthread_mutex_unlock(&mu);
++        *waiting = 0;
++        return EFS_OK;
++    }
+     closing |= !f->handles;
+     /* Pin the file across a lost ACK reply. A future recall still has a
+      * local gate to drain even if the originating open has returned error. */
+@@ -387,10 +408,6 @@ static int uncached_view(const struct efs_delegation_view *v)
+     return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
+ }
+ 
+-/* The explicit stop path passes 1. Only final description RELEASE may
+- * retain an unresolved FLUSH and leave a later real recall to drain it. */
+-enum { CLOSE_DESCRIPTION = 2 };
+-
+ /* An open takes no cache rights of its own: a file written or read once gains
+  * nothing from them and each grant costs seven commits. The third data
+  * operation asks, with opening = OPEN_CACHE. */
+@@ -566,7 +583,7 @@ static void *drain_callbacks(void *unused)
+         if (!drain_head)
+             drain_tail = &drain_head;
+         queued--;
+-        int closing = !f->handles;
++        int closing = !f->handles && !(f->created && f->exclusive); /* a kept file is not given back by its create's worker */
+         int stop = stopping;
+         pthread_mutex_unlock(&mu);
+         if (!stop)
+@@ -767,7 +784,7 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
+          * wait for it, since nothing is published under the grant before file_grant has seen it done. */
+         pthread_mutex_lock(&mu);
+         f->exclusive_revision = f->grant = 1;
+-        f->mirror_due = 1;
++        f->mirror_due = f->created = 1;
+         f->references++;
+         pthread_mutex_unlock(&mu);
+         set_mode(f, 1, 0, 1);

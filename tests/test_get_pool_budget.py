@@ -9,6 +9,7 @@ def block(n):
  a=s.index('struct '+n+' {');return s[a:s.index('\n};',a)+3]
 a=s.index('#define GET_POOL_QDEPTH');b=s.index('static void *get_pool_thread(',a)
 c=s.index('static int rdcache_acquire(',s.index('static int rdcache_acquire(')+1)
+exact=fn('static int rdcache_exact(')+fn('static int rdcache_claim(')
 cache_wait_prefix=s[c:s.index('        /* Victim:',c)]+"        pthread_mutex_unlock(mu); return 1;\n    }\n}\n"
 code=r'''
 #include "client_internal.h"
@@ -32,12 +33,12 @@ static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&
 '''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1
 #define RDCACHE_WAYS 2
-struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;};
+struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint64_t pending_key;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;int pins;};
 static struct {struct rdcache_ent e[1][2];pthread_mutex_t mu;pthread_cond_t cv[1];uint64_t tick;} g_rdcache={.mu=PTHREAD_MUTEX_INITIALIZER,.cv={PTHREAD_COND_INITIALIZER}};
 static uint64_t rdcache_map_gen(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 1;}
 static uint32_t rdcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
 static pthread_mutex_t*rdcache_mu(uint32_t slot){(void)slot;return &g_rdcache.mu;}
-'''+cache_wait_prefix+r'''
+'''+exact+cache_wait_prefix+r'''
 static void scenario(unsigned which){
  struct chunk_get_job jobs[4]={{0}};
  if(which==0){deadline=now_ms();uint64_t old=deadline;assert(!get_pool_run(jobs,1)&&jobs[0].rc==EFS_ERR_BUSY&&!reads&&deadline==old);return;}
@@ -73,7 +74,20 @@ static void scenario(unsigned which){
   static uint8_t body[8];uint8_t dst[8];
   g_rdcache.e[0][0]=(struct rdcache_ent){.ino=42,.ci=3,.data=body,.gen=1,.len=8,.published=1};
   uint64_t published=0;assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&published==1);
-  g_rdcache.e[0][0].published=0;assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
+  /* K236: a shared read takes only the published image of exactly its key. */
+  assert(rdcache_exact(42,3,1,dst,8)==1&&!memcmp(dst,body,8)&&!rdcache_exact(42,3,2,dst,8)&&!rdcache_exact(42,4,1,dst,8)&&!rdcache_exact(42,3,1,dst,9));
+  g_rdcache.e[0][0].pending=1;deadline=now_ms()+10;assert(rdcache_exact(42,3,1,dst,8)==EFS_ERR_BUSY);deadline=0;g_rdcache.e[0][0].pending=0;
+  g_rdcache.e[0][0].pending_key=2;g_rdcache.e[0][0].pending=1;deadline=now_ms()+50;assert(!rdcache_exact(42,3,1,dst,8));deadline=0; /* another version's fetch: no wait */
+  g_rdcache.e[0][0].pending=0;g_rdcache.e[0][0].pending_key=0;
+  /* read-ahead claim: not over an image of the key or a fetch in flight; the victim is free or least used, never pinned */
+  assert(!rdcache_claim(42,3,1));
+  g_rdcache.e[0][1]=(struct rdcache_ent){.ino=42,.ci=4,.pending=1};assert(!rdcache_claim(42,4,9));
+  g_rdcache.e[0][1].pending=0;g_rdcache.e[0][1].pins=1;g_rdcache.e[0][0].tick=1;
+  assert(rdcache_claim(42,3,2)&&g_rdcache.e[0][0].pending&&g_rdcache.e[0][0].pending_key==2&&!g_rdcache.e[0][0].gen&&g_rdcache.e[0][1].pins==1);
+  assert(!rdcache_claim(42,5,1)); /* pending and pinned ways only: no claim */
+  g_rdcache.e[0][0]=(struct rdcache_ent){.ino=42,.ci=3,.data=body,.gen=1,.len=8,.published=0};g_rdcache.e[0][1]=(struct rdcache_ent){0};
+  assert(!rdcache_exact(42,3,1,dst,8));
+  assert(!rdcache_acquire(42,3,dst,sizeof(dst),&published)&&!published);return;
  }
  uint64_t start=now_ms();deadline=start+10;assert(read_retry_pause(100000)==EFS_ERR_BUSY&&now_ms()-start<200);
  assert(read_retry_pause(50000)==EFS_ERR_BUSY);deadline=0;assert(read_retry_pause(1000)==EFS_OK);

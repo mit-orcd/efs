@@ -21,6 +21,7 @@ static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *req,uint32
  assert(ino==7&&type==EFS_MSG_INODE_LOOKUP&&len==sizeof(*q)&&q->parent==7&&!strcmp(q->name,"child"));
  assert(expect==EFS_MSG_INODE_LOOKUP_REPLY&&cap==sizeof(wire));requests++;memcpy(out,&wire,sizeof(wire));return transport;
 }
+static int efs_client_row_uncached;
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;learned++;}
 static void vic_note(const struct efs_inode*r){(void)r;notes++;}
 '''+fn(client,'static int rpc_status_to_efs(')+fn(client,'int efs_client_rpc_lookup_parent(')+fn(client,'void efs_client_lookup_note(')+fn(client,'int efs_client_rpc_lookup(')+r'''

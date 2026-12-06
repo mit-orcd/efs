@@ -42,6 +42,8 @@ static int host_txn_coord(void*u,const struct efs_txid*t,uint32_t sh,int*d){(voi
 int efs_txn_decision_get(struct efs_kv*k,uint32_t sh,const struct efs_txid*t,int*d){(void)k;(void)sh;(void)t;*d=EFS_TXN_COMMIT;return coord_error;}
 int efs_meta_apply_get_inode_tx(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_row*r){(void)k;(void)i;parent_reads++;assert(fences);if(pending_phase==3){struct efs_txid t={{0}};int d;int rc=f(u,&t,2,&d);if(rc)return rc;}if(parent_error)return parent_error;memset(r,0,sizeof(*r));r->layout=hashed?EFS_META_LAYOUT_HASHED:EFS_META_LAYOUT_LOCAL;in_hashed=hashed;r->mode=S_IFDIR|0755;r->uid=123;r->gid=456;return 0;}
 int efs_meta_apply_lookup_tx(struct efs_kv*k,efs_ino_t i,const char*n,efs_txn_coord_fn f,void*u,struct efs_meta_dentry*r){(void)k;(void)i;(void)n;dentry_reads++;r->ino=pending_phase==2?3:2;if(pending_phase==1){struct efs_txid t={{0}};int d;int rc=f(u,&t,2,&d);if(rc)return rc;}return missing_name?EFS_ERR_NOT_FOUND:0;}
+static uint64_t host_uncached(struct efs_raft_host*p,efs_ino_t i,uint64_t*g){(void)p;(void)i;*g=0;return 0;}
+static int host_uncached_same(struct efs_raft_host*p,efs_ino_t i,uint64_t g,uint64_t w){(void)p;(void)i;(void)g;(void)w;return 0;}
 static int host_read_inode_lanes_covered(struct efs_raft_host*p,efs_ino_t i,int*h,uint8_t covered){(void)p;(void)i;(void)h;assert(covered);return lanes_error?lanes_error:missing_inode?EFS_ERR_NOT_FOUND:0;}
 static void host_need_both(uint8_t g[2]){g[0]=0;g[1]=1;}
 int efs_meta_apply_getattr(struct efs_kv*k,efs_ino_t i,efs_txn_coord_fn f,void*u,struct efs_meta_stat*r){(void)k;memset(r,0,sizeof(*r));r->ino=i;if(pending_phase==2){struct efs_txid t={{0}};int d;return f(u,&t,2,&d);}return 0;}

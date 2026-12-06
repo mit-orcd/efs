@@ -179,6 +179,7 @@ int efs_open_lock_call(efs_export_id_t,efs_ino_t,uint32_t,uint64_t,uint64_t,uint
 /* release.c already owns the edge stripe; never reacquire it here. */
 int efs_open_flock_release_locked(efs_ino_t,uint64_t);
 int efs_open_flock_call(efs_ino_t,uint32_t,uint64_t,struct efs_file_handle *);
+int efs_open_attach_delegation(efs_ino_t ino, struct fuse_file_info *fi);
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation);
 int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
                                     uint64_t token, int *handed_off);

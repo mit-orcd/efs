@@ -98,7 +98,7 @@ def slow(c, m, faults):
     names = ('close', 'fsync', 'osync')
     # A mount per file: one mount's calls would share its upload connections and start their uploads one after another.
     mounts = {n: k.Mount(c, 1 + i % 3, n, env=c.env) for i, n in enumerate(names)}
-    a = {n: new(mounts[n].path / n) for n in names}
+    a = {n: k.cached(new(mounts[n].path / n)) for n in names}
     b = {n: os.open(mounts[n].path / n, os.O_WRONLY | (os.O_SYNC if n == 'osync' else 0)) for n in names}
     ap = {n: os.open(m.path / 'append', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_SYNC, 0o644) for n in (1, 2)}
     first = {n: os.urandom(LEN) for n in names}

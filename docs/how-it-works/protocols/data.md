@@ -152,17 +152,29 @@ re-striped and the degraded mark cleared (rebuild scheduling in
 [performance.md](../performance.md)). Degraded publication is never used
 just because a target is slow — only because it is unavailable.
 
-A returned ordinary buffered `write()` is **not** durable or cross-client visible. Bytes
-land in the client dcache; same-client read-your-writes hold. Publication
-(the machine above) runs at `fsync`, each `flush`, or an `O_SYNC`/`O_DSYNC`
-write callback. Mount `-o sync` remains specified with acceptance owed under W73. The stronger
-"`write()` publishes" alternative was measured ([project-history.md](../../archive/project-history.md) "START-HERE closed items", W2) and
-rejected: a peer sees none of an un-`fsync`ed 4 KiB write, and `kill -9`
-of `efs-fuse` loses a 64 MiB acknowledged `write()`. `O_SYNC` is the
-explicit write-through path, along with O_DSYNC; both callbacks publish before
-replying. `fsync()` covers the client-side dirty set plus the publication quorum.
-AMD direct/TCP callback, peer-before-close and process-crash gates pass; final
-mode acceptance and hardware power-loss proof remain W73/W71 obligations.
+### Cross-mount visibility and durability (D74)
+
+A sole mount with an acknowledged per-file write delegation can buffer partial
+and whole chunks. If A's ordinary write returns and B subsequently opens the
+file, B's read must see those bytes even if A has kept its descriptor open.
+Before granting conflicting access, the inode authority recalls A's grant. A
+closes local admission, drains its admitted operations and publishes its dirty
+data. Once mounts share the file, each write publishes before returning and
+reads fetch the current mappings and EOF. A later flush by A cannot overwrite
+a completed write by B or restore bytes cut by B's truncate.
+
+Remote metadata observations also cover acknowledged writes. A path truncate
+holds its barrier through commit. A successful remote stat permits an
+otherwise sole writer to resume caching. When sharing ends, the receiver
+drains outstanding shared publications before acknowledging a fresh grant.
+
+Visibility and crash durability have different boundaries. A sole writer can
+lose buffered bytes if its mount process dies before publication. `O_SYNC` and
+`O_DSYNC` publish before the write callback replies. Successful `fsync()`
+requires visibility of all applicable publication records (D73). Mount
+`-o sync` acceptance and hardware power-loss qualification remain W73/W71
+obligations. Recovery of a silent owner requires operator confirmation.
+[Session fencing and file delegation recovery](sessions.md#recovering-a-silent-file-delegation-owner)
 
 ## Partial-chunk and concurrent writers (same file)
 

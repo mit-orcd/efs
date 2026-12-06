@@ -27,6 +27,7 @@ static struct {
     int listener, started, worker_started, prepared;
     int quit, quiesce, done, result, detached;
     pthread_mutex_t control_mu;
+    unsigned pending_opens; /* OPEN/CREATE admitted before quiesce and handed to another thread */
     uint64_t deadline;
     int (*drain)(uint64_t, int);
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
@@ -171,6 +172,16 @@ static int efs_stop_mutation_enter(void)
     }
     return 1;
 }
+/* The originating thread still holds a shared gate admission on transfer.
+ * A continuation on any thread returns the transferred count after reply. */
+static inline void efs_stop_pending_open(int holding)
+{
+    if (holding)
+        __atomic_add_fetch(&g_stop.pending_opens, 1, __ATOMIC_RELEASE);
+    else
+        __atomic_sub_fetch(&g_stop.pending_opens, 1, __ATOMIC_RELEASE);
+}
+
 static void efs_stop_mutation_leave(void)
 {
     pthread_rwlock_unlock(&g_stop.gate);
@@ -199,6 +210,16 @@ static int efs_stop_prepare(int force)
     while(pthread_rwlock_trywrlock(&g_stop.gate)!=0) {
         if(efs_stop_now()>=deadline) {
             __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);
+            return -1;
+        }
+        usleep(1000);
+    }
+    /* The original callback registered each handoff while holding the
+     * read gate. Holding the writer here excludes new handoffs. */
+    while (__atomic_load_n(&g_stop.pending_opens, __ATOMIC_ACQUIRE)) {
+        if (efs_stop_now() >= deadline) {
+            pthread_rwlock_unlock(&g_stop.gate);
+            __atomic_store_n(&g_stop.quiesce, 0, __ATOMIC_RELEASE);
             return -1;
         }
         usleep(1000);

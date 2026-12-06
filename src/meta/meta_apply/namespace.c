@@ -1,3 +1,4 @@
+#include "efs/delegation.h"
 /* meta_apply/namespace.c: UNLINK, expiry, LINK, RENAME, SETATTR. */
 
 #include "apply_internal.h"
@@ -136,7 +137,8 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     uint8_t k_opid[EFS_KV_KEY_MAX], v_opid[EFS_OPID_VAL_MAX];
     uint8_t k_xa[EFS_KV_KEY_MAX];
     uint32_t kl = 0, kh = 0, ki = 0, kp = 0, kln = 0, kr = 0, kxa = 0;
-    struct efs_kv_item it[16];
+    struct efs_kv_item it[18];
+    struct efs_delegation_event_items event;
     struct efs_expiry_change expiry_change;
     uint32_t n = 0, psh, hsh, dsh, nlink_after = 0;
     int rc, held = 0;
@@ -346,6 +348,16 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
         rc = efs_txn_key_busy(kv, k_ino, ki);
         if (rc != EFS_OK)
             return rc;
+        if (!held) {
+            /* Keep the zero-link row for a staged or decided publication.
+             * The orphan collector rechecks its pin after normal retirement. */
+            rc = efs_meta_pub_pinned(kv, row.ino, row.generation);
+            if (rc == EFS_OK)
+                rc = efs_delegation_reclaim(kv, row.ino, row.generation, &event, it, &n);
+            if (rc != EFS_OK && rc != EFS_ERR_BUSY)
+                return rc;
+            held = rc == EFS_ERR_BUSY;
+        }
         if (held) {
             row.nlink = 0;
             pack_inode(v_ino, &row);
@@ -1077,6 +1089,10 @@ int efs_meta_apply_setattr(struct efs_kv *kv, efs_ino_t ino, uint64_t now,
     rc = efs_meta_apply_get_parent_row(kv, ino, &row);
     if (rc == EFS_OK && sa->expect_gen && sa->expect_gen != row.generation)
         rc = EFS_ERR_STALE;
+    if (rc == EFS_OK && sa->barrier_seq)
+        rc = efs_delegation_metadata(kv, ino, row.generation, &sa->request.id, sa->barrier_seq, NULL);
+    else if (rc == EFS_OK && identified)
+        rc = efs_delegation_unbarred(kv, ino, row.generation);
     if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE)
         return rc; /* storage/intent failure is retryable, never receipted */
     reply.rc = rc;

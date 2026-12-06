@@ -22,7 +22,7 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 CLIENT_HELLO, CLIENT_HELLO_REPLY, LIST_NODES, LIST_NODES_REPLY, MKFS, MKFS_REPLY = 165, 166, 12, 13, 95, 96
 NOT_PRIMARY = -15
-VERSION = 13  # EFS_PROTOCOL_VERSION
+VERSION = 23  # EFS_PROTOCOL_VERSION
 
 
 class Node(ctypes.Structure):  # struct efs_node (include/efs/common.h)

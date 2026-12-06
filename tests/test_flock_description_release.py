@@ -24,8 +24,17 @@ code = r'''
 #include <sys/file.h>
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info {uint64_t fh,lock_owner;unsigned flock_release;};
+static struct {efs_ino_t ino;} efs_last_unknown_report;
+/* This fixture uses a clean description with no failed shared write. */
+struct efs_wait_scope { int active; };
+static int efs_delegation_shared_write_failed(struct fuse_file_info *fi, struct efs_wait_scope *s)
+{ assert(fi && !s->active); return 0; }
+static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(!s->active);}
+static uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){assert(fi);return 0;}
+static void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie){(void)fi;(void)cookie;assert(0);}
 struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known;};
 static struct efs_file_handle description;
+static int efs_delegation_detach(struct fuse_file_info *fi){assert(fi);return EFS_OK;}
 static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){description.ino=f?f->fh:0;return f?&description:NULL;}
 static struct {unsigned export_id;uint64_t flock_token;} g_client={1,1234};
 static pthread_mutex_t edge=PTHREAD_MUTEX_INITIALIZER;
@@ -55,6 +64,7 @@ static int efs_open_close_unadmitted(efs_ino_t i){(void)i;return 0;}
 static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
 static int efs_append_flush_report(const char*c,efs_ino_t i){(void)c;(void)i;return EFS_OK;}
 static int efs_file_sync_error(struct fuse_file_info*f,efs_ino_t i,int stalled,int rc){(void)f;(void)i;(void)stalled;return rc;}
+static int efs_file_sync_error_detail(struct fuse_file_info*f,efs_ino_t i,int stalled,int rc,int *wb){*wb=0;(void)f;(void)i;(void)stalled;return rc;}
 static void efs_fuse_log_err(const char*w,int rc,efs_ino_t i,uint64_t o,size_t n,const char*p){(void)w;(void)rc;(void)i;(void)o;(void)n;(void)p;logged++;}
 static int efs_client_rpc_flock(unsigned ex,efs_ino_t i,uint32_t op,uint64_t who){assert(ex==1 && i==4097);requests++;operation=op;owner=who;return reply;}
 /* Ownership/barrier behavior is exercised by test_u4_wait_close; this

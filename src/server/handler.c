@@ -1186,7 +1186,7 @@ void server_handle_conn(struct efs_conn *conn)
                     struct efs_opid_req q;
                     struct efs_meta_trunc_expect ex = {req->expect_revision,
                                                        req->expect_epoch,
-                                                       req->expect_size};
+                                                       req->expect_size, req->barrier_seq};
                     efs_tls_req_conn = conn; /* K204: a truncate asks whether its caller still waits */
                     server_raft_host_setattr(req->ino, req->mask, req->mode,
                                               req->uid, req->gid, req->size,

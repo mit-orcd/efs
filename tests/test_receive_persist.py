@@ -20,6 +20,7 @@ struct group_views {int unused;};
 struct efs_raft_host {struct group_views gv;pthread_mutex_t mu;struct efs_raft *r[2];struct {int hosted;struct efs_raft *r;} g[2];unsigned acks[2],votes[2],applies[2],published,woken,read_votes;int fail_read_vote;uint64_t published_commit[2];};
 static void host_publish_view(struct group_views*gv,int i,struct efs_raft*r){struct efs_raft_host*h=(struct efs_raft_host*)gv;h->published++;h->published_commit[i]=efs_raft_commit(r);}
 static void host_waiters_wake(struct group_views*gv){((struct efs_raft_host*)gv)->woken++;}
+static void __attribute__((unused)) host_delegation_wake(int stop){(void)stop;}
 '''+hook+r'''
 struct gate {struct efs_raft_store *mem,ops;int enabled,started,release,fail;uint64_t durable;};
 static struct gate gates[2];

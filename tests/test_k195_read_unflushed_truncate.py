@@ -4,12 +4,11 @@
 Three members on loopback (tests/k33_daemons.py), mounts A (node 1) and B (node 2). A writes a 1 MiB file; B holds
 it open, reads it, writes 4 KiB at offset 0 or at 500 KiB without fsync and is stopped (SIGSTOP) while A truncates
 the file to 100 KiB, or to 0 and writes 100 KiB, and closes. B then reads the descriptor, after an fstat() or
-without one. Its view is A's new file with its own 4 KiB at their offset: 100 KiB, or 504 KiB with zeros from
-100 KiB to 500 KiB. Every read must return that view, the first one too: without an fstat() it learns of the
-truncate from the mappings it pulls. B is tests/faults/mapttl-client with a freshness of 0 ms, so the 200 ms the
-product trusts a pulled mapping is not waited for. B then writes 4 KiB more at 600 KiB, which every read must
-include, and fsync()s: the same bytes. A reads A's file all the while, which shows that B's bytes were unpublished
-when B read them. Before the fix B reads 1 MiB.
+without one. Both descriptors are open when B writes, so D74 publishes B's returned
+write before A truncates. Shrink retains its surviving prefix. Rewrite replaces it.
+After resuming, B sees exactly the surviving bytes and EOF. B then extends the file
+with a second write at 600 KiB. Every read shape checks the new data and the zero gap
+before and after fsync. The fault client keeps the original 0 ms mapping TTL.
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
@@ -76,18 +75,20 @@ def one(A, B, name, ask, at, cut):
     assert os.pread(fd, OLD, 0) == old, f'SETUP {name}: B read'
     w = os.open(A.path / name, os.O_WRONLY)
     assert os.pwrite(fd, mine, at) == MINE, f'SETUP {name}: B write'
-    B.p.send_signal(signal.SIGSTOP)  # B's data cannot be published before the truncate
+    observed = laid(old, mine, at)
+    assert whole(A.path / name) == observed, f'{name}: A missed B before the truncate'
+    B.p.send_signal(signal.SIGSTOP)  # A must complete while the shared writer is paused
     try:
         if cut == 'rewrite':
             os.ftruncate(w, 0)
             assert os.pwrite(w, new, 0) == NEW, f'SETUP {name}: A write'
         else:
             os.ftruncate(w, NEW)
-            new = old[:NEW]
+            new = observed[:NEW]
         os.close(w)
     finally:
         B.p.send_signal(signal.SIGCONT)
-    view = laid(new, mine, at)
+    view = new
     if ask == 'stat':
         seen = os.fstat(fd).st_size
         assert seen == len(view), f'{name}: B stat={seen}, want {len(view)}'
@@ -97,7 +98,7 @@ def one(A, B, name, ask, at, cut):
     check(name, fd, view, old)
     seen = os.fstat(fd).st_size
     assert seen == len(view), f'{name}: B stat={seen} beside a read of {len(view)}'
-    assert whole(A.path / name) == new, f'SETUP {name}: B published its data before it read'
+    assert whole(A.path / name) == view, f'{name}: peer disagrees after the truncate'
     # what this client writes after it has seen the truncate is part of its view at once
     view = laid(view, late, LATE)
     assert os.pwrite(fd, late, LATE) == MINE, f'SETUP {name}: B second write'

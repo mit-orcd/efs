@@ -28,7 +28,7 @@ memo = fuse[fuse.index("#define LOOKUP_MEMO_N"):fuse.index("static void getattr_
 callbacks = ["ll_write", "ll_write_buf", "ll_setattr", "ll_link", "ll_unlink",
              "ll_rename", "ll_open", "ll_fallocate"]
 source = r'''
-#include "efs/metadata.h"
+#include "efs_fuse/delegation.h"
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -61,17 +61,17 @@ static int efs_fuse_write(fuse_ino_t i,const char *b,size_t n,off_t o,struct fus
 static int efs_fuse_write_buf(fuse_ino_t i,struct fuse_bufvec *b,off_t o,struct fuse_file_info *fi) {
     (void)b;return efs_fuse_write(i,"",4,o,fi);
 }
-static int efs_fuse_setattr_ino(fuse_ino_t ino,struct stat *a,int flags,struct fuse_file_info *fi) {
-    (void)ino;(void)flags;(void)fi;check_active();
-    if(failure) return -EIO;
-    current.size=a->st_size;current.mode=a->st_mode;current.mtime=42;return 0;
-}
 static int efs_fuse_getattr_ino(fuse_ino_t ino,struct stat *a,struct fuse_file_info *fi) {
     struct efs_inode row;
     (void)fi;
     /* SETATTR's reply GETATTR must bypass the stale memo while active. */
     assert(!lookup_memo_take(ino,&row));
     a->st_size=current.size;a->st_mode=current.mode;return 0;
+}
+static int efs_fuse_setattr_ino(fuse_ino_t ino,struct stat *a,int flags,struct fuse_file_info *fi,struct stat *reply) {
+    (void)ino;(void)flags;(void)fi;check_active();
+    if(failure) return -EIO;
+    current.size=a->st_size;current.mode=a->st_mode;current.mtime=42;return efs_fuse_getattr_ino(ino,reply,fi);
 }
 static int efs_fuse_link_at(fuse_ino_t ino,fuse_ino_t parent,const char *name) {
     (void)ino;(void)parent;(void)name;check_active();
@@ -104,8 +104,27 @@ static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *out) {
     (void)ino;*out=current;return stat_failure ? EFS_ERR_IO : EFS_OK;
 }
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *out) {return efs_client_stat_ino(ino,out);}
-static int efs_fuse_truncate_ino(fuse_ino_t ino,off_t size,struct fuse_file_info *fi) {
-    (void)ino;(void)fi;check_active();current.size=size;return 0;
+static struct { uint64_t export_id; } g_client;
+static uint64_t deadline, efs_client_metadata_seq;
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+static uint64_t stats_now_ms(void) { return 1000; }
+static void efs_client_rpc_set_deadline_ms(uint64_t end) { deadline=end; }
+int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading) {
+    check_active();assert(!reading && row->ino==current.ino);
+    b->id.seq=1;return EFS_OK;
+}
+int efs_metadata_end(struct efs_metadata_barrier *b) {
+    (void)b;check_active();assert(!efs_client_metadata_seq && !deadline);return EFS_OK;
+}
+static int efs_client_rpc_getattr(uint64_t export_id,efs_ino_t ino,struct efs_inode *out) {
+    assert(export_id==g_client.export_id);return efs_client_stat_ino(ino,out);
+}
+static int fuse_kill_privileges(efs_ino_t ino) {
+    check_active();assert(ino==current.ino && efs_client_metadata_seq);return 0;
+}
+static int efs_client_extend(efs_ino_t ino,uint64_t size) {
+    check_active();assert(ino==current.ino && efs_client_metadata_seq && size>current.size);
+    current.size=size;return EFS_OK;
 }
 static int efs_rc_to_errno(int rc) { return rc==EFS_OK ? 0 : -EIO; }
 static void ll_inval_inode(fuse_ino_t ino,off_t off,off_t len) { (void)ino;(void)off;(void)len; }
@@ -115,7 +134,18 @@ static void fuse_reply_attr(fuse_req_t r,struct stat *s,double timeout) { (void)
 static void fuse_reply_entry(fuse_req_t r,struct fuse_entry_param *e) { (void)r;(void)e; }
 static int fuse_reply_open(fuse_req_t r,struct fuse_file_info *fi) { (void)r;(void)fi; return 0; }
 static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi) { (void)ino;(void)fi; return 0; }
-''' + "\n".join(function(name) for name in ["fuse_stat_errno"] + callbacks) + r'''
+/* This fixture's local OPEN completes immediately. Run its real reply
+ * path after the mutation bracket has closed. Deferred replies have
+ * separate coverage in test_fuse_open_reply.py and the mounted cases. */
+struct open_call { fuse_req_t req; };
+static void efs_open_call_begin(struct open_call *call) { assert(call->req == t_req); }
+static int efs_open_call_parked(struct open_call *call, fuse_ino_t ino, const char *name,
+                                struct fuse_file_info *fi, const struct efs_inode *created) {
+    (void)call;
+    assert(ino == current.ino && fi && !name && !created && !t_req);
+    return 0;
+}
+''' + "\n".join(function(name) for name in ["fuse_stat_errno", "ll_finish_open"] + callbacks) + r'''
 static void seed(void) {
     t_lookup_memo_serial=lookup_memo_start();
     lookup_memo_put(&current);
@@ -199,7 +229,7 @@ with tempfile.TemporaryDirectory(prefix="efs-memo-") as directory:
     path.write_text(source)
     command = shlex.split(os.environ.get("CC", "cc"))
     command += ["-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-                "-Wno-unused-variable", "-pthread", "-I" + str(root / "include")]
+                "-Wno-unused-variable", "-pthread", "-I" + str(root / "include"), "-I" + str(root / "src/client")]
     command += shlex.split(os.environ.get("MEMO_TEST_CFLAGS", ""))
     subprocess.run(command + [str(path), "-o", str(path.with_suffix(""))], check=True)
     subprocess.run([str(path.with_suffix(""))], check=True)

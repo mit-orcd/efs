@@ -1,4 +1,5 @@
 /* efs-fuse: release, control drain, destroy, rename, lseek. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "release.h"
 #include "plock_init.h"
@@ -15,6 +16,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_client_note_meta_change(0);
     if (!fh) { efs_file_close(fi); return 0; }
     efs_fuse_plock_release_desc(ino, fi); /* K235: open file description locks go with the description */
+    int deleg_rc = efs_delegation_detach(fi);
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
     /* Keep the recorded owner even when a failed FLOCK left the kernel's
@@ -50,7 +52,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
         efs_client_stage_evict_ino(fh);
     }
     pthread_mutex_unlock(edge);
-    return efs_rc_to_errno(lock_rc);
+    return efs_rc_to_errno(deleg_rc != EFS_OK ? deleg_rc : lock_rc);
 }
 
 /* Runs before unmount with mutations quiesced. Timeout of the control
@@ -222,7 +224,7 @@ static off_t inode_seek_data_hole(const struct efs_inode *row, off_t off, int wh
     return whence == SEEK_HOLE ? (off_t)row->size : -ENXIO;
 }
 
-off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
+static off_t seek_current_view(fuse_ino_t ino, off_t off, int whence,
                         struct fuse_file_info *fi)
 {
     if (off < 0 || (whence != SEEK_DATA && whence != SEEK_HOLE))
@@ -248,4 +250,19 @@ off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
             return result;
     }
     return -EIO;
+}
+
+/* Keep K236's rights/recall fence around the fresh, revision-checked seek. */
+off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
+                        struct fuse_file_info *fi)
+{
+    if (off < 0 || (whence != SEEK_DATA && whence != SEEK_HOLE))
+        return -EINVAL;
+    struct efs_delegation_use use = {0};
+    int rc = efs_delegation_enter(fi, &use);
+    if (rc != EFS_OK)
+        return efs_rc_to_errno(rc);
+    off_t result = seek_current_view(ino, off, whence, fi);
+    efs_delegation_leave(&use);
+    return result;
 }

@@ -12,6 +12,7 @@
 #include "efs/publication.h"
 #include "efs/put_ticket.h"
 #include "efs/session.h"
+#include "efs/delegation.h"
 #include "efs/session_revoke.h"
 #include "metadata_read_route.h"
 #include <errno.h>
@@ -264,6 +265,7 @@ static int rpc_status_to_efs(uint8_t st)
         return EFS_ERR_FENCED;
     case EFS_INODE_RPC_UNREGISTERED: return EFS_ERR_UNREGISTERED;
     case EFS_INODE_RPC_FOREIGN_OPEN: return EFS_ERR_FOREIGN_OPEN;
+    case EFS_INODE_RPC_DELEGATION: return EFS_ERR_DELEGATION;
     case EFS_INODE_RPC_REPORT_ABORTED: return EFS_ERR_REPORT_ABORTED;
     case EFS_INODE_RPC_SYMLINK:
     case EFS_INODE_RPC_DEEP:        return EFS_ERR_PROTO;
@@ -1732,11 +1734,13 @@ static int getattr_exhausted(int rc)
     return rc == EFS_ERR_BUSY || rc == EFS_ERR_NOT_PRIMARY ? EFS_ERR_NO_QUORUM : rc;
 }
 
+__thread int efs_client_row_uncached;
 int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
     const char *name, struct efs_inode *out, struct efs_inode *parent_out)
 {
     if(!parent || !name || !*name || strlen(name)>=EFS_MAX_NAME || !out || !parent_out)
         return EFS_ERR_INVAL;
+    efs_client_row_uncached = 0;
     memset(parent_out,0,sizeof(*parent_out));
     struct efs_msg_inode_lookup req;
     memset(&req,0,sizeof(req));req.export_id=export_id;req.parent=parent;
@@ -1773,6 +1777,7 @@ int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
        !memchr(r.rpc.inode.name,0,sizeof(r.rpc.inode.name)) || strcmp(r.rpc.inode.name,name))
         return EFS_ERR_PROTO;
     rpc_learn_leader(&r.rpc);
+    efs_client_row_uncached = r.rpc.uncached;
     *out=r.rpc.inode;
     return EFS_OK;
 }
@@ -2072,6 +2077,7 @@ int efs_client_create_cancel(struct efs_client_create_request *r)
 int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
                            struct efs_inode *out)
 {
+    efs_client_row_uncached = 0;
     struct efs_msg_inode_getattr req;
     memset(&req, 0, sizeof(req));
     req.export_id = export_id;
@@ -2084,6 +2090,7 @@ int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino,
     if (r.status != EFS_INODE_RPC_OK)
         return rpc_status_to_efs(r.status);
     rpc_learn_leader(&r);
+    efs_client_row_uncached = r.uncached;
     efs_client_epoch_note(ino, r.inode.content_epoch);
     vic_note(&r.inode);
     if (out)
@@ -2387,7 +2394,7 @@ static int rpc_writer_retry_pause(unsigned attempt)
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
 }
 
-/* K106: one exchange of an identical raft command whose caller re-sends the same body to another voter when
+/* K106: one exchange of an identical raft command or delegation read whose caller re-sends the same body to another voter when
  * the exchange is lost (PUT ticket, session and lease-edge commands, degraded mark: each is idempotent or
  * answered from a stored verdict by its identity). It calls the node-waiter hook itself and does not go
  * through rpc_reply_wait_cut (K114): efs_client_conn_await_reply runs one real exchange after
@@ -2457,10 +2464,11 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
         if(reply.rc==EFS_OK) efs_wait_event(); /* answered: progress */
         if(probe==2 && reply.rc==EFS_OK){*known=reply.salt;return EFS_OK;}
         if(known && probe!=2) {
-            if(reply.salt>1 || (reply.salt &&
+            /* 3 (D83): a stored verdict of a create's open step that also gave the caller the file's cache rights */
+            if((reply.salt>1 && !(reply.salt==3 && reply.rc==EFS_OK)) || (reply.salt &&
                (reply.rc==EFS_ERR_NOT_PRIMARY || reply.rc==EFS_ERR_NO_QUORUM)))
                 return EFS_ERR_PROTO;
-            if(reply.salt) {*known=1;return reply.rc;}
+            if(reply.salt) {*known=reply.salt;return reply.rc;}
             if(reply.rc==EFS_OK)return EFS_ERR_PROTO; /* no proof of stored result */
             if(probe && reply.rc==EFS_ERR_BUSY)return EFS_ERR_BUSY;
         }
@@ -2947,9 +2955,10 @@ static int lease_request_result(struct efs_client_lease_request *r,int rc,
     if(!known && env_opid_trace)
         fprintf(stderr,"opid-lease: unresolved seq=%llu ino=%llu flags=%u rc=%d\n",
             (unsigned long long)r->q.id.seq,(unsigned long long)r->ino,r->flags,rc);
-    if (known == 1) {
+    if (known & 1) {
         r->complete=1;
         r->result=rc;
+        r->granted=rc==EFS_OK && known==3;
         opid_end(r->slot);
         r->slot=-1;
     }
@@ -2993,7 +3002,7 @@ int efs_client_lease_resume(struct efs_client_lease_request *r,int probe_only)
      * reply. Leave the exact request active so normal cleanup must prove its
      * receipt before compensating CLOSE; no descriptor was acknowledged. */
     const char *marker=getenv("EFS_FAULT_CREATE_ADOPT_REPLY_FILE");
-    if (rc==EFS_OK && known==1 &&
+    if (rc==EFS_OK && (known&1) &&
         r->flags==(EFS_LEASE_EDGE_OPEN|EFS_LEASE_EDGE_CLEAR_PENDING) &&
         marker && unlink(marker)==0) {
         fprintf(stderr,"test-create-adopt-reply-loss seq=%llu ino=%llu known=1 hidden=1\n",
@@ -3282,7 +3291,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
            (query_only==2 && reply.state!=EFS_PUBLICATION_RETIRED && reply.state!=EFS_PUBLICATION_PENDING) ||
            (reply.state==EFS_PUBLICATION_COMMITTED && reply.verdict!=EFS_OK) ||
            (reply.state==EFS_PUBLICATION_REJECTED && reply.verdict!=EFS_ERR_STALE && reply.verdict!=EFS_ERR_INVAL &&
-            reply.verdict!=EFS_ERR_FENCED && reply.verdict!=EFS_ERR_UNREGISTERED))
+            reply.verdict!=EFS_ERR_FENCED && reply.verdict!=EFS_ERR_UNREGISTERED && reply.verdict!=EFS_ERR_DELEGATION))
             return EFS_ERR_PROTO;
         if(reply.state==EFS_PUBLICATION_REJECTED && reply.verdict==EFS_ERR_FENCED)
             efs_client_session_fence(EFS_ERR_FENCED);
@@ -3727,6 +3736,8 @@ int efs_client_rpc_rename_at(efs_export_id_t export_id, efs_ino_t old_parent,
     return EFS_OK;
 }
 
+__thread uint64_t efs_client_metadata_seq;
+
 int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
                            uint32_t mask, uint32_t mode, uid_t uid, gid_t gid,
                            uint64_t size, uint64_t mtime, uint32_t mtime_nsec,
@@ -3747,6 +3758,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
     req.mtime_nsec = mtime_nsec;
     req.atime = atime;
     req.atime_nsec = atime_nsec;
+    req.barrier_seq = efs_client_metadata_seq;
     if (expect) {
         req.expect_revision = expect[0];
         req.expect_epoch = expect[1];
@@ -4522,6 +4534,9 @@ static int report_rc_transient(int rc)
            rc == EFS_ERR_NOT_PRIMARY || rc == EFS_ERR_NOT_FOUND;
 }
 
+__thread struct efs_unknown_report efs_last_unknown_report;
+__thread int efs_capture_shared_report;
+
 int efs_client_rpc_report_resolve(efs_export_id_t export_id,
                                   const struct efs_chunk_rec *recs, uint32_t count,
                                   const struct efs_ino_size_rec *irecs,
@@ -4678,8 +4693,18 @@ done:
             outcome, rc, first, from, queries, resends, last_none, last_asked,
             (unsigned long long)(rpc_prof_now_us() / 1000ull - start), stuck,
             strcmp(outcome, "unknown") ? "" : " -> EIO, outcome unknown after the bound");
-    if (!strcmp(outcome, "unknown"))
+    if (!strcmp(outcome, "unknown")) {
+        /* The optional last-close shortcut applies only to a single owned
+         * object, without append-settlement obligations or other files. */
+        if (sync && ino && count == 1 && recs[0].ino == ino &&
+            recs[0].file_generation && (recs[0].delegation_grant || (efs_capture_shared_report && !recs[0].delta_len)) &&
+            ino_count == 1 && irecs[0].ino == ino && !irecs[0].owed_end)
+            efs_last_unknown_report = (struct efs_unknown_report){
+                ino, recs[0].file_generation, recs[0].delegation_grant, session, *pubid,
+                recs[0].chunk_generation, recs[0].put_seq, recs[0].chunk_index, 0
+            };
         return EFS_ERR_IO;
+    }
     return rc;
 }
 
@@ -5039,6 +5064,206 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
         if (rpc_writer_retry_pause(attempt)!=EFS_OK) return out->rc;
     }
     return out->rc;
+}
+
+/* K236 W2: a NEXT request can wait at the member (HOST_DELEGATION_PARK_MS). Unmount ends that wait with
+ * one request to the same member, on any transport: NEXT with every cursor bit set. */
+static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;
+static efs_node_id_t parked[2];
+static int unparked;
+
+static int park_at(uint8_t tag, uint32_t anchor, efs_node_id_t nid)
+{
+    if (tag != EFS_MD_REQ_DELEGATION_NEXT)
+        return 1;
+    pthread_mutex_lock(&parked_mu);
+    int go = !unparked || !nid;
+    if (go)
+        parked[anchor & 1] = nid;
+    pthread_mutex_unlock(&parked_mu);
+    return go;
+}
+
+void efs_client_delegation_unpark(const struct efs_opid *id)
+{
+    for (uint32_t anchor = 1; anchor <= 2; anchor++) {
+        pthread_mutex_lock(&parked_mu);
+        unparked = 1;
+        efs_node_id_t nid = parked[anchor & 1];
+        pthread_mutex_unlock(&parked_mu);
+        struct efs_conn *conn = nid ? efs_client_conn_get(nid) : NULL;
+        if (!conn)
+            continue; /* nothing waits there, or the member is gone: its wait ends by itself within the bound */
+        uint8_t p[1 + EFS_MD_DELEGATION_QUERY_LEN], type = 0;
+        uint32_t len = 0;
+        void *reply = NULL;
+        p[0] = efs_raft_shard_group(anchor);
+        p[1] = EFS_MD_REQ_DELEGATION_NEXT;
+        memcpy(p + 2, id->client_uuid, 16);
+        efs_store_be32(p + 18, id->session_epoch);
+        efs_store_be64(p + 22, id->seq);
+        efs_store_be64(p + 30, UINT64_MAX);
+        efs_store_be64(p + 38, UINT64_MAX);
+        if (rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len))
+            efs_client_conn_drop(nid, conn);
+        else
+            efs_client_conn_release(nid, conn);
+        free(reply);
+    }
+}
+
+static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t gen,
+                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out)
+{
+    /* Only these reads can cut a silent peer and repeat the same request.
+     * In particular, the revoke ladder's BEGIN must keep its raw exchange:
+     * a late BEGIN after FINISH could fence the next incarnation. */
+    if (tag != EFS_MD_REQ_DELEGATION && tag != EFS_MD_REQ_DELEGATION_NEXT &&
+        tag != EFS_MD_REQ_DELEGATION_ATTRS)
+        return EFS_ERR_INVAL;
+    uint8_t p[1 + EFS_MD_DELEGATION_QUERY_LEN];
+    p[0] = efs_raft_shard_group(shard);
+    p[1] = tag;
+    memcpy(p + 2, id->client_uuid, 16);
+    efs_store_be32(p + 18, id->session_epoch);
+    efs_store_be64(p + 22, id->seq);
+    efs_store_be64(p + 30, ino);
+    efs_store_be64(p + 38, gen);
+    efs_node_id_t target = 0, skip = 0, named_by = 0;
+    memset(out, 0, sizeof(*out));
+    out->leader_hint = -1;
+    out->rc = EFS_ERR_BUSY;
+    for (unsigned attempt = 0; attempt < 8; attempt++) {
+        if (efs_client_rpc_past_deadline())
+            return out->rc = EFS_ERR_BUSY;
+        efs_node_id_t nid = target;
+        struct efs_conn *conn = target ? efs_client_conn_get(target) :
+                                        raft_voter_conn_skip(shard, &nid, skip);
+        if (!conn) {
+            if (!target)
+                return out->rc = EFS_ERR_NET;
+            rpc_retry_peer(shard, target, &target, &skip, 1);
+            skip = named_by;
+            out->rc = EFS_ERR_NOT_PRIMARY;
+        } else {
+            uint8_t type = 0;
+            uint32_t len = 0;
+            void *reply = NULL;
+            if (!park_at(tag, shard, nid)) { /* unmounting: the watcher asks no more */
+                efs_client_conn_release(nid, conn);
+                return out->rc = EFS_ERR_BUSY;
+            }
+            int lost = rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len);
+            (void)park_at(tag, shard, 0);
+            if (lost) {
+                free(reply);
+                efs_client_conn_drop(nid, conn);
+                out->rc = EFS_ERR_NET;
+                rpc_retry_peer(shard, nid, &target, &skip, 1);
+            } else {
+                efs_client_conn_release(nid, conn);
+                if (type != EFS_MSG_RAFT_MKFS_REPLY || len != sizeof(*out)) {
+                    free(reply);
+                    return out->rc = EFS_ERR_PROTO;
+                }
+                memcpy(out, reply, sizeof(*out));
+                free(reply);
+                if (out->rc != EFS_ERR_NOT_PRIMARY)
+                    return out->rc;
+                if (out->leader_hint < -1 || out->leader_hint >= EFS_MAX_NODES)
+                    return out->rc = EFS_ERR_PROTO;
+                rpc_retry_peer(shard, nid, &target, &skip, 0);
+                named_by = nid;
+                target = out->leader_hint >= 0 && (efs_node_id_t)(out->leader_hint + 1) != nid ?
+                             (efs_node_id_t)(out->leader_hint + 1) : 0;
+                if (target)
+                    skip = 0;
+            }
+        }
+        if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            return out->rc;
+    }
+    return out->rc;
+}
+
+int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                               struct efs_delegation_view *v)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
+    if (rc != EFS_OK)
+        return rc;
+    if ((r.salt & 63) > EFS_DELEG_PAUSED ||
+        ((r.salt & 64) && ((r.salt & 63) != EFS_DELEG_RECALL || (r.salt & (1u << 9)))) ||
+        (r.salt >> 32) > INT32_MAX)
+        return EFS_ERR_PROTO;
+    *v = (struct efs_delegation_view){.revision=r.index, .grant=r.term, .phase=r.salt & 63, .reclaimed=!!(r.salt & 64), .has_quota_attrs=!!(r.salt & 128),
+        .published=(r.salt >> 12) & UINT64_C(0xfffff),
+        .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
+        .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
+    return EFS_OK;
+}
+
+int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
+                               efs_ino_t *ino, uint64_t *gen)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r);
+    if (rc == EFS_OK) {
+        *ino = r.index;
+        *gen = r.salt;
+    }
+    return rc;
+}
+
+int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                     struct efs_inode *row)
+{
+    struct efs_msg_raft_mkfs_reply r;
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r);
+    if (rc != EFS_OK)
+        return rc;
+    if (r.salt >= 1000000000u)
+        return EFS_ERR_PROTO;
+    row->size = r.index;
+    row->mtime = r.term;
+    row->mtime_nsec = (uint32_t)r.salt;
+    return EFS_OK;
+}
+
+static int delegation_submit(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                             unsigned action, uint64_t expected, uint64_t detail,
+                             uint64_t mtime, uint32_t nsec)
+{
+    uint8_t p[1 + EFS_MD_DELEGATE_LEN];
+    struct efs_msg_raft_mkfs_reply r;
+    p[0] = efs_raft_shard_group(efs_kv_inode_shard(ino));
+    p[1] = EFS_MD_CMD_SESSION;
+    p[2] = EFS_MD_SESS_DELEGATE;
+    memcpy(p + 3, id->client_uuid, 16);
+    efs_store_be32(p + 19, id->session_epoch);
+    efs_store_be64(p + 23, id->seq);
+    efs_store_be64(p + 31, ino);
+    efs_store_be64(p + 39, gen);
+    p[47] = (uint8_t)action;
+    efs_store_be64(p + 48, expected);
+    efs_store_be64(p + 56, detail);
+    efs_store_be64(p + 64, mtime);
+    efs_store_be32(p + 72, nsec);
+    return session_revoke_submit(NULL, p, sizeof(p), &r);
+}
+
+int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                unsigned action, uint64_t expected, uint64_t detail)
+{
+    return delegation_submit(ino, gen, id, action, expected, detail, 0, 0);
+}
+
+int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                       uint64_t expected, const struct efs_inode *row)
+{
+    return delegation_submit(ino, gen, id, EFS_DELEG_QUOTA_ATTRS, expected, row->size,
+                             row->mtime, row->mtime_nsec);
 }
 
 /* Revoke progress for the stop tooling: the fence stage, then cleanup. */

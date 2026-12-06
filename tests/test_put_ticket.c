@@ -568,6 +568,36 @@ static void order_proof(void)
     assert(efs_put_ticket_orphan(kv, &t3) == EFS_OK && !efs_put_ticket_retired(kv, &t3, &retired) && retired);
     efs_kv_mem_free(kv);
 }
+/* A delayed REPORT after physical deletion must not resurrect the file.
+ * The settlement floor no longer identifies which terminal verdict preceded it. */
+static void deleted_ticket_history(int published, int settled)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    assert(kv);
+    struct efs_meta_pub seed = setup(kv);
+    struct efs_meta_pub pub = report_pub(seed.ino, seed.inode_gen, 1, 0, 0, 0);
+    struct efs_put_ticket ticket;
+    report_admit(kv, &pub, &ticket);
+    if (published)
+        assert(efs_meta_apply_publish(kv, &pub) == EFS_OK);
+    else
+        assert(efs_put_ticket_reject(kv, &ticket) == EFS_OK);
+    if (settled)
+        assert(efs_put_ticket_settle(kv, &ticket) == EFS_OK);
+    uint32_t expected = settled ? EFS_PUT_TICKET_RETIRED :
+                        published ? EFS_PUT_TICKET_PUBLISHED : EFS_PUT_TICKET_REJECTED;
+    uint32_t state = 0;
+    assert(efs_put_ticket_state(kv, &ticket, &state) == EFS_OK && state == expected);
+    assert(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "tickets", 2) == EFS_OK);
+    assert(efs_meta_apply_reap_done(kv, pub.ino, pub.inode_gen) == EFS_OK);
+    struct efs_meta_row row;
+    assert(efs_meta_apply_get_inode(kv, pub.ino, &row) == EFS_ERR_NOT_FOUND);
+    assert(efs_meta_apply_publish(kv, &pub) ==
+           (expected == EFS_PUT_TICKET_PUBLISHED ? EFS_OK : EFS_ERR_STALE));
+    assert(efs_put_ticket_state(kv, &ticket, &state) == EFS_OK && state == expected);
+    assert(efs_meta_apply_get_inode(kv, pub.ino, &row) == EFS_ERR_NOT_FOUND);
+    efs_kv_mem_free(kv);
+}
 int main(void)
 {
     codec();
@@ -577,6 +607,10 @@ int main(void)
     capacity();
     restart();
     report_path();
+    deleted_ticket_history(0, 0);
+    deleted_ticket_history(1, 0);
+    deleted_ticket_history(0, 1);
+    deleted_ticket_history(1, 1);
     assert(w88_replay(0) == 0);
     /* Negative control: the same history without tickets resurrects. */
     assert(w88_replay(1) > 0);

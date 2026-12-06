@@ -112,7 +112,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *p, uint32_t
     (void)ino; (void)ci; (void)p; (void)n; (void)bg; (void)q; (void)end; (void)off; (void)len; (void)obs;
     return EFS_ERR_IO;
 }
-''' + fn('dcache_flush_keep') + '\n' + fn('dcache_flush_complete') + '\n' + fn('chunk_put_worker') + r'''
+''' + fn('dcache_flush_keep') + '\n' + fn('dcache_flush_complete') + '\n' + fn('steal_and_put') + '\n' + fn('chunk_put_worker') + r'''
 int main(void)
 {
     memset(old, 'o', CS);

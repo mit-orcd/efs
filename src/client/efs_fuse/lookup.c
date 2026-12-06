@@ -1,5 +1,6 @@
 /* efs-fuse: lookup, setattr and deep-callback sampling. */
 #include "fuse_internal.h"
+#include "delegation.h"
 #include "lookup.h"
 #include "support.h"
 #include "find_res.h"
@@ -281,6 +282,61 @@ int lookup_fill_committed(fuse_ino_t ino, struct fuse_entry_param *e,
     return 0;
 }
 
+/* The first lookup identified a regular FileID. Revalidate its name,
+ * parent permission and visible metadata while its owner is quiescent.
+ * A K159 re-walk can discover a different file and needs its own barrier. */
+static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct efs_inode *row)
+{
+    if (!S_ISREG(row->mode)) {
+        efs_client_lookup_note(row);
+        efs_client_adopt_lookup(row, row);
+        return 0;
+    }
+    if (efs_metadata_proved(row)) {
+        efs_client_lookup_note(row);
+        efs_client_adopt_lookup(row, NULL);
+        return 0;
+    }
+    const struct efs_inode identified = *row;
+    for (int optimistic = 1; ; optimistic = 0) {
+        struct efs_metadata_barrier barrier = {.allow_shared_observation = optimistic};
+        struct efs_inode directory = {0};
+        int status = efs_metadata_begin(&barrier, &identified, 1);
+        int result = fuse_stat_errno(status);
+        if (status == EFS_OK) {
+            status = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, row, &directory);
+            if (status == EFS_ERR_BUSY || status == EFS_ERR_NOT_PRIMARY)
+                status = EFS_ERR_NO_QUORUM;
+            result = fuse_stat_errno(status);
+            if (directory.ino) {
+                if (directory.ino != parent || !efs_mode_is_dir(directory.mode))
+                    result = -ESTALE;
+                else {
+                    int access = check_dir_x(&directory);
+                    if (access)
+                        result = access;
+                }
+            } else if (!result)
+                result = -EIO;
+            if (!result && (row->ino != barrier.ino || row->generation != barrier.generation))
+                result = -ESTALE;
+        }
+        int end = barrier.observing_shared ? efs_metadata_end(&barrier) : EFS_OK;
+        if (barrier.observing_shared && end == EFS_ERR_STALE)
+            continue;
+        if (!result && end == EFS_OK) {
+            efs_client_lookup_note(row);
+            /* The sole owner can expose its own accepted EOF. Shared readers see
+             * exactly the row returned inside the barrier, even after a failed PUT. */
+            efs_client_adopt_lookup(row, barrier.local.file ? row : NULL);
+            efs_metadata_read_attrs(&barrier, row);
+        }
+        if (!barrier.observing_shared)
+            end = efs_metadata_end(&barrier);
+        return result ? result : fuse_stat_errno(end);
+    }
+}
+
 int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
                               struct fuse_entry_param *e)
 {
@@ -368,10 +424,9 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
     }
     if (rc != EFS_OK)
         return fuse_stat_errno_create(rc, "lookup", (efs_ino_t)parent, name);
-    /* Adopt the LOOKUP row (full resolved inode) instead of throwing it
-     * away and re-statting locally — that hid peer size/nlink growth. */
-    efs_client_lookup_note(&row);
-    efs_client_adopt_lookup(&row, &row);
+    rc = lookup_regular_barrier(parent, name, &row);
+    if (rc)
+        return rc;
     if (__atomic_load_n(&k159_armed_n, __ATOMIC_RELAXED) && S_ISREG(row.mode) && t_req &&
         k159_is_armed(fuse_req_ctx(t_req)->pid)) {
         pid_t pid = fuse_req_ctx(t_req)->pid;
@@ -389,12 +444,10 @@ int efs_fuse_lookup_at(fuse_ino_t parent, const char *name,
             memset(&prow, 0, sizeof(prow));
             lookup_rc = efs_client_rpc_lookup_parent(g_client.export_id, (efs_ino_t)parent, name, &row, &prow);
             if (lookup_rc != EFS_OK || prow.ino != (efs_ino_t)parent || !efs_mode_is_dir(prow.mode) ||
-                check_dir_x(&prow) != 0) {
+                check_dir_x(&prow) != 0 || lookup_regular_barrier(parent, name, &row) != 0) {
                 row = good;
                 break;
             }
-            efs_client_lookup_note(&row);
-            efs_client_adopt_lookup(&row, &row);
             good = row;
             if (!S_ISREG(row.mode)) break;
         }
@@ -431,7 +484,7 @@ static int check_utimens_perm(fuse_ino_t ino, int to_set)
     return touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM;
 }
 
-int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
+static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
                                 struct fuse_file_info *fi)
 {
     int rc = 0;
@@ -489,6 +542,52 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
             return rc;
     }
     return 0;
+}
+
+static int fuse_setattr_held(fuse_ino_t ino, struct stat *attr, int to_set,
+                             struct fuse_file_info *fi, struct stat *reply)
+{
+    if (virt_kind(ino) || !(to_set & (FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID |
+                                      FUSE_SET_ATTR_ATIME | FUSE_SET_ATTR_MTIME |
+                                      FUSE_SET_ATTR_ATIME_NOW | FUSE_SET_ATTR_MTIME_NOW))) {
+        int rc = fuse_setattr_apply(ino, attr, to_set, fi);
+        return rc ? rc : efs_fuse_getattr_ino(ino, reply, fi);
+    }
+    struct efs_inode row;
+    int rc = efs_client_stat_refresh(ino, &row);
+    if (rc != EFS_OK)
+        return setattr_gone_by_path(efs_rc_to_errno(rc), fi);
+    struct efs_metadata_barrier barrier = {0};
+    rc = efs_metadata_begin(&barrier, &row, 0);
+    if (rc == EFS_OK) {
+        efs_client_metadata_seq = barrier.id.seq;
+        rc = fuse_setattr_apply(ino, attr, to_set, fi);
+        efs_client_metadata_seq = 0;
+        if (!rc)
+            rc = S_ISREG(row.mode) ? efs_fuse_getattr_paused(&barrier, reply) :
+                                     efs_fuse_getattr_ino(ino, reply, fi);
+    } else
+        rc = efs_rc_to_errno(rc);
+    int end = efs_metadata_end(&barrier);
+    return rc ? rc : efs_rc_to_errno(end);
+}
+
+int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
+                         struct fuse_file_info *fi, struct stat *reply)
+{
+    if (!(to_set & FUSE_SET_ATTR_SIZE))
+        return fuse_setattr_held(ino, attr, to_set, fi, reply);
+    /* Linux can combine SIZE with mode/timestamps. The nested truncate
+     * then uses this compound barrier, so its ordinary eight-second bound
+     * must cover discovery, apply, reply attributes and barrier completion. */
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = stats_now_ms() + 8000;
+    if (previous && previous < deadline)
+        deadline = previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
 }
 
 int dirbuf_add(fuse_req_t req, char *buf, size_t bufsize, size_t *used,

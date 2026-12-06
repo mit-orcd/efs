@@ -55,6 +55,7 @@ int efs_publication_digest(const struct efs_meta_pub *r, uint8_t out[EFS_HASH_SI
     put(&p, r->new_size, 8);
     put(&p, r->expected_gen, 8);
     put(&p, r->candidate_gen, 8);
+    put(&p, r->delegation_grant, 8);
     put(&p, r->content_epoch, 8);
     put(&p, r->coding_profile_id, 4);
     put(&p, r->delta_off, 4);
@@ -90,6 +91,7 @@ int efs_publication_from_rec(const struct efs_chunk_rec *r, uint64_t size,
     p->fresh_object = !!(r->publish_flags & EFS_CHUNK_REC_F_FRESH_OBJECT);
     /* W154: the stripe state at PUT; not part of the intent digest. */
     p->missing_mask = (uint8_t)efs_chunk_rec_missing(r->publish_flags);
+    p->delegation_grant = r->delegation_grant;
     p->content_epoch = epoch;
     p->coding_profile_id = EFS_META_PROFILE_K2F1;
     p->delta_off = r->delta_off;

@@ -55,6 +55,17 @@ int efs_client_map_snapshot_same(efs_ino_t n,uint32_t a,uint32_t b,const uint64_
 typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { int unused; };
+struct efs_delegation_use { int shared, held; };
+__thread efs_ino_t efs_client_strict_ino;
+static int delegation_error, delegation_shared, delegation_depth;
+static unsigned delegation_ms;
+static int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{(void)fi;assert(deadline);now_ms+=delegation_ms;if(delegation_error)return delegation_error;
+ use->shared=delegation_shared;use->held=1;delegation_depth++;return EFS_OK;}
+static void efs_delegation_leave(struct efs_delegation_use *use)
+{if(use->held){assert(delegation_depth==1);delegation_depth--;}}
+static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
+
 static fuse_req_t t_req;
 static int err, copies, replies;
 static uint64_t copy_deadline;
@@ -115,6 +126,17 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  snap_same=1;deadline=350;now_ms=100;view_ms=300;err=0;u0=unpins;p0=pins;
  ll_read(NULL,42,131072,0,NULL);
  assert(err==EIO&&copies==1&&replies==1&&deadline==350&&pins-p0==unpins-u0);
+ assert(!delegation_depth&&!efs_client_strict_ino);
+ deadline=0;now_ms=100;view_ms=0;delegation_ms=16001;err=0;
+ ll_read(NULL,42,131072,0,NULL);
+ assert(err==EIO&&copies==1&&!deadline&&!delegation_depth);
+ delegation_ms=0;delegation_error=EFS_ERR_IO;err=0;
+ ll_read(NULL,42,131072,0,NULL);
+ assert(err==EIO&&copies==1&&!deadline&&!delegation_depth);
+ delegation_error=0;delegation_shared=1;err=0;
+ ll_read(NULL,42,131072,0,NULL);
+ assert(!err&&copies==2&&!deadline&&!delegation_depth&&!efs_client_strict_ino);
+
  return 0;
 }
 '''

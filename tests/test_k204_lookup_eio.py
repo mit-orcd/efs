@@ -45,6 +45,7 @@ pre=r'''
 #include "efs/protocol.h"
 #include "client_internal.h"
 struct efs_client g_client;
+__thread int efs_client_row_uncached;
 static int rc;
 static int rpc_send_recv_owner(uint64_t ino,int type,void *q,unsigned n,int reply,void*out,unsigned cap){
  (void)ino;(void)type;(void)q;(void)n;(void)reply;(void)out;(void)cap;return rc;}

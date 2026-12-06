@@ -55,6 +55,7 @@ static __attribute__((unused)) void dcache_pin_release(struct dcache_ent *e) { e
 static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci; }
 static int dcache_snapshot_done_locked(struct dcache_ent *e) { (void)e;return 0; }
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
+static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(0);return 0;} /* K236: no entry here is taken back */
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;(void)seq;return 0; }
 static int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t q) { (void)ino;(void)ci;(void)q;windows++;return 0; }
 static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino;(void)ci;windows--; }

@@ -63,11 +63,28 @@ session authority for a client = shard hash(client_uuid) & 0xFFF
   re-establish a session (new epoch, re-open state) before doing further
   work.
 
-**The honest trade-off:** a partitioned-but-alive client can be fenced —
-that is an availability sacrifice, never a safety violation, and it is the
-standard fencing-token pattern (the session epoch *is* the fencing token,
-checked at every authority). The alternative — never fencing on suspicion —
-leaves dead clients' locks and reservations held forever.
+### Recovering a silent file delegation owner
+
+The server can reject publication from a fenced epoch. A paused mount can
+still serve its private cache after resuming, without sending the server a
+request. A conflicting caller can therefore exhaust its 30-second
+no-progress budget while the old delegation remains outstanding. A failed
+flush also leaves the owner's dirty bytes and grant intact.
+
+For a dead mount, verify that the process for the specific mount UUID and
+old epoch has terminated. Complete the session fence, then record the
+operator's attestation for that incarnation:
+
+```sh
+efs-mgmt raft-session NODE:PORT fence UUID
+efs-mgmt raft-session NODE:PORT attest-terminated UUID OLD_EPOCH
+efs-mgmt raft-session NODE:PORT termination-status UUID OLD_EPOCH
+```
+
+The last command queries the recorded attestation. Delegation recovery
+requires the completed fencing barrier and that attestation. If termination
+cannot be verified, conflicting access can continue to fail. A disconnected
+callback, a leader election and elapsed time provide no proof of termination.
 
 ### Revocation is a barrier, not an announcement
 

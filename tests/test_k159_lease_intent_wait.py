@@ -13,7 +13,9 @@ import csrc
 s = csrc.module('raft_host')
 a = s.index('static int host_lease_intent_wait(')
 fn = s[a:s.index('\n}\n', a) + 3]
-site = s[s.index('rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);\n        if (rc == EFS_ERR_BUSY'):]
+lease_retry = s.index('host_lease_intent_wait(h, group, cmd, clen, &hint) == EFS_OK)')
+proposal = 'rc = host_propose_wait_idx(h, group, cmd, clen, &hint, &idx);'
+site = s[s.rindex(proposal, 0, lease_retry):]
 site = site[:site.index('#if EFS_FAULTS')]
 assert 'cmd[1] == EFS_MD_SESS_LEASE_EDGE_DEFERRED &&' in site and 'host_lease_intent_wait(h, group, cmd, clen, &hint) == EFS_OK)' in site
 assert site.count('host_propose_wait_idx(') == 2, 'one re-proposal, not a loop'

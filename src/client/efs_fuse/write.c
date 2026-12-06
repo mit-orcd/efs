@@ -1,4 +1,5 @@
 /* efs-fuse: write admission, store, buf, fsync and flush. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "write.h"
 #include "support.h"
@@ -611,6 +612,80 @@ static int fuse_write_remove_privileges(fuse_ino_t ino, struct fuse_file_info *f
     return rc == -EBUSY ? -EAGAIN : rc;
 }
 
+static int fills_chunk(size_t size)
+{
+    uint32_t cs = fuse_chunk_size();
+    return cs && size >= cs;
+}
+
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size,
+                                uint64_t *cookie)
+{
+    /* Only the reservation establishes an append offset. GETATTR here can
+     * wait on an undecided or unapplied publication before the reservation
+     * gets to check its pin. Append staging refreshes the actual range. */
+    if (!size || offset < 0 || (fi && (fi->flags & O_APPEND)))
+        return 0;
+    uint64_t start = (uint64_t)offset;
+    uint32_t cs = fuse_chunk_size();
+    if (!cs || start > UINT64_MAX - size || (start + size - 1) / cs >= UINT32_MAX)
+        return -EOVERFLOW;
+    uint32_t first = start / cs, end = (start + size - 1) / cs + 1;
+    /* K236: a failed call's discard takes whole chunks and every REPORT mark of the file. So what an earlier call left
+     * unpublished (a failed append keeps its bytes) is published first, or this call stages nothing; and a chunk
+     * still held by a failed write's running upload is refused. */
+    if (efs_dcache_taken_back_pending(ino, first, end))
+        return -EIO;
+    int left = efs_append_flush_report("shared-entry", ino); /* a clean file returns at once */
+    if (left != EFS_OK)
+        return efs_rc_to_errno(left);
+    for (uint32_t ci = first; ci < end; ci++) {
+        efs_dcache_drop_if_clean(ino, ci);
+        efs_rdcache_invalidate(ino, ci);
+    }
+    if (!offset && size == cs && fi && !(fi->flags & (O_APPEND | O_SYNC | O_DSYNC))) {
+        uint8_t absent = 0;
+        int rc = efs_client_pull_chunks_range_absent(ino, first, end, &absent);
+        if (rc == EFS_OK && absent == 1)
+            *cookie = efs_delegation_shared_write_begin(fi);
+        return efs_rc_to_errno(rc);
+    }
+    return efs_rc_to_errno(efs_client_pull_chunks_range(ino, first, end));
+}
+
+static int shared_write_publish(efs_ino_t ino, int bytes, uint64_t cookie, int *unknown)
+{
+    int previous = efs_capture_shared_report;
+    efs_capture_shared_report = cookie && (size_t)bytes == fuse_chunk_size();
+    efs_last_unknown_report.ino = 0;
+    int rc = efs_append_flush_report("shared-write", ino);
+    *unknown = rc == EFS_ERR_IO && efs_capture_shared_report && efs_last_unknown_report.cache_seq;
+    efs_capture_shared_report = previous;
+    return rc == EFS_OK ? bytes : efs_rc_to_errno(rc);
+}
+
+/* K236 (D53, D74): the end of a shared-mode write() that staged bytes (rc: the staging's result). It publishes them
+ * before it returns. If it returns -1, nothing of the call is published later: what it left in the cache is discarded
+ * here, so no later flush sends it, over another mount's later write() or at all. An O_APPEND call also gives its
+ * reservation back (append_shared_end), so the other mount's next append lands where this one would have. */
+static int shared_write_finish(efs_ino_t ino, struct fuse_file_info *fi, off_t offset, size_t size, int rc,
+                               uint64_t cookie, int *unknown)
+{
+    if (rc > 0)
+        rc = shared_write_publish(ino, rc, cookie, unknown);
+    uint32_t cs = fuse_chunk_size();
+    if (fi && (fi->flags & O_APPEND)) {
+        uint64_t off = 0, len = 0;
+        if (append_shared_end(rc > 0, &off, &len) && cs && len) {
+            struct efs_inode row;
+            efs_dcache_take_back(ino, off / cs, (off + len - 1) / cs + 1);
+            (void)efs_client_stat_refresh(ino, &row); /* the size the reservation had reflected here */
+        }
+    } else if (rc < 0 && cs && size && offset >= 0)
+        efs_dcache_take_back(ino, (uint64_t)offset / cs, ((uint64_t)offset + size - 1) / cs + 1);
+    return rc;
+}
+
 int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi)
 {
@@ -620,13 +695,36 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
-    int rc = efs_client_rpc_past_deadline() ?
+    struct efs_delegation_use use = {0};
+    if (fills_chunk(size))
+        efs_delegation_more_coming(fi);
+    int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
+    if (!rc)
+        rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
         fuse_write_remove_privileges(ino, fi, size, offset);
+    uint64_t shared_cookie = 0;
+    if (rc == 0)
+        rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
+    if (rc == 0 && use.shared)
+        rc = shared_write_refresh(ino, fi, offset, size, &shared_cookie);
+    int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
+    if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */
+        staged = 0, rc = -EIO;
+    if (staged && fi && (fi->flags & O_APPEND))
+        append_shared_begin();
     if (rc == 0)
         rc = efs_fuse_write_run(NULL, buf, size, offset, fi);
+    int failed_shared_report = 0;
+    if (staged)
+        rc = shared_write_finish(ino, fi, offset, size, rc, shared_cookie, &failed_shared_report);
+    efs_dcache_shared_write_end(listed);
+    efs_delegation_write_end(&use);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
+    if (rc == -EIO && failed_shared_report)
+        efs_delegation_flush_unknown(fi, shared_cookie);
+    efs_delegation_leave(&use);
     efs_wait_scope_leave(&scope);
     return rc;
 }
@@ -877,13 +975,37 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
-    int rc = efs_client_rpc_past_deadline() ?
+    struct efs_delegation_use use = {0};
+    if (buf && fills_chunk(fuse_buf_size(buf)))
+        efs_delegation_more_coming(fi);
+    int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
+    if (!rc)
+        rc = efs_client_rpc_past_deadline() ?
         fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+    uint64_t shared_cookie = 0;
+    if (rc == 0)
+        rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
+    if (rc == 0 && use.shared)
+        rc = shared_write_refresh(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, &shared_cookie);
+    int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;
+    if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */
+        staged = 0, rc = -EIO;
+    if (staged && fi && (fi->flags & O_APPEND))
+        append_shared_begin();
     if (rc == 0)
         rc = efs_fuse_write_buf_run(NULL, buf, offset, fi);
+    int failed_shared_report = 0;
+    if (staged)
+        rc = shared_write_finish(ino, fi, offset, buf ? fuse_buf_size(buf) : 0, rc, shared_cookie,
+                                 &failed_shared_report);
+    efs_dcache_shared_write_end(listed);
+    efs_delegation_write_end(&use);
     rc = fuse_write_errno(efs_fuse_sync_write_result(rc, fi), fi);
     rc = fuse_interrupt_end(rc);
+    if (rc == -EIO && failed_shared_report)
+        efs_delegation_flush_unknown(fi, shared_cookie);
+    efs_delegation_leave(&use);
     efs_wait_scope_leave(&scope);
     return rc;
 }
@@ -950,6 +1072,7 @@ int efs_fuse_fsync_ino(fuse_ino_t ino, int isdatasync,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
     fuse_interrupt_watch();
+    (void)efs_delegation_flush_begin(fi); /* supersedes any earlier close witness */
     int rc = fuse_interrupt_end(fuse_fsync_run(ino, isdatasync, fi, "fsync"));
     efs_wait_scope_leave(&scope);
     return rc;
@@ -966,10 +1089,17 @@ int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);
     if (virt_kind(file)) return 0;
     int was_stalled = efs_wb_inode_stalled(file);
-    int rc = efs_append_flush_report("close", file);
-    int report_rc = rc;
-    rc = efs_file_sync_error(fi, file, was_stalled, rc);
+    struct efs_wait_scope probe_scope = {0};
+    int prior_io = !was_stalled && efs_delegation_shared_write_failed(fi, &probe_scope);
+    uint64_t cookie = efs_delegation_flush_begin(fi);
+    efs_last_unknown_report.ino = 0;
+    int rc = prior_io ? EFS_ERR_IO : efs_append_flush_report("close", file);
+    efs_wait_scope_leave(&probe_scope);
+    int report_rc = rc, writeback;
+    rc = efs_file_sync_error_detail(fi, file, was_stalled, rc, &writeback);
     if (rc != EFS_OK) {
+        if (cookie && report_rc == EFS_ERR_IO && !writeback && !was_stalled)
+            efs_delegation_flush_unknown(fi, cookie);
         /* G5: which stage failed: the flush+REPORT (report-loop and
          * report-resolve name it) or a stalled write-back (wb). */
         fprintf(stderr, "flush-meta stage=%s ino=%llu report_rc=%d rc=%d stalled=%d\n",
