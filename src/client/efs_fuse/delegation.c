@@ -569,11 +569,14 @@ static void *drain_callbacks(void *unused)
         int closing = !f->handles;
         int stop = stopping;
         pthread_mutex_unlock(&mu);
-        if (!stop)
-            (void)reconcile(f, 0, closing);
+        int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
         pthread_mutex_lock(&mu);
         f->scheduled = 0;
         f->callback_pass++;
+        if (answered)
+            pthread_cond_broadcast(&work); /* the watcher asks for the next event now: its 50 ms pause is the retry
+                                            * of an event that could not be answered, and another mount's stat() of
+                                            * the next file waited it out (51 ms per file of a listing) */
         if (open_started)
             pthread_cond_signal(&open_ready);
         pthread_mutex_unlock(&mu);

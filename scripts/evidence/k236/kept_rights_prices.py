@@ -4,6 +4,8 @@ this file is run in. Run it on devel, the head and the trial and compare.
 
 Three loopback members (TCP), mounts A and B on different members, N files of 4 KiB per step, each step in a directory
 of its own, created and closed by A:
+  held      A holds N new files open, three 4 KiB writes each, not stored: B's ls -l, ms and commits per file
+            (HELD_ONLY=1 in the environment runs this step alone)
   ls        B lists the directory and stat()s every file (ls -l), twice: ms and commits per file, every size 4096
   open      B open() + pread() + close() of every file: ms and commits per file, and the bytes must be A's
   load      A creates files with three 4 KiB writes for 4 s, alone and while B lists the directory in a loop: files/s
@@ -15,7 +17,7 @@ of its own, created and closed by A:
             (two entries) and unlink(): seconds and result each. Then the operator fences and attests, and B's
             stat(), read (the bytes must be the dead mount's), ls -l of all K, unlink of all K, free blocks
 Prints one JSON line. Usage: kept_rights_prices.py [N, default 2000] [K, default N]"""
-import json, os, re, shutil, sys, tempfile, threading, time
+import json, os, re, resource, shutil, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
@@ -77,6 +79,28 @@ def main():
         a, b = k.Mount(cluster, 1, 'a'), k.Mount(cluster, 2, 'b')
         time.sleep(2)
         idle0 = commits(cluster); time.sleep(2); idle = (commits(cluster) - idle0) / 2
+
+        os.mkdir(a.path / 'held')
+        hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+        resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+        fds = []
+        for i in range(N):
+            fds.append(os.open(a.path / 'held' / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+            for nth in range(3):
+                os.pwrite(fds[-1], DATA, nth * 4096)
+        time.sleep(1)
+        before, start = commits(cluster), time.monotonic()
+        sizes = [e.stat().st_size for e in os.scandir(b.path / 'held')]
+        took = time.monotonic() - start
+        time.sleep(1)
+        out['held_ls_ms'] = round(took * 1000 / N, 3)
+        out['held_ls_commits'] = round((commits(cluster) - before - idle * (took + 1)) / N, 2)
+        assert sizes == [3 * 4096] * N, (len(sizes), set(sizes))
+        for fd in fds:
+            os.close(fd)
+        if os.environ.get('HELD_ONLY'):
+            print(json.dumps(out))
+            return
 
         d = make(a, 'ls')
         def counted(name, call):
