@@ -3,18 +3,29 @@
 
 Three loopback members (TCP). Each thread loops open(O_CREAT | O_EXCL) [+ one 4 KiB pwrite()] + close() in a
 directory of its own for SECONDS. Shapes: 8 and 32 threads on one mount, and 4 mounts with 8 threads each.
-Every shape gets mounts of its own (a mount that keeps state per file it created would slow the later shapes).
+Every shape gets members and mounts of its own (a filled store or a mount that keeps state per file it created
+would slow the later shapes).
 Prints one JSON line: per shape and write count, files per second, the growth of all groups' commit indexes per
 file (less what the same members commit idle in the same time), and the seconds the slowest of the shape's mounts
-took to unmount afterwards (30 means it did not end and was killed). Compare two trees with interleaved runs.
+took to unmount afterwards (30 means it did not end and was killed), and the size of the fullest member
+directory against the 4 GiB quota each member is started with. Compare two trees with interleaved runs.
 Usage: create_saturation.py [SECONDS, default 4]"""
-import json, os, re, shutil, sys, tempfile, threading, time
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'tests'))
 import k33_daemons as k
 
 SECONDS = float(sys.argv[1]) if len(sys.argv) > 1 else 4
+QUOTA_GIB = 4   # a written 4 KiB file holds a 64 KiB fragment per member until packed: the harness's 1 GiB is full
+                # after 16,384 files, and close() then waits on the full member (create-stall-20261205)
+
+
+def fullest(cluster):
+    """Bytes of the largest directory of the cluster (a member's store), to show the quota was not reached."""
+    out = subprocess.run(['du', '-sb', '--', *[str(d) for d in cluster.dir.iterdir() if d.is_dir() and not os.path.ismount(d)]],
+                         capture_output=True, text=True).stdout
+    return max(int(line.split()[0]) for line in out.splitlines())
 
 
 def commits(cluster):
@@ -55,21 +66,23 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s):
 
 
 def main():
-    work = Path(tempfile.mkdtemp(prefix='efs-k236-sat-'))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
-    cluster = k.Cluster(work, 'c', (1, 2, 3), env)
-    try:
-        for node in (1, 2, 3):
-            cluster.start(node, join=None if node == 1 else 1)
-        cluster.wait_members([1, 2, 3], 3)
-        time.sleep(2)
-        idle0 = commits(cluster); time.sleep(2); idle = (commits(cluster) - idle0) / 2
-        result = {}
-        for writes in (1, 0):
-            for name, count, threads in (('1x8', 1, 8), ('1x32', 1, 32), ('4x8', 4, 8)):
+    result = {}
+    for writes in (1, 0):
+        for name, count, threads in (('1x8', 1, 8), ('1x32', 1, 32), ('4x8', 4, 8)):
+            # Members and mounts of its own for every shape: no shape runs on a store the one before filled, or on
+            # a mount that keeps state per file it created.
+            work = Path(tempfile.mkdtemp(prefix='efs-k236-sat-'))
+            cluster = k.Cluster(work, 'c', (1, 2, 3), env)
+            try:
+                for node in (1, 2, 3):
+                    cluster.start(node, join=None if node == 1 else 1, quota=f'{QUOTA_GIB}G')
+                cluster.wait_members([1, 2, 3], 3)
                 tag = f'{name}w{writes}'
                 use = [k.Mount(cluster, 1 + i % 3, f'{tag}m{i}') for i in range(count)]
+                time.sleep(2)
+                idle0 = commits(cluster); time.sleep(2); idle = (commits(cluster) - idle0) / 2
                 result[f'{name}_w{writes}'] = row = shape(cluster, use, threads, writes, tag, idle)
                 took = []
                 for mount in use:
@@ -77,10 +90,11 @@ def main():
                     mount.close()
                     took.append(time.monotonic() - start)
                 row['unmount_s'] = round(max(took), 1)
-        print(json.dumps(result))
-    finally:
-        cluster.stop_all()
-    shutil.rmtree(work, ignore_errors=True)
+                row['fullest_member_gib'] = round(fullest(cluster) / 2**30, 2)
+            finally:
+                cluster.stop_all()
+                shutil.rmtree(work, ignore_errors=True)
+    print(json.dumps(result))
 
 
 if __name__ == '__main__':
