@@ -681,6 +681,59 @@ def settled_commits(cluster):
     raise AssertionError('the members\' commit sum did not stop moving in 10 s')
 
 
+def stat_beside_creates(cluster):
+    """K236: another mount's stat() of a mount's files beside that mount's own create load. Four mounts create and
+    close unwritten files from 8 threads each (one mount alone does not show the defect). After 1 s of that, another mount's stat() of a file the loaded mount holds
+    open with 12 KiB unstored returns 12288, and of a file it has just closed returns 0, each inside 5 s; then the
+    loaded mount unmounts inside 5 s. With the give-back in the close commit (c0cbf1505) the mount listed one look
+    per closed file without bound: the stat() waited 30 s and returned -1 EIO, and unmount waited on the list."""
+    creator, other = mount(cluster, 1, 'creator'), mount(cluster, 2, 'other')
+    loaded = [creator] + [mount(cluster, node, f'loaded{node}') for node in (2, 3, 1)]
+    new = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    os.mkdir(creator.path / 'held')
+    dirs = [m.path / f'load{n}-{i}' for n, m in enumerate(loaded) for i in range(8)]
+    for d in dirs:
+        os.mkdir(d)
+    stop, made = threading.Event(), [0] * len(dirs)
+
+    def load(i):
+        while not stop.is_set():
+            try:
+                os.close(os.open(dirs[i] / f'f{made[i]}', new, 0o644))
+            except OSError:
+                break
+            made[i] += 1
+    threads = [threading.Thread(target=load, args=(i,)) for i in range(len(dirs))]
+    for t in threads:
+        t.start()
+    try:
+        time.sleep(1)   # the load itself: the defect needed the mount to be closing files faster than it looked
+        for name, size in (('open', 12288), ('closed', 0)):
+            fd = os.open(creator.path / 'held' / name, new, 0o644)
+            for i in range(size // 4096):
+                assert os.pwrite(fd, b'd' * 4096, i * 4096) == 4096
+            if not size:
+                os.close(fd)
+            started = time.monotonic()
+            try:
+                seen = os.stat(other.path / 'held' / name).st_size
+            except OSError as e:
+                seen = errno.errorcode[e.errno]
+            took = time.monotonic() - started
+            if size:
+                os.close(fd)
+            assert seen == size and took < 5, f'another mount\'s stat() of the {name} file beside the load: {seen} after {took:.1f} s, not {size} inside 5 s'
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    started = time.monotonic()
+    creator.close()
+    took = time.monotonic() - started
+    assert took < 5, f'unmount after {sum(made)} files created and closed took {took:.1f} s'
+    print(f'PASS another mount\'s stat() beside a mount\'s create load, and the unmount after {sum(made)} files ({took:.1f} s)', flush=True)
+
+
 def created_commits(cluster, work):
     """D83: a new file written once and closed at once. The flush then meets the telling of the other metadata group
     that the create's worker has begun. The members tell once: the file costs 11 commits (create, open step, close;
@@ -1532,6 +1585,7 @@ def main():
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
     mode.add_argument('--created-commits', action='store_true', help='D83: commits per new file written once and closed at once')
+    mode.add_argument('--stat-beside-creates', action='store_true', help='K236: another mount\'s stat() of a mount\'s files beside that mount\'s create load')
     mode.add_argument('--created-first-flush', action='store_true', help='D83: a new file\'s first flush meets a failed rights query')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
@@ -1593,6 +1647,8 @@ def main():
                 created_first_flush(cluster, work)
             elif name == 'created_commits':
                 created_commits(cluster, work)
+            elif name == 'stat_beside_creates':
+                stat_beside_creates(cluster)
             elif name == 'lost_owner_replies':
                 lost_owner_replies(cluster, work)
             elif name == 'lost_access_reply':
