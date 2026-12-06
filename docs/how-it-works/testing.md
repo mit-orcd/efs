@@ -474,7 +474,17 @@ administrator provisioning for their writes. Give users an appropriately
 owned writable subdirectory or configure the root DAC intentionally. Both original
 four-worker background groups are recorded.
 Original 15-second basic/root, 75-second directory override, 60-second
-persistence and 1200-second outer suite limits apply. Supplemental pressure
+persistence and 1200-second outer suite limits apply.
+
+For a bounded investigation of the 80-write mtime case, use
+`scripts/evidence/mtime-comparison/run.py`. Run one `control` and then
+one `traced` cycle with the same frozen build, library, actor and default
+profile. Give each cycle a fresh owned scratch and evidence path, using the
+same `--candidate`, `--work`, `--out` and `--as-user` arguments as the gate.
+The control only records target worker elapsed time. The traced cycle
+adds target-only strace, phase markers and time-bounded scheduler and I/O
+samples. It requires `/usr/bin/strace`. Neither cycle qualifies the four-profile
+release gate. Preserve failures, trace gaps and closure receipts. Supplemental pressure
 runs before the full stock round, so its duration does not consume a stock
 case deadline. Baseline and all three low profiles are independently reported.
 
