@@ -32,6 +32,88 @@ def space(cluster):
     return [l.strip() for l in out.splitlines() if re.search(r'quota|used|free', l, re.I)][:6]
 
 
+def snapshot(cluster, mounts, pool, out, tag):
+    """Stall evidence, once per shape: who waits in which call, the members' own status, and gdb backtraces of
+    every member and mount (gdb attaches for a moment). Files go to OUT, named TAG-*."""
+    import collections, subprocess
+    waiting = collections.Counter(w.in_call[0] for w in pool if w.in_call)
+    longest = max((time.monotonic() - w.in_call[1] for w in pool if w.in_call), default=0)
+    out.mkdir(parents=True, exist_ok=True)
+    for cmd in ('status', 'raft-status'):
+        rc, text = k.mgmt(cluster.env, cmd, cluster.ep(1))
+        (out / f'{tag}-{cmd}.txt').write_text(text)
+    pids = {f'member{i}': p.pid for i, p in cluster.procs.items()}
+    pids.update({f'mount{i}': m.p.pid for i, m in enumerate(mounts)})
+    for name, pid in pids.items():
+        r = subprocess.run(['gdb', '-p', str(pid), '-batch', '-ex', 'thread apply all bt 12'],
+                           capture_output=True, text=True, timeout=120)
+        (out / f'{tag}-{name}.bt').write_text(r.stdout + r.stderr)
+    return {'waiting_in': dict(waiting), 'longest_wait_s': round(longest, 1)}
+
+
+def used_bytes(cluster):
+    rc, out = k.mgmt(cluster.env, 'status', cluster.ep(1))
+    return [int(x) for x in re.findall(r'^\s+bytes: used=(\d+) ', out, re.M)]   # the members' lines, not 'Usable bytes:'
+
+
+def sampler(cluster, start, stop, samples):
+    """Once a second: seconds since START and every member's used bytes."""
+    while not stop.is_set():
+        samples.append([round(time.monotonic() - start, 1)] + used_bytes(cluster))
+        stop.wait(1)
+
+
+def log_lines(path, n=12):
+    """The mount's own lines about full members, first and last few."""
+    lines = [l for l in Path(path).read_text(errors='replace').splitlines() if re.search(r'full|quota|reclaim|accepted', l, re.I)]
+    return lines[:n] + (['...'] + lines[-n:] if len(lines) > n else [])
+
+
+def member_lines(cluster, pattern, n=6):
+    """Per member: the first and last N log lines that match PATTERN (the packer's telemetry line, say)."""
+    out = {}
+    for i in cluster.ports:
+        lines = [l for l in (cluster.dir / f'n{i}.log').read_text(errors='replace').splitlines() if re.search(pattern, l)]
+        out[f'member{i}'] = lines[:n] + (['...'] + lines[-n:] if len(lines) > n else [])
+    return out
+
+
+def verify(dirs, size, writes):
+    """After the shape: read back the first and last 10 files of every directory; what a program sees after close()."""
+    checked, bad, errs = 0, 0, {}
+    for m, d in dirs:
+        names = sorted(os.listdir(d), key=lambda n: int(n[1:]))
+        for name in names[:10] + names[-10:]:
+            try:
+                with open(d / name, 'rb') as f:
+                    data = f.read()
+                checked += 1
+                bad += data != (b'd' * size if writes else b'')
+            except OSError as e:
+                errs[errno.errorcode.get(e.errno, e.errno)] = errs.get(errno.errorcode.get(e.errno, e.errno), 0) + 1
+    return {'checked': checked, 'wrong_content': bad, 'errors': errs}
+
+
+def packer_series(cluster, wall_start, seconds):
+    """Member 1's packer telemetry per second since WALL_START (epoch): [second, used_pct, files packed in that second
+    (both groups), lag_s, rate]. The line is written about every 20 ms while the packer packs."""
+    import datetime
+    packed, last, rows = {}, {}, {}
+    for l in (cluster.dir / 'n1.log').read_text(errors='replace').splitlines():
+        m = re.match(r'(\S+Z) packer: group=(\d+) .*?busy=(\d) .*?lag_s=(\d+) rate=(\d+) .*?used_pct=([\d.]+) .*?packed_total=(\d+)', l)
+        if not m:
+            continue
+        t = datetime.datetime.strptime(m[1], '%Y-%m-%dT%H:%M:%S.%fZ').replace(tzinfo=datetime.timezone.utc).timestamp() - wall_start
+        if t < 0 or t > seconds + 40:
+            continue
+        sec, g, total = int(t), m[2], int(m[7])
+        prev = last.get(g, total if not packed else 0)
+        packed[sec] = packed.get(sec, 0) + max(0, total - last.get(g, total))
+        last[g] = total
+        rows[sec] = [sec, float(m[6]), None, int(m[4]), int(m[5])]
+    return [[r[0], r[1], packed.get(r[0], 0), r[3], r[4]] for r in (rows[k] for k in sorted(rows))]
+
+
 def pct(xs, q):
     if not xs:
         return None
@@ -85,16 +167,27 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
             dirs.append((m, d))
     time.sleep(1)   # the mkdirs and the last shape's releases are not counted
     space_before = space(cluster)
-    before, start = commits(cluster), time.monotonic()
+    samples, stop = [], threading.Event()
+    sampler_thread = threading.Thread(target=sampler, args=(cluster, time.monotonic(), stop, samples), daemon=True)
+    sampler_thread.start()
+    before, start, wall_start = commits(cluster), time.monotonic(), time.time()
     pool = [Worker(d, a, writes, start, start + a.seconds) for m, d in dirs]
     for w in pool:
         w.start()
     # A call that never returns is a finding, not a reason to hang the run: wait at most GRACE past the end.
-    for w in pool:
-        w.join(max(0, start + a.seconds + a.grace - time.monotonic()))
+    snap, last_total, last_change = None, 0, time.monotonic()
+    while any(w.is_alive() for w in pool) and time.monotonic() < start + a.seconds + a.grace:
+        time.sleep(0.25)
+        total = sum(w.count for w in pool)
+        if total != last_total:
+            last_total, last_change = total, time.monotonic()
+        elif snap is None and a.snapshot and time.monotonic() - last_change > 2:
+            snap = {'at_s': round(time.monotonic() - start, 1), **snapshot(cluster, mounts, pool, Path(a.snapshot), tag)}
+            last_change = time.monotonic()
     took = time.monotonic() - start
     stuck = [{'call': w.in_call[0], 'running_s': round(time.monotonic() - w.in_call[1], 1)}
              for w in pool if w.is_alive() and w.in_call]
+    stop.set(); sampler_thread.join()
     time.sleep(1)
     grown = commits(cluster) - before - idle_per_s * (took + 1)
     files = sum(w.count for w in pool)
@@ -117,7 +210,10 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
     return {'commits_per_s': round((grown + idle_per_s * (took + 1)) / (took + 1)), 'space_before': space_before,
             'space_after': space(cluster), 'files_per_s': round(files / a.seconds), 'per_mount_per_s': per_mount,
             'per_thread_files_min_max': [per_thread[0], per_thread[-1]], 'per_second': timeline,
-            'latency': lat, 'errors': errors, 'stuck': stuck, 'loop_s': round(took, 1),
+            'latency': lat, 'errors': errors, 'stuck': stuck, 'snapshot': snap, 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples,
+            'packer_log': member_lines(cluster, r'packer: group') if snap else None,
+            'packer_failures': member_lines(cluster, r'packer: (?!group=)', 4) if snap else None,
+            'mount_log': {f'mount{i}': log_lines(m.logp) for i, m in enumerate(mounts)} if snap else None, 'loop_s': round(took, 1),
             'commits_per_file': round(grown / files, 2) if files else None}
 
 
@@ -128,6 +224,9 @@ def main():
     p.add_argument('--size', type=int, default=4096)
     p.add_argument('--fsync', action='store_true')
     p.add_argument('--quota', default='1G', help='per-member quota (k33_daemons default 1G)')
+    p.add_argument('--snapshot', help='DIR: when no file completes for 2 s, save status and gdb backtraces there')
+    p.add_argument('--verify', action='store_true', help='read back 20 files per directory after each shape')
+    p.add_argument('--env', action='append', default=[], help='KEY=VALUE for the members and mounts (repeatable)')
     p.add_argument('--one-member', action='store_true')
     p.add_argument('shapes', nargs='+')
     a = p.parse_args()
@@ -140,6 +239,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='efs-createstall-'))
     env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
+    env.update(kv.split('=', 1) for kv in a.env)   # after the EFS_FAULT_ strip: --env EFS_FAULT_PACK_FAIL_BACKOFF_MS=3000
     cluster = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
         for node in (1, 2, 3):
@@ -150,7 +250,7 @@ def main():
         time.sleep(2)
         idle0 = commits(cluster); time.sleep(2); idle = (commits(cluster) - idle0) / 2
         print(json.dumps({'work': str(work), 'ports': cluster.ports, 'size': a.size, 'fsync': a.fsync,
-                          'one_member': a.one_member, 'seconds': a.seconds, 'quota': a.quota,
+                          'one_member': a.one_member, 'seconds': a.seconds, 'quota': a.quota, 'env': a.env,
                           'member_pids': {i: pr.pid for i, pr in cluster.procs.items()},
                           'mount_pids': [m.p.pid for m in mounts]}), flush=True)
         for i, (name, nm, threads, writes) in enumerate(shapes):
