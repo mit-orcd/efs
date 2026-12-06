@@ -25,6 +25,7 @@ EFS is pre-alpha; use disposable data and read the
 - [Development guide](how-it-works/developing.md) — find the owner, its contract and its tests.
 - [Testing](how-it-works/testing.md) and [verification](how-it-works/verification.md) — checks, fault tests and measurement.
 - [Architecture](how-it-works/architecture.md) — accepted design and links to protocol details; includes targets beyond alpha 1.0.
+- [I/O amplification proposal](how-it-works/io-amplification-proposal.md) — unimplemented design options, durable-log placement and workload tradeoffs.
 - [Current work](status/README.md) and [handoff](status/in-flight.md) — selected tasks, defects and owed gates.
 - [Decisions](status/decisions.md) and [backlog](backlog/README.md) — accepted choices and future work.
 

@@ -25,7 +25,7 @@ These are open and still block alpha. They are named here because their evidence
 
 | Row | Why it is a candidate | What decides |
 | --- | --- | --- |
-| None at present | | |
+| [K255](k/K255.md): `close()` of a new file with one 4 KiB `pwrite()` blocks 27 to 29 s and returns 0 while a member sits at its quota under a fast create load; with the packer's pause lengthened to 40 s it returns -1 `ENOSPC` | Measured only with the members' stores in memory (tmpfs): 16 of 29 runs and 3 of 3 clusters at a 1 GiB quota; 0 of 15 on XFS at a far lower fill rate. What starts the packer's pause is not determined | A disk-backed run at a high fill rate; the packer's counters around a stall; what the members hold after a `close()` that returned `ENOSPC` |
 
 ## Left this page
 
