@@ -900,6 +900,10 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     int surrender = !--f->handles;
     pthread_mutex_unlock(&mu);
     int rc = surrender ? reconcile(f, 0, CLOSE_DESCRIPTION) : EFS_OK;
+#if EFS_FAULTS
+    if (surrender)
+        (void)efs_fault_delegation_hold("detach-end", f->ino); /* a test's worker pass runs before the close commit */
+#endif
     file_put(f);
     return rc;
 }

@@ -741,7 +741,39 @@ def give_back_holds(cluster, work):
         looked(ino, 'full')
         for fd in queue + [fd for fd, _ in busy]:
             os.close(fd)
-    print('PASS a last close() with the worker queue at its limit: the look after it is not dropped', flush=True)
+        print('PASS a last close() with the worker queue at its limit: the look after it is not dropped', flush=True)
+
+        # The other order (seen without any hold in 4 of 40 unwritten files on a disk): the create's worker pass
+        # runs after the last close() has looked at the rights and before the close commit. It finds the mount's
+        # rights with no descriptor and gives them back in a commit of its own; the close commit must then leave
+        # the rights alone, and the mount keeps no record.
+        busy = [hold_next_pass(f'v{i}') for i in range(4)]
+        fifo = work / 'detach'
+        os.mkfifo(fifo)
+        detach = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        fd = os.open(directory / 'second', new, 0o644)
+        ino = os.fstat(fd).st_ino
+        control.write_text(f'detach-end 0 {fifo} {ino}\n')   # this file's close only: earlier files are still being released
+        os.close(fd)
+        end = time.monotonic() + 10
+        while not Path(f'{fifo}.ready').exists():
+            assert time.monotonic() < end, 'the last close() was not held before its close commit'
+            time.sleep(0.01)
+        for _, release in busy:
+            os.write(release, b'G')
+        creator.wait_log(seen.format(ino, 2, 1, 1), timeout=5)   # the worker: our rights, no descriptor
+        creator.wait_log(seen.format(ino, 0, 0, 1), timeout=5)   # and after its give-back
+        given = re.findall(seen.format(ino, 0, 0, 1).replace(r'rev=\d+', r'rev=(\d+)'), creator.text())[-1]
+        os.write(detach, b'G')
+        creator.wait_log(rf'release ino={ino} rc=0', timeout=5)
+        creator.wait_log(rf'reclaim: freed local delegation ino={ino} ', timeout=5)
+        fd = os.open(directory / 'second', os.O_RDONLY)
+        after = re.findall(rf'delegation observe ino={ino} rev=(\d+) phase=0 owner=0 open=1 close=0', creator.text())
+        os.close(fd)
+        assert after and after[-1] == given, f'the close commit changed rights the worker had given back: revision {given} then {after}'
+        for fd, _ in busy:
+            os.close(fd)
+    print('PASS the create\'s worker gives the rights back before the close commit: that commit leaves them alone', flush=True)
 
 
 def created_commits(cluster, work):
