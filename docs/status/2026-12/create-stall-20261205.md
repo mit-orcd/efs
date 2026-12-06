@@ -11,8 +11,8 @@ many threads create such files in parallel on three loopback members whose per-m
 (median 1.4 to 4 ms and 0.03 to 0.07 ms). A caller expects `close()` to return promptly, with 0, or with `ENOSPC` if the
 file system is full. Nothing on disk is wrong: the data is intact afterwards (8,800 files read back, 0 wrong). The same
 wait ends with `ENOSPC` (or `EIO`) if a client bound that is 1.4 to 5.5 s longer than the measured stalls wins; no
-`ENOSPC` was seen (section "Cause", step 5). By the code that `ENOSPC` would come while the members hold about 64 MiB of
-file data in a 1 GiB quota (the reserve is the part of the quota not yet freed; by the code, not observed).
+`ENOSPC` was seen (section "Cause", step 5). By the code that `ENOSPC` would come while the quota is filled mostly by 64 KiB fragments of not-yet-packed 4 KiB
+files, so the file data stored is a small fraction of the quota; how much was not measured.
 
 - Every writer thread ends in its own `close()`: at the first sample taken after 2 s without any completed file, 8, 16 or
   32 of 8, 16 or 32 threads were in `close()` and none in `open()` or `pwrite()`. Files per second fall to 0 for 5 to 7 of
@@ -24,11 +24,11 @@ file data in a 1 GiB quota (the reserve is the part of the quota not yet freed; 
 - **It was not reproduced on a disk.** Fifteen runs under `$HOME` on xorinox (XFS) with the quota cut to 16 MiB to
   256 MiB: longest `close()` 0.3 to 4.2 s, no `written degraded` line, 0 errors (section E). Those runs do not show that
   tmpfs is required: with these quotas the segment reserve is its 16 MiB minimum, 6 to 100 % of the quota against 1.6 % at
-  1 GiB, and at 70 to 180 files/s the used bytes stayed below the quota, which the stall needs (cause, step 3).
+  1 GiB, and at 70 to 180 files/s the used bytes at the one sample taken (run 105) were below the quota, which the stall needs (cause, step 3).
 
 **Verdict.** Measured on tmpfs-backed members only. By the code it is not specific to tmpfs: no admission branch depends on
 the file system; it needs a fill rate that holds used bytes at the quota while the packer's segments outrun the deleter.
-Not reproduced on a disk, where the two hosts' fill rate was 20 to 40 times lower (XFS 70 to 180 files/s against 2,300 to
+Not reproduced on a disk, where the two hosts' fill rate was 13 to 64 times lower (XFS 70 to 180 files/s against 2,300 to
 4,450 on tmpfs). A disk-backed run at a high fill rate with a quota of 1 GiB or more was not made. Measured: the stall, its
 size, that every thread waits in `close()` in the client's retry on a full member, that the members and the packer log
 nothing for 25 to 30 s while used bytes stay flat at the quota, one packer failure line (`written degraded ... rc=-11`),
@@ -57,20 +57,21 @@ Each step says whether it was measured or inferred.
    (`backoff_ms = 30000`, `packer.c:2096`; header comment `packer.c:53`).
    *Segment reserve (supported by the code and by this figure, not yet measured at the moment of the refusal).* Client
    fragments are admitted up to the quota (`src/server/store.c:3455-3458`); a segment up to the quota plus a reserve of
-   1/64 of it, at least 16 MiB, at most 256 MiB (`src/server/segment_store.c:230-237`, check at `382-388`). The reserve is
+   1/64 of it, at least 16 MiB, at most 256 MiB (`src/server/segment_store.c:230-237`, check at `382-388`). The reserve is room above the quota that only the
+   packer's segment writes may use; it is
    used by segment fragments written while the used bytes sit at the quota, and comes back only when the deleter removes
    the files those segments replaced (`reclaim.c:482-483`, `store.c:2452-2458`, `deleter_main` `reclaim.c:647`); clients
    take every freed byte at once. A segment fragment is at most 64 KiB (a segment image is at most 128 KiB, each member
    stores half: `erasure.h:38`, `common.h:28`, `packer.c:1000`), so 16 MiB is about 260 segment fragments, about 8,000
    files packed while deletes lag. The used bytes I have are 1,024 MiB flat during the pause (step 4) and 1,036 to
-   1,040 MiB right at the end; quota plus reserve is 1,040 MiB, so the figure points to an exhausted reserve and does not
+   1,040 MiB right at the end; quota plus reserve is 1,040 MiB, so the figure points to an exhausted reserve; it was not measured at the moment of the refusal, and it does not
    rule one out. **The physical-floor check cannot refuse here, and is no longer an open explanation:** the same
    `EFS_ERR_QUOTA` also comes from `server_phys_admit_locked` (`segment_store.c:385`), but that check is per member
    against the whole device's free space, with a floor of max(1/20 of the device, 1 GiB) plus the 256 MiB journal minimum
    (`phys_floor`, `src/server/reclaim.c:886-938`), resampled every 500 ms. On a 31 GiB tmpfs with a few GiB used, or on
-   XFS with hundreds of GiB free, a refusal is impossible. The count of `written degraded` lines per member in every
+   XFS with hundreds of GiB free, a refusal is impossible given those free-space figures; the tmpfs free space at the time of the stalls was not recorded. The count of `written degraded` lines per member in every
    stalled run (A2) was **not made**: the raw logs of those runs were not kept, and the new counters were only run on XFS.
-   Step 4 and the first line of step 3 also stand as measured in one run only; the back-off is per group
+   Step 4 rests on two runs (72, 73) and the first line of step 3 on one (81); the back-off is per group
    (`packer.c:110`) and member 1 led two groups, so one member's line does not describe all groups.
 4. **Measured: silence and flat used bytes. Inferred: that the back-off is the reason.** During the pause there is no
    `packer: group=` line for 25 to 30 s (runs 72 and 73, `4x8:1`: lines at seconds 3 and 4 of the shape, the next at second
@@ -262,7 +263,7 @@ reserve is 16 MiB for every quota here (1/64 of the quota is below 16 MiB, `segm
   quotas in about 5 to 10 s. At 16 MiB and 32 MiB the rate ran in waves with dips to 3 to 20 files/s lasting 1 to 3 s
   (the packer reclaiming), not 25 s. At the one sample taken (run 105, after 2 s without a completed file, at 30.8 s)
   the members showed 15 MiB used each, below the quota. Section E does not show that tmpfs is required: with quotas of 16 to 256 MiB the reserve is its 16 MiB minimum
-  (6 to 100 % of the quota, against 1.6 % at 1 GiB), and at 70 to 180 files/s the used bytes stayed below the quota. The
+  (6 to 100 % of the quota, against 1.6 % at 1 GiB), and at 70 to 180 files/s the used bytes at the one sample taken (run 105) were below the quota. The
   physical-floor check cannot explain the difference (cause, step 3). A disk-backed run at a high fill rate with a quota of
   1 GiB or more was not made.
 - **Both reproductions so far are on tmpfs.** The K236 agent's amd runs (reported by the tech lead, Dec 5) had the members' stores under `/tmp`, a 60 GiB tmpfs on amd; ours used `/dev/shm` or `/run/user` on xorinox and nuc. The XFS runs of this section are the only disk evidence, and they did not stall.
