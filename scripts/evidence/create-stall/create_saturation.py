@@ -48,7 +48,7 @@ def snapshot(cluster, mounts, pool, out, tag):
         r = subprocess.run(['gdb', '-p', str(pid), '-batch', '-ex', 'thread apply all bt 12'],
                            capture_output=True, text=True, timeout=120)
         (out / f'{tag}-{name}.bt').write_text(r.stdout + r.stderr)
-    return {'waiting_in': dict(waiting), 'longest_wait_s': round(longest, 1)}
+    return {'waiting_in': dict(waiting), 'longest_wait_s': round(longest, 1), 'used_bytes': used_bytes(cluster)}
 
 
 def used_bytes(cluster):
@@ -114,6 +114,19 @@ def packer_series(cluster, wall_start, seconds):
     return [[r[0], r[1], packed.get(r[0], 0), r[3], r[4]] for r in (rows[k] for k in sorted(rows))]
 
 
+def packer_counts(cluster):
+    """Per member: how many packer failure lines ('written degraded', and every other packer line that is not routine
+    telemetry) its log holds so far, and the last two 'packer: segments' lines."""
+    out = {}
+    other = re.compile(r'packer: (?!group=|segments group|started|backfill)')
+    for i in cluster.ports:
+        lines = (cluster.dir / f'n{i}.log').read_text(errors='replace').splitlines()
+        out[f'member{i}'] = {'written_degraded': sum('written degraded' in l for l in lines),
+                             'other_failure_lines': sum(bool(other.search(l)) and 'written degraded' not in l for l in lines),
+                             'segments_last': [l[l.find('packer:'):] for l in lines if 'packer: segments group' in l][-2:]}
+    return out
+
+
 def pct(xs, q):
     if not xs:
         return None
@@ -126,6 +139,7 @@ class Worker(threading.Thread):
         super().__init__(daemon=True)
         self.d, self.a, self.writes, self.start_t, self.until = directory, args, writes, start, until
         self.count, self.lat, self.errors, self.done_at = 0, {'open': [], 'pwrite': [], 'fsync': [], 'close': []}, {}, []
+        self.samples = []
         self.in_call = None   # (call name, monotonic start) while a call runs
 
     def call(self, name, fn, *a):
@@ -136,6 +150,8 @@ class Worker(threading.Thread):
         except OSError as e:
             key = f'{name}:{errno.errorcode.get(e.errno, e.errno)}'
             self.errors[key] = self.errors.get(key, 0) + 1
+            if len(self.samples) < 5:
+                self.samples.append([key, round(time.monotonic() - t, 1), round(t - self.start_t, 1)])   # call, s waited, s into the shape
             return None
         finally:
             self.lat[name].append(time.monotonic() - t)
@@ -150,7 +166,9 @@ class Worker(threading.Thread):
             if fd is None:
                 continue
             if self.writes:
-                self.call('pwrite', os.pwrite, fd, data, 0)
+                n_written = self.call('pwrite', os.pwrite, fd, data, 0)
+                if n_written is not None and n_written != len(data):
+                    self.errors['pwrite:short'] = self.errors.get('pwrite:short', 0) + 1
             if self.a.fsync:
                 self.call('fsync', os.fsync, fd)
             self.call('close', os.close, fd)
@@ -210,7 +228,8 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
     return {'commits_per_s': round((grown + idle_per_s * (took + 1)) / (took + 1)), 'space_before': space_before,
             'space_after': space(cluster), 'files_per_s': round(files / a.seconds), 'per_mount_per_s': per_mount,
             'per_thread_files_min_max': [per_thread[0], per_thread[-1]], 'per_second': timeline,
-            'latency': lat, 'errors': errors, 'stuck': stuck, 'snapshot': snap, 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples,
+            'latency': lat, 'errors': errors, 'stuck': stuck, 'snapshot': snap, 'packer_counts': packer_counts(cluster),
+            'live_file_bytes': files * a.size if writes else 0, 'error_samples': [x for w in pool for x in w.samples][:10], 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples,
             'packer_log': member_lines(cluster, r'packer: group') if snap else None,
             'packer_failures': member_lines(cluster, r'packer: (?!group=)', 4) if snap else None,
             'mount_log': {f'mount{i}': log_lines(m.logp) for i, m in enumerate(mounts)} if snap else None, 'loop_s': round(took, 1),
