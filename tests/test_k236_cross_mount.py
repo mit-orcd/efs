@@ -664,6 +664,21 @@ def created_lost_reply(cluster, work):
         a = opened(fds, creator.path/'lost', os.O_RDWR)
         verify(a, b'B' * PART)
     print('PASS a create whose open step reply was lost leaves no rights behind', flush=True)
+    # K236 give-back: the reply of a new file's close commit is lost. The members gave the rights back in that
+    # commit; the mount asks again, hears that the close is done, and only then looks at the rights.
+    os.mkdir(creator.path/'c')   # not the root: a desktop's trash daemon looks new files up there
+    fd = os.open(creator.path/'c'/'lost-close', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    ino = os.fstat(fd).st_ino
+    creator.wait_log(rf'delegation observe ino={ino} rev=\d+ phase=2 owner=1 open=0 close=0', timeout=5)   # the create's worker is done
+    Path(f'{marker}.close').write_text('')
+    started = time.monotonic()
+    os.close(fd)
+    creator.wait_log(rf'test-close-reply-loss seq=\d+ ino={ino}\n(?s:.*)delegation observe ino={ino} rev=\d+ phase=0 owner=0 open=0 close=1', timeout=10)
+    lost = re.search(rf'test-close-reply-loss seq=\d+ ino={ino}\n', creator.text()).start()
+    took = time.monotonic() - started
+    assert not re.search(rf'delegation observe ino={ino} rev=\d+ phase=\d owner=\d open=0 close=1', creator.text()[:lost]), \
+        'the mount looked before the close was known done:\n' + '\n'.join(l for l in creator.text().splitlines() if f'ino={ino}' in l)
+    print(f'PASS a lost reply of the close commit: the mount asks again and then looks ({took:.2f} s)', flush=True)
 
 
 def settled_commits(cluster):
@@ -708,9 +723,8 @@ def give_back_holds(cluster, work):
     def looked(ino, name):
         """What the mount saw: its own rights at the close (phase 2), then, in the look after the close commit, the
         rights given back by the members (phase 0, not ours); no record of the file is left on the mount."""
-        creator.wait_log(seen.format(ino, 2, 1, 2), timeout=5)
-        creator.wait_log(seen.format(ino, 0, 0, 1), timeout=5)
-        creator.wait_log(rf'reclaim: freed local delegation ino={ino} ', timeout=5)
+        creator.wait_log(seen.format(ino, 0, 0, 1) + rf'\n(?s:.*)reclaim: freed local delegation ino={ino} ', timeout=5)
+        assert re.search(seen.format(ino, 2, 1, 2), creator.text()), f'{name}: the last close() did not see the mount\'s rights'
         assert not re.search(seen.format(ino, 2, 1, 1), creator.text()), f'{name}: the mount gave back in a commit of its own'
 
     with ExitStack() as fds:
@@ -731,6 +745,35 @@ def give_back_holds(cluster, work):
         os.write(release, b'G')
         looked(ino, 'running')
         print('PASS a last close() during a worker pass of the file: the look after it is not dropped', flush=True)
+
+        # The mount reopens the file while its last close() is held before the close commit. That close then sends
+        # no close commit. The new open() does not trust the mount's own record: it asks the members, the mount's
+        # worker gives the rights back (no descriptor holds them), and the new descriptor writes through at once.
+        fifo = work / 'reopen'
+        os.mkfifo(fifo)
+        detach = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        fd = os.open(directory / 'reopened', new, 0o644)
+        ino = os.fstat(fd).st_ino
+        control.write_text(f'detach-end 0 {fifo} {ino}\n')
+        os.close(fd)
+        end = time.monotonic() + 10
+        while not Path(f'{fifo}.ready').exists():
+            assert time.monotonic() < end, 'the last close() was not held before its close commit'
+            time.sleep(0.01)
+        started = time.monotonic()
+        fd = os.open(directory / 'reopened', os.O_RDWR)
+        assert os.pwrite(fd, b'R' * 4096, 0) == 4096
+        os.fsync(fd)
+        took = time.monotonic() - started
+        assert took < 3, f'open(), pwrite() and fsync() beside the held close() took {took:.1f} s'
+        assert re.search(rf'delegation observe ino={ino} rev=\d+ phase=0 owner=0 open=1 close=0', creator.text()), 'the new open() did not see the rights given back'
+        os.write(detach, b'G')
+        creator.wait_log(rf'release ino={ino} rc=0', timeout=5)
+        assert os.pread(fd, 4096, 0) == b'R' * 4096
+        os.close(fd)
+        creator.wait_log(rf'reclaim: freed local delegation ino={ino} ', timeout=5)
+        assert not re.search(seen.format(ino, 2, 1, 2) + r'(?s:.*)' + seen.format(ino, 2, 1, 2), creator.text()), 'the second close() still held the rights'
+        print('PASS a reopen before the close commit: the rights are given back and the new descriptor writes through', flush=True)
 
         # Four held passes are all of the mount's workers; sixteen more new files fill the queue to its limit.
         busy = [hold_next_pass(f'w{i}') for i in range(4)]
@@ -757,9 +800,8 @@ def give_back_holds(cluster, work):
         for _, release in busy:
             os.write(release, b'G')
         looked(ino, 'full')
-        creator.wait_log(seen.format(alone, 2, 1, 1), timeout=5)   # the look: still our rights after the close commit
-        creator.wait_log(seen.format(alone, 0, 0, 1), timeout=5)   # and given back by the look
-        creator.wait_log(rf'reclaim: freed local delegation ino={alone} ', timeout=5)
+        # the look: still our rights after the close commit, then given back by the look, then the record dropped
+        creator.wait_log(seen.format(alone, 2, 1, 1) + r'\n(?s:.*)' + seen.format(alone, 0, 0, 1) + rf'\n(?s:.*)reclaim: freed local delegation ino={alone} ', timeout=5)
         assert not re.search(rf'delegation observe ino={alone} ', creator.text()[:released]), 'the mount read the rights before the close commit'
         print('PASS the members leave untold rights alone at the close commit: the look after it gives them back', flush=True)
         for fd in queue + [fd for fd, _ in busy]:
@@ -818,7 +860,7 @@ def created_commits(cluster, work):
     spent = settled() - before
     print(f'created_commits: {spent} commits for {files} written files', flush=True)
     assert 10 * files <= spent < 11 * files, f'{spent / files} commits per new written file, not 10 to under 11'
-    before = settled()
+    before += spent
     for i in range(files):
         os.close(os.open(directory / f'u{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
     spent = settled() - before

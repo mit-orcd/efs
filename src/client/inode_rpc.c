@@ -3009,6 +3009,16 @@ int efs_client_lease_resume(struct efs_client_lease_request *r,int probe_only)
                 (unsigned long long)r->q.id.seq,(unsigned long long)r->ino);
         return lease_request_result(r,EFS_ERR_NET,0);
     }
+    /* The same for one CLOSE edge, when "<marker>.close" exists: the members applied the close, the mount did not
+     * hear of it and asks again. */
+    char close_marker[600];
+    if (rc==EFS_OK && (known&1) && r->flags==EFS_LEASE_EDGE_CLOSE && marker &&
+        snprintf(close_marker,sizeof(close_marker),"%s.close",marker)<(int)sizeof(close_marker) &&
+        unlink(close_marker)==0) {
+        fprintf(stderr,"test-close-reply-loss seq=%llu ino=%llu\n",
+                (unsigned long long)r->q.id.seq,(unsigned long long)r->ino);
+        return lease_request_result(r,EFS_ERR_NET,0);
+    }
 #endif
     return lease_request_result(r,rc,known);
 }

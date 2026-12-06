@@ -64,6 +64,8 @@ MUTANTS = [
     (CREATED, 'the close commit gives rights back that the other group was never told of (K236 give-back)',
      [('src/meta/delegation.c', '        state.barrier.seq || state.error || state.mirror_pending || state.reclaimed ||',
        '        state.barrier.seq || state.error || state.reclaimed ||', 1)], 'red'),
+    (CREATED, 'no look at the rights after the close commit is known done (K236 give-back, lost close reply)',
+     [('src/client/efs_fuse/open.c', '        efs_delegation_closed_edge(ino, owner->lease_generation);\n', '', 1)], 'red'),
     (CREATED, 'the look after the last close() is dropped while the worker queue is at its limit (K236 give-back)',
      [(D, '    } else {\n        f->references++;\n        f->scheduled = f->uncounted = 1;',
        '    } else if (queued < RECALL_WORKERS * 4) {\n        f->references++;\n        f->scheduled = f->uncounted = 1;', 1)], 'red'),
