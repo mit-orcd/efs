@@ -6,7 +6,7 @@ Every run uses a copy of the script in a temporary tree (its own deps/) with
 stub meson, ninja and readelf first on PATH: the stub install writes fuse3.pc
 and one library under DESTDIR, so a regression cannot reach pip, the network
 or this checkout's deps/.
-1. Refused inputs: a version below 3.17.4, a LIBFUSE_REMOTE that is not
+1. Refused inputs: a version below 3.18.0, a LIBFUSE_REMOTE that is not
    file://, a tarball without a pinned sha256, a pinned tarball with another
    sha256.
 2. Prefix: /, $HOME, the tree, deps/, a parent of the tree and a path with ..
@@ -14,11 +14,13 @@ or this checkout's deps/.
    holding a good fuse3.pc that make libfuse did not install is a no-op but is
    never replaced, with FORCE refused and both files still there.
 3. A held lock is refused with the holder's pid and left in place.
-4. Git route against a local repository: tags fuse-3.9.9, fuse-3.18.3 and
-   fuse-3.19.0-rc1 make fuse-3.18.3 the latest, refused because its commit is
-   not the checked table's; a new fuse-3.20.0 is "not in the checked table",
-   installs with its marker and names EFS_FUSE_PREFIX; a branch named like the
-   tag is refused.
+4. Git route against a local repository: tags fuse-3.9.9, fuse-3.17.9,
+   fuse-3.18.3, fuse-3.19.0 and fuse-3.19.0-rc1 make fuse-3.18.3 the default
+   (the latest of the 3.18 series, not of all), refused because its commit is
+   not the checked table's; a new fuse-3.18.4 is the default then, "not in the
+   checked table", installs with its marker and names EFS_FUSE_PREFIX;
+   LIBFUSE_VERSION=3.19.0 still installs the newer series; a branch named like
+   the tag is refused.
 5. Tarball route with FORCE over the marked prefix: replaced (new version and
    marker, nothing left in deps/ or beside the prefix); a failed version check,
    a failed meson install and a failed final rename each leave the old prefix
@@ -26,14 +28,15 @@ or this checkout's deps/.
    empty directory is used, kept empty when the rename fails, and a prefix that
    did not exist is not created by a failed rename. Each install reports
    whether the library links liburing (the io_uring transport).
-6. Makefile: deps/libfuse/lib/pkgconfig/fuse3.pc makes it the fuse prefix; an
-   explicit EFS_FUSE_PREFIX wins, an empty one means the system fuse3.
+6. Makefile: deps/libfuse is the default fuse prefix, built by the pc rule
+   (`make libfuse`) when missing; an explicit EFS_FUSE_PREFIX wins, an empty
+   one means the system fuse3; the floor is 3.18.0.
 
 Usage: python3 tests/test_build_libfuse.py"""
 from pathlib import Path
 import hashlib, io, os, shutil, subprocess, tarfile, tempfile
 root = Path(__file__).resolve().parents[1]
-PIN = 'df9e40ae927b73dc702d0bce7925c0c618af47ad0b13204fbf2be66e54d8528b'
+PIN = '        none) ;;\n'
 CHECKED_3183 = '3dbcfce64ba0dd529cec7b94305662e7901a991b'
 GIT_ENV = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
 GIT_ENV.update(GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
@@ -87,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     remote = d / 'remote'
     remote.mkdir()
     git(remote, 'init', '-q')
-    for tag in ('fuse-3.9.9', 'fuse-3.18.3', 'fuse-3.19.0-rc1'):
+    for tag in ('fuse-3.9.9', 'fuse-3.17.9', 'fuse-3.18.3', 'fuse-3.19.0', 'fuse-3.19.0-rc1'):
         (remote / 'v').write_text(tag)
         git(remote, 'add', 'v')
         git(remote, 'commit', '-q', '-m', tag)
@@ -98,19 +101,19 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as t:
         data = b'project fake\n'
-        info = tarfile.TarInfo('fuse-3.17.4/meson.build')
+        info = tarfile.TarInfo('fuse-3.18.3/meson.build')
         info.size = len(data)
         t.addfile(info, io.BytesIO(data))
-    fake = d / 'fuse-3.17.4.tar.gz'
+    fake = d / 'fuse-3.18.3.tar.gz'
     fake.write_bytes(buf.getvalue())
     fake_sha = hashlib.sha256(fake.read_bytes()).hexdigest()
-    other = d / 'other' / 'fuse-3.17.4.tar.gz'
+    other = d / 'other' / 'fuse-3.18.3.tar.gz'
     other.parent.mkdir()
     other.write_bytes(b'not the release tarball\n')
     other_sha = hashlib.sha256(other.read_bytes()).hexdigest()
     text = (root / 'scripts/deps/build_libfuse.sh').read_text()
     assert text.count(PIN) == 1
-    script.write_text(text.replace(PIN, fake_sha))
+    script.write_text(text.replace(PIN, '        3.18.3) echo %s ;;\n' % fake_sha))
 
     def run(clean=True, path=str(stub), **env):
         e = {k: v for k, v in os.environ.items() if not k.startswith(('LIBFUSE_', 'STUB_'))}
@@ -135,19 +138,20 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
         assert rc == 0 and 'installed fuse3 %s in %s' % (version, at) in out, (env, rc, out)
         assert 'library %s/lib/libfuse3.so.%s soname libfuse3.so.4 sha256' % (at, version) in out, out
         assert 'make needs EFS_FUSE_PREFIX=%s to build against it' % at in out, out
-        uring = ('not built (libfuse 3.17.4 has none; it comes with 3.18)' if version == '3.17.4' else
-                 'built (the library links liburing)' if env.get('STUB_URING') else
+        uring = ('built (the library links liburing)' if env.get('STUB_URING') else
                  'not built (no liburing in the library; install the liburing development files')
         assert 'io_uring transport: %s' % uring in out, out
         assert 'Version: %s\n' % version in (at / 'lib/pkgconfig/fuse3.pc').read_text()
         return out
 
     # 1. Inputs.
-    refused('libfuse 3.16.2 is below the minimum 3.17.4', LIBFUSE_VERSION='3.16.2')
+    refused('libfuse 3.16.2 is below the minimum 3.18.0', LIBFUSE_VERSION='3.16.2')
+    refused('libfuse 3.17.9 is below the minimum 3.18.0', LIBFUSE_VERSION='3.17.9')
     refused('LIBFUSE_REMOTE must be a file:// URL', LIBFUSE_REMOTE=str(remote))
-    unpinned = d / 'fuse-3.18.3.tar.gz'
+    unpinned = d / 'fuse-3.18.9.tar.gz'
     unpinned.write_bytes(b'x')
-    refused('no pinned sha256 for fuse-3.18.3.tar.gz', LIBFUSE_TARBALL=str(unpinned))
+    refused('no pinned sha256 for fuse-3.18.9.tar.gz', LIBFUSE_TARBALL=str(unpinned))
+    refused('libfuse 3.17.4 is below the minimum 3.18.0', LIBFUSE_TARBALL=str(d / 'fuse-3.17.4.tar.gz'))
     refused('sha256 mismatch for %s: want %s, got %s' % (other, fake_sha, other_sha), LIBFUSE_TARBALL=str(other))
     assert not prefix.exists()
 
@@ -170,10 +174,10 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     rc, out = run(LIBFUSE_PREFIX=str(shared))
     assert rc == 0 and 'already holds libfuse 3.18.3' in out and 'did not install it' in out, out
     refused('was not installed by make libfuse (no .efs-libfuse)', LIBFUSE_PREFIX=str(shared), LIBFUSE_FORCE='1')
-    refused('holds libfuse 3.18.3, not 3.17.4; make libfuse did not install it', LIBFUSE_PREFIX=str(shared),
-            LIBFUSE_VERSION='3.17.4')
+    refused('holds libfuse 3.18.3, not 3.18.4; make libfuse did not install it', LIBFUSE_PREFIX=str(shared),
+            LIBFUSE_VERSION='3.18.4')
     pc.write_text('Name: fuse3\nVersion: 3.16.2\n')
-    refused('holds libfuse 3.16.2, below the minimum 3.17.4', LIBFUSE_PREFIX=str(shared))
+    refused('holds libfuse 3.16.2, below the minimum 3.18.0', LIBFUSE_PREFIX=str(shared))
     pc.write_text('Name: fuse3\nVersion: 3.18.3\n')
     assert tree_of(shared) == before
 
@@ -188,27 +192,27 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
 
     # 4. Git route.
     out = refused('fuse-3.18.3 resolves to %s, but the checked table says %s' % (c3183, CHECKED_3183))
-    assert 'latest release in file://%s: fuse-3.18.3' % remote in out, out
-    (remote / 'v').write_text('fuse-3.20.0')
-    git(remote, 'commit', '-q', '-am', 'fuse-3.20.0')
-    git(remote, 'tag', '-a', '-m', 'fuse-3.20.0', 'fuse-3.20.0')
-    c3200 = git(remote, 'rev-parse', 'HEAD')
+    assert 'latest 3.18 release in file://%s: fuse-3.18.3' % remote in out and 'fuse-3.19' not in out, out
+    (remote / 'v').write_text('fuse-3.18.4')
+    git(remote, 'commit', '-q', '-am', 'fuse-3.18.4')
+    git(remote, 'tag', '-a', '-m', 'fuse-3.18.4', 'fuse-3.18.4')
+    c3184 = git(remote, 'rev-parse', 'HEAD')
     refused('cannot move the new install into %s' % prefix, path='%s:%s' % (mvstub, stub))
     assert not prefix.exists()
-    out = installed(prefix, '3.20.0')
-    assert 'source: fuse-3.20.0 at commit %s' % c3200 in out and 'fuse-3.20.0 is not in the checked table' in out, out
-    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.20.0 commit %s\n' % c3200
-    git(remote, 'branch', 'fuse-3.20.0', 'fuse-3.9.9')
+    out = installed(prefix, '3.18.4')
+    assert 'source: fuse-3.18.4 at commit %s' % c3184 in out and 'fuse-3.18.4 is not in the checked table' in out, out
+    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.18.4 commit %s\n' % c3184
+    git(remote, 'branch', 'fuse-3.18.4', 'fuse-3.9.9')
     c399 = git(remote, 'rev-parse', 'fuse-3.9.9^{commit}')
-    refused('the clone of fuse-3.20.0 is at %s, but the tag names %s' % (c399, c3200), LIBFUSE_PREFIX=str(d / 'p3'))
+    refused('the clone of fuse-3.18.4 is at %s, but the tag names %s' % (c399, c3184), LIBFUSE_PREFIX=str(d / 'p3'))
 
     # 5. Tarball route, FORCE over the marked prefix, and the failures that keep it.
     # make exports PKG_CONFIG_PATH with the old prefix (deps/libfuse in use): the staged check must not read it.
-    out = installed(prefix, '3.17.4', LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1',
+    out = installed(prefix, '3.18.3', LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1',
                     PKG_CONFIG_PATH=str(prefix / 'lib/pkgconfig'))
-    assert 'LIBFUSE_FORCE=1: replacing %s (held libfuse 3.20.0)' % prefix in out, out
-    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.17.4 tarball sha256 %s\n' % fake_sha
-    assert not (prefix / 'lib/libfuse3.so.3.20.0').exists()
+    assert 'LIBFUSE_FORCE=1: replacing %s (held libfuse 3.18.4)' % prefix in out, out
+    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.18.3 tarball sha256 %s\n' % fake_sha
+    assert not (prefix / 'lib/libfuse3.so.3.18.4').exists()
     kept = tree_of(prefix)
     (prefix / 'bin').mkdir()
     (prefix / 'bin/later-tool').write_text('keep')
@@ -216,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
             LIBFUSE_FORCE='1')
     shutil.rmtree(prefix / 'bin')
     assert tree_of(prefix) == kept
-    refused('installed version 3.99.0, want 3.17.4; %s is unchanged' % prefix, LIBFUSE_TARBALL=str(fake),
+    refused('installed version 3.99.0, want 3.18.3; %s is unchanged' % prefix, LIBFUSE_TARBALL=str(fake),
             LIBFUSE_FORCE='1', STUB_PC_VERSION='3.99.0')
     refused('meson install failed; %s is unchanged' % prefix, LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1',
             STUB_INSTALL_FAIL='1')
@@ -228,9 +232,9 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     refused('cannot move the new install into %s' % empty, LIBFUSE_TARBALL=str(fake), LIBFUSE_PREFIX=str(empty),
             path='%s:%s' % (mvstub, stub))
     assert empty.is_dir() and not any(empty.iterdir())
-    installed(empty, '3.17.4', LIBFUSE_TARBALL=str(fake))
-    git(remote, 'branch', '-D', 'fuse-3.20.0')
-    installed(empty, '3.20.0', LIBFUSE_FORCE='1', STUB_URING='1')
+    installed(empty, '3.18.3', LIBFUSE_TARBALL=str(fake))
+    git(remote, 'branch', '-D', 'fuse-3.18.4')
+    installed(empty, '3.19.0', LIBFUSE_VERSION='3.19.0', LIBFUSE_FORCE='1', STUB_URING='1')
 
 # 6. Makefile auto-use, in a copy with a fake deps/libfuse.
 with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:
@@ -245,7 +249,10 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:
         assert p.returncode == 0, p.stderr
         return p.stdout.strip().splitlines()[-1]
 
-    assert shown() == 'prefix=[]'
+    assert shown() == 'prefix=[%s/deps/libfuse]' % d, shown()   # the default, with no deps/ yet
+    mk = (d / 'Makefile').read_text()
+    assert 'FUSE_MIN = 3.18.0' in mk and 'pkg-config --atleast-version=$(FUSE_MIN) fuse3' in mk
+    assert 'atleast-version=3.12' not in mk
     pc = d / 'deps/libfuse/lib/pkgconfig/fuse3.pc'
     pc.parent.mkdir(parents=True)
     pc.write_text('Version: 3.18.3\n')
@@ -253,4 +260,4 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:
     assert shown('EFS_FUSE_PREFIX=/opt/fuse') == 'prefix=[/opt/fuse]'
     assert shown(EFS_FUSE_PREFIX='') == 'prefix=[]'
 print('build_libfuse: inputs, prefixes, marker, lock, git route, tarball route, FORCE replace and its failures, '
-      'Makefile auto-use PASS')
+      'Makefile default prefix PASS')
