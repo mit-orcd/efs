@@ -51,6 +51,99 @@ def snapshot(cluster, mounts, pool, out, tag):
     return {'waiting_in': dict(waiting), 'longest_wait_s': round(longest, 1), 'used_bytes': used_bytes(cluster)}
 
 
+def k_quota(text):
+    return int(text[:-1]) * {'K': 1 << 10, 'M': 1 << 20, 'G': 1 << 30}[text[-1].upper()] if text[-1].isalpha() else int(text)
+
+
+def host_info(path):
+    """Free space of the file system holding PATH and the host's available memory, in MiB."""
+    st = os.statvfs(path)
+    mem = {l.split(':')[0]: int(l.split()[1]) for l in open('/proc/meminfo')}
+    return {'fs_free_mib': st.f_bavail * st.f_frsize >> 20, 'fs_total_mib': st.f_blocks * st.f_frsize >> 20,
+            'mem_available_mib': mem['MemAvailable'] >> 10, 'mem_total_mib': mem['MemTotal'] >> 10}
+
+
+def parse_status(out):
+    """The members' used bytes (in the node list's order) and the answering member's own reclaim fields."""
+    kv = dict(re.findall(r'(phys_refused|phys_avail_bytes|reclaim_pending_bytes|reclaim_credited_bytes|data_usage_bytes|unlinked_file_bytes)=(\d+)', out))
+    return [int(x) for x in re.findall(r'^\s+bytes: used=(\d+) ', out, re.M)], {k_: int(v) for k_, v in kv.items()}
+
+
+def probe(cluster, member, wall_start, stop, rows, period=0.1):
+    """Member MEMBER's own `efs-mgmt status` and `gc-status`, back to back with PERIOD as the shortest gap: [seconds since WALL_START,
+    used bytes of the three members, phys_refused, phys_avail_bytes, reclaim_pending_bytes, reclaim_credited_bytes]."""
+    while not stop.is_set():
+        t0 = time.time()
+        rc, out = k.mgmt(cluster.env, 'status', cluster.ep(member))
+        used = parse_status(out)[0]
+        rc, out = k.mgmt(cluster.env, 'gc-status', cluster.ep(member))   # phys_refused is in the member's own gc-status
+        kv = parse_status(out)[1]
+        rows.append([round(t0 - wall_start, 3), used, kv.get('phys_refused'), kv.get('phys_avail_bytes'),
+                     kv.get('reclaim_pending_bytes'), kv.get('reclaim_credited_bytes')])
+        stop.wait(max(0.0, period - (time.time() - t0)))
+
+
+def probe_summary(rows_by_member, quota, degraded_at):
+    """Per member: sample count and gaps, phys_refused maximum, the first sample at or above the quota, and at the first
+    `written degraded` line (member's own log, seconds since the shape start) the last sample before it."""
+    out = {}
+    for mem, rows in rows_by_member.items():
+        gaps = sorted(b[0] - a[0] for a, b in zip(rows, rows[1:]))
+        own = lambda r: r[1][mem - 1] if len(r[1]) >= mem else None
+        refused = [r[2] for r in rows if r[2] is not None]
+        full = next((r[0] for r in rows if own(r) is not None and own(r) >= quota), None)
+        d = {'samples': len(rows), 'gap_median_ms': round(gaps[len(gaps) // 2] * 1000) if gaps else None,
+             'gap_max_ms': round(gaps[-1] * 1000) if gaps else None, 'phys_refused_max': max(refused) if refused else None,
+             'first_used_at_quota_s': full, 'used_max': max((own(r) for r in rows if own(r) is not None), default=None),
+             'degraded_at_s': degraded_at.get(mem, [])[:3], 'before_first_degraded': None}
+        if d['degraded_at_s']:
+            t = d['degraded_at_s'][0]
+            before = [r for r in rows if r[0] <= t]
+            if before:
+                r = before[-1]
+                d['before_first_degraded'] = {'sample_s': r[0], 'used': own(r), 'used_all': r[1], 'phys_refused': r[2],
+                                              'phys_avail': r[3], 'pending': r[4], 'credited': r[5]}
+        out[f'member{mem}'] = d
+    return out
+
+
+def degraded_times(cluster, wall_start):
+    """Per member: seconds since WALL_START of every `written degraded` line."""
+    import datetime
+    out = {}
+    for i in cluster.ports:
+        ts = []
+        for l in (cluster.dir / f'n{i}.log').read_text(errors='replace').splitlines():
+            m = re.match(r'(\S+Z) packer:.*written degraded', l)
+            if m:
+                ts.append(round(datetime.datetime.strptime(m[1], '%Y-%m-%dT%H:%M:%S.%fZ').replace(
+                    tzinfo=datetime.timezone.utc).timestamp() - wall_start, 3))
+        out[i] = ts
+    return out
+
+
+def recover(directory, seconds, size):
+    """After the shape: create one new file after another (open, pwrite, close) for up to SECONDS; [seconds since the
+    start, errno of the first failing call or 0, seconds the attempt took]. Stops after three successes in a row."""
+    t0, rows, ok, n = time.monotonic(), [], 0, 0
+    while time.monotonic() - t0 < seconds and ok < 3:
+        n += 1
+        t, e, fd = time.monotonic(), 0, None
+        try:
+            fd = os.open(directory / f'r{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            os.pwrite(fd, b'd' * size, 0)
+        except OSError as ex:
+            e = 'open:' + errno.errorcode.get(ex.errno, str(ex.errno)) if fd is None else 'pwrite:' + errno.errorcode.get(ex.errno, str(ex.errno))
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError as ex:
+                e = e or errno.errorcode.get(ex.errno, ex.errno)
+        rows.append([round(t - t0, 1), e, round(time.monotonic() - t, 2)])
+        ok = ok + 1 if e == 0 else 0
+    return rows
+
+
 def used_bytes(cluster):
     rc, out = k.mgmt(cluster.env, 'status', cluster.ep(1))
     return [int(x) for x in re.findall(r'^\s+bytes: used=(\d+) ', out, re.M)]   # the members' lines, not 'Usable bytes:'
@@ -140,18 +233,20 @@ class Worker(threading.Thread):
         super().__init__(daemon=True)
         self.d, self.a, self.writes, self.start_t, self.until = directory, args, writes, start, until
         self.count, self.lat, self.errors, self.done_at = 0, {'open': [], 'pwrite': [], 'fsync': [], 'close': []}, {}, []
-        self.samples = []
+        self.samples, self.failed, self.failed_flag = [], [], False
         self.in_call = None   # (call name, monotonic start) while a call runs
 
     def call(self, name, fn, *a):
         t = time.monotonic()
         self.in_call = (name, t)
+        self.failed_flag = False
         try:
             return fn(*a)
         except OSError as e:
+            self.failed_flag = True
             key = f'{name}:{errno.errorcode.get(e.errno, e.errno)}'
             self.errors[key] = self.errors.get(key, 0) + 1
-            if len(self.samples) < 5:
+            if len(self.samples) < 400:
                 self.samples.append([key, round(time.monotonic() - t, 1), round(t - self.start_t, 1)])   # call, s waited, s into the shape
             return None
         finally:
@@ -173,6 +268,8 @@ class Worker(threading.Thread):
             if self.a.fsync:
                 self.call('fsync', os.fsync, fd)
             self.call('close', os.close, fd)
+            if self.failed_flag:
+                self.failed.append(f'f{n - 1}')
             self.count += 1
             self.done_at.append(time.monotonic() - self.start_t)
 
@@ -189,7 +286,12 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
     samples, stop = [], threading.Event()
     sampler_thread = threading.Thread(target=sampler, args=(cluster, time.monotonic(), stop, samples), daemon=True)
     sampler_thread.start()
+    host_start = host_info(str(cluster.dir))
     before, start, wall_start = commits(cluster), time.monotonic(), time.time()
+    rows = {i: [] for i in cluster.ports} if a.probe else {}
+    probes = [threading.Thread(target=probe, args=(cluster, i, wall_start, stop, rows[i]), daemon=True) for i in rows]
+    for t_ in probes:
+        t_.start()
     pool = [Worker(d, a, writes, start, start + a.seconds) for m, d in dirs]
     for w in pool:
         w.start()
@@ -200,13 +302,20 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
         total = sum(w.count for w in pool)
         if total != last_total:
             last_total, last_change = total, time.monotonic()
-        elif snap is None and a.snapshot and time.monotonic() - last_change > 2:
-            snap = {'at_s': round(time.monotonic() - start, 1), **snapshot(cluster, mounts, pool, Path(a.snapshot), tag)}
+        elif snap is None and (a.snapshot or a.probe) and time.monotonic() - last_change > 2:
+            snap = {'at_s': round(time.monotonic() - start, 1), 'host': host_info(str(cluster.dir))}
+            if a.snapshot:
+                snap.update(snapshot(cluster, mounts, pool, Path(a.snapshot), tag))
+            else:
+                snap['used_bytes'] = used_bytes(cluster)
             last_change = time.monotonic()
     took = time.monotonic() - start
     stuck = [{'call': w.in_call[0], 'running_s': round(time.monotonic() - w.in_call[1], 1)}
              for w in pool if w.is_alive() and w.in_call]
+    recovery = recover(dirs[0][1], a.recover, a.size) if a.recover and writes else None
     stop.set(); sampler_thread.join()
+    for t_ in probes:
+        t_.join()
     time.sleep(1)
     grown = commits(cluster) - before - idle_per_s * (took + 1)
     files = sum(w.count for w in pool)
@@ -226,11 +335,30 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
     for w in pool:
         for key, n in w.errors.items():
             errors[key] = errors.get(key, 0) + n
-    return {'commits_per_s': round((grown + idle_per_s * (took + 1)) / (took + 1)), 'space_before': space_before,
+    failed = [(d, name) for (m, d), w in zip(dirs, pool) for name in w.failed]
+    failed_check = None
+    if failed:
+        size_counts, wrong, missing = {}, 0, 0
+        for d, name in failed:
+            try:
+                with open(d / name, 'rb') as f:
+                    data = f.read()
+                size_counts[len(data)] = size_counts.get(len(data), 0) + 1
+                wrong += data != b'd' * a.size
+            except FileNotFoundError:
+                missing += 1
+            except OSError as e:
+                size_counts[errno.errorcode.get(e.errno, e.errno)] = size_counts.get(errno.errorcode.get(e.errno, e.errno), 0) + 1
+        failed_check = {'close_failed_files': len(failed), 'missing': missing, 'sizes': size_counts, 'wrong_content': wrong}
+    degraded = degraded_times(cluster, wall_start) if a.probe else {}
+    return {'host_start': host_start, 'failed_check': failed_check, 'recovery': recovery,
+            'probe': probe_summary(rows, k_quota(a.quota), degraded) if a.probe else None,
+            'probe_rows': {f'member{i}': r for i, r in rows.items()} if a.probe_rows else None,
+            'commits_per_s': round((grown + idle_per_s * (took + 1)) / (took + 1)), 'space_before': space_before,
             'space_after': space(cluster), 'files_per_s': round(files / a.seconds), 'per_mount_per_s': per_mount,
             'per_thread_files_min_max': [per_thread[0], per_thread[-1]], 'per_second': timeline,
             'latency': lat, 'errors': errors, 'stuck': stuck, 'snapshot': snap, 'packer_counts': packer_counts(cluster),
-            'live_file_bytes': files * a.size if writes else 0, 'error_samples': [x for w in pool for x in w.samples][:10], 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples,
+            'live_file_bytes': files * a.size if writes else 0, 'error_samples': sorted([x for w in pool for x in w.samples], key=lambda x: x[2])[:400], 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples,
             'packer_log': member_lines(cluster, r'packer: group') if snap else None,
             'packer_failures': member_lines(cluster, r'packer: (?!group=)', 4) if snap else None,
             'mount_log': {f'mount{i}': log_lines(m.logp) for i, m in enumerate(mounts)} if snap else None, 'loop_s': round(took, 1),
@@ -247,6 +375,9 @@ def main():
     p.add_argument('--snapshot', help='DIR: when no file completes for 2 s, save status and gdb backtraces there')
     p.add_argument('--verify', action='store_true', help='read back 20 files per directory after each shape')
     p.add_argument('--env', action='append', default=[], help='KEY=VALUE for the members and mounts (repeatable)')
+    p.add_argument('--probe', action='store_true', help='sample each member\'s own status every 100 ms (phys_refused, used bytes)')
+    p.add_argument('--probe-rows', action='store_true', help='also print every probe sample')
+    p.add_argument('--recover', type=float, default=0, help='after the shape, create new files for up to S s until three close() succeed')
     p.add_argument('--one-member', action='store_true')
     p.add_argument('shapes', nargs='+')
     a = p.parse_args()
