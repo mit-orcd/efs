@@ -207,6 +207,10 @@ struct recall_progress {
 };
 static __thread struct recall_progress *draining;
 
+/* The explicit stop path passes 1. Only final description RELEASE may
+ * retain an unresolved FLUSH and leave a later real recall to drain it. */
+enum { CLOSE_DESCRIPTION = 2 };
+
 struct open_drain_wait {
     struct open_drain_wait *next;
     uint64_t grant;
@@ -348,6 +352,16 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_map_opened(f->ino);
     pthread_mutex_lock(&mu);
+    /* K236 spike: the last close() of a settled exclusive file sends no SURRENDER: the members give the rights back
+     * in the commit of the lease's close edge (efs_delegation_closed). Admission stays closed (quiesce above), the
+     * file stays listed, and efs_delegation_closed_edge looks again once that edge is done: it tells the other
+     * group, or surrenders here if the members left the row alone. */
+    if (closing == CLOSE_DESCRIPTION && !f->handles && v->phase == EFS_DELEG_EXCLUSIVE &&
+        !v->error && !v->reclaimed && !v->barrier) {
+        pthread_mutex_unlock(&mu);
+        *waiting = 0;
+        return EFS_OK;
+    }
     closing |= !f->handles;
     /* Pin the file across a lost ACK reply. A future recall still has a
      * local gate to drain even if the originating open has returned error. */
@@ -386,10 +400,6 @@ static int uncached_view(const struct efs_delegation_view *v)
 {
     return v->phase == EFS_DELEG_SHARED || (v->phase == EFS_DELEG_PAUSED && !v->grant);
 }
-
-/* The explicit stop path passes 1. Only final description RELEASE may
- * retain an unresolved FLUSH and leave a later real recall to drain it. */
-enum { CLOSE_DESCRIPTION = 2 };
 
 /* An open takes no cache rights of its own: a file written or read once gains
  * nothing from them and each grant costs seven commits. The third data
@@ -790,6 +800,24 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
         (void)reconcile(f, 0, 1);
     file_put(f);
     return rc;
+}
+
+/* K236 spike: the file's lease close edge is done. If this mount still lists the file as its own with no descriptor,
+ * a worker reads the rights: that tells the other group about the give-back, or gives back here. */
+void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
+{
+    struct efs_file_delegation *f;
+    pthread_mutex_lock(&mu);
+    for (f = files[ino % DELEG_BUCKETS]; f; f = f->next)
+        if (f->ino == ino && f->gen == gen)
+            break;
+    if (f && !f->handles && f->exclusive && f->retain)
+        f->references++;
+    else
+        f = NULL;
+    pthread_mutex_unlock(&mu);
+    if (f && !schedule_callback(f))
+        file_put(f);
 }
 
 /* D83: a create's open step may have given this mount the rights while no descriptor will hold them (the reply was

@@ -613,6 +613,7 @@ static int efs_open_release_pending_run(efs_ino_t ino)
         if ((rc != EFS_OK && !request->revoked) || !request->complete)
             return rc == EFS_OK ? EFS_ERR_BUSY : rc;
         (void)efs_client_lease_reset(request);
+        efs_delegation_closed_edge(ino, owner->lease_generation);
     }
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *done = open_ref_find(ino);

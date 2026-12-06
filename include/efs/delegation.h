@@ -56,6 +56,8 @@ int efs_delegation_offer(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_
                          struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
 int efs_delegation_created(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
                            struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
+int efs_delegation_closed(struct efs_kv *, efs_ino_t, uint64_t, const struct efs_opid *,
+                          struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
 int efs_delegation_reclaim(struct efs_kv *, efs_ino_t, uint64_t,
                            struct efs_delegation_event_items *, struct efs_kv_item *, uint32_t *);
 struct efs_meta_mtime_image;

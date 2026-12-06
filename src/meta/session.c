@@ -1493,11 +1493,12 @@ static int lease_guarded_edge(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
         rc = efs_lease_sole(kv, ino, gen, lkey, &remaining);
         if (rc != EFS_OK)
             return rc;
-        if (remaining.session_epoch) {
+        if (remaining.session_epoch)
             rc = efs_delegation_offer(kv, ino, gen, &remaining, &offer, items, &count);
-            if (rc != EFS_OK)
-                return rc;
-        }
+        else
+            rc = efs_delegation_closed(kv, ino, gen, &q->id, &offer, items, &count);
+        if (rc != EFS_OK)
+            return rc;
     }
     /* D83: the creating mount's first open starts with the file's cache rights when no other mount has a lease on the
      * file (pending ones count), nothing was published for it that is still undecided, and the file never had a rights

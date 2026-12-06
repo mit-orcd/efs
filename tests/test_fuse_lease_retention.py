@@ -44,6 +44,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t ex,efs_ino_t ino,uint64_t ge
  (void)ex;(void)gen;(void)start;(void)recs;(void)count;assert(ino==42);*out=99;return EFS_OK;
 }
 void efs_client_put_fileid_note(efs_ino_t ino,uint64_t gen) { assert(ino && gen); }
+void efs_delegation_closed_edge(efs_ino_t ino,uint64_t gen) { assert(ino && gen); }
 void efs_delegation_abandon(efs_ino_t ino,uint64_t gen) { assert(ino && gen); } /* D83: only after a create's open step went out */
 int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,uint64_t gen,unsigned flags,uint64_t token) {
  assert(!r->active&&ino==42&&gen==99);
