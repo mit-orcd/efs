@@ -70,12 +70,14 @@ def parse_status(out):
 
 
 def probe(cluster, member, wall_start, stop, rows, period=0.1):
-    """Member MEMBER's own `efs-mgmt status`, back to back with PERIOD as the shortest gap: [seconds since WALL_START,
+    """Member MEMBER's own `efs-mgmt status` and `gc-status`, back to back with PERIOD as the shortest gap: [seconds since WALL_START,
     used bytes of the three members, phys_refused, phys_avail_bytes, reclaim_pending_bytes, reclaim_credited_bytes]."""
     while not stop.is_set():
         t0 = time.time()
         rc, out = k.mgmt(cluster.env, 'status', cluster.ep(member))
-        used, kv = parse_status(out)
+        used = parse_status(out)[0]
+        rc, out = k.mgmt(cluster.env, 'gc-status', cluster.ep(member))   # phys_refused is in the member's own gc-status
+        kv = parse_status(out)[1]
         rows.append([round(t0 - wall_start, 3), used, kv.get('phys_refused'), kv.get('phys_avail_bytes'),
                      kv.get('reclaim_pending_bytes'), kv.get('reclaim_credited_bytes')])
         stop.wait(max(0.0, period - (time.time() - t0)))
