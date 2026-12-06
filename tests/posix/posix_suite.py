@@ -5338,8 +5338,13 @@ def main(argv=None):
             os.fsync(f.fileno())
         os.replace(tmp, results_file)
 
+    mtime_spawn = None
+
     def record(name, status, detail):
         nonlocal npass, nfail, nskip, nnotrun
+        if mtime_spawn and name == "mtime_monotonic_many_writes":
+            print("mtime-case-receipt pid=%d spawn_ns=%d result_ns=%d status=%s" %
+                  (*mtime_spawn, time.monotonic_ns(), status), flush=True)
         with tsv_mu:
             by_name[name] = (status, detail)
             RESULTS.append((name, status, detail))
@@ -5406,14 +5411,25 @@ def main(argv=None):
     signal.signal(signal.SIGINT, _cut)
 
     def spawn_test(name, tdir):
+        nonlocal mtime_spawn
         case_timeout = max(test_timeout, getattr(dict(TESTS)[name], "_posix_timeout", test_timeout))
         child_env = dict(os.environ, EFS_POSIX_CASE_TIMEOUT_S=str(case_timeout))
         fd, result = tempfile.mkstemp(prefix="posix-result-")
         os.close(fd)
-        proc = subprocess.Popen(
-            [sys.executable, script, "--worker", name, tdir, result],
-            start_new_session=True, env=child_env)
+        cmd = [sys.executable, script, "--worker", name, tdir, result]
+        trace = os.environ.get("EFS_POSIX_MTIME_STRACE")
+        if trace and name == "mtime_monotonic_many_writes":
+            # -D preserves the worker's parent/PID and existing timeout.
+            # -ff leaves independent receipts for any traced task.
+            cmd = ["/usr/bin/strace", "-D", "-ff", "-ttt", "-T", "-y", "-s", "96",
+                   "-e", "trace=openat,write,pwrite64,close,newfstatat,statx,fstat,fsync,fdatasync,exit_group",
+                   "-o", trace, "--", *cmd]
+        timed = name == "mtime_monotonic_many_writes" and os.getenv("EFS_POSIX_MTIME_RECEIPT")
+        started = time.monotonic_ns() if timed else 0
+        proc = subprocess.Popen(cmd, start_new_session=True, env=child_env)
         live.append(proc)
+        if timed:
+            mtime_spawn = (proc.pid, started)
         if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing", "names_crazy_roundtrip"):
             _deep_phase("spawned", proc.pid, test_name=name)
         pidfile = os.environ.get("EFS_POSIX_SPAWN_PID")
