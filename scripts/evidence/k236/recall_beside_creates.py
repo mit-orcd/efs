@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""K236 give-back, lead's point 1: does another mount's recall wait behind the looks after close()?
+"""K236: another mount's stat() and open() of a mount's files beside that mount's create load.
 recall_beside_creates.py ROOT [PROBES=20] [QUOTA_GIB=4] [FAULT_CLIENT=1]
-Fresh members (TCP). Mounts m0..m3 on members 1, 2, 3, 1 are fault builds (they print the peak length of their worker
-list at unmount); mount b is on member 2. A probe: m0 creates a file, writes 3 x 4 KiB and keeps it open, not stored;
-b's stat() of it must return 12288 (m0 is asked to store and give its rights back); the same with b's open() + close().
-A third probe, closed: m0 creates a file and closes it unwritten, b's stat() of it must return 0.
-PROBES probes with no load, then PROBES while every m mount creates and closes unwritten files from 8 threads
-(a kind of call stops after its first error or 60 s). FAULT_CLIENT=0 uses efs-fuse (a tree without the peak line).
-TRACE_M0=1 in the environment: m0 traces, and for each probe over 1 s the mount's trace lines of that file are printed
-(first six, last four; `delegation event ino=N known= listed=` is another mount's request arriving at m0).
-Prints ms per call (median, highest), the load's files per second and files per mount, the leaders, and per
-creating mount what its worker list held at most, how many entries workers took, how many unmount found left, and the
-seconds unmount took (the mounts are unmounted right after the load stops)."""
+Fresh members (TCP). Mounts m0..m3 on members 1, 2, 3, 1; mount b is on member 2. A probe: m0 creates a file, writes
+3 x 4 KiB and keeps it open, not stored; b's stat() of it must return 12288 (m0 is asked to store and give its rights
+back); the same with b's open() + close(). A third probe, closed: m0 creates a file and closes it unwritten, b's stat()
+of it must return 0. PROBES probes with no load, then PROBES while every m mount creates and closes unwritten files
+from 8 threads (a kind of call stops after its first error or 60 s). FAULT_CLIENT=0 uses efs-fuse.
+TRACE_M0=1 in the environment: m0 traces, and for each probe over 1 s the mount's trace lines of that file are printed.
+Prints ms per call (median, highest) and errno, the load's files per second and files per mount, the leaders, and the
+seconds each creating mount's unmount took right after the load stops.
+With the give-back in the close commit (95fd8575e and before) the loaded rows waited 30 s and returned EIO."""
 import os, re, shutil, statistics, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(sys.argv[1]); N = int(sys.argv[2]) if len(sys.argv) > 2 else 20; Q = sys.argv[3] if len(sys.argv) > 3 else '4'
@@ -97,8 +95,8 @@ try:
     peaks = []
     for mt in mounts:
         start = time.monotonic(); mt.close()
-        peaks += [re.findall(r'delegation worker list (peak=.*)', mt.text())[:1], round(time.monotonic() - start, 1)]
-    print('worker list and unmount seconds per creating mount', peaks, flush=True)
+        peaks.append(round(time.monotonic() - start, 1))
+    print('unmount seconds per creating mount', peaks, flush=True)
 finally:
     c.stop_all()
     shutil.rmtree(work, ignore_errors=True)

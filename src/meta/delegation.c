@@ -392,36 +392,6 @@ int efs_delegation_created(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const
     return EFS_OK;
 }
 
-static void shared(struct efs_delegation *s);
-
-/* K236: the closing mount's last lease edge of the file gives its cache rights back in the same batch, in
- * place of a SURRENDER command of its own. Only a settled EXCLUSIVE row of that mount (no barrier, error, pending
- * mirror or undecided publication): anything else is left for the mount's SURRENDER, which it sends when its view
- * after the close still shows it as owner. The other group is told as after a SURRENDER (mirror pending). */
-int efs_delegation_closed(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_opid *holder,
-                          struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
-{
-    struct efs_delegation state;
-    uint32_t len;
-    int rc = efs_delegation_get(kv, ino, gen, &state);
-    if (rc != EFS_OK || state.phase != EFS_DELEG_EXCLUSIVE || !same_mount(&state.owner, holder) ||
-        state.barrier.seq || state.error || state.mirror_pending || state.reclaimed ||
-        efs_meta_pub_pinned(kv, ino, gen) != 0)
-        return rc;
-    rc = row_key(ino, gen, storage->file, &len);
-    if (rc == EFS_OK)
-        rc = efs_txn_key_exclusive(kv, storage->file, len);
-    if (rc != EFS_OK)
-        return rc == EFS_ERR_BUSY ? EFS_OK : rc;
-    shared(&state);
-    state.revision++;
-    state.mirror_pending = 1;
-    __atomic_add_fetch(&changes, 1, __ATOMIC_RELEASE);
-    pack(&state, storage->value);
-    items[(*n)++] = (struct efs_kv_item){EFS_KV_PUT, storage->file, len, storage->value, ROW_LEN};
-    return EFS_OK;
-}
-
 int efs_delegation_reclaim(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                            struct efs_delegation_event_items *storage, struct efs_kv_item *items, uint32_t *n)
 {

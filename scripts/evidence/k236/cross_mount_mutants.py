@@ -17,7 +17,7 @@ BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 't
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 # The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
 SHARED = '--recovery --unknown-outcome --idle-requests'
-CREATED = '--created-lost-reply --created-first-flush --created-commits --give-back-holds'
+CREATED = '--created-lost-reply --created-first-flush --created-commits'
 SERIES = '--cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision'
 MUTANTS = [
     ('', 'a write without cache rights is not committed inside the call',
@@ -56,23 +56,6 @@ MUTANTS = [
     (CREATED, 'a second rights query for a file does not wait for the one that is telling the other group (D83)',
      [('src/server/raft_host.c', '        if (!busy) {\n            if (spare)\n                *(mine = spare) = file;',
        '        if (1) {\n            if (spare)\n                *(mine = spare) = file;', 1)], 'red'),
-    (CREATED, 'a last close() during a worker pass of the file leaves no look after the close commit (K236 give-back)',
-     [(D, '    if (f->scheduled) {\n        f->look_again = 1;', '    if (f->scheduled) {\n        ;', 1)], 'red'),
-    (CREATED, 'the close commit gives back rights that are no longer the closing mount\'s (K236 give-back)',
-     [('src/meta/delegation.c', '    if (rc != EFS_OK || state.phase != EFS_DELEG_EXCLUSIVE || !same_mount(&state.owner, holder) ||\n        state.barrier.seq',
-       '    if (rc != EFS_OK ||\n        state.barrier.seq', 1)], 'red'),
-    (CREATED, 'the close commit gives rights back that the other group was never told of (K236 give-back)',
-     [('src/meta/delegation.c', '        state.barrier.seq || state.error || state.mirror_pending || state.reclaimed ||',
-       '        state.barrier.seq || state.error || state.reclaimed ||', 1)], 'red'),
-    (CREATED, 'no look at the rights after the close commit is known done (K236 give-back, lost close reply)',
-     [('src/client/efs_fuse/open.c', '        efs_delegation_closed_edge(ino, owner->lease_generation);\n', '', 1)], 'red'),
-    (CREATED, 'the look after the last close() is dropped while the worker queue is at its limit (K236 give-back)',
-     [(D, '    } else {\n        f->references++;\n        f->scheduled = f->uncounted = 1;',
-       '    } else if (queued < RECALL_WORKERS * 4) {\n        f->references++;\n        f->scheduled = f->uncounted = 1;', 1)], 'red'),
-    ('--recall-before-looks', 'another mount\'s request waits behind the looks a mount has listed after close() (K236 give-back)',
-     [(D, '        f->scheduled = f->uncounted = 1;\n        list_work(f, 1);', '        f->scheduled = f->uncounted = 1;\n        list_work(f, 0);', 1)], 'red'),
-    ('--recall-before-looks', 'a request for a closed file does not move its listed look ahead (K236 give-back)',
-     [(D, '    } else if (!stopping && f->work_at) {', '    } else if (0) {', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
 # (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's

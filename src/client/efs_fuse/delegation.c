@@ -13,7 +13,7 @@
  * an outstanding grant. No table lock or lease-edge stripe spans an RPC.
  * transition serializes callback/grant replies for this FileID only. */
 struct efs_file_delegation {
-    struct efs_file_delegation *next, *work_next, **work_at; /* work_at: the link to this file while its look is listed */
+    struct efs_file_delegation *next, *work_next;
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
@@ -22,7 +22,7 @@ struct efs_file_delegation {
     uint64_t flush_cookie; /* sole description, invalidated under mu */
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
-    int exclusive, blocked, retain, scheduled, look_again, uncounted, closed_unknown;
+    int exclusive, blocked, retain, scheduled, closed_unknown;
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
@@ -56,42 +56,8 @@ static uint64_t sequence;
 #define RECALL_WORKERS 4
 static pthread_t drain_threads[RECALL_WORKERS];
 static unsigned drain_workers, queued;
-#if EFS_FAULTS
-static int listed, listed_peak, listed_taken; /* mu: length of the worker lists, looks and recalls, for a test's row */
-#define LISTED(n) do { listed += (n); if (listed > listed_peak) listed_peak = listed; } while (0)
-#else
-#define LISTED(n) ((void)0)
-#endif
 static pthread_cond_t drain_ready = PTHREAD_COND_INITIALIZER;
 static struct efs_file_delegation *drain_head, **drain_tail = &drain_head;
-/* K236: the looks after a last close() wait in a list of their own. A mount that closes new files faster than its
- * workers look has no bound on that list, so a worker takes a look only when nothing waits in the first list:
- * another mount's request for a file of this mount must not wait behind the looks. */
-static struct efs_file_delegation *look_head, **look_tail = &look_head;
-
-/* mu held */
-static void list_work(struct efs_file_delegation *f, int look)
-{
-    struct efs_file_delegation ***tail = look ? &look_tail : &drain_tail;
-    f->work_next = NULL;
-    f->work_at = look ? *tail : NULL;
-    **tail = f;
-    *tail = &f->work_next;
-    LISTED(1);
-}
-
-/* mu held */
-static void unlist_look(struct efs_file_delegation *f)
-{
-    *f->work_at = f->work_next;
-    if (f->work_next)
-        f->work_next->work_at = f->work_at;
-    else
-        look_tail = f->work_at;
-    f->work_at = NULL;
-    LISTED(-1);
-}
-
 /* Allocate before the first send so an uncertain BEGIN can always be
  * disarmed, including a metadata-only mount with no open descriptions. */
 struct barrier_cleanup {
@@ -385,16 +351,6 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_map_opened(f->ino);
     pthread_mutex_lock(&mu);
-    /* K236: the last close() of a settled exclusive file sends no SURRENDER: the members give the rights back
-     * in the commit of the lease's close edge (efs_delegation_closed). Admission stays closed (quiesce above), the
-     * file stays listed, and efs_delegation_closed_edge looks again once that edge is done: it tells the other
-     * group, or surrenders here if the members left the row alone. */
-    if (closing == CLOSE_DESCRIPTION && !f->handles && v->phase == EFS_DELEG_EXCLUSIVE &&
-        !v->error && !v->reclaimed && !v->barrier) {
-        pthread_mutex_unlock(&mu);
-        *waiting = 0;
-        return EFS_OK;
-    }
     closing |= !f->handles;
     /* Pin the file across a lost ACK reply. A future recall still has a
      * local gate to drain even if the originating open has returned error. */
@@ -446,9 +402,8 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     *waiting = 0;
 #if EFS_FAULTS
     /* Keeps the other group unaware of a create's grant until a test lets the worker go. */
-    if (__atomic_load_n(&f->mirror_due, __ATOMIC_RELAXED) &&
-        efs_fault_delegation_hold("created-view", f->ino) == EFS_ERR_IO)
-        return EFS_ERR_IO; /* released with L: this query fails and tells nobody */
+    if (__atomic_load_n(&f->mirror_due, __ATOMIC_RELAXED))
+        (void)efs_fault_delegation_hold("created-view", f->ino);
 #endif
     int rc = recall_view(f, id, &v, w);
     if (rc != EFS_OK) {
@@ -599,42 +554,24 @@ static void *drain_callbacks(void *unused)
     (void)unused;
     for (;;) {
         pthread_mutex_lock(&mu);
-        while (!stopping && !drain_head && !look_head)
+        while (!stopping && !drain_head)
             pthread_cond_wait(&drain_ready, &mu);
-        struct efs_file_delegation *f = drain_head ? drain_head : look_head;
+        struct efs_file_delegation *f = drain_head;
         if (!f) {
             pthread_mutex_unlock(&mu);
             return NULL;
         }
-        if (f->work_at) {
-            unlist_look(f);
-        } else {
-            drain_head = f->work_next;
-            if (!drain_head)
-                drain_tail = &drain_head;
-            LISTED(-1);
-        }
-        queued -= !f->uncounted; /* a look after the last close() takes no place from another mount's recall */
-#if EFS_FAULTS
-        listed_taken++;
-#endif
-        f->uncounted = 0;
+        drain_head = f->work_next;
+        if (!drain_head)
+            drain_tail = &drain_head;
+        queued--;
         int closing = !f->handles;
         int stop = stopping;
         pthread_mutex_unlock(&mu);
         int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
-#if EFS_FAULTS
-        (void)efs_fault_delegation_hold("pass-end", f->ino); /* a test's last close() meets a pass still running */
-#endif
         pthread_mutex_lock(&mu);
         f->callback_pass++;
-        int again = f->look_again && !stopping; /* the last close() came while this pass ran: its look is owed */
-        f->look_again = 0;
-        if (again) {
-            f->uncounted = 1;
-            list_work(f, 1);
-        } else
-            f->scheduled = 0;
+        f->scheduled = 0;
         if (answered)
             pthread_cond_broadcast(&work); /* the watcher asks for the next event now: its 50 ms pause is the retry
                                             * of an event that could not be answered, and another mount's stat() of
@@ -642,8 +579,7 @@ static void *drain_callbacks(void *unused)
         if (open_started)
             pthread_cond_signal(&open_ready);
         pthread_mutex_unlock(&mu);
-        if (!again)
-            file_put(f);
+        file_put(f);
     }
 }
 
@@ -654,14 +590,11 @@ static int schedule_callback(struct efs_file_delegation *f)
     int accept = !stopping && !f->scheduled && queued < RECALL_WORKERS * 4;
     if (accept) {
         f->scheduled = 1;
-        list_work(f, 0);
+        f->work_next = NULL;
+        *drain_tail = f;
+        drain_tail = &f->work_next;
         queued++;
         pthread_cond_signal(&drain_ready);
-    } else if (!stopping && f->work_at) {
-        /* Asked for while its look waits: the look answers, so it goes ahead of the other looks. It was listed
-         * outside the limit and stays outside it. The caller keeps its reference. */
-        unlist_look(f);
-        list_work(f, 0);
     }
     pthread_mutex_unlock(&mu);
     return accept;
@@ -740,8 +673,6 @@ static void *callbacks(void *group)
                 found = 1;
             else if (f)
                 file_put(f);
-            if (efs_dcache_trace_on())
-                fprintf(stderr, "delegation event ino=%llu known=%d listed=%d\n", (unsigned long long)cursor, !!f, found);
         } else if (rc != EFS_OK)
             cursor = gen = 0;
         if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
@@ -860,33 +791,6 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
     return rc;
 }
 
-/* K236: the file's lease close edge is done. If this mount still lists the file as its own with no descriptor,
- * a worker reads the rights: that tells the other group about the give-back, or gives back here. */
-void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
-{
-    struct efs_file_delegation *f;
-    pthread_mutex_lock(&mu);
-    for (f = files[ino % DELEG_BUCKETS]; f; f = f->next)
-        if (f->ino == ino && f->gen == gen)
-            break;
-    if (!f || f->handles || !f->exclusive || !f->retain || stopping) {
-        pthread_mutex_unlock(&mu);
-        return;
-    }
-    /* This look may not be dropped: nothing else gives the rights back when the members left the row alone (the
-     * other group was still being told). So it is queued outside the recall limit (uncounted), and a pass already
-     * running looks once more. */
-    if (f->scheduled) {
-        f->look_again = 1;
-    } else {
-        f->references++;
-        f->scheduled = f->uncounted = 1;
-        list_work(f, 1);
-        pthread_cond_signal(&drain_ready);
-    }
-    pthread_mutex_unlock(&mu);
-}
-
 /* D83: a create's open step may have given this mount the rights while no descriptor will hold them (the reply was
  * lost, or the open failed after it). A worker reads the rights and gives them back. If it cannot reach the members,
  * the file stays listed here, so the watcher still answers another mount's request and unmount gives the rights back. */
@@ -943,10 +847,6 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     int surrender = !--f->handles;
     pthread_mutex_unlock(&mu);
     int rc = surrender ? reconcile(f, 0, CLOSE_DESCRIPTION) : EFS_OK;
-#if EFS_FAULTS
-    if (surrender)
-        (void)efs_fault_delegation_hold("detach-end", f->ino); /* a test's worker pass runs before the close commit */
-#endif
     file_put(f);
     return rc;
 }
@@ -1134,12 +1034,6 @@ static void stop_callbacks(void)
 void efs_delegation_stop_callbacks(void)
 {
     static pthread_once_t stop_once = PTHREAD_ONCE_INIT;
-#if EFS_FAULTS /* before the stop: what unmount found still listed */
-    pthread_mutex_lock(&mu);
-    int peak = listed_peak, taken = listed_taken, left = listed;
-    pthread_mutex_unlock(&mu);
-    fprintf(stderr, "delegation worker list peak=%d taken=%d left=%d\n", peak, taken, left);
-#endif
     pthread_once(&stop_once, stop_callbacks);
 }
 
