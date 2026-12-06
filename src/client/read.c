@@ -2360,8 +2360,10 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
             return 0;
     struct efs_inode inode;
     int leased;
-    if (read_open_view(ino, offset, size, &inode, &leased) != EFS_OK ||
-        leased || offset + size > inode.size)
+    int rc = read_open_view(ino, offset, size, &inode, &leased);
+    if (rc != EFS_OK)
+        return rc;
+    if (leased || offset + size > inode.size)
         return 0;
     int window_rc = efs_dcache_put_win_wait(ino, cs, offset, size);
     if (window_rc < 0)

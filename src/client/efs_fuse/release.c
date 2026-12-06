@@ -230,6 +230,8 @@ off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
     efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
     for (unsigned attempt = 0; attempt < SEEK_VIEW_TRIES; ++attempt) {
         struct efs_inode before, after;
+        if (efs_client_rpc_past_deadline())
+            return -EIO;
         if (efs_client_data_view(inum, &before) != EFS_OK)
             return -EIO;
         off_t result = inode_seek_data_hole(&before, off, whence);
@@ -237,7 +239,8 @@ off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
             return result;
         /* K121 revision covers owner lane publications as well as size.
          * Validate the windows against the same FileID and revision. */
-        if (efs_client_data_view(inum, &after) != EFS_OK)
+        if (efs_client_rpc_past_deadline() ||
+            efs_client_data_view(inum, &after) != EFS_OK)
             return -EIO;
         if (before.generation == after.generation &&
             before.revision && before.revision == after.revision &&
