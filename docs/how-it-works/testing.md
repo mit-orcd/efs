@@ -14,23 +14,19 @@ natural EBUSY attribution remain separate unqualified gates.
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).
 
 Use a C compiler, GNU make, pkg-config, libibverbs development headers/library,
-and **libfuse3 development headers/library at version 3.17.4 or newer**.
-Before building, check `pkg-config --modversion fuse3` and
-`pkg-config --atleast-version=3.17.4 fuse3`. FUSE runtime support also needs
-an accessible `/dev/fuse` and `fusermount3`.
+and **libfuse3 3.18.0 or newer** (D84). The default is the private 3.18.x in
+`deps/libfuse`, which a plain `make` builds first when it is missing (git and
+internet access to github.com; see the
+[alpha 1.0 guide](../using/alpha-1.0-guide.md)). To check a prefix:
+`pkg-config --modversion fuse3` and `pkg-config --atleast-version=3.18.0 fuse3`.
+FUSE runtime support also needs an accessible `/dev/fuse` and `fusermount3`.
 
-RHEL9's system fuse3-devel 3.10.2 is insufficient: it lacks
-`fuse_cmdline_opts.max_threads` and the bounded worker-loop configuration
-API used by EFS. This is a missing prerequisite, not a supported alternate
-client behavior. libfuse 3.16.2 also omits `PARALLEL_DIROPS` from its INIT
-reply, serializing sibling lookups behind a parked recall. The unchanged
-K236 same-parent pressure checks passed at three and six members with 3.17.4
-and the negotiated flag; see the [source-bound evidence](../testing/k236-delegation-20261202.md).
-The kernel must support parallel directory operations too. Do not remove
-worker bounds, change the pressure workload or add an old-FUSE fallback.
-Install a compatible development package through the host administrator, or
-use an existing compatible private prefix: set `EFS_FUSE_PREFIX` to that
-prefix. The Makefile derives compile, link and runtime paths from it; do not
+A system fuse3-devel older than 3.18 (RHEL9 ships 3.10.2, Rocky 10 3.16.2) is
+insufficient: the link step refuses it. This is a missing prerequisite, not a
+supported alternate client behavior. Do not remove worker bounds or add an
+old-FUSE fallback. Use the default private prefix, an existing compatible
+private prefix (set `EFS_FUSE_PREFIX` to it), or `EFS_FUSE_PREFIX=` (empty) for
+a system fuse3 that is 3.18.0 or newer. The Makefile derives compile, link and runtime paths from it; do not
 require a separate manual `PKG_CONFIG_PATH` override. See the
 [build workflow](test-hosts.md).
 No system library needs to be replaced for a private test.

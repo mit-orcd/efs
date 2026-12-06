@@ -1653,6 +1653,13 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 | Superseded records | [Status archive](../status/archive/README.md), [project archive](../archive/README.md) |
 | Rare defects parked for alpha | [Known errors](../status/known-errors.md) |
 
+### Current-design performance investigation
+
+[General filesystem performance proposal](../status/current-design-performance.md): dirty-cache
+waits and durability-path investigation authorized; findings require review before
+product changes. No database-specific optimization or Alpha 1.1 features. New runtime
+and implementation gates NOTRUN; historical evidence and durability preserved.
+
 ### Alpha 1.1 planning
 
 [Architectural consolidation](../status/alpha-1.1-consolidation.md) now includes a
@@ -1913,6 +1920,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D84 — the default fuse3 is a private libfuse, the latest 3.18.x release; the minimum is 3.18.0 (user, Dec 6)
+
+The user, Dec 6: "i want the default to be using now the local fuse client 3.18.latest". Built in wave 293 (branch `claude/libfuse-318-default-bdedc3`, head `282c6948d`): a plain `make` builds the newest `fuse-3.18.Y` release tag (today 3.18.3, commit `3dbcfce64ba0`, checked in `scripts/deps/build_libfuse.sh`) into the tree's `deps/libfuse` when it is missing and links `efs-fuse`, the client harnesses and the fault clients against it (rpath); a later 3.19 is not taken by default, `LIBFUSE_VERSION` still names any release at or above the floor. The system fuse3 is used only when asked for with an empty `EFS_FUSE_PREFIX=`, and must then be 3.18.0 or newer. The gate scripts (`scripts/wave_gate.sh`, `scripts/make_test_summary.sh`) build against the tree's own `deps/libfuse`; the shared prefixes `/data1/efs/deps/libfuse` (node9900) and the fstor007 shim are no longer used. Reading of the coordinator, not the user's words: this replaces D81's floor of 3.17.4; the minimum is 3.18.0 because the default series is 3.18. Not changed: the offline tarball route has no pinned 3.18 sha256 and refuses every version (pinning one needs a download the user has not approved); libfuse is built without the io_uring transport where `liburing.h` is absent, which was the case on xorinox, node9900 and fstor007 (nothing installed; [K254](../status/k/K254.md)). Proof: fresh-tree `make -j8` rc 0 on xorinox, node9900 and fstor007 (libfuse 3.18.3 into `deps/libfuse`, `efs-fuse` linked to it); `make test` on xorinox failed exactly devel's eight known tests and nothing else; no gate.
 
 ### D83 — K236: a mount gets a new file's cache rights inside the create; existing files keep the cost of their first writes (user, Dec 5, relayed)
 

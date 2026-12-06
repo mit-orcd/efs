@@ -238,16 +238,13 @@ MGMT_SRC = src/mgmt/efs_mgmt.c
 MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 
-# fuse3 >= 3.17.4: bounded workers and PARALLEL_DIROPS in the INIT reply.
-# Older libraries can serialize sibling lookups behind a parked recall.
-# pkg-config supplies -I and -lfuse3.
-# `make libfuse` builds a private libfuse into deps/libfuse; when it is there and
-# EFS_FUSE_PREFIX is not given at all (an empty value means the system fuse3),
-# the build takes fuse3 from it.
+# fuse3 is the private libfuse 3.18.x in deps/libfuse (D84): when it is missing, `make`
+# builds it first (the libfuse recipe). EFS_FUSE_PREFIX=<dir> takes another prefix;
+# an empty EFS_FUSE_PREFIX= takes the system fuse3, which must also be >= $(FUSE_MIN).
+FUSE_MIN = 3.18.0
+FUSE_DEFAULT_PREFIX = $(CURDIR)/deps/libfuse
 ifeq ($(origin EFS_FUSE_PREFIX),undefined)
-ifneq ($(wildcard $(CURDIR)/deps/libfuse/lib/pkgconfig/fuse3.pc),)
-EFS_FUSE_PREFIX := $(CURDIR)/deps/libfuse
-endif
+EFS_FUSE_PREFIX := $(FUSE_DEFAULT_PREFIX)
 endif
 # EFS_FUSE_PREFIX=<dir> takes fuse3 from <dir>/lib64 or <dir>/lib first and links an rpath
 # to it. Make < 4.4 does not export to $(shell), so the path is passed there inline.
@@ -256,8 +253,9 @@ ifneq ($(EFS_FUSE_PREFIX),)
 export PKG_CONFIG_PATH := $(EFS_FUSE_PREFIX)/lib64/pkgconfig:$(EFS_FUSE_PREFIX)/lib/pkgconfig$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH))
 export LD_LIBRARY_PATH := $(EFS_FUSE_PREFIX)/lib64:$(EFS_FUSE_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
 endif
-FUSE_CFLAGS := $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
-FUSE_LIBS := $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --libs fuse3 2>/dev/null)
+# Recursive: read when a recipe runs, after a fresh tree built its prefix.
+FUSE_CFLAGS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
+FUSE_LIBS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --libs fuse3 2>/dev/null)
 ifneq ($(EFS_FUSE_PREFIX),)
 FUSE_LIBS += -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib64 -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib
 endif
@@ -1234,14 +1232,14 @@ efsd: $(SERVER_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SERVER_OBJS) $(LIB) $(LDFLAGS)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
-	@pkg-config --atleast-version=3.17.4 fuse3 || { \
-	  echo "efs-fuse needs fuse3-devel >= 3.17.4 (bounded workers and parallel directory operations; pkg-config fuse3); run: make libfuse" >&2; \
+	@pkg-config --atleast-version=$(FUSE_MIN) fuse3 || { \
+	  echo "efs-fuse needs fuse3 >= $(FUSE_MIN) (pkg-config fuse3 finds $$(pkg-config --modversion fuse3 2>/dev/null || echo none)); run: make libfuse" >&2; \
 	  exit 1; }
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
 
 # make libfuse [LIBFUSE_VERSION=3.X.Y] [LIBFUSE_PREFIX=dir] [LIBFUSE_FORCE=1]
-#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: private libfuse >= 3.17.4 (D81), latest
-#   release by default, into deps/libfuse; then `make` builds against it.
+#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: private libfuse >= 3.18.0 (D84), latest
+#   3.18.x release by default, into deps/libfuse; a plain `make` runs it when that is missing.
 .PHONY: libfuse
 libfuse:
 	LIBFUSE_VERSION='$(LIBFUSE_VERSION)' LIBFUSE_PREFIX='$(LIBFUSE_PREFIX)' LIBFUSE_FORCE='$(LIBFUSE_FORCE)' \
@@ -1252,7 +1250,20 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
 # A new private libfuse (make libfuse) recompiles and relinks the client.
-$(CLIENT_OBJS) efs-fuse: $(if $(EFS_FUSE_PREFIX),$(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc))
+$(CLIENT_OBJS) efs-fuse: $(if $(EFS_FUSE_PREFIX),$(if $(filter $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX)),$(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc,$(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)))
+ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
+$(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc:
+	$(MAKE) libfuse
+endif
+# Every other target that compiles or links with FUSE_CFLAGS/FUSE_LIBS needs the prefix too.
+# Order-only: $^ in their recipes must not list the .pc file.
+FUSE_TARGETS = tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface \
+  tests/faults/symlink_namespace.o tests/faults/symlink-client tests/faults/symlink-replay-client \
+  tests/faults/flock_open.o tests/faults/flock-client tests/faults/mapttl-client \
+  tests/faults/fullwait-client tests/nodirect_fs
+ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
+$(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc
+endif
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)

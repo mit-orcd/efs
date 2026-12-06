@@ -47,7 +47,8 @@ def dry(target):
     return [l for l in out.splitlines() if l.strip() and not l.startswith(('make', '#'))]
 cmds = dry('test-all')
 fast, slow = dry('test'), dry('test-long')
-runs = lambda c: c.startswith(('python3 ', './tests/')) or c.split(' ', 1)[0].count('=')
+# the private-libfuse build (D84) is a prerequisite of both, not a test command
+runs = lambda c: not c.startswith('LIBFUSE_') and (c.startswith(('python3 ', './tests/')) or c.split(' ', 1)[0].count('='))
 both = sorted(set(c for c in fast if runs(c)) & set(c for c in slow if runs(c)))
 assert not both, 'commands in both `make test` and `make test-long`: %s' % both
 assert len(cmds) > 100, 'make -n test-all printed %d commands' % len(cmds)

@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 293 merge](ledger/20261206-036-wave-293.md): **merged into devel Dec 6 (build recipe, gate scripts, tests and documents; no gate)**
 - [Wave 292 merge](ledger/20261206-035-wave-292.md): **landed on devel Dec 6 (documents only, no gate)**
 - [Wave 291 merge](ledger/20261206-034-wave-291.md): **merged into devel Dec 6 (documents and evidence scripts only, no gate)**
 - [Wave 290 merge](ledger/20261206-033-wave-290.md): **merged into devel Dec 6 (documents and evidence scripts only, no gate)**

@@ -16,6 +16,8 @@ Complete navigation to top-level status ledgers as of October 15, 2026. Grouping
 
 ## Cluster architecture roadmap
 
+- [Current-design general filesystem performance investigation](current-design-performance.md)
+
 - [Alpha 1.1 compact-span proposal and acceptance gates](alpha-1.1-compact-span-gate.md)
 
 - [Phase 1 / alpha 1.0: 2+1 completion checklist for 3, 4 and larger clusters](alpha-1.0-2plus1-checklist.md)
