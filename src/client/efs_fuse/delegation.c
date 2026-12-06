@@ -56,6 +56,12 @@ static uint64_t sequence;
 #define RECALL_WORKERS 4
 static pthread_t drain_threads[RECALL_WORKERS];
 static unsigned drain_workers, queued;
+#if EFS_FAULTS
+static int listed, listed_peak, listed_taken; /* mu: length of the worker list, looks and recalls, for a test's row */
+#define LISTED(n) do { listed += (n); listed_taken += (n) < 0; if (listed > listed_peak) listed_peak = listed; } while (0)
+#else
+#define LISTED(n) ((void)0)
+#endif
 static pthread_cond_t drain_ready = PTHREAD_COND_INITIALIZER;
 static struct efs_file_delegation *drain_head, **drain_tail = &drain_head;
 
@@ -577,6 +583,7 @@ static void *drain_callbacks(void *unused)
         if (!drain_head)
             drain_tail = &drain_head;
         queued -= !f->uncounted; /* a look after the last close() takes no place from another mount's recall */
+        LISTED(-1);
         f->uncounted = 0;
         int closing = !f->handles;
         int stop = stopping;
@@ -594,6 +601,7 @@ static void *drain_callbacks(void *unused)
             f->work_next = NULL;
             *drain_tail = f;
             drain_tail = &f->work_next;
+            LISTED(1);
         } else
             f->scheduled = 0;
         if (answered)
@@ -618,6 +626,7 @@ static int schedule_callback(struct efs_file_delegation *f)
         f->work_next = NULL;
         *drain_tail = f;
         drain_tail = &f->work_next;
+        LISTED(1);
         queued++;
         pthread_cond_signal(&drain_ready);
     }
@@ -840,6 +849,7 @@ void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
         f->work_next = NULL;
         *drain_tail = f;
         drain_tail = &f->work_next;
+        LISTED(1);
         pthread_cond_signal(&drain_ready);
     }
     pthread_mutex_unlock(&mu);
@@ -1092,6 +1102,10 @@ static void stop_callbacks(void)
 void efs_delegation_stop_callbacks(void)
 {
     static pthread_once_t stop_once = PTHREAD_ONCE_INIT;
+#if EFS_FAULTS /* before the stop: what unmount found still listed */
+    fprintf(stderr, "delegation worker list peak=%d taken=%d left=%d\n", __atomic_load_n(&listed_peak, __ATOMIC_RELAXED),
+            __atomic_load_n(&listed_taken, __ATOMIC_RELAXED), __atomic_load_n(&listed, __ATOMIC_RELAXED));
+#endif
     pthread_once(&stop_once, stop_callbacks);
 }
 
