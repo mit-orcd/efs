@@ -10,8 +10,10 @@ many threads create such files in parallel on three loopback members whose per-m
 `tests/k33_daemons.py`) is full, with the members' storage on **tmpfs**. `open(O_CREAT|O_EXCL)` and `pwrite()` stay fast
 (median 1.4 to 4 ms and 0.03 to 0.07 ms). A caller expects `close()` to return promptly, with 0, or with `ENOSPC` if the
 file system is full. Nothing on disk is wrong: the data is intact afterwards (8,800 files read back, 0 wrong). The same
-wait ends with `ENOSPC` (or `EIO`) if a client bound that is 1.4 to 5.5 s longer than the measured stalls wins; no
-`ENOSPC` was seen (section "Cause", step 5). By the code that `ENOSPC` would come while the quota is filled mostly by 64 KiB fragments of not-yet-packed 4 KiB
+wait ends with `ENOSPC` (or `EIO`) if a client bound that is 1.4 to 5.5 s longer than the measured stalls wins (section
+"Cause", step 5). With the packer pause set to 40 s, so that the 30 s bound wins, `close()` returned -1 `ENOSPC` 8,179
+times (after up to 30.0 s), -1 `EIO` once, and `pwrite()` returned -1 `ENOSPC` 49,118 times (section F); at the default
+pause no `ENOSPC` was seen. By the code that `ENOSPC` would come while the quota is filled mostly by 64 KiB fragments of not-yet-packed 4 KiB
 files, so the file data stored is a small fraction of the quota; how much was not measured.
 
 - Every writer thread ends in its own `close()`: at the first sample taken after 2 s without any completed file, 8, 16 or
@@ -35,7 +37,7 @@ nothing for 25 to 30 s while used bytes stay flat at the quota, one packer failu
 and that the stall length follows `EFS_FAULT_PACK_FAIL_BACKOFF_MS` (3 s, 10 s, 30 s). Inferred: that the 30 s packer
 back-off keeps space from being freed in every stall. Supported by the code and by one figure, not measured at the moment
 of the refusal: that the segment reserve was used up (step 3). Open: what ends the writers' wait, what `close()` returns
-when the client bound wins (A3: not run). No row, decision, known error or limit states this behaviour;
+when the client bound wins (measured only with the pause set to 40 s, section F). No row, decision, known error or limit states this behaviour;
 [K151](../k/K151.md), [K147](../k/K147.md) and [K176](../k/K176.md) cover its parts (section "Rows that touch it").
 
 ## Cause
@@ -123,6 +125,7 @@ per-member quota 1 GiB unless stated. Shapes are MOUNTSxTHREADS; `:1` is with `p
 | sha256 `efs-mgmt` | `c84b43ce7622adcc` | `cc021342e11c32b2` |
 | sha256 `tests/faults/efsd` | `4e344cf161e7e01e` | `c1bab95181ec76bb` |
 | xorinox build of section E (branch head `26f0b82c9`; full sha256) | `efsd` `821d15d602f71bc15b38a14bc0bb6c5f16870e5a2db56a41833f18cab0a71dbc`, `efs-fuse` `3901e2ee62e45ca7ec6ec0d8db0bdc2018adf05d509cac4c0dd9e384a9ae918b`, `efs-mgmt` `06133b65e037eda3c25450cfdc28e4a777aa7a9298735f4b1750ed44908200d9`, `tests/faults/efsd` `833d78c6eb7668b493d6268cecb1df11b47cbff04909ff40e8724380a6b05ed4` | not run |
+| xorinox build of section F (full sha256; `src/` = devel `1adbb98c2`, scripts at `3b704f982`) | `efsd` `ca6bb5e010abbdc727c8aa17f68ba6a1ae7828b84f4052a1e2ce3132499f1b56`, `efs-fuse` `f66ddb9feced4a43df90a58aede7e9ccaa176d6598d906cf56cece454977dfb4`, `efs-mgmt` `da132d87f01219258c688b1b4b3d41d8f69669fcfb7cfd136d5333d5a9d5509e`, `tests/faults/efsd` `9514cdeb1eabd3528597bbb3a3e083ac47722680368ddb69442eeabb068da648` | not run |
 | ports | `EFS_EVIDENCE_PORTS=40100-40199` (`k33_daemons.free_port`); `efs-mgmt status` showed 40100 to 40104 | same; `ss -ltnp` showed only `efsd` on 40100, 40101, 40102 |
 
 Both hosts were idle (load 0.00, no foreign `efsd`, no FUSE mount but the desktop portal) at the start. Ports 17000 to
@@ -282,6 +285,77 @@ reserve is 16 MiB for every quota here (1/64 of the quota is below 16 MiB, `segm
   value of `pwrite()`: their "0 errors" means no call raised, and **short writes were not excluded**; to restate it the
   tmpfs runs have to be repeated.
 
+### F. One tmpfs batch with a 100 ms status probe (Dec 6, xorinox, `/dev/shm`, 299 s)
+
+Purpose: the K255 "Owed" items (`phys_refused` and used bytes at the refusal; what `close()` returns when the client's
+30 s bound wins). One batch, allowed by the user for one run of under 10 minutes in `/dev/shm` on xorinox: 3.1 GiB of
+tmpfs at a time (one cluster of three 1 GiB members), `/dev/shm` 30,893 MiB free and 58.3 GiB of memory available at the
+start. Shape `4x8:1` (four mounts, eight threads each, one 4 KiB `pwrite()` per file), the shape that stalled in its
+first seconds in runs 72 and 73. Driver `scripts/evidence/create-stall/step5.sh`, probe and checks in
+`scripts/evidence/create-stall/create_saturation.py` (`--probe`, `--recover`), view `scripts/evidence/create-stall/summarize5.py`.
+Per member, every 100 ms (median gap 100 ms, longest 102 ms outside the stalls): that member's own `efs-mgmt status`
+and `gc-status` (used bytes; `phys_refused`, `phys_avail_bytes`). Raw output was deleted with the run; this section is the
+summary. Binaries: section "Hosts and builds". Not run again: one batch only.
+
+**In POSIX terms.**
+- Default 30 s packer pause, three clusters, quota 1 GiB: `close()` of a new file blocked 27.1, 28.7 and 28.3 s (longest
+  per cluster) and returned 0; no call of any kind returned an error (0 errors, 0 short writes); `open()` and `pwrite()` did
+  not wait; 640 files per cluster read back with correct content. Files completed per second fell to 0 for 26, 30 and 27 s
+  of the 40.
+- Packer pause 40,000 ms (fault setting `EFS_FAULT_PACK_FAIL_BACKOFF_MS`), one cluster, 75 s of load: from the 12th second
+  no file completed for about 29 s, then `close()` returned **-1 `ENOSPC` 8,179 times and -1 `EIO` once**, and `pwrite()`
+  returned **-1 `ENOSPC` 49,118 times**. Of the 400 earliest failed `close()` calls (all `ENOSPC`), the calls had started
+  between 11.7 s and 41.8 s into the load and had waited up to 30.0 s (the longest exactly 30.0 s, the shortest 0.0 s); 42,490
+  iterations had completed before the first of them started (a failed `close()` counts as a completed iteration). The
+  times of the `pwrite()` failures and of the single `EIO` were not recorded; the iteration rate was 9,043 to 10,309 per
+  second at seconds 44 to 47 (about 4,200 normally), which is what calls failing at once look like. Second window: 16 more
+  seconds with no completed file, seconds 59 to 74.
+- On disk after the load: the 8,180 files whose `close()` failed (8,179 `ENOSPC`, one `EIO`) all exist, all are 4,096 bytes
+  and all read back correctly (read through the same mounts: a client cache is not excluded). The first and last 10 files
+  of every directory (640) also read back correctly.
+- After the load ended, new files (`open`, `pwrite`, `close`, one after another on one mount): 716 attempts in 7.5 s; the
+  last three succeeded, at 0.9 s (0.05 s call), 1.0 s (the call took 6.51 s) and 7.5 s; the earlier ones, at least the
+  first three, returned `ENOSPC` in under 10 ms. So a later `close()` of a new file succeeded by itself, 0.9 s after the load
+  stopped, and the first one still waited 6.5 s.
+
+**Per cluster, default pause** (stall = seconds with no completed file; times in seconds since the load started):
+
+| cluster | longest `close()` | seconds without a file | `written degraded` lines (member: count, first time) | other packer failure lines | first file after the pause |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 27,125 ms | 13 to 38 (26) | member 1: 2, 8.79 and 8.79 | 0 | 39 (1,158) |
+| 2 | 28,720 ms | 7 to 33 (27) and 37 to 39 | **none, on any member** | 0 | 34 (329) |
+| 3 | 28,348 ms | 11 to 37 (27) | member 1: 1, at 38.5; member 2: 4, first three at 8.22 | 0 | 38 (36) |
+| 4x8 at 40,000 ms | 30,046 ms | 12 to 40 (29) and 59 to 74 (16) | member 3: 2, first at 55.4; member 1: 7, first at 95.7; **none before 55 s** | 0 | 41 (1,406) |
+
+- **`phys_refused`: 0 on all three members in every sample of all four clusters** (118 to 960 samples per member), and
+  `phys_avail_bytes` 25.0 to 25.1 GiB where read (floor: max(1/20 of the 30.2 GiB device, 1 GiB) plus 256 MiB, about
+  1.75 GiB; `reclaim.c:886-938`). `/dev/shm` free: 30,893 MiB at the start, 27,296, 27,451, 27,368 and 27,345 MiB at the
+  first stall of each cluster; memory available 58.3 GiB at the start, 54.1 to 54.4 GiB at the stalls. **The physical-floor
+  check did not refuse, measured.**
+- **Used bytes.** At the first stall sample (2 s without a completed file) every member: 1,073,688,576 to 1,073,741,824
+  (the quota is 1,073,741,824; 0 to 52 KiB below it), flat for the pause on every member that was sampled (runs 1, 3 and the
+  40 s run: 1,073,7xx,xxx for 25 to 30 s). The highest used value of every member in every cluster:
+  1,090,465,792 to 1,090,519,040, that is quota plus reserve (1,090,519,040 = 1,040 MiB) to within 0.05 MiB; cluster 2
+  reached exactly 1,090,519,040 on all three members. The reserve was used at the end of the pause, not during it.
+- **At the first refusal.** The newest sample before the first `written degraded` line (the line is in the log of the member
+  that wrote the segment; the refusing member, node 3 in the one line read, was not recorded): cluster 1, 75 ms before:
+  1,085,235,200 to 1,085,431,808 bytes (1,034.9 to 1,035.1 MiB, 5 MiB below quota plus reserve); cluster 3, 11 ms before:
+  1,089,810,432 to 1,090,072,576 (1,039.3 to 1,039.6 MiB, 0.4 to 0.7 MiB below); 40 s run, member 3's line 95 ms before:
+  1,083,686,912 to 1,084,080,128 (1,033.5 to 1,033.8 MiB). Each is one sample, so a segment burst between the sample and
+  the refusal is not excluded. Reserve use at the moment of the refusal is therefore **not established in cluster 1 and
+  the 40 s run, and close to it (0.4 to 0.7 MiB) in cluster 3**.
+- **Clusters with a stall and no failure line.** In cluster 2 (28.7 s) and in the 40 s run before 55 s (the 29 s stall) no
+  member logged a `written degraded` line nor any other packer failure line the counter looks for (`not built`,
+  `fragment ... not acknowledged`, `written degraded`). Used bytes were at the
+  quota from 3.6 s in cluster 2 and the first file came at 34 s (7 to 33 without); in the 40 s run the first stall second was 12
+  and used bytes fell (to 498 MB) at about 50 s. So the pause lengths fit a 30 s and a 40 s back-off in all four, but **the
+  failure that starts it was not logged in two of four**; the site at `packer.c:1122` was not checked for a log line.
+- **The members' own status calls waited too.** The probe of one member had a gap of 27.1 s (cluster 1, member 3), of
+  28.7 s (cluster 2, members 2 and 3) and 30.0 s (the 40 s run, member 1): an `efs-mgmt status` or `gc-status` call to a
+  member took as long as the stall. The flat used bytes come from the members whose probe still answered.
+- **Host and files.** `/dev/shm` use peaked near 3.6 GiB; no process of anyone else was in the way. The tmpfs directory
+  was removed by the driver by name (`edelete`, errors=0); xorinox is clean.
+
 ## Rows that touch it
 
 I grepped `docs/status/k/*.md`, `docs/status/decisions.md`, `docs/status/known-errors.md`,
@@ -357,17 +431,19 @@ gdb snapshot, `--quota`, `--env`, `--fsync`, `--size`), `scripts/evidence/create
 - **Whether the segment reserve was exhausted at the refusal.** The one measurement that decides it, for whoever runs it
   next: `efs-mgmt status` every 100 ms on the refusing member around the failure, recording `phys_refused`
   (`src/mgmt/efs_mgmt.c:814-821`) and the used bytes; `phys_refused` 0 with used bytes at quota plus reserve is the reserve.
-  Not run. The per-member `written degraded` counts and segment bytes at the first stalled second were not taken for any
-  stalled run; only run 81 kept the failure line.
+  Measured in section F: `phys_refused` 0 throughout; used bytes at the refusal 0.4 to 6 MiB below quota plus reserve at
+  100 ms samples, so exhaustion at the moment of the refusal is neither shown nor excluded; two of four stalls had no
+  logged failure line. The refusing member and the failure site that starts a pause without a log line were not found.
 - **Whether a disk shows the stall at a high fill rate with a quota of 1 GiB or more.** Not made.
-- **What `close()` returns when the 30 s bound wins (A3).** Not run: it needs the stall (tmpfs) with a back-off of 40,000 ms.
-  No `ENOSPC` or `EIO` was seen in any run.
+- **What `close()` returns when the 30 s bound wins (A3).** Measured once, at a back-off of 40,000 ms (section F); the exact
+  times of the `pwrite()` failures and of the one `EIO` were not recorded, and whether the failed files' bytes were read
+  from the mount's cache was not separated. At the default pause the bound was not reached.
 - What ends the writers' wait in the stalls measured: a fragment accepted after the packer burst, or one of the 30 s bounds.
   Not measured apart from the burst; the `close()` calls returned 0 and the data was intact, which points to room coming
   back.
 - Whether nothing else frees space during the pause: used bytes were flat at 1,024 MiB (runs 72, 73), but code in
   `store.c`, `reclaim.c` and `segment_store.c` also frees quota; the back-off is the best fit, not the only reading.
-- Short writes on the tmpfs runs (the return value of `pwrite()` was not checked then).
+- Short writes on the tmpfs runs of sections B to D (the return value of `pwrite()` was not checked then); section F checked it: 0.
 - **amd.** Not used. That the K236 agent's `4x8` and `1x32` stalls were this one is the best fit, not shown: its shapes ran
   1x8, 1x32, 4x8 on one cluster, 4 s each, 16,384 files fill the quota, and its `1x32` stalled in 1 of 3 runs.
 - A segment written degraded because a member is full, not unreachable: listed as a follow-up, not studied.
