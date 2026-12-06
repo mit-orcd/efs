@@ -38,17 +38,17 @@ Since Nov 12, 2026 new work uses only the eight hosts below
 
 | Host | Use |
 | --- | --- |
-| fstor007 | 96 CPUs, no valgrind header. libfuse by shim (below). Wave gate host. The only listed host known to have RDMA adapters. |
-| node9900 | 192 CPUs, no valgrind. `EFS_FUSE_PREFIX=/data1/efs/deps/libfuse`. Also carries the live orcd-mini client. Wave gate host. |
+| fstor007 | 96 CPUs, no valgrind header. Wave gate host. The only listed host known to have RDMA adapters. |
+| node9900 | 192 CPUs, no valgrind. Also carries the live orcd-mini client. Wave gate host. |
 | node9901 | Live orcd-mini daemons. Use last. |
 | amd, intel1, intel2, xorinox, nuc | Bare-metal hosts outside the jump host: plain `ssh <host>` with your own account. One task per host. Sanitizer lanes, reviews and task runs. |
 | fcstor003 to 015 | Not used for new work since Nov 12. Pages that name them record earlier runs. |
 
-The home directory is shared by fstor007, node9900 and node9901. The libfuse shim on
-fstor007 is `/tmp/efs-<name>-fuse` with `lib64` and `include` symlinks to
-`~/orcd/scratch/efs/orcd-test/deps/libfuse/lib` and `.../include`;
-`export EFS_FUSE_PREFIX` to it. The Makefile needs nothing else
-([build page](../status/2026-11/fuse-prefix-build-20261109.md)).
+The home directory is shared by fstor007, node9900 and node9901. No host needs a
+libfuse shim or `EFS_FUSE_PREFIX`: the tree builds its own libfuse 3.18.x into
+`deps/libfuse` (D84; `make` or `make libfuse`, needs git and github.com), and the wave
+gate does the same. Set `EFS_FUSE_PREFIX=<dir>` only to take another prefix
+([build page](../status/2026-11/fuse-prefix-build-20261109.md), earlier shim).
 
 ## Never touch
 
@@ -95,8 +95,8 @@ scripts/wave_gate.sh --clean <name>                # afterwards
 ```
 
 (Copy the script from the tree you are testing, for example by extracting it
-from the tar.) It extracts the tar to `/tmp/efs-<name>`, sets the libfuse
-prefix by host, starts a detached `screen` session `<name>`, and the session
+from the tar.) It extracts the tar to `/tmp/efs-<name>`, builds libfuse in its tree (no
+prefix to set), starts a detached `screen` session `<name>`, and the session
 first waits until three checks 20 s apart find no other test process of the
 user (`pgrep -u $(id -u) -af '/tmp/efs-task|make_test_summary|sanitizer_check'`,
 ignoring its own tree and the orphan `efs-taskDQ/m2/summary` on node9900). The

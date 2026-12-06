@@ -1248,6 +1248,15 @@ ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
 $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc:
 	$(MAKE) libfuse
 endif
+# Every other target that compiles or links with FUSE_CFLAGS/FUSE_LIBS needs the prefix too.
+# Order-only: $^ in their recipes must not list the .pc file.
+FUSE_TARGETS = tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface \
+  tests/faults/symlink_namespace.o tests/faults/symlink-client tests/faults/symlink-replay-client \
+  tests/faults/flock_open.o tests/faults/flock-client tests/faults/mapttl-client \
+  tests/faults/fullwait-client tests/nodirect_fs
+ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
+$(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc
+endif
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)

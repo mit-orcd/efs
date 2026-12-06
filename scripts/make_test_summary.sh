@@ -47,8 +47,12 @@ mkdir -p tmp  # C tests mkdtemp under TMPDIR and assert on failure
 export TMPDIR=${TMPDIR:-$PWD/tmp}
 mkdir -p "$TMPDIR" || exit 2
 export TMPDIR=$(cd "$TMPDIR" && pwd)
-# Private libfuse (ORCD/Intel build hosts) when present, else the system one.
-FUSE_PREFIX=${EFS_FUSE_PREFIX:-/data1/efs/deps/libfuse}
+# The private libfuse 3.18.x of the tree (deps/libfuse, built by make libfuse) unless
+# EFS_FUSE_PREFIX names another prefix; an empty EFS_FUSE_PREFIX means the system one.
+FUSE_PREFIX=${EFS_FUSE_PREFIX-$PWD/deps/libfuse}
+if [ "$FUSE_PREFIX" = "$PWD/deps/libfuse" ] && [ ! -f "$FUSE_PREFIX/lib/pkgconfig/fuse3.pc" ]; then
+    make libfuse > libfuse.log 2>&1 || { echo "BUILD FAILED" > build.failed; cp libfuse.log build.log; }
+fi
 FUSE_LIBDIR=""
 for candidate in "$FUSE_PREFIX/lib64" "$FUSE_PREFIX/lib"; do
     if [ -d "$candidate/pkgconfig" ]; then

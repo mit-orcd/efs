@@ -253,6 +253,18 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:
     mk = (d / 'Makefile').read_text()
     assert 'FUSE_MIN = 3.18.0' in mk and 'pkg-config --atleast-version=$(FUSE_MIN) fuse3' in mk
     assert 'atleast-version=3.12' not in mk
+    # Every recipe that uses FUSE_CFLAGS/FUSE_LIBS belongs to efs-fuse or a FUSE_TARGETS member (order-only
+    # prerequisite on the pc rule), so a fresh `make -jN` of any one of them builds libfuse first.
+    lines = mk.split('\n')
+    listed = set(mk.split('FUSE_TARGETS = ')[1].split('\n\n')[0].replace('\\\n', ' ').split())
+    for i, l in enumerate(lines):
+        if l.startswith('\t') and ('$(FUSE_CFLAGS)' in l or '$(FUSE_LIBS)' in l):
+            j = i
+            while not (lines[j] and not lines[j].startswith('\t') and ':' in lines[j]):
+                j -= 1
+            tgt = lines[j].split(':')[0].strip()
+            assert tgt == 'efs-fuse' or tgt in listed, ('fuse recipe without the libfuse prerequisite', tgt)
+    assert '$(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc' in mk
     pc = d / 'deps/libfuse/lib/pkgconfig/fuse3.pc'
     pc.parent.mkdir(parents=True)
     pc.write_text('Version: 3.18.3\n')
