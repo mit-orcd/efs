@@ -7,7 +7,8 @@ Every shape gets members and mounts of its own (a filled store or a mount that k
 would slow the later shapes).
 Prints one JSON line: per shape and write count, files per second, the growth of all groups' commit indexes per
 file (less what the same members commit idle in the same time), and the seconds the slowest of the shape's mounts
-took to unmount afterwards (30 means it did not end and was killed), and the size of the fullest member
+took to unmount afterwards (30 means it did not end and was killed), the members leading group 0 and group 2
+at the end of the shape with the members the mounts are on, and the size of the fullest member
 directory against the 4 GiB quota each member is started with. Compare two trees with interleaved runs.
 Usage: create_saturation.py [SECONDS, default 4]"""
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time
@@ -90,6 +91,10 @@ def main():
                     mount.close()
                     took.append(time.monotonic() - start)
                 row['unmount_s'] = round(max(took), 1)
+                # one member leading both metadata groups halves devel's create rate on a disk: compare like with like
+                status = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))[1]
+                row['leaders'] = ' '.join(re.findall(r'leaders group0=node([0-9]+) group2=node([0-9]+)', status)[0])
+                row['mount_members'] = [1 + i % 3 for i in range(count)]
                 row['fullest_member_gib'] = round(fullest(cluster) / 2**30, 2)
             finally:
                 cluster.stop_all()
