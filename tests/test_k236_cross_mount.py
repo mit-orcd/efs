@@ -736,9 +736,32 @@ def give_back_holds(cluster, work):
         busy = [hold_next_pass(f'w{i}') for i in range(4)]
         queue = [os.open(directory / f'q{i}', new, 0o644) for i in range(16)]
         ino = closed(os.open(directory / 'full', new, 0o644))
+        # Same setup, another file: the members leave the rights alone at its close commit, because the other
+        # group was never told of the create's grant (no worker pass was queued for the file, and the last close()'s
+        # own rights query fails). Only the look after the close commit can give the rights back, in a commit of
+        # the mount's own.
+        fifo = work / 'query'
+        os.mkfifo(fifo)
+        query = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        fd = os.open(directory / 'alone', new, 0o644)
+        alone = os.fstat(fd).st_ino
+        control.write_text(f'created-view 0 {fifo} {alone}\n')
+        os.close(fd)
+        end = time.monotonic() + 10
+        while not Path(f'{fifo}.ready').exists():
+            assert time.monotonic() < end, 'the last close()\'s rights query was not held'
+            time.sleep(0.01)
+        os.write(query, b'L')
+        creator.wait_log(rf'release ino={alone} rc=', timeout=5)
+        released = len(creator.text())
         for _, release in busy:
             os.write(release, b'G')
         looked(ino, 'full')
+        creator.wait_log(seen.format(alone, 2, 1, 1), timeout=5)   # the look: still our rights after the close commit
+        creator.wait_log(seen.format(alone, 0, 0, 1), timeout=5)   # and given back by the look
+        creator.wait_log(rf'reclaim: freed local delegation ino={alone} ', timeout=5)
+        assert not re.search(rf'delegation observe ino={alone} ', creator.text()[:released]), 'the mount read the rights before the close commit'
+        print('PASS the members leave untold rights alone at the close commit: the look after it gives them back', flush=True)
         for fd in queue + [fd for fd, _ in busy]:
             os.close(fd)
         print('PASS a last close() with the worker queue at its limit: the look after it is not dropped', flush=True)

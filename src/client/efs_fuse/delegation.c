@@ -413,8 +413,9 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     *waiting = 0;
 #if EFS_FAULTS
     /* Keeps the other group unaware of a create's grant until a test lets the worker go. */
-    if (__atomic_load_n(&f->mirror_due, __ATOMIC_RELAXED))
-        (void)efs_fault_delegation_hold("created-view", f->ino);
+    if (__atomic_load_n(&f->mirror_due, __ATOMIC_RELAXED) &&
+        efs_fault_delegation_hold("created-view", f->ino) == EFS_ERR_IO)
+        return EFS_ERR_IO; /* released with L: this query fails and tells nobody */
 #endif
     int rc = recall_view(f, id, &v, w);
     if (rc != EFS_OK) {
