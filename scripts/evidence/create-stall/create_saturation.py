@@ -123,6 +123,7 @@ def packer_counts(cluster):
         lines = (cluster.dir / f'n{i}.log').read_text(errors='replace').splitlines()
         out[f'member{i}'] = {'written_degraded': sum('written degraded' in l for l in lines),
                              'other_failure_lines': sum(bool(other.search(l)) and 'written degraded' not in l for l in lines),
+                             'other_lines': [l[l.find('packer:'):][:200] for l in lines if other.search(l) and 'written degraded' not in l][:3],
                              'segments_last': [l[l.find('packer:'):] for l in lines if 'packer: segments group' in l][-2:]}
     return out
 
