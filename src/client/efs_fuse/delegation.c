@@ -22,7 +22,7 @@ struct efs_file_delegation {
     uint64_t flush_cookie; /* sole description, invalidated under mu */
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
-    int exclusive, blocked, retain, scheduled, look_again, closed_unknown;
+    int exclusive, blocked, retain, scheduled, look_again, uncounted, closed_unknown;
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
@@ -575,23 +575,23 @@ static void *drain_callbacks(void *unused)
         drain_head = f->work_next;
         if (!drain_head)
             drain_tail = &drain_head;
-        queued--;
+        queued -= !f->uncounted; /* a look after the last close() takes no place from another mount's recall */
+        f->uncounted = 0;
         int closing = !f->handles;
         int stop = stopping;
         pthread_mutex_unlock(&mu);
         int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
         pthread_mutex_lock(&mu);
         f->callback_pass++;
-        if (f->look_again && !stopping) { /* the last close() came while this pass ran: its look is still owed */
-            f->look_again = 0;
+        int again = f->look_again && !stopping; /* the last close() came while this pass ran: its look is owed */
+        f->look_again = 0;
+        if (again) {
+            f->uncounted = 1;
             f->work_next = NULL;
             *drain_tail = f;
             drain_tail = &f->work_next;
-            queued++;
-            pthread_mutex_unlock(&mu);
-            continue;
-        }
-        f->scheduled = 0;
+        } else
+            f->scheduled = 0;
         if (answered)
             pthread_cond_broadcast(&work); /* the watcher asks for the next event now: its 50 ms pause is the retry
                                             * of an event that could not be answered, and another mount's stat() of
@@ -599,7 +599,8 @@ static void *drain_callbacks(void *unused)
         if (open_started)
             pthread_cond_signal(&open_ready);
         pthread_mutex_unlock(&mu);
-        file_put(f);
+        if (!again)
+            file_put(f);
     }
 }
 
@@ -825,16 +826,16 @@ void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
         return;
     }
     /* This look may not be dropped: nothing else gives the rights back when the members left the row alone (the
-     * other group was still being told). So no queue limit here, and a pass already running looks once more. */
+     * other group was still being told). So it is queued outside the recall limit (uncounted), and a pass already
+     * running looks once more. */
     if (f->scheduled) {
         f->look_again = 1;
     } else {
         f->references++;
-        f->scheduled = 1;
+        f->scheduled = f->uncounted = 1;
         f->work_next = NULL;
         *drain_tail = f;
         drain_tail = &f->work_next;
-        queued++;
         pthread_cond_signal(&drain_ready);
     }
     pthread_mutex_unlock(&mu);

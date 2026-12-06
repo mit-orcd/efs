@@ -5354,7 +5354,20 @@ static void host_publish_group(struct efs_raft_host *h, uint8_t group)
  * waiter that read the published count before its ReadIndex either sees the row or is woken for it.
  * The bound stays under the client's 1 s probe of a member that owes a reply (EFS_NODE_PROBE_MS). */
 #define HOST_DELEGATION_PARK_MS 900
-static int host_hosts(struct efs_raft_host *h, uint8_t group);
+static int host_hosts(struct efs_raft_host *h, uint8_t group)
+{
+    struct host_group *s = group_slot(h, group);
+
+    /* A learner replica exists so it can catch up; it must not serve
+     * inode RPCs until COLD puts this id in app_old. A retired replica
+     * (K33) never serves: it may never learn the COLD that removed it.
+     * A halted replica similarly routes service through a healthy voter. */
+    struct efs_raft *r = host_slot_raft(s);
+    if (!r || __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE) ||
+        host_group_incompatible(h, group))
+        return 0;
+    return hosts_group(h->raft_id, efs_raft_voters(r));
+}
 static pthread_mutex_t deleg_park_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t deleg_park_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t deleg_park_published;
@@ -5436,21 +5449,6 @@ static int host_halted_hint(struct efs_raft_host *h, uint8_t group)
         return -1;
     host_view_get(&h->gv, group, &v);
     return v.leader >= 0 && v.leader != h->raft_id ? v.leader : -1;
-}
-
-static int host_hosts(struct efs_raft_host *h, uint8_t group)
-{
-    struct host_group *s = group_slot(h, group);
-
-    /* A learner replica exists so it can catch up; it must not serve
-     * inode RPCs until COLD puts this id in app_old. A retired replica
-     * (K33) never serves: it may never learn the COLD that removed it.
-     * A halted replica similarly routes service through a healthy voter. */
-    struct efs_raft *r = host_slot_raft(s);
-    if (!r || __atomic_load_n(&s->retired, __ATOMIC_ACQUIRE) ||
-        host_group_incompatible(h, group))
-        return 0;
-    return hosts_group(h->raft_id, efs_raft_voters(r));
 }
 
 /* K33 (M6): this node's replica of the group is retired (removed from its
@@ -17247,9 +17245,16 @@ static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_
     if (rc != EFS_OK || !state->mirror_pending)
         return rc;
     /* Two queries for one file (a create's worker and its first flush) each told the other group: four commits
-     * for two. One at a time per file on this member; the second waits for the first (two bounded commands),
-     * reads the row again and finds it told. Other files do not wait. */
+     * for two. One at a time per file on this member; the second waits for the first (at most 0.9 s), reads the
+     * row again and finds it told. Other files do not wait. */
     __attribute__((cleanup(host_delegation_told))) efs_ino_t *mine = NULL;
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_nsec += HOST_DELEGATION_PARK_MS * 1000000L;
+    if (end.tv_nsec >= 1000000000L) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000L;
+    }
     pthread_mutex_lock(&telling_mu);
     for (;;) {
         efs_ino_t *spare = NULL;
@@ -17265,7 +17270,10 @@ static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_
                 *(mine = spare) = file;
             break;
         }
-        pthread_cond_wait(&telling_cv, &telling_mu);
+        /* The first teller is slow or this member stops: tell as well, as before. No waiter waits for more than
+         * this one bound, however many wait. */
+        if (!host_accepting(h) || pthread_cond_timedwait(&telling_cv, &telling_mu, &end))
+            break;
     }
     pthread_mutex_unlock(&telling_mu);
     rc = efs_delegation_get(h->kv, file, gen, state);
