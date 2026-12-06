@@ -7,6 +7,8 @@ b's stat() of it must return 12288 (m0 is asked to store and give its rights bac
 A third probe, closed: m0 creates a file and closes it unwritten, b's stat() of it must return 0.
 PROBES probes with no load, then PROBES while every m mount creates and closes unwritten files from 8 threads
 (a kind of call stops after its first error or 60 s). FAULT_CLIENT=0 uses efs-fuse (a tree without the peak line).
+TRACE_M0=1 in the environment: m0 traces, and for each probe over 1 s the mount's trace lines of that file are printed
+(first six, last four; `delegation event ino=N known= listed=` is another mount's request arriving at m0).
 Prints ms per call (median, highest), the load's files per second and files per mount, the leaders, and per
 creating mount what its worker list held at most, how many entries workers took, how many unmount found left, and the
 seconds unmount took (the mounts are unmounted right after the load stops)."""
@@ -14,6 +16,7 @@ import os, re, shutil, statistics, sys, tempfile, threading, time
 from pathlib import Path
 root = Path(sys.argv[1]); N = int(sys.argv[2]) if len(sys.argv) > 2 else 20; Q = sys.argv[3] if len(sys.argv) > 3 else '4'
 FAULT = len(sys.argv) < 5 or sys.argv[4] != '0'
+TRACE = os.environ.get('TRACE_M0')   # m0 traces; the trace lines of each slow probe's file are printed
 sys.path.insert(0, str(root / 'tests')); os.chdir(root)
 import k33_daemons as k
 work = Path(tempfile.mkdtemp(prefix='efs-k236-beside-'))
@@ -26,7 +29,7 @@ try:
     normal = k.FUSE
     if FAULT: k.FUSE = root / 'tests/faults/fullwait-client'
     try:
-        mounts = [k.Mount(c, 1 + i % 3, f'm{i}') for i in range(4)]
+        mounts = [k.Mount(c, 1 + i % 3, f'm{i}', env=dict(env, EFS_DCACHE_TRACE='1') if TRACE and not i else None) for i in range(4)]
     finally:
         k.FUSE = normal
     b = k.Mount(c, 2, 'b')
@@ -41,6 +44,7 @@ try:
         serial[0] += 1
         name = f'h{serial[0]}'
         fd = os.open(mounts[0].path / 'held' / name, NEW, 0o644)
+        ino = os.fstat(fd).st_ino
         if call is closed:
             os.close(fd); fd = os.open('/dev/null', os.O_RDONLY)
         else:
@@ -52,6 +56,9 @@ try:
             error = e.errno
         took = (time.monotonic() - start) * 1000
         os.close(fd)
+        if TRACE and took > 1000:
+            lines = re.findall(rf'.*ino={ino} .*', mounts[0].text())
+            print('slow', name, round(took), 'ms, trace lines', len(lines), lines[:6], lines[-4:], flush=True)
         return took, error
     def stat(p):
         assert os.stat(p).st_size == 12288, 'stat() did not see the unstored bytes'

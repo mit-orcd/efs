@@ -69,6 +69,10 @@ MUTANTS = [
     (CREATED, 'the look after the last close() is dropped while the worker queue is at its limit (K236 give-back)',
      [(D, '    } else {\n        f->references++;\n        f->scheduled = f->uncounted = 1;',
        '    } else if (queued < RECALL_WORKERS * 4) {\n        f->references++;\n        f->scheduled = f->uncounted = 1;', 1)], 'red'),
+    ('--recall-before-looks', 'another mount\'s request waits behind the looks a mount has listed after close() (K236 give-back)',
+     [(D, '        f->scheduled = f->uncounted = 1;\n        list_work(f, 1);', '        f->scheduled = f->uncounted = 1;\n        list_work(f, 0);', 1)], 'red'),
+    ('--recall-before-looks', 'a request for a closed file does not move its listed look ahead (K236 give-back)',
+     [(D, '    } else if (!stopping && f->work_at) {', '    } else if (0) {', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
 # (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's

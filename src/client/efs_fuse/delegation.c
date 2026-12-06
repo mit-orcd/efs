@@ -13,7 +13,7 @@
  * an outstanding grant. No table lock or lease-edge stripe spans an RPC.
  * transition serializes callback/grant replies for this FileID only. */
 struct efs_file_delegation {
-    struct efs_file_delegation *next, *work_next;
+    struct efs_file_delegation *next, *work_next, **work_at; /* work_at: the link to this file while its look is listed */
     efs_ino_t ino;
     uint64_t gen;
     unsigned references, handles, admitted;
@@ -57,13 +57,40 @@ static uint64_t sequence;
 static pthread_t drain_threads[RECALL_WORKERS];
 static unsigned drain_workers, queued;
 #if EFS_FAULTS
-static int listed, listed_peak, listed_taken; /* mu: length of the worker list, looks and recalls, for a test's row */
-#define LISTED(n) do { listed += (n); listed_taken += (n) < 0; if (listed > listed_peak) listed_peak = listed; } while (0)
+static int listed, listed_peak, listed_taken; /* mu: length of the worker lists, looks and recalls, for a test's row */
+#define LISTED(n) do { listed += (n); if (listed > listed_peak) listed_peak = listed; } while (0)
 #else
 #define LISTED(n) ((void)0)
 #endif
 static pthread_cond_t drain_ready = PTHREAD_COND_INITIALIZER;
 static struct efs_file_delegation *drain_head, **drain_tail = &drain_head;
+/* K236: the looks after a last close() wait in a list of their own. A mount that closes new files faster than its
+ * workers look has no bound on that list, so a worker takes a look only when nothing waits in the first list:
+ * another mount's request for a file of this mount must not wait behind the looks. */
+static struct efs_file_delegation *look_head, **look_tail = &look_head;
+
+/* mu held */
+static void list_work(struct efs_file_delegation *f, int look)
+{
+    struct efs_file_delegation ***tail = look ? &look_tail : &drain_tail;
+    f->work_next = NULL;
+    f->work_at = look ? *tail : NULL;
+    **tail = f;
+    *tail = &f->work_next;
+    LISTED(1);
+}
+
+/* mu held */
+static void unlist_look(struct efs_file_delegation *f)
+{
+    *f->work_at = f->work_next;
+    if (f->work_next)
+        f->work_next->work_at = f->work_at;
+    else
+        look_tail = f->work_at;
+    f->work_at = NULL;
+    LISTED(-1);
+}
 
 /* Allocate before the first send so an uncertain BEGIN can always be
  * disarmed, including a metadata-only mount with no open descriptions. */
@@ -572,18 +599,25 @@ static void *drain_callbacks(void *unused)
     (void)unused;
     for (;;) {
         pthread_mutex_lock(&mu);
-        while (!stopping && !drain_head)
+        while (!stopping && !drain_head && !look_head)
             pthread_cond_wait(&drain_ready, &mu);
-        struct efs_file_delegation *f = drain_head;
+        struct efs_file_delegation *f = drain_head ? drain_head : look_head;
         if (!f) {
             pthread_mutex_unlock(&mu);
             return NULL;
         }
-        drain_head = f->work_next;
-        if (!drain_head)
-            drain_tail = &drain_head;
+        if (f->work_at) {
+            unlist_look(f);
+        } else {
+            drain_head = f->work_next;
+            if (!drain_head)
+                drain_tail = &drain_head;
+            LISTED(-1);
+        }
         queued -= !f->uncounted; /* a look after the last close() takes no place from another mount's recall */
-        LISTED(-1);
+#if EFS_FAULTS
+        listed_taken++;
+#endif
         f->uncounted = 0;
         int closing = !f->handles;
         int stop = stopping;
@@ -598,10 +632,7 @@ static void *drain_callbacks(void *unused)
         f->look_again = 0;
         if (again) {
             f->uncounted = 1;
-            f->work_next = NULL;
-            *drain_tail = f;
-            drain_tail = &f->work_next;
-            LISTED(1);
+            list_work(f, 1);
         } else
             f->scheduled = 0;
         if (answered)
@@ -623,12 +654,14 @@ static int schedule_callback(struct efs_file_delegation *f)
     int accept = !stopping && !f->scheduled && queued < RECALL_WORKERS * 4;
     if (accept) {
         f->scheduled = 1;
-        f->work_next = NULL;
-        *drain_tail = f;
-        drain_tail = &f->work_next;
-        LISTED(1);
+        list_work(f, 0);
         queued++;
         pthread_cond_signal(&drain_ready);
+    } else if (!stopping && f->work_at) {
+        /* Asked for while its look waits: the look answers, so it goes ahead of the other looks. It was listed
+         * outside the limit and stays outside it. The caller keeps its reference. */
+        unlist_look(f);
+        list_work(f, 0);
     }
     pthread_mutex_unlock(&mu);
     return accept;
@@ -707,6 +740,8 @@ static void *callbacks(void *group)
                 found = 1;
             else if (f)
                 file_put(f);
+            if (efs_dcache_trace_on())
+                fprintf(stderr, "delegation event ino=%llu known=%d listed=%d\n", (unsigned long long)cursor, !!f, found);
         } else if (rc != EFS_OK)
             cursor = gen = 0;
         if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
@@ -846,10 +881,7 @@ void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
     } else {
         f->references++;
         f->scheduled = f->uncounted = 1;
-        f->work_next = NULL;
-        *drain_tail = f;
-        drain_tail = &f->work_next;
-        LISTED(1);
+        list_work(f, 1);
         pthread_cond_signal(&drain_ready);
     }
     pthread_mutex_unlock(&mu);
@@ -1103,8 +1135,10 @@ void efs_delegation_stop_callbacks(void)
 {
     static pthread_once_t stop_once = PTHREAD_ONCE_INIT;
 #if EFS_FAULTS /* before the stop: what unmount found still listed */
-    fprintf(stderr, "delegation worker list peak=%d taken=%d left=%d\n", __atomic_load_n(&listed_peak, __ATOMIC_RELAXED),
-            __atomic_load_n(&listed_taken, __ATOMIC_RELAXED), __atomic_load_n(&listed, __ATOMIC_RELAXED));
+    pthread_mutex_lock(&mu);
+    int peak = listed_peak, taken = listed_taken, left = listed;
+    pthread_mutex_unlock(&mu);
+    fprintf(stderr, "delegation worker list peak=%d taken=%d left=%d\n", peak, taken, left);
 #endif
     pthread_once(&stop_once, stop_callbacks);
 }
