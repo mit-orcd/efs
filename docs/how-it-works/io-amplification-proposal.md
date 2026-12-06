@@ -73,6 +73,10 @@ checksum scope, read overlay, repair and reclamation implications still require
 review. Existing durability, retry/fencing, hole masking and fold rules remain
 requirements; a byte saving is not permission to weaken them.
 
+The [source investigation and now → proposed flow chart](compact-span-payload-design.md)
+now detail the candidate layout, unchanged durability boundary, required code
+surfaces and remaining validation. Implementation and runtime gates are NOTRUN.
+
 ## Alternative: protected delta log, then coalesced encoding
 
 This was the initial architectural suggestion. It is now an alternative to
