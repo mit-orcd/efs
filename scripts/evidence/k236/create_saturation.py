@@ -3,8 +3,10 @@
 
 Three loopback members (TCP). Each thread loops open(O_CREAT | O_EXCL) [+ one 4 KiB pwrite()] + close() in a
 directory of its own for SECONDS. Shapes: 8 and 32 threads on one mount, and 4 mounts with 8 threads each.
-Prints one JSON line: per shape and write count, files per second and the growth of all groups' commit indexes
-per file (less what the same members commit idle in the same time). Compare two trees with interleaved runs.
+Every shape gets mounts of its own (a mount that keeps state per file it created would slow the later shapes).
+Prints one JSON line: per shape and write count, files per second, the growth of all groups' commit indexes per
+file (less what the same members commit idle in the same time), and the seconds the slowest of the shape's mounts
+took to unmount afterwards (30 means it did not end and was killed). Compare two trees with interleaved runs.
 Usage: create_saturation.py [SECONDS, default 4]"""
 import json, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
@@ -61,13 +63,20 @@ def main():
         for node in (1, 2, 3):
             cluster.start(node, join=None if node == 1 else 1)
         cluster.wait_members([1, 2, 3], 3)
-        mounts = [k.Mount(cluster, 1 + i % 3, f'm{i}') for i in range(4)]
         time.sleep(2)
         idle0 = commits(cluster); time.sleep(2); idle = (commits(cluster) - idle0) / 2
         result = {}
         for writes in (1, 0):
-            for name, use, threads in (('1x8', mounts[:1], 8), ('1x32', mounts[:1], 32), ('4x8', mounts, 8)):
-                result[f'{name}_w{writes}'] = shape(cluster, use, threads, writes, f'{name}w{writes}', idle)
+            for name, count, threads in (('1x8', 1, 8), ('1x32', 1, 32), ('4x8', 4, 8)):
+                tag = f'{name}w{writes}'
+                use = [k.Mount(cluster, 1 + i % 3, f'{tag}m{i}') for i in range(count)]
+                result[f'{name}_w{writes}'] = row = shape(cluster, use, threads, writes, tag, idle)
+                took = []
+                for mount in use:
+                    start = time.monotonic()
+                    mount.close()
+                    took.append(time.monotonic() - start)
+                row['unmount_s'] = round(max(took), 1)
         print(json.dumps(result))
     finally:
         cluster.stop_all()
