@@ -5,7 +5,8 @@ Three loopback members (TCP; set TMPDIR to a disk file system to have the stores
 subdirectory. For N new files without a write and N with one 4 KiB pwrite(): the median of open(O_CREAT | O_EXCL),
 pwrite() and close() each, in microseconds, and the commits of all groups per file. With PAUSE_MS the loop sleeps
 that long after every close(), so a call does not queue behind what the mount sends for the file before it.
-Usage: per_call.py [N, default 200] [PAUSE_MS, default 0]"""
+With GAP_MS the loop sleeps that long between pwrite() and close() (not counted in either).
+Usage: per_call.py [N, default 200] [PAUSE_MS, default 0] [GAP_MS, default 0]"""
 import json, os, re, shutil, statistics, sys, tempfile, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[3]
@@ -14,6 +15,7 @@ import k33_daemons as k
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 200
 PAUSE = (float(sys.argv[2]) if len(sys.argv) > 2 else 0) / 1000
+GAP = (float(sys.argv[3]) if len(sys.argv) > 3 else 0) / 1000
 
 
 def commits(cluster):
@@ -47,10 +49,12 @@ def main():
                 if writes:
                     os.pwrite(fd, b'd' * 4096, 0)
                 t2 = time.perf_counter_ns()
+                time.sleep(GAP)
+                t2b = time.perf_counter_ns()
                 os.close(fd)
                 t3 = time.perf_counter_ns()
                 time.sleep(PAUSE)
-                took['open'].append(t1 - t0); took['pwrite'].append(t2 - t1); took['close'].append(t3 - t2)
+                took['open'].append(t1 - t0); took['pwrite'].append(t2 - t1); took['close'].append(t3 - t2b)
             spent = time.monotonic() - start
             time.sleep(1)
             for call, values in took.items():
