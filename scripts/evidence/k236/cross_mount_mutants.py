@@ -17,6 +17,7 @@ BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 't
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 # The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
 SHARED = '--recovery --unknown-outcome --idle-requests'
+CREATED = '--created-lost-reply --created-first-flush --created-commits'
 SERIES = '--cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision'
 MUTANTS = [
     ('', 'a write without cache rights is not committed inside the call',
@@ -47,11 +48,14 @@ MUTANTS = [
      [('src/server/raft_host.c', '#define HOST_DELEGATION_PARK_MS 900', '#define HOST_DELEGATION_PARK_MS 0', 1)], 'red'),
     (SERIES, 'the second read of the cache state after a stat() is not compared',
      [(D, '        return observable_view(&v) && v.revision == b->shared_revision ?\n            EFS_OK : EFS_ERR_STALE;', '        return EFS_OK;', 1)], 'red'),
-    ('--created-lost-reply --created-first-flush', 'rights a create\'s open step gave stay with a mount that has no descriptor for them (D83)',
+    (CREATED, 'rights a create\'s open step gave stay with a mount that has no descriptor for them (D83)',
      [('src/client/efs_fuse/open.c', '            if (sent)\n                efs_delegation_abandon(ino, generation);\n', '', 1)], 'red'),
-    ('--created-lost-reply --created-first-flush', 'a failed rights query in a new file\'s first flush is not asked again (D83)',
+    (CREATED, 'a failed rights query in a new file\'s first flush is not asked again (D83)',
      [(D, '        if (!election_in_progress(rc))\n            break;\n        pthread_mutex_lock(&mu);\n        rc = efs_wait_cond(&w, &due->changed',
           '        break;\n        pthread_mutex_lock(&mu);\n        rc = efs_wait_cond(&w, &due->changed', 1)], 'red'),
+    (CREATED, 'a second rights query for a file does not wait for the one that is telling the other group (D83)',
+     [('src/server/raft_host.c', '        if (!busy) {\n            if (spare)\n                *(mine = spare) = file;',
+       '        if (1) {\n            if (spare)\n                *(mine = spare) = file;', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
 # (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's

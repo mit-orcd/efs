@@ -22,7 +22,7 @@ struct efs_file_delegation {
     uint64_t flush_cookie; /* sole description, invalidated under mu */
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
-    int exclusive, blocked, retain, scheduled, closed_unknown;
+    int exclusive, blocked, retain, scheduled, look_again, closed_unknown;
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
@@ -581,8 +581,17 @@ static void *drain_callbacks(void *unused)
         pthread_mutex_unlock(&mu);
         int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
         pthread_mutex_lock(&mu);
-        f->scheduled = 0;
         f->callback_pass++;
+        if (f->look_again && !stopping) { /* the last close() came while this pass ran: its look is still owed */
+            f->look_again = 0;
+            f->work_next = NULL;
+            *drain_tail = f;
+            drain_tail = &f->work_next;
+            queued++;
+            pthread_mutex_unlock(&mu);
+            continue;
+        }
+        f->scheduled = 0;
         if (answered)
             pthread_cond_broadcast(&work); /* the watcher asks for the next event now: its 50 ms pause is the retry
                                             * of an event that could not be answered, and another mount's stat() of
@@ -811,13 +820,24 @@ void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
     for (f = files[ino % DELEG_BUCKETS]; f; f = f->next)
         if (f->ino == ino && f->gen == gen)
             break;
-    if (f && !f->handles && f->exclusive && f->retain)
+    if (!f || f->handles || !f->exclusive || !f->retain || stopping) {
+        pthread_mutex_unlock(&mu);
+        return;
+    }
+    /* This look may not be dropped: nothing else gives the rights back when the members left the row alone (the
+     * other group was still being told). So no queue limit here, and a pass already running looks once more. */
+    if (f->scheduled) {
+        f->look_again = 1;
+    } else {
         f->references++;
-    else
-        f = NULL;
+        f->scheduled = 1;
+        f->work_next = NULL;
+        *drain_tail = f;
+        drain_tail = &f->work_next;
+        queued++;
+        pthread_cond_signal(&drain_ready);
+    }
     pthread_mutex_unlock(&mu);
-    if (f && !schedule_callback(f))
-        file_put(f);
 }
 
 /* D83: a create's open step may have given this mount the rights while no descriptor will hold them (the reply was

@@ -17222,6 +17222,21 @@ static int host_delegation_sync(struct efs_raft_host *h, uint8_t home, efs_ino_t
     return host_delegation_step(h, home, cmd);
 }
 
+/* Files whose other group a query on this member is telling. A full table only loses the saving. */
+static pthread_mutex_t telling_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t telling_cv = PTHREAD_COND_INITIALIZER;
+static efs_ino_t telling[64];
+
+static void host_delegation_told(efs_ino_t **slot)
+{
+    if (!*slot)
+        return;
+    pthread_mutex_lock(&telling_mu);
+    **slot = 0;
+    pthread_cond_broadcast(&telling_cv);
+    pthread_mutex_unlock(&telling_mu);
+}
+
 /* Concurrent helpers can finish the mirror and advance the FileID while
  * this reader is verifying the previous revision. Only the query may
  * reobserve a newer state. A refused command keeps its original outcome. */
@@ -17229,6 +17244,31 @@ static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_
                                 uint64_t gen, int *hint, struct efs_delegation *state)
 {
     int rc = efs_delegation_get(h->kv, file, gen, state);
+    if (rc != EFS_OK || !state->mirror_pending)
+        return rc;
+    /* Two queries for one file (a create's worker and its first flush) each told the other group: four commits
+     * for two. One at a time per file on this member; the second waits for the first (two bounded commands),
+     * reads the row again and finds it told. Other files do not wait. */
+    __attribute__((cleanup(host_delegation_told))) efs_ino_t *mine = NULL;
+    pthread_mutex_lock(&telling_mu);
+    for (;;) {
+        efs_ino_t *spare = NULL;
+        int i, busy = 0;
+        for (i = 0; i < 64; i++) {
+            if (telling[i] == file)
+                busy = 1;
+            else if (!telling[i] && !spare)
+                spare = &telling[i];
+        }
+        if (!busy) {
+            if (spare)
+                *(mine = spare) = file;
+            break;
+        }
+        pthread_cond_wait(&telling_cv, &telling_mu);
+    }
+    pthread_mutex_unlock(&telling_mu);
+    rc = efs_delegation_get(h->kv, file, gen, state);
     if (rc != EFS_OK || !state->mirror_pending)
         return rc;
     uint64_t revision = state->revision;

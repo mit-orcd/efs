@@ -666,6 +666,43 @@ def created_lost_reply(cluster, work):
     print('PASS a create whose open step reply was lost leaves no rights behind', flush=True)
 
 
+def created_commits(cluster, work):
+    """D83: a new file written once and closed at once. The flush then meets the telling of the other metadata group
+    that the create's worker has begun. The members tell once: the file costs 10 commits (create, open step, close
+    with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice."""
+    creator = mount(cluster, 1, 'creator')
+    directory = creator.path / 'd'   # not the root: a desktop's trash daemon looks new files up there
+    os.mkdir(directory)
+
+    def commits():
+        status, out = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))
+        return sum(int(c) for c in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
+    time.sleep(0.3)
+    before, files = commits(), 20
+    for i in range(files):
+        fd = os.open(directory / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        os.pwrite(fd, b'd' * 4096, 0)
+        os.close(fd)
+    time.sleep(0.5)   # the give-back and its telling follow close(); the second telling this case forbids is inside it
+    per_file = (commits() - before) / files
+    assert per_file <= 11, f'{per_file} commits per new written file'
+    # Unwritten files closed under load: the give-back in the close commit is refused while the other group is still
+    # being told, and the mount's look after the close was dropped: the files kept their rights with no descriptor.
+    def load(t):
+        os.mkdir(creator.path / f't{t}')
+        for i in range(50):
+            os.close(os.open(creator.path / f't{t}' / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+    threads = [threading.Thread(target=load, args=(t,)) for t in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    time.sleep(0.3)
+    other = mount(cluster, 2, 'other')
+    before = commits()
+    assert all(e.stat().st_size == 0 for t in range(8) for e in os.scandir(other.path / f't{t}'))
+    took = commits() - before
+    assert took <= 4, f'{took} commits for another mount\'s ls -l of 400 closed new files: rights were left behind'
+
+
 def created_first_flush(cluster, work):
     """D83: the creating mount's first flush of a new file asks the members whether both metadata groups know the
     create's grant. Here the mount's own worker has not asked yet and the flush's first question fails (as in an
@@ -1468,7 +1505,7 @@ def mount(cluster, node, name, *rest, **kw):
     return Within(k.Mount(cluster, node, f'{mode}-{name}', *rest, **kw), mode)
 
 
-CREATED = ('created_lost_reply', 'created_first_flush')   # D83, one after the other on one cluster
+CREATED = ('created_lost_reply', 'created_first_flush', 'created_commits')   # D83, one after the other on one cluster
 IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
              'metadata_revision')
 SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests')
@@ -1488,6 +1525,7 @@ def main():
     mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
+    mode.add_argument('--created-commits', action='store_true', help='D83: commits per new file written once and closed at once')
     mode.add_argument('--created-first-flush', action='store_true', help='D83: a new file\'s first flush meets a failed rights query')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
@@ -1547,6 +1585,8 @@ def main():
                 created_lost_reply(cluster, work)
             elif name == 'created_first_flush':
                 created_first_flush(cluster, work)
+            elif name == 'created_commits':
+                created_commits(cluster, work)
             elif name == 'lost_owner_replies':
                 lost_owner_replies(cluster, work)
             elif name == 'lost_access_reply':
