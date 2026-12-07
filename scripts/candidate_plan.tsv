@@ -86,7 +86,7 @@ K108	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K109	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K110	a	OT	-	-	OT=sigkill-8k+combined-2k	tcp	3	73
 K111	a	K111	-	-	-	tcp	5	28
-K112	a	OR,OT	-	-	OT=e2-peer-stop-loop;OR=e2-peer-stop-loop-keep	either	3	86
+K112	a	OR,OT,G	test_k42_peer_stop_open	-	OT=e2-peer-stop-loop;OR=e2-peer-stop-loop-keep	either	3	86
 K113	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K114	b	G	test_k114_false_cut,test_k114_read_sites,test_k114_read_sites_live	-	-	tcp	3	30
 K115	b	G	test_tcp_recv_timeout,test_net_receive_deadline	-	-	tcp	3	30

@@ -235,7 +235,7 @@ Historical October 22 legend (retained):
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
 | K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | FIXED | yes | [K110](k/K110.md) |
 | K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | VERIFIED | yes | [K111](k/K111.md) |
-| K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFIED | yes | [K112](k/K112.md) |
+| K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
 | K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | FIXED | yes | [K114](k/K114.md) |
 | K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | FIXED | no | [K115](k/K115.md) |
@@ -384,7 +384,7 @@ Historical October 22 legend (retained):
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 
-Current counts: 43 FIXED / 116 VERIFIED / 70 VERIFY / 6 CLOSED / 7 DECIDED / 17 OPEN (259 rows).
+Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 17 OPEN (259 rows).
 <!-- K-REGISTER:END -->
 
 

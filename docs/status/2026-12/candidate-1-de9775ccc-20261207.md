@@ -36,10 +36,10 @@ Candidate 2 (`d1b39f19b`) ran its unit suite on node9900 the same day: 1,079 com
 | --- | --- | --- |
 | `test_k201_mounted` | `pwrite()` of a held block returned -1 `EIO` after about 28 s on a healthy cluster; mount on RDMA | [K201](../k/K201.md): note, stays VERIFY |
 | `test_k191_late_reserve` | the first `O_APPEND` `write()` returned -1 `EIO` | [K191](../k/K191.md): VERIFIED back to VERIFY |
-| `test_k42_peer_stop_open` | an appender's `write()` returned -1 `EIO` | no plan line names the test; note on [K042](../k/K042.md) |
+| `test_k42_peer_stop_open` | an appender's `write()` with `O_APPEND` returned -1 `EIO` after 30.4 s; mount on RDMA | [K112](../k/K112.md) (its reproducer; the plan line did not name the test and does now): VERIFIED back to VERIFY. Note on [K042](../k/K042.md) |
 | `test_k131_rename_open` | no wrong result; 0 of 200 unlink rounds raced, so the test says "race-not-exercised" | [K131](../k/K131.md) back to FIXED, [K159](../k/K159.md) and [K165](../k/K165.md) back to VERIFY |
 
-Four of the 99 rows therefore leave VERIFIED: 95 remain. The cause is open. Three of the four are a write that returns `EIO` with every member up, and the tree between the two candidates took the K236 cache-rights change, which has paths that end a wait with `EIO`; that is a lead, not a finding. A triage session (both trees on one host, alone, eight at once, in a full unit run, then the first failing wave) is proposed and not started.
+Five of the 99 rows therefore leave VERIFIED: 94 remain. The cause is open. What the kept logs of the run show (read by the node9900 session, nothing rerun): in `test_k42_peer_stop_open` the write waited 30.4 s while the test's own fault hold answered the file's publication BUSY 41 times, then ended at the no-progress bound; in `test_k201_mounted` the `pwrite()` waited the 8.0 s of the test's own flush hold and failed with it, with no refusal by any member; the `test_k191_late_reserve` directory was not kept (TCP, the same hold is set before the failing write). On candidate 1 each of these writes returned while the held publication stayed behind it. Three of the four are a write that returns `EIO` with every member up, and the tree between the two candidates took the K236 cache-rights change, which has paths that end a wait with `EIO`; that is a lead, not a finding. A triage session (both trees on one host, alone, eight at once, in a full unit run, then the first failing wave) is proposed and not started.
 
 ## Repeat it
 
