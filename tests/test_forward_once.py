@@ -139,7 +139,7 @@ print('forward once: a member-forwarded submit is served without a further forwa
 # W166: execute the actual STATUS route block with controlled hosting/role
 # snapshots. A forwarded wrong-target request (including an unhosted data
 # member) must answer a hint without checking out another peer connection.
-start = entry.index('        /* A lagging storage member')
+start = entry.index('        /* Route the whole exact-ticket')
 stop = entry.index('\n        if(!host_hosts(h,group))', start)
 route = entry[start:stop]
 code = r'''

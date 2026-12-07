@@ -8,7 +8,7 @@ a=s.index('#define HOST_CMD_COHORT_MAX');b=s.index('/* DECIDE COMMIT at the coor
 c=s.index('struct host_append_batch {');d=s.index('/* A granted offset must be representable',c)
 batch=s[c:d]
 # Reservation uses the separately tested ordered guard adapter. This gate
-# exercises pruning and close cohorts, not that adjacent reservation wrapper.
+# exercises close and last-close prune cohorts, not that adjacent reservation wrapper.
 start=batch.index('static int host_append_execute_batched(')
 end=batch.index('\n}',start)+2
 batch=batch[:start]+batch[end:]
@@ -29,7 +29,7 @@ struct efs_raft_host {struct efs_kv *kv;pthread_mutex_t mu;struct efs_raft_disk 
 struct host_idx_ref {uint8_t group;uint64_t idx,term;};
 struct host_resize_ctx {struct efs_raft_host *host;int *hint;};
 static unsigned submitted,holds,waited,commits,aborts,resolves,prepared;
-static int sync_rc,wait_rc,commit_rc,abort_rc,pack_rc,execute_rc,first_prepare_rc,reopen;
+static int sync_rc,wait_rc,commit_rc,abort_rc,pack_rc,execute_rc,first_prepare_rc,reopen,nothing;
 static unsigned first_prepared;
 /* K219: the coordinator's recorded verdict, 0 for none; reclaimed: its record is gone; read_rc: the ReadIndex. */
 static int verdict,reclaimed,read_rc;
@@ -59,69 +59,54 @@ static int host_resize_decide(void *u,const struct efs_txid*t,const struct efs_t
  assert(decision==EFS_TXN_ABORT);aborts++;return abort_rc;}
 static int host_resize_resolve(void *u,const struct efs_txid*t,const struct efs_txn_parts*p,int decision){
  (void)u;(void)t;(void)p;assert(!host_command_capture);assert(decision==EFS_TXN_COMMIT?commits:aborts||verdict==EFS_TXN_ABORT||reclaimed);resolves++;return 0;}
-int efs_meta_execute_append(const struct efs_meta_append_plan *p,const struct efs_txid*t,const struct efs_meta_append_ops*ops,void*ctx){
- if(execute_rc)return execute_rc;struct efs_meta_append_image im={0};
- for(unsigned i=0;i<p->count;i++){im.key[1]=(uint8_t)i;int rc=ops->prepare(ctx,t,&p->parts,&im);if(rc){int aborted=ops->decide(ctx,t,&p->parts,EFS_TXN_ABORT);if(aborted)return aborted;(void)ops->resolve(ctx,t,&p->parts,EFS_TXN_ABORT);return rc;}}
- if(!p->count)return 0;int rc=ops->decide(ctx,t,&p->parts,EFS_TXN_COMMIT);return rc?rc:ops->resolve(ctx,t,&p->parts,EFS_TXN_COMMIT);}
-int efs_meta_execute_append_owned(struct efs_kv*k,const struct efs_meta_append_plan*p,const struct efs_opid_req*q,const struct efs_txid*t,const struct efs_meta_append_ops*ops,void*ctx){(void)k;(void)q;return efs_meta_execute_append(p,t,ops,ctx);}
-static unsigned pruned,prune_count=10;
-int efs_meta_prune_append(struct efs_kv*k,efs_ino_t ino,const struct efs_txid*t,const struct efs_meta_append_ops*ops,void*ctx,unsigned*removed){
- (void)k;assert(ino==42);pruned++;struct efs_meta_append_plan p={.count=prune_count};int rc=efs_meta_execute_append(&p,t,ops,ctx);*removed=rc?0:8;return rc;}
+static unsigned images=10;
 static int host_append_prepare(void *u,const struct efs_txid *t,const struct efs_txn_parts *p,const struct efs_meta_append_image *im){
  (void)u;(void)t;(void)p;assert(!host_command_capture && im->key[2]==EFS_KV_KIND_CLOSE_STEP);first_prepared++;submitted++;prepared++;return first_prepare_rc;}
 int efs_meta_finish_append_close(struct efs_kv *k,efs_ino_t ino,uint64_t off,const uint8_t identity[36],const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx){
- (void)k;(void)identity;assert(ino==42 && off==8);struct efs_meta_append_image im={.klen=11};struct efs_txn_parts parts={0};im.key[2]=EFS_KV_KIND_CLOSE_STEP;
+ (void)k;(void)identity;assert(ino==42 && off==8);if(execute_rc)return execute_rc;if(nothing)return 0;struct efs_meta_append_image im={.klen=11};struct efs_txn_parts parts={0};im.key[2]=EFS_KV_KIND_CLOSE_STEP;
  int rc=ops->prepare(ctx,t,&parts,&im);assert(first_prepared==1 && !commits && submitted==1);
  if(!rc && reopen)rc=EFS_ERR_BUSY; /* finish_execute lease check after first PREP */
- if(!rc)for(unsigned i=0;i<10;i++){rc=ops->prepare(ctx,t,&parts,&im);if(rc)break;}
+ if(!rc)for(unsigned i=0;i<images;i++){rc=ops->prepare(ctx,t,&parts,&im);if(rc)break;}
  if(rc){int aborted=ops->decide(ctx,t,&parts,EFS_TXN_ABORT);if(aborted)return aborted;(void)ops->resolve(ctx,t,&parts,EFS_TXN_ABORT);return rc;}
  rc=ops->decide(ctx,t,&parts,EFS_TXN_COMMIT);return rc?rc:ops->resolve(ctx,t,&parts,EFS_TXN_COMMIT);}
 int efs_meta_prune_append_close(struct efs_kv *k,efs_ino_t ino,const uint8_t identity[36],const struct efs_txid *t,const struct efs_meta_append_ops *ops,void *ctx,unsigned *removed){
  int rc=efs_meta_finish_append_close(k,ino,8,identity,t,ops,ctx);*removed=rc?0:8;return rc;}
 '''+decide+batch+r'''
-static void reset(void){submitted=holds=waited=commits=aborts=resolves=prepared=first_prepared=0;first_prepare_rc=reopen=0;sync_rc=wait_rc=commit_rc=abort_rc=pack_rc=execute_rc=0;verdict=reclaimed=read_rc=0;}
+static void reset(void){submitted=holds=waited=commits=aborts=resolves=prepared=first_prepared=0;first_prepare_rc=reopen=nothing=0;images=10;sync_rc=wait_rc=commit_rc=abort_rc=pack_rc=execute_rc=0;verdict=reclaimed=read_rc=0;}
 int main(void){struct efs_raft_disk disk={0};struct efs_raft_host h={.mu=PTHREAD_MUTEX_INITIALIZER,.disk=&disk,.r={.role=EFS_RAFT_LEADER}};
  struct efs_txid t={0};int hint=-1;unsigned removed;
- prune_count=17;reset();assert(!host_append_prune_batched(&h,42,&t,&hint,&removed));
- assert(removed==8 && submitted==17 && holds==2 && waited==1 && commits==1 && !aborts && resolves==1 && !disk.depth && !host_command_capture);
- reset();wait_rc=EFS_ERR_STALE;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_STALE && !removed && !commits && aborts==1 && resolves==1);
- reset();sync_rc=EFS_ERR_IO;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_IO && !removed && !commits && aborts==1 && resolves==1 && !disk.depth && !host_command_capture);
- reset();wait_rc=EFS_ERR_BUSY;abort_rc=EFS_ERR_IO;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_IO && !commits && !resolves);
- reset();commit_rc=EFS_ERR_BUSY;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_BUSY && commits==1 && !aborts && !resolves);
- reset();pack_rc=EFS_ERR_INVAL;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_INVAL && !submitted && aborts==1 && resolves==1);
- reset();prune_count=EFS_META_LANES+5;assert(!host_append_prune_batched(&h,42,&t,&hint,&removed) && submitted==EFS_META_LANES+5 && commits==1);
- reset();prune_count=EFS_META_LANES+6;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_OVERFLOW && !commits && aborts==1 && !host_command_capture);
- reset();prune_count=0;assert(!host_append_prune_batched(&h,42,&t,&hint,&removed) && !host_command_capture && !submitted && !commits);
- reset();execute_rc=EFS_ERR_INVAL;assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_INVAL && !host_command_capture);
  uint8_t close_identity[EFS_CLOSE_STEP_VALUE]={0};
- reset();assert(!host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL));
- assert(first_prepared==1 && submitted==11 && waited && holds==2 && commits==1 && !host_command_capture);
- reset();assert(!host_append_close_batched(&h,42,0,close_identity,&t,&hint,&removed) && removed==8 && first_prepared==1);
- reset();reopen=1;assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_BUSY);
+#define CLOSE(off,rem) host_append_close_batched(&h,42,off,close_identity,&t,&hint,rem)
+ reset();assert(!CLOSE(8,NULL));
+ assert(first_prepared==1 && submitted==11 && waited==1 && holds==2 && commits==1 && !aborts && resolves==1 && !disk.depth && !host_command_capture);
+ reset();assert(!CLOSE(0,&removed) && removed==8 && first_prepared==1);
+ reset();reopen=1;assert(CLOSE(8,NULL)==EFS_ERR_BUSY);
  assert(submitted==1 && !waited && !commits && aborts==1 && resolves==1 && !host_command_capture);
- reset();first_prepare_rc=EFS_ERR_IO;assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_IO && submitted==1 && aborts==1 && !commits);
- reset();wait_rc=EFS_ERR_STALE;assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_STALE && first_prepared==1 && aborts==1 && !commits);
- reset();sync_rc=EFS_ERR_IO;assert(host_append_close_batched(&h,42,0,close_identity,&t,&hint,&removed)==EFS_ERR_IO && !removed && !commits && aborts==1);
- reset();commit_rc=EFS_ERR_BUSY;assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_BUSY && commits==1 && !aborts && !host_command_capture);
- /* K219: a pruning or close step whose COMMIT meets its recorded ABORT is STALE (run again), its intents dropped;
+ reset();first_prepare_rc=EFS_ERR_IO;assert(CLOSE(8,NULL)==EFS_ERR_IO && submitted==1 && aborts==1 && !commits);
+ reset();wait_rc=EFS_ERR_STALE;assert(CLOSE(8,NULL)==EFS_ERR_STALE && first_prepared==1 && aborts==1 && resolves==1 && !commits);
+ reset();sync_rc=EFS_ERR_IO;assert(CLOSE(0,&removed)==EFS_ERR_IO && !removed && !commits && aborts==1 && resolves==1 && !disk.depth && !host_command_capture);
+ reset();wait_rc=EFS_ERR_BUSY;abort_rc=EFS_ERR_IO;assert(CLOSE(8,NULL)==EFS_ERR_IO && !commits && !resolves);
+ reset();commit_rc=EFS_ERR_BUSY;assert(CLOSE(8,NULL)==EFS_ERR_BUSY && commits==1 && !aborts && !resolves && !host_command_capture);
+ reset();pack_rc=EFS_ERR_INVAL;assert(CLOSE(8,NULL)==EFS_ERR_INVAL && submitted==1 && aborts==1 && resolves==1);
+ reset();images=EFS_META_LANES+5;assert(!CLOSE(8,NULL) && submitted==EFS_META_LANES+6 && commits==1);
+ reset();images=EFS_META_LANES+6;assert(CLOSE(8,NULL)==EFS_ERR_OVERFLOW && !commits && aborts==1 && !host_command_capture);
+ reset();nothing=1;assert(!CLOSE(8,NULL) && !host_command_capture && !submitted && !commits);
+ reset();execute_rc=EFS_ERR_INVAL;assert(CLOSE(8,NULL)==EFS_ERR_INVAL && !host_command_capture);
+ /* K219: a close or pruning step whose COMMIT meets its recorded ABORT is STALE (run again), its intents dropped;
   * with no ABORT recorded the answer stays PROTO. */
- prune_count=10;reset();commit_rc=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
- assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_STALE && !removed && commits==1 && !aborts && resolves==1);
  reset();commit_rc=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
- assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_STALE && commits==1 && resolves==1);
+ assert(CLOSE(0,&removed)==EFS_ERR_STALE && !removed && commits==1 && !aborts && resolves==1);
+ reset();commit_rc=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;
+ assert(CLOSE(8,NULL)==EFS_ERR_STALE && commits==1 && resolves==1);
  reset();commit_rc=EFS_ERR_PROTO;
- assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_PROTO && commits==1 && !resolves);
+ assert(CLOSE(8,NULL)==EFS_ERR_PROTO && commits==1 && !resolves);
  /* the record reclaimed before the read is STALE too; a failed ReadIndex is its answer and nothing is dropped */
  reset();commit_rc=EFS_ERR_PROTO;reclaimed=1;
- assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_STALE && !removed && resolves==1);
- reset();commit_rc=EFS_ERR_PROTO;reclaimed=1;
- assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_STALE && resolves==1);
+ assert(CLOSE(8,NULL)==EFS_ERR_STALE && resolves==1);
  reset();commit_rc=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;read_rc=EFS_ERR_NOT_PRIMARY;
- assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_NOT_PRIMARY && !removed && !resolves);
- reset();commit_rc=EFS_ERR_PROTO;verdict=EFS_TXN_ABORT;read_rc=EFS_ERR_NOT_PRIMARY;
- assert(host_append_close_batched(&h,42,8,close_identity,&t,&hint,NULL)==EFS_ERR_NOT_PRIMARY && !resolves);
+ assert(CLOSE(8,NULL)==EFS_ERR_NOT_PRIMARY && !resolves);
  struct host_command_cohort other;host_command_cohort_begin(&other,&h);
- assert(host_append_prune_batched(&h,42,&t,&hint,&removed)==EFS_ERR_BUSY && host_command_capture==&other);host_command_cohort_end(&other,EFS_ERR_BUSY,&hint);
+ assert(CLOSE(8,NULL)==EFS_ERR_BUSY && host_command_capture==&other);host_command_cohort_end(&other,EFS_ERR_BUSY,&hint);
  puts("append cohort: captured identities, bounded batches, verdict-before-COMMIT, pre-decision ABORT, ambiguous COMMIT and TLS cleanup PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-append-cohort-') as d:
