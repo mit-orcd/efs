@@ -964,7 +964,7 @@ static unsigned submits, mkfs, sends, logs, asked;
 #define efs_conn_peer_closed peer_closed
 #define efs_conn_send_msg send_reply
 static int efs_conn_peer_closed(const struct efs_conn *c) {asked++; return c->closed;}
-static void server_raft_host_submit_wire(const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *r)
+static void server_raft_host_submit(const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *r)
 {(void)p; (void)n; memset(r, 0, sizeof(*r)); submits++;}
 static void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *r) {memset(r, 0, sizeof(*r)); mkfs++;}
 static int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t n)

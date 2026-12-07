@@ -5874,13 +5874,15 @@ static int host_local_view(struct efs_raft_host *h, uint8_t group)
     return v.has && !host_group_retired(h, group);
 }
 
-/* K232 part 2: a request a client sent over the wire to a member that hosts a group which has no leader yet is
- * held until the group has one, the member stops or HOST_DELEGATION_PARK_MS passes (the bound K236's parked
- * wait has: under the client's 1 s probe of a member that owes a reply); then the ordinary answer follows: served by the new
- * leader, or refused naming it. Before, the member refused at once with no hint and the client polled for the
- * election with its own pauses. Parks on deleg_park_cv: the stop wakes it (host_delegation_wake(1)) and the pump's
- * publisher wakes it when a leader is known (host_leader_wake). Forwarded commands and in-process callers never
- * park (the Sep 21 chain of parked peer threads). */
+/* K232 part 2: the cross-group mirror step (host_delegation_step) holds for the other group's leader while that
+ * group has none, until a leader is known, the member stops, or HOST_DELEGATION_PARK_MS (900 ms, K236's bound, a
+ * fixed park and not the request's deadline; under the client's 1 s probe of a member that owes a reply) passes;
+ * then it routes as before: served by the new leader, or NOT_PRIMARY naming it. Parks on deleg_park_cv: the stop wakes
+ * it (host_delegation_wake(1)) and the pump's publisher wakes it when a view with a leader is published
+ * (host_leader_wake). A forwarded command never holds (the Sep 21 chain of parked peer threads). Callers: the
+ * mirror/sync submit (handler thread, or host_submit_self which sets host_serving_forward) and the delegation query
+ * (query thread); none runs on host_pump, which alone publishes the view (see the K232 page). With the group
+ * leaderless, each step costs the 900 ms and then answers NOT_PRIMARY. */
 static int host_leader_waiters;
 
 static int host_leader_known(struct efs_raft_host *h, uint8_t group)
@@ -5913,17 +5915,6 @@ static void host_leader_hold(struct efs_raft_host *h, uint8_t group)
             break;
     __atomic_fetch_sub(&host_leader_waiters, 1, __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&deleg_park_mu);
-}
-
-void server_raft_host_submit_wire(const uint8_t *payload, uint32_t plen, struct efs_msg_raft_mkfs_reply *out)
-{
-    struct efs_raft_host *h = g_host;
-
-    if (h && payload && plen >= 2 && !(payload[0] & HOST_SUBMIT_FORWARDED) &&
-        __atomic_load_n(&h->formed, __ATOMIC_ACQUIRE) && host_accepting(h) &&
-        host_hosts(h, payload[0]) && !host_leader_known(h, payload[0]))
-        host_leader_hold(h, payload[0]);
-    server_raft_host_submit(payload, plen, out);
 }
 
 static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,

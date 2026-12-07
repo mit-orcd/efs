@@ -560,7 +560,7 @@ State: `g_host` (the singleton: release-stored at start, set to NULL on a failed
 
 Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
-Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `server_raft_host_submit` `server_raft_host_submit_wire` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
 Logs: `raft-host` lines from `server_raft_host_start`, `server_raft_host_submit`, `server_raft_host_step_down`
 
