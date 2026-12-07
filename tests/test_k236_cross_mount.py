@@ -590,8 +590,9 @@ def parked_open(cluster, work):
     timed = sum(int(t) for _, t in ends)
     assert not timed, f'{timed} of {sum(int(p) for p, _ in ends)} waits of {len(ends)} parked open() calls ended by a timer'
 
-    with ExitStack() as files, ThreadPoolExecutor(1) as pool:
+    with ExitStack() as files, ThreadPoolExecutor(2) as pool, ThreadPoolExecutor(8) as beside:
         gate = opened(files, fifo, os.O_RDWR | os.O_NONBLOCK)
+        (b.path / 'beside').write_bytes(b'q')
         fd = opened(files, path, os.O_RDONLY)
         ino = os.fstat(fd).st_ino
         warm(fd)   # the third data operation asks for the rights
@@ -604,6 +605,16 @@ def parked_open(cluster, work):
         pending = pool.submit(os.pread, fd, PART, 0)
         try:
             a.wait_log(rf'u1-held phase=access-reply ino={ino} ')
+            first = pool.submit(os.open, path, os.O_RDONLY)   # waits behind the held call, at the head of the queue
+            time.sleep(0.2)
+
+            def opens_beside(_):
+                for _ in range(50):
+                    os.close(os.open(a.path / 'beside', os.O_RDONLY))
+            # Another file's parked open()s are not held up by the ones still waiting in front of them.
+            for done in [beside.submit(opens_beside, n) for n in range(8)]:
+                done.result(timeout=4)
+            assert not first.done(), 'SETUP: open() returned while the other call was held'
             child.stdin.write(b'\n')
             child.stdin.flush()
             time.sleep(0.5)   # the open() reaches the mount; no line shows it
@@ -616,6 +627,7 @@ def parked_open(cluster, work):
             if child.poll() is None:
                 child.kill()
                 child.wait()
+        os.close(first.result(timeout=5))   # woken by the held call's own release
         assert pending.result(timeout=30) == b'p' * PART
     print(f'PASS {len(ends)} parked open() calls woken, none by a timer; a signal ends one', flush=True)
 
