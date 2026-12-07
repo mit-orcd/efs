@@ -57,6 +57,11 @@ static int efs_client_read(uint64_t ino, uint64_t off, size_t size,
 static int efs_client_read_open(uint64_t ino, uint64_t off, size_t size,
                                 char *buf, size_t *got)
 { return efs_client_read(ino, off, size, buf, got); }
+/* K262: the span around a read() is tests/test_k262_rw_span.py's; here it passes through. */
+static uint32_t fuse_chunk_size(void) { return 131072; }
+static int efs_rw_read(uint64_t ino, uint32_t cs, uint64_t off, size_t size, char *buf, size_t *got,
+                       int (*read)(uint64_t, uint64_t, size_t, char *, size_t *))
+{ (void)cs; return read(ino, off, size, buf, got); }
 static void efs_fuse_log_err(const char *where, int rc, uint64_t ino,
                              uint64_t off, size_t size, const char *path)
 { (void)where; (void)rc; (void)ino; (void)off; (void)size; (void)path; logs++; }
