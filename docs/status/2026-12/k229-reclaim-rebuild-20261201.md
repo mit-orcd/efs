@@ -168,3 +168,50 @@ held); a checkpointed death still refuses stores by reading. Looks are 10 s apar
 Outside Git on the Mac: `~/efs-artifacts/k229-20261201/` (`SHA256SUMS`, SHA-256
 `08731bf82b75a177b97f905bf426905fb60937ac20096133a17854c1b648312b`): results, daemon and mount logs, build logs, hashes
 and the measurement diff; shared with the [record-lock page](k227-k228-witness-20261201.md). The host tree was deleted.
+
+## Fix, part 1: the proof of deletion (Dec 6, branch `claude/k229-reclaim-rebuild-8fa9f6`)
+
+Row: [K229](../k/K229.md), stays OPEN (part 2 below). Verdict: part 1 PASS on the `complete` cell, part 2 NOTRUN.
+
+**What changed.** Plain `unlink()` of the last name (`src/meta/meta_apply/namespace.c`), the last close of an unlinked
+file (`efs_meta_apply_reclaim`, `reclaim.c`) and the `drop_row` path of `efs_meta_apply_reap_done` (`sweep.c`) delete the
+inode row in one batch with a new item from `meta_ver_mark_item` (`rows.c`): the version key of the inode key, set to
+its old value plus 1. That is the proof of deletion the rebuild (`server_raft_host_inode_reaped`) and the inode allocator
+(`alloc_inode_unused`) read. The allocator now treats a plainly deleted number as used, as the design says.
+Version keys are kept for good, one per deleted file (about 28 bytes each); removing them would undo the guard.
+
+**`drop_row` by reading.** The reap marker and the row delete are written in one batch by unlink and reclaim, and a
+zero-link row gets an orphan index, not a reap marker, so a row with nlink 0, no lease and a reap marker was not
+reached by any path read; the mark is there for the case it is. No unit case reaches it.
+
+**Unit cases (red on devel, green here).** `tests/test_meta_apply.c: test_k229_unlink_leaves_version` (fails on devel
+92b5e4b3b at line 98: "unlinked file: version above 0") and a check in `tests/test_session.c` after the last close
+(fails on devel at line 206: "reclaim leaves version"). Both run in `make test`.
+
+**Mutants (each turns a case red).**
+- drop the put in `namespace.c`: `test_meta_apply` red.
+- drop the put in `reclaim.c`: `test_session` red.
+- write version 0 instead of old + 1: `test_meta_apply` red.
+
+**With daemons** (host `fcstor010`, ordinary user, loopback TCP, stores on the local disk of the host, three members,
+8 GiB quota each, 1 MiB files; cell `complete`, 2 runs per tree, same preparation as above: 4 plain, 4 renamed, 4 linked
+deleted files, 2 overwritten files; member 1's journal damaged, all three started). Devel 014e8ba5c with the same unit
+cases against the branch with the commits above:
+
+| After the rebuild ran to its end | devel | branch |
+|---|---|---|
+| plain deleted files left on member 1 | 4 of 4 (2 of 2 runs) | 0 of 4 (2 of 2 runs) |
+| dead inodes fenced by the rebuild | 8 | 12 |
+| member 1 fragment files of deleted files | 32 (2,228,224 B) | 0 |
+| `used` per member (member 1, 2, 3) | 6,291,456 / 3,145,728 / 3,145,728 | 4,194,304 / 3,145,728 / 3,145,728 |
+| `statvfs()` free | 17,167,286,272 | 17,171,480,576 (4,194,304 B more) |
+
+On the branch the later stages of the run (ordinary restart, SIGKILL restart, a second damaged journal, an empty mount)
+leave 0 of 4 plain files; 0 of 4 renamed and linked; 12 reads of living files with member 2 or 3 down: 0 bad; new
+files: 0 bad, 0 inode numbers reused. Old copies of overwritten files stay while the files live (16 files), as before.
+Driver `scripts/evidence/forced-reclaim/k229.py` (cell `complete`, build and run as in Method above); raw output deleted
+with the host trees, not kept.
+
+**Not done (part 2).** A stop or SIGKILL inside the rebuild is not resumed at the next start (`src/server/reclaim.c`;
+cells `stop` and `kill`): NOTRUN here. The unit cases do not run the real `server_raft_host_inode_reaped`; the cell
+`complete` does.
