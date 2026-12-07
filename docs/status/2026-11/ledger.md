@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Candidate 2 triage](ledger/20261207-053-candidate-2-triage.md): **Dec 7 (status pages only)**
 - [Wave 308 merge](ledger/20261207-052-wave-308.md): **merged into devel Dec 7 (two test files; gate: the K236 session's runs on fcstor007, none by the coordinator)**
 - [Wave 307 merge](ledger/20261207-051-wave-307.md): **merged into devel Dec 7 (`src/client/efs_bench.c`, its test, pages; gate: the fork's runs on amd, none by the coordinator)**
 - [Candidate 2 unit run: five rows leave VERIFIED](ledger/20261207-050-candidate-2-unit-run.md): **Dec 7 (status pages only)**
