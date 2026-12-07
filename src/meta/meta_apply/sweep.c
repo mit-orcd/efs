@@ -425,7 +425,8 @@ int efs_meta_apply_reap_batch(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
 {
     struct efs_meta_row row;
-    struct efs_kv_item it[7];
+    struct efs_kv_item it[8];
+    uint8_t k_ver[EFS_KV_KEY_MAX], v_ver[8];
     struct efs_expiry_change expiry_change;
     uint8_t k_reap[EFS_KV_KEY_MAX], k_cur[EFS_KV_KEY_MAX];
     uint8_t k_ino[EFS_KV_KEY_MAX], k_xa[EFS_KV_KEY_MAX];
@@ -527,6 +528,10 @@ int efs_meta_apply_reap_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
         it[n].op = EFS_KV_DEL;
         it[n].key = k_ino;
         it[n].klen = ki;
+        n++;
+        rc = meta_ver_mark_item(kv, k_ino, ki, k_ver, v_ver, &it[n]);
+        if (rc != EFS_OK)
+            return rc;
         n++;
         rc = xattr_del_item(kv, ino, k_xa, &kxa, &it[n], &xa);
         if (rc != EFS_OK)
