@@ -1921,6 +1921,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D88 — efs-bench is fixed to ask for a file's rights; no limit line (user, Dec 7, asked by the K236 fork)
+
+The user, Dec 7, in the K236 fork's session (`local_3766dd74`, under D76), to "efs-bench writes without asking for rights: document it as a limit, or fix it?": "Fix efs-bench". Background (wave 303, by reading): `efs-bench` writes and reports the files it creates without asking for the file's cache rights, as every path of the mount does. In POSIX terms: while the bench writes a file, a mount's `open()` of that file can be given exclusive rights; the mount's later write-back can then store over bytes for which the bench's flush had already returned success, on a healthy cluster. After the fix the bench asks first, so the mount's `open()` waits or shares as it does against another mount, and no acknowledged byte of either is replaced. The limits page gets no line. Built by the K236 fork on its own branch, red-before first ([K236](../status/k/K236.md)).
+
 ### D87 — the io_uring transport test (K254) moves to alpha 1.1 (user, Dec 7)
 
 The user, Dec 7: "k254, io_uring is for alpha 1.1". This replaces D82 for alpha 1.0: the run of the mount over libfuse's io_uring transport on amd is no longer a gate for alpha 1.0, and [K254](../status/k/K254.md) is DECIDED with "Blocks alpha: no". Alpha 1.0 mounts only over `/dev/fuse`; the mount never asks for the io_uring transport (`src`, `include` and the Makefile do not mention it), so no call of an alpha 1.0 mount takes that path. For alpha 1.1 the row's work stays as written: on amd, by root, the kernel switch `enable_uring`, liburing and libnuma development files, a libfuse built with the transport, and the mounted suites over both transports.
