@@ -4191,13 +4191,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
  * lost reply, a budget: the bytes stay and are offered again). */
 static void report_refused_end(efs_ino_t ino, int rc, int foreground)
 {
-    struct efs_inode row;
-
     if (rc != EFS_ERR_STALE || !t_report_refused || !foreground || !ino || efs_client_recall_progress)
         return;
     fprintf(stderr, "report-refused-discard ino=%llu\n", (unsigned long long)ino);
     efs_dcache_take_back(ino, 0, 0);
-    (void)efs_client_stat_refresh(ino, &row);
 }
 
 static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held)

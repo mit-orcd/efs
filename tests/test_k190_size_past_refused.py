@@ -290,6 +290,8 @@ def run(c, env, refuse, case):
         assert refusals(), f'SETUP: {case}: no member logged the refusal (answered {answer})'
         if how == 'killed':
             looks = []
+            # D86: before any other mount looks (that takes A's rights, and A's own answer with them)
+            held_size = os.fstat(fd).st_size
             for when in ('after fsync()', 'after the writer is killed'):
                 if when != 'after fsync()':
                     A.closing = True   # the harness: this death is the test's doing
@@ -306,9 +308,9 @@ def run(c, env, refuse, case):
                     # D86: A's failed fsync() discarded what the members refuse for good. A reads what is stored, a
                     # second fsync() without a new write() returns 0, and nothing of the refused bytes is stored by it.
                     mine = observe(A.path / case)   # the writing descriptor is write-only
-                    if os.fstat(fd).st_size != size:
+                    if held_size != size:
                         looks.append(f'{case}: after its failed fsync() A\'s fstat() of the writing descriptor gives size '
-                                     f'{os.fstat(fd).st_size}; B sees {size}')
+                                     f'{held_size}; B sees {size}')
                     if mine != [size, data]:
                         looks.append(f'{case}: after its failed fsync() A sees size {mine[0]}, reads {len(mine[1])} '
                                      f'bytes; B sees size {size}, reads {len(data)}')
