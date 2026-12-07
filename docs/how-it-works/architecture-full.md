@@ -1670,6 +1670,7 @@ User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](../status
 [K258 per-inode dirty discovery](../status/k/K258.md), and [K259 shorter snapshot locks](../status/k/K259.md).
 Their pages contain implementation instructions and mandatory evidence gates:
 shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
+D88 bench ownership and baseline requirements are included; measurement owner unassigned.
 
 ### Current
 

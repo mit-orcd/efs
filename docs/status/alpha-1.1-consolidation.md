@@ -79,6 +79,62 @@ summaries and reproduction steps under the current evidence policy, not raw
 captures or copied stores as a permanent requirement of these rows. No evidence
 is deleted by this documentation change.
 
+### D88 benchmark and ownership dependency
+
+December 7 follow-up review: the user's coordinator reports the `efs-bench`
+D88 fix is awaiting handoff on `claude/k236-bench`. Source reviewed at branch
+head `3c85ad9bebc3a80d5be9023c5a7365e83b4f3af7` (fix `7a5bd7417`): the
+branch diff changes the bench, its test and its evidence page, not the mount's
+write path. This is not a claim that the fix or the outstanding review points
+are accepted or landed. The amd figures supplied by the fork are reported
+results, not independently rerun here. No new host test was run for this review.
+
+The branch creates written files with a pending open, uploads/publishes them,
+then releases that hold. This prevents a mount receiving cache rights while
+the bench writes; it does not mean the bench itself acquired exclusive cache
+rights. Required ownership work must survive all three optimizations.
+
+- **Wait and rebaseline.** The existing K236/K171/K252 landing prerequisite
+  includes the D88 bench disposition and its pending review. After landing,
+  identify the actual bench/client binaries and repeat the baseline on the same
+  corrected semantics as the candidate. The reported 4 KiB create ranges
+  (2,620–3,053 versus 2,234–2,590 files/s) include an additional commit per file;
+  they cannot be credited/debited to K257–K259. Record actual create, ownership,
+  publication and release commit counts separately. Do not delete necessary
+  ownership work to recover an unsafe earlier rate, or infer disk/fsync cost
+  from amd's memory-backed-store comparison.
+- **Choose the actual path.** `efs-bench` calls the client library directly;
+  it is not a substitute for mounted POSIX writes/fsync/close. Use mounted
+  ordinary-file drivers as the primary oracle for K257–K259; an optional bench
+  comparison must state which functions it exercises. Count chunks per flush
+  and per-file commits. A 4 KiB create shape cannot establish a K257 multi-batch
+  win, and a create-rate drop does not establish a mount regression.
+- **Explicit asynchronous states.** For every changed path, distinguish an
+  unstarted request, active/unknown completion, confirmed create/PUT, publication
+  and confirmed release. A timeout alone proves none of the later states.
+  Cleanup must not use an inode/generation from an unfinished create, free state
+  still referenced by a worker, release protection before publication, or lose
+  the primary error when cleanup fails. These requirements complement the K-row
+  tests; they do not direct these agents to fix `efs-bench` themselves.
+- **Cover every changed caller and abnormal exit.** K236 owns the reported
+  incomplete-create release and metadata-path hold leaks, the killed-bench
+  question and the missing metadata-path failing case. Before using that bench,
+  require its final source-bound disposition. No automatic session expiry is
+  assumed: a killed bench may leave a hold. Observe a mount's `open`, `pread`,
+  `pwrite` and `unlink`, and record actual returns/bytes and any operational
+  recovery requirement rather than assume the file is inaccessible or add
+  expiry inside an optimization. For each K, independently test its changed
+  data/metadata and timeout/error callers, including ownership after failures.
+- **State-based test synchronization.** Replace fixed-start sleeps in new K
+  tests with observed ownership/phase transitions or deterministic latches and
+  bounded waits. A sleep is neither proof that a hold exists nor proof of safe
+  cleanup. Preserve existing test budgets; keep setup failures separate from
+  the operation verdict. The fork's 0.7 s test sleep remains its review issue.
+
+Shared step 0 owner: **unassigned; the coordinator assigns a session after the
+Alpha 1.0 prerequisites land.** These documentation additions do not assign a
+session, start a measurement, fix the bench or change release verdicts.
+
 Implementation procedure for the assigned agent:
 
 0. **One shared measurement before any optimization.** Wait until the
