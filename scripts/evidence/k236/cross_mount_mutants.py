@@ -56,6 +56,9 @@ MUTANTS = [
     (CREATED, 'a second rights query for a file does not wait for the one that is telling the other group (D83)',
      [('src/server/raft_host.c', '        if (!busy) {\n            if (spare)\n                *(mine = spare) = file;',
        '        if (1) {\n            if (spare)\n                *(mine = spare) = file;', 1)], 'red'),
+    ('--created-window-peer', 'a member answers a rights query for a new file without telling the other group',
+     [('src/server/raft_host.c', '    int sync = host_delegation_sync(h, group, file, gen, state);', '    int sync = EFS_OK;', 1),
+      ('src/server/raft_host.c', '    return state->mirror_pending ? EFS_ERR_BUSY : EFS_OK;\n}', '    return EFS_OK;\n}', 1)], 'red'),
 ]
 # --unknown-outcome: a commit request that arrives after its call returned -1 is refused at apply
 # (src/meta/meta_apply/publish.c) by more than one check, so no single removal turns the mode red. The failed call's

@@ -4,7 +4,7 @@ import argparse
 import ctypes
 import mmap
 import platform
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from contextlib import ExitStack
 from itertools import groupby
 import errno
@@ -762,6 +762,63 @@ def created_commits(cluster, work):
     print(f'created_commits: {spent} commits for {files} unwritten files', flush=True)
     # create, open step, close, the give-back, telling 2 + 2
     assert 8 * files <= spent < 9 * files, f'{spent / files} commits per new unwritten file, not 8 to under 9'
+
+
+def created_window_peer(cluster, work):
+    """List 3(a) 1(b). Mount A has created a file and its pwrite() has returned (cached, under the rights the create
+    gave it); A's worker is held, so the other metadata group has not been told of those rights. Inside that window
+    mount B does open(), pread(), pwrite(), fsync(); then A reads, writes and fsync()s. No acknowledged pwrite() is
+    lost, B's pread() returns A's bytes (not what B fetched before its lease edge, not a short read), both mounts
+    read the same bytes after both fsync() calls returned 0, and B's open() returns inside OPEN_S of A's worker
+    being let go (it cannot return while A holds the rights, and the hook holds the thread that gives them back)."""
+    OPEN_S = 3
+    control, held = work / 'hold-window', work / 'worker-window'
+    os.mkfifo(held)
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        creator = mount(cluster, 1, 'creator-window', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    other = mount(cluster, 2, 'other-window', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
+    with ExitStack() as fds, ThreadPoolExecutor(1) as pool:
+        worker = opened(fds, held, os.O_RDWR | os.O_NONBLOCK)
+        control.write_text(f'created-view 0 {held}\n')
+        a = opened(fds, creator.path/'window', os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        try:
+            creator.wait_log(r'u1-held phase=created-view ')
+            contents = bytearray(b'A' * (2 * PART))
+            overwrite(a, contents, bytes(contents), 0)
+            ino = os.fstat(a).st_ino
+            pending = pool.submit(os.open, other.path/'window', os.O_RDWR)
+            # A member has answered B's rights request with a recall of A's rights: B's request came inside the
+            # window. A's worker, the hook's captive, is what gives the rights back, so B's open() is timed from
+            # the moment the worker is let go (held, it would return when the hook's own 8 s run out).
+            other.wait_log(rf'delegation metadata ino={ino} rev=\d+ phase=\d+ barrier=1 ')
+            # Longer than the 0.9 s a member holds a waiting rights request before it answers "ask again": an
+            # open() that took such an answer for the rights would have returned by now.
+            done, _ = futures_wait([pending], timeout=1.5)
+            assert not done, 'another mount\'s open() returned while the creator still held the rights'
+            started = time.monotonic()
+            os.write(worker, b'G')
+            b = pending.result(timeout=30)
+            fds.callback(os.close, b)
+            took = time.monotonic() - started
+            assert took < OPEN_S, f'another mount\'s open() inside the window returned {took:.1f} s after the creator\'s worker was let go'
+            try:
+                verify(b, contents)
+            except AssertionError as e:
+                raise AssertionError(f'another mount\'s pread() inside the window returned old bytes or a short read: {e}')
+            overwrite(b, contents, b'B' * PART, PART // 2)
+            os.fsync(b)
+            verify(a, contents)
+            overwrite(a, contents, b'C' * 1024, PART)
+            os.fsync(a)
+        finally:
+            os.write(worker, b'G')
+        verify(b, contents)
+        verify(a, contents)
+    print(f'PASS another mount opens, reads and writes a new file before the other group knows its rights (open() {took:.2f} s)', flush=True)
 
 
 def created_first_flush(cluster, work):
@@ -1566,7 +1623,7 @@ def mount(cluster, node, name, *rest, **kw):
     return Within(k.Mount(cluster, node, f'{mode}-{name}', *rest, **kw), mode)
 
 
-CREATED = ('created_lost_reply', 'created_first_flush', 'created_commits')   # D83, one after the other on one cluster
+CREATED = ('created_lost_reply', 'created_first_flush', 'created_commits', 'created_window_peer')   # D83, one after the other on one cluster
 IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
              'metadata_revision')
 SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests')
@@ -1588,6 +1645,7 @@ def main():
     mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
     mode.add_argument('--created-commits', action='store_true', help='D83: commits per new file written once and closed at once')
     mode.add_argument('--stat-beside-creates', action='store_true', help='K236: another mount\'s stat() of a mount\'s files beside that mount\'s create load')
+    mode.add_argument('--created-window-peer', action='store_true', help='K236: another mount opens, reads and writes a new file while the other metadata group has not been told its rights')
     mode.add_argument('--created-first-flush', action='store_true', help='D83: a new file\'s first flush meets a failed rights query')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
@@ -1647,6 +1705,8 @@ def main():
                 created_lost_reply(cluster, work)
             elif name == 'created_first_flush':
                 created_first_flush(cluster, work)
+            elif name == 'created_window_peer':
+                created_window_peer(cluster, work)
             elif name == 'created_commits':
                 created_commits(cluster, work)
             elif name == 'stat_beside_creates':

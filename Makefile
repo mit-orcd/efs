@@ -1801,6 +1801,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k236_cross_mount.py
 	python3 tests/test_k236_cross_mount.py --contended-recall
 	python3 tests/test_k236_cross_mount.py --created-lost-reply --created-first-flush --created-commits
+	python3 tests/test_k236_cross_mount.py --created-window-peer
 	python3 tests/test_k236_cross_mount.py --stat-beside-creates
 	python3 tests/test_k240_report_no_id.py
 	python3 tests/test_k171_exit_overwrite.py
