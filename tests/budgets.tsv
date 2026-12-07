@@ -660,6 +660,7 @@ python3 tests/test_raft_slow_sync.py	30	1	fast suite, 30 s ceiling	test	harness	
 python3 tests/test_host_inbox.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Compile the actual bounded inbox slicing and pump wake checks
 python3 tests/test_k121_recapture.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Source order: each truncate attempt runs a ReadIndex of its own before the precondition
 python3 tests/test_host_batch_handoff.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Execute production inbox drain/handoff with a real waiting mutex owner
+python3 tests/test_k232_leader_hold.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K232: the leader hold, its wake, the stop wake and the 900 ms bound with real threads
 python3 tests/test_receive_persist.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,common/batch_obs,common/log_ts,common/telemetry,raft	Real Raft core plus actual host barrier handoff: no early authority, other-group progress
 python3 tests/test_raft_sync_rotation.py	30	1	fast suite, 30 s ceiling	test	raft,common/batch_obs,common/checksum,common/log_ts,common/telemetry	Real disk store: a stalled fdatasync pins rotation and its durable watermark
 python3 tests/test_host_checkpoint.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Verify the actual pump/shutdown helper cannot save past failed KV sync
