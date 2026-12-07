@@ -80,6 +80,25 @@ static void test_create_lookup_unlink(void)
     efs_kv_mem_free(kv);
 }
 
+/* K229: unlink() of a plainly created file must leave the proof of deletion
+ * (a transaction version above 0 on the inode key) that the reclaim journal
+ * rebuild and the inode allocator read. */
+static void test_k229_unlink_leaves_version(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    efs_ino_t ino = 0;
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kl = 0;
+    uint64_t ver = 99;
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k229", &ino) == EFS_OK && ino, "create");
+    CHECK(efs_kv_key_inode(efs_kv_inode_shard(ino), ino, key, &kl) == EFS_OK, "key");
+    CHECK(efs_txn_ver_get(kv, key, kl, &ver) == EFS_OK && ver == 0, "live file: no version");
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "k229", T0) == EFS_OK, "unlink");
+    CHECK(efs_txn_ver_get(kv, key, kl, &ver) == EFS_OK && ver > 0, "unlinked file: version above 0");
+    efs_kv_mem_free(kv);
+}
+
 static void test_mkdir(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -9693,6 +9712,7 @@ int main(int argc, char **argv)
     RUN(test_create_log_at_matches);
     RUN(test_alloc_skips_live);
     RUN(test_alloc_skips_retired_version);
+    RUN(test_k229_unlink_leaves_version);
     RUN(test_mkdir_log_at_matches);
     RUN(test_create_log_at_dup_hint);
     RUN(test_alloc_vs_txn_intent);

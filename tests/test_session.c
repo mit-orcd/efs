@@ -201,6 +201,11 @@ static void test_i19_lease(void)
     CHECK(efs_lease_any(kv, ino, row.generation) == 0, "empty");
     CHECK(efs_meta_apply_reclaim(kv, ino) == EFS_OK, "reclaim");
     CHECK(efs_meta_apply_get_inode(kv, ino, &row) == EFS_ERR_NOT_FOUND, "gone");
+    { /* K229: the last close leaves the proof of deletion */
+        uint8_t k[EFS_KV_KEY_MAX]; uint32_t kl = 0; uint64_t ver = 0;
+        CHECK(efs_kv_key_inode(efs_kv_inode_shard(ino), ino, k, &kl) == EFS_OK &&
+              efs_txn_ver_get(kv, k, kl, &ver) == EFS_OK && ver > 0, "reclaim leaves version");
+    }
     efs_kv_mem_free(kv);
 }
 

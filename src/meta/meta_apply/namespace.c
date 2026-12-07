@@ -135,9 +135,9 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     uint8_t k_ln[EFS_KV_KEY_MAX], v_ln[LANE_VAL];
     uint8_t k_reap[EFS_KV_KEY_MAX], v_reap[EFS_META_REAP_VAL];
     uint8_t k_opid[EFS_KV_KEY_MAX], v_opid[EFS_OPID_VAL_MAX];
-    uint8_t k_xa[EFS_KV_KEY_MAX];
+    uint8_t k_xa[EFS_KV_KEY_MAX], k_ver[EFS_KV_KEY_MAX], v_ver[8];
     uint32_t kl = 0, kh = 0, ki = 0, kp = 0, kln = 0, kr = 0, kxa = 0;
-    struct efs_kv_item it[18];
+    struct efs_kv_item it[19];
     struct efs_delegation_event_items event;
     struct efs_expiry_change expiry_change;
     uint32_t n = 0, psh, hsh, dsh, nlink_after = 0;
@@ -379,6 +379,10 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
             it[n].op = EFS_KV_DEL;
             it[n].key = k_ino;
             it[n].klen = ki;
+            n++;
+            rc = meta_ver_mark_item(kv, k_ino, ki, k_ver, v_ver, &it[n]);
+            if (rc != EFS_OK)
+                return rc;
             n++;
             rc = xattr_del_item(kv, row.ino, k_xa, &kxa, &it[n], &xa);
             if (rc != EFS_OK)

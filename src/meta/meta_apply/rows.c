@@ -99,6 +99,24 @@ int meta_write_del(struct efs_kv *kv, const uint8_t *key, uint32_t kl)
     return rc == EFS_OK ? efs_kv_del(kv, key, kl) : rc;
 }
 
+int meta_ver_mark_item(struct efs_kv *kv, const uint8_t *key, uint32_t kl,
+                       uint8_t *vk, uint8_t *vv, struct efs_kv_item *it)
+{
+    uint32_t vl = 0;
+    uint64_t ver = 0;
+    int rc = efs_txn_ver_get(kv, key, kl, &ver);
+    if (rc == EFS_OK)
+        rc = efs_kv_key_ver(key, kl, vk, &vl);
+    if (rc != EFS_OK)
+        return rc;
+    vv[0] = (uint8_t)((ver + 1) >> 56); vv[1] = (uint8_t)((ver + 1) >> 48);
+    vv[2] = (uint8_t)((ver + 1) >> 40); vv[3] = (uint8_t)((ver + 1) >> 32);
+    vv[4] = (uint8_t)((ver + 1) >> 24); vv[5] = (uint8_t)((ver + 1) >> 16);
+    vv[6] = (uint8_t)((ver + 1) >> 8);  vv[7] = (uint8_t)(ver + 1);
+    *it = (struct efs_kv_item){EFS_KV_PUT, vk, vl, vv, 8};
+    return EFS_OK;
+}
+
 /* Rows of an inode that no name references: the query catalog picks the
  * deletion up at its next rebuild instead of scheduling one (kv_lsm.h). */
 int meta_cleanup_del(struct efs_kv *kv, const uint8_t *key, uint32_t kl)
