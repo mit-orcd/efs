@@ -29,6 +29,7 @@ struct efs_file_delegation {
     int own_loss; /* 1: this mount's own change or close is ending its rights; 2: they ended, so it asks again */
     uint64_t own_grant; /* the grant own_loss is about: another one lost later was not this mount's doing */
     pthread_mutex_t transition;
+    uint64_t releases; /* of transition, under mu: what a parked open() that found it held waits for */
     struct efs_cv changed;
 };
 
@@ -214,7 +215,7 @@ struct recall_progress {
 };
 static __thread struct recall_progress *draining;
 
-/* The explicit stop path passes 1. Only final description RELEASE may
+/* The explicit stop path passes CLOSE_ALL. Only final description RELEASE may
  * retain an unresolved FLUSH and leave a later real recall to drain it. */
 enum { CLOSE_DESCRIPTION = 2, CLOSE_ALL = 3 };
 
@@ -546,6 +547,16 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     return EFS_OK;
 }
 
+static void transition_release(struct efs_file_delegation *f)
+{
+    pthread_mutex_unlock(&f->transition);
+    pthread_mutex_lock(&mu);
+    f->releases++;
+    if (open_started && !stopping) /* the condition is destroyed after stop */
+        pthread_cond_signal(&open_ready);
+    pthread_mutex_unlock(&mu);
+}
+
 static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 {
     struct efs_opid id;
@@ -566,7 +577,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
         if (rc != EFS_OK)
             break;
         rc = observe(f, &id, opening, closing, &waiting, &w, &seen, NULL);
-        pthread_mutex_unlock(&f->transition);
+        transition_release(f);
         if (rc == EFS_OK && !waiting)
             break;
         if (rc == EFS_OK && opening == OPEN_CACHE)
@@ -1395,6 +1406,9 @@ struct pending_open {
     struct recall_wait seen;
     uint64_t from, moved, absolute, retry_at, callback_pass;
     int awaiting_callback;
+    int busy, interrupted; /* parked on a held transition; the kernel interrupted the request */
+    uint64_t releases;
+    unsigned parked, timed_out; /* trace: parks on a held transition, and those no wake ended */
     fuse_req_t req;
     fuse_ino_t ino;
     struct fuse_file_info fi;
@@ -1417,6 +1431,16 @@ static void queue_open(struct pending_open *p)
     pthread_cond_signal(&open_ready);
 }
 
+static void open_interrupted(fuse_req_t req, void *data)
+{
+    (void)req;
+    struct pending_open *p = data;
+    pthread_mutex_lock(&mu);
+    p->interrupted = 1;
+    pthread_cond_signal(&open_ready);
+    pthread_mutex_unlock(&mu);
+}
+
 int efs_open_call_parked(struct open_call *call, fuse_ino_t ino, const char *name,
                          struct fuse_file_info *fi, const struct efs_inode *created)
 {
@@ -1432,6 +1456,7 @@ int efs_open_call_parked(struct open_call *call, fuse_ino_t ino, const char *nam
         snprintf(p->name, sizeof(p->name), "%s", name);
     }
     efs_stop_open_pending(1);
+    fuse_req_interrupt_func(p->req, open_interrupted, p); /* an interrupt already sent calls it at once */
     pthread_mutex_lock(&mu);
     open_handoffs--;
     queue_open(p);
@@ -1448,10 +1473,18 @@ static int open_step(struct pending_open *p, struct efs_wait *w)
     struct efs_file_delegation *f = p->file;
     if (efs_wait_now_ms() >= efs_wait_until(w, NULL))
         return EFS_ERR_NO_QUORUM;
-    p->awaiting_callback = 0;
+    p->awaiting_callback = p->busy = 0;
+    pthread_mutex_lock(&mu);
+    p->releases = f->releases; /* before the try: a release after it is not missed */
+    pthread_mutex_unlock(&mu);
     int lock = pthread_mutex_trylock(&f->transition);
-    if (lock)
-        return lock == EBUSY ? OPEN_WAIT : EFS_ERR_IO;
+    if (lock) {
+        if (lock != EBUSY)
+            return EFS_ERR_IO;
+        p->busy = 1;
+        p->parked++;
+        return OPEN_WAIT;
+    }
     pthread_mutex_lock(&mu);
     int rc = p->drain.error;
     p->callback_pass = f->callback_pass;
@@ -1459,7 +1492,7 @@ static int open_step(struct pending_open *p, struct efs_wait *w)
     int waiting = 0;
     if (rc == EFS_OK)
         rc = observe(f, &p->id, 1, 0, &waiting, w, &p->seen, &p->drain);
-    pthread_mutex_unlock(&f->transition);
+    transition_release(f);
     p->awaiting_callback = waiting == 3;
     if (p->awaiting_callback) {
         struct efs_file_delegation *held = file_get(f->ino, f->gen);
@@ -1473,6 +1506,10 @@ static int open_step(struct pending_open *p, struct efs_wait *w)
 
 static void finish_pending_open(struct pending_open *p, int status, int interrupted)
 {
+    fuse_req_interrupt_func(p->req, NULL, NULL); /* waits out a running callback */
+    if (p->parked && efs_dcache_trace_on())
+        fprintf(stderr, "open-parked ino=%llu parks=%u by-timer=%u\n",
+                (unsigned long long)p->file->ino, p->parked, p->timed_out);
     pthread_mutex_lock(&mu);
     if (p->drain.error)
         status = p->drain.error;
@@ -1507,19 +1544,30 @@ static void *open_events(void *unused)
     for (;;) {
         while (!opens && (!stopping || open_handoffs))
             pthread_cond_wait(&open_ready, &mu);
-        struct pending_open *p = opens;
-        if (!p)
+        if (!opens)
             break;
-        if (!stopping && p->retry_at > efs_wait_now_ms() &&
-            !(p->awaiting_callback && p->callback_pass != p->file->callback_pass)) {
-            struct timespec end = {(time_t)(p->retry_at / 1000), (long)(p->retry_at % 1000) * 1000000L};
+        /* The first open that is due, not only the head: one still waiting must not hold one that was woken. */
+        uint64_t now = efs_wait_now_ms(), first = UINT64_MAX;
+        struct pending_open **at = &opens, *p;
+        int woken = 0;
+        for (; (p = *at); at = &p->next) {
+            woken = stopping || p->interrupted || (p->busy && p->releases != p->file->releases) ||
+                    (p->awaiting_callback && p->callback_pass != p->file->callback_pass);
+            if (woken || p->retry_at <= now)
+                break;
+            if (p->retry_at < first)
+                first = p->retry_at;
+        }
+        if (!p) {
+            struct timespec end = {(time_t)(first / 1000), (long)(first % 1000) * 1000000L};
             pthread_cond_timedwait(&open_ready, &mu, &end);
             continue;
         }
-        opens = p->next;
+        p->timed_out += p->busy && !woken;
+        *at = p->next;
+        if (open_tail == &p->next)
+            open_tail = at;
         p->next = NULL;
-        if (!opens)
-            open_tail = &opens;
         int stop = stopping;
         pthread_mutex_unlock(&mu);
         struct efs_wait_scope scope;
@@ -1535,7 +1583,8 @@ static void *open_events(void *unused)
         efs_wait_end(&w, NULL);
         efs_wait_scope_leave(&scope);
         if (rc == OPEN_WAIT) {
-            p->retry_at = efs_wait_now_ms() + 20;
+            /* A held transition is woken by its release: only the operation's own end is timed. */
+            p->retry_at = p->busy ? end : efs_wait_now_ms() + 20;
             if (p->retry_at > end)
                 p->retry_at = end;
             pthread_mutex_lock(&mu);
@@ -1566,6 +1615,7 @@ static int try_open_attach(struct efs_file_delegation *f)
     current.from = w.from_ms;
     current.moved = w.seen_ms;
     current.absolute = scope.absolute_ms;
+    current.retry_at = current.busy ? efs_wait_until(&w, NULL) : 0;
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
     if (rc != OPEN_WAIT)

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 143 diagnostic keys in 349 (key, function) rows, 36 error codes; 423 `fprintf(stderr` calls carry no key and are not listed.
+Found: 144 diagnostic keys in 350 (key, function) rows, 36 error codes; 423 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -142,6 +142,7 @@ Found: 143 diagnostic keys in 349 (key, function) rows, 36 error codes; 423 `fpr
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
+| `open-parked` | `src/client/efs_fuse/delegation.c` | `finish_pending_open` | `client/efs_fuse.delegation` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |
 | `opid-append-flag` | `src/client/inode_rpc.c` | `append_flagged` | `client/inode_rpc` |
 | `opid-append-flag-answer` | `src/client/inode_rpc.c` | `append_flagged` | `client/inode_rpc` |
