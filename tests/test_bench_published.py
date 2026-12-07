@@ -45,9 +45,15 @@ try:
     assert f'BENCH_OK kind=write logical_bytes={total} ' in out, out
     # A failed name collision cannot overwrite a previous benchmark fixture.
     bench('--size', total, '--workers', writers, '--id', 170, ok=False)
-    bench('--meta', '--export', 'default', '--files', 5, '--dirs', 2,
-          '--size', 4099, '--workers', 2, '--phases', 'mkdir,create', '--keep',
-          '--id', '18446744073709551615')
+    meta = subprocess.run([str(ROOT/'efs-bench'), c.ep(1), '--meta', '--export', 'default', '--files', '5',
+                           '--dirs', '2', '--size', '4099', '--workers', '2', '--phases', 'mkdir,create', '--keep',
+                           '--id', '18446744073709551615'], env=dict(env, EFS_OPID_TRACE_VERBOSE='1'), text=True,
+                          capture_output=True, timeout=90)
+    assert meta.returncode == 0, (meta.returncode, meta.stdout, meta.stderr)
+    # K236: each file with data is created held (a pending open) and released afterwards (flags 4, CLEAR_PENDING).
+    held_creates = re.findall(r'kind=RETAINED_CREATE ', meta.stderr)
+    releases = re.findall(r'kind=LEASE ino=\d+ flags=4\b', meta.stderr)
+    assert (len(held_creates), len(releases)) == (5, 5), f'held creates, releases: {len(held_creates)}, {len(releases)}'
     # Start the reader only after the benchmark processes (and their caches) exit.
     m = k.Mount(c, 3, 'cold-reader')
     parents = sorted(m.path.glob('bench-data-170-w*'))
@@ -81,10 +87,9 @@ try:
     try:
         path = held.path/'bench-data-171-w0/payload'
         deadline = time.monotonic() + 30
-        while not path.exists():
+        while not path.exists():   # the file is held from its create: no need to wait for the write to be under way
             assert writer.poll() is None and time.monotonic() < deadline, 'setup: efs-bench created nothing'
             time.sleep(0.02)
-        time.sleep(0.7)   # into the 2.5 s timed write: it may publish nothing before it ends, so there is no size to wait for
         fd = os.open(path, os.O_RDONLY)
         try:
             for _ in range(4):   # the third data operation asks for the rights
@@ -94,13 +99,13 @@ try:
             os.close(fd)
         before = held.text()
         out = writer.communicate(timeout=60)[0].decode()
-        assert writer.returncode == 0 and 'BENCH_OK kind=write' in out, out
-        # More was published after the mount's reads: the bench was still writing, holding its open, when they ran.
-        assert seen < path.stat().st_size, f'setup: efs-bench had published all {seen} bytes before the mount read'
         views = [line for line in before.splitlines() if f'delegation observe ino={ino} ' in line]
         assert views, 'setup: the mount never asked about the file'
         assert not [line for line in views if ' owner=1 ' in line], \
             'a mount was given cache rights of a file efs-bench is writing: ' + views[-1]
+        assert writer.returncode == 0 and 'BENCH_OK kind=write' in out, out
+        # More was published after the mount's reads: the bench was still writing, holding the file, when they ran.
+        assert seen < path.stat().st_size, f'setup: efs-bench had published all {seen} bytes before the mount read'
     finally:
         if writer.poll() is None:
             writer.kill()

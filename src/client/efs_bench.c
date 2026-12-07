@@ -436,7 +436,11 @@ static int published_client_start(const char *seed, const char *export_name)
 
 /* K236 (D53, D74, D88): while efs-bench writes a file no mount may be given its cache rights, because the members take
  * a publication without them for a file nobody holds. The file is created as a mount creates one, with a pending open
- * on it (in the create itself, so there is no gap), and that is released after the publication. */
+ * on it (in the create itself, so there is no gap), and that is released after the publication.
+ * held->complete says the caller owes bench_release(). An error leaves it 0: a create with no answer in 30 s may
+ * still have happened, and the session revoke at exit is what then frees the file. */
+static int bench_release(struct efs_client_create_request *held);
+
 static int bench_create_held(efs_ino_t dir, const char *name, uid_t uid, gid_t gid, efs_ino_t *ino,
                              struct efs_client_create_request *held)
 {
@@ -453,7 +457,9 @@ static int bench_create_held(efs_ino_t dir, const char *name, uid_t uid, gid_t g
     if (rc != EFS_OK) { (void)efs_client_create_reset(held); return rc; }
     *ino = held->inode.ino;
     struct efs_inode row;   /* the library's write finds the file in its local table: put it there */
-    return efs_client_stat_refresh(*ino, &row);
+    rc = efs_client_stat_refresh(*ino, &row);
+    if (rc != EFS_OK) (void)bench_release(held);
+    return rc;
 }
 
 static int bench_release(struct efs_client_create_request *held)
@@ -565,7 +571,7 @@ ready:
     }
 done:
     if (wb) efs_wb_description_close(wb);
-    if (held.active) {
+    if (held.complete) {
         int released = bench_release(&held);
         if (w->rc == EFS_OK) w->rc = released;
     }
@@ -784,7 +790,7 @@ static void *meta_worker(void *arg)
                     !wb || efs_wb_description_sync(wb, 0))
                     a->fail++;
                 if (wb) efs_wb_description_close(wb);
-                if (held.active && bench_release(&held) != EFS_OK)
+                if (held.complete && bench_release(&held) != EFS_OK)
                     a->fail++;
             }
             a->ops++;
