@@ -31,6 +31,10 @@ and implementation gates NOTRUN; historical evidence and durability preserved.
 [compact-span gate proposal and summary](alpha-1.1-compact-span-gate.md).
 Proposal only: product implementation and runtime qualification remain NOTRUN.
 Existing Alpha 1.0 blockers and release verdicts are unchanged.
+User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](k/K257.md),
+[K258 per-inode dirty discovery](k/K258.md), and [K259 shorter snapshot locks](k/K259.md).
+Their pages contain implementation instructions and mandatory evidence gates:
+shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
 
 ## Current
 

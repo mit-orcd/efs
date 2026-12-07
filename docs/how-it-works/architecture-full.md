@@ -1666,6 +1666,10 @@ and implementation gates NOTRUN; historical evidence and durability preserved.
 [compact-span gate proposal and summary](../status/alpha-1.1-compact-span-gate.md).
 Proposal only: product implementation and runtime qualification remain NOTRUN.
 Existing Alpha 1.0 blockers and release verdicts are unchanged.
+User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](../status/k/K257.md),
+[K258 per-inode dirty discovery](../status/k/K258.md), and [K259 shorter snapshot locks](../status/k/K259.md).
+Their pages contain implementation instructions and mandatory evidence gates:
+shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
 
 ### Current
 
@@ -1725,6 +1729,15 @@ establish completed implementation.
 **October 15 reconciliation:** [Review of stale claims and remaining gates](../status/2026-10/open-item-reconciliation-20261015.md). Read these annotations before treating dated implementation descriptions as current tasks. No new global acceptance or deployment is implied.
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](#appendix-1--status--current-index-and-acceptance-entry-points) links newer platform evidence and scope changes; the [complete earlier index](../status/archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
+
+#### December 7: Alpha 1.1 write-publication blockers
+
+User-required, OPEN: [K257 rolling uploads](../status/k/K257.md),
+[K258 per-inode dirty discovery](../status/k/K258.md),
+[K259 shorter shared snapshot locks](../status/k/K259.md). Implement one at a time under
+the [shared handoff and gates](../status/alpha-1.1-consolidation.md#k257k259-write-publication-blockers);
+no code or runtime changes are established by this entry. Alpha 1.0 unchanged.
+Coding waits for K236/K171/K252 integration and the shared measurement review (D89).
 
 #### 1a. The work queue
 
@@ -1920,6 +1933,24 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D89 — three write-publication improvements block alpha 1.1 (user, Dec 7)
+
+The user's preceding request was: "what do you see in the **write flushing/publication  path using the graphify skill that could be improved?**"
+After the review identified rolling uploads, per-inode dirty discovery and
+shorter publication-snapshot locks, the user instructed: "create three new K for each of these three, they are blocking alpha 1.1, put enough instructions so a less talented agent can do the coding work".
+
+This records the user's decision, not a new question or inferred approval to
+start coding. [K257](../status/k/K257.md), [K258](../status/k/K258.md) and [K259](../status/k/K259.md) are OPEN
+Alpha 1.1 blockers. Their `Blocks alpha: no` fields follow D87/K254: that field
+counts Alpha 1.0 blockers. The Alpha 1.1 exit checklist owns their release gate.
+The implementation guidance, interpreted by the reviewing agent, requires a
+shared measurement before source changes, after the coordinator confirms the
+active K236/K171/K252 Alpha 1.0 edits to `write.c` have landed. This does not
+claim any optimization is implemented, establish a measured speedup, authorize
+compact spans or relax durability. The original quote mandates the three
+blockers; their technical sequencing is review guidance, not additional words
+attributed to the user.
 
 ### D88 — efs-bench is fixed to ask for a file's rights; no limit line (user, Dec 7, asked by the K236 fork)
 
