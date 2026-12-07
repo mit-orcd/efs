@@ -561,7 +561,7 @@ int efs_meta_apply_sweep_chunk(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
  * `init` is mkfs with salt 0. Salt is the per-export value MKDIR scatter
  * hashes with (architecture.md §7.4). */
 int efs_meta_apply_init(struct efs_kv *kv, uint64_t now);
-int efs_meta_apply_mkfs(struct efs_kv *kv, uint64_t now, uint64_t salt);
+int efs_meta_apply_mkfs(struct efs_kv *kv, uint64_t now, uint64_t salt, uint32_t uid, uint32_t gid);
 /* Salt read tries the ROOT-shard record first, then the even group's
  * anchor-shard record (EFS_MD_CMD_SALT) — a node hosting only the even
  * group never applied MKFS. EFS_ERR_NOT_FOUND when neither anchor carries
