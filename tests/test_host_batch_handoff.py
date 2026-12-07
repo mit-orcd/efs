@@ -51,6 +51,7 @@ static void __attribute__((unused)) host_pending_reads(struct efs_raft_host*h){
 static void __attribute__((unused)) host_publish_view(struct group_views*gv,int gi,struct efs_raft*r){(void)gv;(void)r;assert(!active && kv_hold && gi>=0 && gi<2);published|=1u<<gi;}
 static void __attribute__((unused)) host_waiters_wake(struct group_views*gv){(void)gv;assert(published==3 && !active);wakes=batches;}
 static void __attribute__((unused)) host_delegation_wake(int stop){(void)stop;}
+static void __attribute__((unused)) host_leader_wake(void){}
 static int host_inbox_take(struct efs_raft_host*h,struct host_inbox_item*i){
  (void)h;for(unsigned j=0;j<5;j++){i[j]=(struct host_inbox_item){.buf=calloc(1,5),.len=5};assert(i[j].buf);i[j].buf[0]=(j%2)*2;}return 5;
 }

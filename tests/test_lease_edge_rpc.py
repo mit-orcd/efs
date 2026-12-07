@@ -32,6 +32,8 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n){assert(n==3);return
 static unsigned peer_retries;
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard,efs_node_id_t *nid,efs_node_id_t skip)
 {route=shard;(void)skip;*nid=1;return &connection;}
+static struct efs_conn *rpc_hint_or_voter(uint32_t shard,efs_node_id_t *target,efs_node_id_t skip,efs_node_id_t *nid) /* K232: no member is marked down here */
+{*nid=*target;return *target?efs_client_conn_get(*target):raft_voter_conn_skip(shard,nid,skip);}
 static void rpc_retry_peer(uint32_t shard,efs_node_id_t nid,efs_node_id_t *target,efs_node_id_t *skip,int failed)
 {(void)shard;(void)failed;*target=0;*skip=nid;peer_retries++;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
