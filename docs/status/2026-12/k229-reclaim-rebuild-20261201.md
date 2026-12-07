@@ -230,7 +230,7 @@ A file whose removal fails keeps the member fail closed, so the next start scans
 rebuild cannot judge (no Raft host), a stop, then a start that must refuse a live inode's PUT with `EFS_ERR_IO`, and
 once the oracle answers must fence the two dead inodes and remove the file. Red on devel cd385b3b1 at
 `t_resume` (`reclaim_fail_closed` is 0 after the second start), green here. Mutants: resume off (`resume = 0`): red;
-marker never set: red; marker never removed: red (a later case fails).
+marker never set: red in `t_resume`; marker never removed: red in `t_fail_closed` (it asserts the file is gone after a finished rebuild; the check in `t_resume` is not reached). A removal that fails after the scan logs `reclaim: recovery scan finished but <path> could not be removed (errno=N)` and a marker that cannot be created logs `cannot create <path> (errno=N); refusing to start`; neither is covered by a case.
 
 **With daemons** (`fcstor010`, ordinary user, three members, 1 run per cell and tree, driver
 `scripts/evidence/forced-reclaim/k229.py`, cells `stop` and `kill`): deleted files of member 1 (plain / renamed /

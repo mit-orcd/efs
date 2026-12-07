@@ -1190,7 +1190,11 @@ static void *recover_main(void *arg)
     recover_flush(batch, &nb);
     free(batch);
     if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) return NULL; /* still fail closed */
-    if (recovering_clear() != EFS_OK) return NULL; /* still fail closed: the next start rebuilds again */
+    if (recovering_clear() != EFS_OK) { /* still fail closed: the next start rebuilds again */
+        efs_telemetry_log(0, "reclaim: recovery scan finished but %s/" RJ_RECOVERING_FILE " could not be removed (errno=%d); data PUTs stay refused\n",
+                rj.root, errno);
+        return NULL;
+    }
     efs_telemetry_log(0, "reclaim: recovery complete, %llu dead inodes fenced; writes re-admitted\n",
             (unsigned long long)__atomic_load_n(&rj.recovered, __ATOMIC_RELAXED));
     pthread_mutex_lock(&rj.mu);
@@ -1239,7 +1243,10 @@ int server_reclaim_init(struct efsd_server *s)
         __atomic_store_n(&s->reclaim_fail_closed, 1, __ATOMIC_RELEASE);
         efs_telemetry_log(0, "reclaim: journal verification FAILED in %s; data PUTs refused until recovery\n",
                 rj.dir);
-        if (recovering_set() != EFS_OK) return EFS_ERR_IO; /* before the journal is set aside */
+        if (recovering_set() != EFS_OK) { /* before the journal is set aside */
+            efs_telemetry_log(0, "reclaim: cannot create %s/" RJ_RECOVERING_FILE " (errno=%d); refusing to start\n", rj.root, errno);
+            return EFS_ERR_IO;
+        }
         /* K30: a second failure within the same second must not collide
          * with the earlier aside (rename onto a non-empty directory). */
         char aside[4300];

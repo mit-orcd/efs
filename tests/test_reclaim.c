@@ -328,6 +328,8 @@ static void t_fail_closed(void)
     wait_readmitted();
     assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
     assert(!put(9102,1,0));
+    {char mk[8192];snprintf(mk,sizeof(mk),"%s/" RJ_RECOVERING_FILE,roots[0]);
+     assert(access(mk,F_OK)<0&&errno==ENOENT);} /* K229: a finished rebuild leaves no marker */
     assert(put(9100,1,0)==EFS_ERR_STALE && put(9101,1,0)==EFS_ERR_STALE);
     wait_drained();
     assert(!inode_dir_exists(9100) && !inode_dir_exists(9101) && inode_dir_exists(9102));
