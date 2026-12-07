@@ -56,6 +56,13 @@ MUTANTS = [
     (CREATED, 'a second rights query for a file does not wait for the one that is telling the other group (D83)',
      [('src/server/raft_host.c', '        if (!busy) {\n            if (spare)\n                *(mine = spare) = file;',
        '        if (1) {\n            if (spare)\n                *(mine = spare) = file;', 1)], 'red'),
+    # Two waits hold the other mount's open(): the kernel's attribute request before it (until the creator has paused)
+    # and the open's own step. Either alone keeps the case green; the entry cuts both.
+    ('--created-window-peer', 'another mount\'s open() of a new file returns while the creator still holds the rights',
+     [(D, '    if (v.barrier && v.phase == EFS_DELEG_PAUSED)\n        return rc;\n    if (reading && v.barrier && v.has_quota_attrs',
+          '    if (v.barrier)\n        return rc;\n    if (reading && v.barrier && v.has_quota_attrs', 1),
+      (D, '    if (waiting && (rc == EFS_OK || rc == EFS_ERR_STALE || election_in_progress(rc)))\n        return OPEN_WAIT;\n    return rc;',
+          '    return rc;', 1)], 'red'),
     ('--created-window-peer', 'a member answers a rights query for a new file without telling the other group',
      [('src/server/raft_host.c', '    int sync = host_delegation_sync(h, group, file, gen, state);', '    int sync = EFS_OK;', 1),
       ('src/server/raft_host.c', '    return state->mirror_pending ? EFS_ERR_BUSY : EFS_OK;\n}', '    return EFS_OK;\n}', 1)], 'red'),
