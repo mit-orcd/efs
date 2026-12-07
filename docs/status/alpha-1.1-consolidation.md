@@ -89,6 +89,11 @@ write path. This is not a claim that the fix or the outstanding review points
 are accepted or landed. The amd figures supplied by the fork are reported
 results, not independently rerun here. No new host test was run for this review.
 
+Coordinator, December 7: the fix landed as wave 307 (branch head `93384dbd5`, merge `659727270`). Since `3c85ad9be` the
+branch removed the test's fixed sleep, releases on every held path (two leaks), checks the `--meta` creates with a
+failing case, and prints the bench's session uuid. The baseline for K257 to K259 is the `efs-bench` of that merge.
+A killed bench now keeps an unlinked file's space until its session is fenced (limits page).
+
 The branch creates written files with a pending open, uploads/publishes them,
 then releases that hold. This prevents a mount receiving cache rights while
 the bench writes; it does not mean the bench itself acquired exclusive cache
