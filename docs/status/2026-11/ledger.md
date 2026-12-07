@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 306: candidate 1 result](ledger/20261207-049-wave-306.md): **register update Dec 7 (status pages only; no code)**
 - [Wave 305 merge](ledger/20261207-048-wave-305.md): **merged into devel Dec 7 (status pages only; no code, no run)**
 - [Wave 304 merge](ledger/20261207-047-wave-304.md): **merged into devel Dec 7 (status pages only; no code, no run)**
 - [Wave 303 merge](ledger/20261207-046-wave-303.md): **merged into devel Dec 7 (test page only; no run)**

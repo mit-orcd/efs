@@ -191,7 +191,10 @@ class Plan(unittest.TestCase):
             plan = Path(d) / 'scripts'
             plan.mkdir()
             lines = (ROOT / 'scripts/candidate_plan.tsv').read_text().splitlines(True)
-            for row in ('K088', 'K105'):  # FIXED and VERIFY must both be diagnosed.
+            # One planned row of each state, read from the register: rows leave FIXED and VERIFY when a candidate passes.
+            states = {p.stem: re.search(r'(?m)^- State: (\w+)', p.read_text())[1] for p in (ROOT / 'docs/status/k').glob('K*.md')}
+            planned = sorted(l.split('\t')[0] for l in lines)
+            for row in (next(k for k in planned if states.get(k) == s) for s in ('FIXED', 'VERIFY')):  # both must be diagnosed
                 (plan / 'candidate_plan.tsv').write_text(''.join(l for l in lines if not l.startswith(row + '\t')))
                 # Use the real tree for existence checks while replacing only the plan input.
                 real = plan_errors

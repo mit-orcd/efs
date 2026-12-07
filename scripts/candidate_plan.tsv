@@ -1,4 +1,5 @@
 # One line per FIXED or VERIFY row of docs/status/k (candidate-run-plan-20261124.md "Rows by run"). Tab separated.
+# A row that went to VERIFIED on a candidate keeps its line: the next candidate runs it again (the plan check asks a line only of FIXED and VERIFY rows).
 # tier: a live command (the groups in candidate_groups.tsv), b recipe test only, c no command. tests: recipe tests (comma list) a row owes from the make test result. reps: the batch repetition labels a row is judged by, written like gates (`*` the whole batch, `-` no repetition answers the row). gates: the qualify gates a Q cell must show PASS for this row ("*" = every Q cell of the row; "CELL+CELL=gate+gate;..." otherwise). SK=memory: the row also needs the memory verdict in that soak's result.json.
 # transport: tcp, rdma or either (both needed); members: largest of its groups; wall_min: longest of its groups.
 row	tier	groups	tests	gates	reps	transport	members	wall_min
