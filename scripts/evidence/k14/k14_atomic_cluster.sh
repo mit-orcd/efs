@@ -248,7 +248,7 @@ run)
   check "p7 sets: more units than transactions (at least 4 per transaction)" \
     '[ $((S1-S0)) -gt 0 ] && [ $((U1-U0)) -ge $((4*(S1-S0))) ]'
   for r in 0 3 7; do
-    got=$("$WL" check "$D/mntA/sets.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-sets.log")
+    got=$("$WL" check "$D/mntB/sets.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-sets.log")
     check "p7 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
   done
   fi
