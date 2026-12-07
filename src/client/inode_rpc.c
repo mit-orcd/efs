@@ -2432,9 +2432,8 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
     efs_wait_begin(&w);
     for (unsigned attempt=0;bounded || attempt<8;attempt++) {
         if (efs_wait_over(&w)) return lost?EFS_ERR_NET:EFS_ERR_BUSY;
-        efs_node_id_t nid=target;
-        struct efs_conn *conn=target?efs_client_conn_get(target):
-            raft_voter_conn_skip(shard,&nid,skip);
+        efs_node_id_t nid;
+        struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid); /* K232: not a member marked down */
         uint8_t type=0;uint32_t len=0;void *payload=NULL;
         /* K34: a group leader in orderly stop closes its connections; one
          * failed exchange is not the verdict. Re-pick another voter after a
@@ -5178,6 +5177,10 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                              (efs_node_id_t)(out->leader_hint + 1) : 0;
                 if (target)
                     skip = 0;
+                /* K232: a refusal that names another member is followed at once, as session_command_reply and the
+                 * inode loop do; the third on is paced, so two members naming each other cannot spin. */
+                if (target && attempt < 3)
+                    continue;
             }
         }
         if (rpc_writer_retry_pause(attempt) != EFS_OK)

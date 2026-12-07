@@ -245,7 +245,7 @@ int main(void)
         else {
             assert(rc == EFS_OK && sends == 2 && rep.index == 91 && rep.term == 23 && rep.salt == 17);
             if (scenario == 6) assert(targeted == 1 && releases == 2);
-            else if (scenario == 12) assert(targeted == 1 && last_node == 3 && pauses == 2);
+            else if (scenario == 12) assert(targeted == 1 && last_node == 3 && pauses == 1);
             else assert(npicked == 2 && picked[0] == 1 && picked[1] == 2 && drops == 1);
         }
     }

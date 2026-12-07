@@ -25,3 +25,10 @@ rep('        if (reply.rc==EFS_ERR_NOT_PRIMARY) {\n', '''        if (reply.rc!=E
 rep('rpc_writer_retry_pause(attempt)',
     '(fprintf(stderr,"probe-rpc session_command_reply attempt=%u\\n",attempt),rpc_writer_retry_pause(attempt))', 2)
 path.write_text(text[:start] + body + text[end:])
+
+text = path.read_text()
+start = text.index('static int delegation_query(') if 'static int delegation_query(' in text else text.index('int delegation_query(')
+old = '                rpc_retry_peer(shard, nid, &target, &skip, 0);\n                named_by = nid;\n'
+at = text.index(old, start)
+text = text[:at] + '                fprintf(stderr,"probe-deleg shard=%u nid=%u hint=%d attempt=%u\\n",shard,(unsigned)nid,out->leader_hint,attempt);\n' + text[at:]
+path.write_text(text)
