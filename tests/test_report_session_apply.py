@@ -6,7 +6,7 @@ import tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
-a=s.index('static void unpack_report_ticket(');b=s.index('\n/* Same encoding as sim_txn_apply.',a)
+a=s.index('static void unpack_report_ticket(');b=s.index('\n/* Single-record publication and an EXACT',a)
 code=r'''
 #include "efs/protocol.h"
 #include "efs/meta_apply.h"

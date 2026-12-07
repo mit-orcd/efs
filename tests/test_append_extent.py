@@ -10,10 +10,13 @@ def fn(name):
 c=r'''
 #include "efs/meta_apply.h"
 #include "efs/write_extent.h"
+#include "efs/meta_cmd.h"
+#include "efs/raft.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 struct server {pthread_mutex_t lock;};
 struct efs_raft_host {struct server *s;struct efs_kv *kv;};
 struct host_resize_ctx {struct efs_raft_host *h;int *hint;};
@@ -34,7 +37,12 @@ static int txid_rc;
 static int host_txid_on(struct efs_raft_host *h,const struct efs_txn_parts *p,uint32_t shard,struct efs_txid *t){(void)h;(void)p;(void)t;assert(shard==efs_kv_inode_shard(1));return txid_rc;}
 int efs_meta_retire_append_barriers(struct efs_kv *kv,efs_ino_t ino,const struct efs_opid *id,const struct efs_txid *tx,const struct efs_meta_append_ops *ops,void *ctx){(void)kv;(void)ino;(void)id;(void)tx;(void)ops;(void)ctx;assert(closed);return retire_rc;}
 int efs_meta_append_prune_due(struct efs_kv *kv,efs_ino_t ino){(void)kv;(void)ino;return prune_rc!=0;}
-static int host_append_prune_batched(struct efs_raft_host *h,efs_ino_t ino,const struct efs_txid *tx,int *hint,unsigned *removed){(void)h;(void)ino;(void)tx;(void)hint;(void)removed;assert(prune_rc);return prune_rc;}
+int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *row){(void)kv;assert(ino==1);row->generation=7;row->content_epoch=9;return EFS_OK;}
+static void wr64be(uint8_t *p,uint64_t v){for(int i=0;i<8;i++)p[i]=(uint8_t)(v>>(56-8*i));}
+/* one cleanup page is one command on the inode's group, bound to the row's generation and content epoch */
+static int host_propose_wait(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,int *hint){(void)h;(void)hint;
+ uint8_t want[25]={EFS_MD_CMD_APPEND_PRUNE_ATOMIC};wr64be(want+1,1);wr64be(want+9,7);wr64be(want+17,9);
+ assert(prune_rc&&group==efs_raft_shard_group(efs_kv_inode_shard(1))&&n==sizeof(want)&&!memcmp(cmd,want,sizeof(want)));return prune_rc;}
 static int host_txn_coord(void *ctx,const struct efs_txid *tx,uint32_t shard,int *decision){(void)ctx;(void)tx;(void)shard;(void)decision;return EFS_OK;}
 int efs_meta_capture_append(struct efs_kv *kv,efs_ino_t ino,uint64_t len,const struct efs_opid_req *q,efs_txn_coord_fn coord,void *ctx,struct efs_meta_append_plan *p){(void)kv;(void)ino;(void)len;(void)q;(void)coord;(void)ctx;p->offset=captured;return EFS_OK;}
 static int host_append_atomic_eligible(struct efs_raft_host *h,const struct efs_meta_append_plan *p){(void)h;(void)p;return atomic_path;}
