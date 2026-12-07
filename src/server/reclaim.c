@@ -61,6 +61,7 @@
 /* The state record lives in the storage root, outside meta/, so restoring
  * an older (self-consistent) copy of meta/ shows up as missing segments. */
 #define RJ_STATE_FILE ".efs-reclaim-state"
+#define RJ_RECOVERING_FILE ".efs-reclaim-recovering" /* K229: present while a rebuild has not finished */
 #define RJ_REC_TAG 0x52524543u /* "RREC" */
 #define RJ_SEG_RECORDS 16384u
 #define RJ_CAP (1u << 18)       /* unretired records per node */
@@ -224,6 +225,33 @@ static int fsync_dir(const char *dir)
     int rc = fsync_fd(fd);
     close(fd);
     return rc;
+}
+/* K229: a rebuild that is cut off (stop, crash) leaves this file, so the next start resumes it
+ * instead of admitting writes over a journal that never saw the deletions. */
+static int recovering_path(char *out, size_t n)
+{
+    return snprintf(out, n, "%s/" RJ_RECOVERING_FILE, rj.root) < (int)n ? 0 : -1;
+}
+static int recovering_present(void)
+{
+    char p[4300];
+    return !recovering_path(p, sizeof(p)) && access(p, F_OK) == 0;
+}
+static int recovering_set(void)
+{
+    char p[4300];
+    if (recovering_path(p, sizeof(p))) return EFS_ERR_IO;
+    int fd = open(p, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0) return EFS_ERR_IO;
+    int rc = fsync_fd(fd);
+    close(fd);
+    return rc ? EFS_ERR_IO : fsync_dir(rj.root);
+}
+static int recovering_clear(void)
+{
+    char p[4300];
+    if (recovering_path(p, sizeof(p)) || (unlink(p) && errno != ENOENT)) return EFS_ERR_IO;
+    return fsync_dir(rj.root);
 }
 static void seg_path(char *out, size_t n, uint64_t seq)
 {
@@ -1162,6 +1190,7 @@ static void *recover_main(void *arg)
     recover_flush(batch, &nb);
     free(batch);
     if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) return NULL; /* still fail closed */
+    if (recovering_clear() != EFS_OK) return NULL; /* still fail closed: the next start rebuilds again */
     efs_telemetry_log(0, "reclaim: recovery complete, %llu dead inodes fenced; writes re-admitted\n",
             (unsigned long long)__atomic_load_n(&rj.recovered, __ATOMIC_RELAXED));
     pthread_mutex_lock(&rj.mu);
@@ -1188,6 +1217,7 @@ int server_reclaim_init(struct efsd_server *s)
     snprintf(meta, sizeof(meta), "%s/meta", s->storage_paths[0]);
     mkdir(meta, 0755);
     if (verify_and_replay() == 0) {
+        int resume = recovering_present();
         for (uint64_t i = rj.head; i < rj.tail; i++) {
             struct rj_rec *r = rec_at(i);
             if (r->kind != EFS_RECLAIM_SUPERSEDED) fence_insert_locked(r->eid, r->ino);
@@ -1198,11 +1228,18 @@ int server_reclaim_init(struct efsd_server *s)
         efs_telemetry_log(0, "reclaim: journal epoch=%llu segments=%u records=%llu replayed\n",
                 (unsigned long long)rj.epoch, rj.nseg,
                 (unsigned long long)(rj.tail - rj.head));
+        if (resume) {
+            /* K229: the last rebuild never finished; scan again before writes are admitted. */
+            __atomic_store_n(&s->reclaim_fail_closed, 1, __ATOMIC_RELEASE);
+            rj.recovering = 1;
+            efs_telemetry_log(0, "reclaim: an earlier journal rebuild did not finish; data PUTs refused until it does\n");
+        }
     } else {
         /* Fail closed, then rebuild from a scan under a fresh epoch. */
         __atomic_store_n(&s->reclaim_fail_closed, 1, __ATOMIC_RELEASE);
         efs_telemetry_log(0, "reclaim: journal verification FAILED in %s; data PUTs refused until recovery\n",
                 rj.dir);
+        if (recovering_set() != EFS_OK) return EFS_ERR_IO; /* before the journal is set aside */
         /* K30: a second failure within the same second must not collide
          * with the earlier aside (rename onto a non-empty directory). */
         char aside[4300];
