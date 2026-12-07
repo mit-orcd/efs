@@ -666,28 +666,87 @@ def created_lost_reply(cluster, work):
     print('PASS a create whose open step reply was lost leaves no rights behind', flush=True)
 
 
+def settled_commits(cluster):
+    """The members' commit sum over both groups, read when two reads 0.1 s apart are equal."""
+    def commits():
+        status, out = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))
+        return sum(int(c) for c in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
+    seen, end = commits(), time.monotonic() + 10
+    while time.monotonic() < end:
+        time.sleep(0.1)
+        now = commits()
+        if now == seen:
+            return now
+        seen = now
+    raise AssertionError('the members\' commit sum did not stop moving in 10 s')
+
+
+def stat_beside_creates(cluster):
+    """K236: another mount's stat() of a mount's files beside that mount's own create load. Four mounts create and
+    close unwritten files from 8 threads each (one mount alone does not show the defect). After 1 s of that, another mount's stat() of a file the loaded mount holds
+    open with 12 KiB unstored returns 12288, and of a file it has just closed returns 0, each inside 5 s; then the
+    loaded mount unmounts inside 5 s. With the give-back in the close commit (c0cbf1505) the mount listed one look
+    per closed file without bound: the stat() waited 30 s and returned -1 EIO, and unmount waited on the list."""
+    creator, other = mount(cluster, 1, 'creator'), mount(cluster, 2, 'other')
+    loaded = [creator] + [mount(cluster, node, f'loaded{node}') for node in (2, 3, 1)]
+    new = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    os.mkdir(creator.path / 'held')
+    dirs = [m.path / f'load{n}-{i}' for n, m in enumerate(loaded) for i in range(8)]
+    for d in dirs:
+        os.mkdir(d)
+    stop, made, failed = threading.Event(), [0] * len(dirs), [None] * len(dirs)
+
+    def load(i):
+        while not stop.is_set():
+            try:
+                os.close(os.open(dirs[i] / f'f{made[i]}', new, 0o644))
+            except OSError as e:
+                failed[i] = errno.errorcode.get(e.errno, e.errno)   # judged after the join: without the load the case shows nothing
+                break
+            made[i] += 1
+    threads = [threading.Thread(target=load, args=(i,)) for i in range(len(dirs))]
+    for t in threads:
+        t.start()
+    try:
+        time.sleep(1)   # the load itself: the defect needed the mount to be closing files faster than it looked
+        for name, size in (('open', 12288), ('closed', 0)):
+            fd = os.open(creator.path / 'held' / name, new, 0o644)
+            for i in range(size // 4096):
+                assert os.pwrite(fd, b'd' * 4096, i * 4096) == 4096
+            if not size:
+                os.close(fd)
+            started = time.monotonic()
+            try:
+                seen = os.stat(other.path / 'held' / name).st_size
+            except OSError as e:
+                seen = errno.errorcode[e.errno]
+            took = time.monotonic() - started
+            if size:
+                os.close(fd)
+            assert seen == size and took < 5, f'another mount\'s stat() of the {name} file beside the load: {seen} after {took:.1f} s, not {size} inside 5 s'
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    assert not any(failed) and all(made), f'the create load did not run on every thread: errors {failed}, files {made}'
+    started = time.monotonic()
+    creator.close()
+    took = time.monotonic() - started
+    assert took < 5, f'unmount after {sum(made)} files created and closed took {took:.1f} s'
+    print(f'PASS another mount\'s stat() beside a mount\'s create load, and the unmount after {sum(made)} files ({took:.1f} s)', flush=True)
+
+
 def created_commits(cluster, work):
     """D83: a new file written once and closed at once. The flush then meets the telling of the other metadata group
-    that the create's worker has begun. The members tell once: the file costs 10 commits (create, open step, close
-    with the give-back; telling 2; publication 3; telling the give-back 2), not 12 with the telling done twice and
-    under 11 on average (11 is every give-back in a commit of its own). Counts are read when the commit sum has stopped moving."""
+    that the create's worker has begun. The members tell once: the file costs 11 commits (create, open step, close;
+    telling 2; publication 3; the give-back at the last close() 1 and telling it 2), not 13 with the telling done
+    twice. The sum also counts a periodic commit (one per group and second), so it is 11 per file and fewer than
+    one more."""
     creator = mount(cluster, 1, 'creator')
     directory = creator.path / 'd'   # not the root: a desktop's trash daemon looks new files up there
     os.mkdir(directory)
 
-    def commits():
-        status, out = k.mgmt(cluster.env, 'raft-status', cluster.ep(1))
-        return sum(int(c) for c in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
-
-    def settled():
-        seen, end = commits(), time.monotonic() + 10
-        while time.monotonic() < end:
-            time.sleep(0.1)
-            now = commits()
-            if now == seen:
-                return now
-            seen = now
-        raise AssertionError('the members\' commit sum did not stop moving in 10 s')
+    settled = lambda: settled_commits(cluster)
     before, files = settled(), 12
     for i in range(files):
         fd = os.open(directory / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -695,33 +754,14 @@ def created_commits(cluster, work):
         os.close(fd)
     spent = settled() - before
     print(f'created_commits: {spent} commits for {files} written files', flush=True)
-    # 10 per file, or 11 when the close edge arrives before the file's publication is decided: the members then
-    # leave the rights alone and the mount gives them back in a commit of its own.
-    assert 10 * files <= spent < 11 * files, f'{spent / files} commits per new written file, not 10 to under 11'
-    before = settled()
+    assert 11 * files <= spent < 12 * files, f'{spent / files} commits per new written file, not 11 to under 12'
+    before += spent
     for i in range(files):
         os.close(os.open(directory / f'u{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
     spent = settled() - before
     print(f'created_commits: {spent} commits for {files} unwritten files', flush=True)
-    # create, open step, close with the give-back, telling 2 + 2; 8 for a file whose close edge came too early
-    assert 7 * files <= spent < 8 * files, f'{spent / files} commits per new unwritten file, not 7 to under 8'
-    # Unwritten files closed under load: the give-back in the close commit is refused while the other group is still
-    # being told, and the mount's look after the close was dropped: the files kept their rights with no descriptor.
-    def load(t):
-        os.mkdir(creator.path / f't{t}')
-        for i in range(25):
-            os.close(os.open(creator.path / f't{t}' / f'f{i}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
-    threads = [threading.Thread(target=load, args=(t,)) for t in range(8)]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    other = mount(cluster, 2, 'other')
-    before = settled()
-    assert all(e.stat().st_size == 0 for t in range(8) for e in os.scandir(other.path / f't{t}'))
-    took = settled() - before
-    print(f'created_commits: {took} commits for another mount\'s ls -l of 200 closed new files', flush=True)
-    # 0 or 2 are seen: the 2 come with a longer settle too and are not traced (other cases ran on this cluster). One
-    # file that kept its rights costs 5 or more (take-back and its telling).
-    assert took < 5, f'{took} commits for another mount\'s ls -l of 200 closed new files: rights were left behind'
+    # create, open step, close, the give-back, telling 2 + 2
+    assert 8 * files <= spent < 9 * files, f'{spent / files} commits per new unwritten file, not 8 to under 9'
 
 
 def created_first_flush(cluster, work):
@@ -1547,6 +1587,7 @@ def main():
     mode.add_argument('--directory-pressure', action='store_true', help='supplement the sibling-name test with lookups under distinct parents')
     mode.add_argument('--created-lost-reply', action='store_true', help='D83: the reply of a create\'s open step is lost; another mount uses the file')
     mode.add_argument('--created-commits', action='store_true', help='D83: commits per new file written once and closed at once')
+    mode.add_argument('--stat-beside-creates', action='store_true', help='K236: another mount\'s stat() of a mount\'s files beside that mount\'s create load')
     mode.add_argument('--created-first-flush', action='store_true', help='D83: a new file\'s first flush meets a failed rights query')
     mode.add_argument('--lost-owner-replies', action='store_true', help='discard grant and surrender replies across leader handoffs')
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
@@ -1608,6 +1649,8 @@ def main():
                 created_first_flush(cluster, work)
             elif name == 'created_commits':
                 created_commits(cluster, work)
+            elif name == 'stat_beside_creates':
+                stat_beside_creates(cluster)
             elif name == 'lost_owner_replies':
                 lost_owner_replies(cluster, work)
             elif name == 'lost_access_reply':
