@@ -3612,7 +3612,8 @@ def append_pwrite_observation(d):
 
 @test
 def o_append_pwrite_absolute(d):
-    eq(append_pwrite_observation(d), (b"aZZa", 4), "POSIX pwrite with O_APPEND")
+    # D90: EFS keeps Linux's behaviour, pwrite() on an O_APPEND descriptor appends (POSIX: b"aZZa"); limits page P26.
+    eq(append_pwrite_observation(d), (b"aaaaZZ", 6), "Linux pwrite with O_APPEND appends (D90)")
 
 
 @extra
