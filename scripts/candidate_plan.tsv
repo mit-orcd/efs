@@ -163,7 +163,7 @@ K178	a	G,Q3R,Q6R,Q9R	test_soak_transport,test_qualify_standalone	Q3R=identity+so
 K197	a	G,Q3R,Q6R,Q9R	test_rdma_fork_poller	Q3R=identity+soak;Q6R+Q9R=identity	-	either	9	78
 K187	b	G	test_k187_held_read_grow,test_k185_read	-	-	tcp	3	30
 K195	b	G	test_k195_read_unflushed_truncate,test_k185_read	-	-	tcp	3	30
-K201	b	G	test_k201_mounted,test_k201_forced_unmount,test_k201_twoends,test_k201_ordered_size	-	-	tcp	3	30
+K201	b	G	test_k201_mounted,test_k201_forced_unmount,test_k201_twoends,test_k201_ordered_size,test_k236_cross_mount.py --own-barrier	-	-	tcp	3	30
 K202	b	G	test_mount_silent_member	-	-	tcp	3	30
 K203	b	G	test_read_own_bytes	-	-	tcp	3	30
 K193	b	G	test_k193_kind_errnos,test_k189_name_matrix	-	-	tcp	3	30

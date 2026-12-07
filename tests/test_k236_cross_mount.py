@@ -461,6 +461,57 @@ def worker_pressure(cluster, separate_parents=False):
     print('PASS two durable pause requests leave healthy descriptor readable', flush=True)
 
 
+def own_barrier(cluster):
+    """A mount's own metadata change ends its cache rights and is not a loss: its next data operation asks again. A
+    peer's stat() or open() is one: the mount waits twice as long, also across an own change made meanwhile."""
+    env = dict(cluster.env, EFS_DCACHE_TRACE='1')
+    a, b = mount(cluster, 1, 'a', env=env), mount(cluster, 2, 'b', env=env)
+    with ExitStack() as files:
+        fd = opened(files, a.path / 'own', os.O_RDWR | os.O_CREAT | os.O_EXCL)
+        assert os.pwrite(fd, b'o' * PART, 0) == PART
+        ino = os.fstat(fd).st_ino
+        view = rf'delegation observe ino={ino} rev=\d+ phase='
+
+        def asks(limit):
+            """The number of the pread() with which the mount takes the rights, or None."""
+            for number in range(1, limit + 1):
+                mark = len(a.text())
+                os.pread(fd, 1, 0)
+                if re.search(view + '2 owner=1', a.text()[mark:]):
+                    return number
+            return None
+
+        for name, change in (('ftruncate()', lambda: os.ftruncate(fd, 2 * PART)),
+                             ('open(O_TRUNC)', lambda: os.close(os.open(a.path / 'own', os.O_WRONLY | os.O_TRUNC))),
+                             ('posix_fallocate()', lambda: os.posix_fallocate(fd, 0, 3 * PART)),
+                             ('fchmod()', lambda: os.fchmod(fd, 0o600)),
+                             ('futimens()', lambda: os.utime(fd, ns=(1, 1)))):
+            change()
+            got = asks(8)
+            assert got == 1, f'after its own {name} the mount asked with pread() {got}, want the next one'
+
+        def peer(need):
+            mark = len(a.text())
+            need()
+            # the mount's side of the recall: it drains (3, 4, 5) or already reads the shared state (0)
+            a.wait_log(rf'(?s)\A.{{{mark}}}.*{view}[0345] owner=', timeout=8)
+
+        peer(lambda: os.stat(b.path / 'own'))
+        got = asks(16)
+        # 7th when the mount learns of the loss inside its first read, which then does not count
+        assert got in (6, 7), f'after a peer\'s stat() the mount asked with pread() {got}, want the 6th or 7th'
+        peer(lambda: os.stat(b.path / 'own'))
+        os.ftruncate(fd, PART)  # its own change, before the mount has read the end of the peer's recall
+        got = asks(24)
+        assert got in (12, 13), f'after a peer\'s stat() and an own ftruncate() the mount asked with pread() {got}, want the 12th or 13th'
+        theirs = os.open(b.path / 'own', os.O_RDONLY)
+        os.ftruncate(fd, 2 * PART)  # its own change while the peer has the file open
+        got = asks(3)
+        os.close(theirs)
+        assert got is None, f'a peer has the file open and the mount took the rights with pread() {got}'
+    print('PASS own changes ask again at once; a peer\'s need still doubles the wait', flush=True)
+
+
 def open_pressure(cluster):
     """Use O_PATH to reach two regular OPEN callbacks without sibling lookup serialization."""
     owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
@@ -1658,6 +1709,7 @@ def main():
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
+    mode.add_argument('--own-barrier', action='store_true', help='a mount\'s own metadata change is not a lost cache right; a peer\'s need is')
     mode.add_argument('--idle-requests', action='store_true', help='count the requests of a mount that has nothing to do')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
@@ -1729,6 +1781,8 @@ def main():
                 failed_shared_append(cluster)
             elif name == 'independent_recall':
                 independent_recall(cluster, work)
+            elif name == 'own_barrier':
+                own_barrier(cluster)
             elif name == 'idle_requests':
                 idle_requests(cluster)
             elif name in ('attestation', 'attestation_restart'):
