@@ -40,6 +40,7 @@ static __thread struct unit_gate *t_unit_gate;
 static __thread __attribute__((unused)) uint32_t t_run_progress;
 static __thread __attribute__((unused)) int t_shape_capped;
 static uint32_t t_report_unsized;
+static void report_refused_end(efs_ino_t ino, int rc, int foreground) { (void)ino; (void)rc; (void)foreground; } /* D86: the discard, not under test here */
 static int raises, drops_up, shaping[4], gate_up[4];
 static int cur_up, up_at_wait;
 static __attribute__((unused)) void unit_gate_raise(struct unit_gate *g,uint64_t i){assert(i==7&&!g->up);g->up=1;cur_up=1;raises++;}

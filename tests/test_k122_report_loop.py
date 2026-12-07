@@ -216,6 +216,8 @@ static unsigned asked_failed;
 static void report_ask_failed(void){assert(!asked_failed && !lock_depth && releases);asked_failed=1;}
 ''' + claim + yields + r'''
 static uint32_t t_report_unsized;
+static int t_report_refused;
+static void report_refused_end(efs_ino_t ino, int rc, int foreground) { (void)ino; (void)rc; (void)foreground; } /* D86: the discard, not under test here */
 static int run_loop(void);
 static int run(void){asked=asked_failed=0;int rc=run_loop();assert(asked==(rc==EFS_OK?10u:100u));
  assert(asked_failed==(rc==EFS_OK));return rc;}

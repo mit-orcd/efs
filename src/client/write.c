@@ -3124,6 +3124,8 @@ static uint64_t report_snap_live(const struct dirty_snap *ds)
  * replay's PUT acknowledgement, not a host view another writer moved. */
 __thread void (*efs_client_recall_progress)(efs_ino_t);
 __thread const struct efs_unknown_report *efs_reclaimed_report;
+/* D86: the last run ended on the members' final refusal (the same records refused twice against the same state). */
+static __thread int t_report_refused;
 
 static void report_applied(struct efs_wait *applied, efs_ino_t ino)
 {
@@ -3457,6 +3459,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                struct efs_wait *applied)
 {
     *resolved_stale = 0;
+    t_report_refused = 0;
     t_run_progress = 0;
     t_shape_capped = 0;
     t_report_unsized = 0;
@@ -3992,6 +3995,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 fprintf(stderr, "report-no-progress rounds=%d records=%u: the "
                         "previous round sent the same records against the same "
                         "host state and was refused the same way\n", rounds, cn);
+                t_report_refused = 1;
                 break; /* rc is the host's STALE */
             }
             continue;
@@ -4180,6 +4184,22 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
 }
 
 
+/* D86: fsync(), close() or write() now returns -1 for bytes the members refuse for good. They are discarded here, so
+ * nothing of them is stored after that return, the caller's next read() shows what is stored, and another mount's
+ * recall finds nothing left to flush (it got FLUSH_FAILED and -1 EIO while they were kept). Not for a recall's own
+ * drain or a background pass (no call has reported those bytes lost), and not for any other error (no quorum, a
+ * lost reply, a budget: the bytes stay and are offered again). */
+static void report_refused_end(efs_ino_t ino, int rc, int foreground)
+{
+    struct efs_inode row;
+
+    if (rc != EFS_ERR_STALE || !t_report_refused || !foreground || !ino || efs_client_recall_progress)
+        return;
+    fprintf(stderr, "report-refused-discard ino=%llu\n", (unsigned long long)ino);
+    efs_dcache_take_back(ino, 0, 0);
+    (void)efs_client_stat_refresh(ino, &row);
+}
+
 static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held)
 {
     uint64_t started = report_clock_ms(), wait_ms = 0, flush_ms = 0;
@@ -4317,6 +4337,7 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
                 "flush_ms=%llu resolved_stale=%d rc=%d\n", (unsigned long long)only_ino,
                 stage, (unsigned long long)(report_clock_ms()-started),
                 (unsigned long long)wait_ms, (unsigned long long)flush_ms, resolved_stale, rc);
+    report_refused_end(only_ino, rc, sync && wait_held);
     if (sync && rc == EFS_ERR_BUSY) {
         /* K237: which answer a BUSY was given up on: the member that spoke last and its status (0: none, the run ended
          * on its own), whether the run applied a record, the wait scope, the deadline. A failed path only. */
@@ -11787,6 +11808,10 @@ void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
     report_snapshot_unlock(ino);
     for (uint32_t ci = first; ci < end; ci++)
         left += !shared_take_back_chunk(ino, ci);
+    if (first >= end) /* D86: every chunk the file had a mark for */
+        for (uint64_t i = 0; i < ds.chunk_count; i++)
+            if (ds.chunk_inos[i] == ino)
+                left += !shared_take_back_chunk(ino, ds.chunk_idxs[i]);
     fprintf(stderr, "shared-take-back ino=%llu chunks=[%u,%u) marked=%llu in_upload=%u slot=%d: of a failed write(), "
             "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)ds.chunk_count, left, pub);
     if (pub >= 0)

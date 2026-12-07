@@ -270,6 +270,19 @@ def run(c, env, refuse, case):
                 if size > limit or len(data) > limit or data != want[:len(data)]:
                     looks.append(f'{case}: {when}, size {size}, read {len(data)} bytes, zero chunks {zeros}; at most '
                                  f'{limit} bytes of A\'s data')
+                if when == 'after fsync()':
+                    # D86: A's failed fsync() discarded what the members refuse for good. A reads what is stored, a
+                    # second fsync() without a new write() returns 0, and nothing of the refused bytes is stored by it.
+                    mine = observe(A.path / case)   # the writing descriptor is write-only
+                    if mine != [size, data]:
+                        looks.append(f'{case}: after its failed fsync() A sees size {mine[0]}, reads {len(mine[1])} '
+                                     f'bytes; B sees size {size}, reads {len(data)}')
+                    try:
+                        os.fsync(fd)
+                    except OSError as e:
+                        looks.append(f'{case}: A\'s second fsync(), with nothing written since, returned -1 errno {e.errno}')
+                    if observe(B.path / case) != [size, data]:
+                        looks.append(f'{case}: B\'s size or bytes changed after A\'s second fsync()')
             assert answer != [0], f'{case}: fsync() returned 0 with a record refused every time'
             return '\n'.join(looks) or None
         if answer != [0]:
