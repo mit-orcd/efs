@@ -512,6 +512,59 @@ def own_barrier(cluster):
     print('PASS own changes ask again at once; a peer\'s need still doubles the wait', flush=True)
 
 
+def reopen(cluster, work):
+    """close() then open() on the same mount. The close's RELEASE keeps no hold on the new descriptor: not handled
+    before the open(), it leaves the mount its cache rights and drains nothing; with the rights already given back,
+    the first chunk-size write() takes them again. In both, write() returns its count and a read() answers while the
+    members cannot complete the file's appends."""
+    control = work / 'reopen-control'
+    held = work / 'append-hold'   # named in the cluster's EFS_FAULT_APPEND_HOLD_FILE
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        a = mount(cluster, 1, 'a', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = normal
+    chunk = b'r' * (128 * 1024)
+    for phase, name in (('release', 'before'), ('surrender-reply', 'after')):
+        fifo = work / f'reopen-{name}'
+        os.mkfifo(fifo)
+        with ExitStack() as files, ThreadPoolExecutor(1) as pool:
+            gate = opened(files, fifo, os.O_RDWR | os.O_NONBLOCK)
+            first = os.open(a.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            ino = os.fstat(first).st_ino
+            control.write_text(f'{phase} 0 {fifo} {ino}\n')
+            os.close(first)
+            a.wait_log(rf'u1-held phase={phase} ino={ino} ')
+            pending = pool.submit(os.open, a.path / name, os.O_RDWR | os.O_APPEND)
+            try:
+                if phase == 'release':
+                    fd = pending.result(timeout=5)
+                    held.write_text(str(ino))
+                    assert os.write(fd, chunk) == len(chunk), 'short write()'
+                else:
+                    time.sleep(0.5)   # the open() reaches the mount while the SURRENDER's reply is held; no line shows it
+                    assert not pending.done(), 'SETUP: open() returned while the release held the rights'
+            finally:
+                os.write(gate, b'L')
+            a.wait_log(rf'u1-released phase={phase} ino={ino} ')
+            try:
+                if phase != 'release':
+                    fd = pending.result(timeout=10)
+                    held.write_text(str(ino))
+                    assert os.write(fd, chunk) == len(chunk), 'short write()'
+                if phase == 'release':   # the RELEASE is being handled now; its drain, if any, starts here
+                    a.wait_log(rf'delegation observe ino={ino} rev=\d+ phase=\d owner=\d open=0 close=2')
+                started = time.monotonic()
+                assert os.pread(fd, len(chunk), 0) == chunk
+                took = time.monotonic() - started
+                assert took < 5, f'{name}: read() on the new descriptor took {took:.1f} s'
+            finally:
+                held.unlink(missing_ok=True)
+            os.close(fd)
+        print(f'PASS reopen {name} the rights are given back', flush=True)
+
+
 def open_pressure(cluster):
     """Use O_PATH to reach two regular OPEN callbacks without sibling lookup serialization."""
     owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
@@ -1709,6 +1762,7 @@ def main():
     mode.add_argument('--independent-recall', action='store_true', help='hold one callback while another file needs a recall')
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
+    mode.add_argument('--reopen', action='store_true', help='close() then open(): the earlier RELEASE costs the new descriptor nothing')
     mode.add_argument('--own-barrier', action='store_true', help='a mount\'s own metadata change is not a lost cache right; a peer\'s need is')
     mode.add_argument('--idle-requests', action='store_true', help='count the requests of a mount that has nothing to do')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
@@ -1727,6 +1781,8 @@ def main():
         if count != 3:
             parser.error('quota-observation requires three members')
         env['EFS_FAULT_PACK_MIN_AGE_MS'] = '600000'
+    if args.reopen:
+        env['EFS_FAULT_APPEND_HOLD_FILE'] = str(work / 'append-hold')
     if args.unknown_outcome:
         env['EFS_FAULT_REPORT_PAUSE_FILE'] = str((work / 'unknown_outcome' if len(chosen) > 1 else work) / 'pause')
     if args.contended_recall or args.cancel_regrant:
@@ -1783,6 +1839,8 @@ def main():
                 independent_recall(cluster, work)
             elif name == 'own_barrier':
                 own_barrier(cluster)
+            elif name == 'reopen':
+                reopen(cluster, work)
             elif name == 'idle_requests':
                 idle_requests(cluster)
             elif name in ('attestation', 'attestation_restart'):
