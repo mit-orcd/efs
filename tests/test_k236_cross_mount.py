@@ -694,13 +694,14 @@ def stat_beside_creates(cluster):
     dirs = [m.path / f'load{n}-{i}' for n, m in enumerate(loaded) for i in range(8)]
     for d in dirs:
         os.mkdir(d)
-    stop, made = threading.Event(), [0] * len(dirs)
+    stop, made, failed = threading.Event(), [0] * len(dirs), [None] * len(dirs)
 
     def load(i):
         while not stop.is_set():
             try:
                 os.close(os.open(dirs[i] / f'f{made[i]}', new, 0o644))
-            except OSError:
+            except OSError as e:
+                failed[i] = errno.errorcode.get(e.errno, e.errno)   # judged after the join: without the load the case shows nothing
                 break
             made[i] += 1
     threads = [threading.Thread(target=load, args=(i,)) for i in range(len(dirs))]
@@ -727,6 +728,7 @@ def stat_beside_creates(cluster):
         stop.set()
         for t in threads:
             t.join()
+    assert not any(failed) and all(made), f'the create load did not run on every thread: errors {failed}, files {made}'
     started = time.monotonic()
     creator.close()
     took = time.monotonic() - started
