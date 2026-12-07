@@ -212,4 +212,4 @@ K249	b	G	test_flush_foreign_put_fail	-	-	tcp	3	30
 K250	b	G	test_slot_flush_node_move	-	-	tcp	3	30
 K251	b	G	test_slot_flush_node_move	-	-	tcp	3	30
 K253	b	G	test_k167_setattr_estale	-	-	tcp	3	30
-K262	b	G	test_k262_rw_span,test_k262_same_mount	-	-	tcp	3	30
+K262	a	G,Q3T	test_k262_rw_span	*=k14-torn-read	-	tcp	3	79

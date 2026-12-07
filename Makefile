@@ -1891,7 +1891,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_mount_silent_member.py
 	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
-	python3 tests/test_k262_same_mount.py
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py
 	python3 tests/test_member_limit.py

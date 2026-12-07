@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is full at 1750 of 1750 s, and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
     'tests/test_k122_retained.py': 'K236 retained-close lifecycle is a separate required gate: make k122-retained-check runs both unlink orders and live/dead late REPORTs; make k122-retained-cleanup-check also checks actual local free. See docs/testing/k236-retained-integration-20261203.md',
     'tests/test_k122_retained_cleanup.py': 'K236 deliberate-error cleanup has its own required make k122-retained-cleanup-check gate, separate from test-all; see docs/testing/k236-retained-integration-20261203.md',
     'tests/test_k237_report_inflight.py': 'K237 by-hand probe (modes sync|write, release R|L): two threads of one mount while the first REPORT answer is held; passes on devel too (not forceable red), so it guards nothing the gate needs; the gate guard is test_k237_again_wait.py; see docs/status/2026-12/k237-again-wait-20261202.md',
