@@ -338,6 +338,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k161g-') as t:
 # through host_get_dir_row; the plain getter stays only where NOT_FOUND is the right answer. A new plain read in any
 # function, or a fixed site turned back into a plain one, fails here until the table below says why.
 PLAIN_OK = {
+    'host_append_transaction': (1, 'cleanup page of a file with at least eight completed appends, not a directory parent; the row only supplies generation and content epoch, which the apply checks again (STALE becomes BUSY)'),
+    'host_report_append_pack': (1, 'optional co-commit of a file REPORT with its append completion: any miss or mismatch proposes the ordinary REPORT entry'),
     'host_uncached': (1, 'NOT_FOUND means no proof: the client takes the long path'),
     'host_fault_remove_placement': (1, 'fault build only: a placement fault on an existing inode'),
     'host_lease_close_effects': (1, 'NOT_FOUND means the inode is gone: nothing to close (returns OK)'),
