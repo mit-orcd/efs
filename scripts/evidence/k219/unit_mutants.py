@@ -12,7 +12,8 @@ ROOT = Path.cwd()
 VERDICT = '*aborted = rc == EFS_ERR_STALE ? 2 : rc == EFS_OK && decision == EFS_TXN_ABORT;'
 RETIRE = ('rc=efs_meta_retire_append_barriers(h->kv,ino,&q->id,&t,&host_retire_ops,&ctx);\n'
           '        if(rc!=EFS_OK)return ')
-PRUNE = 'rc=host_append_prune_batched(h,ino,&t,hint,&removed);\n        if(rc!=EFS_OK)return '
+PRUNE = ('rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,sizeof(cmd),hint);\n'
+         '        if(rc!=EFS_OK)return ')
 BUSY = 'rc==EFS_ERR_STALE?EFS_ERR_BUSY:rc;'
 DECIDES = ['test_append_cohort', 'test_append_prepare_batch']
 MUTANTS = {
