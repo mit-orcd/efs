@@ -765,7 +765,7 @@ python3 tests/test_gc_session_admission.py	30	1	fast suite, 30 s ceiling	test	se
 python3 tests/test_partition_fence_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Partition refusal retains exact epoch, FENCING, and failed completion
 python3 tests/test_mkdir_committed_reply.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Execute the actual MKDIR path with exact committed rows and refused creates
 python3 tests/test_namespace_receipt_pending.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual replay helper must distinguish a missing and materializing receipt
-python3 tests/test_k210_receipt_after_name_check.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	link, unlink and rename re-probe the receipt when the name check disagrees (K210)
+python3 tests/test_k210_receipt_after_name_check.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	link, unlink, rename, mkdir and rmdir re-probe the receipt when the name check disagrees; a missing parent stays ENOENT (K210)
 python3 tests/test_query_loaded_oracle.py	30	1	fast suite, 30 s ceiling	test	harness	Execute the actual loaded-query convergence loop against staggered snapshots
 python3 tests/test_valgrind_verdict.py	30	1	fast suite, 30 s ceiling	test	harness	Exercise actual memcheck gates: missing/truncated/error reports cannot pass
 python3 tests/test_txn_parts_bounds.py	30	1	fast suite, 30 s ceiling	test	meta/txn	Exercise production participant encoding at exact capacity and malformed counts

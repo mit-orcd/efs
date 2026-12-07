@@ -25396,15 +25396,16 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
             return;
         }
     }
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_coord, h, &dent);
-    if (rc == EFS_ERR_NOT_FOUND) {
-        int hit = host_receipt_after_name_check(h, dsh, parent, name, q, 2, hint, out);
+        if (rc == EFS_ERR_NOT_FOUND) { /* only when the lookup ran: a missing parent never admitted dsh */
+            int hit = host_receipt_after_name_check(h, dsh, parent, name, q, 2, hint, out);
 
-        if (hit > 0)
-            return;
-        if (hit < 0)
-            rc = hit;
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
     }
     if (rc == EFS_OK && dent.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
@@ -28369,15 +28370,16 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             return;
         }
     }
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         rc = efs_meta_apply_lookup_tx(h->kv, old_parent, old_name, host_txn_coord, h, &dent);
-    if (rc == EFS_ERR_NOT_FOUND) {
-        int hit = host_receipt_after_name_check(h, dsh, new_parent, new_name, q, 0, hint, out);
+        if (rc == EFS_ERR_NOT_FOUND) { /* only when the lookup ran: a missing parent never admitted dsh */
+            int hit = host_receipt_after_name_check(h, dsh, new_parent, new_name, q, 0, hint, out);
 
-        if (hit > 0)
-            return;
-        if (hit < 0)
-            rc = hit;
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
     }
     if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR)
         is_dir = 1;
