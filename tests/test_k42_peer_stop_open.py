@@ -22,7 +22,7 @@ own retirement removes the rows below the frontier while the OPEN stands:
 Three loopback daemons (tests/k33_daemons.py), two efs-fuse mounts. About
 70 s; make test-long.
 """
-import os, re, subprocess, sys, tempfile, threading, time
+import os, re, subprocess, sys, tempfile, time
 from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,6 +42,24 @@ def append(path, text):
         os.write(fd, text.encode())
     finally:
         os.close(fd)
+
+
+class Writer:
+    """append() in a process of its own."""
+    # The test must hold no descriptor of the mount when it starts a child: the child's close() waits for the write().
+    CODE = 'import os,sys;fd=os.open(sys.argv[1],os.O_WRONLY|os.O_APPEND);os.write(fd,sys.argv[2].encode());os.close(fd)'
+
+    def __init__(self, path, text):
+        self.p = subprocess.Popen([sys.executable, '-c', self.CODE, str(path), text])
+
+    def is_alive(self):
+        return self.p.poll() is None
+
+    def join(self, timeout):
+        try:
+            self.p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def unmount(m):
@@ -82,8 +100,7 @@ def peer_round(c, primary, hold, name, hold_s, cleanup=False, early=False):
         append(peer.path / f, f'{name} second\n')
         ino = (primary.path / f).stat().st_ino
         hold.write_text('cleanup\n' if cleanup else f'{ino}\n')
-        writer = threading.Thread(target=append, args=(primary.path / f, 'primary held\n'))
-        writer.start()
+        writer = Writer(primary.path / f, 'primary held\n')
         if not cleanup:
             held(c, ino)  # the primary's reservation is OPEN, its REPORT held
         t0 = time.monotonic()
