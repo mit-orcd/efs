@@ -27,6 +27,15 @@
 
 **Estimates** are wall minutes for the run body plus teardown, once per listed transport (`x2` = TCP and RDMA). Each environment also needs a deploy: build per host, source-manifest check and teardown, estimated at 45 minutes per shape (procedure in the [dry run](2026-10/a4-lab-topology-dryrun-20261028.md)). A run listed for several rows is one run; the batch table counts it once.
 
+## Additional required release acceptance
+
+- [C7, Alpha 1.0 low-cache POSIX](alpha-1.0-2plus1-checklist.md#c-finish-the-enabled-foreground-paths)
+  is an own run on an authorized Linux host with root-orchestrated identity
+  checks and private loopback TCP. Run the four profiles on the frozen
+  release candidate and verify full inventory, live cache pressure and
+  closure. Live status remains NOTRUN.
+  [Executable command and evidence requirements](../how-it-works/testing.md#alpha-10-low-cache-posix-gate).
+
 ## Matrix
 
 | K | Defect | Status | Acceptance still owed | Host class | Campaign coverage | Runs / est. | Evidence |

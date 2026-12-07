@@ -344,6 +344,7 @@ int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *out);
 /* Open fd: local size, server nlink. A peer unlink is invisible in the
  * local row; copying the whole GETATTR row would replace an unflushed
  * size. RPC failure keeps the local ghost. */
+int efs_client_data_view(efs_ino_t ino, struct efs_inode *out);
 int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out);
 /* Path getattr: GETATTR RPC + adopt + overlay. Peer size/nlink growth. */
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out);
@@ -967,6 +968,7 @@ int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk
 /* Store a fragment on a node. Returns 0 on success. */
 /* Read bytes from a file. Returns 0 on success. */
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
+int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
 /* Zero-copy read: pinned rdcache images for a chunk-aligned range. */
 struct efs_read_ref {
     const uint8_t *data;

@@ -287,6 +287,24 @@ void ll_finish_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, i
  * worker keeps one buffer sized to the largest request it has seen. */
 #define LL_READ_BUF_MAX (16u << 20)
 
+/* Preserve the single owner-query budget across an entire data request,
+ * including the read copy fallback and every sparse-seek layout window. */
+#define LL_DATA_DEADLINE_MS 16000u
+static uint64_t ll_data_deadline_begin(void)
+{
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = stats_now_ms() + LL_DATA_DEADLINE_MS;
+    if (previous && previous < deadline)
+        deadline = previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    return previous;
+}
+
+static void ll_data_deadline_restore(uint64_t *previous)
+{
+    efs_client_rpc_set_deadline_ms(*previous);
+}
+
 #define LL_READ_REFS_MAX 32
 static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                     struct fuse_file_info *fi)
@@ -307,6 +325,13 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         struct efs_read_ref refs[LL_READ_REFS_MAX];
         int nr = efs_client_read_refs(file, (uint64_t)off, size, refs,
                                       LL_READ_REFS_MAX);
+        if (nr < 0 || efs_client_rpc_past_deadline()) {
+            for (int i = 0; i < nr; ++i)
+                efs_rdcache_unpin(refs[i].pin);
+            t_req = NULL;
+            fuse_reply_err(req, EIO);
+            return;
+        }
         if (nr > 0) {
             struct iovec iov[LL_READ_REFS_MAX];
             for (int i = 0; i < nr; i++) {
@@ -325,6 +350,11 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
             return;
         }
     }
+    if (efs_client_rpc_past_deadline()) {
+        t_req = NULL;
+        fuse_reply_err(req, EIO);
+        return;
+    }
     buf = size <= LL_READ_BUF_MAX
               ? reply_buffer_get(0, size < 4096 ? 4096 : size) : NULL;
     if (!buf) {
@@ -338,7 +368,9 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     }
     n = efs_fuse_read_ino(ino, buf, size, off, fi);
     t_req = NULL;
-    if (n < 0)
+    if (efs_client_rpc_past_deadline())
+        fuse_reply_err(req, EIO);
+    else if (n < 0)
         fuse_reply_err(req, -n);
     else
         fuse_reply_buf(req, buf, (size_t)n);
@@ -349,6 +381,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
              struct fuse_file_info *fi)
 {
+    uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
     struct efs_delegation_use use = {0};
     int rc = efs_delegation_enter(fi, &use);
     if (rc == EFS_OK && use.shared)
@@ -803,11 +836,14 @@ void ll_flock(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 void ll_lseek(fuse_req_t req, fuse_ino_t ino, off_t off, int whence,
                      struct fuse_file_info *fi)
 {
+    uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
     off_t r;
     t_req = req;
     r = efs_fuse_lseek_ino(ino, off, whence, fi);
     t_req = NULL;
-    if (r < 0)
+    if (efs_client_rpc_past_deadline())
+        fuse_reply_err(req, EIO);
+    else if (r < 0)
         fuse_reply_err(req, (int)-r);
     else
         fuse_reply_lseek(req, r);

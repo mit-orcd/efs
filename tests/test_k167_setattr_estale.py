@@ -5,12 +5,8 @@ fchown or futimens either: the same call, ESTALE, no retry. A handle comes with 
 and success are unchanged. (The truncate's own ESTALE is tests/test_k167_truncate_estale.py.)
 Also utimensat(2)'s authorization (check_utimens_perm): explicit times, or one time with the other UTIME_OMIT, by a
 non-owner: EPERM; both UTIME_NOW: owner or write permission, else EACCES; root passes; the times that come with a
-truncate's SIZE are not checked again; the export root takes no write check (as check_dir_wx), its explicit times
-stay the owner's. The real check_access (support.c) decides write permission; only the caller's supplementary
-groups are stubbed. A touch through the owning group's write bit is allowed, and the group class wins over "other".
-Mutants (each must fail): a handle gets ESTALE too; chmod, chown or utimens not mapped; no utimens check; one UTIME_NOW
-taken for a touch; a touch needs the owner; root checked; a truncate's times checked; export root write-checked;
-the file's group passed as the caller's; group compared the wrong way; supplementary groups ignored.
+truncate's SIZE are not checked again. The real check_access (support.c) checks the same DAC rules for the export
+root as for other inodes. Supplementary group membership is stubbed by the harness.
 EFS_FUSE_SOURCE=<old files> is the negative control."""
 from pathlib import Path
 import shutil, subprocess, sys, tempfile
@@ -50,6 +46,7 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define FUSE_SET_ATTR_MTIME 32
 #define FUSE_SET_ATTR_ATIME_NOW 64
 #define FUSE_SET_ATTR_MTIME_NOW 128
+static unsigned trunc_calls, timestamp_calls;
 static int virt_kind(fuse_ino_t i) { (void)i;return 0; }
 static uint64_t efs_client_metadata_seq;
 static uint64_t now_ms=1000, deadline, expected_deadline;
@@ -74,7 +71,7 @@ static int efs_client_rpc_getattr(unsigned ex,efs_ino_t ino,struct efs_inode *ro
     *row=(struct efs_inode){.ino=wrong_file ? 8 : ino,.generation=wrong_gen ? 2 : 1,.size=7};
     return reply_error;
 }
-static int fuse_stat_errno(int rc) { assert(rc==EFS_ERR_IO || rc==EFS_ERR_NOT_FOUND);return rc == EFS_ERR_NOT_FOUND ? -ENOENT : -EIO; }
+static int fuse_stat_errno(int rc) { assert(rc==EFS_ERR_IO || rc==EFS_ERR_NOT_FOUND || rc==-99);return rc == EFS_ERR_NOT_FOUND ? -ENOENT : -EIO; }
 static struct efs_inode held = {.ino=7,.mode=0100666,.uid=100,.gid=100};
 static int r_getattr;
 static int efs_client_rpc_getattr_permissions(unsigned e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; *r = held; return r_getattr; }
@@ -109,8 +106,9 @@ int efs_fuse_chown_ino(fuse_ino_t i, uid_t u, gid_t g) {
     }
     return r_chown;
 }
-int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { check_deadline(); (void)i; (void)n; (void)f; return r_trunc; }
+int efs_fuse_truncate_ino(fuse_ino_t i, off_t n, struct fuse_file_info *f) { check_deadline(); (void)i; (void)n; (void)f; ++trunc_calls; return r_trunc; }
 int efs_fuse_utimens_ino(fuse_ino_t i, const struct timespec tv[2]) {
+    ++timestamp_calls;
     check_deadline();
     if (compound_step) {
         assert(compound_step==2 && holding && efs_client_metadata_seq && i==7);
@@ -124,6 +122,7 @@ MAIN = r'''
 static int go(int set, int c, int o, int t, int u, int handle)
 {
     struct stat st = {0}; struct fuse_file_info fi = {5};
+    trunc_calls = timestamp_calls = 0;
     r_chmod = c; r_chown = o; r_trunc = t; r_utimens = u;
     struct stat reply={0};
     int rc=efs_fuse_setattr_ino(7, &st, set, handle ? &fi : 0, &reply);
@@ -148,6 +147,7 @@ int main(void)
     const int A = FUSE_SET_ATTR_ATIME, M = FUSE_SET_ATTR_MTIME, AN = FUSE_SET_ATTR_ATIME_NOW, MN = FUSE_SET_ATTR_MTIME_NOW;
     held.uid = 200; held.gid = 200;
     assert(go(A | M, 0, 0, 0, 0, 0) == -EPERM);                 /* explicit times */
+    assert(timestamp_calls == 0 && trunc_calls == 0);
     assert(go(A | M, 0, 0, 0, 0, 1) == -EPERM);                 /* futimens: same */
     assert(go(A | AN, 0, 0, 0, 0, 0) == -EPERM);                /* (UTIME_NOW, UTIME_OMIT) */
     assert(go(M | MN, 0, 0, 0, 0, 0) == -EPERM);                /* (UTIME_OMIT, UTIME_NOW) */
@@ -155,13 +155,22 @@ int main(void)
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* both UTIME_NOW, writable */
     held.mode = 0100644;
     assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);      /* both UTIME_NOW, not writable */
-    held.ino = EFS_ROOT_INO; held.mode = 040755; held.uid = 0;
-    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);            /* touch of the export root (root-owned, 0755) */
-    assert(go(A | M, 0, 0, 0, 0, 0) == -EPERM);                 /* its explicit times: the owner's */
-    held.ino = 7; held.mode = 0100644; held.uid = 200;
+    assert(timestamp_calls == 0 && trunc_calls == 0);
+    held.ino = EFS_ROOT_INO; held.uid = 0; held.mode = 0040755;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == -EACCES);
+    assert(timestamp_calls == 0);
+    held.mode = 0040777;
+    assert(go(A | AN | M | MN, 0, 0, 0, 0, 0) == 0);
+    assert(timestamp_calls == 1);
+    held.ino = 7; held.uid = 200; held.mode = 0100644;
     assert(go(FUSE_SET_ATTR_SIZE | M | MN, 0, 0, 0, 0, 1) == 0); /* the truncate's own times */
+    assert(timestamp_calls == 1 && trunc_calls == 1);
     r_getattr = EFS_ERR_NOT_FOUND;
     assert(go(A | M, 0, 0, 0, 0, 0) == -ESTALE);                /* a removed inode by path */
+    assert(timestamp_calls == 0);
+    r_getattr = -99;
+    assert(go(A | M, 0, 0, 0, 0, 0) == -EIO);
+    assert(timestamp_calls == 0);
     r_getattr = EFS_OK;
     context.uid = 0;
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* root: CAP_FOWNER */
@@ -254,11 +263,14 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('caller ceiling not restored', fn.replace('efs_client_rpc_set_deadline_ms(previous);', 'efs_client_rpc_set_deadline_ms(deadline);')),
         ('no utimens check', fn.replace('setattr_gone_by_path(check_utimens_perm(ino, to_set), fi)', '0')),
         ('one NOW is a touch', fn.replace('(to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set', '(to_set & FUSE_SET_ATTR_ATIME_NOW) || (to_set')),
-        ('a touch needs the owner', fn.replace('if (!touch)\n        return -EPERM;', 'return -EPERM;')),
-        ('export root write-checked', fn.replace('row.ino == EFS_ROOT_INO ? 0 : check_access', 'check_access')),
+        ('a touch needs the owner', fn.replace('touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM', '-EPERM')),
+        ('export root write check bypassed', fn.replace(
+            'touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM',
+            'touch ? (row.ino == 1 ? 0 : check_access(&row, ctx->uid, ctx->gid, W_OK)) : -EPERM')),
         ('root checked', fn.replace('virt_kind(ino) || !ctx || ctx->uid == 0)\n        return 0;\n    struct efs_inode row;', 'virt_kind(ino) || !ctx)\n        return 0;\n    struct efs_inode row;')),
         ('truncate times checked', fn.replace('if (!(to_set & FUSE_SET_ATTR_SIZE)) {', 'if (1) {')))
-muts += (('file group passed as the caller\'s', fn.replace('check_access(&row, ctx->uid, ctx->gid, W_OK)', 'check_access(&row, ctx->uid, row.gid, W_OK)')),)
+muts += (("file group passed as the caller's", fn.replace(
+    'check_access(&row, ctx->uid, ctx->gid, W_OK)', 'check_access(&row, ctx->uid, row.gid, W_OK)')),)
 ca_muts = (('group compared the wrong way', CA.replace('gid == ino->gid ||', 'gid != ino->gid ||')),
            ('supplementary groups ignored', CA.replace(' || caller_in_group(ino->gid))', ')')))
 for n, m in muts:

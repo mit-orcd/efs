@@ -2418,6 +2418,29 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
     return EFS_OK;
 }
 
+/* Refresh just the requested committed mappings. Read bodies can still
+ * come from cache when their validated mapping matches; unpublished data
+ * remains governed by the existing overlay and PUT-window checks. */
+static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
+                          struct efs_inode *row, int *leased)
+{
+    *leased = 0;
+    int rc = efs_client_data_view(ino, row);
+    if (rc == EFS_ERR_NOT_FOUND && efs_client_stage_is_open(ino) &&
+        efs_client_stat_local(ino, row) == EFS_OK && row->nlink == 0) {
+        *leased = 1;
+        return EFS_OK;
+    }
+    if (rc != EFS_OK)
+        return rc;
+    if (!size || off >= row->size)
+        return EFS_OK;
+    uint64_t end = row->size < off + size ? row->size : off + size;
+    uint32_t cs = data_chunk_size();
+    return efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),
+                                        (uint32_t)((end - 1) / cs) + 1);
+}
+
 int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
                          struct efs_read_ref *refs, int max_refs)
 {
@@ -2432,20 +2455,15 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
     if (!cs || size == 0 || (offset % cs) != 0 || (size % cs) != 0 ||
         size / cs > (size_t)max_refs || efs_ino_is_meta_table(ino))
         return 0;
-    pthread_mutex_lock(&g_client.idx_mu);
-    struct efs_inode inode;
-    int have_row = (efs_export_get_inode(&g_client.export, ino, &inode) == 0);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    if (!have_row || offset + size > inode.size)
-        return 0;
     for (uint32_t i = 0; i < size / cs; ++i)
         if (!rdcache_ready(ino, (uint32_t)(offset / cs) + i, cs))
             return 0;
-    uint32_t rci0 = (uint32_t)(offset / cs), rci1 = (uint32_t)((offset + size - 1) / cs) + 1;
-    int sequential = size >= cs || (t_seq_ino == ino && offset == t_seq_next);
-    if (!efs_client_map_fresh(ino, rci0, rci1) &&
-        efs_client_pull_chunks_range(ino, rci0,
-            refresh_end(rci0, rci1, sequential, inode.size)) != EFS_OK)
+    struct efs_inode inode;
+    int leased;
+    int rc = read_open_view(ino, offset, size, &inode, &leased);
+    if (rc != EFS_OK)
+        return rc;
+    if (leased || offset + size > inode.size)
         return 0;
     int window_rc = efs_dcache_put_win_wait(ino, cs, offset, size);
     if (window_rc < 0)
@@ -2499,7 +2517,8 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
 }
 
 static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *buf,
-                           size_t *out_len, int *moved)
+                           size_t *out_len, int *moved,
+                           const struct efs_inode *open_view)
 {
     if (!out_len || (!buf && size))
         return EFS_ERR_INVAL;
@@ -2516,12 +2535,17 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         return EFS_OK;
     }
 
-    efs_client_lock_dir(ino);
-    pthread_mutex_lock(&g_client.idx_mu);
     struct efs_inode inode;
-    int have_row = (efs_export_get_inode(&g_client.export, ino, &inode) == 0);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(ino);
+    int have_row = 1;
+    if (open_view) {
+        inode = *open_view;
+    } else {
+        efs_client_lock_dir(ino);
+        pthread_mutex_lock(&g_client.idx_mu);
+        have_row = efs_export_get_inode(&g_client.export, ino, &inode) == 0;
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(ino);
+    }
     if (!have_row) {
         /* Row miss on an open fd: the staging-table evictor (client-cache
          * design Part A) may have dropped a clean row — refetch from the
@@ -3042,7 +3066,7 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         int moved = 0;
         int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
-                          client_read_run(ino, offset, size, buf, out_len, &moved);
+                          client_read_run(ino, offset, size, buf, out_len, &moved, NULL);
         if (rc != EFS_OK) /* a shared read out of its budget is EIO (D64), never EBUSY */
             return shared && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
         if (moved) {
@@ -3069,4 +3093,37 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     /* Never a splice of two states: the reader retries. A shared read out of rounds is EIO as out of budget (D64):
      * EBUSY is no read() errno. */
     return shared ? EFS_ERR_NO_QUORUM : EFS_ERR_BUSY;
+}
+
+/* The FUSE descriptor path does not accept the K187 TTL's short/EOF
+ * fallback. Each retry obtains its own owner view inside the same bound. */
+int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
+                         char *buf, size_t *out_len)
+{
+    EFS_METRIC_SCOPE(EM_READ);
+    if (!out_len || (!buf && size) ||
+        (size && efs_write_extent_valid(offset, size, data_chunk_size()) != EFS_OK))
+        return EFS_ERR_INVAL;
+    *out_len = 0;
+    if (!size)
+        return EFS_OK;
+    /* K236 shared mode reads the authoritative sparse windows, never a
+     * retained mapping of another mount's earlier publication. */
+    if (ino == efs_client_strict_ino)
+        return efs_client_read(ino, offset, size, buf, out_len);
+    for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS; ++round) {
+        struct efs_inode inode;
+        int leased, moved = 0;
+        int rc = read_open_view(ino, offset, size, &inode, &leased);
+        if (rc != EFS_OK)
+            return EFS_ERR_IO;
+        rc = client_read_run(ino, offset, size, buf, out_len, &moved,
+                             leased ? NULL : &inode);
+        if (rc != EFS_OK)
+            return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET ? EFS_ERR_IO : rc;
+        if (!moved)
+            return EFS_OK;
+        *out_len = 0;
+    }
+    return EFS_ERR_IO;
 }

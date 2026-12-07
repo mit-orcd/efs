@@ -745,6 +745,9 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k236_shared_call_table.py
 	python3 tests/test_k204_lookup_eio.py
 	python3 tests/test_posix_identity.py
+	python3 tests/test_posix_export_root_access.py
+	python3 tests/test_posix_sparse_seek_boundary.py
+	python3 tests/test_posix_low_cache_driver.py
 	python3 tests/test_rename_flags.py
 	python3 tests/test_attribute_authority_errno.py
 	python3 tests/test_read_errno.py
@@ -1260,7 +1263,7 @@ endif
 FUSE_TARGETS = tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface \
   tests/faults/symlink_namespace.o tests/faults/symlink-client tests/faults/symlink-replay-client \
   tests/faults/flock_open.o tests/faults/flock-client tests/faults/mapttl-client \
-  tests/faults/fullwait_delegation.o tests/faults/fullwait-client tests/nodirect_fs
+  tests/faults/fullwait-client tests/faults/fullwait_delegation.o tests/nodirect_fs
 ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
 $(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc
 endif
@@ -1459,7 +1462,7 @@ clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
 	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
-	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
+	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server
 	rm -f tests/test_ba_delete_accounting tests/test_ba_upload_retire

@@ -30,6 +30,10 @@ a system fuse3 that is 3.18.0 or newer. The Makefile derives compile, link and r
 require a separate manual `PKG_CONFIG_PATH` override. See the
 [build workflow](test-hosts.md).
 No system library needs to be replaced for a private test.
+The K236 client also requires negotiated parallel directory operations; older
+libraries that omit `PARALLEL_DIROPS` can serialize sibling lookups behind a
+parked recall. The [historical K236 checks](../testing/k236-delegation-20261202.md)
+used 3.17.4; current builds retain the newer D84 minimum and private default.
 
 `make test-all` still reports separate host limits, such as a missing RDMA
 device or `valgrind/memcheck.h`; successful compilation does not qualify
@@ -399,6 +403,111 @@ the sanitized binaries. `make sanitize-check` runs both.
   minimum age, so each has two candidate entries, and requires the backlog
   to reach 0 within 20 s of the files becoming quiet (rewritten every 2 s across the boundary, minimum age 10 s).
 
+## Alpha 1.0 low-cache POSIX gate
+
+**Required C7. Live verdict NOTRUN.** Run on an authorized quiet Linux
+host with FUSE, a normal build, a root orchestrator, an existing non-root
+account and local scratch. The command creates and closes its own clusters.
+Evidence should go under the host's evidence directory, outside Git and
+outside the scratch tree. Choose fresh paths with traversable ancestors
+for the non-root account.
+
+```bash
+revision=$(git rev-parse HEAD)
+make -j8 EFS_GIT_ID="$revision" EFS_GIT_DESCRIBE="$revision" efsd efs-fuse efs-mgmt
+sudo python3 scripts/qualify.py low-cache-posix --candidate "$revision" \
+  --as-user TEST_USER --work /tmp/efs-posix-cache-RUN-ID \
+  --out /data1/efs/evidence/posix-cache-RUN-ID
+```
+
+The separate privileged-suite reproduction from the first qualification
+is retained at [scripts/evidence/amd-root-posix/run.sh](../../scripts/evidence/amd-root-posix/run.sh).
+
+The launcher is [the qualification subcommand](../../scripts/qualify.py),
+which calls [the standalone gate](../../tests/live/posix_low_cache.py).
+Use the approved root launcher on hosts that provide root through a
+different command. This subcommand is opt-in and separate from
+`make test` and already-running cluster qualification. Use an owned
+service or equivalent supervisor for the complete command. No
+fault switches or profiling build are needed. The scratch directory and
+failure fixtures remain for review.
+
+| Profile | Client metadata target | Data reclaim target | Hard / drain / read body budgets |
+| --- | ---: | ---: | ---: |
+| default | 256 MiB | 128 MiB | 256 / 64 / 64 MiB |
+| metadata-low | 16 MiB | 128 MiB | 256 / 64 / 64 MiB |
+| buffers-low | 256 MiB | 1 MiB | 32 / 32 / 32 MiB |
+| combined-low | 16 MiB | 1 MiB | 32 / 32 / 32 MiB |
+
+`EFS_CLIENT_META_MB=16` is the supported floor of the staging eviction
+target. `EFS_DCACHE_BYTES=1048576` is a **soft reclaim target**, not a memory
+cap. The hard, drain and read allocation budgets each have a 32 MiB slab
+floor on this build. Linux cgroup fitting can lower effective budget values
+or refuse allocation; such a result does not prove these requested
+profiles. The launcher clears inherited EFS switches before starting a
+member or mount, then supplies only the profile and existing trace switches
+to each of 14 mount lifetimes per profile, including the root and remount clients.
+Effective settings after initialization and before clean unmount are read
+with `efs-mgmt settings --mount`. Both readings must agree and identify the
+same mount ID, options and process incarnation. These controls do not shrink server KV,
+Raft, fragment caches, the kernel page cache or unrelated fixed client caches.
+The live runs exercise those normal server paths with ordinary traffic.
+
+Each fresh three-member TCP cluster uses a 2 GiB quota per member. The
+[supplemental fixture](../../tests/live/posix_cache_fixture.py) creates
+and renames small files across 2,000 directories and streams four 40 MiB
+files. It samples the selected writer's bounded workload interval for
+`stage-evict` and body admission/high-water records. A low profile without
+its required positive observation is INCOMPLETE. The fixture cold-remounts
+before a partial overwrite and truncate, verifies visibility from a peer,
+runs chmod/chown/utimens with credential-dropped actors where applicable,
+and checks rename/unlink/recreate, exact bytes, mode, IDs, size and timestamps
+on another cold mount. Metadata eviction counters identify an owning mount
+and interval, but do not name the individual row involved in the overwrite.
+
+Each profile also retains 665 suite receipts: two 224-case all/basic lanes,
+72 peer, 27 persistence prepare plus 27 clean-remount verify, 29 identity,
+and 62 extended root including its cold verification. The three ordinary
+lanes use the non-root account, and privileged tests use their real
+credential-dropped actors. The stock persistence remount uses the same
+mount path because its symlink fixture records an absolute target. The
+root suite uses its own distinct remount path and relative fixtures. The orchestrator provisions an owned writable subdirectory for ordinary
+non-root lanes. Those lanes use four separate FUSE mounts, and the extended
+suite retains dedicated checks at the actual export root. A new root-owned
+export at mode 0755 permits lookup by other users and requires owner or
+administrator provisioning for their writes. Give users an appropriately
+owned writable subdirectory or configure the root DAC intentionally. Both original
+four-worker background groups are recorded.
+Original 15-second basic/root, 75-second directory override, 60-second
+persistence and 1200-second outer suite limits apply.
+
+For a bounded investigation of the 80-write mtime case, use
+`scripts/evidence/mtime-comparison/run.py`. Run one `control` and then
+one `traced` cycle with the same frozen build, library, actor and default
+profile. Give each cycle a fresh owned scratch and evidence path, using the
+same `--candidate`, `--work`, `--out` and `--as-user` arguments as the gate.
+The control only records target worker elapsed time. The traced cycle
+adds target-only strace, phase markers and time-bounded scheduler and I/O
+samples. It requires `/usr/bin/strace`. Neither cycle qualifies the four-profile
+release gate. Preserve failures, trace gaps and closure receipts.
+
+For the integrated 3.18.3 investigation, the bounded tracefs observer is
+`scripts/evidence/mtime-comparison/trace-pair.py`. Its per-mount verification
+uses `scripts/evidence/mtime-comparison/check_library.py` and the offline join
+uses `scripts/evidence/mtime-comparison/time-join.py`.
+See [the integrated WSL2 evidence](../../results/mtime-integrated-libfuse318-wsl2-20261206.md)
+for tool prerequisites, the candidate identity and trace limits. Supplemental pressure
+runs before the full stock round, so its duration does not consume a stock
+case deadline. Baseline and all three low profiles are independently reported.
+
+A measured assertion failure remains FAIL, including Linux's
+`pwrite()`/`O_APPEND` mismatch and any original timeouts. Missing settings,
+pressure, suite rows or background activity is INCOMPLETE. SKIP and NOTRUN
+stay visible and do not qualify a complete gate. Missing prerequisites are
+NOTRUN. Keep case TSV/JSON, all stdout/stderr, settings and ownership receipts,
+fixture failures, the final cleanup record and the SHA-256 receipt manifest. A successful local driver
+test qualifies the receipt logic only.
+
 ## Current release acceptance and local POSIX suites
 
 [v0.2.0-pre-alpha AMD acceptance](../status/v020-amd-release.md) records
@@ -420,7 +529,7 @@ The current suites are organized as:
 The in-repository remote driver accepts `bash tests/run_tests.sh posix`,
 `posix concurrent`, and `posix extras`; it retains its existing fcstor SSH/site
 configuration. This does not rename commands in external cluster controllers.
-Default core excludes all five extras; `--suite all` restores the combined
+Default core excludes the registered extras; `--suite all` restores the combined
 selection. Existing concurrency checks within core remain core correctness tests;
 the concurrent entry point is the independent two-client suite. Historical
 result tables and acceptance totals above are unchanged.

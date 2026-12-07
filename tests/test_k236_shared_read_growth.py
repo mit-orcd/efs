@@ -27,15 +27,22 @@ if OLD:
     helper = helper.replace('    uint64_t end = offset + size;\n', '')
 w = s.index('#define READ_SNAPSHOT_ROUNDS')
 loop = s[w:s.index('\n}', s.index('int efs_client_read(', w)) + 2]
+a = s.index('int efs_client_read_open(')
+mounted = s[a:s.index('\n}', a) + 2]
 code = r'''
 #include "efs/metrics.h"
 #include "client_internal.h"
+#include "efs/write_extent.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 struct efs_client g_client;
 __thread efs_ino_t efs_client_strict_ino;
-#define client_read_run(i,o,n,b,l,m) (abort(), EFS_ERR_IO)
+#define client_read_run(i,o,n,b,l,m,v) ((void)(i),(void)(o),(void)(n),(void)(b),(void)(l),(void)(m),(void)(v),abort(),EFS_ERR_IO)
+static int read_open_view(efs_ino_t i,uint64_t o,size_t n,struct efs_inode *r,int *l)
+{(void)i;(void)o;(void)n;(void)r;*l=0;abort();return EFS_ERR_IO;}
+static uint32_t data_chunk_size(void){return 131072;}
+int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 int efs_client_size_catch_up(efs_ino_t i, uint64_t at, int *grew) { (void)i; (void)at; (void)grew; abort(); }
 ''' + helper + r'''
 /* One round: before and after are what the two GETATTRs of the round returned. */
@@ -52,7 +59,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
         *out_len = size;
     return EFS_OK;
 }
-''' + loop + r'''
+''' + loop + mounted + r'''
 static void grow(uint64_t first, uint64_t step, uint64_t epoch_step)
 {
     for (unsigned i = 0; i < 16; i++) {
@@ -69,19 +76,19 @@ int main(void)
     efs_client_strict_ino = 7;
     /* another mount appends 4096 bytes between every two GETATTRs: the bytes at [0, 4096) of a 1 MiB file stand */
     grow(1 << 20, 4096, 0);
-    assert(efs_client_read(7, 0, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 1);
+    assert(efs_client_read_open(7, 0, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 1);
     /* the range reaches past the end while the file grows: that round asks again; the next one finds the end beyond it */
     grow(1 << 20, 4096, 0);
-    assert(efs_client_read(7, (1 << 20) - 100, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 2);
+    assert(efs_client_read_open(7, (1 << 20) - 100, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 2);
     /* a truncate in every round: out of rounds, and that is EIO (D64), not EBUSY */
     grow(1 << 20, 0, 1);
-    assert(efs_client_read(7, 0, 4096, buf, &got) == EFS_ERR_NO_QUORUM && !got && rounds == 4);
+    assert(efs_client_read_open(7, 0, 4096, buf, &got) == EFS_ERR_NO_QUORUM && !got && rounds == 4);
     /* a size that was past the range and is now inside it (it shrank) asks again */
     grow(1 << 20, 0, 0); script[1].size = 2048;
-    assert(efs_client_read(7, 0, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 2);
+    assert(efs_client_read_open(7, 0, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 2);
     /* a truncate (content epoch) in the first round asks again, then the read returns */
     grow(1 << 20, 0, 0); script[1].content_epoch = 9;
-    assert(efs_client_read(7, 0, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 2);
+    assert(efs_client_read_open(7, 0, 4096, buf, &got) == EFS_OK && got == 4096 && rounds == 2);
     return 0;
 }
 '''

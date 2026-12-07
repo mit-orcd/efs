@@ -468,8 +468,7 @@ static int setattr_gone_by_path(int rc, const struct fuse_file_info *fi)
 
 /* utimensat(2), as Linux's setattr_prepare/may_setattr: both times UTIME_NOW (times == NULL) needs the owner or
  * write permission, else EACCES; any explicit time, or one time with the other UTIME_OMIT, needs the owner, else
- * EPERM. Root passes, as in chmod and chown. The mount has no default_permissions, so the kernel checks neither.
- * The export root takes no write check, as in check_dir_wx (support.c); its explicit times stay the owner's. */
+ * EPERM. Root passes, as in chmod and chown. The mount has no default_permissions, so the kernel checks neither. */
 static int check_utimens_perm(fuse_ino_t ino, int to_set)
 {
     const struct fuse_ctx *ctx = ll_ctx();
@@ -482,9 +481,7 @@ static int check_utimens_perm(fuse_ino_t ino, int to_set)
     if (ctx->uid == row.uid)
         return 0;
     int touch = (to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set & FUSE_SET_ATTR_MTIME_NOW);
-    if (!touch)
-        return -EPERM;
-    return row.ino == EFS_ROOT_INO ? 0 : check_access(&row, ctx->uid, ctx->gid, W_OK);
+    return touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM;
 }
 
 static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,

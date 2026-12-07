@@ -526,15 +526,15 @@ def client_cut_re(node_id):
 
 
 class Mount:
-    def __init__(self, c, node, name, env=None, extra_args=()):
-        self.path = c.dir / name
+    def __init__(self, c, node, name, env=None, extra_args=(), *, options=(), path_name=None):
+        self.path = c.dir / (name if path_name is None else path_name)
         self.path.mkdir()
         self.logp = c.dir / f'{name}.log'
         self.log = open(self.logp, 'w')
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
-        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', *extra_args],
+        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', *extra_args, *options],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
         c.mounts.append(self)
