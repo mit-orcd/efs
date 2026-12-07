@@ -29,6 +29,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D90 — pwrite() on an O_APPEND descriptor appends, as on Linux (user, Dec 7)
+
+Asked by the coordinator after candidate 2 (`d1b39f19b`) failed the POSIX suite case `o_append_pwrite_absolute`:
+a file holds `aaaa`, a descriptor opened with `O_APPEND` calls `pwrite(fd, "ZZ", 2, 1)`, which returns 2 and leaves
+`aaaaZZ` (size 6). POSIX says the bytes go to offset 1 (`aZZa`, size 4); Linux appends on every file system and
+documents it as a bug of its own. EFS behaved the same on both candidates; Codex's commit `75da42e67` (Dec 4) had
+changed the test to require the POSIX result. Question: "For pwrite() on an O_APPEND descriptor, which behaviour
+should the test require?" The user's answer: "Linux: append, limits row". The test requires the Linux result again,
+`pwrite()` does not move the descriptor's offset in either case, and the limits page carries the deviation as P26.
+
 ## D89 — three write-publication improvements block alpha 1.1 (user, Dec 7)
 
 The user's preceding request was: "what do you see in the **write flushing/publication  path using the graphify skill that could be improved?**"

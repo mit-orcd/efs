@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [D90: pwrite() with O_APPEND appends](ledger/20261207-057-d90-append-pwrite.md): **Dec 7 (one test oracle, pages; no product code)**
+- [K257 candidate qualified against its base](ledger/20261207-056-k257-qualification.md): **Dec 7 (status pages only)**
 - [Wave 310 merge](ledger/20261207-055-wave-310.md): **merged into devel Dec 7 (`src/client/efs_fuse/delegation.c`, one test case, a budget row, the K201 plan line; gate: the K236 session's runs on fcstor006, the coordinator's Mac harnesses)**
 - [Wave 309 merge](ledger/20261207-054-wave-309.md): **merged into devel Dec 7 (`src/client/write.c`, tests, two budget rows, pages; gate: the K236 session's runs on amd, the coordinator's Mac harnesses)**
 - [Candidate 2 triage](ledger/20261207-053-candidate-2-triage.md): **Dec 7 (status pages only)**
