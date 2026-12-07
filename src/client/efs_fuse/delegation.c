@@ -215,7 +215,7 @@ struct recall_progress {
 };
 static __thread struct recall_progress *draining;
 
-/* The explicit stop path passes 1. Only final description RELEASE may
+/* The explicit stop path passes CLOSE_ALL. Only final description RELEASE may
  * retain an unresolved FLUSH and leave a later real recall to drain it. */
 enum { CLOSE_DESCRIPTION = 2, CLOSE_ALL = 3 };
 
