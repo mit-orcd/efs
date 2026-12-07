@@ -2907,6 +2907,8 @@ static void *other_report(void *unused)
 }
 ''' + structure(client, 'efs_unknown_report') + '\n' + structure(delegation, 'efs_file_delegation') + '\n' + structure(client, 'efs_delegation_view') + r'''
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static int open_started, stopping; /* no parked open() in these cases */
+static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER;
 static uint64_t now, revision, view_cost;
 static unsigned views, applies, scenario;
 static struct efs_delegation_view closing_view;

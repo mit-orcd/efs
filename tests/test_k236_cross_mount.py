@@ -565,6 +565,61 @@ def reopen(cluster, work):
         print(f'PASS reopen {name} the rights are given back', flush=True)
 
 
+def parked_open(cluster, work):
+    """An open() that finds the file's rights being looked at by another call of the same mount waits for that call to
+    finish, not for a timer; a signal still ends it with EINTR while the other call is held."""
+    control, fifo = work / 'parked-control', work / 'parked-fifo'
+    os.mkfifo(fifo)
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        a = mount(cluster, 1, 'a', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control), EFS_DCACHE_TRACE='1'))
+    finally:
+        k.FUSE = normal
+    b = mount(cluster, 2, 'b')
+    (b.path / 'parked').write_bytes(b'p' * PART)
+    path = a.path / 'parked'
+
+    def opens(_):
+        for _ in range(100):
+            os.close(os.open(path, os.O_RDONLY))
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(opens, range(8)))
+    ends = re.findall(r'open-parked ino=\d+ parks=(\d+) by-timer=(\d+)', a.text())
+    assert ends, 'SETUP: no open() was parked in 800'
+    timed = sum(int(t) for _, t in ends)
+    assert not timed, f'{timed} of {sum(int(p) for p, _ in ends)} waits of {len(ends)} parked open() calls ended by a timer'
+
+    with ExitStack() as files, ThreadPoolExecutor(1) as pool:
+        gate = opened(files, fifo, os.O_RDWR | os.O_NONBLOCK)
+        fd = opened(files, path, os.O_RDONLY)
+        ino = os.fstat(fd).st_ino
+        warm(fd)   # the third data operation asks for the rights
+        # Started before the pread(): a fork() while a direct read() is in flight can lose bytes of its buffer.
+        child = subprocess.Popen([sys.executable, '-c', 'import os,signal,sys\n'
+                                  'signal.signal(signal.SIGUSR1, lambda *_: sys.exit(3))\n'
+                                  'sys.stdin.readline()\n'
+                                  'os.open(sys.argv[1], os.O_RDONLY)', str(path)], stdin=subprocess.PIPE)
+        control.write_text(f'access-reply 0 {fifo} {ino}\n')
+        pending = pool.submit(os.pread, fd, PART, 0)
+        try:
+            a.wait_log(rf'u1-held phase=access-reply ino={ino} ')
+            child.stdin.write(b'\n')
+            child.stdin.flush()
+            time.sleep(0.5)   # the open() reaches the mount; no line shows it
+            assert child.poll() is None, 'SETUP: open() returned while the other call was held'
+            child.send_signal(signal.SIGUSR1)
+            assert child.wait(timeout=4) == 3, f'interrupted open() ended with {child.returncode}'
+            assert f'u1-released phase=access-reply ino={ino} ' not in a.text(), 'SETUP: the hold ended first'
+        finally:
+            os.write(gate, b'L')
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        assert pending.result(timeout=30) == b'p' * PART
+    print(f'PASS {len(ends)} parked open() calls woken, none by a timer; a signal ends one', flush=True)
+
+
 def open_pressure(cluster):
     """Use O_PATH to reach two regular OPEN callbacks without sibling lookup serialization."""
     owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_DCACHE_TRACE='1'))
@@ -1763,6 +1818,7 @@ def main():
     mode.add_argument('--contended-recall', action='store_true', help='overlap three opens and an owner write across a leader restart')
     mode.add_argument('--cancel-regrant', action='store_true', help='cancel a paused receiver’s offer after leader loss')
     mode.add_argument('--reopen', action='store_true', help='close() then open(): the earlier RELEASE costs the new descriptor nothing')
+    mode.add_argument('--parked-open', action='store_true', help='an open() parked behind another call of its mount is woken, and can be interrupted')
     mode.add_argument('--own-barrier', action='store_true', help='a mount\'s own metadata change is not a lost cache right; a peer\'s need is')
     mode.add_argument('--idle-requests', action='store_true', help='count the requests of a mount that has nothing to do')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
@@ -1841,6 +1897,8 @@ def main():
                 own_barrier(cluster)
             elif name == 'reopen':
                 reopen(cluster, work)
+            elif name == 'parked_open':
+                parked_open(cluster, work)
             elif name == 'idle_requests':
                 idle_requests(cluster)
             elif name in ('attestation', 'attestation_restart'):

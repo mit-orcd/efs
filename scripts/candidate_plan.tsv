@@ -104,7 +104,7 @@ K126	b	G	test_k126_client_refresh,test_k126_rename_guard,test_k126_rename_split_
 K127	b	G	test_raft,test_snap_import_pump	-	-	tcp	3	30
 K128	b	G	test_k128_utimens_writer	-	-	tcp	3	30
 K130	b	G	test_k130_rewrite_after_span,test_stale_recovery	-	-	tcp	3	30
-K131	b	G	test_k131_open_gone,test_k131_rename_open	-	-	tcp	3	30
+K131	b	G	test_k131_open_gone,test_k131_rename_open,test_k236_cross_mount.py --parked-open	-	-	tcp	3	30
 K132	b	G	test_append_owner_guard	-	-	tcp	3	30
 K133	b	G	test_k133_orphan_bodies	-	-	tcp	3	30
 K134	b	G	test_k134_mtime_rerun,test_mtime_prepare_batch	-	-	tcp	3	30
