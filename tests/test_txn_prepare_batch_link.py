@@ -209,6 +209,9 @@ static int host_opid_replay(struct efs_raft_host *h,uint32_t shard,const struct 
  (void)h;(void)shard;(void)q;(void)rep;return 0;}
 static void host_opid_reply_ino(struct efs_raft_host *h,efs_ino_t parent,const char *name,const struct efs_opid_reply *rep,
  int x,struct efs_msg_inode_reply *out){(void)h;(void)parent;(void)name;(void)rep;(void)x;(void)out;abort();}
+static int host_receipt_after_name_check(struct efs_raft_host *h,uint32_t shard,efs_ino_t parent,const char *name,
+ const struct efs_opid_req *q,int remove,int hint,struct efs_msg_inode_reply *out){
+ (void)h;(void)shard;(void)parent;(void)name;(void)q;(void)remove;(void)hint;(void)out;return 0;}
 static void row_of(efs_ino_t ino,struct efs_meta_row *r){
  memset(r,0,sizeof(*r));r->ino=ino;r->generation=1;
  if(ino==NP){r->mode=S_IFDIR|0755;r->nlink=2;r->layout=LAYOUT;r->used_shards=USED;}
