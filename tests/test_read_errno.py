@@ -65,7 +65,12 @@ static int efs_rw_read(uint64_t ino, uint32_t cs, uint64_t off, size_t size, cha
 static void efs_fuse_log_err(const char *where, int rc, uint64_t ino,
                              uint64_t off, size_t size, const char *path)
 { (void)where; (void)rc; (void)ino; (void)off; (void)size; (void)path; logs++; }
-''' + function('efs_rc_to_errno') + function('efs_fuse_read_ino') + r'''
+/* K262: the wait for a holding read() that ends without progress is EIO to the write(), never EAGAIN (K172). */
+struct efs_rw_span { int unused; };
+static int write_rc;
+static int efs_rw_write_begin(struct efs_rw_span *w, uint64_t ino, uint32_t lo, uint32_t hi)
+{ (void)w; (void)ino; (void)lo; (void)hi; return write_rc; }
+''' + function('efs_rc_to_errno') + function('efs_fuse_read_ino') + function('fuse_write_span_begin') + r'''
 int main(void)
 {
     assert(efs_rc_to_errno(EFS_ERR_NOMEM)==-ENOMEM);
@@ -81,6 +86,12 @@ int main(void)
         assert(seen_ino==99 && seen_offset==7 && seen_size==sizeof(buf));
         assert(calls==(int)i+1 && logs==calls && !buf[0]);
     }
+    struct efs_rw_span span;
+    assert(fuse_write_span_begin(&span,99,0,sizeof(buf),0)==1);
+    assert(fuse_write_span_begin(&span,99,0,0,0)==0);
+    write_rc=EFS_ERR_BUSY;
+    assert(fuse_write_span_begin(&span,99,0,sizeof(buf),0)==-EIO);
+    assert(fuse_write_span_begin(&span,99,0,sizeof(buf),1)==-EIO);
     read_rc=0;
     assert(efs_fuse_read_ino(42,buf,sizeof(buf),7,&fi)==5);
     assert(!memcmp(buf,"valid",5) && logs==calls-1);

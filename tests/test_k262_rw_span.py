@@ -5,6 +5,8 @@ src/client/rw_span.c and progress.c are compiled as they are; the chunks, the wr
 the read that takes them one at a time are the harness's. Cases: no write, one call of the read; a write of the same
 chunks begins while it collects, it runs again; another file, other chunks or a read inside one chunk are not
 affected; a read that keeps losing holds the next write until it ends; a write already running is waited for. Then
+a slow writer: waited for while it is heard from, an error once it is silent for the
+budget (500 ms in this build). Then
 threads: through efs_rw_read no read is mixed, and the same reads without it are (the control).
 Runs under -fsanitize=thread with EFS_TEST_TSAN=1 (sanitize_env).
 """
@@ -132,6 +134,37 @@ static void *reader(void *arg)
     return NULL;
 }
 
+/* The no-progress budget here is 500 ms. A writer that takes three of them, and is heard from, is waited for; one
+ * that is silent that long ends the read() with an error. */
+static int say, begun;
+static void *slow_writer(void *arg)
+{
+    (void)arg;
+    struct efs_wait_scope scope;
+    struct efs_rw_span w;
+    efs_wait_scope_enter(&scope, 0);
+    assert(efs_rw_write_begin(&w, 1, 0, 1) == EFS_OK);
+    __atomic_store_n(&begun, 1, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < 30; i++) { usleep(50000); if (say) efs_wait_event(); }
+    efs_rw_write_end(&w);
+    efs_wait_scope_leave(&scope);
+    return NULL;
+}
+
+static int behind_slow(int heard)
+{
+    pthread_t t;
+    char b[1];
+    size_t got = 1;
+    say = heard; begun = 0; mode = 0;
+    assert(!pthread_create(&t, NULL, slow_writer, NULL));
+    while (!__atomic_load_n(&begun, __ATOMIC_SEQ_CST)) sched_yield();
+    int rc = efs_rw_read(1, CS, 0, 2 * CS, b, &got, probe);
+    assert(rc == EFS_OK ? got == 2 * CS : got == 0);
+    pthread_join(t, NULL);
+    return rc;
+}
+
 static int storm(int without)
 {
     pthread_t w, r[4];
@@ -158,6 +191,8 @@ int main(void)
     while (!__atomic_load_n(&up, __ATOMIC_SEQ_CST)) sched_yield();
     assert(run(4, 0, 2 * CS) == 1);
     pthread_join(t, NULL);
+    assert(behind_slow(1) == EFS_OK);
+    assert(behind_slow(0) == EFS_ERR_NO_QUORUM);
     int with = storm(0), without = storm(1);
     printf("mixed reads: %d through efs_rw_read, %d without it (of 1600)\n", with, without);
     assert(with == 0 && without > 0);
@@ -167,7 +202,7 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix='efs-k262-') as d:
     src, exe = Path(d) / 't.c', Path(d) / 't'
     src.write_text(code)
-    subprocess.run([os.environ.get('CC', 'cc'), '-O1', '-g', '-Wall', '-Wextra', '-D_GNU_SOURCE', *cflags(),
+    subprocess.run([os.environ.get('CC', 'cc'), '-O1', '-g', '-Wall', '-Wextra', '-D_GNU_SOURCE', '-DEFS_WAIT_B_MS=500u', *cflags(),
                     '-I', str(root / 'include'), '-I', str(root / 'src/client'), '-o', str(exe), str(src),
                     str(root / 'src/client/rw_span.c'), str(root / 'src/client/progress.c'),
                     str(root / 'src/common/common.c'), str(root / 'src/common/settings.c'),

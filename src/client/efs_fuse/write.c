@@ -386,7 +386,7 @@ static int fuse_write_span_begin(struct efs_rw_span *span, efs_ino_t ino, off_t 
         return 0;
     int rc = efs_rw_write_begin(span, ino, append ? 0 : (uint32_t)((uint64_t)offset / cs),
                                 append ? UINT32_MAX : (uint32_t)(((uint64_t)offset + size - 1) / cs));
-    return rc == EFS_OK ? 1 : -EAGAIN;
+    return rc == EFS_OK ? 1 : -EIO; /* never EAGAIN to a blocking write() (K172); D64: no progress is EIO */
 }
 
 /* K129: an O_APPEND write is in flight on the descriptor's row from here to
