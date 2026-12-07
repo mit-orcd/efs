@@ -377,11 +377,11 @@ Historical October 22 legend (retained):
 | K251 | After a failed background upload an older copy of a chunk can be put back over a newer write that fsync() already confirmed | client, durability: the slot flush beside the commit of a newer upload of the same chunk (a confirmed write undone on storage) | VERIFY | yes | [K251](k/K251.md) |
 | K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | OPEN | yes | [K252](k/K252.md) |
 | K253 | utimensat() by a caller who is not the file's owner succeeds: explicit times are stored, and a touch needs no write permission | client, POSIX permissions: the mount did not authorize time changes (it does not use `default_permissions`, so the kernel checks nothing) | VERIFY | yes | [K253](k/K253.md) |
-| K254 | The mount has never run over the FUSE io_uring transport: a test on amd is a gate for alpha 1.0 (user, D82) | gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | OPEN | yes | [K254](k/K254.md) |
+| K254 | The mount has never run over the FUSE io_uring transport: a test on amd is a gate for alpha 1.0 (user, D82) | gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | OPEN | yes | [K255](k/K255.md) |
 | K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | OPEN | no | [K256](k/K256.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 129 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (256 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 129 VERIFY / 6 CLOSED / 7 DECIDED / 14 OPEN (256 rows).
 <!-- K-REGISTER:END -->
 
 
