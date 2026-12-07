@@ -215,3 +215,33 @@ with the host trees, not kept.
 **Not done (part 2).** A stop or SIGKILL inside the rebuild is not resumed at the next start (`src/server/reclaim.c`;
 cells `stop` and `kill`): NOTRUN here. The unit cases do not run the real `server_raft_host_inode_reaped`; the cell
 `complete` does.
+
+## Fix, part 2: resume a cut-off rebuild (Dec 7, branch `claude/k229-resume-rebuild`, from devel cd385b3b1)
+
+Verdict: PASS on the cells `stop` and `kill` (1 run each per tree); the row's remaining owed items are listed below.
+
+**What changed (`src/server/reclaim.c`).** Before a damaged journal is set aside, the member writes and fsyncs
+`<storage_paths[0]>/.efs-reclaim-recovering` (and its directory). The recovery thread removes it, fsynced, just before
+writes are re-admitted. A start that finds the file with a journal that verifies (the new, empty one the cut-off
+rebuild left) stays fail closed (`reclaim_state=fail_closed_recovering`, data PUTs refused) and runs the scan again.
+A file whose removal fails keeps the member fail closed, so the next start scans again. No old encoding is read.
+
+**Unit cases (`tests/test_reclaim.c`, `make test`).** `interrupted rebuild resumes`: a corrupt journal, a start whose
+rebuild cannot judge (no Raft host), a stop, then a start that must refuse a live inode's PUT with `EFS_ERR_IO`, and
+once the oracle answers must fence the two dead inodes and remove the file. Red on devel cd385b3b1 at
+`t_resume` (`reclaim_fail_closed` is 0 after the second start), green here. Mutants: resume off (`resume = 0`): red;
+marker never set: red; marker never removed: red (a later case fails).
+
+**With daemons** (`fcstor010`, ordinary user, three members, 1 run per cell and tree, driver
+`scripts/evidence/forced-reclaim/k229.py`, cells `stop` and `kill`): deleted files of member 1 (plain / renamed /
+linked, of 4 each) after the first start of all three members:
+
+| Tree | stop | kill |
+|---|---|---|
+| devel cd385b3b1 | 4 / 4 / 4 left, until the second damaged journal is rebuilt | 4 / 4 / 4 left, same |
+| branch | 0 / 0 / 0 | 0 / 0 / 0 |
+
+After the second rebuild both trees end at 0 / 0 / 0; reads of living files were right and no inode number was reused.
+**Limits.** The member-alone cell (`alone`, no end in 3,600 s) is not touched by this change; one run per cell; a stop
+in the middle of a scan that had already fenced some files was not made separately; a store-level `PUT` for a deleted
+file through a running daemon was not run.
