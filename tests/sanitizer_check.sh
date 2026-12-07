@@ -177,6 +177,8 @@ k170_replay_refusal|tests/test_k170_replay_refusal.py
 write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
 k171_progress|tests/test_k171_progress.py
+# K262: read() against write() spans of one mount.
+k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
@@ -334,6 +336,8 @@ k170_replay_refusal|tests/test_k170_replay_refusal.py
 write_gate_refusal|tests/test_write_gate_refusal.py
 # K171: the progress waits and the FIFO lock (stepped clock, then real threads).
 k171_progress|tests/test_k171_progress.py
+# K262: read() against write() spans of one mount.
+k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
