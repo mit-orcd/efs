@@ -32,17 +32,17 @@ struct efs_msg_raft_mkfs_reply {int rc;};
 struct group_views {int unused;};
 struct efs_raft_host {int raft_id; struct group_views gv;};
 struct host_view {int has, role, leader;};
-static atomic_int v_has, v_leader = -1, accepting = 1, hosted = 1, routed;
+static atomic_int lead_seen, lead_id = -1, accepting = 1, hosted = 1, routed;
 static pthread_mutex_t deleg_park_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t deleg_park_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t deleg_park_published;
 static __thread int host_serving_forward;
 static uint64_t efs_delegation_changes(void) { return 0; }
 static void host_view_get(struct group_views *gv, uint8_t g, struct host_view *v)
-{ (void)gv; (void)g; v->has = atomic_load(&v_has); v->role = 0; v->leader = atomic_load(&v_leader); }
+{ (void)gv; (void)g; v->has = atomic_load(&lead_seen); v->role = 0; v->leader = atomic_load(&lead_id); }
 static int host_accepting(struct efs_raft_host *h) { (void)h; return atomic_load(&accepting); }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return atomic_load(&hosted); }
-static int host_local_leader(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return atomic_load(&v_leader); }
+static int host_local_leader(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return atomic_load(&lead_id); }
 static int host_remote_cmd(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n, struct efs_msg_raft_mkfs_reply *r, int hint)
 { (void)h; (void)g; (void)c; (void)n; r->rc = 0; atomic_store(&routed, hint + 100); return EFS_OK; }
 static void server_raft_host_submit(const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *r) { (void)p; (void)n; r->rc = 0; }
@@ -65,7 +65,7 @@ static void *step(void *a)
     (void)a; assert(host_delegation_step(&H, 2, cmd) == EFS_OK); atomic_store(&done, 1); return NULL;
 }
 static void reset(void)
-{ atomic_store(&v_has, 0); atomic_store(&v_leader, -1); atomic_store(&accepting, 1); atomic_store(&hosted, 1);
+{ atomic_store(&lead_seen, 0); atomic_store(&lead_id, -1); atomic_store(&accepting, 1); atomic_store(&hosted, 1);
   atomic_store(&done, 0); atomic_store(&routed, 0); atomic_store(&forward_arg, 0); }
 static double run(void (*act)(void), double *held_ms)
 {   /* start the step with no leader; act after 150 ms; return when it ended */
@@ -76,7 +76,7 @@ static double run(void (*act)(void), double *held_ms)
     if (act) act();
     assert(!pthread_join(t, NULL)); return ms() - t0;
 }
-static void publish(void) { atomic_store(&v_leader, 1); atomic_store(&v_has, 1); host_leader_wake(); }
+static void publish(void) { atomic_store(&lead_id, 1); atomic_store(&lead_seen, 1); host_leader_wake(); }
 static void stop(void) { atomic_store(&accepting, 0); host_delegation_wake(1); }
 int main(void)
 {
@@ -91,7 +91,7 @@ int main(void)
     /* a forwarded request is never held; a known leader is not waited for */
     { pthread_t th; reset(); atomic_store(&forward_arg, 1); t = ms(); assert(!pthread_create(&th, NULL, step, NULL)); assert(!pthread_join(th, NULL));
       assert(ms() - t < 100 && "forwarded: not held"); }
-    { pthread_t th; reset(); atomic_store(&v_leader, 1); atomic_store(&v_has, 1); t = ms(); assert(!pthread_create(&th, NULL, step, NULL)); assert(!pthread_join(th, NULL));
+    { pthread_t th; reset(); atomic_store(&lead_id, 1); atomic_store(&lead_seen, 1); t = ms(); assert(!pthread_create(&th, NULL, step, NULL)); assert(!pthread_join(th, NULL));
       assert(ms() - t < 100 && "leader known: not held"); }
     /* a group this member does not host is routed, never held */
     { pthread_t th; reset(); atomic_store(&hosted, 0); t = ms(); assert(!pthread_create(&th, NULL, step, NULL)); assert(!pthread_join(th, NULL));
