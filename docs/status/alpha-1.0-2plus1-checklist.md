@@ -383,8 +383,10 @@ Historical October 22 legend (retained):
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
+| K260 | Sequential FUSE writes stall in dirty-cache insertion | Alpha 1.0 Stage 3 blocker; foreground cache and metadata latency | OPEN | yes | [K260](k/K260.md) |
+| K261 | PUT ticket admission dominates the write drain | Alpha 1.0 Stage 3 blocker; admission RPCs and batch utilization | OPEN | yes | [K261](k/K261.md) |
 
-Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 17 OPEN (259 rows).
+Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 19 OPEN (261 rows).
 <!-- K-REGISTER:END -->
 
 
@@ -2020,6 +2022,12 @@ changed in Stage 3. The §9 scaling table of the
 round says which physical or software limiter it hit.
 
 - **K32 is a Stage 3 input ([D50](decisions.md#d50--k32-moves-to-stage-3-user-nov-10), user, Nov 10).** `ior easy` write is at 0.36 to 0.6 GiB/s against about 1.3 GiB/s before the fourth wave (row K32, DECIDED). The P1 baseline reruns the O2 measurement; P3-G and P3-J are its candidate causes; Task FI's Stage 1 measurements, once committed, are the starting point.
+- **K260 and K261 block Alpha 1.0 Stage 3 (user, Dec 7).** The same 10 GiB
+  sequential RDMA workload exposed two distinct costs:
+  [foreground dirty-cache insertion](k/K260.md) and
+  [background PUT ticket admission](k/K261.md). Both are OPEN. Measure and
+  verify them separately, then rerun the affected Stage 2 gates as part of
+  qualification of the resulting candidate.
 - [ ] **P1 — Baseline (formerly E5).** On each topology, record throughput,
   operation p50/p95/p99, resource use and per-node activity for the declared
   workloads: the user's tiny-file creation, ior easy/hard, the two-client and

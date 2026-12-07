@@ -25,12 +25,17 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
+The user designated [K260 dirty-cache insertion](k/K260.md) and
+[K261 PUT ticket admission](k/K261.md) as **Alpha 1.0 Stage 3 blockers**.
+Both are OPEN. The measured hot paths and the verification still owed are
+in the item records and the [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+
 ## Alpha 1.1 planning
 
 [Architectural consolidation](alpha-1.1-consolidation.md) now includes a
 [compact-span gate proposal and summary](alpha-1.1-compact-span-gate.md).
 Proposal only: product implementation and runtime qualification remain NOTRUN.
-Existing Alpha 1.0 blockers and release verdicts are unchanged.
+This Alpha 1.1 proposal does not change Alpha 1.0 release verdicts.
 User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](k/K257.md),
 [K258 per-inode dirty discovery](k/K258.md), and [K259 shorter snapshot locks](k/K259.md).
 Their pages contain implementation instructions and mandatory evidence gates:

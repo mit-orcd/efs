@@ -4,13 +4,21 @@
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](README.md) links newer platform evidence and scope changes; the [complete earlier index](archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
 
+### December 7: Alpha 1.0 Stage 3 blockers
+
+User-directed, OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
+[K261 PUT ticket admission](k/K261.md). The 10 GiB sequential RDMA profile
+separates the two costs. Qualification requires measured improvement and the
+affected Stage 2 gates on the resulting candidate. See the
+[Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+
 ### December 7: Alpha 1.1 write-publication blockers
 
 User-required, OPEN: [K257 rolling uploads](k/K257.md),
 [K258 per-inode dirty discovery](k/K258.md),
 [K259 shorter shared snapshot locks](k/K259.md). Implement one at a time under
 the [shared handoff and gates](alpha-1.1-consolidation.md#k257k259-write-publication-blockers);
-no code or runtime changes are established by this entry. Alpha 1.0 unchanged.
+no code or runtime changes are established by this Alpha 1.1 entry.
 Coding waits for K236/K171/K252 integration and the shared measurement review (D89).
 
 ### 1a. The work queue
