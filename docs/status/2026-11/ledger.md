@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 297 merge](ledger/20261207-040-wave-297.md): **merged into devel Dec 7 (member and client code, tests; no gate)**
 - [Wave 296 merge](ledger/20261207-039-wave-296.md): **merged into devel Dec 7 (metadata apply code, tests; no gate)**
 - [Wave 295 merge](ledger/20261206-038-wave-295.md): **merged into devel Dec 6 (client and member code, tests; no gate-host run)**
 - [Wave 294 merge](ledger/20261206-037-wave-294.md): **merged into devel Dec 6 (server formation command, tests; no gate)**
