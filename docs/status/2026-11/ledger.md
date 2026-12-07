@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 309 merge](ledger/20261207-054-wave-309.md): **merged into devel Dec 7 (`src/client/write.c`, tests, two budget rows, pages; gate: the K236 session's runs on amd, the coordinator's Mac harnesses)**
 - [Candidate 2 triage](ledger/20261207-053-candidate-2-triage.md): **Dec 7 (status pages only)**
 - [Wave 308 merge](ledger/20261207-052-wave-308.md): **merged into devel Dec 7 (two test files; gate: the K236 session's runs on fcstor007, none by the coordinator)**
 - [Wave 307 merge](ledger/20261207-051-wave-307.md): **merged into devel Dec 7 (`src/client/efs_bench.c`, its test, pages; gate: the fork's runs on amd, none by the coordinator)**
