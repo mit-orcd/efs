@@ -431,6 +431,11 @@ static int published_client_start(const char *seed, const char *export_name)
     }
     efs_dcache_init();
     efs_client_enable_meta_batch(4096);
+    /* Killed while it holds a file, only `efs-mgmt raft-session NODE:PORT fence UUID` frees it (K129): name it. */
+    fprintf(stderr, "session uuid=");
+    for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
+        fprintf(stderr, "%02x", g_client.opid_uuid[i]);
+    fprintf(stderr, " epoch=%u\n", g_client.opid_epoch);
     return efs_client_view_start();
 }
 
