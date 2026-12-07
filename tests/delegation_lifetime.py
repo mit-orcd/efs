@@ -56,6 +56,8 @@ static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi)
 uint64_t efs_net_deadline_ms(void) { return 0; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 static void efs_client_rpc_set_deadline_ms(uint64_t t) { (void)t; assert(0); }
+static uint64_t ll_data_deadline_begin(void) { return 0; }
+static void ll_data_deadline_restore(uint64_t *previous) { (void)previous; }
 static int reconcile_error, stuck, reconciles;
 static uint64_t inherited_ms;
 enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2, METADATA_LOCAL=3 };

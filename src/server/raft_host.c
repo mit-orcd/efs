@@ -1839,15 +1839,15 @@ static int apply_mkfs_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 
     struct efs_membership m;
 
-    /* W153: [now:8][salt:8][membership record]; the record is mandatory. */
-    if (clen <= 17 || efs_membership_decode(cmd + 17, clen - 17, &m) != EFS_OK)
+    /* [now:8][salt:8][root uid:4][root gid:4][membership record]; the record is mandatory. */
+    if (clen <= 25 || efs_membership_decode(cmd + 25, clen - 25, &m) != EFS_OK)
         return EFS_ERR_UNSUPPORTED;
     now = rd64be(cmd + 1);
     salt = rd64be(cmd + 9);
-    rc = efs_meta_apply_mkfs(h->kv, now, salt);
+    rc = efs_meta_apply_mkfs(h->kv, now, salt, rd32be(cmd + 17), rd32be(cmd + 21));
     if (rc == EFS_OK)
         rc = efs_meta_apply_membership_record(h->kv, efs_kv_inode_shard(EFS_ROOT_INO),
-                                              cmd + 17, clen - 17, EFS_MEMBERSHIP_KEEP_FIRST);
+                                              cmd + 25, clen - 25, EFS_MEMBERSHIP_KEEP_FIRST);
     if (rc == EFS_OK)
         __atomic_store_n(&h->mb_kick, 1, __ATOMIC_RELEASE);
     if (rc != EFS_OK) {
@@ -15917,7 +15917,7 @@ static int host_formation_notify(struct efs_raft_host *h, const struct efs_membe
 static int host_form(struct efs_raft_host *h, const struct efs_membership *want, int *hint)
 {
     struct efs_membership committed;
-    uint8_t cmd[17 + EFS_MEMBERSHIP_MAX_LEN];
+    uint8_t cmd[25 + EFS_MEMBERSHIP_MAX_LEN];
     uint8_t scmd[13 + EFS_MEMBERSHIP_MAX_LEN];
     size_t rlen = 0;
     uint64_t salt = 0;
@@ -15927,9 +15927,12 @@ static int host_form(struct efs_raft_host *h, const struct efs_membership *want,
     wr64be(cmd + 1, now_ns());
     /* K33 (M2): the cluster identity, minted by the seed, is the salt. */
     wr64be(cmd + 9, want->cluster);
-    rc = efs_membership_encode(want, cmd + 17, EFS_MEMBERSHIP_MAX_LEN, &rlen);
+    /* Like mke2fs: the root belongs to whoever forms the cluster. */
+    wr32be(cmd + 17, (uint32_t)geteuid());
+    wr32be(cmd + 21, (uint32_t)getegid());
+    rc = efs_membership_encode(want, cmd + 25, EFS_MEMBERSHIP_MAX_LEN, &rlen);
     if (rc == EFS_OK)
-        rc = host_propose_wait(h, EFS_RAFT_GROUP_SHARD, cmd, (uint32_t)(17 + rlen), hint);
+        rc = host_propose_wait(h, EFS_RAFT_GROUP_SHARD, cmd, (uint32_t)(25 + rlen), hint);
     if (rc == EFS_OK) {
         /* W37: the SALT step carries the salt the COMMITTED MKFS recorded,
          * never this node's own: `efs_meta_apply_mkfs` on an existing root

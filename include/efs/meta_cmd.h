@@ -298,7 +298,7 @@
 #define EFS_MD_CMD_UTIMENS 14 /* matches sim SIM_CMD_UTIMENS */
 #define EFS_MD_CMD_TRUNCATE 15 /* D25 logical truncate, exactly 86 B (protocol
                                 * §1.2); matches sim SIM_CMD_TRUNCATE */
-#define EFS_MD_CMD_MKFS 18 /* [now:8][salt:8] — idempotent; salt absent = 0 */
+#define EFS_MD_CMD_MKFS 18 /* [now:8][salt:8][uid:4][gid:4][membership] — idempotent */
 /* Cross-group lane support (a group's log only writes its own shards' keys,
  * so the first publish to a lane whose shard lives on ANOTHER group cannot
  * ride the publish entry's inode-row touch — see efs_meta_apply_publish).

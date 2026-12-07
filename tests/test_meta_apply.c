@@ -4141,21 +4141,33 @@ static void test_export_salt(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
     struct efs_kv *kv2 = efs_kv_mem_create();
+    struct efs_kv *kv3 = efs_kv_mem_create();
     uint64_t salt = 1;
     const uint64_t golden = 0x9e3779b97f4a7c15ULL;
 
-    CHECK(kv && kv2, "kv");
+    CHECK(kv && kv2 && kv3, "kv");
     CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
     CHECK(efs_meta_apply_export_salt(kv, &salt) == EFS_OK && salt == 0,
           "init salt 0");
-    CHECK(efs_meta_apply_mkfs(kv2, T0, golden) == EFS_OK, "mkfs salt");
+    CHECK(efs_meta_apply_mkfs(kv2, T0, golden, 0, 0) == EFS_OK, "mkfs salt");
     CHECK(efs_meta_apply_export_salt(kv2, &salt) == EFS_OK && salt == golden,
           "stored");
-    CHECK(efs_meta_apply_mkfs(kv2, T0, golden ^ 1) == EFS_OK, "idempotent");
+    CHECK(efs_meta_apply_mkfs(kv2, T0, golden ^ 1, 0, 0) == EFS_OK, "idempotent");
     CHECK(efs_meta_apply_export_salt(kv2, &salt) == EFS_OK && salt == golden,
           "salt not overwritten");
+    /* The root belongs to whoever formed the cluster; a second mkfs keeps it. */
+    {
+        struct efs_meta_row r;
+        CHECK(efs_meta_apply_mkfs(kv, T0, 0, 1234, 5678) == EFS_OK, "mkfs again");
+        CHECK(efs_meta_apply_get_inode(kv, EFS_ROOT_INO, &r) == EFS_OK && r.uid == 0 && r.gid == 0,
+              "first owner kept");
+        CHECK(efs_meta_apply_mkfs(kv3, T0, 0, 1234, 5678) == EFS_OK, "mkfs owner");
+        CHECK(efs_meta_apply_get_inode(kv3, EFS_ROOT_INO, &r) == EFS_OK && r.uid == 1234 &&
+              r.gid == 5678 && (r.mode & 07777) == 0755, "root owned by the forming uid/gid");
+    }
     efs_kv_mem_free(kv);
     efs_kv_mem_free(kv2);
+    efs_kv_mem_free(kv3);
 }
 
 /* The even-group salt record (EFS_MD_CMD_SALT): a node hosting only the
@@ -4172,7 +4184,7 @@ static void test_export_salt_anchor(void)
     /* No record anywhere: NOT_FOUND, never a guessed 0. */
     CHECK(efs_meta_apply_export_salt(g2, &salt2) == EFS_ERR_NOT_FOUND,
           "absent is NOT_FOUND");
-    CHECK(efs_meta_apply_mkfs(g0, T0, golden) == EFS_OK, "mkfs g0");
+    CHECK(efs_meta_apply_mkfs(g0, T0, golden, 0, 0) == EFS_OK, "mkfs g0");
     CHECK(efs_meta_apply_salt_record(g2, efs_kv_anchor_shard(2), golden) ==
               EFS_OK,
           "salt record g2");
