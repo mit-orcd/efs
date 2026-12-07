@@ -328,6 +328,8 @@ static void t_fail_closed(void)
     wait_readmitted();
     assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
     assert(!put(9102,1,0));
+    {char mk[8192];snprintf(mk,sizeof(mk),"%s/" RJ_RECOVERING_FILE,roots[0]);
+     assert(access(mk,F_OK)<0&&errno==ENOENT);} /* K229: a finished rebuild leaves no marker */
     assert(put(9100,1,0)==EFS_ERR_STALE && put(9101,1,0)==EFS_ERR_STALE);
     wait_drained();
     assert(!inode_dir_exists(9100) && !inode_dir_exists(9101) && inode_dir_exists(9102));
@@ -378,6 +380,45 @@ static void t_state_missing(void)
     assert(put(9301,0,0)==EFS_ERR_IO);
     server_reclaim_shutdown(&S);
     assert(__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE)); /* an interrupted recovery never re-admits writes */
+    char mk[8192];snprintf(mk,sizeof(mk),"%s/" RJ_RECOVERING_FILE,roots[0]);
+    (void)unlink(mk); /* the later scenarios start from a finished rebuild */
+}
+
+/* 5b. K229: a rebuild cut off by a stop or a crash is resumed at the next start: writes stay refused
+ * until it has fenced the inodes metadata proves dead, though the new journal verifies. */
+static void t_resume_prepare(void)
+{
+    boot();
+    assert(!put(9400,0,0));assert(!put(9401,0,1));assert(!put(9402,0,0));
+    rj.hold=1;
+    accept_range(9400,1,EFS_OK);
+    _exit(0);
+}
+static void t_resume_interrupt(void)
+{
+    char path[8192];last_seg(path,sizeof(path),NULL);
+    int fd=open(path,O_RDWR);assert(fd>=0);uint8_t x;
+    assert(pread(fd,&x,1,20)==1);x^=0xff;assert(pwrite(fd,&x,1,20)==1);close(fd);
+    __atomic_store_n(&host_active,0,__ATOMIC_RELEASE); /* the rebuild cannot judge anything */
+    boot();
+    assert(__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
+    server_reclaim_shutdown(&S);
+}
+static void t_resume(void)
+{
+    ndead=2;dead_set[0]=9400;dead_set[1]=9401;
+    __atomic_store_n(&host_active,0,__ATOMIC_RELEASE);
+    boot(); /* the journal now on disk is new, empty and valid */
+    assert(__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
+    assert(put(9402,1,0)==EFS_ERR_IO);
+    __atomic_store_n(&host_active,1,__ATOMIC_RELEASE);
+    wait_readmitted();
+    assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
+    assert(put(9400,1,0)==EFS_ERR_STALE && put(9401,1,0)==EFS_ERR_STALE);
+    wait_drained();
+    assert(!inode_dir_exists(9400) && !inode_dir_exists(9401) && inode_dir_exists(9402));
+    char mk[8192];snprintf(mk,sizeof(mk),"%s/" RJ_RECOVERING_FILE,roots[0]);
+    assert(access(mk,F_OK)<0&&errno==ENOENT); /* a finished rebuild is not repeated */
 }
 
 /* 6b. Restoring an older, self-consistent copy of meta/ is detected: the
@@ -1143,13 +1184,16 @@ int main(int argc, char **argv)
     run("header-only segment at next",t_state_rules,1);
     run("leftover removed",t_state_rules_replay,1);
     run("segments without state fail closed",t_state_missing,0);
+    run("interrupted rebuild prepare",t_resume_prepare,1);
+    run("interrupted rebuild",t_resume_interrupt,0);
+    run("interrupted rebuild resumes",t_resume,0);
     run("old meta/ copy prepare",t_old_meta_prepare,1);
     run("old meta/ copy fails closed",t_old_meta,0);
     /* Three owned root paths plus suffixes. A 256-byte command silently
      * cut the state-file name under the per-command gate TMPDIR, leaving
      * state without its journal and failing the following acceptance race. */
     char cmd[3 * sizeof(roots[0]) + 128];
-    int len=snprintf(cmd,sizeof(cmd),"rm -rf %s/meta/gc-journal* %s/data %s/" RJ_STATE_FILE,roots[0],roots[0],roots[0]);
+    int len=snprintf(cmd,sizeof(cmd),"rm -rf %s/meta/gc-journal* %s/data %s/" RJ_STATE_FILE " %s/" RJ_RECOVERING_FILE,roots[0],roots[0],roots[0],roots[0]);
     assert(len>0 && (size_t)len<sizeof(cmd));assert(!system(cmd));
     len=snprintf(cmd,sizeof(cmd),"rm -rf %s/data",roots[1]);
     assert(len>0 && (size_t)len<sizeof(cmd));assert(!system(cmd));

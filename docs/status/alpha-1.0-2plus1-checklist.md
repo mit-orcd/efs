@@ -333,7 +333,7 @@ Historical October 22 legend (retained):
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | VERIFY | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
 | K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | VERIFY | yes | [K209](k/K209.md) |
-| K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | OPEN | no | [K210](k/K210.md) |
+| K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | VERIFY | no | [K210](k/K210.md) |
 | K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | VERIFY | yes | [K211](k/K211.md) |
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | VERIFY | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
@@ -352,7 +352,7 @@ Historical October 22 legend (retained):
 | K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | VERIFY | yes | [K226](k/K226.md) |
 | K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | VERIFY | yes | [K227](k/K227.md) |
 | K228 | open() returns EBUSY after 30 s on a mount where a process waits in fcntl(F_SETLKW) for a lock held on another mount | client, advisory record locks: a waiting lock request holds up an open of the same file on that mount | VERIFY | yes | [K228](k/K228.md) |
-| K229 | After a damaged reclaim journal is rebuilt, the space of plainly created and deleted files is never given back; a stop inside the rebuild leaves renamed and hard-linked deleted files too | server, store: reclaim journal rebuild not resumed at the next start (space; found by a store-level harness) | OPEN | no | [K229](k/K229.md) |
+| K229 | After a damaged reclaim journal is rebuilt, the space of plainly created and deleted files is never given back; a stop inside the rebuild leaves renamed and hard-linked deleted files too | server, store: reclaim journal rebuild not resumed at the next start (space; found by a store-level harness) | VERIFY | no | [K229](k/K229.md) |
 | K230 | Flushing many small multi-chunk files in one report exceeds the 8 s send budget; at 1,300 files a report fails inside the unmount drain and unmount takes 16 to 27 s | client and server, publication of many files in one report (time; no errno reached an application in the runs) | VERIFY | no | [K230](k/K230.md) |
 | K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | VERIFY | yes | [K231](k/K231.md) |
 | K232 | On a mount made within about 1 s of a new cluster's formation the first fsync() of a new file takes 0.8 or 1.6 s: the client paces its retries while one metadata group has no leader, and pauses before following a leader hint | client, session commands: paced retries on "not the leader" (time; no errno) | VERIFY | no | [K232](k/K232.md) |
@@ -381,7 +381,7 @@ Historical October 22 legend (retained):
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | OPEN | yes | [K255](k/K255.md) |
 | K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | OPEN | no | [K256](k/K256.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 127 VERIFY / 6 CLOSED / 6 DECIDED / 17 OPEN (256 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 129 VERIFY / 6 CLOSED / 6 DECIDED / 15 OPEN (256 rows).
 <!-- K-REGISTER:END -->
 
 

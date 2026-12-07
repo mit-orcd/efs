@@ -20854,6 +20854,65 @@ static void host_opid_reply_ino(struct efs_raft_host *h, efs_ino_t parent,
     strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
 }
 
+/* The answer to a REMOVE request whose receipt holds the first copy's verdict: its recorded OK (ino, nlink after). */
+static void host_remove_reply(struct efs_raft_host *h, efs_ino_t parent, const char *name,
+                              const struct efs_opid_reply *rep, int hint, struct efs_msg_inode_reply *out)
+{
+    set_inode_rc(out, rep->rc, hint);
+    if (rep->rc != EFS_OK)
+        return;
+    struct efs_meta_row r2;
+    struct efs_meta_stat st2;
+
+    if (rep->extra > 0 && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
+        host_stat_from_row(&r2, &st2);
+        stat_to_inode(&st2, &out->inode);
+    } else {
+        out->inode.ino = rep->ino;
+        out->inode.mode = S_IFREG;
+        out->inode.nlink = (uint32_t)(rep->extra ? rep->extra : 1);
+    }
+    out->inode.parent = parent;
+    strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
+}
+
+/* The answer to an RMDIR request whose receipt holds the first copy's verdict. */
+static void host_rmdir_reply(efs_ino_t parent, const char *name, const struct efs_opid_reply *rep, int hint,
+                             struct efs_msg_inode_reply *out)
+{
+    set_inode_rc(out, rep->rc, hint);
+    if (rep->rc != EFS_OK)
+        return;
+    out->inode.ino = rep->ino;
+    out->inode.mode = S_IFDIR | 0755;
+    out->inode.nlink = 2;
+    out->inode.parent = parent;
+    strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
+}
+
+/* K210: the receipt probe before a name check is not the last word. A copy of the request that the mount sent again
+ * after a leader change can commit between that probe and the name check, and the check then reads the first copy's own
+ * effect (the name it linked is there, the name it removed or renamed away is gone). Asked again after the check
+ * disagrees, the receipt answers with the first copy's verdict. Returns 1 when out is answered, 0 when there is no
+ * receipt (the check's verdict stands), a negative error when the probe failed. */
+static int host_receipt_after_name_check(struct efs_raft_host *h, uint32_t shard, efs_ino_t parent, const char *name,
+                                         const struct efs_opid_req *q, int remove, int hint,
+                                         struct efs_msg_inode_reply *out)
+{   /* remove: 0 a create-like request, 1 unlink, 2 rmdir */
+    struct efs_opid_reply rep;
+    int hit = remove ? host_remove_replay(h, shard, parent, q, &rep) : host_opid_replay(h, shard, q, &rep);
+
+    if (hit <= 0)
+        return hit;
+    if (remove == 2)
+        host_rmdir_reply(parent, name, &rep, hint, out);
+    else if (remove)
+        host_remove_reply(h, parent, name, &rep, hint, out);
+    else
+        host_opid_reply_ino(h, parent, name, &rep, 0, out);
+    return 1;
+}
+
 #if EFS_FAULTS
 /* W165: stage the target in the split worker, but expose damage only once
  * the intended CREATE passed ReadIndex and is about to read its parent.
@@ -24745,7 +24804,11 @@ void server_raft_host_mkdir(efs_ino_t parent, const char *name, uint32_t mode,
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_read_coord, &txn, &dent);
     }
     if (rc == EFS_OK && !admission_deferred) {
-        set_inode_rc(out, EFS_ERR_EXIST, hint);
+        int hit = host_receipt_after_name_check(h, dsh, parent, name, q, 0, hint, out);
+
+        if (hit > 0)
+            return;
+        set_inode_rc(out, hit < 0 ? hit : EFS_ERR_EXIST, hint);
         return;
     }
     /* A duplicate may commit after the floor check. With deferred admission
@@ -25366,19 +25429,21 @@ void server_raft_host_rmdir(efs_ino_t parent, const char *name,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            set_inode_rc(out, rep.rc, hint);
-            if (rep.rc == EFS_OK) {
-                out->inode.ino = rep.ino;
-                out->inode.mode = S_IFDIR | 0755;
-                out->inode.nlink = 2;
-                out->inode.parent = parent;
-                strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
-            }
+            host_rmdir_reply(parent, name, &rep, hint, out);
             return;
         }
     }
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_coord, h, &dent);
+        if (rc == EFS_ERR_NOT_FOUND) { /* only when the lookup ran: a missing parent never admitted dsh */
+            int hit = host_receipt_after_name_check(h, dsh, parent, name, q, 2, hint, out);
+
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
+    }
     if (rc == EFS_OK && dent.ino == EFS_ROOT_INO)
         rc = EFS_ERR_INVAL;
     if (rc == EFS_OK && (dent.type & S_IFMT) != S_IFDIR)
@@ -26249,23 +26314,7 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
         if (hit < 0) {
             rc = hit;
         } else if (hit) {
-            set_inode_rc(out, rep.rc, hint);
-            if (rep.rc == EFS_OK) {
-                struct efs_meta_row r2;
-                struct efs_meta_stat st2;
-
-                if (rep.extra > 0 &&
-                    efs_meta_apply_get_inode(h->kv, rep.ino, &r2) == EFS_OK) {
-                    host_stat_from_row(&r2, &st2);
-                    stat_to_inode(&st2, &out->inode);
-                } else {
-                    out->inode.ino = rep.ino;
-                    out->inode.mode = S_IFREG;
-                    out->inode.nlink = (uint32_t)(rep.extra ? rep.extra : 1);
-                }
-                out->inode.parent = parent;
-                strncpy(out->inode.name, name, EFS_MAX_NAME - 1);
-            }
+            host_remove_reply(h, parent, name, &rep, hint, out);
             return;
         }
     }
@@ -26275,6 +26324,14 @@ static void host_unlink_impl(efs_ino_t parent, const char *name, int is_dir,
          * hosting check below ever runs. Look the dentry up locally, bounce
          * to a host that has the inode's group, and only then resolve. */
         rc = efs_meta_apply_lookup_tx(h->kv, parent, name, host_txn_coord, h, &dent);
+        if (rc == EFS_ERR_NOT_FOUND) {
+            int hit = host_receipt_after_name_check(h, dsh, parent, name, q, 1, hint, out);
+
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
         if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR)
             rc = EFS_ERR_ISDIR; /* K193: unlink() never removes a directory; RMDIR sends is_dir */
         if (rc == EFS_OK) {
@@ -27840,8 +27897,15 @@ void server_raft_host_link(efs_ino_t src_ino, efs_ino_t new_parent,
     if (rc == EFS_OK) {
         rc = efs_meta_apply_lookup_tx(h->kv, new_parent, new_name, host_txn_coord, h, &dent);
         if (rc == EFS_OK) {
-            set_inode_rc(out, EFS_ERR_EXIST, hint);
-            return;
+            int hit = host_receipt_after_name_check(h, dsh, new_parent, new_name, q, 0, hint, out);
+
+            if (hit > 0)
+                return;
+            if (hit == 0) {
+                set_inode_rc(out, EFS_ERR_EXIST, hint);
+                return;
+            }
+            rc = hit;
         }
         if (rc == EFS_ERR_NOT_FOUND)
             rc = EFS_OK;
@@ -28343,8 +28407,17 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             return;
         }
     }
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         rc = efs_meta_apply_lookup_tx(h->kv, old_parent, old_name, host_txn_coord, h, &dent);
+        if (rc == EFS_ERR_NOT_FOUND) { /* only when the lookup ran: a missing parent never admitted dsh */
+            int hit = host_receipt_after_name_check(h, dsh, new_parent, new_name, q, 0, hint, out);
+
+            if (hit > 0)
+                return;
+            if (hit < 0)
+                rc = hit;
+        }
+    }
     if (rc == EFS_OK && (dent.type & S_IFMT) == S_IFDIR)
         is_dir = 1;
     if (rc == EFS_OK && is_dir && dent.ino == EFS_ROOT_INO)
