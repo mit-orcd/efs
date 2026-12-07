@@ -98,7 +98,7 @@ DEFAULT_FIXTURE = dict(
     posix_jobs=4, posix_timeout_s=30, e3_seconds=60, e3_file_kib=64,
     turnover_timeout_s=60, catchup_timeout_s=180,
     append_failover_args='--records 8000 --writers 4 --failover step-down --interval 4 --first-event 3',
-    k14_phases='1 2 3 7', gc_args='--posix', remote_tmp='/tmp', ao_base_port=0, ao_args='',
+    k14_phases='1 2 3 7 8', gc_args='--posix', remote_tmp='/tmp', ao_base_port=0, ao_args='',
     placement_s=600, b6_pack_wait_s=600, b6_rebuild_s=900, b6_read_s=30, b6_write_s=90, b6_fsync_s=75,
     a13_members=5, a13_quota='2G', a13_port_offset=100, a13_files=60, a13_threads=4, a13_op_deadline_s=30,
     a13_join_timeout_s=180, a13_interrupt_s=0.1,
@@ -1326,7 +1326,7 @@ def b_append(q, src, work, port, transport):
 
 def b_k14(q, src, work, port, transport):
     faults = q.cluster.get('faults_source')
-    phases = q.fixture['k14_phases'] if not faults else '1 2 3 4 5 6 7'
+    phases = q.fixture['k14_phases'] if not faults else '1 2 3 4 5 6 7 8'
     tail = f' {shlex.quote(faults)}' if faults else ''
     base = f'scripts/evidence/k14/k14_atomic_cluster.sh {{}} {shlex.quote(src)} {shlex.quote(work)}/run {port + 20}{tail}'
     rdma = ' K14_TRANSPORT=rdma' if transport == 'rdma' else ''

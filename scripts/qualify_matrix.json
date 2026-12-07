@@ -798,7 +798,7 @@
    ],
    "duration": "up to 3 hours (deadlines)",
    "prerequisites": [
-    "an EFS_FAULTS build for K14 phases beyond 1 2 3 7 and lost-reply mode"
+    "an EFS_FAULTS build for K14 phases beyond 1 2 3 7 8 and lost-reply mode"
    ],
    "note": "append-failover, k14-torn-read, gc-reclamation and ao-readdir run over RDMA when the cluster sets transport rdma and rdma_dev; k13, fragment-integrity and d5-expiry run on TCP loopback"
   },
