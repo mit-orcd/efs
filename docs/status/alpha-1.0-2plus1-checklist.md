@@ -383,8 +383,8 @@ Historical October 22 legend (retained):
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
-| K260 | Sequential FUSE writes stall in dirty-cache insertion | Alpha 1.0 Stage 3 blocker; foreground cache and metadata latency | OPEN | yes | [K260](k/K260.md) |
-| K261 | PUT ticket admission dominates the write drain | Alpha 1.0 Stage 3 blocker; admission RPCs and batch utilization | OPEN | yes | [K261](k/K261.md) |
+| K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.0 Stage 3 blocker, foreground client write latency | OPEN | yes | [K260](k/K260.md) |
+| K261 | PUT ticket admission dominates the write drain | Alpha 1.0 Stage 3 blocker, client PUT admission throughput | OPEN | yes | [K261](k/K261.md) |
 
 Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 19 OPEN (261 rows).
 <!-- K-REGISTER:END -->

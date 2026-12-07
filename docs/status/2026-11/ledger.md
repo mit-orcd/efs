@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 312 merge](ledger/20261207-060-wave-312.md): **merged into devel Dec 7 (`src/client/efs_fuse/delegation.c`, one test case, a budget row, the K131 plan line; gate: the K236 session's runs, the coordinator's Mac harnesses)**
 - [Known-red unit tests fixed](ledger/20261207-059-known-red-tests.md): **merged into devel Dec 7 (tests only; gate: the session's runs on the Mac and fcstor004, the coordinator's Mac runs)**
 - [Wave 311 merge](ledger/20261207-058-wave-311.md): **merged into devel Dec 7 (`src/client/efs_fuse/delegation.c`, one test case, a harness change, a budget row, the K191 plan line; gate: the K236 session's runs on fcstor006, the coordinator's Mac harnesses)**
 - [D90: pwrite() with O_APPEND appends](ledger/20261207-057-d90-append-pwrite.md): **Dec 7 (one test oracle, pages; no product code)**
