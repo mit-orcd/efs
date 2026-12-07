@@ -999,13 +999,11 @@ static int efs_fuse_parse_cmdline(struct fuse_args *args,
     struct fuse_args configured=FUSE_ARGS_INIT(0,NULL);
     for(int i=0;i<args->argc;i++) {
         if(fuse_opt_add_arg(&configured,args->argv[i])!=0)goto failed;
-        /* Linux's default 256-page limit includes the user's first-page
-         * offset. A 1 MiB malloc buffer at offset 16 otherwise becomes
-         * 1 MiB-16 plus 16 bytes. Half-MiB requests fit with page headroom
-         * and divide ordinary 1 MiB reads into chunk-aligned requests.
-         * max_read is a mount option and must match conn->max_read in init. */
+        /* Allow a single FUSE request for a page-aligned 1 MiB read.
+         * The kernel may split an unaligned buffer at its page limit.
+         * Keep the mount option in sync with conn->max_read in init. */
         if(i==0 && fuse_opt_add_arg(&configured,
-            "-omax_read=524288,max_threads=128,max_idle_threads=8")!=0)goto failed;
+            "-omax_read=1048576,max_threads=128,max_idle_threads=8")!=0)goto failed;
     }
     fuse_opt_free_args(args);
     *args=configured;

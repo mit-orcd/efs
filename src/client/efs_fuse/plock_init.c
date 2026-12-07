@@ -831,7 +831,7 @@ void efs_fuse_init(void *userdata, struct fuse_conn_info *conn)
      * fuse_config on the low-level API. */
     if (conn) {
         /* libfuse requires this to match the max_read mount option. */
-        conn->max_read = 512u << 10;
+        conn->max_read = 1u << 20;
         uint32_t cs = fuse_chunk_size();
         uint32_t want = (uint32_t)EFS_WRITE_PIPELINE * cs;
         if (want < (1u << 20))
