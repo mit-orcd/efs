@@ -914,7 +914,14 @@ class Driver(unittest.TestCase):
         self.assertEqual(cr.outcome('SK', dict(g, proof='-'), 0, 'done', '', self.d)[0], 'PASS')
 
     def test_soak_memory_verdict_decides_its_row(self):
-        """K183 asks SK for its memory verdict: FAIL fails the row, none leaves it NOTRUN, an unjudged trend passes (D68)."""
+        """K183 asks SK for its memory verdict: FAIL fails the row, none leaves it NOTRUN; a NOTRUN passes only when
+        the run length is its only reason and a mount was compared with its cap (the coordinator's reading of D68)."""
+        node = dict(role='node-1', verdict='NOTRUN', reason='trend not judged: restarted, 6 processes in the load window')
+        capped = 'peak 175.9 MiB within cap 821.5 MiB; '
+        mount = dict(role='client-0', peak_mib=175.9, cap_mib=821.5, verdict='NOTRUN',
+                     reason=capped + 'trend not judged: 0.98 h in the load window, under 12 h')
+        short = dict(verdict='NOTRUN', judged=[node, mount, dict(mount, reason=capped + 'trend not judged: no sample in the load window')])
+        other = lambda **change: dict(verdict='NOTRUN', judged=[node, dict(mount, **change)])
         plan = {r['row']: r for r in cr.table(ROOT / 'scripts/candidate_plan.tsv')}
         a = argparse.Namespace(groups_all={g['group']: g for g in cr.table(ROOT / 'scripts/candidate_groups.tsv')},
                                transport='tcp', skip='', rdma_dev=None, make_test=None)
@@ -922,13 +929,19 @@ class Driver(unittest.TestCase):
         judged = lambda row, rc: cr.checks(plan[row], {'SK': dict(status='done', verdict=rc, note='rc', wall_s='1')}, None, self.d, a)
         sk = lambda row, rc='PASS': next(v for k, v, *_ in judged(row, rc) if k == 'SK')
         self.assertEqual(sk('K183'), 'NOTRUN')  # no result.json
-        for said, want in ((dict(verdict='NOTRUN'), 'PASS'), ('text', 'NOTRUN'), ({}, 'NOTRUN'), (dict(verdict='FAIL'), 'FAIL'), (dict(verdict='PASS'), 'PASS')):
+        for said, want in ((short, 'PASS'), (dict(verdict='NOTRUN'), 'NOTRUN'), (dict(verdict='NOTRUN', judged=[node]), 'NOTRUN'),
+                           (other(reason='no cap: settings not read; trend not judged: 0.98 h in the load window, under 12 h', cap_mib=None), 'NOTRUN'),
+                           (other(reason=capped + 'outside the bounded regions undecided, whole 0.1'), 'NOTRUN'),
+                           (other(reason=capped + 'outside the bounded regions growing while the large mappings are growing: x'), 'NOTRUN'),
+                           (other(reason=capped + 'trend not judged: samples in 3 of 60 blocks'), 'NOTRUN'),
+                           (dict(verdict='NOTRUN', judged=[dict(node, reason='resident undecided, whole 0.4'), mount]), 'NOTRUN'),
+                           ('text', 'NOTRUN'), ({}, 'NOTRUN'), (dict(verdict='FAIL'), 'FAIL'), (dict(verdict='PASS'), 'PASS')):
             (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=said)))
             self.assertEqual(sk('K183'), want, said)
         self.assertEqual(sk('K183', 'FAIL'), 'FAIL')  # memory cannot rescue a failed soak
-        (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='NOTRUN'))))
+        (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=short)))
         self.assertEqual(sk('K198'), 'PASS')  # the mount memory row asks too
-        self.assertIn('D68', next(w for k, v, w, *_ in judged('K198', 'PASS') if k == 'SK'))
+        self.assertIn('under its cap', next(w for k, v, w, *_ in judged('K198', 'PASS') if k == 'SK'))
         (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='FAIL'))))
         self.assertEqual(sk('K198'), 'FAIL')
         self.assertEqual(sk('K015'), 'PASS')  # a row that does not ask is judged by the soak alone
