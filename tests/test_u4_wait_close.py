@@ -34,7 +34,6 @@ static int append_abandon_owed(efs_ino_t ino){(void)ino;return 0;} /* K191: test
 int efs_client_lease_begin(struct efs_client_lease_request*r,efs_ino_t ino,uint64_t gen,unsigned flags,uint64_t token){assert(row&&!row->wait_count&&ino==42&&gen==9&&flags==EFS_LEASE_EDGE_CLOSE&&!token);lease_begins++;*r=(struct efs_client_lease_request){.active=1,.flags=flags};return EFS_OK;}
 int efs_client_lease_resume(struct efs_client_lease_request*r,int probe){assert(!probe&&row&&!row->wait_count);r->complete=1;return EFS_OK;}
 int efs_client_lease_reset(struct efs_client_lease_request*r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
-void efs_delegation_closed_edge(efs_ino_t ino,uint64_t gen){assert(ino&&gen);} /* K236 spike: after a completed close edge */
 int efs_client_rpc_flock(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner){(void)ex;(void)owner;assert(ino==42&&op==EFS_FLOCK_UN);raw_unlocks++;return EFS_OK;}
 int efs_client_rpc_flock_ordered(efs_export_id_t ex,efs_ino_t ino,uint32_t op,uint64_t owner,uint64_t a,uint64_t b,const struct efs_lock_order*order,struct efs_msg_inode_reply*out){(void)ex;(void)owner;(void)a;(void)b;(void)order;(void)out;assert(ino==42&&!(op&EFS_FLOCK_WAIT));raw_calls++;return EFS_OK;}
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;

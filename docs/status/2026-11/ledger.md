@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 295 merge](ledger/20261206-038-wave-295.md): **merged into devel Dec 6 (client and member code, tests; no gate-host run)**
 - [Wave 294 merge](ledger/20261206-037-wave-294.md): **merged into devel Dec 6 (server formation command, tests; no gate)**
 - [Wave 293 merge](ledger/20261206-036-wave-293.md): **merged into devel Dec 6 (build recipe, gate scripts, tests and documents; no gate)**
 - [Wave 292 merge](ledger/20261206-035-wave-292.md): **landed on devel Dec 6 (documents only, no gate)**

@@ -22,7 +22,7 @@ struct efs_file_delegation {
     uint64_t flush_cookie; /* sole description, invalidated under mu */
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
-    int exclusive, blocked, retain, scheduled, look_again, uncounted, closed_unknown;
+    int exclusive, blocked, retain, scheduled, closed_unknown;
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
@@ -58,7 +58,6 @@ static pthread_t drain_threads[RECALL_WORKERS];
 static unsigned drain_workers, queued;
 static pthread_cond_t drain_ready = PTHREAD_COND_INITIALIZER;
 static struct efs_file_delegation *drain_head, **drain_tail = &drain_head;
-
 /* Allocate before the first send so an uncertain BEGIN can always be
  * disarmed, including a metadata-only mount with no open descriptions. */
 struct barrier_cleanup {
@@ -352,16 +351,6 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_map_opened(f->ino);
     pthread_mutex_lock(&mu);
-    /* K236 spike: the last close() of a settled exclusive file sends no SURRENDER: the members give the rights back
-     * in the commit of the lease's close edge (efs_delegation_closed). Admission stays closed (quiesce above), the
-     * file stays listed, and efs_delegation_closed_edge looks again once that edge is done: it tells the other
-     * group, or surrenders here if the members left the row alone. */
-    if (closing == CLOSE_DESCRIPTION && !f->handles && v->phase == EFS_DELEG_EXCLUSIVE &&
-        !v->error && !v->reclaimed && !v->barrier) {
-        pthread_mutex_unlock(&mu);
-        *waiting = 0;
-        return EFS_OK;
-    }
     closing |= !f->handles;
     /* Pin the file across a lost ACK reply. A future recall still has a
      * local gate to drain even if the originating open has returned error. */
@@ -575,23 +564,14 @@ static void *drain_callbacks(void *unused)
         drain_head = f->work_next;
         if (!drain_head)
             drain_tail = &drain_head;
-        queued -= !f->uncounted; /* a look after the last close() takes no place from another mount's recall */
-        f->uncounted = 0;
+        queued--;
         int closing = !f->handles;
         int stop = stopping;
         pthread_mutex_unlock(&mu);
         int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
         pthread_mutex_lock(&mu);
         f->callback_pass++;
-        int again = f->look_again && !stopping; /* the last close() came while this pass ran: its look is owed */
-        f->look_again = 0;
-        if (again) {
-            f->uncounted = 1;
-            f->work_next = NULL;
-            *drain_tail = f;
-            drain_tail = &f->work_next;
-        } else
-            f->scheduled = 0;
+        f->scheduled = 0;
         if (answered)
             pthread_cond_broadcast(&work); /* the watcher asks for the next event now: its 50 ms pause is the retry
                                             * of an event that could not be answered, and another mount's stat() of
@@ -599,8 +579,7 @@ static void *drain_callbacks(void *unused)
         if (open_started)
             pthread_cond_signal(&open_ready);
         pthread_mutex_unlock(&mu);
-        if (!again)
-            file_put(f);
+        file_put(f);
     }
 }
 
@@ -810,35 +789,6 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
         (void)reconcile(f, 0, 1);
     file_put(f);
     return rc;
-}
-
-/* K236 spike: the file's lease close edge is done. If this mount still lists the file as its own with no descriptor,
- * a worker reads the rights: that tells the other group about the give-back, or gives back here. */
-void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen)
-{
-    struct efs_file_delegation *f;
-    pthread_mutex_lock(&mu);
-    for (f = files[ino % DELEG_BUCKETS]; f; f = f->next)
-        if (f->ino == ino && f->gen == gen)
-            break;
-    if (!f || f->handles || !f->exclusive || !f->retain || stopping) {
-        pthread_mutex_unlock(&mu);
-        return;
-    }
-    /* This look may not be dropped: nothing else gives the rights back when the members left the row alone (the
-     * other group was still being told). So it is queued outside the recall limit (uncounted), and a pass already
-     * running looks once more. */
-    if (f->scheduled) {
-        f->look_again = 1;
-    } else {
-        f->references++;
-        f->scheduled = f->uncounted = 1;
-        f->work_next = NULL;
-        *drain_tail = f;
-        drain_tail = &f->work_next;
-        pthread_cond_signal(&drain_ready);
-    }
-    pthread_mutex_unlock(&mu);
 }
 
 /* D83: a create's open step may have given this mount the rights while no descriptor will hold them (the reply was

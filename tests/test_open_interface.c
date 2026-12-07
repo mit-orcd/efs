@@ -30,7 +30,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-void efs_delegation_closed_edge(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; }
 void efs_delegation_abandon(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; }
 
 int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
