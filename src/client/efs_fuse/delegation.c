@@ -26,6 +26,7 @@ struct efs_file_delegation {
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
+    int own_loss; /* 1: this mount's own metadata change is ending its rights; 2: they ended, so it asks again */
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -184,8 +185,12 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, 
     pthread_mutex_lock(&mu);
     if (!exclusive || blocked || !retain)
         f->flush_cookie = 0;
-    if (!exclusive && !retain && f->retain)
-        rearm(f);
+    if (!exclusive && !retain && f->retain) {
+        if (f->own_loss)
+            f->own_loss = 2; /* not a loss: the next data operation asks */
+        else
+            rearm(f);
+    }
     if (!exclusive && !retain)
         f->grant = 0;
     f->exclusive = exclusive;
@@ -882,8 +887,9 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     struct efs_file_delegation *f = h->delegation;
     pthread_mutex_lock(&mu);
     int rc = EFS_OK;
-    int ask = !f->exclusive && !f->blocked && f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
-              ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost;
+    int ask = !f->exclusive && !f->blocked && (f->own_loss == 2 ||
+              (f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
+               ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost));
     if (ask || f->blocked) {
         /* One no-progress budget (D64) for the request, the wait it can
          * leave behind and, through the caller's scope, the operation. */
@@ -892,34 +898,41 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         efs_wait_begin(&whole);
         efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
         efs_wait_begin(&w);
-        if (ask) {
-            f->asking++;
-            pthread_mutex_unlock(&mu);
-            /* Refused or failed: the operation goes on write-through. */
-            (void)reconcile(f, OPEN_CACHE, 0);
-            pthread_mutex_lock(&mu);
-            f->asking--;
-            efs_cv_broadcast(&f->changed);
-            wait_again(&w);
-            if (!f->exclusive) {
-                rearm(f);
-                if (efs_wait_until(&w, NULL) <= efs_wait_now_ms())
-                    rc = EFS_ERR_NO_QUORUM; /* the budget went into the request: a read has no scope to pass it on */
+        for (;;) {
+            if (ask) {
+                f->own_loss = 0;
+                f->asking++;
+                pthread_mutex_unlock(&mu);
+                /* Refused or failed: the operation goes on write-through. */
+                (void)reconcile(f, OPEN_CACHE, 0);
+                pthread_mutex_lock(&mu);
+                f->asking--;
+                efs_cv_broadcast(&f->changed);
+                wait_again(&w);
+                if (!f->exclusive) {
+                    rearm(f);
+                    if (efs_wait_until(&w, NULL) <= efs_wait_now_ms())
+                        rc = EFS_ERR_NO_QUORUM; /* the budget went into the request: a read has no scope to pass it on */
+                }
             }
-        }
-        /* A competing open can cancel an unacknowledged offer while the
-         * receiver is paused. Re-read the replicated state on a missed edge. */
-        while (rc == EFS_OK && f->blocked) {
-            pthread_mutex_unlock(&mu);
-            wait_again(&w);
-            rc = reconcile(f, 0, 0);
-            wait_again(&w);
-            pthread_mutex_lock(&mu);
-            if (rc == EFS_OK && f->blocked) {
-                rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
-                if (rc == EFS_ERR_BUSY)
-                    rc = EFS_ERR_NO_QUORUM; /* EIO, as reconcile and a metadata wait */
+            /* A competing open can cancel an unacknowledged offer while the
+             * receiver is paused. Re-read the replicated state on a missed edge. */
+            while (rc == EFS_OK && f->blocked) {
+                pthread_mutex_unlock(&mu);
+                wait_again(&w);
+                rc = reconcile(f, 0, 0);
+                wait_again(&w);
+                pthread_mutex_lock(&mu);
+                if (rc == EFS_OK && f->blocked) {
+                    rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
+                    if (rc == EFS_ERR_BUSY)
+                        rc = EFS_ERR_NO_QUORUM; /* EIO, as reconcile and a metadata wait */
+                }
             }
+            /* The wait can be what learns that this mount's own change ended its rights: ask in this operation. */
+            if (rc != EFS_OK || f->own_loss != 2 || f->exclusive)
+                break;
+            ask = 1;
         }
         efs_wait_end(&w, NULL);
         efs_wait_scope_leave(&scope);
@@ -1652,6 +1665,12 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     struct efs_file_delegation *f = file_get(b->ino, b->generation);
     if (!f)
         rc = EFS_ERR_NOMEM;
+    else if (!reading) { /* a change of this mount's own: the rights it ends are not lost to a peer */
+        pthread_mutex_lock(&mu);
+        if (f->exclusive) /* not retain: a peer's recall that this mount has not yet read the end of stays a loss */
+            f->own_loss = 1;
+        pthread_mutex_unlock(&mu);
+    }
     b->cleanup = efs_buf_metadata_alloc(sizeof(*b->cleanup));
     if (!b->cleanup)
         rc = EFS_ERR_NOMEM;
@@ -1706,6 +1725,12 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     }
     if (b->cleanup)
         b->cleanup->until = efs_wait_until(&w, NULL);
+    if (f && !reading && rc != EFS_OK) { /* no barrier of ours: a later loss is not our own */
+        pthread_mutex_lock(&mu);
+        if (f->own_loss == 1)
+            f->own_loss = 0;
+        pthread_mutex_unlock(&mu);
+    }
     if (f)
         file_put(f);
     efs_wait_end(&w, NULL);
