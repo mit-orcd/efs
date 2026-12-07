@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 305 merge](ledger/20261207-048-wave-305.md): **merged into devel Dec 7 (status pages only; no code, no run)**
 - [Wave 304 merge](ledger/20261207-047-wave-304.md): **merged into devel Dec 7 (status pages only; no code, no run)**
 - [Wave 303 merge](ledger/20261207-046-wave-303.md): **merged into devel Dec 7 (test page only; no run)**
 - [Wave 302 merge](ledger/20261207-045-wave-302.md): **merged into devel Dec 7 (mutant script entry and test page only; no gate)**
