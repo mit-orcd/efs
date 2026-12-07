@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 142 diagnostic keys in 348 (key, function) rows, 36 error codes; 423 `fprintf(stderr` calls carry no key and are not listed.
+Found: 143 diagnostic keys in 349 (key, function) rows, 36 error codes; 423 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -361,6 +361,7 @@ Found: 142 diagnostic keys in 348 (key, function) rows, 36 error codes; 423 `fpr
 | `report-receipt` | `src/server/raft_host.c` | `host_report_receipts_init` | `server/raft_host` |
 | `report-receipt` | `src/server/raft_host.c` | `server_raft_host_report_receipt` | `server/raft_host` |
 | `report-receipt` | `src/server/raft_host.c` | `server_raft_host_report_receipted` | `server/raft_host` |
+| `report-refused-discard` | `src/client/write.c` | `report_refused_end` | `client/write` |
 | `report-replay` | `src/client/write.c` | `replay_span_without_body` | `client/write` |
 | `report-resolve` | `src/client/inode_rpc.c` | `efs_client_rpc_report_resolve` | `client/inode_rpc` |
 | `report-slot-timeout` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
