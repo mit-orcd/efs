@@ -28,6 +28,19 @@ Rule (coordinator, after K078 on Nov 9): a row becomes VERIFIED when every check
 
 A FAIL of a VERIFIED row on candidate 2 or on the final candidate puts the row back to VERIFY.
 
+## After candidate 2's unit run (Dec 7)
+
+Candidate 2 (`d1b39f19b`) ran its unit suite on node9900 the same day: 1,079 commands, 13 failed. Nine are among the ten known red tests. Four are not, each seen once and not rerun; candidate 1 passed all four in the same 8-job pool:
+
+| Test | What the application call did | Rows |
+| --- | --- | --- |
+| `test_k201_mounted` | `pwrite()` of a held block returned -1 `EIO` after about 28 s on a healthy cluster; mount on RDMA | [K201](../k/K201.md): note, stays VERIFY |
+| `test_k191_late_reserve` | the first `O_APPEND` `write()` returned -1 `EIO` | [K191](../k/K191.md): VERIFIED back to VERIFY |
+| `test_k42_peer_stop_open` | an appender's `write()` returned -1 `EIO` | no plan line names the test; note on [K042](../k/K042.md) |
+| `test_k131_rename_open` | no wrong result; 0 of 200 unlink rounds raced, so the test says "race-not-exercised" | [K131](../k/K131.md) back to FIXED, [K159](../k/K159.md) and [K165](../k/K165.md) back to VERIFY |
+
+Four of the 99 rows therefore leave VERIFIED: 95 remain. The cause is open. Three of the four are a write that returns `EIO` with every member up, and the tree between the two candidates took the K236 cache-rights change, which has paths that end a wait with `EIO`; that is a lead, not a finding. A triage session (both trees on one host, alone, eight at once, in a full unit run, then the first failing wave) is proposed and not started.
+
 ## Repeat it
 
 On a gate host, from a clean tree of the frozen commit built with the default libfuse (3.18.3):

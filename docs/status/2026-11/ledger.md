@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Candidate 2 unit run: four rows leave VERIFIED](ledger/20261207-050-candidate-2-unit-run.md): **Dec 7 (status pages only)**
 - [Wave 306: candidate 1 result](ledger/20261207-049-wave-306.md): **register update Dec 7 (status pages, one test and the plan header; no product code)**
 - [Wave 305 merge](ledger/20261207-048-wave-305.md): **merged into devel Dec 7 (status pages only; no code, no run)**
 - [Wave 304 merge](ledger/20261207-047-wave-304.md): **merged into devel Dec 7 (status pages only; no code, no run)**
