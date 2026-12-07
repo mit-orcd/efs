@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Actual session reader: same-request group reuse, errors and fresh defaults."""
 from pathlib import Path
-import os,subprocess,tempfile,shlex
+import os,re,subprocess,sys,tempfile,shlex
+import sanitize_env
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host','EFS_SESSION_READ_SOURCE')
 a=s.index('static int host_session_get_covered(');b=s.index('/* ESTABLISH must follow',a)
-view_start=s.index('static int host_delegation_view(')
-view=s[view_start:s.index('\n}',view_start)+2]
+view_start=s.index('/* Files whose other group a query on this member is telling.')
+park=re.search(r'#define HOST_DELEGATION_PARK_MS \d+\n',s).group(0)
+view=s[view_start:s.index('\n}',s.index('static int host_delegation_view(',view_start))+2]
 c=r'''
 #include "efs/session.h"
 #include "efs/protocol.h"
@@ -15,7 +17,11 @@ c=r'''
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
-#define HOST_SESS_REG_LEN 26
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
+#include <unistd.h>
+'''+park+r'''#define HOST_SESS_REG_LEN 26
 #define HOST_SESS_HDR_LEN 18
 struct efs_raft_host {struct efs_kv *kv;};
 static int reads,session_gets,read_error,get_error;
@@ -27,13 +33,17 @@ int efs_session_get(struct efs_kv *kv,const uint8_t uuid[EFS_OPID_UUID_LEN],stru
 {(void)kv;assert(uuid[0]==11);session_gets++;if(get_error)return get_error;*out=current;return EFS_OK;}
 int efs_session_bit_get(const uint8_t *bits,uint32_t shard){return !!(bits[shard/8]&(1u<<(shard%8)));}
 #include "efs/delegation.h"
-static int view_gets, sync_rc, view_error[2];
+static int sync_rc, view_error[2];
 static struct efs_delegation initial, after;
+/* Counters and switches are atomic: the waiting cases call the query from two threads. */
+static _Atomic int view_gets, syncs, synced, accepting = 1, hold_first, release;
+static int host_accepting(struct efs_raft_host *h) { (void)h; return accepting; }
 int efs_delegation_get(struct efs_kv *kv, efs_ino_t file, uint64_t gen, struct efs_delegation *state)
 {
     (void)kv;
-    assert(file == 4200 && gen == 19 && view_gets < 2);
-    int index = view_gets++;
+    assert((file == 4200 || file == 4201) && gen == 19);
+    view_gets++;
+    int index = synced ? 1 : 0; /* the row as it was, then the row after a query told the other group */
     if (view_error[index])
         return view_error[index];
     *state = index ? after : initial;
@@ -43,8 +53,12 @@ static int host_delegation_sync(struct efs_raft_host *h, uint8_t group, efs_ino_
                                 uint64_t gen, const struct efs_delegation *state)
 {
     (void)h;
-    assert(group == 2 && file == 4200 && gen == 19 && state->mirror_pending);
-    assert(state->revision == initial.revision && !reads && view_gets == 1);
+    assert(group == 2 && (file == 4200 || file == 4201) && gen == 19 && state->mirror_pending);
+    assert(state->revision == initial.revision && !reads);
+    if (syncs++ == 0 && hold_first)
+        while (!release)
+            usleep(1000);
+    synced = 1;
     return sync_rc;
 }
 '''+view+r'''
@@ -52,7 +66,7 @@ static void check_view(struct efs_raft_host *h, int expected, int fresh_proofs, 
 {
     struct efs_delegation state;
     int hint = -1;
-    reads = view_gets = 0;
+    reads = view_gets = syncs = synced = 0;
     int actual = host_delegation_view(h, 2, 4200, 19, &hint, &state);
     if (actual != expected)
         fprintf(stderr, "query rc=%d expected=%d sync=%d revision=%llu next=%llu\n",
@@ -63,6 +77,8 @@ static void check_view(struct efs_raft_host *h, int expected, int fresh_proofs, 
     assert(hint == (fresh_proofs ? 7 : -1));
     if (expected == EFS_OK)
         assert(state.revision == (gets == 1 ? initial.revision : after.revision) && !state.mirror_pending);
+    for (int i = 0; i < 64; i++)
+        assert(!telling[i]); /* every way out gives the file's cell back */
 }
 static void check_mirror_reobservation(struct efs_raft_host *h)
 {
@@ -72,25 +88,112 @@ static void check_mirror_reobservation(struct efs_raft_host *h)
     initial.revision = after.revision = 10;
     check_view(h, EFS_OK, 0, 1);
     initial.mirror_pending = 1;
-    check_view(h, EFS_OK, 0, 2);
+    check_view(h, EFS_OK, 0, 3);
     sync_rc = EFS_ERR_STALE;
     after.revision = 11;
-    check_view(h, EFS_OK, 1, 2);
+    check_view(h, EFS_OK, 1, 3);
     view_error[1] = EFS_ERR_IO;
-    check_view(h, EFS_ERR_IO, 1, 2);
+    check_view(h, EFS_ERR_IO, 1, 3);
     view_error[1] = EFS_OK;
     after.mirror_pending = 1;
-    check_view(h, EFS_ERR_BUSY, 1, 2);
+    check_view(h, EFS_ERR_BUSY, 1, 3);
     after.mirror_pending = 0;
     after.revision = 10;
-    check_view(h, EFS_ERR_STALE, 1, 2);
+    check_view(h, EFS_ERR_STALE, 1, 3);
     after.revision = 9;
-    check_view(h, EFS_ERR_STALE, 1, 2);
+    check_view(h, EFS_ERR_STALE, 1, 3);
     read_error = EFS_ERR_NOT_PRIMARY;
-    check_view(h, EFS_ERR_NOT_PRIMARY, 1, 1);
+    check_view(h, EFS_ERR_NOT_PRIMARY, 1, 2);
     read_error = EFS_OK;
     sync_rc = EFS_ERR_DELEGATION;
-    check_view(h, EFS_ERR_DELEGATION, 0, 1);
+    check_view(h, EFS_ERR_DELEGATION, 0, 2);
+}
+
+/* The timed wait: one query per file tells the other group on this member, a second one waits for it. */
+struct asked { struct efs_raft_host *h; efs_ino_t file; int rc; double took; };
+static double seconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+static void *ask(void *arg)
+{
+    struct asked *a = arg;
+    struct efs_delegation state;
+    int hint = -1;
+    double start = seconds();
+    a->rc = host_delegation_view(a->h, 2, a->file, 19, &hint, &state);
+    a->took = seconds() - start;
+    return NULL;
+}
+static void teller_starts(struct efs_raft_host *h, pthread_t *thread, struct asked *first)
+{
+    reads = view_gets = syncs = synced = release = 0;
+    hold_first = accepting = 1;
+    *first = (struct asked){ h, 4200, -1, 0 };
+    assert(!pthread_create(thread, NULL, ask, first));
+    while (!syncs)
+        usleep(1000); /* the first query is now telling and holds the file's cell */
+}
+static void check_waits(struct efs_raft_host *h)
+{
+    pthread_t teller, waiter;
+    struct asked first, second = { h, 4200, -1, 0 }, other = { h, 4201, -1, 0 };
+    double park = HOST_DELEGATION_PARK_MS / 1000.0;
+    view_error[0] = view_error[1] = sync_rc = read_error = EFS_OK;
+    initial.revision = after.revision = 10;
+    initial.mirror_pending = 1;
+    after.mirror_pending = 0;
+
+    /* 1. The teller finishes: the waiter reads the row again, finds it told and tells nothing itself. A query for
+     * another file meanwhile does not wait. */
+    teller_starts(h, &teller, &first);
+    ask(&other);
+    assert(other.rc == EFS_OK && other.took < 0.3 && syncs == 2);
+    synced = 0; /* the other file's telling is not this file's */
+    assert(!pthread_create(&waiter, NULL, ask, &second));
+    usleep(100000);
+    release = 1;
+    pthread_join(teller, NULL);
+    pthread_join(waiter, NULL);
+    assert(first.rc == EFS_OK && second.rc == EFS_OK && syncs == 2);
+    assert(second.took >= 0.09 && second.took < park);
+
+    /* 2. The teller does not come back (its step waits for a leader that was killed) and the member is told to
+     * stop while the waiter is parked: nothing wakes the waiter early, it waits the one bound, then tells as well
+     * and answers. It never waits longer than the bound for the teller. */
+    teller_starts(h, &teller, &first);
+    assert(!pthread_create(&waiter, NULL, ask, &second));
+    usleep(100000);
+    accepting = 0;
+    pthread_join(waiter, NULL);
+    assert(second.rc == EFS_OK && syncs == 2);
+    assert(second.took >= park - 0.01 && second.took < park + 0.5);
+
+    /* 3. A query that arrives on a stopping member while another tells does not wait at all. */
+    synced = 0;
+    ask(&second);
+    assert(second.rc == EFS_OK && syncs == 3 && second.took < 0.3);
+    release = 1;
+    pthread_join(teller, NULL);
+    assert(first.rc == EFS_OK);
+    for (int i = 0; i < 64; i++)
+        assert(!telling[i]);
+
+    /* 4. Table full (64 other files being told): the query tells without a cell and clears nobody else's. */
+    for (int i = 0; i < 64; i++)
+        telling[i] = 9000 + i;
+    hold_first = 0;
+    accepting = 1;
+    syncs = synced = 0;
+    ask(&second);
+    assert(second.rc == EFS_OK && syncs == 1 && second.took < 0.3);
+    for (int i = 0; i < 64; i++) {
+        assert(telling[i] == (efs_ino_t)(9000 + i));
+        telling[i] = 0;
+    }
+    initial.mirror_pending = 0;
 }
 '''+s[a:b]+r'''
 int main(void) {
@@ -117,10 +220,11 @@ int main(void) {
  current.touched[0]=0xa5;assert(!host_session_get(&h,query,sizeof(query),0,&hint,&salt));assert(salt==0xa5);
  query[18]=0xff;assert(host_session_get(&h,query,sizeof(query),0,&hint,&salt)==EFS_ERR_INVAL);
  check_mirror_reobservation(&h);
- puts("session reader: matching request proof only, ordinary/foreign fresh reads, live epoch/state/bitmap and hard refusal PASS");
+ check_waits(&h);
+ puts("session reader: matching request proof only, ordinary/foreign fresh reads, live epoch/state/bitmap and hard refusal; one teller per file, a waiter waits at most the bound PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-session-read-proof-') as td:
  p=Path(td)/'test.c';p.write_text(c);binary=p.with_suffix('')
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),'-o',str(binary)],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread']+sanitize_env.cflags()+['-I'+str(root/'include'),str(p),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True,timeout=30)
