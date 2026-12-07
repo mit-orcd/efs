@@ -286,8 +286,10 @@ run)
       > "$D/logs/p9-reader-one-$r.out" 2> "$D/logs/p9-reader-one-$r.err" &
     RPIDS="$RPIDS $!"
   done
-  wait "$WP"; wait_all "$RPIDS"; summary p9
+  wrc=0; wait "$WP" || wrc=1; wait_all "$RPIDS"; summary p9
   check "p9 no torn read" '[ "$(torn_total p9)" = 0 ]'
+  # a lost wake-up would show as EIO or EAGAIN, not as a torn read
+  check "p9 no failed read or write" '[ $wrc = 0 ] && ! grep -q "^error" "$D/logs/w-one.log" && [ "$(cat "$D"/logs/p9-reader-*.out | grep -c " errors=0 short=0 ")" = 3 ]'
   check "p9 readers observed new versions" '[ "$(changes_total p9)" -gt 5 ]'
   for r in 0 3 7; do
     got=$("$WL" check "$D/mntA/one.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-one.log")
