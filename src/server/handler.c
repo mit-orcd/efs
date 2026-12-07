@@ -1545,7 +1545,7 @@ void server_handle_conn(struct efs_conn *conn)
                 break;
             }
             if (payload_len >= 1)
-                server_raft_host_submit(payload, payload_len, &r);
+                server_raft_host_submit_wire(payload, payload_len, &r);
             else
                 server_raft_host_mkfs(&r);
 #if EFS_FAULTS

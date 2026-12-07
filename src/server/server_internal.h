@@ -501,6 +501,9 @@ void server_raft_host_mkfs(struct efs_msg_raft_mkfs_reply *out);
  * ReadIndex). Leader-only; NOT_PRIMARY otherwise. */
 void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out);
+/* The entry for a request that arrived over a connection: holds it while the group has no leader (K232). */
+void server_raft_host_submit_wire(const uint8_t *payload, uint32_t plen,
+                                  struct efs_msg_raft_mkfs_reply *out);
 void server_raft_host_expiry_status(struct efs_expiry_status *out);
 void server_raft_host_status(struct efs_msg_raft_status_reply *out);
 void server_raft_host_kv_digest(const struct efs_msg_kv_digest *req, struct efs_msg_kv_digest_reply *out);
