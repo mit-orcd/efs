@@ -54,6 +54,9 @@ static int efs_client_read(uint64_t ino, uint64_t off, size_t size,
     if (!read_rc) { memcpy(buf,"valid",5); *got=5; }
     return read_rc;
 }
+static int efs_client_read_open(uint64_t ino, uint64_t off, size_t size,
+                                char *buf, size_t *got)
+{ return efs_client_read(ino, off, size, buf, got); }
 static void efs_fuse_log_err(const char *where, int rc, uint64_t ino,
                              uint64_t off, size_t size, const char *path)
 { (void)where; (void)rc; (void)ino; (void)off; (void)size; (void)path; logs++; }

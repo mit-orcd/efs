@@ -332,7 +332,7 @@ static int apply_mkfs_cmd(struct sim_server *s, const uint8_t *cmd,
     now = efs_load_be64(cmd + 1);
     if (clen >= 17)
         salt = efs_load_be64(cmd + 9);
-    rc = efs_meta_apply_mkfs(s->disk, now, salt);
+    rc = efs_meta_apply_mkfs(s->disk, now, salt, 0, 0);
     sim_note_apply(s, group, index, rc, EFS_ROOT_INO);
     return EFS_OK;
 }

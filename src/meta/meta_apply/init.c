@@ -299,7 +299,7 @@ int opid_item(struct efs_kv *kv, uint32_t shard,
     return 1;
 }
 
-int efs_meta_apply_mkfs(struct efs_kv *kv, uint64_t now, uint64_t salt)
+int efs_meta_apply_mkfs(struct efs_kv *kv, uint64_t now, uint64_t salt, uint32_t uid, uint32_t gid)
 {
     struct efs_meta_row root;
     uint8_t k_ino[EFS_KV_KEY_MAX], k_alloc[EFS_KV_KEY_MAX];
@@ -321,6 +321,8 @@ int efs_meta_apply_mkfs(struct efs_kv *kv, uint64_t now, uint64_t salt)
     root.ino = EFS_ROOT_INO;
     root.generation = 1;
     root.mode = S_IFDIR | 0755;
+    root.uid = uid;
+    root.gid = gid;
     root.nlink = 2;
     root.parent = EFS_ROOT_INO;
     root.base_mtime = now;
@@ -357,7 +359,7 @@ int efs_meta_apply_mkfs(struct efs_kv *kv, uint64_t now, uint64_t salt)
 
 int efs_meta_apply_init(struct efs_kv *kv, uint64_t now)
 {
-    return efs_meta_apply_mkfs(kv, now, 0);
+    return efs_meta_apply_mkfs(kv, now, 0, 0, 0);
 }
 
 /* The salt record lives on the ROOT shard's export key (written by MKFS,
