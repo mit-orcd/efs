@@ -5901,7 +5901,7 @@ static void host_leader_wake(void)
     pthread_mutex_unlock(&deleg_park_mu);
 }
 
-static void host_wait_leader(struct efs_raft_host *h, uint8_t group)
+static void host_leader_hold(struct efs_raft_host *h, uint8_t group)
 {
     struct timespec end;
 
@@ -5922,7 +5922,7 @@ void server_raft_host_submit_wire(const uint8_t *payload, uint32_t plen, struct 
     if (h && payload && plen >= 2 && !(payload[0] & HOST_SUBMIT_FORWARDED) &&
         __atomic_load_n(&h->formed, __ATOMIC_ACQUIRE) && host_accepting(h) &&
         host_hosts(h, payload[0]) && !host_leader_known(h, payload[0]))
-        host_wait_leader(h, payload[0]);
+        host_leader_hold(h, payload[0]);
     server_raft_host_submit(payload, plen, out);
 }
 
@@ -17258,7 +17258,7 @@ static int host_delegation_step(struct efs_raft_host *h, uint8_t group, const ui
      * each leg straight to its own leader, including source proofs. */
     /* K232: the other group may be electing: hold for its leader as a request to it would be, then route. */
     if (!host_serving_forward && host_hosts(h, group) && !host_leader_known(h, group))
-        host_wait_leader(h, group);
+        host_leader_hold(h, group);
     int leader = host_local_leader(h, group);
     if (!host_hosts(h, group) || leader != h->raft_id) {
         int rc = host_remote_cmd(h, group, cmd, EFS_MD_DELEG_MIRROR_LEN, &rep, leader);
