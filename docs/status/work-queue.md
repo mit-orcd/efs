@@ -6,11 +6,19 @@ Extracted from the status index on 2026-10-15, preserving row order, identifiers
 
 ### December 7: Alpha 1.0 Stage 3 blockers
 
-User-directed, OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
+User-directed ([D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7)), OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
 [K261 PUT ticket admission](k/K261.md). The 10 GiB sequential RDMA profile
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the
 [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+
+### December 7: Alpha 1.0 read performance
+
+Current rounds are read-only. Start with [K263 serial metadata validation](k/K263.md)
+for one stream, and [K264 cache placement](k/K264.md) and
+[K265 demand-fetch latency](k/K265.md) for parallel reads. Track
+[K266 FUSE reply copying](k/K266.md) and [K267 server fragment verification](k/K267.md)
+as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-read-hot-paths-20261207.md).
 
 ### December 7: Alpha 1.1 write-publication blockers
 
