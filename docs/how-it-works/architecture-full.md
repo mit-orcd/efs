@@ -1660,12 +1660,17 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
+The user designated [K260 dirty-cache insertion](../status/k/K260.md) and
+[K261 PUT ticket admission](../status/k/K261.md) as **Alpha 1.0 Stage 3 blockers**.
+Both are OPEN. The measured hot paths and the verification still owed are
+in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+
 ### Alpha 1.1 planning
 
 [Architectural consolidation](../status/alpha-1.1-consolidation.md) now includes a
 [compact-span gate proposal and summary](../status/alpha-1.1-compact-span-gate.md).
 Proposal only: product implementation and runtime qualification remain NOTRUN.
-Existing Alpha 1.0 blockers and release verdicts are unchanged.
+This Alpha 1.1 proposal does not change Alpha 1.0 release verdicts.
 User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](../status/k/K257.md),
 [K258 per-inode dirty discovery](../status/k/K258.md), and [K259 shorter snapshot locks](../status/k/K259.md).
 Their pages contain implementation instructions and mandatory evidence gates:
@@ -1731,13 +1736,21 @@ establish completed implementation.
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](#appendix-1--status--current-index-and-acceptance-entry-points) links newer platform evidence and scope changes; the [complete earlier index](../status/archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
 
+#### December 7: Alpha 1.0 Stage 3 blockers
+
+User-directed, OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md) and
+[K261 PUT ticket admission](../status/k/K261.md). The 10 GiB sequential RDMA profile
+separates the two costs. Qualification requires measured improvement and the
+affected Stage 2 gates on the resulting candidate. See the
+[Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+
 #### December 7: Alpha 1.1 write-publication blockers
 
 User-required, OPEN: [K257 rolling uploads](../status/k/K257.md),
 [K258 per-inode dirty discovery](../status/k/K258.md),
 [K259 shorter shared snapshot locks](../status/k/K259.md). Implement one at a time under
 the [shared handoff and gates](../status/alpha-1.1-consolidation.md#k257k259-write-publication-blockers);
-no code or runtime changes are established by this entry. Alpha 1.0 unchanged.
+no code or runtime changes are established by this Alpha 1.1 entry.
 Coding waits for K236/K171/K252 integration and the shared measurement review (D89).
 
 #### 1a. The work queue
