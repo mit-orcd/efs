@@ -46,6 +46,8 @@ void efs_client_session_fence(int rc);
 static efs_node_id_t asked; /* the member the next reply comes from */
 static int ping_pong,hint;static efs_node_id_t dead_member; /* the hint a redirect carries; ping_pong: the other of members 1 and 3 */
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){assert(n==1||n==3);asked=n;return &connection;}
+static efs_node_id_t down_member; /* K232: the member the client marked down */
+static int efs_client_node_is_down(efs_node_id_t n){return down_member && n==down_member;}
 /* K34: a failed exchange re-picks a voter (skip the one that failed). */
 static unsigned peer_retries;
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard,efs_node_id_t *nid,efs_node_id_t skip)
@@ -54,6 +56,14 @@ static void rpc_retry_peer(uint32_t shard,efs_node_id_t nid,efs_node_id_t *targe
 {(void)shard;(void)failed;*target=0;*skip=nid;peer_retries++;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t shard,efs_node_id_t *nid,efs_node_id_t skip);
+static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target, efs_node_id_t skip, efs_node_id_t *nid)
+{
+    if (*target && efs_client_node_is_down(*target))
+        *target = 0;
+    *nid = *target;
+    return *target ? efs_client_conn_get(*target) : raft_voter_conn_skip(shard, nid, skip);
+}
 static unsigned pauses,first_pause;
 static int rpc_writer_retry_pause(unsigned n){if(!pauses++)first_pause=n;return EFS_OK;}
 static unsigned leader_notes;static efs_node_id_t noted_leader;
@@ -95,7 +105,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **out,uint32_t *n)
 }
 ''' + 'static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaited++;}\n' + s[a:b] + r'''
 static void reset(void){calls=stage=redirect=busy=drops=expired=malformed=fail_receive=creates=0;failure=existing=0;query_salt=0;participant=18;fake_scope=fake_stall=fake_events=0;
- pauses=first_pause=0;ping_pong=dead_member=0;hint=2;
+ pauses=first_pause=0;ping_pong=dead_member=down_member=0;hint=2;
  g_client.session_started=1;g_client.session_fenced=0;}
 #define ACTIVE1 (1|((uint64_t)EFS_SESSION_ACTIVE<<32))
 static void *start_worker(void *arg){(void)arg;return (void *)(intptr_t)efs_client_session_check();}
@@ -165,6 +175,11 @@ int main(void)
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_NET && calls==8 && pauses==4 && first_pause==1 && drops==4);
  reset();existing=1;query_salt=ACTIVE1;redirect=99;dead_member=3;
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_NET && calls==8 && pauses==8 && first_pause==0 && drops==4);
+ /* K232: a hint naming a member the client marked down is not asked: the next exchange goes to a live voter. */
+ reset();existing=1;query_salt=ACTIVE1;redirect=3;dead_member=3;fake_scope=1;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && drops==3);
+ reset();existing=1;query_salt=ACTIVE1;redirect=3;dead_member=3;down_member=3;fake_scope=1;
+ assert(efs_client_rpc_publication_session(participant,&identity)==EFS_OK && !drops);
  reset();failure=EFS_ERR_STALE;
  assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_STALE && calls==1 && !stage && !g_client.session_fenced);
  reset();existing=1;query_salt=ACTIVE1;fail_receive=99;

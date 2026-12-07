@@ -5368,6 +5368,7 @@ static int host_hosts(struct efs_raft_host *h, uint8_t group)
         return 0;
     return hosts_group(h->raft_id, efs_raft_voters(r));
 }
+static void host_leader_wake(void); /* K232 */
 static pthread_mutex_t deleg_park_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t deleg_park_cv = PTHREAD_COND_INITIALIZER;
 static uint64_t deleg_park_published;
@@ -5432,6 +5433,7 @@ static void host_publish_hosted_and_wake(struct efs_raft_host *h)
         if (h->g[gi].hosted) host_publish_view(&h->gv,gi,h->g[gi].r);
     host_waiters_wake(&h->gv);
     host_delegation_wake(0);
+    host_leader_wake();
 }
 
 static int host_group_retired(struct efs_raft_host *h, uint8_t group)
@@ -5870,6 +5872,49 @@ static int host_local_view(struct efs_raft_host *h, uint8_t group)
 
     host_view_get(&h->gv, group, &v);
     return v.has && !host_group_retired(h, group);
+}
+
+/* K232 part 2: the cross-group mirror step (host_delegation_step) holds for the other group's leader while that
+ * group has none, until a leader is known, the member stops, or HOST_DELEGATION_PARK_MS (900 ms, K236's bound, a
+ * fixed park and not the request's deadline; under the client's 1 s probe of a member that owes a reply) passes;
+ * then it routes as before: served by the new leader, or NOT_PRIMARY naming it. Parks on deleg_park_cv: the stop wakes
+ * it (host_delegation_wake(1)) and the pump's publisher wakes it when a view with a leader is published
+ * (host_leader_wake). A forwarded command never holds (the Sep 21 chain of parked peer threads). Callers: the
+ * mirror/sync submit (handler thread, or host_submit_self which sets host_serving_forward) and the delegation query
+ * (query thread); none runs on host_pump, which alone publishes the view (see the K232 page). With the group
+ * leaderless, each step costs the 900 ms and then answers NOT_PRIMARY. */
+static int host_leader_waiters;
+
+static int host_leader_known(struct efs_raft_host *h, uint8_t group)
+{
+    struct host_view v;
+
+    host_view_get(&h->gv, group, &v);
+    return v.has && (v.role == EFS_RAFT_LEADER || v.leader >= 0);
+}
+
+static void host_leader_wake(void)
+{
+    __atomic_thread_fence(__ATOMIC_SEQ_CST); /* the published view, then the count: pairs with the waiter's */
+    if (!__atomic_load_n(&host_leader_waiters, __ATOMIC_SEQ_CST))
+        return;
+    pthread_mutex_lock(&deleg_park_mu);
+    pthread_cond_broadcast(&deleg_park_cv);
+    pthread_mutex_unlock(&deleg_park_mu);
+}
+
+static void host_leader_hold(struct efs_raft_host *h, uint8_t group)
+{
+    struct timespec end;
+
+    host_deadline_us(&end, HOST_DELEGATION_PARK_MS * 1000L);
+    pthread_mutex_lock(&deleg_park_mu);
+    __atomic_fetch_add(&host_leader_waiters, 1, __ATOMIC_SEQ_CST);
+    while (host_accepting(h) && host_hosts(h, group) && !host_leader_known(h, group))
+        if (pthread_cond_timedwait(&deleg_park_cv, &deleg_park_mu, &end))
+            break;
+    __atomic_fetch_sub(&host_leader_waiters, 1, __ATOMIC_SEQ_CST);
+    pthread_mutex_unlock(&deleg_park_mu);
 }
 
 static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
@@ -17202,6 +17247,9 @@ static int host_delegation_step(struct efs_raft_host *h, uint8_t group, const ui
      * asks that follower for its source proof while the peer connection
      * is serving the mutation, the two can wait on each other. Route
      * each leg straight to its own leader, including source proofs. */
+    /* K232: the other group may be electing: hold for its leader as a request to it would be, then route. */
+    if (!host_serving_forward && host_hosts(h, group) && !host_leader_known(h, group))
+        host_leader_hold(h, group);
     int leader = host_local_leader(h, group);
     if (!host_hosts(h, group) || leader != h->raft_id) {
         int rc = host_remote_cmd(h, group, cmd, EFS_MD_DELEG_MIRROR_LEN, &rep, leader);
