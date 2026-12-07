@@ -26,7 +26,8 @@ struct efs_file_delegation {
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
-    int own_loss; /* 1: this mount's own metadata change is ending its rights; 2: they ended, so it asks again */
+    int own_loss; /* 1: this mount's own change or close is ending its rights; 2: they ended, so it asks again */
+    uint64_t own_grant; /* the grant own_loss is about: another one lost later was not this mount's doing */
     pthread_mutex_t transition;
     struct efs_cv changed;
 };
@@ -186,10 +187,12 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, 
     if (!exclusive || blocked || !retain)
         f->flush_cookie = 0;
     if (!exclusive && !retain && f->retain) {
-        if (f->own_loss)
+        if (f->own_loss && f->grant == f->own_grant) {
             f->own_loss = 2; /* not a loss: the next data operation asks */
-        else
+        } else {
+            f->own_loss = 0;
             rearm(f);
+        }
     }
     if (!exclusive && !retain)
         f->grant = 0;
@@ -213,7 +216,14 @@ static __thread struct recall_progress *draining;
 
 /* The explicit stop path passes 1. Only final description RELEASE may
  * retain an unresolved FLUSH and leave a later real recall to drain it. */
-enum { CLOSE_DESCRIPTION = 2 };
+enum { CLOSE_DESCRIPTION = 2, CLOSE_ALL = 3 };
+
+/* mu held: a close gives the rights back only while the mount does not have the file open again. At unmount
+ * (CLOSE_ALL) a description whose RELEASE the kernel skipped does not count. */
+static int still_closing(const struct efs_file_delegation *f, int closing)
+{
+    return closing != CLOSE_ALL && f->handles ? 0 : closing;
+}
 
 struct open_drain_wait {
     struct open_drain_wait *next;
@@ -356,16 +366,36 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_map_opened(f->ino);
     pthread_mutex_lock(&mu);
-    closing |= !f->handles;
+    closing = still_closing(f, closing) | !f->handles;
+    if (!closing && (v->phase == EFS_DELEG_EXCLUSIVE || v->phase == EFS_DELEG_PAUSED)) {
+        pthread_mutex_unlock(&mu); /* opened again during the drain: nothing is given back */
+        *waiting = 2; /* read the state again: that opens admission */
+        return EFS_OK;
+    }
     /* Pin the file across a lost ACK reply. A future recall still has a
      * local gate to drain even if the originating open has returned error. */
     f->retain = 1;
     pthread_mutex_unlock(&mu);
     unsigned action = v->phase == EFS_DELEG_OFFER && !closing ?
                       EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER;
+    /* The close gives them back and no peer asked: not a loss. */
+    int mark = (v->phase == EFS_DELEG_EXCLUSIVE || v->phase == EFS_DELEG_OFFER) && action == EFS_DELEG_SURRENDER;
+    int before = 0;
+    if (mark) {
+        pthread_mutex_lock(&mu);
+        before = f->own_loss;
+        f->own_loss = 1;
+        f->own_grant = f->grant;
+        pthread_mutex_unlock(&mu);
+    }
     /* Only a completed drain permits an ambiguous command reply to be
      * resolved from durable state. A failed flush returns to its caller. */
     rc = recall_apply(f, id, action, p.revision, w);
+    if (mark && rc == EFS_ERR_STALE) { /* refused: the state moved first, perhaps by a peer's recall */
+        pthread_mutex_lock(&mu);
+        f->own_loss = before;
+        pthread_mutex_unlock(&mu);
+    }
 #if EFS_FAULTS
     if (rc == EFS_OK) {
         rc = efs_fault_delegation_hold(action == EFS_DELEG_GRANT_ACK ?
@@ -419,6 +449,11 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         fprintf(stderr, "delegation observe ino=%llu rev=%llu phase=%d owner=%d open=%d close=%d\n",
                 (unsigned long long)f->ino, (unsigned long long)v.revision, v.phase, v.owner, opening, closing);
     recall_wait_observe(w, seen, f->ino, f->gen, v.grant, v.phase, v.published);
+    if (closing) {
+        pthread_mutex_lock(&mu);
+        closing = still_closing(f, closing);
+        pthread_mutex_unlock(&mu);
+    }
     if (opening && (v.owner_fenced || v.barrier_fenced)) {
         *waiting = 1;
         return recall_apply(f, id, v.owner_fenced ? EFS_DELEG_RECOVER_OWNER : EFS_DELEG_RECOVER_BARRIER,
@@ -851,6 +886,10 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     pthread_mutex_lock(&mu);
     int surrender = !--f->handles;
     pthread_mutex_unlock(&mu);
+#if EFS_FAULTS
+    if (surrender) /* an open() can arrive between a RELEASE and its handling */
+        (void)efs_fault_delegation_hold("release", f->ino);
+#endif
     int rc = surrender ? reconcile(f, 0, CLOSE_DESCRIPTION) : EFS_OK;
     file_put(f);
     return rc;
@@ -1081,7 +1120,7 @@ int efs_delegation_surrender_all(void)
         c = next;
     }
     for (unsigned i = 0; i < n; ++i) {
-        int rc = reconcile(held[i], 0, 1);
+        int rc = reconcile(held[i], 0, CLOSE_ALL);
         if (rc != EFS_OK && result == EFS_OK)
             result = rc;
         file_put(held[i]);
@@ -1667,8 +1706,10 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         rc = EFS_ERR_NOMEM;
     else if (!reading) { /* a change of this mount's own: the rights it ends are not lost to a peer */
         pthread_mutex_lock(&mu);
-        if (f->exclusive) /* not retain: a peer's recall that this mount has not yet read the end of stays a loss */
+        if (f->exclusive) { /* not retain: a peer's recall that this mount has not yet read the end of stays a loss */
             f->own_loss = 1;
+            f->own_grant = f->grant;
+        }
         pthread_mutex_unlock(&mu);
     }
     b->cleanup = efs_buf_metadata_alloc(sizeof(*b->cleanup));

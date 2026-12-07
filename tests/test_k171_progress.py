@@ -2939,13 +2939,11 @@ static int wb_lock_budget(pthread_mutex_t *lock)
         return EFS_ERR_BUSY;
     return pthread_mutex_lock(lock);
 }
-static void rearm(struct efs_file_delegation *f) { f->uses = 0; }
-static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
-{
-    f->exclusive = exclusive;
-    f->blocked = blocked;
-    f->retain = retain;
-}
+''' + ''.join(delegation[delegation.index(a):delegation.index('\n}', delegation.index(a)) + 2] + '\n'
+              for a in ('static void rearm(', 'static void set_mode(')).replace(
+    '    efs_cv_broadcast(&f->changed);\n', '') + r''' /* no wake: the stepped clock moves only in a real sleep */
+static struct efs_file_delegation *reopened_in_drain; /* open() while the close drains */
+static int refuse_surrender;
 static void check_id(efs_ino_t ino, uint64_t gen, const struct efs_opid *id)
 {
     assert(ino == 4097 && gen == 3 && !memcmp(id, &caller, sizeof(caller)));
@@ -2956,7 +2954,7 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
     check_id(ino, gen, id);
     check_deadline();
     ++views;
-    if (scenario == 10 || scenario == 11) {
+    if (scenario >= 10) {
         if (scenario == 11) now += view_cost;
         *v = closing_view;
         return EFS_OK;
@@ -2987,6 +2985,16 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
 {
     check_id(ino, gen, id);
     check_deadline();
+    if (scenario == 12) {
+        assert(op == EFS_DELEG_SURRENDER && !detail);
+        if (!commands++ && refuse_surrender) { /* a peer's recall got there first */
+            closing_view.phase = EFS_DELEG_RECALL;
+            closing_view.revision++;
+            return EFS_ERR_STALE;
+        }
+        closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=closing_view.revision+1};
+        return EFS_OK;
+    }
     if (scenario == 10) {
         assert(closing_view.phase == EFS_DELEG_RECALL && op == EFS_DELEG_FLUSH_FAILED);
         ++commands;
@@ -3013,6 +3021,8 @@ static int efs_append_flush_report(const char *why, efs_ino_t ino)
 {
     assert(!strcmp(why, "delegation") && ino == 4097);
     ++flushes;
+    if (reopened_in_drain)
+        reopened_in_drain->handles++;
     return scenario == 10 ? EFS_ERR_FENCED : scenario == 7 ? EFS_ERR_NET : scenario == 8 ? EFS_ERR_BUSY : EFS_OK;
 }
 static void efs_client_map_opened(efs_ino_t ino) { assert(ino == 4097); }
@@ -3216,10 +3226,69 @@ static void close_controls(struct efs_file_delegation *f)
              * leaves the same grant retained and cannot grant the peer access. */
             closing_view.phase=EFS_DELEG_RECALL;
             assert(reconcile(f,0,0)==EFS_ERR_FENCED && flushes==1 && commands==1 && f->blocked);
+        } else if (variant == 13) { /* opened again before this close was handled: nothing drained or given back */
+            assert(rc==EFS_OK && !flushes && !commands && f->exclusive && f->retain && !f->blocked);
         } else {
             assert(rc==EFS_ERR_FENCED && flushes==1 && commands==(variant==12) && !f->flush_cookie);
         }
     }
+}
+static void held_exclusive(struct efs_file_delegation *f, unsigned handles)
+{
+    scenario = 12;
+    now = 100000;
+    flushes = commands = views = 0;
+    closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_EXCLUSIVE, .owner=1, .revision=4, .grant=3};
+    f->exclusive_revision = 4;
+    f->grant = 3;
+    f->exclusive = f->retain = 1;
+    f->handles = handles;
+    f->admitted = f->blocked = f->flush_cookie = 0;
+    f->uses = f->lost = f->own_loss = 0;
+}
+static void reopen_controls(struct efs_file_delegation *f)
+{
+    /* open() during the close's drain: no SURRENDER, admission open again */
+    held_exclusive(f, 0);
+    reopened_in_drain = f;
+    assert(reconcile(f, 0, CLOSE_DESCRIPTION) == EFS_OK);
+    reopened_in_drain = NULL;
+    assert(flushes == 1 && !commands && f->exclusive && !f->blocked && f->handles == 1);
+
+    /* SURRENDER already sent: not a loss, the next data operation asks */
+    held_exclusive(f, 0);
+    assert(reconcile(f, 0, CLOSE_DESCRIPTION) == EFS_OK);
+    assert(commands == 1 && !f->exclusive && !f->lost && f->own_loss == 2);
+
+    /* the close declines an offer it never acknowledged: not a loss either */
+    held_exclusive(f, 0);
+    closing_view.phase = EFS_DELEG_OFFER;
+    f->exclusive = f->retain = 0;
+    f->grant = 0;
+    assert(reconcile(f, 0, CLOSE_DESCRIPTION) == EFS_OK);
+    assert(commands == 1 && !f->lost && f->own_loss == 2);
+
+    /* the close's SURRENDER is refused because a peer asked first: that is a loss */
+    held_exclusive(f, 0);
+    refuse_surrender = 1;
+    assert(reconcile(f, 0, CLOSE_DESCRIPTION) == EFS_OK);
+    refuse_surrender = 0;
+    assert(commands == 2 && !f->exclusive && f->lost == 1 && !f->own_loss);
+
+    /* a new grant before this mount read the end of the one its own change ended: a peer's recall is a loss */
+    held_exclusive(f, 1);
+    f->own_loss = 1;
+    f->own_grant = 3;
+    closing_view.grant = 5;
+    closing_view.revision = 6;
+    assert(reconcile(f, 0, 0) == EFS_OK && f->exclusive && f->grant == 5);
+    closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=8};
+    assert(reconcile(f, 0, 0) == EFS_OK && !f->exclusive && f->lost == 1 && !f->own_loss);
+
+    /* unmount gives the rights back although a RELEASE never came */
+    held_exclusive(f, 1);
+    assert(reconcile(f, 0, CLOSE_ALL) == EFS_OK && commands == 1 && !f->exclusive);
+    f->handles = f->lost = f->uses = f->own_loss = 0;
 }
 int main(void)
 {
@@ -3227,6 +3296,7 @@ int main(void)
     efs_cv_init(&f.changed);
     shared_error_controls(&f);
     close_controls(&f);
+    reopen_controls(&f);
     f.blocked=f.handles=f.exclusive=f.retain=0;
     for (scenario = 0; scenario < 5; ++scenario) {
         now = 100000;
