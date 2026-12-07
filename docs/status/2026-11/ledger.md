@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 314: K014 phase 7 and 8 reshaped, one-mount K038 pressure line](ledger/20261207-064-k014-test-shapes.md): **Dec 7 (tests only)**
 - [D91: K260 and K261 block Alpha 1.0](ledger/20261207-063-d91-k260-k261.md): **Dec 7 (status pages only)**
 - [Wave 313: 37 older rows get a Blocks alpha ruling](ledger/20261207-062-unstated-rulings.md): **Dec 7 (status pages only)**
 - [K262 opened: torn reads on the writer's own mount](ledger/20261207-061-k262.md): **Dec 7 (status pages only)**
