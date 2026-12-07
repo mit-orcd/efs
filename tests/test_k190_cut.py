@@ -41,10 +41,15 @@ def fn(head):
 
 macros = ''.join(line('#define ' + m + ' ') for m in (
     'HOST_NGROUPS', 'HOST_PUBLISH_LEN', 'HOST_REPORT_PREFIX_LEN', 'HOST_PUB_BATCH_N', 'HOST_REPORT_TICKET_LEN',
-    'HOST_REPORT_REC_LEN'))
+    'HOST_REPORT_REC_LEN', 'HOST_REPORT_APPEND_PUB_LEN', 'HOST_REPORT_APPEND_LEN'))
 codec = ''.join(fn(f'static {t} {n}(') for t, n in (
     ('void', 'wr32be'), ('uint32_t', 'rd32be'), ('void', 'wr64be'), ('uint64_t', 'rd64be')))
 batch = part('struct host_pub_batch {', '/* Close only our hold') + fn('static int host_pub_batch_finish(')
+# The optional REPORT+append co-commit is test_report_append_join.py's; here no entry is joined.
+batch = batch.replace(fn('static int host_report_append_pack('),
+                      'static int host_report_append_pack(struct efs_raft_host *h, const uint8_t *entry, uint32_t len,\n'
+                      '                                   uint8_t group, uint8_t *out)\n'
+                      '{ (void)h; (void)entry; (void)len; (void)group; (void)out; return 0; }\n')
 unit = part('struct host_pub_unit {', '\n/* ')
 idx = part('struct host_idx_ref {', '\n};') + '\n};\n'
 cut = part('/* ---- K190: a REPORT raises no file', "/* The default export's chunk size")

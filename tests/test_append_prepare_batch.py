@@ -291,7 +291,9 @@ assert adapter.count('&host_append_reserve_ops,&batch')==1
 assert 'efs_meta_execute_append_owned(' in adapter and '.leading=2,.once=1' in adapter
 # K205: only the reservation's context is a once context
 assert s.count('.once=1')==1
-assert 'host_append_prune_batched(h,ino,&t,hint,&removed)' in body
+# Cleanup is one atomic log command, not a transaction; test_append_extent.py checks its fields.
+assert 'uint8_t cmd[25]={EFS_MD_CMD_APPEND_PRUNE_ATOMIC};' in body
+assert 'rc=host_propose_wait(h,efs_raft_shard_group(efs_kv_inode_shard(ino)),cmd,sizeof(cmd),hint);' in body
 # K219: every barrier retirement decides through the retirement's decide
 assert s.count('&host_retire_ops,&ctx')==2 and s.count('.retire=1')==2  # K211: the turn holder's retirement is the second '.retire=1' context, whose call site is below
 calls=[l for l in s.splitlines() if 'efs_meta_retire_append_barriers(h->kv' in l]
