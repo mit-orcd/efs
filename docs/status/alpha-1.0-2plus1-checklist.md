@@ -2028,7 +2028,7 @@ changed in Stage 3. The §9 scaling table of the
 round says which physical or software limiter it hit.
 
 - **K32 is a Stage 3 input ([D50](decisions.md#d50--k32-moves-to-stage-3-user-nov-10), user, Nov 10).** `ior easy` write is at 0.36 to 0.6 GiB/s against about 1.3 GiB/s before the fourth wave (row K32, DECIDED). The P1 baseline reruns the O2 measurement; P3-G and P3-J are its candidate causes; Task FI's Stage 1 measurements, once committed, are the starting point.
-- **K260 and K261 block Alpha 1.0 Stage 3 (user, Dec 7).** The same 10 GiB
+- **K260 and K261 block Alpha 1.0 Stage 3 (user, Dec 7, [D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7)).** The same 10 GiB
   sequential RDMA workload exposed two distinct costs:
   [foreground dirty-cache insertion](k/K260.md) and
   [background PUT ticket admission](k/K261.md). Both are OPEN. Measure and

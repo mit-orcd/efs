@@ -27,6 +27,7 @@ and implementation gates NOTRUN; historical evidence and durability preserved.
 
 The user designated [K260 dirty-cache insertion](k/K260.md) and
 [K261 PUT ticket admission](k/K261.md) as **Alpha 1.0 Stage 3 blockers**.
+Recorded as [D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7).
 Both are OPEN. The measured hot paths and the verification still owed are
 in the item records and the [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
 

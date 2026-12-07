@@ -29,6 +29,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
+
+Asked by the reviewing session on Dec 7 (relayed to the session that wrote this entry), "Did you designate K260 and K261
+as Alpha 1.0 blockers?", the user answered: "Yes, both block". Commit `2e2b21186` had recorded the designation without a
+decision entry.
+
+[K260](k/K260.md) (dirty-cache insertion stalls sequential FUSE writes) and [K261](k/K261.md) (PUT ticket admission
+dominates the write drain) block Alpha 1.0 by this decision. [D50](#d50--k32-moves-to-stage-3-user-nov-10) stays as it
+is for K32 (blocks alpha: no). No general rule for other Stage 3 rows is decided.
+
 ## D90 — pwrite() on an O_APPEND descriptor appends, as on Linux (user, Dec 7)
 
 Asked by the coordinator after candidate 2 (`d1b39f19b`) failed the POSIX suite case `o_append_pwrite_absolute`:

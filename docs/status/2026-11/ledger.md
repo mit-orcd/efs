@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [D91: K260 and K261 block Alpha 1.0](ledger/20261207-063-d91-k260-k261.md): **Dec 7 (status pages only)**
 - [Wave 313: 37 older rows get a Blocks alpha ruling](ledger/20261207-062-unstated-rulings.md): **Dec 7 (status pages only)**
 - [K262 opened: torn reads on the writer's own mount](ledger/20261207-061-k262.md): **Dec 7 (status pages only)**
 - [Wave 312 merge](ledger/20261207-060-wave-312.md): **merged into devel Dec 7 (`src/client/efs_fuse/delegation.c`, one test case, a budget row, the K131 plan line; gate: the K236 session's runs, the coordinator's Mac harnesses)**

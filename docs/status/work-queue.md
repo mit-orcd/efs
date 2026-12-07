@@ -6,7 +6,7 @@ Extracted from the status index on 2026-10-15, preserving row order, identifiers
 
 ### December 7: Alpha 1.0 Stage 3 blockers
 
-User-directed, OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
+User-directed ([D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7)), OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
 [K261 PUT ticket admission](k/K261.md). The 10 GiB sequential RDMA profile
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the

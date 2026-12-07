@@ -1662,6 +1662,7 @@ and implementation gates NOTRUN; historical evidence and durability preserved.
 
 The user designated [K260 dirty-cache insertion](../status/k/K260.md) and
 [K261 PUT ticket admission](../status/k/K261.md) as **Alpha 1.0 Stage 3 blockers**.
+Recorded as [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7).
 Both are OPEN. The measured hot paths and the verification still owed are
 in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
 
@@ -1744,7 +1745,7 @@ Extracted from the status index on 2026-10-15, preserving row order, identifiers
 
 #### December 7: Alpha 1.0 Stage 3 blockers
 
-User-directed, OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md) and
+User-directed ([D91](#d91--k260-and-k261-block-alpha-10-user-dec-7)), OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md) and
 [K261 PUT ticket admission](../status/k/K261.md). The 10 GiB sequential RDMA profile
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the
@@ -1961,6 +1962,16 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
+
+Asked by the reviewing session on Dec 7 (relayed to the session that wrote this entry), "Did you designate K260 and K261
+as Alpha 1.0 blockers?", the user answered: "Yes, both block". Commit `2e2b21186` had recorded the designation without a
+decision entry.
+
+[K260](../status/k/K260.md) (dirty-cache insertion stalls sequential FUSE writes) and [K261](../status/k/K261.md) (PUT ticket admission
+dominates the write drain) block Alpha 1.0 by this decision. [D50](#d50--k32-moves-to-stage-3-user-nov-10) stays as it
+is for K32 (blocks alpha: no). No general rule for other Stage 3 rows is decided.
 
 ### D90 — pwrite() on an O_APPEND descriptor appends, as on Linux (user, Dec 7)
 
