@@ -914,7 +914,7 @@ class Driver(unittest.TestCase):
         self.assertEqual(cr.outcome('SK', dict(g, proof='-'), 0, 'done', '', self.d)[0], 'PASS')
 
     def test_soak_memory_verdict_decides_its_row(self):
-        """K183 asks SK for its memory verdict: a soak that passed without judging memory leaves the row NOTRUN."""
+        """K183 asks SK for its memory verdict: FAIL fails the row, none leaves it NOTRUN, an unjudged trend passes (D68)."""
         plan = {r['row']: r for r in cr.table(ROOT / 'scripts/candidate_plan.tsv')}
         a = argparse.Namespace(groups_all={g['group']: g for g in cr.table(ROOT / 'scripts/candidate_groups.tsv')},
                                transport='tcp', skip='', rdma_dev=None, make_test=None)
@@ -922,12 +922,15 @@ class Driver(unittest.TestCase):
         judged = lambda row, rc: cr.checks(plan[row], {'SK': dict(status='done', verdict=rc, note='rc', wall_s='1')}, None, self.d, a)
         sk = lambda row, rc='PASS': next(v for k, v, *_ in judged(row, rc) if k == 'SK')
         self.assertEqual(sk('K183'), 'NOTRUN')  # no result.json
-        for said, want in ((dict(verdict='NOTRUN'), 'NOTRUN'), ('text', 'NOTRUN'), (dict(verdict='FAIL'), 'FAIL'), (dict(verdict='PASS'), 'PASS')):
+        for said, want in ((dict(verdict='NOTRUN'), 'PASS'), ('text', 'NOTRUN'), ({}, 'NOTRUN'), (dict(verdict='FAIL'), 'FAIL'), (dict(verdict='PASS'), 'PASS')):
             (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=said)))
             self.assertEqual(sk('K183'), want, said)
         self.assertEqual(sk('K183', 'FAIL'), 'FAIL')  # memory cannot rescue a failed soak
         (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='NOTRUN'))))
-        self.assertEqual(sk('K198'), 'NOTRUN')  # the mount memory row asks too
+        self.assertEqual(sk('K198'), 'PASS')  # the mount memory row asks too
+        self.assertIn('D68', next(w for k, v, w, *_ in judged('K198', 'PASS') if k == 'SK'))
+        (self.d / 'sk/o/result.json').write_text(json.dumps(dict(rss=dict(verdict='FAIL'))))
+        self.assertEqual(sk('K198'), 'FAIL')
         self.assertEqual(sk('K015'), 'PASS')  # a row that does not ask is judged by the soak alone
 
     def batch(self, rows, command, timeout=30, proof='-', group='OT', transport='tcp'):

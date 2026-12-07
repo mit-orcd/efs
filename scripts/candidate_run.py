@@ -28,7 +28,7 @@ the repetitions its `reps` column names (checks `OT/label`; `*` the whole batch;
 NOTRUN if one did not run in full or (RDMA) does not show the transport, else PASS. Whatever failed in a group and fails no row
 gets a line of its own (`no row: key`) and fails the run; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a batch
 repetition that does not show every member and mount on rdma (`proof` @members), is NOTRUN. A row with the gate `SK=memory` also takes
-the soak's memory verdict from its o/result.json, an absent one reading NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
+the soak's memory verdict from its o/result.json: FAIL fails the row, an absent one reads NOTRUN, and a trend the soak was too short to judge (NOTRUN) does not hold the row (D68). G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
 timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
 run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
 the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; a gate of an RDMA cell needs `transport rdma: rdma on <dev>`,
@@ -350,9 +350,12 @@ def checks(r, groups, mt, out, a):
                 for rv, rwhy in rep_checks(out, g, a.rdma_dev if gr['proof'] == '@members' else None).values():
                     if RANK[rv] > RANK[v]:
                         v, why = rv, f'{g} {rwhy}'
-            if g in SOAKS and 'memory' in gates_for(r['gates'], g):  # a soak that passed has not thereby judged memory
+            if g in SOAKS and 'memory' in gates_for(r['gates'], g):  # the soak's memory verdict must be there and must not be FAIL
                 said = dig(read_json(out / g.lower() / 'o' / 'result.json'), 'rss', 'verdict')
-                mv = said if said in ('PASS', 'FAIL', 'NOTRUN') else 'NOTRUN'
+                # D68: a 4 h soak cannot judge the trend (NOTRUN by design) and that does not hold the row; a sample over the cap is FAIL
+                mv = {'PASS': 'PASS', 'FAIL': 'FAIL', 'NOTRUN': 'PASS'}.get(said, 'NOTRUN')
+                if said == 'NOTRUN' and v == 'PASS':
+                    why += '; memory trend not judged (D68), no sample over the cap'
                 if RANK[mv] > RANK[v]:
                     v, why = mv, f'{g} memory {said or "verdict absent"} in o/result.json'
             res.append((g, v, why, sec))
