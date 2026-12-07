@@ -121,6 +121,7 @@ void efs_buf_metadata_stats(uint64_t *live, uint64_t *reserved, uint64_t *limit)
 efs_ino_t efs_dcache_pressure_ino(efs_ino_t after);
 
 struct efs_client {
+    uint64_t (*delegation_grant)(efs_ino_t, uint64_t);
     struct efs_node nodes[EFS_MAX_NODES];
     uint32_t node_count;
     efs_node_id_t local_node_id;
@@ -314,6 +315,8 @@ int efs_dcache_ino_pinned(efs_ino_t ino);
 int efs_client_rpc_lookup(efs_export_id_t export_id, efs_ino_t parent,
                           const char *name, struct efs_inode *out);
 /* Fresh same-request parent attributes; caller authorizes before child adoption. */
+/* K236: the last LOOKUP/GETATTR row of this thread was read while no mount held cache rights on the file. */
+extern __thread int efs_client_row_uncached;
 int efs_client_rpc_lookup_parent(efs_export_id_t export_id, efs_ino_t parent,
     const char *name, struct efs_inode *out, struct efs_inode *parent_out);
 void efs_client_lookup_note(const struct efs_inode *row);
@@ -341,6 +344,7 @@ int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *out);
 /* Open fd: local size, server nlink. A peer unlink is invisible in the
  * local row; copying the whole GETATTR row would replace an unflushed
  * size. RPC failure keeps the local ghost. */
+int efs_client_data_view(efs_ino_t ino, struct efs_inode *out);
 int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out);
 /* Path getattr: GETATTR RPC + adopt + overlay. Peer size/nlink growth. */
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out);
@@ -371,6 +375,23 @@ int efs_client_publication_id(uint64_t sequence, struct efs_opid *);
  * Requires explicit session establishment; probing has no admission effects. */
 int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
+#if EFS_FAULTS
+int efs_fault_delegation_hold(const char *phase, efs_ino_t ino);
+#endif
+
+struct efs_delegation_view {
+    uint64_t revision, grant;
+    uint32_t published;
+    int phase, owner, barrier, error, owner_fenced, barrier_fenced, has_quota_attrs, reclaimed;
+};
+int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_delegation_view *);
+int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
+int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
+                                       const struct efs_inode *);
+int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
+void efs_client_delegation_unpark(const struct efs_opid *);
+int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
+                                uint64_t expected, uint64_t detail);
 int efs_client_rpc_publication_session(uint32_t shard,const struct efs_opid *);
 /* Established-floor scheduling cache; never continuing mutation permission. */
 int efs_client_session_admit(uint32_t shard,const struct efs_opid *);
@@ -403,6 +424,7 @@ struct efs_client_lease_request {
     uint64_t generation, pending_token;
     unsigned flags;
     int slot, active, admitted, attempted, complete, result, revoked;
+    int granted; /* D83: the create's open step gave this mount the file's cache rights */
 };
 /* Retained WAIT ownership primitive. Caller serializes and owns the object
  * across unknown outcomes; a transport callback must prove an exact terminal
@@ -465,6 +487,7 @@ int efs_client_put_id(struct efs_opid *);
  * of one PUT body before any fragment is sent; it stays in the ledger,
  * "putting", until efs_client_put_release. landed=1: the object is in the
  * client tables and REPORT will carry it; landed=0: given up. */
+extern __thread const struct efs_chunk_rec *efs_replay_source;
 extern __thread uint64_t efs_put_snap_order; /* K122: see put_ticket_owner.c */
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
@@ -648,6 +671,23 @@ int efs_client_rpc_report_dirty_pub(efs_export_id_t export_id,
  * nodes the REPORT reached (bit nid-1). EFS_OK when a receipt or a re-send
  * proves it applied; a definite verdict (e.g. STALE) as answered;
  * EFS_ERR_IO when the outcome is still unknown after 8000 ms (rpc_resolve_ms). */
+/* Only a synchronous one-file REPORT whose final receipt is unknown fills
+ * this thread-local observation. A FLUSH caller clears it before draining. */
+struct efs_unknown_report {
+    efs_ino_t ino;
+    uint64_t generation, grant;
+    struct efs_opid session;
+    struct efs_report_pubid publication;
+    uint64_t object, put_sequence;
+    uint32_t ci;
+    uint64_t cache_seq; /* exact shared whole-object snapshot of an unknown synchronous write */
+};
+int efs_client_shared_snapshot_matches(const struct efs_unknown_report *);
+extern __thread const struct efs_unknown_report *efs_reclaimed_report;
+int efs_client_put_rejected(const struct efs_unknown_report *report);
+extern __thread struct efs_unknown_report efs_last_unknown_report;
+extern __thread int efs_capture_shared_report;
+uint64_t efs_client_last_report_sequence(void);
 int efs_client_rpc_report_resolve(efs_export_id_t export_id,
                                   const struct efs_chunk_rec *recs, uint32_t count,
                                   const struct efs_ino_size_rec *irecs,
@@ -713,6 +753,7 @@ void efs_client_unit_gate_end(struct efs_wait *w);
  * mechanism that replaces the blob flush). sync=1 = fsync barrier. */
 int efs_client_report_dirty(int sync);
 int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync);
+extern __thread void (*efs_client_recall_progress)(efs_ino_t);
 struct efs_drain_wait { int started; uint64_t last_ms, min_files, min_data, files; };
 int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int failed, uint64_t budget_ms,
                           uint64_t retry_ms);
@@ -859,6 +900,11 @@ int efs_dcache_flush_ino(efs_ino_t ino);
 void efs_dcache_reclaim_stop(void);
 /* Drop a cached chunk only if it is not dirty (peer layout change). */
 void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci);
+/* K236: a shared-mode write() in progress, and the discard of what a failed one staged (write.c). */
+int efs_dcache_shared_write_begin(efs_ino_t ino);
+void efs_dcache_shared_write_end(int cell);
+void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end);
+int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.
  * 0 = cached (size updated if the write grew the file), -1 = cannot cache.
  * -EAGAIN = acceptance gate expired before any byte was accepted. */
@@ -922,6 +968,7 @@ int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk
 /* Store a fragment on a node. Returns 0 on success. */
 /* Read bytes from a file. Returns 0 on success. */
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
+int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
 /* Zero-copy read: pinned rdcache images for a chunk-aligned range. */
 struct efs_read_ref {
     const uint8_t *data;
@@ -996,6 +1043,7 @@ int efs_client_set_atime(efs_ino_t ino, uint64_t atime, uint32_t atime_nsec);
 
 /* Truncate or extend a file to the given size. */
 int efs_client_truncate(efs_ino_t ino, uint64_t size);
+int efs_client_extend(efs_ino_t ino, uint64_t size);
 
 /* Rename/move an inode to a new parent and name. */
 int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_name,
@@ -1126,6 +1174,8 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
                                  uint32_t ci, uint32_t fi, efs_node_id_t node);
 
 /* Read-mapping freshness (ops.c, 200 ms). */
+extern __thread efs_ino_t efs_client_strict_ino;
+extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);

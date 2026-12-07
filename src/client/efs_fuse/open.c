@@ -1,4 +1,5 @@
 /* efs-fuse: open references, lease acquire and retry, open and read. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "open.h"
 #include "lookup.h"
@@ -36,6 +37,7 @@ struct efs_open_ref {
     struct efs_watch *append_pub; /* the running publication's, on its stack; NULL none */
     int leased; /* first open took HOLD; last close must release it */
     int close_pending; /* retain ownership until release is confirmed */
+    int created_grant; /* D83: the create's open step granted the cache rights; taken by the attach that follows */
     uint64_t lease_generation;
     uint64_t retry_order; /* published under g_open_mu; edge is stripe-owned */
     uint64_t retry_turn; /* fair retry visits, protected by g_open_mu */
@@ -611,6 +613,7 @@ static int efs_open_release_pending_run(efs_ino_t ino)
         if ((rc != EFS_OK && !request->revoked) || !request->complete)
             return rc == EFS_OK ? EFS_ERR_BUSY : rc;
         (void)efs_client_lease_reset(request);
+        efs_delegation_closed_edge(ino, owner->lease_generation);
     }
     pthread_mutex_lock(&g_open_mu);
     struct efs_open_ref *done = open_ref_find(ino);
@@ -774,6 +777,7 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
     rc = first < 0 ? first : EFS_OK;
     if (first > 0) {
         uint64_t generation = create_generation;
+        int sent = 0; /* a create's open step went out */
         uint32_t count = 1;
         /* A completed retained CREATE supplies authoritative FileID. Other
          * opens fetch it; cached attrs must not invent a generation. The
@@ -813,6 +817,7 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
             if(rc==EFS_ERR_BUSY && !request->active)*admission_busy=1;
             if (rc == EFS_OK) {
                 if (pending_token) *handed_off = 1;
+                sent = !!pending_token;
                 owner->lease_generation = generation;
                 efs_open_set_leased(ino);
                 rc = efs_open_lease_resume_wait(request);
@@ -821,13 +826,20 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
                  * reuse it instead of fetching the same generation again. */
                 if (rc == EFS_OK)
                     efs_client_put_fileid_note(ino, generation);
-                if (rc == EFS_OK && pending_token)
+                if (rc == EFS_OK && pending_token) {
+                    pthread_mutex_lock(&g_open_mu);
+                    owner->created_grant = request->granted;
+                    pthread_mutex_unlock(&g_open_mu);
                     (void)efs_client_lease_reset(request);
+                }
             }
         }
         if (rc != EFS_OK) {
             (void)efs_close_note(ino, NULL);
             (void)efs_open_release_pending(ino);
+            /* D83: the step may be applied with its reply lost: the members may have given this mount the rights */
+            if (sent)
+                efs_delegation_abandon(ino, generation);
         }
     }
     pthread_mutex_unlock(edge);
@@ -856,6 +868,23 @@ static int efs_open_acquire_fileid_mode(efs_ino_t ino, uint64_t create_generatio
     }
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
+}
+
+int efs_open_attach_delegation(efs_ino_t ino, struct fuse_file_info *fi)
+{
+    pthread_mutex_t *edge = open_edge_mu(ino);
+    int rc = wb_lock_budget(edge);
+    if (rc != EFS_OK)
+        return rc;
+    pthread_mutex_lock(&g_open_mu);
+    struct efs_open_ref *owner = open_ref_find(ino);
+    uint64_t generation = owner && owner->leased ? owner->lease_generation : 0;
+    int granted = owner && owner->leased && owner->created_grant;
+    if (owner)
+        owner->created_grant = 0;
+    pthread_mutex_unlock(&g_open_mu);
+    pthread_mutex_unlock(edge);
+    return efs_delegation_attach(ino, generation, fi, granted);
 }
 
 int efs_open_acquire_fileid(efs_ino_t ino, uint64_t create_generation)
@@ -1128,6 +1157,9 @@ int efs_open_retry_pass(uint64_t deadline)
     return lease_rc != EFS_OK ? lease_rc : create_rc;
 }
 
+/* Earliest future idle deadline seen by this worker's current scan. */
+static _Thread_local uint64_t g_append_due_ms;
+
 static void *efs_open_retry_worker(void *unused)
 {
     (void)unused;
@@ -1139,6 +1171,7 @@ static void *efs_open_retry_worker(void *unused)
          * append_publish_idle of this pass only */
         lookup_pin_expire();
         d2=stats_now_ms();
+        g_append_due_ms = 0;
         append_publish_idle();
         d3=stats_now_ms();
         uint64_t pass_ms=d3-pass0;
@@ -1147,7 +1180,15 @@ static void *efs_open_retry_worker(void *unused)
         if (d1-pass0>g_duty_max_ms[0]) g_duty_max_ms[0]=d1-pass0;
         if (d2-d1>g_duty_max_ms[1]) g_duty_max_ms[1]=d2-d1;
         if (d3-d2>g_duty_max_ms[2]) g_duty_max_ms[2]=d3-d2;
-        usleep(100000);
+        /* Do not sleep past an observed idle deadline. A later write moves
+         * the deadline and the next scan rechecks the actual idle age. */
+        uint64_t delay_ms = 100;
+        if (g_append_due_ms && g_append_due_ms <= d3)
+            delay_ms = 0;
+        else if (g_append_due_ms && g_append_due_ms - d3 < delay_ms)
+            delay_ms = g_append_due_ms - d3;
+        if (delay_ms)
+            usleep(delay_ms * 1000);
     }
     return NULL;
 }
@@ -1374,8 +1415,14 @@ int efs_open_append_idle_take(uint64_t now, uint64_t pass, efs_ino_t *ino)
             append_list_unlink(r);
             continue;
         }
-        if (r->append_pub || !append_row_idle(r, now))
+        if (r->append_pub || r->append_inflight)
             continue;
+        if (!append_row_idle(r, now)) {
+            uint64_t due = r->append_last_ms + 1000;
+            if (!g_append_due_ms || due < g_append_due_ms)
+                g_append_due_ms = due;
+            continue;
+        }
         r->apass = pass;
         *ino = r->ino;
         append_list_unlink(r);
@@ -1580,6 +1627,17 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
             efs_file_close(fi);
             return open_gone_errno(hrc);
         }
+        if (S_ISREG(row.mode)) {
+            hrc = efs_open_attach_delegation(row.ino, fi);
+            if (hrc != EFS_OK) {
+                (void)efs_fuse_release_ino(row.ino, fi);
+                /* The open did not allocate data. Another publication
+                 * failed, so this descriptor cannot obtain a readable view. */
+                if (hrc == EFS_ERR_QUOTA)
+                    return -EIO;
+                return open_gone_errno(hrc);
+            }
+        }
     }
     return 0;
 }
@@ -1648,7 +1706,7 @@ int efs_fuse_read_ino(fuse_ino_t ino, char *buf, size_t size, off_t offset,
         return -EINVAL;
 
     size_t got = 0;
-    int rc = efs_client_read(file, (uint64_t)offset, size, buf, &got);
+    int rc = efs_client_read_open(file, (uint64_t)offset, size, buf, &got);
     if (rc != 0) {
         efs_fuse_log_err("read", rc, file, (uint64_t)offset, size, NULL);
         return efs_rc_to_errno(rc);

@@ -27,6 +27,7 @@ code=r'''
 #include "efs/raft.h"
 #include "efs/expiry.h"
 #include "efs/protocol.h"
+#include "efs/delegation.h"
 #include "efs/txn.h"
 #include <assert.h>
 #include <stdio.h>
@@ -41,6 +42,7 @@ static uint64_t rd64be(const uint8_t *p){return (uint64_t)rd32be(p)<<32|rd32be(p
 static void wr32be(uint8_t *p,uint32_t v){for(int i=3;i>=0;i--){p[i]=v;v>>=8;}}
 static void wr64be(uint8_t *p,uint64_t v){for(int i=7;i>=0;i--){p[i]=v;v>>=8;}}
 static int reads,read_error;
+static void host_pins_finish(struct efs_raft_host *h,efs_ino_t ino){(void)h;(void)ino;abort();}
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint){(void)h;(void)group;(void)hint;reads++;return read_error;}
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return 1;}
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *out,int id){(void)h;(void)group;(void)cmd;(void)n;(void)out;(void)id;abort();}

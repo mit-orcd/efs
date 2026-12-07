@@ -19,6 +19,7 @@
 #include "efs/put_ticket.h"
 #include "efs/put_upload.h"
 #include "efs/write_extent.h"
+#include "efs/delegation.h"
 #include "efs/pack_mapping.h"
 #include <assert.h>
 #include <errno.h>
@@ -32,6 +33,9 @@
 #include <unistd.h>
 #include <time.h>
 #include <poll.h>
+#if EFS_FAULTS
+#include <signal.h>
+#endif
 #include <pthread.h>
 #include <sys/stat.h>
 
@@ -96,6 +100,11 @@ static int u1_fault_hold(const char *phase, efs_ino_t ino, uint32_t ci)
     fprintf(stderr, "u1-released phase=%s ino=%llu ci=%u rc=%d\n", phase,
             (unsigned long long)ino, ci, rc);
     return rc;
+}
+
+int efs_fault_delegation_hold(const char *phase, efs_ino_t ino)
+{
+    return u1_fault_hold(phase, ino, 0);
 }
 
 static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)
@@ -366,6 +375,7 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
+static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
 /* A unit the REPORT carries whole. */
 struct unit_sent {
     efs_ino_t ino;
@@ -389,6 +399,9 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
                              const struct efs_ino_size_rec *irecs, uint32_t in,
                              struct report_held **held, uint32_t *nheld);
 static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept);
+static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci);
+/* K236: entries marked taken_back, so that a write looks for one only while there is one. */
+static unsigned g_taken_back;
 static int unit_wait_idle(efs_ino_t ino);
 static void unit_wake(void);
 static uint64_t unit_change_gen(void);
@@ -454,6 +467,7 @@ struct put_id {
     uint32_t ci;
     uint64_t gen;
     uint64_t seq; /* dcache snapshot seq of this PUT (0 = unordered) */
+    uint64_t delegation_grant;
     uint64_t span_base_gen; /* immutable base observed by this span's PUT */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
@@ -627,6 +641,7 @@ static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
     p->publish_flags = EFS_CHUNK_REC_F_FRESH_OBJECT |
         (obs && obs->read_view.count ? EFS_CHUNK_REC_F_CAPTURED_EPOCH : 0);
     p->put_seq = ticket->id.seq;
+    p->delegation_grant = ticket->delegation_grant;
     p->file_generation = ticket->inode_gen;
     p->put_fragment_len = ticket->fragment_len;
     p->put_member_mask = ticket->member_mask;
@@ -672,6 +687,7 @@ static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
         rec->delta_base_seq = p->delta_base_seq;
         rec->publish_epoch = p->publish_epoch;
         rec->publish_flags = p->publish_flags;
+        rec->delegation_grant = p->delegation_grant;
         rec_ticket(rec, p->put_seq, p->file_generation, p->put_fragment_len,
                    p->put_member_mask);
         hit = 1;
@@ -1072,6 +1088,61 @@ static int pub_slot_holds(int i, efs_ino_t ino)
            dirty_set_has(pub_slots[i].keys, pub_slots[i].mask, ino));
 }
 
+/* K236 (D53, D74): the files with a shared-mode write() in progress, under dirty_mu. A background REPORT leaves such a
+ * file to its caller: what the call staged is published by the call's own REPORT or discarded by it
+ * (efs_dcache_take_back), never sent by a drain between the call's failed REPORT and the discard.
+ * No call runs unlisted: with every cell taken a call waits for one as every wait of the operation does (D64),
+ * and without one it stages nothing. */
+#define SHARED_CALLS 64
+static efs_ino_t g_shared_call[SHARED_CALLS];
+static struct efs_cv g_shared_call_free = EFS_CV_INIT;
+/* The listed call of this thread. A close(), fsync() or truncate of another thread that waited for the file behind the
+ * call's failed REPORT runs before the discard: its REPORT leaves the call's records alone as well. */
+static __thread efs_ino_t t_shared_call;
+
+static int shared_call_locked(efs_ino_t ino)
+{
+    for (int i = 0; ino && i < SHARED_CALLS; i++)
+        if (g_shared_call[i] == ino)
+            return 1;
+    return 0;
+}
+
+/* The cell to pass back at the call's end, or -1: none came free and the call must stage nothing. */
+int efs_dcache_shared_write_begin(efs_ino_t ino)
+{
+    struct efs_wait w;
+    int cell = -1, rc = EFS_OK;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    while (rc == EFS_OK) {
+        for (int i = 0; i < SHARED_CALLS && cell < 0; i++)
+            if (!g_shared_call[i]) {
+                g_shared_call[i] = ino;
+                cell = i;
+            }
+        if (cell >= 0)
+            break;
+        rc = efs_wait_cond(&w, &g_shared_call_free, &g_client.dirty_mu, NULL, 0);
+    }
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    efs_wait_end(&w, NULL);
+    if (cell >= 0)
+        t_shared_call = ino;
+    return cell;
+}
+
+void efs_dcache_shared_write_end(int cell)
+{
+    if (cell < 0)
+        return;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    g_shared_call[cell] = 0;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    efs_cv_broadcast(&g_shared_call_free);
+    t_shared_call = 0;
+}
+
 /* Caller holds dirty_mu. */
 static int pub_has_locked(efs_ino_t ino)
 {
@@ -1329,6 +1400,8 @@ static int pub_enter_locked(efs_ino_t ino, int report,
 /* A background REPORT's slot: it waits for none. Caller holds dirty_mu. */
 static int pub_try_report_locked(efs_ino_t ino)
 {
+    if (shared_call_locked(ino)) /* K236: its write() publishes or discards */
+        return PUB_HELD;
     int slot = pub_enter_locked(ino, 1, NULL, 0);
     if (slot == PUB_FULL)
         pub_miss_locked(ino);
@@ -1913,7 +1986,7 @@ static void dirty_snap_save_locked(struct dirty_snap *ds, efs_ino_t only_ino)
     if (only_ino) {
         struct ino_dirty *r = idirty_find(only_ino);
 
-        if (r)
+        if (r && (t_shared_call == only_ino || !shared_call_locked(only_ino))) /* K236: as below */
             (void)dirty_snap_take_record(ds, r);
         return;
     }
@@ -1926,7 +1999,7 @@ static void dirty_snap_save_locked(struct dirty_snap *ds, efs_ino_t only_ino)
 
         while (r) {
             next = r->next;
-            if (!pub_has_locked(r->ino))
+            if (!pub_has_locked(r->ino) && !shared_call_locked(r->ino))
                 (void)dirty_snap_take_record(ds, r);
             r = next;
         }
@@ -1997,6 +2070,7 @@ struct stale_pair {
     uint32_t idx;    /* index into the dirty snapshot */
     uint8_t valid;   /* successful authoritative repull */
     uint8_t absent;  /* the repull found no row on the host */
+    const struct efs_chunk_rec *source; /* exact record being rebased */
 };
 
 static int stale_pair_cmp(const void *a, const void *b)
@@ -2095,8 +2169,11 @@ static void *replay_fan_thread(void *arg)
         }
         k = f->next++;
         pthread_mutex_unlock(&f->mu);
+        const struct efs_chunk_rec *prior = efs_replay_source;
+        efs_replay_source = f->pp[k].source;
         int rc = dcache_replay_stale_ex(f->pp[k].ino, f->pp[k].ci,
                                         f->pp[k].absent);
+        efs_replay_source = prior;
         pthread_mutex_lock(&f->mu);
         if (rc == EFS_OK) {
             efs_wait_moved(&f->over, efs_wait_now_ms());
@@ -2484,6 +2561,11 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
         int owned_retry = passed || obj.publish_epoch < newest ? 0 :
                           stale_retry_owned(&obj, object_seq, &ce, pp[i].absent, &reuse);
         if (owned_retry<0) { error=owned_retry;break; }
+#if EFS_FAULTS
+        /* K225 test: L takes the ordinary replay, as a moved map does; no second mount can move it under a delegation */
+        if (owned_retry && u1_fault_hold("resend", pp[i].ino, pp[i].ci) == EFS_ERR_IO)
+            owned_retry = 0;
+#endif
         if (owned_retry) {
             retained++;
             i = j;
@@ -2496,6 +2578,7 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
             error = EFS_ERR_IO;
         /* A verified loser must fetch/rebase before the next publication.
          * An unchanged map is not proof that an unreported image landed. */
+        pp[i].source = &sent[was->idx];
         rp[replayed++] = pp[i];
         i = j;
     }
@@ -2993,6 +3076,29 @@ static int report_replay_snapshot(struct dirty_snap *ds, efs_ino_t only_ino,
     const struct efs_chunk_rec *crecs, const uint64_t *cseq, uint32_t cn,
     const struct efs_ino_size_rec *irecs, uint32_t in)
 {
+    /* A stale range may be rebased only under the same file grant. This
+     * also covers a partial verdict from a different member of the set. */
+    struct efs_opid id;
+    if (cn) {
+        int rc = efs_client_publication_id(1, &id);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    for (uint32_t k = 0; k < cn; k++) {
+        const struct efs_chunk_rec *rec = &crecs[k];
+        if (k && crecs[k-1].ino == rec->ino && crecs[k-1].file_generation == rec->file_generation &&
+            crecs[k-1].delegation_grant == rec->delegation_grant)
+            continue;
+        struct efs_delegation_view view;
+        int rc = efs_client_delegation_view(rec->ino, rec->file_generation, &id, &view);
+        if (rc != EFS_OK)
+            return rc;
+        int owner_only = view.phase == EFS_DELEG_EXCLUSIVE || view.phase == EFS_DELEG_RECALL ||
+                         view.phase == EFS_DELEG_PAUSING;
+        if (rec->delegation_grant ? (!owner_only || !view.owner || view.grant != rec->delegation_grant)
+                                  : owner_only)
+            return EFS_ERR_DELEGATION;
+    }
     for (uint32_t k=0;k<in;k++)
         if (irecs[k].ino) (void)report_replay_stale(irecs[k].ino);
     uint64_t live=report_snap_live(ds);
@@ -3016,8 +3122,13 @@ static uint64_t report_snap_live(const struct dirty_snap *ds)
  * and renews a sync REPORT's own wait (NULL without a wait scope). Each record
  * applies once, so the renewals end. Nothing else renews that wait: not a
  * replay's PUT acknowledgement, not a host view another writer moved. */
-static void report_applied(struct efs_wait *applied)
+__thread void (*efs_client_recall_progress)(efs_ino_t);
+__thread const struct efs_unknown_report *efs_reclaimed_report;
+
+static void report_applied(struct efs_wait *applied, efs_ino_t ino)
 {
+    if (ino && efs_client_recall_progress)
+        efs_client_recall_progress(ino);
     efs_wait_event();
     if (applied)
         efs_wait_moved(applied, efs_wait_now_ms());
@@ -3110,14 +3221,20 @@ static int report_retry_pause(unsigned delay_us)
 
 /* W77: one publication id per built REPORT; a re-send of the same records
  * reuses it, a rebuild mints a new one. */
+static uint64_t report_sequence;
+
+uint64_t efs_client_last_report_sequence(void)
+{
+    return __atomic_load_n(&report_sequence, __ATOMIC_ACQUIRE);
+}
+
 static void report_pubid_mint(struct efs_report_pubid *id)
 {
-    static uint64_t seq;
     struct timespec ts;
 
     clock_gettime(CLOCK_REALTIME, &ts);
     id->mint_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    id->seq = __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED);
+    id->seq = __atomic_add_fetch(&report_sequence, 1, __ATOMIC_RELEASE);
 }
 
 /* K224: set while this thread holds idx_mu through report_snapshot_lock. */
@@ -3682,6 +3799,18 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             break;
         }
         rounds++;
+#if EFS_FAULTS
+        {
+            /* test-only (K236): released with L, a sync REPORT is not sent and fails: a definite refusal, nothing to resolve */
+            int unsent = 0;
+            for (uint32_t k = 0; sync && k < cn; k++)
+                unsent |= u1_fault_hold("report-send", crecs[k].ino, crecs[k].chunk_index) == EFS_ERR_IO;
+            if (unsent) {
+                rc = EFS_ERR_IO;
+                break;
+            }
+        }
+#endif
         {
             uint64_t t0 = report_mono_ms();
 
@@ -3772,7 +3901,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 int replay_rc = report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in);
                 /* Only a record found applied leaves the snapshot there. */
                 if (report_snap_live(&ds) < live)
-                    report_applied(applied);
+                    report_applied(applied, only_ino);
                 if (replay_rc != EFS_OK) {
                     rc = replay_rc;
                     break;
@@ -3931,6 +4060,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         rc = efs_client_rpc_report_resolve(g_client.export_id, crecs, cn, irecs, in, sync,
                                            &pubid, report_sent, rc, only_ino);
         efs_client_rpc_set_deadline_ms(completion_deadline);
+        if (rc == EFS_ERR_IO && !nuheld && cn == 1 && in == 1 && cseq[0] &&
+            ds.ino_count == 1 && ds.chunk_count == 1 && !crecs[0].delegation_grant &&
+            !crecs[0].delta_len && efs_last_unknown_report.ino == only_ino &&
+            efs_last_unknown_report.publication.seq == pubid.seq &&
+            efs_last_unknown_report.publication.mint_ns == pubid.mint_ns)
+            efs_last_unknown_report.cache_seq = cseq[0];
         /* K211: its resend was told the id is aborted: definite, handled like STALE (replay, then a new id). */
         if (rc == EFS_ERR_REPORT_ABORTED)
             rc = EFS_ERR_STALE;
@@ -3945,7 +4080,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 report_replay_snapshot(&ds,only_ino,crecs,cseq,cn,irecs,in);
             t_replay_ms+=report_mono_ms()-before;
             if (report_snap_live(&ds) < live)
-                report_applied(applied);
+                report_applied(applied, only_ino);
             if (replay_rc==EFS_OK) *resolved_stale=1;
             else rc=replay_rc;
         }
@@ -3984,17 +4119,36 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * waits for them (efs_client_report_dirty_ino). */
         nuheld = report_units_remark(uheld, nuheld);
         if (cn)
-            report_applied(applied);
+            report_applied(applied, only_ino);
         t_run_progress = cn;
         if (nuheld)
             rc = EFS_ERR_AGAIN;
+    }
+    /* A deleted FileID with no remaining description cannot receive this
+     * object. Keep the failed drain's errno. A later, empty drain must still
+     * complete normally before the owner can acknowledge its recall. */
+    const struct efs_unknown_report *removed = efs_reclaimed_report;
+    int retired_removed = 0;
+    if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_STALE) && sync && removed &&
+        only_ino == removed->ino && cn == 1 && in == 1 && !nuheld &&
+        ds.ino_count == 1 && ds.chunk_count == 1 &&
+        crecs[0].ino == only_ino && crecs[0].file_generation == removed->generation &&
+        crecs[0].delegation_grant == removed->grant && crecs[0].chunk_index == removed->ci &&
+        crecs[0].chunk_generation == removed->object && crecs[0].put_seq == removed->put_sequence &&
+        irecs[0].ino == only_ino && !irecs[0].owed_end && cseq[0] &&
+        efs_client_put_rejected(removed)) {
+        retired_removed = dcache_retire_rejected(only_ino, removed->ci, removed->object, cseq[0]);
+        if (retired_removed && dcache_trace_on())
+            fprintf(stderr, "reclaim: rejected object retired ino=%llu gen=%llu ticket=%llu\n",
+                    (unsigned long long)only_ino, (unsigned long long)removed->generation,
+                    (unsigned long long)removed->put_sequence);
     }
     free(usent);
     free(crecs);
     free(cseq);
     free(irecs);
     free(streaks);
-    if (rc == EFS_OK || rc == EFS_ERR_AGAIN) {
+    if (retired_removed || rc == EFS_OK || rc == EFS_ERR_AGAIN) {
         /* The owner now has these sizes: stop reporting them as
          * in-flight. */
         report_release(pub, only_ino, &ds);
@@ -6205,6 +6359,8 @@ struct chunk_put_job {
     uint64_t object_gen;
     int pressure_alloc; /* submitting pressure scope, restored after worker job */
     int flush_put; /* 1: dcache_put_now(flush_buf) — W3 fsync pipeline */
+    int reclaim_take; /* 1: steal ino/ci here, then PUT it (dcache reclaim) */
+    int take_rc;      /* of that steal: 1 taken, 0 another took it, <0 error */
     const uint8_t *flush_buf;
     uint32_t flush_len;
     uint64_t flush_base_gen;
@@ -6321,11 +6477,13 @@ struct dcache_ent {
     uint32_t recovery_cycles;
     uint8_t stalled;
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
+    unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
     uint32_t object_put_fragment_len; /* ticket of object_gen (K13) */
+    uint64_t object_delegation_grant;
     uint64_t object_put_seq;
     uint32_t object_put_member_mask;
     struct dcache_ent *next;
@@ -6554,7 +6712,8 @@ out:
 /* Caller holds the cache mutex. A newer ACK may already have freed its body,
  * but its sequence cannot be evicted while an older copy can still land.
  * 1: that was the last copy and the entry still names the given-up object: the caller runs dcache_given_up_drop, which
- * looks for newer bytes, once it holds no cache lock. */
+ * looks for newer bytes, once it holds no cache lock. 2 (K236): the last copy of a chunk taken back: the caller runs
+ * shared_take_back_chunk instead. */
 static int dcache_snapshot_done_locked(struct dcache_ent *e)
 {
     if (!e || !e->snapshots)
@@ -6566,6 +6725,10 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e)
         dcache_pin_release(e);
     if (e->snapshots)
         return 0;
+    if (e->taken_back) { /* K236: whatever the PUT did, nothing of the chunk is published; the mark goes with the entry */
+        e->given_up_seq = 0;
+        return 2;
+    }
     uint64_t seq = e->given_up_seq;
     e->given_up_seq = 0;
     return seq && seq == e->object_seq && e->object_gen;
@@ -6579,7 +6742,9 @@ static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci)
     int drop = dcache_snapshot_done_locked(e);
     uint64_t gen = drop ? e->object_gen : 0, seq = drop ? e->object_seq : 0;
     pthread_mutex_unlock(dcache_mu(s));
-    if (drop)
+    if (drop == 2)
+        (void)shared_take_back_chunk(ino, ci);
+    else if (drop)
         dcache_given_up_drop(ino, ci, gen, seq);
 }
 
@@ -6862,6 +7027,11 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
         efs_client_put_release(ticket.id.seq, 0);
         return EFS_ERR_IO;
     }
+    /* test-only (K236): any upload of the chunk, its fragments stored; released with L, it fails. */
+    if (u1_fault_hold("put", ino, ci) == EFS_ERR_IO) {
+        efs_client_put_release(ticket.id.seq, 0);
+        return EFS_ERR_IO;
+    }
 #endif
     uint64_t object_gen = ticket.object;
 
@@ -7008,6 +7178,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
             de->object_delta_base_n = obs_n;
             de->object_delta_base_seq = obs_seq;
             de->object_file_generation = ticket.inode_gen;
+            de->object_delegation_grant = ticket.delegation_grant;
             de->object_put_seq = ticket.id.seq;
             de->object_put_fragment_len = ticket.fragment_len;
             de->object_put_member_mask = ticket.member_mask;
@@ -7728,6 +7899,7 @@ int efs_dcache_publication_request_ticketed(efs_ino_t ino, uint64_t generation, 
     }
     struct efs_msg_publication request={.rec=rec,.size=size,.id=identity};
     if (ticket) {
+        request.rec.delegation_grant=ticket->delegation_grant;
         request.ticketed=1;request.put_id=ticket->id;
         request.put_fragment_len=ticket->fragment_len;request.put_member_mask=ticket->member_mask;
     }
@@ -7767,7 +7939,7 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
         (reply->state!=EFS_PUBLICATION_COMMITTED && reply->state!=EFS_PUBLICATION_REJECTED) ||
         (reply->state==EFS_PUBLICATION_COMMITTED && reply->verdict!=EFS_OK) ||
         (reply->state==EFS_PUBLICATION_REJECTED && reply->verdict!=EFS_ERR_STALE && reply->verdict!=EFS_ERR_INVAL &&
-         reply->verdict!=EFS_ERR_FENCED && reply->verdict!=EFS_ERR_UNREGISTERED))
+         reply->verdict!=EFS_ERR_FENCED && reply->verdict!=EFS_ERR_UNREGISTERED && reply->verdict!=EFS_ERR_DELEGATION))
         return EFS_ERR_BUSY;
     dcache_ensure();uint32_t slot=dcache_slot(ino,ci);
     pthread_mutex_t *mu=dcache_mu(slot);pthread_mutex_lock(mu);
@@ -7777,6 +7949,12 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
     struct efs_writer_publication *token=&e->writer->publication;
     if (token->object_generation!=object || token->snapshot_sequence!=sequence ||
         !token->result_bound || memcmp(token->result_digest,reply->digest,EFS_HASH_SIZE))goto done;
+    if (reply->state==EFS_PUBLICATION_REJECTED && reply->verdict==EFS_ERR_DELEGATION) {
+        /* Preserve this bound identity and the live owner's bytes. Rebase
+         * would turn an old cache grant into a new unconditional write. */
+        rc=EFS_ERR_DELEGATION;
+        goto done;
+    }
     if (reply->state==EFS_PUBLICATION_REJECTED) {
         e->writer->has_publication=0;e->writer->publication_ready=0;
         memset(token,0,sizeof(*token));
@@ -9425,7 +9603,9 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         if (prc != EFS_OK && ours && seq && held->committed_object && held->committed_seq > seq)
             prc = EFS_OK;
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
-        int drop = dcache_snapshot_done_locked(held) && prc == EFS_OK;
+        int drop = dcache_snapshot_done_locked(held);
+        if (drop != 2) /* K236: a chunk taken back goes whether its PUT landed or not */
+            drop = drop && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
@@ -9445,7 +9625,10 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
             efs_buf_free(copy, len);
-            dcache_given_up_drop(ino, ci, drop_gen, drop_seq);
+            if (drop == 2)
+                (void)shared_take_back_chunk(ino, ci);
+            else
+                dcache_given_up_drop(ino, ci, drop_gen, drop_seq);
             pthread_mutex_lock(io);
             pthread_mutex_lock(mu);
             e = &g_dcache.e[s];
@@ -9966,6 +10149,7 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
         rec->delta_base_seq = e->object_delta_base_seq;
         rec->publish_epoch = e->object_publish_epoch;
         rec->publish_flags = e->object_publish_flags;
+        rec->delegation_grant = e->object_delegation_grant;
         rec_ticket(rec, e->object_put_seq, e->object_file_generation,
                    e->object_put_fragment_len, e->object_put_member_mask);
         hit = 1;
@@ -10130,6 +10314,23 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object)
     hit = e && (e->object_gen == object || e->unheard == object);
     pthread_mutex_unlock(dcache_mu(sl));
     return hit;
+}
+
+/* An unanswered whole write remains the exact immutable image in both the
+ * cache and the ticket ledger. Dirty/replaced bytes never take this path. */
+int efs_client_shared_snapshot_matches(const struct efs_unknown_report *r)
+{
+    if (!r->object || !r->cache_seq || !r->put_sequence || r->grant)
+        return 0;
+    uint32_t slot = dcache_slot(r->ino, r->ci);
+    pthread_mutex_lock(dcache_mu(slot));
+    struct dcache_ent *e = dcache_find_meta(slot, r->ino, r->ci);
+    int same = e && !e->dirty && !e->snapshots && !e->stalled && !e->given_up_seq &&
+               !efs_writer_state_owned(e->writer) &&
+               !e->object_delta_len && e->object_gen == r->object && e->object_seq == r->cache_seq &&
+               e->unheard == r->object && e->unheard_put == r->put_sequence && e->unheard_seq == r->cache_seq;
+    pthread_mutex_unlock(dcache_mu(slot));
+    return same;
 }
 
 /* K225: 1 while the chunk still waits for object's verdict: its ticket is not settled, even once given up. */
@@ -10990,6 +11191,11 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     for (uint32_t i = 0; left; ++i) {
         uint32_t ci = (uint32_t)(pos / p->cs), off = (uint32_t)(pos % p->cs);
         uint32_t n = left < p->cs - off ? (uint32_t)left : p->cs - off;
+        /* A peer can change EOF up to the successful reserve. Discard clean
+         * bytes at the granted offset before adopting the staged range.
+         * Preserve unpublished data. Partial publication reads its merge
+         * base under fresh lane authority in dcache_fetch_merge_base. */
+        efs_dcache_drop_if_clean(p->ino, ci);
         uint32_t s = dcache_slot(p->ino, ci);
         pthread_mutex_t *mu = dcache_mu(s);
         pthread_mutex_lock(mu);
@@ -11036,6 +11242,15 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(p->ino);
     efs_client_append_stage_leave(p);
+#if EFS_FAULTS
+    /* Stop with a live reservation, before a shared write can publish it.
+     * Consume the marker once; the controller resumes the process. */
+    const char *stop = getenv("EFS_FAULT_APPEND_RESERVED_STOP");
+    if (stop && unlink(stop) == 0) {
+        fprintf(stderr, "append-reserved-stop ino=%llu\n", (unsigned long long)p->ino);
+        raise(SIGSTOP);
+    }
+#endif
 }
 
 /* The host committed OUR object `gen` for (ino,ci): the slot's CAS base is
@@ -11428,6 +11643,30 @@ static void unit_retire_dead(efs_ino_t ino)
     pthread_mutex_unlock(&g_unit_mu);
 }
 
+/* Only after the exact FileID was deleted, its last description closed,
+ * and the retained ticket was positively rejected. A newer snapshot or
+ * another writer keeps its cache entry and its ordinary REPORT obligation. */
+static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
+{
+    uint32_t slot = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(slot));
+    struct dcache_ent *e = dcache_find_meta(slot, ino, ci);
+    int exact = e && e->object_gen == object && e->object_seq == seq && !e->dirty &&
+                !e->snapshots && !efs_writer_state_owned(e->writer);
+    pthread_mutex_unlock(dcache_mu(slot));
+    if (!exact)
+        return 0;
+    dcache_identity_abandon(ino, ci, object, seq);
+    /* A normal give-up with a lost byte leaves the body pinned until the
+     * next size claim. There is no subsequent size claim for this FileID. */
+    dcache_given_up_drop(ino, ci, object, seq);
+    unit_retire_dead(ino);
+    pthread_mutex_lock(dcache_mu(slot));
+    int removed = dcache_find_meta(slot, ino, ci) == NULL;
+    pthread_mutex_unlock(dcache_mu(slot));
+    return removed;
+}
+
 /* K201: discard what is cached of a chunk marked gone: all of it from the lost byte on, and all of a dead unit's
  * member; of the chunk that holds the byte in its middle only a copy with nothing left to publish. A read then takes the
  * servers' row. 0: left as it is, to be marked again (neither holds any more, an append owns the entry, a PUT of it
@@ -11474,6 +11713,85 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     *bytes += had && !still ? wend : 0;
     *kept += still;
     return 1;
+}
+
+/* K236: one chunk of efs_dcache_take_back: body, uploaded object's identity (and its ticket), row and read image go. No
+ * lost byte and no writeback error. 0: a PUT of it is in flight or an append owns it; marked, a PUT's end comes back.
+ * Caller holds no cache lock. */
+static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    int held = e && (efs_writer_state_owned(e->writer) || e->snapshots);
+    if (e && e->snapshots && !e->taken_back) {
+        e->taken_back = 1;
+        __atomic_add_fetch(&g_taken_back, 1, __ATOMIC_RELEASE);
+    }
+    if (e && !held && e->taken_back) {
+        e->taken_back = 0;
+        __atomic_sub_fetch(&g_taken_back, 1, __ATOMIC_RELEASE);
+    }
+    if (e && !held && e->stalled) { /* its pending error ends with the bytes: the write() returned it */
+        e->stalled = 0;
+        wb_error_record_resolve(ino);
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    if (held)
+        return 0;
+    if (e)
+        dcache_drop_locked(ino, ci, 0);
+    putid_drop(ino, ci, 0);
+    export_forget_unreported(ino, ci);
+    dcache_forget_images(ino, ci);
+    efs_client_map_opened(ino); /* the next read() asks for the row again */
+    return 1;
+}
+
+/* K236: 1 while a chunk of [first, end) still holds the bytes of a failed write() whose upload runs. A write() staged
+ * into it would carry them, or lose its own with them at that upload's end: the caller refuses it. */
+int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end)
+{
+    int pending = 0;
+    if (!__atomic_load_n(&g_taken_back, __ATOMIC_ACQUIRE))
+        return 0;
+    for (uint32_t ci = first; ci < end && !pending; ci++) {
+        uint32_t s = dcache_slot(ino, ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+        pending = e && e->taken_back;
+        pthread_mutex_unlock(dcache_mu(s));
+    }
+    return pending;
+}
+
+/* K236 (D53, D74): a shared-mode write() of ino returns -1, and nothing it staged may be published after that return:
+ * another mount's later write() orders after this call. The chunks [first, end) it wrote are discarded and the file's
+ * REPORT marks dropped, under the file's REPORT slot: a REPORT in flight ends first, and none follows with them. In
+ * shared mode every write() publishes before it returns, the mount runs one shared write() of a file at a time
+ * (efs_delegation_write_begin), and the caller published what an earlier call left before it staged (shared_write_refresh),
+ * so nothing else of the file is unpublished. The same write() may succeed next: no lost byte, no writeback error. */
+void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
+{
+    struct dirty_snap ds;
+    uint32_t left = 0;
+
+    memset(&ds, 0, sizeof(ds));
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int pub = pub_get_locked(ino, 1, 0);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    report_snapshot_lock(ino);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    dirty_snap_save_locked(&ds, ino);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    report_snapshot_unlock(ino);
+    for (uint32_t ci = first; ci < end; ci++)
+        left += !shared_take_back_chunk(ino, ci);
+    fprintf(stderr, "shared-take-back ino=%llu chunks=[%u,%u) marked=%llu in_upload=%u slot=%d: of a failed write(), "
+            "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)ds.chunk_count, left, pub);
+    if (pub >= 0)
+        pub_release(pub);
+    dirty_snap_free(&ds);
 }
 
 /* The entries past the byte that this REPORT never carried (not put yet): listed by a walk of the cache, then each
@@ -11926,6 +12244,9 @@ static struct {
     uint64_t full_kicks;
     /* Whole chunks claimed and not stored (K171). Under `mu`. */
     uint64_t owed;
+    /* Dirty bytes all sweepers claimed and their batches have not finished
+     * (atomic): each sweeper's cap check counts the others' claims too. */
+    uint64_t planned;
     /* Workers inside cond_wait. A kick takes `mu` only when this is
      * non-zero (Oct 1 2026, fstor007 20 GiB dd: `dcache_kick_complete`
      * ran 8× per 1 MiB write and every finished sweep broadcast to the
@@ -12027,34 +12348,34 @@ static void *dcache_reclaim_main(void *arg)
         uint64_t low = g_reclaim.lim - g_reclaim.lim / 8;
         int refused = 0;
         uint32_t claimed = 0, whole = 0, stored = 0;
-        /* Up to one pipeline of PUTs in flight (the close path's
-         * flush_pipe), not one chunk then a wait. Full overwrites are
-         * taken even under the dirty cap; partial have_base chunks only
-         * when over it. Sparse appends stay for close/fsync. */
+        /* Up to one pipeline of chunks claimed here, then each stolen and
+         * PUT in its own pool worker: a steal that waits (a merge-base fetch,
+         * a buffer under pressure, a fault hold) holds up only its own chunk,
+         * never chunks claimed before it (k171_idle_kick: two stolen chunks
+         * sat unsent behind a held third for 8 s). Full overwrites are taken
+         * even under the dirty cap; partial have_base chunks only when over
+         * it. Sparse appends stay for close/fsync. */
         {
-            struct flush_pipe pipe;
-            int i;
+            struct chunk_put_job jobs[EFS_WRITE_PIPELINE];
+            int whole_of[EFS_WRITE_PIPELINE];
+            uint64_t planned = 0; /* this sweep's share of g_reclaim.planned */
+            uint32_t n = 0, i;
+            int rc = EFS_OK, take_rc = EFS_OK;
 
-            flush_pipe_init(&pipe);
-            for (i = 0; i < (int)EFS_WRITE_PIPELINE && pipe.rc == EFS_OK;
-                 i++) {
+            while (n < EFS_WRITE_PIPELINE) {
                 uint64_t dirty = __atomic_load_n(&g_dcache.dirty_bytes,
                                                  __ATOMIC_RELAXED);
                 uint64_t comp = __atomic_load_n(&g_reclaim.complete,
                                                 __ATOMIC_RELAXED);
                 efs_ino_t pino = 0;
-                uint32_t pci = 0;
+                uint32_t pci = 0, plen = 0;
                 int found = 0, pwhole = 0;
                 int sh;
                 uint64_t kicked;
-                uint8_t *copy = NULL;
-                uint32_t len = 0;
-                uint64_t bg = 0, seq = 0;
-                uint32_t end = 0, doff = 0, dlen = 0;
-                struct efs_chunk_entry obs;
-                int have_obs = 0;
-                int st;
 
+                uint64_t others = __atomic_load_n(&g_reclaim.planned,
+                                                  __ATOMIC_RELAXED);
+                dirty = dirty > others ? dirty - others : 0;
                 if (comp == 0 && dirty <= low)
                     break;
                 kicked = __atomic_load_n(&g_reclaim.full_kicks,
@@ -12078,6 +12399,7 @@ static void *dcache_reclaim_main(void *arg)
                         pwhole = is_full;
                         pino = e->ino;
                         pci = e->ci;
+                        plen = e->len;
                         found = 1;
                         if (is_full) {
                             /* Spent under the shard lock, so a walk that
@@ -12106,39 +12428,55 @@ static void *dcache_reclaim_main(void *arg)
                                            __ATOMIC_SEQ_CST);
                     break;
                 }
-                st = dcache_steal_dirty(pino, pci, &copy, &len, &bg, &seq,
-                                        &end, &doff, &dlen, &obs,
-                                        &have_obs);
+                planned += plen;
+                __atomic_add_fetch(&g_reclaim.planned, plen, __ATOMIC_RELAXED);
+                memset(&jobs[n], 0, sizeof(jobs[n]));
+                jobs[n].ino = pino;
+                jobs[n].ci = pci;
+                jobs[n].reclaim_take = 1;
+                jobs[n].take_rc = EFS_ERR_BUSY; /* stays so if never run */
+                jobs[n].rc = EFS_ERR_IO;
+                whole_of[n] = pwhole;
+                n++;
+            }
+            put_pool_run(jobs, n);
+            __atomic_sub_fetch(&g_reclaim.planned, planned, __ATOMIC_RELAXED);
+            for (i = 0; i < n; i++) {
+                int st = jobs[i].take_rc, jrc;
+
                 if (st <= 0) {
-                    uint32_t s = dcache_slot(pino, pci);
+                    uint32_t s = dcache_slot(jobs[i].ino, jobs[i].ci);
                     pthread_mutex_t *mu = dcache_mu(s);
                     struct dcache_ent *e;
 
                     pthread_mutex_lock(mu);
                     for (e = &g_dcache.e[s]; e; e = e->next)
-                        if (e->ino == pino && e->ci == pci &&
+                        if (e->ino == jobs[i].ino && e->ci == jobs[i].ci &&
                             e->reclaim_claimed)
                             e->reclaim_claimed = 0;
                     pthread_mutex_unlock(mu);
-                    if (st < 0 && dcache_retire_gone(pino, pci, st))
+                    if (st < 0 && dcache_retire_gone(jobs[i].ino, jobs[i].ci, st))
                         continue;
                     /* st 0: another thread took it, nothing is lost. */
-                    if (st < 0) {
-                        claimed++;
-                        whole += (uint32_t)pwhole;
-                        pipe.rc = st;
-                    }
+                    if (st == 0)
+                        continue;
+                    claimed++;
+                    whole += (uint32_t)whole_of[i];
+                    if (take_rc == EFS_OK)
+                        take_rc = st; /* as before: a failed take decides the sweep */
                     continue;
                 }
-                claimed++;
-                whole += (uint32_t)pwhole;
                 npopped++;
-                if (flush_pipe_add(&pipe, pino, pci, copy, len, bg, seq, end, doff,
-                                   dlen, have_obs ? &obs : NULL) != EFS_OK)
-                    break;
+                jrc = jobs[i].rc;
+                stored += jrc == EFS_OK;
+                claimed++;
+                whole += (uint32_t)whole_of[i];
+                /* A real error from another job must not be hidden by a budget cut. */
+                if (rc == EFS_OK || (rc == EFS_ERR_DRAIN_BUDGET &&
+                                     jrc != EFS_OK && jrc != EFS_ERR_DRAIN_BUDGET))
+                    rc = jrc;
             }
-            refused = flush_pipe_drain(&pipe) == EFS_ERR_QUOTA;
-            stored = pipe.ok;
+            refused = (take_rc != EFS_OK ? take_rc : rc) == EFS_ERR_QUOTA;
         }
         pthread_mutex_lock(&g_reclaim.mu);
         g_reclaim.active--;
@@ -12277,6 +12615,7 @@ static struct {
     struct efs_watch busy; /* of the record of the worker's job */
     struct chunk_put_job *q[PUT_POOL_QDEPTH];
     int head, tail, count;
+    int idle; /* no job running and none queued; written under mu, read without */
 } g_put_sh[EFS_WRITE_PIPELINE];
 static struct {
     pthread_t tids[EFS_WRITE_PIPELINE];
@@ -12302,6 +12641,7 @@ static void *put_pool_thread(void *arg)
         job = g_put_sh[si].q[g_put_sh[si].head];
         g_put_sh[si].head = (g_put_sh[si].head + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count--;
+        __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
         efs_line_busy(&g_put_sh[si].room, 0, job->rec);
         efs_line_wake(&g_put_sh[si].room);
         pthread_mutex_unlock(&g_put_sh[si].mu);
@@ -12326,6 +12666,7 @@ static void *put_pool_thread(void *arg)
         efs_wait_scope_leave(&joined);
         pthread_mutex_lock(&g_put_sh[si].mu);
         efs_line_idle(&g_put_sh[si].room, 0);
+        __atomic_store_n(&g_put_sh[si].idle, g_put_sh[si].count == 0, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&g_put_sh[si].mu);
 
         struct put_batch *bp = job->bp;
@@ -12352,6 +12693,7 @@ static int put_pool_ensure(void)
             pthread_cond_init(&g_put_sh[i].cv, NULL);
             g_put_sh[i].room =
                 (struct efs_line)EFS_LINE_INIT(&g_put_sh[i].busy, 1);
+            g_put_sh[i].idle = 1;
         }
         for (i = 0; i < n; i++) {
             if (pthread_create(&g_put_pool.tids[i], NULL, put_pool_thread,
@@ -12389,6 +12731,30 @@ static int put_shard_has_room(const void *shard)
            __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
 }
 
+/* An idle worker first, from the round-robin start: a job queued behind a
+ * worker whose job waits (a slow PUT, a steal fetching its base, a fault
+ * hold) waited with it while other workers sat idle (k171_idle_kick: one
+ * chunk sat 8 s behind a held one). The flag is a hint; a race only
+ * queues as before. */
+static int put_pool_pick(int start, int *claimed)
+{
+    int n = g_put_pool.nworkers;
+    for (int k = 0; k < n; k++) {
+        int si = (int)(((unsigned)start + (unsigned)k) % (unsigned)n);
+        int idle = 1;
+        /* Claimed, not just read: two batches submitted at once otherwise
+         * both pick one idle worker and one chunk waits behind the other's
+         * (k171_idle_kick: chunk 2 behind held chunk 0 for 8 s). */
+        if (__atomic_compare_exchange_n(&g_put_sh[si].idle, &idle, 0, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            *claimed = 1;
+            return si;
+        }
+    }
+    *claimed = 0;
+    return (int)((unsigned)start % (unsigned)n);
+}
+
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 {
     struct put_batch bp;
@@ -12416,7 +12782,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     memset(&bp.cohort, 0, sizeof(bp.cohort));
     int base = (int)__sync_fetch_and_add(&g_put_pool.rr, 1);
     for (i = 0; i < batch; i++) {
-        int si = (int)(((unsigned)base + i) % (unsigned)g_put_pool.nworkers);
+        int claimed;
+        int si = put_pool_pick(base + (int)i, &claimed);
         jobs[i].bp = &bp;
         jobs[i].deadline = deadline;
         jobs[i].rec = efs_wait_record();
@@ -12431,6 +12798,10 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
         if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
             efs_wait_cancelled()) {
+            /* Not queued: give the claim back. shortcut: a fallback job
+             * already running there is not seen; costs only a wait in line. */
+            if (claimed && g_put_sh[si].count == 0)
+                __atomic_store_n(&g_put_sh[si].idle, 1, __ATOMIC_RELAXED);
             pthread_mutex_unlock(&g_put_sh[si].mu);
             jobs[i].rc = shutdown ? EFS_ERR_IO :
                          room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;
@@ -12443,6 +12814,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
         g_put_sh[si].q[g_put_sh[si].tail] = &jobs[i];
         g_put_sh[si].tail = (g_put_sh[si].tail + 1) % PUT_POOL_QDEPTH;
         g_put_sh[si].count++;
+        __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
         efs_line_served(&g_put_sh[si].room);
         /* Wake immediately: waiting for all dispatches can deadlock when
          * concurrent producers fill shards before any batch signals them. */
@@ -12460,6 +12832,34 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     return 0;
 }
 
+/* Steal ino/ci from the cache and PUT the copy, in the calling worker: a steal
+ * that waits (a merge-base fetch, a buffer under pressure) holds up only its own
+ * chunk. Returns the steal's result; job->rc is the flush's when it is 1. */
+static int steal_and_put(struct chunk_put_job *job)
+{
+    struct chunk_put_job snapshot = {0};
+    uint8_t *copy = NULL;
+    int have_obs = 0;
+    snapshot.ino = job->ino;
+    snapshot.ci = job->ci;
+    int st = dcache_steal_dirty(job->ino, job->ci, &copy,
+                               &snapshot.flush_len, &snapshot.flush_base_gen,
+                               &snapshot.flush_seq, &snapshot.flush_end,
+                               &snapshot.flush_delta_off,
+                               &snapshot.flush_delta_len, &snapshot.flush_obs,
+                               &have_obs);
+    if (st <= 0)
+        return st;
+    snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
+                                  snapshot.flush_len, snapshot.flush_base_gen,
+                                  snapshot.flush_seq, snapshot.flush_end,
+                                  snapshot.flush_delta_off,
+                                  snapshot.flush_delta_len,
+                                  have_obs ? &snapshot.flush_obs : NULL);
+    job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
+    return st;
+}
+
 /* Every writeback job enters the same retained-body ownership path as a
  * cache flush. The former direct bypass carried order zero, dropped its body
  * after PUT, and could be overtaken by an older detached flush admitted later.
@@ -12474,6 +12874,10 @@ static void *chunk_put_worker(void *arg)
                                  job->flush_seq, job->flush_end, job->flush_delta_off,
                                  job->flush_delta_len,
                                  job->flush_have_obs ? &job->flush_obs : NULL);
+        return NULL;
+    }
+    if (job->reclaim_take) {
+        job->take_rc = steal_and_put(job);
         return NULL;
     }
     uint32_t cs = data_chunk_size();
@@ -12493,33 +12897,13 @@ static void *chunk_put_worker(void *arg)
         job->rc = EFS_ERR_IO;
         return NULL;
     }
-    struct chunk_put_job snapshot = {0};
-    uint8_t *copy = NULL;
-    int have_obs = 0;
-    snapshot.ino = job->ino;
-    snapshot.ci = job->ci;
-    int st = dcache_steal_dirty(job->ino, job->ci, &copy,
-                               &snapshot.flush_len, &snapshot.flush_base_gen,
-                               &snapshot.flush_seq, &snapshot.flush_end,
-                               &snapshot.flush_delta_off,
-                               &snapshot.flush_delta_len, &snapshot.flush_obs,
-                               &have_obs);
-    if (st <= 0) {
+    if (steal_and_put(job) <= 0)
         /* Another flusher can already own the accepted bytes (st == 0), or
          * the steal was refused (BUSY writer-owned, NOMEM copy, merge-base
          * fetch) with the entry left or put back dirty: either way the bytes
          * are owned, publish through the normal flush and report their own
          * failure there. No sticky error for bytes that are not lost. */
         job->rc = EFS_OK;
-        return NULL;
-    }
-    snapshot.rc = dcache_put_now(job->ino, job->ci, copy,
-                                  snapshot.flush_len, snapshot.flush_base_gen,
-                                  snapshot.flush_seq, snapshot.flush_end,
-                                  snapshot.flush_delta_off,
-                                  snapshot.flush_delta_len,
-                                  have_obs ? &snapshot.flush_obs : NULL);
-    job->rc = dcache_flush_complete(&snapshot, &copy, snapshot.flush_len);
     return NULL;
 }
 

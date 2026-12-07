@@ -1675,11 +1675,11 @@ K register, catalog and ledgers above retain the other efforts.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
-| AMD mtime / durable close | Integrated as-is at user request; timeout remains OPEN, latest unprofiled 3/3 timeout at original 15s. Investigation paused; durability checks and 10 metadata cases passed. Failure evidence retained. Recipe: `scripts/evidence/amd-mtime-close-20261203/run.py`, `scripts/evidence/amd-mtime-close-20261203/close.bt`. | [Source-bound results and reproduction](../../results/amd-mtime-close-20261203.txt) |
+| AMD mtime / durable close | Not currently reproducible; investigation parked at user request. Latest control and traced WSL2 cycles passed both lanes with libfuse 3.18.3 and the original 15s limit. Reopen on recurrence; historical failures retained. Earlier AMD reproduction: `scripts/evidence/amd-mtime-close-20261203/run.py` and `scripts/evidence/amd-mtime-close-20261203/close.bt`. C7 remains FAIL independently for strict pwrite. | [Latest trace and disposition](../status/mtime-raft-durability-wsl2-20261206.md), [earlier AMD evidence](../../results/amd-mtime-close-20261203.txt) |
 | Test efficiency round 2 | Scoped qualification PASS on combined wave 190; task scratch pruned: 990 native commands, 113 ASan/UBSan/LSan, 100 TSan, 8 live modes and 4 hardware RDMA cases plus identity. Coverage and limits preserved; timings, original failures and release-wide open gates remain source-bound. | [Current qualification](../testing/test-efficiency-round2-20261130.md), [previous qualification](../testing/test-gates-20261130.md) |
 | Status structure W171 | N1 restores phase 1a bounds; other phases and mixed reader trials remain in progress. | [Structure plan](../status/2026-11/structure-plan-20261102.md) |
 | K174 renamed-file attributes | VERIFY, blocks alpha yes; wave 130 gate `31cc06b36`; candidate run still owed. Original `acc5047f0` unmerged report is historical. | [K174 disposition](../status/k/K174.md) |
-| Alpha Stage 1 acceptance | OPEN; K12 injected lost-reply replay passes across leader transfer; historical cause and broader scenarios remain open. No whole candidate qualification inferred. | [Alpha checklist and K register](../status/alpha-1.0-2plus1-checklist.md), [K12 integration gates](../testing/k12-merge-20261202.md) |
+| Alpha Stage 1 acceptance | OPEN; K12 injected lost-reply replay passes across leader transfer; historical cause and broader scenarios remain open. Required C7 low-cache POSIX remains open after all four private WSL2 profiles failed. See [candidate evidence](../../results/held-descriptor-wsl2-20261205.md). The [bounded mtime comparison](../../results/mtime-comparison-wsl2-20261205.md) reproduced a 15-second control timeout. The [integrated libfuse 3.18.3 comparison](../../results/mtime-integrated-libfuse318-wsl2-20261206.md) captured a traced timeout. | [Alpha checklist and K register](../status/alpha-1.0-2plus1-checklist.md), [K12 integration gates](../testing/k12-merge-20261202.md), [C7 reproduction](testing.md#alpha-10-low-cache-posix-gate) |
 | Windows and Mac VM 24-hour issue collection | User-directed append integration; timeout and directory/persistence FAILs remain OPEN. Fresh normal runs preparing; collect issues only. Earlier launcher scoped PASS remains source-bound. | [Integration and retained evidence](../status/2026-12/windows-mtime-integration-20261202.md), [launcher qualification](../../results/soak/launcher-root-followup-20261127.md) |
 | Stage 3 G/H | Scoped integration/capture PASS on recorded source; P1, A/B and affected acceptance gates remain open. | [Integration qualification](../status/2026-11/stage3-gh-devel-integration-20261127.md) |
 | Prepared append admission | Scoped qualification PASS on `65615f71e`; retained failures and host limits qualify the result. Broader acceptance not implied. | [Append qualification](../status/2026-11/append-linux-qualification-20261127.md) |
@@ -10273,17 +10273,29 @@ re-striped and the degraded mark cleared (rebuild scheduling in
 [performance.md](#appendix-13--performance--multi-raft-runtime--hot-path-contract)). Degraded publication is never used
 just because a target is slow — only because it is unavailable.
 
-A returned ordinary buffered `write()` is **not** durable or cross-client visible. Bytes
-land in the client dcache; same-client read-your-writes hold. Publication
-(the machine above) runs at `fsync`, each `flush`, or an `O_SYNC`/`O_DSYNC`
-write callback. Mount `-o sync` remains specified with acceptance owed under W73. The stronger
-"`write()` publishes" alternative was measured ([project-history.md](../archive/project-history.md) "START-HERE closed items", W2) and
-rejected: a peer sees none of an un-`fsync`ed 4 KiB write, and `kill -9`
-of `efs-fuse` loses a 64 MiB acknowledged `write()`. `O_SYNC` is the
-explicit write-through path, along with O_DSYNC; both callbacks publish before
-replying. `fsync()` covers the client-side dirty set plus the publication quorum.
-AMD direct/TCP callback, peer-before-close and process-crash gates pass; final
-mode acceptance and hardware power-loss proof remain W73/W71 obligations.
+#### Cross-mount visibility and durability (D74)
+
+A sole mount with an acknowledged per-file write delegation can buffer partial
+and whole chunks. If A's ordinary write returns and B subsequently opens the
+file, B's read must see those bytes even if A has kept its descriptor open.
+Before granting conflicting access, the inode authority recalls A's grant. A
+closes local admission, drains its admitted operations and publishes its dirty
+data. Once mounts share the file, each write publishes before returning and
+reads fetch the current mappings and EOF. A later flush by A cannot overwrite
+a completed write by B or restore bytes cut by B's truncate.
+
+Remote metadata observations also cover acknowledged writes. A path truncate
+holds its barrier through commit. A successful remote stat permits an
+otherwise sole writer to resume caching. When sharing ends, the receiver
+drains outstanding shared publications before acknowledging a fresh grant.
+
+Visibility and crash durability have different boundaries. A sole writer can
+lose buffered bytes if its mount process dies before publication. `O_SYNC` and
+`O_DSYNC` publish before the write callback replies. Successful `fsync()`
+requires visibility of all applicable publication records (D73). Mount
+`-o sync` acceptance and hardware power-loss qualification remain W73/W71
+obligations. Recovery of a silent owner requires operator confirmation.
+[Session fencing and file delegation recovery](#recovering-a-silent-file-delegation-owner)
 
 ### Partial-chunk and concurrent writers (same file)
 
@@ -11974,11 +11986,28 @@ session authority for a client = shard hash(client_uuid) & 0xFFF
   re-establish a session (new epoch, re-open state) before doing further
   work.
 
-**The honest trade-off:** a partitioned-but-alive client can be fenced —
-that is an availability sacrifice, never a safety violation, and it is the
-standard fencing-token pattern (the session epoch *is* the fencing token,
-checked at every authority). The alternative — never fencing on suspicion —
-leaves dead clients' locks and reservations held forever.
+#### Recovering a silent file delegation owner
+
+The server can reject publication from a fenced epoch. A paused mount can
+still serve its private cache after resuming, without sending the server a
+request. A conflicting caller can therefore exhaust its 30-second
+no-progress budget while the old delegation remains outstanding. A failed
+flush also leaves the owner's dirty bytes and grant intact.
+
+For a dead mount, verify that the process for the specific mount UUID and
+old epoch has terminated. Complete the session fence, then record the
+operator's attestation for that incarnation:
+
+```sh
+efs-mgmt raft-session NODE:PORT fence UUID
+efs-mgmt raft-session NODE:PORT attest-terminated UUID OLD_EPOCH
+efs-mgmt raft-session NODE:PORT termination-status UUID OLD_EPOCH
+```
+
+The last command queries the recorded attestation. Delegation recovery
+requires the completed fencing barrier and that attestation. If termination
+cannot be verified, conflicting access can continue to fail. A disconnected
+callback, a leader election and elapsed time provide no proof of termination.
 
 #### Revocation is a barrier, not an announcement
 

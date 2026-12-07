@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K137 round 2: an append that waits behind another mount's OPEN reservation writes nothing to the Raft log.
 
-Mount A appends one record and is stopped (SIGSTOP), so its reservation stays OPEN. One thread on each of
+Mount A stops (SIGSTOP) after reserving one record, before shared publication. One thread on each of
 WAITERS mounts (spread over the members) then appends to the same file and waits. Round 2 passed this gate
 with one waiter mount and still wrote a durable abandon per poll with two or more (the probes met BUSY behind
 the other waiters' abandons, review B1), so the shape has several waiter mounts. Round 1 of the fix fenced and polled with durable abandons (about
@@ -16,6 +16,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tests'))
 from k33_daemons import Cluster, Mount, MGMT, fuse_ok  # noqa: E402
+import k33_daemons
 
 REC = 4096
 WAITERS = 8
@@ -59,26 +60,37 @@ def main():
     menv = dict(env); menv['EFS_OPID_TRACE_VERBOSE'] = '1'   # one log line per abandon and probe
     c = Cluster(work, 'c', [1, 2, 3], env)
     A = helper = None; Bs = []
+    peer_fds = []
+    fa = None
     try:
         helper = subprocess.Popen(['bash'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         c.start(1); c.start(2, join=1); c.start(3, join=1)
         for i in (1, 2, 3): c.wait_log(i, r'raft-host: formed: 3 members')
         c.wait_members([1, 2, 3], 3)
-        A = Mount(c, 2, 'M0')
+        marker = work / 'stop-after-reserve'
+        plain = k33_daemons.FUSE
+        try:
+            k33_daemons.FUSE = root / 'tests/faults/fullwait-client'
+            A = Mount(c, 2, 'M0', env=dict(env, EFS_FAULT_APPEND_RESERVED_STOP=str(marker)))
+        finally:
+            k33_daemons.FUSE = plain
         Bs = [Mount(c, (3, 1, 2)[k % 3], f'N{k + 1}', env=menv) for k in range(WAITERS)]
         fa = os.open(A.path / 'C0', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        os.write(fa, b'a' * REC)
-        os.kill(A.p.pid, signal.SIGSTOP)
+        for m in Bs:
+            peer_fds.append(os.open(m.path / 'C0', os.O_WRONLY | os.O_APPEND))
+        marker.touch()
+        owner_result = []
+        owner = threading.Thread(target=lambda: owner_result.append(os.write(fa, b'a' * REC)))
+        owner.start()
+        A.wait_log(r'append-reserved-stop ino=')
         time.sleep(1)
         i0 = commit(helper, c); time.sleep(6); i1 = commit(helper, c)
         idle = i1 - i0
         res = []
 
         def run(k, m):
-            f = os.open(m.path / 'C0', os.O_WRONLY | os.O_APPEND)
-            try: os.write(f, bytes([98 + k]) * REC); res.append(0)
+            try: os.write(peer_fds[k], bytes([98 + k]) * REC); res.append(0)
             except OSError as x: res.append(x.errno)
-            os.close(f)
         ts = [threading.Thread(target=run, args=(k, m)) for k, m in enumerate(Bs)]
         for t in ts: t.start()
         settle(helper, c, idle / 6)          # every waiter's first refusal and its fence are done
@@ -99,7 +111,8 @@ def main():
         assert sent == sent_settled, f'abandons were sent while the waiters polled: {sent_settled} -> {sent}'
         assert all(n >= 20 for n in pr), f'the waiters did not poll with probes: {pr}'
         os.kill(A.p.pid, signal.SIGCONT)
-        os.close(fa)
+        owner.join(60)
+        assert not owner.is_alive() and owner_result == [REC], owner_result
         for t in ts: t.join(60)
         assert not any(t.is_alive() for t in ts) and res == [0] * WAITERS, f'waiter appends after the hold: {res}'
         want = sorted([b'a' * REC] + [bytes([98 + k]) * REC for k in range(WAITERS)])
@@ -114,6 +127,10 @@ def main():
         if A:
             try: os.kill(A.p.pid, signal.SIGCONT)
             except OSError: pass
+        for fd in peer_fds:
+            os.close(fd)
+        if fa is not None:
+            os.close(fa)
         for m in [A] + Bs:
             if m: m.close()
         if helper: helper.stdin.close()

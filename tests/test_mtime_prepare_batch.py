@@ -64,9 +64,14 @@ if os.environ.get('EFS_MTIME_OWNER_SKIP')=='1':
  assert KIND in mtime
  mtime=mtime.replace(KIND,KIND+'\n    if (host_owner_row_unchanged(image->key, image->klen, EFS_TXN_PUT, image->expected, image->expected_len, image->value, image->new_len)) return EFS_OK;',1)
 rstubs=r'''typedef uint64_t efs_ino_t;
-struct efs_opid_req {int x;};
+struct efs_opid_req {int id;};
 struct efs_kv {int x;};
-struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime;};
+struct efs_meta_utimens {uint32_t mask;uint64_t mtime,atime,expect_gen,barrier_seq;};
+/* These batch/STALE cases have no enclosing mounted metadata operation. */
+static int efs_delegation_unbarred(struct efs_kv *kv,efs_ino_t ino,uint64_t gen){(void)kv;(void)ino;(void)gen;return EFS_OK;}
+static int efs_delegation_metadata(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,
+                                   const int *id,uint64_t seq,struct efs_meta_mtime_image *image)
+{ (void)kv;(void)ino;(void)gen;(void)id;(void)seq;(void)image;assert(0);return EFS_ERR_INVAL; }
 struct efs_meta_mtime_plan {struct efs_txn_parts parts;uint64_t mtime,saw;};
 /* K189 model of one file for the rerun case: the time on it and what each attempt's capture saw. */
 static int model;static uint64_t file_mtime,saw_mtime[2];
@@ -209,7 +214,7 @@ static unsigned efs_raft_voters(const struct efs_raft *r){return r->voters;}
 static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 static int host_report_release(struct efs_raft_host *h,int held){assert(held&&h->disk->depth==1);h->disk->depth--;return 0;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint,int local){assert(local);return host_propose(h,group,cmd,n,idx,term,hint);}
-'''+cohort+'\n'+builder+'\n'+staged+'static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint);\n'+function('host_commit_aborted')+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
+'''+cohort+'\n'+builder+'\n'+staged+'static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint);\n'+function('host_commit_aborted')+'\n'+function('host_prep_raw_pack')+'\n'+function('host_prep_raw')+'\n'+function('host_wait_ref_groups')+'\n'+function('host_wait_refs')+'\n'+rstubs+'\n'+mtime+r'''
 static void note_once(void *ctx){once_seen=((struct host_mtime_ctx *)ctx)->once;}
 
 static struct efs_raft_disk disk;
@@ -342,7 +347,7 @@ int main(void) {
  prepare_n(&c,2,0);c.once=1;decide_error=EFS_ERR_PROTO;resolve_error=EFS_ERR_IO;
  assert(ops.decide(&c,&tx,&parts,EFS_TXN_COMMIT)==EFS_ERR_IO&&resolutions==1);
  /* host_regular_mtime itself: a refused member (the executor returns STALE) is run again once (K134), then BUSY to the caller, never EIO */
- {struct efs_meta_utimens u={0,0,0};struct efs_opid_req id={0};int h2=-1;
+ {struct efs_meta_utimens u={0};struct efs_opid_req id={0};int h2=-1;
   exec_rc=EFS_ERR_STALE;exec_calls=0;capture_rc=read_rc=0;
   assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_ERR_BUSY&&exec_calls==2);
   exec_rc=EFS_OK;assert(host_regular_mtime(&host,7,&u,&id,&h2)==EFS_OK);

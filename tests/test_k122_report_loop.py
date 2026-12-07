@@ -19,6 +19,9 @@ from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
 src = Path(os.environ.get('K122_WRITE_SOURCE', root/'src/client/write.c')).read_text()
+header = (root/'src/client/client_internal.h').read_text()
+start = header.index('struct efs_unknown_report {')
+unknown_report = header[start:header.index('\n};', start)+3]
 def fn(name):
     m = re.search(r'^static [^\n;]*\b'+name+r'\([^;]+?\)\n\{', src, re.M)
     assert m, name
@@ -61,6 +64,7 @@ loop = src[a:b]
 code = r'''
 #include "efs/busy_pace.h"
 #include "efs/protocol.h"
+static __thread void (*efs_client_recall_progress)(efs_ino_t);
 #include "efs/metadata.h"
 #include "progress.h"
 #include <assert.h>
@@ -68,8 +72,14 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-''' + helpers + r'''
-struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
+''' + helpers + unknown_report + r'''
+static __thread __attribute__((unused)) struct efs_unknown_report efs_last_unknown_report;
+static __thread __attribute__((unused)) const struct efs_unknown_report *efs_reclaimed_report;
+static __attribute__((unused)) int efs_client_put_rejected(const struct efs_unknown_report *r)
+{(void)r;assert(0 && "no reclaimed callback in this REPORT loop fixture");return 0;}
+static __attribute__((unused)) int dcache_retire_rejected(efs_ino_t i,uint32_t c,uint64_t o,uint64_t s)
+{(void)i;(void)c;(void)o;(void)s;assert(0 && "no reclaimed callback in this REPORT loop fixture");return 0;}
+struct dirty_snap {uint64_t ino_count,chunk_count; efs_ino_t *chunk_inos; uint32_t *chunk_idxs;};
 static __thread __attribute__((unused)) uint32_t t_run_progress;
 static __thread __attribute__((unused)) int t_shape_capped;
 static __attribute__((unused)) void meta_flush_enqueue_in(efs_ino_t i, unsigned d){(void)i;(void)d;}
@@ -215,7 +225,7 @@ static int run_loop(void){
  uint64_t completion_deadline=scoped?deadline:17000; /* as report_dirty_ino_complete passes it */
  struct efs_wait *applied=scoped?&own_wait:NULL;
  assert(expected_cn<=8);
- struct dirty_snap ds={.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
+ struct dirty_snap ds={.ino_count=two?2:1,.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
  struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq));
  struct efs_ino_size_rec *irecs=calloc(2,sizeof(*irecs));uint32_t cn=expected_cn,in=two?2:1;
  uint64_t cap[2]={UINT64_MAX,UINT64_MAX},*icap=cap;(void)icap;irecs[1].ino=9;

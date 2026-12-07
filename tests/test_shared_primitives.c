@@ -12,7 +12,7 @@
 struct efs_client g_client;
 int main(void)
 {
-    uint8_t b[80];
+    uint8_t b[EFS_META_SETATTR_COMMAND_LEN + 2];
     const uint64_t values[]={0,1,UINT32_MAX,UINT64_C(0x0102030405060708),UINT64_MAX};
     for(unsigned off=0;off<8;off++) for(unsigned i=0;i<sizeof(values)/sizeof(values[0]);i++) {
         memset(b,0xa5,sizeof(b));
@@ -31,6 +31,7 @@ int main(void)
     struct efs_meta_setattr_command q;
     assert(!efs_meta_setattr_command_decode(golden,sizeof(golden),&q));
     assert(q.ino==UINT64_C(0x0102030405060708) && q.now==UINT64_C(0x090a0b0c0d0e0f10));
+    assert(q.attrs.barrier_seq==UINT64_C(0x4d4e4f5051525354));
     assert(q.attrs.expect_gen==UINT64_C(0x1112131415161718) && q.attrs.mask==UINT32_C(0x191a1b1c));
     assert(q.attrs.mode==UINT32_C(0x1d1e1f20) && q.attrs.uid==UINT32_C(0x21222324) && q.attrs.gid==UINT32_C(0x25262728));
     assert(q.uuid[0]==41 && q.uuid[15]==56 && q.epoch==UINT32_C(0x393a3b3c));

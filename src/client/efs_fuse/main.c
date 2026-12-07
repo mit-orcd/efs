@@ -1,3 +1,5 @@
+#include "delegation.h"
+#include "attr_wait.h"
 #include "efs/metrics.h"
 /* efs-fuse: mutation-gated operation wrappers, the operation table, destroy, startup and main. */
 #include "fuse_internal.h"
@@ -47,11 +49,13 @@ static void unmount_unclean(const char *reason)
 static void efs_fuse_destroy(void *userdata)
 {
     (void)userdata;
+    efs_delegation_stop_callbacks();
     efs_stop_detach();
     lookup_pin_drop_all();
     efs_client_set_stop_observer(efs_stop_phase);
     efs_stop_phase("flushing", 0, 0);
     fuse_pressure_stop();
+    int discarded_on_unmount = 0;
     int wrc = efs_wb_sync();
     if (wrc != EFS_OK) {
         char why[96];
@@ -131,6 +135,7 @@ static void efs_fuse_destroy(void *userdata)
         }
         if (drc == EFS_ERR_QUOTA) {
             efs_dcache_discard_dirty("unmount-enospc");
+            discarded_on_unmount = 1;
             (void)efs_client_note_meta_change(1);
             (void)efs_dcache_pending_records("unmount-enospc");
             fprintf(stderr, "efs-fuse: unmount: ENOSPC: a member is out of space; "
@@ -147,6 +152,13 @@ static void efs_fuse_destroy(void *userdata)
                      (unsigned long long)dw.files);
         }
     }
+    /* K90 explicitly gave up the named chunks during FUSE destruction.
+     * The mount still exits unclean. Surrender each retained FileID only
+     * after its ordinary quiesce, remaining publication and pin checks. */
+    if ((!g_unmount_unclean || discarded_on_unmount) &&
+        !g_drain_gave_up[0] && !efs_client_session_fenced() &&
+        efs_delegation_surrender_all() != EFS_OK)
+        unmount_unclean("file delegation surrender incomplete");
     find_res_clear();
     efs_open_retry_stop();
     /* Diagnostic only, not unclean: efs_wb_stop finished those jobs (their
@@ -268,6 +280,11 @@ static void ll_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
     }
     ll_link_run(req, ino, newparent, newname);
     efs_stop_mutation_leave();
+}
+
+void efs_stop_open_pending(int holding)
+{
+    efs_stop_pending_open(holding);
 }
 
 static void ll_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
@@ -1188,6 +1205,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     (void)ll_inval_start();
     ret = fuse_session_loop_mt(g_fuse_se, config);
+    efs_delegation_stop_callbacks();
     fuse_loop_cfg_destroy(config);
     efs_stop_detach();
     ll_inval_stop();

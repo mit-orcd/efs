@@ -62,6 +62,10 @@ static int efs_open_acquire_fileid(uint64_t ino,uint64_t generation){
  assert(!stat_rc && !permission_rc && access_stat==stat_calls && access_mask==W_OK);
  fileid_opens++;return efs_open_acquire(ino);
 }
+static int efs_open_attach_delegation(uint64_t ino,struct fuse_file_info *fi)
+{ assert(ino==42 && fi && open_refs); return EFS_OK; }
+static int efs_fuse_release_ino(uint64_t ino,struct fuse_file_info *fi)
+{ (void)ino; (void)fi; assert(0); return -EIO; }
 static void efs_file_close(struct fuse_file_info *fi){fi->fh=0;file_closes++;}
 '''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('fuse_open_access_mask') if 'int fuse_open_access_mask(' in s else '')+(function('open_gone_errno')+function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
 int main(void){

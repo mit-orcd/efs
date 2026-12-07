@@ -943,6 +943,42 @@ static int append_abandon_identity(efs_ino_t ino, uint64_t len,
  * stripe.
  * shortcut: the stripe retake and the queue for the publication slot still
  * hold it; a fence there would cost a Raft entry on every BUSY replay. */
+/* K236 (D53): a shared-mode O_APPEND write() commits inside the call. Its reservation's hold and identity are kept
+ * from the grant to the call's end, so that a call that returns -1 can give the reservation back: the member takes
+ * back an applied tail reservation (the size does not grow, K191) and nothing of the call is stored later. Until
+ * then the file is this writer's, as during the reserve. */
+static __thread int t_shared_keep;
+static __thread struct append_owed *t_shared_kept;
+static __thread uint64_t t_shared_off;
+
+void append_shared_begin(void)
+{
+    t_shared_keep = 1;
+    t_shared_kept = NULL;
+}
+
+/* stored: the call's bytes were committed. Returns 1 when a granted reservation was given up instead: the caller
+ * discards the bytes it staged at [*off, *off + *len). An abandon that is not answered here is the worker's. */
+int append_shared_end(int stored, uint64_t *off, uint64_t *len)
+{
+    struct append_owed *o = t_shared_kept;
+    t_shared_keep = 0;
+    t_shared_kept = NULL;
+    if (!o)
+        return 0;
+    if (stored) {
+        append_owed_settle(o, 1);
+        return 0;
+    }
+    efs_ino_t ino = o->ino;
+    struct efs_opid_req q = o->q;
+    *off = t_shared_off;
+    *len = o->len;
+    append_owe(o);
+    append_owed_settle(o, append_abandon_identity(ino, *len, &q, 0));
+    return 1;
+}
+
 static void append_release_sent(efs_ino_t ino, const struct append_sent *id)
 {
     if (*id->slot < 0 || append_abandon_identity(ino, id->len, id->q, 1) != 1)
@@ -1145,6 +1181,11 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
         int answered = append_abandon_identity(ino, len, &q, 0);
         efs_wait_scope_leave(&cut);
         append_owed_settle(o, answered);
+    }
+    if (file && t_shared_keep && rc == EFS_OK && ns >= len && !too_big) { /* K236: the shared write ends the hold */
+        t_shared_kept = file;
+        t_shared_off = off;
+        file = NULL; slot = -1;
     }
     /* K171: before the holder query. Granted, or a fenced session: nothing to abandon. */
     if (file) { append_owed_settle(file, 1); file = NULL; slot = -1; }

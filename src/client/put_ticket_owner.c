@@ -236,6 +236,9 @@ static int ledger_make_slot(void)
  * Set by the caller that holds the dcache snapshot, consumed (and cleared) on entry of efs_client_put_admit,
  * so an admission that returns before a ticket exists leaves nothing for the next job on the thread. */
 __thread uint64_t efs_put_snap_order;
+/* Valid until the replay worker finishes the synchronous replacement PUT.
+ * Every new placement of that object carries its original delegation. */
+__thread const struct efs_chunk_rec *efs_replay_source;
 
 /* Build the immutable ticket and append it in sequence order. The sequence
  * is allocated under the ledger lock, so the ledger stays sorted. */
@@ -252,6 +255,13 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     p.ino = ino;
     p.chunk_index = ci;
     p.inode_gen = gen;
+    uint64_t (*grant)(efs_ino_t, uint64_t) =
+        __atomic_load_n(&g_client.delegation_grant, __ATOMIC_ACQUIRE);
+    p.delegation_grant = grant ? grant(ino, gen) : 0;
+    const struct efs_chunk_rec *source = efs_replay_source;
+    if (source && source->ino == ino && source->chunk_index == ci &&
+        (source->file_generation != gen || source->delegation_grant != p.delegation_grant))
+        return EFS_ERR_DELEGATION;
     p.coding_profile_id = EFS_META_PROFILE_K2F1;
     p.fresh_object = 1;
     p.ticketed = 1;
@@ -663,6 +673,26 @@ static int own_ticket_state(efs_ino_t ino,uint32_t ci,uint64_t object,uint64_t s
     int rc=efs_client_rpc_put_ticket(&ticket,1,state);
     if (rc!=EFS_OK) return rc==EFS_ERR_NOT_FOUND?0:rc;
     return 1;
+}
+
+/* Only an exact, durable rejection authorizes cleanup of the removed
+ * file's retained object. The retirement floor cannot identify its verdict. */
+int efs_client_put_rejected(const struct efs_unknown_report *r)
+{
+    struct efs_put_ticket ticket;
+    pthread_mutex_lock(&g_ledger.mu);
+    struct ledger_entry *e = ledger_find(r->put_sequence);
+    int exact = e && !e->putting && e->ticket.ino == r->ino &&
+        e->ticket.inode_gen == r->generation && e->ticket.ci == r->ci &&
+        e->ticket.object == r->object && e->ticket.delegation_grant == r->grant &&
+        e->ticket.id.session_epoch == r->session.session_epoch &&
+        !memcmp(e->ticket.id.client_uuid, r->session.client_uuid, EFS_OPID_UUID_LEN);
+    if (exact)
+        ticket = e->ticket;
+    pthread_mutex_unlock(&g_ledger.mu);
+    uint32_t state = 0;
+    return exact && efs_client_rpc_put_ticket(&ticket, 1, &state) == EFS_OK &&
+           state == EFS_PUT_TICKET_REJECTED;
 }
 
 /* A repeated definite publication refusal need not manufacture another

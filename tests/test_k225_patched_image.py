@@ -10,12 +10,11 @@ One mount's writes (the second mount writes where it says so):
   synced    ... fsync() between the whole write and the patch ...
   nospan    ... no 4 KiB write first
 Mount A's PUT held (tests/faults/fullwait-client), mount B writes 4 KiB ('small') or the whole chunk ('full'):
-  after-*   A's whole write is stored while its patch waits, then B writes and fsync()s, then A fsync()s: B's bytes stay
-            (a 'full' B may or may not lie under A's patch; none of A's whole write may come back)
-  before-*  B writes while A's whole write is not yet stored: A's fsync() is the later store and its bytes win
-  unlearned the patched image is copied while the answer to the whole write's REPORT is held; B then
-            writes the whole chunk: B's bytes stay, with or without A's patch over them
-Mount A's small write held in its PUT, B writes the whole chunk, then A does, its flush held before the copy:
+  after-*   A's whole write is stored while its patch waits; B's write begins then, waits for A and is the later one (D74)
+  before-*  the same while A's whole write is not yet stored
+  unlearned the patched image is copied while the answer to the whole write's REPORT is held; B's write of the whole
+            chunk begins then, waits for A and stays
+Mount A's small write held in its PUT and its record refused, then A's whole write, its flush held before the copy:
   unreported the small write's record is refused while only the cache holds A's whole write: all of it is stored
 Cases by name in argv, all without one. Skipped (NOTRUN) without FUSE.
 """
@@ -80,21 +79,115 @@ def replays(m, mark):
 def plain(name, a, b):
     steps, refused = PLAIN[name]
     fds, image, got, mark = {}, bytearray(), [], len(a.text())
+    phases = {}
+    ino = None
     for who, byte, off, n, sync in steps:
+        if name == 'peer':
+            observer = (a, b)[who]
+            start_log = len(observer.text())
         if who not in fds:
             fds[who] = os.open((a, b)[who].path / name, os.O_RDWR | os.O_CREAT, 0o644)
+            if not who:  # the mount keeps writes back only once it asked to, at its third use (K236)
+                for _ in range(3):
+                    os.pread(fds[who], 1, 0)
+            if name == 'peer' and ino is None:
+                ino = os.fstat(fds[who]).st_ino
         assert os.pwrite(fds[who], byte.encode() * n, off) == n, (name, byte)
         put(image, byte, off, n)
         if sync:
             got.append(call(os.fsync, fds[who]))
             if who:
                 got.append(call(os.close, fds.pop(who)))
+        if name == 'peer':
+            phases[byte] = observer.text()[start_log:]
     got += [call(os.close, fd) for fd in fds.values()]
     assert set(got) == {'OK'}, (name, 'errors', got)
     n = replays(a, mark)
     check(name, (a, b), [image], f', {n} replayed REPORT round(s)')
     # without a refusal the span shapes show nothing
-    assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
+    if name == 'peer' and not n:
+        shared_peer_history(ino, phases, a.text()[mark:])
+    else:
+        assert n or not refused, (name, 'no PUT was refused: the case did not reach the replay')
+
+
+def shared_peer_history(ino, phases, owner_log):
+    # Match the actual FileID through A's initial body, B's shared publication
+    # and the C object that supplied D's base. Each phase is bounded by the
+    # original caller's syscalls, so a later fsync cannot supply C's REPORT.
+    initial = re.search(rf'dcache ino={ino} ci=0 put-record obj=([0-9a-f]+)', phases['A'])
+    assert initial, 'initial A object missing'
+    original = initial[1]
+    row = rf'dcache ino={ino} ci=0 '
+    report = rf'report ino={ino} ci=0 only={ino} sync=1 rc=0\n'
+    shared = rf'delegation observe ino={ino} rev=(\d+) phase=0 owner=0 open=1'
+    peer = re.search(shared, phases['B'])
+    assert peer, ('B did not observe shared admission', ino)
+    assert re.search(row + rf'put-record obj=\w+ .*?bg={original} .*?r=\[0,4096\)', phases['B'])
+    assert re.search(report, phases['B']), 'B did not publish its span'
+    whole = re.search(row + r'put-record obj=([0-9a-f]+) .*?r=[ \t]*$', phases['C'], re.M)
+    assert whole and re.search(report, phases['C'][whole.end():]), 'C was not published before D'
+    obj = whole[1]
+    # A can learn the shared revision during B's close or at C admission.
+    before_put = owner_log[:owner_log.index(whole[0])]
+    assert re.search(rf'delegation observe ino={ino} rev={peer[1]} phase=0 owner=0', before_put)
+    patch = re.search(row + rf'snap-copy .*?bg={obj} .*?r=\[8192,12288\)', phases['D'])
+    assert patch and re.search(report, phases['D'][patch.end():]), 'D did not publish from C'
+    print(f'K225 peer shared revision {peer[1]} inode {ino}: D used published C object {obj}')
+
+
+def peer_replay(a, b, hold):
+    """Same four writes and syncs as plain('peer'); hold C until D patches it."""
+    name = 'peer-forced'
+    image = bytearray()
+    fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+    held = peerfd = None
+    released = False
+    try:
+        ino = os.fstat(fd).st_ino
+        assert os.pwrite(fd, b'A' * CS, 0) == CS
+        put(image, 'A', 0, CS)
+        os.fsync(fd)
+        peerfd = os.open(b.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+        assert os.pwrite(peerfd, b'B' * SMALL, 0) == SMALL
+        put(image, 'B', 0, SMALL)
+        os.fsync(peerfd)
+        mark = len(a.text())
+        closing, peerfd = peerfd, None
+        os.close(closing)
+        a.wait_log(rf'(?s)\A.{{{mark}}}.*delegation observe ino={ino} .*?phase=2 owner=1', timeout=5)
+        held = arm(hold, name+'-whole')
+        assert os.pwrite(fd, b'C' * CS, 0) == CS
+        put(image, 'C', 0, CS)
+        reached(a, held)
+        assert os.pwrite(fd, b'D' * SMALL, AT) == SMALL
+        put(image, 'D', AT, SMALL)
+        (work/'refuse').write_text(f'{ino} 0 once\n')
+        release(held)
+        released = True
+        os.fsync(fd)
+        assert not (work/'refuse').exists(), 'the target record did not consume the refusal'
+        assert any(f'host-fault: report record ino={ino} ci=0 refused' in c.log(i) for i in (1,2,3))
+        assert replays(a, mark), 'the patched image did not replay'
+    finally:
+        primary = sys.exc_info()[1]
+        failures = []
+        if held and not released:
+            try:
+                release(held)
+            except OSError as exc:
+                failures.append(exc)
+        for owned in (held[1] if held else None, peerfd, fd):
+            if owned is not None:
+                try:
+                    os.close(owned)
+                except OSError as exc:
+                    failures.append(exc)
+        if failures:
+            print(f'peer-forced cleanup errors: {failures}', file=sys.stderr)
+            if primary is None:
+                raise failures[0]
+    check(name, (a,b), [image], 'forced stale after patching the held whole PUT')
 
 
 def arm(hold, tag, phase='detached', ci=0):
@@ -128,6 +221,21 @@ def other(name, b, off, n):
     fd = os.open(b.path / name, os.O_RDWR)
     got = [call(os.pwrite, fd, b'E' * n, off), call(os.fsync, fd), call(os.close, fd)]
     assert got == ['OK'] * 3, (name, 'the second mount', got)
+
+
+def later(name, b, off, n):
+    """B's write, begun while A's returned writes are held: it waits for A (D74), so it is the later one and its bytes stay."""
+    t = threading.Thread(target=lambda: t.got.append(other(name, b, off, n) or 'OK'))
+    t.got = []
+    t.start()
+    t.join(0.2)
+    assert t.is_alive(), (name, 'the second mount did not wait for the first', t.got)
+    return t
+
+
+def waited(name, t):
+    t.join(30)
+    assert not t.is_alive() and t.got == ['OK'], (name, 'the second mount', t.got)
 
 
 def start(name, a):
@@ -184,17 +292,15 @@ def unlearned(name, a, b, hold):
     stop = threading.Event()
     syncs = [reporter(a, stop)]
     reached(a, reply)  # the whole write is stored; A has not acted on the answer
-    assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
     second = arm(hold, name + '-2')
     syncs.append(syncer(fd, done))
     reached(a, second)  # the patched image is copied, before the answer is acted on
-    other(name, b, 0, CS)
+    peer = later(name, b, 0, CS)
     stop.set()
     release(second)
     release(reply)
-    image = bytearray(b'E' * CS)
-    put(image, 'D', AT, SMALL)
-    finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+    waited(name, peer)
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS)], [first, reply, second])
 
 
 def answered(name, a, mark, ci, rc):
@@ -216,20 +322,18 @@ def lost(name, a, b, hold):
     stop = threading.Event()
     syncs = [reporter(a, stop)]
     reached(a, reply)
-    assert (b.path / name).read_bytes() == b'C' * CS, (name, 'the whole write is not the stored one')
     second = arm(hold, name + '-2')
     syncs.append(syncer(fd, done))
     reached(a, second)
     before = puts(a, mark, 0)
     release(second)
     until(a, 'the patched image was not PUT', lambda: puts(a, mark, 0) > before)
-    other(name, b, 0, CS)  # B writes after it has read A's whole write
+    peer = later(name, b, 0, CS)
     stop.set()
     release(reply, b'L')
     answered(name, a, mark, 0, -1)
-    image = bytearray(b'E' * CS)
-    put(image, 'D', AT, SMALL)
-    finish(name, a, b, fd, mark, done, syncs, [image, bytearray(b'E' * CS)], [first, reply, second])
+    waited(name, peer)
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'E' * CS)], [first, reply, second])
 
 
 def partial(name, a, b, hold):
@@ -249,10 +353,11 @@ def partial(name, a, b, hold):
         assert os.pwrite(fd, b'F' * CS, CS) == CS
         syncs = [syncer(fd, done)]
         reached(a, reply)
-        forced = not (work / 'refuse').exists() and (b.path / f).read_bytes()[:CS] == b'C' * CS
-        if forced:
-            other(f, b, 0, CS)
+        forced = not (work / 'refuse').exists()
+        peer = later(f, b, 0, CS) if forced else None
         release(reply)
+        if peer:
+            waited(f, peer)
         answered(name, a, mark, 0, 0)
         syncs[0].join(30)
         if forced and re.search(r'report-stale: chunks=2 ', a.text()[mark:]):
@@ -316,14 +421,17 @@ def unreported(name, a, b, hold):
     assert os.pwrite(fd, b'B' * SMALL, 0) == SMALL
     syncs = [syncer(fd, done, closing=True)]
     reached(a, first)  # the small write is in its PUT
-    other(name, b, 0, CS)  # the small write's record will be refused
+    (work / 'refuse').write_text(f'{os.fstat(fd).st_ino} 0 once\n')  # the small write's record will be refused; a peer's write would wait (D74)
     second = arm(hold, name + '-2', 'take')
     assert os.pwrite(fd, b'C' * CS, 0) == CS
     reached(a, second)  # the whole write is cached; no flush has copied it
+    resend = arm(hold, name + '-resend', 'resend')
     release(first)
+    reached(a, resend)  # refused: it is replayed, not sent again as it is
+    release(resend, b'L')
     until(a, 'no REPORT was replayed', lambda: replays(a, mark))
     release(second)
-    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'C' * CS)], [first, second])
+    finish(name, a, b, fd, mark, done, syncs, [bytearray(b'C' * CS)], [first, second, resend])
 
 
 def held(name, a, b, hold):
@@ -344,25 +452,17 @@ def held(name, a, b, hold):
     if when == 'after':
         second = arm(hold, name + '-2')  # whatever next stores the chunk waits here
         release(first)
-        end = time.monotonic() + 5
-        while (b.path / name).read_bytes() != bytes(image):  # until the whole write is the stored one
-            assert time.monotonic() < end, (name, 'the whole write was not stored while its patch waited')
-            closes(a, threading.Event())  # every 4096th close() REPORTs every file, waiting for no PUT
-        other(name, b, off, n)
-        sync.start()
+        peer = later(name, b, off, n)  # its recall makes A store the patch
         reached(a, second)
         release(second)
-        put(image, 'E', off, n)
-        put(image, 'D', AT, SMALL)
-        wants = [image]
-        if kind == 'full':
-            wants.append(bytearray(b'E' * CS))
     else:
-        other(name, b, off, n)
-        sync.start()
+        peer = later(name, b, off, n)
         release(first)
-        put(image, 'D', AT, SMALL)
-        wants = [image]
+    waited(name, peer)
+    sync.start()
+    put(image, 'D', AT, SMALL)
+    put(image, 'E', off, n)
+    wants = [image]
     sync.join(30)
     assert not sync.is_alive(), (name, 'fsync() did not return')
     got = done + [call(os.close, fd)]
@@ -380,11 +480,20 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
-    b = Mount(c, 2, 'mntb')
+    b = Mount(c, 2, 'mntb', env=dict(env, EFS_DCACHE_TRACE='1'))
     if set(CASES) & set(PLAIN):
-        a = Mount(c, 1, 'mnt')
+        a = Mount(c, 1, 'mnt', env=dict(env, EFS_DCACHE_TRACE='1'))
         for name in [x for x in CASES if x in PLAIN]:
             plain(name, a, b)
+            if name == 'peer':
+                normal = k33_daemons.FUSE
+                try:
+                    k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+                    forced = Mount(c, 1, 'peer-forced-mount', env=dict(
+                        env, EFS_DCACHE_TRACE='1', EFS_FAULT_U1_HOLD=str(work / 'peer-hold')))
+                finally:
+                    k33_daemons.FUSE = normal
+                peer_replay(forced, b, work / 'peer-hold')
     if set(CASES) & (set(HELD) | {NATURAL}):
         hold = work / 'hold'
         normal = k33_daemons.FUSE

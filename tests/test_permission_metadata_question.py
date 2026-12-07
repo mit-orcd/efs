@@ -14,7 +14,8 @@ typedef uint64_t efs_export_id_t;
 typedef uint64_t efs_ino_t;
 struct efs_inode{unsigned content_epoch,mode,uid,gid;};
 struct efs_msg_inode_getattr{uint64_t export_id,ino;};
-struct efs_msg_inode_reply{int status;struct efs_inode inode;};
+struct efs_msg_inode_reply{int status;struct efs_inode inode;int uncached;};
+static int efs_client_row_uncached;
 #define EFS_OK 0
 #define EFS_ERR_BUSY 5
 #define EFS_ERR_NOT_PRIMARY 6
@@ -26,7 +27,7 @@ static int rc,status,epochs,victims,leaders,questions;
 static int rpc_send_recv_owner(uint64_t ino,int type,void *q,unsigned n,int reply,void*out,unsigned cap){
  struct efs_msg_inode_getattr*r=q;assert(ino==42 && type==1 && reply==2 && n==sizeof(*r) && cap==sizeof(struct efs_msg_inode_reply));
  assert(r->export_id==7 && r->ino==42);questions++;
- *(struct efs_msg_inode_reply*)out=(struct efs_msg_inode_reply){status,{99,04755,100,200}};return rc;
+ *(struct efs_msg_inode_reply*)out=(struct efs_msg_inode_reply){status,{99,04755,100,200},0};return rc;
 }
 static int rpc_status_to_efs(int s){return -s;}
 static void rpc_learn_leader(struct efs_msg_inode_reply*r){(void)r;leaders++;}

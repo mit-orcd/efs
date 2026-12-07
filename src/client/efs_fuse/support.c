@@ -472,14 +472,21 @@ int virtual_file_open(struct fuse_file_info *fi, efs_ino_t ino,
     fi->fh = EFS_FILE_FH_TAG | (uint64_t)(uintptr_t)h;
     return 0;
 }
-int efs_file_sync_error(struct fuse_file_info *fi, efs_ino_t ino,
-                                int was_stalled, int rc)
+int efs_file_sync_error_detail(struct fuse_file_info *fi, efs_ino_t ino,
+                               int was_stalled, int rc, int *writeback)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
     int remains = efs_wb_inode_stalled(ino);
     int error = h && efs_wb_description_sync(h->errors,
                         rc == EFS_OK && was_stalled && !remains);
-    return error || remains ? EFS_ERR_IO : rc;
+    *writeback = error || remains;
+    return *writeback ? EFS_ERR_IO : rc;
+}
+
+int efs_file_sync_error(struct fuse_file_info *fi, efs_ino_t ino, int was_stalled, int rc)
+{
+    int writeback;
+    return efs_file_sync_error_detail(fi, ino, was_stalled, rc, &writeback);
 }
 
 int virt_kind(fuse_ino_t ino)
@@ -976,7 +983,7 @@ int fuse_open_access_mask(int flags)
 
 int check_dir_wx(const struct efs_inode *dir)
 {
-    if (!dir || dir->ino == EFS_ROOT_INO)
+    if (!dir)
         return 0;
     const struct fuse_ctx *ctx = ll_ctx();
     if (!ctx)
@@ -986,7 +993,7 @@ int check_dir_wx(const struct efs_inode *dir)
 
 int check_dir_x(const struct efs_inode *dir)
 {
-    if (!dir || dir->ino == EFS_ROOT_INO)
+    if (!dir)
         return 0;
     const struct fuse_ctx *ctx = ll_ctx();
     if (!ctx)

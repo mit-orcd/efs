@@ -26,7 +26,7 @@ from k33_daemons import Cluster, Mount, fuse_ok, mgmt  # noqa: E402
 
 root = Path(__file__).resolve().parents[2]
 k33_daemons.EFSD = root / 'efsd'
-HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ',13,0)
+HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ',23,0)
 
 
 def exact(s, n):

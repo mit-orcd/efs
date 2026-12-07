@@ -18,12 +18,15 @@ fixture=r'''
 #include "efs/lock.h"
 #include "efs/txn.h"
 #include "efs/meta_cmd.h"
+#include "efs/delegation.h"
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 struct efs_raft_host {struct efs_kv *kv;pthread_mutex_t wait_mu;};
+int efs_delegation_mirror_valid(uint8_t group,const uint8_t *cmd,uint32_t len)
+{(void)group;(void)cmd;(void)len;assert(0 && "CLOSE entered mirror validation");return EFS_ERR_INVAL;}
 static int guard_rc, writes, signaled, close_rc, reclaim_rc=EFS_ERR_BUSY;
 static int step_rc,step_calls;
 static uint64_t rd64be(const uint8_t *p){uint64_t n=0;for(unsigned i=0;i<8;i++)n=n<<8|p[i];return n;}

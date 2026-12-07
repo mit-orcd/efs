@@ -9,6 +9,7 @@ def fn(name):
  return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
 #include <efs/metadata.h>
+#include "delegation_fixture.h"
 #include <assert.h>
 #include <stdio.h>
 #include <errno.h>
@@ -40,7 +41,7 @@ static int lookup_fill(fuse_ino_t n,struct fuse_entry_param*e,void*p){(void)p;e-
 static int efs_client_stat_local(efs_ino_t n,struct efs_inode*out){memset(out,0,sizeof(*out));out->ino=n;out->parent=1;out->mode=S_IFDIR|0755;return 0;}
 static int efs_client_stat_refresh(efs_ino_t n,struct efs_inode*out){return efs_client_stat_local(n,out);}
 static int check_dir_x(struct efs_inode*n){(void)n;return 0;}
-static int efs_client_rpc_lookup_parent(uint64_t x,efs_ino_t p,const char*n,struct efs_inode*out,struct efs_inode*parent){(void)x;(void)n;rpc_calls++;efs_client_stat_local(p,parent);out->ino=authoritative_ino;out->mode=S_IFREG|0644;return failure;}
+static int efs_client_rpc_lookup_parent(uint64_t x,efs_ino_t p,const char*n,struct efs_inode*out,struct efs_inode*parent){(void)x;(void)n;rpc_calls++;efs_client_stat_local(p,parent);out->ino=authoritative_ino;out->generation=7;out->mode=S_IFREG|0644;return failure;}
 static void efs_client_lookup_note(const struct efs_inode*r){(void)r;}
 static void efs_client_adopt_lookup(struct efs_inode*a,struct efs_inode*b){(void)a;(void)b;adopted++;}
 static void fill_entry_row(fuse_ino_t n,struct fuse_entry_param*e,struct efs_inode*r){(void)r;e->ino=n;}
@@ -56,7 +57,7 @@ static int k159_is_armed(pid_t p){(void)p;return 0;}
 static void k159_walked(pid_t p){(void)p;}
 static int efs_fuse_open_ino(fuse_ino_t n,struct fuse_file_info*fi){(void)n;(void)fi;return 0;}
 static void k159_pin_put(fuse_ino_t n,pid_t p,const struct fuse_file_info*fi){(void)n;(void)p;(void)fi;}
-'''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('efs_fuse_lookup_at')+r'''
+'''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('lookup_regular_barrier')+fn('efs_fuse_lookup_at')+r'''
 int main(void){
  struct fuse_entry_param e={0};
  int cases[][2]={{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_ERR_BUSY,-EIO},{EFS_ERR_NOT_PRIMARY,-EIO},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOT_FOUND,-ENOENT}};
@@ -76,6 +77,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lookup-errno-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'tests'),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
 print('FUSE LOOKUP: IO/network/quorum errors stay IO, an exhausted lookup (BUSY, NOT_PRIMARY) is EIO (K204), memory/access preserved, only actual absence ENOENT PASS')

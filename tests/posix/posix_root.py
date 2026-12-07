@@ -183,28 +183,211 @@ def root_explicit_timestamps(d, args):
     assert p.read_bytes() == PAYLOAD
 
 
-@case
-def timestamp_now_and_omit_permissions(d, args):
-    p = owned(d / 'file', A, 0o666)
+def timestamp_file(d, mode=0o666):
+    p = owned(d / 'file', A, mode)
     os.utime(p, ns=EXPLICIT)
-    before = snapshot(p)
-    denied(actor(B, 'utime', p, *EXPLICIT), errno.EPERM)
-    denied(actor(B, 'utimensat', p, NOW, OMIT), errno.EPERM)
-    ok(actor(B, 'utimensat', p, OMIT, OMIT))
-    assert snapshot(p) == before
+    return p
+
+
+def deny_timestamp(uid, operation, path, error, *times, **creds):
+    before = snapshot(path)
+    denied(actor(uid, operation, path, *times, **creds), error)
+    assert snapshot(path) == before
+
+
+def check_touch(uid, operation, path, *times, **creds):
     start = time.time_ns()
-    ok(actor(B, 'utimensat', p, NOW, NOW))
-    after = snapshot(p)
+    ok(actor(uid, operation, path, *times, **creds))
+    after = snapshot(path)
     end = time.time_ns()
-    # Whole-second granularity is sufficient for UTIME_NOW.
     assert all(start // 10**9 <= after[key] // 10**9 <= end // 10**9
                for key in ('atime', 'mtime')), (start, after, end)
-    p.chmod(0o644)
-    before = snapshot(p)
-    denied(actor(B, 'utimensat', p, NOW, NOW), errno.EACCES)
-    assert snapshot(p) == before
+
+
+@case
+def timestamp_nonowner_explicit_same(d, args):
+    p = timestamp_file(d)
+    deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT)
+
+
+@case
+def timestamp_nonowner_explicit_changed(d, args):
+    p = timestamp_file(d)
+    deny_timestamp(B, 'utime', p, errno.EPERM, *(t + 10**9 for t in EXPLICIT))
+
+
+@case
+def timestamp_nonowner_mixed_now_omit(d, args):
+    p = timestamp_file(d)
+    deny_timestamp(B, 'utimensat', p, errno.EPERM, NOW, OMIT)
+
+
+@case
+def timestamp_nonowner_both_omit(d, args):
+    p = timestamp_file(d, 0o600)
+    ok(actor(B, 'utimensat', p, OMIT, OMIT))
+    expect(snapshot(p), atime=EXPLICIT[0], mtime=EXPLICIT[1])
+
+
+@case
+def timestamp_nonowner_both_now_writable(d, args):
+    check_touch(B, 'utimensat', timestamp_file(d), NOW, NOW)
+
+
+@case
+def timestamp_nonowner_both_now_readonly(d, args):
+    deny_timestamp(B, 'utimensat', timestamp_file(d, 0o644), errno.EACCES, NOW, NOW)
+
+
+@case
+def timestamp_nonowner_null_group_write(d, args):
+    p = timestamp_file(d, 0o660)
+    os.chown(p, A, C)
+    deny_timestamp(B, 'utimensat_null', p, errno.EACCES)
+    check_touch(B, 'utimensat_null', p, groups=(C,))
+
+
+@case
+def timestamp_root_mixed_now_omit(d, args):
+    p = timestamp_file(d, 0o644)
     ok(actor(0, 'utimensat', p, NOW, OMIT))
-    expect(snapshot(p), mtime=before['mtime'])
+    after = snapshot(p)
+    assert after['atime'] > EXPLICIT[0], after
+    expect(after, mtime=EXPLICIT[1])
+
+
+@case
+def timestamp_owner_readonly(d, args):
+    p = timestamp_file(d, 0o400)
+    times = tuple(t + 10**9 for t in EXPLICIT)
+    ok(actor(A, 'utime', p, *times))
+    expect(snapshot(p), atime=times[0], mtime=times[1])
+
+
+@case
+def timestamp_root_owned_directory(d, args):
+    child = d / 'dir'
+    child.mkdir(0o755)
+    expect(snapshot(child), uid=0, mode=0o755)
+    deny_timestamp(B, 'utimensat', child, errno.EACCES, NOW, NOW)
+    child.chmod(0o777)
+    check_touch(B, 'utimensat_null', child)
+
+
+@case
+def timestamp_export_root_readonly(d, args):
+    root = args.mount
+    admin = args.peer or root
+    original = root.stat()
+    try:
+        admin.chmod(0o755)
+        expect(snapshot(root), uid=0, mode=0o755)
+        deny_timestamp(B, 'utimensat_null', root, errno.EACCES)
+        deny_timestamp(B, 'futimens', root, errno.EACCES, NOW, NOW)
+        deny_timestamp(B, 'utime', root, errno.EPERM, *EXPLICIT)
+        deny_timestamp(B, 'futimens', root, errno.EPERM, NOW, OMIT)
+        before = snapshot(root)
+        ok(actor(B, 'futimens', root, OMIT, OMIT))
+        expect(snapshot(root), atime=before['atime'], mtime=before['mtime'])
+        ok(actor(0, 'futimens', root, NOW, OMIT))
+
+        os.chown(admin, 0, C)
+        admin.chmod(0o775)
+        check_touch(B, 'futimens_null', root, groups=(C,))
+        admin.chmod(0o757)
+        deny_timestamp(B, 'futimens_null', root, errno.EACCES, groups=(C,))
+    finally:
+        os.chown(admin, original.st_uid, original.st_gid)
+        admin.chmod(stat.S_IMODE(original.st_mode))
+
+
+@case
+def timestamp_export_root_writable(d, args):
+    root = args.mount
+    original = stat.S_IMODE(root.stat().st_mode)
+    try:
+        root.chmod(0o777)
+        expect(snapshot(root), uid=0, mode=0o777)
+        check_touch(B, 'utimensat', root, NOW, NOW)
+        deny_timestamp(B, 'utime', root, errno.EPERM, *EXPLICIT)
+    finally:
+        root.chmod(original)
+
+
+@case
+def export_root_create_requires_write(d, args):
+    """Apply ordinary search, mutation and sticky DAC at the export root."""
+    root = args.mount
+    admin = args.peer or root
+    original = root.stat()
+    prefix = d.parent.name + '-dac-'
+    victim = owned(root / (prefix + 'victim'), B)
+    foreign = owned(root / (prefix + 'foreign'), A)
+    empty = root / (prefix + 'dir')
+    empty.mkdir()
+    d.chmod(0o777)
+    local = owned(d / 'local', B)
+    move = d / 'move'
+    create = root / (prefix + 'new')
+    mutations = (
+        ('create', create, ()), ('mkdir', create, ()), ('symlink', create, (victim.name,)),
+        ('link', victim, (create,)), ('unlink', victim, ()), ('rmdir', empty, ()),
+        ('rename', victim, (move,)), ('rename', local, (create,)),
+    )
+    try:
+        for mode in (0o755, 0o555):
+            admin.chmod(mode)
+            expect(snapshot(root), uid=0, mode=mode)
+            for operation, path, params in mutations:
+                denied(actor(B, operation, path, *params), errno.EACCES)
+            assert not os.path.lexists(create) and not move.exists()
+            assert empty.is_dir() and not list(empty.iterdir())
+            assert victim.read_bytes() == local.read_bytes() == PAYLOAD
+            expect(snapshot(victim), links=1)
+        # Warm lookups on this mount before the peer changes search permission.
+        ok(actor(B, 'read', victim))
+        for mode in (0o700, 0o600):
+            admin.chmod(mode)
+            denied(actor(B, 'read', victim), errno.EACCES)
+        admin.chmod(0o777)
+        ok(actor(B, 'create', create))
+        ok(actor(B, 'unlink', create))
+        admin.chmod(0o1777)
+        denied(actor(B, 'unlink', foreign), errno.EPERM, errno.EACCES)
+        assert foreign.read_bytes() == PAYLOAD
+        os.chown(admin, A, C)
+        admin.chmod(0o770)
+        denied(actor(B, 'create', create), errno.EACCES)
+        ok(actor(B, 'create', create, groups=(C,)))
+        ok(actor(B, 'unlink', create, groups=(C,)))
+        admin.chmod(0o700)
+        ok(actor(A, 'create', create))
+        ok(actor(A, 'unlink', create))
+    finally:
+        os.chown(admin, original.st_uid, original.st_gid)
+        admin.chmod(stat.S_IMODE(original.st_mode))
+        for path in (victim, foreign, create, move):
+            path.unlink(missing_ok=True)
+        if empty.exists():
+            empty.rmdir()
+
+
+@case
+def timestamp_dirty_write_sequence(d, args):
+    p = timestamp_file(d)
+    with open(p, 'r+b', buffering=0) as stream:
+        assert os.pwrite(stream.fileno(), b'Z', 0) == 1
+        # The earlier write can update mtime while the denied call runs.
+        # A handler unit check covers whether denial reaches the flush path.
+        denied(actor(B, 'utime', p, *EXPLICIT), errno.EPERM)
+        ok(actor(A, 'utime', p, *EXPLICIT))
+        os.fsync(stream.fileno())
+    expect(snapshot(p), mtime=EXPLICIT[1])
+    assert p.read_bytes() == b'Z' + PAYLOAD[1:]
+    if args.peer:
+        peer = args.peer / d.parent.name / d.name / p.name
+        expect(snapshot(peer), mtime=EXPLICIT[1])
+        assert peer.read_bytes() == b'Z' + PAYLOAD[1:]
 
 
 @case
@@ -271,6 +454,62 @@ os.close(fd)
         assert proc.returncode == 0, proc.returncode
     expect(snapshot(p), uid=B, gid=B, mode=0, size=4)
     assert p.read_bytes() == b'held'
+
+
+def peer_descriptor(d, args, seed=b'a' * 4096):
+    if not args.peer:
+        raise NotRun('requires independent clients')
+    primary = d / 'file'
+    peer = args.peer / d.parent.name / d.name / primary.name
+    primary.write_bytes(seed)
+    return os.open(primary, os.O_RDONLY), peer
+
+
+def peer_write(path, offset, data):
+    writer = os.open(path, os.O_WRONLY)
+    try:
+        assert os.pwrite(writer, data, offset) == len(data)
+        os.fsync(writer)
+    finally:
+        os.close(writer)
+
+
+@case
+def held_descriptor_peer_reads(d, args):
+    fd, peer = peer_descriptor(d, args)
+    try:
+        assert os.pread(fd, 1, 4096) == b''  # warm the original EOF
+        peer_write(peer, 8191, b'Z')
+        assert os.pread(fd, 1, 8191) == b'Z', 'first read after peer growth'
+        os.truncate(peer, 128)
+        assert os.pread(fd, 2, 127) == b'a', 'short read after peer shrink'
+        assert os.pread(fd, 1, 128) == b'', 'EOF after peer shrink'
+        peer_write(peer, 0, b'Q')
+        assert os.pread(fd, 1, 0) == b'Q', 'same-size peer write'
+    finally:
+        os.close(fd)
+
+
+@case
+def held_descriptor_peer_seeks(d, args):
+    fd, peer = peer_descriptor(d, args)
+    try:
+        assert os.lseek(fd, 0, os.SEEK_HOLE) == 4096
+        os.truncate(peer, 128)
+        for how in (os.SEEK_HOLE, os.SEEK_DATA):
+            position = os.lseek(fd, 0, os.SEEK_CUR)
+            try:
+                answer = os.lseek(fd, 128, how)
+            except OSError as error:
+                assert error.errno == errno.ENXIO, error
+            else:
+                raise AssertionError(f'peer shrink seek {how}: returned {answer}')
+            assert os.lseek(fd, 0, os.SEEK_CUR) == position
+        peer_write(peer, 8191, b'Z')
+        assert os.lseek(fd, 8191, os.SEEK_DATA) == 8191
+        assert os.lseek(fd, 8191, os.SEEK_HOLE) == 8192
+    finally:
+        os.close(fd)
 
 
 @case
@@ -343,7 +582,7 @@ def mount_record(path, control):
     options = set(fields[5].split(',')) | set(fields[split + 3].split(','))
     assert {'nosuid', 'nodev'} <= options and 'noexec' not in options, fields
     if control:
-        assert fstype == 'xfs', fields
+        assert fstype in ('xfs', 'ext4'), fields
     else:
         assert fstype.startswith('fuse') and {'allow_other', 'user_id=0'} <= options, fields
         assert 'default_permissions' not in options, fields
@@ -433,7 +672,7 @@ def main():
     p.add_argument('--tag', required=True)
     p.add_argument('--evidence', type=Path, required=True)
     p.add_argument('--peer', type=Path)
-    p.add_argument('--xfs-control', action='store_true')
+    p.add_argument('--native-control', '--xfs-control', dest='xfs_control', action='store_true')
     p.add_argument('--after-remount', action='store_true')
     p.add_argument('--worker', help=argparse.SUPPRESS)
     p.add_argument('--worker-result', type=Path, help=argparse.SUPPRESS)
@@ -497,7 +736,7 @@ def main():
         print(row['result'], name, row['detail'], flush=True)
         atomic_json(summary, report)
 
-    if args.xfs_control or not args.peer:
+    if not args.after_remount and (args.xfs_control or not args.peer):
         by_name['remounted_client_metadata']['detail'] = 'requires independent EFS peer and remount'
     report['complete'] = all(row['detail'] != 'pending' for row in report['rows'])
     report['counts'] = {status: sum(row['result'] == status for row in report['rows'])

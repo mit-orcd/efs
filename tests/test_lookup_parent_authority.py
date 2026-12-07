@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ordinary FUSE lookup uses one request and authorizes before any child adoption."""
+"""Ordinary FUSE lookup uses one request for a directory and authorizes before any child adoption."""
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
@@ -9,6 +9,7 @@ def fn(name):
  return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
 #include <efs/metadata.h>
+#include "delegation_fixture.h"
 #include <assert.h>
 #include <stdio.h>
 #include <errno.h>
@@ -21,7 +22,7 @@ static struct {uint64_t export_id;} g_client={1};
 #define FUSE_ROOT_ID 1
 #define EFS_STATS_NAME ".stats"
 #define EFS_FIND_NAME ".find"
-static int commands,authorized,failure,adopted,rpc_calls,parent_stats,denied,notes,proof=1,parent_mode=S_IFDIR|0755;
+static int commands,child_directory,authorized,failure,adopted,rpc_calls,parent_stats,denied,notes,proof=1,parent_mode=S_IFDIR|0755;
 static uint64_t authoritative_ino=42;
 static int virt_kind(fuse_ino_t n){return n==((1ULL<<60)|42)?3:0;}
 static fuse_ino_t virt_parent(fuse_ino_t n){return n;}
@@ -40,13 +41,13 @@ static int lookup_fill(fuse_ino_t n,struct fuse_entry_param*e,void*p){(void)p;e-
 static int efs_client_stat_local(efs_ino_t n,struct efs_inode*out){memset(out,0,sizeof(*out));out->ino=n;out->parent=1;out->mode=S_IFDIR|0755;return 0;}
 static int efs_client_stat_refresh(efs_ino_t n,struct efs_inode*out){parent_stats++;return efs_client_stat_local(n,out);}
 static int check_dir_x(struct efs_inode*n){authorized=n->ino==1 || !denied;return authorized?0:-EACCES;}
-static int __attribute__((unused)) efs_client_rpc_lookup(uint64_t x,efs_ino_t p,const char*n,struct efs_inode*out){(void)x;(void)p;(void)n;rpc_calls++;out->ino=authoritative_ino;out->mode=S_IFREG|0644;return failure;}
+static int __attribute__((unused)) efs_client_rpc_lookup(uint64_t x,efs_ino_t p,const char*n,struct efs_inode*out){(void)x;(void)p;(void)n;rpc_calls++;out->ino=authoritative_ino;out->generation=5;out->mode=child_directory?S_IFDIR|0755:S_IFREG|0644;return failure;}
 static int __attribute__((unused)) efs_client_rpc_lookup_parent(uint64_t x,efs_ino_t p,const char*n,struct efs_inode*out,struct efs_inode*parent){
  (void)x;(void)n;rpc_calls++;memset(parent,0,sizeof(*parent));
  if(proof==0)return EFS_ERR_PROTO;
  if(proof==3)return failure;
  parent->ino=proof==2?p+1:p;parent->mode=parent_mode;
- out->ino=authoritative_ino;out->mode=S_IFREG|0644;return failure;
+ out->ino=authoritative_ino;out->generation=5;out->mode=child_directory?S_IFDIR|0755:S_IFREG|0644;return failure;
 }
 static void __attribute__((unused)) efs_client_lookup_note(const struct efs_inode*r){(void)r;assert(authorized);notes++;}
 static void efs_client_adopt_lookup(struct efs_inode*a,struct efs_inode*b){(void)a;(void)b;adopted++;}
@@ -64,12 +65,15 @@ static int k159_is_armed(pid_t p){(void)p;return 0;}
 static void k159_walked(pid_t p){(void)p;}
 static int efs_fuse_open_ino(fuse_ino_t n,struct fuse_file_info*fi){(void)n;(void)fi;return 0;}
 static void k159_pin_put(fuse_ino_t n,pid_t p,const struct fuse_file_info*fi){(void)n;(void)p;(void)fi;}
-'''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('efs_fuse_lookup_at')+r'''
+'''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('lookup_regular_barrier')+fn('efs_fuse_lookup_at')+r'''
 int main(void){
  struct fuse_entry_param e={0};
  assert(!efs_fuse_lookup_at(7,"name",&e));
- assert(rpc_calls==1 && parent_stats==0); /* baseline pays extra GETATTR */
+ assert(rpc_calls==2 && parent_stats==0 && !fixture_barriers);
  assert(adopted==1&&notes==1&&e.ino==42);
+ child_directory=1;int before_dir=rpc_calls;
+ assert(!efs_fuse_lookup_at(7,"dir",&e) && rpc_calls==before_dir+1 && !parent_stats);
+ child_directory=0;
  adopted=notes=0;denied=1;failure=EFS_ERR_NOT_FOUND;
  assert(efs_fuse_lookup_at(7,"name",&e)==-EACCES&&!adopted&&!notes);
  failure=EFS_ERR_IO;assert(efs_fuse_lookup_at(7,"name",&e)==-EACCES&&!adopted&&!notes);
@@ -95,6 +99,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lookup-errno-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'tests'),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
-print('FUSE LOOKUP parent authority: one RPC, fresh permission precedence, no premature adoption, special paths PASS')
+print('FUSE LOOKUP parent authority: one directory RPC, protected regular lookup, fresh permission precedence, no premature adoption, special paths PASS')

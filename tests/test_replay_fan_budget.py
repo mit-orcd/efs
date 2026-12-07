@@ -14,6 +14,7 @@ def block(name):
  a=s.index('struct '+name+' {');return s[a:s.index('\n};',a)+3]
 code=r'''
 #include "client_internal.h"
+__thread const struct efs_chunk_rec *efs_replay_source;
 #include "progress.h"
 #include <pthread.h>
 #include <assert.h>

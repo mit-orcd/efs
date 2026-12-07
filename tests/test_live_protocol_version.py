@@ -41,6 +41,23 @@ for p in sorted(files):
         for m in re.finditer(pattern, t):
             here += 1
             if int(m.group(1)) != ver: bad.append(f'{name}: {what} {m.group(1)}')
+    # The qualification mock uses the real helper's constant, checked against
+    # the header before starting either fake daemon. Recognize both symbolic
+    # sites only with that guard; unknown declarations remain failures.
+    if name.as_posix() == 'tests/test_qualify_driver.py':
+        guard = "assert wire_version and H.PROTOCOL == int(wire_version[1])"
+        header = "(root / 'include/efs/protocol.h').read_text(), re.M)"
+        declaration = "b'EFSP' and _st.unpack('<I', body[4:8])[0] == H.PROTOCOL"
+        reply = "_st.pack('<iI', 0 if good else -7, H.PROTOCOL)"
+        helper = (root / 'scripts/stage2_helpers.py').read_text()
+        helper_version = re.search(r'^PROTOCOL = (\d+)\s+# EFS_PROTOCOL_VERSION', helper, re.M)
+        guarded = (header in t and guard in t and declaration in t and reply in t
+                   and t.index(header) < t.index(guard) < t.index('def fake_daemon(')
+                   and helper_version and int(helper_version[1]) == ver)
+        if guarded:
+            here += 2
+        else:
+            bad.append(f'{name}: mock declaration/reply must use the header-checked helper version')
     if magic and not here: bad.append(f"{name}: writes b'EFSP' in a form this test does not read")
     seen += here
 assert seen, 'no hand-built declarations found; update the patterns'

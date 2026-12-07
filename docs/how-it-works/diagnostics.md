@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 140 diagnostic keys in 345 (key, function) rows, 35 error codes; 413 `fprintf(stderr` calls carry no key and are not listed.
+Found: 142 diagnostic keys in 348 (key, function) rows, 36 error codes; 420 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -46,6 +46,7 @@ Found: 140 diagnostic keys in 345 (key, function) rows, 35 error codes; 413 `fpr
 | -33 | `EFS_ERR_ISDIR` | EISDIR: the name is a directory and the call needs a non-directory |
 | -34 | `EFS_ERR_NOTDIR` | ENOTDIR: the name is not a directory and the call needs one |
 | -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
+| -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
 
 ## Diagnostic keys
 
@@ -60,6 +61,7 @@ Found: 140 diagnostic keys in 345 (key, function) rows, 35 error codes; 413 `fpr
 | `append-no-identity` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
+| `append-reserved-stop` | `src/client/write.c` | `efs_client_append_stage_commit` | `client/write` |
 | `append-wait` | `src/client/progress.c` | `qlock_report` | `client/progress` |
 | `append-wait-timeout` | `src/client/progress.c` | `qlock_report` | `client/progress` |
 | `background-pressure` | `src/client/efs_fuse/append.c` | `fuse_pressure_main` | `client/efs_fuse.append` |
@@ -110,6 +112,7 @@ Found: 140 diagnostic keys in 345 (key, function) rows, 35 error codes; 413 `fpr
 | `host-fault` | `src/server/raft_host.c` | `host_fault_defer_run` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_report_one_wait` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_pause` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_refuse` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_stale` | `server/raft_host` |
@@ -373,6 +376,7 @@ Found: 140 diagnostic keys in 345 (key, function) rows, 35 error codes; 413 `fpr
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_one` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_say_unrecoverable` | `server/segment_rebuild` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `sr_skip` | `server/segment_rebuild` |
+| `shared-take-back` | `src/client/write.c` | `efs_dcache_take_back` | `client/write` |
 | `stage-evict` | `src/client/stage_evict.c` | `evict_cold_tabs` | `client/stage_evict` |
 | `stage-evict` | `src/client/stage_evict.c` | `evict_pass` | `client/stage_evict` |
 | `stop-refused` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |

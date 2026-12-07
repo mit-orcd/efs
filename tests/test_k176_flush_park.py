@@ -19,7 +19,7 @@ code = r'''
 #include <time.h>
 #define DCACHE_SHARDS 64
 #define DCACHE_SLOTS 64
-struct dcache_ent { efs_ino_t ino; uint32_t ci; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
+struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[1]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
@@ -39,23 +39,21 @@ static int dcache_steal_dirty(efs_ino_t i, uint32_t c, uint8_t **copy, uint32_t 
     g_dcache.e[0].reclaim_claimed = 0;   /* a refused chunk is dirty and eligible again */
     return 1;
 }
-struct flush_pipe { int rc, n, ok; };
-static void flush_pipe_init(struct flush_pipe *p) { p->rc = EFS_OK; p->n = p->ok = 0; }
-static int flush_pipe_add(struct flush_pipe *p, efs_ino_t i, uint32_t c, uint8_t *copy, uint32_t len, uint64_t bg,
-                          uint64_t seq, uint32_t end, uint32_t doff, uint32_t dlen, const struct efs_chunk_entry *obs) {
-    (void)end; (void)i; (void)c; (void)copy; (void)len; (void)bg; (void)seq; (void)doff; (void)dlen; (void)obs;
-    p->n++;
-    return EFS_OK;
-}
-static int flush_pipe_drain(struct flush_pipe *p) {
-    if (!p->n) return EFS_OK;
+#define EFS_ERR_DRAIN_BUDGET (-1000)
+struct chunk_put_job { efs_ino_t ino; uint32_t ci; int reclaim_take, take_rc, rc; };
+/* One sweep: the pool takes each claimed chunk and PUTs it, as chunk_put_worker's reclaim_take. */
+static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
+    if (!n) return 0;
+    for (uint32_t k = 0; k < n; k++) {
+        jobs[k].take_rc = dcache_steal_dirty(jobs[k].ino, jobs[k].ci, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        jobs[k].rc = answer;
+    }
     pthread_mutex_lock(&ev_mu);
     sweeps++;
-    p->ok = answer == EFS_OK ? p->n : 0;
     if (answer == EFS_OK && !--room_after) { g_dcache.e[0].dirty = 0; g_dcache.dirty_bytes = 0; }
     if (sweeps >= 1000) { fprintf(stderr, "1000 sweeps: refused chunks are sent again without a kick\n"); exit(1); }
     pthread_mutex_unlock(&ev_mu);
-    return answer;
+    return 0;
 }
 #define pthread_cond_wait(c, m) parked_wait(c, m)
 ''' + s[a:b] + r'''

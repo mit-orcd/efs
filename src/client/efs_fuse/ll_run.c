@@ -1,3 +1,5 @@
+#include "delegation.h"
+#include "attr_wait.h"
 #include "efs/metrics.h"
 /* efs-fuse: low-level operation bodies (the *_run functions, read, readdir and friends). */
 #include "fuse_internal.h"
@@ -18,11 +20,15 @@ void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
     struct fuse_entry_param e;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
+    struct attr_call call = {.req = req, .ino = parent, .name = name};
+    efs_attr_call_begin(&call);
     t_lookup_memo_serial = lookup_memo_start();
     t_req = req;
     rc = efs_fuse_lookup_at(parent, name, &e);
     t_lookup_memo_serial = 0;
     t_req = NULL;
+    if (efs_attr_call_parked(&call))
+        return;
     deep_callback_reply_begin(&path_sample);
     if (rc)
         fuse_reply_err(req, -rc);
@@ -60,9 +66,13 @@ void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     struct stat st;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
+    struct attr_call call = {.req = req, .ino = ino};
+    efs_attr_call_begin(&call);
     t_req = req;
     rc = efs_fuse_getattr_ino(ino, &st, fi);
     t_req = NULL;
+    if (efs_attr_call_parked(&call))
+        return;
     deep_callback_reply_begin(&path_sample);
     if (rc)
         fuse_reply_err(req, -rc);
@@ -85,9 +95,7 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
         if (efs_client_stat_ino((efs_ino_t)ino, &row) == EFS_OK)
             old_size = (off_t)row.size;
     }
-    rc = efs_fuse_setattr_ino(ino, attr, to_set, fi);
-    if (rc == 0)
-        rc = efs_fuse_getattr_ino(ino, &st, fi);
+    rc = efs_fuse_setattr_ino(ino, attr, to_set, fi, &st);
     lookup_memo_mutation_end();
     t_req = NULL;
     if (rc)
@@ -251,9 +259,20 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     if (mutating)
         lookup_memo_mutation_begin();
     t_req = req;
+    struct open_call call = {.req = req};
+    efs_open_call_begin(&call);
     rc = efs_fuse_open_ino(ino, fi);
     if (mutating)
         lookup_memo_mutation_end();
+    t_req = NULL;
+    if (efs_open_call_parked(&call, ino, NULL, fi, NULL))
+        return;
+    ll_finish_open(req, ino, fi, rc);
+}
+
+void ll_finish_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, int rc)
+{
+    t_req = req;
     lookup_pin_open_done(req, rc);
     t_req = NULL;
     if (rc)
@@ -268,8 +287,26 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
  * worker keeps one buffer sized to the largest request it has seen. */
 #define LL_READ_BUF_MAX (16u << 20)
 
+/* Preserve the single owner-query budget across an entire data request,
+ * including the read copy fallback and every sparse-seek layout window. */
+#define LL_DATA_DEADLINE_MS 16000u
+static uint64_t ll_data_deadline_begin(void)
+{
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = stats_now_ms() + LL_DATA_DEADLINE_MS;
+    if (previous && previous < deadline)
+        deadline = previous;
+    efs_client_rpc_set_deadline_ms(deadline);
+    return previous;
+}
+
+static void ll_data_deadline_restore(uint64_t *previous)
+{
+    efs_client_rpc_set_deadline_ms(*previous);
+}
+
 #define LL_READ_REFS_MAX 32
-void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                     struct fuse_file_info *fi)
 {
     EFS_METRIC_SCOPE(EM_FUSE_READ);
@@ -282,12 +319,19 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
      * into a fresh allocation in libfuse 3.10). Anything else — a
      * partial chunk, a miss, a dirty overlay, a span — takes the copy
      * path below. */
-    if (virt_kind(ino) == 0 && size <= LL_READ_BUF_MAX &&
+    if (efs_client_strict_ino != ino && virt_kind(ino) == 0 && size <= LL_READ_BUF_MAX &&
         !fuse_odirect_unaligned(fi, off, size)) {
         efs_ino_t file = efs_file_ino(fi, (efs_ino_t)ino);
         struct efs_read_ref refs[LL_READ_REFS_MAX];
         int nr = efs_client_read_refs(file, (uint64_t)off, size, refs,
                                       LL_READ_REFS_MAX);
+        if (nr < 0 || efs_client_rpc_past_deadline()) {
+            for (int i = 0; i < nr; ++i)
+                efs_rdcache_unpin(refs[i].pin);
+            t_req = NULL;
+            fuse_reply_err(req, EIO);
+            return;
+        }
         if (nr > 0) {
             struct iovec iov[LL_READ_REFS_MAX];
             for (int i = 0; i < nr; i++) {
@@ -306,6 +350,11 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
             return;
         }
     }
+    if (efs_client_rpc_past_deadline()) {
+        t_req = NULL;
+        fuse_reply_err(req, EIO);
+        return;
+    }
     buf = size <= LL_READ_BUF_MAX
               ? reply_buffer_get(0, size < 4096 ? 4096 : size) : NULL;
     if (!buf) {
@@ -319,12 +368,30 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     }
     n = efs_fuse_read_ino(ino, buf, size, off, fi);
     t_req = NULL;
-    if (n < 0)
+    if (efs_client_rpc_past_deadline())
+        fuse_reply_err(req, EIO);
+    else if (n < 0)
         fuse_reply_err(req, -n);
     else
         fuse_reply_buf(req, buf, (size_t)n);
     if (owned)
         free(buf);
+}
+
+void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
+             struct fuse_file_info *fi)
+{
+    uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
+    struct efs_delegation_use use = {0};
+    int rc = efs_delegation_enter(fi, &use);
+    if (rc == EFS_OK && use.shared)
+        efs_client_strict_ino = ino;
+    if (rc == EFS_OK)
+        ll_read_body(req, ino, size, off, fi);
+    else
+        fuse_reply_err(req, -efs_rc_to_errno(rc));
+    efs_client_strict_ino = 0;
+    efs_delegation_leave(&use);
 }
 
 void ll_write_run(fuse_req_t req, fuse_ino_t ino, const char *buf,
@@ -449,32 +516,35 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
         fuse_reply_err(req, -efs_rc_to_errno(rc));
         return;
     }
+    struct efs_metadata_barrier barrier = {0};
     rc = efs_client_stat_refresh((efs_ino_t)ino, &row);
-    if (rc != EFS_OK) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, -fuse_stat_errno(rc));
-        return;
+    if (rc == EFS_OK)
+        rc = efs_metadata_begin(&barrier, &row, 0);
+    if (rc == EFS_OK)
+        rc = efs_client_rpc_getattr(g_client.export_id, ino, &row);
+    if (rc != EFS_OK)
+        rc = fuse_stat_errno(rc);
+    else if (efs_mode_is_dir(row.mode))
+        rc = -EISDIR;
+    else if (end > row.size && mode & FALLOC_FL_KEEP_SIZE)
+        rc = -EOPNOTSUPP;
+    else if (end > INT64_MAX)
+        rc = -EFBIG;
+    else if (end > row.size) {
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        uint64_t deadline = stats_now_ms() + 8000;
+        efs_client_rpc_set_deadline_ms(previous && previous < deadline ? previous : deadline);
+        efs_client_metadata_seq = barrier.id.seq;
+        rc = fuse_kill_privileges(ino);
+        if (!rc)
+            rc = efs_rc_to_errno(efs_client_extend(ino, end));
+        efs_client_metadata_seq = 0;
+        efs_client_rpc_set_deadline_ms(previous);
     }
-    if (efs_mode_is_dir(row.mode)) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, EISDIR);
-        return;
-    }
-    if (end <= row.size) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, 0);
-        return;
-    }
-    if (mode & FALLOC_FL_KEEP_SIZE) {
-        lookup_memo_mutation_end();
-        t_req = NULL;
-        fuse_reply_err(req, EOPNOTSUPP);
-        return;
-    }
-    rc = efs_fuse_truncate_ino(ino, (off_t)end, fi);
+    (void)fi;
+    int end_rc = efs_metadata_end(&barrier);
+    if (!rc)
+        rc = efs_rc_to_errno(end_rc);
     lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
@@ -682,12 +752,26 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                       mode_t mode, struct fuse_file_info *fi)
 {
-    struct fuse_entry_param e;
-    int rc;
     lookup_memo_mutation_begin();
     t_req = req;
-    struct efs_inode created;
-    rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
+    struct open_call call = {.req = req};
+    efs_open_call_begin(&call);
+    struct efs_inode created = {0};
+    int rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
+    t_req = NULL;
+    if (efs_open_call_parked(&call, parent, name, fi, &created)) {
+        lookup_memo_mutation_end();
+        return;
+    }
+    ll_finish_create(req, fi, &created, rc);
+}
+
+void ll_finish_create(fuse_req_t req, struct fuse_file_info *fi,
+                      const struct efs_inode *result, int rc)
+{
+    struct fuse_entry_param e;
+    const struct efs_inode created = *result;
+    t_req = req;
     int opened = (rc == 0);
     if (rc == 0 && created.ino) {
         /* CREATE already returned this committed row. A fresh GETATTR here
@@ -752,11 +836,14 @@ void ll_flock(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 void ll_lseek(fuse_req_t req, fuse_ino_t ino, off_t off, int whence,
                      struct fuse_file_info *fi)
 {
+    uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
     off_t r;
     t_req = req;
     r = efs_fuse_lseek_ino(ino, off, whence, fi);
     t_req = NULL;
-    if (r < 0)
+    if (efs_client_rpc_past_deadline())
+        fuse_reply_err(req, EIO);
+    else if (r < 0)
         fuse_reply_err(req, (int)-r);
     else
         fuse_reply_lseek(req, r);

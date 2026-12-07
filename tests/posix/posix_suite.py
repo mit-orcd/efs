@@ -1143,12 +1143,12 @@ def dir_mkdir_umask(d):
 
 @test
 def dir_chmod_and_create_denied(d):
+    _skip_root()
     sub = os.path.join(d, "sub")
     os.mkdir(sub)
     os.chmod(sub, 0o500)
     eq(statmod.S_IMODE(os.stat(sub).st_mode), 0o500, "dir chmod")
-    if os.geteuid() != 0:
-        expect_err(errno.EACCES, wr, os.path.join(sub, "f"), b"x")
+    expect_err(errno.EACCES, wr, os.path.join(sub, "f"), b"x")
     os.chmod(sub, 0o755)
 
 
@@ -1373,12 +1373,12 @@ def attr_umask_respected(d):
 
 @test
 def attr_access(d):
+    _skip_root()
     p = os.path.join(d, "f")
     wr(p, b"x")
     os.chmod(p, 0o444)
     assert os.access(p, os.R_OK), "readable"
-    if os.geteuid() != 0:   # root bypasses permission checks
-        assert not os.access(p, os.W_OK), "not writable"
+    assert not os.access(p, os.W_OK), "not writable"
 
 
 @test
@@ -2250,8 +2250,9 @@ def err_rename_dir_into_itself(d):
 @test
 def err_hardlink_to_dir(d):
     os.mkdir(os.path.join(d, "sub"))
-    expect_err((errno.EPERM, errno.EEXIST, errno.EACCES), os.link,
-               os.path.join(d, "sub"), os.path.join(d, "hl"))
+    dst = os.path.join(d, "hl")
+    eq(os.path.lexists(dst), False, "fresh destination")
+    expect_err(errno.EPERM, os.link, os.path.join(d, "sub"), dst)
 
 
 @test
@@ -2267,8 +2268,7 @@ def err_hardlink_nonexistent_src(d):
 
 @test
 def err_write_readonly_file(d):
-    if os.geteuid() == 0:
-        return  # root bypasses permission checks; skip
+    _skip_root()
     p = os.path.join(d, "f")
     wr(p, b"x")
     os.chmod(p, 0o444)
@@ -3026,44 +3026,71 @@ def opt_xattr(d):
 
 @test
 def opt_seek_hole_data(d):
+    if not hasattr(os, "SEEK_HOLE") or not hasattr(os, "SEEK_DATA"):
+        raise Fail("SEEK_HOLE/DATA unavailable in the Python interface", soft=True)
     p = os.path.join(d, "f")
+    payload_offset = 1 << 20
+    eof = payload_offset + 3
     fd = os.open(p, os.O_CREAT | os.O_RDWR, 0o644)
-    os.pwrite(fd, b"END", 1 << 20)
     try:
+        eq(os.pwrite(fd, b"END", payload_offset), 3, "sparse fixture write")
         hole = os.lseek(fd, 0, os.SEEK_HOLE)
+        eq(os.lseek(fd, 0, os.SEEK_CUR), hole, "SEEK_HOLE sets the offset")
         data = os.lseek(fd, 0, os.SEEK_DATA)
-    except (OSError, AttributeError) as e:
+        eq(os.lseek(fd, 0, os.SEEK_CUR), data, "SEEK_DATA sets the offset")
+        assert 0 <= data <= payload_offset, data
+        assert 0 <= hole < payload_offset or hole == eof, hole
+        eq(os.lseek(fd, payload_offset, os.SEEK_DATA), payload_offset, "written data")
+        eq(os.lseek(fd, payload_offset, os.SEEK_HOLE), eof, "implicit EOF hole")
+        for how in (os.SEEK_HOLE, os.SEEK_DATA):
+            for offset in (eof, eof + 1):
+                expect_err(errno.ENXIO, os.lseek, fd, offset, how)
+                eq(os.lseek(fd, 0, os.SEEK_CUR), eof, "failed seek leaves offset unchanged")
+            # Linux handlers can report ENXIO before applying the generic
+            # negative-offset check. The EFS unit test pins its EINVAL path.
+            expect_err((errno.EINVAL, errno.ENXIO), os.lseek, fd, -1, how)
+            eq(os.lseek(fd, 0, os.SEEK_CUR), eof, "negative seek leaves offset unchanged")
+        eq(os.fstat(fd).st_size, eof, "seek does not extend the file")
+        eq(rd(p), bytes(payload_offset) + b"END", "sparse file contents")
+        os.ftruncate(fd, 0)
+        for how in (os.SEEK_HOLE, os.SEEK_DATA):
+            expect_err(errno.ENXIO, os.lseek, fd, 0, how)
+        eq(os.fstat(fd).st_size, 0, "empty file remains empty")
+        eq(os.pwrite(fd, b"DATA", 0), 4, "dense write")
+        eq(os.lseek(fd, 0, os.SEEK_DATA), 0, "dense data")
+        eq(os.lseek(fd, 0, os.SEEK_HOLE), 4, "virtual hole reachable from below EOF")
+        eq(os.fstat(fd).st_size, 4, "dense seek does not extend the file")
+    finally:
         os.close(fd)
-        if isinstance(e, AttributeError) or getattr(e, "errno", None) in (
-                errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-            raise Fail("SEEK_HOLE/DATA unsupported: %s" % e, soft=True)
-        raise Fail("SEEK_HOLE/DATA: %s" % e)
-    os.close(fd)
-    if hole != 0:
-        raise Fail("SEEK_HOLE from 0 got %d, want 0 (leading hole)" % hole)
-    if data < (1 << 20):
-        raise Fail("SEEK_DATA from 0 got %d, want >= 1MiB" % data)
 
 
 @test
 def opt_copy_file_range(d):
+    if not hasattr(os, "copy_file_range"):
+        raise Fail("copy_file_range unavailable in the Python interface", soft=True)
     src = os.path.join(d, "src")
     dst = os.path.join(d, "dst")
-    wr(src, b"ABCDEFGH")
-    fd_s = os.open(src, os.O_RDONLY)
-    fd_d = os.open(dst, os.O_CREAT | os.O_RDWR, 0o644)
-    try:
-        n = os.copy_file_range(fd_s, fd_d, 8)
-    except OSError as e:
-        os.close(fd_s)
-        os.close(fd_d)
-        if e.errno in (errno.EOPNOTSUPP, errno.ENOTSUP, errno.EXDEV, errno.EINVAL):
-            raise Fail("copy_file_range unsupported: %s" % e, soft=True)
-        raise Fail("copy_file_range: %s" % e)
-    os.close(fd_s)
-    os.close(fd_d)
-    if n != 8 or rd(dst) != b"ABCDEFGH":
-        raise Fail("copy_file_range n=%s dst=%r" % (n, rd(dst)))
+    payload = b"ABCDEFGH"
+    wr(src, payload)
+    with open(src, "rb", buffering=0) as source, open(dst, "xb", buffering=0) as target:
+        fd_s, fd_d = source.fileno(), target.fileno()
+        s, t = os.fstat(fd_s), os.fstat(fd_d)
+        assert s.st_dev == t.st_dev and s.st_ino != t.st_ino
+        copied = 0
+        while copied < len(payload):
+            remaining = len(payload) - copied
+            try:
+                n = os.copy_file_range(fd_s, fd_d, remaining)
+            except OSError as e:
+                if copied == 0 and e.errno in (errno.ENOSYS, errno.EOPNOTSUPP):
+                    raise Fail("copy_file_range unsupported: %s" % e, soft=True)
+                raise
+            assert 0 < n <= remaining, (n, remaining)
+            copied += n
+            eq(os.lseek(fd_s, 0, os.SEEK_CUR), copied, "copy input offset")
+            eq(os.lseek(fd_d, 0, os.SEEK_CUR), copied, "copy output offset")
+        eq(os.copy_file_range(fd_s, fd_d, 1), 0, "copy at EOF")
+    eq(rd(dst), payload, "copy bytes")
 
 
 @test
@@ -3570,18 +3597,31 @@ def case_sensitive_names(d):
     eq(rd(os.path.join(d, "foo")), b"B", "foo")
 
 
-@test
-def o_append_pwrite_absolute(d):
-    """Linux (unlike POSIX) makes pwrite honor O_APPEND and write at EOF."""
+def append_pwrite_observation(d):
     p = os.path.join(d, "f")
     wr(p, b"aaaa")
-    fd = os.open(p, os.O_RDWR | os.O_APPEND)
-    try:
+    with open(p, "ab", buffering=0) as stream:
+        fd = stream.fileno()
+        assert fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_APPEND
+        os.lseek(fd, 2, os.SEEK_SET)
         n = os.pwrite(fd, b"ZZ", 1)
-        eq(n, 2, "pwrite n")
-    finally:
-        os.close(fd)
-    eq(rd(p), b"aaaaZZ", "Linux pwrite+O_APPEND appends")
+        eq(n, 2, "pwrite count")
+        eq(os.lseek(fd, 0, os.SEEK_CUR), 2, "pwrite open-file offset")
+    return rd(p), os.stat(p).st_size
+
+
+@test
+def o_append_pwrite_absolute(d):
+    eq(append_pwrite_observation(d), (b"aZZa", 4), "POSIX pwrite with O_APPEND")
+
+
+@extra
+def linux_append_pwrite_characterization(d):
+    if not sys.platform.startswith("linux"):
+        raise Fail("Linux behavior characterization", soft=True)
+    actual = append_pwrite_observation(d)
+    assert actual in ((b"aZZa", 4), (b"aaaaZZ", 6)), actual
+    print("pwrite with O_APPEND observed %r, size %d" % actual, flush=True)
 
 
 @test
@@ -4556,7 +4596,8 @@ def _self_test():
     expect(not core & extras, "core and extras overlap")
     expect(core | extras == {n for n, _ in TESTS}, "suite split loses tests")
     expect(extras == {"mmap_write_read", "mmap_private_not_visible",
-                     "virt_stats_readable", "virt_find_query", "virt_find_not_a_real_dir"},
+                     "virt_stats_readable", "virt_find_query", "virt_find_not_a_real_dir",
+                     "linux_append_pwrite_characterization"},
            "unexpected extras selection")
     expect(_parse_cli(["/tmp", "--suite", "invalid"]) is None,
            "invalid suite accepted")
@@ -5297,8 +5338,13 @@ def main(argv=None):
             os.fsync(f.fileno())
         os.replace(tmp, results_file)
 
+    mtime_spawn = None
+
     def record(name, status, detail):
         nonlocal npass, nfail, nskip, nnotrun
+        if mtime_spawn and name == "mtime_monotonic_many_writes":
+            print("mtime-case-receipt pid=%d spawn_ns=%d result_ns=%d status=%s" %
+                  (*mtime_spawn, time.monotonic_ns(), status), flush=True)
         with tsv_mu:
             by_name[name] = (status, detail)
             RESULTS.append((name, status, detail))
@@ -5365,14 +5411,25 @@ def main(argv=None):
     signal.signal(signal.SIGINT, _cut)
 
     def spawn_test(name, tdir):
+        nonlocal mtime_spawn
         case_timeout = max(test_timeout, getattr(dict(TESTS)[name], "_posix_timeout", test_timeout))
         child_env = dict(os.environ, EFS_POSIX_CASE_TIMEOUT_S=str(case_timeout))
         fd, result = tempfile.mkstemp(prefix="posix-result-")
         os.close(fd)
-        proc = subprocess.Popen(
-            [sys.executable, script, "--worker", name, tdir, result],
-            start_new_session=True, env=child_env)
+        cmd = [sys.executable, script, "--worker", name, tdir, result]
+        trace = os.environ.get("EFS_POSIX_MTIME_STRACE")
+        if trace and name == "mtime_monotonic_many_writes":
+            # -D preserves the worker's parent/PID and existing timeout.
+            # -ff leaves independent receipts for any traced task.
+            cmd = ["/usr/bin/strace", "-D", "-ff", "-ttt", "-T", "-y", "-s", "96",
+                   "-e", "trace=openat,write,pwrite64,close,newfstatat,statx,fstat,fsync,fdatasync,exit_group",
+                   "-o", trace, "--", *cmd]
+        timed = name == "mtime_monotonic_many_writes" and os.getenv("EFS_POSIX_MTIME_RECEIPT")
+        started = time.monotonic_ns() if timed else 0
+        proc = subprocess.Popen(cmd, start_new_session=True, env=child_env)
         live.append(proc)
+        if timed:
+            mtime_spawn = (proc.pid, started)
         if name in ("dir_deep_nesting", "names_crazy_dirs", "mtime_monotonic_many_writes", "dir_readdir_listing", "names_crazy_roundtrip"):
             _deep_phase("spawned", proc.pid, test_name=name)
         pidfile = os.environ.get("EFS_POSIX_SPAWN_PID")

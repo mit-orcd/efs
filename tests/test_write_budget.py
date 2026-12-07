@@ -10,7 +10,69 @@ root=Path(__file__).resolve().parents[1];s=csrc.module('efs_fuse')
 def fn(name):
  m=re.search(r'^(?:static )?int '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
+# K236 C1: both write entry points end a shared-mode write through the one function that discards a failed call's
+# bytes; a mounted test reaches only the entry libfuse picks.
+for name, size in (('efs_fuse_write', 'size'), ('efs_fuse_write_buf', 'buf ? fuse_buf_size(buf) : 0')):
+ body=fn(name)
+ assert 'int staged = rc == 0 && use.shared, listed = staged ? efs_dcache_shared_write_begin(ino) : -1;' in body, name
+ assert re.search(r'if \(staged\)\n\s+rc = shared_write_finish\(ino, fi, offset, '+re.escape(size)+r', rc, shared_cookie,\s+&failed_shared_report\);\n\s+efs_dcache_shared_write_end\(listed\);', body), name
+ assert 'shared_write_publish' not in body, name
+ # the full call table refuses the call before a byte is staged (R1)
+ assert "efs_dcache_shared_write_begin(ino) : -1;\n    if (staged && listed < 0) /* K236: no cell of the call table came free: nothing is staged */\n        staged = 0, rc = -EIO;\n" in body, name
+ # one shared write of a file at a time: taken before the refresh, given back after the discard
+ lock='rc = efs_rc_to_errno(efs_delegation_write_begin(&use));'
+ assert body.index(lock) < body.index('rc = shared_write_refresh(') < body.index('rc = shared_write_finish(') < body.index('efs_dcache_shared_write_end(listed);\n    efs_delegation_write_end(&use);'), name
+finish=fn('shared_write_finish')
+assert 'rc = shared_write_publish(ino, rc, cookie, unknown);' in finish and 'efs_dcache_take_back(ino, ' in finish
+# K236: a shared O_APPEND call settles its own reservation: kept on success, abandoned and discarded when it returned -1
+assert finish.index('if (fi && (fi->flags & O_APPEND)) {') < finish.index('append_shared_end(rc > 0, &off, &len)') < finish.index('} else if (rc < 0 && cs && size && offset >= 0)')
+for name in ('efs_fuse_write', 'efs_fuse_write_buf'):
+ body=fn(name)
+ assert body.index('if (staged && fi && (fi->flags & O_APPEND))\n        append_shared_begin();') < body.index('rc = shared_write_finish('), name
+refresh=fn('shared_write_refresh')
+assert refresh.index('efs_dcache_taken_back_pending(ino, first, end)') < refresh.index('efs_append_flush_report("shared-entry", ino)') < refresh.index('efs_dcache_drop_if_clean(ino, ci)')
 flags=['-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(root/'src/client/progress.c'),'-pthread']
+sole_writer = r'''
+#include "efs_fuse/delegation.h"
+
+/* The existing workload has one writer. Exercise the entry and leave
+ * around its original write, including failures before any bytes move. */
+static int active_delegation;
+int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{
+    (void)fi;
+    assert(!use->shared && !active_delegation);
+    active_delegation = 1;
+    return EFS_OK;
+}
+void efs_delegation_leave(struct efs_delegation_use *use)
+{
+    assert(!use->shared && active_delegation);
+    active_delegation = 0;
+}
+void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie)
+{
+    (void)fi; (void)cookie; assert(0 && "sole writer captured a shared error");
+}
+static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off,size_t size,int rc,uint64_t cookie,int *unknown)
+{
+    (void)ino; (void)fi; (void)off; (void)size; (void)rc; (void)cookie; (void)unknown;
+    assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
+}
+int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
+void append_shared_begin(void) { assert(0 && "sole writer kept a shared append"); }
+int efs_delegation_write_begin(struct efs_delegation_use *use) { (void)use; return 0; }
+void efs_delegation_write_end(struct efs_delegation_use *use) { (void)use; }
+void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
+{
+    (void)ino; (void)fi; (void)off; (void)size; (void)cookie;
+    assert(0 && "sole writer entered shared refresh");
+    return EFS_ERR_IO;
+}
+int efs_append_flush_report(const char *, efs_ino_t);
+static int efs_rc_to_errno(int rc) { assert(rc == EFS_OK); return 0; }
+'''
 code=r'''
 #include <stdint.h>
 #include <stddef.h>
@@ -51,6 +113,9 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 static __attribute__((unused)) void fuse_interrupt_watch(void) {}
 static __attribute__((unused)) int fuse_interrupt_end(int rc) {return rc;}
 typedef uint64_t fuse_ino_t;
+#define fills_chunk(n) ((void)(n),0)
+void efs_delegation_more_coming(struct fuse_file_info *fi) {(void)fi;}
+'''+sole_writer+r'''
 static int removal_result,removals;
 static int fuse_kill_write_privileges(fuse_ino_t i,struct fuse_file_info *f,size_t n,off_t o) {(void)i;(void)f;(void)n;(void)o;assert(scoped());removals++;return removal_result;}
 '''+fn('fuse_write_admission_error')+fn('efs_fuse_sync_write_result')+fn('fuse_write_errno')+fn('fuse_write_remove_privileges')+fn('efs_fuse_write')+fn('efs_fuse_write_buf')+r'''
@@ -259,6 +324,15 @@ kill_code = r'''
 #include "progress.h"
 struct fuse_file_info {int flags;};struct fuse_bufvec {int unused;};
 typedef uint64_t fuse_ino_t;
+#define fills_chunk(n) ((void)(n),0)
+void efs_delegation_more_coming(struct fuse_file_info *fi) {(void)fi;}
+'''+sole_writer+r'''
+int efs_append_flush_report(const char *why, efs_ino_t ino)
+{
+    (void)why; (void)ino;
+    assert(0 && "sole writer attempted a shared publication");
+    return EFS_ERR_IO;
+}
 typedef struct fake_req *fuse_req_t;
 struct fuse_ctx {pid_t pid;};
 typedef void (*fuse_interrupt_func_t)(fuse_req_t,void *);
@@ -301,6 +375,7 @@ static int efs_fuse_write_buf_run(const char *p,struct fuse_bufvec *b,off_t o,st
 static struct efs_progress *rec_seen[2];static int phases;
 struct efs_wb_description {int unused;};static struct efs_wb_description wbd2;
 struct efs_file_handle {struct efs_wb_description *errors;};static struct efs_file_handle fh2={&wbd2};
+uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){(void)fi;return 0;}
 static struct efs_file_handle *efs_file_handle(const struct fuse_file_info *fi) {(void)fi;return &fh2;}
 static uint64_t efs_wb_description_cursor(struct efs_wb_description *d) {(void)d;return 0;}
 static void efs_wb_description_rearm(struct efs_wb_description *d,uint64_t c) {(void)d;(void)c;}

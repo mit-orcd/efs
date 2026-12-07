@@ -5,6 +5,7 @@ import subprocess,tempfile
 r=Path(__file__).resolve().parents[1];s=(r/'src/client/ops.c').read_text();a=s.index('int efs_client_pull_layout_miss(');f=s[a:s.index('\n}',a)+2]
 code=r'''
 #include "client_internal.h"
+__thread efs_ino_t efs_client_strict_ino;
 #include <assert.h>
 static unsigned calls;static uint32_t start,end;static int reply;
 static int pull_groups_parallel(efs_ino_t ino,uint32_t a,uint32_t b,void*p){(void)ino;(void)p;calls++;start=a;end=b;return reply;}

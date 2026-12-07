@@ -39,6 +39,7 @@ static int append_abandon_owed(efs_ino_t ino){(void)ino;return 0;} /* K191: test
 struct efs_client g_client;
 struct fuse_file_info { uint64_t fh, lock_owner;unsigned flock_release; };
 struct efs_file_handle {uint64_t flock_owner;int flock_owner_known;};
+static int efs_delegation_detach(struct fuse_file_info *fi){assert(fi);return EFS_OK;}
 static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){(void)f;return NULL;}
 typedef uint64_t fuse_ino_t;
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
@@ -48,6 +49,8 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t ex,efs_ino_t ino,uint64_t ge
  fileid_calls++;(void)ex;(void)ino;(void)gen;(void)start;(void)recs;(void)count;*out=99;return EFS_OK;
 }
 void efs_client_put_fileid_note(efs_ino_t ino,uint64_t gen) { assert(ino && gen); }
+void efs_delegation_closed_edge(efs_ino_t ino,uint64_t gen) { assert(ino && gen); }
+void efs_delegation_abandon(efs_ino_t ino,uint64_t gen) { assert(ino && gen); } /* D83: only after a create's open step went out */
 int efs_client_lease_begin(struct efs_client_lease_request *r,efs_ino_t ino,uint64_t gen,unsigned flags,uint64_t token) {
  assert(!r->active&&gen==99&&!token);
  if(!(flags&EFS_LEASE_EDGE_OPEN)&&close_busy){close_busy--;return EFS_ERR_BUSY;}

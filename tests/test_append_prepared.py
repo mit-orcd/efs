@@ -54,7 +54,7 @@ static int unit_chunk_state(efs_ino_t ino,uint32_t ci,uint64_t *object){
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out){(void)ino;(void)ci;(void)out;return -1;}
 static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
 """
-c += '\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
+c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
 a=w.index('/* Append admission has no fallible');b=w.index('/* The host committed OUR object',a)
 c+='\n'+w[a:b]
 c+=r'''

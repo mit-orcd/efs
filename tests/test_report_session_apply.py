@@ -23,7 +23,15 @@ code=r'''
 #define HOST_PUB_F_MISSING_SHIFT 4
 #define HOST_PUB_F_MISSING_MASK (7u << HOST_PUB_F_MISSING_SHIFT)
 #define HOST_PUB_F_REJECT_GONE 128
-#define HOST_REPORT_REC_LEN (HOST_PUBLISH_LEN + 16u)
+#define HOST_REPORT_REC_LEN (HOST_PUBLISH_LEN + 24u)
+/* This fixture publishes on the shared (zero-grant) path. */
+int efs_delegation_publish_group(struct efs_kv *kv, uint8_t group, efs_ino_t ino,
+                                 uint64_t gen, const struct efs_opid *id, uint64_t grant)
+{
+    (void)kv; (void)group; (void)ino; (void)gen; (void)id;
+    assert(grant == 0);
+    return EFS_OK;
+}
 struct efs_raft_host { struct efs_kv *kv; };
 static unsigned effects,holds,releases,rejects;static int floor_rc,publish_rc,release_rc;
 static uint32_t rd32be(const uint8_t*p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}

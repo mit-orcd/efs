@@ -41,7 +41,7 @@ void lookup_pin_open_done(fuse_req_t req, int rc);
 void lookup_pin_expire(void);
 void lookup_pin_drop_all(void);
 int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
-                                struct fuse_file_info *fi);
+                         struct fuse_file_info *fi, struct stat *reply);
 int dirbuf_add(fuse_req_t req, char *buf, size_t bufsize, size_t *used,
                       const char *name, fuse_ino_t ino, mode_t mode, off_t next);
 struct deep_callback_sample deep_callback_begin(fuse_req_t req, const char *name);

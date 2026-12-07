@@ -28,7 +28,10 @@ code=r'''
 #include <string.h>
 #include <stdio.h>
 struct efs_client g_client;
-static uint64_t expected_gen=7;
+static uint64_t expected_gen=7, current_grant;
+static uint64_t file_grant(efs_ino_t ino, uint64_t gen) {
+ assert(ino==4097 && gen==7);return current_grant;
+}
 static uint64_t next_seq=1;static unsigned gen_rpcs,admits,sessions,settles;
 static int admit_rc,admit_lost,session_rc,unregistered,settle_rc,gen_rc;
 static int probe_rc,probe_done;static unsigned probes;
@@ -338,6 +341,39 @@ int main(void){
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
  probe_rc=0;probe_state=EFS_PUT_TICKET_PUBLISHED;
  assert(!efs_client_put_retry_admitted(4097,48,retained.object,retained.id.seq));
+ /* Physical removal and closed-description checks live in the callback.
+  * Here the exact ledger ticket independently needs a positive rejection. */
+ struct efs_unknown_report removed={.ino=retained.ino,.generation=retained.inode_gen,
+     .grant=retained.delegation_grant,.session=retained.id,.object=retained.object,
+     .put_sequence=retained.id.seq,.ci=retained.ci};
+ unsigned unchanged_settles=settles;
+ probe_state=EFS_PUT_TICKET_REJECTED;
+ assert(efs_client_put_rejected(&removed));
+ for(unsigned field=0;field<8;field++){
+    struct efs_unknown_report changed=removed;
+    switch(field){
+    case 0: changed.ino++;break;
+    case 1: changed.generation++;break;
+    case 2: changed.grant++;break;
+    case 3: changed.session.session_epoch++;break;
+    case 4: changed.session.client_uuid[0]++;break;
+    case 5: changed.object++;break;
+    case 6: changed.put_sequence++;break;
+    case 7: changed.ci++;break;
+    }
+    unsigned before=probes;
+    assert(!efs_client_put_rejected(&changed)&&probes==before);
+ }
+ uint32_t other_verdicts[]={EFS_PUT_TICKET_ADMITTED,EFS_PUT_TICKET_PUBLISHED,EFS_PUT_TICKET_RETIRED,0};
+ for(unsigned i=0;i<sizeof(other_verdicts)/sizeof(*other_verdicts);i++){
+    probe_state=other_verdicts[i];
+    assert(!efs_client_put_rejected(&removed));
+ }
+ probe_state=EFS_PUT_TICKET_REJECTED;probe_rc=EFS_ERR_NOT_FOUND;
+ assert(!efs_client_put_rejected(&removed));
+ probe_rc=EFS_ERR_NET;assert(!efs_client_put_rejected(&removed));
+ assert(settles==unchanged_settles&&efs_client_put_outstanding()==1);
+ probe_rc=0;
  /* K225: what the classifier asks of a record the row no longer shows: stored or not, never an inference */
  probe_state=EFS_PUT_TICKET_PUBLISHED;probe_before=probes;
  assert(efs_client_put_published(4097,48,retained.object,retained.id.seq)==1&&probes==probe_before+1);
@@ -434,6 +470,19 @@ int main(void){
   unsigned before=admits;admit_rc=EFS_ERR_BUSY;
   assert(admit(60,&c)==EFS_ERR_BUSY);
   assert(admits==before+1);admit_rc=0;efs_wait_scope_leave(&s);}
+ /* A rebase retains the grant of the refused snapshot through the
+  * replacement ticket, even when the same mount is offered the file again. */
+ struct efs_chunk_rec source={.ino=4097,.chunk_index=61,.file_generation=7,.delegation_grant=11};
+ g_client.delegation_grant=file_grant;efs_replay_source=&source;
+ unsigned old_admits=admits;
+ current_grant=15;assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ current_grant=0;assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ source.delegation_grant=0;current_grant=11;
+ assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ source.delegation_grant=11;source.file_generation=6;
+ assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
+ source.file_generation=7;assert(!admit(61,&c) && c.delegation_grant==11);
+ efs_replay_source=NULL;g_client.delegation_grant=NULL;
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
  return 0;
 }

@@ -17,6 +17,8 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k122_retained.py': 'K236 retained-close lifecycle is a separate required gate: make k122-retained-check runs both unlink orders and live/dead late REPORTs; make k122-retained-cleanup-check also checks actual local free. See docs/testing/k236-retained-integration-20261203.md',
+    'tests/test_k122_retained_cleanup.py': 'K236 deliberate-error cleanup has its own required make k122-retained-cleanup-check gate, separate from test-all; see docs/testing/k236-retained-integration-20261203.md',
     'tests/test_k237_report_inflight.py': 'K237 by-hand probe (modes sync|write, release R|L): two threads of one mount while the first REPORT answer is held; passes on devel too (not forceable red), so it guards nothing the gate needs; the gate guard is test_k237_again_wait.py; see docs/status/2026-12/k237-again-wait-20261202.md',
     'tests/test_resolve_diag.py': 'Control of the compile-time RESOLVE timing diagnostic (EFS_RESOLVE_DIAG) merged from the append candidate on Dec 2 (e0516c81d); it models the Linux thread id and clock, so it is run by hand on the Mac with the diagnostic work, not in the gate',
     'tests/test_k190_size_past_refused.py': 'K190 live reproducer, run by hand: no budget row until it is reliable and the gate has room; see docs/status/2026-11/k190-piece1-cut-20261130.md',
@@ -65,11 +67,30 @@ assert not unrun, 'unit binaries built by `all` but never run by `make test-all`
 
 scripts = sorted(str(p.relative_to(root)) for p in list((root / 'tests').glob('test_*.py')) + list((root / 'tests/faults').glob('test_*.py')))
 unrun = [s for s in scripts if s not in tokens and s not in NOT_WIRED]
+# K236 review condition D1: every mode of the cross-mount test is wired or carries its reason in the test file.
+import ast
+cross = (root / 'tests/test_k236_cross_mount.py').read_text()
+cross_modes = re.findall(r"mode\.add_argument\('(--[a-z0-9-]+)'", cross)
+cross_reasons = ast.literal_eval(re.search(r'^NOT_WIRED_MODES = (\{.*?^\})', cross, re.S | re.M).group(1))
+cross_wired = {flag for line in (root / 'Makefile').read_text().splitlines() if 'tests/test_k236_cross_mount.py' in line
+               for flag in re.findall(r'--[a-z0-9-]+', line)}
+assert cross_modes and not [m for m in cross_modes if (m in cross_wired) == (m in cross_reasons)], \
+    'k236 cross-mount modes neither wired nor explained, or both: %s' % [m for m in cross_modes if (m in cross_wired) == (m in cross_reasons)]
+assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode: %s' % (set(cross_reasons) - set(cross_modes))
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
 
 assert 'code-graph-check:' in makefile and '\tpython3 tests/test_code_graph.py' in makefile
+
+# These separate lifecycle gates remain mandatory and executable. Listing
+# them outside test-all must not silently lose a case or its cleanup check.
+retained = dry('k122-retained-check')
+cleanup = dry('k122-retained-cleanup-check')
+for case in ('unlink-before', 'unlink-after', 'late-live', 'late-dead'):
+    assert f'K122_RETAINED_CASE={case} python3 tests/test_k122_retained.py' in retained, case
+assert 'python3 tests/test_k122_retained_cleanup.py' in cleanup
+assert 'K122_RETAINED_CASE=free python3 tests/test_k122_retained.py' in cleanup
 
 # Task W: the normal unit binary does not claim a skipped fault arm. The
 # real fault-linked subcase must remain a prerequisite and a gate command.

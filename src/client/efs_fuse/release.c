@@ -1,4 +1,5 @@
 /* efs-fuse: release, control drain, destroy, rename, lseek. */
+#include "delegation.h"
 #include "fuse_internal.h"
 #include "release.h"
 #include "plock_init.h"
@@ -15,6 +16,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
     efs_client_note_meta_change(0);
     if (!fh) { efs_file_close(fi); return 0; }
     efs_fuse_plock_release_desc(ino, fi); /* K235: open file description locks go with the description */
+    int deleg_rc = efs_delegation_detach(fi);
     pthread_mutex_t *edge = open_edge_mu(fh);
     pthread_mutex_lock(edge);
     /* Keep the recorded owner even when a failed FLOCK left the kernel's
@@ -50,7 +52,7 @@ int efs_fuse_release_ino(fuse_ino_t ino, struct fuse_file_info *fi)
         efs_client_stage_evict_ino(fh);
     }
     pthread_mutex_unlock(edge);
-    return efs_rc_to_errno(lock_rc);
+    return efs_rc_to_errno(deleg_rc != EFS_OK ? deleg_rc : lock_rc);
 }
 
 /* Runs before unmount with mutations quiesced. Timeout of the control
@@ -167,67 +169,100 @@ int efs_fuse_rename_at(fuse_ino_t parent, const char *name,
 #define SEEK_HOLE 4
 #endif
 
-static off_t inode_seek_data_hole(const struct efs_inode *ino, off_t off, int whence)
+/* A bounded scan of owner replies. A scan that needs more windows uses
+ * the POSIX-conservative layout (all bytes before EOF are data). */
+#define SEEK_LAYOUT_WINDOWS 32
+#define SEEK_VIEW_TRIES 4
+
+static off_t inode_seek_data_hole(const struct efs_inode *row, off_t off, int whence)
 {
     if (off < 0)
         return -EINVAL;
-    if ((uint64_t)off >= ino->size) {
-        if (whence == SEEK_HOLE)
-            return (off_t)ino->size;
+    if ((uint64_t)off >= row->size)
         return -ENXIO;
-    }
     uint32_t cs = fuse_chunk_size();
-    if (cs == 0)
-        return (whence == SEEK_HOLE) ? (off_t)ino->size : -ENXIO;
-    uint32_t nci = (uint32_t)((ino->size + (uint64_t)cs - 1) / cs);
-    uint32_t start_ci = (uint32_t)((uint64_t)off / cs);
+    if (!cs)
+        return -EIO;
+    uint64_t end = (row->size - 1) / cs + 1;
+    uint64_t cursor = (uint64_t)off / cs;
+    int pending = efs_client_ino_has_unpublished_data(row->ino);
 
-    efs_client_lock_dir(ino->ino);
-    pthread_mutex_lock(&g_client.idx_mu);
-    if (whence == SEEK_DATA) {
-        for (uint32_t ci = start_ci; ci < nci; ci++) {
-            if (file_chunk_present(ino->ino, ci)) {
-                off_t data = (off_t)((uint64_t)ci * cs);
-                if (data < off)
-                    data = off;
-                pthread_mutex_unlock(&g_client.idx_mu);
-                efs_client_unlock_dir(ino->ino);
-                return data;
+    for (unsigned window = 0; cursor < end && window < SEEK_LAYOUT_WINDOWS; ++window) {
+        /* The protocol's last group cannot express its exclusive end. */
+        uint64_t group_end = (cursor | (EFS_CHUNK_GROUP_SIZE - 1u)) + 1;
+        if (group_end > UINT32_MAX)
+            break;
+        if (efs_client_rpc_past_deadline())
+            return -EIO;
+        struct efs_chunk_rec records[EFS_GETCHUNKS_MAX];
+        uint32_t count = EFS_GETCHUNKS_MAX;
+        int rc = efs_client_rpc_getchunks_fileid(g_client.export_id, row->ino,
+                                          row->generation, (uint32_t)cursor,
+                                          records, &count, NULL);
+        if (rc != EFS_OK)
+            return -EIO;
+        uint64_t next = count == EFS_GETCHUNKS_MAX
+                      ? (uint64_t)records[count - 1].chunk_index + 1 : group_end;
+        if (next > end)
+            next = end;
+        uint32_t i = 0;
+        for (; cursor < next; ++cursor) {
+            uint64_t start = cursor * cs;
+            int present = i < count && records[i].chunk_index == cursor;
+            if (present)
+                ++i;
+            else if (pending) {
+                uint64_t last = row->size - start < cs ? row->size : start + cs;
+                present = efs_client_ino_written_end(row->ino, start, last) > start;
             }
-        }
-        pthread_mutex_unlock(&g_client.idx_mu);
-        efs_client_unlock_dir(ino->ino);
-        return -ENXIO;
-    }
-    for (uint32_t ci = start_ci; ci < nci; ci++) {
-        if (!file_chunk_present(ino->ino, ci)) {
-            off_t hole = (off_t)((uint64_t)ci * cs);
-            if (hole < off)
-                hole = off;
-            pthread_mutex_unlock(&g_client.idx_mu);
-            efs_client_unlock_dir(ino->ino);
-            return hole;
+            if (present == (whence == SEEK_DATA))
+                return start > (uint64_t)off ? (off_t)start : off;
         }
     }
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(ino->ino);
-    return (off_t)ino->size;
+    if (cursor < end && whence == SEEK_DATA)
+        return off;
+    return whence == SEEK_HOLE ? (off_t)row->size : -ENXIO;
 }
 
-off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
-                                struct fuse_file_info *fi)
+static off_t seek_current_view(fuse_ino_t ino, off_t off, int whence,
+                        struct fuse_file_info *fi)
 {
-    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
-    struct efs_inode row;
-    int rc;
-    efs_client_lock_dir(inum);
-    pthread_mutex_lock(&g_client.idx_mu);
-    rc = efs_export_get_inode(&g_client.export, inum, &row);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(inum);
-    if (rc != 0)
-        return -ENOENT;
-    if (whence != SEEK_DATA && whence != SEEK_HOLE)
+    if (off < 0 || (whence != SEEK_DATA && whence != SEEK_HOLE))
         return -EINVAL;
-    return inode_seek_data_hole(&row, off, whence);
+    efs_ino_t inum = efs_file_ino(fi, (efs_ino_t)ino);
+    for (unsigned attempt = 0; attempt < SEEK_VIEW_TRIES; ++attempt) {
+        struct efs_inode before, after;
+        if (efs_client_rpc_past_deadline())
+            return -EIO;
+        if (efs_client_data_view(inum, &before) != EFS_OK)
+            return -EIO;
+        off_t result = inode_seek_data_hole(&before, off, whence);
+        if (result == -EIO || (uint64_t)off >= before.size)
+            return result;
+        /* K121 revision covers owner lane publications as well as size.
+         * Validate the windows against the same FileID and revision. */
+        if (efs_client_rpc_past_deadline() ||
+            efs_client_data_view(inum, &after) != EFS_OK)
+            return -EIO;
+        if (before.generation == after.generation &&
+            before.revision && before.revision == after.revision &&
+            before.content_epoch == after.content_epoch && before.size == after.size)
+            return result;
+    }
+    return -EIO;
+}
+
+/* Keep K236's rights/recall fence around the fresh, revision-checked seek. */
+off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
+                        struct fuse_file_info *fi)
+{
+    if (off < 0 || (whence != SEEK_DATA && whence != SEEK_HOLE))
+        return -EINVAL;
+    struct efs_delegation_use use = {0};
+    int rc = efs_delegation_enter(fi, &use);
+    if (rc != EFS_OK)
+        return efs_rc_to_errno(rc);
+    off_t result = seek_current_view(ino, off, whence, fi);
+    efs_delegation_leave(&use);
+    return result;
 }

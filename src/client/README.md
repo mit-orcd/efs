@@ -77,7 +77,7 @@ Select the catalogue rows ([tests/budgets.tsv](../../tests/budgets.tsv), column 
 - `python3 scripts/tests_for.py client/bufpool`
 - `python3 scripts/tests_for.py client/client_internal`
 - `python3 scripts/tests_for.py client/data_commit`
-- `python3 scripts/tests_for.py client/efs_fuse` (all 108; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
+- `python3 scripts/tests_for.py client/efs_fuse` (all 118; one file at a time: `client/efs_fuse.open`, `.append`, `.writeback`, `.write`,
   `.namespace`, `.release`, `.getattr`, `.lookup`, `.ll_run`, `.plock_init`, `.support`, `.find_res`, `.main`; see [`efs_fuse/README.md`](efs_fuse/README.md))
 - `python3 scripts/tests_for.py client/inode_rpc`
 - `python3 scripts/tests_for.py client/node_cache`
@@ -110,5 +110,17 @@ The wait in a wait scope, the reader's scope and closes by the opener only (K171
 - [K35](../../docs/status/alpha-1.0-2plus1-checklist.md) — fsync COMMIT on every node returns `EIO` while a member is down (`data_commit.c`).
 
 **READDIR transport retry (K114/U4).** `efs_client_rpc_readdir_cur` repeats a failed send or receive on another voter, from the unchanged name/source cookie, within the existing 16-attempt limit and caller deadline. Each receive uses the silent-peer hook. Failed or malformed attempts publish no entries/count/cursor. Each successful page is freshly proved by the server; this is not a snapshot spanning pages. `python3 tests/test_u4_readdir_retry.py` executes the actual function with lost reply/send, malformed replacement, exhaustion and deadline cases. Live Linux cut/leader/replay qualification is still owed; see the [U4 evidence page](../../results/u4-readdir-identity-work-20261118.md).
+
+**Delegation read retry (K236/K114).** `delegation_query` admits only the
+DELEGATION, DELEGATION_NEXT and DELEGATION_ATTRS read tags to the existing
+silent-peer exchange. A failed attempt repeats the identical FileID, cursor
+and requester identity on another voter, retaining the eight-attempt cap,
+caller deadline and full reply validation. A definite application result is
+returned unchanged. The callback watcher therefore need not wait out the
+raw transport timeout on a stopped member. Delegation mutations and the
+revocation ladder retain their existing transport; a late revoke BEGIN
+must never be introduced after FINISH. `python3 tests/test_k114_read_sites.py
+query` executes the real query and exchange bodies for all three tags and
+rejects a mutation tag; `report` retains the raw-revocation exclusion.
 
 **XATTR identity (K114/U4).** SET/REMOVE allocate one bounded client opid slot and carry its UUID/epoch/sequence/ack through retries. The handler requires the full suffix; old session-only mutation frames are refused. GET/LIST remain read requests. Reply cuts remain disabled pending live qualification. `python3 tests/test_u4_xattr_receipt.py` executes the client framing, handler, host packing/apply and metadata blob/window paths with controlled transport/session seams.

@@ -824,6 +824,58 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
     }
 }
 
+/* Decode the exact mapping the caller observed. A shared reader obtains
+ * this image from its own GETCHUNKS reply, independently of local staging. */
+static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
+                         const struct efs_chunk_entry *ce, int published)
+{
+    uint32_t frag_len = data_frag_size();
+    uint8_t zck[EFS_HASH_SIZE];
+    int stub = 0;
+    /* Hole, not a GET. Reasons a GET here is DECODE:
+     *  - truncate stubs (zero digest / all-zero checksums, no objects)
+     *  - size grown with no chunk map (ftruncate)
+     *  - recycled ino leftover `{ci}.{fi}` (store keys ignore inode gen)
+     * A published non-stub mapping is a real object; fail loud. */
+    if (published) {
+        efs_hash_zero_fragment_len(frag_len, zck);
+        if ((memcmp(ce->checksums[0], zck, EFS_HASH_SIZE) == 0 &&
+             memcmp(ce->checksums[1], zck, EFS_HASH_SIZE) == 0 &&
+             memcmp(ce->checksums[2], zck, EFS_HASH_SIZE) == 0) ||
+            (efs_bytes_are_zero(ce->checksums[0], EFS_HASH_SIZE) &&
+             efs_bytes_are_zero(ce->checksums[1], EFS_HASH_SIZE) &&
+             efs_bytes_are_zero(ce->checksums[2], EFS_HASH_SIZE)))
+            stub = 1;
+        else {
+            efs_hash_zero_fragment(zck);
+            if (memcmp(ce->checksums[0], zck, EFS_HASH_SIZE) == 0 &&
+                memcmp(ce->checksums[1], zck, EFS_HASH_SIZE) == 0 &&
+                memcmp(ce->checksums[2], zck, EFS_HASH_SIZE) == 0)
+                stub = 1;
+        }
+    }
+    if (stub || !published ||
+        (ce->read_view.count && ce->read_view.parts[0].len == 0))
+        memset(buf, 0, len);
+    else {
+        int rc = efs_client_decode_placed_chunk_attempts(ino, ci, buf, len,
+                                                         frag_len, 2, 0, ce);
+        if (rc != EFS_OK)
+            return rc;
+    }
+    if (!published)
+        return EFS_OK;
+    if (ce->read_view.count) {
+        if (ce->read_view.chunk_size != len ||
+            ce->read_view.count != ce->ndelta + 1 ||
+            ce->read_view.parts[0].off || ce->read_view.parts[0].len > len)
+            return EFS_ERR_PROTO;
+        memset(buf + ce->read_view.parts[0].len, 0,
+               len - ce->read_view.parts[0].len);
+    }
+    return overlay_chunk_deltas_ce(ino, ci, buf, len, ce);
+}
+
 static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                                 uint32_t len, struct efs_chunk_entry *obs,
                                 int *have_obs)
@@ -832,10 +884,7 @@ static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
     if (!buf || !cs || len != cs)
         return EFS_ERR_INVAL;
     int published = 0;
-    int stub = 0;
     struct efs_chunk_entry ce;
-    uint32_t frag_len = data_frag_size();
-    uint8_t zck[EFS_HASH_SIZE];
 
     memset(&ce, 0, sizeof(ce));
     pthread_mutex_lock(&g_client.idx_mu);
@@ -847,28 +896,6 @@ static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
         *obs = ce;
     if (have_obs)
         *have_obs = published;
-    /* Hole, not a GET. Reasons a GET here is DECODE:
-     *  - truncate stubs (zero digest / all-zero checksums, no objects)
-     *  - size grown with no chunk map (ftruncate)
-     *  - recycled ino leftover `{ci}.{fi}` (store keys ignore inode gen)
-     * A published non-stub mapping is a real object; fail loud. */
-    if (published) {
-        efs_hash_zero_fragment_len(frag_len, zck);
-        if ((memcmp(ce.checksums[0], zck, EFS_HASH_SIZE) == 0 &&
-             memcmp(ce.checksums[1], zck, EFS_HASH_SIZE) == 0 &&
-             memcmp(ce.checksums[2], zck, EFS_HASH_SIZE) == 0) ||
-            (efs_bytes_are_zero(ce.checksums[0], EFS_HASH_SIZE) &&
-             efs_bytes_are_zero(ce.checksums[1], EFS_HASH_SIZE) &&
-             efs_bytes_are_zero(ce.checksums[2], EFS_HASH_SIZE)))
-            stub = 1;
-        else {
-            efs_hash_zero_fragment(zck);
-            if (memcmp(ce.checksums[0], zck, EFS_HASH_SIZE) == 0 &&
-                memcmp(ce.checksums[1], zck, EFS_HASH_SIZE) == 0 &&
-                memcmp(ce.checksums[2], zck, EFS_HASH_SIZE) == 0)
-                stub = 1;
-        }
-    }
     if (obs && !published) {
         /* A flush merging onto "no row" builds its image on zeros. With
          * the local table a cache (D2 windows, the evictor) this can be
@@ -886,26 +913,7 @@ static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                     (unsigned long long)ino, ci, (unsigned long long)n);
         }
     }
-    if (stub || !published ||
-        (ce.read_view.count && ce.read_view.parts[0].len == 0))
-        memset(buf, 0, len);
-    else {
-        int rc = efs_client_decode_placed_chunk_attempts(ino, ci, buf, cs,
-                                                         frag_len, 2, 0, &ce);
-        if (rc != EFS_OK)
-            return rc;
-    }
-    if (!published)
-        return EFS_OK;
-    if (ce.read_view.count) {
-        if (ce.read_view.chunk_size != len ||
-            ce.read_view.count != ce.ndelta + 1 ||
-            ce.read_view.parts[0].off || ce.read_view.parts[0].len > len)
-            return EFS_ERR_PROTO;
-        memset(buf + ce.read_view.parts[0].len, 0,
-               len - ce.read_view.parts[0].len);
-    }
-    return overlay_chunk_deltas_ce(ino, ci, buf, len, &ce);
+    return fetch_mapping(ino, ci, buf, len, &ce, published);
 }
 
 
@@ -1046,6 +1054,7 @@ struct rdcache_ent {
     uint64_t gen; /* chunk-map generation these bytes were decoded from */
     int published; /* K212: the base and every span of gen, no own unpublished byte: a hit has nothing to repaint */
     int pending;  /* a fetch of this key is in flight; data may be stale */
+    uint64_t pending_key; /* read key that fetch is for; 0 = unknown */
     int pins;     /* readers replying straight out of data (efs_client_read_refs):
                    * never a victim, never overwritten while > 0 */
 };
@@ -1615,6 +1624,8 @@ struct chunk_get_job {
     int ext;   /* chunk points into the caller's read buffer: no pool
                 * buffer, no copy-out, never freed here */
     int rc;
+    const struct efs_chunk_entry *map; /* shared read: exactly this mapping, no local staging */
+    struct efs_inode *attr; /* shared read: its closing GETATTR, beside the fetches */
     uint8_t *chunk; /* data_chunk_size() bytes, owned by caller unless owned */
     struct get_batch *bp;
     uint64_t deadline;
@@ -1653,11 +1664,99 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
                            uint32_t len, uint64_t *published);
 static void rdcache_cancel(efs_ino_t ino, uint32_t ci);
 
+/* The published image of exactly this mapping. The key covers every object and
+ * checksum, so bytes fetched before the mapping was read are still these bytes.
+ * An image with a writer's own bytes (published 0) is never served. */
+static int rdcache_exact(efs_ino_t ino, uint32_t ci, uint64_t key, uint8_t *dst, uint32_t len)
+{
+    uint32_t s = rdcache_slot(ino, ci);
+    pthread_mutex_t *mu = rdcache_mu(s);
+    int rc = EFS_OK, found = 0, pending;
+    pthread_mutex_lock(mu);
+    do {
+        pending = 0;
+        for (int w = 0; w < RDCACHE_WAYS && !found; w++) {
+            struct rdcache_ent *c = &g_rdcache.e[s][w];
+            if (c->ino != ino || c->ci != ci)
+                continue;
+            pending |= c->pending && (!c->pending_key || c->pending_key == key); /* not another version's */
+            if (!c->pending && c->data && c->published && c->gen == key && c->len >= len) {
+                memcpy(dst, c->data, len);
+                c->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED);
+                found = 1;
+            }
+        }
+        if (!found && pending) /* a prefetch is fetching this chunk */
+            rc = get_wait_budget(&g_rdcache.cv[s & (RDCACHE_STRIPES - 1)], mu);
+    } while (!found && pending && rc == EFS_OK);
+    pthread_mutex_unlock(mu);
+    return rc != EFS_OK ? rc : found;
+}
+
+/* A read-ahead's mark: 1 = this caller fetches; 0 = the image is here or
+ * someone is fetching it. A reader of the key waits on the mark. */
+static int rdcache_claim(efs_ino_t ino, uint32_t ci, uint64_t key)
+{
+    uint32_t s = rdcache_slot(ino, ci);
+    pthread_mutex_t *mu = rdcache_mu(s);
+    struct rdcache_ent *victim = NULL;
+    pthread_mutex_lock(mu);
+    for (int w = 0; w < RDCACHE_WAYS; w++) {
+        struct rdcache_ent *c = &g_rdcache.e[s][w];
+        if (c->ino == ino && c->ci == ci && (c->pending || (c->data && c->published && c->gen == key))) {
+            pthread_mutex_unlock(mu);
+            return 0;
+        }
+        if (c->pending || c->pins > 0)
+            continue;
+        if (!victim || (victim->data && (!c->data || c->tick < victim->tick)))
+            victim = c;
+    }
+    if (victim) {
+        victim->ino = ino;
+        victim->ci = ci;
+        victim->pending = 1;
+        victim->pending_key = key;
+        victim->gen = 0;
+    }
+    pthread_mutex_unlock(mu);
+    return victim != NULL;
+}
+
+static int get_exact(struct chunk_get_job *job, uint32_t chunk_size)
+{
+    uint64_t key = efs_chunk_read_key(job->map);
+    if (job->owned) { /* read-ahead: the buffer becomes the cache way */
+        if (!key || !rdcache_claim(job->ino, job->ci, key))
+            return EFS_OK;
+        int rc = fetch_mapping(job->ino, job->ci, job->chunk, chunk_size, job->map, 1);
+        if (rc == EFS_OK && rdcache_put_inner(job->ino, job->ci, job->chunk, chunk_size, 1, key, 1))
+            job->chunk = NULL;
+        rdcache_cancel(job->ino, job->ci);
+        return rc;
+    }
+    int rc = key ? rdcache_exact(job->ino, job->ci, key, job->chunk, chunk_size) : 0;
+    if (rc)
+        return rc < 0 ? rc : EFS_OK;
+    rc = fetch_mapping(job->ino, job->ci, job->chunk, chunk_size, job->map, 1);
+    if (rc == EFS_OK && key)
+        (void)rdcache_put_inner(job->ino, job->ci, job->chunk, chunk_size, 0, key, 1);
+    return rc;
+}
+
 static void *chunk_get_worker(void *arg)
 {
     struct chunk_get_job *job = arg;
     uint32_t chunk_size = data_chunk_size();
     int acq;
+    if (job->attr) {
+        job->rc = efs_client_rpc_getattr(g_client.export_id, job->ino, job->attr);
+        return NULL;
+    }
+    if (job->map) {
+        job->rc = get_exact(job, chunk_size);
+        return NULL;
+    }
     /* Same-mount read of a chunk this client still holds. efs_dcache_copy
      * serves a current image and refuses one the map does not name. */
     if (efs_dcache_copy(job->ino, job->ci, 0, job->chunk, chunk_size) == 0) {
@@ -2117,6 +2216,7 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
             e->ino = ino;
             e->ci = ci;
             e->pending = 1;
+            e->pending_key = 0;
             e->gen = 0;
         }
         pthread_mutex_unlock(mu);
@@ -2318,6 +2418,29 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
     return EFS_OK;
 }
 
+/* Refresh just the requested committed mappings. Read bodies can still
+ * come from cache when their validated mapping matches; unpublished data
+ * remains governed by the existing overlay and PUT-window checks. */
+static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
+                          struct efs_inode *row, int *leased)
+{
+    *leased = 0;
+    int rc = efs_client_data_view(ino, row);
+    if (rc == EFS_ERR_NOT_FOUND && efs_client_stage_is_open(ino) &&
+        efs_client_stat_local(ino, row) == EFS_OK && row->nlink == 0) {
+        *leased = 1;
+        return EFS_OK;
+    }
+    if (rc != EFS_OK)
+        return rc;
+    if (!size || off >= row->size)
+        return EFS_OK;
+    uint64_t end = row->size < off + size ? row->size : off + size;
+    uint32_t cs = data_chunk_size();
+    return efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),
+                                        (uint32_t)((end - 1) / cs) + 1);
+}
+
 int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
                          struct efs_read_ref *refs, int max_refs)
 {
@@ -2332,20 +2455,15 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
     if (!cs || size == 0 || (offset % cs) != 0 || (size % cs) != 0 ||
         size / cs > (size_t)max_refs || efs_ino_is_meta_table(ino))
         return 0;
-    pthread_mutex_lock(&g_client.idx_mu);
-    struct efs_inode inode;
-    int have_row = (efs_export_get_inode(&g_client.export, ino, &inode) == 0);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    if (!have_row || offset + size > inode.size)
-        return 0;
     for (uint32_t i = 0; i < size / cs; ++i)
         if (!rdcache_ready(ino, (uint32_t)(offset / cs) + i, cs))
             return 0;
-    uint32_t rci0 = (uint32_t)(offset / cs), rci1 = (uint32_t)((offset + size - 1) / cs) + 1;
-    int sequential = size >= cs || (t_seq_ino == ino && offset == t_seq_next);
-    if (!efs_client_map_fresh(ino, rci0, rci1) &&
-        efs_client_pull_chunks_range(ino, rci0,
-            refresh_end(rci0, rci1, sequential, inode.size)) != EFS_OK)
+    struct efs_inode inode;
+    int leased;
+    int rc = read_open_view(ino, offset, size, &inode, &leased);
+    if (rc != EFS_OK)
+        return rc;
+    if (leased || offset + size > inode.size)
         return 0;
     int window_rc = efs_dcache_put_win_wait(ino, cs, offset, size);
     if (window_rc < 0)
@@ -2399,7 +2517,8 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
 }
 
 static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *buf,
-                           size_t *out_len, int *moved)
+                           size_t *out_len, int *moved,
+                           const struct efs_inode *open_view)
 {
     if (!out_len || (!buf && size))
         return EFS_ERR_INVAL;
@@ -2416,12 +2535,17 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         return EFS_OK;
     }
 
-    efs_client_lock_dir(ino);
-    pthread_mutex_lock(&g_client.idx_mu);
     struct efs_inode inode;
-    int have_row = (efs_export_get_inode(&g_client.export, ino, &inode) == 0);
-    pthread_mutex_unlock(&g_client.idx_mu);
-    efs_client_unlock_dir(ino);
+    int have_row = 1;
+    if (open_view) {
+        inode = *open_view;
+    } else {
+        efs_client_lock_dir(ino);
+        pthread_mutex_lock(&g_client.idx_mu);
+        have_row = efs_export_get_inode(&g_client.export, ino, &inode) == 0;
+        pthread_mutex_unlock(&g_client.idx_mu);
+        efs_client_unlock_dir(ino);
+    }
     if (!have_row) {
         /* Row miss on an open fd: the staging-table evictor (client-cache
          * design Part A) may have dropped a clean row — refetch from the
@@ -2515,7 +2639,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
          * must not return that hit raw (peer_overlap_pwrite_chunk_straddle). */
         int prc = efs_client_map_fresh(ino, ci, ci + 1) ? EFS_OK
                 : efs_client_pull_chunks_range(ino, ci, ci + 1);
-        if (prc != EFS_OK && prc != EFS_ERR_NOT_FOUND)
+        if (prc != EFS_OK && (ino == efs_client_strict_ino || prc != EFS_ERR_NOT_FOUND))
             return prc;
         if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
             int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);
@@ -2643,7 +2767,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                      * K185: on a file that was ever truncated any other
                      * failure fails the read: the cached map may hold
                      * the discarded bytes. */
-                    int cached = prc == EFS_ERR_NOT_FOUND || !inode.content_epoch;
+                    int cached = ino != efs_client_strict_ino &&
+                                 (prc == EFS_ERR_NOT_FOUND || !inode.content_epoch);
 
                     for (uint32_t i = 0; i < batch; i++) {
                         if (jobs[i].have_ce)
@@ -2720,16 +2845,230 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
     return EFS_OK;
 }
 
+/* Read up to one GETCHUNKS group directly into the request's snapshot.
+ * A missing record within the requested window is a hole. Never look in
+ * the staging table for it; a failed shared write may have left bytes there. */
+static int shared_maps(efs_ino_t ino, uint64_t gen, uint32_t first, uint32_t count,
+                       struct efs_chunk_entry *maps)
+{
+    struct efs_chunk_rec *wire = calloc(count, sizeof(*wire));
+    if (!wire)
+        return EFS_ERR_NOMEM;
+    uint32_t n = count;
+    int rc = efs_client_rpc_getchunks_fileid(g_client.export_id, ino, gen, first, wire, &n, NULL);
+    if (rc == EFS_OK)
+        memset(maps, 0, count * sizeof(*maps));
+    for (uint32_t i = 0; rc == EFS_OK && i < n; ++i) {
+        const struct efs_chunk_rec *r = &wire[i];
+        uint32_t at = r->chunk_index - first;
+        if (at >= count)
+            break; /* A sparse reply can include later records in the group. */
+        struct efs_chunk_entry *ce = &maps[at];
+        ce->ino = ino;
+        ce->chunk_index = r->chunk_index;
+        ce->generation = r->chunk_generation ? r->chunk_generation : r->base_gen;
+        ce->read_view = r->read_view;
+        ce->delta_seq = r->delta_base_seq;
+        ce->ndelta = r->delta_base_n;
+        memcpy(ce->fragment_nodes, r->nodes, sizeof(ce->fragment_nodes));
+        memcpy(ce->checksums, r->checksums, sizeof(ce->checksums));
+        memcpy(ce->deltas, r->deltas, ce->ndelta * sizeof(ce->deltas[0]));
+        if (r->publish_flags & EFS_CHUNK_REC_F_PACKED)
+            rc = efs_pack_ref_decode(r->packed_ref, sizeof(r->packed_ref), &ce->packed);
+    }
+    free(wire);
+    return rc;
+}
+
+static uint32_t shared_window(uint32_t ci, uint32_t left)
+{
+    uint32_t room = EFS_CHUNK_GROUP_SIZE - ci % EFS_CHUNK_GROUP_SIZE;
+    return left < room ? left : room;
+}
+
+/* The GETATTRs bracket all mapping reads. A shrink moves the content
+ * epoch, even if a subsequent grow restores the initial EOF. For a read
+ * crossing groups, compare earlier windows after reading the final one. */
+/* K236 (review C2): did the file change under a shared read's round? Another mount's append moves the size on every
+ * round; the bytes below both sizes are the same before and after it, so only a size that is, or was, inside the
+ * range read asks for another round. A truncate moves the content epoch. */
+static int shared_read_moved(const struct efs_inode *before, const struct efs_inode *after, uint64_t offset, size_t size)
+{
+    uint64_t end = offset + size;
+    return after->generation != before->generation || after->content_epoch != before->content_epoch ||
+           (after->size != before->size && (before->size < end || after->size < end));
+}
+
+static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *buf,
+                             size_t *out_len, int *moved)
+{
+    uint32_t cs = data_chunk_size();
+    if (!out_len)
+        return EFS_ERR_INVAL;
+    *out_len = 0;
+    if ((!buf && size) || efs_write_extent_valid(offset, size, cs) != EFS_OK)
+        return EFS_ERR_INVAL;
+    if (!size)
+        return EFS_OK;
+    struct efs_inode before, after;
+    int rc = efs_client_rpc_getattr(g_client.export_id, ino, &before);
+    if (rc != EFS_OK || offset >= before.size)
+        return rc;
+    if (size > before.size - offset)
+        size = before.size - offset;
+    uint32_t first = offset / cs;
+    uint64_t last = (offset + size - 1) / cs;
+    uint64_t num = last - first + 1;
+    if (num > SIZE_MAX / sizeof(struct efs_chunk_entry) || num > UINT32_MAX)
+        return EFS_ERR_OVERFLOW;
+    uint32_t count = num;
+    /* A read of whole chunks short of the end also maps the next chunks of
+     * its group, up to as many again, and starts fetching them. */
+    uint64_t end_ci = (before.size + cs - 1) / cs;
+    uint32_t ahead = 0;
+    if (size >= cs && last + 1 < end_ci) {
+        uint32_t room = shared_window((uint32_t)last + 1, UINT32_MAX);
+        ahead = count < EFS_READ_PREFETCH_DEPTH ? count : EFS_READ_PREFETCH_DEPTH;
+        if (ahead > room)
+            ahead = room;
+        if (ahead > end_ci - last - 1)
+            ahead = end_ci - last - 1;
+    }
+    struct efs_chunk_entry *maps = calloc(count + ahead, sizeof(*maps));
+    if (!maps)
+        return EFS_ERR_NOMEM;
+    uint32_t last_window = 0;
+    for (uint32_t i = 0; rc == EFS_OK && i < count;) {
+        uint32_t n = shared_window(first + i, count - i);
+        last_window = i;
+        if (i + n == count && shared_window(first + i, count - i + ahead) == n + ahead)
+            n += ahead; /* same group: one request */
+        else if (i + n == count)
+            ahead = 0;
+        rc = shared_maps(ino, before.generation, first + i, n, maps + i);
+        i += n;
+    }
+    for (uint32_t i = 0; rc == EFS_OK && !*moved && i < last_window;) {
+        uint32_t n = shared_window(first + i, count - i);
+        struct efs_chunk_entry *again = calloc(n, sizeof(*again));
+        if (!again) { rc = EFS_ERR_NOMEM; break; }
+        rc = shared_maps(ino, before.generation, first + i, n, again);
+        for (uint32_t j = 0; rc == EFS_OK && j < n; ++j)
+            if (efs_chunk_read_key(&again[j]) != efs_chunk_read_key(&maps[i+j]))
+                *moved = 1;
+        free(again);
+        i += n;
+    }
+    /* The closing GETATTR rides with the last fetches: it need only follow
+     * the mapping reads, and those bytes are exactly the mappings'. */
+    int checked = 0, attr_rc = EFS_OK;
+    for (uint32_t i = 0; rc == EFS_OK && !*moved && i < count;) {
+        struct chunk_get_job jobs[EFS_WRITE_PIPELINE + 1];
+        uint32_t n = 0, parts = 0;
+        for (; rc == EFS_OK && i < count && n < EFS_WRITE_PIPELINE; ++i) {
+            uint64_t start = (uint64_t)(first + i) * cs;
+            uint64_t from = start < offset ? offset : start;
+            uint64_t to = start + cs < offset + size ? start + cs : offset + size;
+            if (!maps[i].ino) {
+                memset(buf + (from - offset), 0, to - from);
+                continue;
+            }
+            uint8_t *dst = (uint8_t *)buf + (from - offset);
+            int part = to - from != cs;
+            if (part && parts++)
+                break; /* never hold one buffer while waiting for the next */
+            if (part)
+                dst = demand_read_alloc(cs);
+            if (!dst) {
+                rc = efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_ERR_NOMEM;
+                break;
+            }
+            jobs[n] = (struct chunk_get_job){.ino = ino, .ci = first + i, .ext = !part,
+                                             .rc = EFS_ERR_IO, .map = &maps[i], .chunk = dst};
+            n++;
+        }
+        int with_attr = rc == EFS_OK && i == count;
+        if (with_attr)
+            jobs[n] = (struct chunk_get_job){.ino = ino, .rc = EFS_ERR_IO, .attr = &after};
+        if (rc == EFS_OK)
+            get_pool_run(jobs, n + with_attr);
+        if (with_attr)
+            attr_rc = jobs[n].rc;
+        for (uint32_t j = 0; j < n; ++j) {
+            if (rc == EFS_OK && !*moved)
+                rc = jobs[j].rc;
+            if ((rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_DECODE || rc == EFS_ERR_CHECKSUM || rc == EFS_ERR_IO) &&
+                jobs[j].rc == rc) {
+                /* Reclamation can overtake the fragment fetch, which then
+                 * reports missing or undecodable fragments. Retry only
+                 * after authority proves this particular mapping changed. */
+                struct efs_chunk_entry current;
+                int probe = shared_maps(ino, before.generation, jobs[j].ci, 1, &current);
+                if (probe != EFS_OK)
+                    rc = probe;
+                else if (current.ino != jobs[j].map->ino ||
+                         efs_chunk_read_key(&current) != efs_chunk_read_key(jobs[j].map)) {
+                    *moved = 1;
+                    rc = EFS_OK;
+                }
+            }
+            if (jobs[j].ext)
+                continue;
+            if (rc == EFS_OK && !*moved) {
+                uint64_t start = (uint64_t)jobs[j].ci * cs;
+                uint64_t from = start < offset ? offset : start;
+                uint64_t to = start + cs < offset + size ? start + cs : offset + size;
+                memcpy(buf + (from - offset), jobs[j].chunk + (from - start), to - from);
+            }
+            efs_buf_free(jobs[j].chunk, cs);
+        }
+        /* A data error and its probe come first: a replaced mapping retries. */
+        if (with_attr && rc == EFS_OK && !*moved) {
+            rc = attr_rc;
+            checked = rc == EFS_OK;
+        }
+    }
+    /* Read-ahead after this read's own fetches: a queued read-ahead stuck on a
+     * silent member must not hold up the chunks the caller asked for. */
+    for (uint32_t k = 0; rc == EFS_OK && !*moved && k < ahead; ++k) {
+        struct chunk_get_job *job;
+        if (!maps[count + k].ino || rdcache_hit(ino, first + count + k) ||
+            !(job = calloc(1, sizeof(*job) + sizeof(*maps))))
+            continue;
+        struct efs_chunk_entry *copy = (struct efs_chunk_entry *)(job + 1);
+        *copy = maps[count + k];
+        *job = (struct chunk_get_job){.ino = ino, .ci = first + count + k, .owned = 1,
+                                      .rc = EFS_ERR_IO, .map = copy, .chunk = efs_buf_alloc_prefetch(cs)};
+        if (!job->chunk || get_pool_try_submit(job) != 0) {
+            if (job->chunk)
+                efs_buf_free(job->chunk, cs);
+            free(job);
+            break;
+        }
+    }
+    free(maps);
+    if (rc == EFS_OK && !*moved) {
+        if (!checked)
+            return EFS_ERR_PROTO; /* every completed round ran the check */
+        *moved = shared_read_moved(&before, &after, offset, size);
+        if (!*moved)
+            *out_len = size;
+    }
+    return rc;
+}
+
 #define READ_SNAPSHOT_ROUNDS 4
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len)
 {
     EFS_METRIC_SCOPE(EM_READ);
     int asked = 0;
+    int shared = ino == efs_client_strict_ino;
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         int moved = 0;
-        int rc = client_read_run(ino, offset, size, buf, out_len, &moved);
-        if (rc != EFS_OK)
-            return rc;
+        int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
+                          client_read_run(ino, offset, size, buf, out_len, &moved, NULL);
+        if (rc != EFS_OK) /* a shared read out of its budget is EIO (D64), never EBUSY */
+            return shared && rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
         if (moved) {
             *out_len = 0;
             round++;
@@ -2737,17 +3076,54 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
         }
         /* K187: a short answer ends at the cached size, which another client's write does not move. Ask once; the
          * repeat is not a round. */
-        if (*out_len < size && !asked) {
+        if (!shared && *out_len < size && !asked) {
             asked = 1;
             int grew = 0;
             /* A failed request keeps this answer, end of file included: no new error on a file nobody changed. */
-            if (efs_client_size_catch_up(ino, offset + *out_len, &grew) == EFS_OK && grew) {
+            int size_rc = efs_client_size_catch_up(ino, offset + *out_len, &grew);
+            if (size_rc != EFS_OK && ino == efs_client_strict_ino)
+                return size_rc;
+            if (size_rc == EFS_OK && grew) {
                 *out_len = 0;
                 continue;
             }
         }
         return EFS_OK;
     }
-    /* Never a splice of two states: the reader retries. */
-    return EFS_ERR_BUSY;
+    /* Never a splice of two states: the reader retries. A shared read out of rounds is EIO as out of budget (D64):
+     * EBUSY is no read() errno. */
+    return shared ? EFS_ERR_NO_QUORUM : EFS_ERR_BUSY;
+}
+
+/* The FUSE descriptor path does not accept the K187 TTL's short/EOF
+ * fallback. Each retry obtains its own owner view inside the same bound. */
+int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
+                         char *buf, size_t *out_len)
+{
+    EFS_METRIC_SCOPE(EM_READ);
+    if (!out_len || (!buf && size) ||
+        (size && efs_write_extent_valid(offset, size, data_chunk_size()) != EFS_OK))
+        return EFS_ERR_INVAL;
+    *out_len = 0;
+    if (!size)
+        return EFS_OK;
+    /* K236 shared mode reads the authoritative sparse windows, never a
+     * retained mapping of another mount's earlier publication. */
+    if (ino == efs_client_strict_ino)
+        return efs_client_read(ino, offset, size, buf, out_len);
+    for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS; ++round) {
+        struct efs_inode inode;
+        int leased, moved = 0;
+        int rc = read_open_view(ino, offset, size, &inode, &leased);
+        if (rc != EFS_OK)
+            return EFS_ERR_IO;
+        rc = client_read_run(ino, offset, size, buf, out_len, &moved,
+                             leased ? NULL : &inode);
+        if (rc != EFS_OK)
+            return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET ? EFS_ERR_IO : rc;
+        if (!moved)
+            return EFS_OK;
+        *out_len = 0;
+    }
+    return EFS_ERR_IO;
 }

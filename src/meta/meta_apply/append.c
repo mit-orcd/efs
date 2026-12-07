@@ -2,6 +2,7 @@
  * session drain. */
 
 #include "apply_internal.h"
+#include "efs/delegation.h"
 #include "append.h"
 #include "rows.h"
 #include "lookup.h"
@@ -407,6 +408,20 @@ static int truncate_lazy_inner(struct efs_kv *kv,
             *epoch_after = rep.extra;
         return rep.rc;
     }
+    /* The reply can be lost before this entry is applied. Once END or a
+     * later BEGIN wins, a delayed copy cannot resize the resumed owner's
+     * file. Return STALE so guarded cross-group attempts decide ABORT. */
+    struct efs_delegation d;
+    rc = efs_delegation_get(kv, t->ino, t->inode_gen, &d);
+    if (rc != EFS_OK)
+        return rc;
+    if (t->barrier_seq) {
+        if (d.phase != EFS_DELEG_PAUSED || d.barrier.seq != t->barrier_seq ||
+            d.barrier.session_epoch != t->q.id.session_epoch ||
+            memcmp(d.barrier.client_uuid, t->q.id.client_uuid, EFS_OPID_UUID_LEN))
+            return EFS_ERR_STALE;
+    } else if (d.phase != EFS_DELEG_SHARED)
+        return EFS_ERR_STALE;
     if (cmp && (rc = efs_meta_pin_compare(kv, t->ino, cmp)) != EFS_OK)
         return rc;
     if (row.content_epoch != t->expect_epoch ||

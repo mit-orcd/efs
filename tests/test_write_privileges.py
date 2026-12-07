@@ -8,17 +8,68 @@ def fn(name):
     assert m,'missing '+name
     return s[m.start():s.index('\n}',m.end())+2]
 pre=r'''
-#include <efs/metadata.h>
+#include "efs_fuse/delegation.h"
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 typedef uint64_t fuse_ino_t;
+#define fills_chunk(n) ((void)(n),0)
+#define efs_delegation_more_coming(fi) ((void)(fi))
 typedef void *fuse_req_t;
 struct fuse_ctx{uid_t uid;gid_t gid;};
 struct fuse_file_info{uint64_t fh;int flags;};
 struct fuse_bufvec{size_t size;};
+
+/* The existing workload has one writer. Exercise the entry and leave
+ * around its original write, including failures before any bytes move. */
+static int active_delegation;
+int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
+{
+    (void)fi;
+    assert(!use->shared && !active_delegation);
+    active_delegation = 1;
+    return EFS_OK;
+}
+void efs_delegation_leave(struct efs_delegation_use *use)
+{
+    assert(!use->shared && active_delegation);
+    active_delegation = 0;
+}
+void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie)
+{
+    (void)fi; (void)cookie; assert(0 && "sole writer captured a shared error");
+}
+static int shared_write_finish(efs_ino_t ino,struct fuse_file_info *fi,off_t off,size_t size,int rc,uint64_t cookie,int *unknown)
+{
+    (void)ino; (void)fi; (void)off; (void)size; (void)rc; (void)cookie; (void)unknown;
+    assert(0 && "sole writer finished a shared write"); return EFS_ERR_IO;
+}
+int efs_dcache_shared_write_begin(efs_ino_t ino) { (void)ino; assert(0 && "sole writer listed a shared write"); return -1; }
+void append_shared_begin(void) { assert(0 && "sole writer kept a shared append"); }
+int efs_delegation_write_begin(struct efs_delegation_use *use) { (void)use; return 0; }
+void efs_delegation_write_end(struct efs_delegation_use *use) { (void)use; }
+void efs_dcache_shared_write_end(int cell) { assert(cell < 0); }
+static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t off, size_t size, uint64_t *cookie)
+{
+    (void)ino; (void)fi; (void)off; (void)size; (void)cookie;
+    assert(0 && "sole writer entered shared refresh");
+    return EFS_ERR_IO;
+}
+static uint64_t efs_client_metadata_seq;
+int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
+{
+    assert(!efs_client_metadata_seq && row->ino == 42 && !reading);
+    b->id.seq = 1;
+    return EFS_OK;
+}
+int efs_metadata_end(struct efs_metadata_barrier *b)
+{
+    (void)b;
+    assert(!efs_client_metadata_seq);
+    return EFS_OK;
+}
 static struct fuse_ctx ctx={100,100};
 static fuse_req_t t_req;
 static const struct fuse_ctx *ll_ctx(void){assert(t_req);return &ctx;}
@@ -147,7 +198,7 @@ body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privilege
 def run(body):
     with tempfile.TemporaryDirectory(prefix='efs-write-privileges-') as d:
         c=pathlib.Path(d)/'a.c';c.write_text(pre+body+main)
-        p=subprocess.run([os.environ.get('CC','cc')]+cflags()+['-O1','-g','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(c),'-o',d+'/a'],capture_output=True,text=True)
+        p=subprocess.run([os.environ.get('CC','cc')]+cflags()+['-O1','-g','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(c),'-o',d+'/a'],capture_output=True,text=True)
         assert p.returncode==0,p.stderr
         return subprocess.run(wrap()+[d+'/a'],stderr=subprocess.DEVNULL,timeout=10).returncode
 assert run(body)==0,'production write privilege clearing failed'

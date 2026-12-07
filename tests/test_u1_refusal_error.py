@@ -57,7 +57,7 @@ static int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uin
 static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t bg,uint64_t q,uint32_t end,uint32_t off,uint32_t len,const struct efs_chunk_entry *obs){
  (void)end;(void)i;(void)c;(void)p;(void)n;(void)bg;(void)q;(void)off;(void)len;(void)obs;put_calls++;return 0;}
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **c,uint32_t n){(void)j;(void)c;(void)n;put_calls++;return 0;}
-''' + fn('wb_error_get') + '\n' + fn('wb_error_retire') + '\n' + fn('efs_wb_description_open') + '\n' + fn('efs_wb_description_close') + '\n' + fn('efs_wb_description_sync') + '\n' + fn('wb_error_record_lost') + '\n' + fn('chunk_put_worker') + r'''
+''' + fn('wb_error_get') + '\n' + fn('wb_error_retire') + '\n' + fn('efs_wb_description_open') + '\n' + fn('efs_wb_description_close') + '\n' + fn('efs_wb_description_sync') + '\n' + fn('wb_error_record_lost') + '\n' + fn('steal_and_put') + '\n' + fn('chunk_put_worker') + r'''
 static void *refuse(void *arg){
  struct chunk_put_job *j=arg;static char buf[128*1024];
  j->buf=buf;j->offset=0;j->end=sizeof(buf);j->ci=0;chunk_put_worker(j);return NULL;

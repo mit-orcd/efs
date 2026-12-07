@@ -66,6 +66,8 @@ int efs_file_open(struct fuse_file_info *fi, efs_ino_t ino);
 void efs_file_close(struct fuse_file_info *fi);
 int virtual_file_open(struct fuse_file_info *fi, efs_ino_t ino,
                              const char *text, size_t len);
+int efs_file_sync_error_detail(struct fuse_file_info *fi, efs_ino_t ino,
+                               int was_stalled, int rc, int *writeback);
 int efs_file_sync_error(struct fuse_file_info *fi, efs_ino_t ino,
                                 int was_stalled, int rc);
 efs_ino_t virt_parent(fuse_ino_t ino);

@@ -23,6 +23,7 @@ code=r'''
 #include "efs/meta_cmd.h"
 #include "efs/put_ticket.h"
 #include "efs/raft.h"
+#include "efs/delegation.h"
 struct efs_raft_host {struct efs_kv *kv;};
 #if EFS_FAULTS
 static int held_completion;

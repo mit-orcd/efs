@@ -14,11 +14,27 @@ s=path.read_text();a=s.index('int efs_meta_apply_setattr(');b=s.index('\n}',a)+2
 init=(root/'src/meta/meta_apply/init.c').read_text();ia=init.index('int opid_hosted(');ib=init.index('\nint efs_meta_apply_mkfs(',ia)
 code=r'''
 #include "efs/meta_apply.h"
+#include "efs/delegation.h"
 #include "efs/session.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+int efs_delegation_unbarred(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
+{
+    (void)kv; (void)ino; (void)gen;
+    return EFS_OK; /* no mount holds cache rights in this fixture */
+}
+/* The original receipt cases use the internal request with barrier_seq=0. */
+int efs_delegation_metadata(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                            const struct efs_opid *id, uint64_t seq,
+                            struct efs_meta_mtime_image *guard)
+{
+    (void)kv; (void)ino; (void)gen; (void)id; (void)seq; (void)guard;
+    assert(0 && "receipt fixture unexpectedly requested a delegation guard");
+    return EFS_ERR_STALE;
+}
+
 #define INO_VAL sizeof(struct efs_meta_row)
 static int admission,blocked,batches;
 int efs_txn_key_exclusive(struct efs_kv*kv,const uint8_t*k,uint32_t n){(void)kv;(void)k;(void)n;return blocked?EFS_ERR_BUSY:EFS_OK;}

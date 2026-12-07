@@ -3515,6 +3515,11 @@ def parse_deadlines(items):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = p.add_subparsers(dest='cmd', required=True)
+    cache = sub.add_parser('low-cache-posix', help='run the required, explicitly opted-in low-cache POSIX gate')
+    cache.add_argument('--candidate', required=True)
+    cache.add_argument('--work', type=Path, required=True)
+    cache.add_argument('--out', type=Path, required=True)
+    cache.add_argument('--as-user', required=True)
     r = sub.add_parser('run')
     r.add_argument('--cluster', type=Path)
     r.add_argument('--candidate', help='exact frozen source commit for the evidence (9-40 hexadecimal characters)')
@@ -3584,6 +3589,10 @@ def main(argv=None):
     b6.add_argument('--bound', type=float, default=90.0)
     a = p.parse_args(argv)
 
+    if a.cmd == 'low-cache-posix':
+        return subprocess.call([sys.executable, str(ROOT / 'tests/live/posix_low_cache.py'),
+                                '--candidate', a.candidate, '--work', str(a.work),
+                                '--out', str(a.out), '--as-user', a.as_user])
     if a.cmd == '_manifest':
         return h_manifest_write(a) if a.op == 'write' else h_manifest_verify(a)
     if a.cmd == '_pending':

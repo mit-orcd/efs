@@ -1943,6 +1943,36 @@ static void case_merge(void)
     done(&A);
 }
 
+#include "delegation_wait.h"
+static void case_recall_progress(void)
+{
+    reset();
+    struct efs_wait_scope me;
+    ENTER(me);
+    struct efs_wait w;
+    struct recall_wait seen = {0};
+    efs_wait_begin(&w);
+    uint64_t t = now;
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 0);
+    now += B - 1;
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 0);
+    recall_wait_observe(&w, &seen, 41, 7, 3, EFS_DELEG_RECALL, 1);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_OFFER, 1);
+    /* A parked lookup rewalks the name. Its replacement can carry the
+     * same grant counter, even if the inode number was also reused. */
+    recall_wait_observe(&w, &seen, 42, 7, 2, EFS_DELEG_PAUSING, 1);
+    recall_wait_observe(&w, &seen, 41, 8, 2, EFS_DELEG_PAUSING, 1);
+    assert(efs_wait_until(&w, NULL) == t + B);
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 1);
+    assert(efs_wait_until(&w, NULL) == now + B);
+    uint64_t end = now + B;
+    now += B;
+    recall_wait_observe(&w, &seen, 41, 7, 2, EFS_DELEG_RECALL, 1);
+    assert(efs_wait_until(&w, NULL) == end);
+    efs_wait_end(&w, NULL);
+    LEAVE(me);
+}
+
 static void case_moved(void)
 {
     reset();
@@ -2456,7 +2486,7 @@ int main(int argc, char **argv)
     }
     static const struct { const char *name; void (*fn)(void); } cases[] = {
 #define K(n) { #n, case_##n }
-        K(free_lock), K(no_scope), K(silent_holder), K(holder_progress),
+        K(recall_progress), K(free_lock), K(no_scope), K(silent_holder), K(holder_progress),
         K(events_stop), K(unrelated_events), K(own_record), K(absolute),
         K(thread_deadline_clips_scope), K(retry_loop_end), K(inherited_time), K(older_event),
         K(cycle), K(step_extends), K(step_ended_silently), K(step_once),
@@ -2846,13 +2876,510 @@ def between(text, name):
     return text.split(f'BEGIN {name}\n')[1].split(f'END {name}\n')[0].splitlines()
 
 
+# The real admission loop and real wait implementation. Only the RPC boundary
+# and clock are substituted. Every retry must retain the same FileID and caller.
+delegation = (root / 'src/client/efs_fuse/delegation.c').read_text()
+client = (root / 'src/client/client_internal.h').read_text()
+
+def structure(text, name):
+    start = text.index('struct ' + name + ' {')
+    return text[start:text.index('\n};', start) + 3]
+
+write_source = (root / 'src/client/write.c').read_text()
+sequence_body = write_source[write_source.index('static uint64_t report_sequence;'):
+                             write_source.index('/* K224: set while this thread holds idx_mu')]
+ACCESS = r'''
+#include "delegation_wait.h"
+#include "efs/protocol.h"
+#include "efs/metadata.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+''' + sequence_body + r'''
+static void *other_report(void *unused)
+{
+    (void)unused;
+    struct efs_report_pubid id;
+    report_pubid_mint(&id);
+    assert(id.seq == 30);
+    return NULL;
+}
+''' + structure(client, 'efs_unknown_report') + '\n' + structure(delegation, 'efs_file_delegation') + '\n' + structure(client, 'efs_delegation_view') + r'''
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t now, revision, view_cost;
+static unsigned views, applies, scenario;
+static struct efs_delegation_view closing_view;
+static int after_access;
+static unsigned flushes, commands;
+static struct efs_opid caller = {.client_uuid={1}, .session_epoch=7, .seq=19};
+static uint64_t rpc_until, inherited;
+uint64_t efs_net_deadline_ms(void) { return rpc_until; }
+uint64_t efs_wait_now_ms(void) { return now; }
+int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *lock, uint64_t until)
+{
+    (void)cv; (void)lock;
+    assert(until > now && until - now <= EFS_WAIT_B_MS);
+    now = until;
+    return ETIMEDOUT;
+}
+static int identity(struct efs_opid *id) { *id = caller; return EFS_OK; }
+static int efs_dcache_trace_on(void) { return 0; }
+static uint64_t efs_client_rpc_deadline_ms(void) { return rpc_until; }
+static void efs_client_rpc_set_deadline_ms(uint64_t until) { rpc_until=until; }
+static void check_deadline(void)
+{
+    assert(rpc_until && (!inherited || rpc_until <= inherited));
+    assert(rpc_until <= 100000 + EFS_WAIT_B_MS + (scenario == 9 ? 20000 : 0));
+}
+static int wb_lock_budget(pthread_mutex_t *lock)
+{
+    check_deadline();
+    if (now >= rpc_until)
+        return EFS_ERR_BUSY;
+    return pthread_mutex_lock(lock);
+}
+static void rearm(struct efs_file_delegation *f) { f->uses = 0; }
+static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, int retain)
+{
+    f->exclusive = exclusive;
+    f->blocked = blocked;
+    f->retain = retain;
+}
+static void check_id(efs_ino_t ino, uint64_t gen, const struct efs_opid *id)
+{
+    assert(ino == 4097 && gen == 3 && !memcmp(id, &caller, sizeof(caller)));
+}
+static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                      struct efs_delegation_view *v)
+{
+    check_id(ino, gen, id);
+    check_deadline();
+    ++views;
+    if (scenario == 10 || scenario == 11) {
+        if (scenario == 11) now += view_cost;
+        *v = closing_view;
+        return EFS_OK;
+    }
+    if (after_access) {
+        after_access = 0;
+        if (scenario == 1)
+            return EFS_ERR_NOT_PRIMARY;
+    }
+    if (scenario == 9) {
+        *v = (struct efs_delegation_view){.phase=EFS_DELEG_RECALL, .grant=81,
+                                         .published=now>=120000, .revision=++revision};
+        return EFS_OK;
+    }
+    if (scenario >= 5) {
+        unsigned phase = scenario == 5 ? (commands ? EFS_DELEG_EXCLUSIVE : EFS_DELEG_OFFER) :
+                         scenario == 6 && commands ? EFS_DELEG_SHARED : EFS_DELEG_RECALL;
+        *v = (struct efs_delegation_view){.phase=phase, .owner=phase!=EFS_DELEG_SHARED,
+                                          .grant=phase==EFS_DELEG_SHARED ? 0 : 81, .revision=++revision};
+        return EFS_OK;
+    }
+    *v = (struct efs_delegation_view){.phase=scenario >= 3 ? EFS_DELEG_PAUSED : EFS_DELEG_SHARED,
+                                      .grant=scenario == 4 ? 77 : 0, .revision=++revision};
+    return EFS_OK;
+}
+static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                       unsigned op, uint64_t expected, uint64_t detail)
+{
+    check_id(ino, gen, id);
+    check_deadline();
+    if (scenario == 10) {
+        assert(closing_view.phase == EFS_DELEG_RECALL && op == EFS_DELEG_FLUSH_FAILED);
+        ++commands;
+        return EFS_OK;
+    }
+    if (scenario >= 5) {
+        assert(expected == revision && flushes == 1);
+        if (scenario >= 7) {
+            assert(op == EFS_DELEG_FLUSH_FAILED && detail == (uint64_t)-(scenario == 7 ? EFS_ERR_NET : EFS_ERR_BUSY));
+            return EFS_OK;
+        }
+        assert(op == (scenario == 5 ? EFS_DELEG_GRANT_ACK : EFS_DELEG_SURRENDER) && !detail);
+        ++commands;
+        return EFS_ERR_NET;
+    }
+    assert(op == EFS_DELEG_ACCESS && expected == revision && !detail);
+    ++applies;
+    if (scenario == 0 || (scenario == 2 && applies == 1))
+        return EFS_ERR_NET;
+    after_access = 1;
+    return EFS_OK;
+}
+static int efs_append_flush_report(const char *why, efs_ino_t ino)
+{
+    assert(!strcmp(why, "delegation") && ino == 4097);
+    ++flushes;
+    return scenario == 10 ? EFS_ERR_FENCED : scenario == 7 ? EFS_ERR_NET : scenario == 8 ? EFS_ERR_BUSY : EFS_OK;
+}
+static void efs_client_map_opened(efs_ino_t ino) { assert(ino == 4097); }
+static void (*efs_client_recall_progress)(efs_ino_t);
+static __thread const struct efs_unknown_report *efs_reclaimed_report;
+static int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *row)
+{ (void)ino; (void)row; assert(0); return EFS_ERR_IO; }
+static int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
+                                              uint64_t rev, const struct efs_inode *row)
+{ (void)ino; (void)gen; (void)id; (void)rev; (void)row; assert(0); return EFS_ERR_IO; }
+''' + delegation[delegation.index('struct recall_progress {'):
+                 delegation.index('/* mu held. Each waiting OPEN')] + delegation[
+                 delegation.index('/* Bound a blocking lock or RPC'):
+                 delegation.index('static void *drain_callbacks(')] + r'''
+static struct efs_file_handle { struct efs_file_delegation *delegation; uint64_t shared_cookie, shared_revision, shared_inode_revision, shared_epoch; } handle;
+struct fuse_file_info { int unused; };
+static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi) { assert(fi); return &handle; }
+static uint64_t sequence;
+static __thread struct efs_unknown_report efs_last_unknown_report;
+/* This clock fixture uses a stack FileID. Each real admission must return
+ * its own reference without consuming the fixture's description reference. */
+static void file_put(struct efs_file_delegation *f)
+{
+    assert(f->references > 1);
+    --f->references;
+}
+''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
+                 delegation.index('int efs_delegation_detach(')] + r'''
+''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('static void wait_again('):
+                 delegation.index('static void stop_callbacks(')] + r'''
+static void *overlapping_admission(void *arg)
+{
+    struct efs_delegation_use use = {0};
+    assert(efs_delegation_enter(arg, &use) == EFS_OK && use.file == handle.delegation);
+    efs_delegation_leave(&use);
+    return NULL;
+}
+static struct { efs_export_id_t export_id; } g_client = {1};
+static int snapshot_ok, ticket_admitted;
+static unsigned returned_rows, ticket_queries;
+static uint64_t inode_revision, image_epoch;
+static int publish_during_ticket;
+static int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
+                                             struct efs_inode *row)
+{
+    assert(export_id == 1 && ino == 4097);
+    check_deadline();
+    *row = (struct efs_inode){.ino=ino, .generation=3, .revision=inode_revision, .content_epoch=image_epoch};
+    return EFS_OK;
+}
+
+
+static int efs_client_rpc_past_deadline(void)
+{
+    return rpc_until && now >= rpc_until;
+}
+static int efs_client_shared_snapshot_matches(const struct efs_unknown_report *r)
+{
+    assert(r->ino == 4097 && r->generation == 3 && r->object == 91 && r->put_sequence == 23);
+    return snapshot_ok;
+}
+static int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
+                                            uint64_t generation, uint32_t start,
+                                            struct efs_chunk_rec *row, uint32_t *count,
+                                            uint64_t *resolved)
+{
+    (void)row;
+    assert(export_id == 1 && ino == 4097 && generation == 3 && !start && *count == 1);
+    check_deadline();
+    assert(!efs_client_rpc_past_deadline());
+    *resolved = generation;
+    *count = returned_rows;
+    return EFS_OK;
+}
+static int efs_client_put_retry_admitted(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq)
+{
+    assert(ino == 4097 && !ci && object == 91 && seq == 23);
+    check_deadline();
+    ++ticket_queries;
+    if (publish_during_ticket) inode_revision += 2;
+    return ticket_admitted;
+}
+''' + delegation[delegation.index('static int shared_authority('):] + r'''
+static void shared_error_controls(struct efs_file_delegation *f)
+{
+    struct fuse_file_info fi = {0};
+    scenario = 11;
+    handle.delegation = f;
+    for (int variant = 0; variant < 15; ++variant) {
+        now = 100000;
+        inherited = variant == 1 || variant == 8 ? now + 12 : 0;
+        rpc_until = inherited;
+        struct efs_wait_scope writer;
+        efs_wait_scope_enter(&writer, inherited);
+        closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=7};
+        f->handles = f->admitted = 1;
+        f->grant = 0;
+        f->exclusive = f->retain = f->blocked = 0;
+        ticket_queries = returned_rows = 0;
+        snapshot_ok = ticket_admitted = 1;
+        view_cost = publish_during_ticket = 0;
+        inode_revision = 81; image_epoch=3;
+        uint64_t cookie = efs_delegation_shared_write_begin(&fi);
+        assert(cookie && rpc_until == inherited);
+        report_sequence = 27;
+        efs_last_unknown_report = (struct efs_unknown_report){
+            .ino=4097, .generation=3, .object=91, .cache_seq=65, .put_sequence=23,
+            .session=caller, .publication={.mint_ns=83, .seq=27}
+        };
+        efs_delegation_flush_unknown(&fi, cookie);
+        f->admitted = 0;
+        efs_wait_scope_leave(&writer);
+        struct efs_wait_scope outer;
+        efs_wait_scope_enter(&outer, inherited);
+        switch (variant) {
+        case 2: ++closing_view.revision; break;
+        case 3: returned_rows = 1; break; /* peer published to the former hole */
+        case 4: snapshot_ok = 0; break;
+        case 5: ticket_admitted = 0; break;
+        case 6: ++report_sequence; break;
+        case 7: f->handles++; break;
+        case 8: view_cost = 12; break; /* exact inherited ceiling during view */
+        case 9: f->admitted++; break;
+        case 10: rpc_until = inherited = now; break;
+        case 11: inode_revision += 2; break; /* peer writes then cuts back to empty */
+        case 12: publish_during_ticket = 1; break;
+        case 13: ++image_epoch; break;
+        case 14: efs_wait_cancel(efs_wait_record()); break;
+        }
+        struct efs_wait_scope probe = {0};
+        int consumed = efs_delegation_shared_write_failed(&fi, &probe);
+        assert(consumed == (variant < 2));
+        assert(rpc_until == inherited);
+        assert(ticket_queries == (variant < 2 || variant == 5 || (variant >= 11 && variant <= 13)));
+        assert(f->failed_flush.object == 91 && f->failed_flush.put_sequence == 23);
+        if (variant == 8) {
+            struct efs_wait fallback;
+            efs_wait_begin(&fallback);
+            assert(efs_wait_until(&fallback, NULL) == inherited);
+            efs_wait_end(&fallback, NULL);
+        }
+        efs_wait_scope_leave(&probe);
+        struct efs_wait_scope second = {0};
+        assert(!efs_delegation_shared_write_failed(&fi, &second));
+        efs_wait_scope_leave(&second);
+        efs_wait_scope_leave(&outer);
+    }
+    rpc_until = inherited = view_cost = 0;
+    f->admitted = 0;
+}
+static void close_controls(struct efs_file_delegation *f)
+{
+    scenario = 10;
+    struct fuse_file_info fi = {0};
+    handle.delegation = f;
+    for (int variant=0; variant<15; variant++) {
+        closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_EXCLUSIVE, .owner=1, .revision=4, .grant=3};
+        now=100000;
+        f->exclusive_revision=4;
+        f->grant=3;
+        f->exclusive=f->retain=f->handles=1;
+        f->admitted=f->blocked=0;
+        report_sequence=29;
+        uint64_t cookie=efs_delegation_flush_begin(&fi);
+        assert(cookie);
+        efs_last_unknown_report=(struct efs_unknown_report){.ino=4097,.generation=3,.grant=3,
+            .session=caller,.publication={.mint_ns=101,.seq=29}};
+        switch (variant) {
+        case 1: efs_last_unknown_report.ino++; break;
+        case 2: efs_last_unknown_report.generation++; break;
+        case 3: efs_last_unknown_report.grant++; break;
+        case 4: efs_last_unknown_report.session.session_epoch++; break;
+        case 5: efs_last_unknown_report.session.client_uuid[0]++; break;
+        case 6: closing_view.grant++; break;
+        case 7: closing_view.revision++; break;
+        case 8: {
+            pthread_t publisher;
+            assert(!pthread_create(&publisher, NULL, other_report, NULL));
+            assert(!pthread_join(publisher, NULL));
+            break;
+        }
+        case 9: (void)efs_delegation_flush_begin(&fi); break; /* newer explicit sync */
+        case 10: closing_view.owner_fenced=1; break;
+        case 11: efs_last_unknown_report.ino=0; break; /* definite/unsent */
+        case 12: closing_view.phase=EFS_DELEG_RECALL; break; /* actual callback is terminal here */
+        case 13: f->handles++; break;
+        }
+        efs_delegation_flush_unknown(&fi,cookie);
+        if (variant == 14) {
+            pthread_t reader;
+            assert(!pthread_create(&reader, NULL, overlapping_admission, &fi));
+            assert(!pthread_join(reader, NULL));
+            assert(!f->admitted && !f->flush_cookie);
+        }
+        f->handles--;
+        flushes=commands=views=0;
+        int rc=reconcile(f,0,CLOSE_DESCRIPTION);
+        if (!variant) {
+            assert(rc==EFS_ERR_IO && !flushes && !commands && !f->flush_cookie && f->retain && f->exclusive);
+            /* The later real recall uses the normal drain. Its terminal error
+             * leaves the same grant retained and cannot grant the peer access. */
+            closing_view.phase=EFS_DELEG_RECALL;
+            assert(reconcile(f,0,0)==EFS_ERR_FENCED && flushes==1 && commands==1 && f->blocked);
+        } else {
+            assert(rc==EFS_ERR_FENCED && flushes==1 && commands==(variant==12) && !f->flush_cookie);
+        }
+    }
+}
+int main(void)
+{
+    struct efs_file_delegation f = {.ino=4097, .gen=3, .references=1, .transition=PTHREAD_MUTEX_INITIALIZER};
+    efs_cv_init(&f.changed);
+    shared_error_controls(&f);
+    close_controls(&f);
+    f.blocked=f.handles=f.exclusive=f.retain=0;
+    for (scenario = 0; scenario < 5; ++scenario) {
+        now = 100000;
+        views = applies = after_access = 0;
+        if (scenario < 3 && scenario != 1) { /* a plain open of a shared file sends no command */
+            assert(reconcile(&f, 1, 0) == EFS_OK && !applies && now == 100000 && !f.exclusive);
+            views = 0;
+        }
+        int rc = reconcile(&f, OPEN_CACHE, 0);
+        if (scenario < 2) {
+            assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS);
+            assert(applies > 1 && views >= applies && !f.exclusive);
+        } else if (scenario == 2) {
+            assert(rc == EFS_OK && applies == 2 && !f.exclusive);
+        } else if (scenario == 3) {
+            assert(rc == EFS_OK && applies == 1 && views == 2 && !f.exclusive);
+        } else {
+            assert(rc == EFS_ERR_NO_QUORUM && now == 100000 + EFS_WAIT_B_MS && !applies);
+        }
+    }
+    f.handles = 1;
+    for (scenario = 5; scenario <= 8; ++scenario) {
+        now = 100000;
+        views = commands = flushes = 0;
+        int rc = reconcile(&f, scenario == 5, 0);
+        assert(flushes == 1);
+        if (scenario == 5)
+            assert(rc == EFS_OK && commands == 1 && views == 2 && f.exclusive && !f.blocked && f.grant == 81);
+        else if (scenario == 6)
+            assert(rc == EFS_OK && commands == 1 && views == 2 && !f.exclusive && !f.blocked);
+        else
+            assert(rc == (scenario == 7 ? EFS_ERR_NET : EFS_ERR_BUSY) && !commands && views == 1 && f.blocked);
+    }
+    scenario=9;
+    now=100000;
+    views=commands=flushes=0;
+    assert(reconcile(&f,1,0)==EFS_ERR_NO_QUORUM && now==120000+EFS_WAIT_B_MS);
+    assert(!flushes && !commands && !rpc_until);
+
+    /* The caller's earlier ceiling applies even when the recall advances. */
+    now = 100000;
+    inherited = 125000;
+    efs_client_rpc_set_deadline_ms(inherited);
+    assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM);
+    assert(now == inherited && rpc_until == inherited);
+
+    /* An expired deadline cannot enter the lock's untimed branch. */
+    views = 0;
+    assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM && !views && rpc_until == inherited);
+    now = 100000;
+    struct efs_wait_scope outer;
+    efs_wait_scope_enter(&outer, inherited);
+    efs_wait_cancel(efs_wait_record());
+    assert(reconcile(&f, 1, 0) == EFS_ERR_NO_QUORUM && !views && rpc_until == inherited);
+    efs_wait_scope_leave(&outer);
+
+    /* A successful command and a terminal flush error both restore the caller. */
+    scenario = 3;
+    applies = after_access = 0;
+    assert(reconcile(&f, OPEN_CACHE, 0) == EFS_OK && applies == 1 && rpc_until == inherited);
+    scenario = 8;
+    commands = flushes = 0;
+    assert(reconcile(&f, 0, 0) == EFS_ERR_BUSY && flushes == 1 && !commands);
+    assert(rpc_until == inherited);
+    pthread_mutex_destroy(&f.transition);
+    return 0;
+}
+'''
+
+
+# Run the actual barrier cleanup against a concurrent compare loss. A new
+# request at the same FileID never becomes this request's cancellation target.
+BARRIER_END = r'''
+#include "delegation_wait.h"
+#include "efs/metadata.h"
+#include <assert.h>
+#include <string.h>
+''' + structure(client, 'efs_delegation_view') + '\n' + structure(delegation, 'barrier_cleanup') + r'''
+static const struct efs_opid id = {.client_uuid={11}, .session_epoch=8, .seq=13};
+static uint64_t now, deadline, revision;
+static int reads, sends, mode;
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+static void efs_client_rpc_set_deadline_ms(uint64_t t) { deadline=t; }
+uint64_t efs_net_deadline_ms(void) { return deadline; }
+uint64_t efs_wait_now_ms(void) { return now; }
+int efs_wait_sleep(pthread_cond_t *c, pthread_mutex_t *m, uint64_t u)
+{ (void)c; (void)m; (void)u; assert(0); return 0; }
+static void check(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller)
+{
+    assert(ino==4097 && gen==3 && !memcmp(caller,&id,sizeof(id)));
+}
+static int efs_client_delegation_view(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller,
+                                      struct efs_delegation_view *v)
+{
+    check(ino,gen,caller);
+    reads++;
+    *v=(struct efs_delegation_view){.revision=revision,.barrier=!(mode==1 && reads>1)};
+    return EFS_OK;
+}
+static int efs_client_delegation_apply(efs_ino_t ino,uint64_t gen,const struct efs_opid *caller,
+                                       unsigned op,uint64_t expected,uint64_t detail)
+{
+    check(ino,gen,caller);
+    assert(op==EFS_DELEG_BARRIER_CANCEL && !detail && expected==revision);
+    sends++;
+    assert(mode==3 || (deadline && now<deadline));
+    ++revision;
+    if (mode==4)
+        return EFS_ERR_FENCED;
+    if (mode==2)
+        now+=1000;
+    return mode==0 && sends==2 ? EFS_OK : EFS_ERR_STALE;
+}
+''' + delegation[delegation.index('static int cancel_barrier('):
+                 delegation.index('static void cleanup_add(')] + r'''
+int main(void)
+{
+    for (mode=0;mode<=4;++mode) {
+        struct barrier_cleanup c={.ino=4097,.generation=3,.id=id,.sent_revision=17,.issued=1};
+        now=100000;
+        deadline=mode==2 ? now+2000 : 0;
+        const uint64_t prior=deadline;
+        revision=18;
+        sends=reads=0;
+        int rc=cancel_barrier(&c,mode==3 ? 0 : now+EFS_WAIT_B_MS);
+        if (mode==0)
+            assert(rc==EFS_OK && sends==2 && reads==2);
+        if (mode==1)
+            assert(rc==EFS_OK && sends==1 && reads==2);
+        if (mode==2)
+            assert(rc==EFS_ERR_NO_QUORUM && now==prior && sends==2);
+        if (mode==3)
+            assert(rc==EFS_ERR_STALE && sends==1 && reads==1);
+        if (mode==4)
+            assert(rc==EFS_ERR_FENCED && sends==1 && reads==1);
+        assert(deadline==prior);
+    }
+    return 0;
+}
+'''
+
 with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     d = Path(d)
+    if not sys.argv[1:]:
+        from delegation_lifetime import lifetime_source
+        passed(run(build(d, 'delegation-lifetime', lifetime_source(root), [])), 'delegation lifetime')
+        passed(run(build(d, 'barrier-end', BARRIER_END, ['-DEFS_WAIT_HOOKS'])), 'metadata barrier release')
+        passed(run(build(d, 'shared-access', ACCESS, ['-DEFS_WAIT_HOOKS'])), 'shared ACCESS budget')
     exe = build(d, 'stepped', STEPPED, ['-DEFS_WAIT_HOOKS'])
     r = run(exe, sys.argv[1:])
     passed(r, 'stepped')
     if not sys.argv[1:]:
-        assert 'RAN 67\n' in r.stdout, r.stdout
+        assert 'RAN 68\n' in r.stdout, r.stdout
         once = between(r.stderr, 'once')
         assert once == ['append-wait ino=9 waited_ms=1000 holder_ino=7 holder_op=closer '
                         'held_ms=1000 progress_ms_ago=500 step_bound_ms=0'], once

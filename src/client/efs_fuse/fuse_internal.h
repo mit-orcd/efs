@@ -57,8 +57,10 @@
 #include <sched.h>
 
 struct efs_file_handle {
+    struct efs_file_delegation *delegation;
     efs_ino_t ino;
     uint64_t flock_owner;
+    uint64_t shared_cookie, shared_revision, shared_inode_revision, shared_epoch; /* protected by delegation mu */
     int flock_owner_known; /* inode edge stripe protects owner binding */
     struct efs_wb_description *errors;
     char *snapshot; /* Immutable virtual-file bytes owned by this open. */

@@ -338,6 +338,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k161g-') as t:
 # through host_get_dir_row; the plain getter stays only where NOT_FOUND is the right answer. A new plain read in any
 # function, or a fixed site turned back into a plain one, fails here until the table below says why.
 PLAIN_OK = {
+    'host_uncached': (1, 'NOT_FOUND means no proof: the client takes the long path'),
     'host_fault_remove_placement': (1, 'fault build only: a placement fault on an existing inode'),
     'host_lease_close_effects': (1, 'NOT_FOUND means the inode is gone: nothing to close (returns OK)'),
     'host_read_inode_lanes_mask': (1, 'a scheduling hint; the inode is re-read transactionally and fenced after it'),
@@ -500,8 +501,8 @@ int efs_kv_key_opid(uint32_t sh, const uint8_t *u, uint32_t e, uint8_t *k, uint3
 int efs_txn_read(struct efs_kv *kv, const uint8_t *k, uint32_t kn, efs_txn_coord_fn c, void *x, uint8_t *v, uint32_t *vn) { (void)kv; (void)k; (void)kn; (void)c; (void)x; (void)v; (void)vn; return EFS_ERR_NOT_FOUND; }
 static int host_row_lanes_hosted(struct efs_raft_host *h, efs_ino_t i, const struct efs_meta_row *r) { (void)h; (void)i; (void)r; return 1; }
 static void host_need_both(uint8_t *n) { n[0] = 0; n[1] = 2; }
-static void host_fwd_setattr(struct efs_raft_host *h, efs_ino_t i, uint32_t m, uint32_t mo, uint32_t u, uint32_t g, uint64_t s, uint64_t mt, uint32_t mn, uint64_t at, uint32_t an, const struct efs_opid_req *q, struct efs_msg_inode_reply *o, const uint8_t *nd, int nn)
-{ (void)h; (void)i; (void)m; (void)mo; (void)u; (void)g; (void)s; (void)mt; (void)mn; (void)at; (void)an; (void)q; (void)o; (void)nd; (void)nn; }
+static void host_fwd_setattr(struct efs_raft_host *h, efs_ino_t i, uint32_t m, uint32_t mo, uint32_t u, uint32_t g, uint64_t s, uint64_t mt, uint32_t mn, uint64_t at, uint32_t an, uint64_t barrier_seq, const struct efs_opid_req *q, struct efs_msg_inode_reply *o, const uint8_t *nd, int nn)
+{ (void)h; (void)i; (void)m; (void)mo; (void)u; (void)g; (void)s; (void)mt; (void)mn; (void)at; (void)an; (void)barrier_seq; (void)q; (void)o; (void)nd; (void)nn; }
 static void host_truncate_lazy(efs_ino_t i, uint64_t s, uint64_t m, uint32_t n, const struct efs_meta_trunc_expect *e, const struct efs_opid_req *q, struct efs_msg_inode_reply *o)
 { (void)i; (void)s; (void)m; (void)n; (void)e; (void)q; (void)o; }
 static int host_propose(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n, uint64_t *i, uint64_t *t, int *hint)

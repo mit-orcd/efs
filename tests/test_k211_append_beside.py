@@ -82,16 +82,27 @@ def one(c, A, B, C, stage):
     before = aborts()
     barrier.write_text(stage + '\n')
     a_bytes, b_bytes = b'A' * (512 * KIB), b'B' * 64
-    assert os.pwrite(fa, a_bytes, FAR) == len(a_bytes)
-    a_sync = started(lambda: os.fsync(fa))
+    write_returned = threading.Event()
+
+    def write_then_sync():
+        count = os.pwrite(fa, a_bytes, FAR)
+        write_returned.set()
+        assert count == len(a_bytes)
+        os.fsync(fa)
+        return count
+
+    a_write = started(write_then_sync)
     wait_for(f'A\'s publication parked at {stage}', ready.exists)
+    # Both mounts already have the file open. The shared write itself must
+    # wait for its publication, and fsync still owes the decided set.
+    assert not write_returned.is_set(), f'A returned before its publication at {stage}'
     b_write = started(lambda: os.write(fb, b_bytes))
     wait_for('a refused reservation, or B\'s return', lambda: b_write[1] or aborts() > before)
     held = ready.exists()
     assert not b_write[1], f'B\'s write() returned while A\'s publication was held at {stage}: {b_write[1]}'
     assert held, f'the hold at {stage} ran out before the refusal'
     barrier.unlink()
-    finished('A fsync()', a_sync)
+    assert finished('A pwrite() then fsync()', a_write) == len(a_bytes)
     assert finished('B write()', b_write) == 64
     finished('B fsync()', started(lambda: os.fsync(fb)))
     os.close(fb)

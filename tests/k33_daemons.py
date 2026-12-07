@@ -55,6 +55,17 @@ def free_port(host=HOST, udp=False):
     raise AssertionError(f'no free port left in {LOW}..{HIGH}')
 
 
+def cached(fd):
+    """The fd again, once its mount holds cache rights on the file: it asks for them at the third use (K236)."""
+    r = os.open(f'/proc/self/fd/{fd}', os.O_RDONLY)
+    try:
+        for _ in range(3):
+            os.pread(r, 1, 0)
+    finally:
+        os.close(r)
+    return fd
+
+
 def free_ports(n):
     ports = set()
     while len(ports) < n:
@@ -412,6 +423,34 @@ class Cluster:
         raise AssertionError(f'members never settled at {count}: {last}')
 
 
+def attest_exited_mount(c, mount, member=1, deadline=None):
+    """Model the operator after an unmount that discarded acknowledged data."""
+    assert mount.p.poll() is not None and not os.path.ismount(mount.path)
+    incarnation = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', mount.text())
+    assert incarnation, mount.text()[-1500:]
+    uuid, epoch = incarnation.groups()
+    # Even an unclean unmount attempts the regular fencing ladder on exit.
+    # Query the exact incarnation to avoid fencing a second epoch.
+    def command(op, *args):
+        argv = ('raft-session', c.ep(member), op, uuid, *args)
+        if deadline is None:
+            return mgmt(c.env, *argv)
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, 'owner recovery exceeded the existing recovery deadline'
+        p = subprocess.run([str(MGMT), *argv], capture_output=True, text=True,
+                           env=c.env, timeout=min(60, remaining), **NO_COPY)
+        assert time.monotonic() < deadline, 'owner recovery exceeded the existing recovery deadline'
+        return p.returncode, p.stdout + p.stderr
+    status, out = command('termination-status', epoch)
+    if status == 1 and 'rc=-3 ' in out:
+        rc, out = command('fence')
+        assert rc == 0, out
+    else:
+        assert status == 1 and 'rc=-13 ' in out, out
+    rc, out = command('attest-terminated', epoch)
+    assert rc == 0 and f'uuid={uuid} old_epoch={epoch} rc=0' in out, out
+
+
 def place_leaders(c, target, groups=(0, 2), timeout=30):
     """Deterministic fault setup via the existing operator transfer, not an
     assumption about which member wins the first election. Wait for both
@@ -487,15 +526,15 @@ def client_cut_re(node_id):
 
 
 class Mount:
-    def __init__(self, c, node, name, env=None):
-        self.path = c.dir / name
+    def __init__(self, c, node, name, env=None, extra_args=(), *, options=(), path_name=None):
+        self.path = c.dir / (name if path_name is None else path_name)
         self.path.mkdir()
         self.logp = c.dir / f'{name}.log'
         self.log = open(self.logp, 'w')
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
-        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f'],
+        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', *extra_args, *options],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
         c.mounts.append(self)

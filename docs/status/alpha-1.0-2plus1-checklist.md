@@ -1853,6 +1853,17 @@ facts for A6, not decisions.
   declaration gate and W140 tags over the wire on every member, removed
   settings refused on every host, K5 session fence and W72 unmount revoke.**
 
+- [ ] **C7 REQUIRED — Alpha 1.0 low-cache POSIX.** Run the frozen normal
+  candidate through default, metadata-low, buffers-low and combined-low
+  profiles on fresh owned Linux clusters. Full basic, peer, persistence,
+  identity and extended root receipts, actual eviction/pressure when
+  required, exact cold bytes and attributes, and independently checked
+  closure are required. **Private candidate WSL2: FAIL in all four profiles.**
+  Known strict failures remain blocking, including platform `pwrite`
+  behavior. See [candidate evidence](../../results/held-descriptor-wsl2-20261205.md)
+  and use the opt-in
+  [gate command and evidence procedure](../how-it-works/testing.md#alpha-10-low-cache-posix-gate).
+
 ## D. Packing, reclaim and enabled `.efs`
 
 - [ ] **D1** Verify small-file packing produces real packed mappings and inventory

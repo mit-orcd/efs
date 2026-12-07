@@ -478,8 +478,9 @@ struct efs_msg_pack_compact_reply {
  * 11 = PUT_TICKET_SETTLE carries a reject-only form, byte 1 = 1 with one ticket (K225): an older member reads that
  *      byte as the high half of a count of 257, answers INVAL and halts its apply of the log;
  * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
- * 13 = a lock request carries the mount's request order, a lock record stores it (K226). */
-#define EFS_PROTOCOL_VERSION 13u /* a lock request carries the request order of the mount, a lock record stores it */
+ * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
+ * 14 = explicit termination attestation for a fenced UUID and epoch (K236). */
+#define EFS_PROTOCOL_VERSION 23u /* per-file delegation grants bind cached publications */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -1260,6 +1261,7 @@ struct efs_msg_query_stats_reply {
 #define EFS_INODE_RPC_ISDIR     18
 #define EFS_INODE_RPC_NOTDIR    19
 /* K211, REPORT only: the publication id is decided ABORT; send the same records under a new id (EFS_ERR_REPORT_ABORTED). */
+#define EFS_INODE_RPC_DELEGATION 21
 #define EFS_INODE_RPC_REPORT_ABORTED 20
 /* FLOCK-specific terminal verdicts. Keep transient authority/proposal BUSY
  * retryable; never turn an uncontended grant into EAGAIN. High free values. */
@@ -1370,6 +1372,9 @@ struct efs_msg_inode_reply {
      * the inode group's leader. A route hint, never cached read authority.
      * Uses former alignment padding; primary_id/inode offsets stay. */
     uint8_t read_node_id;
+    /* Successful LOOKUP/GETATTR of a regular file only: no mount held cache rights on it when the row was read, so no
+     * returned write is missing from it (K236). 0 proves nothing. Former alignment padding too. */
+    uint8_t uncached;
     /* Phase 2b: on EFS_INODE_RPC_NOT_PRIMARY, the server's view of the
      * metadata primary (lowest-id live node) so the client can retry there. */
     efs_node_id_t primary_id;
@@ -1539,6 +1544,7 @@ struct efs_msg_inode_setattr {
     uint64_t expect_revision;
     uint64_t expect_epoch;
     uint64_t expect_size;
+    uint64_t barrier_seq; /* exact metadata barrier for this mount incarnation */
 };
 
 /* Phase 2b: add a hard link (extra name) for an existing non-directory inode. */
@@ -1711,6 +1717,7 @@ struct efs_chunk_rec {
     uint64_t base_gen;
     uint64_t chunk_generation;
     uint64_t file_generation; /* exact FileID: REPORT ticket FileID (always); CAPTURED_FILEID also binds the authority check */
+    uint64_t delegation_grant; /* immutable cache authority of this PUT, zero for shared writes */
     uint64_t publish_epoch; /* byte-backed view used by this PUT */
     uint32_t publish_flags;
     /* REPORT (K13): the admitted PUT ticket that names chunk_generation.

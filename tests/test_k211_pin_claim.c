@@ -326,7 +326,7 @@ static void test_pin_of_an_old_epoch(void)
     CHECK(pin_claim(&f, &t, &parts, 3ull * CS) == EFS_OK, "pin");
     CHECK(efs_kv_scan_prefix(f.kv, pref_of(&f, pref), 19, pin_epoch_cb, row) == EFS_OK && row[63], "find the pin row");
     /* payload: [version][gen:8][epoch:8][claim:8], at the end of the value */
-    row[64 + row[63] - 9] ^= 1; /* last byte of the epoch */
+    row[64 + row[63] - EFS_PUB_PIN_LEN + 16] ^= 1; /* last byte of the epoch */
     CHECK(efs_kv_put(f.kv, row, 24 + EFS_TXN_ID_LEN, row + 64, row[63]) == EFS_OK, "rewrite");
     CHECK(reserve(&f, 1, NULL) == EFS_OK, "another epoch's pin refuses nothing");
     efs_kv_mem_free(f.kv);

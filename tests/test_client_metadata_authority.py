@@ -71,7 +71,7 @@ int efs_export_foreach_child(struct efs_export *e,efs_ino_t p,efs_child_cb cb,vo
 static int kept_ghost;
 int efs_export_unlink_name_ex(struct efs_export *e,efs_ino_t p,const char *name,int keep){(void)e;(void)p;(void)name;kept_ghost=keep;return EFS_OK;}
 int efs_export_nlink_dec_ex(struct efs_export *e,efs_ino_t ino,struct efs_inode *out,int keep){(void)e;(void)ino;(void)out;(void)keep;return EFS_OK;}
-'''+fn('int efs_client_unlink(')+(fn('static int local_inode(') if 'static int local_inode(' in s else '')+fn('static int setattr_rpc_dual_apply(')+fn('int efs_client_chmod(')+fn('int efs_client_chown(')+fn('int efs_client_truncate(')+fn('static void adopt_rpc_inode(')+(fn('static int inode_mtime_older(') if 'static int inode_mtime_older(' in s else '')+fn('static void overlay_local_size(')+fn('void efs_client_adopt_lookup(')+fn('int efs_client_stat_local(')+fn('int efs_client_stat_open(')+fn('int efs_client_stat_refresh(')+r'''
+'''+fn('int efs_client_unlink(')+(fn('static int local_inode(') if 'static int local_inode(' in s else '')+fn('static int setattr_rpc_dual_apply(')+fn('int efs_client_chmod(')+fn('int efs_client_chown(')+fn('static int resize_file(')+fn('int efs_client_truncate(')+fn('static void adopt_rpc_inode(')+(fn('static int inode_mtime_older(') if 'static int inode_mtime_older(' in s else '')+fn('static void overlay_local_size(')+fn('void efs_client_adopt_lookup(')+fn('int efs_client_stat_local(')+fn('int efs_client_stat_open(')+fn('int efs_client_stat_refresh(')+r'''
 static void reset(void){
  present=1;dirty=1;pinned=0;rpc_rc=pulls=drops=calls=race_after_miss=0;in_flight=0;
  staged=(struct efs_inode){.ino=42,.parent=1,.mode=S_IFREG|0777,.uid=11,.gid=12,.size=8192,.mtime=10,.nlink=1,.content_epoch=1};strcpy(staged.name,"old");
