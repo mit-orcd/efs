@@ -380,8 +380,11 @@ Historical October 22 legend (retained):
 | K254 | The mount has never run over the FUSE io_uring transport: a test on amd is a gate for alpha 1.0 (user, D82) | gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | OPEN | yes | [K255](k/K255.md) |
 | K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | OPEN | no | [K256](k/K256.md) |
+| K257 | Flush upload batches wait for their slowest job | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
+| K258 | One-file flush scans dirty entries belonging to other files | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
+| K259 | Publication snapshot preparation holds shared locks too long | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 129 VERIFY / 6 CLOSED / 7 DECIDED / 14 OPEN (256 rows).
+Current counts: 79 FIXED / 21 VERIFIED / 129 VERIFY / 6 CLOSED / 7 DECIDED / 17 OPEN (259 rows).
 <!-- K-REGISTER:END -->
 
 
