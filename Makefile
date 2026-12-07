@@ -1260,7 +1260,7 @@ endif
 FUSE_TARGETS = tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface \
   tests/faults/symlink_namespace.o tests/faults/symlink-client tests/faults/symlink-replay-client \
   tests/faults/flock_open.o tests/faults/flock-client tests/faults/mapttl-client \
-  tests/faults/fullwait-client tests/nodirect_fs
+  tests/faults/fullwait_delegation.o tests/faults/fullwait-client tests/nodirect_fs
 ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
 $(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc
 endif

@@ -9,6 +9,9 @@ s=csrc.module('raft_host','EFS_SESSION_READ_SOURCE')
 a=s.index('static int host_session_get_covered(');b=s.index('/* ESTABLISH must follow',a)
 view_start=s.index('/* Files whose other group a query on this member is telling.')
 park=re.search(r'#define HOST_DELEGATION_PARK_MS \d+\n',s).group(0)
+stop=s[s.index('void server_raft_host_stop(void)'):]
+stop=stop[:stop.index('\n}')]
+assert 'host_delegation_tell_stop();' in stop, 'a stopping member does not wake the queries waiting for a teller'
 view=s[view_start:s.index('\n}',s.index('static int host_delegation_view(',view_start))+2]
 c=r'''
 #include "efs/session.h"
@@ -162,16 +165,28 @@ static void check_waits(struct efs_raft_host *h)
     pthread_join(waiter, NULL);
     assert(first.rc == EFS_OK && second.rc == EFS_OK && syncs == 2);
 
-    /* 2. The teller does not come back (its step waits for a leader that was killed) and the member is told to
-     * stop while the waiter is parked: nothing wakes the waiter early, it waits the one bound, then tells as well
-     * and answers. It never waits longer than the bound for the teller. */
+    /* 2. The teller does not come back (its step waits for a leader that does not answer): the waiter waits the one
+     * bound, then tells as well and answers. It never waits longer than the bound for the teller. */
     teller_starts(h, &teller, &first);
     assert(!pthread_create(&waiter, NULL, ask, &second));
-    usleep(100000);
-    accepting = 0;
     pthread_join(waiter, NULL);
     assert(second.rc == EFS_OK && syncs == 2);
     assert(second.took >= park - 0.01 && second.took < park + 2);
+    release = 1;
+    pthread_join(teller, NULL);
+
+    /* 2b. The member stops while the waiter is parked: the stop wakes it, it tells and answers at once. */
+    teller_starts(h, &teller, &first);
+    gets = view_gets;
+    assert(!pthread_create(&waiter, NULL, ask, &second));
+    while (view_gets == gets)
+        usleep(1000);
+    usleep(100000);
+    accepting = 0;
+    host_delegation_tell_stop();
+    pthread_join(waiter, NULL);
+    assert(second.rc == EFS_OK && syncs == 2);
+    assert(second.took < 0.6);
 
     /* 3. A query that arrives on a stopping member while another tells does not wait at all. */
     synced = 0;
