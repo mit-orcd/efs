@@ -5,6 +5,16 @@ and new runtime/performance qualification NOTRUN.** The user requires review of
 findings before changing product code. This campaign is for generally useful
 filesystem improvements, not database-specific optimization.
 
+## December 7 disposition of the write-publication review
+
+The user made [K257](k/K257.md), [K258](k/K258.md) and [K259](k/K259.md)
+blocking requirements for Alpha 1.1: rolling uploads, per-inode dirty discovery
+and shorter publication-snapshot locks. Their implementation instructions and
+[shared evidence contract](alpha-1.1-consolidation.md#k257k259-write-publication-blockers)
+are authoritative. This release assignment does not import compact spans or
+other format changes into these local improvements. All three are OPEN;
+individual benefit remains unmeasured and product implementation NOTRUN.
+
 ## Objective and release boundary
 
 Target better performance than the measured synchronous NFS baseline while

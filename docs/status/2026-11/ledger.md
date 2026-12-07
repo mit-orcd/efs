@@ -4,6 +4,11 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 307 merge](ledger/20261207-051-wave-307.md): **merged into devel Dec 7 (`src/client/efs_bench.c`, its test, pages; gate: the fork's runs on amd, none by the coordinator)**
+- [Candidate 2 unit run: five rows leave VERIFIED](ledger/20261207-050-candidate-2-unit-run.md): **Dec 7 (status pages only)**
+- [Wave 306: candidate 1 result](ledger/20261207-049-wave-306.md): **register update Dec 7 (status pages, one test and the plan header; no product code)**
+- [Wave 305 merge](ledger/20261207-048-wave-305.md): **merged into devel Dec 7 (status pages only; no code, no run)**
+- [Wave 304 merge](ledger/20261207-047-wave-304.md): **merged into devel Dec 7 (status pages only; no code, no run)**
 - [Wave 303 merge](ledger/20261207-046-wave-303.md): **merged into devel Dec 7 (test page only; no run)**
 - [Wave 302 merge](ledger/20261207-045-wave-302.md): **merged into devel Dec 7 (mutant script entry and test page only; no gate)**
 - [Wave 301 merge](ledger/20261207-044-wave-301.md): **merged into devel Dec 7 (tests only; no gate-host run)**

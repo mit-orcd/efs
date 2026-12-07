@@ -29,6 +29,28 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D89 — three write-publication improvements block alpha 1.1 (user, Dec 7)
+
+The user's preceding request was: "what do you see in the **write flushing/publication  path using the graphify skill that could be improved?**"
+After the review identified rolling uploads, per-inode dirty discovery and
+shorter publication-snapshot locks, the user instructed: "create three new K for each of these three, they are blocking alpha 1.1, put enough instructions so a less talented agent can do the coding work".
+
+This records the user's decision, not a new question or inferred approval to
+start coding. [K257](k/K257.md), [K258](k/K258.md) and [K259](k/K259.md) are OPEN
+Alpha 1.1 blockers. Their `Blocks alpha: no` fields follow D87/K254: that field
+counts Alpha 1.0 blockers. The Alpha 1.1 exit checklist owns their release gate.
+The implementation guidance, interpreted by the reviewing agent, requires a
+shared measurement before source changes, after the coordinator confirms the
+active K236/K171/K252 Alpha 1.0 edits to `write.c` have landed. This does not
+claim any optimization is implemented, establish a measured speedup, authorize
+compact spans or relax durability. The original quote mandates the three
+blockers; their technical sequencing is review guidance, not additional words
+attributed to the user.
+
+## D88 — efs-bench is fixed to ask for a file's rights; no limit line (user, Dec 7, asked by the K236 fork)
+
+The user, Dec 7, in the K236 fork's session (`local_3766dd74`, under D76), to "efs-bench writes without asking for rights: document it as a limit, or fix it?": "Fix efs-bench". Background (wave 303, by reading): `efs-bench` writes and reports the files it creates without asking for the file's cache rights, as every path of the mount does. In POSIX terms: while the bench writes a file, a mount's `open()` of that file can be given exclusive rights; the mount's later write-back can then store over bytes for which the bench's flush had already returned success, on a healthy cluster. After the fix the bench asks first, so the mount's `open()` waits or shares as it does against another mount, and no acknowledged byte of either is replaced. The limits page gets no line. Built by the K236 fork on its own branch, red-before first ([K236](k/K236.md)).
+
 ## D87 — the io_uring transport test (K254) moves to alpha 1.1 (user, Dec 7)
 
 The user, Dec 7: "k254, io_uring is for alpha 1.1". This replaces D82 for alpha 1.0: the run of the mount over libfuse's io_uring transport on amd is no longer a gate for alpha 1.0, and [K254](k/K254.md) is DECIDED with "Blocks alpha: no". Alpha 1.0 mounts only over `/dev/fuse`; the mount never asks for the io_uring transport (`src`, `include` and the Makefile do not mention it), so no call of an alpha 1.0 mount takes that path. For alpha 1.1 the row's work stays as written: on amd, by root, the kernel switch `enable_uring`, liburing and libnuma development files, a libfuse built with the transport, and the mounted suites over both transports.

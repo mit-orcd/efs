@@ -28,7 +28,7 @@ the repetitions its `reps` column names (checks `OT/label`; `*` the whole batch;
 NOTRUN if one did not run in full or (RDMA) does not show the transport, else PASS. Whatever failed in a group and fails no row
 gets a line of its own (`no row: key`) and fails the run; exit 0 PASS, exit 3 or 77 NOTRUN, other exits FAIL; a NOTRUN verdict line, or a batch
 repetition that does not show every member and mount on rdma (`proof` @members), is NOTRUN. A row with the gate `SK=memory` also takes
-the soak's memory verdict from its o/result.json, an absent one reading NOTRUN. G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
+the soak's memory verdict from its o/result.json: FAIL fails the row, an absent one reads NOTRUN, and a NOTRUN whose only reason is the run length does not hold the row (memory_verdict; the coordinator's reading of D68). G (make test-all through scripts/make_test_summary.sh) answers each recipe test of a row from this run's own
 timings.tsv and summary.txt (stale ones are deleted first) and only when G finished; --make-test DIR is used only when G is not
 run here and DIR/commit names --sha (the operator's word). Q cells answer each row from the gates it names in run.json, or from
 the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; a gate of an RDMA cell needs `transport rdma: rdma on <dev>`,
@@ -142,6 +142,25 @@ def test_check(t, mt, solid=True):
     if not solid:  # G did not finish: a pass in its partial result proves nothing
         return f'G/{t}', 'NOTRUN', f'{t}: G did not finish', sec
     return f'G/{t}', 'PASS', f'{t} ok' + (' (OVERBUDGET)' if any(pat.search(c) for c in over) else ''), sec
+
+
+SHORT_RUN = re.compile(r'peak [\d.]+ MiB within cap [\d.]+ MiB; trend not judged: (?:[\d.]+ h in the load window, under \d+ h|'
+                       r'no sample in the load window)|trend not judged: (?:[\d.]+ h in the load window, under \d+ h|'
+                       r'restarted, \d+ processes in the load window|no sample in the load window)')
+
+
+def memory_verdict(rss):
+    """The row's verdict from a soak's `rss` report (scripts/soak/memory_rule.py). FAIL and PASS as said, nothing said NOTRUN.
+    D68 says the 4 h candidate soak reads the trend NOTRUN by design and that this does not fail it; the coordinator reads that
+    as: such a NOTRUN does not hold the row either, if the run length is its only reason. So NOTRUN passes only when every
+    process is unjudged for its short life or its restart and a mount's peak was compared with its cap; an undecided or
+    growing trend, an unread cap or a report without a mount stays NOTRUN."""
+    said, rows = dig(rss, 'verdict'), dig(rss, 'judged')
+    if said != 'NOTRUN':
+        return said if said in ('PASS', 'FAIL') else 'NOTRUN'
+    rows = [x for x in rows if isinstance(x, dict)] if isinstance(rows, list) else []
+    mount = any(str(x.get('role', '')).startswith('client') and x.get('cap_mib') is not None for x in rows)
+    return 'PASS' if mount and all(SHORT_RUN.fullmatch(str(x.get('reason', ''))) for x in rows) else 'NOTRUN'
 
 
 def dig(o, *keys):
@@ -351,8 +370,10 @@ def checks(r, groups, mt, out, a):
                     if RANK[rv] > RANK[v]:
                         v, why = rv, f'{g} {rwhy}'
             if g in SOAKS and 'memory' in gates_for(r['gates'], g):  # a soak that passed has not thereby judged memory
-                said = dig(read_json(out / g.lower() / 'o' / 'result.json'), 'rss', 'verdict')
-                mv = said if said in ('PASS', 'FAIL', 'NOTRUN') else 'NOTRUN'
+                rss = dig(read_json(out / g.lower() / 'o' / 'result.json'), 'rss')
+                said, mv = dig(rss, 'verdict'), memory_verdict(rss)
+                if said == 'NOTRUN' and mv == 'PASS' and v == 'PASS':
+                    why += '; memory trend not judged for the run length, every mount under its cap'
                 if RANK[mv] > RANK[v]:
                     v, why = mv, f'{g} memory {said or "verdict absent"} in o/result.json'
             res.append((g, v, why, sec))

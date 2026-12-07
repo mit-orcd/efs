@@ -4,6 +4,15 @@
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](README.md) links newer platform evidence and scope changes; the [complete earlier index](archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
 
+### December 7: Alpha 1.1 write-publication blockers
+
+User-required, OPEN: [K257 rolling uploads](k/K257.md),
+[K258 per-inode dirty discovery](k/K258.md),
+[K259 shorter shared snapshot locks](k/K259.md). Implement one at a time under
+the [shared handoff and gates](alpha-1.1-consolidation.md#k257k259-write-publication-blockers);
+no code or runtime changes are established by this entry. Alpha 1.0 unchanged.
+Coding waits for K236/K171/K252 integration and the shared measurement review (D89).
+
 ### 1a. The work queue
 
 W numbers identify bugs, features, enhancements and investigations; queue

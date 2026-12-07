@@ -18,6 +18,204 @@ changes representation, not the POSIX contract. Status: PROPOSED, implementation
 and runtime gates NOTRUN. A11-A–F and Alpha 1.0 blockers remain unchanged;
 implementation order and the proposed performance bounds require design review.
 
+## K257–K259 write-publication blockers
+
+Under [D89](decisions.md#d89--three-write-publication-improvements-block-alpha-11-user-dec-7),
+these three current-design improvements **block Alpha 1.1**, independently of the proposed compact-span
+feature. They do not add Alpha 1.0 blockers or authorize a product change in this
+planning update. Each row is OPEN; implementation and new qualification NOTRUN.
+
+| Required work | Canonical implementation instructions |
+| --- | --- |
+| Bounded rolling dirty-chunk uploads instead of whole-batch retirement | [K257](k/K257.md) |
+| Per-inode dirty discovery without scanning unrelated files | [K258](k/K258.md) |
+| Shorter shared publication-snapshot critical sections | [K259](k/K259.md) |
+
+### Shared implementation and evidence contract
+
+The graph/source review was at `8760a809093dbfaf1336d3ef82b27d595f618a68`;
+client write/append/writeback files remain identical at
+`fe838a50dcf1987e172418322ef70f66c71f885c`. The preceding paired measurement
+used `c788b978057efb7d016b896a0dbe7e092b0fa6a7`; those client paths were also
+unchanged, but current server code is not claimed identical. In its 15-second
+capture, 28 complete intel1 and 86 complete intel2 fsync handlers spent about
+72% in flush/publication and 28% in DATA_COMMIT. One further intel2 handler
+was censored. Sampling was every eighth entry per thread, capped at 32 entries
+per thread. This is neither a full-window census nor a syscall-to-handler join.
+The 72% includes queue drain, per-file lock, PUT and REPORT; it does not establish
+which of the three proposals will help or how much time can be removed.
+
+Historical measurement summary (not a gate for these three items):
+
+| Host | Complete handlers | Handler p50/p95 ms | Flush+REPORT mean/p95 ms | DATA_COMMIT mean/p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| intel1 | 28 | 15.77 / 46.88 | 15.24 / 36.19 | 5.86 / 10.33 |
+| intel2 | 86 | 18.73 / 32.96 | 14.98 / 27.99 | 5.71 / 9.43 |
+
+Four TCP EFS members on intel1/intel2, 2+1, stock O3 source above; MariaDB
+10.11.19, O_DIRECT, flush-at-commit=1, doublewrite ON, binlog OFF, 128 MiB
+buffer pool. HammerDB on intel1 and sysbench on intel2 ran concurrently.
+The shared workload lasted 904.172 s; the table covers only its bounded capture.
+Purpose: locate fsync-handler time, not prove a proposed optimization. The
+paired-capture analysis completed; all three new optimization gates are NOTRUN.
+
+Procedure to repeat that attribution, with fresh actual PID/start/executable
+hash verification before and after capture: use source and disassembly to
+locate `efs_fuse_fsync_ino` entry/return and the entry/return (or validated call
+sites for an inlined build) of `efs_append_flush_report` and DATA_COMMIT.
+Pair monotonic timestamps within each handler by TID and invocation sequence;
+reject unmatched/nested-invalid boundaries, retain censored counts. Calibrate
+5 s, then capture 15 s, admit every eighth entry per TID with at most 32 admits
+per TID. The original bpftrace invocation used `-p <actual-fuse-pid>` and a
+27 s outer timeout with a 4 s kill grace; output was bounded to approximately
+1 MiB. A separate 15 s `perf record --clockid mono --max-size 2M -p <db-pid>
+-e syscalls:sys_enter_fdatasync -e syscalls:sys_exit_fdatasync -- sleep 15`
+capture does not establish a syscall-to-handler join. Check probe placement,
+return matching and output loss before using any timing. Commit the new
+source-bound probe generator, parser and exact reproduction commands with the
+measurement summary; this procedure alone is not a ready-to-run current probe.
+Do not depend on private retained captures or old PIDs/offsets. Keep concise
+summaries and reproduction steps under the current evidence policy, not raw
+captures or copied stores as a permanent requirement of these rows. No evidence
+is deleted by this documentation change.
+
+### D88 benchmark and ownership dependency
+
+December 7 follow-up review: the user's coordinator reports the `efs-bench`
+D88 fix is awaiting handoff on `claude/k236-bench`. Source reviewed at branch
+head `3c85ad9bebc3a80d5be9023c5a7365e83b4f3af7` (fix `7a5bd7417`): the
+branch diff changes the bench, its test and its evidence page, not the mount's
+write path. This is not a claim that the fix or the outstanding review points
+are accepted or landed. The amd figures supplied by the fork are reported
+results, not independently rerun here. No new host test was run for this review.
+
+Coordinator, December 7: the fix landed as wave 307 (branch head `93384dbd5`, merge `659727270`). Since `3c85ad9be` the
+branch removed the test's fixed sleep, releases on every held path (two leaks), checks the `--meta` creates with a
+failing case, and prints the bench's session uuid. The baseline for K257 to K259 is the `efs-bench` of that merge.
+A killed bench now keeps an unlinked file's space until its session is fenced (limits page).
+
+The branch creates written files with a pending open, uploads/publishes them,
+then releases that hold. This prevents a mount receiving cache rights while
+the bench writes; it does not mean the bench itself acquired exclusive cache
+rights. Required ownership work must survive all three optimizations.
+
+- **Wait and rebaseline.** The existing K236/K171/K252 landing prerequisite
+  includes the D88 bench disposition and its pending review. After landing,
+  identify the actual bench/client binaries and repeat the baseline on the same
+  corrected semantics as the candidate. The reported 4 KiB create ranges
+  (2,620–3,053 versus 2,234–2,590 files/s) include an additional commit per file;
+  they cannot be credited/debited to K257–K259. Record actual create, ownership,
+  publication and release commit counts separately. Do not delete necessary
+  ownership work to recover an unsafe earlier rate, or infer disk/fsync cost
+  from amd's memory-backed-store comparison.
+- **Choose the actual path.** `efs-bench` calls the client library directly;
+  it is not a substitute for mounted POSIX writes/fsync/close. Use mounted
+  ordinary-file drivers as the primary oracle for K257–K259; an optional bench
+  comparison must state which functions it exercises. Count chunks per flush
+  and per-file commits. A 4 KiB create shape cannot establish a K257 multi-batch
+  win, and a create-rate drop does not establish a mount regression.
+- **Explicit asynchronous states.** For every changed path, distinguish an
+  unstarted request, active/unknown completion, confirmed create/PUT, publication
+  and confirmed release. A timeout alone proves none of the later states.
+  Cleanup must not use an inode/generation from an unfinished create, free state
+  still referenced by a worker, release protection before publication, or lose
+  the primary error when cleanup fails. These requirements complement the K-row
+  tests; they do not direct these agents to fix `efs-bench` themselves.
+- **Cover every changed caller and abnormal exit.** K236 owns the reported
+  incomplete-create release and metadata-path hold leaks, the killed-bench
+  question and the missing metadata-path failing case. Before using that bench,
+  require its final source-bound disposition. No automatic session expiry is
+  assumed: a killed bench may leave a hold. Observe a mount's `open`, `pread`,
+  `pwrite` and `unlink`, and record actual returns/bytes and any operational
+  recovery requirement rather than assume the file is inaccessible or add
+  expiry inside an optimization. For each K, independently test its changed
+  data/metadata and timeout/error callers, including ownership after failures.
+- **State-based test synchronization.** Replace fixed-start sleeps in new K
+  tests with observed ownership/phase transitions or deterministic latches and
+  bounded waits. A sleep is neither proof that a hold exists nor proof of safe
+  cleanup. Preserve existing test budgets; keep setup failures separate from
+  the operation verdict. The fork's 0.7 s test sleep remains its review issue.
+
+Shared step 0 owner: **unassigned; the coordinator assigns a session after the
+Alpha 1.0 prerequisites land.** These documentation additions do not assign a
+session, start a measurement, fix the bench or change release verdicts.
+
+Implementation procedure for the assigned agent:
+
+0. **One shared measurement before any optimization.** Wait until the
+   coordinator confirms K236, K171 and K252 Alpha 1.0 work on `write.c` has
+   landed; pin that integrated source and repeat the source review. Agree one
+   bounded instrumentation run (including controlled ordinary-file phases)
+   splitting dirty discovery, append/publication lock wait, worker queue wait,
+   preparation/encoding, PUT and REPORT, with DATA_COMMIT separately retained.
+   Count dirty chunks per flush, batches, entries examined, submitted/completed
+   jobs and lock hold times. Separate wall-clock critical-path intervals from
+   parallel job totals; do not sum overlapping waits or assume all 72% is
+   removable. Inspect ordinary single-chunk, multi-batch and many-file shapes.
+   Submit measurements and the count-based failing oracle for review before
+   a source-work go for any of K257–K259. If an intervening Alpha 1.0 fix removed
+   a proposed cost, record that finding instead of implementing it again.
+
+1. Re-pin current devel and actual build identity; inspect the graph routes in
+   the K row and actual source. Read AGENTS.md, the write-path/PUT lifecycle
+   guides and applicable K171/K249 ownership contracts. Do not implement an
+   already-landed optimization or infer runtime order from an absent graph edge.
+2. Work on one K at a time in an isolated branch. All three touch `write.c`;
+   coordinate ownership instead of editing it concurrently. Recommended sequence:
+   K258 discovery, K257 rolling pipeline, K259 snapshot locks; rebase and rerun
+   affected gates after each integration. Keep independent baseline evidence.
+3. After step 0 and source-work review, retain a baseline summary and write the ownership/lock/budget
+   contract and deterministic failing performance oracle specified in the row.
+   Distinguish queue wait, lock wait, preparation, PUT, REPORT and DATA_COMMIT;
+   retain nested intervals without double counting. Instrumentation must be
+   bounded, independently checked and absent/disabled in stock release builds.
+4. Preserve current chunk geometry, encoding, wire/storage formats, deadlines,
+   progress rules, 2+1, fsync/close errors and durability proofs. No new log,
+   client data cache, compact spans, database detection or priority, larger
+   queues, weakened sync settings or suppressed failures. Existing fragment
+   parallelism, idle-first dispatch, per-inode locks and clean-file fast paths
+   are already present. Do not remove the second flush pass without preserving
+   its exact concurrent-write entry obligations. These are local changes to the
+   existing design, not authorization to start A11-G or broad consolidation.
+5. Add a committed standalone ordinary-file reproducer using explicit
+   `pwrite`/`fsync`/`close`/reopen/readback, controlled concurrency and seeded byte
+   patterns. Cover single 4 KiB write+fsync; sequential multi-chunk writes;
+   many files; same-file concurrent rewrites; bounded pressure/reclaim. Choose
+   fixture sizes from actual capacity, keep below resource guards and record
+   all parameters. Record metadata-group leader placement and mount location.
+6. Compare stock baseline/candidate with identical compiler/options, topology,
+   protection, filesystem, quota, cache limits and workloads on fresh fixtures.
+   Run at least three matched repetitions per relevant shape; summarize every run.
+   Predeclare duration, warmup, noise/regression bounds before candidate results;
+   if baseline variance is too high, mark the conclusion inconclusive. Report
+   throughput, fsync p50/p95/p99, CPU, memory, queue/lock waits, bytes/RPCs and
+   error counts as applicable. A mechanism improvement alone is not a claim
+   about MariaDB, NFS or release-wide speedup. No arbitrary promised percentage.
+7. Discover current test commands with `python3 scripts/tests_for.py client/write`
+   and `python3 scripts/tests_for.py client/efs_fuse.writeback`; build their
+   prerequisites and run the affected commands, existing fault gates, new
+   production-path regression tests and applicable ASan/UBSan/TSan checks.
+   Use the repository test/sanitizer instructions, not invented target names.
+   Graph/catalogue edges select tests, not proof that coverage exists.
+8. Run mounted durability/recovery tests on distinct-host storage: acknowledge
+   writes, restart/crash under existing supported fault methods, reopen and
+   verify acknowledged contents plus correct failed/unknown outcomes. Keep
+   partial-upload, overwrite/truncate, lost-reply and resource-error cases.
+   Follow dependency-ordered client drain, unmount and owned-member shutdown;
+   retain concise evidence summaries and reproduction steps under the current
+   cleanup policy, with any temporary investigation hold explicitly assigned.
+   No power-loss claim from a process-crash test. Missing coverage is NOTRUN.
+9. Seek independent source/evidence review before closure. Commit concise
+   source-bound results and runnable reproduction scripts, not raw captures.
+   Record original failures, exact commands/config/binaries and remaining gates.
+   Update the K row and status index, regenerate the K table, refresh/validate
+   the canonical code graph for the implemented boundaries. Requalify the final
+   combined candidate; per-branch PASS does not close the integrated release.
+
+If an item cannot show safe, generally useful benefit, it stays OPEN for an
+explicit release-scope decision. An agent cannot silently waive a user blocker,
+convert a measurement gap to PASS or combine these with compact-span work.
+
 ## Purpose and release boundary
 
 Alpha 1.1 makes the qualified alpha 1.0 behavior easier to understand, maintain
@@ -245,6 +443,11 @@ failed cases. Old/new code comparisons use separate suitable fixtures; no
 mixed-build running cluster is required.
 
 ## Alpha 1.1 exit checklist
+
+- [ ] User-blocking K257, K258 and K259 meet their implementation, safety,
+  before/after and independent-review gates on the final integrated source.
+  Each remains OPEN until its evidence is accepted; explicit scope decisions
+  are required for any deferral. These are separate from compact-span A11-G.
 
 - [ ] Proposed A11-G compact-span work has an explicit scope decision and, if
   included, satisfies its [G0–G6 gates](alpha-1.1-compact-span-gate.md). Deferral

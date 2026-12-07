@@ -154,7 +154,7 @@ Historical October 22 legend (retained):
 | K28 | W151 the code caps a cluster at four nodes (`EFS_MAX_NODES`, `EFS_MD_RAFT_N`, voter sets, placement | implementation gap / scope | FIXED | unstated | [K028](k/K028.md) |
 | K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | unstated | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | unstated | [K030](k/K030.md) |
-| K31 | Devel RDMA clients lose larger replies | correctness / transport, alpha blocker | FIXED | unstated | [K031](k/K031.md) |
+| K31 | Devel RDMA clients lose larger replies | correctness / transport, alpha blocker | VERIFIED | unstated | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
 | K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFY | unstated | [K033](k/K033.md) |
 | K34 | Acknowledged files unreadable (EIO) while one member stops in order | single-loss availability, alpha blocker | VERIFY | unstated | [K034](k/K034.md) |
@@ -165,8 +165,8 @@ Historical October 22 legend (retained):
 | K39 | write and fsync return EIO with one member down on a 4-member cluster | data path / availability with one member down, alpha blocker | VERIFY | unstated | [K039](k/K039.md) |
 | K40 | Two FUSE clients writing one shared file get EIO from unit BUSY (W162) | data path / publication unit ABORT, alpha blocker | VERIFY | unstated | [K040](k/K040.md) |
 | K41 | Packer writes a segment degraded to a member stopped 27 s earlier | single-loss durability of acknowledged small files, alpha blocker candidate | VERIFY | unstated | [K041](k/K041.md) |
-| K42 | Clean unmount fails its session revoke with BUSY (append-reap-owed) | clean client stop (E2), alpha blocker | VERIFY | yes | [K042](k/K042.md) |
-| K43 | write returns EBUSY and close EIO when one of six members is SIGKILLed | data path / availability with one member down | VERIFY | yes | [K043](k/K043.md) |
+| K42 | Clean unmount fails its session revoke with BUSY (append-reap-owed) | clean client stop (E2), alpha blocker | VERIFIED | yes | [K042](k/K042.md) |
+| K43 | write returns EBUSY and close EIO when one of six members is SIGKILLed | data path / availability with one member down | VERIFIED | yes | [K043](k/K043.md) |
 | K44 | Retired-seed MKFS answers BUSY after online addition (W167) | membership / management routing (K33), liveness | VERIFY | yes | [K044](k/K044.md) |
 | K45 | A follower that had installed a snapshot received a delayed AppendEntries whose previous index lay b | Raft safety / availability | FIXED | yes | [K045](k/K045.md) |
 | K46 | A replica with `raft-resync` requested could still win an election | Raft safety | FIXED | yes | [K046](k/K046.md) |
@@ -184,7 +184,7 @@ Historical October 22 legend (retained):
 | K58 | Task AZ audit | durability / destructive action on unproven evidence | VERIFIED | no | [K058](k/K058.md) |
 | K59 | Task BA audit | deletion non-resurrection / packed storage | VERIFIED | no | [K059](k/K059.md) |
 | K60 | Task BA audit | quota accounting / recovery and reclaim | VERIFIED | no | [K060](k/K060.md) |
-| K61 | Task BA audit | deletion non-resurrection / ordinary objects | FIXED | no | [K061](k/K061.md) |
+| K61 | Task BA audit | deletion non-resurrection / ordinary objects | VERIFIED | no | [K061](k/K061.md) |
 | K62 | Task BB | client metadata / data visibility | FIXED | yes | [K062](k/K062.md) |
 | K63 | Task BB | client mutation authority | FIXED | yes | [K063](k/K063.md) |
 | K64 | Task BB | permission / namespace authority | FIXED | yes | [K064](k/K064.md) |
@@ -202,52 +202,52 @@ Historical October 22 legend (retained):
 | K76 | Task AO | metadata migration / correctness | VERIFIED | no | [K076](k/K076.md) |
 | K77 | Task AO | locks / correctness | VERIFIED | no | [K077](k/K077.md) |
 | K78 | Task AO | namespace admission / availability | VERIFIED | no | [K078](k/K078.md) |
-| K79 | Task BI/AE | availability / logging | FIXED | no | [K079](k/K079.md) |
-| K80 | Task BI/AB | availability / logging | FIXED | no | [K080](k/K080.md) |
-| K81 | Task BL | availability / logging | FIXED | no | [K081](k/K081.md) |
+| K79 | Task BI/AE | availability / logging | VERIFIED | no | [K079](k/K079.md) |
+| K80 | Task BI/AB | availability / logging | VERIFIED | no | [K080](k/K080.md) |
+| K81 | Task BL | availability / logging | VERIFIED | no | [K081](k/K081.md) |
 | K82 | Task BR (batch F rehearsal, TSan lane) | recovery / data race | FIXED | no | [K082](k/K082.md) |
-| K83 | Task BR | client / data race | FIXED | no | [K083](k/K083.md) |
+| K83 | Task BR | client / data race | VERIFIED | no | [K083](k/K083.md) |
 | K84 | Task BR | kv / undefined behaviour | FIXED | no | [K084](k/K084.md) |
-| K85 | Task BM | observability / segment rebuild | FIXED | no | [K085](k/K085.md) |
-| K86 | Task CE | session admission / namespace create under load | FIXED | no | [K086](k/K086.md) |
-| K87 | Task CI | durability / PUT syncer | FIXED | no | [K087](k/K087.md) |
-| K88 | Task CJ | client write publication / single-writer data loss, alpha blocker | FIXED | no | [K088](k/K088.md) |
-| K89 | Task DA | raft / commit propagation latency | FIXED | no | [K089](k/K089.md) |
-| K90 | Task DA | client unmount / drain after a refused write | FIXED | no | [K090](k/K090.md) |
-| K91 | Task DH | membership / HELLO relay, stop latency | FIXED | no | [K091](k/K091.md) |
+| K85 | Task BM | observability / segment rebuild | VERIFIED | no | [K085](k/K085.md) |
+| K86 | Task CE | session admission / namespace create under load | VERIFIED | no | [K086](k/K086.md) |
+| K87 | Task CI | durability / PUT syncer | VERIFIED | no | [K087](k/K087.md) |
+| K88 | Task CJ | client write publication / single-writer data loss, alpha blocker | VERIFIED | no | [K088](k/K088.md) |
+| K89 | Task DA | raft / commit propagation latency | VERIFIED | no | [K089](k/K089.md) |
+| K90 | Task DA | client unmount / drain after a refused write | VERIFIED | no | [K090](k/K090.md) |
+| K91 | Task DH | membership / HELLO relay, stop latency | VERIFIED | no | [K091](k/K091.md) |
 | K92 | Task DH | client read / stale-map retry latency | FIXED | no | [K092](k/K092.md) |
-| K93 | Task DH, TSan on `tests/test_member_limit.py` (node9900, base `104eb5e10` and fixed tree alike) | server membership store / data race | FIXED | no | [K093](k/K093.md) |
+| K93 | Task DH, TSan on `tests/test_member_limit.py` (node9900, base `104eb5e10` and fixed tree alike) | server membership store / data race | VERIFIED | no | [K093](k/K093.md) |
 | K94 | Task DH | daemon peer pool / RDMA setup under a spent read-proof budget | FIXED | no | [K094](k/K094.md) |
-| K95 | Task DJ | mgmt status / metadata group leader | FIXED | no | [K095](k/K095.md) |
-| K96 | Task DQ (follow-up of Task DK's `efs-bench` measurement) | peer pool / PUT authority / availability | FIXED | no | [K096](k/K096.md) |
-| K97 | Task DR (follow-up of Task DQ) | client / data race | FIXED | no | [K097](k/K097.md) |
-| K98 | Task DS (follow-up of Task DR) | server / data race | FIXED | no | [K098](k/K098.md) |
-| K99 | Follow-up of Task DS | server / data race | FIXED | no | [K099](k/K099.md) |
-| K100 | Task DX (follow-up of Task DU, K94 "Limits") | server, client / transport | FIXED | no | [K100](k/K100.md) |
-| K101 | Task EC (found by the before-reading of the `.find` result cache ownership pilot) | client / FUSE `.find` | FIXED | no | [K101](k/K101.md) |
+| K95 | Task DJ | mgmt status / metadata group leader | VERIFIED | no | [K095](k/K095.md) |
+| K96 | Task DQ (follow-up of Task DK's `efs-bench` measurement) | peer pool / PUT authority / availability | VERIFIED | no | [K096](k/K096.md) |
+| K97 | Task DR (follow-up of Task DQ) | client / data race | VERIFIED | no | [K097](k/K097.md) |
+| K98 | Task DS (follow-up of Task DR) | server / data race | VERIFIED | no | [K098](k/K098.md) |
+| K99 | Follow-up of Task DS | server / data race | VERIFIED | no | [K099](k/K099.md) |
+| K100 | Task DX (follow-up of Task DU, K94 "Limits") | server, client / transport | VERIFIED | no | [K100](k/K100.md) |
+| K101 | Task EC (found by the before-reading of the `.find` result cache ownership pilot) | client / FUSE `.find` | VERIFIED | no | [K101](k/K101.md) |
 | K102 | Failed write of a removed inode is retried forever; clean stop refused | client write-back / clean stop, alpha blocker | VERIFY | yes | [K102](k/K102.md) |
-| K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | FIXED | no | [K103](k/K103.md) |
-| K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | FIXED | no | [K104](k/K104.md) |
+| K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | VERIFIED | no | [K103](k/K103.md) |
+| K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | VERIFIED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFY | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
-| K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | FIXED | no | [K107](k/K107.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFIED | yes | [K106](k/K106.md) |
+| K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | VERIFIED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFY | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
 | K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | FIXED | yes | [K110](k/K110.md) |
-| K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | VERIFY | yes | [K111](k/K111.md) |
+| K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | VERIFIED | yes | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFY | yes | [K112](k/K112.md) |
 | K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
 | K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | FIXED | yes | [K114](k/K114.md) |
 | K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | FIXED | no | [K115](k/K115.md) |
-| K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | FIXED | no | [K116](k/K116.md) |
-| K117 | Recovery ledger sweep removed the temp file of a seal in progress | server / recovery sweep (K36) | FIXED | no | [K117](k/K117.md) |
+| K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | VERIFIED | no | [K116](k/K116.md) |
+| K117 | Recovery ledger sweep removed the temp file of a seal in progress | server / recovery sweep (K36) | VERIFIED | no | [K117](k/K117.md) |
 | K118 | Local fragment rebuild skipped the degraded-mark check and retire mark | server / rebuild onto the rebuilding node (rest of K61) | VERIFY | no | [K118](k/K118.md) |
 | K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | FIXED | no | [K119](k/K119.md) |
-| K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | FIXED | no | [K120](k/K120.md) |
+| K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | VERIFIED | no | [K120](k/K120.md) |
 | K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K121](k/K121.md) |
 | K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | FIXED | yes | [K122](k/K122.md) |
-| K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | FIXED | no | [K123](k/K123.md) |
-| K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | FIXED | no | [K124](k/K124.md) |
+| K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | VERIFIED | no | [K123](k/K123.md) |
+| K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | VERIFIED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | FIXED | yes | [K125](k/K125.md) |
 | K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | FIXED | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | FIXED | no | [K127](k/K127.md) |
@@ -261,117 +261,117 @@ Historical October 22 legend (retained):
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | FIXED | yes | [K135](k/K135.md) |
 | K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | FIXED | yes | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | FIXED | yes | [K137](k/K137.md) |
-| K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | FIXED | no | [K138](k/K138.md) |
+| K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | VERIFIED | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | FIXED | yes | [K139](k/K139.md) |
-| K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | FIXED | no | [K140](k/K140.md) |
+| K140 | K133 stream certificate files are never removed | server, storage / metadata files of the stream floor | VERIFIED | no | [K140](k/K140.md) |
 | K141 | TSan lane cannot build test_apply_ring on amd: metrics.c unused result | tests, sanitizer lane build / compiler warning | CLOSED | no | [K141](k/K141.md) |
 | K142 | Appenders waiting on a shared file are served in no order | client and server, append fairness / shared-file appends | FIXED | no | [K142](k/K142.md) |
 | K143 | Ordered appends hand a shared file over after one or two records | client, append throughput / shared-file appends under the K142 queue | FIXED | no | [K143](k/K143.md) |
-| K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | VERIFY | yes | [K144](k/K144.md) |
-| K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | FIXED | yes | [K145](k/K145.md) |
-| K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFY | yes | [K146](k/K146.md) |
+| K144 | A returning member served wrong bytes for an acknowledged file shortly after restart | server, member catch-up / read readiness after restart (E3) | VERIFIED | yes | [K144](k/K144.md) |
+| K145 | qualify.py loopback stop gates refuse the stop when the caller's TMPDIR differs | harness, `scripts/qualify.py` loopback gates / client stop control socket | VERIFIED | yes | [K145](k/K145.md) |
+| K146 | The K5 fence gate's POSIX step fails flock_unlock_on_close with EAGAIN | client, flock release on close / the K5 session fence gate | VERIFIED | yes | [K146](k/K146.md) |
 | K147 | The D4 gate gets ENOSPC on five loopback members far below quota | server, space admission under create load / the D4 progress gate | FIXED | yes | [K147](k/K147.md) |
-| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | VERIFY | yes | [K148](k/K148.md) |
-| K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | FIXED | yes | [K149](k/K149.md) |
-| K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | VERIFY | no | [K150](k/K150.md) |
+| K148 | A REPORT retried after its coordinator was SIGKILLed answers BUSY for 7 s | server, metadata / transaction recovery after a coordinator kill | VERIFIED | yes | [K148](k/K148.md) |
+| K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | VERIFIED | yes | [K149](k/K149.md) |
+| K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | VERIFIED | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | DECIDED | no | [K151](k/K151.md) |
-| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | FIXED | no | [K152](k/K152.md) |
-| K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | VERIFY | no | [K153](k/K153.md) |
-| K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | FIXED | no | [K154](k/K154.md) |
+| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | VERIFIED | no | [K152](k/K152.md) |
+| K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | VERIFIED | no | [K153](k/K153.md) |
+| K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | VERIFIED | no | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | FIXED | no | [K155](k/K155.md) |
-| K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | VERIFY | yes | [K156](k/K156.md) |
+| K156 | A LOOKUP of an existing directory can return EIO with no cause logged | server, metadata / LOOKUP during a directory split under load | VERIFIED | yes | [K156](k/K156.md) |
 | K157 | Client stop returns while the old efs-fuse still holds the mount lock | operations, client stop and restart (E2) | VERIFY | yes | [K157](k/K157.md) |
 | K158 | link() of a symlink followed the target, once | client or metadata, POSIX link semantics for symlinks | OPEN | no | [K158](k/K158.md) |
 | K159 | An open that meets a second replacement of the name returns ESTALE | client, namespace / open under repeated rename over the name (residue of K131) | VERIFY | no | [K159](k/K159.md) |
-| K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | FIXED | no | [K160](k/K160.md) |
+| K160 | TSan data race between host_hosts and attach_replica | server, membership learning against request routing (TSan) | VERIFIED | no | [K160](k/K160.md) |
 | K161 | A create returns ENOENT right after a successful mkdir of its parent, under load | client or metadata, namespace / read-your-writes after mkdir | VERIFY | yes | [K161](k/K161.md) |
 | K162 | An unlock while the same descriptor's lock request waits later releases the granted lock | client, flock / mutual exclusion across descriptors | FIXED | no | [K162](k/K162.md) |
-| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | VERIFY | yes | [K163](k/K163.md) |
+| K163 | A session fence right after a member is killed can end incomplete with NOT_PRIMARY | operations, mgmt / session fence with one member down (K54 gate) | VERIFIED | yes | [K163](k/K163.md) |
 | K164 | A create during rmdir's emptiness check can outlive the directory | namespace, create against the rmdir handler's emptiness check (reproduced Nov 23) | VERIFY | yes | [K164](k/K164.md) |
 | K165 | Rename over a file truncated in a loop is retried about six times | metadata, rename against concurrent writes to the replaced file (cost, not correctness) | VERIFY | no | [K165](k/K165.md) |
 | K166 | A rename into a hashed directory can slip past its rmdir's guard | namespace, rename into a HASHED directory against its rmdir (reproduced Nov 23) | VERIFY | yes | [K166](k/K166.md) |
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | VERIFY | no | [K167](k/K167.md) |
-| K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFY | no | [K168](k/K168.md) |
-| K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFY | no | [K169](k/K169.md) |
+| K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFIED | no | [K168](k/K168.md) |
+| K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFIED | no | [K169](k/K169.md) |
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFY | yes | [K170](k/K170.md) |
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
-| K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFY | yes | [K172](k/K172.md) |
-| K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFY | yes | [K173](k/K173.md) |
+| K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFIED | yes | [K172](k/K172.md) |
+| K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFIED | yes | [K173](k/K173.md) |
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
-| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | VERIFY | yes | [K175](k/K175.md) |
-| K176 | A write to a full store returns EAGAIN or a short count, not ENOSPC | client, write admission on a full cluster | VERIFY | yes | [K176](k/K176.md) |
-| K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | VERIFY | no | [K177](k/K177.md) |
-| K178 | The soak gate inside the RDMA qualify cells runs over TCP | live gate coverage (qualify matrix, RDMA cells) | VERIFY | no | [K178](k/K178.md) |
-| K179 | Pack compaction starves behind 64 candidates it cannot move | server, pack compaction scheduling | VERIFY | no | [K179](k/K179.md) |
-| K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFY | no | [K180](k/K180.md) |
-| K181 | Pack compaction copies sources in part, so dead bytes rise before they fall | server, pack compaction (space during compaction) | VERIFY | no | [K181](k/K181.md) |
+| K175 | A LOOKUP waits for a read-index inside a KV scan while apply needs that scan's lock; the member stalls 400 ms per wait | server, metadata read path against apply (member-wide stall) | VERIFIED | yes | [K175](k/K175.md) |
+| K176 | A write to a full store returns EAGAIN or a short count, not ENOSPC | client, write admission on a full cluster | VERIFIED | yes | [K176](k/K176.md) |
+| K177 | A lazily detached client outlives its members, and `client.sh stop` reports success without reaching it | client teardown and the stop tool | VERIFIED | no | [K177](k/K177.md) |
+| K178 | The soak gate inside the RDMA qualify cells runs over TCP | live gate coverage (qualify matrix, RDMA cells) | VERIFIED | no | [K178](k/K178.md) |
+| K179 | Pack compaction starves behind 64 candidates it cannot move | server, pack compaction scheduling | VERIFIED | no | [K179](k/K179.md) |
+| K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFIED | no | [K180](k/K180.md) |
+| K181 | Pack compaction copies sources in part, so dead bytes rise before they fall | server, pack compaction (space during compaction) | VERIFIED | no | [K181](k/K181.md) |
 | K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | VERIFY | no | [K182](k/K182.md) |
 | K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | VERIFY | yes | [K183](k/K183.md) |
-| K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | VERIFY | yes | [K184](k/K184.md) |
-| K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | VERIFY | yes | [K185](k/K185.md) |
+| K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | VERIFIED | yes | [K184](k/K184.md) |
+| K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | VERIFIED | yes | [K185](k/K185.md) |
 | K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | OPEN | no | [K186](k/K186.md) |
 | K187 | A descriptor held open does not see another client's append until the next fstat or open | client, read path: the cached file size of an open descriptor | VERIFY | no | [K187](k/K187.md) |
-| K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFY | yes | [K188](k/K188.md) |
+| K188 | A client's unflushed write puts a file's old length back after another client truncated it | client, size of a file with unpublished data (two clients) | VERIFIED | yes | [K188](k/K188.md) |
 | K189 | Two calls that create the same name can both succeed (mkdir, create, symlink, link) | server, mkdir transaction (two clients, mount root or a spreading directory) | VERIFY | yes | [K189](k/K189.md) |
 | K190 | A read during another client's rewrite can return the new length with blocks of zeros inside | client, what a report publishes while a write is in flight (two clients) | VERIFY | yes | [K190](k/K190.md) |
 | K191 | A failed O_APPEND write leaves NUL bytes of its full length in the file | client and server, append reservation sent at the end of the write deadline | VERIFY | yes | [K191](k/K191.md) |
-| K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFY | yes | [K192](k/K192.md) |
-| K193 | rename(), rmdir() and unlink() against a concurrent change of kind: EINVAL, and unlink() could remove a new directory | server and client, errno of rename against a concurrent mkdir of the target name | VERIFY | no | [K193](k/K193.md) |
+| K192 | mknod() of a new regular file returns ENOMEM after about 130 calls in a burst | client, create slots held by mknod (one thread, healthy cluster) | VERIFIED | yes | [K192](k/K192.md) |
+| K193 | rename(), rmdir() and unlink() against a concurrent change of kind: EINVAL, and unlink() could remove a new directory | server and client, errno of rename against a concurrent mkdir of the target name | VERIFIED | no | [K193](k/K193.md) |
 | K194 | Another client's O_APPEND write fails with EIO while an append sits half-finished on the server | server and client, completion of an O_APPEND write (two clients on one file) | VERIFY | yes | [K194](k/K194.md) |
-| K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | VERIFY | no | [K195](k/K195.md) |
+| K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | VERIFIED | no | [K195](k/K195.md) |
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFY | yes | [K196](k/K196.md) |
-| K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | VERIFY | no | [K197](k/K197.md) |
+| K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | VERIFIED | no | [K197](k/K197.md) |
 | K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
-| K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFY | yes | [K199](k/K199.md) |
+| K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFIED | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | CLOSED | no | [K200](k/K200.md) |
 | K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | VERIFY | yes | [K201](k/K201.md) |
-| K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFY | yes | [K202](k/K202.md) |
-| K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFY | yes | [K203](k/K203.md) |
-| K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | VERIFY | yes | [K204](k/K204.md) |
-| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFY | yes | [K205](k/K205.md) |
-| K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFY | yes | [K206](k/K206.md) |
-| K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | VERIFY | yes | [K207](k/K207.md) |
+| K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFIED | yes | [K202](k/K202.md) |
+| K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFIED | yes | [K203](k/K203.md) |
+| K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | VERIFIED | yes | [K204](k/K204.md) |
+| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFIED | yes | [K205](k/K205.md) |
+| K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFIED | yes | [K206](k/K206.md) |
+| K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | VERIFIED | yes | [K207](k/K207.md) |
 | K208 | fsync() returns EIO after 30 s on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
-| K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | VERIFY | yes | [K209](k/K209.md) |
+| K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | VERIFIED | yes | [K209](k/K209.md) |
 | K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | VERIFY | no | [K210](k/K210.md) |
-| K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | VERIFY | yes | [K211](k/K211.md) |
+| K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | VERIFIED | yes | [K211](k/K211.md) |
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | VERIFY | no | [K212](k/K212.md) |
 | K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 | K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
 | K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | FIXED | no | [K216](k/K216.md) |
 | K217 | After fsync() fails with EIO, the writer's mount keeps returning the dropped bytes from read(), also over another mount's later write | client, read cache after a given-up publication (one mount shows bytes that are not in the file) | VERIFY | yes | [K217](k/K217.md) |
-| K218 | utimens() returns EBUSY on a healthy cluster when eight processes set times on eight files through one mount | server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then refuses other calls | VERIFY | yes | [K218](k/K218.md) |
+| K218 | utimens() returns EBUSY on a healthy cluster when eight processes set times on eight files through one mount | server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then refuses other calls | VERIFIED | yes | [K218](k/K218.md) |
 | K219 | O_APPEND write() and fsync() return EIO or a short count with no member down when a server step of the append comes more than 5 s after the one before | server, the 5 s transaction scan against a transaction its own member still drives (forced with a hold) | VERIFY | yes | [K219](k/K219.md) |
 | K220 | Every write() by a non-root process waits for one attribute read from the metadata member first: 4 KiB writes run at one eighth of the earlier rate | client, write path: set-ID clearing before a write asks the metadata member each time (performance; by reading also availability) | VERIFY | yes | [K220](k/K220.md) |
-| K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | VERIFY | yes | [K221](k/K221.md) |
+| K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | VERIFIED | yes | [K221](k/K221.md) |
 | K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFY | no | [K223](k/K223.md) |
-| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFY | yes | [K224](k/K224.md) |
-| K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | VERIFY | yes | [K225](k/K225.md) |
-| K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | VERIFY | yes | [K226](k/K226.md) |
-| K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | VERIFY | yes | [K227](k/K227.md) |
-| K228 | open() returns EBUSY after 30 s on a mount where a process waits in fcntl(F_SETLKW) for a lock held on another mount | client, advisory record locks: a waiting lock request holds up an open of the same file on that mount | VERIFY | yes | [K228](k/K228.md) |
+| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFIED | yes | [K224](k/K224.md) |
+| K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K225](k/K225.md) |
+| K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | VERIFIED | yes | [K226](k/K226.md) |
+| K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | VERIFIED | yes | [K227](k/K227.md) |
+| K228 | open() returns EBUSY after 30 s on a mount where a process waits in fcntl(F_SETLKW) for a lock held on another mount | client, advisory record locks: a waiting lock request holds up an open of the same file on that mount | VERIFIED | yes | [K228](k/K228.md) |
 | K229 | After a damaged reclaim journal is rebuilt, the space of plainly created and deleted files is never given back; a stop inside the rebuild leaves renamed and hard-linked deleted files too | server, store: reclaim journal rebuild not resumed at the next start (space; found by a store-level harness) | VERIFY | no | [K229](k/K229.md) |
-| K230 | Flushing many small multi-chunk files in one report exceeds the 8 s send budget; at 1,300 files a report fails inside the unmount drain and unmount takes 16 to 27 s | client and server, publication of many files in one report (time; no errno reached an application in the runs) | VERIFY | no | [K230](k/K230.md) |
-| K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | VERIFY | yes | [K231](k/K231.md) |
+| K230 | Flushing many small multi-chunk files in one report exceeds the 8 s send budget; at 1,300 files a report fails inside the unmount drain and unmount takes 16 to 27 s | client and server, publication of many files in one report (time; no errno reached an application in the runs) | VERIFIED | no | [K230](k/K230.md) |
+| K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | VERIFIED | yes | [K231](k/K231.md) |
 | K232 | On a mount made within about 1 s of a new cluster's formation the first fsync() of a new file takes 0.8 or 1.6 s: the client paces its retries while one metadata group has no leader, and pauses before following a leader hint | client, session commands: paced retries on "not the leader" (time; no errno) | VERIFY | no | [K232](k/K232.md) |
-| K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | VERIFY | no | [K233](k/K233.md) |
+| K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | VERIFIED | no | [K233](k/K233.md) |
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFY | yes | [K234](k/K234.md) |
-| K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFY | yes | [K235](k/K235.md) |
+| K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFIED | yes | [K235](k/K235.md) |
 | K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
-| K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFY | yes | [K237](k/K237.md) |
+| K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFIED | yes | [K237](k/K237.md) |
 | K238 | A stream that extends a file is 17 to 28% slower since wave 252: publishing a file's new records as one set costs two more commit round trips a flush | server and client, publication of a file's records past its size as one atomic set (speed; no errno, no wrong byte) | OPEN | no | [K238](k/K238.md) |
 | K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | OPEN | no | [K239](k/K239.md) |
-| K240 | A REPORT sent without a publication id kills the member that serves it, and the client's retry kills the next: one request takes down every member | server, input a client controls: the metadata REPORT in its wire form without a publication id (crash of every member; nothing stored is damaged) | VERIFY | yes | [K240](k/K240.md) |
-| K241 | fsync() waits for the sum of a storage node's root syncs, not for the slowest one | server, speed: `fsync()` and `fdatasync()` latency on a storage node with more than one storage root (no stored data at risk) | VERIFY | no | [K241](k/K241.md) |
-| K242 | unlink() that runs as a transaction waits for each of its 4 to 5 PREPARE entries in turn | server, speed: `unlink()` latency when the removal runs as a transaction, for example a file with a second link (no stored data at risk) | VERIFY | no | [K242](k/K242.md) |
-| K243 | rename() waits for each of its 6 to 54 PREPARE entries in turn | server, speed: `rename()` latency; every rename runs as a transaction of 6 or more PREPARE entries (no stored data at risk) | VERIFY | no | [K243](k/K243.md) |
+| K240 | A REPORT sent without a publication id kills the member that serves it, and the client's retry kills the next: one request takes down every member | server, input a client controls: the metadata REPORT in its wire form without a publication id (crash of every member; nothing stored is damaged) | VERIFIED | yes | [K240](k/K240.md) |
+| K241 | fsync() waits for the sum of a storage node's root syncs, not for the slowest one | server, speed: `fsync()` and `fdatasync()` latency on a storage node with more than one storage root (no stored data at risk) | VERIFIED | no | [K241](k/K241.md) |
+| K242 | unlink() that runs as a transaction waits for each of its 4 to 5 PREPARE entries in turn | server, speed: `unlink()` latency when the removal runs as a transaction, for example a file with a second link (no stored data at risk) | VERIFIED | no | [K242](k/K242.md) |
+| K243 | rename() waits for each of its 6 to 54 PREPARE entries in turn | server, speed: `rename()` latency; every rename runs as a transaction of 6 or more PREPARE entries (no stored data at risk) | VERIFIED | no | [K243](k/K243.md) |
 | K244 | rename() of one name gets slower with every rename since the member started: about 5 ms more after 3,800 calls | server, speed: `rename()` latency under repeated renames of one name (no errno, no wrong result) | OPEN | no | [K244](k/K244.md) |
-| K245 | link() waits for each of its 6 to 8 PREPARE entries in turn | server, speed: `link()` latency; every link runs as a transaction of 6 to 8 PREPARE entries (no stored data at risk) | VERIFY | no | [K245](k/K245.md) |
-| K246 | open(O_CREAT) that runs as a transaction waits for each of its 6 to 130 PREPARE entries in turn | server, speed: latency of `open(O_CREAT)`, `mknod()` and `symlink()` when the create runs as a transaction (no stored data at risk) | VERIFY | no | [K246](k/K246.md) |
-| K247 | read() waits for the same client's uploads of other chunks of the file, up to 8 s, then EBUSY | client, speed and an errno: `read()` of a file while the same mount uploads other chunks of it (no stored data at risk) | VERIFY | no | [K247](k/K247.md) |
-| K248 | fsync() and close() of a file wait for an unrelated file's flush when both inodes share one of 64 append-lock slots | client, speed: `fsync()` and `close()` of one file beside the flush of another file on the same mount (no stored data at risk) | VERIFY | no | [K248](k/K248.md) |
+| K245 | link() waits for each of its 6 to 8 PREPARE entries in turn | server, speed: `link()` latency; every link runs as a transaction of 6 to 8 PREPARE entries (no stored data at risk) | VERIFIED | no | [K245](k/K245.md) |
+| K246 | open(O_CREAT) that runs as a transaction waits for each of its 6 to 130 PREPARE entries in turn | server, speed: latency of `open(O_CREAT)`, `mknod()` and `symlink()` when the create runs as a transaction (no stored data at risk) | VERIFIED | no | [K246](k/K246.md) |
+| K247 | read() waits for the same client's uploads of other chunks of the file, up to 8 s, then EBUSY | client, speed and an errno: `read()` of a file while the same mount uploads other chunks of it (no stored data at risk) | VERIFIED | no | [K247](k/K247.md) |
+| K248 | fsync() and close() of a file wait for an unrelated file's flush when both inodes share one of 64 append-lock slots | client, speed: `fsync()` and `close()` of one file beside the flush of another file on the same mount (no stored data at risk) | VERIFIED | no | [K248](k/K248.md) |
 | K249 | fsync() and close() return 0 while a whole chunk written before the call is not stored, after another uploader's upload of it failed | client, durability: the flush of `fsync()` and `close()` beside the mount's background uploads (stored data at risk only if the client dies) | VERIFY | yes | [K249](k/K249.md) |
 | K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | VERIFY | yes | [K250](k/K250.md) |
 | K251 | After a failed background upload an older copy of a chunk can be put back over a newer write that fsync() already confirmed | client, durability: the slot flush beside the commit of a newer upload of the same chunk (a confirmed write undone on storage) | VERIFY | yes | [K251](k/K251.md) |
@@ -380,8 +380,11 @@ Historical October 22 legend (retained):
 | K254 | The mount has never run over the FUSE io_uring transport: a test on amd is a gate for alpha 1.0 (user, D82) | gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | OPEN | yes | [K255](k/K255.md) |
 | K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | OPEN | no | [K256](k/K256.md) |
+| K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
+| K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
+| K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 
-Current counts: 79 FIXED / 21 VERIFIED / 129 VERIFY / 6 CLOSED / 7 DECIDED / 14 OPEN (256 rows).
+Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 17 OPEN (259 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -7,6 +7,7 @@
 #include "../bench/io_bench.h"
 #include "../bench/storage_principles.h"
 #include "efs/checksum.h"
+#include "efs/session.h"
 #include "efs/kv_key.h"
 #include <math.h>
 #include "efs/common.h"
@@ -430,7 +431,58 @@ static int published_client_start(const char *seed, const char *export_name)
     }
     efs_dcache_init();
     efs_client_enable_meta_batch(4096);
+    /* Killed while it holds a file, only `efs-mgmt raft-session NODE:PORT fence UUID` frees it (K129): name it. */
+    fprintf(stderr, "session uuid=");
+    for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
+        fprintf(stderr, "%02x", g_client.opid_uuid[i]);
+    fprintf(stderr, " epoch=%u\n", g_client.opid_epoch);
     return efs_client_view_start();
+}
+
+/* K236 (D53, D74, D88): while efs-bench writes a file no mount may be given its cache rights, because the members take
+ * a publication without them for a file nobody holds. The file is created as a mount creates one, with a pending open
+ * on it (in the create itself, so there is no gap), and that is released after the publication.
+ * held->complete says the caller owes bench_release(). An error leaves it 0: a create with no answer in 30 s may
+ * still have happened, and the session revoke at exit is what then frees the file. */
+static int bench_release(struct efs_client_create_request *held);
+
+static int bench_create_held(efs_ino_t dir, const char *name, uid_t uid, gid_t gid, efs_ino_t *ino,
+                             struct efs_client_create_request *held)
+{
+    double deadline = now_sec() + 30;
+    int rc;
+    while ((rc = efs_client_create_begin(held, dir, name, S_IFREG | 0644, uid, gid)) == EFS_ERR_BUSY &&
+           now_sec() < deadline)
+        efs_client_opid_wait(10);
+    if (rc != EFS_OK) return rc;
+    while ((rc = efs_client_create_resume(held, 0), !held->complete) && now_sec() < deadline)
+        efs_client_opid_wait(10);
+    if (!held->complete) return rc != EFS_OK ? rc : EFS_ERR_BUSY;
+    rc = held->result;
+    if (rc != EFS_OK) { (void)efs_client_create_reset(held); return rc; }
+    *ino = held->inode.ino;
+    struct efs_inode row;   /* the library's write finds the file in its local table: put it there */
+    rc = efs_client_stat_refresh(*ino, &row);
+    if (rc != EFS_OK) (void)bench_release(held);
+    return rc;
+}
+
+static int bench_release(struct efs_client_create_request *held)
+{
+    struct efs_client_lease_request edge = {0};
+    double deadline = now_sec() + 30;
+    int rc;
+    while ((rc = efs_client_lease_begin(&edge, held->inode.ino, held->generation, EFS_LEASE_EDGE_CLEAR_PENDING,
+                                        held->wire.q.id.seq)) == EFS_ERR_BUSY && !edge.active && now_sec() < deadline)
+        efs_client_opid_wait(10);
+    if (rc == EFS_OK) {
+        while ((rc = efs_client_lease_resume(&edge, 0), !edge.complete) && now_sec() < deadline)
+            efs_client_opid_wait(10);
+        if (edge.complete) (void)efs_client_lease_reset(&edge);
+        else if (rc == EFS_OK) rc = EFS_ERR_BUSY;
+    }
+    (void)efs_client_create_reset(held);
+    return rc;
 }
 
 struct data_gate {
@@ -457,6 +509,7 @@ static void *data_worker_main(void *arg)
     efs_ino_t ino = 0, dir = 0;
     char *buf = NULL;
     struct efs_wb_description *wb = NULL;
+    struct efs_client_create_request held = {0};
     double deadline;
     int cancel;
     snprintf(name, sizeof(name), "bench-data-%llu-w%u",
@@ -474,8 +527,7 @@ static void *data_worker_main(void *arg)
         w->rc = efs_client_create_result(EFS_ROOT_INO, name, S_IFDIR | 0755,
                                          getuid(), getgid(), 0, &dir);
         if (w->rc == EFS_OK)
-            w->rc = efs_client_create_result(dir, "payload", S_IFREG | 0644,
-                                             getuid(), getgid(), 0, &ino);
+            w->rc = bench_create_held(dir, "payload", getuid(), getgid(), &ino, &held);
         if (w->rc != EFS_OK) goto ready;
     }
     buf = malloc(w->io_size);
@@ -524,6 +576,10 @@ ready:
     }
 done:
     if (wb) efs_wb_description_close(wb);
+    if (held.complete) {
+        int released = bench_release(&held);
+        if (w->rc == EFS_OK) w->rc = released;
+    }
     free(buf);
     return NULL;
 }
@@ -718,15 +774,20 @@ static void *meta_worker(void *arg)
     case MP_CREATE:
         for (uint32_t i = (uint32_t)w; i < st->nfiles; i += (uint32_t)nw) {
             uint32_t di = i % st->ndirs;
-            efs_ino_t ino = efs_client_create(st->dirs[di].ino, st->files[i].name,
-                                              S_IFREG | 0644, 0, 0);
+            struct efs_client_create_request held = {0};
+            int write = st->write_size && st->write_buf;
+            efs_ino_t ino = 0;
+            if (!write)
+                ino = efs_client_create(st->dirs[di].ino, st->files[i].name, S_IFREG | 0644, 0, 0);
+            else if (bench_create_held(st->dirs[di].ino, st->files[i].name, 0, 0, &ino, &held) != EFS_OK)
+                ino = 0;
             if (ino == 0) {
                 a->fail++;
                 continue;
             }
             __atomic_store_n(&st->files[i].ino, ino, __ATOMIC_RELEASE);
             st->files[i].dir_idx = di;
-            if (st->write_size && st->write_buf) {
+            if (write) {
                 struct efs_wb_description *wb = efs_wb_description_open(ino);
                 if (efs_client_write(ino, 0, (size_t)st->write_size,
                                      st->write_buf) != EFS_OK ||
@@ -734,6 +795,8 @@ static void *meta_worker(void *arg)
                     !wb || efs_wb_description_sync(wb, 0))
                     a->fail++;
                 if (wb) efs_wb_description_close(wb);
+                if (held.complete && bench_release(&held) != EFS_OK)
+                    a->fail++;
             }
             a->ops++;
         }

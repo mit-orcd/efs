@@ -1,4 +1,5 @@
 # One line per FIXED or VERIFY row of docs/status/k (candidate-run-plan-20261124.md "Rows by run"). Tab separated.
+# A row that went to VERIFIED on a candidate keeps its line: the next candidate runs it again (the plan check asks a line only of FIXED and VERIFY rows).
 # tier: a live command (the groups in candidate_groups.tsv), b recipe test only, c no command. tests: recipe tests (comma list) a row owes from the make test result. reps: the batch repetition labels a row is judged by, written like gates (`*` the whole batch, `-` no repetition answers the row). gates: the qualify gates a Q cell must show PASS for this row ("*" = every Q cell of the row; "CELL+CELL=gate+gate;..." otherwise). SK=memory: the row also needs the memory verdict in that soak's result.json.
 # transport: tcp, rdma or either (both needed); members: largest of its groups; wall_min: longest of its groups.
 row	tier	groups	tests	gates	reps	transport	members	wall_min
@@ -85,7 +86,7 @@ K108	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K109	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K110	a	OT	-	-	OT=sigkill-8k+combined-2k	tcp	3	73
 K111	a	K111	-	-	-	tcp	5	28
-K112	a	OR,OT	-	-	OT=e2-peer-stop-loop;OR=e2-peer-stop-loop-keep	either	3	86
+K112	a	OR,OT,G	test_k42_peer_stop_open	-	OT=e2-peer-stop-loop;OR=e2-peer-stop-loop-keep	either	3	86
 K113	a	SIT,SIR	-	-	SIT+SIR=k22-snapshot-import-1gib	either	3	480
 K114	b	G	test_k114_false_cut,test_k114_read_sites,test_k114_read_sites_live	-	-	tcp	3	30
 K115	b	G	test_tcp_recv_timeout,test_net_receive_deadline	-	-	tcp	3	30
