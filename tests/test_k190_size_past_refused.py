@@ -16,12 +16,15 @@ before anything is proposed for it. Cases (arguments; default all):
   inside-units     A first writes and fsyncs other bytes, then overwrites them, chunk 7 refused every time: the size
   inside-single    already covers the refused record, so nothing is cut. B reads the old bytes in the chunks of the
                    refused unit (or in chunk 7), A's new bytes everywhere else, the chunks above included; again after
-                   A's mount is killed.
+                   A close()d and unmounted.
+  dead-single      as inside-single, but A is killed while it holds the file's cache rights (it took them back after the
+                   refusal). D78: B's stat() returns -1 EIO after 30 s without progress, until the operator fences A's
+                   session and attests that it ended; then B reads what inside-single reads.
   extend-units     as inside, but the old file is 4 chunks: the refused unit reaches past the size although its first
                    chunk does not, so B keeps the old file.
   shrunk-single    as inside, and the REPORT that lost chunk 7 is held after the pack and before it proposes
-                   (EFS_FAULT_REPORT_PAUSE_FILE): A's mount is killed and B truncates to 2 chunks, then the REPORT goes
-                   on and meets the truncate at apply. B sees 2 chunks, and after an extend zeros from there on.
+                   (EFS_FAULT_REPORT_PAUSE_FILE): A's mount is killed, fenced and attested (D78: B cannot truncate before
+                   that) and B truncates to 2 chunks, then the REPORT goes on and meets the truncate at apply. B sees 2 chunks, and after an extend zeros from there on.
   resend-units     refused once: fsync() and close() return 0, a third mount's first stat() and read() after that give all
   resend-single    3 MiB, and the second mount sees them too.
   over-units       as resend, but A first writes and fsyncs other bytes, then overwrites them; the last chunk is written
@@ -36,14 +39,15 @@ before anything is proposed for it. Cases (arguments; default all):
 SETUP (a failure that says nothing about the product): the members must log the refusal, and in `killed` A's fsync()
 must answer. Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
-import hashlib, os, re, shutil, sys, tempfile, threading, time
+import errno, hashlib, os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, EFSD, MGMT, FUSE, SLOW, fuse_ok  # noqa: E402
 
 CHUNK, CHUNKS, REFUSED, UNIT = 128 * 1024, 24, 7, 8
-ALL = ['killed-units', 'killed-single', 'killed-sparse', 'inside-units', 'inside-single', 'extend-units', 'shrunk-single',
+ALL = ['killed-units', 'killed-single', 'killed-sparse', 'inside-units', 'inside-single', 'dead-single', 'extend-units',
+       'shrunk-single',
        'resend-units', 'resend-single', 'over-units', 'over-single', 'shared']
 KEPT = 4                       # the old file's chunks in the extend case
 WRITERS, XFER, RECORDS, SYNC_EVERY = 12, 47008, 40, 5
@@ -133,7 +137,7 @@ def shared(c, env, refuse):
             m.close()
 
 
-def covered(c, case, A, B, ino, how, want, old, thread, answer, pause):
+def covered(c, case, A, B, ino, how, want, old, thread, answer, pause, leave):
     """The cases about a refusal the file's size already covers."""
     path = B.path / case
     full = CHUNKS * CHUNK
@@ -150,12 +154,21 @@ def covered(c, case, A, B, ino, how, want, old, thread, answer, pause):
         A.p.kill()
         A.p.wait()
 
+    def fence():
+        """The operator's recovery of a dead mount (D78): fence its session, then attest that it ended."""
+        uuid, epoch = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', A.text()).groups()
+        for cmd in (['fence', uuid], ['attest-terminated', uuid, epoch]):
+            q = subprocess.run([str(MGMT), 'raft-session', c.ep(1), *cmd], env=c.env, capture_output=True, text=True,
+                               timeout=120)
+            assert q.returncode == 0, f'SETUP: {case}: {cmd[0]}: {q.stdout}{q.stderr}'
+
     def logged(line):
         return any(re.search(rf'{line} ino={ino}\b', c.log(i)) for i in (1, 2, 3))
 
     if how == 'shrunk':
         wait_for(f'SETUP: {case}: no REPORT was held', lambda: logged('host-fault: report paused'))
         kill()
+        fence()
         os.truncate(path, 2 * CHUNK)
         assert os.stat(path).st_size == 2 * CHUNK, f'SETUP: {case}: truncate did not take'
         pause.unlink()
@@ -185,16 +198,30 @@ def covered(c, case, A, B, ino, how, want, old, thread, answer, pause):
         lost = range(0, UNIT) if case.endswith('units') else range(REFUSED, REFUSED + 1)
         size, expect = full, lambda i: i not in lost
     bad = []
-    for when in ('after fsync()', 'after the writer is killed'):
-        if when != 'after fsync()':
+    # dead: B does not look before the kill, so its first stat() afterwards is what a mount new to the file gets
+    for when in ('after the writer is gone',) if how == 'dead' else ('after fsync()', 'after the writer is gone'):
+        if when != 'after fsync()' and how == 'inside':
+            leave()
+        elif when != 'after fsync()':
             kill()
+        if how == 'dead':
+            began, got = time.monotonic(), 0
+            try:
+                os.stat(path)
+            except OSError as e:
+                got = e.errno
+            took = time.monotonic() - began
+            print(f'{case}: A killed, B stat() errno {got} after {took:.2f} s', flush=True)
+            assert got == errno.EIO and 25 <= took < 40 * SLOW, (
+                f'{case}: a killed holder of the rights: B\'s stat() gave errno {got} after {took:.2f} s, want EIO at 30 s')
+            fence()
         got, data = observe(path)
         wrong = mixed(data, expect)
         print(f'{case}: fsync() answered {answer[0]}; {when} B stat size={got} (want {size}), chunks with other bytes '
               f'than expected {wrong}', flush=True)
         if got != size or len(data) != size or wrong:
             bad.append(f'{case}: {when}, size {got} of {size}, chunks with other bytes than expected {wrong}')
-    if how == 'inside':
+    if how in ('inside', 'dead'):
         assert logged('raft-host: pub-excused') or bad, f'SETUP: {case}: no member logged an excused refusal'
     assert answer != [0], f'{case}: fsync() returned 0 with a record refused every time'
     return '\n'.join(bad) or None
@@ -223,7 +250,7 @@ def run(c, env, refuse, case):
     try:
         fd = os.open(A.path / case, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         ino = os.fstat(fd).st_ino
-        if how in ('over', 'inside', 'extend', 'shrunk'):
+        if how in ('over', 'inside', 'dead', 'extend', 'shrunk'):
             first = old[:KEPT * CHUNK] if how == 'extend' else old
             assert os.pwrite(fd, first, 0) == len(first), 'short write'
             os.fsync(fd)
@@ -251,8 +278,13 @@ def run(c, env, refuse, case):
                 answer.append(e.errno)
         thread = threading.Thread(target=write, daemon=True)
         thread.start()
-        if how in ('inside', 'extend', 'shrunk'):
-            return covered(c, case, A, B, ino, how, want, old, thread, answer, pause)
+        def leave():
+            nonlocal fd
+            os.close(fd)   # D86: the failed fsync() left nothing that close() has to report
+            fd = None
+            A.close()
+        if how in ('inside', 'dead', 'extend', 'shrunk'):
+            return covered(c, case, A, B, ino, how, want, old, thread, answer, pause, leave)
         thread.join(BOUND)
         assert answer, f'SETUP: {case}: write() or fsync() did not answer in {BOUND:.0f} s\n{A.text()[-3000:]}'
         assert refusals(), f'SETUP: {case}: no member logged the refusal (answered {answer})'
@@ -274,6 +306,9 @@ def run(c, env, refuse, case):
                     # D86: A's failed fsync() discarded what the members refuse for good. A reads what is stored, a
                     # second fsync() without a new write() returns 0, and nothing of the refused bytes is stored by it.
                     mine = observe(A.path / case)   # the writing descriptor is write-only
+                    if os.fstat(fd).st_size != size:
+                        looks.append(f'{case}: after its failed fsync() A\'s fstat() of the writing descriptor gives size '
+                                     f'{os.fstat(fd).st_size}; B sees {size}')
                     if mine != [size, data]:
                         looks.append(f'{case}: after its failed fsync() A sees size {mine[0]}, reads {len(mine[1])} '
                                      f'bytes; B sees size {size}, reads {len(data)}')
