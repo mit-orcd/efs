@@ -12,6 +12,7 @@ import signal
 import subprocess
 import tempfile
 import sys
+import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
@@ -72,6 +73,39 @@ try:
         os.fsync(f.fileno())
     out = bench('--read', '--size', total, '--workers', writers, '--id', 170, ok=False)
     assert 'BENCH_FAIL kind=read' in out, out
+    # K236: while efs-bench writes a file, a mount that reads it is not given its cache rights (the members take a
+    # publication without them for a file nobody holds, and a holder's later write-back could replace the bytes).
+    held = k.Mount(c, 2, 'holder', env=dict(env, EFS_DCACHE_TRACE='1'))
+    writer = subprocess.Popen([str(ROOT/'efs-bench'), c.ep(1), '--size', '256M', '--io-size', '4K', '--workers', '1',
+                               '--time', '2.5', '--id', '171'], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        path = held.path/'bench-data-171-w0/payload'
+        deadline = time.monotonic() + 30
+        while not path.exists():
+            assert writer.poll() is None and time.monotonic() < deadline, 'setup: efs-bench created nothing'
+            time.sleep(0.02)
+        time.sleep(0.7)   # into the 2.5 s timed write: it may publish nothing before it ends, so there is no size to wait for
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            for _ in range(4):   # the third data operation asks for the rights
+                os.pread(fd, 1, 0)
+            ino, seen = os.fstat(fd).st_ino, os.fstat(fd).st_size
+        finally:
+            os.close(fd)
+        before = held.text()
+        out = writer.communicate(timeout=60)[0].decode()
+        assert writer.returncode == 0 and 'BENCH_OK kind=write' in out, out
+        # More was published after the mount's reads: the bench was still writing, holding its open, when they ran.
+        assert seen < path.stat().st_size, f'setup: efs-bench had published all {seen} bytes before the mount read'
+        views = [line for line in before.splitlines() if f'delegation observe ino={ino} ' in line]
+        assert views, 'setup: the mount never asked about the file'
+        assert not [line for line in views if ' owner=1 ' in line], \
+            'a mount was given cache rights of a file efs-bench is writing: ' + views[-1]
+    finally:
+        if writer.poll() is None:
+            writer.kill()
+            writer.wait()
+        held.close()
     print('W170 published benchmark: exact cold FUSE bytes/EOF/count, metadata payloads, same-API reads and negative controls PASS', flush=True)
 finally:
     print('W170 fixture:', work, flush=True)
