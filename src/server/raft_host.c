@@ -15603,6 +15603,8 @@ static void host_stop_senders(struct efs_raft_host *h)
 static void host_fence_drain(void);
 static void host_fence_resume(void);
 
+static void host_delegation_tell_stop(void);
+
 void server_raft_host_stop(void)
 {
     struct efs_raft_host *h = g_host;
@@ -15613,6 +15615,7 @@ void server_raft_host_stop(void)
         return;
     __atomic_store_n(&h->stopping, 1, __ATOMIC_RELEASE);
     host_delegation_wake(1);
+    host_delegation_tell_stop();
 #if EFS_FAULTS
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     /* a held MKDIR resolve (K161 hook) polls `stopping` and ends within a poll step; nothing it touches is freed before it is gone */
@@ -17238,6 +17241,14 @@ static void host_delegation_told(efs_ino_t **slot)
     pthread_mutex_unlock(&telling_mu);
 }
 
+/* A stopping member wakes its waiters: each then tells for itself instead of sleeping out its bound. */
+static void host_delegation_tell_stop(void)
+{
+    pthread_mutex_lock(&telling_mu);
+    pthread_cond_broadcast(&telling_cv);
+    pthread_mutex_unlock(&telling_mu);
+}
+
 /* Concurrent helpers can finish the mirror and advance the FileID while
  * this reader is verifying the previous revision. Only the query may
  * reobserve a newer state. A refused command keeps its original outcome. */
@@ -17273,8 +17284,8 @@ static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_
                 *(mine = spare) = file;
             break;
         }
-        /* The first teller is slow or this member stops: tell as well, as before. No waiter waits for more than
-         * this one bound, however many wait. */
+        /* The first teller is slow or this member stops (host_delegation_tell_stop wakes us): tell as well, as
+         * before. No waiter waits for more than this one bound, however many wait. */
         if (!host_accepting(h) || pthread_cond_timedwait(&telling_cv, &telling_mu, &end))
             break;
     }
