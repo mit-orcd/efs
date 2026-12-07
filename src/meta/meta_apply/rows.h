@@ -80,6 +80,10 @@ int meta_write_put(struct efs_kv *kv, const uint8_t *key, uint32_t kl,
                     const uint8_t *value, uint32_t vl);
 int meta_write_del(struct efs_kv *kv, const uint8_t *key, uint32_t kl);
 int meta_cleanup_del(struct efs_kv *kv, const uint8_t *key, uint32_t kl);
+/* K229: item that gives a deleted row's key a transaction version above 0,
+ * the proof of deletion the reclaim rebuild and the allocator read. */
+int meta_ver_mark_item(struct efs_kv *kv, const uint8_t *key, uint32_t kl,
+                       uint8_t *vk, uint8_t *vv, struct efs_kv_item *it);
 int meta_cleanup_batch(struct efs_kv *kv, const struct efs_kv_item *items,
                        uint32_t count);
 void pack_lane(uint8_t *p, const struct lane_rec *l);
