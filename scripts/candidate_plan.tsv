@@ -28,7 +28,7 @@ K034	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,OT,OR	-	*=b6-member-down	OT=k33-payload+e2-peer-s
 K035	a	OT,OR	-	-	OT+OR=k35-fsync-degraded	either	3	86
 K036	a	OT,OR	-	-	OT+OR=k36-recovery+k36-segment-recovery	either	3	86
 K037	a	OT,OR	-	-	OT+OR=k37-segment-rebuild	either	3	86
-K038	a	SC,Hi	-	-	-	tcp	3	10
+K038	a	G,SC,Hi	test_k38_shared_chunk_pressure.py --clients 1 --writers 48	-	-	tcp	3	30
 K039	a	OT,OR	-	-	OT+OR=k35-fsync-degraded	either	3	86
 K040	a	SC	-	-	-	tcp	3	10
 K041	a	OT,OR	-	-	OT+OR=k41-packer-placement+k33-growth	either	3	86

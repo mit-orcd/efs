@@ -30,12 +30,14 @@
 #   7 sets (K32)   sets.dat: eight adjacent 1 MiB regions, each its own
 #                  O_DIRECT pwrite of version v, then one fsync, so one
 #                  REPORT carries eight units and the servers publish them as
-#                  one transaction; readers per region on B must see one
-#                  version, and the servers' raft-obs-w77 counters must show
-#                  sets of several units (pub_units grows by more than
-#                  pub_sets)
+#                  one transaction: the servers' raft-obs-w77 counters must
+#                  show sets of several units (pub_units grows by at least
+#                  four times pub_sets). No reader: another mount using the
+#                  file makes the writer publish each pwrite() by itself (D74)
+#   8 two mounts   the same writes to two.dat while readers per region on B
+#                  must see one version of it
 # Final: both files read back as one version >= the last published one.
-# K14_PHASES selects phases (default "1 2 3 4 5 6 7"); "1" alone runs on any
+# K14_PHASES selects phases (default "1 2 3 4 5 6 7 8"); "1" alone runs on any
 # build, so the same workload is a control against a build without W77.
 # Prints PASS/FAIL per check; exit 1 on any FAIL. Raw logs stay in DIR/logs
 # (outside Git). Cleanup: `stop`, then delete DIR.
@@ -44,7 +46,7 @@ cmd=$1; REL=$2; D=$3; PORT=${4:-18800}; FREL=${5:-$REL}
 ADDR=127.0.0.1
 export EFS_TRANSPORT=${K14_TRANSPORT:-tcp}   # rdma also needs EFS_RDMA_DEV
 export EFS_FAULT_PUB_BARRIER="$D/fault" EFS_RAFT_OBS=1
-PHASES=" ${K14_PHASES:-1 2 3 4 5 6 7} "
+PHASES=" ${K14_PHASES:-1 2 3 4 5 6 7 8} "
 on() { case "$PHASES" in *" $1 "*) return 0;; esac; return 1; }
 HERE=$(cd "$(dirname "$0")/../../.." && pwd)
 MIB=$((1<<20)); KIB64=65536; RLEN=$((512<<10))
@@ -236,28 +238,38 @@ run)
   fi
 
   if on 7; then
-  echo "phase 7: K32 sets (eight 1 MiB writes per fsync, one transaction)"
+  echo "phase 7: K32 sets (eight 1 MiB writes per fsync, one transaction; one mount uses the file)"
   "$WL" writer "$D/mntA/sets.dat" 0 $MIB 0.01 "$D/logs/w-sets.log" 1 8
   sleep 6; U0=$(obs_sum pub_units); S0=$(obs_sum pub_sets)
-  "$WL" writer "$D/mntA/sets.dat" 0 $MIB 30 "$D/logs/w-sets.log" 2 8 &
-  WP=$!
-  RPIDS=""
-  for r in 0 3 7; do
-    "$WL" reader "$D/mntB/sets.dat" $((r*MIB)) $MIB $RLEN 30 $((r*104729+7)) \
-      > "$D/logs/p7-reader-sets-$r.out" 2> "$D/logs/p7-reader-sets-$r.err" &
-    RPIDS="$RPIDS $!"
-  done
-  wait "$WP"; wait_all "$RPIDS"; summary p7
+  "$WL" writer "$D/mntA/sets.dat" 0 $MIB 10 "$D/logs/w-sets.log" 2 8
   sleep 6; U1=$(obs_sum pub_units); S1=$(obs_sum pub_sets)
   P7=$(grep -c '^published' "$D/logs/w-sets.log")
   echo "  versions published: $P7; units committed $((U1-U0)) in $((S1-S0)) transactions"
-  check "p7 no torn read" '[ "$(torn_total p7)" = 0 ]'
-  check "p7 readers observed new versions" '[ "$(changes_total p7)" -gt 5 ]'
   check "p7 sets: more units than transactions (at least 4 per transaction)" \
     '[ $((S1-S0)) -gt 0 ] && [ $((U1-U0)) -ge $((4*(S1-S0))) ]'
   for r in 0 3 7; do
-    got=$("$WL" check "$D/mntB/sets.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-sets.log")
+    got=$("$WL" check "$D/mntA/sets.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-sets.log")
     check "p7 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
+  done
+  fi
+
+  if on 8; then
+  echo "phase 8: eight 1 MiB writes per fsync on A, readers per region on B"
+  "$WL" writer "$D/mntA/two.dat" 0 $MIB 0.01 "$D/logs/w-two.log" 1 8
+  "$WL" writer "$D/mntA/two.dat" 0 $MIB 30 "$D/logs/w-two.log" 2 8 &
+  WP=$!
+  RPIDS=""
+  for r in 0 3 7; do
+    "$WL" reader "$D/mntB/two.dat" $((r*MIB)) $MIB $RLEN 30 $((r*104729+7)) \
+      > "$D/logs/p8-reader-two-$r.out" 2> "$D/logs/p8-reader-two-$r.err" &
+    RPIDS="$RPIDS $!"
+  done
+  wait "$WP"; wait_all "$RPIDS"; summary p8
+  check "p8 no torn read" '[ "$(torn_total p8)" = 0 ]'
+  check "p8 readers observed new versions" '[ "$(changes_total p8)" -gt 5 ]'
+  for r in 0 3 7; do
+    got=$("$WL" check "$D/mntB/two.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-two.log")
+    check "p8 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
   done
   fi
 
