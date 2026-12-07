@@ -1665,6 +1665,12 @@ The user designated [K260 dirty-cache insertion](../status/k/K260.md) and
 Both are OPEN. The measured hot paths and the verification still owed are
 in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
 
+Read profiling is the active performance investigation. The read-only rounds
+track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
+[K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
+and [K267 fragment verification](../status/k/K267.md).
+[K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3.
+
 ### Alpha 1.1 planning
 
 [Architectural consolidation](../status/alpha-1.1-consolidation.md) now includes a
@@ -1743,6 +1749,14 @@ User-directed, OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the
 [Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+
+#### December 7: Alpha 1.0 read performance
+
+Current rounds are read-only. Start with [K263 serial metadata validation](../status/k/K263.md)
+for one stream, and [K264 cache placement](../status/k/K264.md) and
+[K265 demand-fetch latency](../status/k/K265.md) for parallel reads. Track
+[K266 FUSE reply copying](../status/k/K266.md) and [K267 server fragment verification](../status/k/K267.md)
+as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-read-hot-paths-20261207.md).
 
 #### December 7: Alpha 1.1 write-publication blockers
 

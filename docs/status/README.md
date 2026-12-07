@@ -30,6 +30,12 @@ The user designated [K260 dirty-cache insertion](k/K260.md) and
 Both are OPEN. The measured hot paths and the verification still owed are
 in the item records and the [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
 
+Read profiling is the active performance investigation. The read-only rounds
+track [K263 metadata validation](k/K263.md), [K264 decoded-cache collisions](k/K264.md),
+[K265 demand-fetch latency](k/K265.md), [K266 FUSE copy and page acquisition](k/K266.md),
+and [K267 fragment verification](k/K267.md).
+[K260](k/K260.md) and [K261](k/K261.md) remain parked as write blockers for Stage 3.
+
 ## Alpha 1.1 planning
 
 [Architectural consolidation](alpha-1.1-consolidation.md) now includes a

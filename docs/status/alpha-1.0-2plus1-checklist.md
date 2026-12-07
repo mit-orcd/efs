@@ -386,8 +386,13 @@ Historical October 22 legend (retained):
 | K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.0 Stage 3 blocker, foreground client write latency | OPEN | yes | [K260](k/K260.md) |
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.0 Stage 3 blocker, client PUT admission throughput | OPEN | yes | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
+| K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.0 Stage 3 read performance, single-stream latency | OPEN | unstated | [K263](k/K263.md) |
+| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.0 Stage 3 read performance, decoded-cache placement | OPEN | unstated | [K264](k/K264.md) |
+| K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | unstated | [K265](k/K265.md) |
+| K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
+| K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
 
-Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 20 OPEN (262 rows).
+Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 25 OPEN (267 rows).
 <!-- K-REGISTER:END -->
 
 
@@ -2029,6 +2034,11 @@ round says which physical or software limiter it hit.
   [background PUT ticket admission](k/K261.md). Both are OPEN. Measure and
   verify them separately, then rerun the affected Stage 2 gates as part of
   qualification of the resulting candidate.
+- **Current read investigation (Dec 7).** Use read-only benchmark rounds
+  for [K263](k/K263.md) through [K267](k/K267.md). K260 and K261 stay open
+  as parked write blockers. Read hot-path items have no new blocker ruling.
+  A read-side candidate must preserve [K014](k/K014.md) and [K262](k/K262.md)
+  atomicity and the affected freshness and integrity gates.
 - [ ] **P1 — Baseline (formerly E5).** On each topology, record throughput,
   operation p50/p95/p99, resource use and per-node activity for the declared
   workloads: the user's tiny-file creation, ior easy/hard, the two-client and

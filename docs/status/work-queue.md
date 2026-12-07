@@ -12,6 +12,14 @@ separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the
 [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
 
+### December 7: Alpha 1.0 read performance
+
+Current rounds are read-only. Start with [K263 serial metadata validation](k/K263.md)
+for one stream, and [K264 cache placement](k/K264.md) and
+[K265 demand-fetch latency](k/K265.md) for parallel reads. Track
+[K266 FUSE reply copying](k/K266.md) and [K267 server fragment verification](k/K267.md)
+as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-read-hot-paths-20261207.md).
+
 ### December 7: Alpha 1.1 write-publication blockers
 
 User-required, OPEN: [K257 rolling uploads](k/K257.md),
