@@ -82,11 +82,14 @@ static int up;
 static void *running_writer(void *arg)
 {
     (void)arg;
+    struct efs_wait_scope scope; /* as efs_fuse_write: a waiter follows this record */
+    efs_wait_scope_enter(&scope, 0);
     assert(efs_rw_write_begin(&first, 1, 0, 1) == EFS_OK);
     __atomic_store_n(&up, 1, __ATOMIC_SEQ_CST);
     usleep(50000);
     __atomic_store_n(&done, 1, __ATOMIC_SEQ_CST);
     efs_rw_write_end(&first);
+    efs_wait_scope_leave(&scope);
     return NULL;
 }
 
@@ -94,12 +97,15 @@ static int stop, mixed, raw;
 static void *writer(void *arg)
 {
     (void)arg;
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, 0);
     for (int v = 1; !__atomic_load_n(&stop, __ATOMIC_SEQ_CST); v++) {
         struct efs_rw_span w;
         assert(efs_rw_write_begin(&w, 7, 0, N - 1) == EFS_OK);
         for (int i = 0; i < N; i++) { put_chunk(i, v); sched_yield(); }
         efs_rw_write_end(&w);
     }
+    efs_wait_scope_leave(&scope);
     return NULL;
 }
 
