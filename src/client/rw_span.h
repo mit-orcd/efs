@@ -17,6 +17,7 @@ struct efs_rw_span {
     uint32_t lo, hi; /* chunk indices, both ends inside */
     uint64_t order;
     int moved, hold; /* a reader's */
+    struct efs_progress *rec; /* the owner's, while others may follow it */
     struct efs_watch watch;
 };
 

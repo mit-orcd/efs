@@ -12,6 +12,7 @@ static struct efs_cv g_cv = EFS_CV_INIT;
  * profile shows the walk. */
 static struct efs_rw_span *g_writers, *g_readers;
 static uint64_t g_order;
+static unsigned g_waiting; /* sleepers: with none, a write() takes only g_mu */
 
 static int overlap(const struct efs_rw_span *a, const struct efs_rw_span *b)
 {
@@ -23,8 +24,7 @@ static void span_add(struct efs_rw_span **list, struct efs_rw_span *s, int follo
 {
     s->order = ++g_order;
     s->watch = (struct efs_watch){0};
-    if (followed && efs_wait_record()) /* outside a wait scope nothing of the owner can be followed */
-        efs_watch_set(&s->watch, efs_wait_record(), &g_cv);
+    s->rec = followed ? efs_wait_record() : NULL; /* NULL outside a wait scope: nothing of the owner to follow */
     s->next = *list;
     *list = s;
 }
@@ -35,7 +35,8 @@ static void span_drop(struct efs_rw_span **list, struct efs_rw_span *s)
         list = &(*list)->next;
     *list = s->next;
     efs_watch_drop(&s->watch);
-    efs_cv_broadcast(&g_cv);
+    if (g_waiting)
+        efs_cv_broadcast(&g_cv);
 }
 
 /* g_mu held. Waits for the spans of list that overlap s: the holding ones, or the ones older than s. The wait
@@ -50,16 +51,20 @@ static int span_wait(struct efs_rw_span *const *list, const struct efs_rw_span *
         struct efs_progress theirs;
         efs_progress_set(&theirs, &g_cv);
         busy = 0;
-        for (const struct efs_rw_span *x = *list; x; x = x->next) {
+        for (struct efs_rw_span *x = *list; x; x = x->next) {
             if (!overlap(x, s) || !(holders ? x->hold : x->order < s->order))
                 continue;
             busy = 1;
+            if (x->rec && !x->watch.rec) /* set by the first waiter; the owner drops it under g_mu */
+                efs_watch_set(&x->watch, x->rec, &g_cv);
             if (x->watch.rec)
                 efs_progress_merge(&theirs, x->watch.rec, &g_cv);
         }
         if (!busy || rc != EFS_OK)
             break;
+        g_waiting++;
         rc = efs_wait_cond(&w, &g_cv, &g_mu, &theirs, 0);
+        g_waiting--;
     }
     efs_wait_end(&w, NULL);
     return busy ? rc : EFS_OK;
