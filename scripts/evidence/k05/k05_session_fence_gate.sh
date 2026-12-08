@@ -4,7 +4,8 @@
 # K5 (W134 with W72) cluster gate: a private 3-daemon TCP cluster, two FUSE
 # mounts A and B, the core POSIX suite on A, then `efs-mgmt raft-session
 # fence` of A's mount session. Every later mutation on A must fail EIO
-# (FENCED, never resent under the old epoch), so must read() of file data (D92); listdir()/stat() still work and
+# (FENCED, never resent under the old epoch); listdir()/stat() on A still work; read() on an fd opened before
+# the fence returns EIO (D92); and
 # B keeps mutating normally. Ends by stopping everything and deleting DIR.
 #
 # REL is a built tree (efsd, efs-fuse, efs-mgmt, scripts/, tests/). DIR must
