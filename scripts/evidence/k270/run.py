@@ -6,6 +6,7 @@ TREE: a built tree (stock, or one probe.py edited before the build). WORK: a new
 directory on local disk; it is created and left for the caller to remove.
 Server transport: EFS_TRANSPORT (set it); mount-only settings: MOUNT_<NAME>=V
 becomes <NAME>=V in the reading mounts. FILE_MIB (default 1024) per file.
+K270_FUSE_B=/path/efs-fuse: alternate the reading mounts between TREE's (A) and that one (B).
 Cases: a1 a8 b d4k d512 d1m d4m dun drand c verify. c stops member 3, so name it last.
 One JSON line per measurement: CPU from /proc/PID/stat of the mount process,
 counter deltas (probe tree only), wall seconds of the reader.
@@ -44,7 +45,8 @@ def dd(path, *args):
 
 def run(cmds):
     ps = [subprocess.Popen(c) for c in cmds]
-    assert all(p.wait(timeout=600) == 0 for p in ps), cmds
+    # No timeout here: wait(timeout) polls in steps of up to 50 ms. The caller bounds the run.
+    assert all(p.wait() == 0 for p in ps), cmds
 
 
 RAND = r'''
@@ -64,8 +66,11 @@ def mount():
     global n_mount
     n_mount += 1
     cpath = work / f'counters{n_mount}'
+    other = os.environ.get('K270_FUSE_B')   # paired runs: even mounts use TREE, odd ones this efs-fuse
+    build = 'B' if other and n_mount % 2 else 'A'
+    k33_daemons.FUSE = Path(other) if build == 'B' else tree / 'efs-fuse'
     m = k33_daemons.Mount(c, 1, f'm{n_mount}', env=dict(mount_env, K270_COUNTERS=str(cpath)))
-    m.counters = cpath
+    m.counters, m.build = cpath, build
     return m
 
 
@@ -84,7 +89,7 @@ def measure(m, label, cmds, bytes_read):
         perf.send_signal(2)
         perf.wait()
     gib = bytes_read / (1 << 30)
-    print(json.dumps({'case': label, 'bytes': bytes_read, 'wall_s': round(t1 - t0, 3),
+    print(json.dumps({'case': label, 'build': m.build, 'bytes': bytes_read, 'wall_s': round(t1 - t0, 3),
                       'user_s': round(u1 - u0, 2), 'sys_s': round(s1 - s0, 2),
                       'user_s_per_gib': round((u1 - u0) / gib, 3), 'sys_s_per_gib': round((s1 - s0) / gib, 3),
                       'load1': load, 'counters': {n: b - a for n, a, b in zip(NAMES, k0, k1) if b != a}}),

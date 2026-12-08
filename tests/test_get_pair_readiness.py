@@ -29,6 +29,7 @@ void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){assert(n==(efs_n
 void efs_client_node_note_fail(efs_node_id_t n){(void)n;}
 void efs_client_node_note_ok(efs_node_id_t n){assert(n==(efs_node_id_t)(cold?3-cold:2));}
 int efs_conn_send_msg(struct efs_conn*c,uint8_t t,const void*p,uint32_t n){(void)c;(void)t;(void)p;(void)n;return 0;}
+void efs_conn_expect_reply(struct efs_conn*c,uint32_t h,void*b,uint32_t n){(void)c;(void)b;assert(h==EFS_HASH_SIZE&&n==65536);}
 int efs_conn_reply_watch_quick(struct efs_conn*c){return c==&connections[(cold?3-cold:2)-1]&&(wake||cold)?EFS_CONN_REPLY_READY:c==&connections[0]?10:11;}
 static int get_one_reply(struct efs_conn*c,struct frag_get_job*j){
  if(c==&connections[(cold?cold:1)-1]){blocked_read++;now=15000;return -1;}

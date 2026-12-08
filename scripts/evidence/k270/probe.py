@@ -21,6 +21,7 @@ cache_put_copy cache_hit_copy cache_exact_copy cache_sub_copy cache_get_copy
 copyout copyout_shared delta_copy
 iov_bytes iov_calls iov_ns buf_bytes buf_calls buf_ns
 req_4k req_lt128k req_lt1m req_1m req_gt1m req_chunk_unaligned
+rx_direct
 """.split()
 
 HEADER = """#ifndef EFS_K270_H
@@ -89,6 +90,12 @@ def main(tree):
         "    memcpy(r->active+r->received,p,h.length); r->received+=h.length;",
         "    K270(rx_asm, h.length); if (h.total >= 60000) K270(rx_asm_big, h.length);\n"
         "    if (!(h.flags&EFS_RMSG_FINAL) || h.offset) K270(rx_frames_multi, 1);")])
+    # K270 option 1 trees only: the one ring-to-destination copy.
+    direct = "            memcpy(place,p+6+r->place_hdr,r->place_len);\n"
+    path = tree / "src/common/rdma_message.c"
+    text = path.read_text()
+    if direct in text:
+        path.write_text(text.replace(direct, direct + "            K270(rx_direct, r->place_len);\n"))
     edit(tree, "src/common/protocol.c", [
         ("            memcpy(body, pl + 1 + hdr_len, body_len);",
          "            { memcpy(body, pl + 1 + hdr_len, body_len); K270(rx_deliver, body_len); }"),
