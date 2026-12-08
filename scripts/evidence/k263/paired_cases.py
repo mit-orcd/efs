@@ -10,12 +10,16 @@ CASE: posix  posix_suite.py --suite core on mount A
       c      a member SIGSTOPped under a cached read: left stopped, resumed after 3 s, killed after 3 s and restarted
       d      mount A truncates, appends and rewrites while mount B reads through one held descriptor
       t      mount A shrinks the file with path truncate() while mount B reads it
+      h      mount B reads each window twice through one held descriptor (the mappings are then held), mount A
+             changes it (pwrite() in place + fsync(), every 8th round ftruncate()), B reads it again: EFS_K263_H_ROUNDS
+             (default 1000); then small files the packer moves under B's held descriptors, and rewrites of those.
+             Prints B's GETCHUNKS count beside its read count
       dd     dd bs=1M of an EFS_K263_GIB file (default 2) from mount B, three times
 Reads on B use O_DIRECT (4 KiB-aligned offsets) so that each one reaches efs-fuse. Environment: TMPDIR (a disk, never tmpfs), EFS_TRANSPORT
 (default tcp), EFS_RDMA_DEV, EFS_K263_IP (member address; rxe0 needs the netdev's), EFS_K263_QUOTA (default 8G).
 EFS_K263_C_ROUNDS (default 1) repeats case c, EFS_K263_C_HOW picks its variants. A cluster of its own per case; stores are removed afterwards, logs stay in the printed work directory. Exit 1 on a
 wrong result of a read or a failed suite; case c only records what the calls did."""
-import hashlib, mmap, os, random, shutil, signal, subprocess, sys, tempfile, threading, time
+import hashlib, mmap, os, random, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 TREE = Path(__file__).resolve().parents[3]
@@ -24,6 +28,7 @@ from k33_daemons import Cluster, Mount, HOST, place_leaders  # noqa: E402
 
 env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 env.setdefault('EFS_TRANSPORT', 'tcp')
+env.setdefault('EFS_RPC_PROF', '1')  # case h reads the GETCHUNKS count
 IP = os.environ.get('EFS_K263_IP', HOST)
 QUOTA = os.environ.get('EFS_K263_QUOTA', '8G')
 work = Path(tempfile.mkdtemp(prefix='efs-k263g-', dir=os.environ.get('TMPDIR')))
@@ -345,6 +350,89 @@ def case_t(c, a, b):
             break
     print(f't in-turn: 200 path truncates, bad={len(bad)} final size={len(model)}')
     os.close(r.fd)
+
+
+def getchunks_of(m):
+    found = re.findall(r'getchunks=(\d+)/', m.text())
+    return int(found[-1]) if found else 0
+
+
+def case_h(c, a, b):
+    rnd, size, reads = random.Random(2630), 4 * M, [0]
+    model = bytearray(content(1, 0, size))
+    write_file(a.path / 'f', size, 1)
+    wfd = os.open(a.path / 'f', os.O_RDWR)
+    r = Direct(b.path / 'f')
+
+    def check(fd, want, off, n, label):
+        reads[0] += 1
+        try:
+            got = fd.pread(n, off)
+        except OSError as e:
+            fail(f'h {label} off={off} n={n} errno={e.errno}')
+            return
+        if got != bytes(want[off:off + n]):
+            fail(f'h {label} off={off} n={n} size={len(want)} got={len(got)} want={len(want[off:off + n])} zeros={got.count(0)}')
+
+    for i in range(int(os.environ.get('EFS_K263_H_ROUNDS', '1000'))):
+        n = rnd.choice((131072, M))
+        off = rnd.randrange(len(model) // n) * n if len(model) >= n else 0
+        check(r, model, off, n, f'prime #{i}')
+        check(r, model, off, n, f'held #{i}')
+        if i % 8 == 7:
+            new = rnd.randrange(size // 2, len(model))
+            os.ftruncate(wfd, new)
+            del model[new:]
+            if i % 16 == 15:
+                os.ftruncate(wfd, size)
+                model.extend(bytes(size - new))
+            else:
+                data = content(i + 2, new, size - new)
+                os.pwrite(wfd, data, new)
+                model.extend(data)
+            os.fsync(wfd)
+        else:
+            at = off + rnd.randrange(n // 2)
+            data = content(i + 2, at, rnd.randrange(1, n // 2))
+            os.pwrite(wfd, data, at)
+            model[at:at + len(data)] = data
+            os.fsync(wfd)
+        check(r, model, off, n, f'after change #{i}')
+        if len(bad) > 20:
+            break
+    time.sleep(2.5)  # the next request prints the totals
+    check(r, model, 0, 4096, 'last')
+    print(f'h in-place and truncate: B reads={reads[0]} GETCHUNKS={getchunks_of(b)} bad={len(bad)}')
+    os.close(r.fd)
+    os.close(wfd)
+
+    small = {f's{k}': bytearray(content(3 + k, 0, 8192)) for k in range(32)}
+    for name, data in small.items():
+        (a.path / name).write_bytes(bytes(data))
+    fds = {name: Direct(b.path / name) for name in small}
+    packed = lambda: sum(max([int(x) for x in re.findall(r'packer: group=\d+ .*?packed_total=(\d+)',
+                         (c.dir / f'n{i}.log').read_text(errors='replace'))] or [0]) for i in c.ports)
+    end = time.monotonic() + 180
+    while time.monotonic() < end:
+        for name, data in small.items():
+            check(fds[name], data, 0, 8192, f'small {name}')
+        if packed() >= len(small) or len(bad) > 20:
+            break
+        time.sleep(1)
+    for name, data in small.items():
+        check(fds[name], data, 0, 8192, f'after pack {name}')
+        check(fds[name], data, 0, 8192, f'after pack, held {name}')
+    for k, (name, data) in enumerate(small.items()):
+        fd = os.open(a.path / name, os.O_RDWR)
+        piece = content(100 + k, 100, 200)
+        os.pwrite(fd, piece, 100)
+        os.fsync(fd)
+        os.close(fd)
+        data[100:300] = piece
+        check(fds[name], data, 0, 8192, f'rewrite of packed {name}')
+    print(f'h pack switch: files_packed={packed()} bad={len(bad)}')
+    for fd in fds.values():
+        os.close(fd.fd)
 
 
 def case_dd(c, a, b):
