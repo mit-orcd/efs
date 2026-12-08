@@ -54,7 +54,7 @@ static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 #define N 97u
 /* under mu */
-static unsigned made,freed,live,peak,started,finished,returned,owner_live[2],owner_peak[2];
+static unsigned completions,made,freed,live,peak,started,finished,returned,owner_live[2],owner_peak[2];
 static unsigned retired[2][N],snapped[2][N],closed[2][N],clean[2][N],sent[N];
 static int release_first,release_batch,later,waited;
 /* set before the threads start */
@@ -85,17 +85,19 @@ static void put_win_close(efs_ino_t ino,uint32_t ci){pthread_mutex_lock(&mu);ass
 static void report_idle_ask(efs_ino_t ino){(void)ino;}
 static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *end,uint32_t *off,uint32_t *dl,struct efs_chunk_entry *obs,int *have){
  (void)obs;if(mode==5&&ci==3)return EFS_ERR_NOMEM;
- if(mode==10&&ci==40){pthread_mutex_lock(&mu);release_first=1;pthread_cond_broadcast(&cv);while(finished<32)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
+ if(mode==10&&ci==40){pthread_mutex_lock(&mu);release_first=1;pthread_cond_broadcast(&cv);while(completions<32)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
  unsigned o=who(ino);*have=0;*copy=malloc(8);assert(*copy);*(unsigned*)*copy=o;*len=8;*bg=0;*seq=ci+1;*end=8;*off=0;*dl=0;
  pthread_mutex_lock(&mu);made++;live++;if(live>peak)peak=live;if(++owner_live[o]>owner_peak[o])owner_peak[o]=owner_live[o];pthread_mutex_unlock(&mu);
  if(mode==3&&ci==3)deadline=1;
  return 1;}
 ''' + block('put_batch') + block('chunk_put_job') + r'''
 static unsigned wakes;
+/* A job marked complete: what the flush acts on. The worker's return (finished) comes before it. */
+__attribute__((unused)) static void k257_completed(void){pthread_mutex_lock(&mu);completions++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);}
 /* the one flusher of mode 14 (and, unread, those of the others) */
 __attribute__((unused)) static __thread unsigned queued,last_group,smallest_group=~0u;
 __attribute__((unused)) static void k257_wake(pthread_cond_t *c){__atomic_add_fetch(&wakes,1,__ATOMIC_RELAXED);pthread_cond_signal(c);}
-''' + pool.replace('pthread_cond_signal(&bp->cv)', 'k257_wake(&bp->cv)') + r'''
+''' + pool.replace('pthread_cond_signal(&bp->cv)', 'k257_wake(&bp->cv)').replace('job->completed = 1;', 'job->completed = 1; k257_completed();') + r'''
 static void *chunk_put_worker(void *arg){
  struct chunk_put_job *j=arg;pthread_mutex_lock(&mu);started++;sent[j->ci]=1;
  /* jobs start in groups (one ADMIT_BATCH, K32): the first 32 together, then 16 refills at once */
