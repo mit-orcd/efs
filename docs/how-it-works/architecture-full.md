@@ -1673,7 +1673,7 @@ in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-check
 Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
 [K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
-and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s).
+and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](../status/k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335.
 [K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3.
 
 ### Alpha 1.1 planning
@@ -1687,7 +1687,8 @@ User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](../status
 Their pages contain implementation instructions and mandatory evidence gates:
 shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
 D88 bench ownership and baseline requirements are included; measurement owner unassigned.
-[K257 step 1 gate](../status/k/K257.md#merge-gate-of-step-1-december-8) (Dec 8): bytes and return values PASS; a flaky check in its unit test is owed; stays OPEN.
+[K257 step 1 gate](../status/k/K257.md#merge-gate-of-step-1-december-8) (Dec 8): bytes and return values PASS; a flaky check in its unit test was owed; stays OPEN.
+[Re-gate of the combined head](../status/k/K257.md#re-gate-of-the-combined-head-december-8): `fsync()` not slower; mode 10 of that unit test is flaky.
 
 ### Current
 
