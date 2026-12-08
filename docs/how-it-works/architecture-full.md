@@ -1700,6 +1700,8 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code on `claude/k260-open-before-send`, held; the slot wait moved to the buffer gate, no write() latency or wall gain.
 
+[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while one large REPORT holds the buffer, and 32 uploads at 5.4 ms bound the rest.
+
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
 [K272 O_APPEND beside unpublished pwrite()s](../status/2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
