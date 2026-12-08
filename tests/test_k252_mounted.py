@@ -14,10 +14,11 @@ stored once the flush returned 0.
 
 Limits: the refusal hook selects the ordinary write callback (main.c), not write_buf, so only the first-piece
 -1 form is mounted, not the short count.
-Needs `make EFS_FAULTS=1` binaries and FUSE. NOTRUN without FUSE.
+Needs `make EFS_FAULTS=1` binaries, tests/faults/fullwait-client and FUSE. NOTRUN without FUSE.
 """
 import errno, os, re, sys, tempfile, time
 from pathlib import Path
+import k33_daemons
 from k33_daemons import Cluster, Mount, fuse_ok, mgmt, payload
 
 if not fuse_ok():
@@ -64,7 +65,11 @@ def run(work, upload, quota):
         c.start(1, quota=quota); c.start(2, join=1, quota=quota); c.start(3, join=1, quota=quota)
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
-        a = Mount(c, 1, 'a', env=dict(env, EFS_FAULT_U1_PATCH_REFUSE=str(refuse)))
+        prod = k33_daemons.FUSE
+        if upload == 'full':    # as K176: the full verdict is final after 1 s, not 30
+            k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+        a = Mount(c, 1, 'a', env=dict(env, EFS_FAULT_U1_PATCH_REFUSE=str(refuse), EFS_FAULT_FULL_WAIT_MS='1000'))
+        k33_daemons.FUSE = prod
         b = Mount(c, 2, 'b')
         # armed: fsync() with the upload still refused (or the store still full), then again without
         cases = [('cached', 'armed')]
