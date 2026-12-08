@@ -42,7 +42,7 @@ static struct ino_dirty *idirty_find(efs_ino_t ino){(void)ino;return NULL;}
 static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 '''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
 # K272: the size growth a write() other than O_APPEND leaves, from the production functions.
-note_size=''.join('\n'+fn(w,name) for name in ('dcache_note_unsized','dcache_note_size') if f'static void {name}(' in w)
+note_size=''.join('\n'+fn(w,name) for name in ('dcache_note_unreserved','dcache_note_size') if f'static void {name}(' in w)
 for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
 a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT that held',a)

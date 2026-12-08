@@ -6495,12 +6495,12 @@ struct dcache_ent {
     uint8_t reclaim_claimed;
     /* 1 = present_extra on the inode counts this slot (not in the table). */
     uint8_t present_extra;
+    /* K272: the bytes up to wend grew the file past the size this mount knew without an append reservation, so the
+     * member does not know that size until a REPORT applies them: no reservation is sent before. */
+    uint8_t unreserved;
     /* K188: end, within the chunk, of this client's own written bytes that no
      * applied REPORT has covered; 0 none. */
     uint32_t wend;
-    /* K272: they grew the file past the size this mount knew without an append reservation, so the member does not
-     * know that size until a REPORT applies them: no reservation is sent before. */
-    uint8_t unsized;
     uint32_t stored_end; /* K201: wend as the snapshot behind object_gen copied it; each PUT carries its own */
     uint64_t table_seq; /* K171: newest snapshot whose upload changed the export table; set under idx_mu */
 };
@@ -8402,13 +8402,13 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
 }
 
 /* K272: the file grew to `end` by cached bytes that no reservation covers. */
-static void dcache_note_unsized(efs_ino_t ino, uint64_t end)
+static void dcache_note_unreserved(efs_ino_t ino, uint64_t end)
 {
     uint32_t ci = (uint32_t)((end - 1) / data_chunk_size()), s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     if (e && e->wend)
-        e->unsized = 1;
+        e->unreserved = 1;
     pthread_mutex_unlock(dcache_mu(s));
 }
 
@@ -8445,7 +8445,7 @@ static void dcache_note_size(efs_ino_t ino, uint64_t end)
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(ino);
     if (grew)
-        dcache_note_unsized(ino, end);
+        dcache_note_unreserved(ino, end);
 }
 
 static void dcache_kick_complete(void);
@@ -8598,7 +8598,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci) {
         e->wend = 0;
-        e->unsized = 0;
+        e->unreserved = 0;
     }
     e->ino = ino;
     e->ci = ci;
@@ -11319,7 +11319,7 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
                 bits &= bits - 1;
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
                     if (e->ino == p->ino && (efs_writer_state_owned(e->writer) ||
-                        (e->data && e->len != p->cs) || (e->unsized && e->wend) ||
+                        (e->data && e->len != p->cs) || (e->unreserved && e->wend) ||
                         (!e->have_base && e->nrange >= DCACHE_NR))) {
                         conflict = 1; break;
                     }
@@ -11493,7 +11493,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
             returned = e->data != NULL; /* freed below, or reclaimable in the rdcache */
             e->nrange = 0;
             e->wend = e->stored_end = 0;
-            e->unsized = 0;
+            e->unreserved = 0;
             dcache_pin_release(e);
         }
         /* D23: the committed full image is the slot's whole content now
@@ -13208,7 +13208,7 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
     efs_client_mark_ino_dirty(ino);
     efs_client_unlock_dir(ino);
     if (grew)
-        dcache_note_unsized(ino, end);
+        dcache_note_unreserved(ino, end);
 
     return EFS_OK;
 }

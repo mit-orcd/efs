@@ -12,7 +12,7 @@ returns 0. Expected: B's bytes after A's. Devel `2421127f5`: `st_size` 4096.
 - A's data did reach the members: in a traced 1 MiB run all eight chunks were uploaded and their records accepted;
   only the size was published as 4096 (chunk 0 uploaded again with B's bytes).
 - No call fails. A sync REPORT or close of A before the append hides it, as does the background REPORT when it
-  catches up (8 x 128 KiB: red when the pwrite()s are back to back, green when the writer pauses or traces).
+  catches up (8 x 128 KiB: red when the pwrite()s are back to back, green when the writer pauses).
 
 ## Cause
 
@@ -27,7 +27,7 @@ a run). Measured red on `d552e5cf8` and `72710b74a` by the K260 session.
 
 ## Fix
 
-A cache entry whose bytes grew the file without a reservation is marked `unsized` until a REPORT applies them. The
+A cache entry whose bytes grew the file without a reservation is marked `unreserved` until a REPORT applies them. The
 append admission treats such an entry, or a queued write-back job of the file, like a pending unit: publish the file,
 then reserve. Appends alone never mark an entry.
 
