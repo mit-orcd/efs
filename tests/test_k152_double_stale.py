@@ -12,9 +12,10 @@ records against the same pulled state are the constant refusal the REPORT loop's
     applied both units' RETIRE (off the fsync path, so not yet at the EIO) every member holds no intent, no staged
     publication and no chunk row, with no third REPORT sent that could have healed a leftover, and no member has
     logged a cleanup of its own (the decision sweeper's `txn-sweep`, the recovery scan's `txn-recover`);
-  - the records are retained: two `report-stale retained=8` lines, the next fsync (no fault armed) sends a third
-    REPORT and succeeds;
-  - after it every member holds no intent and no staged publication,
+  - D86: records refused for good are discarded with the EIO (two `report-stale retained=8` lines, then
+    `report-refused-discard`): the next fsync (no fault armed) returns 0 and sends nothing, and the file reads as
+    stored (empty);
+  - the same bytes written again publish, and after it every member holds no intent and no staged publication,
     exactly the file's 8 chunk rows, and the members' key spaces are equal;
   - nothing reaches the sweeper or the recovery scan up to the end either;
   - a second mount, on another member, reads the exact bytes.
@@ -22,7 +23,7 @@ The file is written by a separate process. Every close of a copy of its descript
 REPORT: a test process holding it would republish from each efs-mgmt child it starts, in the middle of its own read.
 The fault answers STALE for a batch the leader applied OK; without the hook no path produces that (a
 lost reply is a transport error, an apply wait that times out is BUSY, which resets the no-progress
-compare), so this EIO is the designed fail-closed result, not a lost write.
+compare), so this EIO is the designed fail-closed result: no write() was reported durable and then lost.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
 """
 import os, re, shutil, subprocess, sys, tempfile, time
@@ -145,14 +146,21 @@ try:
     ev = [m_.group(1) for m_ in re.finditer(r'applied txn-decide coord=\d+ dec=(\d)', n1)]
     assert ev[:2] == ['2', '2'], f'the two refused units were not both aborted before anything else: {ev}'
     stale = re.findall(r'report-stale: .* retained=(\d+)', m.text())
-    assert stale[:2] == ['8', '8'], f'the records were not retained: {stale}'
+    assert stale[:2] == ['8', '8'], f'the records were not retained between the rounds: {stale}'
     for nid in ids:
         (flags / f'stale-{nid}').unlink(missing_ok=True)
-    got = fsync(writer)   # the records are retained: no fault armed, the REPORT publishes
+    assert 'report-refused-discard ino=' in m.text(), 'the refused records were not discarded (D86)'
+    got = fsync(writer)   # nothing is left of the refused write
     assert got == 0, f'second fsync returned errno {got}'
-    assert c.log(1).count('raft-host: report count=8') >= 3, 'no third REPORT: the retained records were not republished'
     writer.stdin.close()
     assert writer.wait() == 0, f'writer exited {writer.returncode}'
+    assert c.log(1).count('raft-host: report count=8') == 2, 'refused records were sent again (D86)'
+    assert name.read_bytes() == b'' and (m2.path / 'd' / name.name).read_bytes() == b'', 'refused bytes are visible'
+    with open(name, 'r+b') as f:   # the file still publishes
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    assert c.log(1).count('raft-host: report count=8') >= 3, 'the rewrite sent no REPORT'
     assert name.read_bytes() == data, 'first mount reads other bytes'
     assert (m2.path / 'd' / name.name).read_bytes() == data, 'second mount reads other bytes'
     for i in members:
@@ -163,7 +171,7 @@ try:
     assert all(sum(final[i, g][0] for g in (0, 2)) == 8 for i in members), f'not exactly the 8 chunk rows: {final}'
     swept = server_cleanup(c, members)
     assert not swept, 'the server cleaned up by itself:\n' + '\n'.join(swept[:5])
-    print('first fsync EIO (both leaders fired, report-no-progress), next fsync OK, second mount exact, '
+    print('first fsync EIO (both leaders fired, report-no-progress), refused bytes discarded, rewrite exact on both mounts, '
           'no intent or stage and exactly 8 chunk rows on every member PASS')
 finally:
     if writer and writer.poll() is None:
