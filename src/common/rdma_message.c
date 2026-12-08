@@ -106,7 +106,8 @@ void efs_rmsg_rx_release(struct efs_rmsg_rx *r)
 {
     if (!r->count) return;
     struct efs_rmsg_view *v=&r->queue[r->head];
-    r->dealloc(v->frame); unreserve(r,v->len); memset(v,0,sizeof(*v));
+    if (!v->body) { r->dealloc(v->frame); unreserve(r,v->len); }
+    memset(v,0,sizeof(*v));
     r->head=(r->head+1)%r->capacity; r->count--;
 }
 void efs_rmsg_rx_destroy(struct efs_rmsg_rx *r)
@@ -139,6 +140,23 @@ int efs_rmsg_rx_init(struct efs_rmsg_rx *r, struct efs_rmsg_budget *global,
     r->capacity=capacity; r->alloc=malloc; r->dealloc=free;
     return 0;
 }
+/* K270: the only place that names a direct receive destination. The caller
+ * lends [body, body+body_len) to this connection; rules for that loan:
+ * - Only the checked-out connection owner names it and only that thread's
+ *   efs_rmsg_rx_feed writes it. The poller queues completions, never payload.
+ * - A send also makes receive progress, so a destination left behind could
+ *   take a later reply's bytes into freed memory. It is forgotten by the first
+ *   DATA frame fed (written only if that frame is the whole reply, of exactly
+ *   the expected length), on every return of efs_conn_recv_msg_into, and in
+ *   efs_client_conn_release before the slot is free. A dropped connection is
+ *   destroyed, queue pair first, taking the destination with it.
+ * - The bytes are unverified until the caller has hashed them. */
+void efs_rmsg_rx_place(struct efs_rmsg_rx *r, uint32_t hdr_len,
+                       void *body, uint32_t body_len)
+{
+    r->place = hdr_len<=EFS_RMSG_PLACE_HDR && body_len ? body : NULL;
+    r->place_hdr=hdr_len; r->place_len=body_len;
+}
 int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
 {
     struct efs_rmsg_header h;
@@ -146,11 +164,24 @@ int efs_rmsg_rx_feed(struct efs_rmsg_rx *r, const void *frame, size_t len)
     if (len>r->physical_cap || efs_rmsg_decode(&h,frame,len) ||
         h.kind!=EFS_RMSG_DATA || h.total>r->logical_cap) return fail(r);
     const uint8_t *p=(const uint8_t *)frame+EFS_RMSG_ENVELOPE;
+    void *place=r->place; r->place=NULL;
     if (!r->active) {
         /* Validate the original wire length before reserving/malloc. */
         if (r->last_id==UINT64_MAX || h.id!=r->last_id+1 || h.offset ||
-            h.length<5 || get32(p)!=h.total-4 || r->count==r->capacity ||
-            reserve(r,h.total)) return fail(r);
+            h.length<5 || get32(p)!=h.total-4 || r->count==r->capacity)
+            return fail(r);
+        /* One frame, exactly the named length, nothing queued ahead of it. */
+        if (place && !r->count && h.length==h.total &&
+            h.total==(uint64_t)6+r->place_hdr+r->place_len) {
+            struct efs_rmsg_view *v=&r->queue[r->head];
+            memcpy(v->head,p,6+r->place_hdr);
+            memcpy(place,p+6+r->place_hdr,r->place_len);
+            v->frame=v->head; v->len=h.total;
+            v->body=place; v->body_len=r->place_len;
+            r->last_id=h.id; r->count++;
+            return 1;
+        }
+        if (reserve(r,h.total)) return fail(r);
         r->active=r->alloc(h.total);
         if (!r->active) { unreserve(r,h.total); return fail(r); }
         r->active_total=h.total; r->received=0;

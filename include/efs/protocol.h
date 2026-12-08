@@ -2168,6 +2168,12 @@ int efs_conn_send_msg_parts(struct efs_conn *c, uint8_t type,
                             const void *part2, uint32_t part2_len);
 int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
                       uint32_t *payload_len);
+/* K270: the reply to the request just sent on c may be received straight into
+ * body (efs_rmsg_rx_place). Call after the send; follow with
+ * efs_conn_recv_msg_into on the same body, or drop the connection. NULL
+ * forgets. No effect on TCP. */
+void efs_conn_expect_reply(struct efs_conn *c, uint32_t hdr_len,
+                           void *body, uint32_t body_len);
 int efs_conn_recv_msg_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
                            void *hdr, uint32_t hdr_len,
                            void *body, uint32_t body_len);
