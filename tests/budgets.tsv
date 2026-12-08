@@ -625,8 +625,8 @@ python3 tests/test_report_orphan.py	30	1	fast suite, 30 s ceiling	test	client/wr
 python3 tests/test_read_admission.py	30	1	fast suite, 30 s ceiling	test	client/read	Exercise the production demand scratch recovery boundary without cache locks
 python3 tests/test_rdcache_steal.py	30	1	fast suite, 30 s ceiling	test	client/read	Read cache keeps admitting chunks once its bodies fill the speculative budget
 python3 tests/test_read_failure_admission.py	30	1	fast suite, 30 s ceiling	test	client/read	Production read admission must not turn metadata/PUT-wait failures into EOF
-python3 tests/test_read_refs_window.py	30	1	fast suite, 30 s ceiling	test	client/read	Actual zero-copy read cannot expose cached bytes after a failed PUT-window wait
-python3 tests/test_k263_read_pair.py	30	1	fast suite, 30 s ceiling	test	client/read	A cached sequential read asks GETATTR and GETCHUNKS at once and never mixes two views
+python3 tests/test_read_refs_window.py	1.35	1	lowered with K263 step 1: fcstor012, eight copies at once, three rounds, slowest 0.211 s	test	client/read	Actual zero-copy read cannot expose cached bytes after a failed PUT-window wait
+python3 tests/test_k263_read_pair.py	0.32	1	K263 step 1 (provisional): fcstor012, eight copies at once, three rounds, slowest 0.251 s	test	client/read	A cached sequential read asks GETATTR and GETCHUNKS at once and never mixes two views
 python3 tests/test_put_window_chunk.py	1.35	1	clientflush piece 2 (Dec 4): fast suite (node9900, gcc 11, eight copies at once, three rounds: slowest copy 1.05 s; nuc 1.32 s); the time is the test's own 30 ms waits	test	client/put_window,client/read,client/write	A read() waits only for the PUT windows of the chunks it reads; closers end their own chunk; flush waits see every chunk
 python3 tests/test_k185_read.py	30	1	fast suite, 30 s ceiling	test	client/read,client/ops	No read exit answers from a size or mapping older than a truncate it has seen
 python3 tests/test_query_capacity_mount.py	30	1	fast suite, 30 s ceiling	test	harness	The live direct-I/O oracle validates its actual mount without forking readers
