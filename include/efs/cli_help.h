@@ -112,7 +112,7 @@ static inline int efs_mgmt_help(FILE *out,const char *command)
         {"raft-status","NODE:PORT"},{"kvdigest","NODE:PORT GROUP [KIND [AFTER_KEY_HEX]]"},{"raft-resync","NODE:PORT GROUP"},
         {"raft-step-down","NODE:PORT GROUP [TARGET_NODE_ID]"},{"raft-change","NODE:PORT GROUP VOTERS"},
         {"raft-dir","NODE:PORT INO begin|migrate|finish"},
-        {"raft-session","NODE:PORT create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends UUID_HEX [epoch|shard] [shard]"},
+        {"raft-session","NODE:PORT create|register|establish|get|fence|termination-status|cleanup-leases|cleanup-appends UUID_HEX [epoch|shard] [shard]"},
         {"raft-getattr","NODE:PORT [ino]"},{"raft-lookup","NODE:PORT PARENT NAME"},
         {"raft-create","NODE:PORT PARENT NAME [mode [TARGET]]"},{"raft-readlink","NODE:PORT INO"},{"raft-append-holders","NODE:PORT INO"},{"raft-unlink","NODE:PORT PARENT NAME"},
         {"raft-rmdir","NODE:PORT PARENT NAME"},{"raft-link","NODE:PORT SRC_INO PARENT NAME"},

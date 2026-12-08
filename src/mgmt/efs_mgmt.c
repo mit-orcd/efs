@@ -2115,7 +2115,7 @@ static int cmd_raft_session(int argc, char **argv)
 
     if (argc < 3) {
         fprintf(stderr,
-                "Usage:\n  efs-mgmt raft-session <node:port> <create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends> "
+                "Usage:\n  efs-mgmt raft-session <node:port> <create|register|establish|get|fence|termination-status|cleanup-leases|cleanup-appends> "
                 "<uuid-hex> [epoch|shard] [shard]\n");
         return 1;
     }
@@ -2162,7 +2162,7 @@ static int cmd_raft_session(int argc, char **argv)
         if (argc >= 4)
             epoch = (uint32_t)strtoul(argv[3], NULL, 0);
         shard = ssh;
-    } else if (!strcmp(op, "attest-terminated") || !strcmp(op, "termination-status")) {
+    } else if (!strcmp(op, "termination-status")) {
         if (argc != 4 || !*argv[3] || argv[3][strspn(argv[3], "0123456789")]) {
             fprintf(stderr, "%s requires the mount UUID and old epoch\n", op);
             return 1;
@@ -2173,7 +2173,6 @@ static int cmd_raft_session(int argc, char **argv)
             return 1;
         epoch = (uint32_t)old;
         shard = ssh;
-        sub = EFS_MD_SESS_ATTEST_TERMINATED;
     } else if (strcmp(op, "register") == 0) {
         sub = EFS_MD_SESS_REGISTER;
         if (argc < 4) {
@@ -2199,7 +2198,7 @@ static int cmd_raft_session(int argc, char **argv)
         else
             shard = ssh;
     } else {
-        fprintf(stderr, "raft-session: op must be create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends\n");
+        fprintf(stderr, "raft-session: op must be create|register|establish|get|fence|termination-status|cleanup-leases|cleanup-appends\n");
         return 1;
     }
     if (shard >= 4096) {
@@ -2217,7 +2216,7 @@ static int cmd_raft_session(int argc, char **argv)
     if (sub == 0) {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, shard);
         plen = 1 + 18 + 4;
-    } else if (sub == EFS_MD_SESS_CREATE || sub == EFS_MD_SESS_ATTEST_TERMINATED) {
+    } else if (sub == EFS_MD_SESS_CREATE) {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, epoch);
         plen = 1 + 22;
     } else {
@@ -2242,7 +2241,7 @@ static int cmd_raft_session(int argc, char **argv)
         st = 1;
     else if (r->rc != EFS_OK)
         st = 3;
-    if (sub == EFS_MD_SESS_ATTEST_TERMINATED) {
+    if (!strcmp(op, "termination-status")) {
         printf("raft-session op=%s uuid=%s old_epoch=%u rc=%d index=%llu\n",
                op, argv[2], epoch, r->rc, (unsigned long long)r->index);
         return r->rc == EFS_OK ? 0 : 1;
