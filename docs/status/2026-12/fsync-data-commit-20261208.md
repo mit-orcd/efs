@@ -7,8 +7,8 @@ batching; remove proven duplicate work"); context in
 
 **Verdict.** PASS for the measurement. No optimization is qualified (NOTRUN). Decisions:
 (i) join an in-flight COMMIT: **no-go**. (ii) server group commit: **no-go, it exists**.
-(iii) skip a COMMIT already answered by an earlier one: **go, small**; it helps only when several
-files are synced at once.
+(iii) skip a COMMIT already answered by an earlier one: **no-go** (decided Dec 8 by the "fable
+questions" session, to which the user delegated this decision; reasons under (iii)).
 
 ## Short answers
 
@@ -149,22 +149,35 @@ The proof every option must keep: an acknowledged `fsync()` has every fragment o
 durable on the required members under the verifier that acknowledged the PUT; a member restart
 between PUT and COMMIT is detected.
 
-### (iii) Remember what each member's last COMMIT proved: GO
+### (iii) Remember what each member's last COMMIT proved: NO-GO
 
 Does not exist today. `history_covers()` is a different thing (earlier incarnations).
 
-- Change, `src/client/data_commit.c`, about 15 lines, no wire change: under `commit_mu` keep per
-  node the `{target, verifier}` of the newest successful COMMIT, written in the fold loop of
-  `stripe_prove()`. Before the COMMIT jobs are built, mark a pending fragment durable when
-  `seq <= target` **and** `epoch == verifier`. Anything else sends a COMMIT as now; no old history
-  is reused.
-- Why the proof holds: that reply came from incarnation `verifier` and its request was sent after
-  the fragment's acknowledgement, which is the rule the fold already applies.
-- Waits: none added. A cancelled proof (K171) returns before the fold and records nothing. The
-  node-waiter cut (K106) is untouched. Keep the new state out of `commit_one()`, which
-  `tests/test_k106_commit_cut.py` compiles alone.
-- One behaviour change: `fsync()` can now succeed without contacting a member that has since halted,
-  for fragments already proven durable on it.
+Reasons, in this order:
+
+1. The gain is simulated: 2.6% (8 files) and 6.1% (32 files) of `fsync()` time, zero for one file
+   or one writer, from a run that shared its host.
+2. It changes behaviour. `fsync()` would return 0 without contacting a member that has halted since
+   its last COMMIT, so this call does not notice the halt and sets no degraded mark until a later
+   PUT or COMMIT. The acknowledged bytes are no less durable; the timing of the K106 detection and
+   of the K35 mark changes. That needs a ruling the gain does not justify.
+
+Reopen only with a plain A/B on a many-file workload where DATA_COMMIT is above about a third of
+`fsync()` time.
+
+For whoever reopens it:
+
+- The change would be about 15 lines in `src/client/data_commit.c`, no wire change: under
+  `commit_mu` keep per node the `{target, verifier}` of the newest successful COMMIT, written in the
+  fold loop of `stripe_prove()`; mark a pending fragment durable when `seq <= target` **and**
+  `epoch == verifier`.
+- The proof rule is sound per member. `seq` is the client's per-member acknowledgement counter, and
+  `server_put_sync_commit()` returns OK only when every root with unsynced fragments has covered
+  them. It is the rule the fold applies today.
+- Conditions: drop the remembered proof on a new verifier at reconnect, a rebuilt or re-placed slot,
+  a stripe closed for absence, and a fence.
+- No wait is added. A cancelled proof (K171) returns before the fold. Keep the new state out of
+  `commit_one()`, which `tests/test_k106_commit_cut.py` compiles alone.
 - Failing-first test (`tests/test_data_commit.c`): record stripes of two files on members 1-3,
   `efs_client_data_commit(A)`, reset the counters, `efs_client_data_commit(B)`: expect 0 messages
   (today 3). Mutants to kill: drop the verifier comparison (a stripe with another epoch must still
@@ -172,7 +185,7 @@ Does not exist today. `history_covers()` is a different thing (earlier incarnati
 
 ### (i) Wait for a COMMIT already in flight: NO-GO
 
-- Does not exist. Adds about 1 point over (iii), because the member already makes both COMMITs
+- Does not exist. Adds about 1 point over (iii)'s simulated gain, because the member already makes both COMMITs
   wait for the same barrier.
 - Cost: about 70-100 lines in `src/client/data_commit.c`. Today's jobs live on the owner's stack, so a shared one needs its own
   lifetime; a follower needs its own deadline and cancel, and must send its own COMMIT when the
@@ -199,6 +212,18 @@ decision until it is measured.
 `tests/test_k35_placement.py`, `tests/test_k106_commit_cut.py`,
 `tests/test_k106_halt_fsync_live.py`, `tests/test_k110_barrier_history.py`,
 `tests/test_put_sync_commit_roots.py`. None was run here: no source changed.
+
+## Next steps (none started)
+
+In this order:
+
+1. Split the flush part, 58% of a 4 KiB `fsync()`, per call: ticket admission and its ReadIndex,
+   the three fragment PUTs, each member's write, and the ticket STATUS wait. The compact-span
+   (A11-G) and K238 publication-round sessions bound it from the sides; do not repeat their work.
+2. Of the about 6 Raft log and KV WAL `fdatasync()` calls per `pwrite()` + `fsync()` per member, say
+   per call site which ones the caller waits for and whether they are serial. One shared sync for
+   appends that arrive together would change no proof and would help a single writer.
+3. Only then measure a COMMIT that names its roots (above).
 
 ## Reproduce
 
@@ -261,7 +286,8 @@ Raw logs were deleted with the host directories; run 2's printed summary had sha
   more than one client mount, 14 roots per member, a member restart or a degraded stripe.
 - Syncs the shim cannot see: `sync_file_range()`, O_DSYNC or O_SYNC writes, direct system calls.
 - No option was prototyped; the gains are simulations.
-- Run 2 shared fcstor012 with another cluster and was not repeated on a quiet host.
+- Run 2 shared fcstor012 with another cluster and was not repeated on a quiet host, so neither was
+  the simulation.
 
 ## Seen on the way, not fixed
 
