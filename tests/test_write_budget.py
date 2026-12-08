@@ -129,9 +129,10 @@ static int efs_append_flush_report_run(struct fuse_file_info *fi,uint64_t ino,ui
  (void)fi;(void)ino;(void)prev;(void)started;assert(scoped());seen=deadline;return 8;}
 struct efs_buf_pressure_waiter {int registered;};
 static void efs_buf_pressure_end(void *w) {(void)w;}
+static int put_win_own_scope(int on){(void)on;return 0;} static void put_win_own_restore(void *w){(void)w;} /* K171 rule B: test_k170_open_flush.py */
 static int append_flush_room_run(const char *c,uint64_t ino,uint64_t prev,struct efs_buf_pressure_waiter *w) {(void)c;(void)w;return efs_append_flush_report_run(NULL,ino,prev,stats_now_ms());}
 '''+fn('efs_append_flush_report')+fn('fuse_pressure_flush')+r'''
-static int flush_report(void) {return efs_append_flush_report(NULL,42);}
+static int flush_report(void) {return efs_append_flush_report("test",42);}
 static int pressure(void) {return fuse_pressure_flush(42);}
 static void flushes(void) {
  int (*entry[2])(void)={flush_report,pressure};

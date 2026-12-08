@@ -166,6 +166,7 @@ slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
 # K249: fsync()/close() beside other flushers whose PUTs fail (real flush rounds and put_window.c).
 flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py
 flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J
+flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own
 # Harnesses that build their own TSan binary (W138 rules: run or fail).
 apply_ring|tests/test_apply_ring.py
 session_latch|tests/test_session_latch_tsan.py
@@ -378,6 +379,7 @@ slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
 # K249: fsync()/close() beside other flushers whose PUTs fail (real flush rounds and put_window.c).
 flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py
 flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J
+flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own
 frag_record|tests/test_frag_record
 small_segment|tests/test_small_segment
 packed_segment|tests/test_packed_segment

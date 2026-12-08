@@ -115,6 +115,16 @@ void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);
 int put_win_wait_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);
 extern int put_win_test_nomem; /* test seam: the record's next allocation fails */
 
+/* K171 rule B (D80): a thread that flushes for close() or fsync() takes its own copies. put_win_own_scope sets that for
+ * the calling thread and returns what it was; every window the thread opens meanwhile is "owned", and the upload of an
+ * owned snapshot is dropped only for a newer one already in the export table (write.c), not for a newer one only taken. */
+int put_win_own_scope(int on);
+void put_win_own_restore(void *was);
+int put_win_owning(void);
+int put_win_is_owned(efs_ino_t ino, uint32_t ci, uint64_t seq);
+/* The chunks of a captured flush set, unordered; the caller frees *out. Count, or EFS_ERR_NOMEM. */
+int put_win_flush_keys(struct put_win_flush *r, uint32_t **out);
+
 int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq);
 void put_win_close(efs_ino_t ino, uint32_t ci);
 int put_win_busy(efs_ino_t ino);

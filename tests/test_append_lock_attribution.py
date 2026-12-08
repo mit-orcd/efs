@@ -51,6 +51,7 @@ static int efs_client_put_full_since(uint64_t mark) {(void)mark;return 0;}
 int efs_client_session_fenced(void) {return 0;}
 '''+s[a:b]+fn('static int efs_append_flush_report_run(')+r'''
 void efs_buf_pressure_end(void *w){(void)w;}
+static int put_win_own_scope(int on){(void)on;return 0;} static void put_win_own_restore(void *w){(void)w;} /* K171 rule B: test_k170_open_flush.py */
 static int append_flush_room_run(const char *c,efs_ino_t ino,uint64_t prev,struct efs_buf_pressure_waiter *w) {(void)c;(void)w;return efs_append_flush_report_run(NULL,ino,prev,stats_now_ms());}
 '''+fn('int efs_append_flush_report(')+r'''
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
@@ -84,7 +85,7 @@ int main(int argc,char **argv){
  }else if(check_expiry)expire_at_check=1;else spend_budget=1;
  /* K171: with no caller's deadline the flush has no total: the writeback's 100 s spend nothing. */
  if(no_parent)spend_ms=100000;
- int rc=efs_append_flush_report(NULL,ino);
+ int rc=efs_append_flush_report("test",ino);
  assert(syncs==1 && deadline==(no_parent?0u:110u) && !efs_wait_current());
  if(disjoint||no_parent){assert(rc==EFS_OK && !waits && flushes==1 && reports==1 && now==(no_parent?100100u:100u));}
  else{assert(rc==EFS_ERR_BUSY && !flushes && !reports && now==110);assert(waits==(expired?0u:1u));}

@@ -6499,6 +6499,7 @@ struct dcache_ent {
      * applied REPORT has covered; 0 none. */
     uint32_t wend;
     uint32_t stored_end; /* K201: wend as the snapshot behind object_gen copied it; each PUT carries its own */
+    uint64_t table_seq; /* K171: newest snapshot whose upload changed the export table; set under idx_mu */
 };
 
 _Static_assert(sizeof(struct dcache_ent) <= EFS_DCACHE_ENTRY_BUDGET,
@@ -6754,6 +6755,30 @@ static int dcache_snapshot_superseded(efs_ino_t ino, uint32_t ci, uint64_t seq)
     int newer = seq && e && e->snap_seq > seq;
     pthread_mutex_unlock(dcache_mu(s));
     return newer;
+}
+
+/* K171 rule B: the table is changed under idx_mu and the object recorded later under the slot's mutex, so an older
+ * owned copy that asked the record alone could replace a newer object in the table between the two. Both callers hold
+ * idx_mu (table -> cache). */
+static void dcache_table_stamp(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (e && seq > e->table_seq)
+        e->table_seq = seq;
+    pthread_mutex_unlock(dcache_mu(s));
+}
+
+/* The newest snapshot of (ino, ci) in the export table or recorded; 0 none. */
+static uint64_t dcache_newest_stored(efs_ino_t ino, uint32_t ci)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    uint64_t q = !e ? 0 : e->table_seq > e->object_seq ? e->table_seq : e->object_seq;
+    pthread_mutex_unlock(dcache_mu(s));
+    return q;
 }
 
 /* A completed newer publication covers this older copy's accepted bytes.
@@ -7090,9 +7115,11 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                 obs_seq = 0;
             }
         }
+        /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out. */
+        int owned = put_win_is_owned(ino, ci, snap_seq);
         efs_client_lock_dir(ino);
         pthread_mutex_lock(&g_client.idx_mu);
-        if (dcache_snapshot_superseded(ino, ci, snap_seq)) {
+        if (owned ? dcache_newest_stored(ino, ci) > snap_seq : dcache_snapshot_superseded(ino, ci, snap_seq)) {
             pthread_mutex_unlock(&g_client.idx_mu);
             efs_client_unlock_dir(ino);
             efs_client_put_release(ticket.id.seq, 0);
@@ -7145,6 +7172,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
                 &g_client.export, ino, ci,
                 object_gen);
         }
+        dcache_table_stamp(ino, ci, snap_seq);
         pthread_mutex_unlock(&g_client.idx_mu);
         efs_client_unlock_dir(ino);
         putid_note(ino, ci, obj, snap_seq, nodes, checksums,
@@ -9900,6 +9928,114 @@ static int dcache_flush_capture(efs_ino_t ino, struct put_win_flush *r)
     return put_win_flush_captured(r);
 }
 
+/* K171 rule B: what the owned flush owes chunk ci. 0: nothing (a snapshot taken after the call began, or `need`, is
+ * recorded, or nothing is left to copy). 1: unsent, take it. 2: clean, its newest snapshot *w is not recorded: another
+ * flusher's upload holds the bytes. force (after that upload was waited for and did not record): mark the body unsent
+ * again, as a failed upload does, and answer 1. */
+static int dcache_own_look(efs_ino_t ino, uint32_t ci, uint64_t seq0, uint64_t need, int force, uint64_t *w)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    int st = 0;
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (!e || e->object_seq > seq0 || (need && e->object_seq >= need)) {
+        st = 0;
+    } else if (e->dirty && e->data) {
+        st = 1;
+    } else if (e->data && e->pin_held && e->snap_seq > e->object_seq && !e->taken_back && !e->given_up_seq &&
+               !e->stalled && !efs_writer_state_owned(e->writer)) {
+        st = 2;
+        *w = e->snap_seq;
+        if (force) {
+            dcache_set_dirty(e, s);
+            dcache_note_dirty_bytes((int64_t)e->len);
+            DTRACE(e, "own-copy");
+            st = 1;
+        }
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    return st;
+}
+
+/* K171 rule B (D80): the first round of close()'s and fsync()'s flush, over the entry set only. An unsent chunk is taken
+ * as an owned copy; a chunk in another flusher's upload is waited for at that snapshot alone (a later one neither holds
+ * nor renews the wait) and copied only when it did not record; then each stored chunk's mark. No wait here covers the
+ * file's later uploads, which a rewriter never lets end. */
+static int dcache_flush_owned_pass(efs_ino_t ino, struct put_win_flush *r, uint64_t seq0)
+{
+    struct flush_pipe pipe;
+    uint32_t *cis = NULL;
+    const char *stage = "put";
+
+    dcache_ensure();
+    int n = put_win_flush_keys(r, &cis);
+    if (n < 0)
+        return n;
+    if (n > 1)
+        qsort(cis, (size_t)n, sizeof(*cis), cmp_u32);
+    flush_pipe_init(&pipe);
+    for (int i = 0; i < n && pipe.rc == EFS_OK; i++) {
+        uint32_t ci = cis[i];
+        uint64_t w = 0;
+
+        if (efs_client_rpc_deadline_ms() && efs_client_rpc_past_deadline()) {
+            pipe.rc = EFS_ERR_BUSY;
+            break;
+        }
+        int st = dcache_own_look(ino, ci, seq0, 0, 0, &w);
+        if (st == 2) {
+            if (flush_pipe_drain(&pipe) != EFS_OK) /* the wait holds no copy of ours */
+                break;
+            int wr = put_win_wait_marked(ino, ci, w);
+            if (wr < 0) {
+                stage = "put-window";
+                pipe.rc = wr;
+                break;
+            }
+            st = dcache_own_look(ino, ci, seq0, w, 1, &w);
+        }
+        if (st != 1)
+            continue;
+        uint8_t *copy = NULL;
+        uint32_t len = 0, end = 0, doff = 0, dlen = 0;
+        uint64_t bg = 0, seq = 0;
+        struct efs_chunk_entry obs;
+        int have_obs = 0;
+
+        st = dcache_steal_dirty(ino, ci, &copy, &len, &bg, &seq, &end, &doff, &dlen, &obs, &have_obs);
+        if (st < 0 && !dcache_retire_gone(ino, ci, st))
+            pipe.rc = st;
+        else if (st > 0)
+            (void)flush_pipe_add(&pipe, ino, ci, copy, len, bg, seq, end, doff, dlen, have_obs ? &obs : NULL);
+        else if (st == 0) /* another flusher took it first: the further rounds look at it, under their bound */
+            put_win_flush_again(r, ci);
+    }
+    (void)flush_pipe_drain(&pipe);
+    /* As the further rounds (K249): no error for a chunk set that is stored all the same, e.g. our extra copy failed
+     * after the upload it doubled had recorded. */
+    if (pipe.rc != EFS_OK && pipe.rc != EFS_ERR_DRAIN_BUDGET) {
+        int owed = 0;
+        uint64_t w = 0;
+        for (int i = 0; i < n && !owed; i++)
+            owed = dcache_own_look(ino, cis[i], seq0, 0, 0, &w);
+        if (!owed)
+            pipe.rc = EFS_OK;
+    }
+    for (int i = 0; i < n && pipe.rc == EFS_OK; i++) {
+        /* a newer upload may be in the table and not yet recorded: no RPC lies between that and its mark */
+        uint64_t q = dcache_newest_stored(ino, cis[i]);
+        int wr = q ? put_win_wait_marked(ino, cis[i], q) : 0;
+        if (wr < 0) {
+            stage = "put-window";
+            pipe.rc = wr;
+        }
+    }
+    free(cis);
+    if (pipe.rc != EFS_OK && pipe.rc != EFS_ERR_DRAIN_BUDGET) /* the writer waits and retries (K170) */
+        fprintf(stderr, "dcache-flush-fail ino=%llu stage=%s rc=%d\n", (unsigned long long)ino, stage, pipe.rc);
+    return pipe.rc;
+}
+
 /* K249: send one chunk again, as one step of dcache_flush_ino_pass. *took: this flush took it; *seq_out: its
  * snapshot. */
 static int dcache_flush_ci(efs_ino_t ino, uint32_t ci, int *took, uint64_t *seq_out)
@@ -9910,6 +10046,9 @@ static int dcache_flush_ci(efs_ino_t ino, uint32_t ci, int *took, uint64_t *seq_
     uint64_t bg = 0, seq = 0;
     struct efs_chunk_entry obs;
     int have_obs = 0;
+    uint64_t w = 0;
+    if (put_win_owning()) /* K171 rule B: copy it rather than wait behind a rewriter's uploads */
+        (void)dcache_own_look(ino, ci, UINT64_MAX, 0, 1, &w);
     int st = dcache_steal_dirty(ino, ci, &copy, &len, &bg, &seq, &end, &doff, &dlen, &obs, &have_obs);
 
     *took = st > 0;
@@ -9928,7 +10067,8 @@ static int dcache_flush_ci(efs_ino_t ino, uint32_t ci, int *took, uint64_t *seq_
 #define EFS_FLUSH_ROUNDS_MS 8000u /* without a wait scope: no further round starts later than this after round 1 */
 #endif
 
-/* The flush of fsync()/close() (K249). Round 1 is devel's: a pass, the wait for the inode's windows, a pass. Then each
+/* The flush of fsync()/close() (K249). Round 1 is the owned pass for close() and fsync() (K171 rule B); for every other
+ * caller a pass, the wait for the inode's windows, a pass. Then each
  * chunk of the entry set (dirty or in a window when the call began) whose PUT failed since it was last sent, by any
  * flusher, is sent again by this flush, or waited for in the window of the flusher that took it and looked at again.
  * A chunk leaves the set once a snapshot taken since the call began is stored (object_seq > seq0): it holds the bytes
@@ -9944,7 +10084,7 @@ int efs_dcache_flush_ino(efs_ino_t ino)
     put_win_flush_begin(&r, ino);
     int rc = dcache_flush_capture(ino, &r);
     if (rc == EFS_OK)
-        rc = dcache_flush_ino_devel(ino);
+        rc = put_win_owning() ? dcache_flush_owned_pass(ino, &r, seq0) : dcache_flush_ino_devel(ino);
     struct efs_wait loop;
     efs_wait_begin(&loop);
     const uint64_t end = efs_wait_now_ms() + EFS_FLUSH_ROUNDS_MS;
