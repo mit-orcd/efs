@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 317: candidate 2 triage of K005 and K111](ledger/20261208-067-cand2-triage2.md): **Dec 8 (status pages only)**
 - [Wave 316: K262 fixed, a read() sees no concurrent write() of its own mount in part](ledger/20261207-066-k262-fix.md): **Dec 7**
 - [Wave 315: candidate 2 (`d1b39f19b`) result](ledger/20261207-065-candidate-2.md): **Dec 7 (status pages only)**
 - [Wave 314: K014 phase 7 and 8 reshaped, one-mount K038 pressure line](ledger/20261207-064-k014-test-shapes.md): **Dec 7 (tests only)**
