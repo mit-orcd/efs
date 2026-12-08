@@ -23,6 +23,9 @@ def block(name):
 
 pool = s[s.index('#define PUT_POOL_QDEPTH'):s.index('static void *put_pool_thread(')]
 pipe = s[s.index('static int dcache_flush_complete('):s.index('/* Stop diagnostics:')]
+# mode 14 counts the jobs each flush_pipe_start() queues (the baseline has no such function)
+pipe = pipe.replace('        if (p->ready & (1u << i))\n            put_pool_start(', '        if (p->ready & (1u << i) && ++queued)\n            put_pool_start(')
+pipe = pipe.replace('    p->ready = 0;\n}', '    if (queued) { /* judged once a later group follows: the last one is what is left */\n        if (last_group && last_group < smallest_group)\n            smallest_group = last_group;\n        last_group = queued;\n    }\n    queued = 0;\n    p->ready = 0;\n}')
 pool_fns = ['put_pool_thread', 'put_pool_ensure', 'put_shard_has_room', 'put_pool_pick',
             'put_pool_submit', 'put_pool_start', 'put_pool_done', 'put_pool_run']
 code = r'''
@@ -89,6 +92,8 @@ static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t 
  return 1;}
 ''' + block('put_batch') + block('chunk_put_job') + r'''
 static unsigned wakes;
+/* the one flusher of mode 14 (and, unread, those of the others) */
+__attribute__((unused)) static __thread unsigned queued,last_group,smallest_group=~0u;
 __attribute__((unused)) static void k257_wake(pthread_cond_t *c){__atomic_add_fetch(&wakes,1,__ATOMIC_RELAXED);pthread_cond_signal(c);}
 ''' + pool.replace('pthread_cond_signal(&bp->cv)', 'k257_wake(&bp->cv)') + r'''
 static void *chunk_put_worker(void *arg){
@@ -101,6 +106,8 @@ static void *chunk_put_worker(void *arg){
  while(mode==10&&j->ci==31&&!release_first)pthread_cond_wait(&cv,&mu);
  while(mode==4&&started<3)pthread_cond_wait(&cv,&mu);
  /* 12: the job added second of the two fails last. 13: chunk 0 fails once a refill is queued; the refills end after it */
+ /* 14: one completion at a time, each after the one before it is retired */
+ while(mode==14&&j->ci&&!retired[0][j->ci-1])pthread_cond_wait(&cv,&mu);
  while(mode==12&&j->ci==1&&!retired[0][3])pthread_cond_wait(&cv,&mu);
  while(mode==13&&((j->ci==0&&!later)||(j->ci>=EFS_WRITE_PIPELINE&&!retired[0][0])))pthread_cond_wait(&cv,&mu);
  j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:(mode==10&&j->ci==31)?EFS_ERR_IO:(mode==12&&j->ci==1)?EFS_ERR_NOMEM:(mode==12&&j->ci==3)?EFS_ERR_IO:(mode==13&&j->ci==0)?EFS_ERR_IO:EFS_OK;
@@ -114,9 +121,11 @@ static int result[2];
 static void *flush(void *arg){
  unsigned o=arg!=NULL;efs_ino_t ino=42+o;struct put_win_flush r={ino};
  int rc=owned?dcache_flush_owned_pass(ino,&r,0):dcache_flush_ino_pass(ino,0);
+ /* refills queue half a pipe at a time, so they share one ADMIT_BATCH (K32) */
+ if(mode==14&&smallest_group<EFS_WRITE_PIPELINE/2){fprintf(stderr,"K257 FAIL: a refill group of %u uploads\n",smallest_group);exit(1);}
  pthread_mutex_lock(&mu);result[o]=rc;returned++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);return NULL;}
 int main(int argc,char **argv){
- assert(argc==3);mode=(unsigned)atoi(argv[1]);owned=(unsigned)atoi(argv[2]);if(mode==2)count=1;if(mode==11)count=EFS_WRITE_PIPELINE;if(mode==12)count=EFS_WRITE_PIPELINE+8;
+ assert(argc==3);mode=(unsigned)atoi(argv[1]);owned=(unsigned)atoi(argv[2]);if(mode==2)count=1;if(mode==11)count=EFS_WRITE_PIPELINE;if(mode==12)count=EFS_WRITE_PIPELINE+8;if(mode==14)count=EFS_WRITE_PIPELINE*5/2;
  alarm(8);pthread_t t,peer;assert(!pthread_create(&t,NULL,flush,NULL));if(mode==8)assert(!pthread_create(&peer,NULL,flush,(void*)1));
  if(mode==0||mode==6){
   struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=3;
@@ -164,7 +173,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k257-') as d:
                     '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'), '-o', str(exe)],
                    check=True)
     for owned in ('1', '0'):
-        for mode in range(14):
+        for mode in range(15):
             mode = str(mode)
             if mode == '9' and owned == '0':
                 continue
