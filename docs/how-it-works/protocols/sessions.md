@@ -65,26 +65,35 @@ session authority for a client = shard hash(client_uuid) & 0xFFF
 
 ### Recovering a silent file delegation owner
 
-The server can reject publication from a fenced epoch. A paused mount can
-still serve its private cache after resuming, without sending the server a
-request. A conflicting caller can therefore exhaust its 30-second
-no-progress budget while the old delegation remains outstanding. A failed
-flush also leaves the owner's dirty bytes and grant intact.
-
-For a dead mount, verify that the process for the specific mount UUID and
-old epoch has terminated. Complete the session fence, then record the
-operator's attestation for that incarnation:
+A conflicting caller waits on a delegation whose owner is stopped, dead or
+cut off, and fails after 30 s without progress. Nothing takes the delegation
+over by itself: a disconnected callback, a leader election and elapsed time
+prove nothing. The operator fences the owner's session, and that is all it
+takes (D92):
 
 ```sh
 efs-mgmt raft-session NODE:PORT fence UUID
-efs-mgmt raft-session NODE:PORT attest-terminated UUID OLD_EPOCH
 efs-mgmt raft-session NODE:PORT termination-status UUID OLD_EPOCH
 ```
 
-The last command queries the recorded attestation. Delegation recovery
-requires the completed fencing barrier and that attestation. If termination
-cannot be verified, conflicting access can continue to fail. A disconnected
-callback, a leader election and elapsed time provide no proof of termination.
+The release point is FINISH, which writes a receipt for exactly (UUID, old
+epoch); the second command reads it. A fence that exits 1 before FINISH has
+released nothing. One that exits 1 in `phase=cleanup` is past FINISH and has
+released the rights, although lease and lock rows may remain. The fence also
+ends a metadata barrier (truncate, setattr) of the fenced session, which is
+then not applied. A later epoch of the same UUID inherits nothing.
+
+The fenced mount may still be running. It uses a cache right only while it is
+not known fenced and the session's owner group showed its epoch ACTIVE less
+than 30 s earlier (asked at use, on a clock that counts suspend). It learns
+of the fence from the first refusal: its recall long poll names a shard it
+holds rights on, so an idle holder is told too. From then on `read()` and
+`stat()` from its rights fail `EIO`, as do `write()`, `fsync()` and
+`close()` (D86). Until then, and for at most 30 s after its last proof, it can
+return bytes older than another mount has since stored, or accept a
+`write()` that is never stored. Outside this bound: pages of a private or
+`exec` mapping already in the kernel, and a paused virtual machine whose
+clock does not advance.
 
 ### Revocation is a barrier, not an announcement
 

@@ -405,6 +405,8 @@ int efs_client_session_check(void);
 void efs_client_session_forget(uint32_t shard);
 void efs_client_session_fence(int rc);
 int efs_client_session_fenced(void);
+/* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
+int efs_client_session_usable(void);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */
 int efs_client_session_end(void);
 /* K150: collect the receipt windows of every touched shard once idle; one thread, every pass. */

@@ -350,7 +350,7 @@ int efs_session_ack_fence_word(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UU
 /* A receipt for the epoch that actually passed FINISH. CREATE can seed a
  * session at an arbitrary epoch, so ACTIVE at a higher epoch alone cannot
  * prove that a particular incarnation ever passed a fencing barrier. */
-enum session_end_state { SESSION_FENCE_COMPLETE = 1, SESSION_TERMINATED = 2 };
+#define SESSION_FENCE_COMPLETE 1
 
 static int session_end_key(const uint8_t *uuid, uint32_t epoch, uint8_t *key, uint32_t *len)
 {
@@ -362,38 +362,20 @@ static int session_end_key(const uint8_t *uuid, uint32_t epoch, uint8_t *key, ui
     return rc;
 }
 
-static int session_end_record(struct efs_kv *kv, const uint8_t *uuid, uint32_t epoch,
-                              int attest)
+/* D92: the receipt alone releases the cache rights of (uuid, epoch). */
+int efs_session_fence_finished(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
+                               uint32_t old_epoch)
 {
     uint8_t key[EFS_KV_KEY_MAX], value[2];
     uint32_t len, size = sizeof(value);
     if (!kv)
         return EFS_ERR_INVAL;
-    int rc = session_end_key(uuid, epoch, key, &len);
+    int rc = session_end_key(uuid, old_epoch, key, &len);
     if (rc == EFS_OK)
         rc = efs_kv_get(kv, key, len, value, &size);
     if (rc != EFS_OK)
         return rc;
-    if (size != 1 || (value[0] != SESSION_FENCE_COMPLETE && value[0] != SESSION_TERMINATED))
-        return EFS_ERR_PROTO;
-    if (value[0] == SESSION_TERMINATED)
-        return EFS_OK;
-    if (!attest)
-        return EFS_ERR_BUSY;
-    value[0] = SESSION_TERMINATED;
-    return efs_kv_put(kv, key, len, value, 1);
-}
-
-int efs_session_attest_terminated(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
-                                  uint32_t old_epoch)
-{
-    return session_end_record(kv, uuid, old_epoch, 1);
-}
-
-int efs_session_terminated(struct efs_kv *kv, const uint8_t uuid[EFS_OPID_UUID_LEN],
-                           uint32_t old_epoch)
-{
-    return session_end_record(kv, uuid, old_epoch, 0);
+    return size == 1 && value[0] == SESSION_FENCE_COMPLETE ? EFS_OK : EFS_ERR_PROTO;
 }
 
 static int finish_fence(struct efs_kv *kv,

@@ -25,7 +25,7 @@ import errno, os, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, fuse_ok, kv_digest, payload,  # noqa: E402
-                         attest_exited_mount, place_leaders)
+                         fence_exited_mount, place_leaders)
 
 import k33_daemons  # noqa: E402
 k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'  # write.c's hook EFS_FAULT_BG_REPORT_HOLD
@@ -197,7 +197,7 @@ try:
                 time.sleep(0.5)
             assert not left, f'the parked set was never aborted before owner recovery: {left}'
             print('transaction stages retired before owner attestation', flush=True)
-            attest_exited_mount(c, w, member=2)
+            fence_exited_mount(c, w, member=2)
             repeated_looks(r, whole, 'after the writer died and its owner was recovered', 20, sizes)
             assert sizes and max(sizes) <= 3 * CHUNK, f'partial committed size {sorted(sizes)} exceeds {3 * CHUNK}'
     else:
@@ -230,7 +230,7 @@ try:
                 time.sleep(0.3)
             assert not any(stages_left().values()), 'fallback stages survived before owner recovery'
             print('fallback stages retired before owner attestation', flush=True)
-            attest_exited_mount(c, w, member=2)
+            fence_exited_mount(c, w, member=2)
         repeated_looks(r, whole, 'after the fallback outcome and owner recovery', 10, sizes)
         assert sizes, 'no complete mounted read after fallback'
     for _ in range(5):

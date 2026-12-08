@@ -234,8 +234,6 @@
 #define EFS_MD_REQ_DELEGATION_NEXT 108
 #define EFS_MD_DELEGATION_QUERY_LEN 45u /* tag, uuid, epoch, seq, ino, gen */
 #define EFS_MD_SESS_HEADER_LEN 18u /* command, subcommand, mount UUID */
-#define EFS_MD_SESS_ATTEST_LEN 22u
-#define EFS_MD_SESS_ATTEST_TERMINATED 22 /* tag, sub, uuid[16], old epoch (BE32) */
 /* FENCE_LOC [tag,sub,uuid:16,epoch:4,word:4,mask:8] fences shard
  * word*64+b for every set bit b; every such shard is in the command's Raft
  * group. ACK [tag,sub,uuid:16,epoch:4,word:4,mask:8] acknowledges those shards on

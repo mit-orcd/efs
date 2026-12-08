@@ -695,6 +695,20 @@ static void *cleaner(void *ignored)
     }
 }
 
+/* D92: a shard of this group on which the mount holds rights, +1; 0 none. A fence leaves its floor there, so the
+ * member can refuse the recall poll of a fenced holder that does nothing else. */
+static uint64_t held_shard(uint8_t group)
+{
+    uint64_t found = 0;
+    pthread_mutex_lock(&mu);
+    for (unsigned b = 0; b < DELEG_BUCKETS && !found; b++)
+        for (struct efs_file_delegation *f = files[b]; f && !found; f = f->next)
+            if (f->exclusive && efs_raft_shard_group(efs_kv_inode_shard(f->ino)) == group)
+                found = (uint64_t)efs_kv_inode_shard(f->ino) + 1;
+    pthread_mutex_unlock(&mu);
+    return found;
+}
+
 /* One watcher per metadata group (K236 W2). With nothing outstanding its request waits at the member until
  * an event for this mount is written (at most 0.9 s, then it asks again), so an idle mount sends about one
  * request per second and group in place of twenty. While an event is outstanding it is looked at again
@@ -717,7 +731,10 @@ static void *callbacks(void *group)
             break;
         int found = 0;
         uint64_t asked = efs_wait_now_ms();
+        id.seq = held_shard(efs_raft_shard_group(g + 1));
         int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen);
+        if (rc == EFS_ERR_FENCED)
+            efs_client_session_fence(rc);
         if (rc == EFS_OK && cursor) {
             struct efs_file_delegation *f = file_get(cursor, gen);
             if (f && schedule_callback(f))
@@ -1000,6 +1017,8 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         use->shared = !f->exclusive;
     }
     pthread_mutex_unlock(&mu);
+    if (rc == EFS_OK && !use->shared && (rc = efs_client_session_usable()) != EFS_OK)
+        efs_delegation_leave(use);
     return rc;
 }
 
@@ -1702,6 +1721,15 @@ int efs_metadata_proved(const struct efs_inode *row)
 
 /* One barrier id spans BEGIN, the metadata operation and END. A successful
  * BEGIN reply only establishes the intent. Read PAUSED before proceeding. */
+/* D92: a stat() answered from the mount's own rights uses them as read() does. */
+static int local_usable(struct efs_metadata_barrier *b)
+{
+    int rc = efs_client_session_usable();
+    if (rc != EFS_OK)
+        efs_delegation_leave(&b->local);
+    return rc;
+}
+
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
     if (reading && attr_call && attr_call->pending)
@@ -1733,7 +1761,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         }
         pthread_mutex_unlock(&mu);
         if (b->local.file)
-            return EFS_OK;
+            return local_usable(b);
     }
     int rc = identity(&b->id);
     if (rc == EFS_OK)
@@ -1799,6 +1827,8 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
             pthread_mutex_unlock(&mu);
             if (rc == EFS_OK && !b->local.file)
                 continue; /* still asking, or it ended without a grant: look again */
+            if (b->local.file)
+                rc = local_usable(b);
             break;
         }
         if (rc != METADATA_WAIT)
@@ -1826,6 +1856,10 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         file_put(f);
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
+#if EFS_FAULTS
+    if (!reading && rc == EFS_OK) /* a change held with its barrier taken: tests/test_k236_cross_mount.py */
+        (void)efs_fault_delegation_hold("metadata-change", row->ino);
+#endif
     return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
 }
 

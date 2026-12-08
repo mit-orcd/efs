@@ -1797,12 +1797,12 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k237_again_wait.py
-	python3 tests/test_k236_cross_mount.py --members 6 --attestation
+	python3 tests/test_k236_cross_mount.py --members 6 --fence-receipt
 	python3 tests/test_k236_cross_mount.py --failed-shared-write
 	python3 tests/test_k236_cross_mount.py --failed-shared-append
-	python3 tests/test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests
+	python3 tests/test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier
 	python3 tests/test_k236_cross_mount.py --cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision
-	python3 tests/test_k236_cross_mount.py --attestation-restart
+	python3 tests/test_k236_cross_mount.py --fence-receipt-restart
 	python3 tests/test_k236_cross_mount.py --concurrent-shared-writes
 	python3 tests/test_k236_cross_mount.py
 	python3 tests/test_k236_cross_mount.py --contended-recall

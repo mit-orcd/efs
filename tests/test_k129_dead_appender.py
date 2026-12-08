@@ -124,8 +124,7 @@ def main():
         assert dead and dead.groups()[:2] == (a_uuid, a_epoch), q.stdout
         assert tuple(map(int, dead.groups()[2:5])) == (dead_ino & 0xfff, 2, 2 * REC), q.stdout
         assert int(dead[6]) >= 3 and 'holders=1 more=0 open_rows=2' in q.stdout, q.stdout
-        for action in (['fence', dead[1]], ['attest-terminated', dead[1], dead[2]]):
-            subprocess.run([str(MGMT), 'raft-session', c.ep(1), *action], check=True, env=env, timeout=120)
+        subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', dead[1]], check=True, env=env, timeout=120)
         fdb = os.open(b.path / 'f', os.O_WRONLY | os.O_APPEND)
         size = os.stat(b.path / 'f').st_size  # the fence releases A's unpublished ranges (K191)
         assert size == 2 * REC, f'size after the fence {size}, want {2 * REC}'

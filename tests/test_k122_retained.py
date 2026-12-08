@@ -94,7 +94,7 @@ try:
             assert a.p.wait(timeout=8) == -9
             a.close()
             assert not os.path.ismount(a.path)
-            k.attest_exited_mount(cluster,a,member=2)
+            k.fence_exited_mount(cluster,a,member=2)
             print('dead owner fenced and explicitly attested before releasing late requests',flush=True)
         hold.unlink(missing_ok=True)
         close_fd, second_fd = second_fd, None

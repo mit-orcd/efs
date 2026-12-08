@@ -16,7 +16,7 @@ import os, shutil, signal, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, SLOW, Mount, assert_replicas_identical, fuse_ok,  # noqa: E402
-                         attest_exited_mount, kv_digest, payload, place_leaders)
+                         fence_exited_mount, kv_digest, payload, place_leaders)
 
 import k33_daemons  # noqa: E402
 k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'  # write.c's hook EFS_FAULT_BG_REPORT_HOLD
@@ -94,7 +94,7 @@ try:
     assert not left, f'the dead set did not retire before owner recovery: {left}'
     assert time.monotonic() < recovery_end, 'transaction retirement exceeded the original recovery window'
     print(f'  transaction {stage} retired before owner attestation', flush=True)
-    attest_exited_mount(c, w, member=2, deadline=recovery_end)
+    fence_exited_mount(c, w, member=2, deadline=recovery_end)
     r = Mount(c, 2, 'r')
     assert time.monotonic() < recovery_end, 'recovery mount exceeded the original recovery window'
     if stage == 'prepare':

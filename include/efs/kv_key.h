@@ -77,7 +77,7 @@
 #define EFS_KV_KIND_DELEGATION 67 /* inode shard/FileID: per-file cache authority */
 #define EFS_KV_KIND_DELEGATION_MIRROR 69 /* foreign group anchor/FileID: publication authority */
 #define EFS_KV_KIND_DELEGATION_EVENT 68 /* group anchor/session/FileID: outstanding callback */
-#define EFS_KV_KIND_SESSION_END 66 /* session shard/UUID/old epoch: completed fence, then operator attestation */
+#define EFS_KV_KIND_SESSION_END 66 /* session shard/UUID/old epoch: completed fence */
 #define EFS_KV_KIND_XATTR    23 /* one extended-attribute blob per inode */
 #define EFS_KV_KIND_LANE_AUTHORITY 25 /* FileID/lane: D25 admission stamp + geometry */
 #define EFS_KV_KIND_CONTENT_FENCE 24 /* FileID + authority: durable D25 history */
