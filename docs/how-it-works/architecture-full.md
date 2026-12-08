@@ -1655,7 +1655,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ### Alpha 1.1 profiling follow-up
 
-[K269 server GETATTR lookup](../status/k/K269.md), [K270 client fragment receive/decode](../status/k/K270.md) and [K271 server publication and sync attribution](../status/k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
+[December 8 hot-path register and measurements](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification.
 
 ### Current-design performance investigation
 
@@ -1779,6 +1779,8 @@ for one stream, and [K264 cache placement](../status/k/K264.md) and
 as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-read-hot-paths-20261207.md).
 
 ### Alpha 1.1 profiling follow-up
+
+[December 8 hot-path register and evidence](../../results/stage3/orcd-latency-20261208.md) covers [K275 rename reply](../status/k/K275.md), [K276 resolver scan](../status/k/K276.md), [K277 attribute updates](../status/k/K277.md), [K278 read map](../status/k/K278.md), [K279 RDMA wakeup](../status/k/K279.md), and the existing read/write owners.
 
 [K269 server GETATTR lookup](../status/k/K269.md), [K270 client fragment receive/decode](../status/k/K270.md) and [K271 server publication and sync attribution](../status/k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
 
