@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 319: K260 and K261 attributed (Stage 3 step 1)](ledger/20261208-069-k260-k261-step1.md): **Dec 8 (status pages only)**
 - [Wave 318: D92, a fence alone releases a fenced session's cache rights](ledger/20261208-068-d92.md): **Dec 8 (status pages only)**
 - [Wave 317: candidate 2 triage of K005 and K111](ledger/20261208-067-cand2-triage2.md): **Dec 8 (status pages only)**
 - [Wave 316: K262 fixed, a read() sees no concurrent write() of its own mount in part](ledger/20261207-066-k262-fix.md): **Dec 7**
