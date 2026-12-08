@@ -41,6 +41,8 @@ struct ino_dirty; /* the slots' missed asks: no flush pool here */
 static struct ino_dirty *idirty_find(efs_ino_t ino){(void)ino;return NULL;}
 static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 '''+w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
+# K272: the size growth a write() other than O_APPEND leaves, from the production functions.
+note_size=''.join('\n'+fn(w,name) for name in ('dcache_note_unreserved','dcache_note_size') if f'static void {name}(' in w)
 for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
 a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT that held',a)
@@ -57,6 +59,13 @@ static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)c
 c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
 a=w.index('/* Append admission has no fallible');b=w.index('/* The host committed OUR object',a)
 c+='\n'+w[a:b]
+c += r'''
+#define efs_export_set_size_norollup efs_export_set_size
+void efs_client_mark_ino_dirty(efs_ino_t ino){assert(ino==1);}
+int efs_client_mtime_is_pinned(efs_ino_t ino){(void)ino;return 1;}
+static void now_ns(uint64_t *s,uint32_t *n){*s=0;*n=0;}
+#define efs_export_set_mtime_ns_norollup(...) ((void)0)
+'''+note_size
 c+=r'''
 static unsigned fail_copy, reserve_calls, old_store_calls, old_unit_calls, pins;
 static uint64_t owner_end=100;
@@ -228,6 +237,21 @@ int main(void){
  assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0&&!pub_queue);
  efs_client_append_stage_free(p);clean();
  stage_queues_in_order();clean();
+ /* K272: bytes a pwrite() added past the end are unknown to the member until a REPORT applies them, so no
+  * reservation is sent before: it would be granted at the old end. Appends alone never ask for that. */
+ efs_buf_fault_alloc_after(-1);assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&reflected==108);
+ efs_buf_fault_alloc_after(-1);e=entry(0);assert(e&&!efs_client_append_stage_alloc(1,8,&p));
+ assert(!efs_client_append_stage_enter(p));efs_client_append_stage_leave(p);
+ p->unit->n=0; /* the append's own unit, if any, is not what is tested */
+ dcache_add_range(e,104,4);dcache_note_size(1,108); /* a pwrite() inside the file */
+ assert(!efs_client_append_stage_enter(p));efs_client_append_stage_leave(p);
+ dcache_add_range(e,108,8);dcache_note_size(1,116); /* one that extends it */
+ assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0&&!pub_queue);
+ e->dirty=0;e->object_gen=9;e->object_seq=1; /* uploaded, no REPORT applied: the real index sweep keeps its slot */
+ assert(efs_dcache_pressure_ino(0)==1&&efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0);
+ e->wend=0; /* what an applied REPORT leaves */
+ assert(!efs_client_append_stage_enter(p));
+ efs_client_append_stage_free(p);clean();
  /* An active publisher keeps the stage queued to the deadline, before any RPC. */
  int slot=pub_take_locked(1,NULL,0);assert(slot>=0);
  assert(!efs_client_append_stage_alloc(1,8,&p));

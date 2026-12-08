@@ -134,6 +134,7 @@ static struct efs_qlock *append_mu(efs_ino_t ino) { (void)ino; return &stripe; }
 #define append_lock_try(i,op,w) ((void)(w),efs_qlock_trylock(append_mu(i),i,op))
 #define append_unlock(i) efs_buf_pressure_unlock(append_mu(i))
 void efs_buf_pressure_unlock(struct efs_qlock *l) { efs_qlock_unlock(l); }
+static int efs_wb_pending(efs_ino_t ino){(void)ino;return 0;} /* K272: no write-back job is queued here */
 int efs_client_append_stage_enter(struct efs_append_stage *p) { (void)p; return EFS_OK; }
 void efs_client_append_stage_leave(struct efs_append_stage *p) { (void)p; }
 int efs_client_unit_wait_writers(efs_ino_t ino) { (void)ino; abort(); }
