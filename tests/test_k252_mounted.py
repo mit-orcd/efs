@@ -13,7 +13,7 @@ Check, whichever way a fix goes: after -1 no later view holds the new bytes; aft
 stored once the flush returned 0.
 
 Limits: the refusal hook selects the ordinary write callback (main.c), not write_buf, so only the first-piece
--1 form is mounted, not the short count. Not in make test: red until K252 is fixed.
+-1 form is mounted, not the short count.
 Needs `make EFS_FAULTS=1` binaries and FUSE. NOTRUN without FUSE.
 """
 import errno, os, re, sys, tempfile, time
@@ -66,10 +66,11 @@ def run(work, upload, quota):
             c.wait_log(i, r'raft-host: formed: 3 members')
         a = Mount(c, 1, 'a', env=dict(env, EFS_FAULT_U1_PATCH_REFUSE=str(refuse)))
         b = Mount(c, 2, 'b')
-        cases = [(mode, flush) for mode in ('cached', 'shared') for flush in ('fsync', 'close')]
-        fds = {}
+        # armed: fsync() with the upload still refused (or the store still full), then again without
+        cases = [('cached', 'armed')]
         if upload == 'refuse':
-            cases.append(('cached', 'armed'))   # fsync() with the upload still refused, then again without
+            cases += [(mode, flush) for mode in ('cached', 'shared') for flush in ('fsync', 'close')]
+        fds = {}
         for mode, flush in cases:
             name = f'{mode}-{flush}'
             if mode == 'shared':    # stored by the other mount: this mount's first calls get no cache rights
@@ -140,7 +141,7 @@ def run(work, upload, quota):
             if wrong:
                 bad.append(f'{upload} {name}')
             if upload == 'full':
-                break       # one case per fill: the filler is gone
+                break       # one case per fill: the file that made room is gone
         return bad
     finally:
         c.stop_all()

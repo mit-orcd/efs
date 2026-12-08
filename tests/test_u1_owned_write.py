@@ -234,7 +234,7 @@ int main(void){
  }
  reset();memset(p,'B',CS);put_error=EFS_ERR_IO;
  struct chunk_put_job j={.ino=7,.buf=(char *)p,.end=CS};chunk_put_worker(&j);
- assert(j.rc==EFS_ERR_IO&&g_dcache.e[0].dirty&&!windows&&!g_dcache.e[0].snapshots);exact(g_dcache.e[0].data,'B');
+ assert(j.rc==EFS_OK&&g_dcache.e[0].dirty&&!windows&&!g_dcache.e[0].snapshots);exact(g_dcache.e[0].data,'B'); /* K252: accepted, the flush reports the failed PUT */
  uint64_t failed=last_order;put_error=0;chunk_put_worker(&j);
  assert(j.rc==EFS_OK&&last_order>failed&&!windows);exact(g_dcache.e[0].data,'B');
  reset();refuse_patch=1;chunk_put_worker(&j);assert(j.rc==EFS_ERR_IO&&!puts&&!windows&&lost==1);exact(g_dcache.e[0].data,'A');assert(g_dcache.e[0].dirty);

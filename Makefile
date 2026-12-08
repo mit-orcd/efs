@@ -660,6 +660,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k176_full_verdict
 	python3 tests/test_k176_full_ask.py
 	python3 tests/test_k176_flush_park.py
+	python3 tests/test_d53_failed_piece.py
 	python3 tests/test_k171_reclaim_count.py
 	python3 tests/test_k236_own_offer_stat.py
 	python3 tests/test_k236_shared_read_growth.py
@@ -1724,6 +1725,7 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k252_mounted.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py

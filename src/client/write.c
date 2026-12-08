@@ -12919,13 +12919,13 @@ static void *chunk_put_worker(void *arg)
         job->rc = EFS_ERR_IO;
         return NULL;
     }
-    if (steal_and_put(job) <= 0)
-        /* Another flusher can already own the accepted bytes (st == 0), or
-         * the steal was refused (BUSY writer-owned, NOMEM copy, merge-base
-         * fetch) with the entry left or put back dirty: either way the bytes
-         * are owned, publish through the normal flush and report their own
-         * failure there. No sticky error for bytes that are not lost. */
-        job->rc = EFS_OK;
+    /* K252: the patched piece is accepted, as on the direct copy, whatever the
+     * upload does: an error here would report bytes as unwritten that a later
+     * flush stores. A failed upload leaves the chunk dirty and a refused steal
+     * leaves or puts it back dirty; another flusher can own it. The normal
+     * flush publishes and reports its own failure. */
+    (void)steal_and_put(job);
+    job->rc = EFS_OK;
     return NULL;
 }
 
