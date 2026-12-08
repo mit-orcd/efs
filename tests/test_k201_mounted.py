@@ -338,7 +338,7 @@ try:
             pass  # the mount is gone
         os.close(release)
         w.close()
-        k33_daemons.attest_exited_mount(c, w)
+        k33_daemons.fence_exited_mount(c, w)
         fresh = Mount(c, 1, 'fresh', env=env)
         got = see(fresh, 'killed')
         assert got == (0, b''), ('killed', got[0])

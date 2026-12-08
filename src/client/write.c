@@ -2591,10 +2591,12 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
  * end only for a file still at it (K194): an end from before a cut is refused there, so nothing here forgets it.
  * claimed: the largest size a REPORT has claimed for the file; end takes it when a round applies records without
  * completing. A grant of a newer epoch starts both over, so a round sent before it cannot raise end afterwards. */
-struct size_owed { efs_ino_t ino; uint64_t end, claimed, epoch; struct size_owed *next; };
+struct size_owed { efs_ino_t ino; uint64_t end, claimed, epoch;
+    uint64_t granted; /* K273: end of the last append staged here and not yet seen published */
+    struct size_owed *next; };
 #define SIZE_OWED_BUCKETS 256u
 static struct size_owed *g_size_owed[SIZE_OWED_BUCKETS]; /* g_size_owed_mu */
-static size_t g_size_owed_n;                             /* g_size_owed_mu */
+static size_t g_size_owed_n;                             /* g_size_owed_mu; K273 reads it without, so atomic */
 static pthread_mutex_t g_size_owed_mu = PTHREAD_MUTEX_INITIALIZER;
 
 /* shortcut: 256 chains, entries one per open file with an append not yet shown complete; resize if a mount keeps
@@ -2611,7 +2613,7 @@ static void report_owed_unlink(struct size_owed **at)
 {
     struct size_owed *o = *at;
     *at = o->next;
-    g_size_owed_n--;
+    __atomic_sub_fetch(&g_size_owed_n, 1, __ATOMIC_RELAXED);
     free(o);
 }
 
@@ -2622,7 +2624,7 @@ void efs_client_append_reserved(efs_ino_t ino, uint64_t epoch)
     struct size_owed **at = report_owed_find(ino);
     if (!*at && (*at = calloc(1, sizeof(**at))) != NULL) {
         (*at)->ino = ino;
-        g_size_owed_n++;
+        __atomic_add_fetch(&g_size_owed_n, 1, __ATOMIC_RELAXED);
     }
     if (!*at)
         fprintf(stderr, "efs: report ino=%llu size not retained (no memory)\n", (unsigned long long)ino);
@@ -6497,6 +6499,9 @@ struct dcache_ent {
     uint8_t reclaim_claimed;
     /* 1 = present_extra on the inode counts this slot (not in the table). */
     uint8_t present_extra;
+    /* K272: the bytes up to wend grew the file past the size this mount knew without an append reservation, so the
+     * member does not know that size until a REPORT applies them: no reservation is sent before. */
+    uint8_t unreserved;
     /* K188: end, within the chunk, of this client's own written bytes that no
      * applied REPORT has covered; 0 none. */
     uint32_t wend;
@@ -8400,8 +8405,20 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     return 0;
 }
 
+/* K272: the file grew to `end` by cached bytes that no reservation covers. */
+static void dcache_note_unreserved(efs_ino_t ino, uint64_t end)
+{
+    uint32_t ci = (uint32_t)((end - 1) / data_chunk_size()), s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (e && e->wend)
+        e->unreserved = 1;
+    pthread_mutex_unlock(dcache_mu(s));
+}
+
 static void dcache_note_size(efs_ino_t ino, uint64_t end)
 {
+    int grew = 0;
     efs_client_lock_dir(ino);
     pthread_mutex_lock(&g_client.idx_mu);
     struct efs_inode cur;
@@ -8410,6 +8427,7 @@ static void dcache_note_size(efs_ino_t ino, uint64_t end)
             /* Size grow bumps mtime itself. */
             efs_export_set_size_norollup(&g_client.export, ino, end);
             efs_client_mark_ino_dirty(ino);
+            grew = 1;
         } else if (cur.size > 0) {
             /* Overwrite at the same size must still advance the local
              * mtime: reports are newer-only, so a frozen mtime leaves the
@@ -8430,6 +8448,8 @@ static void dcache_note_size(efs_ino_t ino, uint64_t end)
     }
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(ino);
+    if (grew)
+        dcache_note_unreserved(ino, end);
 }
 
 static void dcache_kick_complete(void);
@@ -8580,8 +8600,10 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
         efs_buf_free(e->data, e->len);
     e->data = chunk;
     e->len = chunk_size;
-    if (e->ino != ino || e->ci != ci)
+    if (e->ino != ino || e->ci != ci) {
         e->wend = 0;
+        e->unreserved = 0;
+    }
     e->ino = ino;
     e->ci = ci;
     dcache_set_dirty(e, dcache_slot(ino, ci));
@@ -11406,7 +11428,7 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
                 bits &= bits - 1;
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
                     if (e->ino == p->ino && (efs_writer_state_owned(e->writer) ||
-                        (e->data && e->len != p->cs) ||
+                        (e->data && e->len != p->cs) || (e->unreserved && e->wend) ||
                         (!e->have_base && e->nrange >= DCACHE_NR))) {
                         conflict = 1; break;
                     }
@@ -11420,6 +11442,42 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
         }
     }
     return EFS_OK;
+}
+
+/* K273: the member refuses every publication whose size claim passes an open reservation, the one carrying the
+ * append's own bytes too, so once a write() has grown the file past an unpublished append neither can be published.
+ * Such a write() publishes first (fuse_unit_begin). The kernel runs one extending write of a file at a time, so no
+ * append of this mount is staged between that look and the write. The last chunk of the last append is enough to look
+ * at: a REPORT that applies it claims its end, and the member then completes every reservation of this mount up to
+ * that size (K194, efs_meta_apply_append_catchup), whatever earlier chunks still wait. */
+void efs_client_append_staged(efs_ino_t ino, uint64_t end)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    if (o)
+        o->granted = end;
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* 1: a write() ending at `end` must publish the file first. */
+int efs_client_append_ahead(efs_ino_t ino, uint64_t end)
+{
+    if (!__atomic_load_n(&g_size_owed_n, __ATOMIC_RELAXED))
+        return 0;
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t granted = o ? o->granted : 0, object = 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+    if (!granted || end <= granted)
+        return 0;
+    if (!unit_chunk_state(ino, (uint32_t)((granted - 1) / data_chunk_size()), &object) || object)
+        return 1;
+    pthread_mutex_lock(&g_size_owed_mu);
+    o = *report_owed_find(ino);
+    if (o && o->granted == granted)
+        o->granted = 0; /* published: later writes to its chunk do not count */
+    pthread_mutex_unlock(&g_size_owed_mu);
+    return 0;
 }
 
 void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset, const void *bytes)
@@ -11474,6 +11532,7 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     if (unit_range(offset, p->size, &lo, &hi))
         p->unit->span[p->unit->n++] = (struct unit_span){lo, hi, 0, ++g_unit_version, 0};
     pthread_mutex_unlock(&g_unit_mu);
+    efs_client_append_staged(p->ino, offset + p->size);
     /* Reflect the authoritative reservation, including a peer truncate.
      * Do not dirty metadata before PUT: that could release the owner's
      * append barrier while only our local cache holds the bytes. */
@@ -11580,6 +11639,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
             returned = e->data != NULL; /* freed below, or reclaimable in the rdcache */
             e->nrange = 0;
             e->wend = e->stored_end = 0;
+            e->unreserved = 0;
             dcache_pin_release(e);
         }
         /* D23: the committed full image is the slot's whole content now
@@ -13331,7 +13391,8 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
      * Size grow already bumps mtime — do not also call set_mtime (that was
      * a double sync_hardlink_attrs + rollup walk per write job). */
     struct efs_inode cur;
-    if (efs_export_get_inode(&g_client.export, ino, &cur) == 0 && cur.size < end) {
+    int grew = efs_export_get_inode(&g_client.export, ino, &cur) == 0 && cur.size < end;
+    if (grew) {
         efs_export_set_size_norollup(&g_client.export, ino, end);
     } else {
         uint64_t sec;
@@ -13342,6 +13403,8 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_mark_ino_dirty(ino);
     efs_client_unlock_dir(ino);
+    if (grew)
+        dcache_note_unreserved(ino, end);
 
     return EFS_OK;
 }

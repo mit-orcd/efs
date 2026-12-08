@@ -1,6 +1,6 @@
 # Test hosts and the wave gate
 
-[Testing](testing.md) · [Verification plan](verification.md)
+[Testing](testing.md) · [Testing across hosts](testing.md#testing-across-hosts) · [Verification plan](verification.md)
 
 How to reach the Linux test hosts, work on them without disturbing anyone,
 and run the full gate. Script: [`scripts/wave_gate.sh`](../../scripts/wave_gate.sh).

@@ -2652,6 +2652,32 @@ static int session_owner_view(const struct efs_opid *id,uint32_t shard,uint64_t 
     return EFS_OK;
 }
 
+/* D92 (c): a cache right is used only on a mount that is not known fenced and whose session the owner group showed
+ * ACTIVE at this epoch less than one no-progress budget (D64) ago. Asked at use, no timer. The stamp is the send time,
+ * on a clock that counts suspend. */
+static uint64_t session_proof_ms;
+int efs_client_session_usable(void)
+{
+    if (efs_client_session_fenced()) return EFS_ERR_FENCED;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME,&ts)) return EFS_ERR_IO;
+    uint64_t now=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;
+    uint64_t proof=__atomic_load_n(&session_proof_ms,__ATOMIC_ACQUIRE);
+    if (proof && now-proof<EFS_IO_TIMEOUT_MS) return EFS_OK;
+    struct efs_opid id;
+    uint64_t view=0;
+    int rc=efs_client_publication_id(1,&id);
+    if (rc==EFS_OK) rc=session_owner_view(&id,efs_kv_session_shard(id.client_uuid),&view);
+    if (rc==EFS_ERR_NOT_FOUND ||
+        (rc==EFS_OK && ((uint32_t)view!=id.session_epoch || ((view>>32)&255u)!=EFS_SESSION_ACTIVE))) {
+        efs_client_session_fence(EFS_ERR_FENCED);
+        return EFS_ERR_FENCED;
+    }
+    if (rc!=EFS_OK) return EFS_ERR_NO_QUORUM;
+    __atomic_store_n(&session_proof_ms,now,__ATOMIC_RELEASE);
+    return EFS_OK;
+}
+
 static int session_start_once(void)
 {
     struct efs_opid id;
@@ -5259,6 +5285,8 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
         .published=(r.salt >> 12) & UINT64_C(0xfffff),
         .owner=(r.salt >> 8) & 1, .barrier=(r.salt >> 9) & 1,
         .owner_fenced=(r.salt >> 10) & 1, .barrier_fenced=(r.salt >> 11) & 1, .error=-(int)(r.salt >> 32)};
+    if (v->owner && v->owner_fenced)
+        efs_client_session_fence(EFS_ERR_FENCED); /* D92: this mount is the fenced holder */
     return EFS_OK;
 }
 

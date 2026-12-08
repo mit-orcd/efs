@@ -4,6 +4,15 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 334: alpha-1.1 merged into devel](ledger/20261208-084-alpha11.md): **Dec 8**
+- [Wave 333: four red tests on devel fixed; three more test-long reds recorded](ledger/20261208-083-devel-red-tests.md): **Dec 8**
+- [Wave 332: K260 buffer-stage measurement recorded](ledger/20261208-082-k260-stages.md): **Dec 8**
+- [Wave 331: K273 fixed, a write() past this mount's unpublished append publishes it first](ledger/20261208-081-k273-fix.md): **Dec 8**
+- [Wave 330: K272 fixed, an O_APPEND write() lands after this mount's own extending writes; K273 opened](ledger/20261208-080-k272-fix.md): **Dec 8**
+- [Wave 329: D92 built, a completed fence alone releases the fenced session's rights](ledger/20261208-079-d92.md): **Dec 8**
+- [Wave 328: K260 lent-slot evidence recorded, code held](ledger/20261208-078-k260-evidence.md): **Dec 8**
+- [Wave 327: K272 opened, an O_APPEND write() on a second descriptor loses the file's earlier bytes](ledger/20261208-077-k272-open.md): **Dec 8**
+- [Wave 326: K261 one-proof evidence recorded, code held](ledger/20261208-076-k261-evidence.md): **Dec 8**
 - [Wave 325: K252 fixed, a write() piece in the cache is counted; D93 built](ledger/20261208-075-k252-fix.md): **Dec 8**
 - [Wave 324: K236 owed runs; K268 opened](ledger/20261208-074-k236-owed.md): **Dec 8 (docs and by-hand scripts)**
 - [Wave 323: K111 test driver no longer deadlocks on its own mount](ledger/20261208-073-k111-driver.md): **Dec 8 (test only)**

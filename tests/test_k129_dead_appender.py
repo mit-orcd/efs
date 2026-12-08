@@ -59,8 +59,9 @@ def main():
         for i in range(2):
             assert os.write(reserved, body('A', i)) == REC
         os.fsync(reserved)
-        for end in (3 * REC, 4 * REC):
-            q = subprocess.run([str(MGMT), 'raft-append', c.ep(1), str(ino), str(REC)],
+        # Members 2 and 3: at least one is a follower, so the command's leader redirect runs every time.
+        for node, end in ((2, 3 * REC), (3, 4 * REC)):
+            q = subprocess.run([str(MGMT), 'raft-append', c.ep(node), str(ino), str(REC)],
                                env=dict(env, EFS_MGMT_SESSION=reserve_uuid), check=True,
                                capture_output=True, text=True, timeout=120)
             assert 'status=0 ' in q.stdout and f'size={end}' in q.stdout, q.stdout
@@ -124,8 +125,7 @@ def main():
         assert dead and dead.groups()[:2] == (a_uuid, a_epoch), q.stdout
         assert tuple(map(int, dead.groups()[2:5])) == (dead_ino & 0xfff, 2, 2 * REC), q.stdout
         assert int(dead[6]) >= 3 and 'holders=1 more=0 open_rows=2' in q.stdout, q.stdout
-        for action in (['fence', dead[1]], ['attest-terminated', dead[1], dead[2]]):
-            subprocess.run([str(MGMT), 'raft-session', c.ep(1), *action], check=True, env=env, timeout=120)
+        subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', dead[1]], check=True, env=env, timeout=120)
         fdb = os.open(b.path / 'f', os.O_WRONLY | os.O_APPEND)
         size = os.stat(b.path / 'f').st_size  # the fence releases A's unpublished ranges (K191)
         assert size == 2 * REC, f'size after the fence {size}, want {2 * REC}'

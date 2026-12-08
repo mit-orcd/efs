@@ -38,6 +38,10 @@ int main(void){
  reset();stage_calls=0;accept_after=1;stage_drain=1;
  assert(!append_reserve_offset(1,8,&off,&stage)&&calls==1&&unit_waits==1&&flush_calls==1&&stage_calls==2&&!sleeps&&!cached_size);
  finish(&stage);
+ /* K272: a queued write-back job has not grown the file yet: publish before the stage is entered. */
+ reset();stage_calls=0;accept_after=1;wb_queued=1;
+ assert(!append_reserve_offset(1,8,&off,&stage)&&calls==1&&unit_waits==1&&flush_calls==1&&stage_calls==1);
+ finish(&stage);
  reset();stage_calls=0;accept_after=3;
  assert(!append_reserve_offset(1,8,&off,&stage)&&calls==3&&stage_calls==3&&sleeps==2&&!cached_size);
  finish(&stage);

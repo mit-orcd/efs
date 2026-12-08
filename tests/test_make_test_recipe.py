@@ -18,6 +18,8 @@ pass silently.
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
     'tests/test_k257_rolling_flush.py': 'K257: run by test_put_pool_budget.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
+    'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is full at 1750 of 1750 s; test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
+    'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is full at 1750 of 1750 s; test_append_prepared.py holds the red-before in make test',
     'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is full at 1750 of 1750 s, and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
     'tests/test_k122_retained.py': 'K236 retained-close lifecycle is a separate required gate: make k122-retained-check runs both unlink orders and live/dead late REPORTs; make k122-retained-cleanup-check also checks actual local free. See docs/testing/k236-retained-integration-20261203.md',
     'tests/test_k122_retained_cleanup.py': 'K236 deliberate-error cleanup has its own required make k122-retained-cleanup-check gate, separate from test-all; see docs/testing/k236-retained-integration-20261203.md',
@@ -137,7 +139,8 @@ for line in (root / 'tests/budgets.tsv').read_text().splitlines():
     f = line.split('\t')
     if not line.strip() or line.startswith('#') or f[0] == 'command':
         continue
-    assert len(f) == 7, 'tests/budgets.tsv: want command, budget_s, slots, reason, target, subsystem, purpose: %r' % line
+    assert len(f) == 7 or (len(f) == 8 and f[7] == 'store-scratch'), \
+        'tests/budgets.tsv: expected seven fields and an optional store-scratch requirement: %r' % line
     cmd, budget, slots, reason = f[0].strip(), float(f[1]), int(f[2]), f[3].strip()
     target, subsystem, purpose = f[4].strip(), f[5].strip(), f[6].strip()
     assert cmd not in catalogue, 'tests/budgets.tsv: %s twice' % cmd

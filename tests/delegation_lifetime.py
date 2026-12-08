@@ -107,7 +107,11 @@ static uint64_t recall_deadline(struct efs_wait *w) { (void)w; assert(0); return
 static int metadata_step(struct efs_metadata_barrier *b, int reading, struct recall_wait *s,
                          struct efs_wait *w, uint64_t *last)
 { (void)b; (void)reading; (void)s; (void)w; (void)last; assert(0); return EFS_ERR_IO; }
-static int virt_kind(fuse_ino_t ino) { (void)ino; assert(0); return 0; }
+static int virt_kind(fuse_ino_t ino) { (void)ino; return 0; }
+/* D92: what the two session questions answer. */
+static int fenced_now, usable_rc, usable_asks, expect_err;
+static int efs_client_session_fenced(void) { return fenced_now; }
+static int efs_client_session_usable(void) { ++usable_asks; return usable_rc; }
 static int park_attr(struct efs_metadata_barrier *b, const struct recall_wait *s,
                      const struct efs_wait *w, uint64_t last)
 { (void)b; (void)s; (void)w; (void)last; assert(0); return EFS_ERR_IO; }
@@ -121,7 +125,7 @@ static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
 ''' + ''.join(func(d, s) for s in [
         'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
         'int efs_delegation_detach(', 'int efs_delegation_enter(',
-        'void efs_delegation_leave(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
+        'void efs_delegation_leave(', 'static int local_usable(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
         'static int ask_in_flight(', 'int efs_delegation_write_begin(', 'void efs_delegation_write_end(']) + r'''
 static struct efs_file_delegation *gated;
 static int in_shared, in_cached, cached_together;
@@ -169,7 +173,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 }
 static int efs_rc_to_errno(int rc) { return rc; }
 static void fuse_reply_err(fuse_req_t req, int error)
-{ (void)req; (void)error; assert(0); }
+{ (void)req; assert(expect_err && error==expect_err); expect_err=0; }
 ''' + func(ll, 'void ll_read(') + r'''
 static void description(struct fuse_file_info *fi, int exclusive)
 {
@@ -187,6 +191,34 @@ int main(void)
     description(&fi,0);
     ll_read(&fi,4097,4096,0,&fi);
     assert(replies==1 && closes==1 && !live && !fi.handle);
+
+    /* D92: rights are used only while the session is usable, and a refusal gives the admission back. A shared file
+     * asks nothing. A mount that knows it is fenced answers read() EIO before it looks at the file. */
+    description(&fi,1);
+    {
+        struct efs_delegation_use use={0};
+        struct efs_metadata_barrier b={0};
+        struct efs_inode row={.ino=4097,.generation=3,.mode=S_IFREG|0600};
+        for (int n=0;n<2;++n) {
+            usable_rc=n?EFS_ERR_NO_QUORUM:EFS_ERR_FENCED;
+            assert(efs_delegation_enter(&fi,&use)==usable_rc && !use.file);
+            assert(efs_metadata_begin(&b,&row,1)==usable_rc && !b.local.file);
+            assert(!fi.handle->delegation->admitted);
+        }
+        assert(usable_asks==4);
+        usable_rc=EFS_OK;
+        assert(efs_delegation_enter(&fi,&use)==EFS_OK && use.file && !use.shared && usable_asks==5);
+        efs_delegation_leave(&use);
+        fi.handle->delegation->exclusive=0;
+        assert(efs_delegation_enter(&fi,&use)==EFS_OK && use.shared && usable_asks==5);
+        efs_delegation_leave(&use);
+        fenced_now=1; expect_err=-EFS_ERR_FENCED;
+        ll_read(&fi,4097,4096,0,&fi);
+        assert(!expect_err && replies==1 && !fi.handle->delegation->admitted);
+        fenced_now=0;
+    }
+    release_after_reply(&fi);
+    assert(!live);
 
     /* Local GETATTR already owns a reference: END must consume it exactly
      * once, including when the description or another admission outlives it. */

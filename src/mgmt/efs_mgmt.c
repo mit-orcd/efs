@@ -2115,7 +2115,7 @@ static int cmd_raft_session(int argc, char **argv)
 
     if (argc < 3) {
         fprintf(stderr,
-                "Usage:\n  efs-mgmt raft-session <node:port> <create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends> "
+                "Usage:\n  efs-mgmt raft-session <node:port> <create|register|establish|get|fence|termination-status|cleanup-leases|cleanup-appends> "
                 "<uuid-hex> [epoch|shard] [shard]\n");
         return 1;
     }
@@ -2162,7 +2162,7 @@ static int cmd_raft_session(int argc, char **argv)
         if (argc >= 4)
             epoch = (uint32_t)strtoul(argv[3], NULL, 0);
         shard = ssh;
-    } else if (!strcmp(op, "attest-terminated") || !strcmp(op, "termination-status")) {
+    } else if (!strcmp(op, "termination-status")) {
         if (argc != 4 || !*argv[3] || argv[3][strspn(argv[3], "0123456789")]) {
             fprintf(stderr, "%s requires the mount UUID and old epoch\n", op);
             return 1;
@@ -2173,7 +2173,6 @@ static int cmd_raft_session(int argc, char **argv)
             return 1;
         epoch = (uint32_t)old;
         shard = ssh;
-        sub = EFS_MD_SESS_ATTEST_TERMINATED;
     } else if (strcmp(op, "register") == 0) {
         sub = EFS_MD_SESS_REGISTER;
         if (argc < 4) {
@@ -2199,7 +2198,7 @@ static int cmd_raft_session(int argc, char **argv)
         else
             shard = ssh;
     } else {
-        fprintf(stderr, "raft-session: op must be create|register|establish|get|fence|attest-terminated|termination-status|cleanup-leases|cleanup-appends\n");
+        fprintf(stderr, "raft-session: op must be create|register|establish|get|fence|termination-status|cleanup-leases|cleanup-appends\n");
         return 1;
     }
     if (shard >= 4096) {
@@ -2217,7 +2216,7 @@ static int cmd_raft_session(int argc, char **argv)
     if (sub == 0) {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, shard);
         plen = 1 + 18 + 4;
-    } else if (sub == EFS_MD_SESS_CREATE || sub == EFS_MD_SESS_ATTEST_TERMINATED) {
+    } else if (sub == EFS_MD_SESS_CREATE) {
         efs_store_be32(payload + 3 + EFS_OPID_UUID_LEN, epoch);
         plen = 1 + 22;
     } else {
@@ -2242,7 +2241,7 @@ static int cmd_raft_session(int argc, char **argv)
         st = 1;
     else if (r->rc != EFS_OK)
         st = 3;
-    if (sub == EFS_MD_SESS_ATTEST_TERMINATED) {
+    if (!strcmp(op, "termination-status")) {
         printf("raft-session op=%s uuid=%s old_epoch=%u rc=%d index=%llu\n",
                op, argv[2], epoch, r->rc, (unsigned long long)r->index);
         return r->rc == EFS_OK ? 0 : 1;
@@ -2770,24 +2769,40 @@ static int cmd_raft_append(int argc, char **argv)
         efs_opid_req_pack(&q, buf + slen);
         slen += EFS_APPEND_ACK_LEN;
     }
-    fd = efs_connect_declared(host, port);
-    if (fd < 0) {
-        fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
-        return 1;
-    }
-    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
-    if (send_recv(fd, EFS_MSG_INODE_APPEND, buf, slen, &reply_type,
-                  &reply, &reply_len) != 0 ||
-        reply_type != EFS_MSG_INODE_APPEND_REPLY ||
-        reply_len != sizeof(*r)) {
-        fprintf(stderr, "Failed to raft-append\n");
-        free(reply);
+    /* A follower answers NOT_PRIMARY with the leader as primary_id: follow it, as
+     * raft-append-holders does. The resend carries the same operation id (K5). */
+    char target[64];
+    uint16_t target_port = port;
+    snprintf(target, sizeof(target), "%s", host);
+    for (unsigned attempt = 0;; attempt++) {
+        fd = efs_connect_declared(target, target_port);
+        if (fd < 0) {
+            fprintf(stderr, "Cannot connect to %s:%u\n", target, target_port);
+            return 1;
+        }
+        efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+        efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+        if (send_recv(fd, EFS_MSG_INODE_APPEND, buf, slen, &reply_type,
+                      &reply, &reply_len) != 0 ||
+            reply_type != EFS_MSG_INODE_APPEND_REPLY ||
+            reply_len != sizeof(*r)) {
+            fprintf(stderr, "Failed to raft-append\n");
+            free(reply);
+            close(fd);
+            return 1;
+        }
         close(fd);
-        return 1;
+        r = reply;
+        if (r->status != EFS_INODE_RPC_NOT_PRIMARY || !r->primary_id || attempt >= 8)
+            break;
+        int leader = (int)r->primary_id - 1;
+        free(reply);
+        reply = NULL;
+        if (sess_leader_address(host, port, leader, target, &target_port) != EFS_OK) {
+            fprintf(stderr, "raft-append: %s:%u is not the leader and the leader's address is unknown\n", host, port);
+            return 1;
+        }
     }
-    close(fd);
-    r = reply;
     printf("raft-append status=%u primary=%u ino=%llu size=%llu\n",
            r->status, r->primary_id,
            (unsigned long long)r->inode.ino,

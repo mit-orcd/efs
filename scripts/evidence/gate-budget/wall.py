@@ -18,7 +18,7 @@ import refit_test_budgets as R
 
 def table(path):
     rows = (l.split('\t') for l in Path(path).read_text().split('\n') if not l.startswith('#'))
-    return {f[0].strip()[:150]: (Decimal(f[1]), int(f[2]), f[3]) for f in rows if len(f) == 7 and f[0] != 'command'}
+    return {f[0].strip()[:150]: (Decimal(f[1]), int(f[2]), f[3]) for f in rows if len(f) >= 7 and f[0] != 'command'}
 
 
 old, new = table(sys.argv[1]), table(sys.argv[2])

@@ -1673,7 +1673,7 @@ in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-check
 Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
 [K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
-and [K267 fragment verification](../status/k/K267.md).
+and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s).
 [K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3.
 
 ### Alpha 1.1 planning
@@ -1696,7 +1696,17 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K171 rule B fix evidence](../status/2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
 
+[K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
+
+[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest.
+
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
+
+[K272 O_APPEND beside unpublished pwrite()s](../status/2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
+
+[K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
+
+[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; fixes on `claude/devel-red-tests`; VERIFY and landing owed to the coordinator.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
@@ -1990,6 +2000,8 @@ Candidate 2 failed [K005](../status/k/K005.md): mount A holds `flock(LOCK_EX)` a
 The price, in POSIX terms: on the fenced mount only, between the fence and its next contact with a member, its `read()` can return bytes older than another mount has since stored and its `write()` can return a count for bytes that are never stored; its unflushed bytes are lost and its `fsync()`/`close()` return EIO (D86). No other mount sees wrong data. Conditions set by the ruling: rights bound to (UUID, epoch), no revival on a new epoch; on its first contact after the fence the mount drops its rights and stops serving reads from its cache; a mount without member contact for the D64 no-progress budget stops serving from its rights (or the limit says the window is unbounded until the client is stopped); both metadata groups agree before B is admitted; a fence that did not complete never looks like success; tests and limits row P25 that assert fence plus attest change with it.
 
 Supersedes the "approved recovery contract" of fence plus attestation in `docs/testing/k236-delegation-20261202.md` (line 169). The coordinator found no user decision for that contract: the word comes from the K236 work record written in commit `3fbfc8463` (Dec 2); it is not in this register. The coordinator's reading, not the user's words: the work goes to the K236 session.
+
+Addendum (Dec 8, wave 329, coordinator, from the build): the release point is the fence's FINISH step (its receipt), before cleanup; the fence also ends the fenced session's metadata barrier (`truncate()`; `unlink()` takes none in the mount). The fenced mount's `read()` returns -1 `EIO` once it knows it is fenced, also on a descriptor opened before the fence; it learns that from a refused call or the recall poll, and it uses no cache right without an ACTIVE session proof younger than the D64 budget (30 s, on a clock that counts suspend). `raft-session attest-terminated` is removed. Outside the bound: mapped pages already in the kernel; a paused VM whose clock stops.
 
 ### D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
 
@@ -12114,26 +12126,35 @@ session authority for a client = shard hash(client_uuid) & 0xFFF
 
 #### Recovering a silent file delegation owner
 
-The server can reject publication from a fenced epoch. A paused mount can
-still serve its private cache after resuming, without sending the server a
-request. A conflicting caller can therefore exhaust its 30-second
-no-progress budget while the old delegation remains outstanding. A failed
-flush also leaves the owner's dirty bytes and grant intact.
-
-For a dead mount, verify that the process for the specific mount UUID and
-old epoch has terminated. Complete the session fence, then record the
-operator's attestation for that incarnation:
+A conflicting caller waits on a delegation whose owner is stopped, dead or
+cut off, and fails after 30 s without progress. Nothing takes the delegation
+over by itself: a disconnected callback, a leader election and elapsed time
+prove nothing. The operator fences the owner's session, and that is all it
+takes (D92):
 
 ```sh
 efs-mgmt raft-session NODE:PORT fence UUID
-efs-mgmt raft-session NODE:PORT attest-terminated UUID OLD_EPOCH
 efs-mgmt raft-session NODE:PORT termination-status UUID OLD_EPOCH
 ```
 
-The last command queries the recorded attestation. Delegation recovery
-requires the completed fencing barrier and that attestation. If termination
-cannot be verified, conflicting access can continue to fail. A disconnected
-callback, a leader election and elapsed time provide no proof of termination.
+The release point is FINISH, which writes a receipt for exactly (UUID, old
+epoch); the second command reads it. A fence that exits 1 before FINISH has
+released nothing. One that exits 1 in `phase=cleanup` is past FINISH and has
+released the rights, although lease and lock rows may remain. The fence also
+ends a metadata barrier (truncate, setattr) of the fenced session, which is
+then not applied. A later epoch of the same UUID inherits nothing.
+
+The fenced mount may still be running. It uses a cache right only while it is
+not known fenced and the session's owner group showed its epoch ACTIVE less
+than 30 s earlier (asked at use, on a clock that counts suspend). It learns
+of the fence from the first refusal: its recall long poll names a shard it
+holds rights on, so an idle holder is told too. From then on `read()` and
+`stat()` from its rights fail `EIO`, as do `write()`, `fsync()` and
+`close()` (D86). Until then, and for at most 30 s after its last proof, it can
+return bytes older than another mount has since stored, or accept a
+`write()` that is never stored. Outside this bound: pages of a private or
+`exec` mapping already in the kernel, and a paused virtual machine whose
+clock does not advance.
 
 #### Revocation is a barrier, not an announcement
 

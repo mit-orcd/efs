@@ -100,12 +100,6 @@ int sim_sess_apply(struct sim_server *s, uint8_t group, const uint8_t *cmd,
         shard = efs_load_be32(cmd + 22);
         rc = efs_session_register(s->disk, uuid, epoch, shard);
         break;
-    case EFS_MD_SESS_ATTEST_TERMINATED:
-        if (clen != EFS_MD_SESS_ATTEST_LEN || !efs_load_be32(cmd + 18) ||
-            group != efs_raft_shard_group(efs_kv_session_shard(uuid)))
-            return EFS_ERR_UNSUPPORTED;
-        rc = efs_session_attest_terminated(s->disk, uuid, efs_load_be32(cmd + 18));
-        break;
     case EFS_MD_SESS_BEGIN:
         rc = efs_session_begin_fence(s->disk, uuid);
         break;

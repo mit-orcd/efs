@@ -50,5 +50,7 @@
  {"question": "file closed but its lease is never released", "component": "client/efs_fuse.open",
   "why": "a retained last close counts as open until efs_open_release_pending sees the confirmed CLOSE"},
  {"question": "open of a file answers busy", "component": "client/efs_fuse.open",
-  "why": "efs_open_acquire_fileid answers EFS_ERR_BUSY on a full admission, a late unknown OPEN or a contender on a held stripe"}
+  "why": "efs_open_acquire_fileid answers EFS_ERR_BUSY on a full admission, a late unknown OPEN or a contender on a held stripe"},
+ {"question": "fsync EIO after an O_APPEND write then a pwrite past the end", "component": "client/write",
+  "why": "efs_client_append_ahead publishes the append first; the leader refuses a size claim past an open append reservation (meta_apply/publish.c watermark)"}
 ]}

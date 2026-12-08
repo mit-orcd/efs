@@ -1,5 +1,15 @@
 # Project rules
 
+## Choosing tests
+
+For a code change, start with [Choose tests for a change](docs/how-it-works/testing.md#choose-tests-for-a-change).
+Use `python3 scripts/tests_for.py SUBSYSTEM` to list the existing commands for the
+changed component and affected callers. Add the mounted POSIX case or fault scenario
+that observes the changed behavior. Choose a fixture by capability (for example,
+two independent mounts or a working RDMA path). In the handoff, name the behavior
+tested, the result and any required coverage still outstanding. Follow the merge
+or release gates for the stage being claimed.
+
 ## No backward compatibility
 
 EFS is not in production. Unless the user explicitly says otherwise, never

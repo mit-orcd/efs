@@ -255,8 +255,8 @@ def exercise(a, b, c):
 def recovery(cluster, a, b):
     """Production no-progress waits. SIGSTOP is reversible; SIGKILL plus wait proves death.
     Three holders of cache rights, each on its own file, and one bound for all three: a foreign open() of each file
-    fails with EIO after the no-progress bound while its holder is stopped, killed and not fenced, or fenced and not
-    attested. Then the stopped holder goes on, and the operator's attestation admits the open of the fenced one."""
+    fails with EIO after the no-progress bound while its holder is stopped or killed and not fenced. The open of the
+    file whose killed holder was fenced is admitted (D92: the fence alone releases its rights)."""
     stable = b'S' * PART
     constants = (k.root / 'include/efs/common.h').read_text()
     budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
@@ -298,7 +298,7 @@ def recovery(cluster, a, b):
         assert os.pwrite(a_fd, b'P' * PART, 0) == PART
         owner_fd(unfenced, 'unfenced')
         owner_fd(fenced, 'fenced')
-        uuid, epoch = session(fenced)
+        uuid = session(fenced)[0]
         for dead in (unfenced, fenced):
             dead.closing = True
             dead.p.kill()
@@ -310,20 +310,127 @@ def recovery(cluster, a, b):
             pid, status = os.waitpid(a.p.pid, os.WUNTRACED)
             assert pid == a.p.pid and os.WIFSTOPPED(status)
             waits = [pool.submit(refused, 'paused', 'paused'),
-                     pool.submit(refused, 'terminated before fence', 'unfenced'),
-                     pool.submit(refused, 'fenced without termination attestation', 'fenced')]
+                     pool.submit(refused, 'terminated before fence', 'unfenced')]
+            start = time.monotonic()
+            peer = opened(stack, b.path / 'fenced', os.O_RDWR)
+            verify(peer, stable)
+            assert os.pwrite(peer, b'B' * PART, 0) == PART
+            os.fsync(peer)
+            verify(peer, b'B' * PART)
+            assert time.monotonic() - start < 10, 'the fence alone did not release the rights'
             for wait in waits:
                 wait.result(timeout=budget * 3)
         finally:
             a.p.send_signal(signal.SIGCONT)
         verify(a_fd, b'P' * PART)
-        subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'attest-terminated', uuid, epoch],
-                       env=cluster.env, check=True, timeout=120)
-        peer = opened(stack, b.path / 'fenced', os.O_RDWR)
-        verify(peer, stable)
-        assert os.pwrite(peer, b'B' * PART, 0) == PART
-        os.fsync(peer)
+
+
+def fails_eio(call, *args):
+    try:
+        got = call(*args)
+    except OSError as exc:
+        assert exc.errno == errno.EIO, exc
+        return
+    raise AssertionError(f'{call.__name__} on a fenced mount returned {got!r:.60}')
+
+
+def stop(mounted):
+    mounted.p.send_signal(signal.SIGSTOP)
+    pid, status = os.waitpid(mounted.p.pid, os.WUNTRACED)
+    assert pid == mounted.p.pid and os.WIFSTOPPED(status)
+
+
+def fence_ready(cluster, mounted):
+    """efs-mgmt's fence of a mount, waiting in a shell started now. Forked while this process holds a descriptor on
+    a stopped mount, the child's exec would close it and wait for a FLUSH that mount never answers."""
+    uuid = re.search(r'session uuid=([0-9a-f]{32}) epoch=', mounted.text())[1]
+    shell = subprocess.Popen(['sh', '-c', 'read go && exec "$0" "$@"', str(k.MGMT), 'raft-session', cluster.ep(1),
+                              'fence', uuid], env=cluster.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+    def fence():
+        shell.communicate(b'go\n', timeout=120)
+        assert shell.returncode == 0, f'fence exited {shell.returncode}'
+    return fence
+
+
+def fenced_resume(cluster, late=False):
+    """D92: A holds a file's cache rights and is stopped; the operator fences it; B opens and writes without a second
+    command. A resumes. late=False (within the 30 s bound): A, doing nothing, learns of the fence from the recall poll;
+    from then on its read() and fstat() fail EIO. late=True: A stays stopped past the bound, and its first read() fails
+    EIO. In both, no byte A writes after the fence is stored."""
+    budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', (k.root / 'include/efs/common.h').read_text())[1]) / 1000
+    a, b = mount(cluster, 1, 'cut-off'), mount(cluster, 1, 'survivor')
+    with ExitStack() as stack:
+        fence = fence_ready(cluster, a)
+        fd = os.open(a.path / 'f', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        warm(fd)
+        assert os.write(fd, b'S' * PART) == PART
+        os.fsync(fd)
+        verify(fd, b'S' * PART)
+        # a file A reads without cache rights: only the mount's own knowledge of the fence refuses its read()
+        (b.path / 'plain').write_bytes(b'p' * PART)
+        plain = opened(stack, a.path / 'plain', os.O_RDONLY)
+        assert os.pread(plain, PART, 0) == b'p' * PART
+        stop(a)
+        try:
+            stopped = time.monotonic()
+            fence()
+            peer = opened(stack, b.path / 'f', os.O_RDWR)
+            assert os.pwrite(peer, b'B' * PART, 0) == PART
+            os.fsync(peer)
+            if late:
+                time.sleep(max(0, stopped + budget + 2 - time.monotonic()))
+        finally:
+            a.p.send_signal(signal.SIGCONT)
+        if not late:
+            a.wait_log(r'session [0-9a-f]{32} epoch \d+ fenced', timeout=10)
+        fails_eio(os.pread, fd, PART, 0)
+        fails_eio(os.fstat, fd)
+        fails_eio(os.pread, plain, PART, 0)
+        try:
+            os.pwrite(fd, b'Z' * PART, 0)
+            os.fsync(fd)
+        except OSError as exc:
+            assert exc.errno == errno.EIO, exc
+        else:
+            raise AssertionError('write() and fsync() on a fenced mount both succeeded')
+        try:
+            os.close(fd)
+        except OSError as exc:
+            assert exc.errno == errno.EIO, exc
         verify(peer, b'B' * PART)
+        verify(opened(stack, mount(cluster, 1, 'fresh').path / 'f', os.O_RDONLY), b'B' * PART)
+
+
+def fenced_barrier(cluster, work):
+    """D92: the fence also ends the fenced session's metadata barrier. A's truncate() is held with the barrier taken
+    and the change not sent; A is fenced. B opens and reads the file without a second command, A's call then fails
+    EIO, and the truncation is not visible. (unlink() takes no barrier of its own.)"""
+    body = b'k' * PART
+    control, fifo = work / 'barrier-control', work / 'barrier-fifo'
+    os.mkfifo(fifo)
+    b = mount(cluster, 1, 'other')
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        a = mount(cluster, 1, 'barrier', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    (b.path / 'cut').write_bytes(body)
+    ino = os.stat(a.path / 'cut').st_ino
+    with ExitStack() as stack, ThreadPoolExecutor(1) as pool:
+        gate = opened(stack, fifo, os.O_RDWR | os.O_NONBLOCK)
+        fence = fence_ready(cluster, a)
+        control.write_text(f'metadata-change 0 {fifo} {ino}\n')
+        pending = pool.submit(os.truncate, a.path / 'cut', 0)
+        a.wait_log(rf'u1-held phase=metadata-change ino={ino} ')
+        try:
+            fence()
+            verify(opened(stack, b.path / 'cut', os.O_RDWR), body)
+        finally:
+            os.write(gate, b'L')
+        fails_eio(pending.result, 40)
+        verify(opened(stack, b.path / 'cut', os.O_RDONLY), body)
 
 
 def contended_recall(cluster, a, b, c):
@@ -1701,8 +1808,8 @@ def independent_recall(cluster, work):
         assert wait.result(timeout=30).st_size == CHUNK + PART
 
 
-def attestation(cluster, mount, other, restart=False):
-    path = mount.path / 'attest'
+def fence_receipt(cluster, mount, other, restart=False):
+    path = mount.path / 'receipt'
     with path.open('wb') as handle:
         handle.write(b'durable')
         handle.flush()
@@ -1734,26 +1841,22 @@ def attestation(cluster, mount, other, restart=False):
     mount.closing = True
     mount.p.kill()
     assert mount.p.wait() == -signal.SIGKILL
-    check(1, 'attest-terminated', old, -3)
     check(1, 'fence', None, 0)
     if restart:
         replace_leader(2, 3)
-    check(other, 'termination-status', old, -13)
-    check(other, 'attest-terminated', str(int(old) + 1), -3)
-    check(1, 'attest-terminated', old, 0)
+    check(other, 'termination-status', old, 0)
+    check(1, 'termination-status', str(int(old) + 1), -3)   # epoch N's receipt does not answer for N+1
     if restart:
         replace_leader(3, 2)
-    # First the stored answer, read on a member that was killed and restarted after the attestation; then that a
-    # second attestation changes nothing.
-    check(other, 'termination-status', old, 0)
-    check(other, 'attest-terminated', old, 0)
-    check(other, 'termination-status', old, 0)
-    check(1, 'termination-status', str(int(old) + 1), -3)
+        # the stored answer, read on a member that was killed and restarted after it was written
+        check(other, 'termination-status', old, 0)
 
 
 # Modes that make test-long does not run, each with its reason (tests/test_make_test_recipe.py checks that every mode
 # is either in the Makefile or here).
 NOT_WIRED_MODES = {
+    '--fenced-resume-late': 'waits out the 30 s bound; the gate has no room (1750 of 1750 s). Run with the k05-partition '
+                            'qualification',
     '--cancel-regrant': 'passes with the cancel removed (three mutants, Dec 5, amd): the offer then ends at the '
                         'acknowledgement or by the recall, with the same bytes; the lead unwired it until a mutant '
                         'turns it red',
@@ -1797,7 +1900,7 @@ def mount(cluster, node, name, *rest, **kw):
 CREATED = ('created_lost_reply', 'created_first_flush', 'created_commits', 'created_window_peer')   # D83, one after the other on one cluster
 IN_SERIES = ('cancel_stat', 'worker_pressure', 'open_pressure', 'independent_recall', 'lost_access_reply',
              'metadata_revision')
-SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests')
+SIDE_BY_SIDE = ('recovery', 'unknown_outcome', 'idle_requests', 'fenced_resume', 'fenced_barrier')
 
 
 def main():
@@ -1807,8 +1910,11 @@ def main():
                         help='place the inode and foreign lane leaders on distinct members')
     mode = parser.add_argument_group('modes', 'one mode; or several of IN_SERIES (one after the other on one cluster) '
                                      'or of SIDE_BY_SIDE (at once, so their no-progress bounds overlap)')
-    mode.add_argument('--attestation-restart', action='store_true', help='kill and restart the receipt leader at FINISH and attestation')
-    mode.add_argument('--attestation', action='store_true', help='check the operator recovery receipt on a killed mount')
+    mode.add_argument('--fence-receipt-restart', action='store_true', help='kill and restart the receipt leader at FINISH')
+    mode.add_argument('--fence-receipt', action='store_true', help='check the completed fence\'s receipt of a killed mount')
+    mode.add_argument('--fenced-resume', action='store_true', help='D92: a stopped holder is fenced, another mount writes, the holder resumes')
+    mode.add_argument('--fenced-resume-late', action='store_true', help='D92: the same, resumed after the 30 s bound')
+    mode.add_argument('--fenced-barrier', action='store_true', help='D92: truncate() holding its barrier when its mount is fenced')
     mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
     mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
@@ -1913,8 +2019,12 @@ def main():
                 parked_open(cluster, work)
             elif name == 'idle_requests':
                 idle_requests(cluster)
-            elif name in ('attestation', 'attestation_restart'):
-                attestation(cluster, mount(cluster, 1, 'owner'), count, name == 'attestation_restart')
+            elif name in ('fence_receipt', 'fence_receipt_restart'):
+                fence_receipt(cluster, mount(cluster, 1, 'owner'), count, name == 'fence_receipt_restart')
+            elif name in ('fenced_resume', 'fenced_resume_late'):
+                fenced_resume(cluster, name == 'fenced_resume_late')
+            elif name == 'fenced_barrier':
+                fenced_barrier(cluster, work)
             else:
                 mounts = [mount(cluster, node, f'mount{node}') for node in (1, 2, count)]
                 if name == 'contended_recall':

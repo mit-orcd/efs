@@ -3431,10 +3431,6 @@ static int apply_session_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return efs_delegation_apply_attrs(h->kv, rd64be(cmd + 30), rd64be(cmd + 38), &id,
                                     cmd[46], rd64be(cmd + 47), rd64be(cmd + 55), rd64be(cmd + 63), rd32be(cmd + 71));
     }
-    case EFS_MD_SESS_ATTEST_TERMINATED:
-        if (clen != EFS_MD_SESS_ATTEST_LEN)
-            return EFS_ERR_UNSUPPORTED;
-        return efs_session_attest_terminated(h->kv, uuid, rd32be(cmd + 18));
     case EFS_MD_SESS_BEGIN:
         rc = efs_session_begin_fence(h->kv, uuid);
         if (rc == EFS_ERR_OVERFLOW)
@@ -4314,15 +4310,12 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         ret = EFS_OK;
     if (clen >= EFS_MD_SESS_HEADER_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_BEGIN && rc == EFS_ERR_OVERFLOW)
-        ret = EFS_OK; /* exhausted UUID cannot wrap to a previously attested epoch */
+        ret = EFS_OK; /* exhausted UUID cannot wrap to a previously fenced epoch */
     if (clen == EFS_MD_DELEGATE_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
         cmd[1] == EFS_MD_SESS_DELEGATE && (rc == EFS_ERR_BUSY || rc == EFS_ERR_STALE ||
         rc == EFS_ERR_FENCED || rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_NOT_FOUND ||
         rc == EFS_ERR_INVAL || rc == EFS_ERR_OVERFLOW))
         ret = EFS_OK; /* record the refusal and allow the next transition to apply */
-    if (clen == EFS_MD_SESS_ATTEST_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
-        cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED && rc == EFS_ERR_NOT_FOUND)
-        ret = EFS_OK; /* absent FINISH receipt rejects the attestation; advance Raft */
     /* Infrastructure failures are never replicated business verdicts. This
      * applies to every command, including failures of reads before any KV
      * write can poison the apply scope. One rule avoids a second command
@@ -5120,10 +5113,6 @@ static int host_apply_dispatch(struct efs_raft_host *h, uint64_t index, uint64_t
         return EFS_ERR_UNSUPPORTED;
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_DELEGATE &&
         !efs_delegation_command_valid(group, cmd, clen))
-        return EFS_ERR_UNSUPPORTED;
-    if (cmd[0] == EFS_MD_CMD_SESSION && clen >= 2 && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED &&
-        (clen != EFS_MD_SESS_ATTEST_LEN || !rd32be(cmd + 18) ||
-         group != efs_raft_shard_group(efs_kv_session_shard(cmd + 2))))
         return EFS_ERR_UNSUPPORTED;
     if(cmd[0]==EFS_MD_CMD_CREATE_REFUSAL) {
         /* UNSUPPORTED, not PROTO: host_apply records PROTO as applied, without a receipt. */
@@ -6567,9 +6556,6 @@ static int host_tag_bad(uint8_t group, const uint8_t *cmd, uint32_t clen)
         return !efs_delegation_mirror_valid(group, cmd, clen);
     if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_DELEGATE)
         return !efs_delegation_command_valid(group, cmd, clen);
-    if (clen >= 2 && cmd[0] == EFS_MD_CMD_SESSION && cmd[1] == EFS_MD_SESS_ATTEST_TERMINATED)
-        return clen != EFS_MD_SESS_ATTEST_LEN || !rd32be(cmd + 18) ||
-               group != efs_raft_shard_group(efs_kv_session_shard(cmd + 2));
     return clen && (!efs_md_cmd_applicable(cmd[0]) || efs_md_cmd_retired(cmd,clen) ||
                     (cmd[0] == EFS_MD_CMD_PREPARE && efs_txn_prepare_decode(cmd, clen, &prep) != EFS_OK) ||
                     (cmd[0] == EFS_MD_CMD_TXN_BATCH &&
@@ -17908,6 +17894,12 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         int park = cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && !file && !gen; /* asked from the start: nothing known */
         uint64_t seen = park ? host_delegation_published() : 0; /* before the ReadIndex: see above */
         rc = host_read_index(h, group, &hint);
+        /* D92: the poll is the contact an idle holder keeps. Its seq names (+1) a shard it holds rights on;
+         * a fence has left its rejection floor there, in this group. */
+        if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && id.seq && id.seq <= EFS_SESSION_BITS &&
+            efs_raft_shard_group((uint32_t)id.seq - 1) == group &&
+            efs_session_cleanup_floor(h->kv, (uint32_t)id.seq - 1, id.client_uuid, id.session_epoch) == EFS_OK)
+            rc = EFS_ERR_FENCED;
         if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT) {
             struct timespec end;
             clock_gettime(CLOCK_REALTIME, &end);
@@ -17975,7 +17967,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         rc = host_read_index(h, group, &hint);
         if (rc == EFS_OK)
-            rc = efs_session_terminated(h->kv, cmd + 1, rd32be(cmd + 1 + EFS_OPID_UUID_LEN));
+            rc = efs_session_fence_finished(h->kv, cmd + 1, rd32be(cmd + 1 + EFS_OPID_UUID_LEN));
         out->rc = rc;
         out->leader_hint = hint;
         return;

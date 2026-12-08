@@ -10,7 +10,7 @@ exited 0 before the fix. Runs the extracted Python block in a temporary
 directory: no build, no make, no cluster.
 """
 from pathlib import Path
-import json, ast, contextlib, io, os, shlex, shutil, subprocess, sys, tempfile, time, types
+import errno, json, ast, contextlib, io, os, shlex, shutil, subprocess, sys, tempfile, time, types
 
 root = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get('EFS_SUMMARY_RUNNER_SOURCE', root / 'scripts/make_test_summary.sh')).read_text()
@@ -64,6 +64,57 @@ def check_private_fuse_layout(layout):
             assert '-L'+str(lib) in flags and '-Wl,-rpath,'+str(lib) in flags,(layout,flags)
         head((d/'summary.txt').read_text().splitlines()[0],1,0,0,'PASS')
 
+
+def check_store_scratch():
+    # Run the real scheduler and probe with an external, symlinked TMPDIR.
+    # Fail only the physical ancestor's directory fsync, as on ORCD.
+    with tempfile.TemporaryDirectory(prefix='efs-probe-runner-') as name:
+        d = Path(name)
+        (d/'scripts').mkdir()
+        shutil.copy(root/'scripts/probe_store_scratch.py', d/'scripts')
+        (d/'tests').mkdir()
+        scratch = d/'physical'/'scratch'
+        scratch.mkdir(parents=True)
+        alias = d/'scratch-link'
+        alias.symlink_to(scratch, target_is_directory=True)
+        (d/'cmds.txt').write_text('echo ran >> independent\necho ran >> dependent\nfalse\n')
+        (d/'tests/budgets.tsv').write_text(
+            'echo ran >> dependent\t5\t1\tfixture\ttest\tharness\tuses store\tstore-scratch\n'
+            'false\t5\t1\tfixture\ttest\tharness\tproducer failure\tstore-scratch\n')
+        inject = d/'inject'
+        inject.mkdir()
+        (inject/'sitecustomize.py').write_text(
+            'import errno, os\n'
+            'import stat\n'
+            'original = os.fsync\n'
+            'def fsync(fd):\n'
+            '    if os.environ.get("REFUSE_ANCESTOR") and os.path.samestat(os.stat(os.environ["REFUSE_ANCESTOR"]), os.fstat(fd)):\n'
+            '        raise OSError(errno.EINVAL, "injected ancestor refusal")\n'
+            '    if not stat.S_ISDIR(os.fstat(fd).st_mode): original(fd)\n'
+            'os.fsync = fsync\n')
+        for jobs, refuse in ((1, True), (3, True), (1, False)):
+            env = dict(os.environ, TMPDIR=str(alias), PYTHONPATH=str(inject), EFS_TEST_JOBS=str(jobs))
+            if refuse:
+                env['REFUSE_ANCESTOR'] = str(scratch.parent)
+            rc = subprocess.run([sys.executable, '-c', runner], cwd=d, env=env, timeout=10).returncode
+            summary = (d/'summary.txt').read_text().splitlines()
+            assert (d/'independent').read_text() == 'ran\n'
+            (d/'independent').unlink()
+            receipt = json.loads((d/'store-scratch.log').read_text())
+            assert receipt['scratch'] == str(scratch.resolve()) and not list(scratch.glob('efs-store-probe-*'))
+            if refuse:
+                assert rc == 3 and not (d/'dependent').exists(), summary
+                head(summary[0], 3, 0, 2, 'INCOMPLETE')
+                assert receipt['operation'] == 'fsync directory' and receipt['errno'] == errno.EINVAL
+                assert receipt['path'] == str(scratch.parent.resolve())
+                assert all('store-scratch.log' in line for line in summary[1:])
+            else:
+                assert rc == 1 and (d/'dependent').read_text() == 'ran\n', summary
+                head(summary[0], 3, 1, 0, 'FAIL')
+                assert receipt['operation'] == 'complete' and (d/'tmp/fail-2.log').is_file()
+
+
+check_store_scratch()
 
 check_private_fuse_layout('lib64')
 check_private_fuse_layout('lib')

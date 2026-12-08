@@ -300,6 +300,9 @@ void efs_client_stage_unpin(efs_ino_t ino);
 void efs_client_append_reserved(efs_ino_t ino, uint64_t content_epoch);
 /* K188 (write.c): this client's last release of ino; the caller holds the inode's open stripe. */
 void efs_client_append_closed(efs_ino_t ino);
+/* K273: note a staged append's end; whether a write ending at `end` must publish the file first. */
+void efs_client_append_staged(efs_ino_t ino, uint64_t end);
+int efs_client_append_ahead(efs_ino_t ino, uint64_t end);
 /* Targeted drop of one ino (ghost reclaim at last close). Takes the table
  * locks itself; safe to call from any FUSE handler. */
 void efs_client_stage_evict_ino(efs_ino_t ino);
@@ -409,6 +412,8 @@ int efs_client_session_check(void);
 void efs_client_session_forget(uint32_t shard);
 void efs_client_session_fence(int rc);
 int efs_client_session_fenced(void);
+/* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
+int efs_client_session_usable(void);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */
 int efs_client_session_end(void);
 /* K150: collect the receipt windows of every touched shard once idle; one thread, every pass. */

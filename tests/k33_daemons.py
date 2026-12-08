@@ -103,6 +103,9 @@ class Cluster:
     def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
         self.dir = work / name
         self.dir.mkdir()
+        # A desktop host's file indexer opens files in a mount under $HOME; the open and close() change what a
+        # test sees. It skips a directory holding this marker. (Mount's fsname=none is for gvfsd-trash.)
+        (self.dir / '.trackerignore').touch()
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}
@@ -423,8 +426,8 @@ class Cluster:
         raise AssertionError(f'members never settled at {count}: {last}')
 
 
-def attest_exited_mount(c, mount, member=1, deadline=None):
-    """Model the operator after an unmount that discarded acknowledged data."""
+def fence_exited_mount(c, mount, member=1, deadline=None):
+    """Model the operator after an unmount that discarded acknowledged data (D92: the fence is all it takes)."""
     assert mount.p.poll() is not None and not os.path.ismount(mount.path)
     incarnation = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', mount.text())
     assert incarnation, mount.text()[-1500:]
@@ -445,10 +448,8 @@ def attest_exited_mount(c, mount, member=1, deadline=None):
     if status == 1 and 'rc=-3 ' in out:
         rc, out = command('fence')
         assert rc == 0, out
-    else:
-        assert status == 1 and 'rc=-13 ' in out, out
-    rc, out = command('attest-terminated', epoch)
-    assert rc == 0 and f'uuid={uuid} old_epoch={epoch} rc=0' in out, out
+        status, out = command('termination-status', epoch)
+    assert status == 0 and f'uuid={uuid} old_epoch={epoch} rc=0' in out, out
 
 
 def place_leaders(c, target, groups=(0, 2), timeout=30):
@@ -534,7 +535,7 @@ class Mount:
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
-        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', *extra_args, *options],
+        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', '-ofsname=none,subtype=efs-fuse', *extra_args, *options],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
         c.mounts.append(self)

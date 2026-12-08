@@ -16,14 +16,12 @@ BUILD = ['make', '-j16', 'efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 't
          'tests/faults/symlink-replay-client']
 # (mode, what the mutant takes away, [(file, old, new, occurrences), ...], what the mode must then be)
 # The gate's two shared runs (Makefile): a mutant is run through the command line the gate uses.
-SHARED = '--recovery --unknown-outcome --idle-requests'
+SHARED = '--recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier'
 CREATED = '--created-lost-reply --created-first-flush --created-commits'
 SERIES = '--cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision'
 MUTANTS = [
     ('', 'a write without cache rights is not committed inside the call',
      [(D, '        use->shared = !f->exclusive;', '        use->shared = 0;', 1)], 'red'),
-    (SHARED, 'a fenced session counts as terminated without the attestation',
-     [('src/meta/session.c', '    if (!attest)\n        return EFS_ERR_BUSY;', '    if (!attest)\n        return EFS_OK;', 1)], 'red'),
     (SERIES, 'a killed stat() is not noticed while parked',
      [(D, 'int interrupted = !stop && fuse_req_interrupted(p->req);', 'int interrupted = 0;', 2)], 'red'),
     (SERIES, 'a waiting stat() keeps its FUSE worker',
@@ -95,27 +93,25 @@ MUTANTS += [
      [('src/client/write.c', '        if (r && (t_shared_call == only_ino || !shared_call_locked(only_ino))) /* K236: as below */\n',
        '        if (r)\n', 1)], 'red'),
 ]
-# The operator's attestation, and an offer of cache rights that another mount's access cancels. No mutant tried turns
+# An offer of cache rights that another mount's access cancels. No mutant tried turns
 # --cancel-regrant red (the three below stay green: the recall path gives the same bytes): it has no red-once.
-ATTEST = [('src/meta/session.c', '    if (!attest)\n        return EFS_ERR_BUSY;', '    if (!attest)\n        return EFS_OK;', 1)]
 KEPT = [('src/meta/delegation.c', '        } else if (s.phase == EFS_DELEG_OFFER && (!self || foreign))\n            shared(&s);\n',
          '        } else if (0)\n            shared(&s);\n', 1)]
 ACKED = [('src/meta/delegation.c', '            if (foreign)\n                shared(&s);\n            else {',
           '            if (0)\n                shared(&s);\n            else {', 1)]
-# What only the restart shows: the attestation is read back from the store by a member that was killed and restarted
-# after it. Kept in memory instead, every member that applied it still answers, so the run without a restart passes.
-MEMORY = [('src/meta/session.c',
-           '    if (value[0] == SESSION_TERMINATED)\n        return EFS_OK;\n    if (!attest)\n        return EFS_ERR_BUSY;\n'
-           '    value[0] = SESSION_TERMINATED;\n    return efs_kv_put(kv, key, len, value, 1);\n',
-           '    static uint8_t kept[EFS_OPID_UUID_LEN];\n    static uint32_t kept_epoch;\n'
-           '    if (kept_epoch == epoch && !memcmp(kept, uuid, sizeof(kept)))\n        return EFS_OK;\n'
-           '    if (!attest)\n        return EFS_ERR_BUSY;\n'
-           '    memcpy(kept, uuid, sizeof(kept));\n    kept_epoch = epoch;\n    return EFS_OK;\n', 1)]
+# D92. The receipt: no FINISH, nothing released; epoch N's receipt does not answer for N+1. The mount: the recall
+# poll and the check at use.
+NOFINISH = [('src/meta/session.c', '    int rc = session_end_key(uuid, old_epoch, key, &len);\n    if (rc == EFS_OK)\n        rc = efs_kv_get(',
+             '    return EFS_OK;\n    int rc = session_end_key(uuid, old_epoch, key, &len);\n    if (rc == EFS_OK)\n        rc = efs_kv_get(', 1)]
+NOPOLL = [('src/client/efs_fuse/delegation.c', '        id.seq = held_shard(efs_raft_shard_group(g + 1));\n', '        id.seq = 0;\n', 1)]
+NOLATCH = [('src/client/efs_fuse/ll_run.c', '!virt_kind(ino) && efs_client_session_fenced() ? EFS_ERR_FENCED : ', '', 1)]
 MUTANTS += [
-    ('--attestation-restart', 'the attestation is kept in memory, not in the store', MEMORY, 'red'),
-    ('--members 6 --attestation', 'the attestation is kept in memory, not in the store', MEMORY, 'green'),
-    ('--attestation-restart', 'a fenced session counts as terminated without the attestation', ATTEST, 'red'),
-    ('--members 6 --attestation', 'a fenced session counts as terminated without the attestation', ATTEST, 'red'),
+    ('--fence-receipt-restart', 'a session counts as fenced without a completed fence', NOFINISH, 'red'),
+    ('--members 6 --fence-receipt', 'a session counts as fenced without a completed fence', NOFINISH, 'red'),
+    (SHARED,
+     'the recall poll does not name a held shard', NOPOLL, 'red'),
+    (SHARED,
+     'a fenced mount still serves read()', NOLATCH, 'red'),
     ('--cancel-regrant', 'an unacknowledged offer of cache rights survives another mount\'s access', KEPT, 'green'),
     ('--cancel-regrant', 'and its late acknowledgement grants the rights beside the other mount\'s open file', KEPT + ACKED, 'green'),
     ('--cancel-regrant', 'a mount that opens does not ask for another mount\'s unacknowledged offer to end',

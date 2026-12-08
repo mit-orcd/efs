@@ -38,7 +38,7 @@ in the item records and the [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-
 Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](k/K263.md), [K264 decoded-cache collisions](k/K264.md),
 [K265 demand-fetch latency](k/K265.md), [K266 FUSE copy and page acquisition](k/K266.md),
-and [K267 fragment verification](k/K267.md).
+and [K267 fragment verification](k/K267.md). K263 step 1 [merge gate](k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s).
 [K260](k/K260.md) and [K261](k/K261.md) remain parked as write blockers for Stage 3.
 
 ## Alpha 1.1 planning
@@ -61,7 +61,17 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K171 rule B fix evidence](2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
 
+[K261 one session proof per ticket batch](2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
+
+[K260 buffer stages](2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest.
+
 [K111 test driver deadlock fix](2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
+
+[K272 O_APPEND beside unpublished pwrite()s](2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
+
+[K273 write() past an unpublished O_APPEND write()](2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
+
+[Four tests red on devel](2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; fixes on `claude/devel-red-tests`; VERIFY and landing owed to the coordinator.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |

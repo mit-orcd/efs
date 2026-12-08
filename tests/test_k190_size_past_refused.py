@@ -19,11 +19,11 @@ before anything is proposed for it. Cases (arguments; default all):
                    A close()d and unmounted.
   dead-single      as inside-single, but A is killed while it holds the file's cache rights (it took them back after the
                    refusal). D78: B's stat() returns -1 EIO after 30 s without progress, until the operator fences A's
-                   session and attests that it ended; then B reads what inside-single reads.
+                   session; then B reads what inside-single reads.
   extend-units     as inside, but the old file is 4 chunks: the refused unit reaches past the size although its first
                    chunk does not, so B keeps the old file.
   shrunk-single    as inside, and the REPORT that lost chunk 7 is held after the pack and before it proposes
-                   (EFS_FAULT_REPORT_PAUSE_FILE): A's mount is killed, fenced and attested (D78: B cannot truncate before
+                   (EFS_FAULT_REPORT_PAUSE_FILE): A's mount is killed and fenced (D78: B cannot truncate before
                    that) and B truncates to 2 chunks, then the REPORT goes on and meets the truncate at apply. B sees 2 chunks, and after an extend zeros from there on.
   resend-units     refused once: fsync() and close() return 0, a third mount's first stat() and read() after that give all
   resend-single    3 MiB, and the second mount sees them too.
@@ -155,12 +155,11 @@ def covered(c, case, A, B, ino, how, want, old, thread, answer, pause, leave):
         A.p.wait()
 
     def fence():
-        """The operator's recovery of a dead mount (D78): fence its session, then attest that it ended."""
-        uuid, epoch = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', A.text()).groups()
-        for cmd in (['fence', uuid], ['attest-terminated', uuid, epoch]):
-            q = subprocess.run([str(MGMT), 'raft-session', c.ep(1), *cmd], env=c.env, capture_output=True, text=True,
-                               timeout=120)
-            assert q.returncode == 0, f'SETUP: {case}: {cmd[0]}: {q.stdout}{q.stderr}'
+        """The operator's recovery of a dead mount (D78, D92): fence its session."""
+        uuid = re.search(r'session uuid=([0-9a-f]{32}) epoch=', A.text())[1]
+        q = subprocess.run([str(MGMT), 'raft-session', c.ep(1), 'fence', uuid], env=c.env, capture_output=True,
+                           text=True, timeout=120)
+        assert q.returncode == 0, f'SETUP: {case}: fence: {q.stdout}{q.stderr}'
 
     def logged(line):
         return any(re.search(rf'{line} ino={ino}\b', c.log(i)) for i in (1, 2, 3))

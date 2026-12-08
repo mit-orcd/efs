@@ -3,11 +3,97 @@
 [Quick start](../using/quickstart.md) · [Operations](../operations/operations.md) ·
 [What to work on](../status/README.md) · [Verification plan](verification.md)
 
-The local truncate diagnostic [capture contract](../../scripts/evidence/truncate-ebusy/README.md)
-and [schema validator](../../scripts/evidence/truncate-ebusy/capture.py) are tested
-by `python3 tests/test_truncate_capture.py` (also run with `python3 -O`). They
-validate synthetic frozen exports only; producer hookup, live capture and
-natural EBUSY attribution remain separate unqualified gates.
+## Choose tests for a change
+
+Start with the behavior a caller can observe: which syscall or operation, under
+what conditions, and what bytes, return value or time bound would show a regression?
+For a documentation-only change, use `make docs-check` in a Git checkout and
+verify any command or selector whose instructions changed.
+
+| Question | Existing entry point |
+| --- | --- |
+| Which commands exercise this component? | From the repository root, run `python3 scripts/tests_for.py client/read`, substituting the subsystem you changed. This lists commands without starting them. Look up affected callers too. The [catalog](../../tests/budgets.tsv) gives each command's purpose and tags. |
+| Which POSIX behavior changed? | For example, on a disposable mounted fixture, `python3 tests/posix/posix_suite.py "$MOUNT" --suite core --filter basic_ftruncate_vs_truncate` checks path and descriptor truncation. The filter matches case names. A change to truncation may also need a peer reading through an open descriptor; choose the [two-client suite](../../tests/posix/posix_2client.py) for that contract. |
+| Where can the test run? | Choose by the actual requirement: a Linux build, a FUSE mount, two independent clients, a store supporting the required syncs, distinct credentials, or a working RDMA path. The [qualification matrix](../../scripts/qualify_matrix.json) specifies transport and topology. Record the host used with the result. |
+
+During development, build the required binaries (`make test-bins` builds the
+code-test binaries) and run the selected commands.
+`scripts/tests_for.py SUBSYSTEM --run` executes a subsystem selection. If it
+reports a parent fallback, an empty selection or an unknown tag, inspect the
+component guide and callers before deciding coverage. For a shared path, include
+each affected behavior: for example, a change to common reply handling can affect
+both TCP and RDMA. A passing single-mount test establishes only the behavior it
+exercised.
+
+Use the [test targets below](#make-test-make-test-long-and-make-test-all) for
+their existing development and merge stages. After a post-freeze fix, D60 calls
+for the failed gate, gates linked to changed files, and `loopback-3`, followed
+by a full run on the final candidate. See the [decision](../status/decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24)
+and the [release exit checklist](../status/alpha-1.1-consolidation.md#alpha-11-exit-checklist).
+In the result, distinguish a required case blocked by a missing capability
+(NOTRUN, with the reason) from a case outside the scope of this change.
+
+## Testing across hosts
+
+Choose the host layout by what the test must demonstrate.
+
+| What you need to demonstrate | How to run it |
+| --- | --- |
+| One EFS cluster serves clients across a network | Run the [qualification driver](../../scripts/qualify.py) from a controller that can reach each participating host. Select the gates for the behavior under test. Describe the real server endpoints, client mounts, pinned build, TCP or RDMA transport and private fixture in the cluster JSON. See the [driver interface](../status/2026-10/stage2-qualify-driver-20261024.md#interface). |
+| A second client sees an operation performed by the first | Select `posix-2client` on two independent mounts of the same export. On separate hosts both mounts need the **same pathname**. Select `--allow remount` to cleanly remount client B before the peer suite. See the existing-cluster example below. |
+| Independent builds or test jobs pass on their assigned hosts | Ship the same pinned tree to each host and keep each job’s results separately. The [wave gate runbook](test-hosts.md#the-wave-gate) documents the supported host assignments, launch command and result files. These jobs exercise each host independently. |
+
+**Plan a shared-cluster run.** From the repository root, set `CLUSTER` to a
+description of the actual deployment and `OUT` to a fresh directory outside Git.
+For example, to inspect the build-identity and single-mount core POSIX gates:
+
+```sh
+python3 scripts/qualify.py list
+python3 scripts/qualify.py run --cluster "$CLUSTER" --gates identity,posix-core --out "$OUT" --plan
+```
+
+Inspect the recorded commands and target hosts before execution. For the live
+run, use a new output directory and omit `--plan`. A valid preview records NOTRUN and exits 3. A missing prerequisite stays NOTRUN with
+its reason. A gate that cannot construct its commands records FAIL with the error and
+the driver exits 1; inspect its partial command list in `gates/<gate>/result.json`. Add only the permissions the selected steps require, such as
+`--allow remount` for a client remount or `--allow turnover` for a leader change.
+
+The [default matrix](../../scripts/qualify_matrix.json) contains loopback
+topologies. For a distinct-host example, see the [ORCD TCP/RDMA runbook](../status/2026-11/batch-d-distinct-host-20261109.md#reproduction)
+and its [four-member RDMA description](../../scripts/evidence/task-ey/fcstor-4x1-rdma.json).
+That example uses `private_cluster`, which gives the driver ownership of
+startup and teardown, including removal of its private roots. Omit that block
+when describing an existing cluster that must stay running. Use the actual
+deployment’s endpoints, paths and build identity.
+
+**Two client hosts on an existing cluster.** With two test mounts listed in the
+cluster description, preview this gate alone:
+
+```sh
+python3 scripts/qualify.py run --cluster "$CLUSTER" --gates posix-2client \
+    --allow remount --out "$OUT" --plan
+```
+
+Inspect `$OUT/gates/posix-2client/result.json`. The command list should show
+`prepare` on A, `client-stop` and `client-start` on B, then `suite` on the
+controller with `--remote` naming both clients. Preparation and the suite use
+the same run-specific directory. On execution only B’s test mount is remounted;
+the servers and A’s mount keep running.
+
+To run the [suite directly](../../tests/posix/posix_2client.py), set `MOUNT`
+to the common mount pathname and use the same fresh `PARENT` for both commands.
+
+1. On client A, run `python3 tests/posix/posix_2client.py --prepare "$MOUNT" --parent "$PARENT"`.
+2. Cleanly remount client B’s test mount and verify that `$MOUNT/$PARENT` is visible there.
+3. On the controller, use SSH host aliases that reach both clients, or replace
+   `--ssh ssh` with the deployment’s SSH wrapper. Choose a fresh results file.
+   Supply `--remote-script-a` and `--remote-script-b` if their absolute suite paths
+   differ from the controller’s. Both mounts remain up while the cases run.
+
+   ```sh
+   python3 tests/posix/posix_2client.py --remote "$CLIENT_A" "$CLIENT_B" \
+       --ssh ssh --mnt "$MOUNT" --parent "$PARENT" --results "$RESULTS"
+   ```
 
 ## Linux build prerequisites
 
@@ -146,6 +232,17 @@ seconds, run after the pool, one at a time with one exception: the runner's
 series beside the series of its `BESIDE` allow list, after every other such
 command has finished. A command joins either list only with measured evidence
 ([gate budget and load](../status/2026-11/gate-budget-20261129.md)).
+
+Before the full code runner schedules a command marked `store-scratch` in the
+catalog, it runs the [store scratch probe](../../scripts/probe_store_scratch.py)
+once as the test user under the effective `TMPDIR`. It creates a private marker,
+fsyncs it, renames it, and fsyncs the physical parent directories through
+`/`, as a fresh store requires. `store-scratch.log` records the scratch path
+and any rejected operation, path and errno. A refusal leaves each dependent
+command NOTRUN and the run INCOMPLETE unless another failure takes precedence.
+Unmarked commands still run. A successful probe leaves all test verdicts and
+deadlines in effect. The probe covers this scratch-backed store prerequisite;
+other storage paths and mounted suites need checks on their own fixtures.
 
 Scratch goes through one helper (Task DI). C code in `src/` builds every
 scratch path with `efs_tmp_path()` from `include/efs/tmpdir.h` (`$TMPDIR`
@@ -699,6 +796,14 @@ This nonzero workload does not cover zero-data elision, storage restart or
 power-loss durability. The [recorded run](../../results/measure/20261009-xorinox-w55-stress/README.md)
 contains concrete commands and scope. Coordinate exclusive cluster access
 before running alongside other tests.
+
+## Truncate diagnostic capture
+
+The local truncate diagnostic [capture contract](../../scripts/evidence/truncate-ebusy/README.md)
+and [schema validator](../../scripts/evidence/truncate-ebusy/capture.py) are tested
+by `python3 tests/test_truncate_capture.py` (also run with `python3 -O`). They
+validate synthetic frozen exports only; producer hookup, live capture and
+natural EBUSY attribution remain separate unqualified gates.
 
 ## Coverage timeout phase preparation
 

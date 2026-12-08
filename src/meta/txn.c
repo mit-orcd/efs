@@ -2209,6 +2209,7 @@ struct res_acc {
     uint32_t n;
     int rc; /* sticky: NOMEM is retried; TXN_FULL and TXN_VALUE never apply */
     struct res_slot *more[RES_BLOCKS - 1u]; /* filled in order */
+    struct opid_pend pend; /* res_cb's scratch, off its stack; res_add_* copies out of it */
     struct efs_kv_item first_it[EFS_TXN_RESOLVE_BLOCK];
     struct res_slot first[EFS_TXN_RESOLVE_BLOCK]; /* last: an ordinary RESOLVE touches the head of it only */
 };
@@ -2483,16 +2484,16 @@ static int res_cb(void *user, const uint8_t *key, uint32_t klen,
         if (klen < 16 || memcmp(key + klen - 16, a->t.bytes, 16) != 0)
             return 0;
         if (key[2] == EFS_KV_KIND_REDUCE) {
-            struct opid_pend l;
-            int pending = opid_pend_without(a->kv, key, klen, &l);
+            struct opid_pend *l = &a->pend;
+            int pending = opid_pend_without(a->kv, key, klen, l);
 
             if (pending < 0) {
                 a->rc = efs_kv_decode_result(a->kv, key, klen, pending);
                 return 1;
             }
             /* COMMIT and ABORT alike, in the record's batch. */
-            if (pending && (l.n ? res_add_put(a, l.key, l.klen, l.val, l.n * OPID_PEND_ENTRY)
-                                : res_add_del(a, l.key, l.klen)))
+            if (pending && (l->n ? res_add_put(a, l->key, l->klen, l->val, l->n * OPID_PEND_ENTRY)
+                                 : res_add_del(a, l->key, l->klen)))
                 return 1;
         }
         if (key[2] == EFS_KV_KIND_REDUCE && a->decision == EFS_TXN_COMMIT) {

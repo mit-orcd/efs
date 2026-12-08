@@ -113,7 +113,7 @@ static void test_register_and_fence(void)
     CHECK(efs_session_establish(kv, 1, u, 1) == EFS_OK, "est");
     CHECK(efs_session_accept(kv, 1, u, 1) == EFS_OK, "accept");
     CHECK(efs_session_accept(kv, 2, u, 1) == EFS_ERR_UNREGISTERED, "need register");
-    CHECK(efs_session_attest_terminated(kv, u, 1) == EFS_ERR_NOT_FOUND, "live owner");
+    CHECK(efs_session_fence_finished(kv, u, 1) == EFS_ERR_NOT_FOUND, "live owner releases nothing");
     CHECK(efs_session_begin_fence(kv, u) == EFS_OK, "begin");
     CHECK(efs_session_begin_fence(kv, u) == EFS_OK, "begin idemp");
     CHECK(efs_session_register(kv, u, 1, 2) == EFS_ERR_STALE, "no new shard");
@@ -123,21 +123,18 @@ static void test_register_and_fence(void)
     CHECK(efs_session_accept(kv, 1, u, 1) == EFS_ERR_FENCED, "old epoch");
     CHECK(efs_session_accept(kv, 1, u, 2) == EFS_ERR_UNREGISTERED, "new not established");
     CHECK(efs_session_finish_fence(kv, u) == EFS_ERR_BUSY, "no ack");
-    CHECK(efs_session_attest_terminated(kv, u, 1) == EFS_ERR_NOT_FOUND,
-          "partial fence cannot attest termination");
+    CHECK(efs_session_fence_finished(kv, u, 1) == EFS_ERR_NOT_FOUND,
+          "no FINISH receipt, nothing released");
     CHECK(efs_session_ack_fence(kv, u, 1) == EFS_OK, "ack");
     CHECK(efs_session_ack_fence(kv, u, 1) == EFS_OK, "ack idemp");
     CHECK(efs_session_finish_fence(kv, u) == EFS_OK, "finish");
     CHECK(efs_session_get(kv, u, &r) == EFS_OK && r.state == EFS_SESSION_ACTIVE &&
               r.epoch == 2,
           "ACTIVE(2)");
-    CHECK(efs_session_terminated(kv, u, 1) == EFS_ERR_BUSY, "plain fence lacks operator proof");
-    CHECK(efs_session_attest_terminated(kv, u, 2) == EFS_ERR_NOT_FOUND, "wrong incarnation");
-    CHECK(efs_session_attest_terminated(kv, u, 1) == EFS_OK, "operator verified epoch one");
+    CHECK(efs_session_fence_finished(kv, u, 1) == EFS_OK, "D92: the completed fence is the receipt");
+    CHECK(efs_session_fence_finished(kv, u, 2) == EFS_ERR_NOT_FOUND, "epoch 1's receipt does not release epoch 2");
     CHECK(efs_session_finish_fence_epoch(kv, u, 2) == EFS_OK, "replayed FINISH");
-    CHECK(efs_session_terminated(kv, u, 1) == EFS_OK, "FINISH replay preserved proof");
-    CHECK(efs_session_attest_terminated(kv, u, 1) == EFS_OK, "repeat attestation");
-    CHECK(efs_session_terminated(kv, u, 2) == EFS_ERR_NOT_FOUND, "no inherited proof");
+    CHECK(efs_session_fence_finished(kv, u, 1) == EFS_OK, "FINISH replay preserved the receipt");
     CHECK(efs_session_accept(kv, 1, u, 1) == EFS_ERR_FENCED, "still stale");
     CHECK(efs_session_register(kv, u, 2, 1) == EFS_OK, "reg epoch 2");
     CHECK(efs_session_establish(kv, 1, u, 2) == EFS_OK, "est 2");

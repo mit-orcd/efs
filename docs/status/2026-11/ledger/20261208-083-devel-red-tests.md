@@ -1,0 +1,3 @@
+# Wave 333: four red tests on devel fixed; three more test-long reds recorded
+
+[Register](../../alpha-1.0-2plus1-checklist.md): **Dec 8**. Merge of claude/devel-red-tests (14b9e54e5, a Sonnet session): `test_txn_stack_frames` (res_cb row off the stack), `test_readindex_pair` (aborting controls skip the host crash handler), K122 retained cases (desktop indexer kept out of test mounts), k129 (`efs-mgmt raft-append` follows the leader hint). [K152](../../k/K152.md) back to OPEN: its test fails 5 of 5 on devel. [K042](../../k/K042.md): two stop tests fail on unmount busy. Not checked by the coordinator: host runs.

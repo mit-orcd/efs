@@ -15,7 +15,10 @@ build on macOS.
 ## Register it
 
 1. `tests/budgets.tsv` row, tab separated, columns in this order: command,
-   budget_s, slots, reason, target, subsystem, purpose. Budget = 1.25 times
+   budget_s, slots, reason, target, subsystem, purpose, optional requirement.
+   Append `store-scratch` only when this command requires a store under the
+   code runner’s `TMPDIR` to initialize successfully. Source-only checks and
+   tests using an independent fixture should leave the field absent. Budget = 1.25 times
    the slowest of three solo runs, rounded up to 5 s. Slots: 1 for CPU-bound or
    mostly waiting, 2 for a daemon test that fsyncs a moderate set, 3 for one
    that fsyncs most of its run. Target `test` or `test-long`; subsystem = the
