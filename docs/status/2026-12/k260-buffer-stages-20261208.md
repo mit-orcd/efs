@@ -1,12 +1,12 @@
 # K260: where a chunk waits in the client's write buffer
 
 - **Purpose:** a measurement for [K260](../k/K260.md) (blocks alpha), asked for by the user. The row stays OPEN.
-- **Verdict:** measured; no product change and no gate (NOTRUN). In short: the write alternates. The client uploads about 32 chunks at once at 5.4 ms each, then, for about 3 s of the 17.5 s, uploads nothing while one large REPORT holds most of the buffer.
+- **Verdict:** measured; no product change and no gate (NOTRUN). In short: the write alternates. The client uploads about 32 chunks at once at 5.4 ms each, then, for about 3 s of the 17.5 s, uploads nothing while a large REPORT is out and nothing is dirty.
 - **Source:** devel `5eea08287`, unchanged. Counts come from a private client build with timing hooks (never committed); the members ran the plain build.
 
 ## Setup
 
-Client fcstor007, members fcstor008, fcstor009, fcstor012, fcstor013 (nodes 1-4), 2+1, 128 KiB chunks, `EFS_TRANSPORT=rdma`, `mlx5_2`, port 1991, `/data1/{02..08}` per member, quota 35 TB each, libfuse 3.18.3, buffered I/O, client write budget 256 MiB (2,048 chunks). Source: 10 GiB of `/dev/urandom` on the client's local disk. A fresh format before every run, leaders pinned (group 0 on node 2, group 2 on node 3), `dd bs=1M count=10240 conv=fsync,excl`. Dec 8 14:30-14:39 UTC. All runs returned 0; bytes compared after a remount for P1 and H1: identical. Other sessions were running tests on fcstor003-006; these hosts had load under 1.1 at each start.
+Client fcstor007, members fcstor008, fcstor009, fcstor012, fcstor013 (nodes 1-4), 2+1, 128 KiB chunks, `EFS_TRANSPORT=rdma`, `mlx5_2`, port 1991, `/data1/{02..08}` per member, quota 35 TB each, libfuse 3.18.3 (a copy of another session's built `deps/libfuse`), buffered I/O, client write budget 256 MiB (2,048 chunks). Source: 10 GiB of `/dev/urandom` on the client's local disk. A fresh format before every run, leaders pinned (group 0 on node 2, group 2 on node 3), `dd bs=1M count=10240 conv=fsync,excl`. Dec 8 14:30-14:39 UTC. All runs returned 0; bytes compared after a remount for P1 and H1: identical. **Shared hosts:** another agent's port-1981 cluster (`efsd-candidate`) was running on the client fcstor007 and the members fcstor008 and fcstor009. It was not noticed until after the runs, because the process check looked for the name `efsd`; it was not touched. Before the runs those hosts had load 0.00-0.02; the client's load at each start was under 1.1, and its load during the runs was not recorded.
 
 Binaries (sha256 prefixes): `efsd` `a1ec8d5feece2786`, `efs-mgmt` `b0b232d520ed4cf6`, `efs-fuse` `ab55fd53f51b41a5`; the hooked client was rebuilt once with one more timer (`432da860ac2c3404`, then `489e815c558daf29` for H4-H8).
 
@@ -48,6 +48,7 @@ A chunk's buffer is held from `write()` until its REPORT is accepted.
 - Why REPORTs grow that large and why stored chunks wait about 150 ms for one.
 - What the 5.4 ms of an upload is made of here. The [K261 measurement](k261-one-proof-20261207.md) on other runs found the ticket STATUS call the largest part.
 - Whether more uploads in flight raise the rate or only the latency.
+- In the no-upload time, whether `write()` waited at the buffer gate or for the REPORT's publication slot (this build had no slot timer).
 - One file, one stream, one cluster shape.
 
 ## Reproduce
