@@ -340,10 +340,17 @@ def stop(mounted):
     assert pid == mounted.p.pid and os.WIFSTOPPED(status)
 
 
-def session_fence(cluster, mounted):
+def fence_ready(cluster, mounted):
+    """efs-mgmt's fence of a mount, waiting in a shell started now. Forked while this process holds a descriptor on
+    a stopped mount, the child's exec would close it and wait for a FLUSH that mount never answers."""
     uuid = re.search(r'session uuid=([0-9a-f]{32}) epoch=', mounted.text())[1]
-    subprocess.run([str(k.MGMT), 'raft-session', cluster.ep(1), 'fence', uuid], env=cluster.env, check=True,
-                   timeout=120, stdout=subprocess.DEVNULL)
+    shell = subprocess.Popen(['sh', '-c', 'read go && exec "$0" "$@"', str(k.MGMT), 'raft-session', cluster.ep(1),
+                              'fence', uuid], env=cluster.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+    def fence():
+        shell.communicate(b'go\n', timeout=120)
+        assert shell.returncode == 0, f'fence exited {shell.returncode}'
+    return fence
 
 
 def fenced_resume(cluster, late=False):
@@ -354,6 +361,7 @@ def fenced_resume(cluster, late=False):
     budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', (k.root / 'include/efs/common.h').read_text())[1]) / 1000
     a, b = mount(cluster, 1, 'cut-off'), mount(cluster, 1, 'survivor')
     with ExitStack() as stack:
+        fence = fence_ready(cluster, a)
         fd = os.open(a.path / 'f', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
         warm(fd)
         assert os.write(fd, b'S' * PART) == PART
@@ -362,7 +370,7 @@ def fenced_resume(cluster, late=False):
         stop(a)
         try:
             stopped = time.monotonic()
-            session_fence(cluster, a)
+            fence()
             peer = opened(stack, b.path / 'f', os.O_RDWR)
             assert os.pwrite(peer, b'B' * PART, 0) == PART
             os.fsync(peer)
@@ -390,34 +398,34 @@ def fenced_resume(cluster, late=False):
 
 
 def fenced_barrier(cluster, work):
-    """D92: the fence also ends the fenced session's metadata barrier. A's truncate(), and on a second mount its
-    unlink(), is held with the barrier taken and the change not sent; A is fenced. B opens and reads the file without
-    a second command, A's call then fails EIO, and neither change is visible."""
+    """D92: the fence also ends the fenced session's metadata barrier. A's truncate() is held with the barrier taken
+    and the change not sent; A is fenced. B opens and reads the file without a second command, A's call then fails
+    EIO, and the truncation is not visible. (unlink() takes no barrier of its own.)"""
     body = b'k' * PART
+    control, fifo = work / 'barrier-control', work / 'barrier-fifo'
+    os.mkfifo(fifo)
     b = mount(cluster, 1, 'other')
-    for name, call in (('cut', lambda path: os.truncate(path, 0)), ('gone', os.unlink)):
-        control, fifo = work / f'{name}-control', work / f'{name}-fifo'
-        os.mkfifo(fifo)
-        normal = k.FUSE
+    normal = k.FUSE
+    try:
+        k.FUSE = k.root / 'tests/faults/fullwait-client'
+        a = mount(cluster, 1, 'barrier', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+    finally:
+        k.FUSE = normal
+    (b.path / 'cut').write_bytes(body)
+    ino = os.stat(a.path / 'cut').st_ino
+    with ExitStack() as stack, ThreadPoolExecutor(1) as pool:
+        gate = opened(stack, fifo, os.O_RDWR | os.O_NONBLOCK)
+        fence = fence_ready(cluster, a)
+        control.write_text(f'metadata-change 0 {fifo} {ino}\n')
+        pending = pool.submit(os.truncate, a.path / 'cut', 0)
+        a.wait_log(rf'u1-held phase=metadata-change ino={ino} ')
         try:
-            k.FUSE = k.root / 'tests/faults/fullwait-client'
-            a = mount(cluster, 1, f'barrier-{name}', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+            fence()
+            verify(opened(stack, b.path / 'cut', os.O_RDWR), body)
         finally:
-            k.FUSE = normal
-        (b.path / name).write_bytes(body)
-        ino = os.stat(a.path / name).st_ino
-        with ExitStack() as stack, ThreadPoolExecutor(1) as pool:
-            gate = opened(stack, fifo, os.O_RDWR | os.O_NONBLOCK)
-            control.write_text(f'metadata-change 0 {fifo} {ino}\n')
-            pending = pool.submit(call, a.path / name)
-            a.wait_log(rf'u1-held phase=metadata-change ino={ino} ')
-            try:
-                session_fence(cluster, a)
-                verify(opened(stack, b.path / name, os.O_RDWR), body)
-            finally:
-                os.write(gate, b'L')
-            fails_eio(pending.result, 40)
-            verify(opened(stack, b.path / name, os.O_RDONLY), body)
+            os.write(gate, b'L')
+        fails_eio(pending.result, 40)
+        verify(opened(stack, b.path / 'cut', os.O_RDONLY), body)
 
 
 def contended_recall(cluster, a, b, c):
@@ -1901,7 +1909,7 @@ def main():
     mode.add_argument('--fence-receipt', action='store_true', help='check the completed fence\'s receipt of a killed mount')
     mode.add_argument('--fenced-resume', action='store_true', help='D92: a stopped holder is fenced, another mount writes, the holder resumes')
     mode.add_argument('--fenced-resume-late', action='store_true', help='D92: the same, resumed after the 30 s bound')
-    mode.add_argument('--fenced-barrier', action='store_true', help='D92: truncate() and unlink() waiting on a holder when their mount is fenced')
+    mode.add_argument('--fenced-barrier', action='store_true', help='D92: truncate() holding its barrier when its mount is fenced')
     mode.add_argument('--cancel-stat', action='store_true', help='interrupt a parked attribute request before its owner resumes')
     mode.add_argument('--worker-pressure', action='store_true', help='keep an unrelated direct read runnable during two recalls')
     mode.add_argument('--open-pressure', action='store_true', help='admit two regular opens on separately recalled FileIDs')
