@@ -1332,8 +1332,8 @@ tests/test_verification_matrix: tests/test_verification_matrix.c src/server/stor
 tests/test_store_overwrite: tests/test_store_overwrite.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
 
-tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)
+tests/test_store_gc: tests/test_store_gc.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_reclaim: tests/test_reclaim.c src/server/store.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/bench/writer.o src/bench/storage_roots.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/bench/writer.o src/bench/storage_roots.o $(LIB) $(LDFLAGS)

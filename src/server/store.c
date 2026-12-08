@@ -2983,7 +2983,7 @@ static void frag_loc_note(efs_export_id_t export_id, efs_ino_t ino,
 
 /* Combined fragment+record read. Single probe pass per GET: the data
  * open() itself is the probe, and the I25 record is the tail of that
- * file. Roots are probed low to high, same as server_find_fragment_root.
+ * file. The writer's home root is probed first, then the roots low to high.
  * The result is verified here (fragment_read_verified): EFS_OK means the
  * record names exactly this object and, for data fragments, the payload
  * hashes to its digest; checksum is then the payload digest and *sum_ok
@@ -3029,7 +3029,16 @@ static int read_fragment_impl(struct efsd_server *s, struct efs_export *ex,
             }
         }
         if (rc == EFS_ERR_NOT_FOUND) {
-            for (uint32_t ri = 0; ri < n; ri++) {
+            /* K267: the writer's home root first, then 0..n-1. An error at
+             * home does not end the scan: a copy on a lower root still
+             * answers, and home's error is met again in its turn. */
+            uint32_t home = path_spread_hash(s, ino, chunk_index,
+                                             fragment_index) % n;
+            uint32_t skip = n;
+            for (uint32_t k = 0; k <= n; k++) {
+                uint32_t ri = k ? k - 1 : home;
+                if (k && ri == skip)
+                    continue;
                 fragment_path_at(s, ri, ex, ino, chunk_index,
                                  fragment_index, path, sizeof(path));
                 plen = (int)strlen(path);
@@ -3038,8 +3047,15 @@ static int read_fragment_impl(struct efsd_server *s, struct efs_export *ex,
                 if (rc == EFS_OK)
                     frag_loc_note(ex->id, ino, chunk_index, fragment_index,
                                   efs_tls_chunk_gen, ri);
-                if (rc != EFS_ERR_NOT_FOUND)
+                if (!k) {
+                    if (rc == EFS_OK)
+                        break;
+                    if (rc == EFS_ERR_NOT_FOUND)
+                        skip = home;
+                    rc = EFS_ERR_NOT_FOUND;
+                } else if (rc != EFS_ERR_NOT_FOUND) {
                     break;
+                }
             }
         }
         if (rc != EFS_OK)

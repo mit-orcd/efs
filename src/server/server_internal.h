@@ -272,6 +272,20 @@ int server_unlink_fragment_files(struct efsd_server *s, struct efs_export *ex,
  * occupies the slot (ackable); EFS_ERR_IO = real failure (retry). */
 /* Fragment file I/O is O_DIRECT only (D42), with no buffered fallback. */
 int server_frag_open(const char *path, int flags, mode_t mode);
+/* Mix inode/chunk/frag/node so stripe members and successive chunks of
+ * one file do not all pick the same newly-empty path index. The writer's
+ * tie-break (pick_write_path) and the GET's first probe: keep them one. */
+static inline uint32_t path_spread_hash(const struct efsd_server *s, efs_ino_t ino,
+                                        uint32_t chunk_index, uint32_t fragment_index)
+{
+    uint64_t k = (uint64_t)ino;
+    k ^= (uint64_t)chunk_index * 0x9E3779B97F4A7C15ULL;
+    k ^= (uint64_t)fragment_index * 0xBF58476D1CE4E5B9ULL;
+    if (s)
+        k ^= (uint64_t)s->id * 0x94D049BB133111EBULL;
+    return (uint32_t)(k ^ (k >> 32));
+}
+
 ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off);
 /* EFS_OK when dir's filesystem opens, writes and reads back an aligned page
  * with O_DIRECT; otherwise why names the failing step and errno. */
