@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 327: K272 opened, an O_APPEND write() on a second descriptor loses the file's earlier bytes](ledger/20261208-077-k272-open.md): **Dec 8**
 - [Wave 326: K261 one-proof evidence recorded, code held](ledger/20261208-076-k261-evidence.md): **Dec 8**
 - [Wave 325: K252 fixed, a write() piece in the cache is counted; D93 built](ledger/20261208-075-k252-fix.md): **Dec 8**
 - [Wave 324: K236 owed runs; K268 opened](ledger/20261208-074-k236-owed.md): **Dec 8 (docs and by-hand scripts)**
