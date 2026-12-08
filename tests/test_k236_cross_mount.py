@@ -367,6 +367,10 @@ def fenced_resume(cluster, late=False):
         assert os.write(fd, b'S' * PART) == PART
         os.fsync(fd)
         verify(fd, b'S' * PART)
+        # a file A reads without cache rights: only the mount's own knowledge of the fence refuses its read()
+        (b.path / 'plain').write_bytes(b'p' * PART)
+        plain = opened(stack, a.path / 'plain', os.O_RDONLY)
+        assert os.pread(plain, PART, 0) == b'p' * PART
         stop(a)
         try:
             stopped = time.monotonic()
@@ -382,6 +386,7 @@ def fenced_resume(cluster, late=False):
             a.wait_log(r'session [0-9a-f]{32} epoch \d+ fenced', timeout=10)
         fails_eio(os.pread, fd, PART, 0)
         fails_eio(os.fstat, fd)
+        fails_eio(os.pread, plain, PART, 0)
         try:
             os.pwrite(fd, b'Z' * PART, 0)
             os.fsync(fd)

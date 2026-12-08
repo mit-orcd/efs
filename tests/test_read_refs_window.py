@@ -70,6 +70,7 @@ static fuse_req_t t_req;
 static int err, copies, replies;
 static uint64_t copy_deadline;
 static int virt_kind(fuse_ino_t ino){(void)ino;return 0;}
+int efs_client_session_fenced(void){return 0;} /* D92: cased in delegation_lifetime.py */
 static int fuse_odirect_unaligned(struct fuse_file_info *fi, off_t off, size_t n)
 {(void)fi;(void)off;(void)n;return 0;}
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi, efs_ino_t ino)
