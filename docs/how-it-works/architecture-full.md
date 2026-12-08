@@ -1699,13 +1699,11 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
 
-[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest.
+[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. [K264 built and K265 demand-fetch split](../status/2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265.
 
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
 [K272 O_APPEND beside unpublished pwrite()s](../status/2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
-
-[K264 built and K265 demand-fetch split](../status/2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265.
 
 [K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
