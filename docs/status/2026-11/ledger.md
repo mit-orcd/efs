@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 323: K111 test driver no longer deadlocks on its own mount](ledger/20261208-073-k111-driver.md): **Dec 8 (test only)**
 - [Wave 322: K171 fixed, close() and fsync() store their own copies](ledger/20261208-072-k171-fix.md): **Dec 8**
 - [Wave 321: K260 and K261, server-side split](ledger/20261208-071-k260-k261-server.md): **Dec 8 (status pages only)**
 - [Wave 320: D93, an O_SYNC write() returns what fsync() would return](ledger/20261208-070-d93.md): **Dec 8 (status pages only)**
