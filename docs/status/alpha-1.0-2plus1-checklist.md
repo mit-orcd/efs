@@ -392,8 +392,11 @@ Historical October 22 legend (retained):
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
 | K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | OPEN | no | [K268](k/K268.md) |
+| K269 | Server inode lookup accounts for much of a read's GETATTR wait | Alpha 1.1 performance investigation, server metadata reads | OPEN | no | [K269](k/K269.md) |
+| K270 | Receiving and decoding read fragments costs client CPU | Alpha 1.1 performance investigation, client read CPU | OPEN | no | [K270](k/K270.md) |
+| K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 
-Current counts: 46 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 23 OPEN (268 rows).
+Current counts: 46 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 26 OPEN (271 rows).
 <!-- K-REGISTER:END -->
 
 
