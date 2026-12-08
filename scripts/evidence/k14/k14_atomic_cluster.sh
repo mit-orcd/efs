@@ -36,8 +36,10 @@
 #                  file makes the writer publish each pwrite() by itself (D74)
 #   8 two mounts   the same writes to two.dat while readers per region on B
 #                  must see one version of it
+#   9 one mount    (K262) as 8 for 10 s, writer and readers all on A: a
+#                  pread() beside a pwrite() of the same mount sees one version
 # Final: both files read back as one version >= the last published one.
-# K14_PHASES selects phases (default "1 2 3 4 5 6 7 8"); "1" alone runs on any
+# K14_PHASES selects phases (default "1 2 3 4 5 6 7 8 9"); "1" alone runs on any
 # build, so the same workload is a control against a build without W77.
 # Prints PASS/FAIL per check; exit 1 on any FAIL. Raw logs stay in DIR/logs
 # (outside Git). Cleanup: `stop`, then delete DIR.
@@ -46,7 +48,7 @@ cmd=$1; REL=$2; D=$3; PORT=${4:-18800}; FREL=${5:-$REL}
 ADDR=127.0.0.1
 export EFS_TRANSPORT=${K14_TRANSPORT:-tcp}   # rdma also needs EFS_RDMA_DEV
 export EFS_FAULT_PUB_BARRIER="$D/fault" EFS_RAFT_OBS=1
-PHASES=" ${K14_PHASES:-1 2 3 4 5 6 7 8} "
+PHASES=" ${K14_PHASES:-1 2 3 4 5 6 7 8 9} "
 on() { case "$PHASES" in *" $1 "*) return 0;; esac; return 1; }
 HERE=$(cd "$(dirname "$0")/../../.." && pwd)
 MIB=$((1<<20)); KIB64=65536; RLEN=$((512<<10))
@@ -270,6 +272,28 @@ run)
   for r in 0 3 7; do
     got=$("$WL" check "$D/mntB/two.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-two.log")
     check "p8 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
+  done
+  fi
+
+  if on 9; then
+  echo "phase 9: eight 1 MiB writes per fsync on A, readers per region on A too (K262)"
+  "$WL" writer "$D/mntA/one.dat" 0 $MIB 0.01 "$D/logs/w-one.log" 1 8
+  "$WL" writer "$D/mntA/one.dat" 0 $MIB 10 "$D/logs/w-one.log" 2 8 &
+  WP=$!
+  RPIDS=""
+  for r in 0 3 7; do
+    "$WL" reader "$D/mntA/one.dat" $((r*MIB)) $MIB $RLEN 10 $((r*104729+7)) \
+      > "$D/logs/p9-reader-one-$r.out" 2> "$D/logs/p9-reader-one-$r.err" &
+    RPIDS="$RPIDS $!"
+  done
+  wrc=0; wait "$WP" || wrc=1; wait_all "$RPIDS"; summary p9
+  check "p9 no torn read" '[ "$(torn_total p9)" = 0 ]'
+  # a lost wake-up would show as EIO or EAGAIN, not as a torn read
+  check "p9 no failed read or write" '[ $wrc = 0 ] && ! grep -q "^error" "$D/logs/w-one.log" && [ "$(cat "$D"/logs/p9-reader-*.out | grep -c " errors=0 short=0 ")" = 3 ]'
+  check "p9 readers observed new versions" '[ "$(changes_total p9)" -gt 5 ]'
+  for r in 0 3 7; do
+    got=$("$WL" check "$D/mntA/one.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-one.log")
+    check "p9 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
   done
   fi
 

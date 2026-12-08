@@ -24,6 +24,7 @@
 #include "efs_fuse/release.h"
 #include "efs_fuse/writeback.h"
 #include "commands/source.h"
+#include "rw_span.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -226,6 +227,9 @@ void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t
 void efs_client_prefetch_open(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 int efs_client_read(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
 int efs_client_read_open(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
+/* K262: the span around a read() is tests/test_k262_rw_span.py's; here it passes through. */
+int efs_rw_read(efs_ino_t ino, uint32_t cs, uint64_t off, size_t size, char *buf, size_t *got, efs_rw_read_fn read) { (void)cs; return read(ino, off, size, buf, got); }
+uint32_t fuse_chunk_size(void) { return 131072; }
 void append_publish_idle(void) {}
 void append_abandon_pass(void) {} /* K191: asserted in test_append_idle_publish.py */
 int append_abandon_owed(efs_ino_t ino) { (void)ino; return 0; } /* K191: asserted in test_fuse_lease_retention.py */

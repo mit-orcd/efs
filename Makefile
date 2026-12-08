@@ -142,7 +142,7 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
               src/client/ops.c \
               src/client/read.c \
               src/client/write.c \
-              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c src/client/progress.c \
+              src/client/bufpool.c src/client/writer_state.c src/client/publication_ack_owner.c src/client/publication_writeback.c src/client/put_ticket_owner.c src/client/stop_phase.c src/client/data_commit.c src/client/put_window.c src/client/put_phase.c src/client/progress.c src/client/rw_span.c \
               src/client/inode_rpc.c \
               src/client/stage_evict.c \
               src/client/node_cache.c
@@ -554,6 +554,7 @@ test-wb-runtime:
 	python3 tests/test_k122_report_loop.py
 	python3 tests/test_k122_flush_direct.py
 	python3 tests/test_k38_install_order.py
+	python3 tests/test_k262_rw_span.py
 	python3 tests/test_k38_swept_hint_live.py
 	python3 tests/test_k190_swept_base_live.py
 	python3 tests/test_k88_chunk_hints_live.py
@@ -1315,6 +1316,7 @@ test-client-memory: tests/test_reply_buffers tests/test_bufpool tests/test_buf_m
 $(filter src/client/%.o,$(COMMON_OBJS)) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ): src/client/client_internal.h include/efs/wb_recovery.h src/client/progress.h
 src/client/write.o src/client/read.o src/client/put_window.o: src/client/put_window.h
 src/client/progress.o src/client/write.o src/client/efs_fuse/writeback.o: src/client/progress.h
+src/client/rw_span.o src/client/efs_fuse/write.o src/client/efs_fuse/open.o: src/client/rw_span.h src/client/progress.h
 $(CLIENT_OBJS): $(wildcard src/client/efs_fuse/*.h) src/client/reply_buffers.h src/client/stop_control.h
 $(META_APPLY_SRCS:.c=.o): $(wildcard src/meta/meta_apply/*.h)
 src/raft/raft_disk.o src/raft/raft_log.o: src/raft/raft_disk_internal.h

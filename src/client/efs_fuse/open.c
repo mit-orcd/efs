@@ -12,6 +12,7 @@
 #include "efs/lock.h"
 #include "../commands/source.h"
 #include "../progress.h"
+#include "../rw_span.h"
 
 static __thread struct efs_open_intr *t_intr; /* K228: the F_SETLKW this thread serves, if a signal may end it */
 
@@ -1705,7 +1706,7 @@ int efs_fuse_read_ino(fuse_ino_t ino, char *buf, size_t size, off_t offset,
         return -EINVAL;
 
     size_t got = 0;
-    int rc = efs_client_read_open(file, (uint64_t)offset, size, buf, &got);
+    int rc = efs_rw_read(file, fuse_chunk_size(), (uint64_t)offset, size, buf, &got, efs_client_read_open);
     if (rc != 0) {
         efs_fuse_log_err("read", rc, file, (uint64_t)offset, size, NULL);
         return efs_rc_to_errno(rc);

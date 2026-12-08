@@ -8,6 +8,7 @@
 #include "append.h"
 #include "namespace.h"
 #include "../put_full.h"
+#include "../rw_span.h"
 
 /* Reserve worst-case chunk capacity before any append range is accepted.
  * Capacity pressure drains bounded PUT/REPORT cohorts, never future writes
@@ -375,6 +376,19 @@ static int fuse_append_prepared(efs_ino_t ino, const void *bytes, size_t size)
 static int efs_fuse_write_admitted_run_inner(const char *path, const char *buf, size_t size,
                           off_t offset, struct fuse_file_info *fi);
 
+/* K262: 1 the span is registered, 0 none is needed, <0 the errno of the wait for a holding read(). An O_APPEND
+ * call does not know its offset yet, so it spans the whole file. The span begins before the unit does: a write
+ * waiting here holds nothing a REPORT waits for. */
+static int fuse_write_span_begin(struct efs_rw_span *span, efs_ino_t ino, off_t offset, size_t size, int append)
+{
+    uint32_t cs = fuse_chunk_size();
+    if (!ino || !cs || !size || offset < 0 || virt_kind(ino))
+        return 0;
+    int rc = efs_rw_write_begin(span, ino, append ? 0 : (uint32_t)((uint64_t)offset / cs),
+                                append ? UINT32_MAX : (uint32_t)(((uint64_t)offset + size - 1) / cs));
+    return rc == EFS_OK ? 1 : -EIO; /* never EAGAIN to a blocking write() (K172); D64: no progress is EIO */
+}
+
 /* K129: an O_APPEND write is in flight on the descriptor's row from here to
  * its return, so the idle publication never runs under a write that holds a
  * reservation open and waits (efs_open_append_write_begin, open.h). */
@@ -385,7 +399,11 @@ static int efs_fuse_write_admitted_run(const char *path, const char *buf, size_t
     int append = ino && fi && (fi->flags & O_APPEND);
     if (append)
         efs_open_append_write_begin(ino);
-    int rc = efs_fuse_write_admitted_run_inner(path, buf, size, offset, fi);
+    struct efs_rw_span span;
+    int spanned = fuse_write_span_begin(&span, ino, offset, size, append);
+    int rc = spanned < 0 ? spanned : efs_fuse_write_admitted_run_inner(path, buf, size, offset, fi);
+    if (spanned > 0)
+        efs_rw_write_end(&span);
     if (append)
         efs_open_append_write_end(ino, stats_now_ms());
     return rc;
@@ -744,7 +762,11 @@ static int efs_fuse_write_buf_admitted_run(const char *path, struct fuse_bufvec 
     int append = ino && fi && (fi->flags & O_APPEND);
     if (append)
         efs_open_append_write_begin(ino);
-    int rc = efs_fuse_write_buf_admitted_run_inner(path, buf, offset, fi);
+    struct efs_rw_span span;
+    int spanned = fuse_write_span_begin(&span, ino, offset, fuse_buf_size(buf), append);
+    int rc = spanned < 0 ? spanned : efs_fuse_write_buf_admitted_run_inner(path, buf, offset, fi);
+    if (spanned > 0)
+        efs_rw_write_end(&span);
     if (append)
         efs_open_append_write_end(ino, stats_now_ms());
     return rc;
