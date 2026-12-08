@@ -70,6 +70,8 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K272 O_APPEND beside unpublished pwrite()s](2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
 
+[K264 built and K265 demand-fetch split](2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265.
+
 [K273 write() past an unpublished O_APPEND write()](2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
 [Four tests red on devel](2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336.
