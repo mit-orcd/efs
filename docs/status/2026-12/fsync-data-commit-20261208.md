@@ -202,9 +202,15 @@ decision until it is measured.
 
 ## Reproduce
 
-Scripts in `scripts/evidence/fsync-commit/`: `probe.py` (timing probe for a scratch copy),
-`syncshim.c` (LD_PRELOAD sync-call log), `host.sh` (member, mount, rows, stop), `workload.py`
-(workload and device floor), `analyze.py`. Needs hosts with idle NVMe drives, a shared directory
+Scripts:
+
+- `scripts/evidence/fsync-commit/probe.py`: timing probe for a scratch copy
+- `scripts/evidence/fsync-commit/syncshim.c`: LD_PRELOAD sync-call log
+- `scripts/evidence/fsync-commit/host.sh`: member, mount, rows, stop
+- `scripts/evidence/fsync-commit/workload.py`: workload and device floor
+- `scripts/evidence/fsync-commit/analyze.py`: the figures on this page
+
+Needs hosts with idle NVMe drives, a shared directory
 `~/efs-fsc` for both hosts, and `~/bin/edelete` for cleanup.
 
 ```bash
