@@ -140,6 +140,11 @@ int efs_export_add_chunk_delta(struct efs_export *ex,efs_ino_t ino,uint32_t ci,
     map.deltas[map.ndelta++]=*d;return EFS_OK;
 }
 static uint64_t expect_tag=UINT64_MAX,noted_tag;
+/* K171 rule B: the window of snapshot owned_seq is a flush's own copy (put_window.c). */
+static uint64_t owned_seq;
+static int put_win_is_owned(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;(void)ci;return seq && seq==owned_seq; }
+/* Runs once where a landing has changed the table and not yet recorded its object. */
+static void (*between_table_and_record)(void);
 static void putid_note(efs_ino_t ino,uint32_t ci,uint64_t obj,uint64_t seq,
                        const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                        const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
@@ -156,6 +161,7 @@ static void putid_note(efs_ino_t ino,uint32_t ci,uint64_t obj,uint64_t seq,
         noted_tag=obs->read_view.fence_epoch;
     }
     ++notes;noted_off=off;noted_len=len;noted_n=n;noted_seq=newest;
+    if (between_table_and_record) { void (*f)(void)=between_table_and_record;between_table_and_record=NULL;f(); }
 }
 void efs_client_mark_chunk_dirty(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;++dirty_marks; }
 void efs_client_put_release(uint64_t seq,int landed) { assert(seq && seq<=puts_sent);if(landed)++released_landed;else ++released_given_up; }
@@ -170,7 +176,7 @@ static void put_win_failed(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;} /* K2
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
 ''' + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
-    "dcache_snapshot_superseded", "dcache_install_image", "dcache_flush_keep", "replay_busy_step", "dcache_replay_stale_ex_budgeted",
+    "dcache_snapshot_superseded", "dcache_table_stamp", "dcache_newest_stored", "dcache_install_image", "dcache_flush_keep", "replay_busy_step", "dcache_replay_stale_ex_budgeted",
     "dcache_body_first_put",
     "dcache_put_now_budgeted"]) + r'''
 static void reset(void) {
@@ -273,9 +279,38 @@ static void put_tests(void) {
     assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,3,164,100,64,&before)==EFS_OK && renews==1);
     assert(slot.object_seq==3);free(slot.data);
 }
+/* K171 rule B (D80): the order the review of Dec 4 named. A newer copy (seq 20) has changed the table and not yet
+ * recorded when an older owned copy (seq 10) lands: the older one must neither change the table nor record, or a
+ * read() of this mount returns bytes older than a write() that returned before a close() that returned 0. */
+static uint8_t *older_body;
+static unsigned older_span; /* 0: a whole image; else a span of the first 64 bytes */
+static void land_older_owned(void) {
+    unsigned before=replacements, deltas=map.ndelta;
+    assert(dcache_put_now_budgeted(1,0,older_body,CS,7,10,CS,0,older_span,NULL)==EFS_OK);
+    assert(replacements==before && map.ndelta==deltas && released_given_up==1 && !released_landed);
+    assert(slot.object_seq!=10);
+}
+static void owned_tests(void) {
+    for(older_span=0;older_span<=64;older_span+=64) {
+        reset();slot.snap_seq=20;owned_seq=10;
+        older_body=malloc(CS);assert(older_body);memset(older_body,'O',CS);
+        between_table_and_record=land_older_owned;
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,20,CS,0,older_span,NULL)==EFS_OK);
+        assert(!between_table_and_record && slot.object_seq==20 && released_landed==1);
+        free(older_body);free(slot.data);
+    }
+    /* The point of rule B: a newer copy only taken does not overtake an owned one; it does overtake any other. */
+    for(int own=0;own<2;own++) {
+        reset();slot.snap_seq=20;owned_seq=own?10:0;
+        assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,10,CS,0,0,NULL)==EFS_OK);
+        assert(replacements==(unsigned)own && slot.object_seq==(own?10u:0u));
+        free(slot.data);
+    }
+    owned_seq=0;
+}
 int main(void) {
     assert(!pthread_mutex_init(&g_client.idx_mu,NULL));
-    replay_tests();put_tests();
+    replay_tests();put_tests();owned_tests();
     puts("fold observation: peer bytes, tombstones, PUT races, chain-full fallback and failures PASS");
     return 0;
 }

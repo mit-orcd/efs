@@ -21,6 +21,7 @@ struct put_win {
     uint64_t order;         /* of its opening */
     uint64_t seq;           /* K249: the snapshot its PUT carries */
     int marked;             /* K249: its PUT returned OK, so a record it made is marked for the REPORT */
+    int owned;              /* K171 rule B: opened by a flush of close()/fsync() */
     struct efs_watch watch; /* of the opener's record; unset without a scope */
 };
 static struct put_win *put_wins, **put_wins_end = &put_wins; /* oldest first */
@@ -30,6 +31,36 @@ static pthread_mutex_t put_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct efs_cv put_win_cv = EFS_CV_INIT;
 unsigned put_win_mark_waiters; /* K249: threads asleep in put_win_wait_marked; changed under put_win_mu, atomic for a test's read */
 
+static __thread int put_win_own;
+
+int put_win_own_scope(int on)
+{
+    int was = put_win_own;
+    put_win_own = on;
+    return was;
+}
+
+/* A pthread cleanup: restored on cancellation too. */
+void put_win_own_restore(void *was)
+{
+    put_win_own = (int)(intptr_t)was;
+}
+
+int put_win_owning(void)
+{
+    return put_win_own;
+}
+
+int put_win_is_owned(efs_ino_t ino, uint32_t ci, uint64_t seq)
+{
+    int owned = 0;
+    pthread_mutex_lock(&put_win_mu);
+    for (const struct put_win *w = put_wins; w && !owned; w = w->next)
+        owned = w->owned && w->ino == ino && w->ci == ci && w->seq == seq;
+    pthread_mutex_unlock(&put_win_mu);
+    return owned;
+}
+
 int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq)
 {
     struct put_win *w = calloc(1, sizeof(*w));
@@ -38,6 +69,7 @@ int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq)
     w->ino = ino;
     w->ci = ci;
     w->seq = seq;
+    w->owned = put_win_own;
     pthread_mutex_lock(&put_win_mu);
     w->order = ++put_win_order;
     if (efs_wait_record())
@@ -394,6 +426,20 @@ void put_win_flush_end(struct put_win_flush *r)
     free(r->key);
     free(r->flag);
     free(r->failed);
+}
+
+int put_win_flush_keys(struct put_win_flush *r, uint32_t **out)
+{
+    int n = 0;
+    pthread_mutex_lock(&put_win_mu);
+    uint32_t *cis = r->used ? put_win_flush_alloc((size_t)r->used * sizeof(*cis)) : NULL;
+    for (uint32_t i = 0; cis && i < r->cap; i++)
+        if (r->flag[i] & PWF_SET)
+            cis[n++] = r->key[i];
+    int rc = r->used && !cis ? EFS_ERR_NOMEM : n;
+    pthread_mutex_unlock(&put_win_mu);
+    *out = cis;
+    return rc;
 }
 
 int put_win_flush_next(struct put_win_flush *r, uint32_t *ci)
