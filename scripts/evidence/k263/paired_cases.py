@@ -13,7 +13,7 @@ CASE: posix  posix_suite.py --suite core on mount A
       dd     dd bs=1M of an EFS_K263_GIB file (default 2) from mount B, three times
 Reads on B use O_DIRECT (4 KiB-aligned offsets) so that each one reaches efs-fuse. Environment: TMPDIR (a disk, never tmpfs), EFS_TRANSPORT
 (default tcp), EFS_RDMA_DEV, EFS_K263_IP (member address; rxe0 needs the netdev's), EFS_K263_QUOTA (default 8G).
-A cluster of its own per case; stores are removed afterwards, logs stay in the printed work directory. Exit 1 on a
+EFS_K263_C_ROUNDS (default 1) repeats case c, EFS_K263_C_HOW picks its variants. A cluster of its own per case; stores are removed afterwards, logs stay in the printed work directory. Exit 1 on a
 wrong result of a read or a failed suite; case c only records what the calls did."""
 import hashlib, mmap, os, random, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -158,10 +158,12 @@ def case_c(c, a, b):
     a.close()
     b.close()
     print('c leaders {group: node}', c.leader_placement(1))
-    for member in (1, 2, 3):  # the member that leads both metadata groups when it stops
-        for how in ('left-stopped', 'resumed-3s', 'restarted-3s'):
+    hows = os.environ.get('EFS_K263_C_HOW', 'left-stopped resumed-3s restarted-3s').split()
+    rounds = int(os.environ.get('EFS_K263_C_ROUNDS', '1'))
+    for round_no, member in ((n, m) for n in range(rounds) for m in (1, 2, 3)):  # member leads both metadata groups
+        for how in hows:
             place_leaders(c, member)
-            m = Mount(c, 1, f'c-{member}-{how}')
+            m = Mount(c, 1, f'c-{round_no}-{member}-{how}')
             r = Direct(m.path / 'f')
             for j in range(64):
                 r.pread(step, j * step)
