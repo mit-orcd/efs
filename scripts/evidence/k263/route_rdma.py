@@ -46,6 +46,11 @@ def leaders():
     return got
 
 
+def endpoints():
+    """{node id: ip:port}: ids follow the cluster's own order, not the member list's."""
+    return {int(i): ep for i, ep in re.findall(r'node (\d+): ([\d.]+:\d+)', mgmt('status %s' % EP[0]))}
+
+
 def mount(tree):
     sh(C, '''nohup env {e} EFS_RPC_PROF=1 {w}/{t}/efs-fuse {ep} {mnt} -f >{w}/client.log 2>&1 </dev/null &
 echo $! >{w}/client.pid
@@ -76,6 +81,13 @@ if cmd == 'up':
 nohup env {e} {w}/{t}/efsd {j} {ep} {s} --quota 40G --discovery-port 0 >>{s}.log 2>&1 </dev/null &
 echo $! >{s}.pid; read -t 1 <> <(:) || true; kill -0 $(cat {s}.pid)'''.format(s=store, e=ENV, w=W, t=tree, j=join, ep=ep))
         fresh |= 'new' in out
+        if fresh:  # one join at a time, so that node ids follow the member list
+            for left in range(60, -1, -1):
+                if len(re.findall(r'node \d+: ', mgmt('status %s' % EP[0], check=False))) > i:
+                    break
+                if not left:
+                    sys.exit('member %s did not join' % ep)
+                sh(C, 'read -t 0.5 <> <(:) || true')
     if fresh:
         for left in range(60, -1, -1):  # the members may still be joining
             out = mgmt('raft-mkfs %s' % EP[0], check=False)
@@ -105,7 +117,7 @@ elif cmd == 'place':
             break
         for g in (0, 2):
             if now[g] != want[g]:
-                mgmt('raft-step-down %s %d %d' % (EP[now[g] - 1], g, want[g]), check=False)
+                mgmt('raft-step-down %s %d %d' % (endpoints()[now[g]], g, want[g]), check=False)
         sh(C, 'read -t 0.3 <> <(:) || true')
     assert leaders() == want, leaders()
     print('leaders', want)
@@ -145,8 +157,9 @@ elif cmd == 'probe':
     umount()
     print('leaders', leaders(), 'dd %.2f s' % secs)
     print('client GETCHUNKS by member asked:', sh(C, 'grep -ao "k263c .* node=[0-9]*" %s/client.log | sed "s/.* //" | sort | uniq -c' % W))
-    for i, (host, store, _) in enumerate(M):
-        print('member %d: GETCHUNKS run, by forward target (-1 = answered here):' % (i + 1),
+    ids = {ep: i for i, ep in endpoints().items()}
+    for host, store, ep in M:
+        print('member %d on %s: GETCHUNKS run, by forward target (-1 = answered here):' % (ids[ep], host),
               sh(host, 'grep -ao "k263s .* to=-\\?[0-9]*" %s.log | sed "s/.* //" | sort | uniq -c' % store, check=False).split())
 elif cmd == 'down':
     keep = len(sys.argv) > 3
