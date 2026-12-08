@@ -17,6 +17,7 @@ done
 one() { # tree label
     { uptime; K267_MOUNTS=$M python3 "$H/drive.py" "$B/$1" "$S/w" || echo FAILED; } >"$B/out/$2.txt" 2>&1
     "$HOME/bin/edelete" --force --delete "$S/w" >/dev/null
+    rmdir "$M"/m*
 }
 for r in $(seq 1 "$R"); do
     order="base item1 head"; [ $((r % 2)) = 0 ] && order="head item1 base"
