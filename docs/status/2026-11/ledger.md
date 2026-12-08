@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 321: K260 and K261, server-side split](ledger/20261208-071-k260-k261-server.md): **Dec 8 (status pages only)**
 - [Wave 320: D93, an O_SYNC write() returns what fsync() would return](ledger/20261208-070-d93.md): **Dec 8 (status pages only)**
 - [Wave 319: K260 and K261 attributed (Stage 3 step 1)](ledger/20261208-069-k260-k261-step1.md): **Dec 8 (status pages only)**
 - [Wave 318: D92, a fence alone releases a fenced session's cache rights](ledger/20261208-068-d92.md): **Dec 8 (status pages only)**
