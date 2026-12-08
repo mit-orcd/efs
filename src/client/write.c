@@ -222,28 +222,6 @@ int efs_wb_description_sync(struct efs_wb_description *d, int recovered_here)
     return error;
 }
 
-/* An O_SYNC write() whose sync failed returns its count (D53); the description's one-time error must
- * still reach the next fsync() or close(), so that sync's read of it is taken back. */
-uint64_t efs_wb_description_cursor(struct efs_wb_description *d)
-{
-    if (!d)
-        return 0;
-    pthread_mutex_lock(&g_wb_error_mu);
-    uint64_t c = d->cursor;
-    pthread_mutex_unlock(&g_wb_error_mu);
-    return c;
-}
-
-void efs_wb_description_rearm(struct efs_wb_description *d, uint64_t cursor)
-{
-    if (!d)
-        return;
-    pthread_mutex_lock(&g_wb_error_mu);
-    if (cursor < d->cursor)
-        d->cursor = cursor;
-    pthread_mutex_unlock(&g_wb_error_mu);
-}
-
 int efs_wb_inode_stalled(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K252 mounted: a pwrite() that returned -1 must not appear in the file later (D53).
+"""K252 and D93 mounted: what a pwrite() answers when its upload fails, and what the file then holds.
 
 One 4 KiB pwrite() at offset 512 of a stored chunk, with two faults: the mount refuses the direct copy once
 (EFS_FAULT_U1_PATCH_REFUSE, so the piece goes to the write-back job), and the job's upload fails
@@ -11,6 +11,10 @@ pwrite() returned a count, that fsync() must fail. EFS_TRANSPORT defaults to tcp
 
 Check, whichever way a fix goes: after -1 no later view holds the new bytes; after a count the new bytes are
 stored once the flush returned 0.
+
+D93, O_SYNC (`osync-job`, refused direct copy as above) and O_DSYNC (`odsync-direct`, a mount without the hook,
+so the write_buf callback and the direct copy): the pwrite() must return -1 EIO, never the count; fsync() with the
+upload still refused is -1; with it allowed fsync() is 0 and the other mount reads the new bytes.
 
 Limits: the refusal hook selects the ordinary write callback (main.c), not write_buf, so only the first-piece
 -1 form is mounted, not the short count.
@@ -71,10 +75,14 @@ def run(work, upload, quota):
         a = Mount(c, 1, 'a', env=dict(env, EFS_FAULT_U1_PATCH_REFUSE=str(refuse), EFS_FAULT_FULL_WAIT_MS='1000'))
         k33_daemons.FUSE = prod
         b = Mount(c, 2, 'b')
+        direct = Mount(c, 3, 'direct') if upload == 'refuse' else None
         # armed: fsync() with the upload still refused (or the store still full), then again without
         cases = [('cached', 'armed')]
         if upload == 'refuse':
             cases += [(mode, flush) for mode in ('cached', 'shared') for flush in ('fsync', 'close')]
+            cases += [('osync-job', 'armed'), ('odsync-direct', 'armed')]
+        sync_flag = {'osync-job': os.O_SYNC, 'odsync-direct': os.O_DSYNC}
+        mount_of = lambda mode: direct if mode == 'odsync-direct' else a
         fds = {}
         for mode, flush in cases:
             name = f'{mode}-{flush}'
@@ -85,7 +93,8 @@ def run(work, upload, quota):
                     os.fsync(f.fileno())
                 fds[name] = os.open(a.path / name, os.O_RDWR)
             else:
-                fds[name] = fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+                fds[name] = fd = os.open(mount_of(mode).path / name,
+                                         os.O_RDWR | os.O_CREAT | os.O_EXCL | sync_flag.get(mode, 0), 0o644)
                 for _ in range(3):
                     assert os.pwrite(fd, b'o' * CS, 0) == CS
                 os.fsync(fd)
@@ -107,10 +116,12 @@ def run(work, upload, quota):
             print(f'full: quotas cut to the ledgers {quotas}', flush=True)
         for mode, flush in cases:
             name, fd = f'{mode}-{flush}', fds[f'{mode}-{flush}']
-            mark = len(a.text())
+            m, hooked = mount_of(mode), mode != 'odsync-direct'
+            mark = len(m.text())
             if upload == 'refuse':
                 dest.write_text('refuse put\n')
-            refuse.write_text('0\n')
+            if hooked:
+                refuse.write_text('0\n')
             t = time.monotonic()
             n, e = call(os.pwrite, fd, NEW, AT)
             took = time.monotonic() - t
@@ -130,12 +141,15 @@ def run(work, upload, quota):
                 closed = call(os.close, fd)[1]
             else:
                 flushed = closed = call(os.close, fd)[1]
-            reopen = view(a.path / name)
+            reopen = view(m.path / name)
             peer = view(b.path / name)
-            lines = a.text()[mark:]
-            assert lines.count('u1-patch-refused') == 1, lines[-3000:]
+            lines = m.text()[mark:]
+            assert lines.count('u1-patch-refused') == int(hooked), lines[-3000:]
             took_back = 'shared-take-back' in lines
-            if n is None:
+            if mode in sync_flag:
+                wrong = (n is not None or e != 'EIO' or armed == 'OK' or flushed != 'OK' or
+                         (reopen, peer) != ('NEW', 'NEW'))
+            elif n is None:
                 wrong = 'NEW' in (same, reopen, peer)
             else:
                 # armed: the failed upload must reach the caller, not a 0 from fsync()
@@ -162,7 +176,7 @@ def main():
         bad += run(work, upload, '1G' if upload == 'refuse' else str(QUOTA >> 20) + 'M')
     print(f'work tree: {work}')
     if bad:
-        print(f'K252 mounted: FAIL: a pwrite() that returned an error took effect in {bad}')
+        print(f'K252 mounted: FAIL: {bad}')
         return 1
     print('K252 mounted: PASS')
     return 0

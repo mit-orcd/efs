@@ -369,7 +369,7 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
   if(rc==1)rc=0;
  }else if(!strcmp(path,"sync")||!strcmp(path,"dsync")){
   fi.flags=path[0]=='s'?O_SYNC:O_DSYNC;
-  /* efs_fuse_sync_write_result returns the count whatever this returns (D53, test_write_budget.py); the sync itself: */
+  /* efs_fuse_sync_write_result returns this when it fails (D93, test_write_budget.py); the sync itself: */
   rc=fuse_fsync_run(0,path[0]=='d',&fi,"o_sync");
  }else if(!strcmp(path,"fsync"))rc=efs_fuse_fsync_ino(0,0,&fi);
  else if(!strcmp(path,"close"))rc=efs_fuse_flush_ino(0,&fi);
