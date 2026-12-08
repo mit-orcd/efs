@@ -4,6 +4,7 @@
 #include "open.h"
 #include "writeback.h"
 #include "../put_full.h"
+#include "../put_window.h"
 #include "efs/busy_pace.h"
 
 /* Serialize O_APPEND reserve+patch with close/fsync flush. Four threads
@@ -313,14 +314,19 @@ out:
  * A real allocation failure stays EFS_ERR_NOMEM. */
 int efs_append_flush_report(const char *caller, efs_ino_t ino)
 {
+    /* K171 rule B (D80): these three store the bytes written before them as their own copies. truncate, utimens,
+     * fallocate and O_APPEND need every upload of the file marked before their next step, so they keep the old wait. */
+    int own = !strcmp(caller, "close") || !strcmp(caller, "fsync") || !strcmp(caller, "o_sync");
     uint64_t previous = efs_client_rpc_deadline_ms();
     struct efs_wait_scope scope; /* K171, as in efs_fuse_write */
     efs_wait_scope_enter(&scope, previous);
     struct efs_buf_pressure_waiter waiter = { 0 };
     uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
     int rc;
+    pthread_cleanup_push(put_win_own_restore, (void *)(intptr_t)put_win_own_scope(own));
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
     rc = append_flush_room_run(caller, ino, previous, &waiter);
+    pthread_cleanup_pop(1);
     pthread_cleanup_pop(1);
     efs_wait_scope_leave(&scope);
     /* K176: no room came because nothing can be stored (fuse_write_admit's rule). */

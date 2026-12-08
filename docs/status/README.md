@@ -55,6 +55,8 @@ One row per effort; the owner supplies the exact-source verdict and remaining
 gates. This is a bounded view, not an exhaustive open-work register: the queue,
 K register, catalog and ledgers above retain the other efforts.
 
+[K171 rule B fix evidence](2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
+
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
 | AMD mtime / durable close | Not currently reproducible; investigation parked at user request. Latest control and traced WSL2 cycles passed both lanes with libfuse 3.18.3 and the original 15s limit. Reopen on recurrence; historical failures retained. Earlier AMD reproduction: `scripts/evidence/amd-mtime-close-20261203/run.py` and `scripts/evidence/amd-mtime-close-20261203/close.bt`. C7 remains FAIL independently for strict pwrite. | [Latest trace and disposition](mtime-raft-durability-wsl2-20261206.md), [earlier AMD evidence](../../results/amd-mtime-close-20261203.txt) |

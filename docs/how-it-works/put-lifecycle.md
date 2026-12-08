@@ -14,7 +14,7 @@ For the handoff after a PUT lands, use [PUT to REPORT ownership](put-report-tran
 
 ## 1. From a write to a durable chunk
 
-- `efs_dcache_flush_ino` (close, fsync, truncate with an 8 s `D`, the held-unit retry, `fuse_unit_begin`, the stop drain `efs_dcache_drain_pending`): runs `dcache_flush_ino_pass`, waits on the PUT window, runs one more pass if it waited.
+- `efs_dcache_flush_ino` (close, fsync, truncate with an 8 s `D`, the held-unit retry, `fuse_unit_begin`, the stop drain `efs_dcache_drain_pending`): runs `dcache_flush_ino_pass`, waits on the PUT window, runs one more pass if it waited. Under `close()`, `fsync()` and an `O_SYNC` `write()` (and the held-unit retry inside them) the first round is `dcache_flush_owned_pass` instead (K171 rule B): no wait over the file's windows, only over the one upload that holds a chunk of the call's entry set.
 - `dcache_flush_ino_pass`: lists the inode's dirty chunks (`dcache_dirty_cis_of`), steals each, adds it to a `flush_pipe`.
 - `dcache_steal_dirty_budgeted`: copies the body, marks the slot clean, opens the PUT window (`put_win_open`), fetches the merge base (`dcache_fetch_merge_base`) when the write is not a whole-chunk overwrite.
 - `dcache_flush_slot_inner_budgeted`: the in-line variant (reclaim of a slot, `dcache_flush_all_slots`): same steps, but the PUT runs on the calling thread and the window closes right after it.

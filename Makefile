@@ -404,6 +404,7 @@ test-report-pressure:
 	python3 tests/test_slot_flush_node_move.py moved_third
 	python3 tests/test_flush_foreign_put_fail.py
 	python3 tests/test_flush_foreign_put_fail.py I J
+	python3 tests/test_flush_foreign_put_fail.py own
 	python3 tests/test_write_budget.py
 	python3 tests/test_append_session_admission.py
 	python3 tests/test_append_session_host.py

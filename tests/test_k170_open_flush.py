@@ -56,6 +56,7 @@ root = Path(__file__).resolve().parents[1]
 w = csrc.module('write')
 f = csrc.module('efs_fuse')
 r = (root / 'src/client/inode_rpc.c').read_text()
+pw = (root / 'src/client/put_window.c').read_text()
 
 
 def fn(src, name, optional=False):
@@ -96,7 +97,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(r, 'efs_client_rpc_too_late', True) +
            ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end',
                                       'dcache_steal_dirty', 'dcache_flush_ino_pass')) +
-           fn(w, 'dcache_flush_ino_devel', True) + fn(w, 'efs_dcache_flush_ino') +
+           fn(w, 'dcache_flush_ino_devel', True) + fn(w, 'dcache_flush_owned_pass', True) + fn(w, 'efs_dcache_flush_ino') +
            fn(f, 'efs_append_flush_report_run') + fn(f, 'append_flush_room_run', True) +
            fn(f, 'efs_append_flush_report') + fn(f, 'efs_utimens_flush_dirty') +
            fn(f, 'append_publish_burst') + fn(f, 'append_reserve_offset') +
@@ -114,6 +115,7 @@ __thread uint64_t efs_client_metadata_seq;
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -189,6 +191,10 @@ uint64_t efs_client_put_refused(void){return __atomic_load_n(&store_refusals,__A
 int efs_client_put_cluster_full(void){return store_final;}
 int efs_client_put_full_since(uint64_t mark){return store_heard&&__atomic_load_n(&store_refusals,__ATOMIC_RELAXED)!=mark;}
 static void flush_pipe_init(struct flush_pipe *p){p->rc=EFS_OK;}
+static __thread int put_win_own;
+''' + ''.join(fn(pw, n) for n in ('put_win_own_scope', 'put_win_own_restore', 'put_win_owning')) + r'''
+static __thread unsigned own_passes,plain_passes; /* takes this thread ran with and without rule B */
+static int park,parked;
 static int flush_pipe_add(struct flush_pipe *p,efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t bg,uint64_t seq,uint32_t end,uint32_t o,uint32_t n,const struct efs_chunk_entry *obs){
  (void)end;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;copied=1;efs_buf_free(b,l);
  if(put_fails){p->rc=put_fails;return EFS_OK;}dirty[i]=0;__atomic_add_fetch(&puts_done,1,__ATOMIC_SEQ_CST);return EFS_OK;}
@@ -210,6 +216,8 @@ static int flush_pipe_drain(struct flush_pipe *p){
 static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *end,uint32_t *o,uint32_t *n,struct efs_chunk_entry *obs,int *have){
  (void)end;(void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
  if(ndl<64)pass_dl[ndl++]=deadline;
+ if(put_win_owning())own_passes++;else plain_passes++;
+ if(park){__atomic_store_n(&parked,1,__ATOMIC_SEQ_CST);for(;;)pause();} /* a cancellation point inside the pass, no stub lock held */
  if(!quiet_during)__atomic_fetch_add(&store_refusals,1,__ATOMIC_RELAXED); /* another drain's PUT is refused while this call runs */
  if(fence_in_pass&&ndl>=2)__atomic_store_n(&fenced,1,__ATOMIC_SEQ_CST); /* after the pass's own fence check */
  if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}
@@ -219,7 +227,8 @@ static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
 #define EFS_FLUSH_ROUNDS_MS 8000u
 struct put_win_flush { int unused; };
 static void put_win_flush_begin(struct put_win_flush *r,efs_ino_t i){(void)r;(void)i;}
-static int dcache_flush_capture(efs_ino_t i,struct put_win_flush *r){(void)i;(void)r;return EFS_OK;}
+static __thread efs_ino_t capture_ino; /* one record per call, as the real put_win_flush on its stack */
+static int dcache_flush_capture(efs_ino_t i,struct put_win_flush *r){(void)r;capture_ino=i;return EFS_OK;}
 static int put_win_flush_next(struct put_win_flush *r,uint32_t *c){(void)r;(void)c;return 0;}
 static void put_win_flush_end(struct put_win_flush *r){(void)r;}
 static void put_win_flush_done(struct put_win_flush *r,uint32_t c){(void)r;(void)c;}
@@ -229,6 +238,11 @@ static uint64_t dcache_seq_now(void){return 0;}
 static int dcache_flush_ci(efs_ino_t i,uint32_t c,int *t,uint64_t *q){(void)i;(void)c;*t=0;*q=0;return EFS_OK;}
 static int put_win_wait_ci(efs_ino_t i,uint32_t c,unsigned ms){(void)i;(void)c;(void)ms;return 0;}
 static int put_win_wait_marked(efs_ino_t i,uint32_t c,uint64_t q){(void)i;(void)c;(void)q;return 0;}
+/* K171 rule B's owned pass is the product's; its view of the cache is the one dirty chunk of the file. */
+static int dcache_own_look(efs_ino_t i,uint32_t c,uint64_t s0,uint64_t need,int force,uint64_t *w){(void)c;(void)s0;(void)need;(void)force;(void)w;return dirty[i]!=0;}
+static uint64_t dcache_newest_stored(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+static int cmp_u32(const void *a,const void *b){(void)a;(void)b;return 0;}
+static int put_win_flush_keys(struct put_win_flush *r,uint32_t **out){(void)r;return dcache_dirty_cis_of(capture_ino,out);}
 ''' + units + r'''
 /* REPORT stub: it published the file, so its units retire. */
 int efs_client_report_dirty_ino(efs_ino_t ino,int s){(void)s;pthread_mutex_lock(&g_unit_mu);struct unit_ino *u=unit_find(ino,0);if(u)u->n=0;pthread_mutex_unlock(&g_unit_mu);return EFS_OK;}
@@ -348,6 +362,7 @@ static void *fencer(void *p){(void)p;wait_for_waiter();__atomic_store_n(&fenced,
 static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *took){
  struct fuse_file_info fi={0,ino};
  uint64_t t0=stats_now_ms();int rc;
+ own_passes=plain_passes=0;
  if(!strcmp(path,"unit")){
   /* 63 dirty chunks in one unit already: the next overlapping write would pass 64. */
   struct efs_unit_writer first={0};
@@ -380,6 +395,10 @@ static int do_write(const char *path,efs_ino_t ino,uint64_t budget_ms,uint64_t *
  if(budget_ms)efs_wait_scope_leave(&sc);else assert(!deadline);
  *took=stats_now_ms()-t0;
  assert(!efs_buf_pressure_alloc_active()&&!efs_wait_current());
+ /* K171 rule B: close(), fsync() and an O_SYNC write() take their own copies, every other caller does not, and the
+  * choice does not stay on the thread. */
+ int own=!strcmp(path,"close")||!strcmp(path,"fsync")||!strcmp(path,"sync")||!strcmp(path,"dsync");
+ assert(own?!plain_passes:!own_passes);assert(!put_win_owning());
  assert(efs_qlock_trylock(&stripes[ino],ino,"test")==EFS_OK);efs_qlock_unlock(&stripes[ino]);
  return rc;
 }
@@ -393,6 +412,9 @@ static unsigned creates_admitted(void){
  deadline=0;return n;
 }
 struct appender {const char *path;uint64_t budget,took;int rc;};
+static void cancel_seen(void *p){*(int *)p=put_win_owning();}
+static int owning_after_cancel=-1;
+static void *cancelled_close(void *p){(void)p;uint64_t took;pthread_cleanup_push(cancel_seen,&owning_after_cancel);(void)do_write("close",3,0,&took);pthread_cleanup_pop(0);return NULL;}
 static void *appending(void *p){struct appender *me=p;me->rc=do_write(me->path,3,me->budget,&me->took);return NULL;}
 
 #define RESERVE (64*EFS_CHUNK_SIZE)
@@ -519,6 +541,19 @@ int main(int argc,char **argv){
   int rc=do_write("unit",3,5000,&took);
   printf("fence rc=%d took_ms=%llu\n",rc,(unsigned long long)took);fflush(stdout);
   assert(rc==-EIO&&took<5000);assert(!pthread_join(t,NULL));
+ }else if(!strcmp(argv[1],"own_next")){
+  /* one thread: a close(), then a truncate() and an append on it keep the old flush (do_write asserts each) */
+  assert(!do_write("close",3,0,&took)&&own_passes);
+  assert(!do_write("truncate",3,0,&took)&&plain_passes);
+  assert(!do_write("fsync",3,0,&took)&&own_passes);
+  assert(!do_write("utimens",3,0,&took)&&plain_passes);
+ }else if(!strcmp(argv[1],"own_cancel")){
+  /* a close() cancelled inside its flush leaves the choice off the thread; the process ends with the stripe held */
+  park=1;pthread_t t;assert(!pthread_create(&t,NULL,cancelled_close,NULL));
+  while(!__atomic_load_n(&parked,__ATOMIC_SEQ_CST))sched_yield();assert(!pthread_cancel(t));void *res;assert(!pthread_join(t,&res));
+  printf("own_cancel owning_after=%d\n",owning_after_cancel);fflush(stdout);
+  assert(res==PTHREAD_CANCELED&&owning_after_cancel==0);
+  _exit(0);
  }else if(!strcmp(argv[1],"admission")){
   /* An O_APPEND write waits for room before its reservation: the mount's other mutations go on. */
   hold_all();struct appender a={"reserve",10000,0,1};pthread_t t;assert(!pthread_create(&t,NULL,appending,&a));
@@ -566,7 +601,7 @@ int main(int argc,char **argv){
 modes = os.environ.get('K170_MODES', ' '.join(
     '%s:%s' % (p, m) for p in ('unit', 'burst', 'reserve', 'sync', 'dsync', 'fsync', 'close', 'fallocate', 'utimens', 'truncate')
     for m in ('release', 'deadline', 'malloc', 'full', 'final', 'refused', 'io', 'before')
-) + ' close:busy fsync:busy noise transient late fence full_fence sent_full sent_full_kept admission handoff handoff_deadline two two_release').split()
+) + ' close:busy fsync:busy noise transient own_next own_cancel late fence full_fence sent_full sent_full_kept admission handoff handoff_deadline two two_release').split()
 cc = shlex.split(os.environ.get('CC', 'cc'))
 clang = 'clang' in subprocess.run(cc + ['--version'], capture_output=True, text=True).stdout
 with tempfile.TemporaryDirectory(prefix='efs-k170-open-') as d:
