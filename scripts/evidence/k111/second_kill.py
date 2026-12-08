@@ -18,11 +18,15 @@ mount and one peer mount. Each round, with the cluster whole:
 Evidence per round: JSON line (report.jsonl), the client log slice with the
 stripe lines ("fragments=DLM ... need 2", "restarted members: N fragments
 proven by their barrier history, N lost"), all daemon and mount logs kept.
+The written file is opened, written, fsynced and closed by a separate writer
+process: a process holding a descriptor on the mount sends a FUSE FLUSH when its
+child execs or closes it, which with two members down waits for the member that
+child was about to start.
 No product code is touched; no wait or bound of the product is changed (the
 only deadline is the driver's own, for the retry fsync loop).
 Usage: second_kill.py --rel TREE --root EMPTY_DIR --port P --members 3 --rounds 20
 """
-import argparse, hashlib, json, os, random, re, sys, time
+import argparse, hashlib, json, multiprocessing, os, random, re, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -65,6 +69,26 @@ def wait_up(c, n, deadline_s=90):
     return False
 
 
+def write_all(fd, data):
+    try:
+        for off in range(0, len(data), 1 << 20):
+            os.write(fd, data[off:off + (1 << 20)])
+        return 'ok'
+    except OSError as e:
+        return f'errno={e.errno}'
+
+
+def start_node(c, i):
+    for f in os.listdir('/proc/self/fd'):
+        try:
+            to = os.readlink(f'/proc/self/fd/{f}')
+        except OSError:
+            continue  # listdir's own descriptor
+        if to.startswith((f'{c.root.resolve()}/mnt/', f'{c.root.resolve()}/peer/')):
+            raise RuntimeError(f'starting node {i} with a mount descriptor open: {to}')
+    c.start_node(i)
+
+
 def fsync_loop(fd, deadline_s):
     rcs, end = [], time.monotonic() + deadline_s
     while True:
@@ -103,6 +127,7 @@ def main():
     logs = root / 'logs'
     fuse_log = logs / 'fuse-mnt.log'
     rows, pids = [], set()
+    writer = None
     try:
         for i in range(1, n + 1):
             c.start_node(i, join=True)
@@ -115,6 +140,7 @@ def main():
         else:
             raise RuntimeError('cluster never formed')
         mnt, peer = c.mount('mnt'), c.mount('peer')
+        writer = multiprocessing.get_context('fork').Pool(1)  # owns every descriptor held across a member start
         for rd in range(1, a.rounds + 1):
             mode = 'down' if rd % 2 else 'back'
             delay = DELAYS_MS[(rd // 2) % len(DELAYS_MS)] if mode == 'down' else DELAYS_MS[(rd // 2 + 3) % len(DELAYS_MS)]
@@ -130,13 +156,8 @@ def main():
             row['t_kill_M'] = time.time()
             base = wchar(c.procs[A].pid)
             path = mnt / f'r{rd}'
-            fd = os.open(str(path), os.O_CREAT | os.O_WRONLY)
-            try:
-                for off in range(0, a.bytes, 1 << 20):
-                    os.write(fd, data[off:off + (1 << 20)])
-                row['write'] = 'ok'
-            except OSError as e:
-                row['write'] = f'errno={e.errno}'
+            fd = writer.apply(os.open, (str(path), os.O_CREAT | os.O_WRONLY))
+            row['write'] = writer.apply(write_all, (fd, data))
             t_put = wait_first_put(c.procs[A].pid, base, 20)
             row['first_put_seen'] = t_put is not None
             if mode == 'down':
@@ -144,17 +165,17 @@ def main():
                     while time.monotonic() < t_put + delay / 1000.0:
                         pass
                 c.kill_node(A); row['t_kill_A'] = time.time(); row['kill_after_put_ms'] = None if t_put is None else round((time.monotonic() - t_put) * 1000, 1)
-                c.start_node(M); c.start_node(A)
+                start_node(c, M); start_node(c, A)
             else:
-                c.start_node(M)
+                start_node(c, M)
                 t_up = time.monotonic()
                 while time.monotonic() < t_up + delay / 1000.0:
                     pass
                 c.kill_node(A); row['t_kill_A'] = time.time(); row['kill_after_put_ms'] = None if t_put is None else round((time.monotonic() - t_put) * 1000, 1)
-                c.start_node(A)
+                start_node(c, A)
             row['whole'] = wait_up(c, n)
             t0 = time.monotonic()
-            allrc = fsync_loop(fd, a.fsync_deadline)
+            allrc = writer.apply(fsync_loop, (fd, a.fsync_deadline))
             row['fsync'] = allrc[:3] + ([['...', len(allrc) - 4]] if len(allrc) > 4 else []) + allrc[-1:] if len(allrc) > 4 else allrc
             row['fsync_attempts'], row['fsync_eio'] = len(allrc), sum(1 for x in allrc if x[0])
             allrc = [allrc[0], allrc[-1]]
@@ -162,7 +183,7 @@ def main():
             row['first_fsync_eio'] = allrc[0][0] != 0
             row['fsync_ok'] = allrc[-1][0] == 0
             try:
-                os.close(fd)
+                writer.apply(os.close, (fd,))
             except OSError as e:
                 row['close'] = f'errno={e.errno}'
             try:
@@ -203,6 +224,8 @@ def main():
         for nm, pr in list(c.clients.items()):
             pids.add(pr.pid)
         (root / 'pids.txt').write_text('\n'.join(map(str, sorted(pids))) + '\n')
+        if writer:
+            writer.terminate(); writer.join()  # its descriptor would keep the mount busy
         try:
             c.stop_all()
         except Exception as e:
