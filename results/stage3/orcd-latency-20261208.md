@@ -21,6 +21,31 @@ two-file observation is the basis for the visibility result.
 | Final fsync and publication | [K271](../../docs/status/k/K271.md), related [K238](../../docs/status/k/K238.md) | The 10 GiB fsync took 336.663 ms, including 317.294 ms in flush/REPORT and 19.265 ms in DATA_COMMIT. Reopen checksum passed. Time publication and each holder's durability waits on joined IDs. Earlier subtype-v3 counted 793 REPORT attempts and an earlier arm counted 799; neither is a count for this fsync. |
 | Shared RDMA delivery | [K279](../../docs/status/k/K279.md) | Sender/poller CPU and blocked client polls occur across paths. Their share of rename or read elapsed latency is unknown. Time completion, notification and worker resumption on the same host. |
 
+## Parallel review of the retained traces
+
+The four workers reanalyzed the same candidate and captures. The live preflight
+checked the build and primary mount. No new workload or privileged capture ran.
+
+| Boundary established | Remaining question |
+| --- | --- |
+| **Read.** The 10,239 pairing decisions cover 10,238 distinct offsets. Two callbacks had no record and one offset had both a skip and a successful pair. Contiguous forward map bursts appeared in 96/103 of the slowest callbacks versus 0/5,120 in the middle half. | The timing and range shape fit speculative layout expansion. Which caller triggered it, and how long did the foreground wait? Explain the startup and slow non-burst examples separately. |
+| **Write.** Matched callbacks account for 17.551 of the 17.732 slow-write syscall seconds. In a separate arm the 52 slowest admitted stores took 12.559 ms median versus 0.220 ms for distinct nearby fast writes on the same threads. The 10 GiB final fsync spent 317.294 of 336.663 ms flushing/publishing. | Which wait or work inside the admitted store accounts for the excess? Match any blocked slot to its releaser. Separate REPORT service and per-holder durability with joined IDs; only one final fsync was timed per arm. |
+| **Attributes.** 768/768 clean diagnostic setters joined their helper by inode and mask. Mode and explicit atime+mtime RPC medians were 0.868 and 4.905 ms; per-call median residuals were 2.884 and 3.106 ms. | Time the clean outer barrier and split the server route/fence from delivery. None of the 12 short write-then-time cases observed the pending predicate. The two clean peer mtime checks do not exercise this race. |
+| **Rename and RDMA.** Four thousand distinct mutations succeeded on first attempt. At eight workers the reply wait p95 was 8.447 ms. In the earlier eight-worker cohort, the mutation accounted for 88.525% of cumulative duration in the slowest 500 of 10,000 renames. | Match requests across async transaction work, quorum/ACK, resolve and reply. For delivery, separate already-ready from producer- or self-signaled receives. The 20-second admin recipe has only a shell syntax check. Three of four short read/write server streams remain empty. |
+
+Recompute the write cohort by joining single-stream successful byte offsets
+to callback offsets, then comparing the top 52 of 1,024 admitted stores to
+52 distinct faster-half writes on the same thread selected by nearest offset.
+For the read cohort, order the 10,240 callbacks by duration; join pair markers
+by inode/offset/size and count windows with at least four replies between pair
+completion and callback exit. Background fanout can share those markers.
+For clean attributes subtract the four recorded helper stages per operation
+before taking the residual median. Checks and capture recipes are indexed in
+the qualification workspace under
+`outputs/orcd-parallel-hotpaths-20261208/{rename,read,write,attributes}/`.
+All evidence in this section refers to the measured 1f28b0e28c14 build,
+including where the branch subsequently advanced.
+
 ## Fixture and reproduction
 
 Measured server source `1f28b0e28c149fcf8c2d80ca672ef11fa97e82ed`,

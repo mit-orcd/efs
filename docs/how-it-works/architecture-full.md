@@ -1655,7 +1655,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ### Alpha 1.1 profiling follow-up
 
-[December 8 hot-path register and measurements](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification.
+[December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification.
 
 ### Current-design performance investigation
 

@@ -516,6 +516,13 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
     return EFS_OK;
 }
 
+void efs_conn_expect_reply(struct efs_conn *c, uint32_t hdr_len,
+                           void *body, uint32_t body_len)
+{
+    if (c->rc)
+        efs_rdma_message_place(c->rc, hdr_len, body, body_len);
+}
+
 int efs_conn_recv_msg_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
                            void *hdr, uint32_t hdr_len,
                            void *body, uint32_t body_len)
@@ -528,11 +535,21 @@ int efs_conn_recv_msg_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
 
     const uint8_t *pl = NULL;
     uint32_t plen = 0;
+    efs_conn_expect_reply(c, hdr_len, body, body_len);
     int rc = conn_rdma_frame(c, type, &pl, &plen);
+    efs_conn_expect_reply(c, 0, NULL, 0); /* the loan ends with this call */
 
     if (rc != EFS_OK)
         return rc;
     c->last_recv_chan = EFS_CONN_RDMA;
+    uint32_t placed_len = 0;
+    const void *placed = efs_rdma_message_placed(c->rc, &placed_len);
+    /* A direct reply is only good for the destination that was named. */
+    if (placed && (placed != body || placed_len != body_len ||
+                   plen != 1 + hdr_len + body_len)) {
+        efs_rdma_message_release(c->rc);
+        return EFS_ERR_PROTO;
+    }
     if (hdr_len>UINT32_MAX-1 || body_len>UINT32_MAX-1-hdr_len ||
         (plen != 1 && plen != 1 + hdr_len + body_len)) {
         efs_rdma_message_release(c->rc);
@@ -542,7 +559,7 @@ int efs_conn_recv_msg_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
     if (plen > 1) {
         if (hdr_len > 0)
             memcpy(hdr, pl + 1, hdr_len);
-        if (body_len > 0)
+        if (body_len > 0 && !placed)
             memcpy(body, pl + 1 + hdr_len, body_len);
     }
     efs_rdma_message_release(c->rc);

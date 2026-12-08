@@ -137,6 +137,88 @@ static void failures(void)
     assert(efs_rmsg_rx_peek(&a) && !memcmp(efs_rmsg_rx_peek(&a)->frame,body,40));
     efs_rmsg_rx_destroy(&a);efs_rmsg_rx_destroy(&r);assert(!b.used);
 }
+/* K270: a named destination takes a one-frame reply of the expected length
+ * with no assembly buffer, and nothing else ever writes it. */
+static unsigned allocs,deallocs;
+static void *counted_alloc(size_t n) { allocs++;return malloc(n); }
+static void counted_free(void *p) { deallocs++;free(p); }
+#define HL 32u
+#define BL 64u
+#define FULL (6u+HL+BL)
+static unsigned char wire[32+FULL+1],msg[FULL+1],dest[BL+2];
+static size_t reply(uint64_t id, unsigned total, unsigned off, unsigned n)
+{
+    for(unsigned i=0;i<total;i++) msg[i]=(unsigned char)(i*7u+id);
+    be32(msg,total-4);
+    return segment(wire,id,total,off,n,msg);
+}
+static void start(struct efs_rmsg_rx *r, struct efs_rmsg_budget *b, unsigned hdr_len)
+{
+    *b=(struct efs_rmsg_budget){4096,0};
+    assert(!efs_rmsg_rx_init(r,b,4096,256,256,2));
+    r->alloc=counted_alloc;r->dealloc=counted_free;allocs=deallocs=0;
+    memset(dest,0xee,sizeof(dest));
+    efs_rmsg_rx_place(r,hdr_len,dest+1,BL);
+}
+static void untouched(void)
+{ for(unsigned i=0;i<sizeof(dest);i++) assert(dest[i]==0xee); }
+static void direct(void)
+{
+    struct efs_rmsg_rx r;struct efs_rmsg_budget b;const struct efs_rmsg_view *v;
+    start(&r,&b,HL);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL,0,FULL))==1);
+    assert(!allocs && !b.used);
+    assert(!memcmp(dest+1,msg+6+HL,BL) && dest[0]==0xee && dest[BL+1]==0xee);
+    v=efs_rmsg_rx_peek(&r);
+    assert(v && v->len==FULL && v->body==dest+1 && v->body_len==BL);
+    assert(!memcmp(v->frame,msg,6+HL));
+    /* One loan, one reply: send-side progress cannot write it again. */
+    memset(dest,0xee,sizeof(dest));
+    assert(efs_rmsg_rx_feed(&r,wire,reply(2,FULL,0,FULL))==1);
+    untouched();assert(allocs==1);
+    efs_rmsg_rx_destroy(&r);assert(deallocs==1 && !b.used);
+    /* Status-only, short and long replies keep the assembly path, and the
+     * destination is gone for the reply after them. */
+    const unsigned other[]={6,FULL-1,FULL+1};
+    for(unsigned i=0;i<3;i++) {
+        start(&r,&b,HL);
+        assert(efs_rmsg_rx_feed(&r,wire,reply(1,other[i],0,other[i]))==1);
+        v=efs_rmsg_rx_peek(&r);
+        assert(allocs==1 && !v->body && v->len==other[i] && !memcmp(v->frame,msg,other[i]));
+        efs_rmsg_rx_release(&r);
+        assert(efs_rmsg_rx_feed(&r,wire,reply(2,FULL,0,FULL))==1);
+        untouched();assert(allocs==2);efs_rmsg_rx_destroy(&r);
+    }
+    start(&r,&b,HL); /* two frames */
+    assert(!efs_rmsg_rx_feed(&r,wire,reply(1,FULL,0,50)));
+    assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL,50,FULL-50))==1);
+    v=efs_rmsg_rx_peek(&r);
+    assert(allocs==1 && !v->body && !memcmp(v->frame,msg,FULL));
+    untouched();efs_rmsg_rx_destroy(&r);
+    /* Forgotten (a receive that timed out, a pooled connection): a late
+     * reply on a healthy stream is assembled. */
+    start(&r,&b,HL);efs_rmsg_rx_place(&r,0,NULL,0);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL,0,FULL))==1);
+    untouched();assert(allocs==1);efs_rmsg_rx_destroy(&r);
+    /* A reply header too long for a direct view. */
+    start(&r,&b,EFS_RMSG_PLACE_HDR+1);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL+1,0,FULL+1))==1);
+    untouched();assert(allocs==1);efs_rmsg_rx_destroy(&r);
+    /* Named while an earlier reply is still queued. */
+    start(&r,&b,HL);efs_rmsg_rx_place(&r,0,NULL,0);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(1,6,0,6))==1);
+    efs_rmsg_rx_place(&r,HL,dest+1,BL);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(2,FULL,0,FULL))==1);
+    untouched();assert(allocs==2);efs_rmsg_rx_destroy(&r);
+    /* Dropped connection: a poisoned or destroyed stream never writes it. */
+    start(&r,&b,HL);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(2,FULL,0,FULL))==-1);
+    efs_rmsg_rx_destroy(&r);untouched();
+    start(&r,&b,HL);efs_rmsg_rx_destroy(&r);
+    efs_rmsg_rx_place(&r,HL,dest+1,BL);
+    assert(efs_rmsg_rx_feed(&r,wire,reply(1,FULL,0,FULL))==-1);
+    untouched();assert(!allocs && !b.used);
+}
 static void credits(void)
 {
     struct efs_rmsg_credits c;
@@ -175,10 +257,10 @@ static void *worker(void *unused)
 }
 int main(void)
 {
-    setup();golden();sizes();failures();credits();pthread_t t[8];
+    setup();golden();sizes();failures();direct();credits();pthread_t t[8];
     for(unsigned i=0;i<8;i++) assert(!pthread_create(&t[i],NULL,worker,NULL));
     for(unsigned i=0;i<8;i++) assert(!pthread_join(t[i],NULL));
     assert(!shared.used);
-    puts("RDMA message foundation: golden bytes, 64MiB+ framing, malformed streams, allocation/queue/global refusal, credits and concurrent reservations PASS");
+    puts("RDMA message foundation: golden bytes, 64MiB+ framing, malformed streams, allocation/queue/global refusal, direct one-frame receive, credits and concurrent reservations PASS");
     return 0;
 }

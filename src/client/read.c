@@ -186,6 +186,9 @@ static int get_pair_start(struct frag_get_job *job, struct efs_conn **conn,
         efs_client_node_note_fail(job->node);
         *conn = NULL;
     }
+    /* K270: the readiness poll receives the reply before get_one_reply runs. */
+    if (*conn)
+        efs_conn_expect_reply(*conn, EFS_HASH_SIZE, job->out, job->frag_len);
     efs_client_rpc_set_deadline_ms(previous);
     return *conn != NULL;
 }
