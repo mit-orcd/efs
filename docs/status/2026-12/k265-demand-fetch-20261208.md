@@ -4,7 +4,7 @@
 
 ## Setup
 
-The [K264](../k/K264.md#read-rates) cluster, client and 10 GiB file, source `173a01cea` (K264 built). The probe build adds timers to a scratch copy ([`probe.py`](../../../scripts/evidence/k265/probe.py)), read by [`reduce.py`](../../../scripts/evidence/k265/reduce.py). 1 MiB `pread()`, fresh mount per case, three runs, [`run.sh probe` and `run.sh whatif`](../../../scripts/evidence/k264/run.sh). Probed rates match unprobed ones within 3 percent. Raw records were not kept.
+The [K264](../k/K264.md#read-rates) cluster, client and 10 GiB file, source `173a01cea` (K264 built). The probe build adds timers to a scratch copy ([`probe.py`](../../../scripts/evidence/k265/probe.py)), read by [`reduce.py`](../../../scripts/evidence/k265/reduce.py). 1 MiB `pread()`, fresh mount per case, three runs, [`run.sh probe` and `run.sh whatif`](../../../scripts/evidence/k264/run.sh). Probed rates match unprobed ones within 3 percent. The patch applies to `173a01cea`; [K270](../k/K270.md) option 1, merged into `alpha-1.1` afterwards, changed the receive path, so the receive times below are from before it. Raw records were not kept.
 
 ## The split
 
