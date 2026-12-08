@@ -543,7 +543,7 @@ with tempfile.TemporaryDirectory(prefix='efs-get-integrity-', dir=os.environ.get
                     '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(path), str(root / 'libefs.a'), '-lm', '-ldl', '-libverbs', '-o', str(binary)],
                    check=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_') or k == 'EFS_RDMA_DEV'}
+    env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
     # Refusals log one line each (read.c); show them only on a failure.
     run = subprocess.run(wrap()+[str(binary)], env=env, timeout=60, capture_output=True, text=True)
     print(run.stdout, end='')

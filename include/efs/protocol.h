@@ -2171,7 +2171,8 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload,
 /* K270: the reply to the request just sent on c may be received straight into
  * body (efs_rmsg_rx_place). Call after the send; follow with
  * efs_conn_recv_msg_into on the same body, or drop the connection. NULL
- * forgets. No effect on TCP. */
+ * forgets. No effect on TCP. No other receive call may consume the reply:
+ * a directly received message has no payload buffer to hand over. */
 void efs_conn_expect_reply(struct efs_conn *c, uint32_t hdr_len,
                            void *body, uint32_t body_len);
 int efs_conn_recv_msg_into(struct efs_conn *c, uint8_t *type, uint8_t *status,

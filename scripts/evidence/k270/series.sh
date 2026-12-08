@@ -7,6 +7,7 @@ set -u
 cd "$(dirname "$0")/../../.."
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${EFS_RDMA_DEV:-mlx5_0} EFS_STORE_ROOT=/data1/efs/runs/${RUN:?}
 export TMPDIR=/tmp/$RUN-w EFS_EVIDENCE_PORTS=${PORTS:-48000-48999} EFS_EVIDENCE_REUSE=1
+for t in {stock,probe}-{base,head}; do [ -f $t/tests/store_root.py ] || { echo "$t has no tests/store_root.py: stores would not go to the data volume" >&2; exit 2; }; done
 one() { # name tree cases
     echo "== $1 tree=$2 cases=$3"; uptime
     timeout 900 python3 scripts/evidence/k270/run.py $2 "$TMPDIR/$1" $3
