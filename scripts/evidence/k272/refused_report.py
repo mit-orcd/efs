@@ -36,7 +36,10 @@ def case(then, shape):
                 os.close(fd)
             except OSError as e:
                 said += ' close:' + errno.errorcode[e.errno]
-        read = t.say(want, path.read_bytes()) or 'bytes right'
+        try:
+            read = t.say(want, path.read_bytes()) or 'bytes right'
+        except OSError as e:
+            read = 'read: ' + errno.errorcode[e.errno]
         print(f'RESULT {then}-{shape}: {said}; {read}; {time.monotonic() - start:.1f} s', flush=True)
     run.__name__ = f'{then}-{shape}'
     return run
