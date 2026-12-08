@@ -1088,9 +1088,13 @@ static uint32_t rdcache_slot(efs_ino_t ino, uint32_t ci)
     /* Allocations in one metadata shard differ by 4096: masking a
      * product sent all of their chunk-0 reads to one two-way bucket.
      * Mix the allocation counter, then retain the chunk-index permutation
-     * so one file's sequential chunks do not collide within a cache lap. */
+     * so one file's sequential chunks do not collide within a cache lap.
+     * K264: the permutation repeats every 4096 chunks (512 MiB), so each
+     * such block starts at its own golden-ratio offset, or readers of
+     * aligned ranges share every bucket. */
     uint64_t h = efs_ino_lock_slot(ino, RDCACHE_SLOTS);
-    h ^= (uint64_t)ci * UINT64_C(0xBF58476D1CE4E5B9);
+    uint64_t at = ci + ((ci / RDCACHE_SLOTS * UINT64_C(0x9E3779B97F4A7C15)) >> 52); /* 52: 64 - log2(SLOTS) */
+    h ^= at * UINT64_C(0xBF58476D1CE4E5B9);
     return (uint32_t)(h & (RDCACHE_SLOTS - 1));
 }
 
