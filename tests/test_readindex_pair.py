@@ -16,6 +16,8 @@ code=r'''
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+#include <signal.h>
+#include <unistd.h>
 #define EFS_RAFT_LEADER 2
 struct efs_raft {int role,pending,fail,quorum;uint64_t round,term,commit,read_index;};
 #define READ_PROOF_NGROUPS 2
@@ -164,6 +166,11 @@ body=s[a:b]
 assert 'round=admission->round;admitted_term=admission->term' in body
 assert 'if (v.term != admitted_term)' in body
 assert 'host_view_covers(&v, want, round, admitted_term)' in body
+# A control must abort. Its core goes to the host's crash handler (apport takes 1 s alone, one at a time),
+# which outlived the 5 s bound when several controls aborted together: leave through the handler instead.
+def no_core(text):
+ assert text.count('int main(void){')==1
+ return text.replace('int main(void){','static void no_core(int sig){(void)sig;_exit(134);}\nint main(void){signal(SIGABRT,no_core);')
 with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
@@ -179,7 +186,7 @@ with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
  # The old serialized path must fail the follower-progress barrier, bounded.
  mixed=code.index('    /* The first leader\'s exact admission/request already exists.')
  end=code.index('    for(unsigned i=0;i<2;i++){\n        rc=lead[i]?host_read_index_admitted',mixed)
- old_pair=Path(d)/'serialized-mixed.c';old_pair.write_text(code[:mixed]+code[end:])
+ old_pair=Path(d)/'serialized-mixed.c';old_pair.write_text(no_core(code[:mixed]+code[end:]))
  subprocess.run(['cc','-std=gnu11','-pthread','-I'+str(root/'include'),str(old_pair),'-o',str(old_pair.with_suffix(''))],check=True)
  old_result=subprocess.run([str(old_pair.with_suffix(''))],capture_output=True,timeout=5)
  assert old_result.returncode!=0 and b'ETIMEDOUT' in old_result.stderr, 'serialized mixed path did not fail the concurrency oracle'
@@ -187,7 +194,7 @@ with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
  negative=Path(d)/'late-round.c'
  old='uint64_t begun=__atomic_load_n(&g->ri_begun,__ATOMIC_SEQ_CST);'
  assert old in code
- negative.write_text(code.replace(old,'uint64_t begun=v->read_round;'))
+ negative.write_text(no_core(code.replace(old,'uint64_t begun=v->read_round;')))
  subprocess.run(['cc','-std=gnu11','-pthread','-I'+str(root/'include'),str(negative),'-o',str(negative.with_suffix(''))],check=True)
  result=subprocess.run([str(negative.with_suffix(''))],capture_output=True)
  assert result.returncode != 0, 'unpublished-begin negative unexpectedly passed'
