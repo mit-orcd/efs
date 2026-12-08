@@ -14,7 +14,8 @@ variant:
   kill     the stopped leader is killed (SIGKILL): its connections close
   hang     nothing: the leader stays stopped
   stop     the answering member (the home group's leader) is stopped with SIGTERM; its exit is timed
-Prints one JSON line: leaders, members, and per caller the return value and the seconds from its own start (the
+Prints one JSON line (the first five variants also print it before the cleanup, as `result {...}`; stop can then hang
+in the cleanup behind its blocked fsync()): leaders, members, and per caller the return value and the seconds from its own start (the
 event comes 0.6 s after fsync()'s start and 0.3 s after stat()'s). A caller still blocked 45 s later is named in
 left_blocked; its time then includes the end of the run.
 Run it in a tree built as it is (wait 0.9 s) and in one built with HOST_DELEGATION_PARK_MS 0 (no wait) and compare.
