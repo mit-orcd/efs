@@ -1963,6 +1963,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D92 — K005: an operator's fence alone releases the fenced session's cache rights (ruled at the user's request, Dec 8)
+
+Candidate 2 failed [K005](../status/k/K005.md): mount A holds `flock(LOCK_EX)` and a file's write-cache right and is stopped; the operator fences A's session; mount B's `open(O_RDWR)` returns EIO after 30 s, since the K236 merge `c788b9780` (candidate 1 opened it). K236 releases the right only after a second operator command, `raft-session attest-terminated`, which the operator cannot truthfully give for a client that is cut off but alive. The coordinator put "Fence releases it" or "Fence plus attest" to the user; the user answered "ask "fable questions" on what to do", and that session ruled: **a completed fence releases every cache right of the fenced session (UUID, epoch)**; the K005 test stays as it is and is the red-before. D78 is not touched (a fence is the operator's act, not an automatic take-over); D59 again holds as one command.
+
+The price, in POSIX terms: on the fenced mount only, between the fence and its next contact with a member, its `read()` can return bytes older than another mount has since stored and its `write()` can return a count for bytes that are never stored; its unflushed bytes are lost and its `fsync()`/`close()` return EIO (D86). No other mount sees wrong data. Conditions set by the ruling: rights bound to (UUID, epoch), no revival on a new epoch; on its first contact after the fence the mount drops its rights and stops serving reads from its cache; a mount without member contact for the D64 no-progress budget stops serving from its rights (or the limit says the window is unbounded until the client is stopped); both metadata groups agree before B is admitted; a fence that did not complete never looks like success; tests and limits row P25 that assert fence plus attest change with it.
+
+Supersedes the "approved recovery contract" of fence plus attestation in `docs/testing/k236-delegation-20261202.md` (line 169). The coordinator found no user decision for that contract: the word comes from the K236 work record written in commit `3fbfc8463` (Dec 2); it is not in this register. The coordinator's reading, not the user's words: the work goes to the K236 session.
+
 ### D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
 
 Asked by the reviewing session on Dec 7 (relayed to the session that wrote this entry), "Did you designate K260 and K261
