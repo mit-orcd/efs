@@ -294,7 +294,7 @@ Historical October 22 legend (retained):
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFIED | no | [K168](k/K168.md) |
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFIED | no | [K169](k/K169.md) |
 | K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFY | yes | [K170](k/K170.md) |
-| K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | OPEN | yes | [K171](k/K171.md) |
+| K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | FIXED | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFIED | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFIED | yes | [K173](k/K173.md) |
 | K174 | A mount that renamed a file keeps its old size after another mount truncates it, and its next write puts the old length back | client, attribute overlay after a rename (two mounts) | VERIFY | yes | [K174](k/K174.md) |
@@ -392,7 +392,7 @@ Historical October 22 legend (retained):
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
 
-Current counts: 44 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 24 OPEN (267 rows).
+Current counts: 45 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 23 OPEN (267 rows).
 <!-- K-REGISTER:END -->
 
 
