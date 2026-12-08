@@ -358,3 +358,44 @@ with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
                     '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', str(exe)], check=True)
     subprocess.run([*wrap(), str(exe)], check=True, timeout=60)
 print('k263 read pair: one wait per cached read; truncate, epoch, error and first-read cases fall back PASS')
+
+# K263 step 1b: the paired GETATTR receive does not wait on a member already marked down (GETCHUNKS found it silent).
+r = (root / 'src/client/inode_rpc.c').read_text()
+a = r.index('int efs_client_rpc_getattr_recv(')
+code = r'''
+#include "client_internal.h"
+#include <assert.h>
+#include <stdlib.h>
+__thread int efs_client_row_uncached;
+static int down, waits, drops;
+int efs_client_node_is_down(efs_node_id_t n) { (void)n; return down; }
+void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; waits++; }
+int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *l) { (void)c; (void)t; (void)p; (void)l; return -1; }
+void efs_client_conn_drop_one(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; drops++; }
+void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; assert(0); }
+void efs_client_node_note_ok(efs_node_id_t n) { (void)n; assert(0); }
+int efs_client_rpc_past_deadline(void) { return 0; }
+void efs_client_epoch_note(efs_ino_t i, uint64_t e) { (void)i; (void)e; }
+static int rpc_status_to_efs(int s) { (void)s; return EFS_ERR_PROTO; }
+static void rpc_learn_leader(const struct efs_msg_inode_reply *m) { (void)m; }
+static void vic_note(const struct efs_inode *i) { (void)i; }
+''' + r[a:r.index('\n}', a) + 2] + r'''
+int main(void)
+{
+    struct efs_inode row;
+    struct efs_conn *c = (struct efs_conn *)&row;
+    down = 1;
+    assert(efs_client_rpc_getattr_recv(42, 1, c, &row) == EFS_ERR_NET && waits == 0 && drops == 1);
+    down = 0;
+    assert(efs_client_rpc_getattr_recv(42, 1, c, &row) == EFS_ERR_NET && waits == 1 && drops == 2);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-read-pair-down-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(code)
+    exe = p.with_suffix('')
+    subprocess.run(['cc', '-std=gnu11', '-g', '-pthread', '-Wall', '-Wno-unused-function', *cflags(),
+                    '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', str(exe)], check=True)
+    subprocess.run([*wrap(), str(exe)], check=True, timeout=60)
+print('k263 read pair: a member marked down is not waited for again PASS')
