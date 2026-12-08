@@ -126,7 +126,8 @@ The mount already asks for `max_write` of 4 MiB; the 256-page limit is a kernel 
 
 ## Reproduce
 
-On a scratch copy of the tree on a Linux host. A plain `make` clones libfuse from GitHub if `deps/libfuse` is missing.
+Scripts: `scripts/evidence/k274/probe.py`, `scripts/evidence/k274/shapes.py`, `scripts/evidence/k274/dd.py`,
+`scripts/evidence/k274/whatif.py`. On a scratch copy of the tree on a Linux host. A plain `make` clones libfuse from GitHub if `deps/libfuse` is missing.
 
 ```bash
 python3 scripts/evidence/k274/probe.py TREE
