@@ -1,5 +1,5 @@
 #!/bin/bash
-# K264/K265: from the operator machine. run.sh build|up|fill|run [ROUNDS]|sum TREE|probe|down
+# K264/K265: from the operator machine. run.sh build|up|fill|run [ROUNDS]|sum TREE|probe|whatif|down
 # Needs: git archive of base and head in $W on ORCD as base.tar and head.tar (shared home); FUSE=<built libfuse prefix>.
 # Four members fcstor003-006, client fcstor011, RDMA mlx5_2, 2+1, port 19640. Run nothing else on these hosts meanwhile.
 set -euo pipefail
@@ -22,7 +22,7 @@ up)
     $O $client 'cat > $HOME/efs-k264/client.sh' < "$here/client.sh"
     echo "$list"
     ;;
-fill|run|sum|probe) c "$(members | cut -d' ' -f1)" "$@" ;;
+fill|run|sum|probe|whatif) c "$(members | cut -d' ' -f1)" "$@" ;;
 down)
     for h in "${nodes[@]}"; do r $h stop; done
     $O $client 'rm -f /tmp/k264-$USER/fuse.log /tmp/k264-$USER/big.sha; rmdir /tmp/k264-$USER/mnt /tmp/k264-$USER 2>/dev/null; true'

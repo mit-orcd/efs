@@ -3,6 +3,7 @@
 #   client.sh SEED fill             mkfs, one 10 GiB file and eight 1 GiB files
 #   client.sh SEED run [ROUNDS]     alternated rounds, a fresh mount per case; one line per case
 #   client.sh SEED sum TREE         whole-file sha256 through a fresh mount
+#   client.sh SEED whatif           K265: probe, oneq and front trees, each with the 256 MiB default and 1 GiB buffer
 #   client.sh SEED probe            K265: the probe tree at 1, 8, 32 aligned and 32 rotated readers, three runs
 set -euo pipefail
 W=$HOME/efs-k264
@@ -52,7 +53,7 @@ run)
     done
     ;;
 probe)
-    sched() { cat /proc/$FUSE_PID/task/*/schedstat | awk '{r+=$1;w+=$2}END{printf "%.0f %.0f\n",r,w}'; }
+    sched() { cat /proc/$FUSE_PID/task/*/schedstat 2>/dev/null | awk '{r+=$1;w+=$2}END{printf "%.0f %.0f\n",r,w}' || true; } # a thread may exit while listed
     mkdir -p $W/rec
     for r in 1 2 3; do
         for c in "1 " "8 " "32 " "32 1"; do
@@ -70,6 +71,20 @@ probe)
         done
     done
     rmdir $W/rec
+    ;;
+whatif)
+    for r in 1 2 3; do
+        for tree in probe oneq front; do
+            for hard in 268435456 1073741824; do
+                for n in 1 8 32; do
+                    export EFS_DCACHE_HARD_BYTES=$hard K265_OUT=/tmp/k264-$USER/rec
+                    line=$(one $tree n$n "" $n $M/big)
+                    echo "$line hard=$((hard >> 20))MiB $(python3 $W/reduce.py $K265_OUT | awk '/batch entry->last done/{split($0,a,"p50=");printf "batch_p50_us=%.0f",a[2]}')"
+                    rm -f $K265_OUT
+                done
+            done
+        done
+    done
     ;;
 sum)
     mnt $3

@@ -23,7 +23,7 @@ struct k265_rec {
     uint8_t kind, acq;          /* 0 demand job, 1 read-ahead job, 2 demand batch, 3 read() reply */
     uint16_t busy, qd, n;       /* workers busy and jobs ahead on the chosen worker at enqueue; batch size or reply: zero-copy */
     uint32_t ci;
-    uint64_t t_enq, t_run, t_done; /* batch: entry, last job done, caller awake; reply: callback start, 0, reply sent */
+    uint64_t t_enq, t_run, t_done; /* batch: entry, last job done, caller awake; reply: start, last batch wake, sent (fetch: first batch entry) */
     uint64_t pend, acquire, fetch, conn, send, poll, recv, verify, cpu; /* ns */
 };
 #define K265_MAX (1u << 21)
@@ -31,6 +31,7 @@ static struct k265_rec *k265_log;
 static unsigned k265_n;
 static int k265_busy, k265_worker[64]; /* GET_POOL_N */
 static __thread struct k265_rec *k265_cur;
+static __thread uint64_t k265_entry, k265_wake; /* this callback's first batch entry and last batch wake */
 static pthread_once_t k265_once = PTHREAD_ONCE_INIT;
 static void k265_init(void) { k265_log = calloc(K265_MAX, sizeof(*k265_log)); }
 static uint64_t k265_clock(clockid_t c)
@@ -53,7 +54,9 @@ uint64_t efs_k265_now(void);
 uint64_t efs_k265_now(void) { return K265_NOW(); }
 void efs_k265_reply(uint64_t t0, int zero_copy)
 {
-    struct k265_rec r = {.kind = 3, .n = (uint16_t)zero_copy, .t_enq = t0, .t_done = K265_NOW()};
+    struct k265_rec r = {.kind = 3, .n = (uint16_t)zero_copy, .t_enq = t0, .t_done = K265_NOW(),
+                         .t_run = k265_wake, .fetch = k265_entry};
+    k265_entry = k265_wake = 0;
     k265_put(&r);
 }
 static void k265_dump(void)
@@ -112,6 +115,9 @@ sub(R, '''    pthread_mutex_unlock(&bp.mu);
         if (jobs[i].k.t_done > b.t_run)
             b.t_run = jobs[i].k.t_done;
     k265_put(&b);
+    if (!k265_entry)
+        k265_entry = k265_t0;
+    k265_wake = b.t_done;
     pthread_mutex_destroy(&bp.mu);
     pthread_cond_destroy(&bp.cv);
     return 0;''')
