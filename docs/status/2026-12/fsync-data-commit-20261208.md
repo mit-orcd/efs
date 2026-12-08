@@ -19,13 +19,14 @@ files are synced at once.
   adds about 33 us, the client about 70 us (snapshot, one thread per member, join).
 - The client sends one COMMIT per member per `fsync()` call, never one per stripe (3.00 per call,
   also with 8,192 stripes). It never shares a COMMIT between callers.
-- The member already shares: one syncer per root, and a COMMIT that arrives during a running
-  barrier waits for the next one (`put_sync_commit_ask()`, `put_sync_thread()`).
+- The member already shares: one syncer per root. A COMMIT that arrives during a running barrier
+  waits for that one, or for the next if fragments were acknowledged since it began
+  (`put_sync_commit_ask()`, `put_sync_thread()`).
 - `history_covers()` answered nothing (0 of all calls). That is by design: the reply's history
   lists earlier incarnations only, and the client reads it only when the verifier differs.
 - On ONE file, calls never overlap in efs-fuse (0 of 1,200), so there is nothing to coalesce.
   Waiting happens before the handler: 9.6 ms p50 from syscall entry to handler entry.
-- During a streaming write about 99% of a member's `fdatasync()` calls are the Raft log and the
+- During a streaming write 99.4% of a member's `fdatasync()` calls are the Raft log and the
   KV WAL. The fragment write path makes none.
 
 ## Fixture
@@ -65,9 +66,10 @@ caller thread and time. Times in us.
 | c32 | 1,280 | 12703 / 21991 / 61888 | 8874 | 2378 | 2140 | 15.8% | 10383 / 20614 / 24747 | 21.5% |
 | d8 | 1,200 | 11927 / 32779 / 39397 | 1600 | 406 | 615 | 4.1% | 11624 / 30797 / 38060 | 4.4% |
 
-COMMIT shares are of `strace` time. d8's remaining 83% is before the handler. Linux
-`fuse_fsync()` holds the inode lock across the request (kernel source as known, not re-read for
-this kernel), which fits: no two handlers of that file ever ran at once.
+COMMIT shares are of `strace` time. d8's remaining 83% is spent before `efs_fuse_fsync_ino()`.
+It is most likely the kernel: Linux `fuse_fsync()` holds the inode lock across the request (kernel
+source as known, not re-read for this kernel or traced). On the efs-fuse side `ll_fsync()` and
+`ll_fsync_run()` take only global gates, and the same gates cost 30 us p50 in c32.
 
 Per member (min-max of the three members' percentiles):
 
@@ -123,7 +125,7 @@ COMMIT 3.0), run 2, window 2.16 s, per member:
 | `fsync` KV table flush (segment, manifest, checkpoint, directory, WAL reset) | 102 | 102 | 102 |
 | fragment write path | 0 | 0 | 0 |
 
-So 98.9-99.4% of the `fdatasync()` calls are metadata. The 4,389-4,608 per GiB here are of the same
+So 99.4% of the `fdatasync()` calls are metadata on each member. The 4,389-4,584 per GiB here are of the same
 order as the 24,590-45,196 per 10 GiB in
 [the ORCD profile](../../../results/stage3/orcd-read-write-profile-20261207.md); that cluster was
 not traced by call site.
@@ -138,6 +140,10 @@ effects (fewer messages also force fewer barriers). Share of all `fsync()` handl
 | a, b, d8, stream | 0% | 0% |
 | c8 | 2.6% (160 us per call), 42% of messages not sent | 3.5% (219 us), 73% |
 | c32 | 6.1% (823 us per call), 72% of messages not sent | 7.1% (956 us), 94% |
+
+These come from run 2 only (disturbed host). Run 1, on the quiet host, measured the COMMIT time of
+the calls whose every COMMIT was already answered: 2.8% of handler time at c8 and 8.7% at c32,
+the same order.
 
 The proof every option must keep: an acknowledged `fsync()` has every fragment of its stripes
 durable on the required members under the verifier that acknowledged the PUT; a member restart
@@ -166,9 +172,9 @@ Does not exist today. `history_covers()` is a different thing (earlier incarnati
 
 ### (i) Wait for a COMMIT already in flight: NO-GO
 
-- Does not exist. Adds at most 0.9 to 1.0 points over (iii), because the member already makes both
-  COMMITs wait for the same barrier.
-- Cost: about 70-100 lines. Today's jobs live on the owner's stack, so a shared one needs its own
+- Does not exist. Adds about 1 point over (iii), because the member already makes both COMMITs
+  wait for the same barrier.
+- Cost: about 70-100 lines in `src/client/data_commit.c`. Today's jobs live on the owner's stack, so a shared one needs its own
   lifetime; a follower needs its own deadline and cancel, and must send its own COMMIT when the
   leader's is cut (K106), cancelled (K171) or fails.
 - Failing-first test if ever built: hold a member's reply, start `fsync` of a second file, expect
@@ -202,7 +208,7 @@ Scripts in `scripts/evidence/fsync-commit/`: `probe.py` (timing probe for a scra
 `~/efs-fsc` for both hosts, and `~/bin/edelete` for cleanup.
 
 ```bash
-git archive alpha-1.1 | gzip > efs.tar.gz
+git archive 7dc5270e1 | gzip > efs.tar.gz
 ```
 
 On a build host: unpack into `~/efs-fsc/src`, copy the five scripts to `~/efs-fsc/scripts`, then
@@ -224,18 +230,21 @@ SEED=IP1:23101 bash ~/efs-fsc/scripts/host.sh member n3 IP2:23103 /data1/{08,09,
 On the client host: `host.sh mount IP1:23101`, then `host.sh row <name> <threads> <own|one> <KiB>
 <fsyncs per thread>` for `a 1 own 4 1000`, `b 1 own 16 1000`, `c8 8 own 4 150`,
 `c32 32 own 4 40`, `d8 8 one 4 150`, then `host.sh stream`. Copy the other members'
-`/tmp/efs-fsc/n*.sync` beside the client's, copy `fuse-probe.log` to `fuse.log`, and run
+`/tmp/efs-fsc/n*.sync` beside the client's and run
 `python3 analyze.py /tmp/efs-fsc ~/efs-fsc/probe/efsd`. Floor:
 `python3 workload.py --floor <directory on a store drive>`. For the control, repeat the rows with
-`BUILD=src` on fresh store directories. Clean up: `host.sh stop` on each host, then delete
+`BUILD=src` exported on fresh store directories, copy `fuse-src.log` to `fuse.log` and read the
+`strace -T us` line of `analyze.py`. Clean up: `host.sh stop` on each host, then delete
 `/data1/NN/efs-fsc`, `/tmp/efs-fsc` and `~/efs-fsc` by name.
 
 Expected: every row ends with `errors=0`; `analyze.py` reports `joined` equal to the call count.
 
 **Probe overhead** (control, unprobed against probed, one run each, `strace` p50 / mean us):
 a 2873/3249 against 2921/3247; b 2906/3239 against 2917/3269; c8 5445/5906 against 5577/6234;
-c32 13191/13508 against 12703/13510; d8 10285/13779 against 11927/14995. Run-to-run spread was not
-measured; d8's difference (16% p50, 9% mean) is not explained.
+c32 13191/13508 against 12703/13510; d8 10285/13779 against 11927/14995. The differences are
+within the spread of `strace` p50 over four runs per row (run 1; an unprobed run on the quiet host
+with reused stores and group 0 on member 3; the control; run 2): a 2.84-3.00 ms, c8 5.38-5.58,
+c32 10.4-13.2, d8 10.3-11.9.
 
 Raw logs were deleted with the host directories; run 2's printed summary had sha256
 `494210be534a6c112c223617c74d6e4f326eb8d9dff593184f7881f8e7c95882`.
@@ -246,7 +255,7 @@ Raw logs were deleted with the host directories; run 2's printed summary had sha
   more than one client mount, 14 roots per member, a member restart or a degraded stripe.
 - Syncs the shim cannot see: `sync_file_range()`, O_DSYNC or O_SYNC writes, direct system calls.
 - No option was prototyped; the gains are simulations.
-- Repeats: one run per row per build.
+- Run 2 shared fcstor012 with another cluster and was not repeated on a quiet host.
 
 ## Seen on the way, not fixed
 
