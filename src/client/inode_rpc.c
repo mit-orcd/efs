@@ -2121,6 +2121,61 @@ int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
     return EFS_OK;
 }
 
+/* K263: a GETATTR sent ahead of the caller's GETCHUNKS and collected after it. One attempt on one connection: anything
+ * but a clean OK reply is a failure the caller answers with its serial sequence, which owns routing and retries. Every
+ * connection _send returns goes to _recv: none returns to the pool with a reply unread. */
+struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid)
+{
+    struct efs_msg_inode_getattr req;
+    struct efs_conn *conn = NULL;
+    memset(&req, 0, sizeof(req));
+    req.export_id = g_client.export_id;
+    req.ino = ino;
+    *nid = efs_meta_read_route_get(&g_read_routes,
+            efs_meta_read_route_key(EFS_MSG_INODE_GETATTR, &req, sizeof(req)));
+    if (*nid && *nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE) && !efs_client_node_is_down(*nid))
+        conn = efs_client_conn_get(*nid);
+    if (!conn)
+        conn = raft_voter_conn_skip(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), nid, 0);
+    if (conn && efs_conn_send_msg(conn, EFS_MSG_INODE_GETATTR, &req, sizeof(req)) != 0) {
+        efs_client_conn_drop_one(*nid, conn);
+        conn = NULL;
+    }
+    return conn;
+}
+
+int efs_client_rpc_getattr_recv(efs_ino_t ino, efs_node_id_t nid, struct efs_conn *conn,
+                                struct efs_inode *out)
+{
+    uint8_t rtype = 0;
+    void *payload = NULL;
+    uint32_t plen = 0;
+    int rc = EFS_ERR_PROTO;
+    efs_client_row_uncached = 0;
+    efs_client_conn_await_reply(nid, conn);
+    if (efs_conn_recv_msg(conn, &rtype, &payload, &plen) != 0) {
+        free(payload);
+        efs_client_conn_drop_one(nid, conn);
+        return EFS_ERR_NET;
+    }
+    efs_client_conn_release(nid, conn);
+    efs_client_node_note_ok(nid);
+    const struct efs_msg_inode_reply *r = payload;
+    if (rtype == EFS_MSG_INODE_GETATTR_REPLY && plen >= sizeof(*r)) {
+        rc = r->status != EFS_INODE_RPC_OK ? rpc_status_to_efs(r->status)
+             : efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+        if (rc == EFS_OK) { /* what efs_client_rpc_getattr() learns from the same reply */
+            rpc_learn_leader(r);
+            efs_client_row_uncached = r->uncached;
+            efs_client_epoch_note(ino, r->inode.content_epoch);
+            vic_note(&r->inode);
+            *out = r->inode;
+        }
+    }
+    free(payload);
+    return rc;
+}
+
 int efs_client_rpc_readlink(efs_export_id_t export_id, efs_ino_t ino,
                             uint8_t *target, uint32_t *length)
 {

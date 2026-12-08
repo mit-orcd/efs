@@ -35,6 +35,11 @@ void efs_client_map_opened(efs_ino_t n){(void)n;opened++;}
 int efs_client_stat_refresh(efs_ino_t n,struct efs_inode *r){(void)n;(void)r;refreshed++;return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;pulls++;return pull_rc;}
 static uint64_t map_epoch;
+/* K263: conn_pool_size stays 0 here, so every view takes the serial path. */
+struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t n,efs_node_id_t *id){(void)n;(void)id;assert(0);return NULL;}
+int efs_client_rpc_getattr_recv(efs_ino_t n,efs_node_id_t id,struct efs_conn *c,struct efs_inode *r){(void)n;(void)id;(void)c;(void)r;assert(0);return EFS_ERR_NET;}
+uint64_t efs_client_map_open_stamp(efs_ino_t n){(void)n;return 0;}
+__thread efs_ino_t efs_client_strict_ino;
 int efs_dcache_put_win_wait(efs_ino_t n,uint32_t cs,uint64_t o,uint64_t len){(void)n;assert(cs==131072&&len>0&&o%cs==0);return window_rc;}
 int efs_dcache_has(efs_ino_t n,uint32_t ci){(void)n;(void)ci;return 0;}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t n,uint32_t ci,struct efs_chunk_entry*r){(void)e;(void)n;(void)ci;memset(r,0,sizeof(*r));if(map_epoch){r->read_view.count=1;r->read_view.fence_epoch=map_epoch;}return 0;}
@@ -56,7 +61,6 @@ typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { int unused; };
 struct efs_delegation_use { int shared, held; };
-__thread efs_ino_t efs_client_strict_ino;
 static int delegation_error, delegation_shared, delegation_depth;
 static unsigned delegation_ms;
 static int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)

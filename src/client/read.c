@@ -2418,6 +2418,60 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
     return EFS_OK;
 }
 
+/* K263: what the last view of a file proved: its size at a content epoch. A size shrinks only with an epoch move, so a
+ * range inside it holds file bytes while the epoch stands, whichever of GETATTR and GETCHUNKS the servers answer
+ * first. A range reaching past it does not: a size newer than the mappings would read a peer's append as zeros.
+ * An open (the map fence) forgets the entry. */
+#define READ_KNOWN_SLOTS 64u
+static struct read_known {
+    efs_ino_t ino;
+    uint64_t opened, generation, epoch, size;
+} read_known[READ_KNOWN_SLOTS];
+static pthread_mutex_t read_known_mu = PTHREAD_MUTEX_INITIALIZER;
+static int read_pairs;
+
+static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row)
+{
+    pthread_mutex_lock(&read_known_mu);
+    read_known[ino % READ_KNOWN_SLOTS] =
+        (struct read_known){ino, opened, row->generation, row->content_epoch, row->size};
+    pthread_mutex_unlock(&read_known_mu);
+}
+
+/* 1: *row and the mappings of [off, off + size) are one view, asked for at the same time. 0: run the serial sequence. */
+static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs_inode *row)
+{
+    uint32_t cs = data_chunk_size();
+    pthread_mutex_lock(&read_known_mu);
+    struct read_known k = read_known[ino % READ_KNOWN_SLOTS];
+    pthread_mutex_unlock(&read_known_mu);
+    if (!size || k.ino != ino || off + size > k.size || k.opened != efs_client_map_open_stamp(ino) ||
+        ino == efs_client_strict_ino || efs_client_ino_has_unpublished_data(ino))
+        return 0;
+    uint32_t ci0 = (uint32_t)(off / cs), ci1 = (uint32_t)((off + size - 1) / cs) + 1;
+    if (ci0 / EFS_CHUNK_GROUP_SIZE != (ci1 - 1) / EFS_CHUNK_GROUP_SIZE)
+        return 0;
+    /* Each pair holds one pooled connection while it takes a second: bound them so the pool cannot wait on itself. */
+    int ok = 0;
+    if (__atomic_add_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL) <= g_client.conn_pool_size / 4) {
+        efs_node_id_t nid;
+        struct efs_conn *conn = efs_client_rpc_getattr_send(ino, &nid);
+        if (conn) {
+            int map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);
+            int rc = efs_client_rpc_getattr_recv(ino, nid, conn, row);
+            uint64_t seen; /* the newest epoch of any reply, this GETCHUNKS included */
+            ok = map_rc == EFS_OK && rc == EFS_OK && row->generation == k.generation &&
+                 row->content_epoch == k.epoch && off + size <= row->size &&
+                 efs_client_epoch_seen(ino, &seen) == EFS_OK && seen <= k.epoch &&
+                 !efs_client_ino_has_unpublished_data(ino);
+        }
+    }
+    __atomic_sub_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL);
+    if (ok)
+        read_known_note(ino, k.opened, row);
+    return ok;
+}
+
 /* Refresh just the requested committed mappings. Read bodies can still
  * come from cache when their validated mapping matches; unpublished data
  * remains governed by the existing overlay and PUT-window checks. */
@@ -2425,6 +2479,10 @@ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
                           struct efs_inode *row, int *leased)
 {
     *leased = 0;
+    if (read_view_paired(ino, off, size, row))
+        return EFS_OK;
+    uint64_t opened = efs_client_map_open_stamp(ino);
+    int unpublished = efs_client_ino_has_unpublished_data(ino);
     int rc = efs_client_data_view(ino, row);
     if (rc == EFS_ERR_NOT_FOUND && efs_client_stage_is_open(ino) &&
         efs_client_stat_local(ino, row) == EFS_OK && row->nlink == 0) {
@@ -2433,6 +2491,8 @@ static int read_open_view(efs_ino_t ino, uint64_t off, size_t size,
     }
     if (rc != EFS_OK)
         return rc;
+    if (!unpublished && !efs_client_ino_has_unpublished_data(ino))
+        read_known_note(ino, opened, row);
     if (!size || off >= row->size)
         return EFS_OK;
     uint64_t end = row->size < off + size ? row->size : off + size;
