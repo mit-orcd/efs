@@ -7,6 +7,7 @@
 #include "efs/session.h"
 #include "efs/telemetry.h"
 #include "efs/raft.h"
+#include <stddef.h>
 #include <time.h>
 #include <string.h>
 #include <stdio.h>
@@ -2255,9 +2256,7 @@ static struct efs_kv_item *res_add(struct res_acc *a, int op, const uint8_t *key
     }
     slot = res_slot(a, n);
     memcpy(slot->key, key, klen);
-    a->it[n].op = op;
-    a->it[n].key = slot->key;
-    a->it[n].klen = klen;
+    a->it[n] = (struct efs_kv_item){op, slot->key, klen, NULL, 0}; /* the whole item: first_it is not zeroed */
     a->n++;
     return &a->it[n];
 }
@@ -2564,11 +2563,16 @@ static int txn_resolve_acc(struct res_acc *pa, struct efs_kv *kv,
 int efs_txn_resolve(struct efs_kv *kv, const struct efs_txid *t, uint32_t shard,
                     int decision)
 {
-    struct res_acc *a = calloc(1, sizeof(*a));
+    struct res_acc *a = malloc(sizeof(*a));
     int rc;
 
     if (!a)
         return EFS_ERR_NOMEM;
+    /* K238: only the head is zeroed; pend, first_it and first are written before they are read. */
+    memset(a, 0, offsetof(struct res_acc, pend));
+#ifdef EFS_TEST_POISON_RES_ACC
+    memset((char *)a + offsetof(struct res_acc, pend), 0xA5, sizeof(*a) - offsetof(struct res_acc, pend));
+#endif
     rc = txn_resolve_acc(a, kv, t, shard, decision);
     for (uint32_t i = 0; i < RES_BLOCKS - 1u && a->more[i]; i++)
         free(a->more[i]);
