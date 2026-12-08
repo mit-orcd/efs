@@ -4,7 +4,7 @@
 # K5 (W134 with W72) cluster gate: a private 3-daemon TCP cluster, two FUSE
 # mounts A and B, the core POSIX suite on A, then `efs-mgmt raft-session
 # fence` of A's mount session. Every later mutation on A must fail EIO
-# (FENCED, never resent under the old epoch) while reads on A still work and
+# (FENCED, never resent under the old epoch), so must read() of file data (D92); listdir()/stat() still work and
 # B keeps mutating normally. Ends by stopping everything and deleting DIR.
 #
 # REL is a built tree (efsd, efs-fuse, efs-mgmt, scripts/, tests/). DIR must
@@ -143,7 +143,7 @@ for attempt in $(seq 12); do
 done
 check fence-A $fence_ok "attempts=$attempt $out"
 
-# Every mutation on A now fails EIO; reads still work.
+# Every mutation on A now fails EIO; metadata reads still work.
 need_efs A
 python3 - "$D/mntA/k05" <<'EOP'
 import errno, fcntl, os, sys
@@ -197,7 +197,7 @@ sys.exit(0 if all(results) else 1)
 EOP
 [ $? = 0 ] || fails=$((fails+1))
 touch "$D/logs/reader.go"; wait $READER
-grep -q "b'keep" "$D/logs/reader.out"; check fenced-read-open-fd $? "$(cat "$D/logs/reader.out" 2>/dev/null)"
+grep -q "Errno 5" "$D/logs/reader.out"; check fenced-read-open-fd-eio $? "$(cat "$D/logs/reader.out" 2>/dev/null)"
 grep -q "session $uuidA epoch 1 fenced" "$D/logs/fuse-A.log"; check fence-latched-in-client-log $? "$(grep -m1 'fenced' "$D/logs/fuse-A.log")"
 
 # B keeps working, and sees A's pre-fence state.
