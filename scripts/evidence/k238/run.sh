@@ -7,7 +7,7 @@ set -euo pipefail
 label=$1 build=$2 place=$3
 O=${ORCD:-/Users/mike/git/efs/.claude/coord-scripts/orcd}
 here=$(cd "$(dirname "$0")" && pwd)
-nodes=(fcstor003 fcstor004 fcstor005 fcstor006) client=fcstor011
+nodes=(fcstor003 fcstor004 fcstor005 fcstor006) client=${CLIENT:-fcstor011}
 r() { $O "$1" "bash -s -- ${*:2}" < "$here/host.sh" 2> >(grep -v bashrc >&2); }
 for h in "${nodes[@]}" $client; do r $h stop; done
 seed=$(r ${nodes[0]} start $build $label 1 -)
