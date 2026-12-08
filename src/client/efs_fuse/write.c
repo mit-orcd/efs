@@ -552,6 +552,9 @@ static int efs_fuse_sync_write_result(int written, struct fuse_file_info *fi)
     return rc ? rc : written;
 }
 
+/* D64: EAGAIN is the answer of a write() on an O_NONBLOCK descriptor alone. A
+ * blocking one that got no room and no progress is EIO. The inner sites keep
+ * -EAGAIN: K176's ENOSPC and quota mappings read it. */
 static int fuse_write_errno(int rc, const struct fuse_file_info *fi)
 {
     if (rc == -EBUSY) /* write() has no EBUSY: the refusal of a wait is "not now" */

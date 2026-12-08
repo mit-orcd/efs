@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 325: K252 fixed, a write() piece in the cache is counted; D93 built](ledger/20261208-075-k252-fix.md): **Dec 8**
 - [Wave 324: K236 owed runs; K268 opened](ledger/20261208-074-k236-owed.md): **Dec 8 (docs and by-hand scripts)**
 - [Wave 323: K111 test driver no longer deadlocks on its own mount](ledger/20261208-073-k111-driver.md): **Dec 8 (test only)**
 - [Wave 322: K171 fixed, close() and fsync() store their own copies](ledger/20261208-072-k171-fix.md): **Dec 8**
