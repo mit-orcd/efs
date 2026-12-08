@@ -1706,6 +1706,8 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
+[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; fixes on `claude/devel-red-tests`; VERIFY and landing owed to the coordinator.
+
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
 | AMD mtime / durable close | Not currently reproducible; investigation parked at user request. Latest control and traced WSL2 cycles passed both lanes with libfuse 3.18.3 and the original 15s limit. Reopen on recurrence; historical failures retained. Earlier AMD reproduction: `scripts/evidence/amd-mtime-close-20261203/run.py` and `scripts/evidence/amd-mtime-close-20261203/close.bt`. C7 remains FAIL independently for strict pwrite. | [Latest trace and disposition](../status/mtime-raft-durability-wsl2-20261206.md), [earlier AMD evidence](../../results/amd-mtime-close-20261203.txt) |
