@@ -27,6 +27,8 @@ make
 make test        # fast test group
 ```
 
+For development, [choose tests by component and behavior](docs/how-it-works/testing.md#choose-tests-for-a-change).
+
 Follow the **[three-node quick start](docs/using/quickstart.md)** to create a
 local demo, mount it, write a file and stop it safely.
 

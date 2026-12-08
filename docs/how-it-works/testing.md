@@ -3,11 +3,35 @@
 [Quick start](../using/quickstart.md) · [Operations](../operations/operations.md) ·
 [What to work on](../status/README.md) · [Verification plan](verification.md)
 
-The local truncate diagnostic [capture contract](../../scripts/evidence/truncate-ebusy/README.md)
-and [schema validator](../../scripts/evidence/truncate-ebusy/capture.py) are tested
-by `python3 tests/test_truncate_capture.py` (also run with `python3 -O`). They
-validate synthetic frozen exports only; producer hookup, live capture and
-natural EBUSY attribution remain separate unqualified gates.
+## Choose tests for a change
+
+Start with the behavior a caller can observe: which syscall or operation, under
+what conditions, and what bytes, return value or time bound would show a regression?
+For a documentation-only change, use `make docs-check` in a Git checkout and
+verify any command or selector whose instructions changed.
+
+| Question | Existing entry point |
+| --- | --- |
+| Which commands exercise this component? | From the repository root, run `python3 scripts/tests_for.py client/read`, substituting the subsystem you changed. This lists commands without starting them. Look up affected callers too. The [catalog](../../tests/budgets.tsv) gives each command's purpose and tags. |
+| Which POSIX behavior changed? | For example, on a disposable mounted fixture, `python3 tests/posix/posix_suite.py "$MOUNT" --suite core --filter basic_ftruncate_vs_truncate` checks path and descriptor truncation. The filter matches case names. A change to truncation may also need a peer reading through an open descriptor; choose the [two-client suite](../../tests/posix/posix_2client.py) for that contract. |
+| Where can the test run? | Choose by the actual requirement: a Linux build, a FUSE mount, two independent clients, a store supporting the required syncs, distinct credentials, or a working RDMA path. The [qualification matrix](../../scripts/qualify_matrix.json) specifies transport and topology. Record the host used with the result. |
+
+During development, build the required binaries (`make test-bins` builds the
+code-test binaries) and run the selected commands.
+`scripts/tests_for.py SUBSYSTEM --run` executes a subsystem selection. If it
+reports a parent fallback, an empty selection or an unknown tag, inspect the
+component guide and callers before deciding coverage. For a shared path, include
+each affected behavior: for example, a change to common reply handling can affect
+both TCP and RDMA. A passing single-mount test establishes only the behavior it
+exercised.
+
+Use the [test targets below](#make-test-make-test-long-and-make-test-all) for
+their existing development and merge stages. After a post-freeze fix, D60 calls
+for the failed gate, gates linked to changed files, and `loopback-3`, followed
+by a full run on the final candidate. See the [decision](../status/decisions.md#d60--stage-2-run-rules-run-map-questions-1-to-5-and-7-to-10-user-nov-24)
+and the [release exit checklist](../status/alpha-1.1-consolidation.md#alpha-11-exit-checklist).
+In the result, distinguish a required case blocked by a missing capability
+(NOTRUN, with the reason) from a case outside the scope of this change.
 
 ## Linux build prerequisites
 
@@ -699,6 +723,14 @@ This nonzero workload does not cover zero-data elision, storage restart or
 power-loss durability. The [recorded run](../../results/measure/20261009-xorinox-w55-stress/README.md)
 contains concrete commands and scope. Coordinate exclusive cluster access
 before running alongside other tests.
+
+## Truncate diagnostic capture
+
+The local truncate diagnostic [capture contract](../../scripts/evidence/truncate-ebusy/README.md)
+and [schema validator](../../scripts/evidence/truncate-ebusy/capture.py) are tested
+by `python3 tests/test_truncate_capture.py` (also run with `python3 -O`). They
+validate synthetic frozen exports only; producer hookup, live capture and
+natural EBUSY attribution remain separate unqualified gates.
 
 ## Coverage timeout phase preparation
 
