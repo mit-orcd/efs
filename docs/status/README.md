@@ -65,7 +65,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K260 step 1, lent publication slot](2026-12/k260-lent-slot-20261208.md): code on `claude/k260-open-before-send`, held; the slot wait moved to the buffer gate, no write() latency or wall gain.
 
-[K260 buffer stages](2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest.
+[K260 buffer stages](2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. A measurement build with 64 uploads: median 14.34 against 17.75 s, write() p99 unchanged; not a product change.
 
 [K111 test driver deadlock fix](2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
