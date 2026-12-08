@@ -332,7 +332,9 @@ static int fuse_unit_begin(efs_ino_t ino, uint64_t offset, size_t size,
                            struct efs_unit_writer *writer)
 {
     for (unsigned round = 0; ; round++) {
-        int rc = efs_client_unit_begin(ino, offset, size, writer);
+        /* K273: a write past an unpublished append of this mount publishes it first */
+        int rc = efs_client_append_ahead(ino, offset + size) ? EFS_ERR_AGAIN
+                 : efs_client_unit_begin(ino, offset, size, writer);
         if (rc == EFS_ERR_BUSY)
             return FUSE_UNIT_GATED;
         if (rc != EFS_ERR_AGAIN)
