@@ -6340,6 +6340,7 @@ struct put_batch {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     int remaining;
+    int each; /* wake the owner at every completion (a rolling flush), not only the last */
     struct efs_put_admit_cohort cohort; /* K32: one ADMIT_BATCH per group */
 };
 
@@ -9357,7 +9358,9 @@ struct flush_pipe {
     uint32_t n;
     uint32_t ok; /* chunks with nothing left to send: stored, superseded or gone */
     int rc;
-    /* K257, once a flush has filled the pipe (live): a job is retired as its PUT
+    uint32_t added, rc_order;             /* rc is the job added first among the failed */
+    uint32_t order[EFS_WRITE_PIPELINE];
+    /* K257, once a flush has more than the pipe holds (live): a job is retired as its PUT
      * completes and freed slots are refilled while others still upload. used: the
      * slots a job occupies; ready: those added and not yet queued. */
     int live;
@@ -9397,12 +9400,16 @@ static void flush_pipe_retire(struct flush_pipe *p, uint32_t i)
     int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
     p->ok += rc == EFS_OK;
-    if (rc != EFS_OK)
-        p->put_failed = 1;
-    /* A real error from another job must not be hidden by a budget cut. */
-    if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
-                           rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
+    if (rc == EFS_OK)
+        return;
+    p->put_failed = 1;
+    /* Jobs complete in any order; the result is that of the job added first (rc_order 0: the caller's own error,
+     * kept). A real error from another job must not be hidden by a budget cut. */
+    int cut = rc == EFS_ERR_DRAIN_BUDGET, had_cut = p->rc == EFS_ERR_DRAIN_BUDGET;
+    if (p->rc == EFS_OK || (had_cut && !cut) || (had_cut == cut && p->order[i] < p->rc_order)) {
         p->rc = rc;
+        p->rc_order = p->order[i];
+    }
 }
 
 /* Queue every job not yet queued. The first call (jobs in slots 0..n-1) makes
@@ -9413,6 +9420,7 @@ static void flush_pipe_start(struct flush_pipe *p)
         pthread_mutex_init(&p->bp.mu, NULL);
         pthread_cond_init(&p->bp.cv, NULL);
         p->bp.remaining = 0;
+        p->bp.each = 1;
         memset(&p->bp.cohort, 0, sizeof(p->bp.cohort));
         p->live = 1;
         p->used = p->ready = (uint32_t)((1ull << p->n) - 1);
@@ -9474,11 +9482,19 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     uint32_t slot;
 
     int refuse = 0;
-    if (p->live) {
+    if (p->n == EFS_WRITE_PIPELINE) { /* another snapshot and no free slot */
+        if (!p->live && put_pool_ensure() == 0)
+            flush_pipe_start(p);
+        if (p->live) {
+            while (p->n > EFS_WRITE_PIPELINE - FLUSH_REFILL && p->rc == EFS_OK)
+                flush_pipe_reap(p, 1);
+            refuse = p->rc != EFS_OK;
+        } else { /* no pool: one batch */
+            refuse = flush_pipe_drain(p) != EFS_OK;
+        }
+    } else if (p->live) {
         flush_pipe_reap(p, 0);
         refuse = p->rc != EFS_OK;
-    } else if (p->n == EFS_WRITE_PIPELINE) {
-        refuse = flush_pipe_drain(p) != EFS_OK;
     }
     if (refuse) { /* an earlier job failed */
         flush_pipe_unsent(ino, ci, copy, len, seq);
@@ -9507,20 +9523,15 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     j->rc = EFS_ERR_IO;
     p->copies[slot] = copy;
     p->lens[slot] = len;
+    p->order[slot] = ++p->added;
     p->n++;
     if (p->live) {
         p->used |= 1u << slot;
         p->ready |= 1u << slot;
     }
-    /* Full: queue what waits and return only with slots free again, so the
-     * caller's next snapshot stays within EFS_WRITE_PIPELINE copies. Without a
-     * pool the pipe stays full and the next call sends it as one batch. */
-    if (p->n == EFS_WRITE_PIPELINE && (p->live || put_pool_ensure() == 0)) {
-        flush_pipe_start(p);
-        while (p->n > EFS_WRITE_PIPELINE - FLUSH_REFILL && p->rc == EFS_OK)
-            flush_pipe_reap(p, 1);
-    }
-    return p->live ? p->rc : EFS_OK;
+    if (p->live && p->n == EFS_WRITE_PIPELINE)
+        flush_pipe_start(p); /* the refill group is complete */
+    return EFS_OK;
 }
 
 /* Stop diagnostics: count every unacknowledged body/object, not only
@@ -12868,8 +12879,8 @@ static void put_pool_complete(struct chunk_put_job *job)
 
     pthread_mutex_lock(&bp->mu);
     job->completed = 1;
-    --bp->remaining;
-    pthread_cond_signal(&bp->cv); /* one waiter, the owner */
+    if (--bp->remaining == 0 || bp->each)
+        pthread_cond_signal(&bp->cv); /* one waiter, the owner */
     pthread_mutex_unlock(&bp->mu);
 }
 
@@ -13102,6 +13113,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     pthread_mutex_init(&bp.mu, NULL);
     pthread_cond_init(&bp.cv, NULL);
     bp.remaining = (int)batch;
+    bp.each = 0;
     memset(&bp.cohort, 0, sizeof(bp.cohort));
     int base = (int)__sync_fetch_and_add(&g_put_pool.rr, 1);
     for (i = 0; i < batch; i++)

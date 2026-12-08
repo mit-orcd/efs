@@ -52,7 +52,7 @@ static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
 #define N 97u
 /* under mu */
 static unsigned made,freed,live,peak,started,finished,returned,owner_live[2],owner_peak[2];
-static unsigned retired[2][N],snapped[2][N],closed[2][N];
+static unsigned retired[2][N],snapped[2][N],closed[2][N],clean[2][N],sent[N];
 static int release_first,release_batch,later,waited;
 /* set before the threads start */
 static unsigned count=N,mode,owned;
@@ -74,7 +74,7 @@ __attribute__((unused)) static int put_win_wait_marked(efs_ino_t ino,uint32_t ci
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc){(void)ino;(void)ci;(void)rc;return 0;}
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq){(void)ino;(void)seq;return mode==7&&ci==1;}
 static int dcache_flush_keep(efs_ino_t ino,uint32_t ci,uint8_t *copy,uint32_t len,int ok,uint64_t seq){
- (void)copy;(void)len;(void)ok;(void)seq;pthread_mutex_lock(&mu);assert(!retired[who(ino)][ci]++);pthread_mutex_unlock(&mu);return 0;}
+ (void)copy;(void)len;(void)seq;pthread_mutex_lock(&mu);assert(!retired[who(ino)][ci]++);clean[who(ino)][ci]=(unsigned)ok;pthread_mutex_unlock(&mu);return 0;}
 void efs_buf_free(void *p,uint32_t n){(void)n;assert(p);unsigned o=*(unsigned*)p;free(p);
  pthread_mutex_lock(&mu);assert(owner_live[o]);owner_live[o]--;freed++;live--;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);}
 static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci){pthread_mutex_lock(&mu);assert(!snapped[who(ino)][ci]++);pthread_mutex_unlock(&mu);}
@@ -87,9 +87,12 @@ static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t 
  pthread_mutex_lock(&mu);made++;live++;if(live>peak)peak=live;if(++owner_live[o]>owner_peak[o])owner_peak[o]=owner_live[o];pthread_mutex_unlock(&mu);
  if(mode==3&&ci==3)deadline=1;
  return 1;}
-''' + block('put_batch') + block('chunk_put_job') + pool + r'''
+''' + block('put_batch') + block('chunk_put_job') + r'''
+static unsigned wakes;
+__attribute__((unused)) static void k257_wake(pthread_cond_t *c){__atomic_add_fetch(&wakes,1,__ATOMIC_RELAXED);pthread_cond_signal(c);}
+''' + pool.replace('pthread_cond_signal(&bp->cv)', 'k257_wake(&bp->cv)') + r'''
 static void *chunk_put_worker(void *arg){
- struct chunk_put_job *j=arg;pthread_mutex_lock(&mu);started++;
+ struct chunk_put_job *j=arg;pthread_mutex_lock(&mu);started++;sent[j->ci]=1;
  /* jobs start in groups (one ADMIT_BATCH, K32): the first 32 together, then 16 refills at once */
  if(mode==0){assert(made>=EFS_WRITE_PIPELINE);if(j->ci==EFS_WRITE_PIPELINE)assert(made>=EFS_WRITE_PIPELINE*3/2);}
  if(j->ci>=EFS_WRITE_PIPELINE)later=1;
@@ -97,7 +100,10 @@ static void *chunk_put_worker(void *arg){
  while((mode==0||mode==6)&&((j->ci==0&&!release_first)||(j->ci<EFS_WRITE_PIPELINE&&!release_batch)))pthread_cond_wait(&cv,&mu);
  while(mode==10&&j->ci==31&&!release_first)pthread_cond_wait(&cv,&mu);
  while(mode==4&&started<3)pthread_cond_wait(&cv,&mu);
- j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:(mode==10&&j->ci==31)?EFS_ERR_IO:EFS_OK;
+ /* 12: the job added second of the two fails last. 13: chunk 0 fails once a refill is queued; the refills end after it */
+ while(mode==12&&j->ci==1&&!retired[0][3])pthread_cond_wait(&cv,&mu);
+ while(mode==13&&((j->ci==0&&!later)||(j->ci>=EFS_WRITE_PIPELINE&&!retired[0][0])))pthread_cond_wait(&cv,&mu);
+ j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:(mode==10&&j->ci==31)?EFS_ERR_IO:(mode==12&&j->ci==1)?EFS_ERR_NOMEM:(mode==12&&j->ci==3)?EFS_ERR_IO:(mode==13&&j->ci==0)?EFS_ERR_IO:EFS_OK;
  finished++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);return NULL;
 }
 static int put_pool_run(struct chunk_put_job *,uint32_t);
@@ -110,7 +116,7 @@ static void *flush(void *arg){
  int rc=owned?dcache_flush_owned_pass(ino,&r,0):dcache_flush_ino_pass(ino,0);
  pthread_mutex_lock(&mu);result[o]=rc;returned++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);return NULL;}
 int main(int argc,char **argv){
- assert(argc==3);mode=(unsigned)atoi(argv[1]);owned=(unsigned)atoi(argv[2]);if(mode==2)count=1;
+ assert(argc==3);mode=(unsigned)atoi(argv[1]);owned=(unsigned)atoi(argv[2]);if(mode==2)count=1;if(mode==11)count=EFS_WRITE_PIPELINE;if(mode==12)count=EFS_WRITE_PIPELINE+8;
  alarm(8);pthread_t t,peer;assert(!pthread_create(&t,NULL,flush,NULL));if(mode==8)assert(!pthread_create(&peer,NULL,flush,(void*)1));
  if(mode==0||mode==6){
   struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=3;
@@ -127,7 +133,7 @@ int main(int argc,char **argv){
   else assert(result[0]==EFS_ERR_IO&&finished==started);
  }else{
   assert(!pthread_join(t,NULL));
-  assert(result[0]==(mode==1||mode==10?EFS_ERR_IO:mode==3?EFS_ERR_BUSY:(mode==4||mode==5)?EFS_ERR_NOMEM:EFS_OK));
+  assert(result[0]==(mode==1||mode==10||mode==13?EFS_ERR_IO:mode==3?EFS_ERR_BUSY:(mode==4||mode==5||mode==12)?EFS_ERR_NOMEM:EFS_OK));
  }
  if(mode==1)assert(started<count);   /* the first error stops new submissions */
  /* mode 10: chunk 31 fails while 32..39 wait for their group: none of them is uploaded */
@@ -137,7 +143,11 @@ int main(int argc,char **argv){
  assert(made==freed&&!live);
  unsigned total=0;for(unsigned o=0;o<2;o++)for(unsigned i=0;i<N;i++){assert(retired[o][i]<=1&&snapped[o][i]==retired[o][i]&&closed[o][i]==retired[o][i]);total+=retired[o][i];}
  assert(total==made);
- assert(owner_peak[0]<=EFS_WRITE_PIPELINE&&owner_peak[1]<=EFS_WRITE_PIPELINE);
+ /* the pipe plus the one snapshot in hand */
+ assert(owner_peak[0]<=EFS_WRITE_PIPELINE+1&&owner_peak[1]<=EFS_WRITE_PIPELINE+1);
+ /* an upload that succeeded beside the failure ends clean; one never queued stays dirty */
+ if(mode==13){assert(later);for(unsigned i=0;i<N;i++)if(retired[0][i])assert(clean[0][i]==(i&&sent[i]));}
+ if(mode==11)assert(wakes==1&&started==count);   /* a flush the pipe holds is base's one batch: one wake-up */
  if(mode==2)assert(!g_put_pool.ready);   /* one chunk is sent by the caller, no pool */
  if(g_put_pool.ready){__atomic_store_n(&g_put_pool.shutdown,1,__ATOMIC_RELEASE);
   for(int i=0;i<g_put_pool.nworkers;i++){pthread_mutex_lock(&g_put_sh[i].mu);pthread_cond_broadcast(&g_put_sh[i].cv);pthread_mutex_unlock(&g_put_sh[i].mu);}
@@ -154,7 +164,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k257-') as d:
                     '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'), '-o', str(exe)],
                    check=True)
     for owned in ('1', '0'):
-        for mode in range(11):
+        for mode in range(14):
             mode = str(mode)
             if mode == '9' and owned == '0':
                 continue
