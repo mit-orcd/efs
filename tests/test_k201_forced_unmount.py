@@ -78,7 +78,7 @@ try:
                                                  sorted(lost)[:8])
     assert any(ci > HELD for ci in stored), 'setup: nothing above the held chunk was stored'  # discarded under the rule
 
-    k33_daemons.attest_exited_mount(c, w)
+    k33_daemons.fence_exited_mount(c, w)
     v = Mount(c, 1, 'fresh', env=env)
     fd = os.open(v.path / 'f', os.O_RDONLY)
     try:

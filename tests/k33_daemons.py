@@ -423,8 +423,8 @@ class Cluster:
         raise AssertionError(f'members never settled at {count}: {last}')
 
 
-def attest_exited_mount(c, mount, member=1, deadline=None):
-    """Model the operator after an unmount that discarded acknowledged data."""
+def fence_exited_mount(c, mount, member=1, deadline=None):
+    """Model the operator after an unmount that discarded acknowledged data (D92: the fence is all it takes)."""
     assert mount.p.poll() is not None and not os.path.ismount(mount.path)
     incarnation = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', mount.text())
     assert incarnation, mount.text()[-1500:]
@@ -445,10 +445,8 @@ def attest_exited_mount(c, mount, member=1, deadline=None):
     if status == 1 and 'rc=-3 ' in out:
         rc, out = command('fence')
         assert rc == 0, out
-    else:
-        assert status == 1 and 'rc=-13 ' in out, out
-    rc, out = command('attest-terminated', epoch)
-    assert rc == 0 and f'uuid={uuid} old_epoch={epoch} rc=0' in out, out
+        status, out = command('termination-status', epoch)
+    assert status == 0 and f'uuid={uuid} old_epoch={epoch} rc=0' in out, out
 
 
 def place_leaders(c, target, groups=(0, 2), timeout=30):

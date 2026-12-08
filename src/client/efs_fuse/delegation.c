@@ -1856,6 +1856,10 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         file_put(f);
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
+#if EFS_FAULTS
+    if (!reading && rc == EFS_OK) /* a change held with its barrier taken: tests/test_k236_cross_mount.py */
+        (void)efs_fault_delegation_hold("metadata-change", row->ino);
+#endif
     return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
 }
 

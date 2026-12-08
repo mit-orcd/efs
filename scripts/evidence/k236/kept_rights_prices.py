@@ -14,7 +14,7 @@ of its own, created and closed by A:
   unlink    A: create + write + close + unlink per cycle: ms and commits per cycle; free blocks before and 3 s after
   unmount   seconds A's unmount takes with the N files of this step, then B's open() + pread() of one of them
   killed    a third mount creates K files, closes them and is killed (SIGKILL). B's stat(), open() + pread(), ls -l
-            (two entries) and unlink(): seconds and result each. Then the operator fences and attests, and B's
+            (two entries) and unlink(): seconds and result each. Then the operator fences, and B's
             stat(), read (the bytes must be the dead mount's), ls -l of all K, unlink of all K, free blocks
 Prints one JSON line. Usage: kept_rights_prices.py [N, default 2000] [K, default N]"""
 import json, os, re, resource, shutil, sys, tempfile, threading, time
@@ -228,18 +228,17 @@ def main():
         out['killed_ls_two_entries'] = timed(two)
         out['killed_unlink'] = timed(lambda: os.unlink(dead / 'f2'))
         out['fence'] = k.mgmt(cluster.env, 'raft-session', cluster.ep(1), 'fence', uuid)[0]
-        out['attest'] = k.mgmt(cluster.env, 'raft-session', cluster.ep(1), 'attest-terminated', uuid, epoch)[0]
-        out['attested_stat'] = timed(lambda: os.stat(dead / 'f3').st_size)
-        out['attested_read_is_data'] = timed(lambda: read_one(dead / 'f4'))
+        out['fenced_stat'] = timed(lambda: os.stat(dead / 'f3').st_size)
+        out['fenced_read_is_data'] = timed(lambda: read_one(dead / 'f4'))
 
         def all_sizes():
             sizes = [e.stat().st_size for e in os.scandir(dead)]
             return len(sizes), sorted(set(sizes))
-        out['attested_ls_all'] = timed(all_sizes)
+        out['fenced_ls_all'] = timed(all_sizes)
 
         def unlink_all():
             return sum(1 for e in os.scandir(dead) if os.unlink(e.path) is None)
-        out['attested_unlink_all'] = timed(unlink_all)
+        out['fenced_unlink_all'] = timed(unlink_all)
         time.sleep(3)
         out['killed_free_blocks_lost'] = free0 - os.statvfs(b.path).f_bfree
 
