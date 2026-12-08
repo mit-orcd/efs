@@ -105,6 +105,9 @@ static void *chunk_put_worker(void *arg){
  while((mode==0||mode==6)&&((j->ci==0&&!release_first)||(j->ci<EFS_WRITE_PIPELINE&&!release_batch)))pthread_cond_wait(&cv,&mu);
  while(mode==10&&j->ci==31&&!release_first)pthread_cond_wait(&cv,&mu);
  while(mode==4&&started<3)pthread_cond_wait(&cv,&mu);
+ /* 1: no refill ends before chunk 1's failure is retired, or all of them can be queued before the flush sees it.
+  * Chunk 1 is queued ahead of every refill and waits for nothing. */
+ while(mode==1&&j->ci>=EFS_WRITE_PIPELINE&&!retired[0][1])pthread_cond_wait(&cv,&mu);
  /* 12: the job added second of the two fails last. 13: chunk 0 fails once a refill is queued; the refills end after it */
  /* 14: one completion at a time, each after the one before it is retired */
  while(mode==14&&j->ci&&!retired[0][j->ci-1])pthread_cond_wait(&cv,&mu);
@@ -144,7 +147,8 @@ int main(int argc,char **argv){
   assert(!pthread_join(t,NULL));
   assert(result[0]==(mode==1||mode==10||mode==13?EFS_ERR_IO:mode==3?EFS_ERR_BUSY:(mode==4||mode==5||mode==12)?EFS_ERR_NOMEM:EFS_OK));
  }
- if(mode==1)assert(started<count);   /* the first error stops new submissions */
+ /* the first error stops new submissions: only the first group and refills of its other slots were ever queued */
+ if(mode==1)assert(started<2*EFS_WRITE_PIPELINE&&count>2*EFS_WRITE_PIPELINE);
  /* mode 10: chunk 31 fails while 32..39 wait for their group: none of them is uploaded */
  if(mode==10)assert(started==EFS_WRITE_PIPELINE&&made>EFS_WRITE_PIPELINE);
  if(mode==8){assert(!pthread_join(peer,NULL));assert(result[1]==EFS_OK&&made==2*count);}
