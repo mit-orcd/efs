@@ -84,12 +84,13 @@ goes under `/data1/efs/evidence/<name>` (cite that path). Scratch run trees
 for build products and other non-store artifacts go under `/tmp` or a run
 directory that is deleted when the run ends.
 Never leave work directories at the top of `/data1/efs`.
-Once a summary records the method, prune bulk from cited evidence: copied
-runtime stores, generated payloads and build trees are recreated from the
-commit and the method, not kept. Keep text logs, results and profiler
-captures, write a `PRUNED.txt` listing what was removed, and note the
-deletion on the citing page. Keep bulk only while a page marks it as kept
-for an open investigation.
+Raw data on hosts is not kept once the work that produced it is merged into
+devel and its summary records how the data was generated (commit, build,
+commands or script, environment). From then on the whole run directory,
+`/data1/efs/evidence/<name>` included, may be deleted, even if a page still
+cites its path; a cited host path may no longer exist, and the method on the
+page is what reproduces it. Keep raw data only while its work is unmerged or
+a page marks it as kept for an open investigation.
 
 Raw evidence committed before 2026-10-21 was moved off devel. It is preserved
 unchanged at tag `archive/raw-evidence-20261021`; read
