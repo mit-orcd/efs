@@ -1995,6 +1995,8 @@ The price, in POSIX terms: on the fenced mount only, between the fence and its n
 
 Supersedes the "approved recovery contract" of fence plus attestation in `docs/testing/k236-delegation-20261202.md` (line 169). The coordinator found no user decision for that contract: the word comes from the K236 work record written in commit `3fbfc8463` (Dec 2); it is not in this register. The coordinator's reading, not the user's words: the work goes to the K236 session.
 
+Addendum (Dec 8, wave 329, coordinator, from the build): the release point is the fence's FINISH step (its receipt), before cleanup; the fence also ends the fenced session's metadata barrier (`truncate()`; `unlink()` takes none in the mount). The fenced mount's `read()` returns -1 `EIO` once it knows it is fenced, also on a descriptor opened before the fence; it learns that from a refused call or the recall poll, and it uses no cache right without an ACTIVE session proof younger than the D64 budget (30 s, on a clock that counts suspend). `raft-session attest-terminated` is removed. Outside the bound: mapped pages already in the kernel; a paused VM whose clock stops.
+
 ### D91 — K260 and K261 block Alpha 1.0 (user, Dec 7)
 
 Asked by the reviewing session on Dec 7 (relayed to the session that wrote this entry), "Did you designate K260 and K261

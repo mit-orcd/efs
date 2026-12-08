@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 329: D92 built, a completed fence alone releases the fenced session's rights](ledger/20261208-079-d92.md): **Dec 8**
 - [Wave 328: K260 lent-slot evidence recorded, code held](ledger/20261208-078-k260-evidence.md): **Dec 8**
 - [Wave 327: K272 opened, an O_APPEND write() on a second descriptor loses the file's earlier bytes](ledger/20261208-077-k272-open.md): **Dec 8**
 - [Wave 326: K261 one-proof evidence recorded, code held](ledger/20261208-076-k261-evidence.md): **Dec 8**
