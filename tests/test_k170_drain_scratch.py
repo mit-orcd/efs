@@ -38,7 +38,7 @@ def cfn(src, signature):
 
 pipe_struct = re.search(r'struct flush_pipe \{.*?\n\};\n', clientw, re.S).group(0)
 pipe_drain = cfn(clientw, 'static void flush_pipe_retire(struct flush_pipe *p, uint32_t i)') + \
-    '/* the pipes here are never queued on a PUT pool */\nstatic void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}\n' + \
+    '/* the pipes here are never queued on a PUT pool */\nstatic void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}\nstatic void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}\n' + \
     cfn(clientw, 'static int flush_pipe_drain(struct flush_pipe *p)')
 complete = cfn(clientw, 'static int dcache_flush_complete(')
 if not re.search(r'if \(rc == EFS_OK\)\s*__atomic_add_fetch\(&g_puts_done, 1', complete):

@@ -442,8 +442,9 @@ __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen,
 ''' + function('dcache_flush_keep') + block('struct flush_pipe {') + '\n' + r'''
 /* No PUT pool here: the pipe sends whole batches through put_pool_run (K257's rolling path: test_k257_rolling_flush.py). */
 static int put_pool_ensure(void){return -1;}
-static void put_pool_start(struct chunk_put_job *j,struct put_batch *bp){(void)j;(void)bp;abort();}
 static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}
+#define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2) /* unused without a pool */
+static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
 ''' + \
     function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_retire') + function('flush_pipe_drain') + \
     function('flush_pipe_add') + function('dcache_flush_ino_pass') + \

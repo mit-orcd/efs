@@ -89,6 +89,8 @@ static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t 
 ''' + block('put_batch') + block('chunk_put_job') + pool + r'''
 static void *chunk_put_worker(void *arg){
  struct chunk_put_job *j=arg;pthread_mutex_lock(&mu);started++;
+ /* jobs start in groups (one ADMIT_BATCH, K32): the first 32 together, then 16 refills at once */
+ if(mode==0){assert(made>=EFS_WRITE_PIPELINE);if(j->ci==EFS_WRITE_PIPELINE)assert(made>=EFS_WRITE_PIPELINE*3/2);}
  if(j->ci>=EFS_WRITE_PIPELINE)later=1;
  pthread_cond_broadcast(&cv);
  while((mode==0||mode==6)&&((j->ci==0&&!release_first)||(j->ci<EFS_WRITE_PIPELINE&&!release_batch)))pthread_cond_wait(&cv,&mu);

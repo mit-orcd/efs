@@ -9357,13 +9357,17 @@ struct flush_pipe {
     uint32_t n;
     uint32_t ok; /* chunks with nothing left to send: stored, superseded or gone */
     int rc;
-    /* K257: from the second job on, each is queued as it is added and retired as
-     * its PUT completes. live: bp is set up; used: the slots a job occupies. */
+    /* K257, once a flush has filled the pipe (live): a job is retired as its PUT
+     * completes and freed slots are refilled while others still upload. used: the
+     * slots a job occupies; ready: those added and not yet queued. */
     int live;
-    uint32_t used;
+    uint32_t used, ready;
     struct put_batch bp;
 };
 _Static_assert(EFS_WRITE_PIPELINE <= 32, "flush_pipe.used is a 32-bit slot map");
+/* Refills are queued this many at a time: jobs that start together share one
+ * ADMIT_BATCH (K32), one by one each costs its own admission entry. */
+#define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2)
 
 static int put_pool_ensure(void);
 static void put_pool_start(struct chunk_put_job *job, struct put_batch *bp);
@@ -9386,10 +9390,28 @@ static void flush_pipe_retire(struct flush_pipe *p, uint32_t i)
         p->rc = rc;
 }
 
+/* Queue every job not yet queued. The first call (jobs in slots 0..n-1) makes
+ * the pipe live; the caller has had put_pool_ensure() succeed. */
+static void flush_pipe_start(struct flush_pipe *p)
+{
+    if (!p->live) {
+        pthread_mutex_init(&p->bp.mu, NULL);
+        pthread_cond_init(&p->bp.cv, NULL);
+        p->bp.remaining = 0;
+        memset(&p->bp.cohort, 0, sizeof(p->bp.cohort));
+        p->live = 1;
+        p->used = p->ready = (uint32_t)((1ull << p->n) - 1);
+    }
+    for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++)
+        if (p->ready & (1u << i))
+            put_pool_start(&p->jobs[i], &p->bp);
+    p->ready = 0;
+}
+
 /* Retire every completed job; wait: block until there is at least one. */
 static void flush_pipe_reap(struct flush_pipe *p, int wait)
 {
-    uint32_t done = put_pool_done(p->jobs, p->used, &p->bp, wait);
+    uint32_t done = put_pool_done(p->jobs, p->used & ~p->ready, &p->bp, wait);
 
     for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++) {
         if (!(done & (1u << i)))
@@ -9404,12 +9426,13 @@ static void flush_pipe_reap(struct flush_pipe *p, int wait)
 static int flush_pipe_drain(struct flush_pipe *p)
 {
     if (p->live) {
+        flush_pipe_start(p);
         while (p->n)
             flush_pipe_reap(p, 1);
         pthread_cond_destroy(&p->bp.cv);
         pthread_mutex_destroy(&p->bp.mu);
         p->live = 0;
-    } else if (p->n) { /* never queued: one job, or no pool */
+    } else if (p->n) { /* never filled the pipe, or no pool: one batch */
         put_pool_run(p->jobs, p->n);
         for (uint32_t i = 0; i < p->n; i++)
             flush_pipe_retire(p, i);
@@ -9426,17 +9449,6 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     struct chunk_put_job *j;
     uint32_t slot;
 
-    /* A second job: queue the one held and go on rolling. Without a pool the
-     * pipe fills and put_pool_run sends each full batch here. */
-    if (!p->live && p->n == 1 && put_pool_ensure() == 0) {
-        pthread_mutex_init(&p->bp.mu, NULL);
-        pthread_cond_init(&p->bp.cv, NULL);
-        p->bp.remaining = 0;
-        memset(&p->bp.cohort, 0, sizeof(p->bp.cohort));
-        p->live = 1;
-        p->used = 1;
-        put_pool_start(&p->jobs[0], &p->bp);
-    }
     int refuse = 0;
     if (p->live) {
         flush_pipe_reap(p, 0);
@@ -9480,14 +9492,17 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     p->n++;
     if (p->live) {
         p->used |= 1u << slot;
-        put_pool_start(j, &p->bp);
-        /* A slot is free on return, so the caller's next snapshot stays within
-         * EFS_WRITE_PIPELINE copies. */
-        if (p->n == EFS_WRITE_PIPELINE)
-            flush_pipe_reap(p, 1);
-        return p->rc;
+        p->ready |= 1u << slot;
     }
-    return EFS_OK;
+    /* Full: queue what waits and return only with slots free again, so the
+     * caller's next snapshot stays within EFS_WRITE_PIPELINE copies. Without a
+     * pool the pipe stays full and the next call sends it as one batch. */
+    if (p->n == EFS_WRITE_PIPELINE && (p->live || put_pool_ensure() == 0)) {
+        flush_pipe_start(p);
+        while (p->n > EFS_WRITE_PIPELINE - FLUSH_REFILL && p->rc == EFS_OK)
+            flush_pipe_reap(p, 1);
+    }
+    return p->live ? p->rc : EFS_OK;
 }
 
 /* Stop diagnostics: count every unacknowledged body/object, not only
