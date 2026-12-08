@@ -14,6 +14,7 @@ Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is second
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb
 Hc	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc
 He	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k118/local_rebuild.py --work {DIR}/he
+K252	tcp	3	1	600	600 s floor (mine): 26 s on amd plus the build	-	cd {FAULTS} && make -j16 EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client && python3 tests/test_k252_mounted.py
 Hd	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k33/addition_under_load.py --work {DIR}/hd
 K125	tcp	3	3	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 tests/live/append_failover.py --root {DIR}/k125/run --port 19500 --rel {SRC} --records 8000 --writers 4 --failover kill --interval 4 --first-event 3 --down 5 --fsync-retry
 PN	tcp	3	4	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	python3 scripts/evidence/k159/unconsumed_pin.py
