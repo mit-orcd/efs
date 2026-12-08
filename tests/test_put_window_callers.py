@@ -71,7 +71,7 @@ void efs_buf_pressure_renew(void){}
 #define DTRACE(...) ((void)0)
 #define CS EFS_MIN_CHUNK_SIZE
 #define DCACHE_SHARDS 1
-''' + block('struct dcache_ent {') + '\n' + block('struct chunk_put_job {') + r'''
+''' + block('struct dcache_ent {') + '\n' + block('struct put_batch {') + '\n' + block('struct chunk_put_job {') + r'''
 static struct { struct dcache_ent e[1]; pthread_mutex_t shard[1]; struct dcache_ent *dirty_head[1]; } g_dcache={
     .shard={PTHREAD_MUTEX_INITIALIZER}};
 #define MU (&g_dcache.shard[0]) /* the one shard's mutex */
@@ -238,7 +238,13 @@ source += function('dcache_snapshot_committed_after') + '\n'
 source += function('dcache_retire_gone') + '\n'
 source += function('dcache_flush_slot_inner_budgeted') + '\n' + block('struct flush_pipe {') + '\n'
 source += function('dcache_flush_complete') + '\n' + function('dcache_flush_capture') + '\n'
-source += function('flush_pipe_init') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
+source += r'''
+/* No PUT pool here: the pipe sends whole batches through put_pool_run (K257's rolling path: test_k257_rolling_flush.py). */
+static int put_pool_ensure(void){return -1;}
+static void put_pool_start(struct chunk_put_job *j,struct put_batch *bp){(void)j;(void)bp;abort();}
+static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}
+'''
+source += function('flush_pipe_init') + '\n' + function('flush_pipe_retire') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
 static void reset(void) {
     g_client.meta_flush_started=1;
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);

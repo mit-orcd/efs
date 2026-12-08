@@ -6331,11 +6331,11 @@ static void hash_write_fragments(const uint8_t *fragments[EFS_NUM_FRAGMENTS],
         efs_hash(fragments[2], frag_len, checksums[2]);
 }
 
-/* Per-batch completion tracker. Lives on the put_pool_run caller's stack; the
- * caller waits until every job it enqueued has been drained, so the tracker
- * outlives all pool-thread access. This is what makes the pool reentrant —
- * concurrent writers each wait on their own batch instead of racing on one
- * shared batch slot. */
+/* Per-owner completion tracker. Lives on the stack of put_pool_run's caller or in
+ * its flush_pipe; the owner waits until every job it enqueued has completed before
+ * that frame ends, so the tracker outlives all pool-thread access. This is what
+ * makes the pool reentrant — concurrent writers each wait on their own tracker
+ * instead of racing on one shared batch slot. */
 struct put_batch {
     pthread_mutex_t mu;
     pthread_cond_t cv;
@@ -6367,6 +6367,7 @@ struct chunk_put_job {
     int flush_have_obs;
     struct efs_chunk_entry flush_obs; /* row the merge fetched (or unused) */
     struct put_batch *bp;
+    int completed; /* under bp->mu; the worker's last access to the job precedes it */
     struct efs_progress *rec; /* the submitter's, NULL without a scope */
     uint64_t absolute_ms;     /* the end of the submitter's scope; 0 none */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
@@ -9356,30 +9357,64 @@ struct flush_pipe {
     uint32_t n;
     uint32_t ok; /* chunks with nothing left to send: stored, superseded or gone */
     int rc;
+    /* K257: from the second job on, each is queued as it is added and retired as
+     * its PUT completes. live: bp is set up; used: the slots a job occupies. */
+    int live;
+    uint32_t used;
+    struct put_batch bp;
 };
+_Static_assert(EFS_WRITE_PIPELINE <= 32, "flush_pipe.used is a 32-bit slot map");
+
+static int put_pool_ensure(void);
+static void put_pool_start(struct chunk_put_job *job, struct put_batch *bp);
+static uint32_t put_pool_done(const struct chunk_put_job *jobs, uint32_t used,
+                              struct put_batch *bp, int wait);
 
 static void flush_pipe_init(struct flush_pipe *p)
 {
     memset(p, 0, sizeof(*p));
 }
 
+static void flush_pipe_retire(struct flush_pipe *p, uint32_t i)
+{
+    int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
+
+    p->ok += rc == EFS_OK;
+    /* A real error from another job must not be hidden by a budget cut. */
+    if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
+                           rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
+        p->rc = rc;
+}
+
+/* Retire every completed job; wait: block until there is at least one. */
+static void flush_pipe_reap(struct flush_pipe *p, int wait)
+{
+    uint32_t done = put_pool_done(p->jobs, p->used, &p->bp, wait);
+
+    for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++) {
+        if (!(done & (1u << i)))
+            continue;
+        flush_pipe_retire(p, i);
+        p->used &= ~(1u << i);
+        p->n--;
+    }
+}
+
+/* Every job added is retired on return, and no worker holds the pipe. */
 static int flush_pipe_drain(struct flush_pipe *p)
 {
-    uint32_t i;
-
-    if (p->n == 0)
-        return p->rc;
-    put_pool_run(p->jobs, p->n);
-    for (i = 0; i < p->n; i++) {
-        int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
-
-        p->ok += rc == EFS_OK;
-        /* A real error from another job must not be hidden by a budget cut. */
-        if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
-                               rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
-            p->rc = rc;
+    if (p->live) {
+        while (p->n)
+            flush_pipe_reap(p, 1);
+        pthread_cond_destroy(&p->bp.cv);
+        pthread_mutex_destroy(&p->bp.mu);
+        p->live = 0;
+    } else if (p->n) { /* never queued: one job, or no pool */
+        put_pool_run(p->jobs, p->n);
+        for (uint32_t i = 0; i < p->n; i++)
+            flush_pipe_retire(p, i);
+        p->n = 0;
     }
-    p->n = 0;
     return p->rc;
 }
 
@@ -9389,23 +9424,42 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
                           const struct efs_chunk_entry *obs)
 {
     struct chunk_put_job *j;
+    uint32_t slot;
 
-    if (p->n == EFS_WRITE_PIPELINE) {
-        int drc = flush_pipe_drain(p);
-
-        if (drc != EFS_OK) {
-            /* This snapshot already cleared dirty state before the pipe
-             * drained. Restore retry eligibility even with a retained body. */
-            (void)dcache_flush_keep(ino, ci, copy, len, 0, seq);
-            efs_buf_free(copy, len);
-            dcache_snapshot_done(ino, ci);
-            put_win_close(ino, ci);
-            report_idle_ask(ino);
-            p->rc = drc;
-            return drc;
-        }
+    /* A second job: queue the one held and go on rolling. Without a pool the
+     * pipe fills and put_pool_run sends each full batch here. */
+    if (!p->live && p->n == 1 && put_pool_ensure() == 0) {
+        pthread_mutex_init(&p->bp.mu, NULL);
+        pthread_cond_init(&p->bp.cv, NULL);
+        p->bp.remaining = 0;
+        memset(&p->bp.cohort, 0, sizeof(p->bp.cohort));
+        p->live = 1;
+        p->used = 1;
+        put_pool_start(&p->jobs[0], &p->bp);
     }
-    j = &p->jobs[p->n];
+    int refuse = 0;
+    if (p->live) {
+        flush_pipe_reap(p, 0);
+        refuse = p->rc != EFS_OK;
+    } else if (p->n == EFS_WRITE_PIPELINE) {
+        refuse = flush_pipe_drain(p) != EFS_OK;
+    }
+    if (refuse) {
+        /* This snapshot already cleared dirty state; an earlier job failed, so
+         * it is not sent. Restore retry eligibility even with a retained body. */
+        (void)dcache_flush_keep(ino, ci, copy, len, 0, seq);
+        efs_buf_free(copy, len);
+        dcache_snapshot_done(ino, ci);
+        put_win_close(ino, ci);
+        report_idle_ask(ino);
+        return p->rc;
+    }
+    if (p->live)
+        for (slot = 0; p->used & (1u << slot); slot++)
+            ;
+    else
+        slot = p->n;
+    j = &p->jobs[slot];
     memset(j, 0, sizeof(*j));
     j->ino = ino;
     j->ci = ci;
@@ -9421,9 +9475,18 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     if (obs)
         j->flush_obs = *obs;
     j->rc = EFS_ERR_IO;
-    p->copies[p->n] = copy;
-    p->lens[p->n] = len;
+    p->copies[slot] = copy;
+    p->lens[slot] = len;
     p->n++;
+    if (p->live) {
+        p->used |= 1u << slot;
+        put_pool_start(j, &p->bp);
+        /* A slot is free on return, so the caller's next snapshot stays within
+         * EFS_WRITE_PIPELINE copies. */
+        if (p->n == EFS_WRITE_PIPELINE)
+            flush_pipe_reap(p, 1);
+        return p->rc;
+    }
     return EFS_OK;
 }
 
@@ -12765,6 +12828,18 @@ static struct {
     int rr;
 } g_put_pool;
 
+/* The worker does not touch the job after this: its owner may retire and reuse it. */
+static void put_pool_complete(struct chunk_put_job *job)
+{
+    struct put_batch *bp = job->bp;
+
+    pthread_mutex_lock(&bp->mu);
+    job->completed = 1;
+    --bp->remaining;
+    pthread_cond_signal(&bp->cv); /* one waiter, the owner */
+    pthread_mutex_unlock(&bp->mu);
+}
+
 static void *put_pool_thread(void *arg)
 {
     int si = (int)(intptr_t)arg;
@@ -12809,11 +12884,7 @@ static void *put_pool_thread(void *arg)
         __atomic_store_n(&g_put_sh[si].idle, g_put_sh[si].count == 0, __ATOMIC_RELAXED);
         pthread_mutex_unlock(&g_put_sh[si].mu);
 
-        struct put_batch *bp = job->bp;
-        pthread_mutex_lock(&bp->mu);
-        if (--bp->remaining == 0)
-            pthread_cond_signal(&bp->cv);
-        pthread_mutex_unlock(&bp->mu);
+        put_pool_complete(job);
     }
 }
 
@@ -12895,6 +12966,85 @@ static int put_pool_pick(int start, int *claimed)
     return (int)((unsigned)start % (unsigned)n);
 }
 
+/* Queue one job that bp->remaining already counts; a refused one completes here. */
+static void put_pool_submit(struct chunk_put_job *job, struct put_batch *bp,
+                            uint64_t deadline, int start)
+{
+    const struct efs_wait_scope *scope = efs_wait_current();
+    int claimed;
+    int si = put_pool_pick(start, &claimed);
+
+    job->completed = 0;
+    job->bp = bp;
+    job->deadline = deadline;
+    job->rec = efs_wait_record();
+    job->absolute_ms = scope ? scope->absolute_ms : 0;
+    job->pressure_alloc = efs_buf_pressure_alloc_active();
+    pthread_mutex_lock(&g_put_sh[si].mu);
+    /* The thread deadline, the owner's, clips the wait; in a scope it
+     * also ends B after the place in line last moved. */
+    int room_rc = efs_line_wait(&g_put_sh[si].room, &g_put_sh[si].mu,
+                                put_shard_has_room, &g_put_sh[si],
+                                deadline);
+    int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
+    if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
+        efs_wait_cancelled()) {
+        /* Not queued: give the claim back. shortcut: a fallback job
+         * already running there is not seen; costs only a wait in line. */
+        if (claimed && g_put_sh[si].count == 0)
+            __atomic_store_n(&g_put_sh[si].idle, 1, __ATOMIC_RELAXED);
+        pthread_mutex_unlock(&g_put_sh[si].mu);
+        job->rc = shutdown ? EFS_ERR_IO :
+                  room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;
+        put_pool_complete(job);
+        job->bp = NULL; /* the owner's thread: nothing else holds the job */
+        return;
+    }
+    g_put_sh[si].q[g_put_sh[si].tail] = job;
+    g_put_sh[si].tail = (g_put_sh[si].tail + 1) % PUT_POOL_QDEPTH;
+    g_put_sh[si].count++;
+    __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
+    efs_line_served(&g_put_sh[si].room);
+    /* Wake immediately: waiting for all dispatches can deadlock when
+     * concurrent producers fill shards before any batch signals them. */
+    pthread_cond_signal(&g_put_sh[si].cv);
+    pthread_mutex_unlock(&g_put_sh[si].mu);
+}
+
+/* K257: one job of a rolling owner, under put_pool_run's deadline rule. The
+ * caller has had put_pool_ensure() succeed. */
+static void put_pool_start(struct chunk_put_job *job, struct put_batch *bp)
+{
+    uint64_t previous = efs_client_rpc_deadline_ms();
+    uint64_t deadline = previous || efs_wait_current() ? previous : report_clock_ms() + 30000;
+
+    efs_client_rpc_set_deadline_ms(deadline);
+    pthread_mutex_lock(&bp->mu);
+    bp->remaining++;
+    pthread_mutex_unlock(&bp->mu);
+    put_pool_submit(job, bp, deadline, (int)__sync_fetch_and_add(&g_put_pool.rr, 1));
+    efs_client_rpc_set_deadline_ms(previous);
+}
+
+/* The slots of `used` whose job completed; wait: at least one. */
+static uint32_t put_pool_done(const struct chunk_put_job *jobs, uint32_t used,
+                              struct put_batch *bp, int wait)
+{
+    uint32_t done = 0;
+
+    pthread_mutex_lock(&bp->mu);
+    for (;;) {
+        for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++)
+            if ((used & (1u << i)) && jobs[i].completed)
+                done |= 1u << i;
+        if (done || !wait || !used)
+            break;
+        pthread_cond_wait(&bp->cv, &bp->mu);
+    }
+    pthread_mutex_unlock(&bp->mu);
+    return done;
+}
+
 static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
 {
     struct put_batch bp;
@@ -12921,46 +13071,8 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t batch)
     bp.remaining = (int)batch;
     memset(&bp.cohort, 0, sizeof(bp.cohort));
     int base = (int)__sync_fetch_and_add(&g_put_pool.rr, 1);
-    for (i = 0; i < batch; i++) {
-        int claimed;
-        int si = put_pool_pick(base + (int)i, &claimed);
-        jobs[i].bp = &bp;
-        jobs[i].deadline = deadline;
-        jobs[i].rec = efs_wait_record();
-        jobs[i].absolute_ms = scope ? scope->absolute_ms : 0;
-        jobs[i].pressure_alloc = efs_buf_pressure_alloc_active();
-        pthread_mutex_lock(&g_put_sh[si].mu);
-        /* The thread deadline, the batch's, clips the wait; in a scope it
-         * also ends B after the place in line last moved. */
-        int room_rc = efs_line_wait(&g_put_sh[si].room, &g_put_sh[si].mu,
-                                    put_shard_has_room, &g_put_sh[si],
-                                    deadline);
-        int shutdown = __atomic_load_n(&g_put_pool.shutdown, __ATOMIC_ACQUIRE);
-        if (shutdown || room_rc != EFS_OK || efs_client_rpc_past_deadline() ||
-            efs_wait_cancelled()) {
-            /* Not queued: give the claim back. shortcut: a fallback job
-             * already running there is not seen; costs only a wait in line. */
-            if (claimed && g_put_sh[si].count == 0)
-                __atomic_store_n(&g_put_sh[si].idle, 1, __ATOMIC_RELAXED);
-            pthread_mutex_unlock(&g_put_sh[si].mu);
-            jobs[i].rc = shutdown ? EFS_ERR_IO :
-                         room_rc != EFS_OK ? room_rc : EFS_ERR_BUSY;
-            jobs[i].bp = NULL;
-            pthread_mutex_lock(&bp.mu);
-            --bp.remaining;
-            pthread_mutex_unlock(&bp.mu);
-            continue;
-        }
-        g_put_sh[si].q[g_put_sh[si].tail] = &jobs[i];
-        g_put_sh[si].tail = (g_put_sh[si].tail + 1) % PUT_POOL_QDEPTH;
-        g_put_sh[si].count++;
-        __atomic_store_n(&g_put_sh[si].idle, 0, __ATOMIC_RELAXED);
-        efs_line_served(&g_put_sh[si].room);
-        /* Wake immediately: waiting for all dispatches can deadlock when
-         * concurrent producers fill shards before any batch signals them. */
-        pthread_cond_signal(&g_put_sh[si].cv);
-        pthread_mutex_unlock(&g_put_sh[si].mu);
-    }
+    for (i = 0; i < batch; i++)
+        put_pool_submit(&jobs[i], &bp, deadline, base + (int)i);
     /* Accepted jobs own stack references until their exact completion. */
     pthread_mutex_lock(&bp.mu);
     while (bp.remaining > 0)
