@@ -69,10 +69,35 @@ A chunk's buffer is held from `write()` until its REPORT is accepted.
 | hooked: stored, waiting for a REPORT, ms | 152, 151, 153 | 109, 106, 106 |
 
 - The `write()` figures come from traced runs. On the 64 side those were up to 1.5 s slower than its plain runs (32: no slower), and the two slowest have the higher p95.
-- Twice the uploads gave about 22% more chunks a second, because each upload took almost twice as long. What stretches it is not measured. It need not be the servers: one untested candidate is in the variant itself (the client's RDMA send buffers per connection stay at 32), another is the ticket STATUS call on two connections found by [K261](k261-one-proof-20261207.md).
+- Twice the uploads gave about 22% more chunks a second, because each upload took almost twice as long. What stretches it is not measured. It need not be the servers: one candidate was the client's RDMA send buffers per connection (ruled out below), another is the ticket STATUS call on two connections found by [K261](k261-one-proof-20261207.md).
 - Why the no-upload time shrank is not explained.
 - **Not tested:** reads, many files or clients, small or random writes, TCP, server and client CPU or memory, the K171 waits and error paths with more jobs in flight, other counts than 32 and 64. A product change needs these first.
 - Reproduce: build `src64` (and `hooked64`) as copies of `src` with `put64.py TREE` (then the private hooks), and run `QUOTA=30000000000000 MEMBERS="..." ADDRS="..." CLIENT=... bash all.sh A1:plain:verify B1:plain64:verify HA1:hooks HB1:hooks64 SA1:strace SB1:strace64 ...`. Cleanup as above; done after this run, no raw capture kept.
+
+## 32, 48, 64, and 64 with 64 send buffers
+
+- **Verdict:** measured the same day, as the "fable questions" review asked and the user approved. 64 gives a median **14.21 s against 17.71 s** (20% less); 48 gives 15.68 s (11%). Raising the RDMA send buffers with it changes nothing. Measurement variants only (NOTRUN as a gate).
+- **Variants:** `scripts/evidence/k260/stages/put64.py TREE 48`, `TREE 64`, and `TREE 64 64` (the last also sets `EFS_RDMA_NSEND`). Same hosts, quota and source as the section above (`src` unchanged on devel `ee4c542c2`). A fresh format before each run, order rotated between rounds, five plain and three hooked runs a variant. Dec 8 15:51-16:14 UTC. 32 runs, all returned 0; bytes after a remount identical in the first plain run of each variant. An earlier attempt that ran one write only (a mistake in how the run list was passed) is discarded.
+- Binaries (sha256 prefixes): `efsd` `40684b0d07e860f4`, `efs-mgmt` `de3b4aa5ea28caa4`; `efs-fuse` 32 `ac8a344c9141e182`, 48 `4209eaad08288f6f`, 64 `891652c46be85f41`, 64+buffers `fdf96734a52eada2`; hooked `b0c986eacc9d0cf7`, `d6e39a617e74379c`, `9f4206c2dfe3fba4`, `9d36a979fd57cf2f`.
+
+| median (plain row: with range) | 32 | 48 | 64 | 64 + 64 buffers |
+|---|---|---|---|---|
+| plain dd+fsync, s | 17.71 (17.44-17.77) | 15.68 (15.65-15.95) | 14.21 (14.04-14.58) | 14.40 (14.06-14.55) |
+| upload, mean ms a chunk | 5.4 | 7.6 | 10.0 | 9.9 |
+| chunks a second | 4639 | 5323 | 5778 | 5677 |
+| no upload while a REPORT is out, s | 3.06 | 1.51 | 0.48 | 0.43 |
+| wait at the buffer gate, s | 4.52 | 2.77 | 1.37 | 1.21 |
+| client sends that waited for a buffer or credit, per run | 225 | 143 | 47 | 45 |
+| client peak resident memory, MiB | 588 | 614 | 656 | 646 |
+| client pinned (registered) memory, MiB | 92 | 114 | 154 | 145 |
+| connections to the members after the write | 116 | 147 | 203 | 187 |
+
+- **Send buffers are not why uploads slow down.** Each upload takes its own connection to each member and sends one fragment on it (`put_fragments_parallel_once`, read in the source), so uploads do not share send buffers; the run with 64 of them agrees. Send waits are a few hundred among some 245,000 fragment sends.
+- **Count:** of those tested, 64. 48 keeps a little under 60% of the gain.
+- **Cost of 64 over 32:** about 70 MiB more resident and 60 MiB more pinned memory on the client, and about 90 more connections.
+- **Still not known:** what stretches an upload from 5.4 to 10 ms. The members were not timed; the ticket STATUS call found by [K261](k261-one-proof-20261207.md) is a candidate, not a finding.
+- `write()` latency was not traced in this series. The limits listed in the section above still hold.
+- Reproduce: build `src48`, `src64`, `src64s` (and `hooked*`) as copies of `src` with `put64.py` (then the private hooks, which also print the send-wait count at exit), then `bash all.sh P32-1:plain:verify P48-1:plain48:verify H64s-1:hooks64s ...` with `QUOTA`, `MEMBERS`, `ADDRS`, `CLIENT` as above. Cleanup done; no raw capture kept.
 
 ## Not measured
 
