@@ -385,14 +385,14 @@ Historical October 22 legend (retained):
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 | K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.0 Stage 3 blocker, foreground client write latency | OPEN | yes | [K260](k/K260.md) |
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.0 Stage 3 blocker, client PUT admission throughput | OPEN | yes | [K261](k/K261.md) |
-| K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
+| K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | FIXED | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.0 Stage 3 read performance, single-stream latency | OPEN | unstated | [K263](k/K263.md) |
 | K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.0 Stage 3 read performance, decoded-cache placement | OPEN | unstated | [K264](k/K264.md) |
 | K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | unstated | [K265](k/K265.md) |
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
 
-Current counts: 43 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 25 OPEN (267 rows).
+Current counts: 44 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 24 OPEN (267 rows).
 <!-- K-REGISTER:END -->
 
 
