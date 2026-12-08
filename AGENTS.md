@@ -21,6 +21,25 @@ Keep fail-closed refusal: a binary meeting an encoding, store or peer it
 does not support stops with a clear error and never silently skips or
 misreads it. Do not add legacy-compatibility gates to reviews or plans.
 
+## EFS backing storage
+
+On every host, including private test and fault fixtures, use the host's
+designated local EFS data volume (for example, `/data1`) and its assigned store
+subdirectory for all EFS daemon backing stores. Before starting any daemon,
+check that the data volume is mounted at the expected location and that both
+the volume path and the assigned store path exist and are writable by the
+daemon's user. If either path is missing or unwritable, stop the run and report
+the exact path. Do not create a missing backing-store path or fall back to
+`/tmp`, NFS scratch, a home directory, or any other directory.
+
+On ORCD, use `~/orcd/scratch/efs/` for results, temporary files, raw evidence,
+analysis, source code, build outputs, and binaries. This NFS directory must
+never contain EFS daemon backing stores.
+
+Check the actual store paths resolved by the test harness before launch,
+including paths derived from `TMPDIR`. If the harness cannot use the designated
+backing-store paths, stop the run.
+
 ## Evidence and reproducibility
 
 Commit concise evidence summaries and clear reproduction instructions. Do not
@@ -48,8 +67,9 @@ fixtures needed by tests are source assets, not run artifacts.
 On test hosts, `/data1/efs` holds only infrastructure at the top level:
 cluster stores (`n1`–`n4`), `src`, `releases`, `devops`, `deps`, `logs`,
 mounts, client directories and VM images. Raw evidence that a summary cites
-goes under `/data1/efs/evidence/<name>` (cite that path), and scratch run
-trees go under `/tmp` or a run directory that is deleted when the run ends.
+goes under `/data1/efs/evidence/<name>` (cite that path). Scratch run trees
+for build products and other non-store artifacts go under `/tmp` or a run
+directory that is deleted when the run ends.
 Never leave work directories at the top of `/data1/efs`.
 Once a summary records the method, prune bulk from cited evidence: copied
 runtime stores, generated payloads and build trees are recreated from the
