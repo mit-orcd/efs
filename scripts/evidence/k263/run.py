@@ -119,7 +119,7 @@ elif cmd == 'window':
     mount()
     ino = sh(C, 'stat -c %%i %s/mnt/k263.dat' % R).split()[0]
     umount()
-    sh(C, 'for i in $(seq 0 %d); do %s raft-getchunks %s %s $((i*64)) %d >/dev/null || exit 1; done' % (n - 1, MGMT, EP[1], ino, mx))
+    sh(C, 'for i in $(seq 0 %d); do %s raft-getchunks %s %s $((i*64+%d)) >/dev/null || exit 1; done' % (n - 1, MGMT, EP[1], ino, 64 - mx))
     rows = [dict(f.split('=', 1) for f in line.split()[1:]) for line in sh(M[1], 'grep -ao "k263s .*" %s/n2.log' % R).splitlines()]
     rows = [r for r in rows if r['n'] == str(mx)]
     for f in ('total', 'a1', 'c1', 'c2', 'a2'):

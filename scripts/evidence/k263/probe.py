@@ -82,6 +82,8 @@ edit(F, 'struct efs_conn *efs_client_rpc_getattr_send(', 'static __thread unsign
 edit(F, '    memset(&req, 0, sizeof(req));\n', '    k_ga = k_ns();\n', after='struct efs_conn *efs_client_rpc_getattr_send(')
 edit(F, '    efs_client_conn_release(nid, conn);\n', '    fprintf(stderr, "k263g tid=%ld node=%u since_send=%llu\\n", k_tid(), (unsigned)nid, k_ns() - k_ga);\n',
      after='int efs_client_rpc_getattr_recv(')
+# the data path asks again for a window nothing marked fresh: with the skip it is held fresh too
+edit('src/client/ops.c', '    if (ino && ino == efs_client_strict_ino)\n', '    if (getenv("K263_SKIP"))\n        return 1;\n', 'before')
 edit('src/client/read.c', '            int map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);\n',
      '            int map_rc = getenv("K263_SKIP") ? EFS_OK : efs_client_pull_chunks_range(ino, ci0, ci1);\n', 'replace')
 
