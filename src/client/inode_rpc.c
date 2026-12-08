@@ -2152,6 +2152,12 @@ int efs_client_rpc_getattr_recv(efs_ino_t ino, efs_node_id_t nid, struct efs_con
     uint32_t plen = 0;
     int rc = EFS_ERR_PROTO;
     efs_client_row_uncached = 0;
+    /* The caller's GETCHUNKS may have run out the wait that found this member silent. This connection was not waiting
+     * then, so no cut ended it: do not start a second wait, let the serial sequence ask a live member. */
+    if (efs_client_node_is_down(nid)) {
+        efs_client_conn_drop_one(nid, conn);
+        return EFS_ERR_NET;
+    }
     efs_client_conn_await_reply(nid, conn);
     if (efs_conn_recv_msg(conn, &rtype, &payload, &plen) != 0) {
         free(payload);
