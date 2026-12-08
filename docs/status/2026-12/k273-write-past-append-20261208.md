@@ -54,6 +54,12 @@ quota 1 GiB a member, `make EFS_FAULTS=1`, libfuse 3.18.3, gcc 15.2.0.
 - On `14b32b2ea`: the mounted test with the `burst` case added (appends over several chunks, then `pwrite()` and
   `ftruncate()` past them) and the K272 test without its `fsync()` workaround both PASS. `burst` was not run on devel.
 - `tests/test_append_prepared.py` passes plain, `--sanitize` (ASan, UBSan) and once built with TSan.
+- `make -i test` on `d25015d85` against devel: both fail `src/meta/txn.c`'s frame limit and
+  `test_b6_room_claimant.py` (ledger). Devel alone failed k102 (busy unmount). The fix alone failed
+  `test_k90_unmount_enospc.py` (`close()` returned 0 where the test wants `ENOSPC`); in 10 alternating reruns that did
+  not recur and both trees failed its unmount 5 or 6 times in 10. That test makes no `O_APPEND` call, so the new check
+  returns at its zero count there. Five link errors in both runs came from building the tree with `EFS_FAULTS=1` first;
+  those five tests pass on a clean build of `14b32b2ea`.
 - Binaries, SHA-256 prefixes (`efs-fuse`, `tests/faults/efsd`, `efs-mgmt`): devel 551472e7a8864370, dd77aa8b0af922bf,
   c57c418e02f93df8; `d25015d85` facd3afdb013f0c5, 29fba76577935519, ab61a332c7777925; `14b32b2ea` d82794f5e2c5aa96,
   8e43a81a0c1a56c0, 61724919b60f0bed.
