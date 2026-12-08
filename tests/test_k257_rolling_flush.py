@@ -24,7 +24,8 @@ def block(name):
 pool = s[s.index('#define PUT_POOL_QDEPTH'):s.index('static void *put_pool_thread(')]
 pipe = s[s.index('static int dcache_flush_complete('):s.index('/* Stop diagnostics:')]
 # mode 14 counts the jobs each flush_pipe_start() queues (the baseline has no such function)
-pipe = pipe.replace('        if (p->ready & (1u << i))\n            put_pool_start(', '        if (p->ready & (1u << i) && ++queued)\n            put_pool_start(')
+pipe, found = re.subn(r'if \(p->ready & (\(1u(?:ll)? << i\))\)(?=\n            put_pool_start\()', r'if (p->ready & \1 && ++queued)', pipe)
+assert found == ('flush_pipe_start(' in pipe), 'mode 14 would count nothing'
 pipe = pipe.replace('    p->ready = 0;\n}', '    if (queued) { /* judged once a later group follows: the last one is what is left */\n        if (last_group && last_group < smallest_group)\n            smallest_group = last_group;\n        last_group = queued;\n    }\n    queued = 0;\n    p->ready = 0;\n}')
 pool_fns = ['put_pool_thread', 'put_pool_ensure', 'put_shard_has_room', 'put_pool_pick',
             'put_pool_submit', 'put_pool_start', 'put_pool_done', 'put_pool_run']
@@ -52,7 +53,9 @@ void efs_client_put_cohort_enter(struct efs_put_admit_cohort *c){assert(c);}
 void efs_client_put_cohort_leave(void){}
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv=PTHREAD_COND_INITIALIZER;
-#define N 97u
+#define N (3u*EFS_WRITE_PIPELINE+1u)
+/* a chunk part way into the first refill group */
+#define MID (EFS_WRITE_PIPELINE+EFS_WRITE_PIPELINE/4u)
 /* under mu */
 static unsigned completions,made,freed,live,peak,started,finished,returned,owner_live[2],owner_peak[2];
 static unsigned retired[2][N],snapped[2][N],closed[2][N],clean[2][N],sent[N];
@@ -68,12 +71,12 @@ struct put_win_flush {efs_ino_t ino;};
 __attribute__((unused)) static int put_win_flush_keys(struct put_win_flush *r,uint32_t **out){(void)r;return keys(out);}
 __attribute__((unused)) static void put_win_flush_again(struct put_win_flush *r,uint32_t ci){(void)r;(void)ci;assert(0);}
 __attribute__((unused)) static int cmp_u32(const void *a,const void *b){return (int)*(const uint32_t*)a-(int)*(const uint32_t*)b;}
-/* mode 9: chunk 40 is in another flusher's upload: the owned pass waits for it holding no copy of its own */
+/* mode 9: chunk MID is in another flusher's upload: the owned pass waits for it holding no copy of its own */
 __attribute__((unused)) static int dcache_own_look(efs_ino_t ino,uint32_t ci,uint64_t seq0,uint64_t need,int force,uint64_t *w){
- (void)ino;(void)seq0;(void)need;if(mode==9&&ci==40&&!force){*w=7;return 2;}return 1;}
+ (void)ino;(void)seq0;(void)need;if(mode==9&&ci==MID&&!force){*w=7;return 2;}return 1;}
 __attribute__((unused)) static uint64_t dcache_newest_stored(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
 __attribute__((unused)) static int put_win_wait_marked(efs_ino_t ino,uint32_t ci,uint64_t seq){
- (void)ino;assert(mode==9&&ci==40&&seq==7);pthread_mutex_lock(&mu);assert(!live&&finished==40);waited=1;pthread_mutex_unlock(&mu);return 0;}
+ (void)ino;assert(mode==9&&ci==MID&&seq==7);pthread_mutex_lock(&mu);assert(!live&&finished==MID);waited=1;pthread_mutex_unlock(&mu);return 0;}
 static int dcache_retire_gone(efs_ino_t ino,uint32_t ci,int rc){(void)ino;(void)ci;(void)rc;return 0;}
 static int dcache_snapshot_committed_after(efs_ino_t ino,uint32_t ci,uint64_t seq){(void)ino;(void)seq;return mode==7&&ci==1;}
 static int dcache_flush_keep(efs_ino_t ino,uint32_t ci,uint8_t *copy,uint32_t len,int ok,uint64_t seq){
@@ -85,7 +88,7 @@ static void put_win_close(efs_ino_t ino,uint32_t ci){pthread_mutex_lock(&mu);ass
 static void report_idle_ask(efs_ino_t ino){(void)ino;}
 static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *end,uint32_t *off,uint32_t *dl,struct efs_chunk_entry *obs,int *have){
  (void)obs;if(mode==5&&ci==3)return EFS_ERR_NOMEM;
- if(mode==10&&ci==40){pthread_mutex_lock(&mu);release_first=1;pthread_cond_broadcast(&cv);while(completions<32)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
+ if(mode==10&&ci==MID){pthread_mutex_lock(&mu);release_first=1;pthread_cond_broadcast(&cv);while(completions<EFS_WRITE_PIPELINE)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
  unsigned o=who(ino);*have=0;*copy=malloc(8);assert(*copy);*(unsigned*)*copy=o;*len=8;*bg=0;*seq=ci+1;*end=8;*off=0;*dl=0;
  pthread_mutex_lock(&mu);made++;live++;if(live>peak)peak=live;if(++owner_live[o]>owner_peak[o])owner_peak[o]=owner_live[o];pthread_mutex_unlock(&mu);
  if(mode==3&&ci==3)deadline=1;
@@ -100,12 +103,12 @@ __attribute__((unused)) static void k257_wake(pthread_cond_t *c){__atomic_add_fe
 ''' + pool.replace('pthread_cond_signal(&bp->cv)', 'k257_wake(&bp->cv)').replace('job->completed = 1;', 'job->completed = 1; k257_completed();') + r'''
 static void *chunk_put_worker(void *arg){
  struct chunk_put_job *j=arg;pthread_mutex_lock(&mu);started++;sent[j->ci]=1;
- /* jobs start in groups (one ADMIT_BATCH, K32): the first 32 together, then 16 refills at once */
+ /* jobs start in groups (one ADMIT_BATCH, K32): the first pipe together, then half a pipe of refills at once */
  if(mode==0){assert(made>=EFS_WRITE_PIPELINE);if(j->ci==EFS_WRITE_PIPELINE)assert(made>=EFS_WRITE_PIPELINE*3/2);}
  if(j->ci>=EFS_WRITE_PIPELINE)later=1;
  pthread_cond_broadcast(&cv);
  while((mode==0||mode==6)&&((j->ci==0&&!release_first)||(j->ci<EFS_WRITE_PIPELINE&&!release_batch)))pthread_cond_wait(&cv,&mu);
- while(mode==10&&j->ci==31&&!release_first)pthread_cond_wait(&cv,&mu);
+ while(mode==10&&j->ci==EFS_WRITE_PIPELINE-1&&!release_first)pthread_cond_wait(&cv,&mu);
  while(mode==4&&started<3)pthread_cond_wait(&cv,&mu);
  /* 1: no refill ends before chunk 1's failure is retired, or all of them can be queued before the flush sees it.
   * Chunk 1 is queued ahead of every refill and waits for nothing. */
@@ -115,7 +118,7 @@ static void *chunk_put_worker(void *arg){
  while(mode==14&&j->ci&&!retired[0][j->ci-1])pthread_cond_wait(&cv,&mu);
  while(mode==12&&j->ci==1&&!retired[0][3])pthread_cond_wait(&cv,&mu);
  while(mode==13&&((j->ci==0&&!later)||(j->ci>=EFS_WRITE_PIPELINE&&!retired[0][0])))pthread_cond_wait(&cv,&mu);
- j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:(mode==10&&j->ci==31)?EFS_ERR_IO:(mode==12&&j->ci==1)?EFS_ERR_NOMEM:(mode==12&&j->ci==3)?EFS_ERR_IO:(mode==13&&j->ci==0)?EFS_ERR_IO:EFS_OK;
+ j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:(mode==10&&j->ci==EFS_WRITE_PIPELINE-1)?EFS_ERR_IO:(mode==12&&j->ci==1)?EFS_ERR_NOMEM:(mode==12&&j->ci==3)?EFS_ERR_IO:(mode==13&&j->ci==0)?EFS_ERR_IO:EFS_OK;
  finished++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);return NULL;
 }
 static int put_pool_run(struct chunk_put_job *,uint32_t);
@@ -151,7 +154,7 @@ int main(int argc,char **argv){
  }
  /* the first error stops new submissions: only the first group and refills of its other slots were ever queued */
  if(mode==1)assert(started<2*EFS_WRITE_PIPELINE&&count>2*EFS_WRITE_PIPELINE);
- /* mode 10: chunk 31 fails while 32..39 wait for their group: none of them is uploaded */
+ /* mode 10: the first group's last chunk fails while the refills before MID wait for their group: none is uploaded */
  if(mode==10)assert(started==EFS_WRITE_PIPELINE&&made>EFS_WRITE_PIPELINE);
  if(mode==8){assert(!pthread_join(peer,NULL));assert(result[1]==EFS_OK&&made==2*count);}
  if(mode==9&&owned)assert(waited&&made==count);

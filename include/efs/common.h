@@ -58,10 +58,9 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 /* Max TCP connections the client keeps open to each server (pool size).
  * Sized for many FUSE writers × fragment fanout × chunk pipeline. */
 #define EFS_CLIENT_CONNS_PER_NODE 256
-/* How many data chunks one FUSE write may PUT concurrently. 64 workers
- * measured WORSE than 32 (3780 vs 4686 MiB/s sw-1m): single-client is bound
- * by per-chunk latency + client CPU (blake3/memmove), not pipeline depth. */
-#define EFS_WRITE_PIPELINE 32
+/* How many chunk PUTs (and read GETs of one range) are in flight at once. K260: 64 against 32 took a 10 GiB RDMA write
+ * from 17.7 to 14.2 s; the Aug 2026 result that 64 was slower predates the current write path. */
+#define EFS_WRITE_PIPELINE 64
 #define EFS_MAX_EXPORTS      16
 #define EFS_MAX_PATH         4096
 #define EFS_MAX_NAME         256
