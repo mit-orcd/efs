@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 332: K260 buffer-stage measurement recorded](ledger/20261208-082-k260-stages.md): **Dec 8**
 - [Wave 331: K273 fixed, a write() past this mount's unpublished append publishes it first](ledger/20261208-081-k273-fix.md): **Dec 8**
 - [Wave 330: K272 fixed, an O_APPEND write() lands after this mount's own extending writes; K273 opened](ledger/20261208-080-k272-fix.md): **Dec 8**
 - [Wave 329: D92 built, a completed fence alone releases the fenced session's rights](ledger/20261208-079-d92.md): **Dec 8**
