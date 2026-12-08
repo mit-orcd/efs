@@ -52,6 +52,7 @@ User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](k/K257.md
 Their pages contain implementation instructions and mandatory evidence gates:
 shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
 D88 bench ownership and baseline requirements are included; measurement owner unassigned.
+[K257 step 1 gate](k/K257.md#merge-gate-of-step-1-december-8) (Dec 8): bytes and return values PASS; a flaky check in its unit test is owed; stays OPEN.
 
 ## Current
 
