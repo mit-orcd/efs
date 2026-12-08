@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production RDMA reply wrapper respects TCP-shared budget and pool ownership."""
 from pathlib import Path
-import subprocess,tempfile
+import re,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/common/protocol.c').read_text();a=s.index('static int conn_rdma_frame(');b=s.index('\n}',a)+2
 code=r'''
 #include "efs/protocol.h"
@@ -37,26 +37,28 @@ print('RDMA wrapper: shared deadline, late-frame repost, strict no-fallback and 
 
 # Exercise the production send-slot selector without requiring a local HCA.
 rdma=(root/'src/common/rdma.c').read_text()
+assert re.search(r'^#define EFS_RDMA_NSEND +EFS_WRITE_PIPELINE$',rdma,re.M)
+nsend=int(re.search(r'^#define EFS_WRITE_PIPELINE (\d+)',(root/'include/efs/common.h').read_text(),re.M).group(1))
 a=rdma.index('static int send_buf_prepare(');b=rdma.index('\n/* Describe a send failure.',a)
 slot_code=r'''
 #include <assert.h>
 #include <stdint.h>
 #include <sched.h>
-#define EFS_RDMA_NSEND 32
+#define EFS_RDMA_NSEND @NSEND@
 #define EFS_RDMA_SEND_WAIT_US 5000000
 #define IBV_ACCESS_LOCAL_WRITE 1
 struct ibv_mr {unsigned lkey;};
 struct efs_rdma_dev {void *pd;};
 struct efs_rdma_conn {
  struct efs_rdma_dev *dev;unsigned bufsz;uint8_t **send_bufs;
- struct ibv_mr *send_mrs[32];int send_busy[32],send_rr,reserved,broken;
+ struct ibv_mr *send_mrs[EFS_RDMA_NSEND];int send_busy[EFS_RDMA_NSEND],send_rr,reserved,broken;
 };
-static struct ibv_mr regions[32];
+static struct ibv_mr regions[EFS_RDMA_NSEND];
 static int registrations,fail_registration,reap_error,complete_on_reap;
 static struct ibv_mr *ibv_reg_mr(void *pd,void *base,unsigned size,int access) {
  assert(pd && base && size==86016 && access==1);
  if(fail_registration)return 0;
- assert(registrations<32);return &regions[registrations++];
+ assert(registrations<EFS_RDMA_NSEND);return &regions[registrations++];
 }
 static int reap_sends(struct efs_rdma_conn *rc) {
  if(reap_error)return -1;
@@ -65,29 +67,29 @@ static int reap_sends(struct efs_rdma_conn *rc) {
 }
 '''+rdma[a:b]+r'''
 int main(void) {
- struct efs_rdma_dev dev={.pd=&dev};uint8_t *buffers[32];uint8_t bytes[32];
- for(int i=0;i<32;i++)buffers[i]=&bytes[i];
+ struct efs_rdma_dev dev={.pd=&dev};uint8_t *buffers[EFS_RDMA_NSEND];uint8_t bytes[EFS_RDMA_NSEND];
+ for(int i=0;i<EFS_RDMA_NSEND;i++)buffers[i]=&bytes[i];
  struct efs_rdma_conn rc={.dev=&dev,.bufsz=86016,.send_bufs=buffers,.reserved=-1};
  for(int i=0;i<1000;i++)assert(send_buf_pick(&rc)==0);
  assert(registrations==1);
 
- for(int i=0;i<31;i++) {
+ for(int i=0;i<EFS_RDMA_NSEND-1;i++) {
   int idx=send_buf_pick(&rc);assert(idx>=0 && !rc.send_busy[idx]);rc.send_busy[idx]=1;
  }
- assert(registrations==31);
+ assert(registrations==EFS_RDMA_NSEND-1);
  assert(send_buf_pick(&rc)==-2 && !rc.broken);
  rc.broken=0;rc.send_rr=0;complete_on_reap=1;
- assert(send_buf_pick(&rc)==0 && registrations==31);
+ assert(send_buf_pick(&rc)==0 && registrations==EFS_RDMA_NSEND-1);
  reap_error=1;assert(send_buf_pick(&rc)==-1);
  reap_error=complete_on_reap=0;
  struct efs_rdma_conn cold={.dev=&dev,.bufsz=86016,.send_bufs=buffers,.reserved=-1};
  fail_registration=1;assert(send_buf_pick(&cold)==-1 && !cold.send_mrs[0] && !cold.send_busy[0]);
- assert(registrations==31);
+ assert(registrations==EFS_RDMA_NSEND-1);
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-rdma-slots-') as d:
- p=Path(d)/'t.c';p.write_text(slot_code)
+ p=Path(d)/'t.c';p.write_text(slot_code.replace('@NSEND@',str(nsend)))
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',str(p),'-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('RDMA slots: serial reuse, reserved ownership, 31 DATA slots/control reserve, nonblocking saturation and registration refusal PASS')
+print(f'RDMA slots: serial reuse, reserved ownership, {nsend-1} DATA slots/control reserve, nonblocking saturation and registration refusal PASS')
