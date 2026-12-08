@@ -22,9 +22,12 @@ one() { # name tree transport cases [env...]
                 sort | uniq -c | sort -rn | head -8
         done
     fi
-    rm -rf -- "$PWD/w-$name"
+    if [ -x "$HOME/bin/edelete" ]; then "$HOME/bin/edelete" --force --delete "$PWD/w-$name" >/dev/null; else rm -rf -- "$PWD/w-$name"; fi
 }
-if [ "${1:-}" != follow-up ]; then
+if [ "${1:-}" = max ]; then
+PERF=
+one max4b probe rdma d4m MOUNT_K270_MAXREAD=1
+elif [ "${1:-}" != follow-up ]; then
 PERF=
 one stock-rdma stock rdma a1,a1,a1,a8,a8,b,b,d4k,dun,drand,c
 one probe-rdma probe rdma a1,a8,b,d4k,dun,drand,verify,c

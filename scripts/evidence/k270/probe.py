@@ -149,7 +149,11 @@ def main(tree):
          '        if (getenv("K270_SPLICE")) {\n'
          "            fuse_set_feature_flag(conn, FUSE_CAP_SPLICE_WRITE);\n"
          "            fuse_set_feature_flag(conn, FUSE_CAP_SPLICE_MOVE);\n"
-         "        }\n")])
+         "        }\n"),
+        ("            conn->max_write = want;\n",
+         "            conn->max_write = want;\n"
+         '        if (getenv("K270_MAXREAD")) conn->max_write = 4u << 20; /* libfuse sizes max_pages from it */\n'
+         '        fprintf(stderr, "k270: max_write=%u\\n", conn->max_write);\n')])
     print("probed", tree)
 
 

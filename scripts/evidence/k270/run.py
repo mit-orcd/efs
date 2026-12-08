@@ -153,6 +153,7 @@ try:
             print(json.dumps({'case': 'verify', 'files': nfiles, 'sha256': 'match'}), flush=True)
         else:
             raise SystemExit(f'unknown case {case}')
+        print(*sorted({x for x in m.text().splitlines() if 'k270:' in x}), file=sys.stderr)
         said = [x for x in m.text().splitlines() if 'transport' in x]
         print('  mount:', len(said), 'transport lines; first:', said[0] if said else None, file=sys.stderr)
         m.close()
