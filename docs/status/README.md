@@ -18,6 +18,10 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 | Superseded records | [Status archive](archive/README.md), [project archive](../archive/README.md) |
 | Rare defects parked for alpha | [Known errors](known-errors.md) |
 
+## Alpha 1.1 profiling follow-up
+
+[K269 server GETATTR lookup](k/K269.md), [K270 client fragment receive/decode](k/K270.md) and [K271 server publication and sync attribution](k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
+
 ## Current-design performance investigation
 
 [General filesystem performance proposal](current-design-performance.md): dirty-cache

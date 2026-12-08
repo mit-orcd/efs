@@ -990,8 +990,6 @@ struct efs_wb_description;
 struct efs_wb_description *efs_wb_description_open(efs_ino_t ino);
 void efs_wb_description_close(struct efs_wb_description *d);
 int efs_wb_description_sync(struct efs_wb_description *d, int recovered_here);
-uint64_t efs_wb_description_cursor(struct efs_wb_description *d);
-void efs_wb_description_rearm(struct efs_wb_description *d, uint64_t cursor);
 int efs_wb_inode_stalled(efs_ino_t ino);
 uint64_t efs_dcache_pending_records(const char *discard_cause);
 void efs_dcache_discard_dirty(const char *cause);

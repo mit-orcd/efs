@@ -375,7 +375,7 @@ Historical October 22 legend (retained):
 | K249 | fsync() and close() return 0 while a whole chunk written before the call is not stored, after another uploader's upload of it failed | client, durability: the flush of `fsync()` and `close()` beside the mount's background uploads (stored data at risk only if the client dies) | VERIFY | yes | [K249](k/K249.md) |
 | K250 | After a failed background upload a chunk can be left marked clean: fsync() and close() return 0 from then on while its bytes are on no storage node | client, durability: the slot flush beside a drop of a neighbouring cache entry (accepted bytes lost on a running client) | VERIFY | yes | [K250](k/K250.md) |
 | K251 | After a failed background upload an older copy of a chunk can be put back over a newer write that fsync() already confirmed | client, durability: the slot flush beside the commit of a newer upload of the same chunk (a confirmed write undone on storage) | VERIFY | yes | [K251](k/K251.md) |
-| K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | OPEN | yes | [K252](k/K252.md) |
+| K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | FIXED | yes | [K252](k/K252.md) |
 | K253 | utimensat() by a caller who is not the file's owner succeeds: explicit times are stored, and a touch needs no write permission | client, POSIX permissions: the mount did not authorize time changes (it does not use `default_permissions`, so the kernel checks nothing) | VERIFY | yes | [K253](k/K253.md) |
 | K254 | The mount has never run over the FUSE io_uring transport: a test on amd is a gate for alpha 1.0 (user, D82) | gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | OPEN | yes | [K255](k/K255.md) |
@@ -392,8 +392,11 @@ Historical October 22 legend (retained):
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
 | K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | OPEN | no | [K268](k/K268.md) |
+| K269 | Server inode lookup accounts for much of a read's GETATTR wait | Alpha 1.1 performance investigation, server metadata reads | OPEN | no | [K269](k/K269.md) |
+| K270 | Receiving and decoding read fragments costs client CPU | Alpha 1.1 performance investigation, client read CPU | OPEN | no | [K270](k/K270.md) |
+| K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 
-Current counts: 45 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 24 OPEN (268 rows).
+Current counts: 46 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 26 OPEN (271 rows).
 <!-- K-REGISTER:END -->
 
 

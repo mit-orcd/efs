@@ -18,6 +18,10 @@ changes representation, not the POSIX contract. Status: PROPOSED, implementation
 and runtime gates NOTRUN. A11-A–F and Alpha 1.0 blockers remain unchanged;
 implementation order and the proposed performance bounds require design review.
 
+## Alpha 1.1 profiling follow-up
+
+[K269 server GETATTR lookup](k/K269.md), [K270 client fragment receive/decode](k/K270.md) and [K271 server publication and sync attribution](k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
+
 ## K257–K259 write-publication blockers
 
 Under [D89](decisions.md#d89--three-write-publication-improvements-block-alpha-11-user-dec-7),

@@ -20,6 +20,10 @@ for one stream, and [K264 cache placement](k/K264.md) and
 [K266 FUSE reply copying](k/K266.md) and [K267 server fragment verification](k/K267.md)
 as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-read-hot-paths-20261207.md).
 
+## Alpha 1.1 profiling follow-up
+
+[K269 server GETATTR lookup](k/K269.md), [K270 client fragment receive/decode](k/K270.md) and [K271 server publication and sync attribution](k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
+
 ### December 7: Alpha 1.1 write-publication blockers
 
 User-required, OPEN: [K257 rolling uploads](k/K257.md),
