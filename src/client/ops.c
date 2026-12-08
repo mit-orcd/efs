@@ -735,6 +735,11 @@ void efs_client_map_opened(efs_ino_t ino)
     __atomic_store_n(map_open_slot(ino), map_fresh_now_us(), __ATOMIC_RELEASE);
 }
 
+uint64_t efs_client_map_open_stamp(efs_ino_t ino)
+{
+    return __atomic_load_n(map_open_slot(ino), __ATOMIC_ACQUIRE);
+}
+
 __thread efs_ino_t efs_client_strict_ino;
 
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
