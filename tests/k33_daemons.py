@@ -535,7 +535,7 @@ class Mount:
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
-        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', '-ofsname=none', *extra_args, *options],
+        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', '-ofsname=none,subtype=efs-fuse', *extra_args, *options],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
         c.mounts.append(self)
