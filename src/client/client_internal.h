@@ -348,6 +348,10 @@ int efs_client_stat_ino(efs_ino_t ino, struct efs_inode *out);
  * local row; copying the whole GETATTR row would replace an unflushed
  * size. RPC failure keeps the local ghost. */
 int efs_client_data_view(efs_ino_t ino, struct efs_inode *out);
+/* K263: GETATTR in two halves, around the caller's GETCHUNKS. */
+struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid);
+int efs_client_rpc_getattr_recv(efs_ino_t ino, efs_node_id_t nid, struct efs_conn *conn,
+                                struct efs_inode *out);
 int efs_client_stat_open(efs_ino_t ino, struct efs_inode *out);
 /* Path getattr: GETATTR RPC + adopt + overlay. Peer size/nlink growth. */
 int efs_client_stat_refresh(efs_ino_t ino, struct efs_inode *out);
@@ -1181,6 +1185,8 @@ extern __thread efs_ino_t efs_client_strict_ino;
 extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
+/* Changes on every efs_client_map_opened() of the file. */
+uint64_t efs_client_map_open_stamp(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
 void efs_client_map_install(efs_ino_t ino, const struct efs_chunk_rec *recs,
                             uint32_t n, uint64_t pulled_us);
