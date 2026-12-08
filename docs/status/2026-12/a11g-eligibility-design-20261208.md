@@ -14,7 +14,7 @@ Three changes, in this order:
 3. **Compact spans** (the two slices on the baseline page).
 
 Gate before building 3: E1 plus E2, measured, within 5% of today's writes per second on the 64 MiB shapes. The
-estimate below says 4 KiB makes it and 16 KiB may not.
+estimate below is borderline: 4% at 4 KiB and 8% at 16 KiB, both probably optimistic.
 
 ## E1: the bound counts live spans everywhere
 
@@ -79,9 +79,9 @@ flush, without the row pull.
 - The extra read time is 46% (16 KiB) and 44% (4 KiB) of the extra time per write. **The rest is not explained**; it
   was not profiled.
 - Estimate for E1 plus E2, by arithmetic only (read time removed from eligible writes at the mean): 5.0 ms at 16 KiB
-  (8% fewer writes per second than today) and 5.9 ms at 4 KiB (4% fewer). Folds still read and carry more spans than
-  the mean, so the real figure is likely somewhat better; compact spans also shrink what a fold reads. Neither is
-  measured.
+  (8% fewer writes per second than today) and 5.9 ms at 4 KiB (4% fewer). Folds still read, and they carry more spans
+  than the mean, so eligible writes read less than the mean and the real saving is likely smaller than this. Compact
+  spans would shrink what a fold reads. Neither is measured.
 
 ## Tests an E1 build needs
 
