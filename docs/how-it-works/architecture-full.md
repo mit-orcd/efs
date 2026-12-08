@@ -1701,6 +1701,8 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. A measurement build with 64 uploads: median 14.34 against 17.75 s, write() p99 unchanged; not a product change. 48 gives 15.68 s; more RDMA send buffers change nothing.
 
+[K260 64 uploads](../status/2026-12/k260-uploads-64-20261208.md): VERIFY. 10 GiB RDMA write 17.80 to 14.42 s on cd47010db; 4 KiB random write slower (9% in one series, 2% in its repeat) and write() calls over 100 ms still seen in two of three runs.
+
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
 [K272 O_APPEND beside unpublished pwrite()s](../status/2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
