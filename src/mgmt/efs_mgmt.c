@@ -2769,24 +2769,40 @@ static int cmd_raft_append(int argc, char **argv)
         efs_opid_req_pack(&q, buf + slen);
         slen += EFS_APPEND_ACK_LEN;
     }
-    fd = efs_connect_declared(host, port);
-    if (fd < 0) {
-        fprintf(stderr, "Cannot connect to %s:%u\n", host, port);
-        return 1;
-    }
-    efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-    efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
-    if (send_recv(fd, EFS_MSG_INODE_APPEND, buf, slen, &reply_type,
-                  &reply, &reply_len) != 0 ||
-        reply_type != EFS_MSG_INODE_APPEND_REPLY ||
-        reply_len != sizeof(*r)) {
-        fprintf(stderr, "Failed to raft-append\n");
-        free(reply);
+    /* A follower answers NOT_PRIMARY with the leader as primary_id: follow it, as
+     * raft-append-holders does. The resend carries the same operation id (K5). */
+    char target[64];
+    uint16_t target_port = port;
+    snprintf(target, sizeof(target), "%s", host);
+    for (unsigned attempt = 0;; attempt++) {
+        fd = efs_connect_declared(target, target_port);
+        if (fd < 0) {
+            fprintf(stderr, "Cannot connect to %s:%u\n", target, target_port);
+            return 1;
+        }
+        efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+        efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+        if (send_recv(fd, EFS_MSG_INODE_APPEND, buf, slen, &reply_type,
+                      &reply, &reply_len) != 0 ||
+            reply_type != EFS_MSG_INODE_APPEND_REPLY ||
+            reply_len != sizeof(*r)) {
+            fprintf(stderr, "Failed to raft-append\n");
+            free(reply);
+            close(fd);
+            return 1;
+        }
         close(fd);
-        return 1;
+        r = reply;
+        if (r->status != EFS_INODE_RPC_NOT_PRIMARY || !r->primary_id || attempt >= 8)
+            break;
+        int leader = (int)r->primary_id - 1;
+        free(reply);
+        reply = NULL;
+        if (sess_leader_address(host, port, leader, target, &target_port) != EFS_OK) {
+            fprintf(stderr, "raft-append: %s:%u is not the leader and the leader's address is unknown\n", host, port);
+            return 1;
+        }
     }
-    close(fd);
-    r = reply;
     printf("raft-append status=%u primary=%u ino=%llu size=%llu\n",
            r->status, r->primary_id,
            (unsigned long long)r->inode.ino,
