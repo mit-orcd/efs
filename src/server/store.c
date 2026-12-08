@@ -60,27 +60,29 @@ int server_frag_open(const char *path, int flags, mode_t mode)
     return fd;
 }
 
-/* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer, through
- * an aligned bounce. Returns the bytes read (short at EOF) or -1. */
+/* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer: direct
+ * when buffer and len are aligned, else through an aligned bounce. Returns the
+ * bytes read (short at EOF) or -1. */
 ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
 {
     if (off & 4095) { errno = EINVAL; return -1; }
     size_t alloc = (len + 4095u) & ~(size_t)4095u;
     if (!alloc) alloc = 4096;
     uint8_t *bounce = NULL;
-    if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
+    if (len == alloc && !((uintptr_t)out & 4095u))
+        bounce = out;
+    else if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
     size_t done = 0;
     while (done < alloc) {
         ssize_t n = pread(fd, bounce + done, alloc - done, off + (off_t)done);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) { int e = errno; free(bounce); errno = e; return -1; }
+        if (n < 0) { int e = errno; if (bounce != out) free(bounce); errno = e; return -1; }
         if (n == 0) break;
         done += (size_t)n;
         if (done & 4095) break; /* EOF inside the last page */
     }
     size_t copy = done < len ? done : len;
-    memcpy(out, bounce, copy);
-    free(bounce);
+    if (bounce != out) { memcpy(out, bounce, copy); free(bounce); }
     return (ssize_t)copy;
 }
 

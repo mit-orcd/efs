@@ -18,6 +18,7 @@ mut home-error-ends-scan 'if (rc == EFS_OK)
                         break;'
 mut errored-home-skipped 'if (rc == EFS_ERR_NOT_FOUND)
                         skip = home;' 'skip = home;'
+mut always-bounce 'if (len == alloc && !((uintptr_t)out & 4095u))' 'if (0)'
 cp store.c.k267 src/server/store.c
 make tests/test_store_gc >/dev/null 2>&1
 rm -f store.c.k267 mutant-*.log

@@ -5,17 +5,21 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <stdlib.h>
 #include <string.h>
 static int fault;
 /* K267: ENOENT answers to fragment read opens, and a root that cannot be read. */
 static int probe_misses;
 static const char *bad_root;
+static int aligned_allocs;
+static int gc_memalign(void **p,size_t a,size_t n){__atomic_fetch_add(&aligned_allocs,1,__ATOMIC_RELAXED);return posix_memalign(p,a,n);}
 static int gc_fsync(int fd){if(fault==5){errno=EIO;return -1;}return fsync(fd);}
 static int gc_syncfs(int fd){if(fault==5){errno=EIO;return -1;}return syncfs(fd);}
 static int gc_open(const char *p,int f,...){int m=0;if(f&O_CREAT){va_list a;va_start(a,f);m=va_arg(a,int);va_end(a);}int ro=(f&O_ACCMODE)==O_RDONLY&&(f&O_DIRECT);if(ro&&(fault==1||(bad_root&&!strncmp(p,bad_root,strlen(bad_root))&&p[strlen(bad_root)]=='/'))){errno=EACCES;return -1;}int fd=open(p,f,m);if(ro&&fd<0&&errno==ENOENT)__atomic_fetch_add(&probe_misses,1,__ATOMIC_RELAXED);return fd;}
 static ssize_t gc_pread(int f,void*b,size_t n,off_t o){if(fault==2){errno=EIO;return -1;}if(fault==3)return 1;return pread(f,b,n,o);}
 static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return unlink(p);}
 #define EFS_BENCH_BUILD
+#define posix_memalign gc_memalign
 #define open gc_open
 #define pread gc_pread
 #define unlink gc_unlink
@@ -30,6 +34,7 @@ static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return u
 #undef unlink
 #undef fsync
 #undef syncfs
+#undef posix_memalign
 /* No Raft host exists in this physical-store fixture. */
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
@@ -150,7 +155,7 @@ static int probe_get(struct efsd_server *s,struct efs_export *ex,efs_ino_t ino,u
                      const uint8_t *body,uint8_t *out)
 {
  uint8_t sum[EFS_HASH_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
- memset(frag_loc_cache,0,sizeof(frag_loc_cache));memset(out,0,len);probe_misses=0;
+ memset(frag_loc_cache,0,sizeof(frag_loc_cache));memset(out,0,len);probe_misses=0;aligned_allocs=0;
  int rc=server_read_fragment_with_sum(s,ex,ino,ci,0,out,&len,sum,&ok);
  if(rc==EFS_OK)assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
  return rc;
@@ -173,6 +178,7 @@ static void test_root_probe(const uint8_t *body)
   assert(!server_write_fragment_with_sum(&s,&ex,600,ci,0,body,EFS_FRAGMENT_SIZE,sum));
   home[ci]=server_find_fragment_root(&s,&ex,600,ci,0);assert(home[ci]>=0);used|=1u<<home[ci];
   assert(!probe_get(&s,&ex,600,ci,body,out)&&!probe_misses);
+  assert(aligned_allocs==1); /* one aligned buffer per GET, read into directly */
   if(home[ci]>0&&home[ci]<NROOTS-1&&h<0){h=home[ci];hc=ci;}
  }
  assert(__builtin_popcount(used)>=8&&h>0);
