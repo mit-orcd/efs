@@ -22,6 +22,9 @@ static void vic_note(const struct efs_inode *n) __attribute__((unused));static v
 #include <stdio.h>
 #include <pthread.h>
 #include <time.h>
+#ifndef CLOCK_BOOTTIME /* the Mac run */
+#define CLOCK_BOOTTIME CLOCK_MONOTONIC
+#endif
 #include <errno.h>
 #include <unistd.h>
 static __thread int awaited;
@@ -197,6 +200,22 @@ int main(void)
  reset();expired=1;assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_BUSY && !calls);
  reset();assert(efs_client_rpc_publication_session(4096,&identity)==EFS_ERR_INVAL && !calls);
  identity.session_epoch=0;assert(efs_client_rpc_publication_session(participant,&identity)==EFS_ERR_INVAL && !calls);
+ /* D92: a cache right is used only on a mount not known fenced whose session was shown ACTIVE under 30 s ago. */
+ identity.session_epoch=1;
+ reset();existing=1;query_salt=ACTIVE1;session_proof_ms=0;
+ assert(efs_client_session_usable()==EFS_OK && calls==1);
+ assert(efs_client_session_usable()==EFS_OK && calls==1);           /* a fresh proof: no request */
+ session_proof_ms-=EFS_IO_TIMEOUT_MS;                               /* as old as the bound: ask again */
+ assert(efs_client_session_usable()==EFS_OK && calls==2);
+ reset();existing=1;query_salt=ACTIVE1;fail_receive=99;session_proof_ms=0;
+ assert(efs_client_session_usable()==EFS_ERR_NO_QUORUM && !g_client.session_fenced && !session_proof_ms);
+ reset();existing=1;query_salt=2|((uint64_t)EFS_SESSION_ACTIVE<<32);session_proof_ms=0;
+ assert(efs_client_session_usable()==EFS_ERR_FENCED && g_client.session_fenced);
+ calls=0;assert(efs_client_session_usable()==EFS_ERR_FENCED && !calls);
+ reset();existing=1;query_salt=1|((uint64_t)EFS_SESSION_FENCING<<32);session_proof_ms=0;
+ assert(efs_client_session_usable()==EFS_ERR_FENCED && g_client.session_fenced);
+ reset();session_proof_ms=0;                                        /* the owner row is gone */
+ assert(efs_client_session_usable()==EFS_ERR_FENCED && g_client.session_fenced);
  puts("mount session start/check and shard admission: one CREATE at mount, no create on admission, fence latch, redirects, bounded retries, ambiguity and deadline PASS");
 }
 '''

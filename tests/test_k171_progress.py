@@ -3053,7 +3053,10 @@ static void file_put(struct efs_file_delegation *f)
 }
 ''' + delegation[delegation.index('uint64_t efs_delegation_flush_begin('):
                  delegation.index('int efs_delegation_detach(')] + r'''
-''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + '\n' + delegation[delegation.index('static void wait_again('):
+''' + structure((root / 'src/client/efs_fuse/delegation.h').read_text(), 'efs_delegation_use') + r'''
+static int efs_client_session_usable(void) { return EFS_OK; } /* D92: cased in delegation_lifetime.py */
+void efs_delegation_leave(struct efs_delegation_use *use);
+''' + delegation[delegation.index('static void wait_again('):
                  delegation.index('static void stop_callbacks(')] + r'''
 static void *overlapping_admission(void *arg)
 {
