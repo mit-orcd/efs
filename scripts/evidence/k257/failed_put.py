@@ -5,11 +5,13 @@ TREE is an EFS_FAULTS=1 build (`make EFS_FAULTS=1 all efsd`), patched by probe.p
 Mount A stores 96 chunks (V0), rewrites 4 KiB at the start of each (V1), holds chunk 2's upload and releases it failed.
 Mount B then rewrites the same ranges (V2) and fsync()s. No read() after that may return V1, on either mount, after A's
 close() and unmount, or on a new mount. Every byte read must be one of the three versions. Prints per class what the two
-mounts returned right after the failure (chunk 2; 0..31 the first batch; 32..95 the refills)."""
+mounts returned right after the failure (the failed one; 0..31 the first batch; 32 and up the later ones)."""
 import errno, os, random, re, sys, tempfile, threading, time
 from pathlib import Path
 
-CS, N, HELD, PART = 128 * 1024, 96, 2, 4096
+# K257_HELD: the chunk whose upload fails; K257_WAIT: seconds it is held first (0: fails with others in flight).
+CS, PART = 128 * 1024, 4096
+N, HELD, WAIT = (int(os.environ.get(k, d)) for k, d in (('K257_N', 96), ('K257_HELD', 2), ('K257_WAIT', 1)))
 tree, work, how = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
 rounds = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 sys.path.insert(0, str(tree / 'tests'))
@@ -43,7 +45,8 @@ def classes(fd, what):
 
 def summary(v):
     c = lambda s: ','.join('V%d:%d' % (k, s.count(k)) for k in sorted(set(s)))
-    return 'chunk2=V%d first32[%s] refills[%s]' % (v[HELD], c(v[:HELD] + v[HELD + 1:32]), c(v[32:]))
+    return 'held=V%d first32[%s] later[%s]' % (v[HELD], c([x for i, x in enumerate(v[:32]) if i != HELD]),
+                                          c([x for i, x in enumerate(v) if i >= 32 and i != HELD]))
 
 
 def read_file(path, what):
@@ -85,7 +88,7 @@ try:
         while not ready.exists() and time.monotonic() < end:
             time.sleep(0.002)
         assert ready.exists(), 'the upload of chunk 2 was never held'
-        time.sleep(1)  # the injected slow upload: everything else that can go, goes
+        time.sleep(WAIT)  # the injected slow upload: everything else that can go, goes
         early = not t.is_alive()
         w = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
         os.write(w, b'L')
