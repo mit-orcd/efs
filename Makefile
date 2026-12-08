@@ -1729,6 +1729,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
+	python3 tests/test_k269_two_mounts.py
 	python3 tests/test_k201_mounted.py window tail
 	python3 tests/test_k190_unmount_hold.py
 	python3 tests/test_k190_size_past_refused.py killed-units killed-single killed-sparse inside-units inside-single extend-units shrunk-single resend-units resend-single over-units over-single shared

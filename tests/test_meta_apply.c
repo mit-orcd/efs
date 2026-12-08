@@ -12,6 +12,7 @@
 #include "efs/session.h"
 #include "efs/common.h"
 #include "efs/kv_lsm.h"
+#include "efs/kv_snap.h"
 #include "efs/pack_mapping.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -9321,6 +9322,270 @@ static int run_case(const char *name)
             hit = g_used[i] = 1;
     return hit;
 }
+/* K269: GETATTR answered from the last reduction. Each case primes the table,
+ * changes the file, and requires the cached answer to equal a fresh reduction
+ * of the same store: another mount's stat() must not show the old file. */
+static struct {
+    struct efs_kv *kv;
+    const struct efs_kv_ops *real;
+    struct efs_kv_ops wrapped;
+    unsigned gets, scans;
+    efs_ino_t chmod_on_scan; /* a commit landing inside the reduction */
+} k269;
+static int k269_get(void *ctx, const uint8_t *key, uint32_t kl, uint8_t *v, uint32_t *len)
+{
+    k269.gets++;
+    return k269.real->get(ctx, key, kl, v, len);
+}
+static int k269_scan(void *ctx, const uint8_t *p, uint32_t pl,
+                     int (*cb)(void *, const uint8_t *, uint32_t, const uint8_t *, uint32_t),
+                     void *user)
+{
+    int rc = k269.real->scan_prefix(ctx, p, pl, cb, user);
+    k269.scans++;
+    if (k269.chmod_on_scan) {
+        struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0600};
+        efs_ino_t ino = k269.chmod_on_scan;
+        k269.chmod_on_scan = 0;
+        k269.kv->ops = k269.real;
+        CHECK(efs_meta_apply_setattr(k269.kv, ino, T0 + 900, &sa) == EFS_OK, "k269 racing chmod");
+        k269.kv->ops = &k269.wrapped;
+    }
+    return rc;
+}
+static uint64_t k269_rev(struct efs_kv *kv, efs_ino_t ino)
+{
+    const struct efs_kv_ops *now = kv->ops;
+    kv->ops = k269.real; /* the reader knows the store by its ops */
+    uint64_t v = efs_kv_lsm_ino_revision(kv, ino);
+    kv->ops = now;
+    return v;
+}
+static void k269_wrap(struct efs_kv *kv)
+{
+    k269.kv = kv;
+    k269.real = kv->ops;
+    k269.wrapped = *kv->ops;
+    k269.wrapped.get = k269_get;
+    k269.wrapped.scan_prefix = k269_scan;
+}
+/* One cached GETATTR; returns the KV calls it made. */
+static unsigned k269_ask(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_stat *st,
+                         uint64_t *rev, uint64_t *epoch, int *rc)
+{
+    struct coord_ctx cc = {.kv = kv};
+    k269_wrap(kv);
+    kv->ops = &k269.wrapped;
+    k269.gets = k269.scans = 0;
+    memset(st, 0, sizeof(*st));
+    *rev = *epoch = 0;
+    *rc = efs_meta_apply_getattr_cached(kv, ino, k269_rev, coord_fn, &cc, st, rev, epoch);
+    kv->ops = k269.real;
+    return k269.gets + k269.scans;
+}
+static void k269_prime(struct efs_kv *kv, efs_ino_t ino, const char *what)
+{
+    struct efs_meta_stat st;
+    uint64_t rev, epoch;
+    int rc;
+    k269_ask(kv, ino, &st, &rev, &epoch, &rc);
+    unsigned n = k269_ask(kv, ino, &st, &rev, &epoch, &rc);
+    if (rc != EFS_OK || n) {
+        fprintf(stderr, "FAIL k269 %s: not primed (rc %d, %u KV calls)\n", what, rc, n);
+        failures++;
+    }
+}
+/* The next GETATTR reduces again and answers what the store holds now. */
+static struct efs_meta_stat k269_same(struct efs_kv *kv, efs_ino_t ino, const char *what)
+{
+    struct coord_ctx cc = {.kv = kv};
+    struct efs_meta_stat got, want = {0};
+    uint64_t rev, epoch, wrev = 0, wepoch = 0;
+    int rc, wrc;
+    unsigned n = k269_ask(kv, ino, &got, &rev, &epoch, &rc);
+    wrc = efs_meta_apply_getattr_rev(kv, ino, coord_fn, &cc, &want, &wrev, &wepoch);
+    got.attempts = want.attempts = 0;
+    if (!n || rc != wrc || (!rc && (memcmp(&got, &want, sizeof(got)) || rev != wrev || epoch != wepoch))) {
+        fprintf(stderr, "FAIL k269 %s: %u KV calls, rc %d/%d size %llu/%llu mtime %llu/%llu "
+                "ctime %llu/%llu rev %llu/%llu mode %o/%o\n", what, n, rc, wrc,
+                (unsigned long long)got.size, (unsigned long long)want.size,
+                (unsigned long long)got.mtime, (unsigned long long)want.mtime,
+                (unsigned long long)got.ctime, (unsigned long long)want.ctime,
+                (unsigned long long)rev, (unsigned long long)wrev, got.mode, want.mode);
+        failures++;
+    }
+    return want;
+}
+static void test_k269_stat_cache(void)
+{
+    char dir[EFS_TEST_PATH];
+    struct efs_kv_lsm_cfg cfg = {EFS_KV_LSM_SYNC, 0, 4, 0};
+    efs_test_path(dir, sizeof(dir), "efs-k269-XXXXXX");
+    CHECK(efs_test_mkdtemp(dir) != NULL, "k269 dir");
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    struct efs_meta_stat st;
+    struct efs_meta_row r;
+    uint64_t rev, epoch, seq;
+    efs_ino_t ino = 0, other = 0, d = 0;
+    int rc;
+    CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k269", &ino) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "other", &other) == EFS_OK,
+          "k269 fixture");
+    session_everywhere(kv, 7);
+
+    for (uint32_t ci = 0; ci < EFS_META_LANES; ci++)
+        pub(kv, ino, ci, (ci + 1) * (uint64_t)EFS_MIN_CHUNK_SIZE, 0x100 + ci, 0, T0 + 10, "k269 fill");
+    unsigned n = k269_ask(kv, ino, &st, &rev, &epoch, &rc);
+    CHECK(rc == EFS_OK && st.lanes == 64 && n == 4 * 64 + 5 + 64 && k269.scans == 64,
+          "64 lanes reduce with 261 gets and 64 scans");
+    n = k269_ask(kv, ino, &st, &rev, &epoch, &rc);
+    CHECK(rc == EFS_OK && n == 0 && st.size == 64 * (uint64_t)EFS_MIN_CHUNK_SIZE,
+          "the second GETATTR makes no KV call");
+
+    /* Another file's write leaves the entry alone. */
+    pub(kv, other, 0, 10, 0x900, 0, T0 + 11, "k269 other");
+    CHECK(k269_ask(kv, ino, &st, &rev, &epoch, &rc) == 0, "another file's publish keeps the entry");
+
+    pub(kv, ino, 64, 65 * (uint64_t)EFS_MIN_CHUNK_SIZE, 0x300, 0, T0 + 20, "k269 new chunk");
+    st = k269_same(kv, ino, "publish new");
+    CHECK(st.size == 65 * (uint64_t)EFS_MIN_CHUNK_SIZE && st.mtime == T0 + 20, "publish new values");
+
+    k269_prime(kv, ino, "rewrite");
+    pub(kv, ino, 0, EFS_MIN_CHUNK_SIZE, 0x301, 0x100, T0 + 30, "k269 rewrite");
+    CHECK(k269_same(kv, ino, "rewrite").mtime == T0 + 30, "rewrite mtime");
+
+    /* A transaction on a lane: never stored while a record is there. */
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "k269 row");
+    struct efs_txn_reduce red = {.max_mtime = T0 + 40, .max_ctime = T0 + 40};
+    k269_prime(kv, ino, "prepare");
+    commit_reduce(kv, 0x61, ino, r.generation, 3, &red, 0);
+    k269_same(kv, ino, "prepared reduction");
+    k269_same(kv, ino, "prepared reduction is not stored");
+    struct efs_txid t = {{0x61}};
+    struct efs_txn_parts parts = one_part(efs_kv_lane_shard(ino, 3));
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &parts), &t, EFS_TXN_COMMIT) == EFS_OK, "k269 decide");
+    CHECK(k269_same(kv, ino, "decided, not folded").mtime == T0 + 40, "decision shows");
+    CHECK(efs_txn_resolve(kv, &t, parts.shard[0], EFS_TXN_COMMIT) == EFS_OK, "k269 fold");
+    CHECK(k269_same(kv, ino, "fold").mtime == T0 + 40, "fold values");
+
+    k269_prime(kv, ino, "chmod");
+    struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0640};
+    CHECK(efs_meta_apply_setattr(kv, ino, T0 + 50, &sa) == EFS_OK, "k269 chmod");
+    CHECK((k269_same(kv, ino, "setattr").mode & 07777) == 0640, "setattr mode");
+
+    k269_prime(kv, ino, "utimens");
+    CHECK(utimens_at(kv, ino, T0 + 60, EFS_META_SET_MTIME, T0 + 3, 0) == EFS_OK, "k269 utimens");
+    CHECK(k269_same(kv, ino, "utimens").mtime == T0 + 3, "utimens mtime");
+
+    k269_prime(kv, ino, "truncate");
+    CHECK(trunc_to(kv, ino, 5 * (uint64_t)EFS_MIN_CHUNK_SIZE) == EFS_OK, "k269 shrink");
+    CHECK(k269_same(kv, ino, "truncate shrink").size == 5 * (uint64_t)EFS_MIN_CHUNK_SIZE, "shrunk size");
+
+    k269_prime(kv, ino, "sweep");
+    CHECK(efs_meta_get_lane_swept(kv, ino, r.generation, 0, &seq) != EFS_ERR_IO, "k269 swept");
+    sweep_all(kv, ino);
+    k269_same(kv, ino, "lane sweep");
+
+    k269_prime(kv, ino, "extend");
+    CHECK(trunc_to(kv, ino, 9 * (uint64_t)EFS_MIN_CHUNK_SIZE) == EFS_OK, "k269 extend");
+    CHECK(k269_same(kv, ino, "truncate extend").size == 9 * (uint64_t)EFS_MIN_CHUNK_SIZE, "extended size");
+
+    k269_prime(kv, ino, "epoch fence");
+    CHECK(efs_meta_apply_epoch_fence(kv, ino) == EFS_OK, "k269 fence");
+    k269_same(kv, ino, "epoch fence");
+
+    k269_prime(kv, other, "activate lanes");
+    CHECK(efs_meta_apply_activate_lanes(kv, other, 0xF0) == EFS_OK, "k269 activate");
+    CHECK(k269_same(kv, other, "activate lanes").lanes == 5, "activated lanes");
+
+    /* A commit inside the reduction: the result may be the old one, the next
+     * GETATTR may not. */
+    pub(kv, other, 0, 20, 0x901, 0x900, T0 + 70, "k269 other again");
+    k269_wrap(kv);
+    k269.chmod_on_scan = other;
+    k269_ask(kv, other, &st, &rev, &epoch, &rc);
+    CHECK(!k269.chmod_on_scan, "chmod ran inside the reduction");
+    CHECK((k269_same(kv, other, "commit during the reduction").mode & 07777) == 0600, "chmod shows");
+
+    /* append(): the cursor's frontier is a size. */
+    efs_ino_t ap = 0;
+    struct efs_opid op;
+    uint64_t off = 0;
+    struct coord_ctx cc = {.kv = kv};
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "ap", &ap) == EFS_OK, "k269 ap");
+    k269_prime(kv, ap, "append reserve");
+    mkop(&op, 7, 1);
+    CHECK(efs_meta_apply_append_reserve(kv, ap, 6, &op, coord_fn, &cc, &off) == EFS_OK, "k269 reserve");
+    k269_same(kv, ap, "append reserve");
+    k269_prime(kv, ap, "append resolve");
+    CHECK(efs_meta_apply_append_resolve(kv, ap, off, EFS_META_APPEND_COMPLETED) == EFS_OK, "k269 resolve");
+    k269_same(kv, ap, "append resolve");
+
+    /* Reopen: the same values, but nothing carried over. */
+    k269_prime(kv, ino, "restart");
+    efs_kv_lsm_close(kv);
+    kv = efs_kv_lsm_open(dir, &cfg);
+    CHECK(kv != NULL, "k269 reopen");
+    if (!kv)
+        return;
+    k269_same(kv, ino, "replay after restart");
+
+    k269_prime(kv, ino, "unlink");
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "k269", T0 + 80) == EFS_OK, "k269 unlink");
+    k269_same(kv, ino, "unlink");
+
+    /* Directories are never stored. */
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "kd", &d) == EFS_OK, "k269 mkdir");
+    k269_same(kv, d, "directory");
+    k269_same(kv, d, "directory again");
+
+    /* Snapshot install: a store that is ahead replaces this one's group rows. */
+    char adir[EFS_TEST_PATH];
+    efs_test_path(adir, sizeof(adir), "efs-k269b-XXXXXX");
+    CHECK(efs_test_mkdtemp(adir) != NULL, "k269 dir b");
+    struct efs_kv *b = efs_kv_lsm_open(adir, &cfg);
+    efs_ino_t bino = 0, cino = 0;
+    CHECK(b && efs_meta_apply_init(b, T0) == EFS_OK &&
+          efs_meta_apply_create_file(b, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "s", &bino) == EFS_OK,
+          "k269 source");
+    pub(b, bino, 0, 4000, 0x700, 0, T0 + 90, "k269 source write");
+    efs_kv_lsm_close(kv);
+    efs_test_path(adir, sizeof(adir), "efs-k269c-XXXXXX");
+    CHECK(efs_test_mkdtemp(adir) != NULL, "k269 dir c");
+    kv = efs_kv_lsm_open(adir, &cfg);
+    CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "s", &cino) == EFS_OK &&
+          cino == bino, "k269 target");
+    k269_prime(kv, cino, "snapshot install");
+    const uint8_t groups[2] = {EFS_RAFT_GROUP_SHARD, EFS_RAFT_GROUP_SHARD2};
+    for (int g = 0; g < 2; g++) {
+        char in[EFS_TEST_PATH + 16], loc[EFS_TEST_PATH + 16];
+        snprintf(in, sizeof(in), "%s/in%d.kvx", dir, g);
+        snprintf(loc, sizeof(loc), "%s/loc%d.kvx", dir, g);
+        struct efs_kv *src[2] = {b, kv};
+        const char *path[2] = {in, loc};
+        for (int i = 0; i < 2; i++) {
+            struct efs_kv_lsm_view *view = NULL;
+            CHECK(efs_kv_lsm_flush(src[i]) == EFS_OK && efs_kv_lsm_view_pin(src[i], &view) == EFS_OK &&
+                  efs_kv_lsm_view_export(view, groups[g], path[i]) == EFS_OK, "k269 export");
+            efs_kv_lsm_view_unpin(view);
+        }
+        struct efs_kv_import *im = NULL;
+        int done = 0;
+        CHECK(efs_kv_import_open(kv, groups[g], in, loc, &im) == EFS_OK, "k269 import");
+        while (im && !done)
+            if (efs_kv_import_step(im, &done) != EFS_OK) {
+                CHECK(0, "k269 import step");
+                break;
+            }
+        efs_kv_import_close(im);
+    }
+    CHECK(k269_same(kv, cino, "snapshot install").size == 4000, "installed size");
+    efs_kv_lsm_close(kv);
+    efs_kv_lsm_close(b);
+}
+
 #define RUN(fn) do { if (run_case(#fn)) fn(); } while (0)
 
 static int run_unmatched(void)
@@ -9672,6 +9937,7 @@ int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_k165_ino_fold_exact);
+    RUN(test_k269_stat_cache);
     RUN(test_trunc_sweep);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);

@@ -5,7 +5,8 @@ TREE is built (`make -j16 all efsd`), patched by probe.py or stock. WORK must be
 per 10 GiB of BIG_GIB (default 10). Files are written on mount a; every measured read is an O_DIRECT read() of up to
 1 MiB on mount b, so each one reaches efs-fuse and sends a GETATTR. PHASE names (default: all): f1 f8 f64 m64 g1 big
 p4k append compact. Output: one line per phase (read() and probe medians) and WORK/phases.json. EFS_EVIDENCE_PORTS
-keeps the ports in a range. A stock TREE gives the untraced read() time and the EFS_READ_PROF averages only."""
+keeps the ports in a range. K269_STORES (a new directory)
+puts the member stores somewhere else than WORK, for a host that refuses FUSE mounts on its data disk. A stock TREE gives the untraced read() time and the EFS_READ_PROF averages only."""
 import collections, json, mmap, os, re, subprocess, sys, threading, time
 from pathlib import Path
 
@@ -102,12 +103,16 @@ def main(tree, work, phases):
     from k33_daemons import Cluster, Mount
     k33_daemons.EFSD = tree / 'efsd'
     work.mkdir(parents=True)
+    stores = Path(os.environ['K269_STORES']) if 'K269_STORES' in os.environ else None
+    if stores:
+        stores.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env.update(EFS_TRANSPORT='tcp', EFS_READ_PROF='1', K269_OUT=str(work / 'probe'))
     c = Cluster(work, 'c', [1, 2, 3], env)
     rows, out = Rows(work), []
     try:
-        c.start(1, quota='60G'); c.start(2, join=1, quota='60G'); c.start(3, join=1, quota='60G')
+        for i in (1, 2, 3):
+            c.start(i, join=1 if i > 1 else None, store=stores and str(stores / f'n{i}'), quota='60G')
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
         a, b = Mount(c, 1, 'a'), Mount(c, 2, 'b')
@@ -164,7 +169,7 @@ def main(tree, work, phases):
             prof = re.findall(r'.* ga=\d+/\d+/\d+.*', log)
             if prof:
                 print(i, 'READ_PROF', prof[-1])
-        print(subprocess.run('du -sh ' + str(work / 'c') + '/n*', shell=True, capture_output=True, text=True).stdout)
+        print(subprocess.run('du -sh ' + str(stores or work / 'c') + '/n*', shell=True, capture_output=True, text=True).stdout)
     finally:
         (work / 'phases.json').write_text(json.dumps(out, indent=1))
         c.stop_all()
