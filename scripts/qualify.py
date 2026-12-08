@@ -391,7 +391,7 @@ class Controller:
 
     def values(self, **extra):
         q = self.q
-        return dict(seed=q.cluster.get('seed', ''), source=q.source(None), **extra)
+        return {'seed': q.cluster.get('seed', ''), 'source': q.source(None), **extra}
 
     def cmd(self, g, name, host=None, **extra):
         cmd = fill(self.c[name], self.values(**extra))
@@ -1202,8 +1202,10 @@ def g_two_client(q, g):
     elif a['path'] == b['path']:
         if 'remount' not in q.allow:
             return NOTRUN, 'remote two-client preparation needs --allow remount'
+        parent = shlex.quote(f'qualify-{q.runid}/posix-2client')
         rc, text = g.run('prepare', a['host'],
-            f'cd {shlex.quote(src)} && python3 tests/posix/posix_2client.py --prepare {shlex.quote(a["path"])}')
+            f'cd {shlex.quote(src)} && python3 tests/posix/posix_2client.py '
+            f'--prepare {shlex.quote(a["path"])} --parent {parent}')
         if rc:
             return FAIL, 'two-client fixture preparation: ' + outcome_from_rc(rc, text)[1]
         g.step('remount', f'remote two-client fixture prepared on {a["host"]}; clean remount {b["host"]}')
@@ -1217,7 +1219,7 @@ def g_two_client(q, g):
         (q.work / 'scratch' / g.gate.name).mkdir(parents=True, exist_ok=True)
         cmd = (f'cd {shlex.quote(str(ROOT))} && python3 tests/posix/posix_2client.py --remote '
                f'{shlex.quote(a["host"])} {shlex.quote(b["host"])} --mnt {shlex.quote(a["path"])} '
-               f'--ssh {shlex.quote(ssh_program(q.cluster["ssh"]) if q.cluster.get("ssh") else "ssh")} '
+               f'--parent {parent} --ssh {shlex.quote(ssh_program(q.cluster["ssh"]) if q.cluster.get("ssh") else "ssh")} '
                f'--remote-script-a {shlex.quote(q.source(a["host"]) + "/tests/posix/posix_2client.py")} '
                f'--remote-script-b {shlex.quote(q.source(b["host"]) + "/tests/posix/posix_2client.py")} '
                f'--results {shlex.quote(res)}')

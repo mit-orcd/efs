@@ -40,7 +40,7 @@ Choose the host layout by what the test must demonstrate.
 | What you need to demonstrate | How to run it |
 | --- | --- |
 | One EFS cluster serves clients across a network | Run the [qualification driver](../../scripts/qualify.py) from a controller that can reach each participating host. Select the gates for the behavior under test. Describe the real server endpoints, client mounts, pinned build, TCP or RDMA transport and private fixture in the cluster JSON. See the [driver interface](../status/2026-10/stage2-qualify-driver-20261024.md#interface). |
-| A second client sees an operation performed by the first | Select `posix-2client` on two independent mounts of the same export. On separate hosts both mounts need the **same pathname**. For a driver-owned fixture, select `--allow remount` for the preparation step. For an existing cluster, use the standalone procedure below. |
+| A second client sees an operation performed by the first | Select `posix-2client` on two independent mounts of the same export. On separate hosts both mounts need the **same pathname**. Select `--allow remount` to cleanly remount client B before the peer suite. See the existing-cluster example below. |
 | Independent builds or test jobs pass on their assigned hosts | Ship the same pinned tree to each host and keep each job’s results separately. The [wave gate runbook](test-hosts.md#the-wave-gate) documents the supported host assignments, launch command and result files. These jobs exercise each host independently. |
 
 **Plan a shared-cluster run.** From the repository root, set `CLUSTER` to a
@@ -64,11 +64,22 @@ startup and teardown, including removal of its private roots. Omit that block
 when describing an existing cluster that must stay running. Use the actual
 deployment’s endpoints, paths and build identity.
 
-**Two client hosts on an existing cluster.** In the current driver, the
-`posix-2client` plan for an externally managed cluster with distinct client hosts
-records only `prepare`. To exercise peer visibility, use the
-[standalone suite](../../tests/posix/posix_2client.py) with two test mounts.
-Set `MOUNT` to their common pathname and use the same fresh `PARENT` on both commands.
+**Two client hosts on an existing cluster.** With two test mounts listed in the
+cluster description, preview this gate alone:
+
+```sh
+python3 scripts/qualify.py run --cluster "$CLUSTER" --gates posix-2client \
+    --allow remount --out "$OUT" --plan
+```
+
+Inspect `$OUT/gates/posix-2client/result.json`. The command list should show
+`prepare` on A, `client-stop` and `client-start` on B, then `suite` on the
+controller with `--remote` naming both clients. Preparation and the suite use
+the same run-specific directory. On execution only B’s test mount is remounted;
+the servers and A’s mount keep running.
+
+To run the [suite directly](../../tests/posix/posix_2client.py), set `MOUNT`
+to the common mount pathname and use the same fresh `PARENT` for both commands.
 
 1. On client A, run `python3 tests/posix/posix_2client.py --prepare "$MOUNT" --parent "$PARENT"`.
 2. Cleanly remount client B’s test mount and verify that `$MOUNT/$PARENT` is visible there.

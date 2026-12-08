@@ -482,6 +482,36 @@ try:
     assert all(r == 'plan only (--plan): nothing ran' for r in reasons.values()), reasons
     assert not (tmp / 'live').exists()
 
+    # Existing network cluster: remount only the peer, using its own source tree.
+    peer_desc = tmp / 'peers.json'
+    peer_desc.write_text(json.dumps(dict(real, sources={'client-a': '/src/a', 'client-b': '/src/b'},
+        mounts=[dict(host=h, path='/mnt/test') for h in ('client-a', 'client-b')])))
+    for allow in (False, True):
+        out = tmp / ('peer-remount' if allow else 'peer-no-remount')
+        rc, text = run('--cluster', str(peer_desc), '--out', str(out), '--plan',
+                       '--gates', 'posix-2client', *(['--allow', 'remount'] if allow else []))
+        assert rc == 3, text
+        result = load(out / 'gates/posix-2client/result.json')
+        report = load(out / 'run.json')
+        assert not report['owned_cluster'] and result['verdict'] == 'NOTRUN'
+        commands = result['commands']
+        if not allow:
+            assert not commands and not report['destructive_steps']
+            continue
+        assert [(c['label'], c['host']) for c in commands] == [
+            ('prepare', 'client-a'), ('client-stop', 'client-b'), ('client-start', 'client-b'),
+            ('suite', 'local')], commands
+        assert all(c['rc'] is None for c in commands)
+        prepare, stop, start, suite = [c['command'] for c in commands]
+        parent = '--parent qualify-peer-remount/posix-2client'
+        assert 'cd /src/a' in prepare and '--prepare /mnt/test' in prepare and parent in prepare
+        assert stop == 'cd /src/b && scripts/client.sh stop /mnt/test'
+        assert start == 'cd /src/b && scripts/client.sh 10.0.0.1:17432 /mnt/test'
+        assert '--remote client-a client-b --mnt /mnt/test' in suite and parent in suite
+        assert '--remote-script-a /src/a/tests/posix/posix_2client.py' in suite
+        assert '--remote-script-b /src/b/tests/posix/posix_2client.py' in suite
+        assert [step['kind'] for step in report['destructive_steps']] == ['remount']
+
     # 6. Topology gate against a stub efs-mgmt: PASS on distinct hosts,
     # NOTRUN when daemons share a host, FAIL on a down or missing member.
     status = ('Cluster state: healthy (3 up, 0 down)\n'
