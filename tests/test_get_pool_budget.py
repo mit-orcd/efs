@@ -29,6 +29,7 @@ int efs_net_remaining_ms(int cap){if(!deadline)return cap;uint64_t now=now_ms();
 static uint32_t data_chunk_size(void){return 131072;}
 void efs_buf_free(void*p,uint32_t n){(void)n;__sync_fetch_and_add(&frees,1);free(p);}
 '''+block('get_batch')+block('chunk_get_job')+r'''
+int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;assert(0);return 0;} /* K263: no map job here */
 static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&!efs_client_rpc_past_deadline());__sync_fetch_and_add(&reads,1);usleep(1000);j->rc=EFS_OK;return NULL;}
 '''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1

@@ -39,6 +39,9 @@ static uint64_t map_epoch;
 struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t n,efs_node_id_t *id){(void)n;(void)id;assert(0);return NULL;}
 int efs_client_rpc_getattr_recv(efs_ino_t n,efs_node_id_t id,struct efs_conn *c,struct efs_inode *r){(void)n;(void)id;(void)c;(void)r;assert(0);return EFS_ERR_NET;}
 uint64_t efs_client_map_open_stamp(efs_ino_t n){(void)n;return 0;}
+uint64_t efs_client_map_clock(void){return 0;}
+void efs_client_map_held(efs_ino_t n,uint32_t a,uint32_t b,uint64_t u){(void)n;(void)a;(void)b;(void)u;}
+static __attribute__((unused)) void read_ahead_group(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;assert(0);}
 __thread efs_ino_t efs_client_strict_ino;
 int efs_dcache_put_win_wait(efs_ino_t n,uint32_t cs,uint64_t o,uint64_t len){(void)n;assert(cs==131072&&len>0&&o%cs==0);return window_rc;}
 int efs_dcache_has(efs_ino_t n,uint32_t ci){(void)n;(void)ci;return 0;}
@@ -159,6 +162,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from sanitize_env import cflags, wrap
 a = s.index('static int read_round_check(')
 b = s.index('\n}', s.index('static int read_open_view(')) + 2
+ops = (root / 'src/client/ops.c').read_text()
+def ops_part(head, end='\n}'):
+    i = ops.index(head)
+    return ops[i:ops.index(end, i) + len(end)] + '\n'
+pull = (ops_part('struct pull_absent {', '\n};') + ops_part('static uint32_t pull_group_end(') +
+        ops_part('static int pull_chunks_range('))
 
 code = r'''
 #include "client_internal.h"
@@ -172,9 +181,16 @@ __thread efs_ino_t efs_client_strict_ino;
 static uint32_t data_chunk_size(void) { return 131072; }
 #define MIB 1048576ull
 
-/* The server: one row; each view of it can be made to differ. */
-struct view { uint64_t size, epoch, gen; };
-static const struct view first = {8 * MIB, 3, 7};
+/* The server: one row; each view of it can be made to differ. map_ver is what GETCHUNKS answers: the revision at
+ * which its mappings were true. */
+struct view { uint64_t size, epoch, gen, rev; };
+static const struct view first = {8 * MIB, 3, 7, 5};
+#define NROWS 1024
+static __thread struct { efs_ino_t ino; uint64_t snap, ver; } rows[NROWS];
+static uint64_t snaps;
+static __thread uint64_t map_ver, note_in_flight;
+static __thread int replace_in_recv, helds, aheads, ahead_lost;
+static void read_known_note(efs_ino_t, uint64_t, const struct efs_inode *);
 static __thread struct view attr_view, serial_view; /* paired GETATTR; the serial fallback */
 static __thread uint64_t map_epoch;                 /* authority epoch of the GETCHUNKS reply */
 static __thread int attr_rc, map_rc, send_fail, serial_rc, unpublished, leased;
@@ -189,6 +205,7 @@ static void fill(struct efs_inode *r, const struct view *v)
     r->size = v->size;
     r->content_epoch = v->epoch;
     r->generation = v->gen;
+    r->revision = v->rev;
     if (v->epoch > seen)
         seen = v->epoch;
 }
@@ -219,23 +236,72 @@ int efs_client_rpc_getattr_recv(efs_ino_t n, efs_node_id_t nid, struct efs_conn 
     recvs++;
     if (now < arrives)
         now = arrives;
+    if (replace_in_recv) /* a local write replaced a held row while GETATTR was out */
+        rows[replace_in_recv].snap = 0;
     if (attr_rc)
         return attr_rc;
     fill(r, &attr_view);
     return EFS_OK;
 }
-int efs_client_pull_chunks_range(efs_ino_t n, uint32_t lo, uint32_t hi)
+int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t n, uint32_t lo, struct efs_chunk_rec *recs, uint32_t *count)
 {
-    (void)n;
-    assert(lo < hi);
+    (void)x;
+    assert(*count);
     pulls++;
-    pull_end = hi;
+    pull_end = lo + *count;
     now++;
     if (map_rc)
         return map_rc;
     if (map_epoch > seen)
         seen = map_epoch;
+    for (uint32_t i = 0; i < *count; i++) {
+        memset(&recs[i], 0, sizeof(recs[i]));
+        recs[i].ino = n;
+        recs[i].chunk_index = lo + i;
+    }
+    if (note_in_flight) { /* another thread's GETATTR is noted while this request is out */
+        struct view v = attr_view;
+        struct efs_inode r;
+        v.rev = attr_view.rev = note_in_flight;
+        note_in_flight = 0;
+        fill(&r, &v);
+        read_known_note(n, stamp, &r);
+    }
     return EFS_OK;
+}
+static uint64_t apply_chunk_recs(efs_ino_t n, const struct efs_chunk_rec *recs, uint32_t count)
+{
+    uint64_t snap = __atomic_add_fetch(&snaps, 1, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t ci = recs[i].chunk_index;
+        assert(ci < NROWS);
+        rows[ci].ino = n;
+        rows[ci].snap = snap;
+        rows[ci].ver = map_ver;
+    }
+    return snap;
+}
+static void map_snapshot(efs_ino_t n, uint32_t lo, uint32_t hi, uint64_t *k) { (void)n; memset(k, 0, (hi - lo) * sizeof(*k)); }
+static void map_drop_absent(efs_ino_t n, uint32_t lo, uint32_t hi, const struct efs_chunk_rec *r, uint32_t c,
+                            uint32_t asked, const uint64_t *before)
+{ (void)n; (void)lo; (void)hi; (void)r; (void)c; (void)asked; (void)before; }
+static int chunk_rec_valid(const struct efs_chunk_rec *r) { (void)r; return EFS_OK; }
+static void pull_absent_mark(void *ab, uint32_t lo, uint32_t hi) { (void)ab; (void)lo; (void)hi; }
+static uint64_t map_fresh_now_us(void) { return 1; }
+static void map_fresh_mark(efs_ino_t n, uint32_t lo, uint32_t hi, uint64_t us) { (void)n; (void)lo; (void)hi; (void)us; }
+int efs_client_rpc_past_deadline(void) { return 0; }
+uint64_t efs_client_map_clock(void) { return 1; }
+void efs_client_map_held(efs_ino_t n, uint32_t lo, uint32_t hi, uint64_t us) { (void)n; (void)us; assert(lo < hi); helds++; }
+int efs_client_pull_chunks_range(efs_ino_t n, uint32_t lo, uint32_t hi);
+/* (d): the real one queues; here it runs at once unless the case holds it back. */
+static void read_ahead_group(efs_ino_t n, uint32_t lo, uint32_t hi)
+{
+    aheads++;
+    if (!ahead_lost) {
+        uint64_t t = now;
+        assert(efs_client_pull_chunks_range(n, lo, hi) == EFS_OK);
+        now = t; /* it is not the reader's wait */
+    }
 }
 int efs_client_epoch_seen(efs_ino_t n, uint64_t *e) { (void)n; *e = seen; return EFS_OK; }
 int efs_client_ino_has_unpublished_data(efs_ino_t n) { (void)n; return unpublished; }
@@ -245,8 +311,16 @@ int efs_client_stage_is_open(efs_ino_t n) { (void)n; return leased; }
 int efs_client_stat_local(efs_ino_t n, struct efs_inode *r) { (void)n; fill(r, &first); r->nlink = 0; return EFS_OK; }
 int efs_client_stat_refresh(efs_ino_t n, struct efs_inode *r) { return efs_client_stat_local(n, r); }
 int efs_export_get_chunk(struct efs_export *e, efs_ino_t n, uint32_t ci, struct efs_chunk_entry *r)
-{ (void)e; (void)n; (void)ci; (void)r; return -1; }
-''' + s[a:b] + r'''
+{
+    (void)e;
+    if (ci >= NROWS || rows[ci].ino != n)
+        return -1;
+    memset(r, 0, sizeof(*r));
+    r->map_snap = rows[ci].snap;
+    return 0;
+}
+''' + s[a:b] + pull + r'''
+int efs_client_pull_chunks_range(efs_ino_t n, uint32_t lo, uint32_t hi) { return pull_chunks_range(n, lo, hi, NULL); }
 
 static __thread efs_ino_t ino = 42;
 static __thread struct efs_inode row;
@@ -258,11 +332,15 @@ static void warm(void)
     attr_view = serial_view = first;
     map_epoch = first.epoch;
     attr_rc = map_rc = send_fail = serial_rc = unpublished = leased = 0;
+    map_ver = first.rev;
+    note_in_flight = 0;
+    replace_in_recv = ahead_lost = 0;
+    memset(rows, 0, sizeof(rows));
     stamp++;
     seen = 0;
     assert(read_open_view(ino, 0, MIB, &row, &was_leased) == EFS_OK);
     now = 0;
-    sends = recvs = serials = pulls = 0;
+    sends = recvs = serials = pulls = helds = aheads = 0;
 }
 static int next(uint64_t off) { return read_open_view(ino, off, MIB, &row, &was_leased); }
 /* The pair was asked and refused, and the serial sequence answered. */
@@ -324,12 +402,95 @@ static void cases(void)
     g_client.conn_pool_size = pool;
 }
 
+/* The rows of [ci, ci + 8) are those of the file at the revision the view returned. */
+static void current(uint32_t ci)
+{
+    for (uint32_t i = ci; i < ci + 8; i++)
+        assert(rows[i].ino == ino && rows[i].ver == row.revision);
+}
+static void publish(void) { attr_view.rev++; serial_view.rev++; map_ver++; }
+
+/* K263 (c): mappings already held are not asked for again while GETATTR returns the view they were pulled under. */
+static void cases_held(void)
+{
+    warm();
+    assert(next(0) == EFS_OK);
+    printf("cached read of a window already held: %d GETCHUNKS\n", pulls);
+    assert(!pulls && now == 1 && sends == 1 && recvs == 1 && !serials && helds == 1);
+
+    /* A rewrite, span fold or pack switch moves revision only: GETATTR, then GETCHUNKS; then quiet again. */
+    warm(); publish();
+    assert(next(0) == EFS_OK && pulls == 1 && now == 2 && !serials && !helds); current(0);
+    assert(next(0) == EFS_OK && pulls == 1 && now == 3); current(0);
+    /* Truncate and regrowth, and a reused inode number: the serial sequence. */
+    warm(); attr_view.epoch = serial_view.epoch = 4;
+    assert(next(0) == EFS_OK && pulls == 1 && serials == 1);
+    warm(); attr_view.gen = serial_view.gen = 8;
+    assert(next(0) == EFS_OK && pulls == 1 && serials == 1);
+    /* A row gone (hole, evicted) or changed by this client is asked for. */
+    warm(); rows[3].ino = 0; assert(next(0) == EFS_OK && pulls == 1);
+    warm(); rows[3].snap = 0; assert(next(0) == EFS_OK && pulls == 1);
+    warm(); replace_in_recv = 3; assert(next(0) == EFS_OK && pulls == 1 && !helds);
+    /* The open fence. */
+    warm(); stamp++; assert(next(0) == EFS_OK && pulls == 1 && serials == 1);
+    /* A publication between the two replies of a pair: GETATTR shows it, the mappings do not. The tag is the view held
+     * before the request, so the next read asks. */
+    warm(); attr_view.rev = 6; assert(next(MIB) == EFS_OK && pulls == 1);
+    map_ver = 6; serial_view.rev = 6;
+    assert(next(MIB) == EFS_OK && pulls == 2); current(8);
+    /* The same when another thread's newer GETATTR lands while the request is out. */
+    warm(); note_in_flight = 6; assert(next(MIB) == EFS_OK && pulls == 1);
+    serial_view.rev = map_ver = 6;
+    assert(next(MIB) == EFS_OK && pulls == 2); current(8);
+    /* An append completion moves the size and not revision: mappings pulled when the file was shorter are asked again. */
+    warm(); stamp++; serial_view.size = attr_view.size = MIB / 2;
+    assert(next(0) == EFS_OK && serials == 1 && pulls == 1);
+    assert(efs_client_pull_chunks_range(ino, 0, 8) == EFS_OK); /* a prefetch got rows past that size */
+    serial_view.size = attr_view.size = 8 * MIB; assert(next(2 * MIB) == EFS_OK);
+    pulls = 0; assert(next(0) == EFS_OK && pulls == 1);
+    /* A file another mount keeps appending to is paired every time, as before. */
+    warm();
+    for (int i = 1; i <= 5; i++) {
+        publish();
+        attr_view.size += MIB; serial_view.size += MIB;
+        assert(next((uint64_t)i * MIB) == EFS_OK);
+    }
+    assert(now == 5 && pulls == 5 && !serials && !aheads);
+}
+
+/* K263 (d): one request per chunk group, ahead of a reader of a file that does not change. */
+static void cases_ahead(void)
+{
+    const struct view big = {64 * MIB, 3, 7, 5};
+    warm();
+    attr_view = serial_view = big;
+    stamp++;
+    for (int i = 0; i < 8; i++)
+        assert(next((uint64_t)i * MIB) == EFS_OK);
+    pulls = 0;
+    for (int i = 8; i < 24; i++) {
+        assert(next((uint64_t)i * MIB) == EFS_OK);
+        current((uint32_t)i * 8);
+    }
+    printf("cached sequential read of 16 MiB: %d GETCHUNKS\n", pulls);
+    assert(pulls == 2 && now);
+    /* Still in flight when the reader gets there: asked once, and the reader asks for itself. */
+    warm();
+    attr_view = serial_view = big;
+    stamp++;
+    ahead_lost = 1;
+    for (int i = 0; i < 8; i++)
+        assert(next((uint64_t)i * MIB) == EFS_OK);
+    assert(aheads == 1);
+}
+
 static void *reader(void *arg)
 {
     ino = 100 + (efs_ino_t)(uintptr_t)arg % 2; /* two files, each read by two threads */
     for (int i = 0; i < 2000; i++) {
         warm();
         assert(next(MIB) == EFS_OK && sends == recvs);
+        assert(next(0) == EFS_OK && sends == recvs);
     }
     return NULL;
 }
@@ -339,6 +500,8 @@ int main(void)
     pthread_mutex_init(&g_client.idx_mu, NULL);
     g_client.conn_pool_size = 64;
     cases();
+    cases_held();
+    cases_ahead();
     pthread_t t[4];
     for (int i = 0; i < 4; i++)
         assert(!pthread_create(&t[i], NULL, reader, (void *)(uintptr_t)i));
