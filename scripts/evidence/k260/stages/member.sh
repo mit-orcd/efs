@@ -9,7 +9,7 @@ start)
   dirs=(/data1/0[2-8])
   stores=; for d in "${dirs[@]}"; do mkdir $d/$RUN $d/$RUN/store; stores+=,$d/$RUN/store; done
   if [ -z "$3" ]; then a=($2:1991); else a=(--join $3 --listen $2:1991); fi
-  nohup $BIN "${a[@]}" ${stores#,} --quota 35000000000000 --discovery-port 0 > ${dirs[0]}/$RUN/efsd.log 2>&1 < /dev/null &
+  nohup $BIN "${a[@]}" ${stores#,} --quota ${QUOTA:-35000000000000} --discovery-port 0 > ${dirs[0]}/$RUN/efsd.log 2>&1 < /dev/null &
   echo "$! ${dirs[*]}" > $PIDF; /bin/sleep 1; kill -0 $! ;;
 wipe)
   [ -f $PIDF ] || exit 0
