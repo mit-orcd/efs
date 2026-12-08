@@ -6,7 +6,7 @@ WORK must be on a disk, not tmpfs. Four private members (2+1), 14 storage roots 
 One GIB file and eight GIB/8 files are written once; each is read `cold` (members restarted: efsd's fragment
 location cache is empty; the kernel's dentry/inode cache is NOT dropped, no root) and `warm` (read again).
 The client is remounted before every read, fragment I/O is O_DIRECT. Env: EFS_TRANSPORT (tcp),
-K267_HOST (address the members listen on, for rdma), EFS_EVIDENCE_PORTS, K267_PERF (perf record the warm reads)."""
+K267_HOST (address the members listen on, for rdma), K267_MOUNTS (directory for mount points), EFS_EVIDENCE_PORTS, K267_PERF (perf record the warm reads)."""
 import os, struct, subprocess, sys, time
 from pathlib import Path
 
@@ -46,7 +46,8 @@ def main(tree, work, gib):
 
     def mount():
         n[0] += 1
-        return Mount(c, 1, 'm%d' % n[0])
+        out = os.environ.get('K267_MOUNTS')  # mount points away from the stores
+        return Mount(c, 1, 'm%d' % n[0], path_name=str(Path(out) / ('m%d' % n[0])) if out else None)
 
     def formed():
         for i in NODES:
