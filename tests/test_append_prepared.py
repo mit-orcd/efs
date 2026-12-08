@@ -247,6 +247,8 @@ int main(void){
  assert(!efs_client_append_stage_enter(p));efs_client_append_stage_leave(p);
  dcache_add_range(e,108,8);dcache_note_size(1,116); /* one that extends it */
  assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0&&!pub_queue);
+ e->dirty=0;e->object_gen=9;e->object_seq=1; /* uploaded, no REPORT applied: the real index sweep keeps its slot */
+ assert(efs_dcache_pressure_ino(0)==1&&efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0);
  e->wend=0; /* what an applied REPORT leaves */
  assert(!efs_client_append_stage_enter(p));
  efs_client_append_stage_free(p);clean();

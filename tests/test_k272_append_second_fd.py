@@ -45,7 +45,7 @@ def one_call(a, b):
 
 def after_append(a, b):
     os.write(b, data(100))
-    os.fsync(b)    # without it devel's REPORT of the pwrite() is refused (EIO): another defect, not this test's
+    os.fsync(b)    # without it the REPORT of the pwrite() can be refused (EIO): scripts/evidence/k272/refused_report.py
     os.pwrite(a, data(2 * CS, 100), 100)
     return data(2 * CS + 100)
 
