@@ -359,43 +359,156 @@ with tempfile.TemporaryDirectory(prefix='efs-read-pair-') as d:
     subprocess.run([*wrap(), str(exe)], check=True, timeout=60)
 print('k263 read pair: one wait per cached read; truncate, epoch, error and first-read cases fall back PASS')
 
-# K263 step 1b: the paired GETATTR receive does not wait on a member already marked down (GETCHUNKS found it silent).
+# K263 steps 1b and 2: the real GETATTR send/receive and GETCHUNKS over a fake connection layer, one connection per member.
+# Four members; node 1 leads the inode's group and does not host the other group, so it forwards to node 2, which does.
 r = (root / 'src/client/inode_rpc.c').read_text()
-a = r.index('int efs_client_rpc_getattr_recv(')
+def fn(head):
+    a = r.index(head)
+    return r[a:r.index('\n}', a) + 2]
+a = r.find('static uint64_t getattr_route_key(')
+if a < 0:                      # unchanged source
+    a = r.index('struct efs_conn *efs_client_rpc_getattr_send(')
 code = r'''
 #include "client_internal.h"
+#include "efs/busy_pace.h"
+#include "efs/kv_key.h"
+#include "metadata_read_route.h"
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+struct efs_client g_client;
 __thread int efs_client_row_uncached;
-static int down, waits, drops;
-int efs_client_node_is_down(efs_node_id_t n) { (void)n; return down; }
-void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; waits++; }
-int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *l) { (void)c; (void)t; (void)p; (void)l; return -1; }
+static struct efs_meta_read_routes g_read_routes = {.mu = PTHREAD_MUTEX_INITIALIZER};
+enum { OK_, DEAD_SEND, NO_CONN, SILENT, REFUSE, BUSY_ };
+static struct member { int down, how; } m[5];
+static char conns[5][4]; /* a pair may hold two connections of one member */
+static int waits, drops, pauses, sent[5], forwards;
+static efs_node_id_t hint;
+#define SLOT(c) ((int)((char *)(c) - conns[0]))
+#define NID(c) (SLOT(c) / 4)
+int efs_client_node_is_down(efs_node_id_t n) { return m[n].down; }
+struct efs_conn *efs_client_conn_get(efs_node_id_t n)
+{ static unsigned next; return m[n].down || m[n].how == NO_CONN ? NULL : (struct efs_conn *)&conns[n][next++ % 4]; }
+static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *n, efs_node_id_t skip)
+{ (void)shard; *n = skip != 1 && !m[1].down ? 1 : 2; return efs_client_conn_get(*n); }
+static uint8_t asked[20];
+int efs_conn_send_msg(struct efs_conn *c, uint8_t t, const void *p, uint32_t l)
+{ (void)p; (void)l; int n = NID(c); if (m[n].how == DEAD_SEND) return -1; asked[SLOT(c)] = t; if (t == EFS_MSG_INODE_GETCHUNKS) sent[n]++; return 0; }
+void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { assert((int)n == NID(c)); waits++; }
+int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *l)
+{
+    int n = NID(c);
+    if (m[n].how == SILENT) { m[n].down = 1; return -1; } /* the cut marks the member */
+    if (asked[SLOT(c)] == EFS_MSG_INODE_GETATTR) {
+        struct efs_msg_inode_reply *a = calloc(1, sizeof(*a));
+        a->status = EFS_INODE_RPC_OK; a->inode.ino = 42; a->primary_id = 1;
+        a->read_node_id = n == 1 ? 2 : (efs_node_id_t)n; /* node 1 forwards */
+        *t = EFS_MSG_INODE_GETATTR_REPLY; *p = a; *l = sizeof(*a);
+        return 0;
+    }
+    struct efs_msg_inode_getchunks_reply *g = calloc(1, sizeof(*g));
+    g->ino = 42; g->generation = 456;
+    g->status = m[n].how == REFUSE ? EFS_INODE_RPC_NOT_PRIMARY : m[n].how == BUSY_ ? EFS_INODE_RPC_BUSY : EFS_INODE_RPC_OK;
+    g->primary_id = hint;
+    if (n == 1 && g->status == EFS_INODE_RPC_OK) forwards++;
+    *t = EFS_MSG_INODE_GETCHUNKS_REPLY; *p = g; *l = efs_getchunks_reply_len(0);
+    return 0;
+}
 void efs_client_conn_drop_one(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; drops++; }
-void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; assert(0); }
-void efs_client_node_note_ok(efs_node_id_t n) { (void)n; assert(0); }
+void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; drops++; }
+void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
+void efs_client_node_note_ok(efs_node_id_t n) { (void)n; }
 int efs_client_rpc_past_deadline(void) { return 0; }
+uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 void efs_client_epoch_note(efs_ino_t i, uint64_t e) { (void)i; (void)e; }
+uint32_t efs_export_shard_of(efs_ino_t i, uint32_t b) { (void)i; (void)b; return 0; }
+int efs_chunk_size_valid(uint32_t c) { (void)c; return 1; }
 static int rpc_status_to_efs(int s) { (void)s; return EFS_ERR_PROTO; }
-static void rpc_learn_leader(const struct efs_msg_inode_reply *m) { (void)m; }
+static int rpc_prof_enabled(void) { return 0; }
+static unsigned long long rpc_prof_now_us(void) { return 0; }
+static void rpc_prof_add(int t, unsigned long long a, unsigned long long b, unsigned long long c, unsigned long long d)
+{ (void)t; (void)a; (void)b; (void)c; (void)d; }
+static int rpc_writer_retry_pause(unsigned a) { (void)a; pauses++; return EFS_OK; }
+/* As the real one: a changed leader note drops every route. */
+static efs_node_id_t noted_leader;
+static void rpc_learn_leader(const struct efs_msg_inode_reply *a)
+{ if (a->primary_id != noted_leader) { noted_leader = a->primary_id; efs_meta_read_route_reset(&g_read_routes); } }
 static void vic_note(const struct efs_inode *i) { (void)i; }
-''' + r[a:r.index('\n}', a) + 2] + r'''
+''' + r[a:r.index('\n}', r.index('int efs_client_rpc_getattr_recv(')) + 2] + fn('int efs_client_rpc_getchunks_fileid(') + r'''
+static void quiet(void)
+{
+    memset(m, 0, sizeof(m)); memset(sent, 0, sizeof(sent));
+    waits = drops = pauses = forwards = 0; hint = 0;
+}
+static int getchunks(void)
+{
+    uint32_t n = 1; uint64_t gen;
+    return efs_client_rpc_getchunks_fileid(1, 42, 456, 0, NULL, &n, &gen);
+}
+/* One cached read as read_view_paired() orders it. */
+static void paired(void)
+{
+    struct efs_inode row; efs_node_id_t nid;
+    struct efs_conn *c = efs_client_rpc_getattr_send(42, &nid);
+    assert(c && getchunks() == EFS_OK);
+    assert(efs_client_rpc_getattr_recv(42, nid, c, &row) == EFS_OK);
+}
+static int total(void) { return sent[1] + sent[2] + sent[3] + sent[4]; }
+/* Node 2 answered the last GETATTR; now it is `how`. GETCHUNKS must still succeed. */
+static void stale(int how, int down)
+{
+    efs_meta_read_route_reset(&g_read_routes); noted_leader = 0;
+    quiet(); paired(); quiet();
+    m[2].how = how; m[2].down = down;
+    assert(getchunks() == EFS_OK && !pauses && forwards == 1 && sent[1] == 1);
+}
+
 int main(void)
 {
+    g_client.export_id = 1; g_client.node_count = 4;
     struct efs_inode row;
-    struct efs_conn *c = (struct efs_conn *)&row;
-    down = 1;
-    assert(efs_client_rpc_getattr_recv(42, 1, c, &row) == EFS_ERR_NET && waits == 0 && drops == 1);
-    down = 0;
-    assert(efs_client_rpc_getattr_recv(42, 1, c, &row) == EFS_ERR_NET && waits == 1 && drops == 2);
+
+    /* The first reply is the only one that names a member; node 1 is the first choice with none. */
+    quiet(); paired(); assert(sent[1] == 1);
+    quiet(); for (int i = 0; i < 10; i++) paired();
+    printf("cached reads, mount's first choice not the member that answers: %d of 10 GETCHUNKS forwarded\n", forwards);
+    assert(!forwards && sent[2] == 10 && total() == 10 && !pauses);
+    /* A leader change drops the routes; the next paired reply names the member again. */
+    efs_meta_read_route_reset(&g_read_routes); noted_leader = 0;
+    quiet(); paired(); assert(sent[1] == 1);
+    quiet(); paired(); assert(sent[2] == 1 && total() == 1);
+
+    /* Stale route: marked down (not asked); no connection; send fails; refuses without a hint; busy. */
+    stale(OK_, 1); assert(!sent[2] && !drops);
+    stale(NO_CONN, 0); assert(!sent[2] && !drops);
+    stale(DEAD_SEND, 0); assert(drops == 1);
+    stale(REFUSE, 0); assert(sent[2] == 1);
+    stale(BUSY_, 0); assert(sent[2] == 1);
+    /* Stopped and not yet marked: one wait on it, then another member, no pause. */
+    stale(SILENT, 0); assert(sent[2] == 1 && waits == 2);
+    /* A refusal with a hint costs one more exchange. */
+    efs_meta_read_route_reset(&g_read_routes); noted_leader = 0;
+    quiet(); paired(); quiet(); m[2].how = REFUSE; hint = 3;
+    assert(getchunks() == EFS_OK && sent[2] == 1 && sent[3] == 1 && total() == 2 && !pauses);
+    /* A noted member outside the node table is ignored. */
+    g_client.node_count = 1; quiet(); assert(getchunks() == EFS_OK && sent[1] == 1 && total() == 1); g_client.node_count = 4;
+
+    /* Step 1b: the paired receive does not wait on a member already marked down. */
+    quiet(); m[1].down = 1;
+    assert(efs_client_rpc_getattr_recv(42, 1, (struct efs_conn *)&conns[1][0], &row) == EFS_ERR_NET && waits == 0 && drops == 1);
+    quiet(); m[1].how = SILENT;
+    assert(efs_client_rpc_getattr_recv(42, 1, (struct efs_conn *)&conns[1][0], &row) == EFS_ERR_NET && waits == 1 && drops == 1);
     return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-read-pair-down-') as d:
+with tempfile.TemporaryDirectory(prefix='efs-read-route-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     exe = p.with_suffix('')
     subprocess.run(['cc', '-std=gnu11', '-g', '-pthread', '-Wall', '-Wno-unused-function', *cflags(),
-                    '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', str(exe)], check=True)
+                    '-include', str(root / 'src/client/progress.h'), '-include', str(root / 'tests/k171_wait_stubs.h'),
+                    '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p),
+                    str(root / 'src/kv/kv_key.c'), '-o', str(exe)], check=True)
     subprocess.run([*wrap(), str(exe)], check=True, timeout=60)
-print('k263 read pair: a member marked down is not waited for again PASS')
+print('k263 read pair: GETCHUNKS goes to the member that answered GETATTR; a stale route costs one try; a member marked down is not waited for again PASS')
