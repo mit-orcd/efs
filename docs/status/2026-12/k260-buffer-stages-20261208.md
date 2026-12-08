@@ -47,13 +47,14 @@ A chunk's buffer is held from `write()` until its REPORT is accepted.
 
 - **Verdict:** measured, same day, at the user's request. The 10 GiB write took a median **14.34 s against 17.75 s** (19% less; about 714 against 577 MiB/s). `write()` p99 did not change. A measurement variant only: not a product change, no gate (NOTRUN).
 - **Variant:** `scripts/evidence/k260/stages/put64.py` sets `EFS_WRITE_PIPELINE` to 64 in the client's upload code (`write.c`) and parity reserve (`bufpool.c`) only. RDMA send buffers, reads and FUSE sizes keep 32. Members ran the same plain build for both sides.
-- **Setup differences from above:** client fcstor006, members fcstor004, fcstor005, fcstor012, fcstor013 (nodes 1-4), quota 30 TB each (35 TB was refused on these disks). The port-1981 cluster was on none of them. Source `5eea08287` (`src` is unchanged on devel `b053bf4ea`). A fresh format before every run; sides alternated. Dec 8 15:02-15:31 UTC.
-- Binaries (sha256 prefixes): `efsd` `fe5cda8ab7a9a99d`; `efs-fuse` 32 `a1c4196ad88a28eb`, 64 `cd334350dc9aa5e0`; hooked 32 `e1b8529b24a76f66`, 64 `8f25b84ea2b89633`.
+- **Setup differences from above:** client fcstor006, members fcstor004, fcstor005, fcstor012, fcstor013 (nodes 1-4), quota 30 TB each (35 TB was refused on these disks). The port-1981 cluster was on none of them. fcstor004-006 had been in use by the K238 session earlier: before the series no efs process was found on these hosts and that session's tree was gone from the shared home; at 15:27, during a pause, only this run's members were running. The 32 side reproduces the first series, so other load is unlikely to have shaped the result. Source `5eea08287` (`src` is unchanged on devel `b053bf4ea`). A fresh format before every run; sides alternated. Dec 8 15:02-15:31 UTC.
+- Binaries (sha256 prefixes): `efsd` `fe5cda8ab7a9a99d`, `efs-mgmt` `c2b05332ef7373e9`; `efs-fuse` 32 `a1c4196ad88a28eb`, 64 `cd334350dc9aa5e0`; hooked 32 `e1b8529b24a76f66`, 64 `8f25b84ea2b89633`.
 - All runs returned 0; bytes after a remount identical for the first plain run of each side. One latency run (64) was discarded because the connection to the hosts dropped during it, and was run again.
 
 | three runs a side | 32 | 64 |
 |---|---|---|
 | plain: dd+fsync, s | 17.66, 17.92, 17.75 | 14.34, 14.48, 14.26 |
+| strace: dd+fsync, s (same runs as the five rows below) | 17.72, 17.30, 17.59 | 15.61, 14.65, 15.82 |
 | strace: time in all `write()`, s | 15.70, 15.25, 15.66 | 13.66, 12.65, 13.71 |
 | strace: `write()` p50, ms | 0.30, 0.31, 0.31 | 0.32, 0.31, 0.35 |
 | strace: `write()` p95, ms | 5.59, 5.91, 5.09 | 7.49, 2.61, 8.40 |
@@ -67,7 +68,8 @@ A chunk's buffer is held from `write()` until its REPORT is accepted.
 | hooked: wait at the buffer gate, s | 4.62, 4.97, 5.18 | 1.61, 1.50, 1.19 |
 | hooked: stored, waiting for a REPORT, ms | 152, 151, 153 | 109, 106, 106 |
 
-- Twice the uploads gave about 22% more chunks a second, because each upload took almost twice as long. Something further down is close to full; what, is not measured here.
+- The `write()` figures come from traced runs. On the 64 side those were up to 1.5 s slower than its plain runs (32: no slower), and the two slowest have the higher p95.
+- Twice the uploads gave about 22% more chunks a second, because each upload took almost twice as long. What stretches it is not measured. It need not be the servers: one untested candidate is in the variant itself (the client's RDMA send buffers per connection stay at 32), another is the ticket STATUS call on two connections found by [K261](k261-one-proof-20261207.md).
 - Why the no-upload time shrank is not explained.
 - **Not tested:** reads, many files or clients, small or random writes, TCP, server and client CPU or memory, the K171 waits and error paths with more jobs in flight, other counts than 32 and 64. A product change needs these first.
 - Reproduce: build `src64` (and `hooked64`) as copies of `src` with `put64.py TREE` (then the private hooks), and run `QUOTA=30000000000000 MEMBERS="..." ADDRS="..." CLIENT=... bash all.sh A1:plain:verify B1:plain64:verify HA1:hooks HB1:hooks64 SA1:strace SB1:strace64 ...`. Cleanup as above; done after this run, no raw capture kept.
