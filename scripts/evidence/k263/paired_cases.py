@@ -12,7 +12,7 @@ CASE: posix  posix_suite.py --suite core on mount A
       t      mount A shrinks the file with path truncate() while mount B reads it
       h      mount B reads each window twice through one held descriptor (the mappings are then held), mount A
              changes it (pwrite() in place + fsync(), every 8th round ftruncate()), B reads it again: EFS_K263_H_ROUNDS
-             (default 1000); then small files the packer moves under B's held descriptors, and rewrites of those.
+             (default 1000); then small files B read, the packer moved (it skips open files), B reads and A rewrites.
              Prints B's GETCHUNKS count beside its read count
       dd     dd bs=1M of an EFS_K263_GIB file (default 2) from mount B, three times
 Reads on B use O_DIRECT (4 KiB-aligned offsets) so that each one reaches efs-fuse. Environment: TMPDIR (a disk, never tmpfs), EFS_TRANSPORT
@@ -361,7 +361,6 @@ def case_h(c, a, b):
     rnd, size, reads = random.Random(2630), 4 * M, [0]
     model = bytearray(content(1, 0, size))
     write_file(a.path / 'f', size, 1)
-    wfd = os.open(a.path / 'f', os.O_RDWR)
     r = Direct(b.path / 'f')
 
     def check(fd, want, off, n, label):
@@ -379,6 +378,8 @@ def case_h(c, a, b):
         off = rnd.randrange(len(model) // n) * n if len(model) >= n else 0
         check(r, model, off, n, f'prime #{i}')
         check(r, model, off, n, f'held #{i}')
+        # opened and closed per round: while A holds the file open for writing, B's reads are shared and serial
+        wfd = os.open(a.path / 'f', os.O_RDWR)
         if i % 8 == 7:
             new = rnd.randrange(size // 2, len(model))
             os.ftruncate(wfd, new)
@@ -397,6 +398,7 @@ def case_h(c, a, b):
             os.pwrite(wfd, data, at)
             model[at:at + len(data)] = data
             os.fsync(wfd)
+        os.close(wfd)
         check(r, model, off, n, f'after change #{i}')
         if len(bad) > 20:
             break
@@ -404,21 +406,21 @@ def case_h(c, a, b):
     check(r, model, 0, 4096, 'last')
     print(f'h in-place and truncate: B reads={reads[0]} GETCHUNKS={getchunks_of(b)} bad={len(bad)}')
     os.close(r.fd)
-    os.close(wfd)
 
     small = {f's{k}': bytearray(content(3 + k, 0, 8192)) for k in range(32)}
     for name, data in small.items():
         (a.path / name).write_bytes(bytes(data))
-    fds = {name: Direct(b.path / name) for name in small}
+    for name, data in small.items():  # B holds the mappings, then closes: the packer skips a file anyone has open
+        fd = Direct(b.path / name)
+        check(fd, data, 0, 8192, f'small {name}')
+        check(fd, data, 0, 8192, f'small {name}')
+        os.close(fd.fd)
     packed = lambda: sum(max([int(x) for x in re.findall(r'packer: group=\d+ .*?packed_total=(\d+)',
                          (c.dir / f'n{i}.log').read_text(errors='replace'))] or [0]) for i in c.ports)
     end = time.monotonic() + 180
-    while time.monotonic() < end:
-        for name, data in small.items():
-            check(fds[name], data, 0, 8192, f'small {name}')
-        if packed() >= len(small) or len(bad) > 20:
-            break
+    while time.monotonic() < end and packed() < len(small):
         time.sleep(1)
+    fds = {name: Direct(b.path / name) for name in small}
     for name, data in small.items():
         check(fds[name], data, 0, 8192, f'after pack {name}')
         check(fds[name], data, 0, 8192, f'after pack, held {name}')
