@@ -7,7 +7,7 @@ then runs SHAPE with fsync after every write: rand4k, rand16k, unal16k, dbmix, s
 Device bytes: sectors written of WORK's block device from before the workload until DRAIN seconds after the unmount
 plus syncfs. `idle` is the same device over an equally long quiet window just before, with the cluster up.
 EFS_EVIDENCE_PORTS keeps the ports in a range."""
-import ctypes, json, os, random, subprocess, sys, time
+import ctypes, json, os, random, subprocess, sys, threading, time
 from pathlib import Path
 
 K, MB, CS, DRAIN = 1024, 1 << 20, 128 * 1024, 30
@@ -49,6 +49,37 @@ def quiet(work, dev, seconds):
     time.sleep(10)
     syncfs(work)
     return sectors(dev) - start, sectors(dev) - mid
+
+
+def foreign(own):
+    """Builds, tests and load tools of others on this host: they write to the same device."""
+    found = subprocess.run(['pgrep', '-x', 'efsd|make|cc1|gcc|ld|fio|ior|mdtest'], capture_output=True, text=True).stdout
+    out = []
+    for pid in found.split():
+        try:
+            line = open('/proc/%s/cmdline' % pid, 'rb').read() + os.readlink('/proc/%s/cwd' % pid).encode()
+        except OSError:  # gone, or another user's cwd
+            line = b''
+        if own.encode() not in line:
+            out.append(pid)
+    return out
+
+
+class Watch:
+    """Counts the seconds in which a foreign writer was seen."""
+    def __init__(self, own):
+        self.own, self.seen, self.stop = own, 0, threading.Event()
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def run(self):
+        while not self.stop.wait(1):
+            self.seen += bool(foreign(self.own))
+
+    def end(self):
+        self.stop.set()
+        self.t.join()
+        return self.seen
 
 
 def du(paths):
@@ -146,6 +177,7 @@ def trial(tree, work, shape, size, seconds, number, tag):
         dev = (os.major(dev), os.minor(dev))
         syncfs(work)
         quiet(work, dev, DRAIN)  # let the fill's reclaim finish
+        watch = Watch(str(work.parent))
         idle_bytes, idle_tail = quiet(work, dev, DRAIN)
         stores = [c.dir / ('n%d' % i) for i in (1, 2, 3)]
         du0, logs0 = du(stores), sum((c.dir / ('n%d.log' % i)).stat().st_size for i in (1, 2, 3))
@@ -162,8 +194,10 @@ def trial(tree, work, shape, size, seconds, number, tag):
              'efsd_write_bytes': proc_writes(c.procs.values()) - w0, 'device': d2 - d0, 'device_foreground': d1 - d0, 'idle_per_s': round(idle_bytes / DRAIN),
              'idle_last10': idle_tail, 'drain_last10': tail, 'store_growth': du(stores) - du0,
              'daemon_log_bytes': sum((c.dir / ('n%d.log' % i)).stat().st_size for i in (1, 2, 3)) - logs0}
+        r['foreign_s'] = watch.end()
         r.update(census(out))
         print(json.dumps(r), flush=True)
+        return r['foreign_s']
     finally:
         c.stop_all()
         if out.exists():
@@ -178,7 +212,14 @@ def main(tree, work, shape, size_mib, seconds, trials):
     k33_daemons.EFSD, k33_daemons.FUSE = tree / 'efsd', tree / 'efs-fuse'
     work.mkdir(parents=True, exist_ok=True)
     for number in range(1, trials + 1):
-        trial(tree, work, shape, size_mib * MB, seconds, number, '%s-%d-%d' % (shape, size_mib, number))
+        for attempt in 'abc':  # a disturbed trial is redone; every attempt's line is kept
+            calm = 0
+            while calm < 10:
+                calm = 0 if foreign(str(work.parent)) else calm + 1
+                time.sleep(1)
+            tag = '%s-%d-%d%s' % (shape, size_mib, number, attempt)
+            if not trial(tree, work, shape, size_mib * MB, seconds, number, tag):
+                break
 
 
 if __name__ == '__main__':
