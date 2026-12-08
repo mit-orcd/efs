@@ -37,3 +37,25 @@ timeout -k 5 100 strace -qq -s 0 -ttt -T -e trace=read,write,fsync,close -o "$OU
 For an elapsed baseline, repeat the same dd without strace or perf. For CPU, collect process-scoped `perf record -e cpu-clock --call-graph fp -F 149 -p "$PID" -o "$OUT/read.perf" -- sleep 40` around the read on each host. Use 99 Hz for the client write profile. Decode with `perf report --stdio --no-children` against the matching binary. For syscall quantiles filter by actual FD, successful length and operation. For GETATTR/GETCHUNKS timing pair monotonic entries and returns by target inode, TID and invocation, keeping local and forwarded spans distinct. Report eligible, missing and ambiguous calls. The comparable reproduction gates are in the linked K rows. Verify new output against RAM_SOURCE after reopening it, then remove only the run-owned output when retention allows and stop any private observers. Leave the existing cluster and mount in service.
 
 Archived captures are identified by run above in the ORCD profiling workspace, including the four member archives under `~/orcd/scratch/efs/k263-read-write-analysis-1796698384/` on fstor007. Only the summary and reproduction method are committed.
+
+## Second review (December 8)
+
+An independent recount from the retained captures, formed before reading the text above. No workload was run. Client elapsed time, CPU sample shares and server totals are kept apart; comparisons that cross runs are marked.
+
+| Finding | Status |
+| --- | --- |
+| Two metadata calls inside every 1 MiB read callback set the single-reader rate | Strong |
+| 984 slow `write()` calls take 65% of the write run, steadily over the file | Strong |
+| Slow `nvme_put` execution, or one slow disk sync, as the cause of the write tail | Excluded |
+| Gain from overlapping read proofs | Needs measurement |
+| Whether slow writes wait for publication or for storage | Needs measurement |
+
+**Reads.** Observer run, 628 of 10,240 callbacks (the 12 copy-path callbacks left out), mean µs: callback 941 = GETATTR 341 + GETCHUNKS 393 + mapping 9 + FUSE reply 134 + rest 65. The run took 9.98 s (975 µs per MiB); plain stock runs took 9.56 and 9.65 s. In the 512 MiB traced run (uprobes add time), fcstor008 GETATTR averaged 316 µs with 223 µs in the KV span, and 511 of 518 calls used one paired proof (76 µs). GETCHUNKS on fcstor008 averaged 338 µs over 585 calls with four serial proofs summing to 242 µs; ideal overlap saves 47 µs (pair after the collect) or 88 µs (both pairs). The text above counts only the first of these. fcstor007 saw 586 GETCHUNKS with the same request sizes as fcstor008, which fits forwarding, without a request id. Crossing runs: P3-E untraced gained 25 µs per MiB (1034 to 1062 MiB/s, two runs each).
+
+**Read CPU** (run 1796698384, shares of on-CPU samples). Client 7.4 s: user copies 16.33% and BLAKE3 15.15% in the fetch threads; kernel reply copy 7.71% and page pinning 5.54% inside the callback's reply. Members 8.6 / 12.8 / 6.4 / 4.6 s in a 41 s window around the 11 s read; BLAKE3 verify is about 1 s on each. The member reports list only 57 to 64% of samples.
+
+**Writes** (run 1796697792, 21.218 s from the first `read()` to the end of `fsync()`): input `read()` 3.747 s (17.7%), `write()` 17.024 s (80.2%), `fsync()` 0.052 s (0.2%), between calls 0.395 s. Calls of 6 ms or more: 984, 13.80 s, 81% of write time; 993 at 3 ms and 902 at 8 ms, so the threshold hardly matters. Member totals over 115 s windows: 3 of 245,760 `nvme_put` calls took 1 ms or more; 4 `fdatasync()` and 2 `fsync()` calls took 4 ms or more; 1,096 REPORTs on fcstor008 took 4 to 64 ms and sum to 8.7 to 17.5 s. "Consistent with PUT backpressure" in the first analysis is not supported: the PUT histograms speak against slow `nvme_put`, and a CPU profile cannot show a wait. No slow `write()` is linked to a PUT, a REPORT or a sync.
+
+**Next.** Reads: take GETATTR and GETCHUNKS out of the per-MiB callback for a sequential reader ([K263](../../docs/status/k/K263.md)); it is 78% of the callback. Writes: the one-host check in [K271](../../docs/status/k/K271.md).
+
+**Not checked.** Clocks between hosts; member CPU shares below about 1%; the forwarding from fcstor007 to fcstor008 is inferred from equal counts.
