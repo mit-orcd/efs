@@ -10,8 +10,8 @@ CASE: posix  posix_suite.py --suite core on mount A
       c      a member SIGSTOPped under a cached read: left stopped, resumed after 3 s, killed after 3 s and restarted
       d      mount A truncates, appends and rewrites while mount B reads through one held descriptor
       t      mount A shrinks the file with path truncate() while mount B reads it
-      h      mount B reads each window twice through one held descriptor (the mappings are then held), mount A
-             changes it (pwrite() in place + fsync(), every 8th round ftruncate()), B reads it again: EFS_K263_H_ROUNDS
+      h      mount B opens, reads a window twelve times (the mappings are then held), mount A
+             changes it (pwrite() in place + fsync(), every 8th round ftruncate()), B reads a later window ten times, then the first again: EFS_K263_H_ROUNDS
              (default 1000); then small files B read, the packer moved (it skips open files), B reads and A rewrites.
              Prints B's GETCHUNKS count beside its read count
       dd     dd bs=1M of an EFS_K263_GIB file (default 2) from mount B, three times
@@ -361,7 +361,6 @@ def case_h(c, a, b):
     rnd, size, reads = random.Random(2630), 4 * M, [0]
     model = bytearray(content(1, 0, size))
     write_file(a.path / 'f', size, 1)
-    r = Direct(b.path / 'f')
 
     def check(fd, want, off, n, label):
         reads[0] += 1
@@ -375,9 +374,12 @@ def case_h(c, a, b):
 
     for i in range(int(os.environ.get('EFS_K263_H_ROUNDS', '1000'))):
         n = rnd.choice((131072, M))
-        off = rnd.randrange(len(model) // n) * n if len(model) >= n else 0
-        check(r, model, off, n, f'prime #{i}')
-        check(r, model, off, n, f'held #{i}')
+        off = rnd.randrange(M // n) * n
+        # a fresh open per round: A's write recalls B's cache rights (K236), and a descriptor that lost them asks
+        # again only after 3 << losses reads
+        r = Direct(b.path / 'f')
+        for k in range(12):  # a descriptor's first reads can be shared ones: end on reads that hold the mappings
+            check(r, model, off, n, f'held #{i} read {k}')
         # opened and closed per round: while A holds the file open for writing, B's reads are shared and serial
         wfd = os.open(a.path / 'f', os.O_RDWR)
         if i % 8 == 7:
@@ -399,10 +401,17 @@ def case_h(c, a, b):
             model[at:at + len(data)] = data
             os.fsync(wfd)
         os.close(wfd)
+        # ten reads of a LATER window: shared first, then B has its rights back. A pull returns every row from its
+        # first chunk on, so an earlier or the same window would replace the older mappings the last reads must not use
+        for k in range(10):
+            check(r, model, 3 * M, 131072, f'later window #{i} read {k}')
         check(r, model, off, n, f'after change #{i}')
+        check(r, model, off, n, f'after change #{i} again')
+        os.close(r.fd)
         if len(bad) > 20:
             break
     time.sleep(2.5)  # the next request prints the totals
+    r = Direct(b.path / 'f')
     check(r, model, 0, 4096, 'last')
     print(f'h in-place and truncate: B reads={reads[0]} GETCHUNKS={getchunks_of(b)} bad={len(bad)}')
     os.close(r.fd)
