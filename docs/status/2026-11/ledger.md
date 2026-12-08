@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 337: K257 rolling uploads merged (alpha-1.1)](ledger/20261208-087-k257.md): **Dec 8**
 - [Wave 336: three test-long reds fixed (tests only)](ledger/20261208-086-red-tests-2.md): **Dec 8**
 - [Wave 335: K263 step 1b, one wait for a silent member](ledger/20261208-085-k263-step1b.md): **Dec 8**
 - [Wave 334: alpha-1.1 merged into devel](ledger/20261208-084-alpha11.md): **Dec 8**

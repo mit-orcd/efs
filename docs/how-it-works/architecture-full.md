@@ -1687,6 +1687,7 @@ User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](../status
 Their pages contain implementation instructions and mandatory evidence gates:
 shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
 D88 bench ownership and baseline requirements are included; measurement owner unassigned.
+[K257 gate and re-gate](../status/k/K257.md#re-gate-of-the-combined-head-december-8) (Dec 8): `fsync()` not slower; mode 10 of its unit test is flaky; stays OPEN.
 
 ### Current
 
@@ -1984,6 +1985,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D94 — K257: after one upload of a flush fails, the uploads already queued beside it finish (coordinator, Dec 8)
+
+[K257](../status/k/K257.md)'s rolling uploads refill the upload window as each upload ends. When one upload of an `fsync()` or `close()` fails, the uploads already started beside it run to their end instead of being abandoned; no new upload starts after the failure is seen. In POSIX terms nothing an application sees changes: `fsync()` and `close()` still return -1 `EIO`, and after that error the file's unflushed range is unknown (P29). The K257 gate checked on a mount that another mount's later `pwrite()` plus `fsync()` was never overwritten (V2 read on the writer's old and new descriptor, on the other mount after unmount, and on a new mount; 16 rounds per tree, failure at chunk 33 or 60 of 256), and that no `read()` differs from the previous code. Only the unit harness (mode 13 of `tests/test_k257_rolling_flush.py`) pins the difference. Ruled acceptable by the coordinator at the merge (wave 337), as K257's session asked.
 
 ### D93 — K252: an O_SYNC or O_DSYNC write() returns what fsync() of that file would return (ruled at the user's request, Dec 8)
 
