@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The defect found beside K272, not fixed by it: a REPORT is refused after an unpublished O_APPEND write().
+"""K273, found beside K272: a REPORT is refused after an unpublished O_APPEND write().
 
 One mount: write() on O_APPEND descriptor B, then an extending pwrite() through A, then fsync(A) (`fsync-*`) or a
 second write() on B and fsync(A) (`again-*`). Prints each call's errno, the bytes read afterwards and the time taken;

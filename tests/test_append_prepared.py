@@ -45,6 +45,9 @@ static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay
 note_size=''.join('\n'+fn(w,name) for name in ('dcache_note_unreserved','dcache_note_size') if f'static void {name}(' in w)
 for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end'):
     c+='\n'+fn(w,name)
+# K273: the production per-file append note.
+owed=w[w.index('struct size_owed {'):w.index('/* This client\'s last release of ino')]
+c+='\n'+owed
 a=w.index('#define UNIT_BUCKETS');b=w.index('/* A sync REPORT that held',a)
 c+='\n'+unit_block.gate(w)+w[a:b]
 c += r"""
@@ -252,6 +255,19 @@ int main(void){
  e->wend=0; /* what an applied REPORT leaves */
  assert(!efs_client_append_stage_enter(p));
  efs_client_append_stage_free(p);clean();
+ /* K273: a write() past an append this mount has not published publishes it first: the member refuses any size past
+  * its open reservation, the append's own record too. flush_rc=IO shows that the publication was asked for. */
+ efs_client_append_reserved(1,1);efs_buf_fault_alloc_after(-1);
+ assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&reflected==108);
+ flush_rc=EFS_ERR_IO;
+ assert(real_unit_begin(1,100,8,&unit)==0); /* up to the append's end: no publication */
+ assert(real_unit_begin(1,104,8,&unit)==-EIO);
+ e=entry(0);assert(e);e->dirty=0;e->object_gen=9; /* uploaded, no REPORT applied */
+ assert(real_unit_begin(1,104,8,&unit)==-EIO);
+ e->object_gen=0; /* this stub's applied REPORT */
+ assert(real_unit_begin(1,104,8,&unit)==0);
+ e->dirty=1;assert(real_unit_begin(1,112,8,&unit)==0); /* seen published once: dirtied again does not count */
+ e->dirty=0;flush_rc=EFS_OK;clean();
  /* An active publisher keeps the stage queued to the deadline, before any RPC. */
  int slot=pub_take_locked(1,NULL,0);assert(slot>=0);
  assert(!efs_client_append_stage_alloc(1,8,&p));
