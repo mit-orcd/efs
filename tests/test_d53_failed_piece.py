@@ -17,8 +17,8 @@ Compiles the real chunk_put_worker, dcache_flush_complete and dcache_flush_keep 
     (dcache_retire_gone 0);
   - the windows (put_win_failed, put_win_close) and the dirty accounting are no-ops.
 The next flush is modelled as "the entry is dirty: its bytes are uploaded".
-Red on devel 057029962: job rc EIO and the entry dirty with the piece's bytes. Not in make test: red until a fix
-is chosen (row K252; the fix belongs to the K236 work). See docs/status/2026-12/clientflush-close-rule-20261204.md section 21.
+Red on devel 057029962: job rc EIO and the entry dirty with the piece's bytes (row K252; fixed by counting the
+piece). See docs/status/2026-12/clientflush-close-rule-20261204.md section 21.
 Usage: test_d53_failed_piece.py   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass through; WRITER_TEST_SOURCE for write.c)
 """
 from pathlib import Path

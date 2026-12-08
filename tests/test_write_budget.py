@@ -91,12 +91,7 @@ uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
 static int scoped(void) {struct efs_wait_scope *s=efs_wait_current();return s&&s->absolute_ms==deadline;}
 static int efs_dcache_trace_on(void) {return 0;}
 static uint64_t efs_file_ino(struct fuse_file_info *fi,int unused) {(void)fi;(void)unused;return 42;}
-struct efs_wb_description {int unused;};static struct efs_wb_description wbd;static uint64_t cursor;
-struct efs_file_handle {struct efs_wb_description *errors;};static struct efs_file_handle fh={&wbd};
-static struct efs_file_handle *efs_file_handle(const struct fuse_file_info *fi) {(void)fi;return &fh;}
-static uint64_t efs_wb_description_cursor(struct efs_wb_description *d) {(void)d;return cursor;}
-static void efs_wb_description_rearm(struct efs_wb_description *d,uint64_t c) {(void)d;if(c<cursor)cursor=c;}
-static int fuse_fsync_run(int ino,int data,struct fuse_file_info *fi,const char *caller) {cursor++;/* efs_file_sync_error reads the description's error: its cursor moves */(void)ino;(void)fi;assert(!strcmp(caller,"o_sync")&&deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
+static int fuse_fsync_run(int ino,int data,struct fuse_file_info *fi,const char *caller) {(void)ino;(void)fi;assert(!strcmp(caller,"o_sync")&&deadline==seen&&scoped());sync_calls++;sync_data=data;return sync_result;}
 static size_t fuse_buf_size(struct fuse_bufvec *b) {(void)b;return 4096;}
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
@@ -175,11 +170,9 @@ int main(void) {
  fi.flags=O_SYNC|O_APPEND;
  assert(efs_fuse_write_buf(0,NULL,0,&fi)==4096 && sync_calls==2 && !sync_data && !deadline);
  sync_result=-EIO;
-  /* D53: the bytes are stored whatever the sync did: the count, never an error behind stored bytes */
- cursor=5; assert(efs_fuse_write(0,NULL,4096,0,&fi)==4096 && sync_calls==3 && !deadline);
- /* ...and the description's one-time error stays for the next fsync()/close(): the cursor is where it was */
- assert(cursor==5);
- sync_result=0;cursor=5;assert(efs_fuse_write(0,NULL,4096,0,&fi)==4096 && cursor==6);sync_result=-EIO;sync_calls--;
+ /* D93: a failed sync is the write()'s answer, never a count for bytes not proven stored */
+ assert(efs_fuse_write(0,NULL,4096,0,&fi)==-EIO && sync_calls==3 && !deadline);
+ sync_result=-ENOSPC;assert(efs_fuse_write_buf(0,NULL,0,&fi)==-ENOSPC && sync_calls==4);sync_calls=3;
  sync_result=0;write_result=-ENOSPC;
  assert(efs_fuse_write_buf(0,NULL,0,&fi)==-ENOSPC && sync_calls==3);
  write_result=0;
@@ -378,8 +371,6 @@ struct efs_wb_description {int unused;};static struct efs_wb_description wbd2;
 struct efs_file_handle {struct efs_wb_description *errors;};static struct efs_file_handle fh2={&wbd2};
 uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){(void)fi;return 0;}
 static struct efs_file_handle *efs_file_handle(const struct fuse_file_info *fi) {(void)fi;return &fh2;}
-static uint64_t efs_wb_description_cursor(struct efs_wb_description *d) {(void)d;return 0;}
-static void efs_wb_description_rearm(struct efs_wb_description *d,uint64_t c) {(void)d;(void)c;}
 static int fuse_fsync_run(fuse_ino_t ino,int data,struct fuse_file_info *fi,const char *caller) {
  (void)ino;(void)data;(void)fi;(void)caller;if(sync_arrive){interrupt_now();at_once=efs_wait_current()->rec->cancelled;}if(later){saw_before=efs_wait_cancelled();status=later;}sync_saw=efs_wait_cancelled();
  /* Both phases' own scopes report into the call's record, so one cancel covers them. */
@@ -428,7 +419,7 @@ int main(void) {
  /* fsync(): one record for the flush and the proof. */
  reset(KILL_PENDING);assert(!call(2,&fi)&&phases==1&&rec_seen[0]&&rec_seen[0]==rec_seen[1]);
  /* O_SYNC write(): data accepted, the kill arrives in its fsync, which fails. */
- reset(KILL_PENDING);result=4096;sync_result=-EIO;sync_arrive=1;assert(call(0,&sync)==4096&&sync_saw&&req.sets==1&&req.clears==1);
+ reset(KILL_PENDING);result=4096;sync_result=-EIO;sync_arrive=1;assert(call(0,&sync)==-EINTR&&sync_saw&&req.sets==1&&req.clears==1);
 #ifdef HAVE_PARSER
  /* The mask is hexadecimal and SIGKILL is its ninth bit; a long line before it does not hide it. */
  static char longer[2000]="Groups:\t";for(int i=0;i<150;i++)strcat(longer,"65534 ");strcat(longer,"\nSigPnd:\tfffffffffffffeff\n");

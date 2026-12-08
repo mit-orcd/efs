@@ -222,28 +222,6 @@ int efs_wb_description_sync(struct efs_wb_description *d, int recovered_here)
     return error;
 }
 
-/* An O_SYNC write() whose sync failed returns its count (D53); the description's one-time error must
- * still reach the next fsync() or close(), so that sync's read of it is taken back. */
-uint64_t efs_wb_description_cursor(struct efs_wb_description *d)
-{
-    if (!d)
-        return 0;
-    pthread_mutex_lock(&g_wb_error_mu);
-    uint64_t c = d->cursor;
-    pthread_mutex_unlock(&g_wb_error_mu);
-    return c;
-}
-
-void efs_wb_description_rearm(struct efs_wb_description *d, uint64_t cursor)
-{
-    if (!d)
-        return;
-    pthread_mutex_lock(&g_wb_error_mu);
-    if (cursor < d->cursor)
-        d->cursor = cursor;
-    pthread_mutex_unlock(&g_wb_error_mu);
-}
-
 int efs_wb_inode_stalled(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -13059,13 +13037,13 @@ static void *chunk_put_worker(void *arg)
         job->rc = EFS_ERR_IO;
         return NULL;
     }
-    if (steal_and_put(job) <= 0)
-        /* Another flusher can already own the accepted bytes (st == 0), or
-         * the steal was refused (BUSY writer-owned, NOMEM copy, merge-base
-         * fetch) with the entry left or put back dirty: either way the bytes
-         * are owned, publish through the normal flush and report their own
-         * failure there. No sticky error for bytes that are not lost. */
-        job->rc = EFS_OK;
+    /* K252: the patched piece is accepted, as on the direct copy, whatever the
+     * upload does: an error here would report bytes as unwritten that a later
+     * flush stores. A failed upload leaves the chunk dirty and a refused steal
+     * leaves or puts it back dirty; another flusher can own it. The normal
+     * flush publishes and reports its own failure. */
+    (void)steal_and_put(job);
+    job->rc = EFS_OK;
     return NULL;
 }
 
