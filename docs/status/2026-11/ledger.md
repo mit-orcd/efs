@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 334: alpha-1.1 merged into devel](ledger/20261208-084-alpha11.md): **Dec 8**
 - [Wave 333: four red tests on devel fixed; three more test-long reds recorded](ledger/20261208-083-devel-red-tests.md): **Dec 8**
 - [Wave 332: K260 buffer-stage measurement recorded](ledger/20261208-082-k260-stages.md): **Dec 8**
 - [Wave 331: K273 fixed, a write() past this mount's unpublished append publishes it first](ledger/20261208-081-k273-fix.md): **Dec 8**

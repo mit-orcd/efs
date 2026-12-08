@@ -1673,7 +1673,7 @@ in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-check
 Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
 [K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
-and [K267 fragment verification](../status/k/K267.md).
+and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s).
 [K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3.
 
 ### Alpha 1.1 planning
