@@ -9,7 +9,8 @@ Two layers:
 A readable file alone is not reported as fully protected.
 
 This process only signals PIDs it started. It refuses ports 19810 and
-19820 and any storage path under /data1.
+19820, a daemon store outside the run's store root (EFS_STORE_ROOT,
+tests/store_root.py) and a work directory in the live paths under /data1/efs.
 """
 import argparse
 import errno
@@ -25,9 +26,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.dirname(HERE))
+from store_root import live_path, refusal, store_dir, store_root  # noqa: E402
 REFUSED_PORTS = {19810, 19820, *range(17430, 17436), 27432, 27433}  # soak defaults, live cluster
 CASE_BUDGET_S = 90
 OP_TIMEOUT_S = 40
@@ -113,10 +117,15 @@ def assert_safe_port(port):
         raise RuntimeError("refusing live-cluster port %s" % port)
 
 
-def assert_safe_storage(path):
-    real = os.path.realpath(path)
-    if real == "/data1" or real.startswith("/data1/"):
-        raise RuntimeError("refusing storage under /data1: %s" % real)
+def assert_safe_storage(path, mounts=None):
+    why = refusal(path, mounts)
+    if why:
+        raise RuntimeError("refusing daemon store: %s" % why)
+
+
+def assert_safe_work(path):
+    if live_path(path):
+        raise RuntimeError("refusing a work directory in the live paths: %s" % os.path.realpath(path))
 
 
 FRAG_NAME = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
@@ -284,9 +293,8 @@ def transport_of(pid, log_path, expected="tcp", log_offset=0):
 
 
 class Server(object):
-    def __init__(self, node_id, port, storage, join, binary, transport="tcp", device=None):
+    def __init__(self, node_id, port, storage, join, binary, transport="tcp", device=None, log_path=None):
         assert_safe_port(port)
-        assert_safe_storage(storage)
         self.node_id = node_id
         self.port = port
         self.storage = storage
@@ -295,7 +303,7 @@ class Server(object):
         self.transport = transport
         self.device = device
         self.proc = None
-        self.log_path = os.path.join(storage, "efsd.log")
+        self.log_path = log_path or os.path.join(storage, "efsd.log")
 
     def argv(self):
         # K33: the seed creates the cluster at its endpoint; the others join
@@ -321,6 +329,7 @@ class Server(object):
         raise RuntimeError("efsd at port %d never served" % self.port)
 
     def start(self):
+        assert_safe_storage(self.storage)
         os.makedirs(self.storage, exist_ok=True)
         self.log_offset = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
         log = open(self.log_path, "ab")
@@ -366,7 +375,7 @@ class Cluster(object):
         self.journal = None
         self.keep = False
         os.makedirs(work, exist_ok=True)
-        assert_safe_storage(work)
+        assert_safe_work(work)
 
     def efsd(self):
         return os.path.join(self.binary_dir, "efsd")
@@ -384,12 +393,14 @@ class Cluster(object):
             path = os.path.join(self.binary_dir, name)
             if not os.path.isfile(path) or not os.access(path, os.X_OK):
                 raise RuntimeError("missing binary %s" % path)
+        stores = str(store_dir(Path(self.work) / "stores"))
         ports = pick_ports(4)
         seed = "127.0.0.1:%d" % ports[0]
         for i, port in enumerate(ports):
-            storage = os.path.join(self.work, "s%d" % (i + 1))
+            storage = os.path.join(stores, "s%d" % (i + 1))
             join = None if i == 0 else seed
-            srv = Server(i + 1, port, storage, join, self.efsd(), self.transport, self.device)
+            srv = Server(i + 1, port, storage, join, self.efsd(), self.transport, self.device,
+                         os.path.join(self.work, "s%d.log" % (i + 1)))
             self.servers.append(srv)
             srv.start()
         for srv in self.servers:
@@ -1097,11 +1108,32 @@ def self_test():
         fails.append("picked refused port %s" % pick_ports(1, start=27432))
     except RuntimeError:
         pass
+    volume = "/dev/a / ext4 rw 0 0\n/dev/b /data1 xfs rw 0 0\n"
+    for path in ("/data1/efs/runs/r1/n1", "/data1/01/efs"):
+        try:
+            assert_safe_storage(path, volume)
+        except RuntimeError as exc:
+            fails.append("designated store refused: %s" % exc)
+    for path, mounts in (("/tmp/x/n1", volume), (os.path.expanduser("~/n1"), volume), ("/data1/efs/dev/n1", volume),
+                         ("/data1/efs/runs", volume), ("/data1/efs/runs/r1/../../dev", volume),
+                         ("/data1/efs/runs/r1", "/dev/a / ext4 rw 0 0\n"),
+                         ("/data1/efs/runs/r1", volume + "t /data1/efs/runs tmpfs rw 0 0\n"),
+                         ("/data1/01/efs", volume + "s:/x /data1/01 nfs4 rw 0 0\n")):
+        try:
+            assert_safe_storage(path, mounts)
+            fails.append("store %s was accepted" % path)
+        except RuntimeError:
+            pass
+    saved = os.environ.pop("EFS_STORE_ROOT", None)
     try:
-        assert_safe_storage("/data1/01/efs")
-        fails.append("/data1 was accepted")
-    except RuntimeError:
-        pass
+        store_root()
+        fails.append("daemons allowed without EFS_STORE_ROOT")
+    except RuntimeError as exc:
+        if "EFS_STORE_ROOT is not set" not in str(exc):
+            fails.append("unset EFS_STORE_ROOT: %s" % exc)
+    finally:
+        if saved is not None:
+            os.environ["EFS_STORE_ROOT"] = saved
 
     sleeper = track(subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(30)"],
@@ -1159,7 +1191,7 @@ def main(argv):
     if not args.out:
         parser.error("--out is required")
     os.makedirs(args.out, exist_ok=True)
-    assert_safe_storage(args.out)
+    assert_safe_work(args.out)
     if os.listdir(args.out):
         parser.error("output directory must be empty; existing evidence/stores are preserved")
     results_path = os.path.join(args.out, "results.jsonl")

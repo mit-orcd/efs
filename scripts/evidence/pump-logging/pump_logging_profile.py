@@ -51,6 +51,7 @@ class SinkCluster(k.Cluster):
         self.pipe_r = {}
 
     def start(self, i, join=None):
+        k.store_root()
         store = self.dir / ('n%d' % i)
         store.mkdir()
         argv = [str(k.EFSD)]

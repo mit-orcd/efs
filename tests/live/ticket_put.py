@@ -14,9 +14,11 @@ modes `create` and `admit`) and builds the frame here:
 tests that used to start one unformed daemon. Only processes it started
 are signalled.
 """
-import re, socket, struct, subprocess, time
+import os, re, socket, struct, subprocess, sys, time
 from pathlib import Path
 from raft_form import form
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from store_root import refusal, store_dir, store_root  # noqa: E402
 
 PUT_CHUNK, PUT_REPLY = 6, 7
 TICKET_LEN, HEADER_LEN = 224, 232
@@ -100,7 +102,7 @@ def free_base(count):
     raise AssertionError('no free consecutive ports')
 
 class Cluster:
-    """`members` efsd on 127.0.0.1:base.. under work/n<i>, formed with raft-mkfs.
+    """`members` efsd on 127.0.0.1:base.., stores under EFS_STORE_ROOT (linked as work/n<i>), formed with raft-mkfs.
     storage(i) -> list of storage roots for member i; extra -> efsd flags."""
     def __init__(self, source, work, members=3, base=None, extra=(), storage=None, env=None):
         self.source, self.work, self.members = Path(source), Path(work), members
@@ -120,8 +122,13 @@ class Cluster:
     def start(self, i):
         # K33 CLI: the seed and every restart as `efsd ADDR:PORT STORE`; the
         # first start of every other member joins the seed.
-        for root in self.roots(i): Path(root).mkdir(parents=True, exist_ok=True)
-        ep, store = f'127.0.0.1:{self.base + i}', ','.join(str(r) for r in self.roots(i))
+        store_root()
+        if not os.path.lexists(self.work / f'n{i+1}'): store_dir(self.work / f'n{i+1}')
+        for root in self.roots(i):
+            Path(root).mkdir(parents=True, exist_ok=True)
+            why = refusal(root)
+            if why: raise RuntimeError(f'refusing daemon store: {why}')
+        ep, store = f'127.0.0.1:{self.base + i}', ','.join(os.path.realpath(r) for r in self.roots(i))
         if i and i not in self.joined:
             cmd = [str(self.source / 'efsd'), '--join', f'127.0.0.1:{self.base}', '--listen', ep, store]
             self.joined.add(i)

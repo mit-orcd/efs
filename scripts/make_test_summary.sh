@@ -174,13 +174,13 @@ BESIDE=re.compile(r"^python3 tests/test_(rdma_(arena|fork_poller|gid|handler_ali
                   r"^bin=\$\(mktemp .\$\{TMPDIR:-/tmp\}/efs-rdma-message\.")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
-# Probe under the same uid and TMPDIR used by the tests. No candidate binary
+# Probe under the same uid and store root (else TMPDIR) used by the tests. No candidate binary
 # participates: a real store startup failure on a capable fixture still fails.
 blocked=set()
 probe_error=False
 dependent={i for i,c in enumerate(cmds) if c.split("\n",1)[0].strip() in store_commands}
 if dependent:
-    scratch=os.environ["TMPDIR"]
+    scratch=os.environ.get("EFS_STORE_ROOT") or os.environ["TMPDIR"]
     with open("store-scratch.log","w") as log:
         try:
             rc=subprocess.run([sys.executable,"scripts/probe_store_scratch.py",scratch],

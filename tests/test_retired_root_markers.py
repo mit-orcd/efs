@@ -3,10 +3,11 @@
 build cannot finish or collect: efsd must refuse it before serving."""
 import os, subprocess, sys, tempfile
 from pathlib import Path
+from store_root import store_root
 
 efsd = Path(__file__).resolve().parents[1] / 'efsd'
 for marker in ('repair-active', 'repair-store', 'repair-job'):
-    with tempfile.TemporaryDirectory(prefix='efs-retired-marker-') as root:
+    with tempfile.TemporaryDirectory(prefix='efs-retired-marker-', dir=store_root()) as root:
         os.makedirs(f'{root}/meta')
         Path(f'{root}/meta/{marker}').write_bytes(b'')
         # Port 1 is never bound: refusal must precede listen.

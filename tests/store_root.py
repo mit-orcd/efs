@@ -1,0 +1,57 @@
+"""Where test daemons keep their backing stores (AGENTS.md, "EFS backing storage").
+
+EFS_STORE_ROOT names the run's directory on the host's data volume: /data1/efs/runs/<run>, or /data1/NN on a
+numbered slot. There is no fallback. Work directories, logs of the tests and FUSE mount points stay under TMPDIR.
+"""
+import atexit, os, re, shutil, tempfile
+from pathlib import Path
+
+DESIGNATED = re.compile(r'/data1/(efs/runs/[^/]+|\d\d)(/|$)')
+
+
+def live_path(path):
+    """Under /data1/efs but in no run directory: the live cluster's and the host's own paths."""
+    real = os.path.realpath(path)
+    return (real + '/').startswith('/data1/efs/') and not DESIGNATED.match(real)
+
+
+def refusal(path, mounts=None):
+    """Why `path` may not hold a daemon store, or None. `mounts` is /proc/mounts text."""
+    real = os.path.realpath(path)
+    if not DESIGNATED.match(real):
+        return f'{real} is not under /data1/efs/runs/<run> or /data1/NN'
+    point, fstype = '', ''
+    for line in (Path('/proc/mounts').read_text() if mounts is None else mounts).splitlines():
+        field = line.split()
+        if len(field) > 2:
+            p = field[1].replace('\\040', ' ')
+            if len(p) >= len(point) and (real + '/').startswith(p.rstrip('/') + '/'):
+                point, fstype = p, field[2]
+    if not (point + '/').startswith('/data1/'):
+        return f'{real}: the data volume is not mounted (it is on the file system at {point or "?"})'
+    if fstype in ('tmpfs', 'ramfs') or fstype.startswith('nfs'):
+        return f'{real} is on {fstype}'
+    return None
+
+
+def store_root():
+    """EFS_STORE_ROOT, checked. Call before starting a daemon."""
+    path = os.environ.get('EFS_STORE_ROOT')
+    if not path:
+        raise RuntimeError('EFS_STORE_ROOT is not set: set it to an existing writable run directory on the data '
+                           'volume, /data1/efs/runs/<run> or /data1/NN, before starting test daemons')
+    why = refusal(path)
+    if not why and not (os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK)):
+        why = f'{os.path.realpath(path)} is not an existing writable directory'
+    if why:
+        raise RuntimeError(f'EFS_STORE_ROOT={path}: {why}')
+    return os.path.realpath(path)
+
+
+def store_dir(link):
+    """A new directory under the store root, also reachable as `link` (in the test's work directory).
+    It is removed at exit if the test removed `link` with its work directory; otherwise both are kept."""
+    d = Path(tempfile.mkdtemp(prefix=link.name + '-', dir=store_root()))
+    link.symlink_to(d)
+    atexit.register(lambda: os.path.lexists(link) or shutil.rmtree(d, ignore_errors=True))
+    return d
