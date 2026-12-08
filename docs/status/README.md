@@ -61,6 +61,8 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K171 rule B fix evidence](2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
 
+[K261 one session proof per ticket batch](2026-12/k261-one-proof-20261207.md): code on `claude/k261-one-proof`, held; admission lower, but the wait moved to the fragment ticket check; no write-speed gain; batched STATUS proposed.
+
 [K111 test driver deadlock fix](2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
