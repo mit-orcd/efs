@@ -2430,10 +2430,16 @@ static struct read_known {
 static pthread_mutex_t read_known_mu = PTHREAD_MUTEX_INITIALIZER;
 static int read_pairs;
 
+/* Files of one directory share the low 12 bits of their numbers: hash the whole number. */
+static struct read_known *read_known_slot(efs_ino_t ino)
+{
+    return &read_known[(((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 32) % READ_KNOWN_SLOTS];
+}
+
 static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row)
 {
     pthread_mutex_lock(&read_known_mu);
-    read_known[ino % READ_KNOWN_SLOTS] =
+    *read_known_slot(ino) =
         (struct read_known){ino, opened, row->generation, row->content_epoch, row->size};
     pthread_mutex_unlock(&read_known_mu);
 }
@@ -2443,7 +2449,7 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
 {
     uint32_t cs = data_chunk_size();
     pthread_mutex_lock(&read_known_mu);
-    struct read_known k = read_known[ino % READ_KNOWN_SLOTS];
+    struct read_known k = *read_known_slot(ino);
     pthread_mutex_unlock(&read_known_mu);
     if (!size || k.ino != ino || off + size > k.size || k.opened != efs_client_map_open_stamp(ino) ||
         ino == efs_client_strict_ino || efs_client_ino_has_unpublished_data(ino))

@@ -313,6 +313,10 @@ static void cases(void)
     warm(); attr_rc = serial_rc = EFS_ERR_NOT_FOUND; leased = 1;
     assert(next(MIB) == EFS_OK && was_leased && recvs == 1);
 
+    /* Files of one directory share the low 12 bits of their numbers: each keeps its own known view. */
+    warm(); ino = 42 + 4096; assert(next(MIB) == EFS_OK && !sends && serials == 1);
+    ino = 42; assert(next(MIB) == EFS_OK && sends == 1 && serials == 1);
+
     /* A pool too small to hold a second connection per pair stays serial. */
     int pool = g_client.conn_pool_size;
     g_client.conn_pool_size = 2; warm(); assert(next(MIB) == EFS_OK && !sends && serials == 1);
@@ -321,7 +325,7 @@ static void cases(void)
 
 static void *reader(void *arg)
 {
-    ino = 100 + (efs_ino_t)(uintptr_t)arg % 2 * 64; /* two files, one slot */
+    ino = 100 + (efs_ino_t)(uintptr_t)arg % 2; /* two files, each read by two threads */
     for (int i = 0; i < 2000; i++) {
         warm();
         assert(next(MIB) == EFS_OK && sends == recvs);
