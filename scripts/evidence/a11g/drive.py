@@ -172,7 +172,8 @@ def trial(tree, work, shape, size, seconds, number, tag):
             f.flush()
             os.fsync(f.fileno())
         m.close()
-        m = Mount(c, 1, 'run', env=dict(env, A11G_OUT=str(out)))
+        cost = Path(str(out) + '.cost')
+        m = Mount(c, 1, 'run', env=dict(env, A11G_OUT=str(out), A11G_COST=str(cost)))
         dev = os.stat(work).st_dev
         dev = (os.major(dev), os.minor(dev))
         syncfs(work)
@@ -196,6 +197,13 @@ def trial(tree, work, shape, size, seconds, number, tag):
              'daemon_log_bytes': sum((c.dir / ('n%d.log' % i)).stat().st_size for i in (1, 2, 3)) - logs0}
         r['foreign_s'] = watch.end()
         r.update(census(out))
+        if cost.exists():  # only a cost.py tree writes it
+            f = [tuple(map(int, line.split())) for line in cost.read_text().split('\n') if line]
+            ns = sorted(x for x, _ in f)
+            r.update(fetches=len(f), fetch_ms_mean=round(sum(ns) / len(ns) / 1e6, 3),
+                     fetch_ms_p50=round(ns[len(ns) // 2] / 1e6, 3), fetch_spans_mean=round(sum(n for _, n in f) / len(f), 2),
+                     fetch_s_total=round(sum(ns) / 1e9, 2))
+            cost.unlink()
         print(json.dumps(r), flush=True)
         return r['foreign_s']
     finally:
