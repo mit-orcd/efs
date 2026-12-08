@@ -103,9 +103,6 @@ class Cluster:
     def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
         self.dir = work / name
         self.dir.mkdir()
-        # A desktop host's file indexer opens files in a mount under $HOME; the open and close() change what a
-        # test sees. It skips a directory holding this marker. (Mount's fsname=none is for gvfsd-trash.)
-        (self.dir / '.trackerignore').touch()
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}
@@ -528,7 +525,10 @@ def client_cut_re(node_id):
 
 class Mount:
     def __init__(self, c, node, name, env=None, extra_args=(), *, options=(), path_name=None):
-        self.path = c.dir / (name if path_name is None else path_name)
+        # A desktop host reaches into test mounts. The dot directory hides one from the volume monitor (it holds
+        # the root open: fusermount3 -u returns EBUSY) and the file indexer; fsname=none below from gvfsd-trash.
+        (c.dir / '.m').mkdir(exist_ok=True)
+        self.path = c.dir / '.m' / (name if path_name is None else path_name)
         self.path.mkdir()
         self.logp = c.dir / f'{name}.log'
         self.log = open(self.logp, 'w')
