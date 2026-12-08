@@ -74,6 +74,8 @@ static struct efs_open_ref *open_ref_find(efs_ino_t ino){for(struct efs_open_ref
 static int inflight,wired;static unsigned id_waits,last_wait,full_from,full_to;
 #define NO_UNSENT_IDENTITY assert(!inflight||wired)
 struct efs_append_stage {int unused;};
+static int wb_queued; /* K272: write-back jobs of the file still queued, one gone per look */
+static __attribute__((unused)) int efs_wb_pending(efs_ino_t ino){(void)ino;return wb_queued&&wb_queued--;}
 static int stage_again; /* the file's publication units are taken: every admission is refused */
 static int efs_client_append_stage_enter(struct efs_append_stage *p){(void)p;return stage_again?-99:EFS_OK;}
 static void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}

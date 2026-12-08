@@ -1061,7 +1061,8 @@ int append_reserve_offset(efs_ino_t ino, uint64_t len, off_t *off_out,
                 foreign = 0;
             }
             if (stage) {
-                rc = efs_client_append_stage_enter(stage);
+                /* K272: a queued write-back job has not grown the size yet; the flush below runs it. */
+                rc = efs_wb_pending(ino) ? EFS_ERR_AGAIN : efs_client_append_stage_enter(stage);
                 if (rc == EFS_ERR_AGAIN) {
                     /* No live unit or acceptor belongs to this request yet.
                      * Wait for the writes now in the file's units, then publish

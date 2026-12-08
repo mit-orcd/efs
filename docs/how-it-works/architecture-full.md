@@ -1700,6 +1700,8 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
+[K272 O_APPEND beside unpublished pwrite()s](../status/2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
+
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
 | AMD mtime / durable close | Not currently reproducible; investigation parked at user request. Latest control and traced WSL2 cycles passed both lanes with libfuse 3.18.3 and the original 15s limit. Reopen on recurrence; historical failures retained. Earlier AMD reproduction: `scripts/evidence/amd-mtime-close-20261203/run.py` and `scripts/evidence/amd-mtime-close-20261203/close.bt`. C7 remains FAIL independently for strict pwrite. | [Latest trace and disposition](../status/mtime-raft-durability-wsl2-20261206.md), [earlier AMD evidence](../../results/amd-mtime-close-20261203.txt) |

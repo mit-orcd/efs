@@ -188,6 +188,7 @@ int efs_client_append_turn_wait(struct efs_append_turn *t,unsigned max_ms) {
  return real_turn_wait(t,max_ms);
 }
 
+static int efs_wb_pending(efs_ino_t ino){(void)ino;return 0;} /* K272: no write-back job is queued here */
 struct efs_append_stage {int unused;};
 static int efs_client_append_stage_enter(struct efs_append_stage *p) {
  (void)p;assert(me->stripe_held && !me->staged);me->stage_calls++;
