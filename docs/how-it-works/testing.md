@@ -33,6 +33,55 @@ and the [release exit checklist](../status/alpha-1.1-consolidation.md#alpha-11-e
 In the result, distinguish a required case blocked by a missing capability
 (NOTRUN, with the reason) from a case outside the scope of this change.
 
+## Testing across hosts
+
+Choose the host layout by what the test must demonstrate.
+
+| What you need to demonstrate | How to run it |
+| --- | --- |
+| One EFS cluster serves clients across a network | Run the [qualification driver](../../scripts/qualify.py) from a controller that can reach each participating host. Select the gates for the behavior under test. Describe the real server endpoints, client mounts, pinned build, TCP or RDMA transport and private fixture in the cluster JSON. See the [driver interface](../status/2026-10/stage2-qualify-driver-20261024.md#interface). |
+| A second client sees an operation performed by the first | Select `posix-2client` on two independent mounts of the same export. On separate hosts both mounts need the **same pathname**. For a driver-owned fixture, select `--allow remount` for the preparation step. For an existing cluster, use the standalone procedure below. |
+| Independent builds or test jobs pass on their assigned hosts | Ship the same pinned tree to each host and keep each job’s results separately. The [wave gate runbook](test-hosts.md#the-wave-gate) documents the supported host assignments, launch command and result files. These jobs exercise each host independently. |
+
+**Plan a shared-cluster run.** From the repository root, set `CLUSTER` to a
+description of the actual deployment and `OUT` to a fresh directory outside Git.
+For example, to inspect the build-identity and single-mount core POSIX gates:
+
+```sh
+python3 scripts/qualify.py list
+python3 scripts/qualify.py run --cluster "$CLUSTER" --gates identity,posix-core --out "$OUT" --plan
+```
+
+Inspect the recorded commands and target hosts before execution. For the live
+run, use a new output directory and omit `--plan`. A plan records NOTRUN and exits 3. Add only the permissions the selected steps require, such as
+`--allow remount` for a client remount or `--allow turnover` for a leader change.
+
+The [default matrix](../../scripts/qualify_matrix.json) contains loopback
+topologies. For a distinct-host example, see the [ORCD TCP/RDMA runbook](../status/2026-11/batch-d-distinct-host-20261109.md#reproduction)
+and its [four-member RDMA description](../../scripts/evidence/task-ey/fcstor-4x1-rdma.json).
+That example uses `private_cluster`, which gives the driver ownership of
+startup and teardown, including removal of its private roots. Omit that block
+when describing an existing cluster that must stay running. Use the actual
+deployment’s endpoints, paths and build identity.
+
+**Two client hosts on an existing cluster.** In the current driver, the
+`posix-2client` plan for an externally managed cluster with distinct client hosts
+records only `prepare`. To exercise peer visibility, use the
+[standalone suite](../../tests/posix/posix_2client.py) with two test mounts.
+Set `MOUNT` to their common pathname and use the same fresh `PARENT` on both commands.
+
+1. On client A, run `python3 tests/posix/posix_2client.py --prepare "$MOUNT" --parent "$PARENT"`.
+2. Cleanly remount client B’s test mount and verify that `$MOUNT/$PARENT` is visible there.
+3. On the controller, use SSH host aliases that reach both clients, or replace
+   `--ssh ssh` with the deployment’s SSH wrapper. Choose a fresh results file.
+   Supply `--remote-script-a` and `--remote-script-b` if their absolute suite paths
+   differ from the controller’s. Both mounts remain up while the cases run.
+
+   ```sh
+   python3 tests/posix/posix_2client.py --remote "$CLIENT_A" "$CLIENT_B" \
+       --ssh ssh --mnt "$MOUNT" --parent "$PARENT" --results "$RESULTS"
+   ```
+
 ## Linux build prerequisites
 
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).
