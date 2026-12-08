@@ -227,7 +227,7 @@ static int put_win_wait(efs_ino_t i,unsigned ms){(void)i;(void)ms;return 0;}
 #define EFS_FLUSH_ROUNDS_MS 8000u
 struct put_win_flush { int unused; };
 static void put_win_flush_begin(struct put_win_flush *r,efs_ino_t i){(void)r;(void)i;}
-static efs_ino_t capture_ino;
+static __thread efs_ino_t capture_ino; /* one record per call, as the real put_win_flush on its stack */
 static int dcache_flush_capture(efs_ino_t i,struct put_win_flush *r){(void)r;capture_ino=i;return EFS_OK;}
 static int put_win_flush_next(struct put_win_flush *r,uint32_t *c){(void)r;(void)c;return 0;}
 static void put_win_flush_end(struct put_win_flush *r){(void)r;}
