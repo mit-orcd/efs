@@ -118,7 +118,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     return EFS_ERR_IO;
 }
 '''
-for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_retire','flush_pipe_drain','flush_pipe_add']:
+for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_unsent','flush_pipe_retire','flush_pipe_drain','flush_pipe_add']:
     source += '\n'+function(w,name)
 source += '\n'+function(w,'efs_dcache_admit_lane_write_run')+'\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
 source += r'''

@@ -446,7 +446,7 @@ static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;ab
 #define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2) /* unused without a pool */
 static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
 ''' + \
-    function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_retire') + function('flush_pipe_drain') + \
+    function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_unsent') + function('flush_pipe_retire') + function('flush_pipe_drain') + \
     function('flush_pipe_add') + function('dcache_flush_ino_pass') + \
     (function('dcache_flush_needed_pass') if 'dcache_flush_needed_pass(' in write else '') + \
     (function('dcache_flush_ino_devel') if 'dcache_flush_ino_devel(' in write else '') + \

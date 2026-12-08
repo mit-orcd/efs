@@ -82,6 +82,7 @@ static void put_win_close(efs_ino_t ino,uint32_t ci){pthread_mutex_lock(&mu);ass
 static void report_idle_ask(efs_ino_t ino){(void)ino;}
 static int dcache_steal_dirty(efs_ino_t ino,uint32_t ci,uint8_t **copy,uint32_t *len,uint64_t *bg,uint64_t *seq,uint32_t *end,uint32_t *off,uint32_t *dl,struct efs_chunk_entry *obs,int *have){
  (void)obs;if(mode==5&&ci==3)return EFS_ERR_NOMEM;
+ if(mode==10&&ci==40){pthread_mutex_lock(&mu);release_first=1;pthread_cond_broadcast(&cv);while(finished<32)pthread_cond_wait(&cv,&mu);pthread_mutex_unlock(&mu);}
  unsigned o=who(ino);*have=0;*copy=malloc(8);assert(*copy);*(unsigned*)*copy=o;*len=8;*bg=0;*seq=ci+1;*end=8;*off=0;*dl=0;
  pthread_mutex_lock(&mu);made++;live++;if(live>peak)peak=live;if(++owner_live[o]>owner_peak[o])owner_peak[o]=owner_live[o];pthread_mutex_unlock(&mu);
  if(mode==3&&ci==3)deadline=1;
@@ -94,8 +95,9 @@ static void *chunk_put_worker(void *arg){
  if(j->ci>=EFS_WRITE_PIPELINE)later=1;
  pthread_cond_broadcast(&cv);
  while((mode==0||mode==6)&&((j->ci==0&&!release_first)||(j->ci<EFS_WRITE_PIPELINE&&!release_batch)))pthread_cond_wait(&cv,&mu);
+ while(mode==10&&j->ci==31&&!release_first)pthread_cond_wait(&cv,&mu);
  while(mode==4&&started<3)pthread_cond_wait(&cv,&mu);
- j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:EFS_OK;
+ j->rc=(mode==7&&j->ci==1)?EFS_ERR_STALE:(mode==1&&j->ci==1)?EFS_ERR_IO:(mode==4&&j->ci==1)?EFS_ERR_DRAIN_BUDGET:(mode==4&&j->ci==2)?EFS_ERR_NOMEM:(mode==10&&j->ci==31)?EFS_ERR_IO:EFS_OK;
  finished++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);return NULL;
 }
 static int put_pool_run(struct chunk_put_job *,uint32_t);
@@ -125,9 +127,11 @@ int main(int argc,char **argv){
   else assert(result[0]==EFS_ERR_IO&&finished==started);
  }else{
   assert(!pthread_join(t,NULL));
-  assert(result[0]==(mode==1?EFS_ERR_IO:mode==3?EFS_ERR_BUSY:(mode==4||mode==5)?EFS_ERR_NOMEM:EFS_OK));
+  assert(result[0]==(mode==1||mode==10?EFS_ERR_IO:mode==3?EFS_ERR_BUSY:(mode==4||mode==5)?EFS_ERR_NOMEM:EFS_OK));
  }
  if(mode==1)assert(started<count);   /* the first error stops new submissions */
+ /* mode 10: chunk 31 fails while 32..39 wait for their group: none of them is uploaded */
+ if(mode==10)assert(started==EFS_WRITE_PIPELINE&&made>EFS_WRITE_PIPELINE);
  if(mode==8){assert(!pthread_join(peer,NULL));assert(result[1]==EFS_OK&&made==2*count);}
  if(mode==9&&owned)assert(waited&&made==count);
  assert(made==freed&&!live);
@@ -150,7 +154,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k257-') as d:
                     '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'), '-o', str(exe)],
                    check=True)
     for owned in ('1', '0'):
-        for mode in '0123456789':
+        for mode in range(11):
+            mode = str(mode)
             if mode == '9' and owned == '0':
                 continue
             subprocess.run(wrap() + [str(exe), mode, owned], check=True, timeout=timeout(10))

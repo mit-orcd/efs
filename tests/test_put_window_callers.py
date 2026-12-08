@@ -245,7 +245,7 @@ static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;ab
 #define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2) /* unused without a pool */
 static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
 '''
-source += function('flush_pipe_init') + '\n' + function('flush_pipe_retire') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
+source += function('flush_pipe_init') + '\n' + function('flush_pipe_unsent') + '\n' + function('flush_pipe_retire') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
 static void reset(void) {
     g_client.meta_flush_started=1;
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);

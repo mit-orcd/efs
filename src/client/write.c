@@ -9361,6 +9361,7 @@ struct flush_pipe {
      * completes and freed slots are refilled while others still upload. used: the
      * slots a job occupies; ready: those added and not yet queued. */
     int live;
+    int put_failed; /* an upload failed: nothing further is queued */
     uint32_t used, ready;
     struct put_batch bp;
 };
@@ -9379,11 +9380,25 @@ static void flush_pipe_init(struct flush_pipe *p)
     memset(p, 0, sizeof(*p));
 }
 
+/* A snapshot that is not sent. Taking it cleared the dirty state: restore retry
+ * eligibility, even with a retained body, and close its window. */
+static void flush_pipe_unsent(efs_ino_t ino, uint32_t ci, uint8_t *copy,
+                              uint32_t len, uint64_t seq)
+{
+    (void)dcache_flush_keep(ino, ci, copy, len, 0, seq);
+    efs_buf_free(copy, len);
+    dcache_snapshot_done(ino, ci);
+    put_win_close(ino, ci);
+    report_idle_ask(ino);
+}
+
 static void flush_pipe_retire(struct flush_pipe *p, uint32_t i)
 {
     int rc = dcache_flush_complete(&p->jobs[i], &p->copies[i], p->lens[i]);
 
     p->ok += rc == EFS_OK;
+    if (rc != EFS_OK)
+        p->put_failed = 1;
     /* A real error from another job must not be hidden by a budget cut. */
     if (p->rc == EFS_OK || (p->rc == EFS_ERR_DRAIN_BUDGET &&
                            rc != EFS_OK && rc != EFS_ERR_DRAIN_BUDGET))
@@ -9426,6 +9441,15 @@ static void flush_pipe_reap(struct flush_pipe *p, int wait)
 static int flush_pipe_drain(struct flush_pipe *p)
 {
     if (p->live) {
+        for (uint32_t i = 0; p->put_failed && i < EFS_WRITE_PIPELINE; i++) {
+            if (!(p->ready & (1u << i)))
+                continue;
+            flush_pipe_unsent(p->jobs[i].ino, p->jobs[i].ci, p->copies[i], p->lens[i],
+                              p->jobs[i].flush_seq);
+            p->ready &= ~(1u << i);
+            p->used &= ~(1u << i);
+            p->n--;
+        }
         flush_pipe_start(p);
         while (p->n)
             flush_pipe_reap(p, 1);
@@ -9456,14 +9480,8 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     } else if (p->n == EFS_WRITE_PIPELINE) {
         refuse = flush_pipe_drain(p) != EFS_OK;
     }
-    if (refuse) {
-        /* This snapshot already cleared dirty state; an earlier job failed, so
-         * it is not sent. Restore retry eligibility even with a retained body. */
-        (void)dcache_flush_keep(ino, ci, copy, len, 0, seq);
-        efs_buf_free(copy, len);
-        dcache_snapshot_done(ino, ci);
-        put_win_close(ino, ci);
-        report_idle_ask(ino);
+    if (refuse) { /* an earlier job failed */
+        flush_pipe_unsent(ino, ci, copy, len, seq);
         return p->rc;
     }
     if (p->live)
