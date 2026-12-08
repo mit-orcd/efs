@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 335: K263 step 1b, one wait for a silent member](ledger/20261208-085-k263-step1b.md): **Dec 8**
 - [Wave 334: alpha-1.1 merged into devel](ledger/20261208-084-alpha11.md): **Dec 8**
 - [Wave 333: four red tests on devel fixed; three more test-long reds recorded](ledger/20261208-083-devel-red-tests.md): **Dec 8**
 - [Wave 332: K260 buffer-stage measurement recorded](ledger/20261208-082-k260-stages.md): **Dec 8**
