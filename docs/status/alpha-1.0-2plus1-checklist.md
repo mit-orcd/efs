@@ -396,9 +396,9 @@ Historical October 22 legend (retained):
 | K270 | Receiving and decoding read fragments costs client CPU | Alpha 1.1 performance investigation, client read CPU | OPEN | no | [K270](k/K270.md) |
 | K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 | K272 | An O_APPEND write() on a second descriptor makes the file hold only the appended bytes | client, POSIX: data loss after a successful write() and fsync() on one mount (O_APPEND beside another descriptor) | FIXED | yes | [K272](k/K272.md) |
-| K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | OPEN | yes | [K273](k/K273.md) |
+| K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | FIXED | yes | [K273](k/K273.md) |
 
-Current counts: 47 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 27 OPEN (273 rows).
+Current counts: 48 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 26 OPEN (273 rows).
 <!-- K-REGISTER:END -->
 
 
