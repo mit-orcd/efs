@@ -391,8 +391,9 @@ Historical October 22 legend (retained):
 | K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | unstated | [K265](k/K265.md) |
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
+| K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | OPEN | no | [K268](k/K268.md) |
 
-Current counts: 45 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 23 OPEN (267 rows).
+Current counts: 45 FIXED / 115 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 24 OPEN (268 rows).
 <!-- K-REGISTER:END -->
 
 
