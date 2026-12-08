@@ -267,6 +267,13 @@ int main(void){
  e->object_gen=0; /* this stub's applied REPORT */
  assert(real_unit_begin(1,104,8,&unit)==0);
  e->dirty=1;assert(real_unit_begin(1,112,8,&unit)==0); /* seen published once: dirtied again does not count */
+ e->dirty=0;clean();
+ /* An append over two chunks: the second one, its end, decides. */
+ efs_buf_fault_alloc_after(-1);owner_end=reflected=EFS_CHUNK_SIZE-4;
+ assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8&&reflected==EFS_CHUNK_SIZE+4);
+ e=entry(0);struct dcache_ent *last=entry(1);assert(e&&last);
+ e->dirty=0;assert(real_unit_begin(1,EFS_CHUNK_SIZE+4,8,&unit)==-EIO);
+ e->dirty=1;last->dirty=0;assert(real_unit_begin(1,EFS_CHUNK_SIZE+4,8,&unit)==0);
  e->dirty=0;flush_rc=EFS_OK;clean();
  /* An active publisher keeps the stage queued to the deadline, before any RPC. */
  int slot=pub_take_locked(1,NULL,0);assert(slot>=0);

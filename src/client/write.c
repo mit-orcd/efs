@@ -11340,7 +11340,9 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
 /* K273: the member refuses every publication whose size claim passes an open reservation, the one carrying the
  * append's own bytes too, so once a write() has grown the file past an unpublished append neither can be published.
  * Such a write() publishes first (fuse_unit_begin). The kernel runs one extending write of a file at a time, so no
- * append of this mount is staged between that look and the write. */
+ * append of this mount is staged between that look and the write. The last chunk of the last append is enough to look
+ * at: a REPORT that applies it claims its end, and the member then completes every reservation of this mount up to
+ * that size (K194, efs_meta_apply_append_catchup), whatever earlier chunks still wait. */
 void efs_client_append_staged(efs_ino_t ino, uint64_t end)
 {
     pthread_mutex_lock(&g_size_owed_mu);

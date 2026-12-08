@@ -2,8 +2,9 @@
 """K273 mounted: a write() that grows a file past this mount's own unpublished O_APPEND write() must succeed.
 
 One mount, descriptor B with O_APPEND, descriptor A without. The six shapes of scripts/evidence/k272/refused_report.py
-(append, extending pwrite(A), then fsync(A) or a second append); `alternate`, ten rounds of that; `threads`, one thread
-appending beside one that extends the file with pwrite(). No call may fail and a second mount reads every byte.
+(append, extending pwrite(A), then fsync(A) or a second append); `alternate`, ten rounds of that; `burst`, appends over
+several chunks then pwrite(A) and ftruncate(A) past them; `threads`, one thread appending beside one that extends the
+file with pwrite(). No call may fail and a second mount reads every byte.
 EFS_TRANSPORT defaults to tcp. Needs `make EFS_FAULTS=1` binaries and FUSE. NOTRUN without FUSE.
 """
 import errno, os, shutil, sys, tempfile, threading
@@ -36,6 +37,25 @@ def alternate(path):
         os.close(a)
         os.close(b)
     diff = say(bytes(want), path.read_bytes())
+    return [diff] if diff else []
+
+
+def burst(path):    # appends that cross chunk boundaries, then a pwrite() and a ftruncate() past them
+    a = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    b = os.open(path, os.O_WRONLY | os.O_APPEND)
+    try:
+        for n in range(4):
+            os.write(b, data(100000, n * 100000))
+        os.pwrite(a, data(1000), 700000)
+        for n in range(4):
+            os.write(b, data(100000, n * 100000))
+        os.ftruncate(a, 1200000)
+        os.fsync(a)
+    finally:
+        os.close(a)
+        os.close(b)
+    first = data(400000) + bytes(300000) + data(1000)
+    diff = say(first + data(400000) + bytes(1200000 - len(first) - 400000), path.read_bytes())
     return [diff] if diff else []
 
 
@@ -94,7 +114,7 @@ def main():
                     red.append(name)
                 elif (b.path / name).read_bytes() != (a.path / name).read_bytes():
                     red.append(name + ' (second mount)')
-        for case in (alternate, threads):
+        for case in (alternate, burst, threads):
             try:
                 bad = case(a.path / case.__name__)
                 if not bad and (b.path / case.__name__).read_bytes() != (a.path / case.__name__).read_bytes():
