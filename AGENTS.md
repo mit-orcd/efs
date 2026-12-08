@@ -40,6 +40,19 @@ Check the actual store paths resolved by the test harness before launch,
 including paths derived from `TMPDIR`. If the harness cannot use the designated
 backing-store paths, stop the run.
 
+Store locations:
+
+- Test hosts with an `/data1/efs` tree: the assigned store directory is
+  `/data1/efs/runs/<run>`, one directory per run, removed when the run ends.
+  Create only your `<run>` directory under `/data1/efs/runs`; if `runs` itself
+  is missing, report it rather than creating it.
+  Log in as the account that owns `/data1/efs` (the EFS service account, or on
+  ORCD your ORCD user); a personal login account usually cannot write there.
+- ORCD storage hosts with numbered data slots: the assigned store directory is
+  `/data1/NN`, the slot your run owns (D47), cleaned when the run ends.
+- Never place a run's stores beside the live cluster's or live client's paths
+  on a host that runs one.
+
 ## Evidence and reproducibility
 
 Commit concise evidence summaries and clear reproduction instructions. Do not
