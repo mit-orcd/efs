@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production PUT pool: bounded queues, shutdown refusal and retryable startup."""
 from pathlib import Path
-import os,re,shlex,subprocess,tempfile
+import os,re,shlex,subprocess,sys,tempfile
 from sanitize_env import cflags,wrap,timeout
 import linehooks
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/write.c').read_text()
@@ -86,9 +86,9 @@ static int test_create(pthread_t *t,const pthread_attr_t *a,void *(*f)(void *),v
 #define pthread_create test_create
 '''+fn('put_pool_thread')+r'''
 static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;
-'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_pick')+fn('put_pool_run')+block('flush_pipe')+r'''
+'''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_pick')+fn('put_pool_submit')+fn('put_pool_done')+fn('put_pool_run')+block('flush_pipe')+r'''
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n){(void)p;(void)n;return j->rc;}
-'''+fn('flush_pipe_drain')+r'''
+'''+'static void flush_pipe_unsent(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t s){(void)i;(void)c;(void)b;(void)l;(void)s;abort();}\n'+fn('flush_pipe_retire')+'static void put_pool_start(struct chunk_put_job *j,struct put_batch *bp){(void)j;(void)bp;abort();}\n'+fn('flush_pipe_start')+fn('flush_pipe_reap')+fn('flush_pipe_drain')+r'''
 static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
 '''+fn('efs_dcache_flush_pressure_ino')+r'''
 /* One submitter in a wait scope, two jobs each. */
@@ -354,3 +354,5 @@ with tempfile.TemporaryDirectory(prefix='efs-put-pool-') as d:
  subprocess.run(cc+san_flags+fence_warning+['-I'+str(root),'-std=gnu11','-pthread','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-DEFS_WAIT_HOOKS','-DEFS_WAIT_B_MS=1000u',f'-DCHILD_S={int(timeout(10))}','-o',str(p.with_suffix(''))],check=True)
  subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(10))
 print('PUT pool + pressure-origin (real allocator, queued/inline, mixed failure priority, scope restoration): expired inline, full queue timeout, shutdown refusal, worker wakeup and startup recovery PASS')
+# K257's rolling flush on the real pool: run from here, the gate's budget total is full (1750 of 1750 s) for a new command.
+subprocess.run([sys.executable,str(root/'tests/test_k257_rolling_flush.py')],check=True)

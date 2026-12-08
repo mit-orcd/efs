@@ -98,7 +98,14 @@ source += '\n'+block(w, 'struct dcache_init {')
 source += '\nstatic void put_win_failed(efs_ino_t ino, uint32_t ci); /* K249: stubbed below */'
 for name in ['dcache_add_range','dcache_apply_init','dcache_store_owned_locked','dcache_uncount_extra','dcache_drop_locked','dcache_body_to_rdcache','dcache_install_image','dcache_flush_keep']:
     source += '\n'+function(w,name)
-source += '\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
+source += '\n'+block(w, 'struct put_batch {')+'\n'+block(w, 'struct chunk_put_job {')+'\n'+block(w, 'struct flush_pipe {')
+source += r'''
+/* No PUT pool here: the pipe sends whole batches through put_pool_run (K257's rolling path: test_k257_rolling_flush.py). */
+static int put_pool_ensure(void){return -1;}
+static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}
+#define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2) /* unused without a pool */
+static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
+'''
 source += r'''
 static unsigned pipe_windows_closed;
 static void put_win_close(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; pipe_windows_closed++; }
@@ -111,7 +118,7 @@ static int put_pool_run(struct chunk_put_job *jobs, uint32_t n) {
     return EFS_ERR_IO;
 }
 '''
-for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_drain','flush_pipe_add']:
+for name in ['dcache_flush_complete','flush_pipe_init','flush_pipe_unsent','flush_pipe_retire','flush_pipe_drain','flush_pipe_add']:
     source += '\n'+function(w,name)
 source += '\n'+function(w,'efs_dcache_admit_lane_write_run')+'\n'+function(w,'efs_dcache_admit_lane_write')+'\n'+function(w,'dcache_range_covered')+'\n'+function(w,'efs_dcache_overlay_lane')+'\n'+function(w,'efs_dcache_retire_clipped')
 source += r'''

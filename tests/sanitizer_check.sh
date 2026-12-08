@@ -184,6 +184,7 @@ k263_read_pair|tests/test_read_refs_window.py
 k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
+k257_rolling_flush|tests/test_k257_rolling_flush.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -343,6 +344,7 @@ k171_progress|tests/test_k171_progress.py
 k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
+k257_rolling_flush|tests/test_k257_rolling_flush.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py

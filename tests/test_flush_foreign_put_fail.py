@@ -235,7 +235,7 @@ static uint64_t now_ms(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
-''' + block('struct chunk_put_job {') + r'''
+''' + block('struct put_batch {') + '\n' + block('struct chunk_put_job {') + r'''
 /* The cache: one entry per chunk of INO, under mu (the slot's dcache_mu). snap_seq, object_seq as struct
  * dcache_ent (write.c ~6284-6298); ver counts the write()s into the body, so an image is known by the ver it copied
  * (an oracle, not a write.c field); committed_ver: bytes published by another path (a publication, write.c 7671-7679). */
@@ -439,8 +439,14 @@ static int hook_wait(efs_ino_t ino, unsigned max_ms);
 __attribute__((unused)) static int hook_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
 #define put_win_wait_close(i, g, m) hook_wait_close(i, g, m) /* a sketch's wait, when its source has one */
 __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms);
-''' + function('dcache_flush_keep') + block('struct flush_pipe {') + '\n' + \
-    function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_drain') + \
+''' + function('dcache_flush_keep') + block('struct flush_pipe {') + '\n' + r'''
+/* No PUT pool here: the pipe sends whole batches through put_pool_run (K257's rolling path: test_k257_rolling_flush.py). */
+static int put_pool_ensure(void){return -1;}
+static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}
+#define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2) /* unused without a pool */
+static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
+''' + \
+    function('dcache_flush_complete') + function('flush_pipe_init') + function('flush_pipe_unsent') + function('flush_pipe_retire') + function('flush_pipe_drain') + \
     function('flush_pipe_add') + function('dcache_flush_ino_pass') + \
     (function('dcache_flush_needed_pass') if 'dcache_flush_needed_pass(' in write else '') + \
     (function('dcache_flush_ino_devel') if 'dcache_flush_ino_devel(' in write else '') + \

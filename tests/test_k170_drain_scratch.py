@@ -37,7 +37,9 @@ def cfn(src, signature):
     return src[a:i] + '\n'
 
 pipe_struct = re.search(r'struct flush_pipe \{.*?\n\};\n', clientw, re.S).group(0)
-pipe_drain = cfn(clientw, 'static int flush_pipe_drain(struct flush_pipe *p)')
+pipe_drain = 'static void flush_pipe_unsent(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t s){(void)i;(void)c;(void)b;(void)l;(void)s;abort();}\n' + cfn(clientw, 'static void flush_pipe_retire(struct flush_pipe *p, uint32_t i)') + \
+    '/* the pipes here are never queued on a PUT pool */\nstatic void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}\nstatic void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}\n' + \
+    cfn(clientw, 'static int flush_pipe_drain(struct flush_pipe *p)')
 complete = cfn(clientw, 'static int dcache_flush_complete(')
 if not re.search(r'if \(rc == EFS_OK\)\s*__atomic_add_fetch\(&g_puts_done, 1', complete):
     import sys
@@ -93,7 +95,7 @@ static uint64_t stats_now_ms(void){return ms();}
 static uint64_t fuse_chunk_size(void){return EFS_CHUNK_SIZE;}
 static int fuse_pressure_kick(void){return 1;}
 
-struct chunk_put_job{int rc;};
+struct chunk_put_job{int rc;efs_ino_t ino;uint32_t ci;uint64_t flush_seq;};struct put_batch{pthread_mutex_t mu;pthread_cond_t cv;};
 static int script[8],si;
 static void put_pool_run(struct chunk_put_job *j,uint32_t n){(void)j;(void)n;}
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **c,uint32_t l){(void)j;(void)c;(void)l;return script[si++];}
