@@ -256,6 +256,8 @@ struct efs_append_stage {efs_ino_t ino;};
 static unsigned commits;
 int efs_client_append_stage_alloc(efs_ino_t ino,size_t size,struct efs_append_stage **out){(void)size;*out=calloc(1,sizeof(**out));(*out)->ino=ino;return EFS_OK;}
 int efs_wb_pending(efs_ino_t ino){(void)ino;return 0;} /* K272: no write-back job is queued here */
+int efs_client_append_ahead(efs_ino_t ino,uint64_t end){(void)ino;(void)end;return 0;} /* K273: nothing was appended */
+void efs_client_append_staged(efs_ino_t ino,uint64_t end){(void)ino;(void)end;}
 int efs_client_append_stage_enter(struct efs_append_stage *p){return dirty[p->ino]?EFS_ERR_AGAIN:EFS_OK;}
 void efs_client_append_stage_leave(struct efs_append_stage *p){(void)p;}
 void efs_client_append_stage_commit(struct efs_append_stage *p,uint64_t o,const void *b){(void)p;(void)o;(void)b;commits++;}

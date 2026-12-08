@@ -2591,10 +2591,12 @@ static int stale_repull_replay(struct dirty_snap *ds, efs_ino_t only_ino,
  * end only for a file still at it (K194): an end from before a cut is refused there, so nothing here forgets it.
  * claimed: the largest size a REPORT has claimed for the file; end takes it when a round applies records without
  * completing. A grant of a newer epoch starts both over, so a round sent before it cannot raise end afterwards. */
-struct size_owed { efs_ino_t ino; uint64_t end, claimed, epoch; struct size_owed *next; };
+struct size_owed { efs_ino_t ino; uint64_t end, claimed, epoch;
+    uint64_t granted; /* K273: end of the last append staged here and not yet seen published */
+    struct size_owed *next; };
 #define SIZE_OWED_BUCKETS 256u
 static struct size_owed *g_size_owed[SIZE_OWED_BUCKETS]; /* g_size_owed_mu */
-static size_t g_size_owed_n;                             /* g_size_owed_mu */
+static size_t g_size_owed_n;                             /* g_size_owed_mu; K273 reads it without, so atomic */
 static pthread_mutex_t g_size_owed_mu = PTHREAD_MUTEX_INITIALIZER;
 
 /* shortcut: 256 chains, entries one per open file with an append not yet shown complete; resize if a mount keeps
@@ -2611,7 +2613,7 @@ static void report_owed_unlink(struct size_owed **at)
 {
     struct size_owed *o = *at;
     *at = o->next;
-    g_size_owed_n--;
+    __atomic_sub_fetch(&g_size_owed_n, 1, __ATOMIC_RELAXED);
     free(o);
 }
 
@@ -2622,7 +2624,7 @@ void efs_client_append_reserved(efs_ino_t ino, uint64_t epoch)
     struct size_owed **at = report_owed_find(ino);
     if (!*at && (*at = calloc(1, sizeof(**at))) != NULL) {
         (*at)->ino = ino;
-        g_size_owed_n++;
+        __atomic_add_fetch(&g_size_owed_n, 1, __ATOMIC_RELAXED);
     }
     if (!*at)
         fprintf(stderr, "efs: report ino=%llu size not retained (no memory)\n", (unsigned long long)ino);
@@ -11335,6 +11337,42 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
     return EFS_OK;
 }
 
+/* K273: the member refuses every publication whose size claim passes an open reservation, the one carrying the
+ * append's own bytes too, so once a write() has grown the file past an unpublished append neither can be published.
+ * Such a write() publishes first (fuse_unit_begin). The kernel runs one extending write of a file at a time, so no
+ * append of this mount is staged between that look and the write. The last chunk of the last append is enough to look
+ * at: a REPORT that applies it claims its end, and the member then completes every reservation of this mount up to
+ * that size (K194, efs_meta_apply_append_catchup), whatever earlier chunks still wait. */
+void efs_client_append_staged(efs_ino_t ino, uint64_t end)
+{
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    if (o)
+        o->granted = end;
+    pthread_mutex_unlock(&g_size_owed_mu);
+}
+
+/* 1: a write() ending at `end` must publish the file first. */
+int efs_client_append_ahead(efs_ino_t ino, uint64_t end)
+{
+    if (!__atomic_load_n(&g_size_owed_n, __ATOMIC_RELAXED))
+        return 0;
+    pthread_mutex_lock(&g_size_owed_mu);
+    struct size_owed *o = *report_owed_find(ino);
+    uint64_t granted = o ? o->granted : 0, object = 0;
+    pthread_mutex_unlock(&g_size_owed_mu);
+    if (!granted || end <= granted)
+        return 0;
+    if (!unit_chunk_state(ino, (uint32_t)((granted - 1) / data_chunk_size()), &object) || object)
+        return 1;
+    pthread_mutex_lock(&g_size_owed_mu);
+    o = *report_owed_find(ino);
+    if (o && o->granted == granted)
+        o->granted = 0; /* published: later writes to its chunk do not count */
+    pthread_mutex_unlock(&g_size_owed_mu);
+    return 0;
+}
+
 void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset, const void *bytes)
 {
     /* Owner validates geometry before granting; these are programming and
@@ -11387,6 +11425,7 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     if (unit_range(offset, p->size, &lo, &hi))
         p->unit->span[p->unit->n++] = (struct unit_span){lo, hi, 0, ++g_unit_version, 0};
     pthread_mutex_unlock(&g_unit_mu);
+    efs_client_append_staged(p->ino, offset + p->size);
     /* Reflect the authoritative reservation, including a peer truncate.
      * Do not dirty metadata before PUT: that could release the owner's
      * append barrier while only our local cache holds the bytes. */

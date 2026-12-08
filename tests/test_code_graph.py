@@ -219,6 +219,7 @@ class GraphChecks(unittest.TestCase):
         "write call hangs when many writes are queued": "write blocks when the write-back queue is full",
         "file closed but its lease is never released": "after close the file lease stays held",
         "open of a file answers busy": "opening a file returns EBUSY",
+        "fsync EIO after an O_APPEND write then a pwrite past the end": "appending then writing beyond the file end makes fsync return an I/O error",
     }
 
     def routes(self):

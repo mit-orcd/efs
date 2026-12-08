@@ -313,13 +313,15 @@ Does: Allocates and copies request bodies before reserving EOF. Admission pins
 an exclusive publication slot and an empty unit; commit installs the prepared
 bodies and the exact reserved extent without a post-reservation allocation.
 Leave releases admission on reserve failure; free drops all prepared references.
+Commit notes the append's end; a later `write()` that would grow the file past it
+publishes the file first (`efs_client_append_ahead`, K273).
 
 State: `efs_append_stage`, publication slot under `g_client.dirty_mu`, retained
 unit and `prepared_refs` under `g_unit_mu`; commit uses the cache shard locks.
 
 Entry points: the five stage operations called from the FUSE append path.
 
-Functions: `efs_client_append_stage_alloc` `efs_client_append_stage_enter` `efs_client_append_stage_leave` `efs_client_append_stage_commit` `efs_client_append_stage_free`
+Functions: `efs_client_append_stage_alloc` `efs_client_append_stage_enter` `efs_client_append_stage_leave` `efs_client_append_stage_commit` `efs_client_append_stage_free` `efs_client_append_staged` `efs_client_append_ahead`
 
 Logs: failures return before reserve; no additional diagnostics.
 
