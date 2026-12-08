@@ -8,7 +8,7 @@ The [K264](../k/K264.md#read-rates) cluster, client and 10 GiB file, source `173
 
 ## The split
 
-Medians of three runs. A demand batch is the (up to 8) chunks one `read()` has to fetch; the rows under it describe the job the batch finished last, which is the one the caller waited for.
+Medians of three runs. The callback rows (start to batch entry, last wake to reply) and the whole-callback row come from a second probe build that added those two timers (`efs-fuse` SHA-256 `bfd21a755b3a…`); every other row, the fetch details and the repeat counts come from the first (`d85a0f172d53…`). A demand batch is the (up to 8) chunks one `read()` has to fetch; the rows under it describe the job the batch finished last, which is the one the caller waited for.
 
 | Microseconds | 1 reader | 8 readers | 32 readers |
 | --- | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ Inside a fetch, all jobs, 1 and 32 readers: connection checkout 1 and 1; send 4 
 
 ## What-if builds (scratch only)
 
-[`variants.py`](../../../scripts/evidence/k265/variants.py), 32 readers, median of three, probe build as control. At 1 and 8 readers no variant gained; the shared queue was 1-3% slower at 8.
+[`variants.py`](../../../scripts/evidence/k265/variants.py) (`efs-fuse` SHA-256, shared queue `fb9b27121d81…`, demand first `257a66294398…`; control is the first probe build), 32 readers, median of three, probe build as control. At 1 and 8 readers no variant gained; the shared queue was 1-3% slower at 8.
 
 | Variant | Buffer budget | GiB/s | disk/app | Batch p50 us |
 | --- | --- | ---: | ---: | ---: |
@@ -44,6 +44,8 @@ Inside a fetch, all jobs, 1 and 32 readers: connection checkout 1 and 1; send 4 
 | One shared queue | 1 GiB | 6.87 | 0.99 | 2,070 |
 | Shared queue, demand first | 256 MiB | 4.93 | 1.45 | 2,410 |
 | Shared queue, demand first | 1 GiB | 5.00 | 0.99 | 2,190 |
+
+A larger budget removes the repeated fetches and raises the rate, but the demand batch does not get shorter (p50 2,890 to 3,420 us): queue wait is untouched.
 
 ## Options, in order
 
@@ -57,4 +59,4 @@ Inside a fetch, all jobs, 1 and 32 readers: connection checkout 1 and 1; send 4 
 
 ## Not checked
 
-Time before batch entry (2.1 ms of 5.5 ms at 32 readers) is not split between the inode view, the layout refresh and `maybe_prefetch()`. Options 1 to 3 are not built. A budget between 256 MiB and 1 GiB, 64 or more readers, reads of several files at 32 lanes, and a client under a cgroup memory limit were not run.
+The largest gap: the time before batch entry, 2.1 ms of a 5.5 ms callback at 32 readers (38%), is not split between the inode view, the layout refresh and `maybe_prefetch()`, and no option above addresses it. Options 1 to 3 are not built. A budget between 256 MiB and 1 GiB, 64 or more readers, reads of several files at 32 lanes, and a client under a cgroup memory limit were not run.
