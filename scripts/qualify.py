@@ -439,6 +439,7 @@ class Loopback(Controller):
     owned = True
 
     def __init__(self, args, work):
+        self.plan = args.plan
         self.n, self.work, self.quota = args.loopback, work, args.loopback_quota
         self.candidate = getattr(args, "candidate", None)
         self.base = args.port_base
@@ -566,6 +567,10 @@ class Loopback(Controller):
     def _logged(self, g, label, fn, deadline=300):
         entry = dict(label=label, host='local', command=f'(driver-owned loopback) {label}',
                      deadline_s=deadline, start=now(), output=None)
+        if self.plan:
+            entry.update(end=entry['start'], rc=None, timed_out=False)
+            g.commands.append(entry)
+            return 0, ''
         t0 = time.monotonic()
         try:
             ok = fn()
@@ -908,14 +913,22 @@ class Qualify:
             results.append(g.record)
         return failed
 
+    def owned_action(self, action, gate_run):
+        try:
+            return action(gate_run)
+        except Exception as exc:
+            if not self.plan:
+                raise
+            return 1, f'plan construction failed: {type(exc).__name__}: {exc}'[:400]
+
     def setup(self, results):
         """Start a driver-owned multi-host cluster; a failed formation is a
         FAIL result of its own and the gates are NOTRUN."""
         if not hasattr(self.control, 'owned_setup'):
             return None
         g = GateRun(self, Gate('_setup', None, 'A13 (formation), A5', 'Candidate and profile'), 1800)
-        rc, why = self.control.owned_setup(g)
-        failed = None if rc == 0 or self.plan else (why.strip()[-300:] or f'exit {rc}')
+        rc, why = self.owned_action(self.control.owned_setup, g)
+        failed = None if rc == 0 else (why.strip()[-300:] or f'exit {rc}')
         g.record.update(verdict=FAIL if failed else (NOTRUN if self.plan else PASS), reason=failed or '',
                         end=now(), seconds=round(time.monotonic() - g.start, 3), commands=g.commands,
                         fixture=g.fixture, destructive_steps=g.steps, raw=g.raw)
@@ -930,7 +943,7 @@ class Qualify:
             return
         self.torn_down = True
         g = GateRun(self, Gate('_teardown', None, '', ''), 1800)
-        rc, reason = (0, 'kept by request') if self.args.keep_work else (self.control.owned_teardown(g) or (0, ''))
+        rc, reason = (0, 'kept by request') if self.args.keep_work else (self.owned_action(self.control.owned_teardown, g) or (0, ''))
         record = dict(g.record, commands=g.commands, end=now(), raw=g.raw, destructive_steps=g.steps,
                       verdict=FAIL if rc else (NOTRUN if self.plan else PASS), reason=reason,
                       kept=bool(self.args.keep_work), seconds=round(time.monotonic() - g.start, 3))
@@ -960,7 +973,12 @@ class Qualify:
                     ' | '.join(g.record['identity']['keys'])
             self.collect_harness_logs(g)
             if self.plan:
-                verdict, reason = NOTRUN, 'plan only (--plan): nothing ran'
+                if verdict == FAIL:
+                    reason = 'plan construction failed: ' + reason
+                elif verdict == NOTRUN and reason not in ('plan', 'plan only'):
+                    reason = 'plan blocked: ' + reason
+                else:
+                    verdict, reason = NOTRUN, 'plan only (--plan): nothing ran'
             g.record.update(verdict=verdict, reason=reason, end=now(),
                             seconds=round(time.monotonic() - g.start, 3), commands=g.commands,
                             fixture=g.fixture, destructive_steps=g.steps, raw=g.raw)
@@ -1040,6 +1058,8 @@ def g_identity(q, g):
                      harness_programs=len(ident['harness']))
     if not ident['daemons'] or not ident['clients']:
         return NOTRUN, 'the description names no daemons or no mounts'
+    if q.plan:
+        return NOTRUN, 'plan only'
     unread = [e.get('addr') or e.get('mount') or e.get('program') for e in entries if not e.get('key')]
     keys = sorted({e['key'] for e in entries if e.get('key')})
     replaced = [c['mount'] for c in ident['clients'] if c.get('exe_deleted')]
@@ -1141,8 +1161,10 @@ def g_placement(q, g):
                f'--seed {shlex.quote(seed)} --duration {secs} --json {shlex.quote(str(g.dir / "placement.json"))} '
                f'--label {shlex.quote(q.cluster.get("name", "cluster"))}')
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        return NOTRUN, f'placement not measured: bad description or fixture ({type(exc).__name__}: {exc})'[:300]
+        return FAIL if q.plan else NOTRUN, f'placement not measured: bad description or fixture ({type(exc).__name__}: {exc})'[:300]
     rc, text = g.run('leader-placement', host, cmd, secs + 120)
+    if q.plan:
+        return NOTRUN, 'plan only'
     m = re.search(r'All leaders on one node: ([\d.]+) % of the run', text)
     quorum = re.search(r'reached a quorum of the (\d+) members: (\d+) of (\d+)\.', text)
     led = re.search(r'Every group led: ([\d.]+) % of the run', text)
@@ -3719,7 +3741,7 @@ def main(argv=None):
             loop.start()
         verdict = q.run(gates(plugins))
     finally:
-        if loop:
+        if loop and not a.plan:
             loop.teardown()
         if not a.keep_work and not a.plan:
             subprocess.run(delete_command(work), shell=True, capture_output=True)

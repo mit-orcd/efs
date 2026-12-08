@@ -40,7 +40,7 @@
 cd "$(dirname "$0")/.." || exit 2
 [ -f Makefile ] || { echo "make_test_summary: no Makefile in $PWD" >&2; exit 2; }
 # A previous run's markers and results must never decide this run.
-rm -f build.failed enum.failed summary.txt progress.txt timings.tsv cmds.txt tmp/fail-*.log
+rm -f build.failed enum.failed store-scratch.log summary.txt progress.txt timings.tsv cmds.txt tmp/fail-*.log
 mkdir -p tmp  # C tests mkdtemp under TMPDIR and assert on failure
 # Caller may choose a short XFS directory outside Git (Unix sockets have a
 # small path limit; qualification drivers refuse raw outputs in a worktree).
@@ -116,10 +116,12 @@ os.makedirs("tmp",exist_ok=True)
 # its budget is listed OVERBUDGET in summary.txt (the status is unchanged);
 # tests/test_make_test_recipe.py bounds the declared budgets.
 BUDGETS={}
+store_commands=set()
 if os.path.exists("tests/budgets.tsv"):
     for l in open("tests/budgets.tsv"):
         f=l.rstrip("\n").split("\t")
         if len(f)<3 or l.startswith("#") or f[0]=="command": continue
+        if f[7:] == ["store-scratch"]: store_commands.add(f[0].strip())
         BUDGETS[f[0].strip()]=(float(f[1]),max(1,int(f[2])))
 def budget(c):
     """(budget seconds or None, slots) of a command by its first line."""
@@ -172,6 +174,31 @@ BESIDE=re.compile(r"^python3 tests/test_(rdma_(arena|fork_poller|gid|handler_ali
                   r"^bin=\$\(mktemp .\$\{TMPDIR:-/tmp\}/efs-rdma-message\.")
 jobs=max(1,int(os.environ.get("EFS_TEST_JOBS","1")))
 fails=[]; notrun=[]; times=[]; completed=set(); t0=time.time(); done=0
+# Probe under the same uid and TMPDIR used by the tests. No candidate binary
+# participates: a real store startup failure on a capable fixture still fails.
+blocked=set()
+probe_error=False
+dependent={i for i,c in enumerate(cmds) if c.split("\n",1)[0].strip() in store_commands}
+if dependent:
+    scratch=os.environ["TMPDIR"]
+    with open("store-scratch.log","w") as log:
+        try:
+            rc=subprocess.run([sys.executable,"scripts/probe_store_scratch.py",scratch],
+                              stdout=log,stderr=subprocess.STDOUT,timeout=30).returncode
+        except subprocess.TimeoutExpired:
+            print("probe timed out after 30s on",scratch,file=log)
+            rc=124
+    if rc:
+        blocked=dependent
+        probe_error=rc!=77
+        for i in sorted(blocked):
+            notrun.append((i,cmds[i].split("\n",1)[0][:150],"store scratch unavailable: see store-scratch.log"))
+            times.append((i,0.0,77,cmds[i].split("\n",1)[0][:150]))
+        completed.update(blocked)
+        done=len(blocked)
+        with open("progress.txt","w") as f:
+            f.write("%d/%d fails=0 notrun=%d\n"%(done,len(cmds),done))
+scheduled=[(i,c) for i,c in enumerate(cmds) if i not in blocked]
 import threading
 lock=threading.Lock()
 def one(i,c,tmp=None):
@@ -195,10 +222,10 @@ def one(i,c,tmp=None):
         done+=1; completed.add(i)
         open("progress.txt","w").write("%d/%d fails=%d notrun=%d\n"%(done,len(cmds),len(fails),len(notrun)))
 if jobs==1:
-    for i,c in enumerate(cmds): one(i,c)
+    for i,c in scheduled: one(i,c)
 else:
-    pooled=[(i,c) for i,c in enumerate(cmds) if not EXCLUSIVE.search(c)]
-    alone=[(i,c) for i,c in enumerate(cmds) if EXCLUSIVE.search(c)]
+    pooled=[(i,c) for i,c in scheduled if not EXCLUSIVE.search(c)]
+    alone=[(i,c) for i,c in scheduled if EXCLUSIVE.search(c)]
     # Most slots first, then the largest budget (the command hardest to place
     # starts while the pool is empty, a long one never tails the run); a
     # command without a budget keeps the recipe order after every budgeted
@@ -240,11 +267,12 @@ with open("timings.tsv","w") as f:
         b=budget(cmds[i])[0]
         f.write("%d\t%.1f\t%d\t%s\t%s\n"%(i,sec,rc,head,"%g"%b if b is not None else ""))
 hostlimit=[n for n in notrun if HOST_LIMITS.search(n[2])]
-status,code=(("FAIL",1) if fails or not cmds else ("PASS",0) if not notrun
+status,code=(("FAIL",1) if fails or probe_error or not cmds else ("PASS",0) if not notrun
              else ("COMPLETE",0) if len(hostlimit)==len(notrun) and not over else ("INCOMPLETE",3))
 build=os.environ.get("EFS_BUILD_SECONDS")
 open("summary.txt","w").write("TOTAL %d FAIL %d NOTRUN %d STATUS %s (%.0fs)%s%s%s\n"%(len(cmds),len(fails),len(notrun),status,time.time()-t0,
     " OVERBUDGET %d"%len(over) if over else "", " HOSTLIMIT %d"%len(hostlimit) if hostlimit else "", " BUILD %ss"%build if build else "")
+    +("PREFLIGHT_ERROR store-scratch.log\n" if probe_error else "")
     +"".join("%d\t%d\t%s\t%s\t%s\n"%f for f in fails)
     +"".join("NOTRUN\t%d\t%s\t%s%s\n"%(n+("\thost limit" if n in hostlimit else "",)) for n in notrun)
     +"".join("OVERBUDGET\t%d\t%.1f\t%g\t%s\n"%o for o in over))

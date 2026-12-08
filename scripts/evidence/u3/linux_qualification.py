@@ -35,7 +35,7 @@ def live(out, env):
         if not line or line.startswith('#'):
             continue
         f = line.split('\t')
-        if len(f) == 7 and f[0] != 'command':
+        if len(f) >= 7 and f[0] != 'command':
             budgets[f[0]] = float(f[1])
     results = []
     for index, cmd in enumerate(LIVE):

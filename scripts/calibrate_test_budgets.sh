@@ -32,7 +32,7 @@ for n in 1 2 3; do
 from pathlib import Path
 import shutil,sys
 out=Path(sys.argv[1])
-for name in ['summary.txt','timings.tsv','progress.txt','cmds.txt','cmds.raw','build.log','enum.log','build.failed','enum.failed']:
+for name in ['summary.txt','timings.tsv','store-scratch.log','progress.txt','cmds.txt','cmds.raw','build.log','enum.log','build.failed','enum.failed']:
  p=Path(name)
  if p.is_file():shutil.copy2(p,out/name)
 for p in Path('tmp').glob('fail-*.log'):shutil.copy2(p,out/p.name)

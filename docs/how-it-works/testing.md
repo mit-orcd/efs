@@ -53,7 +53,9 @@ python3 scripts/qualify.py run --cluster "$CLUSTER" --gates identity,posix-core 
 ```
 
 Inspect the recorded commands and target hosts before execution. For the live
-run, use a new output directory and omit `--plan`. A plan records NOTRUN and exits 3. Add only the permissions the selected steps require, such as
+run, use a new output directory and omit `--plan`. A valid preview records NOTRUN and exits 3. A missing prerequisite stays NOTRUN with
+its reason. A gate that cannot construct its commands records FAIL with the error and
+the driver exits 1; inspect its partial command list in `gates/<gate>/result.json`. Add only the permissions the selected steps require, such as
 `--allow remount` for a client remount or `--allow turnover` for a leader change.
 
 The [default matrix](../../scripts/qualify_matrix.json) contains loopback
@@ -230,6 +232,17 @@ seconds, run after the pool, one at a time with one exception: the runner's
 series beside the series of its `BESIDE` allow list, after every other such
 command has finished. A command joins either list only with measured evidence
 ([gate budget and load](../status/2026-11/gate-budget-20261129.md)).
+
+Before the full code runner schedules a command marked `store-scratch` in the
+catalog, it runs the [store scratch probe](../../scripts/probe_store_scratch.py)
+once as the test user under the effective `TMPDIR`. It creates a private marker,
+fsyncs it, renames it, and fsyncs the physical parent directories through
+`/`, as a fresh store requires. `store-scratch.log` records the scratch path
+and any rejected operation, path and errno. A refusal leaves each dependent
+command NOTRUN and the run INCOMPLETE unless another failure takes precedence.
+Unmarked commands still run. A successful probe leaves all test verdicts and
+deadlines in effect. The probe covers this scratch-backed store prerequisite;
+other storage paths and mounted suites need checks on their own fixtures.
 
 Scratch goes through one helper (Task DI). C code in `src/` builds every
 scratch path with `efs_tmp_path()` from `include/efs/tmpdir.h` (`$TMPDIR`

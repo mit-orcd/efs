@@ -138,7 +138,8 @@ for line in (root / 'tests/budgets.tsv').read_text().splitlines():
     f = line.split('\t')
     if not line.strip() or line.startswith('#') or f[0] == 'command':
         continue
-    assert len(f) == 7, 'tests/budgets.tsv: want command, budget_s, slots, reason, target, subsystem, purpose: %r' % line
+    assert len(f) == 7 or (len(f) == 8 and f[7] == 'store-scratch'), \
+        'tests/budgets.tsv: expected seven fields and an optional store-scratch requirement: %r' % line
     cmd, budget, slots, reason = f[0].strip(), float(f[1]), int(f[2]), f[3].strip()
     target, subsystem, purpose = f[4].strip(), f[5].strip(), f[6].strip()
     assert cmd not in catalogue, 'tests/budgets.tsv: %s twice' % cmd

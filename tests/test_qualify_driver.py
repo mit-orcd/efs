@@ -212,7 +212,7 @@ try:
         key = key or idkey('abcdef123-cand')
         ident = dict(daemons=[dict(key=key)], clients=[dict(key=key)],
                      harness=[dict(key=key, host='local')], sha256=hashes)
-        qid = SimpleNamespace(read_identity=lambda g, phase: ident, cluster=dict(candidate=candidate),
+        qid = SimpleNamespace(plan=False, read_identity=lambda g, phase: ident, cluster=dict(candidate=candidate),
                               needs_faults=faults)
         gid = SimpleNamespace(raw_file=lambda n: tmp / n, fixture={})
         return Q.g_identity(qid, gid) + (gid.fixture,)
@@ -232,7 +232,7 @@ try:
     two = dict(daemons=[dict(key=idkey('abcdef123-cand'))], clients=[dict(key=idkey('abcdef123-cand'))],
                harness=[dict(key=idkey('abcdef123-cand'), host='local'), dict(key=idkey('abcdef123-cand'), host='h2')],
                sha256={'local': dict(HASHES['local'], **{Q.FAULT_EFSD: 'd' * 64}), 'h2': HASHES['local']})
-    q2 = SimpleNamespace(read_identity=lambda g, phase: two, cluster=dict(candidate=C40), needs_faults=True,
+    q2 = SimpleNamespace(plan=False, read_identity=lambda g, phase: two, cluster=dict(candidate=C40), needs_faults=True,
                          private=dict(host='local'))
     assert Q.g_identity(q2, SimpleNamespace(raw_file=lambda n: tmp / n, fixture={}))[0] == 'PASS'
     q2.private = dict(host='h2')
@@ -479,7 +479,20 @@ try:
     assert '/src/efs-mgmt version 10.0.0.2:17432' in joined['identity']
     assert joined['e2-client-stop'] == '' and joined['posix-durability'] == ''
     reasons = {g['gate']: g['reason'] for g in load(tmp / 'out7/run.json')['gates']}
-    assert all(r == 'plan only (--plan): nothing ran' for r in reasons.values()), reasons
+    assert reasons['identity'] == 'plan only (--plan): nothing ran', reasons
+    assert reasons['e2-client-stop'].startswith('plan blocked:') and 'remount' in reasons['e2-client-stop']
+    # A bad plugin placeholder must not execute a command or disappear into NOTRUN.
+    broken = dict(real, plugins={'bad-plan': dict(command='touch ran-{unknown}', requires='{source}/Makefile')})
+    (tmp / 'broken-plan.json').write_text(json.dumps(broken))
+    rc, text = run('--cluster', str(tmp / 'broken-plan.json'), '--out', str(tmp / 'broken-plan'),
+                   '--gates', 'bad-plan,posix-core', '--plan')
+    assert rc == 1 and 'plan construction failed' in text and 'unknown' in text, text
+    report = load(tmp / 'broken-plan/run.json')
+    assert report['verdict'] == 'FAIL' and report['counts'] == {'FAIL': 1, 'PASS': 0, 'NOTRUN': 1}
+    bad = load(tmp / 'broken-plan/gates/bad-plan/result.json')
+    assert [(c['label'], c['rc']) for c in bad['commands']] == [('requires', None)]
+    assert 'KeyError' in bad['reason']
+    assert load(tmp / 'broken-plan/gates/posix-core/result.json')['verdict'] == 'NOTRUN'
     assert not (tmp / 'live').exists()
 
     # Existing network cluster: remount only the peer, using its own source tree.
@@ -496,6 +509,7 @@ try:
         assert not report['owned_cluster'] and result['verdict'] == 'NOTRUN'
         commands = result['commands']
         if not allow:
+            assert result['reason'].startswith('plan blocked:') and '--allow remount' in result['reason']
             assert not commands and not report['destructive_steps']
             continue
         assert [(c['label'], c['host']) for c in commands] == [
@@ -868,6 +882,7 @@ try:
     (k145r / 'scripts/client.sh').write_text('#!/bin/sh\necho "$TMPDIR" >> "$PWD/seen"\n')
     (k145r / 'scripts/client.sh').chmod(0o755)
     loop = object.__new__(Q.Loopback)
+    loop.plan = False
     loop.env, loop.transport, loop.rdma_dev, loop.addrs = {'TMPDIR': str(tmp / 'run work/tmp')}, 'tcp', None, ['127.0.0.1:1']
     ran = SimpleNamespace(run=lambda label, host, cmd, deadline: sp.run(
         cmd, shell=True, env=dict(os.environ, TMPDIR='/caller/tmp')).returncode or (0, ''))
@@ -895,6 +910,7 @@ try:
     assert len(cmds) >= 2 and all('export TMPDIR=/priv/tmp;' in c for c in cmds[:2]), cmds
     # All owned members are stopped even if the first one fails.
     loop = object.__new__(Q.Loopback)
+    loop.plan = False
     loop.procs = {0: object(), 1: object(), 2: object()}
     called = []
     loop.stop_daemon = lambda i: called.append(i) or (1 if i == 0 else 0)

@@ -88,7 +88,7 @@ def main(args):
     out, done, left = [], [], []
     for line in open('tests/budgets.tsv').read().split('\n'):
         f = line.split('\t')
-        if len(f) == 7 and not line.startswith('#') and f[4] == 'test-long':
+        if len(f) >= 7 and not line.startswith('#') and f[4] == 'test-long':
             cmd, old = f[0].strip(), float(f[1])
             got = [r[cmd[:150]] for r in runs if cmd[:150] in r]
             if not got:
