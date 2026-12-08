@@ -103,6 +103,9 @@ class Cluster:
     def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
         self.dir = work / name
         self.dir.mkdir()
+        # A desktop host's file indexer opens files in a mount under $HOME; the open and close() change what a
+        # test sees. It skips a directory holding this marker. (Mount's fsname=none is for gvfsd-trash.)
+        (self.dir / '.trackerignore').touch()
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}
@@ -532,7 +535,7 @@ class Mount:
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
-        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', *extra_args, *options],
+        self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', '-ofsname=none', *extra_args, *options],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
         c.mounts.append(self)
