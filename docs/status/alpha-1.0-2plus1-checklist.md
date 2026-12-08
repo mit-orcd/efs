@@ -275,7 +275,7 @@ Historical October 22 legend (retained):
 | K149 | A rename reads the victim's inode row before its group's ReadIndex | server, metadata / late execution guard (K121, K126) | VERIFIED | yes | [K149](k/K149.md) |
 | K150 | Receipt windows on inode shards are never collected | server, metadata / per-session receipt state growth (K114) | VERIFIED | no | [K150](k/K150.md) |
 | K151 | The packer runs about 50 s behind on files it may already pack | server, packing throughput under a small-file create load (D4) | DECIDED | no | [K151](k/K151.md) |
-| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | OPEN | no | [K152](k/K152.md) |
+| K152 | fsync returns EIO when two forwarded batches of one REPORT are answered STALE after applying | client, metadata / REPORT retry loop under lost replies (K122 family) | VERIFY | no | [K152](k/K152.md) |
 | K153 | A write under capacity pressure polls with 100 ms sleeps for up to 30 s | client, write admission under pressure (rule: no sleep-poll loops) | VERIFIED | no | [K153](k/K153.md) |
 | K154 | A remove retried after a split to another group can delete a re-created name | server, metadata / op-id receipts across groups after a directory split | VERIFIED | no | [K154](k/K154.md) |
 | K155 | No server-side way to find the session that holds an append reservation | operations, mgmt / the operator fence of a dead appender (K129) | FIXED | no | [K155](k/K155.md) |
@@ -398,7 +398,7 @@ Historical October 22 legend (retained):
 | K272 | An O_APPEND write() on a second descriptor makes the file hold only the appended bytes | client, POSIX: data loss after a successful write() and fsync() on one mount (O_APPEND beside another descriptor) | FIXED | yes | [K272](k/K272.md) |
 | K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | FIXED | yes | [K273](k/K273.md) |
 
-Current counts: 48 FIXED / 114 VERIFIED / 71 VERIFY / 6 CLOSED / 7 DECIDED / 27 OPEN (273 rows).
+Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 26 OPEN (273 rows).
 <!-- K-REGISTER:END -->
 
 

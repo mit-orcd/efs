@@ -71,7 +71,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K273 write() past an unpublished O_APPEND write()](2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
-[Four tests red on devel](2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; fixes on `claude/devel-red-tests`; VERIFY and landing owed to the coordinator. [Second set](2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, VERIFY.
+[Four tests red on devel](2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
