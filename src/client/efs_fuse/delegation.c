@@ -24,7 +24,8 @@ struct efs_file_delegation {
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
     /* K285/K287 (D98): this mount's last drain was refused for room, so its rights and bytes are all still here and
-     * it serves reads from them. Written under transition and mu, by answer() and set_mode(). */
+     * it serves reads from them. Written under transition and mu, by answer() and set_mode(); it stays set while a
+     * retry runs. */
     int refused;
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
@@ -326,9 +327,6 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     struct recall_progress p = {f, id, v->revision, efs_wait_now_ms(), w, recall};
     draining = &p;
     efs_client_recall_progress = note_recall_progress;
-    pthread_mutex_lock(&mu);
-    f->refused = 0;
-    pthread_mutex_unlock(&mu);
     int rc = quiesce(f, w);
     if (rc == EFS_OK) {
         struct efs_unknown_report removed = {0};
@@ -348,9 +346,11 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_recall_progress = NULL;
     draining = NULL;
+    pthread_mutex_lock(&mu);
+    f->refused = rc == EFS_ERR_QUOTA;
+    pthread_mutex_unlock(&mu);
     if (rc != EFS_OK) {
         pthread_mutex_lock(&mu);
-        f->refused = rc == EFS_ERR_QUOTA;
         /* A read-only open does not fail for room: its next look finds f->refused. */
         for (struct open_drain_wait *d = f->open_drains; d; d = d->next)
             if (d->grant == v->grant && !d->error && !(f->refused && d->read_only))
@@ -1021,18 +1021,20 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
             /* A competing open can cancel an unacknowledged offer while the
              * receiver is paused. Re-read the replicated state on a missed edge. */
             while (rc == EFS_OK && f->blocked) {
+                int refused = use->reading && f->refused;
                 pthread_mutex_unlock(&mu);
+                /* K287: a read does not retry the refused flush itself; the recall's callbacks do. */
+                if (refused && (cached = admit_refused_reader(f))) {
+                    pthread_mutex_lock(&mu);
+                    break;
+                }
                 wait_again(&w);
                 rc = reconcile(f, 0, 0);
                 wait_again(&w);
-                if (rc == EFS_ERR_QUOTA && use->reading) {
-                    cached = admit_refused_reader(f);
-                    rc = EFS_OK; /* admitted, or the state moved: look again */
-                }
+                if (rc == EFS_ERR_QUOTA && use->reading)
+                    rc = EFS_OK; /* the next turn admits it, or finds the state moved */
                 pthread_mutex_lock(&mu);
-                if (cached)
-                    break;
-                if (rc == EFS_OK && f->blocked) {
+                if (rc == EFS_OK && f->blocked && !(use->reading && f->refused)) {
                     rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
                     if (rc == EFS_ERR_BUSY)
                         rc = EFS_ERR_NO_QUORUM; /* EIO, as reconcile and a metadata wait */
