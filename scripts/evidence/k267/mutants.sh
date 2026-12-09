@@ -17,7 +17,13 @@ mut no-fall-through 'if (rc == EFS_OK) {
             if (loc' 'if (rc != EFS_ERR_NOT_FOUND) {
             if (rc != EFS_OK) return rc;
             if (loc'
-mut last-failure-wins 'ri < failed_root' 'ri < n'
+mut precedence-reversed 'if (rc == EFS_ERR_FRAG_FORMAT || rc == EFS_ERR_FRAG_IDENTITY ||
+            rc == EFS_ERR_CHECKSUM ||
+            (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))' 'if (rc != EFS_ERR_NOT_FOUND &&
+            (failed == EFS_ERR_NOT_FOUND || rc == EFS_ERR_IO))'
+mut integrity-lost 'rc == EFS_ERR_FRAG_FORMAT || rc == EFS_ERR_FRAG_IDENTITY ||
+            rc == EFS_ERR_CHECKSUM ||
+            (failed' '(failed'
 mut always-bounce 'if (len == alloc && !((uintptr_t)out & 4095u))' 'if (0)'
 cp store.c.k267 src/server/store.c
 make tests/test_store_gc >/dev/null 2>&1
