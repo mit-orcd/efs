@@ -1354,6 +1354,14 @@ def b_append(q, src, work, port, transport):
         dict(args=args, ports=f'{port + 1}-{port + 3}', rule='K15/K29 account()')
 
 
+def b_k269(q, src, work, port, transport):
+    """K269: a member answers a repeated GETATTR from its last reduction; a second mount must never see it late."""
+    w, ports = shlex.quote(work), f'{port + 13}-{port + 19}'
+    return [('k269-two-mounts', f'mkdir -p {w}/run && EFS_EVIDENCE_PORTS={ports} TMPDIR={w}/run '
+             'python3 tests/test_k269_two_mounts.py', False)], \
+        dict(ports=ports, rounds=1000)
+
+
 def b_k14(q, src, work, port, transport):
     faults = q.cluster.get('faults_source')
     phases = q.fixture['k14_phases'] if not faults else '1 2 3 4 5 6 7 8 9'
@@ -2791,6 +2799,8 @@ def gates(plugins):
              deadline_s=3600, doc='posix_persist.py prepare, clean remount, verify'),
         Gate('append-failover', live_gate(b_append, rdma=True), 'C3, C4 (K15/K29)', 'POSIX and concurrent I/O',
              deadline_s=3600, doc='tests/live/append_failover.py, private cluster'),
+        Gate('k269-getattr-reuse', live_gate(b_k269), 'C3 (K269)', 'POSIX and concurrent I/O', deadline_s=900,
+             doc='tests/test_k269_two_mounts.py, private cluster'),
         Gate('k14-torn-read', live_gate(b_k14, rdma=True), 'C4 (K14)', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='scripts/evidence/k14/k14_atomic_cluster.sh, private cluster'),
         Gate('k13-tickets', live_gate(b_k13), 'C4 (K13)', 'POSIX and concurrent I/O', deadline_s=3600,

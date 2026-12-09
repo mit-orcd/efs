@@ -49,6 +49,78 @@ int efs_meta_apply_getattr(struct efs_kv *kv, efs_ino_t ino,
     return efs_meta_apply_getattr_rev(kv, ino, coord, ctx, out, NULL, NULL);
 }
 
+/* K269: one direct-mapped table for the process.
+ * shortcut: one mutex over 4096 entries, stripe it if GETATTR threads show it. */
+#define STAT_CACHE_N 4096
+static struct stat_cached {
+    uint64_t rev; /* rev_of() before the reduction; 0 = empty */
+    uint64_t revision, epoch;
+    struct efs_meta_stat st;
+} stat_cache[STAT_CACHE_N];
+static pthread_mutex_t stat_cache_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t stat_hits, stat_misses;
+
+struct stat_ask {
+    efs_txn_coord_fn coord;
+    void *ctx;
+    int asked;
+};
+
+/* Every intent and reduce record a collect meets is put to the coordinator.
+ * Such a result depends on a decision kept elsewhere: never stored. */
+static int stat_ask_coord(void *user, const struct efs_txid *t, uint32_t shard,
+                          int *decision)
+{
+    struct stat_ask *a = user;
+
+    a->asked = 1;
+    return a->coord(a->ctx, t, shard, decision);
+}
+
+void efs_meta_stat_cache_counts(uint64_t *hits, uint64_t *misses)
+{
+    *hits = __atomic_load_n(&stat_hits, __ATOMIC_RELAXED);
+    *misses = __atomic_load_n(&stat_misses, __ATOMIC_RELAXED);
+}
+
+int efs_meta_apply_getattr_cached(struct efs_kv *kv, efs_ino_t ino,
+                                  uint64_t (*rev_of)(struct efs_kv *, efs_ino_t),
+                                  efs_txn_coord_fn coord, void *ctx,
+                                  struct efs_meta_stat *out, uint64_t *revision,
+                                  uint64_t *content_epoch)
+{
+    struct stat_cached *e = &stat_cache[ino % STAT_CACHE_N], got;
+    struct stat_ask ask = {coord, ctx, 0};
+    /* Before the reduction: a commit during it must invalidate the result. */
+    uint64_t rev = rev_of(kv, ino);
+    int rc, hit = 0;
+
+    if (!coord || !out || !revision || !content_epoch)
+        return EFS_ERR_INVAL;
+    pthread_mutex_lock(&stat_cache_mu);
+    if (rev && e->rev == rev && e->st.ino == ino) {
+        got = *e;
+        hit = 1;
+    }
+    pthread_mutex_unlock(&stat_cache_mu);
+    if (hit) {
+        __atomic_add_fetch(&stat_hits, 1, __ATOMIC_RELAXED);
+        *out = got.st;
+        *revision = got.revision;
+        *content_epoch = got.epoch;
+        return EFS_OK;
+    }
+    __atomic_add_fetch(&stat_misses, 1, __ATOMIC_RELAXED);
+    rc = efs_meta_apply_getattr_rev(kv, ino, stat_ask_coord, &ask, out,
+                                    revision, content_epoch);
+    if (rc == EFS_OK && rev && !ask.asked && S_ISREG(out->mode)) {
+        pthread_mutex_lock(&stat_cache_mu);
+        *e = (struct stat_cached){rev, *revision, *content_epoch, *out};
+        pthread_mutex_unlock(&stat_cache_mu);
+    }
+    return rc;
+}
+
 int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                                efs_txn_coord_fn coord, void *ctx,
                                struct efs_meta_stat *out, uint64_t *revision,

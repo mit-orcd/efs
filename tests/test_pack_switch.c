@@ -1,4 +1,4 @@
-/* W125 packer metadata over a mem KV: admit a segment, switch staged files
+/* W125 packer metadata over an LSM KV: admit a segment, switch staged files
  * into it with the exact-source CAS, and keep the ledger's live/dead counts
  * consistent with every later overwrite, unlink sweep and cancel. */
 #include "efs/pack_mapping.h"
@@ -6,6 +6,9 @@
 #include "efs/meta_cmd.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
+#include "efs/kv_lsm.h"
+#include "efs/txn.h"
+#include "test_tmpdir.h"
 #include "efs/raft.h"
 #include <assert.h>
 #include <stdio.h>
@@ -61,9 +64,23 @@ static efs_ino_t create(struct efs_kv *kv, const char *name)
     return ino;
 }
 
+/* K269: a switch moves the lane seq, so a stored GETATTR answer must go. */
+static int coord(void *u, const struct efs_txid *t, uint32_t shard, int *dec)
+{ return efs_txn_decision_get(u, shard, t, dec); }
+static uint64_t cached_revision(struct efs_kv *kv, efs_ino_t ino)
+{
+    struct efs_meta_stat st; uint64_t rev = 0, epoch = 0;
+    assert(!efs_meta_apply_getattr_cached(kv, ino, efs_kv_lsm_ino_revision, coord, kv, &st, &rev, &epoch));
+    return rev;
+}
+
 int main(void)
 {
-    struct efs_kv *kv = efs_kv_mem_create();
+    char dir[EFS_TEST_PATH];
+    struct efs_kv_lsm_cfg cfg = {EFS_KV_LSM_SYNC, 0, 4, 0};
+    efs_test_path(dir, sizeof(dir), "efs-pack-switch-XXXXXX");
+    assert(efs_test_mkdtemp(dir));
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv && efs_meta_apply_init(kv, T0) == EFS_OK);
     enum { N = 6 };
     efs_ino_t ino[N]; uint64_t gen[N]; int made = 0;
@@ -180,7 +197,10 @@ int main(void)
     uint64_t lane_before[N - 1];
     for (int i = 0; i < N - 1; i++)
         assert(efs_meta_apply_lane_seq(kv, ino[i], gen[i], 0, &lane_before[i]) == EFS_OK);
+    uint64_t stored = cached_revision(kv, ino[0]);
+    assert(cached_revision(kv, ino[0]) == stored);
     assert(efs_meta_apply_pack_switch(kv, sw, &live) == EFS_OK && live == 4);
+    assert(cached_revision(kv, ino[0]) == stored + 1);
     struct efs_pack_object *cur = calloc(1, sizeof(*cur));
     assert(!efs_pack_object_get(kv, EFS_RAFT_GROUP_SHARD, 77, 1, cur));
     struct efs_pack_ledger_usage u;
@@ -383,7 +403,7 @@ int main(void)
     }
 
     free(image); free(o); free(sw); free(wire); free(back); free(cur);
-    efs_kv_mem_free(kv);
+    efs_kv_lsm_close(kv);
     puts("pack switch: admit, exact-source CAS, cancel, replay, overwrite release, sweep release, retire, candidate index, compare-and-delete UNINDEX, backfill cursor, K37 degraded marks PASS");
     return 0;
 }

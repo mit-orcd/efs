@@ -166,12 +166,18 @@ def main(root):
           '    k269_compact(h->kv);\n    memset(&k269_t, 0, sizeof(k269_t));\n'
           '    uint64_t k_t0 = k269_ns(), k_c0 = k269_cpu();\n\n'
           '    {\n        uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino));\n        hint=host_namespace_leader_hint(h,ig);')
-    patch(root, f, '    if (rc == EFS_OK)\n        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_read_coord, &txn,\n                                        &st, &rev, &epoch);\n    if (rc != EFS_OK && txn.unhosted_coordinator) {\n        uint8_t need[2];host_need_both(need);\n        host_fwd_getattr(',
+    call = ('    if (rc == EFS_OK)\n        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_read_coord, &txn,\n'
+            '                                        &st, &rev, &epoch);\n')
+    if 'efs_meta_apply_getattr_cached(' in (root / f).read_text():  # a tree with the K269 reuse
+        call = ('    if (rc == EFS_OK)\n        rc = efs_meta_apply_getattr_cached(h->kv, ino, efs_kv_lsm_ino_revision,\n'
+                '                                           host_txn_read_coord, &txn, &st, &rev,\n'
+                '                                           &epoch);\n')
+    tail = ('    if (rc != EFS_OK && txn.unhosted_coordinator) {\n        uint8_t need[2];host_need_both(need);\n'
+            '        host_fwd_getattr(')
+    patch(root, f, call + tail,
           '    struct k269 k_pre = k269_t;\n    struct efs_kv_scan_stats k_ss;\n    efs_kv_lsm_scan_stats(NULL, 1);\n'
-          '    uint64_t k_a0 = k269_ns(), k_ac0 = k269_cpu();\n'
-          '    if (rc == EFS_OK)\n        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_read_coord, &txn,\n                                        &st, &rev, &epoch);\n'
-          '    uint64_t k_a1 = k269_ns(), k_ac1 = k269_cpu();\n    efs_kv_lsm_scan_stats(&k_ss, 0);\n'
-          '    if (rc != EFS_OK && txn.unhosted_coordinator) {\n        uint8_t need[2];host_need_both(need);\n        host_fwd_getattr(')
+          '    uint64_t k_a0 = k269_ns(), k_ac0 = k269_cpu();\n' + call +
+          '    uint64_t k_a1 = k269_ns(), k_ac1 = k269_cpu();\n    efs_kv_lsm_scan_stats(&k_ss, 0);\n' + tail)
     patch(root, f, '        read_prof_add(&g_read_prof.ga_getattr, p2 - p1);\n        read_prof_tick();\n    }\n',
           '        read_prof_add(&g_read_prof.ga_getattr, p2 - p1);\n        read_prof_tick();\n    }\n'
           '    if (k269_out) {\n        uint64_t k_t1 = k269_ns(), k_c1 = k269_cpu();\n        struct host_view k_v0, k_v1;\n'

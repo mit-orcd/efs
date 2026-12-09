@@ -1023,6 +1023,17 @@ int efs_meta_apply_getattr_rev(struct efs_kv *kv, efs_ino_t ino,
                                struct efs_meta_stat *out, uint64_t *revision,
                                uint64_t *content_epoch);
 
+/* K269: getattr_rev, answered from this process's last reduction of a regular
+ * file while rev_of(kv, ino) is unchanged. The caller takes its read proof
+ * first, as for getattr_rev: reuse saves KV work, never a proof. Not for
+ * apply-side callers. rev_of is efs_kv_lsm_ino_revision. */
+int efs_meta_apply_getattr_cached(struct efs_kv *kv, efs_ino_t ino,
+                                  uint64_t (*rev_of)(struct efs_kv *, efs_ino_t),
+                                  efs_txn_coord_fn coord, void *ctx,
+                                  struct efs_meta_stat *out, uint64_t *revision,
+                                  uint64_t *content_epoch);
+void efs_meta_stat_cache_counts(uint64_t *hits, uint64_t *misses);
+
 /* GETATTR: the validated double collect (§7.3).
  *
  * Size and the write timestamps do not live on the inode row — they are
