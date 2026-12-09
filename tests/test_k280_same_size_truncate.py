@@ -9,7 +9,7 @@ as a loaded member's Raft commits do. Then `ftruncate(fd, size)` with the file's
 PASS: ftruncate() returns 0 in under 2 s. Before the change it takes the change barrier, which recalls the mount's own
 rights; the member refuses the SURRENDER behind the pin and drives it for 9 s or more; the call fails EIO at 8 s.
 `--probe` runs a same-size truncate, a growing truncate, chmod and utimens each on its own file and prints the time and
-errno of each (K280 page, step 3); it asserts nothing.
+errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of them on a fresh cluster (a later op meets the earlier ones' held commits).
 """
 import os, sys, tempfile, time
 from pathlib import Path
@@ -74,12 +74,13 @@ def main():
         k.place_leaders(c, 1, groups=(0,), timeout=15)
         k.place_leaders(c, 2, groups=(2,), timeout=15)
         w = k.Mount(c, 1, 'writer')
-        names = ('same', 'grow', 'chmod', 'utimens') if probe else ('same',)
+        only = [x[7:] for x in sys.argv if x.startswith('--only=')]
+        names = tuple(only) or (('same', 'grow', 'chmod', 'utimens') if probe else ('same',))
         for op in names:
             took, err = one(c, w, drop, 'f-' + op, op)
             print('%s: %s after %.2f s' % (op, err or '0', took), flush=True)
             drop.unlink(missing_ok=True)
-            if not probe:
+            if not probe and not only:
                 assert err is None and took < BOUND_S, 'same-size ftruncate(): %s after %.2f s' % (err or '0', took)
         print('K280 same-size ftruncate PASS' if not probe else 'K280 probe done')
         return 0
