@@ -48,7 +48,7 @@ static pthread_t open_thread;
 static unsigned open_handoffs;
 static int open_started;
 static __thread struct open_call *opening_call;
-static int try_open_attach(struct efs_file_delegation *f);
+static int try_open_attach(struct efs_file_delegation *f, int read_only);
 static int attr_started;
 static unsigned live;
 static uint64_t sequence;
@@ -230,6 +230,7 @@ struct open_drain_wait {
     struct open_drain_wait *next;
     uint64_t grant;
     int error;
+    int read_only; /* K284: a plain O_RDONLY open, which can be served the stored bytes */
 };
 
 /* mu held. Each waiting OPEN retains its first drain failure even if a
@@ -539,6 +540,11 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         return rc;
     }
     set_mode(f, 0, v.owner, v.owner);
+    /* K284: the owner's flush was refused for room and it keeps its bytes. A read-only open is not refused for
+     * that: it reads what is stored, as POSIX allows for bytes not yet stored. Writers and every other stored
+     * error stay refused (a write beside the owner's retained image has no order, K236). */
+    if (v.error == EFS_ERR_QUOTA && v.has_quota_attrs && deferred && deferred->read_only)
+        return EFS_OK;
     if (v.error)
         return v.error;
     *waiting = !!opening;
@@ -845,7 +851,8 @@ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi
             file_put(f);
         rc = EFS_OK;
     } else if (ok)
-        rc = opening_call ? try_open_attach(f) : reconcile(f, 1, 0);
+        rc = opening_call ? try_open_attach(f, !created && (fi->flags & (O_ACCMODE | O_TRUNC)) == O_RDONLY) :
+                            reconcile(f, 1, 0);
     if (rc == EFS_OK) {
         h->delegation = f;
         return EFS_OK;
@@ -1620,9 +1627,9 @@ static void *open_events(void *unused)
     return NULL;
 }
 
-static int try_open_attach(struct efs_file_delegation *f)
+static int try_open_attach(struct efs_file_delegation *f, int read_only)
 {
-    struct pending_open current = {.file = f, .absolute = efs_client_rpc_deadline_ms()};
+    struct pending_open current = {.file = f, .absolute = efs_client_rpc_deadline_ms(), .drain = {.read_only = read_only}};
     int rc = identity(&current.id);
     if (rc != EFS_OK)
         return rc;

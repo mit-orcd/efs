@@ -1524,6 +1524,14 @@ def quota_observation(cluster):
         assert not rc and match, reply
         return int(match[1])
 
+    # K284: a stored file that the owner keeps open with its cache rights; its flush is refused once room is gone.
+    stored = k.payload('k284-stored', CHUNK)
+    keep = os.open(owner.path / 'k284', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    assert os.pwrite(keep, stored, 0) == CHUNK
+    os.fsync(keep)
+    for _ in range(3):  # the third data call of a mount asks for the cache rights
+        assert os.pwrite(keep, stored[:PART], 0) == PART
+        os.fsync(keep)
     prior = used()
     charge = 0
     for i in range(16):
@@ -1550,13 +1558,18 @@ def quota_observation(cluster):
     # obtaining the quiesced owner's attributes would return size zero.
     first = remote.stat()
     assert first.st_size == len(body), first
+    # K284: a read-only open is not refused for the owner's refused flush. It reads what is stored (nothing of
+    # this new file: the owner's bytes are retained, never zeros or a prefix of them), as POSIX allows.
+    with remote.open('rb') as f:
+        got = f.read()
+    print(f'retained new file read on the peer: {len(got)} bytes', flush=True)
+    assert got == b'', f'the peer read {len(got)} bytes of a file whose bytes are not stored'
     try:
-        granted = os.open(remote, os.O_RDONLY)
+        os.open(remote, os.O_RDWR)
     except OSError as err:
         assert err.errno == errno.EIO, err
     else:
-        os.close(granted)
-        raise AssertionError('metadata observation granted access to retained data')
+        raise AssertionError('a writer was admitted beside the owner\'s retained data')
     try:
         os.chmod(remote, 0o640)
     except OSError as err:
@@ -1566,6 +1579,20 @@ def quota_observation(cluster):
     observed = remote.stat()
     assert (observed.st_size, observed.st_mode, observed.st_mtime_ns) == (
         first.st_size, first.st_mode, first.st_mtime_ns)
+    # K284: the owner's pwrite() of a stored file returns, its fsync() is refused for room. A mount that never
+    # wrote the file reads the stored bytes, on every open and on each of several reads (the third asks for rights).
+    fresh = k.payload('k284-fresh', PART)
+    assert os.pwrite(keep, fresh, PART) == PART
+    try:
+        os.fsync(keep)
+    except OSError as err:
+        assert err.errno in (errno.ENOSPC, errno.EDQUOT), err
+    else:
+        raise AssertionError('fsync() on a full member returned 0')
+    for _ in range(3):
+        with (peer.path / 'k284').open('rb') as f:
+            for off in (0, CHUNK // 2, 0, PART):
+                assert os.pread(f.fileno(), PART, off) == stored[off:off + PART], 'the peer did not read the stored bytes'
     cluster.stop(3)
     cluster.start(3, quota='1G')
     cluster.wait_members([1, 2, 3], 3)
@@ -1574,7 +1601,10 @@ def quota_observation(cluster):
     with local.open('rb') as f:
         os.fsync(f.fileno())
     assert remote.read_bytes() == body
-    print('PASS retained-quota-observation, denied data/mutation and exact recovery', flush=True)
+    os.fsync(keep)  # room is back: the retained write is stored
+    assert (peer.path / 'k284').read_bytes() == stored[:PART] + fresh + stored[2 * PART:]
+    os.close(keep)
+    print('PASS retained-quota-observation, stored bytes for a reader, denied writer/mutation and exact recovery', flush=True)
 
 
 def failed_shared_append(cluster):
@@ -1865,8 +1895,10 @@ NOT_WIRED_MODES = {
                             'docs/testing/k236-finish-20261204.md',
     '--directory-pressure': '47 of 48 at eight copies on amd (Dec 5, two series): in one copy of the first series '
                             'member 3 exited 1 at start with an empty log; not seen again, cause not found',
-    '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s: a 50 s row at two slots adds '
-                           '12.5 s to the budgeted gate, which has 43 s left of 1750 s (about 30 s with it); the lead rules',
+    '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s; with the K284 case (a reader on '
+                           'the second mount reads the stored bytes beside an owner whose flush was refused) one copy '
+                           'ran 41.9 s on amd (Dec 9; red on devel `0e4f0958b`: the peer open fails EIO). A 60 s row at '
+                           'two slots does not fit the budgeted gate (1750 of 1750 s); candidate live group, the lead rules',
 }
 
 
