@@ -1730,6 +1730,35 @@ static int local_usable(struct efs_metadata_barrier *b)
     return rc;
 }
 
+/* This mount's own exclusive rights on the file, not blocked: take a local reference with no barrier and no
+ * RPC (b->local.file set), as a read does. Nothing else can change the file while the reference is held. */
+static int local_take(struct efs_metadata_barrier *b, const struct efs_inode *row)
+{
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[row->ino % DELEG_BUCKETS]; f; f = f->next) {
+        if (f->ino == row->ino && f->gen == row->generation && f->exclusive && !f->blocked) {
+            f->flush_cookie = 0;
+            f->references++;
+            f->admitted++;
+            b->local.file = f;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return b->local.file != NULL;
+}
+
+/* K280: EFS_OK with b->local.file set when the mount holds exclusive rights on this file (end it with
+ * efs_metadata_end), EFS_OK without it when it holds none: the caller then takes the ordinary barrier. */
+int efs_metadata_local(struct efs_metadata_barrier *b, const struct efs_inode *row)
+{
+    if (!S_ISREG(row->mode))
+        return EFS_OK;
+    b->ino = row->ino;
+    b->generation = row->generation;
+    return local_take(b, row) ? local_usable(b) : EFS_OK;
+}
+
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
     if (reading && attr_call && attr_call->pending)
@@ -1748,21 +1777,8 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         return EFS_OK;
     b->ino = row->ino;
     b->generation = row->generation;
-    if (reading) {
-        pthread_mutex_lock(&mu);
-        for (struct efs_file_delegation *f = files[row->ino % DELEG_BUCKETS]; f; f = f->next) {
-            if (f->ino == row->ino && f->gen == row->generation && f->exclusive && !f->blocked) {
-                f->flush_cookie = 0;
-                f->references++;
-                f->admitted++;
-                b->local.file = f;
-                break;
-            }
-        }
-        pthread_mutex_unlock(&mu);
-        if (b->local.file)
-            return local_usable(b);
-    }
+    if (reading && local_take(b, row))
+        return local_usable(b);
     int rc = identity(&b->id);
     if (rc == EFS_OK)
         rc = efs_client_session_admit(efs_kv_inode_shard(b->ino), &b->id);
