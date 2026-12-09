@@ -404,8 +404,9 @@ Historical October 22 legend (retained):
 | K278 | A sequential read waits for the chunk map after inode checks overlap | Alpha 1.1 performance investigation — Read map latency and extra range requests | OPEN | no | [K278](k/K278.md) |
 | K279 | RDMA receive and reply wakeups consume CPU during metadata operations | Alpha 1.1 performance investigation — Transport CPU and unmeasured wakeup latency | OPEN | no | [K279](k/K279.md) |
 | K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | OPEN | yes | [K280](k/K280.md) |
+| K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
 
-Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 33 OPEN (280 rows).
+Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 34 OPEN (281 rows).
 <!-- K-REGISTER:END -->
 
 
