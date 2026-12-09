@@ -33,23 +33,24 @@ run)
     side=$2 label=$3 seed=$(cat $SEEDF) mnt=$T/mnt
     mkdir -p $mnt
     pid() { pgrep -f "^$W/$side/efs-fuse $seed $mnt\$"; }
-    mnt_up() { $W/$side/efs-fuse $seed $mnt >> $T/fuse-$label.log 2>&1 < /dev/null && mountpoint -q $mnt || { echo "mount failed, $T/fuse-$label.log"; exit 1; }; }
+    mnt_up() { env ${TRACE:+EFS_DCACHE_TRACE=1} $W/$side/efs-fuse $seed $mnt >> $T/fuse-$label.log 2>&1 < /dev/null && mountpoint -q $mnt || { echo "mount failed, $T/fuse-$label.log"; exit 1; }; }
     mnt_down() { p=$(pid); fusermount3 -u $mnt; while [ -e /proc/$p/exe ]; do sleep 0.2; done; } # a new mount waits for the old process
     : > $T/fuse-$label.log; mnt_up
     w="python3 $W/head/scripts/evidence/k274/timing_write.py"
     leaders=$(timeout 30 $W/head/efs-mgmt raft-status $seed 2>/dev/null | grep -m1 -o 'leaders .*' || true)
-    $w prepare $mnt/$label-u 0 $MIB; $w prepare $mnt/$label-a 0 $MIB
+    $w prepare $mnt/$label-u 0 $MIB; [ "${ONLY:-}" = u ] || $w prepare $mnt/$label-a 0 $MIB
     [ -z "${COLD:-}" ] || { mnt_down; mnt_up; } # COLD=1: the rewriting mount has not written or read the files
     for shape in "u 16 rewrite-unaligned" "a 0 rewrite-aligned" "n 16 new-unaligned"; do
         set -- $shape
+        [ -z "${ONLY:-}" ] || [ "$1" = "$ONLY" ] || continue # ONLY=u: the unaligned rewrite alone
         count() { grep -c "k274 get site=$1" $T/fuse-$label.log || true; } # probe.py builds only (COUNT=1)
         s0=$(count snap) l0=$(count load)
         echo "$label side=$side $3 $($w run $mnt/$label-$1 $2 $MIB)"
         [ -z "${COUNT:-}" ] || echo "$label $3 flush-data-reads=$(($(count snap) - s0)) load-reads=$(($(count load) - l0))"
         [ -z "${CHECK:-}" ] || { mnt_down; mnt_up; echo "$label $3 $($w check $mnt/$label-$1 0 $MIB)"; }
     done
-    echo "$label side=$side rand4k $($w rand $mnt/$label-a 0 $MIB)"
-    if [ -z "${NOREAD:-}" ]; then # a 10 GiB file written by this mount, read back through a new one
+    [ -n "${ONLY:-}" ] || echo "$label side=$side rand4k $($w rand $mnt/$label-a 0 $MIB)"
+    if [ -z "${NOREAD:-}" ] && [ -z "${ONLY:-}" ]; then # a 10 GiB file written by this mount, read back through a new one
         $w prepare $mnt/$label-r 0 10240; mnt_down; mnt_up
         echo "$label side=$side read10g $($w read $mnt/$label-r 0 10240)"
     fi
