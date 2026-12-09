@@ -16,7 +16,7 @@ cat $SRC >/dev/null
 echo "name=$name mode=$mode transport=$EFS_TRANSPORT utc=$(date -u +%T) load=$(cut -d' ' -f1-3 /proc/loadavg)"
 mnt; t write10g "dd if=$SRC of=$MNT/a bs=1M count=10240 conv=fsync status=none"; umnt
 if [ "${ONLY:-}" = rand4k ]; then # the one row that differed: three passes of it on one fresh mount
-  mnt; for i in 1 2 3; do t rand4k-$i "fio --name=r --end_fsync=1 --randrepeat=1 --ioengine=psync --filename=$MNT/a --rw=randwrite --bs=4k --filesize=1g --io_size=64m --output-format=terse"
+  mnt; for i in $(seq ${PASSES:-3}); do t rand4k-$i "fio --name=r --end_fsync=1 --randrepeat=1 --ioengine=psync --filename=$MNT/a --rw=randwrite --bs=4k --filesize=1g --io_size=64m --output-format=terse"
     awk -F';' '/^3;/{print "  fio write runtime_ms=" $50}' $OUT/rand4k-$i.log; done; umnt; exit $bad
 fi
 mnt; t read10g "dd if=$MNT/a of=/dev/null bs=1M status=none"; umnt
