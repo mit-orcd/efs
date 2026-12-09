@@ -3,7 +3,7 @@
 
 Three private loopback members, one mount. An 8 MiB file (64 write lanes): each round appends nine blocks (fsync() after each),
 then shrinks by one block, so every new length is larger than the one before (a shrink to a smaller length would
-prune the fence history and hide the defect). 300 rounds, no pause. Every ftruncate() must return 0 and st_size
+prune the fence history and hide the defect). 40 rounds (the history holds 32), no pause. Every ftruncate() must return 0 and st_size
 must be the new size.
 EFS_STORE_ROOT puts the stores somewhere else than TMPDIR."""
 import os, shutil, sys, tempfile, time
@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, fuse_ok
 
-SHRINKS, BLOCK, BASE = int(os.environ.get('SHRINKS', 300)), 4096, 8 << 20
+SHRINKS, BLOCK, BASE = int(os.environ.get('SHRINKS', 40)), 4096, 8 << 20
 
 if not fuse_ok():
     print('SKIP: no FUSE')
