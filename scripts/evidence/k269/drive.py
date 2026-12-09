@@ -4,7 +4,7 @@
 TREE is built (`make -j16 all efsd`), patched by probe.py or stock. WORK must be on a disk, not tmpfs, with 20 GiB free
 per 10 GiB of BIG_GIB (default 10). Files are written on mount a; every measured read is an O_DIRECT read() of up to
 1 MiB on mount b, so each one reaches efs-fuse and sends a GETATTR. PHASE names (default: all): f1 f8 f64 m64 g1 big
-p4k append compact. Output: one line per phase (read() and probe medians) and WORK/phases.json. EFS_EVIDENCE_PORTS
+p4k append changed compact (changed needs f64: one read() after each rewrite). Output: one line per phase (read() and probe medians) and WORK/phases.json. EFS_EVIDENCE_PORTS
 keeps the ports in a range. K269_STORES (a new directory)
 puts the member stores somewhere else than WORK, for a host that refuses FUSE mounts on its data disk. A stock TREE gives the untraced read() time and the EFS_READ_PROF averages only."""
 import collections, json, mmap, os, re, subprocess, sys, threading, time
@@ -14,7 +14,7 @@ KB, MB, CS = 1024, 1 << 20, 128 * 1024
 BIG = int(os.environ.get('BIG_GIB', '10')) * 1024 * MB
 SIZES = {'f1': CS, 'f8': MB, 'f64': 8 * MB, 'm64': 64 * MB, 'g1': 1024 * MB, 'big': BIG}
 P4K_SECONDS, P4K_MAX, SAMPLES = int(os.environ.get('P4K_SECONDS', '150')), 32768, 2000
-ALL = list(SIZES) + ['p4k', 'append', 'compact']
+ALL = list(SIZES) + ['p4k', 'append', 'changed', 'compact']
 
 
 def pct(v, p):
@@ -157,6 +157,23 @@ def main(tree, work, phases):
                     stop.set()
                     t.join()
                 print(json.dumps({'appends_during_' + file: count[0]}), flush=True)
+        if 'changed' in phases:
+            # one GETATTR per published rewrite from the other mount, the worst case for reuse: both fds stay open, so
+            # each measured O_DIRECT read() sends one GETATTR and none finds an unchanged file
+            fd = os.open(a.path / 'f64', os.O_WRONLY)
+            rd = os.open(b.path / 'f64', os.O_RDONLY | os.O_DIRECT)
+            ino = os.fstat(rd).st_ino
+            block, buf, lat = os.urandom(4 * KB), mmap.mmap(-1, MB), []
+            rows.new()
+            for i in range(int(os.environ.get('CHANGED_N', '600'))):
+                os.pwrite(fd, block, (i % 64) * CS)
+                os.fsync(fd)
+                t0 = time.perf_counter()
+                assert os.preadv(rd, [buf], 0) == MB
+                lat.append((time.perf_counter() - t0) * 1e6)
+            os.close(fd)
+            os.close(rd)
+            report('changed', ino, lat, rows.new(), {}, out)
         if 'compact' in phases:
             (work / 'probe.compact').touch()
             for file in [f for f in ('f1', 'f64', 'big', 'p4k') if f in phases]:
