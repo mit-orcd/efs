@@ -8506,7 +8506,7 @@ static int dcache_store_full_chunk(efs_ino_t ino, uint32_t ci,
         if (!chunk)
             return -1;
         memcpy(chunk, src, cs);
-        struct dcache_init in = { 1, 0, 1, 0, 0 };
+        struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
         if (dcache_merge_owned(ino, ci, 0, src, cs, chunk, cs, &in) < 0) {
             efs_buf_free(chunk, cs);
             return -1;
@@ -8527,7 +8527,7 @@ static int dcache_store_full_owned_run(efs_ino_t ino, uint32_t ci, uint8_t *chun
     if (dcache_patch_full(ino, ci, chunk, cs) == 0) {
         efs_buf_free(chunk, cs);
     } else {
-        struct dcache_init in = { 1, 0, 1, 0, 0 };
+        struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
 
         if (dcache_merge_owned(ino, ci, 0, chunk, cs, chunk, cs, &in) < 0)
             return -1;
@@ -11596,7 +11596,7 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
             if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
             p->body[i] = NULL;
             /* Never claim zeros outside our range are a published base. */
-            struct dcache_init in = {0, 0, 0, off, n};
+            struct dcache_init in = {0, 0, 0, off, n, 0};
             dcache_apply_init(e, &in);
         } else {
             if (!e->dirty) {
