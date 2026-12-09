@@ -6409,6 +6409,9 @@ struct dcache_ent {
     uint32_t len;
     int dirty;
     int have_base; /* 1 = data[] is a complete chunk; 0 = sparse patches */
+    /* K274: have_base=0 and ONE range, stored without reading the old chunk because the piece was most of it; it
+     * becomes have_base=1 when the ranges cover the chunk, and the base is read when something else needs it. */
+    uint8_t lazy;
     /* 1 = this slot holds a pin on its ino in g_dcache_pins (set at the
      * clean→dirty transition, cleared when the slot's data is published
      * or dropped). Guards against double-count on re-dirty. */
@@ -8156,6 +8159,7 @@ struct dcache_init {
     uint64_t base_gen; /* ignored when full */
     int full;          /* whole-chunk image: nrange 0, UNCOND */
     uint32_t off, len; /* the range this write owns (partial) */
+    int lazy;          /* K274: no base was read; the first of the pieces that may cover the chunk */
 };
 /* Caller holds the slot mutex through ownership lookup and installation. */
 static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
@@ -8229,6 +8233,29 @@ static void dcache_add_range(struct dcache_ent *e, uint32_t off, uint32_t len)
     }
 }
 
+/* K274: a lazy entry holds zeros outside its one range. A piece that touches or overlaps that range keeps it one
+ * range, and a range of the whole chunk makes the entry the whole chunk's bytes: have_base=1, as after a load.
+ * Any other piece would add a second range (a ninth collapses to UNCOND and would publish the zeros as the chunk's
+ * bytes), so it is refused here and the base is read for it. Caller holds the slot mutex. */
+static int dcache_lazy_open(const struct dcache_ent *e)
+{
+    return e->lazy && !e->have_base;
+}
+
+static int dcache_lazy_takes(const struct dcache_ent *e, uint32_t off, uint32_t len)
+{
+    return e->nrange == 1 && off <= e->roff[0] + e->rlen[0] && e->roff[0] <= off + len;
+}
+
+static void dcache_lazy_settle(struct dcache_ent *e)
+{
+    if (dcache_lazy_open(e) && e->nrange == 1 && !e->roff[0] && e->rlen[0] == e->len) {
+        e->have_base = 1;
+        e->lazy = 0;
+        DTRACE(e, "lazy-settle");
+    }
+}
+
 /* Atomic full overwrite fast path: preserve the admission budget by using
  * the existing body instead of allocating another chunk on a cache hit. */
 static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
@@ -8250,6 +8277,7 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     memcpy(e->data, src, cs);
     dcache_add_range(e, 0, cs);
     e->have_base = 1;
+    e->lazy = 0;
     e->nrange = 0;
     e->base_gen = EFS_CHUNK_BASE_UNCOND;
     e->image_epoch = efs_client_epoch_get(ino);
@@ -8270,6 +8298,10 @@ static int dcache_patch(efs_ino_t ino, uint32_t ci, uint32_t off, const uint8_t 
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
     struct dcache_ent *e = dcache_find(s, ino, ci);
+    if (e && e->data && off + len <= e->len && dcache_lazy_open(e) && !dcache_lazy_takes(e, off, len)) {
+        pthread_mutex_unlock(mu);
+        return -1; /* K274: the load reads the base and folds this piece in */
+    }
     if (e && e->data && off + len <= e->len) {
         memcpy(e->data + off, src, len);
         if (!e->dirty) {
@@ -8286,6 +8318,7 @@ static int dcache_patch(efs_ino_t ino, uint32_t ci, uint32_t off, const uint8_t 
             dcache_note_dirty_bytes((int64_t)e->len);
         }
         dcache_add_range(e, off, len);
+        dcache_lazy_settle(e);
         DTRACE(e, "patch off=%u len=%u", off, len);
         pthread_mutex_unlock(mu);
         efs_rdcache_invalidate(ino, ci);
@@ -8375,15 +8408,21 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     if (!chunk)
         return -1;
 
-    int have_base = 0;
+    int have_base = 0, lazy = 0, lazy_refused = 0;
     uint64_t bg = 0;
     struct efs_chunk_entry ce;
     if (export_chunk_copy(ino, ci, &ce) == 0)
         bg = ce.generation;
+again:
     if (efs_rdcache_get(ino, ci, chunk, cs) == 0) {
         have_base = 1;
     } else {
-        if (bg) {
+        /* K274: most of the chunk, from one end: the rest is likely the next piece of the same write(), and a flush
+         * reads the base itself whatever is loaded here. Nothing is read until the ranges cover the chunk, or
+         * something needs the rest. */
+        if (bg && !lazy_refused && (uint64_t)len * 2 >= cs && (!off || off + len == cs))
+            lazy = 1;
+        else if (bg) {
             int frc;
             BASE_STEP(frc, efs_client_fetch_published_chunk(ino, ci, chunk, cs));
             have_base = frc == EFS_OK;
@@ -8393,10 +8432,15 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     }
     memcpy(chunk + off, src, len);
     {
-        struct dcache_init in = { have_base, bg, 0, off, len };
+        struct dcache_init in = { have_base, bg, 0, off, len, lazy };
         int folded = dcache_merge_owned(ino, ci, off, src, len, chunk, cs,
                                         &in);
 
+        if (folded == 2) { /* K274: the entry refused a second range without a base */
+            lazy = 0;
+            lazy_refused = 1;
+            goto again;
+        }
         if (folded < 0) {
             efs_buf_free(chunk, cs);
             return -1;
@@ -8608,6 +8652,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     e->ci = ci;
     dcache_set_dirty(e, dcache_slot(ino, ci));
     e->have_base = 1;
+    e->lazy = 0;
     e->nrange = 0;
     e->whole_seq = 0;
     e->sent_whole = e->unheard = 0;
@@ -8683,6 +8728,7 @@ static void dcache_apply_init(struct dcache_ent *e,
     if (in->full) {
         e->wend = e->len;
         e->have_base = 1;
+        e->lazy = 0;
         e->nrange = 0;
         e->base_gen = EFS_CHUNK_BASE_UNCOND;
         e->image_epoch = efs_client_epoch_get(e->ino);
@@ -8691,6 +8737,7 @@ static void dcache_apply_init(struct dcache_ent *e,
         return;
     }
     e->have_base = in->have_base;
+    e->lazy = !in->have_base && in->lazy;
     /* UNCOND publishes the slot's image as the whole chunk with no CAS and
      * no merge-base fetch. A slot keeps it after its full-chunk body was
      * published and dropped (D23); a partial load onto that slot must
@@ -8707,6 +8754,8 @@ static void dcache_apply_init(struct dcache_ent *e,
     e->base_gen = in->have_base ? in->base_gen : 0;
     e->nrange = 0;
     dcache_add_range(e, in->off, in->len);
+    if (e->lazy)
+        DTRACE(e, "lazy-store off=%u len=%u", in->off, in->len);
 }
 
 static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
@@ -8825,6 +8874,23 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
     pthread_mutex_lock(mu);
     struct dcache_ent *e = dcache_find(s, ino, ci);
     if (e && dcache_keep_on_drop(e) && e->len >= cs && off + len <= e->len) {
+        if (dcache_lazy_open(e) && !(in && in->full) && !dcache_lazy_takes(e, off, len)) {
+            /* K274: a second range on an entry whose gaps are zeros. */
+            if (in && in->lazy) {
+                pthread_mutex_unlock(mu);
+                return 2; /* refused: the caller reads the base */
+            }
+            if (in && in->have_base) {
+                /* The base as read, our earlier range over it, this piece over both: what a load would have made. */
+                for (uint8_t i = 0; i < e->nrange; i++)
+                    memcpy(chunk + e->roff[i], e->data + e->roff[i], e->rlen[i]);
+                memcpy(chunk + off, src, len);
+                memcpy(e->data, chunk, cs);
+                e->have_base = 1;
+                e->base_gen = in->base_gen;
+            }
+            e->lazy = 0; /* no base was read (a failed load): sparse, as before */
+        }
         if (!e->dirty) {
             dcache_set_dirty(e, s);
             dcache_pin_add(e);
@@ -8832,6 +8898,7 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
         }
         memcpy(e->data + off, src, len);
         dcache_add_range(e, off, len);
+        dcache_lazy_settle(e);
         if (in && in->full) {
             /* Full bytes and ownership become visible in the same lock hold.
              * Older in-flight images cannot replace this accepted overwrite. */
@@ -8902,6 +8969,7 @@ static void dcache_install_image(struct dcache_ent *e, uint8_t *img,
     }
     memcpy(e->data, img, len);
     e->have_base = 1;
+    e->lazy = 0;
 }
 
 /* D23 (decided Oct 2 2026): a clean body whose publish has COMMITTED is
