@@ -1759,10 +1759,18 @@ void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len)
 }
 void efs_rdma_message_release(struct efs_rdma_conn *rc)
 { efs_rmsg_rx_release(&rc->messages); }
+void efs_rdma_message_place(struct efs_rdma_conn *rc,uint32_t hdr_len,void *body,uint32_t body_len)
+{ efs_rmsg_rx_place(&rc->messages,hdr_len,body,body_len); }
+const void *efs_rdma_message_placed(struct efs_rdma_conn *rc,uint32_t *body_len)
+{
+    const struct efs_rmsg_view *v=efs_rmsg_rx_peek(&rc->messages);
+    if (!v) return NULL;
+    *body_len=v->body_len;return v->body;
+}
 void *efs_rdma_message_take(struct efs_rdma_conn *rc)
 {
     struct efs_rmsg_rx *r=&rc->messages;
-    if (!r->count) return NULL;
+    if (!r->count || r->queue[r->head].body) return NULL; /* direct view: no buffer to hand over */
     struct efs_rmsg_view *v=&r->queue[r->head];uint8_t *p=v->frame;
     memmove(p,p+5,v->len-5);
     r->used-=v->len;__atomic_fetch_sub(&r->global->used,v->len,__ATOMIC_RELAXED);

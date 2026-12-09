@@ -2121,6 +2121,22 @@ int efs_client_rpc_getattr_permissions(efs_export_id_t export_id, efs_ino_t ino,
     return EFS_OK;
 }
 
+static uint64_t getattr_route_key(efs_export_id_t export_id, efs_ino_t ino)
+{
+    struct efs_msg_inode_getattr req;
+    memset(&req, 0, sizeof(req));
+    req.export_id = export_id;
+    req.ino = ino;
+    return efs_meta_read_route_key(EFS_MSG_INODE_GETATTR, &req, sizeof(req));
+}
+
+/* The member that answered the last GETATTR of this inode, or 0. It hosted every group that answer needed. */
+static efs_node_id_t getattr_route(efs_export_id_t export_id, efs_ino_t ino)
+{
+    efs_node_id_t nid = efs_meta_read_route_get(&g_read_routes, getattr_route_key(export_id, ino));
+    return nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE) ? nid : 0;
+}
+
 /* K263: a GETATTR sent ahead of the caller's GETCHUNKS and collected after it. One attempt on one connection: anything
  * but a clean OK reply is a failure the caller answers with its serial sequence, which owns routing and retries. Every
  * connection _send returns goes to _recv: none returns to the pool with a reply unread. */
@@ -2131,9 +2147,8 @@ struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid)
     memset(&req, 0, sizeof(req));
     req.export_id = g_client.export_id;
     req.ino = ino;
-    *nid = efs_meta_read_route_get(&g_read_routes,
-            efs_meta_read_route_key(EFS_MSG_INODE_GETATTR, &req, sizeof(req)));
-    if (*nid && *nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE) && !efs_client_node_is_down(*nid))
+    *nid = getattr_route(req.export_id, ino);
+    if (*nid && !efs_client_node_is_down(*nid))
         conn = efs_client_conn_get(*nid);
     if (!conn)
         conn = raft_voter_conn_skip(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), nid, 0);
@@ -2171,7 +2186,9 @@ int efs_client_rpc_getattr_recv(efs_ino_t ino, efs_node_id_t nid, struct efs_con
         rc = r->status != EFS_INODE_RPC_OK ? rpc_status_to_efs(r->status)
              : efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
         if (rc == EFS_OK) { /* what efs_client_rpc_getattr() learns from the same reply */
-            rpc_learn_leader(r);
+            rpc_learn_leader(r); /* first: a changed leader note drops every route */
+            if (r->read_node_id && r->read_node_id <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE))
+                efs_meta_read_route_note(&g_read_routes, getattr_route_key(g_client.export_id, ino), r->read_node_id);
             efs_client_row_uncached = r->uncached;
             efs_client_epoch_note(ino, r->inode.content_epoch);
             vic_note(&r->inode);
@@ -3583,10 +3600,18 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
         efs_node_id_t nid = 0;
         int prof = rpc_prof_enabled();
         unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-        struct efs_conn *conn = target ? efs_client_conn_get(target)
-                                      : raft_voter_conn_skip(shard, &nid, skip);
-        if (target)
-            nid = target;
+        /* K263: first ask the member that answered this inode's GETATTR, which need not forward. A stale note costs
+         * that one try: no connection means the usual pick at once, and any refusal or loss is retried unpaused. */
+        efs_node_id_t routed = attempt ? 0 : getattr_route(export_id, ino);
+        struct efs_conn *conn = routed ? efs_client_conn_get(routed) : NULL; /* NULL if marked down */
+        if (conn) {
+            nid = routed;
+        } else {
+            routed = 0;
+            conn = target ? efs_client_conn_get(target) : raft_voter_conn_skip(shard, &nid, skip);
+            if (target)
+                nid = target;
+        }
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
         if (!conn || efs_conn_send_msg(conn, EFS_MSG_INODE_GETCHUNKS, &req,
                                       sizeof(req)) != 0) {
@@ -3596,7 +3621,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
              * preserve FileID, range, outputs and the original deadline. */
             skip = nid; target = 0;
             if (last) return EFS_ERR_NET;
-            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            if (!routed && rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
             continue;
         }
@@ -3615,7 +3640,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             payload = NULL;
             skip = nid; target = 0;
             if (last) return EFS_ERR_NET;
-            if (rpc_writer_retry_pause(attempt) != EFS_OK)
+            if (!routed && rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
             continue;
         }
@@ -3641,7 +3666,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             r = NULL;
             /* K171: past the 16 attempts a hint is paused on too: two members
              * naming each other must not spin until the data wait ends. */
-            if ((!target || attempt >= 15) && (last ||
+            if (!routed && (!target || attempt >= 15) && (last ||
                             rpc_writer_retry_pause(attempt) != EFS_OK))
                 return EFS_ERR_BUSY;
             continue;
@@ -3651,7 +3676,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
         free(payload);
         payload = NULL;
         r = NULL;
-        if (last || rpc_writer_retry_pause(attempt) != EFS_OK)
+        if (!routed && (last || rpc_writer_retry_pause(attempt) != EFS_OK))
             return EFS_ERR_BUSY;
     }
     if (!r) {
