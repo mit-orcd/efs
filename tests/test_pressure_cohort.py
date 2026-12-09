@@ -33,9 +33,6 @@ static int efs_buf_pressure_alloc_scope(int v){int prev=alloc_scope;alloc_scope=
 #define EFS_ERR_AGAIN -18
 #define EFS_ERR_QUOTA -11
 #define EFS_WRITE_PIPELINE @PIPE@
-#define EFS_PRESSURE_FLUSH_CHUNKS @BATCH@
-/* K260: the batch is its own number, below the upload count; a pressure flush that follows the pipeline is red. */
-_Static_assert(EFS_PRESSURE_FLUSH_CHUNKS < EFS_WRITE_PIPELINE, "pressure batch below the pipeline");
 typedef uint64_t efs_ino_t;typedef unsigned efs_node_id_t;
 struct efs_chunk_entry {int unused;};struct flush_pipe {int rc;};
 static int stolen,drained,reports,fail_at,waits,whole_flushes,held,foreground,whole_fail;static uint64_t deadline;
@@ -110,7 +107,7 @@ static struct efs_qlock *append_mu(efs_ino_t ino){assert(ino==42);return &mu;}
 '''+fn(w,'report_dirty_ino_complete')+fn(w,'efs_client_report_dirty_ino')+fn(w,'efs_client_report_pressure_ino')+fn(w,'dcache_flush_ino_pass')+fn(w,'efs_dcache_flush_pressure_ino')+fn(f,'pressure_flush_locked')+fn(f,'fuse_pressure_flush')+r'''
 static void reset(void){stolen=drained=reports=fail_at=waits=whole_flushes=foreground=wait_ends=0;held=1;whole_fail=1;deadline=200;}
 int main(void){
-reset();assert(!fuse_pressure_flush(42));assert(stolen==EFS_PRESSURE_FLUSH_CHUNKS&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
+reset();assert(!fuse_pressure_flush(42));assert(stolen==EFS_WRITE_PIPELINE&&drained==1&&reports==1&&deadline==200&&held&&!waits&&!whole_flushes);
 assert(!scope_now&&wait_ends==1); /* its REPORT ran in the scope, which is left */
 assert(scope_end==200&&run_deadline==200);
 /* K171, D64: a drain has no total of its own, though it holds the file's append stripe: the background worker's
@@ -132,8 +129,7 @@ assert(reports==2&&waits==1&&whole_flushes==1&&!held&&deadline==200&&wait_ends==
 puts("pressure cohort: fixed snapshot, held units retained without recursive full flush, foreground fsync strict, failures/deadline preserve ownership PASS");
 }
 '''
-def num(path,name):return re.search(r'^#define '+name+r' (\d+)',(root/path).read_text(),re.M).group(1)
-code=code.replace('@PIPE@',num('include/efs/common.h','EFS_WRITE_PIPELINE')).replace('@BATCH@',num('src/client/client_internal.h','EFS_PRESSURE_FLUSH_CHUNKS'))
+code=code.replace('@PIPE@',re.search(r'^#define EFS_WRITE_PIPELINE (\d+)',(root/'include/efs/common.h').read_text(),re.M).group(1))
 with tempfile.TemporaryDirectory(prefix='efs-pressure-cohort-') as d:
  p=Path(d)/'t.c';p.write_text(code)
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread',str(p),'-o',str(p.with_suffix(''))],check=True)

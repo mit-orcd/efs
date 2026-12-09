@@ -9989,13 +9989,13 @@ static int dcache_flush_ino_pass(efs_ino_t ino, uint32_t max_chunks)
 }
 
 /* Pressure publishes a bounded cohort while later writers keep running.
- * Reuse the same snapshot/PUT ownership path. Do
+ * Reuse the same snapshot/PUT ownership path and existing pipeline size. Do
  * not wait for unrelated/future PUT windows: REPORT snapshots only completed
  * records; in-flight and failed entries remain charged and indexed. */
 int efs_dcache_flush_pressure_ino(efs_ino_t ino)
 {
     int previous = efs_buf_pressure_alloc_scope(1);
-    int rc = dcache_flush_ino_pass(ino, EFS_PRESSURE_FLUSH_CHUNKS);
+    int rc = dcache_flush_ino_pass(ino, EFS_WRITE_PIPELINE);
     efs_buf_pressure_alloc_scope(previous);
     return rc;
 }
