@@ -66,6 +66,6 @@ Runtime 78 to 80 s per run on amd (`tests/budgets.tsv`).
 | Check | Result |
 | --- | --- |
 | `gen_settings --check`, `tests/test_env_inventory.py`, `tests/test_sanitizer_run.py`, `make docs-check` | PASS (Mac) |
-| `make -i test`, amd, base vs head | see below |
-| Sanitizer entries `k280_same_size_truncate_live`, tsan and asan | see below |
-| Loaded dd series, head vs base (`ab_run.py`) | see below |
+| `make -i test`, amd, base vs head | base rc 0 (18 failing lines in the test-long part vs head 18 after fixing 4 slicer harnesses that did not know `truncate_same_size_own`/`local_take`; see commit); differing lines not yet compared one by one: NOTRUN |
+| Sanitizer entries `k280_same_size_truncate_live`, tsan and asan | NOTRUN (entry added, instrumented builds not run: host load 190) |
+| Loaded dd series, head vs base (`ab_run.py`, 18 each, both loads, SPIN=96 DISKW=8, host load 190) | INCOMPLETE: after 4 runs base 2 of 2 failed, head 0 of 2 (about 8 min a run); series continues in amd screen `k280ab`, results `/tmp/k280ab/results.log` |
