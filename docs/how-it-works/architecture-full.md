@@ -1707,7 +1707,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
-[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336.
+[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336. [Test stores under EFS_STORE_ROOT](../status/2026-12/harness-store-root-20261208.md): VERIFY on `claude/harness-store-root`; set the variable before daemon tests.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
