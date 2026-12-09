@@ -4,8 +4,8 @@
 #   timing_host.sh stop             this host's two members, and its listed store directories
 #   timing_host.sh run SIDE LABEL [check]   client: unaligned rewrite, aligned rewrite, new file
 set -euo pipefail
-W=$HOME/k274b RUN=k274b-$USER T=/tmp/k274b SEEDF=$HOME/k274b/seed MIB=${MIB:-2048}
-export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
+W=${W:-$HOME/k274b} RUN=${RUN:-k274b-$USER} T=${T:-/tmp/k274b} SEEDF=${SEEDF:-$HOME/k274b/seed} MIB=${MIB:-2048}
+export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${EFS_RDMA_DEV:-mlx5_2}
 case $1 in
 start)
     mkdir -p $T
@@ -38,7 +38,8 @@ run)
     : > $T/fuse-$label.log; mnt_up
     w="python3 $W/head/scripts/evidence/k274/timing_write.py"
     leaders=$(timeout 30 $W/head/efs-mgmt raft-status $seed 2>/dev/null | grep -m1 -o 'leaders .*' || true)
-    $w prepare $mnt/$label-u 0 $MIB; [ "${ONLY:-}" = u ] || $w prepare $mnt/$label-a 0 $MIB
+    [ -n "${ONLY:-}" ] && [ "$ONLY" != u ] || $w prepare $mnt/$label-u 0 $MIB
+    [ -n "${ONLY:-}" ] && [ "$ONLY" != a ] || $w prepare $mnt/$label-a 0 $MIB
     [ -z "${COLD:-}" ] || { mnt_down; mnt_up; } # COLD=1: the rewriting mount has not written or read the files
     for shape in "u 16 rewrite-unaligned" "a 0 rewrite-aligned" "n 16 new-unaligned"; do
         set -- $shape
@@ -50,7 +51,7 @@ run)
         [ -z "${CHECK:-}" ] || { mnt_down; mnt_up; echo "$label $3 $($w check $mnt/$label-$1 0 $MIB)"; }
     done
     [ -n "${ONLY:-}" ] || echo "$label side=$side rand4k $($w rand $mnt/$label-a 0 $MIB)"
-    if [ -z "${NOREAD:-}" ] && [ -z "${ONLY:-}" ]; then # a 10 GiB file written by this mount, read back through a new one
+    if [ -z "${NOREAD:-}" ] && { [ -z "${ONLY:-}" ] || [ -n "${READ:-}" ]; }; then # a 10 GiB file written by this mount, read back through a new one
         $w prepare $mnt/$label-r 0 10240; mnt_down; mnt_up
         echo "$label side=$side read10g $($w read $mnt/$label-r 0 10240)"
     fi
