@@ -20,6 +20,12 @@ if [ "${ONLY:-}" = rand4k ]; then # the one row that differed: three passes of i
     awk -F';' '/^3;/{print "  fio write runtime_ms=" $50}' $OUT/rand4k-$i.log; done; umnt; exit $bad
 fi
 mnt; t read10g "dd if=$MNT/a of=/dev/null bs=1M status=none"; umnt
+if [ "${ONLY:-}" = tail ]; then # the series' last mount: 4 KiB sequential, 4 KiB random, 1 MiB random, in that order
+  F="fio --name=r --end_fsync=1 --randrepeat=1 --ioengine=psync"
+  mnt; t seq4k "$F --filename=$MNT/s --rw=write --bs=4k --size=512m"
+  t rand4k "$F --filename=$MNT/a --rw=randwrite --bs=4k --filesize=1g --io_size=64m"
+  t rand1m "$F --filename=$MNT/a --rw=randwrite --bs=1m --filesize=10g --io_size=4g"; umnt; exit $bad
+fi
 if [ "$EFS_TRANSPORT" = rdma ]; then
   mnt
   a=$(date +%s.%N)
