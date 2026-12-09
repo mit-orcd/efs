@@ -14,8 +14,9 @@ that devel also has). Not merged.
   not live under /data1/efs".
 - On one host AppArmor refused FUSE mounts under `/data1/efs/runs`
   (`fusermount3: mount failed: Permission denied`), where devel's fixtures put
-  mounts beside stores. The host's local rule was changed at 16:55 local time on
-  December 8, between the runs below and not by this work.
+  mounts beside stores. An administrator changed the host's local rule at 16:55
+  local time on December 8 (not this work), so only `make -i test` below shows
+  the mount failures; devel's later `test-long` there could mount.
 
 ## What changed
 
@@ -55,14 +56,30 @@ store root.
 Hosts: amd (32 threads, ext4 home, XFS on a consumer NVMe at `/data1`, soft RoCE) and
 nuc (8 threads, `/data1` on a SATA disk). Loopback TCP or `auto` transport,
 O_DIRECT stores, 1 GiB quota per member. Builds carry no git metadata. Base is
-devel `1f28b0e28`; the change is `3e489c065`, then `db2f7264d` (two tests only).
+devel `1f28b0e28`; the change is `3e489c065`. The final head `113a6b619`
+(the change, two test fixes and devel `e0cb36a03` merged) was run again, and
+`10f10f625` (one test) after it.
 Both hosts ran other work at times, amd heavily (load up to 80).
 
 | Run | amd `make -i test` | amd `test-long` (278) | nuc `make -i test` | nuc `test-long` (278) |
 | --- | --- | --- | --- | --- |
 | devel, `TMPDIR` on `/data1` | 7 failed | 23 failed | 2 failed | 1 failed |
 | devel, `TMPDIR` in `$HOME` | 0 failed | not usable, see below | 0 failed | 28 failed |
-| change | 1 failed | 21 failed | 1 failed | 2 failed |
+| change `3e489c065` | 1 failed | 21 failed | 1 failed | 2 failed |
+| final `113a6b619` | 3 failed | not run | 0 failed | 1 failed |
+
+- final head: nuc's one red is `test_k122_same_chunk.py`, as on devel. amd's
+  three are `test_rdma_segmented burst`, `burst-asym` and `churn` (soft RoCE,
+  load 53; no daemon, no source change); each then passed 3/3 on devel and on
+  the final head at load 5.
+- final head, variable unset, nuc, both targets: the daemon tests fail with the
+  `EFS_STORE_ROOT is not set` message (10 in `test`, 225 in `test-long`). One
+  test, `test_operator_workflows.py`, still started `efsd` on a store under
+  `TMPDIR`; fixed in `10f10f625`, after which it starts none unset and passes
+  with the variable set.
+- final head, `tests/faults/run_faults.sh OUT --integrate` on nuc: all 18
+  integration cases PASS with stores under the store root. Exit 2 because
+  `fault_sim` was not built, so the simulator layer is NOTRUN.
 
 - devel on `/data1`, `make test`: both hosts fail the harness self-test and
   `test_qualify_driver.py`. amd also fails the five mounted tests
@@ -72,8 +89,7 @@ Both hosts ran other work at times, amd heavily (load up to 80).
 - change, `make test`: only `test_k33_setup.py` (a stub cluster without the new
   mount directory), fixed in `db2f7264d` and passing on both hosts.
 - change, `test-long`: `test_make_test_summary_runner.py` inherited
-  `EFS_STORE_ROOT`, fixed in `db2f7264d` and passing on both hosts. The whole
-  targets were not run again on `db2f7264d` or after merging devel.
+  `EFS_STORE_ROOT`, fixed in `db2f7264d` and passing on both hosts.
 - nuc's other red, `test_k122_same_chunk.py`, fails on devel too.
 - amd's other 20 reds: 18 are also in devel's `/data1` run (disk and load
   deadlines: `test_k122_same_chunk` ×5, `test_k190_unmount_hold`,
@@ -89,11 +105,11 @@ Both hosts ran other work at times, amd heavily (load up to 80).
   headroom"). An earlier old-way run that day (devel plus the logging line) had
   2 failures.
 - nuc's old-way `test-long` ran under outside load (4294 s against 1154 s).
-- Store audit, change, `test` and `test-long` on both hosts: every `efsd` store
+- Store audit, `3e489c065` (`test`, `test-long`, both hosts) and `113a6b619`
+  (nuc both targets, amd `test`): every `efsd` store
   was under the store root except the deliberate refusal case of
   `test_direct_io_required.py`, a root on its own no-O_DIRECT mount whose
   backing directory is under the store root.
-- Without the variable: `EFS_STORE_ROOT is not set: ...` and no daemon starts.
 
 ## Limitations
 
@@ -103,5 +119,12 @@ Both hosts ran other work at times, amd heavily (load up to 80).
 - Evidence scripts under `scripts/evidence/` that override the cluster's
   `start()`, and manual tests under `tests/live/` with their own paths, were not
   converted or run.
+- `scripts/qualify.py` still accepts loopback and private-cluster stores in
+  `/tmp` or `$HOME`; it refuses only the live part of `/data1/efs`.
+- `test_store_durability` skips when `TMPDIR` is not XFS (amd with `TMPDIR` in
+  `$HOME`), so that host's gate can end INCOMPLETE at best.
+- `scripts/wave_gate.sh` now sets the variable; the gate itself was not run.
+  `candidate_run.py`, `batch_f.sh` and `calibrate_test_budgets.sh` inherit it
+  from the caller.
 - Not run: RDMA hardware, ORCD numbered slots (checked by the self-test only),
   `scripts/qualify.py` against a live cluster, sanitizers.
