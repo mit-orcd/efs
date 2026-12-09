@@ -4,7 +4,64 @@
 [test daemon stores under `EFS_STORE_ROOT`](harness-store-root-20261208.md). Test,
 script and documentation changes only; no product code. **Verdict:** VERIFY on
 branch `claude/store-root-followups` (cut from devel `8e386dcc6`); not merged.
-RESULTS-PLACEHOLDER
+
+**Tested source.** Base devel `8e386dcc6`; head `af169ac2b` (the code and docs
+changes below; two later commits change only this page, the index and the
+generated architecture pages). Builds from `git archive`, so build ids read
+`unknown`. Hosts: amd (32 threads, ext4 `$HOME`, XFS `/data1`, TCP, O_DIRECT
+stores, 1 GiB quota per member) and nuc (8 threads, XFS `/data1`). `EFS_STORE_ROOT=/data1/efs/runs/<run>`,
+`TMPDIR` under `$HOME`. amd carried other sessions' sanitizer, benchmark and gate
+runs all along (load 20 to 230), so its timings are loaded ones.
+
+## Results
+
+| Item | Base `8e386dcc6` | Head | Verdict |
+| --- | --- | --- | --- |
+| 1 K54 step (i), amd, 8 copies at once x 3 rounds | 22 of 24 red: 21 at "the returned member did not seal the epoch it learned" (step (i)), 1 formation failure (`raft-mkfs rc=-29`, overload) | 24 of 24 PASS | PASS |
+| 2 timeout leftovers, 3 s after the kill, amd / nuc | `k190_unmount_hold` 4 / 4 processes, 1 / 1 mount; `k131_rename_open` 5 / 5 processes, 2 / 2 mounts; `k38_shared_chunk_pressure` 0 processes, 2 / 2 mounts; `k22_snapshot_import` 0 processes, 1 / 1 mount | 0 processes and 0 mounts in all eight cases | PASS |
+| 2 after a whole amd `test-long` | 9 processes, 5 mounts left | 0, 0 | PASS |
+| 3 docs | `test-hosts.md` said never use `/data1`, trees and `TMPDIR` in `/tmp` | follows AGENTS.md | PASS (`make docs-check`) |
+| 4 `qualify.py` | stores in `/tmp` or `$HOME` accepted | refused: `--loopback --work` under tmp (executed), `private_cluster.root` shapes, `_node start` store (executed in `test_qualify_driver.py`; its Linux half ran on the hosts as part of `make test`) | PASS; no live `qualify.py` run |
+| 5 `test_store_durability`, amd, `TMPDIR` on ext4, `EFS_STORE_ROOT` on XFS | async case skipped (3 of 3) | async case ran, 2.2 to 2.4 s (budget 5 s), 3 of 3 PASS; nuc 2.3 to 3.2 s | PASS |
+| 6 | see "Item 6, not converted" | | partial, by design |
+| `make -i test` | amd 0 failed (1065 s); nuc 0 failed (530 s) | amd 0 failed (1140 s); nuc 0 failed (619 s) | PASS |
+| `test-long` (278), amd, 8 jobs | 27 failed, 1 NOTRUN, 4486 s, load 125 at the end | 18 failed, 0 NOTRUN, 3698 s, load 48 | not green, loaded host |
+| `test-long`, nuc | NOTRUN: no long runs on nuc (rule) | NOTRUN | |
+
+`test-long` on amd, head's 18: `test_d4_plateau`, `test_k106_accept_starved handover`,
+`test_k122_same_chunk` (5 cases), `test_k128_utimens_writer`, `test_k131_rename_open`,
+`test_k136_utimens_lanes`, `test_k137_foreign_hold`, `test_k190_unmount_hold`,
+`test_k190_wave skew`, `test_k192_mknod_burst`, `test_k236_cross_mount` (2 cases),
+`test_k38_shared_chunk_pressure`, `test_pub_unit_forward_abort`. Seventeen fail in
+the base run too (disk and load deadlines, as in the
+[earlier page](harness-store-root-20261208.md)). The one in head only,
+`test_k136_utimens_lanes`, failed in that page's run too and then passed 3 of 3
+alone on each tree (here again 3 of 3 on base and on head). Base alone failed
+10 more (`k121_decision_rows`, `k190_wave decide` and `proto`, `k201_twoends`,
+`k204_own_marks`, `k41_packer_placement`, `k54_member_down_fence`,
+`k96_status_slots_live`, `pack_dup_candidate`, `report_stepdown`) at a higher load
+and 11 min earlier in the queue than head's; the K54 one is item 1. No red was
+shown to come from these changes, but at this load that is "not seen", not "proven":
+a quiet-host `test-long` of head remains owed.
+
+## Limitations and remaining gates
+
+- amd `test-long` head vs base is not a clean comparison: base ran at load 52 to 125,
+  head at 28 to 232, from other sessions' work. Owed: one `test-long` of head on an
+  idle host, and nuc's, which the rule keeps off nuc.
+- The janitor needs `os.pidfd_open` (Linux 5.3, Python 3.9) and `setsid`; it is not
+  reached on a Mac, where no test starts real daemons. A daemon deliberately left running
+  by a test that ends is also killed (none of the 278 `test-long` commands did that).
+  Children made by `fork` without `exec` that inherit the janitor's pipe delay its
+  cleanup until they exit.
+- Loopback `qualify.py` now keeps its mount points under `--work` on the data volume
+  (as the stores already were); a host whose AppArmor refuses FUSE mounts there needs
+  its rule (the amd rule was widened on December 8).
+- `qualify.py`'s `private.root` (the harness stores of a described cluster) still uses
+  `live_path`; a loopback run's is under `--work`.
+- Not run: RDMA hardware, ORCD slots, sanitizers, `scripts/qualify.py` on a live
+  cluster, any of the converted evidence scripts or `gc_reclamation.py` (NOTRUN; the
+  test-suite checks that slice it passed).
 
 ## What changed
 
