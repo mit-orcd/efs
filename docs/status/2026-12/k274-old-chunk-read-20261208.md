@@ -344,3 +344,107 @@ that landed during this work (`fbb702284` to `1210f4910`), a second mount on ano
 two-mount cases, `O_APPEND`, `mmap` writeback, `O_DIRECT`, map eviction under metadata pressure, a member down during a
 skipped flush, why the warm rewrite does not get faster, and an official libfuse 3.18
 build for the timings.
+
+## Load inside write() (December 9)
+
+**Verdict: built and unit-tested, mounted cases green, RDMA timing NOTRUN.** Branch `claude/k274-load-in-write-5129aa`
+(on top of the flush-side skip `e399b021e`, merged in; the page sections above this one come from `alpha-1.1`). The merge
+rule's "unaligned rewrite faster beyond the spread" is **not shown**: fcstor012 and fcstor013 have no built private libfuse,
+and a build needs meson and ninja, which neither host has (the starter allowed a build from the local tarball only if no tool
+had to be installed). No timing of any kind was taken.
+
+### Why the load exists, and what reads its result
+
+`dcache_load_and_patch` reads the old chunk (one GET) on a read-cache miss when the first piece is partial and the local row
+has a generation. The flush never uses that image: since W148 every flush of a non-UNCOND entry reads the base again
+(`dcache_fetch_merge_base`). So the loaded bytes outside the written range are read by exactly three things before a flush:
+a `read()` of the unwritten part (`efs_dcache_copy` serves a whole image only when `have_base` and the map still names the
+base), the reclaim walk (it takes partial chunks only when `have_base`), and `efs_dcache_copy_kept` (a deleted file whose row
+is gone). Everything else (flush, recall, replay, truncate) reads the base itself and overlays the ranges.
+
+The state without the load already exists: a failed load, a chunk with no local row and the O_APPEND stage all leave an entry
+with `have_base=0`, zeros and ranges. K274 reuses it.
+
+### Design (a), smallest form
+
+A first piece that is at least half a chunk and starts or ends at a chunk end, on a read-cache miss with a row, is stored
+without the GET: a **lazy** entry (`have_base=0`, `lazy=1`, exactly one range, zeros elsewhere). Then:
+
+- a later piece that touches or overlaps the range is patched in (`dcache_patch`); when the ranges cover the chunk the entry
+  becomes `have_base=1`, `lazy=0`, `base_gen` unchanged (not UNCOND). It is then what a loaded entry would hold after the
+  second piece, byte for byte, and the flush skip reads nothing;
+- a piece that touches no part of the range is refused by `dcache_patch`; the load reads the base and folds it in under the
+  first range (`dcache_merge_owned`: base, then the entry's ranges, then the piece), so no zero is ever published as the
+  chunk's bytes. A ninth disjoint range collapses the entry to UNCOND, which sends the whole image: the zeros of a lazy entry
+  would be sent with it, so a lazy entry never reaches it;
+- everything else reads the base as it does for any sparse entry: the flush, a recall, a replay, a `read()` of the gap (the
+  reader fetches the chunk and `efs_dcache_overlay` lays the range over it).
+
+Row generation and compare-and-swap at flush are untouched: a lazy entry's `base_gen` is 0 like every sparse entry, and the
+flush takes the generation and the observation from the row it pulls. No flush or replay code changed in this step.
+
+**Which pieces defer (predicate `len * 2 >= cs && (off == 0 || off + len == cs)`).** It covers the 64 KiB half at a chunk
+edge and the 1 MiB split (first piece all but the last 16 bytes). Left reading as before: a 4 KiB piece (random 4 KiB, K257
+`sparse256`), a piece in the middle of a chunk, a piece under half a chunk, a chunk in the read cache (no GET to save), a
+second piece that arrives after the first was flushed and dropped (a 16-byte tail on a clean chunk).
+
+**Cost.** A deferred entry is not reclaimed by the background walk until it is covered (it skips `have_base=0`); the
+pressure drain of `write()` admission flushes the file with `have_only=1`, so a lazy entry never waits for `fsync()` under
+memory pressure. A gap `read()` now reads from the members each time instead of from the loaded image (one GET, the one the
+load did). If the second piece never comes, the flush reads once; before, the load and the flush both read.
+
+### Case table
+
+| Case | What `read()` / the flush / the other mount sees | State it reduces to | Covered by |
+| --- | --- | --- | --- |
+| `read()` of the gap on the same mount | old bytes from the members with this mount's range over them | sparse entry (as after a failed load) | unit (copy, overlay); mounted `gapread` |
+| `mmap` | cannot happen: the mount refuses `mmap()` with `ENODEV` | none | the first run of the mounted case |
+| another mount opens, reads, writes (recall of cache rights) | A flushes the first half (reads the base, as it must), then patches the second half into the installed image | flushed sparse entry | mounted `peer`; unit `flush between` |
+| pressure flush or `fsync()` between the pieces | reads the base once and uploads base plus first half; second half patched into the image | same | mounted `fsync`; unit |
+| truncate between the pieces | the truncate flushes first, as for any dirty chunk | same | mounted `truncate` |
+| second piece never comes | the flush reads the rest once (before: load and flush) | sparse entry | unit `gap`; mounted `never` |
+| second piece fails | first piece stays as a range; flush as above | sparse entry | not run apart from the unit failed-load control |
+| disjoint second piece, up to 40 more | base read and folded; image is base plus every write; ninth range collapses to UNCOND with the base in the gaps | loaded entry | unit (mutant: refusal removed, base not folded); mounted `disjoint` |
+| range cut at a lost byte (K217) | `dcache_cut_at_lost` shortens the range, the chunk is not covered, the flush reads | as today | unit `cut`; `test_k217_shapes.py` |
+| replay after a stale REPORT | replay reads the committed base and overlays the ranges; `whole_seq`, `unheard`, `sent_whole` untouched | as today | `test_k274_skip_flush_read.py` (changed row), K225 test |
+| file unlinked while open, gap read | the ghost row stays while the file is open, so the read takes the normal path and returns old bytes | normal read | mounted `unlink` |
+| ghost with no row at all (`efs_dcache_copy_kept`) | the gap is **not** served (zeros-length answer); with a load it was | sparse entry | **not reproduced**; see below |
+| append stage onto a lazy entry | adds a range as for any sparse entry; a lazy entry with more than one range refuses a further patch until the base is folded | sparse entry | not run |
+
+### Tests
+
+- `tests/test_k274_lazy_load.py` (unit, sliced like `test_k274_skip_flush_read.py`, run by `test_writer_fence_merge.py`, TSan,
+  ASan, leak lists): two 64 KiB halves, reversed halves, the 1 MiB split, three pieces: 0 reads inside `write()`, 0 at flush;
+  PUT image equals base overlaid with the writes. Controls that read: gap (flush reads 1), 4 KiB, middle and just-under-half
+  pieces (load reads), flush between (1), disjoint piece (load 1), 40 more disjoint (UNCOND with the base), cut (flush 1),
+  failed load, read-cache hit, no local row. **Red on `6288972af`: "halves: 1 reads inside write(), 1 at flush; want 0 and 0";
+  red on `e399b021e`: 1 and 0.** 7 mutants red: disjoint piece accepted, no end required, any size, never settled, base not
+  folded, flag never set, refused piece folded. `python3 tests/test_k274_lazy_load.py [SOURCE]` runs it on another `write.c`.
+- `tests/test_k274_lazy_two_mounts.py` (amd, three loopback members on TCP, fault build, 200 rounds a case, every round
+  compared byte for byte on a new mount, every round asserting the trace: `lazy-store`, `lazy-settle`, `base-skip`): halves,
+  split, gapread, never, fsync, peer (B reads, writes, `fsync()`s between A's pieces), unlink, truncate, disjoint. All green, no
+  wrong byte. The first 200-round run stopped in `peer` with a `BrokenPipeError` of the harness janitor while `make -i test` and
+  the sanitizer build ran beside it; the four remaining cases were rerun alone, 200 rounds each, green.
+- Slicing tests updated for the new field and helpers only: `test_load_merge_race.py`, `test_partial_uncond.py`,
+  `test_k38_stale_span_replay.py`. Green on amd or the Mac: `test_k217_shapes`, `test_k217_dropped_read`,
+  `test_k225_patched_image`, `test_k130_rewrite_after_span`, `test_k188_flush_after_truncate`, `test_k257_rolling_flush`,
+  `test_k274_skip_flush_read`, and every `tests/*.py` that slices a touched function.
+- Sanitizers on amd, the two K274 entries: TSan 2 of 2, ASan/UBSan 2 of 2. `make -i test` on amd (system libfuse 3.18.2),
+  head and `6288972af`: each has exactly two failing lines (`test_k33_setup.py`, `test_tmpdir_hygiene.py`), the same on both.
+  `make docs-check`: PASS.
+
+### Not checked
+
+RDMA and every timing (above); `fsync()` and wall-time gain; the page-aligned, new-file, 4 KiB random and 10 GiB read
+controls (none touch the changed path but none was measured); the ghost with no row (`efs_dcache_copy_kept` would no longer
+find the gap, and no test could create it); a second piece that fails (only the failed load); the append stage meeting a
+lazy entry; map eviction under metadata pressure; `O_DIRECT`; concurrent writer threads on one chunk (the fold refusal,
+`dcache_merge_owned` returning 2, is hit by a direct call in the unit test, not by a race); packed files; a mount on a
+separate host. The mounted case used TCP.
+
+### Reproduce
+
+`sh scripts/evidence/k274/lazy_run.sh TREE RUN` on a Linux host with FUSE, TREE built with
+`make EFS_FUSE_PREFIX= EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client`; `python3 tests/test_k274_lazy_load.py`
+anywhere. Sanitizers: `EFS_SAN_ONLY='k274_lazy_load k274_skip_flush_read' bash tests/sanitizer_check.sh tsan|asan` from a clean
+export of the tree (a tree with a fault build's `.o` files fails to link).
