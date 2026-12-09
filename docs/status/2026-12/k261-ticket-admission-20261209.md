@@ -7,7 +7,7 @@
 ## Method
 
 - `scripts/evidence/k261/probe.patch` adds, to a scratch copy: per-ticket and per-batch client timing in `put_ticket_owner.c` (enqueue to taken by a sender, linger, batch RPC, single RPC, session admit, ticket in hand to the first fragment attempt, waiters at once), one line at client exit (`k261probe client final`), and member timing in `server_raft_host_submit` for ADMIT, STATUS, SETTLE, ADMIT_BATCH and SETTLE_BATCH (handler time, split at the session proof and the Raft proposal), one line every 2 s (`k261probe member`).
-- **RDMA, library path.** `scripts/evidence/k261/rdma_member.sh` and `rdma_write.sh`: three members `fcstor003` to `fcstor005` (nodes 1 to 3, 2+1, 128 KiB chunks, seven `/data1/NN/k261split-20261209` roots each, quota 35 TB, port 21991, `EFS_TRANSPORT=rdma`, `mlx5_2`), client `fcstor006`. One writer: `efs-bench --size 3G --io-size 1M --workers 1` writes a new file with 1 MiB `write()` calls from RAM and ends with the writeback sync (the `fsync()` path), through the client library. Leaders as formed: group 0 on node 1, group 2 on node 3 (not pinned). Probe build for client and members.
+- **RDMA, library path.** `scripts/evidence/k261/rdma_member.sh` and `scripts/evidence/k261/rdma_write.sh`: three members `fcstor003` to `fcstor005` (nodes 1 to 3, 2+1, 128 KiB chunks, seven `/data1/NN/k261split-20261209` roots each, quota 35 TB, port 21991, `EFS_TRANSPORT=rdma`, `mlx5_2`), client `fcstor006`. One writer: `efs-bench --size 3G --io-size 1M --workers 1` writes a new file with 1 MiB `write()` calls from RAM and ends with the writeback sync (the `fsync()` path), through the client library. Leaders as formed: group 0 on node 1, group 2 on node 3 (not pinned). Probe build for client and members.
 - **Counts on amd.** `scripts/evidence/k261/count.py TREE 2`: three loopback members, one mount per pass, 2 GiB new file, then the same 2 GiB range rewritten, each with fsync. amd was loaded (load average 24): **its timings are not results**, only its counts.
 - Hosts were idle before (load 0, no efsd, no client), and are released: members stopped, `/data1/NN/k261split-20261209` removed with `edelete`, `~/k261-split-20261209` removed on ORCD and amd, `/data1/efs/runs/k261-count-20261209` removed on amd. No raw output is kept.
 
@@ -115,9 +115,9 @@ Gain is stated from the numbers above; none is promised for dd.
 ## Reproduce
 
 1. Source: `git archive 6288972af`, then `patch -p1 < scripts/evidence/k261/probe.patch` in the tree. Build `make -j16 EFS_FUSE_PREFIX= efsd efs-bench efs-mgmt` on `fcstor003` (home is shared, the hosts have one CPU model). No binary hash was recorded.
-2. Members: `rdma_member.sh start 172.16.223.57` on `fcstor003`, then `rdma_member.sh start 172.16.223.58 172.16.223.57` on `fcstor004` and `... .59 .57` on `fcstor005` (stores on seven empty `/data1/NN`, port 21991). Then `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 efs-mgmt raft-mkfs 172.16.223.57:21991` from `fcstor006`.
-3. Client on `fcstor006`: `rdma_write.sh 10 3G` (sets `EFS_DCACHE_HARD_BYTES=4294967296`, `EFS_DCACHE_DRAIN_BYTES=1073741824`). Member probe lines: `grep 'k261probe member' <store>/k261split-20261209/efsd.log` between the printed start and end times.
-4. Cleanup: `rdma_member.sh stop` on each member (kills its own pid, `edelete` of its own roots), then remove the build tree by name.
+2. Members: `scripts/evidence/k261/rdma_member.sh start 172.16.223.57` on `fcstor003`, then `scripts/evidence/k261/rdma_member.sh start 172.16.223.58 172.16.223.57` on `fcstor004` and `... .59 .57` on `fcstor005` (stores on seven empty `/data1/NN`, port 21991). Then `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 efs-mgmt raft-mkfs 172.16.223.57:21991` from `fcstor006`.
+3. Client on `fcstor006`: `scripts/evidence/k261/rdma_write.sh 10 3G` (sets `EFS_DCACHE_HARD_BYTES=4294967296`, `EFS_DCACHE_DRAIN_BYTES=1073741824`). Member probe lines: `grep 'k261probe member' <store>/k261split-20261209/efsd.log` between the printed start and end times.
+4. Cleanup: `scripts/evidence/k261/rdma_member.sh stop` on each member (kills its own pid, `edelete` of its own roots), then remove the build tree by name.
 5. amd counts: build the tree with `EFS_FUSE_PREFIX=` (system fuse3 3.18.2), `EFS_STORE_ROOT=/data1/efs/runs/<run> TMPDIR=<dir> python3 scripts/evidence/k261/count.py <tree> 2`; remove the run directory after.
 
 ## What blocked
