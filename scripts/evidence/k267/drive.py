@@ -6,7 +6,7 @@ WORK must be on a disk, not tmpfs. Four private members (2+1), 14 storage roots 
 One GIB file and eight GIB/8 files are written once; each is read `cold` (members restarted: efsd's fragment
 location cache is empty; the kernel's dentry/inode cache is NOT dropped, no root) and `warm` (read again).
 The client is remounted before every read, fragment I/O is O_DIRECT. Env: EFS_TRANSPORT (tcp),
-K267_HOST (address the members listen on, for rdma), K267_MOUNTS (directory for mount points), EFS_EVIDENCE_PORTS, K267_PERF (perf record the warm reads)."""
+K267_HOST (address the members listen on, for rdma), K267_MOUNTS (directory for mount points), K267_READERS (only that reader count: 1 or 8), EFS_EVIDENCE_PORTS, K267_PERF (perf record the warm reads)."""
 import os, struct, subprocess, sys, time
 from pathlib import Path
 
@@ -61,6 +61,8 @@ def main(tree, work, gib):
             c.wait_log(i, r'raft-host: formed: 4 members', timeout=60)
         m = mount()
         sets = {1: ['one'], 8: ['f%d' % k for k in range(8)]}
+        if os.environ.get('K267_READERS'):
+            sets = {int(os.environ['K267_READERS']): sets[int(os.environ['K267_READERS'])]}
         for readers, names in sets.items():
             mib = gib * 1024 // len(names)
             for name in names:
@@ -90,6 +92,7 @@ def main(tree, work, gib):
                     perf = subprocess.Popen(['perf', 'record', '-q', '-g', '-F', '499', '-o', str(data), '-p',
                                              ','.join(map(str, pids))])
                     time.sleep(1)
+                print('leaders readers=%d %s %s mount-member=1' % (readers, state, sorted(c.leader_placement(1).items())))
                 t = time.time()
                 kids = [subprocess.Popen(['dd', 'if=%s' % (m.path / x), 'of=/dev/null', 'bs=1M', 'status=none']) for x in names]
                 assert all(k.wait() == 0 for k in kids)
