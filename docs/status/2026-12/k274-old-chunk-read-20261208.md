@@ -501,3 +501,47 @@ separate host. The mounted case used TCP; the timings used RDMA.
 `make EFS_FUSE_PREFIX= EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client`; `python3 tests/test_k274_lazy_load.py`
 anywhere. Sanitizers: `EFS_SAN_ONLY='k274_lazy_load k274_skip_flush_read' bash tests/sanitizer_check.sh tsan|asan` from a clean
 export of the tree (a tree with a fault build's `.o` files fails to link).
+
+### Twenty pairs, unaligned rewrite only (December 9)
+
+Pass rule, written before the run: head faster in at least 16 of 20 pairs **and** the medians apart by more than the interquartile range of
+base. Sides alternate by run number (odd: base first, even: head first); the cluster formed once and no member restarted, so the metadata
+leaders were the same in all 40 runs (recorded per run: `group0=node1 group2=node3`, errors 0 in every run).
+
+Environment: fcstor012 and fcstor013, four members (two a host), 2+1, RDMA on mlx5_2, one client mount on fcstor012, libfuse 3.18.3 (private
+build), 2 GiB file rewritten with 1 MiB `pwrite()`s 16 bytes past a page boundary then `fsync()`; base `6288972af`, head = this branch's
+product code (`bbaa5436b` differs from the tested head only in scripts). Host load average 6.6 to 10.9 during the series.
+
+| | median | range | IQR |
+|---|---|---|---|
+| base | 4.21 s | 4.09 to 4.39 s | 0.09 s |
+| head | 3.88 s | 3.73 to 3.99 s | 0.08 s |
+
+Head faster in **20 of 20** pairs; medians 0.33 s apart (3.8 times the base IQR); the two ranges do not overlap (the fastest base run, 4.09 s, is slower than the slowest head run, 3.99 s). Verdict: **PASS** on the rule above. The earlier 5-run series showed a
+smaller gap (4.25 to 3.98 s, ranges overlapping); the 20-pair series is the one that decides.
+
+### Where the rest of the gap to the aligned rewrite goes (probe build, one run, not a timing)
+
+Probe build (`probe.py` applied) with `EFS_DCACHE_TRACE=1`, same cluster, `TRACE=1 COUNT=1 NOREAD=1 bash -s -- run phead att1`. Both rewrites read 0
+chunks (`flush-data-reads=0 load-reads=0`). Per 2 GiB rewrite (2048 `write()` calls, 16384 chunks), counted from the trace in the window of each
+shape:
+
+| per 2 GiB rewrite | unaligned (16 + 1048560 bytes) | aligned (1 MiB) |
+|---|---|---|
+| FUSE write requests | 4096 (two per `write()`) | 2048 (one) |
+| chunks inserted dirty, uploaded (`put-record`), reported (`report`), snapshotted | 16384 each (one per chunk) | 16384 each |
+| 128 KiB images installed | 16271 | 15539 |
+| range merges into an existing entry (`patch`) | 2048 (the one split chunk per MiB) | 0 |
+| lazy entries stored / settled / flush read skipped (`base-skip`) | 2047 / 2048 / 2048 | 0 |
+| chunk row lookups for the lazy decision | 2048 (mean 0.87 ms, max 6.3 ms under trace) | 0 |
+| entries handed to the read cache after upload (`to-rdcache`, a pointer move) | 2048 | 0 |
+| bytes copied into a chunk | 131072 per chunk, both | 131072 per chunk |
+
+So uploads, snapshots, reports and bytes copied per chunk are the same; the flush passes are the same count. What the unaligned shape adds is,
+for each of the 2048 split chunks: one extra FUSE request (the kernel splits the 1 MiB `pwrite()` at the page-shifted offset into a 16-byte and a
+1048560-byte request; `k274 req` shows both), one range merge, one row lookup, and a conditional (generation) put with a read-cache hand-over instead of the unconditional put
+of a fully overwritten chunk. These counts explain what differs; they do not give seconds. The traced run is slow in absolute terms (unaligned 4.46 s,
+aligned 4.15 s with the probe and trace printing, so the gap there was 0.3 s, similar to the 0.66 s untraced), and the row-lookup times do not add up to the gap (2048 x 0.87 ms = 1.8 s would exceed it), so they overlap
+with uploads in flight and I do not claim any one of them as the 0.66 s. The two-request split is the kernel's and is outside this row; the
+remaining parts (row lookup, conditional put, read-cache hand-over) are in the change's path and were not timed separately. Not checked: a
+timed run with each of them removed.
