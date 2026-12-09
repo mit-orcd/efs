@@ -1,19 +1,20 @@
 #!/bin/bash
-# K267: one-reader rate, base against head by leader placement. usage: rate1.sh BASE STORE MNT [ROUNDS]
+# K267: one-reader rate, base against head by leader placement. usage: rate1.sh BASE STORE MNT [ROUNDS] [PLACEMENTS]
 # BASE/{base,head} are built trees (make all efsd). Rule: for cold and warm, in every placement with 3 or more
 # runs a side, head's median rate is at or above base's 25th percentile. Env as drive.py. Results in BASE/out1.
 set -eu
-B=$1; S=$2; M=$3; R=${4:-16}
+B=$1; S=$2; M=$3; R=${4:-8}
+P=${5:-"2,2 2,3"}   # leaders of groups 0 and 2; the mount is on member 1
 H=$B/head/scripts/evidence/k267
 [ -d "$S" ] && [ -w "$S" ] || { echo "store directory $S missing or unwritable" >&2; exit 1; }
 mkdir -p "$B/out1" "$M"
 for r in $(seq 1 "$R"); do
     order="base head"; [ $((r % 2)) = 0 ] && order="head base"
-    for t in $order; do
-        { uptime; K267_READERS=1 K267_MOUNTS=$M python3 "$H/drive.py" "$B/$t" "$S/w" || echo FAILED; } >"$B/out1/$t-$r.txt" 2>&1
+    for p in $P; do for t in $order; do
+        { uptime; K267_LEADERS=$p K267_READERS=1 K267_MOUNTS=$M python3 "$H/drive.py" "$B/$t" "$S/w" || echo FAILED; } >"$B/out1/$t-$r-$p.txt" 2>&1
         "$HOME/bin/edelete" --force --delete "$S/w" >/dev/null
         rmdir "$M"/m*
-    done
+    done; done
 done
 python3 - "$B/out1" <<'PY'
 import re, statistics as st, sys

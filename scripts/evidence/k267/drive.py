@@ -6,7 +6,7 @@ WORK must be on a disk, not tmpfs. Four private members (2+1), 14 storage roots 
 One GIB file and eight GIB/8 files are written once; each is read `cold` (members restarted: efsd's fragment
 location cache is empty; the kernel's dentry/inode cache is NOT dropped, no root) and `warm` (read again).
 The client is remounted before every read, fragment I/O is O_DIRECT. Env: EFS_TRANSPORT (tcp),
-K267_HOST (address the members listen on, for rdma), K267_MOUNTS (directory for mount points), K267_READERS (only that reader count: 1 or 8), EFS_EVIDENCE_PORTS, K267_PERF (perf record the warm reads)."""
+K267_HOST (address the members listen on, for rdma), K267_MOUNTS (directory for mount points), K267_READERS (only that reader count: 1 or 8), K267_LEADERS (members to pin the leaders of groups 0 and 2 to, e.g. 2,3), EFS_EVIDENCE_PORTS, K267_PERF (perf record the warm reads)."""
 import os, struct, subprocess, sys, time
 from pathlib import Path
 
@@ -82,6 +82,9 @@ def main(tree, work, gib):
                     for i in NODES:
                         c.restart(i, quota='60G')
                     formed()
+                if os.environ.get('K267_LEADERS'):
+                    for group, member in zip((0, 2), os.environ['K267_LEADERS'].split(',')):
+                        k33_daemons.place_leaders(c, int(member), groups=(group,))
                 m = mount()
                 time.sleep(3)
                 pids = [c.procs[i].pid for i in NODES]
