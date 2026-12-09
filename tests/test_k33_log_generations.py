@@ -39,6 +39,9 @@ class LogGenerationsTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        stand_in = patch.object(k, 'store_root')  # the launches below start no daemon
+        stand_in.start()
+        self.addCleanup(stand_in.stop)
         self.cluster = k.Cluster(Path(tmp.name), 'cluster', [], dict(os.environ))
         self.cluster.ports = {1: 17000, 2: 17001}  # Launch stand-ins never bind.
         self.path = self.cluster.dir / 'n1.log'

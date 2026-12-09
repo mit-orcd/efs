@@ -35,7 +35,8 @@ Every performed step is listed in run.json and the summary. --loopback starts
 a private cluster (127.0.0.1, ports PORT_BASE..+9, stores under --work) that
 the driver owns and removes at the end. The live harnesses always start
 their own private clusters on cluster.private ports. Reserved ports
-(17432-17435, 27432, 27433) and stores under /data1/efs are refused.
+(17432-17435, 27432, 27433) and stores under /data1/efs outside runs/<run>
+are refused.
 
 Cluster description (JSON; command templates run under bash on the named
 host, through ssh unless it is this host; {placeholders} are substituted
@@ -84,6 +85,8 @@ import subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from store_root import live_path  # noqa: E402
 RESERVED_PORTS = {17432, 17433, 17434, 17435, 27432, 27433}
 DESTRUCTIVE = ('restart', 'turnover', 'remount')
 NOTRUN_RC = 77
@@ -446,8 +449,8 @@ class Loopback(Controller):
         ports = list(range(self.base, self.base + self.n))
         if any(p in RESERVED_PORTS for p in ports + [self.base + 9]) or not 1024 < self.base < 65000:
             raise SystemExit(f'--port-base {self.base}: reserved or invalid ports')
-        if str(work.resolve()).startswith('/data1/efs'):
-            raise SystemExit('loopback stores may not live under /data1/efs')
+        if live_path(work):
+            raise SystemExit('loopback stores may not live under /data1/efs outside runs/<run>')
         for port in ([] if args.plan else ports):
             with socket.socket() as s:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -625,7 +628,7 @@ class PrivateCluster(Controller):
     host's tree (`_node start`), the first node the seed and the others
     `--join` it, then a client.sh mount per mount; restarts use the stores'
     persisted identity. Every store and mount must lie under
-    private_cluster.root on its host (never /data1/efs); teardown unmounts,
+    private_cluster.root on its host (never the live /data1/efs paths); teardown unmounts,
     stops the daemons it started and deletes that root on every host."""
     owned = True
 
@@ -735,8 +738,8 @@ def check_private_cluster(cluster):
     """Refusals for a driver-owned multi-host cluster; returns error strings."""
     pc, errors = cluster.get('private_cluster') or {}, []
     root = pc.get('root', '')
-    if not root.startswith('/') or root.rstrip('/').count('/') < 2 or root.startswith('/data1/efs'):
-        errors.append(f'private_cluster.root {root!r} must be an absolute work directory outside /data1/efs')
+    if not root.startswith('/') or root.rstrip('/').count('/') < 2 or live_path(root):
+        errors.append(f'private_cluster.root {root!r} must be an absolute work directory, not in the live /data1/efs paths')
     for kind, entries, key in (('node', cluster.get('nodes', []), 'store'), ('mount', cluster.get('mounts', []), 'path')):
         for e in entries:
             path = e.get(key, '')
@@ -1961,7 +1964,7 @@ def g_a13(q, g):
     if len(nodes) < 5:
         return NOTRUN, f'a13 names {len(nodes)} members; the gate grows 3 -> 4 -> 5'
     bad = [n['addr'] for n in nodes if int(n['addr'].rsplit(':', 1)[1]) in RESERVED_PORTS or
-           n['store'].startswith('/data1/efs')]
+           live_path(n['store'])]
     if bad or mnt['path'].startswith('/data1/efs'):
         return FAIL, f'a13 layout uses reserved ports or /data1/efs: {bad or mnt["path"]}'
     seed = nodes[0]['addr']
@@ -3304,8 +3307,8 @@ def h_node(a):
             print(f'_node: reserved or invalid endpoint {endpoint}')
             return 2
     pidfile, logfile = store.parent / f'{store.name}.pid', store.parent / f'{store.name}.log'
-    if str(store.resolve()).startswith('/data1/efs'):
-        print('_node: stores may not live under /data1/efs')
+    if live_path(store):
+        print('_node: stores may not live under /data1/efs outside runs/<run>')
         return 2
     identity_path = pidfile.with_suffix('.identity.json')
     old = int(pidfile.read_text()) if pidfile.exists() and pidfile.read_text().strip().isdigit() else None
@@ -3718,8 +3721,8 @@ def main(argv=None):
     base = int(cluster.get('private', {}).get('port_base', 18700))
     if any(port in RESERVED_PORTS for port in range(base, base + 40)):
         p.error(f'private port base {base} overlaps reserved ports')
-    if str(cluster.get('private', {}).get('root', '')).startswith('/data1/efs'):
-        p.error('private harness stores may not live under /data1/efs')
+    if cluster.get('private', {}).get('root') and live_path(cluster['private']['root']):
+        p.error('private harness stores may not live under /data1/efs outside runs/<run>')
     plugins = default_plugins(cluster, a.plugin)
     names = [gate.name for gate in gates(plugins)]
     for name in a.gates + a.skip:

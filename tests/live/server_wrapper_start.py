@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """W78 real wrapper startup must retain unrelated processes behind stale records."""
-import hashlib,json,os,shutil,socket,subprocess,tempfile,time
+import hashlib,json,os,shutil,socket,subprocess,sys,tempfile,time
 from pathlib import Path
 source=Path(__file__).resolve().parents[2]
-# Scratch under TMPDIR: removed on success, kept and printed on failure (K25).
-work=Path(tempfile.mkdtemp(prefix='efs-wrapper-start-'));passed=False
+sys.path.insert(0,str(source/'tests'))
+from store_root import store_root
+# The stores, under EFS_STORE_ROOT: removed on success, kept and printed on failure (K25).
+work=Path(tempfile.mkdtemp(prefix='efs-wrapper-start-',dir=store_root()));passed=False
 unrelated=subprocess.Popen(['sleep','180']);dead=subprocess.Popen(['true']);dead.wait(5)
 rows=[]
 try:

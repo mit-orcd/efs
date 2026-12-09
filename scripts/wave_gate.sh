@@ -16,7 +16,7 @@ rmtree() {
 if [ "${1:-}" = "--clean" ]; then
     [ $# = 2 ] || { echo "usage: $0 --clean <name>" >&2; exit 2; }
     N=$2
-    rmtree /tmp/efs-"$N" /tmp/efs-"$N"-tmp /tmp/efs-"$N"-fuse
+    rmtree /tmp/efs-"$N" /tmp/efs-"$N"-tmp /tmp/efs-"$N"-fuse /data1/efs/runs/"$N"
     ls -d /tmp/efs-"$N"* 2>/dev/null && { echo "left over" >&2; exit 1; }
     echo "clean: /tmp/efs-$N* removed"; exit 0
 fi
@@ -33,7 +33,10 @@ case $H in
     *) echo "unknown host $H (fstor007, node9900)" >&2; exit 2 ;;
 esac
 
+# daemon stores (tests/store_root.py): only this run's directory is created; a missing runs/ is reported
+S=/data1/efs/runs/$N
 mkdir -p "$SCREENDIR"; chmod 700 "$SCREENDIR"
+[ -d "$S" ] || mkdir "$S" || { echo "cannot create the store directory $S" >&2; exit 2; }
 rmtree "$D" "$D-tmp"
 mkdir -p "$D" "$D-tmp" "$A"
 tar -C "$D" -xf "$T" || exit 2
@@ -54,6 +57,7 @@ done
 echo "end: $(date +%T) $(cat /proc/loadavg)" >> "$A/wait.log"
 cd "$D" || exit 2
 export TMPDIR=$D-tmp; mkdir -p "$TMPDIR"
+export EFS_STORE_ROOT=/data1/efs/runs/$N
 EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh > gate.log 2>&1
 for f in summary.txt timings.tsv store-scratch.log build.log progress.txt gate.log; do [ -f $f ] && cp $f "$A/"; done
 cp -r tmp/fail-*.log "$A/" 2>/dev/null

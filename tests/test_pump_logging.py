@@ -31,7 +31,9 @@ if not profile.k.fuse_ok():
     sys.exit(0)
 base = Path(tempfile.mkdtemp(prefix='efs-pump-logging-'))
 print('pump logging fixture:', base, flush=True)
-profile.require_reporter_startup_failure(profile.k.EFSD, base/'unsupported-stderr', base/'startup-refusal.log')
+refused = Path(tempfile.mkdtemp(prefix='efs-pump-logging-', dir=profile.k.store_root()))
+profile.require_reporter_startup_failure(profile.k.EFSD, refused/'unsupported-stderr', base/'startup-refusal.log')
+shutil.rmtree(refused)
 a = argparse.Namespace(work=base/'work', output=base/'out', sink='blocked', obs=1,
                        seconds=25, drain_seconds=10, threads=2, rate=2, slow_fsync_us=40000, versioned=True, require_progress=True,
                        await_iostats=True)

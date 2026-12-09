@@ -13,6 +13,7 @@ NOTRUN (exit 0) without /dev/fuse, fusermount3 or tests/nodirect_fs.
 Usage: make efsd tests/nodirect_fs && python3 tests/test_direct_io_required.py"""
 from pathlib import Path
 import errno, os, shutil, signal, socket, subprocess, sys, tempfile, time
+from store_root import store_root
 root = Path(__file__).resolve().parents[1]
 efsd, ndfs = root / 'efsd', root / 'tests/nodirect_fs'
 if not efsd.exists():
@@ -36,7 +37,8 @@ def efsd_run(*storage, extra=()):
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-direct-required-', dir=os.environ.get('TMPDIR')))
-back, mnt, good = work / 'back', work / 'mnt', work / 'good'
+stores = Path(tempfile.mkdtemp(prefix='efs-direct-required-', dir=store_root()))
+back, mnt, good = stores / 'back', work / 'mnt', stores / 'good'
 for d in (back, mnt, good):
     d.mkdir()
 fs = subprocess.Popen([str(ndfs), str(back), str(mnt), '-f'], stdout=subprocess.DEVNULL,
@@ -94,5 +96,6 @@ finally:
     except subprocess.TimeoutExpired:
         fs.kill()
     shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(stores, ignore_errors=True)
 print('direct I/O required: a root without O_DIRECT (one of one, second of two) is refused at '
       'startup, no fallback; an O_DIRECT root serves; removed flags refused PASS')

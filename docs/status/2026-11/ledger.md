@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 340: test daemon stores under EFS_STORE_ROOT](ledger/20261208-090-harness-store-root.md): **Dec 8**
 - [Wave 339: alpha-1.1 09bd57a55 merged after its gate; K280 opened](ledger/20261208-089-alpha11-gate.md): **Dec 8**
 - [Wave 338: ORCD qualification of 1f28b0e28 recorded](ledger/20261208-088-orcd-qual.md): **Dec 8**
 - [Wave 337: K257 rolling uploads merged (alpha-1.1)](ledger/20261208-087-k257.md): **Dec 8**
