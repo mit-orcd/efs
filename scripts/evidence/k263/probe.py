@@ -44,7 +44,7 @@ edit(F, '    efs_node_id_t target = 0, skip = 0;\n',
      '    efs_node_id_t target = getenv("K263_TARGET") ? (efs_node_id_t)atoi(getenv("K263_TARGET")) : 0, skip = 0;\n',
      'replace', after=FN)
 edit(F, '        int prof = rpc_prof_enabled();\n', '        unsigned long long k0 = k_ns();\n', after=FN)
-edit(F, '            nid = target;\n', '        unsigned long long k1 = k_ns();\n', after=FN)
+edit(F, '        unsigned long long t1 = prof ? rpc_prof_now_us() : 0;\n', '        unsigned long long k1 = k_ns();\n', 'before', after=FN)
 edit(F, '        unsigned long long t2 = prof ? rpc_prof_now_us() : 0;\n', '        unsigned long long k2 = k_ns();\n', after=FN)
 edit(F, '        int rc = efs_conn_recv_msg(conn, &rtype, &payload, &plen);\n',
      '        kc += k1 - k0; ks += k2 - k1; kw += k_ns() - k2; ka++; kn = nid;\n', after=FN)
