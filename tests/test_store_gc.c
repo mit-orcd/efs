@@ -5,13 +5,21 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <stdlib.h>
+#include <string.h>
 static int fault;
+/* K267: ENOENT answers to fragment read opens, and a root that cannot be read. */
+static int probe_misses;
+static const char *bad_root;
+static int aligned_allocs;
+static int gc_memalign(void **p,size_t a,size_t n){__atomic_fetch_add(&aligned_allocs,1,__ATOMIC_RELAXED);return posix_memalign(p,a,n);}
 static int gc_fsync(int fd){if(fault==5){errno=EIO;return -1;}return fsync(fd);}
 static int gc_syncfs(int fd){if(fault==5){errno=EIO;return -1;}return syncfs(fd);}
-static int gc_open(const char *p,int f,...){int m=0;if(f&O_CREAT){va_list a;va_start(a,f);m=va_arg(a,int);va_end(a);}if(fault==1&&(f&O_ACCMODE)==O_RDONLY&&(f&O_DIRECT)){errno=EACCES;return -1;}return open(p,f,m);}
+static int gc_open(const char *p,int f,...){int m=0;if(f&O_CREAT){va_list a;va_start(a,f);m=va_arg(a,int);va_end(a);}int ro=(f&O_ACCMODE)==O_RDONLY&&(f&O_DIRECT);if(ro&&(fault==1||(bad_root&&!strncmp(p,bad_root,strlen(bad_root))&&p[strlen(bad_root)]=='/'))){errno=EACCES;return -1;}int fd=open(p,f,m);if(ro&&fd<0&&errno==ENOENT)__atomic_fetch_add(&probe_misses,1,__ATOMIC_RELAXED);return fd;}
 static ssize_t gc_pread(int f,void*b,size_t n,off_t o){if(fault==2){errno=EIO;return -1;}if(fault==3)return 1;return pread(f,b,n,o);}
 static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return unlink(p);}
 #define EFS_BENCH_BUILD
+#define posix_memalign gc_memalign
 #define open gc_open
 #define pread gc_pread
 #define unlink gc_unlink
@@ -26,6 +34,7 @@ static int gc_unlink(const char*p){if(fault==4){errno=EACCES;return -1;}return u
 #undef unlink
 #undef fsync
 #undef syncfs
+#undef posix_memalign
 /* No Raft host exists in this physical-store fixture. */
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
@@ -138,6 +147,72 @@ static void test_identity(struct efsd_server *s,struct efs_export *ex,uint8_t *b
  }
  free(out);
 }
+/* K267: a GET with no cached location opens the writer's home root first.
+ * A fragment written elsewhere is still found in the old order, and a root
+ * that cannot be read still gives the old answer. */
+#define NROOTS 14
+static int probe_get(struct efsd_server *s,struct efs_export *ex,efs_ino_t ino,uint32_t ci,
+                     const uint8_t *body,uint8_t *out)
+{
+ uint8_t sum[EFS_HASH_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
+ memset(frag_loc_cache,0,sizeof(frag_loc_cache));memset(out,0,len);probe_misses=0;aligned_allocs=0;
+ int rc=server_read_fragment_with_sum(s,ex,ino,ci,0,out,&len,sum,&ok);
+ if(rc==EFS_OK)assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
+ return rc;
+}
+static void test_root_probe(const uint8_t *body)
+{
+ static struct efsd_server s={.id=3,.node_count=1,.storage_path_count=NROOTS,.nwriters=2};
+ static char dir[NROOTS][EFS_TEST_PATH];
+ pthread_mutex_init(&s.lock,NULL);s.nodes[0].id=3;
+ for(int i=0;i<NROOTS;i++){efs_test_path(dir[i],sizeof(dir[i]),"efs-probe-XXXXXX");assert(efs_test_mkdtemp(dir[i]));strcpy(s.storage_paths[i],dir[i]);}
+ strcpy(s.storage_path,dir[0]);
+ struct efs_export ex={.id=1,.chunk_size=EFS_DEFAULT_CHUNK_SIZE};
+ uint8_t sum[EFS_HASH_SIZE],*out;efs_hash(body,EFS_FRAGMENT_SIZE,sum);
+ assert(!posix_memalign((void**)&out,4096,EFS_FRAGMENT_SIZE));
+ efs_tls_chunk_gen=900;efs_tls_write_root=-1;efs_tls_path_hint=-1;
+ assert(!server_writer_pool_start(&s));
+ /* The real writer pool places these: empty roots, so each goes home. */
+ int home[64],h=-1;uint32_t hc=0;unsigned used=0;
+ for(uint32_t ci=0;ci<64;ci++){
+  assert(!server_write_fragment_with_sum(&s,&ex,600,ci,0,body,EFS_FRAGMENT_SIZE,sum));
+  home[ci]=server_find_fragment_root(&s,&ex,600,ci,0);assert(home[ci]>=0);used|=1u<<home[ci];
+  assert(!probe_get(&s,&ex,600,ci,body,out)&&!probe_misses);
+  assert(aligned_allocs==1); /* one aligned buffer per GET, read into directly */
+  if(home[ci]>0&&home[ci]<NROOTS-1&&h<0){h=home[ci];hc=ci;}
+ }
+ assert(__builtin_popcount(used)>=8&&h>0);
+ server_writer_pool_stop(&s);
+ /* The root count changed since the write: a wrong home, still found. */
+ s.storage_path_count=NROOTS-1;
+ for(uint32_t ci=0;ci<64;ci++)
+  assert(probe_get(&s,&ex,600,ci,body,out)==(home[ci]<NROOTS-1?EFS_OK:EFS_ERR_NOT_FOUND));
+ s.storage_path_count=NROOTS;
+ /* Written outside its home (home full or failed): home, then 0..n-1. */
+ for(int r=0;r<NROOTS;r++){
+  if(r==h)continue;
+  assert(!server_unlink_fragment_files(&s,&ex,600,hc,0));
+  efs_tls_write_root=r;
+  assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
+  assert(!probe_get(&s,&ex,600,hc,body,out)&&probe_misses==1+r-(h<r));
+  if(r==h-1||r==h+1){
+   /* Home unreadable: found before it in the old order, else EIO. */
+   bad_root=dir[h];assert(probe_get(&s,&ex,600,hc,body,out)==(r<h?EFS_OK:EFS_ERR_IO));bad_root=NULL;
+   /* Home missing altogether: found. */
+   char away[EFS_TEST_PATH+8];snprintf(away,sizeof(away),"%s.away",dir[h]);
+   assert(!rename(dir[h],away));assert(!probe_get(&s,&ex,600,hc,body,out));assert(!rename(away,dir[h]));
+  }
+ }
+ assert(!server_unlink_fragment_files(&s,&ex,600,hc,0));
+ assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_NOT_FOUND);
+ bad_root=dir[h];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_IO);bad_root=NULL;
+ /* In its home, a broken lower root is no longer on the way. */
+ efs_tls_write_root=h;
+ assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
+ bad_root=dir[h-1];assert(!probe_get(&s,&ex,600,hc,body,out)&&!probe_misses);bad_root=NULL;
+ assert(gc_inode(&s,1,600)==EFS_OK);
+ efs_tls_write_root=0;free(out);
+}
 int main(int argc,char **argv){
  assert(argc==1 || (argc==2 && !strcmp(argv[1],"unlimited")));
  char a[EFS_TEST_PATH],b[EFS_TEST_PATH];efs_test_path(a,sizeof(a),"efs-gc-a-XXXXXX");efs_test_path(b,sizeof(b),"efs-gc-b-XXXXXX");assert(efs_test_mkdtemp(a)&&efs_test_mkdtemp(b));
@@ -226,6 +301,7 @@ int main(int argc,char **argv){
   assert(!closedir(d));
  }
  test_identity(&s,&ex,body);
+ test_root_probe(body);
  /* Corrupt fence pages fail PUT closed, including an adjacent live inode. */
  char fence[8192];inode_death_path(&s,1,84,fence);
  int f=open(fence,O_WRONLY);assert(f>=0);uint8_t corrupt=255;
