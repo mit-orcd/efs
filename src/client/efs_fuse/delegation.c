@@ -1551,8 +1551,7 @@ static void finish_pending_open(struct pending_open *p, int status, int interrup
         else if (p->created.ino)
             rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
         else
-            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE :
-                 status == EFS_ERR_QUOTA ? -EIO : fuse_stat_errno(status);
+            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(status);
     }
     if (p->name[0]) {
         lookup_memo_mutation_begin();
