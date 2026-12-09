@@ -14,6 +14,7 @@ struct efs_delegation_use {
     struct efs_file_delegation *file;
     int shared;
     int writing; /* between efs_delegation_write_begin and _end */
+    int reading; /* set before enter by a call that stores nothing: a flush refused for room does not refuse it */
 };
 
 /* created: the create's open step gave this mount the cache rights (D83): no request is sent. */

@@ -258,7 +258,7 @@ off_t efs_fuse_lseek_ino(fuse_ino_t ino, off_t off, int whence,
 {
     if (off < 0 || (whence != SEEK_DATA && whence != SEEK_HOLE))
         return -EINVAL;
-    struct efs_delegation_use use = {0};
+    struct efs_delegation_use use = {.reading = 1};
     int rc = efs_delegation_enter(fi, &use);
     if (rc != EFS_OK)
         return efs_rc_to_errno(rc);

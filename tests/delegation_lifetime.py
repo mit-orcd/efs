@@ -59,6 +59,9 @@ static void efs_client_rpc_set_deadline_ms(uint64_t t) { (void)t; assert(0); }
 static uint64_t ll_data_deadline_begin(void) { return 0; }
 static void ll_data_deadline_restore(uint64_t *previous) { (void)previous; }
 static int reconcile_error, stuck, reconciles;
+/* K287: only a reader beside a refused flush takes these; no case here drains with QUOTA. */
+static int wb_lock_budget(pthread_mutex_t *m) { assert(!pthread_mutex_lock(m)); return EFS_OK; }
+static void transition_release(struct efs_file_delegation *f) { assert(!pthread_mutex_unlock(&f->transition)); }
 static uint64_t inherited_ms;
 enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2, METADATA_LOCAL=3 };
 enum { OPEN_CACHE=2, CACHE_AFTER_USES=3 };
@@ -124,7 +127,7 @@ static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
 static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
 ''' + ''.join(func(d, s) for s in [
         'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
-        'int efs_delegation_detach(', 'int efs_delegation_enter(',
+        'int efs_delegation_detach(', 'static int admit_refused_reader(', 'int efs_delegation_enter(',
         'void efs_delegation_leave(', 'static int local_usable(', 'static int local_take(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
         'static int ask_in_flight(', 'int efs_delegation_write_begin(', 'void efs_delegation_write_end(']) + r'''
 static struct efs_file_delegation *gated;

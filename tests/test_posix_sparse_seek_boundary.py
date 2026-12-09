@@ -30,7 +30,7 @@ typedef uint64_t fuse_ino_t;
 typedef uint64_t efs_ino_t;
 typedef void *fuse_req_t;
 struct fuse_file_info { fuse_ino_t held; };
-struct efs_delegation_use { int held; };
+struct efs_delegation_use { int held, reading; };
 static int delegation_error, delegation_depth;
 static int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
 {(void)fi;if(delegation_error)return delegation_error;use->held=1;delegation_depth++;return EFS_OK;}

@@ -63,7 +63,7 @@ int efs_client_map_snapshot_same(efs_ino_t n,uint32_t a,uint32_t b,const uint64_
 typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { int unused; };
-struct efs_delegation_use { int shared, held; };
+struct efs_delegation_use { int shared, held, reading; };
 static int delegation_error, delegation_shared, delegation_depth;
 static unsigned delegation_ms;
 static int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
