@@ -1,7 +1,7 @@
 # K261: where the PUT ticket admission time goes (December 9, 2026)
 
 - **Purpose:** find where the ticket admission time of a streaming write goes and design its removal ([K261](../k/K261.md), D95 alpha 1.1). Row stays OPEN.
-- **Verdict:** split measured on RDMA for a **library-level** write burst (no FUSE), counts measured on amd for the streaming shape. **The FUSE 10 GiB streaming split on RDMA is NOTRUN** (no libfuse 3.18 on the ORCD hosts, see "What blocked"). No product change, no option built, **no option has a gain shown from these numbers**. The row's 5.07 is **not reproduced**: it came from an older build (below). Design and recommendation below.
+- **Verdict:** the split is measured on RDMA for the **FUSE 10 GiB stream** (new file once, rewrite three times) and for a library-level burst; counts on amd. No product change, no option built, **no option has a wall-clock gain shown**. The row's 5.07 is not reproduced: it came from an older build, and devel's batches are larger (7.9 to 9.2 per batch). Result 3 is the main finding.
 - **Source:** devel `6288972af` plus `scripts/evidence/k261/probe.patch` (timing probes, scratch builds only, never in `src`).
 
 ## Method
@@ -11,7 +11,45 @@
 - **Counts on amd.** `scripts/evidence/k261/count.py TREE 2`: three loopback members, one mount per pass, 2 GiB new file, then the same 2 GiB range rewritten, each with fsync. amd was loaded (load average 24): **its timings are not results**, only its counts.
 - Hosts were idle before (load 0, no efsd, no client), and are released: members stopped, `/data1/NN/k261split-20261209` removed with `edelete`, `~/k261-split-20261209` removed on ORCD and amd, `/data1/efs/runs/k261-count-20261209` removed on amd. No raw output is kept.
 
-## Result 1: the split on RDMA, one writer, 3 GiB new file (library path)
+## Result 3: the FUSE 10 GiB stream on RDMA (the step-1 measurement)
+
+Same members and probe build as Result 1 (members `fcstor003` to `005`, client `fcstor006`), plus a private libfuse 3.18.3 (`make libfuse`, the project recipe, approved by the user on Dec 9 for this task; `deps/` removed with the tree). `scripts/evidence/k261/rdma_fuse.sh`: `dd bs=1M count=10240 conv=fsync` from a 10 GiB local file (`/tmp`, urandom, read once into the page cache first), one mount per run. Leaders as formed: leader of group 0 is `fcstor003`, of group 2 `fcstor004` (inferred from which members ran ADMIT_BATCH); `fcstor005` follows both and forwards its STATUS calls. Binary hashes (first 16 hex): `efs-fuse` 4f241e9084624fc6, `efsd` 43a0d2349f774c24.
+
+| Per ticket, mean | new file, 14.41 s | rewrite, 16.51 s | rewrite | rewrite |
+|---|---|---|---|---|
+| Whole admission | **5.43 ms** | 8.03 ms | 8.06 ms | 8.02 ms |
+| (a) queue until a sender took it | 1.77 ms | 2.65 ms | 2.71 ms | 2.68 ms |
+| (a) ticket lookup and session admit | 0.015 ms | 0.024 ms | 0.027 ms | 0.019 ms |
+| (a) sender linger, per batch | 0.032 ms | 0.020 ms | 0.021 ms | 0.021 ms |
+| (b)+(c) batch RPC, client side, per batch | 2.33 ms | 3.55 ms | 3.46 ms | 3.53 ms |
+| single ADMIT RPC | 1.32 ms | 1.59 ms | 1.62 ms | 1.56 ms |
+| (d) ticket in hand to first fragment attempt | 0.0006 ms | 0.0006 ms | 0.0007 ms | 0.0006 ms |
+| Batches, tickets per batch | 9,287, 7.9 | 7,654, 9.2 | 7,661, 9.1 | 7,747, 9.2 |
+| Single ADMITs (share of tickets) | 8,792 (10.7%) | 11,145 (13.6%) | 12,073 (14.7%) | 10,738 (13.1%) |
+| Requests per GiB | 1,808 | 1,880 | 1,974 | 1,847 |
+| Workers waiting at once, mean, max | 31.9, 74 | 37.8, 68 | 37.7, 67 | 37.5, 69 |
+
+The new-file run is one run. The three rewrites agree within 1%.
+
+Member side, 2 s windows of the new-file run:
+
+| Member | ADMIT_BATCH handler | of it: session proofs | of it: proposal and commit | batches per window |
+|---|---|---|---|---|
+| `fcstor003` (leads group 0) | **3.8 to 4.6 ms** | **2.95 to 3.61 ms** | 0.82 to 0.92 ms | 399 to 461, 12 to 14 tickets each |
+| `fcstor004` (leads group 2) | 1.3 to 1.5 ms | 0.65 to 0.75 ms | 0.66 to 0.72 ms | 828 to 901, about 5.5 tickets each |
+
+What it says:
+
+1. **The batch RPC is the handler.** The windows' weighted handler mean, (440 x 4.1 + 830 x 1.45) / 1,270 = 2.4 ms, equals the client's 2.33 ms per batch. The wire and the client are under 0.1 ms: (b) is nothing.
+2. **On the member that leads group 0, three quarters of the admission handler is session proofs.** A batch of 12 to 14 tickets touches many lane shards and the handler takes one session-owner ReadIndex per distinct shard, one after the other (about 0.3 ms each, as in Result 1). That is exactly the part the [one-proof change](k261-one-proof-20261207.md) removes (one proof per batch). The member that leads group 2 gets small batches and pays 0.7 ms. The proposal and commit is 0.7 to 0.9 ms on both.
+3. **The two groups are unequal:** group 0 gets half as many batches of twice the size and a handler three times as slow; the client's one queue per group makes the tickets for group 0 wait for those slow batches. That is the 1.8 to 2.7 ms of queueing: while group 0's batch is out, its tickets pile up behind it.
+4. **Unattributed: 1.4 ms (new) and 2.1 to 2.2 ms (rewrite) of the whole admission** (the sum of queue, 0.89 x batch RPC and 0.11 x single RPC is 4.0 ms against 5.43; 5.9 against 8.0 on rewrite). It is the time between the answer reaching the sender and each waiting ticket's thread returning. All waiters of all four groups sleep on one condition variable under one mutex (`g_admit.cv`, `g_admit.mu`) and every batch end broadcasts it; the code shows a wake-up convoy, but **no probe measured it**.
+5. Single ADMITs are 10.7% to 14.7% of tickets (1.3 to 1.6 ms each, one Raft entry for one ticket), the row's order of magnitude.
+6. STATUS: 23k received per 2 s window on each of `fcstor003` and `fcstor004` and 11.8k on `fcstor005`, 58.8k in all against about 34k originated (3 per chunk x about 11.4k chunks): the difference is forwards counted at both ends. Handler means 0.44 to 0.50 ms (`fcstor003`), 0.72 to 0.83 (`fcstor004`), 1.4 to 1.6 (`fcstor005`, a pure forward). The STATUS call is as slow as an admission and there are three per chunk, as the earlier page found.
+
+Little's law on the new-file run: 81,920 x 5.43 ms = 445 s in admission over 14.4 s is about 31 workers inside admission at once of 64 (the probe's own waiting count says 32). **Half of the in-flight uploads are in admission at any moment**, so admission is on the critical path of this pipe; whether removing it shortens the wall time is still not measured, because no change was built.
+
+## Result 1: the split on RDMA, one writer, 3 GiB new file (library path, no FUSE)
 
 3 GiB in 8.70 s (0.345 GiB/s). The per-write path differs from the FUSE stream (see "What blocked"), so read the split, not the rate.
 
@@ -60,20 +98,20 @@ amd's batch RPC takes 60 to 80 ms (loaded, disk), which is why its batches are l
 
 ## Why batches are not full (the 5.07)
 
-**The 5.07 belongs to an older build.** The row's run used `e5f7b9618` (Dec 7): `EFS_WRITE_PIPELINE` 32, and a flush that ran its 32 jobs together as one cohort with a barrier (`put_pool_run`, K257's subject). The live pipe with refills of 32 and 64 in flight (`486d91e87`, `c0afdfa82`, Dec 8) is what devel has now and what the amd counts above ran; **no RDMA batch size exists for devel's streaming shape**, and the probes here do not give one (the library path has neither). What follows is the mechanism, checked on the code and on amd's counts.
+**The 5.07 belongs to an older build** (devel's batches are 7.9 to 9.2, Result 3). The row's run used `e5f7b9618` (Dec 7): `EFS_WRITE_PIPELINE` 32, and a flush that ran its 32 jobs together as one cohort with a barrier (`put_pool_run`, K257's subject). The live pipe with refills of 32 and 64 in flight (`486d91e87`, `c0afdfa82`, Dec 8) is what devel has now and what the amd counts above ran; Result 3 is devel's RDMA streaming shape. What follows is the mechanism, checked on the code, on Result 3 and on amd's counts.
 
 Who asks: every PUT worker, one ticket per chunk, after it has encoded the chunk and hashed its three fragments (the ticket carries the three checksums and the node placement, so a ticket cannot be requested before the chunk is encoded). Workers are started by the flush pipe (`flush_pipe_add`, `flush_pipe_start`, `put_pool_start` in `src/client/write.c`): up to 64 jobs in flight on devel, refilled **32 at a time** (`FLUSH_REFILL`) so that jobs starting together can share a batch.
 
 What bounds a batch (`admit_batched` in `src/client/put_ticket_owner.c`):
 
 1. One queue and **one sender at a time per Raft group** (`g_admit.sending[g]`). A worker queues its ticket; if nobody is sending for its group it becomes the sender and takes **whatever is queued at that moment**, up to 32 (`EFS_PUT_TICKET_BATCH_MAX`). Everyone else waits for that batch to be answered. So the batch size is the number of tickets that arrived while the previous batch was in flight: **arrival rate times RPC time**. A faster RPC gives a smaller batch by construction.
-2. The only wait for company is the linger (`EFS_PUT_ADMIT_LINGER_US`, 1 ms), and only while the sender's own cohort (`bp.cohort.running`) still has workers that have **entered** and not yet queued. Workers still waiting in the pool queue or for a thread are not counted (the live pipe zeroes the cohort once, in `flush_pipe_start`). Measured linger per batch: 35 to 98 us on amd's streaming shape, 57 us on the RDMA library path, far under the 1 ms bound, so the batch closes as soon as the sender has looked.
+2. The only wait for company is the linger (`EFS_PUT_ADMIT_LINGER_US`, 1 ms), and only while the sender's own cohort (`bp.cohort.running`) still has workers that have **entered** and not yet queued. Workers still waiting in the pool queue or for a thread are not counted (the live pipe zeroes the cohort once, in `flush_pipe_start`). Measured linger per batch: 20 to 32 us on the RDMA FUSE stream (35 to 98 us on amd), far under the 1 ms bound, so the batch closes as soon as the sender has looked.
 3. Tickets are split by lane to the two metadata groups (`efs_raft_shard_group`): 32 jobs make about 16 per group at best, and a batch holds one group only. Of the 4 queues, 2 are used.
 4. A sender that finds one ticket sends a **single ADMIT** (one Raft entry for one ticket). The row's 22.9% are those, and the 1% to 13% above.
 
-Why the mean wait is 2.244 ms with a 1.43 ms RPC: with one batch in flight per group, a ticket that joins the queue waits for the rest of the running RPC and then for its own batch's RPC, on average 1.5 to 1.7 RPC times (1.5 x 1.43 = 2.1 ms; amd ratio 1.66 to 1.69). This is the inference that fits both the row's number and amd's ratio; it was not measured per site on the FUSE stream, because that run is NOTRUN.
+Why admission is slow: with one batch in flight per group, a ticket that joins the queue waits for the rest of the running RPC and then for its own batch's RPC (queue 1.77 ms plus RPC 2.33 ms on the new file, Result 3), and the RPC itself is the member's handler, dominated on group 0 by sequential per-shard session proofs.
 
-Little's law on the row's own run (32 in flight, instrumented writes of 18.8 to 23.6 s): 81,920 chunks x 2.244 ms = 184 s of worker time in admission is **about 8 to 10 workers inside admission at any moment** of 32; with the 1.379 ms transfer, 296 s, about 13 to 16 busy of 32. Admission shortens each chunk's latency; whether that shortens the write depends on whether the pipe is latency bound (the 32 to 64 change gained 14%, which says partly) or fed too slowly by `write()` (K260). **Whether removing admission shortens the 10 GiB write is not measured**; [the one-proof run](k261-one-proof-20261207.md) cut admission 2.8 to 2.1 ms and the whole PUT and dd did not improve.
+Little's law on the older row's run (32 in flight, writes of 18.8 to 23.6 s): about 8 to 10 workers inside admission at any moment of 32. On devel (Result 3) it is about 31 of 64. Whether removing admission shortens the write depends on whether the pipe is latency bound (the 32 to 64 change gained 14%, which says partly) or fed too slowly by `write()` (K260). **Whether removing admission shortens the 10 GiB write is not measured**; [the one-proof run](k261-one-proof-20261207.md) cut admission 2.8 to 2.1 ms and the whole PUT and dd did not improve.
 
 ## What a ticket guarantees
 
@@ -119,27 +157,28 @@ What it does not settle, and this page does not either: whether admission bounds
 
 ## Recommendation
 
-1. **No option has a gain shown.** The one measured cut of admission (the one-proof run, 2.8 to 2.1 ms) did not move dd. Do not build on the strength of this page.
-2. **First measure what the FUSE stream does** (the NOTRUN of this page): the split above for the 10 GiB write and its rewrite on RDMA, once, with `probe.patch`, on devel. That decides between "admission is on the critical path of a latency-bound pipe" (then A, which is client-only and whose K122 risk is cleared above) and "write() feeds the pipe too slowly" (then K260's insertion stall comes first and admission is not the lever).
-3. **If a design must be picked without that run: A first.** It is the smallest (a count in place of a flag in `admit_batched`), client only, and its main risk is answered above. E (batched STATUS) and D (fold admission into the PUT) address the leader's per-fragment work, which this page did not measure; they stay proposals until the leader-side STATUS share is measured.
-4. **Red-before test for A** (not written: nothing is cleared to build): on the deterministic RPC fixture of `tests/test_put_ticket_owner.py`, 64 concurrent `efs_client_put_admit` calls against a stub batch RPC of fixed latency; assert the maximum batches in flight per group (1 on devel, 2 after) and the elapsed time for a fixed count (red on devel).
+1. **The measured lever is the member's per-shard session proofs** (Result 3: 3.0 to 3.6 ms of the 3.8 to 4.6 ms admission handler on the group-0 leader, which also sets the queueing of every group-0 ticket). That is the [one-proof change](k261-one-proof-20261207.md), which exists as bundle `7f8939433` with its unit test and fence cases. It was judged on a pinned layout where both leaders host both groups and batches were small; Result 3 is the natural layout, where group 0's batches are large. **Re-run that change against devel on this layout before deciding**: five alternated runs a side of the 10 GiB write (new and rewrite) with `scripts/evidence/k261/rdma_fuse.sh`, including the STATUS share, because the earlier run showed the wait moving to the fragment's STATUS call.
+2. **Then, in this order of evidence:** (i) the unattributed 1.4 to 2.2 ms (wake-up convoy on `g_admit.cv`, a per-group condition variable is the small client change, to be proven with a probe first); (ii) option A (two batches in flight per group), whose K122 risk is cleared above and whose gain is bounded by the queue share (1.8 to 2.7 ms); (iii) batched STATUS (E) and folding admission into the PUT (D), which need leader-side STATUS measurement first.
+3. **Red-before tests** (not written, nothing is cleared to build): for the proofs, the bundle's own test (owner ReadIndexes per batch, 4 on devel, 1 after); for A, 64 concurrent `efs_client_put_admit` calls on the fixture of `tests/test_put_ticket_owner.py` against a stub batch RPC of fixed latency, asserting the maximum batches in flight per group (1 on devel).
 
 ## Reproduce
 
+0. `make libfuse` in the tree (libfuse 3.18.3, project recipe, unedited), then `make -j16 efs-fuse efsd efs-mgmt` (FUSE runs); the library runs need only `EFS_FUSE_PREFIX= efsd efs-bench efs-mgmt`. FUSE run: `scripts/evidence/k261/rdma_fuse.sh NAME new` then `NAME rewrite` on `fcstor006` (new file first; each prints the client probe line).
 1. Source: `git archive 6288972af`, then `patch -p1 < scripts/evidence/k261/probe.patch` in the tree. Build `make -j16 EFS_FUSE_PREFIX= efsd efs-bench efs-mgmt` on `fcstor003` (home is shared, the hosts have one CPU model). No binary hash was recorded.
 2. Members: `scripts/evidence/k261/rdma_member.sh start 172.16.223.57` on `fcstor003`, then `scripts/evidence/k261/rdma_member.sh start 172.16.223.58 172.16.223.57` on `fcstor004` and `... .59 .57` on `fcstor005` (stores on seven empty `/data1/NN`, port 21991). Then `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 efs-mgmt raft-mkfs 172.16.223.57:21991` from `fcstor006`.
 3. Client on `fcstor006`: `scripts/evidence/k261/rdma_write.sh 10 3G` (sets `EFS_DCACHE_HARD_BYTES=4294967296`, `EFS_DCACHE_DRAIN_BYTES=1073741824`). Member probe lines: `grep 'k261probe member' <store>/k261split-20261209/efsd.log` between the printed start and end times.
 4. Cleanup: `scripts/evidence/k261/rdma_member.sh stop` on each member (kills its own pid, `edelete` of its own roots), then remove the build tree by name.
 5. amd counts: build the tree with `EFS_FUSE_PREFIX=` (system fuse3 3.18.2), `EFS_STORE_ROOT=/data1/efs/runs/<run> TMPDIR=<dir> python3 scripts/evidence/k261/count.py <tree> 2`; remove the run directory after.
 
-## What blocked
+## What was limited
 
-- **FUSE client on RDMA.** `efs-fuse` needs libfuse 3.18.0 or newer (`FUSE_MIN`). The ORCD hosts have no libfuse 3.18 and no meson or ninja; `make libfuse` installs them from pip and clones libfuse, which the brief rules out ("no downloads or installs"). amd has 3.18.2, but a binary built there targets glibc 2.43 (the ORCD hosts have 2.34; not tried) and amd takes no timings. The system libfuse on the ORCD hosts is 3.10.2 as far as found. A glob over the shared ORCD home (`~/*/deps/libfuse`, `~/*/*/deps/libfuse`, `efs-artifacts`) found no prefix. So the streaming run on RDMA is NOTRUN. What a build needs: a libfuse 3.18 prefix usable on the ORCD hosts (a user decision about a fetch, or a prefix built elsewhere for RHEL 9).
-- **The library-level run is not the FUSE stream.** `efs-bench` has no FUSE write admission and drain (`fuse_write_admit`): above 256 MiB (`EFS_DCACHE_HARD_BYTES`) its writer returned EIO on the probe build, so the 3 GiB run set `EFS_DCACHE_HARD_BYTES=4294967296` and `EFS_DCACHE_DRAIN_BYTES=1073741824` (settings, not code). That EIO was seen on the probe build only and is not explained. Its batches hold the 4 tickets of one 1 MiB `write()` per group (inferred from the size histogram), not the pipe's 64 in flight; it ran at 0.345 GiB/s against 0.66 GiB/s for the FUSE stream. No rewrite, no 1 MiB random, no 4 KiB random, no read and no 100 ms write() rows were run: **no before and after exists, as no change was built.**
-- `~/orcd/scratch` is a dangling link on the fcstor hosts (target not mounted), so source and binaries lived under `~` on the shared home, and were removed.
+- The first attempt had no libfuse 3.18 on the ORCD hosts (system 3.10.2, no meson or ninja); the user then approved the project's `make libfuse` recipe for this task, and Result 3 ran on libfuse 3.18.3. The library-level runs (Result 1) came first and are kept as the quiet-burst control.
+- **`efs-bench` is not the FUSE stream.** It has no FUSE write admission and drain (`fuse_write_admit`): above 256 MiB (`EFS_DCACHE_HARD_BYTES`) its writer returned EIO on the probe build, so the 3 GiB run set `EFS_DCACHE_HARD_BYTES=4294967296` and `EFS_DCACHE_DRAIN_BYTES=1073741824`. That EIO was seen on the probe build only and is not explained. It ran at 0.345 GiB/s against 0.62 to 0.75 GiB/s for the FUSE stream; its batches hold the 4 tickets of one 1 MiB `write()` per group.
+- No 1 MiB random, 4 KiB random, read or 100 ms `write()` rows were run: **no before and after exists, as no change was built.**
+- `~/orcd/scratch` is a dangling link on the fcstor hosts, so source and binaries lived under `~` on the shared home and were removed with the libfuse prefix and the 10 GiB source file (`/tmp/k261fuse`).
 
 ## Not checked
 
-- The streaming split on RDMA, the rewrite split on RDMA, the K122 use of the admission stamp, the cost of A (extra entries) and of E, and whether admission bounds the 10 GiB write.
+- Whether admission bounds the 10 GiB write; the cost of A (extra entries) and of E; the new-file split is one run; the wake-up convoy (Result 3, item 4) is inferred from the code and from the unattributed time, not probed; `fcstor005`'s admission handler never ran (it leads no group).
 - The probe adds a mutex and four clock reads per ticket; its overhead on the RDMA numbers was not separated (the 3 GiB run rate is not a baseline).
-- Probe member lines are 2 s windows; the last partial window of a run is not printed.
+- Probe member lines are 2 s windows; the last partial window of a run is not printed. STATUS counts include forwards at both ends.
