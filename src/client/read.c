@@ -2447,6 +2447,7 @@ static struct read_known {
     efs_ino_t ino;
     uint64_t opened, generation, epoch, size, revision;
     uint32_t ahead; /* 1 + the chunk group last asked ahead under this view */
+    int moved;      /* the last view found a new revision: send both again, or a writer makes every read serial */
 } read_known[READ_KNOWN_SLOTS];
 /* K263 (c): a pull's mappings share one snapshot id. They stay current while GETATTR returns the (generation, epoch,
  * revision) this client had received before it sent that pull: every publication moves revision (K121, the lane
@@ -2468,7 +2469,7 @@ static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_ino
     struct read_known *k = read_known_slot(ino);
     uint32_t ahead = k->ino == ino && k->opened == opened && k->generation == row->generation &&
                      k->epoch == row->content_epoch && k->revision == row->revision ? k->ahead : 0;
-    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead};
+    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead, 0};
     pthread_mutex_unlock(&read_known_mu);
 }
 
@@ -2555,7 +2556,7 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
     /* Each pair holds one pooled connection while it takes a second: bound them so the pool cannot wait on itself. */
     int ok = 0, same = 0;
     if (__atomic_add_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL) <= g_client.conn_pool_size / 4) {
-        int held = read_held(ino, ci0, ci1, off + size, &k);
+        int held = !k.moved && read_held(ino, ci0, ci1, off + size, &k);
         uint64_t asked = efs_client_map_clock();
         efs_node_id_t nid;
         struct efs_conn *conn = efs_client_rpc_getattr_send(ino, &nid);
@@ -2581,8 +2582,15 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
     __atomic_sub_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL);
     if (ok) {
         read_known_note(ino, k.opened, row);
-        if (same)
+        if (same) {
             read_ahead_map(ino, ci0, &k, cs);
+        } else {
+            pthread_mutex_lock(&read_known_mu);
+            struct read_known *slot = read_known_slot(ino);
+            if (slot->ino == ino)
+                slot->moved = 1;
+            pthread_mutex_unlock(&read_known_mu);
+        }
     }
     return ok;
 }

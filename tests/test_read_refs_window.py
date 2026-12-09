@@ -195,7 +195,7 @@ static __thread struct view attr_view, serial_view; /* paired GETATTR; the seria
 static __thread uint64_t map_epoch;                 /* authority epoch of the GETCHUNKS reply */
 static __thread int attr_rc, map_rc, send_fail, serial_rc, unpublished, leased;
 static __thread uint64_t stamp, seen, now, arrives;
-static __thread int sends, recvs, serials, pulls;
+static __thread int sends, recvs, serials, pulls, late; /* late: sent after the GETATTR reply was in */
 static __thread uint32_t pull_end;
 static __thread char held;
 
@@ -248,6 +248,7 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t n, uint32_t lo, struct
     (void)x;
     assert(*count);
     pulls++;
+    late += sends && sends == recvs;
     pull_end = lo + *count;
     now++;
     if (map_rc)
@@ -340,7 +341,7 @@ static void warm(void)
     seen = 0;
     assert(read_open_view(ino, 0, MIB, &row, &was_leased) == EFS_OK);
     now = 0;
-    sends = recvs = serials = pulls = helds = aheads = 0;
+    sends = recvs = serials = pulls = late = helds = aheads = 0;
 }
 static int next(uint64_t off) { return read_open_view(ino, off, MIB, &row, &was_leased); }
 /* The pair was asked and refused, and the serial sequence answered. */
@@ -421,7 +422,18 @@ static void cases_held(void)
     /* A rewrite, span fold or pack switch moves revision only: GETATTR, then GETCHUNKS; then quiet again. */
     warm(); publish();
     assert(next(0) == EFS_OK && pulls == 1 && now == 2 && !serials && !helds); current(0);
-    assert(next(0) == EFS_OK && pulls == 1 && now == 3); current(0);
+    assert(next(0) == EFS_OK && pulls == 2 && now == 3); current(0); /* both once more, then GETATTR alone */
+    assert(next(0) == EFS_OK && pulls == 2 && now == 4 && helds == 1); current(0);
+    /* A file that changes before every read of rows already held: only the first of them waits for GETATTR and then
+     * for GETCHUNKS; the next ones send both at once. */
+    warm();
+    for (int i = 0; i < 6; i++) {
+        publish();
+        assert(next(0) == EFS_OK);
+        current(0);
+    }
+    printf("file changed before each of 6 reads: %d GETCHUNKS sent after the GETATTR reply\n", late);
+    assert(late == 1 && pulls == 6 && !serials);
     /* Truncate and regrowth, and a reused inode number: the serial sequence. */
     warm(); attr_view.epoch = serial_view.epoch = 4;
     assert(next(0) == EFS_OK && pulls == 1 && serials == 1);
