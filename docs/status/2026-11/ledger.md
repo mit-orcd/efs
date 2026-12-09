@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 343: K267 refusal precedence](ledger/20261209-093-k267-precedence.md): **Dec 9**
 - [Wave 342: K260 64 uploads in flight](ledger/20261209-092-k260-uploads-64.md): **Dec 9**
 - [Wave 341: alpha-1.1 4ac2c10bf merged after its second gate; K281 opened](ledger/20261208-091-alpha11-gate-2.md): **Dec 8**
 - [Wave 340: test daemon stores under EFS_STORE_ROOT](ledger/20261208-090-harness-store-root.md): **Dec 8**
