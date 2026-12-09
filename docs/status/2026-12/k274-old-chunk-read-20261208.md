@@ -65,17 +65,20 @@ Fetch counts do not depend on load. `dd` of 128 MiB, `bs=1M`, `conv=fsync`, one 
 
 | `dd` | new file: load / flush data / row without data | over it, truncating | over it, `conv=notrunc` |
 | --- | --- | --- | --- |
-| GNU (`gnudd`, page-aligned buffer, as on ORCD) | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
-| uutils (amd's `dd`, buffer 16 bytes past a page) | 0 / 0 / 128 | 0 / 98 / 30 | 128 / 128 / 0 |
+| GNU (`gnudd`, page-aligned buffer) | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| uutils (amd's `dd`, buffer 16 bytes past a page) | 0 / 0 / 128 | 0 / 98 calls that moved no data / 30 | 128 / 128 / 0 |
 
-So a GNU `dd` rewrite on ORCD reads no old chunk, and old-chunk reads do not explain a slower later round there. What
-else differs between the two (the truncate, discard of old objects, publication over existing rows) was not measured:
+The 98 truncating calls averaged 17 us (97 under 100 us) against 480 us for the 128 `notrunc` ones, so after a
+truncate there was nothing to fetch. **If** the ORCD run wrote with a page-aligned buffer (not checked: which program
+and options it used, and whether its later rounds rewrote a file), old-chunk reads do not explain its slower later
+rounds. What else differs between the two (the truncate, discard of old objects, publication over existing rows) was not measured:
 the times taken under this load are not usable.
 
 **One `EIO`, not explained.** The first series (probe build, uutils `dd`, 2 GiB to a new file, load 60 to 76) ended with
-`dd: IO error: Input/output error`. All 2,048 MiB of write requests had reached the client, the traced thread's
-`fsync()` (28 s) and `close()` returned 0, and the mount and members logged no error; `strace` did not follow other
-threads, so the failing call is unknown. Not reproduced (the 2 GiB run was not repeated).
+`dd: IO error: Input/output error`. All 2,048 MiB of write requests had reached the client, the traced `fsync()`
+(28 s) and `close()` returned 0, and no `write()` error or errno line appeared in the mount log. `strace` traced only
+`openat`, `fsync` and `close`, of one thread, so `write()`, `ftruncate()` and other threads were not seen and the
+failing call is unknown. The run's logs are no longer kept. Not reproduced (the 2 GiB run was not repeated).
 
 
 
@@ -122,6 +125,7 @@ cold, one becomes none. A side effect: `fsync()` would no longer fail because th
 `report-stuck` or `dcache-flush-fail` line; flush data reads for K257 `64m` 320 to 0, for the split rewrite 8 to 0.
 A covered chunk that already had a span (4 KiB write and `fsync()`, three warm-up writes elsewhere, two 64 KiB halves):
 flush reads 4 to 3, bytes equal, warm and cold.
+No two-mount case reached the skip under the what-if: in each, the chunk was not covered at the flush and was read.
 **`fsync()` p50/p95 before and after was not measured**, so the gain in time is not claimed.
 
 **Failing-first test for a build.** The observable red: `scripts/evidence/k274/shapes.py` row "rewrite, 1 MiB x8,
@@ -168,7 +172,8 @@ that asks for 256 pages with a `max_write` of 896 KiB: every 1 MiB write would b
 ## Reproduce
 
 Scripts: `scripts/evidence/k274/probe.py`, `scripts/evidence/k274/shapes.py`, `scripts/evidence/k274/dd.py`,
-`scripts/evidence/k274/whatif.py`. On a scratch copy of the tree on a Linux host. A plain `make` clones libfuse from GitHub if `deps/libfuse` is missing.
+`scripts/evidence/k274/whatif.py`. On a scratch copy of the tree on a Linux host. A plain `make` clones libfuse from GitHub if `deps/libfuse` is missing
+(`EFS_FUSE_PREFIX=<dir>` takes an existing private build instead).
 
 ```bash
 python3 scripts/evidence/k274/probe.py TREE
