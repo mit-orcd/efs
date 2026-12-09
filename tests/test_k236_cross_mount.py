@@ -1989,7 +1989,8 @@ NOT_WIRED_MODES = {
     '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s; with the K284 case (a reader on '
                            'the second mount reads the stored bytes beside an owner whose flush was refused) one copy '
                            'ran 41.9 s on amd (Dec 9; red on devel `0e4f0958b`: the peer open fails EIO). A 60 s row at '
-                           'two slots does not fit the budgeted gate (1750 of 1750 s); candidate live group, the lead rules',
+                           'two slots does not fit the budgeted gate (1750 of 1750 s); candidate live group, the lead rules. The K285 to K288 '
+                           'cases (Dec 9) are in this mode too, red on devel `08c36f6aa`',
 }
 
 
