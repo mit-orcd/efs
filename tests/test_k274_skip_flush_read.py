@@ -7,6 +7,10 @@ over a counted data read. Covered chunk: no read; the PUT names the pulled row's
 observation, whatever older generation the entry held, and sends the entry's bytes. Absent row: an empty observation,
 as before. Controls that must keep reading: one byte short at either end, two ranges, a range cut at a lost byte
 (K217). Each mutant below must turn the test red. Without the change the covered cases count one read.
+
+Compare-and-swap: the row's generation changes after the pull, before the REPORT (a stub that accepts a REPORT only for
+the current generation). The covered flush's REPORT must be refused, the production replay
+(dcache_replay_stale_ex_budgeted) must read the data and its REPORT, on the new generation, store the writer's bytes.
 """
 from pathlib import Path
 import re
@@ -88,15 +92,21 @@ void efs_buf_free(void *p, uint32_t n) { (void)n; free(p); }
 static uint64_t cbase_hint(efs_ino_t i, uint32_t c, uint64_t d) { (void)i; (void)c; (void)d; return 0; }
 static int putid_fill(efs_ino_t i, uint32_t c, struct efs_chunk_rec *r, struct put_id *p) { (void)i; (void)c; (void)r; (void)p; return 0; }
 /* The row: generation 7, one live span, as the pull leaves it in the table. */
+static uint64_t server_gen = 7;
+static int cas;
+static uint64_t sent_bg;
+static uint8_t sent[CS];
 static void row(struct efs_chunk_entry *o) {
-    memset(o, 0, sizeof(*o)); o->generation = 7; o->delta_seq = 11; o->ndelta = 1;
+    memset(o, 0, sizeof(*o)); o->generation = server_gen; o->delta_seq = 11; o->ndelta = 1;
     o->deltas[0].generation = 8; o->deltas[0].off = 4096; o->deltas[0].len = 4096;
 }
 int efs_client_pull_chunks_range_absent(efs_ino_t i, uint32_t a, uint32_t b, uint8_t *absent) {
     (void)i; (void)a; (void)b; pulls++; *absent = (uint8_t)no_row; return EFS_OK;
 }
 static int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) {
-    (void)i; (void)c; assert(pulls); if (no_local) return -1; row(o); return 0;
+    (void)i; (void)c; assert(pulls); if (no_local) return -1; row(o);
+    if (cas) server_gen = 9; /* a peer's commit lands after the row was observed */
+    return 0;
 }
 static int efs_client_fetch_published_chunk_obs(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n,
                                                 struct efs_chunk_entry *o, int *h) {
@@ -119,12 +129,25 @@ static void check_put(const uint8_t *p, uint64_t bg, uint32_t off, uint32_t len,
 static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n, uint64_t bg, uint64_t seq, uint32_t end,
                           uint32_t off, uint32_t len, const struct efs_chunk_entry *obs) {
     (void)i; (void)c; (void)n; (void)seq; (void)end;
+    if (cas) { assert(!off && !len); sent_bg = bg; memcpy(sent, p, CS); return EFS_OK; }
     if (reads == 0) assert(!off && !len); /* a covered chunk is a whole image, never a span */
     check_put(p, bg, off, len, obs); return EFS_OK;
 }
 ''' + ''.join(fn(s, n) + '\n' for n in ('dcache_full_overwrite', 'dcache_fetch_merge_base', 'span_of',
                                          'dcache_cut_at_lost', 'dcache_steal_dirty_budgeted',
                                          'dcache_flush_slot_inner_budgeted')) + r'''
+static void dcache_ensure(void) {}
+static void export_forget_unreported(efs_ino_t i, uint32_t c) { (void)i; (void)c; assert(0); }
+static int replay_span_without_body(efs_ino_t i, uint32_t c, int a) { (void)i; (void)c; (void)a; assert(0); return 0; }
+static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b, uint64_t m,
+                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b; (void)m;
+                          (void)stored; (void)left; assert(0); return 0; }
+static uint64_t dcache_cycle_epoch(efs_ino_t i, uint64_t seen) { (void)i; return seen; }
+uint64_t efs_client_epoch_get(efs_ino_t i) { (void)i; return 0; }
+''' + ''.join(fn(s, n) + '\n' for n in ('chunk_obs_has_live_spans', 'chunk_obs_masked', 'replay_busy_step',
+                                          'dcache_replay_stale_ex_budgeted')) + r'''
+/* The members' check of a REPORT: unconditional, or on the current generation. */
+static int report(void) { return sent_bg == EFS_CHUNK_BASE_UNCOND || sent_bg == server_gen ? EFS_OK : EFS_ERR_STALE; }
 struct shape { const char *name; uint8_t n; uint32_t off[2], len[2]; uint64_t lost; int absent, local, reads; };
 static const struct shape shapes[] = {
     {"covered", 1, {0}, {CS}, UINT64_MAX, 0, 1, 0},
@@ -176,7 +199,46 @@ static void run(const struct shape *h, int slot) {
     }
     assert(e->base_gen == want_bg); /* not turned unconditional */
 }
+static void changed_under(int slot) {
+    struct dcache_ent *e = &g_dcache.e[0];
+    free(e->data);
+    memset(e, 0, sizeof(*e));
+    *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
+                              .nrange = 1, .rlen = {CS}, .wend = CS };
+    for (uint32_t k = 0; k < CS; k++) e->data[k] = (uint8_t)(k * 31 + 5);
+    memcpy(want, e->data, CS);
+    reads = pulls = no_row = no_local = 0;
+    lost = UINT64_MAX;
+    server_gen = 7;
+    cas = 1;
+    if (slot) {
+        assert(dcache_flush_slot_inner_budgeted(0, 7, 1) == EFS_OK);
+    } else {
+        uint8_t *copy;
+        uint32_t len, end, off, n;
+        uint64_t bg, seq;
+        struct efs_chunk_entry obs;
+        int have = 0;
+        assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg, &seq, &end, &off, &n, &obs, &have) == 1);
+        assert(dcache_put_now(7, 0, copy, len, bg, seq, end, off, n, &obs) == EFS_OK);
+        free(copy);
+    }
+    assert(reads == 0 && server_gen == 9);
+    if (report() != EFS_ERR_STALE) {
+        fprintf(stderr, "the REPORT of a skipped flush was accepted over a peer's commit (base %llx)\n",
+                (unsigned long long)sent_bg);
+        abort();
+    }
+    memset(sent, 0, CS);
+    assert(dcache_replay_stale_ex_budgeted(7, 0, 0) == EFS_OK);
+    assert(reads == 1 && sent_bg == 9 && report() == EFS_OK); /* the replay reads, and names the new row */
+    assert(!memcmp(sent, want, CS)); /* every byte of the chunk is this mount's own */
+    cas = 0;
+    server_gen = 7;
+}
 int main(void) {
+    changed_under(0);
+    changed_under(1);
     for (unsigned k = 0; k < sizeof(shapes) / sizeof(shapes[0]); k++)
         for (int slot = 0; slot < 2; slot++)
             run(&shapes[k], slot);
@@ -197,6 +259,8 @@ def run(source, directory, name, quiet=False):
 
 
 MUTANTS = [
+    ('REPORT sent unconditionally', '*have_obs = export_chunk_copy(ino, ci, obs) == 0;',
+     '*have_obs = export_chunk_copy(ino, ci, obs) == 0; obs->generation = EFS_CHUNK_BASE_UNCOND;', 1),
     ('condition one byte loose', 'rlen[0] == len; /* K274 */', 'rlen[0] >= len - 1; /* K274 */', 2),
     ('observation not taken from the row', '*have_obs = export_chunk_copy(ino, ci, obs) == 0;', '*have_obs = 0;', 1),
     ('steal site always reads', 'uint8_t *base = covered ? NULL : efs_buf_alloc_result(len, &alloc_rc);',
@@ -210,5 +274,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k274-') as d:
     for k, (name, old, new, count) in enumerate(MUTANTS):
         assert write.count(old) == count, name
         assert run(write.replace(old, new), Path(d), 'mutant%d' % k, quiet=True), 'mutant not caught: ' + name
-print('K274 skip flush read PASS: a covered chunk pulls the row and reads no data at both flush sites; '
+print('K274 skip flush read PASS: a covered chunk pulls the row and reads no data at both flush sites; a changed row '
+      'refuses its REPORT and the replay reads; '
       '%d mutants red' % len(MUTANTS))

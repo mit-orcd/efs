@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""K274 on real daemons: the flush that skips the old-data read, beside a second mount. Bytes are compared on a third.
+"""K274 on real daemons: the flush that skips the old-data read, beside a second mount. Every round's bytes are compared
+on a further mount made for that round.
 
 usage: test_k274_two_mounts.py [TREE]   (TREE: built with make EFS_FAULTS=1 all tests/faults/efsd; K274_ROUNDS=200)
 
 Every chunk starts with a live span (4 KiB write + fsync()), and A covers it with two 64 KiB pwrite()s. Cases:
   recall    A holds both halves; B's open() recalls A's rights, so A's flush skips the read; B then writes 4 KiB.
-  held      the same with A's flush held after the row pull: B's open() must not return before the flush is released.
+  held      the same with A's flush held after the row pull: B's open() and write are issued then, and the open() must
+            not return before the release, nor before A's REPORT of the chunk is logged.
   between   B writes and fsync()s the chunk between A's halves. B's open() makes A flush the first half, which is
             partial and is read for, so no flush here can skip; the bytes are still checked.
+  shared    B holds the file open across A's halves, so A has no cache rights and uploads each write() at once. No skip.
   cold      control: a mount that never saw the file rewrites one half. Must read (no skip), or the other half is lost.
   packed    a 1000-byte (packed) file, then two halves over it: skip.
 Skipped (NOTRUN) without FUSE or a fault build.
@@ -28,7 +31,7 @@ if not k.EFSD.exists() or not k.fuse_ok():
     raise SystemExit(0)
 CS, H, SPAN = 128 * 1024, 64 * 1024, 4096
 ROUNDS = int(os.environ.get('K274_ROUNDS', '200'))
-CASES = os.environ.get('K274_CASES', 'recall held between cold packed').split()
+CASES = os.environ.get('K274_CASES', 'recall held between shared cold packed').split()
 work = Path(tempfile.mkdtemp(prefix='efs-k274-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 env.setdefault('EFS_TRANSPORT', 'tcp')
@@ -85,12 +88,17 @@ def one_round(case, i, a, b, d):
     if case == 'cold':
         os.close(fd)
         writer, fd = d, os.open(d.path / name, os.O_RDWR)
+    other = os.open(b.path / name, os.O_RDWR) if case == 'shared' else -1
     mark = len(writer.text())
     put(fd, image, 0, pay(case, i, 'one', H))
     if case != 'cold':
         if case == 'between':
             peer(b.path / name, image, H - SPAN, pay(case, i, 'peer', 2 * SPAN))
         put(fd, image, H, pay(case, i, 'two', H))
+    if case == 'shared':
+        put(other, image, 3 * SPAN, pay(case, i, 'peer', SPAN))
+        os.fsync(other)
+        os.close(other)
     if case == 'recall':
         peer(b.path / name, image, 3 * SPAN, pay(case, i, 'peer', SPAN))
     if case == 'held':
@@ -106,13 +114,17 @@ def one_round(case, i, a, b, d):
         def late():
             try:
                 fb = os.open(b.path / name, os.O_RDWR)
+                text = a.text()  # what A had logged when B's open() returned: its release, then its REPORT
+                released = text.find('u1-released phase=detached ino=%d ci=0' % ino)
+                assert released >= 0 and re.search(r' report ino=%d ci=0 .*rc=0\n' % ino, text[released:]), \
+                    'B opened before the REPORT of A'
                 opened.set()
                 try:
                     put(fb, image, 3 * SPAN, pay(case, i, 'peer', SPAN))
                     os.fsync(fb)
                 finally:
                     os.close(fb)
-            except OSError as e:
+            except (OSError, AssertionError) as e:
                 errors.append(e)
                 opened.set()
 
@@ -140,12 +152,15 @@ try:
     for n in (1, 2, 3):
         c.wait_log(n, r'raft-host: formed: 3 members')
     menv = dict(env, EFS_DCACHE_TRACE='1', EFS_FAULT_U1_HOLD=str(hold))
-    a, b, cold, d = (k.Mount(c, 1, m, env=menv) for m in ('a', 'b', 'c3', 'd'))
+    a, b, d = (k.Mount(c, 1, m, env=menv) for m in ('a', 'b', 'd'))
     for case in CASES:
         total = 0
         for i in range(ROUNDS):
             name, want, n = one_round(case, i, a, b, d)
-            got = (cold.path / name).read_bytes()
+            fresh = k.Mount(c, 1, 'new-%s-%d' % (case, i), env=env)
+            got = (fresh.path / name).read_bytes()
+            fresh.close()
+            fresh.log.close()
             if got != want:
                 bad = next((j for j, (x, y) in enumerate(zip(got, want)) if x != y), min(len(got), len(want)))
                 raise AssertionError('%s round %d: WRONG BYTES: size %d want %d, first difference at %d' %
@@ -153,9 +168,9 @@ try:
             total += n
             if case in ('recall', 'held', 'packed'):
                 assert n >= 1, '%s round %d: the flush did not skip, the round proves nothing' % (case, i)
-        if case == 'cold':
+        if case in ('cold', 'shared'):
             assert total == 0, 'a half-chunk flush skipped its read'
-        print('K274 %-7s %d rounds, %d flushes without a data read, every byte equal on the third mount' %
+        print('K274 %-7s %d rounds, %d flushes without a data read, every byte equal on a new mount' %
               (case, ROUNDS, total), flush=True)
     print('K274 two mounts PASS')
 finally:

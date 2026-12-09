@@ -238,28 +238,39 @@ refuse and replay.
 | D23 | what happens to the body after commit | depends on the base being unconditional or not: unchanged |
 | W38 | a row-only observation never authorizes a fold | the one exception, only for full coverage: every span byte is replaced by this mount's own |
 
-### The two-mount cases of the verdict cannot skip
+### The two-mount cases of the verdict cannot skip; what replaces them
 
-A second mount's `open()` takes the first mount's cache rights back and waits for its flush (K236). So a peer cannot
-write between this mount's row pull and its REPORT, and "refused and replayed" cannot be produced through POSIX calls.
-Probed on amd: B writing between A's halves, 0 skips (A flushes the first half, partial, before B's `open()` returns);
-both mounts holding the file open with two writer threads on A, 0 skips (no cache rights, each `write()` uploads at once).
-What the unit test shows instead is that the PUT carries the row's generation and observation, which is what the members
-compare. The starter was asked whether the cases below may replace the two; no answer yet.
+**The rule this skip depends on (K236 cache rights; a change to it must revisit the skip).** A mount buffers two writes
+into one chunk only while it holds the file's cache rights, and it gives them up only after it has flushed and reported:
 
-`tests/test_k274_two_mounts.py`, amd, three loopback members on TCP, fault build, 200 rounds each, every file compared
-byte for byte on a third mount: all equal.
+- `src/client/efs_fuse/delegation.c:338`: on a recall, `answer()` runs `efs_append_flush_report("delegation", ...)`;
+- `src/client/efs_fuse/delegation.c:394`: only when that succeeded does it send `SURRENDER` (a failed flush sends
+  `FLUSH_FAILED` and returns);
+- `src/client/efs_fuse/delegation.c:544-546`: the other mount's `open()` sets `*waiting` and asks for the recall;
+  `reconcile()` loops until the view no longer says another owner has the rights;
+- `src/client/efs_fuse/delegation.c:1055`: without the rights, one `write()` of a file runs at a time on a mount, and
+  each publishes before it returns, so two pieces never meet in one flush.
+
+So a peer cannot write between this mount's row pull and its REPORT. Two paths are outside this: an operator's fence of
+a holder that is cut off (its REPORT is then refused by the fence), and a writer that never asks for rights (D88's
+`efs-bench`); for the latter the compare-and-swap is what remains, shown by the unit test below. The starter accepted
+(December 8) the cases below in place of the verdict's two, with that unit case for "refused and replayed".
+
+`tests/test_k274_two_mounts.py`, amd, three loopback members on TCP, fault build, 200 rounds each, every round's file
+compared byte for byte on a mount made for that round: all equal.
 
 | Case | Flushes without a data read | What it shows |
 | --- | --- | --- |
 | recall: A holds both halves over a live span, B opens and writes 4 KiB | 200 | the skip happens in A's flush for B's `open()` |
-| held: the same, A's flush held after the row pull | 200 | B's `open()` does not return until the flush is released |
-| between: B writes between A's halves | 0 | the order of the verdict: A reads |
+| held: the same, A's flush held after the row pull, then B's `open()` and write issued | 200 | `open()` does not return before the release, and A's log has its REPORT (`rc=0`) after the release when it does |
+| between: B writes between A's halves | 0 | the verdict's order: A flushes the first half, which it reads for |
+| shared: B holds the file open across A's halves | 0 | no cache rights: A reads |
 | cold: another mount rewrites one half | 0 | a half chunk is still read |
 | packed: 1,000-byte file, then two halves | 200 | packed base replaced without reading it |
 
 Red on `alpha-1.1` code: `recall` ("did not skip"). Mutant `covered = nrange == 1`: `cold` red ("a half-chunk flush
-skipped its read"; the bytes were still equal, the entry holding the loaded chunk).
+skipped its read"; the bytes were still equal, the entry holding the loaded chunk). A cut range and a replay are
+asserted to read in the unit test.
 
 ### Other tests
 
@@ -267,6 +278,17 @@ skipped its read"; the bytes were still equal, the entry holding the loaded chun
   row missing from the table make 0 data reads; one byte short at either end, two ranges and a cut range make 1. Red on
   `alpha-1.1` (1 read, want 0). Mutants red: `rlen[0] >= len - 1`, observation not taken from the row, either site
   always reading.
+- In the same test, the row's generation changes after the pull and before the REPORT (a stub that accepts a REPORT only
+  for the current generation), at both sites: the REPORT is refused, the production `dcache_replay_stale_ex_budgeted`
+  reads the data, and its REPORT on the new generation stores the writer's bytes. Mutant red: REPORT sent
+  unconditionally.
+- `test_k217_shapes.py`, `test_k217_dropped_read.py`, `test_k225_patched_image.py` (14 cases),
+  `test_k130_rewrite_after_span.py` (6 cases), `test_k188_flush_after_truncate.py`, `test_k257_rolling_flush.py` on
+  head, amd: PASS. The new unit under valgrind memcheck: PASS.
+- `make -i test` on amd (libfuse 3.18.3 prefix taken from `/home/efs/hsr/base/deps/libfuse`; `/data1/efs/deps/libfuse`
+  does not exist there): `test_build_libfuse.py`, `faults/harness.py --self-test` and `test_qualify_driver.py` fail on
+  base and head. Head, run beside the two-mount and sanitizer runs, also failed `test_rdma_segmented` `burst`,
+  `burst-asym` and `churn` (a 250 ms bound: 710 ms); alone they pass 3 of 3 on both trees.
 - `test_k171_unit_gate.py`, `test_put_window_callers.py`, `test_writer_fence_merge.py` got two stubs
   (`export_chunk_copy`, `dcache_trace_on`) so their sliced `dcache_fetch_merge_base` compiles; no assertion changed.
 - Sanitizers on amd, the 23 flush-path entries including the new one: TSan 23 of 23, ASan/UBSan 23 of 23.
@@ -310,7 +332,8 @@ Timing: `scripts/evidence/k274/timing.sh` (series), `scripts/evidence/k274/timin
 
 ### Not checked
 
-A refused-and-replayed REPORT of a skipped flush (not producible, above), a second mount on another host in the
+A refused REPORT of a skipped flush on real daemons (no POSIX order produces it, above), the merge with `alpha-1.1`
+`09bd57a55` (K267, server files only, landed during this work), a second mount on another host in the
 two-mount cases, `O_APPEND`, `mmap` writeback, `O_DIRECT`, map eviction under metadata pressure, a member down during a
 skipped flush, why the warm rewrite does not get faster, and an official libfuse 3.18
 build for the timings.
