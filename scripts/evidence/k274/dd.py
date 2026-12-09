@@ -30,7 +30,8 @@ def main(tree, store, mounts, src):
         m = Mount(c, 1, 'm', env=env)
         c.dir = real
         print('leaders', c.leader_placement(1), 'mount on node', c.node_id(1))
-        for r in range(5):
+        mib = int(os.environ.get('MIB', '2048'))  # smaller: counts only
+        for r in range(int(os.environ.get('ROUNDS', '5'))):
             f = m.path / ('f%d' % r)
             for kind in ['new'] + (['trunc', 'notrunc'] if r % 2 == 0 else ['notrunc', 'trunc']):
                 os.sync()
@@ -41,7 +42,7 @@ def main(tree, store, mounts, src):
                 a = time.monotonic()
                 rc = subprocess.run(['strace', '-f', '-T', '-qq', '-e', 'trace=openat,write,ftruncate,fsync,fdatasync,close',
                                      '-o', str(trace), os.environ.get('DD', 'dd'), 'if=%s' % src, 'of=%s' % f, 'bs=1M',
-                                     'count=2048', 'conv=' + conv, 'status=none']).returncode
+                                     'count=%d' % mib, 'conv=' + conv, 'status=none']).returncode
                 wall = time.monotonic() - a
                 t = trace.read_text()
                 opened = sum(float(x) for x in re.findall(r'openat\(.*%s".*<([\d.]+)>' % f.name, t))
@@ -53,7 +54,7 @@ def main(tree, store, mounts, src):
                 gets = {k: got[k] for k in ('load', 'snap', 'replay', 'spanrep', 'row', 'row-absent')}
                 print('round %d %-7s %.3f GiB/s wall %.2fs open %.3fs writes+close %.2fs fsync %.3fs | %s get_ms %.1f '
                       'part pieces %d | load %.1f stores MiB %d->%d' % (
-                          r, kind, 2 / wall, wall, opened, wall - opened - synced, synced, gets,
+                          r, kind, mib / 1024 / wall, wall, opened, wall - opened - synced, synced, gets,
                           sum(us.values()) / 1000, got['part'], load, before, used(store)), flush=True)
             f.unlink()
         print('leaders at end', c.leader_placement(1))

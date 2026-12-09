@@ -57,9 +57,36 @@ does the merge. Real eviction under metadata pressure was not driven.
 
 ## dd: new file against rewrite
 
-Series queued on amd; not in yet.
+**Rates: NOTRUN.** amd was shared with other sessions' builds, tests and a model run: load 56 to 96 and the disk
+fully stalled 20 to 60% of the time, from about 17:00 to 19:30. The series was queued for a quiet window for 85 minutes
+and then stopped. The ORCD question (new 0.36 to 0.38 GiB/s, later rounds 0.26) is **not answered**.
+
+Fetch counts do not depend on load. `dd` of 128 MiB, `bs=1M`, `conv=fsync`, one round, 1,024 chunks:
+
+| `dd` | new file: load / flush data / row without data | over it, truncating | over it, `conv=notrunc` |
+| --- | --- | --- | --- |
+| GNU (`gnudd`, page-aligned buffer, as on ORCD) | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| uutils (amd's `dd`, buffer 16 bytes past a page) | 0 / 0 / 128 | 0 / 98 / 30 | 128 / 128 / 0 |
+
+So a GNU `dd` rewrite on ORCD reads no old chunk, and old-chunk reads do not explain a slower later round there. What
+else differs between the two (the truncate, discard of old objects, publication over existing rows) was not measured:
+the times taken under this load are not usable.
+
+**One `EIO`, not explained.** The first series (probe build, uutils `dd`, 2 GiB to a new file, load 60 to 76) ended with
+`dd: IO error: Input/output error`. All 2,048 MiB of write requests had reached the client, the traced thread's
+`fsync()` (28 s) and `close()` returned 0, and the mount and members logged no error; `strace` did not follow other
+threads, so the failing call is unknown. Not reproduced (the 2 GiB run was not repeated).
+
+
 
 ## Verdicts
+
+| Shape | Reads old data today | Verdict |
+| --- | --- | --- |
+| a chunk written completely in two or more pieces before its flush (split 1 MiB write, two halves, boundary chunk of consecutive unaligned writes) | flush read, and often load | **GO** for the flush read; **NO-GO** for the load |
+| the same chunk flushed between its pieces | each flush that sees part of it | **NO-GO**: the bytes are needed |
+| whole chunk in one request; new file | no data | nothing to do |
+| partial chunk (4 KiB, K257 `sparse256`, ends of an unaligned write, short last chunk) | yes | **NO-GO** for a full image; spans are E2 on the A11-G page |
 
 ### GO: no flush-time data read for a chunk the entry's own ranges cover
 
@@ -67,6 +94,13 @@ Series queued on amd; not in yet.
 `nrange == 1 && roff[0] == 0 && rlen[0] == len` (`dcache_add_range` merges touching ranges, so full coverage is one
 range). **Design:** keep the row pull, take the generation and the observation from the pulled row, skip the data read.
 Do not turn the entry into an UNCOND one.
+
+**Flushed between its two pieces.** The first flush sees part of the chunk, so it reads and uploads a merged image, as
+it must. If that upload is not yet committed when the second piece arrives, the entry still holds the first range, the
+two merge to the whole chunk and the next flush may skip: both ranges are this mount's own writes, and today's overlay
+puts both over the base anyway. If it has committed, the ranges are gone, the second piece is alone and is read for. A
+mount without cache rights on the file (the first writes after it opens or after another mount wrote) uploads each
+write at once, so it keeps reading.
 
 **Why the bytes cannot change:** the caller copies the owned ranges over the base and then copies the base back. With a
 range of the whole chunk the result is the snapshot itself, whatever the base held, including a peer's bytes or a
@@ -90,7 +124,9 @@ A covered chunk that already had a span (4 KiB write and `fsync()`, three warm-u
 flush reads 4 to 3, bytes equal, warm and cold.
 **`fsync()` p50/p95 before and after was not measured**, so the gain in time is not claimed.
 
-**Failing-first test for a build:**
+**Failing-first test for a build.** The observable red: `scripts/evidence/k274/shapes.py` row "rewrite, 1 MiB x8,
+buffer 16 bytes past a page" has 8 flush data reads today and must have 0 (measured 0 with the what-if). As tests in the
+tree:
 
 1. Unit, sliced like `tests/test_k122_flush_direct.py`: an entry with a row generation and one range of the whole chunk
    is flushed; count calls of `efs_client_fetch_published_chunk_obs`. Today 1, wanted 0; assert the PUT's base is the
@@ -120,9 +156,14 @@ authority.
 The old bytes are needed for a full image. Building a span without them is E2 on the
 [A11-G page](a11g-eligibility-design-20261208.md).
 
-### Not an option in the client: avoiding the split
+### NO-GO: avoiding the split from the mount
 
-The mount already asks for `max_write` of 4 MiB; the 256-page limit is a kernel setting that needs root.
+The kernel allows 256 pages per request (`fs.fuse.max_pages_limit`; raising it needs root on every client host). The
+mount already asks for `max_write` of 4 MiB and gets 1 MiB. Asking for less does not help, because libfuse sets the page
+limit from `max_write`: a scratch build with `max_write` of 7 chunks (896 KiB) still split an unaligned 1 MiB write,
+into 917,488 + 131,088, still cut 8 chunks in 8 MiB, doubled the requests of page-aligned writes (8 to 16) and raised
+the fully written chunks read at file offset +4 KiB from 6 to 14. The remaining way is a patch to the private libfuse
+that asks for 256 pages with a `max_write` of 896 KiB: every 1 MiB write would be two requests. Not built, not measured.
 
 ## Reproduce
 
@@ -150,7 +191,7 @@ DD=gnudd EFS_EVIDENCE_PORTS=23600-23699 python3 scripts/evidence/k274/dd.py TREE
 ```
 
 `whatif.py` on a second copy of the probed tree, rebuilt, gives the scratch check. Store and mount directories must not
-exist; remove them afterwards. Probed `efs-fuse` `00d31571a962`, with the what-if `e4088ddd1bec`, `efsd`
+exist; remove them afterwards. The counts above used `MIB=128 ROUNDS=1`, with `DD=gnudd` and `DD=dd`. Probed `efs-fuse` `00d31571a962`, with the what-if `e4088ddd1bec`, `efsd`
 `9e99eb2f0e32`.
 
 ## Not checked
