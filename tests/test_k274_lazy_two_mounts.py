@@ -13,7 +13,6 @@ Every chunk starts with a live span (4 KiB write + fsync()); A has cache rights;
             unaligned buffer.
   gapread   A reads the gap through its own fd (old bytes from the members, its own half over them), then writes the
             second half: lazy-store, lazy-settle.
-  mmap      the same read through a mapping.
   never     A writes the first half only and fsync()s: the flush reads the rest; bytes are old + the half.
   fsync     A fsync()s between the halves: the first flush reads (the bytes are needed), the second half is patched.
   peer      B reads the chunk, then writes and fsync()s it, between A's halves (B's open() recalls A's rights, so A
@@ -22,13 +21,13 @@ Every chunk starts with a live span (4 KiB write + fsync()); A has cache rights;
   truncate  A truncates the file to one byte past its first half, then writes the second half over the rest.
   disjoint  after the first half A writes 40 one-byte pieces at distinct places (the ninth range would collapse an
             entry that holds zeros to UNCOND): old bytes everywhere else.
+The mount cannot be mapped (mmap() of a file on it fails with ENODEV), so a mapping is not a reader of the base.
 Skipped (NOTRUN) without FUSE or a fault build.
 """
 import os
 import re
 import sys
 import tempfile
-import mmap
 import threading
 from pathlib import Path
 
@@ -41,7 +40,7 @@ if not k.EFSD.exists() or not k.fuse_ok():
     raise SystemExit(0)
 CS, H, SPAN = 128 * 1024, 64 * 1024, 4096
 ROUNDS = int(os.environ.get('K274_ROUNDS', '200'))
-CASES = os.environ.get('K274_CASES', 'halves split gapread mmap never fsync peer unlink truncate disjoint').split()
+CASES = os.environ.get('K274_CASES', 'halves split gapread never fsync peer unlink truncate disjoint').split()
 work = Path(tempfile.mkdtemp(prefix='efs-k274l-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 env.setdefault('EFS_TRANSPORT', 'tcp')
@@ -101,12 +100,8 @@ def one_round(case, i, a, b):
         want = {'lazy-store': 1, 'lazy-settle': 1, 'base-skip': 1}
     elif case == 'split':
         want = {'lazy-store': 1, 'lazy-settle': 1, 'base-skip': 1}  # the last 16 bytes follow below
-    elif case in ('gapread', 'mmap'):
-        if case == 'gapread':
-            got = os.pread(fd, SPAN, H + SPAN)
-        else:
-            with mmap.mmap(fd, CS, prot=mmap.PROT_READ) as m:
-                got = m[H + SPAN:H + 2 * SPAN]
+    elif case == 'gapread':
+        got = os.pread(fd, SPAN, H + SPAN)
         assert got == bytes(image[H + SPAN:H + 2 * SPAN]), '%s round %d: the gap read wrong bytes' % (case, i)
         put(fd, image, H, second)
         want = {'lazy-store': 1, 'lazy-settle': 1}
