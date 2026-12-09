@@ -8960,7 +8960,9 @@ static void dcache_img_to_rdcache(efs_ino_t ino, uint32_t ci, uint8_t *img,
 
 /* Every partial image is rebuilt under fresh lane read authority. Object
  * generation alone cannot validate bytes: a fence can mask the same object
- * without changing its identity. Failures must preserve the local snapshot. */
+ * without changing its identity. Failures must preserve the local snapshot.
+ * base NULL (K274): the snapshot's own range covers the chunk, so no old byte would survive the overlay. The row is
+ * still pulled and observed, and no data is read. */
 static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
                                     uint32_t len, struct efs_chunk_entry *obs,
                                     int *have_obs)
@@ -8974,9 +8976,18 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
         /* An absent server row can leave our own unreported PUT in the
          * staging table. It is not a committed merge base. */
         (void)cbase_hint(ino, ci, hint); /* K190: sent as this image's base it would be refused */
-        memset(base, 0, len);
+        if (base)
+            memset(base, 0, len);
         memset(obs, 0, sizeof(*obs));
         *have_obs = 0;
+        return EFS_OK;
+    }
+    if (!base) {
+        memset(obs, 0, sizeof(*obs)); /* as fetch_published_once: one read of the row */
+        *have_obs = export_chunk_copy(ino, ci, obs) == 0;
+        if (dcache_trace_on())
+            fprintf(stderr, "dcache ino=%llu ci=%u base-skip gen=%llx\n", (unsigned long long)ino, ci,
+                    (unsigned long long)obs->generation);
         return EFS_OK;
     }
     BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
@@ -9160,10 +9171,11 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     int merged = 0;
     if (bg != EFS_CHUNK_BASE_UNCOND) {
         merged = 1;
-        uint8_t *base = efs_buf_alloc_result(len, &alloc_rc);
+        int covered = nrange == 1 && !roff[0] && rlen[0] == len; /* K274 */
+        uint8_t *base = covered ? NULL : efs_buf_alloc_result(len, &alloc_rc);
         uint8_t i;
 
-        if (!base) {
+        if (!covered && !base) {
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
@@ -9200,12 +9212,14 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             report_idle_ask(ino);
             return fetch_rc;
         }
-        for (i = 0; i < nrange; i++) {
-            if (roff[i] + rlen[i] <= len)
-                memcpy(base + roff[i], copy + roff[i], rlen[i]);
+        if (base) {
+            for (i = 0; i < nrange; i++) {
+                if (roff[i] + rlen[i] <= len)
+                    memcpy(base + roff[i], copy + roff[i], rlen[i]);
+            }
+            memcpy(copy, base, len);
+            efs_buf_free(base, len);
         }
-        memcpy(copy, base, len);
-        efs_buf_free(base, len);
         /* The base this image extends is the row the fetch decoded. */
         bg = have_obs ? obs.generation : 0;
         /* No local row = the image was built on zeros. Publish that as
@@ -9664,8 +9678,9 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
 
         memset(&merge_obs, 0, sizeof(merge_obs));
         if (slot_bg != EFS_CHUNK_BASE_UNCOND) {
-            uint8_t *base = efs_buf_alloc(len);
-            if (!base) {
+            int covered = nrange == 1 && !roff[0] && rlen[0] == len; /* K274 */
+            uint8_t *base = covered ? NULL : efs_buf_alloc(len);
+            if (!covered && !base) {
                 efs_buf_free(copy, len);
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
@@ -9709,12 +9724,14 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 report_idle_ask(ino);
                 return rrc;
             }
-            for (uint8_t i = 0; i < nrange; i++) {
-                if (roff[i] + rlen[i] <= len)
-                    memcpy(base + roff[i], copy + roff[i], rlen[i]);
+            if (base) {
+                for (uint8_t i = 0; i < nrange; i++) {
+                    if (roff[i] + rlen[i] <= len)
+                        memcpy(base + roff[i], copy + roff[i], rlen[i]);
+                }
+                memcpy(copy, base, len);
+                efs_buf_free(base, len);
             }
-            memcpy(copy, base, len);
-            efs_buf_free(base, len);
             slot_bg = merge_have_obs ? merge_obs.generation : 0;
             /* Zero base (no local row) is an empty observation, not
              * none — see dcache_steal_dirty. */
