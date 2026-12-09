@@ -1253,6 +1253,10 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
     if (v.barrier && v.phase == EFS_DELEG_PAUSED)
         return rc;
     if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
+        /* K286 (D98): the row's size and mtime cover bytes only the owner has. Another mount is told what is
+         * stored, which is what its read() returns. */
+        if (!v.owner)
+            return rc;
         struct efs_inode attrs;
         rc = efs_client_delegation_read_attrs(b->ino, b->generation, &b->id, &attrs);
         if (rc == EFS_ERR_STALE || election_in_progress(rc))
