@@ -37,6 +37,7 @@ NOT_WIRED = {
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
     'tests/test_k211_turn_content.py': 'K211 piece 2 mounted content check (writer turns taken, both writers\' bytes intact; three members, 30 s): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_k211_pack_apply_race.py': 'K211 mounted case (a unit\'s RESOLVE applies while its resend is packed; three members): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
+    'tests/test_k_repeat_shrink.py': 'K282 mounted case, run by hand: it fails only under load (amd load above 100, or 200 busy loops on 16 cores), and 8 copies at once on amd (load 140 to 200) took 1620 to 2120 s each (24 runs, all passed), far over the 300 s command bound; the test-long total is full at 1750 of 1750 s. Idle it takes about 15 s. The red-before is tests/test_k_trunc_pick.py in make test',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path
