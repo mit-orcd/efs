@@ -38,7 +38,7 @@ in the item records and the [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-
 Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](k/K263.md), [K264 decoded-cache collisions](k/K264.md),
 [K265 demand-fetch latency](k/K265.md), [K266 FUSE copy and page acquisition](k/K266.md),
-and [K267 fragment verification](k/K267.md). K263 step 1 [merge gate](k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335. K267 [build of its two GO items](k/K267.md#build-of-the-two-go-items-december-8), Dec 8: home-root probe and aligned read in `alpha-1.1`, less member CPU per GiB read on one host; K267 stays OPEN.
+and [K267 fragment verification](k/K267.md). K263 step 1 [merge gate](k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335. K267 [build of its two GO items](k/K267.md#build-of-the-two-go-items-december-8), Dec 8: home-root probe and aligned read in `alpha-1.1`, less member CPU per GiB read on one host; K267 stays OPEN. Second `alpha-1.1` [gate](2026-12/alpha11-gate-2-20261208.md) (`4ac2c10bf`), Dec 8: K263 (c)+(d), K267 torn copies and the K270 test PASS; later `alpha-1.1` source is not gated.
 [K260](k/K260.md) and [K261](k/K261.md) remain parked as write blockers for Stage 3.
 
 ## Alpha 1.1 planning
