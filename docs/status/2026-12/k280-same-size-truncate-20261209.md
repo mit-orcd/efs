@@ -61,7 +61,7 @@ K280_SIZE_MIB=128 python3 tests/test_k280_same_size_truncate.py --probe --only=c
 python3 scripts/evidence/k280/ab_run.py BASE HEAD STORE MOUNTS SRC 18                       # the loaded dd series
 ```
 
-Runtime about 14 s solo, 20 to 25 s with 8 copies at once on amd (`tests/budgets.tsv`).
+Runtime about 14 s solo, 20 to 25 s with 8 copies at once on amd. The test-long budget total is full (1750 of 1750 s), so it is not in `make test-long`: it runs as candidate live group K280 (`scripts/candidate_groups.tsv`, plan line tier a).
 
 ## Gates
 

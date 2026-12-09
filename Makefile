@@ -1886,7 +1886,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k205_prepare_stopped.py
 	python3 tests/test_k205_utimens_stopped.py
 	python3 tests/test_k204_pin_finish.py
-	python3 tests/test_k280_same_size_truncate.py
 	python3 tests/test_k211_append_beside.py
 	python3 tests/test_k204_own_marks.py
 	python3 tests/test_k209_late_prepare.py

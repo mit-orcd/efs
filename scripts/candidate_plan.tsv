@@ -216,4 +216,4 @@ K253	b	G	test_k167_setattr_estale	-	-	tcp	3	30
 K262	a	G,Q3T	test_k262_rw_span	*=k14-torn-read	-	tcp	3	79
 K272	a	G,K272	test_append_prepared,test_append_stage_order	-	-	tcp	3	30
 K273	a	G,K273	test_append_prepared	-	-	tcp	3	30
-K280	b	G	test_k280_same_size_truncate	-	-	tcp	3	30
+K280	a	G,K280	-	-	-	tcp	3	30
