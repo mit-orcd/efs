@@ -305,8 +305,8 @@ On a Linux tree built with `make EFS_FAULTS=1 all tests/faults/efsd`, `TMPDIR` o
 K274_ROUNDS=200 python3 tests/test_k274_two_mounts.py
 ```
 
-Timing: `scripts/evidence/k274/timing.sh` (series), `timing_host.sh` (members and client, `COLD=1`, `COUNT=1` with
-`probe.py` builds, `CHECK=1` for the byte check), `timing_write.py`.
+Timing: `scripts/evidence/k274/timing.sh` (series), `scripts/evidence/k274/timing_host.sh` (members and client, `COLD=1`, `COUNT=1` with
+`probe.py` builds, `CHECK=1` for the byte check), `scripts/evidence/k274/timing_write.py`.
 
 ### Not checked
 
