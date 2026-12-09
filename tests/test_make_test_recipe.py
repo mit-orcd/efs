@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k269_two_mounts.py': 'K269 mounted case by hand: the test-long total is full at 1750 of 1750 s and it takes 60 s alone; the invalidation matrix (test_meta_apply test_k269_stat_cache) and test_pack_switch run in make test',
     'tests/test_k257_rolling_flush.py': 'K257: run by test_put_pool_budget.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
     'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is full at 1750 of 1750 s; test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is full at 1750 of 1750 s; test_append_prepared.py holds the red-before in make test',

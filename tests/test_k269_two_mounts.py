@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, fuse_ok, place_leaders
 
 ROUNDS, BLOCK, BASE = 1000, 4096, 8 << 20
+MOVES = {ROUNDS // 4: 2, ROUNDS // 2: 3, ROUNDS * 3 // 4: 1}  # leadership to this member
 
 if not fuse_ok():
     print('SKIP: no FUSE')
@@ -34,9 +35,9 @@ try:
     buf = mmap.mmap(-1, BLOCK)
     size = BASE
     for n in range(ROUNDS):
-        if n in (250, 500, 750):
-            place_leaders(c, {250: 2, 500: 3, 750: 1}[n])
-        if n == 600:
+        if n in MOVES:
+            place_leaders(c, MOVES[n])
+        if n == ROUNDS * 3 // 5:
             c.stop(3)
             c.start(3, join=1, store=str(stores / 'n3'))
             c.wait_log(3, r'raft-host: up ')
