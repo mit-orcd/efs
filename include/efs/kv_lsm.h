@@ -211,6 +211,10 @@ uint64_t efs_kv_lsm_cleanup_deferred(struct efs_kv *kv);
 /* Process-local transaction activity fence. Snapshot value is captured under
  * the same KV lock as the metadata image. Saturation refuses comparisons. */
 int efs_kv_lsm_transaction_revision(struct efs_kv *kv,uint64_t *out);
+/* K269: changes whenever a committed key may have changed what GETATTR of
+ * `ino` reduces to (hash collisions only add changes). Never repeats within a
+ * process, a reopen included. 0 = do not reuse anything. */
+uint64_t efs_kv_lsm_ino_revision(struct efs_kv *kv, efs_ino_t ino);
 int efs_kv_lsm_snapshot_transaction_revision(struct efs_kv_lsm_snapshot *s,uint64_t *out);
 /* Diagnostic hints only, under the same lock/cut as transaction revision.
  * Eight saturating counters: INTENT/GUARD/REDUCE/DECISION, PUT then DEL.
