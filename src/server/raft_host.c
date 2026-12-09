@@ -11454,6 +11454,13 @@ static int host_resolve_shards(struct efs_raft_host *h, const struct efs_txid *t
             miss->unanswered++;
             continue;
         }
+#if EFS_FAULTS
+        /* K280 test hook (tests/test_k280_same_size_truncate.py): EFS_FAULT_RESOLVE_DELAY_MS=<n> holds each RESOLVE of a
+         * drive inside a client call (stop set: host_pins_finish) for n ms, as a loaded member's Raft commits do. */
+        const char *delay = stop ? getenv("EFS_FAULT_RESOLVE_DELAY_MS") : NULL;
+        if (delay && *delay)
+            usleep((useconds_t)strtoul(delay, NULL, 10) * 1000u);
+#endif
         int rc = host_resolve_send(h, t, shards[i], decision, &refused);
         if (rc == EFS_OK)
             continue;
