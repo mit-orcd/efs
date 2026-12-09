@@ -405,7 +405,7 @@ Historical October 22 legend (retained):
 | K279 | RDMA receive and reply wakeups consume CPU during metadata operations | Alpha 1.1 performance investigation — Transport CPU and unmeasured wakeup latency | OPEN | no | [K279](k/K279.md) |
 | K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | OPEN | yes | [K280](k/K280.md) |
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
-| K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount, idle host | OPEN | yes | [K282](k/K282.md) |
+| K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | OPEN | yes | [K282](k/K282.md) |
 
 Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (282 rows).
 <!-- K-REGISTER:END -->

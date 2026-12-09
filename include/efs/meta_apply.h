@@ -525,6 +525,10 @@ int efs_meta_apply_retire(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 /* Sweep state of a lane stamp: swept_epoch; NOT_FOUND without a stamp. */
 int efs_meta_get_lane_swept(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             uint8_t lane, uint64_t *swept_epoch);
+/* The newest target a sweep command reached this lane with (swept_epoch trails it until the lane end); a command
+ * for an older target changes nothing. NOT_FOUND without a stamp. */
+int efs_meta_get_lane_sweep_target(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                                   uint8_t lane, uint64_t *sweep_target);
 /* A size ino's file already has, at least: the row's base_size and the EOF claims of the active lanes among `lanes`
  * that are at the row's content epoch, with the row's generation and epoch. Plain reads, row first: no collect, so it
  * never answers BUSY and may be below stat()'s size; it holds while the row stays at that epoch. */
