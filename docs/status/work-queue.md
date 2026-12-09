@@ -22,6 +22,8 @@ as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-rea
 
 ## Alpha 1.1 profiling follow-up
 
+[December 8 hot-path register and evidence](../../results/stage3/orcd-latency-20261208.md) covers [K275 rename reply](k/K275.md), [K276 resolver scan](k/K276.md), [K277 attribute updates](k/K277.md), [K278 read map](k/K278.md), [K279 RDMA wakeup](k/K279.md), and the existing read/write owners.
+
 [K269 server GETATTR lookup](k/K269.md), [K270 client fragment receive/decode](k/K270.md) and [K271 server publication and sync attribution](k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
 
 ### December 7: Alpha 1.1 write-publication blockers

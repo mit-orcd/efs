@@ -180,6 +180,8 @@ write_gate_refusal|tests/test_write_gate_refusal.py
 k171_progress|tests/test_k171_progress.py
 # K263: concurrent paired read views (known-size table and pair count).
 k263_read_pair|tests/test_read_refs_window.py
+# K264: concurrent lanes of the decoded cache, placement and body reuse.
+k264_rdcache|tests/test_rdcache_steal.py
 # K262: read() against write() spans of one mount.
 k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py

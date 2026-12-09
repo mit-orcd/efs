@@ -411,6 +411,7 @@ before/after counts earlier on this page describe the original Oct 24 audit.
 | `EFS_BUILD_TIME` | `common/version.c`; `Makefile` | build time in `--version` | build identity | Keep |
 | `EFS_PUT_ADMIT_LINGER_US` | `client/client_internal.h` (1000 µs) | PUT admission linger; tests that count admissions build with 20 s | test override | Keep: `#ifndef` seam for exact-count tests (K32) |
 | `EFS_FAULT_FILE` | `client/write.c` (`/tmp/efs/fault`) | REPORT withhold control file path (`EFS_FAULTS`) | test override | Keep: `test_wb_fault.py` |
+| `EFS_TEST_POISON_RES_ACC` | `meta/txn.c` (`efs_txn_resolve`); no `Makefile` variable (`EXTRA_DEFS`) | K238: fills the part of the RESOLVE accumulator that is not zeroed with 0xA5, so a read of it shows up in the transaction tests; compiles to nothing in product binaries | test seam | Keep: poison build only |
 | `EFS_SEGMENT_TEST_AUTHORITY` | `server/segment_store.c` | a test that includes the file supplies its own pack-object oracle | test seam | Keep |
 | `EFS_SEGMENT_TEST_PACK_STATE` | `server/segment_store.c` | a test that includes the file supplies its own pack-object-and-mark oracle (K37 rebuild PUT) | test seam | Keep |
 | `EFS_STOP_MS` | `client/stop_control.h` (60000) | client stop drain bound | test override | Keep (A8): `#ifndef` seam, `tests/test_stop_control.c` builds with 100 ms; no product build overrides it |
