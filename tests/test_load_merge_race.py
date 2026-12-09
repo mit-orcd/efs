@@ -57,7 +57,7 @@ static int dcache_store_owned(efs_ino_t ino,uint32_t ci,uint8_t *chunk,
     entry.dirty=entry.pin_held=1;entry.nrange=1;entry.roff[0]=in->off;entry.rlen[0]=in->len;
     STORE_UNLOCK; return 0;
 }
-''' .replace('dcache_store_owned(',store_name+'(').replace('STORE_LOCK;', 'assert(pthread_mutex_trylock(&mu)!=0);' if store_name.endswith('_locked') else 'pthread_mutex_lock(&mu);').replace('STORE_UNLOCK;', '' if store_name.endswith('_locked') else 'pthread_mutex_unlock(&mu);') + '\n#define pthread_mutex_unlock observed_unlock\n' + '\n'.join(function(n) for n in ['dcache_keep_on_drop','dcache_add_range','dcache_apply_init','dcache_patch_full','dcache_merge_owned']) + r'''
+''' .replace('dcache_store_owned(',store_name+'(').replace('STORE_LOCK;', 'assert(pthread_mutex_trylock(&mu)!=0);' if store_name.endswith('_locked') else 'pthread_mutex_lock(&mu);').replace('STORE_UNLOCK;', '' if store_name.endswith('_locked') else 'pthread_mutex_unlock(&mu);') + '\n#define pthread_mutex_unlock observed_unlock\n' + '\n'.join(function(n) for n in ['dcache_keep_on_drop','dcache_add_range','dcache_lazy_open','dcache_lazy_takes','dcache_lazy_settle','dcache_apply_init','dcache_patch_full','dcache_merge_owned']) + r'''
 #undef pthread_mutex_unlock
 int main(void) {
     for (unsigned mode=0;mode<3;++mode) {
@@ -69,7 +69,7 @@ int main(void) {
         if (mode==2) entry.dirty=1;
         uint8_t src[100];memset(src,'B',sizeof(src));
         uint8_t *loaded=calloc(1,CS);memcpy(loaded+200,src,100);
-        struct dcache_init in={0,0,0,200,100};
+        struct dcache_init in={0,0,0,200,100,0};
         assert(dcache_merge_owned(1,0,200,src,100,loaded,CS,&in)==1);
         assert(!replaced && frees==1 && entry.dirty && entry.pin_held);
         assert(charged==(mode!=2) && entry.nrange==2 && entry.object_gen==100);
@@ -78,7 +78,7 @@ int main(void) {
     }
     memset(&entry,0,sizeof(entry));inject=1;
     uint8_t src[100];memset(src,'B',100);uint8_t *loaded=calloc(1,CS);memcpy(loaded+200,src,100);
-    struct dcache_init in={0,0,0,200,100};
+    struct dcache_init in={0,0,0,200,100,0};
     assert(dcache_merge_owned(1,0,200,src,100,loaded,CS,&in)==0);
     for (unsigned i=0;i<100;++i) assert(entry.data[i]=='A' && entry.data[200+i]=='B');
     assert(entry.nrange==2);free(entry.data);

@@ -40,23 +40,23 @@ int main(void) {
     struct dcache_ent e;
     /* Evicted map: no base, slot was UNCOND from the first full write. */
     memset(&e, 0, sizeof(e)); e.base_gen = EFS_CHUNK_BASE_UNCOND;
-    struct dcache_init in = {0, 0, 0, 1000, 100};
+    struct dcache_init in = {0, 0, 0, 1000, 100, 0};
     dcache_apply_init(&e, &in);
     assert(!e.have_base && e.base_gen == 0);
     assert(e.nrange == 1 && e.roff[0] == 1000 && e.rlen[0] == 100);
     /* Loaded base (W148/K8): the flush must merge onto a fresh fetch and
      * CAS on it, so the slot takes the loaded generation, not UNCOND. */
     memset(&e, 0, sizeof(e)); e.base_gen = EFS_CHUNK_BASE_UNCOND;
-    in = (struct dcache_init){1, 77, 0, 1000, 100};
+    in = (struct dcache_init){1, 77, 0, 1000, 100, 0};
     dcache_apply_init(&e, &in);
     assert(e.have_base && e.base_gen == 77);
     assert(e.nrange == 1 && e.roff[0] == 1000 && e.rlen[0] == 100);
     /* Loaded base on a span-only row (generation 0): still not UNCOND. */
     memset(&e, 0, sizeof(e)); e.base_gen = EFS_CHUNK_BASE_UNCOND;
-    in = (struct dcache_init){1, 0, 0, 0, 10};
+    in = (struct dcache_init){1, 0, 0, 0, 10, 0};
     dcache_apply_init(&e, &in);
     assert(e.have_base && e.base_gen == 0);
-    in = (struct dcache_init){1, 77, 0, 0, 10};
+    in = (struct dcache_init){1, 77, 0, 0, 10, 0};
     /* Ordinary slot: the fetched base generation. */
     memset(&e, 0, sizeof(e));
     dcache_apply_init(&e, &in);
