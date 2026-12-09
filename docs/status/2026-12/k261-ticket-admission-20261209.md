@@ -147,6 +147,30 @@ What this page takes from it:
 
 What it does not settle, and this page does not either: whether admission bounds the 10 GiB write.
 
+## Re-run of the one-proof change on devel (December 9)
+
+Base is devel `6288972af`; head is base plus only the `host_put_ticket_batch_submit` hunk of bundle `7f8939433` (one session-owner ReadIndex per batch; `host_session_establish_admit_covered` already exists on devel, the hunk applied cleanly). Same members, client and libfuse 3.18.3 as Result 3; one plain `efs-fuse` (base build) for both sides, so only the members differ. Per run: stores removed and members of that side started fresh, `raft-mkfs`, then a 10 GiB `dd` new file and a 10 GiB rewrite (`conv=notrunc`) on separate mounts. Five runs a side, alternated (base first in odd pairs, head first in even). Driver `scripts/evidence/k261/ab_oneproof.sh`. Leaders were not pinned; they are recorded per run. Binary identities: base `efsd` 8c1a11fa, head `efsd` 4d203e3f (first 8 hex; each carries its build time).
+
+| Pair | Leaders base (g0, g2) | base new / rewrite, s | Leaders head (g0, g2) | head new / rewrite, s |
+|---|---|---|---|---|
+| 1 | n1, n2 | 14.03 / 16.14 | n2, n3 | 16.54 / 19.12 |
+| 2 | n1, n1 | 12.86 / 14.34 | n1, n2 | 14.22 / 16.89 |
+| 3 | n1, n3 | 13.93 / 16.35 | n1, n2 | 15.47 / 16.98 |
+| 4 | n1, n3 | 14.14 / 16.58 | n1, n3 | 14.26 / 16.90 |
+| 5 | n1, n1 | 12.89 / 14.42 | n2, n2 | 12.68 / 13.71 |
+| median (range) | | **13.93 (12.86 to 14.14)** / 16.14 (14.34 to 16.58) | | **14.26 (12.68 to 16.54)** / 16.90 (13.71 to 19.12) |
+
+**Verdict: FAIL on the pass rule.** The 10 GiB write is not faster beyond the spread: the medians are 2% (new) and 5% (rewrite) slower on head and the ranges overlap. No other row was run (nothing to protect once the main row fails).
+
+What the layout does: when one member leads both groups, **both sides are faster**: 12.9 s and 14.4 s on base (pairs 2 and 5), 12.7 s and 13.7 s on head (pair 5), against 13.9 to 14.1 s and 16.1 to 16.6 s on base with two leaders. The layout moves the time by about 8%, more than the change does; the sides did not get equal layouts (head had the single-leader layout once, base twice), so the medians above carry that bias, and no layout-matched comparison has more than one run a side. Pin the leaders in any next run.
+
+Why the change does not help, from one probe run of head with the probe patch (one member led both groups; 12.65 s, not comparable to the table):
+
+- The session-proof time fell as designed: ADMIT_BATCH handler **1.3 to 1.5 ms of which session proofs 0.21 to 0.27 ms** (Result 3: 3.8 to 4.6 ms of which 3.0 to 3.6 ms on the group-0 leader). Client admission per ticket **2.51 ms** (Result 3 base, other layout: 5.43 ms); queue 0.77 ms, batch RPC 1.51 ms, waiters at once 17 (was 32).
+- The wait moved to the fragment's STATUS call: the leader's STATUS handler is 0.21 to 0.27 ms, but the two members that only forward answer in **1.9 to 2.8 ms** per call (three calls per chunk, each member storing one fragment), the same effect the first A/B found. Admission fell by about half and the 10 GiB write did not follow.
+
+So the admission time is real (Result 3), the session proofs are most of it on one leader, removing them is correct and cheap, and **it does not shorten the write because the fragment ticket check is the next serial step**. A change that lowers the STATUS round trip for the forwarding members (batched STATUS, option E, or fewer forwards) is the precondition for any admission change to show in dd; that is a design task with its own invariant (a fresh proof after each fragment arrives, per the one-proof page).
+
 ## Failure cases, for every option
 
 - **Member down or leader change:** a batch that fails or is unanswered keeps its tickets in the ledger as `sent`; each falls back to the single ADMIT with its exact verdicts and retries (admission is idempotent), and the exact body is retried until the thread's deadline. A, B, C keep this. D moves the retry to the storage member and needs it designed. E: a STATUS batch lost is asked again, per ticket.
@@ -157,8 +181,8 @@ What it does not settle, and this page does not either: whether admission bounds
 
 ## Recommendation
 
-1. **The measured lever is the member's per-shard session proofs** (Result 3: 3.0 to 3.6 ms of the 3.8 to 4.6 ms admission handler on the group-0 leader, which also sets the queueing of every group-0 ticket). That is the [one-proof change](k261-one-proof-20261207.md), which exists as bundle `7f8939433` with its unit test and fence cases. It was judged on a pinned layout where both leaders host both groups and batches were small; Result 3 is the natural layout, where group 0's batches are large. **Re-run that change against devel on this layout before deciding**: five alternated runs a side of the 10 GiB write (new and rewrite) with `scripts/evidence/k261/rdma_fuse.sh`, including the STATUS share, because the earlier run showed the wait moving to the fragment's STATUS call.
-2. **Then, in this order of evidence:** (i) the unattributed 1.4 to 2.2 ms (wake-up convoy on `g_admit.cv`, a per-group condition variable is the small client change, to be proven with a probe first); (ii) option A (two batches in flight per group), whose K122 risk is cleared above and whose gain is bounded by the queue share (1.8 to 2.7 ms); (iii) batched STATUS (E) and folding admission into the PUT (D), which need leader-side STATUS measurement first.
+1. **The one-proof change is correct and cheap but shows no write gain** (re-run above: FAIL, the wait moves to the forwarded STATUS calls). Do not land it alone; land it with, or after, a change that shortens the forwarded STATUS round trip. The leader layout (one member leading both groups) moves the write by about 8% and must be pinned in every A/B.
+2. **Next, in this order of evidence:** (0) batched or fewer-forward STATUS (E), measured first with the probe on the forwarding members; (i) the unattributed 1.4 to 2.2 ms (wake-up convoy on `g_admit.cv`, a per-group condition variable is the small client change, to be proven with a probe first); (ii) option A (two batches in flight per group), whose K122 risk is cleared above and whose gain is bounded by the queue share (1.8 to 2.7 ms); (iii) batched STATUS (E) and folding admission into the PUT (D), which need leader-side STATUS measurement first.
 3. **Red-before tests** (not written, nothing is cleared to build): for the proofs, the bundle's own test (owner ReadIndexes per batch, 4 on devel, 1 after); for A, 64 concurrent `efs_client_put_admit` calls on the fixture of `tests/test_put_ticket_owner.py` against a stub batch RPC of fixed latency, asserting the maximum batches in flight per group (1 on devel).
 
 ## Reproduce

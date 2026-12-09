@@ -1,9 +1,9 @@
 #!/bin/bash
-# rdma_member.sh start IP [SEED_IP] | stop      one efsd of the probe build on seven empty /data1/NN (fcstor003-005)
+# SIDE=probe|base|head|phead rdma_member.sh start IP [SEED_IP] | stop      one efsd of the probe build on seven empty /data1/NN (fcstor003-005)
 # Port 21991 (never 1981, 1991 or 17000-17999). Stores /data1/NN/$RUN/store. stop kills only the pid it wrote and
 # removes only $d/$RUN of the roots it took, with edelete.
 set -e
-RUN=k261split-20261209 PORT=21991 BIN=$HOME/k261-split-20261209/probe PIDF=/tmp/k261split.pid
+RUN=k261split-20261209 PORT=21991 BIN=$HOME/k261-split-20261209/${SIDE:-probe} PIDF=/tmp/k261split.pid
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
 case $1 in
 start)
@@ -19,7 +19,7 @@ stop)
   [ -f $PIDF ] || exit 0
   read -r p dirs < $PIDF
   if [ -e /proc/$p ]; then
-    [ "$(readlink -f /proc/$p/exe)" = "$(readlink -f $BIN/efsd)" ] || { echo "pid $p is not mine"; exit 1; }
+    case "$(readlink -f /proc/$p/exe)" in "$(readlink -f $HOME/k261-split-20261209)"/*/efsd) ;; *) echo "pid $p is not mine"; exit 1;; esac
     kill $p; for i in $(seq 300); do [ -e /proc/$p/exe ] || break; /bin/sleep 0.2; done
     [ -e /proc/$p/exe ] && { echo "pid $p still alive"; exit 1; }
   fi

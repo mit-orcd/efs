@@ -2,7 +2,7 @@
 # rdma_fuse.sh NAME new|rewrite   on the client (fcstor006): 10 GiB dd (1 MiB, conv=fsync) from a local file through the probe efs-fuse
 # new: new file; rewrite: same file, conv=notrunc. One mount per call; the probe line prints when the mount ends.
 name=$1 mode=$2
-T=$HOME/k261-split-20261209 W=/tmp/k261fuse; B=$T/probe/efs-fuse SEED=172.16.223.57:21991
+T=$HOME/k261-split-20261209 W=/tmp/k261fuse; B=$T/${CLISIDE:-probe}/efs-fuse SEED=172.16.223.57:21991
 export TMPDIR=$W EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
 mkdir -p $W/mnt; OUT=$W/$name.log
 [ -s $W/src.dat ] || { head -c 10737418240 /dev/urandom > $W/src.dat; }
