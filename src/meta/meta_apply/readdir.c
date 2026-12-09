@@ -18,9 +18,9 @@
  * SPLITTING is the one case where a name can exist twice: on its hashed lane
  * and still on the pre-split local shard. The hashed side always wins (a
  * mutation during the split writes the hashed side, using a tombstone to
- * record a delete), so the local pass consults the hashed side per name and
- * skips anything found there — live (already returned) or tombstoned
- * (deleted). That is what stops the migration from resurrecting a name.
+ * record a delete). The local pass defers live hashed names to lanes the
+ * scan will visit and suppresses tombstones. A transaction-aware local
+ * pass can return the hashed value itself if its lane is not registered.
  *
  * Dir lane 0 is the directory's own inode shard (directory.md), and a dentry
  * key carries the shard but not the layout — so for the 1-in-64 names that
@@ -204,7 +204,8 @@ static int dir_names_scan(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
 
 static int dir_scan_one_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
                             const char *after, struct dir_scan *s,
-                            efs_txn_coord_fn coord, void *ctx)
+                            efs_txn_coord_fn coord, void *ctx,
+                            const struct efs_meta_row *split_local)
 {
     struct dir_names *a = calloc(2, sizeof(*a));
     if (!a) return EFS_ERR_NOMEM;
@@ -236,11 +237,26 @@ static int dir_scan_one_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t dir,
         if ((frontier && strcmp(name, frontier) > 0) || s->n == s->max)
             break;
         struct efs_meta_dentry d;
-        rc = dent_get_tx(kv, shard, dir, name, coord, ctx, &d);
+        uint8_t lane = split_local ? efs_kv_dir_lane(name) : 0;
+        int defer = 0;
+
+        rc = EFS_ERR_NOT_FOUND;
+        if (lane) {
+            /* The local intent names the candidate even when its committed
+             * DEL hides the base. A hashed PUT can already be visible while
+             * the parent bitmap still omits this lane. Use the hashed value
+             * at this cursor unless the lane scan will emit it later. */
+            uint32_t hashed = efs_kv_lane_shard(dir, lane);
+            rc = dent_get_tx(kv, hashed, dir, name, coord, ctx, &d);
+        }
+        if (rc == EFS_ERR_NOT_FOUND)
+            rc = dent_get_tx(kv, shard, dir, name, coord, ctx, &d);
+        else if (rc == EFS_OK)
+            defer = (split_local->used_shards & (1ULL << lane)) != 0;
         if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND) break;
         strcpy(s->last, name);
         s->have_last = 1;
-        if (rc == EFS_OK && d.type != EFS_META_DENT_TOMBSTONE) {
+        if (rc == EFS_OK && !defer && d.type != EFS_META_DENT_TOMBSTONE) {
             strcpy(s->out[s->n].name, name);
             s->out[s->n++].d = d;
         }
@@ -385,11 +401,12 @@ retry:
         s.have_last = 0;
         s.last[0] = 0;
         s.full = 0;
-        rc = coord ? dir_scan_one_tx(kv, shard, dir, cur->name, &s, coord, ctx) :
+        rc = coord ? dir_scan_one_tx(kv, shard, dir, cur->name, &s, coord, ctx,
+                                     local_pass ? &row : NULL) :
                      dir_scan_one(kv, shard, dir, cur->name, &s);
         if (rc != EFS_OK)
             return rc;
-        if (local_pass) {
+        if (local_pass && !coord) {
             uint32_t i, keep = base;
 
             /* Only this source's entries; earlier sources are already final. */

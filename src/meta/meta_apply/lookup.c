@@ -201,10 +201,9 @@ int efs_meta_capture_dentry_drop(struct efs_kv *kv, const struct efs_meta_row *p
     return matched ? EFS_OK : EFS_ERR_STALE;
 }
 
-/* As dent_get, and when the key is absent a COMMITted EXCL intent is the
- * value (I17: visible at the decision). A negative lookup pays one extra
- * local get of the intent key; the coordinator is asked only when an
- * intent is actually there. NULL coord = plain read. */
+/* A committed EXCL intent can replace or delete an existing dentry.
+ * Check it before the materialized row so the decision is visible before
+ * RESOLVE (I17). A NULL coordinator selects the plain read. */
 int dent_get_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t parent,
                        const char *name, efs_txn_coord_fn coord, void *ctx,
                        struct efs_meta_dentry *out)
@@ -213,9 +212,8 @@ int dent_get_tx(struct efs_kv *kv, uint32_t shard, efs_ino_t parent,
     uint32_t klen = 0, vlen;
     int rc;
 
-    rc = dent_get(kv, shard, parent, name, out);
-    if (rc != EFS_ERR_NOT_FOUND || !coord)
-        return rc;
+    if (!coord)
+        return dent_get(kv, shard, parent, name, out);
     rc = efs_kv_key_dentry(shard, parent, name, key, &klen);
     if (rc != EFS_OK)
         return rc;

@@ -33378,6 +33378,7 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
     struct efs_meta_dir_ent page[EFS_READDIR_MAX];
     uint32_t got = 0, i;
     uint32_t scan_left = EFS_READDIR_SCAN_MAX;
+    const uint8_t both = (1u << EFS_RAFT_GROUP_SHARD) | (1u << EFS_RAFT_GROUP_SHARD2);
     uint8_t covered = 0;
     int hint = -1;
     int rc;
@@ -33443,6 +33444,16 @@ void server_raft_host_readdir(efs_ino_t parent, uint32_t max_ents,
         rc = host_read_inode_lanes_reuse(h, parent, &hint, &covered);
     }
 scan_covered:
+    /* The splitting local pass can read a hashed key before its lane is
+     * registered. Both groups can therefore supply this page. */
+    if (rc == EFS_OK && row.layout == EFS_META_LAYOUT_SPLITTING && covered != both) {
+        uint8_t missing = (covered & (1u << EFS_RAFT_GROUP_SHARD)) ?
+            EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD;
+        rc = host_hosts(h, missing) ? host_read_index(h, missing, &hint) :
+                                      EFS_ERR_NOT_PRIMARY;
+        if (rc == EFS_OK)
+            covered |= (uint8_t)(1u << missing);
+    }
     out->count = 0;
     /* Resume from the client's cookie: (src, name) is the exact KV scan
      * position. The scan is name-ordered, so this is stable and complete —
@@ -33479,7 +33490,9 @@ scan_covered:
         struct efs_meta_row after;
         uint8_t need = (uint8_t)(1u << efs_raft_shard_group(efs_kv_inode_shard(parent)));
         rc = host_get_dir_row(h, parent, &covered, &after);
-        if (rc == EFS_OK && after.layout != EFS_META_LAYOUT_LOCAL)
+        if (rc == EFS_OK && after.layout == EFS_META_LAYOUT_SPLITTING)
+            need = both;
+        else if (rc == EFS_OK && after.layout == EFS_META_LAYOUT_HASHED)
             for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
                 if (after.used_shards & (1ull << lane))
                     need |= (uint8_t)(1u << efs_raft_shard_group(efs_kv_lane_shard(parent, (uint8_t)lane)));
@@ -33487,11 +33500,16 @@ scan_covered:
             /* A KV retry is not authority to read a previously unfenced
              * group. Fence it, then rescan from the request's original
              * cookie. Each restart adds a group to the finite proof mask. */
-            rc = host_read_inode_lanes_reuse(h, parent, &hint, &covered);
+            if (scan_left < 6)
+                rc = EFS_ERR_BUSY; /* cannot publish an unfenced exhausted cut */
+            if (rc == EFS_OK && after.layout == EFS_META_LAYOUT_SPLITTING) {
+                row = after;
+                goto scan_covered;
+            }
+            if (rc == EFS_OK)
+                rc = host_read_inode_lanes_reuse(h, parent, &hint, &covered);
             if (rc == EFS_OK && (need & ~covered))
                 rc = EFS_ERR_BUSY; /* no proof progress: never loop or serve */
-            if (rc == EFS_OK && scan_left < 6)
-                rc = EFS_ERR_BUSY; /* cannot publish an unfenced exhausted cut */
             if (rc == EFS_OK)
                 goto scan_covered;
         }

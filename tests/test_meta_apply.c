@@ -2521,6 +2521,117 @@ static void test_lookup_committed_unresolved_dentry(void)
     efs_kv_mem_free(kv);
 }
 
+static void check_rename_lookup(struct coord_ctx *cc, efs_ino_t dir,
+                                const char *name, efs_ino_t ino, int rc)
+{
+    struct efs_meta_dentry d;
+
+    CHECK(efs_meta_apply_lookup_tx(cc->kv, dir, name, coord_fn, cc, &d) == rc &&
+              (rc != EFS_OK || d.ino == ino), name);
+}
+
+static void check_rename_listing(struct coord_ctx *cc, efs_ino_t dir,
+                                 const char *name, efs_ino_t ino, int rc)
+{
+    struct efs_meta_dir_cursor cur = {0};
+    struct efs_meta_dir_ent entries[4];
+    uint32_t n = 0, budget = 64;
+
+    CHECK(efs_meta_apply_readdir_tx_bounded(cc->kv, dir, &cur, entries, 4,
+              &n, &budget, coord_fn, cc) == (rc == EFS_ERR_NOT_FOUND ? EFS_OK : rc),
+          name);
+    if (rc != EFS_ERR_IO) {
+        CHECK(cur.done && n == (rc == EFS_OK ? 1U : 0U), name);
+        if (n)
+            CHECK(!strcmp(entries[0].name, name) && entries[0].d.ino == ino, name);
+    }
+}
+
+/* Model the rename's exact-value dentry DEL and PUT under one decision.
+ * Neither participant is resolved, so the source still exists in the KV. */
+static void check_unresolved_rename(
+    void (*read_name)(struct coord_ctx *, efs_ino_t, const char *, efs_ino_t, int),
+    int decision, int replace)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc = {.kv = kv};
+    struct efs_txid t = {{0x5e}};
+    struct efs_txn_parts parts = {.n = 1};
+    struct efs_meta_dentry d;
+    efs_ino_t src, dst, ino, victim = 0;
+    uint8_t oldkey[EFS_KV_KEY_MAX], newkey[EFS_KV_KEY_MAX];
+    uint8_t image[EFS_META_DENT_BYTES], prior[EFS_META_DENT_BYTES], raw[EFS_META_DENT_BYTES];
+    uint32_t oldlen, newlen, dst_shard, prior_len = EFS_TXN_ABSENT;
+    uint32_t raw_len = sizeof(raw);
+    int prior_rc = replace ? EFS_OK : EFS_ERR_NOT_FOUND;
+
+    CHECK(kv && efs_meta_apply_init(kv, T0) == EFS_OK, "init rename");
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755,
+                              "src", &src) == EFS_OK, "source directory");
+    CHECK(efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755,
+                              "dst", &dst) == EFS_OK, "destination directory");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, src, S_IFREG | 0644,
+                                    "old", &ino) == EFS_OK, "source file");
+    CHECK(efs_meta_apply_lookup(kv, src, "old", &d) == EFS_OK &&
+              d.ino == ino && efs_meta_pack_dentry(&d, image, sizeof(image)) == EFS_OK,
+          "capture source dentry");
+    parts.shard[0] = efs_kv_inode_shard(src);
+    dst_shard = efs_kv_inode_shard(dst);
+    if (dst_shard != parts.shard[0])
+        parts.shard[parts.n++] = dst_shard;
+    CHECK(efs_kv_key_dentry(parts.shard[0], src, "old", oldkey, &oldlen) == EFS_OK &&
+              efs_kv_key_dentry(dst_shard, dst, "new", newkey, &newlen) == EFS_OK,
+          "rename dentry keys");
+    if (replace) {
+        CHECK(efs_meta_apply_create_file(kv, &g_at, dst, S_IFREG | 0644,
+                                        "new", &victim) == EFS_OK && victim != ino,
+              "distinct destination file");
+        prior_len = sizeof(prior);
+        CHECK(efs_kv_get(kv, newkey, newlen, prior, &prior_len) == EFS_OK &&
+                  prior_len == sizeof(prior), "capture destination dentry");
+    }
+    CHECK(efs_txn_prepare_excl_value(kv, &t, &parts, oldkey, oldlen, image,
+                                    sizeof(image), EFS_TXN_DEL, NULL, 0) == EFS_OK &&
+              efs_txn_prepare_excl_value(kv, &t, &parts, newkey, newlen,
+                                        replace ? prior : NULL, prior_len, EFS_TXN_PUT, image,
+                                        sizeof(image)) == EFS_OK,
+          "prepare both rename participants");
+    read_name(&cc, src, "old", ino, EFS_OK);
+    read_name(&cc, dst, "new", victim, prior_rc);
+
+    CHECK(efs_txn_decide(kv, efs_txn_coordinator(&t, &parts), &t, decision) == EFS_OK,
+          "decide without resolving either participant");
+    read_name(&cc, src, "old", ino, decision == EFS_TXN_COMMIT ? EFS_ERR_NOT_FOUND : EFS_OK);
+    read_name(&cc, dst, "new", decision == EFS_TXN_COMMIT ? ino : victim,
+              decision == EFS_TXN_COMMIT ? EFS_OK : prior_rc);
+    cc.fail = 1;
+    read_name(&cc, src, "old", ino, EFS_ERR_IO);
+    read_name(&cc, dst, "new", ino, EFS_ERR_IO);
+
+    CHECK(efs_meta_apply_lookup(kv, src, "old", &d) == EFS_OK && d.ino == ino,
+          "source dentry remains materialized");
+    CHECK(efs_kv_get(kv, newkey, newlen, raw, &raw_len) == prior_rc &&
+              (!replace || (raw_len == prior_len && !memcmp(raw, prior, raw_len))),
+          "raw destination dentry unchanged");
+    efs_kv_mem_free(kv);
+}
+
+static void test_lookup_committed_unresolved_rename(void)
+{
+    for (int replace = 0; replace <= 1; ++replace) {
+        check_unresolved_rename(check_rename_lookup, EFS_TXN_COMMIT, replace);
+        check_unresolved_rename(check_rename_lookup, EFS_TXN_ABORT, replace);
+    }
+}
+
+static void test_readdir_committed_unresolved_rename(void)
+{
+    for (int replace = 0; replace <= 1; ++replace) {
+        check_unresolved_rename(check_rename_listing, EFS_TXN_COMMIT, replace);
+        check_unresolved_rename(check_rename_listing, EFS_TXN_ABORT, replace);
+    }
+}
+
 /* Cross-group migration has independently materialized participants. Cover
  * both source-first (committed PUT still an intent) and destination-first
  * (first-use bitmap still absent), without another write to repair the cut. */
@@ -2558,6 +2669,54 @@ static void test_readdir_migration_participant_cuts(void)
         CHECK(efs_kv_key_dentry(psh, EFS_ROOT_INO, name, loc, &ll) == EFS_OK &&
               efs_kv_key_dentry(hsh, EFS_ROOT_INO, name, dst, &dl) == EFS_OK,
               "migration keys");
+        if (!source_first) {
+            struct efs_meta_dentry tomb = {
+                .generation = row.layout_epoch, .type = EFS_META_DENT_TOMBSTONE,
+            };
+            uint32_t page_budget = 8;
+            CHECK(!(row.used_shards & (1ULL << efs_kv_dir_lane(name))),
+                  "destination lane is not yet registered");
+            CHECK(efs_meta_pack_dentry(&tomb, img, sizeof(img)) == EFS_OK &&
+                  efs_kv_put(kv, dst, dl, img, sizeof(img)) == EFS_OK,
+                  "install hashed tombstone over the local name");
+            CHECK(efs_meta_apply_readdir_tx_bounded(kv, EFS_ROOT_INO, &cur, out, 1,
+                      &n, &page_budget, coord_fn, &cc) == EFS_OK && !n && cur.done,
+                  "hashed tombstone hides the local name before lane registration");
+
+            struct efs_txid tomb_tx = {{0x79}};
+            struct efs_txn_parts tomb_parts = one_part(hsh);
+            struct efs_meta_dentry found;
+            uint8_t live[EFS_META_DENT_BYTES], raw[EFS_META_DENT_BYTES];
+            uint32_t live_len = sizeof(live), raw_len = sizeof(raw);
+            CHECK(efs_kv_get(kv, loc, ll, live, &live_len) == EFS_OK &&
+                  efs_kv_put(kv, dst, dl, live, live_len) == EFS_OK &&
+                  efs_txn_ver_get(kv, dst, dl, &dv) == EFS_OK,
+                  "store a live hashed row alongside the stale local row");
+            CHECK(efs_txn_prepare_excl(kv, &tomb_tx, &tomb_parts, dst, dl, dv,
+                      EFS_TXN_PUT, img, sizeof(img)) == EFS_OK &&
+                  efs_txn_decide(kv, hsh, &tomb_tx, EFS_TXN_COMMIT) == EFS_OK,
+                  "commit hashed tombstone without resolving it");
+            memset(&cur, 0, sizeof(cur));
+            page_budget = 8;
+            CHECK(efs_meta_apply_readdir_tx_bounded(kv, EFS_ROOT_INO, &cur, out, 1,
+                      &n, &page_budget, coord_fn, &cc) == EFS_OK && !n && cur.done,
+                  "committed hashed tombstone hides both live base rows in listing");
+            CHECK(efs_meta_apply_lookup_tx(kv, EFS_ROOT_INO, name, coord_fn, &cc,
+                      &found) == EFS_ERR_NOT_FOUND,
+                  "committed hashed tombstone hides both live base rows in lookup");
+            CHECK(efs_kv_get(kv, loc, ll, raw, &raw_len) == EFS_OK &&
+                  raw_len == live_len && !memcmp(raw, live, live_len),
+                  "tombstone reads preserve the stale local bytes");
+            raw_len = sizeof(raw);
+            CHECK(efs_kv_get(kv, dst, dl, raw, &raw_len) == EFS_OK &&
+                  raw_len == live_len && !memcmp(raw, live, live_len) &&
+                  efs_txn_key_exclusive(kv, dst, dl) == EFS_ERR_BUSY,
+                  "tombstone reads preserve the hashed live bytes and its intent");
+            CHECK(efs_txn_resolve(kv, &tomb_tx, hsh, EFS_TXN_COMMIT) == EFS_OK,
+                  "resolve the tested tombstone before setting up the move");
+            CHECK(efs_kv_del(kv, dst, dl) == EFS_OK, "reset destination for migration");
+            memset(&cur, 0, sizeof(cur));
+        }
         CHECK(efs_kv_get(kv, loc, ll, img, &len) == EFS_OK &&
               efs_txn_ver_get(kv, loc, ll, &lv) == EFS_OK &&
               efs_txn_ver_get(kv, dst, dl, &dv) == EFS_OK, "capture source");
@@ -2570,6 +2729,32 @@ static void test_readdir_migration_participant_cuts(void)
                                   img, len) == EFS_OK, "prepare move");
         CHECK(efs_txn_decide(kv, efs_txn_coordinator(&tx, &parts), &tx,
                             EFS_TXN_COMMIT) == EFS_OK, "commit move");
+        uint32_t listed = 0;
+        for (unsigned page = 0; page < 4 && !cur.done; ++page) {
+            uint32_t page_budget = 6;
+            int rc = efs_meta_apply_readdir_tx_bounded(kv, EFS_ROOT_INO, &cur,
+                         out, 1, &n, &page_budget, coord_fn, &cc);
+            CHECK(rc == EFS_OK, "read page before either participant resolves");
+            if (rc != EFS_OK)
+                break;
+            if (n)
+                CHECK(n == 1 && !strcmp(out[0].name, name) && out[0].d.ino == ino,
+                      "committed migration preserves the name and inode");
+            listed += n;
+        }
+        CHECK(cur.done && listed == 1,
+              "committed migration lists exactly once before either resolve");
+        uint8_t stored[EFS_META_DENT_BYTES];
+        uint32_t stored_len = sizeof(stored);
+        CHECK(efs_kv_get(kv, loc, ll, stored, &stored_len) == EFS_OK &&
+              stored_len == len && !memcmp(stored, img, len),
+              "listing does not delete or rewrite the local base");
+        stored_len = sizeof(stored);
+        CHECK(efs_kv_get(kv, dst, dl, stored, &stored_len) == EFS_ERR_NOT_FOUND &&
+              efs_txn_key_exclusive(kv, loc, ll) == EFS_ERR_BUSY &&
+              efs_txn_key_exclusive(kv, dst, dl) == EFS_ERR_BUSY,
+              "listing does not materialize the hashed base or resolve either intent");
+        memset(&cur, 0, sizeof(cur));
         CHECK(efs_txn_resolve(kv, &tx, source_first ? psh : hsh,
                              EFS_TXN_COMMIT) == EFS_OK, "resolve only one side");
         if (source_first) {
@@ -10203,6 +10388,8 @@ int main(int argc, char **argv)
     RUN(test_k161_parent_row_intent);
     RUN(test_k161_orphan_unlink);
     RUN(test_lookup_committed_unresolved_dentry);
+    RUN(test_lookup_committed_unresolved_rename);
+    RUN(test_readdir_committed_unresolved_rename);
     RUN(test_readdir_intent_frontier);
     RUN(test_readdir_migration_participant_cuts);
     RUN(test_stat_fence_and_gen);
