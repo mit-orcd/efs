@@ -9387,17 +9387,17 @@ struct flush_pipe {
      * slots a job occupies; ready: those added and not yet queued. */
     int live;
     int put_failed; /* an upload failed: nothing further is queued */
-    uint32_t used, ready;
+    uint64_t used, ready;
     struct put_batch bp;
 };
-_Static_assert(EFS_WRITE_PIPELINE <= 32, "flush_pipe.used is a 32-bit slot map");
+_Static_assert(EFS_WRITE_PIPELINE <= 64, "flush_pipe.used is a 64-bit slot map");
 /* Refills are queued this many at a time: jobs that start together share one
  * ADMIT_BATCH (K32), one by one each costs its own admission entry. */
 #define FLUSH_REFILL (EFS_WRITE_PIPELINE / 2)
 
 static int put_pool_ensure(void);
 static void put_pool_start(struct chunk_put_job *job, struct put_batch *bp);
-static uint32_t put_pool_done(const struct chunk_put_job *jobs, uint32_t used,
+static uint64_t put_pool_done(const struct chunk_put_job *jobs, uint64_t used,
                               struct put_batch *bp, int wait);
 
 static void flush_pipe_init(struct flush_pipe *p)
@@ -9445,10 +9445,10 @@ static void flush_pipe_start(struct flush_pipe *p)
         p->bp.each = 1;
         memset(&p->bp.cohort, 0, sizeof(p->bp.cohort));
         p->live = 1;
-        p->used = p->ready = (uint32_t)((1ull << p->n) - 1);
+        p->used = p->ready = ~0ull >> (64 - p->n); /* n is 1..64 */
     }
     for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++)
-        if (p->ready & (1u << i))
+        if (p->ready & (1ull << i))
             put_pool_start(&p->jobs[i], &p->bp);
     p->ready = 0;
 }
@@ -9456,13 +9456,13 @@ static void flush_pipe_start(struct flush_pipe *p)
 /* Retire every completed job; wait: block until there is at least one. */
 static void flush_pipe_reap(struct flush_pipe *p, int wait)
 {
-    uint32_t done = put_pool_done(p->jobs, p->used & ~p->ready, &p->bp, wait);
+    uint64_t done = put_pool_done(p->jobs, p->used & ~p->ready, &p->bp, wait);
 
     for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++) {
-        if (!(done & (1u << i)))
+        if (!(done & (1ull << i)))
             continue;
         flush_pipe_retire(p, i);
-        p->used &= ~(1u << i);
+        p->used &= ~(1ull << i);
         p->n--;
     }
 }
@@ -9472,12 +9472,12 @@ static int flush_pipe_drain(struct flush_pipe *p)
 {
     if (p->live) {
         for (uint32_t i = 0; p->put_failed && i < EFS_WRITE_PIPELINE; i++) {
-            if (!(p->ready & (1u << i)))
+            if (!(p->ready & (1ull << i)))
                 continue;
             flush_pipe_unsent(p->jobs[i].ino, p->jobs[i].ci, p->copies[i], p->lens[i],
                               p->jobs[i].flush_seq);
-            p->ready &= ~(1u << i);
-            p->used &= ~(1u << i);
+            p->ready &= ~(1ull << i);
+            p->used &= ~(1ull << i);
             p->n--;
         }
         flush_pipe_start(p);
@@ -9523,7 +9523,7 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
         return p->rc;
     }
     if (p->live)
-        for (slot = 0; p->used & (1u << slot); slot++)
+        for (slot = 0; p->used & (1ull << slot); slot++)
             ;
     else
         slot = p->n;
@@ -9548,8 +9548,8 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
     p->order[slot] = ++p->added;
     p->n++;
     if (p->live) {
-        p->used |= 1u << slot;
-        p->ready |= 1u << slot;
+        p->used |= 1ull << slot;
+        p->ready |= 1ull << slot;
     }
     if (p->live && p->n == EFS_WRITE_PIPELINE)
         flush_pipe_start(p); /* the refill group is complete */
@@ -13131,16 +13131,16 @@ static void put_pool_start(struct chunk_put_job *job, struct put_batch *bp)
 }
 
 /* The slots of `used` whose job completed; wait: at least one. */
-static uint32_t put_pool_done(const struct chunk_put_job *jobs, uint32_t used,
+static uint64_t put_pool_done(const struct chunk_put_job *jobs, uint64_t used,
                               struct put_batch *bp, int wait)
 {
-    uint32_t done = 0;
+    uint64_t done = 0;
 
     pthread_mutex_lock(&bp->mu);
     for (;;) {
         for (uint32_t i = 0; i < EFS_WRITE_PIPELINE; i++)
-            if ((used & (1u << i)) && jobs[i].completed)
-                done |= 1u << i;
+            if ((used & (1ull << i)) && jobs[i].completed)
+                done |= 1ull << i;
         if (done || !wait || !used)
             break;
         pthread_cond_wait(&bp->cv, &bp->mu);
