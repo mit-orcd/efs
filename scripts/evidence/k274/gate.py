@@ -225,6 +225,9 @@ def case_enospc():
             name = 'enospc-%d' % i
             fd, image = create(a, name, 'enospc', i)
             ino, mark = os.fstat(fd).st_ino, len(a.text())
+            # K284: what the members hold before any piece: chunk 0 as created, and with or without the 3 bytes at
+            # chunk 5 (published or still cached only, which decides the size a reader sees)
+            stored = [bytes(image), bytes(image[:CS])]
             first_only = bytearray(image)
             first = pay('enospc', i, 'one', H)
             put(fd, image, 0, first)
@@ -251,7 +254,7 @@ def case_enospc():
                 rc = sysret(os.fsync, fd)
                 ctx.sig['fsync=%s' % rc] += 1
                 # while full: the chunk is old, old+first, or old+first+second; whole-chunk granularity at the members
-                allowed = [bytes(first_only), bytes(want_new), bytes(image)]
+                allowed = [bytes(first_only), bytes(want_new), bytes(image)] + stored
                 got = read_all(b.path / name)
                 ctx.judge('B while full (rc=%s)' % rc, name, got, allowed + [bytes(image)[:0] or bytes(image)])
             finally:
@@ -261,10 +264,10 @@ def case_enospc():
             ctx.sig['fsync-after-room=%s' % rc] += 1
             ctx.lazy += lazy_count(a, ino, mark)
             final = bytes(want_new)
-            ctx.judge('B after room', name, read_all(b.path / name), [final, bytes(image)])
+            ctx.judge('B after room', name, read_all(b.path / name), [final, bytes(image)] + stored)
             ctx.sig['close=%s' % sysret(os.close, fd)] += 1
             ctx.judge('A reopen after room', name, read_all(a.path / name), [final, bytes(image)])
-            ctx.cold.append((name, [final, bytes(image)]))
+            ctx.cold.append((name, [final, bytes(image)] + stored))
     finally:
         b.close(); b.log.close(); a.close(); a.log.close()
     return finish(ctx, 'enospc', int(os.environ.get('K274G_ENOSPC_ROUNDS', '1')))
