@@ -22,6 +22,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, MGMT, Mount, fuse_ok, mgmt  # noqa: E402
+from store_root import store_root
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -53,6 +54,7 @@ try:
     def start_roots(*ps):
         argv = [str(EFSD), c.ep(1), csv(*ps), '--quota', '1G', '--writers', '2',
                 '--discovery-port', '0']
+        store_root()  # this start does not go through Cluster.start()
         with open(c.dir / 'n1.log', 'a') as log:
             log.write(f'\n==== start {time.time():.3f} {" ".join(argv)}\n')
             log.flush()

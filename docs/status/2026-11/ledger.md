@@ -4,6 +4,11 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 343: K267 refusal precedence](ledger/20261209-093-k267-precedence.md): **Dec 9**
+- [Wave 342: K260 64 uploads in flight](ledger/20261209-092-k260-uploads-64.md): **Dec 9**
+- [Wave 341: alpha-1.1 4ac2c10bf merged after its second gate; K281 opened](ledger/20261208-091-alpha11-gate-2.md): **Dec 8**
+- [Wave 340: test daemon stores under EFS_STORE_ROOT](ledger/20261208-090-harness-store-root.md): **Dec 8**
+- [Wave 339: alpha-1.1 09bd57a55 merged after its gate; K280 opened](ledger/20261208-089-alpha11-gate.md): **Dec 8**
 - [Wave 338: ORCD qualification of 1f28b0e28 recorded](ledger/20261208-088-orcd-qual.md): **Dec 8**
 - [Wave 337: K257 rolling uploads merged (alpha-1.1)](ledger/20261208-087-k257.md): **Dec 8**
 - [Wave 336: three test-long reds fixed (tests only)](ledger/20261208-086-red-tests-2.md): **Dec 8**

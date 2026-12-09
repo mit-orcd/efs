@@ -10,6 +10,7 @@ device that does not exist (the device every connection would then use).
 Usage: make efsd efs-fuse && python3 tests/test_transport_select.py"""
 from pathlib import Path
 import os, shutil, signal, socket, subprocess, sys, tempfile, time
+from store_root import store_root
 root = Path(__file__).resolve().parents[1]
 efsd, fuse = root / 'efsd', root / 'efs-fuse'
 for b in (efsd, fuse):
@@ -47,12 +48,13 @@ def serve_until_listening(env, store):
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-transport-', dir=os.environ.get('TMPDIR')))
+stores = Path(tempfile.mkdtemp(prefix='efs-transport-', dir=store_root()))
 try:
     mnt = work / 'mnt'
     mnt.mkdir()
     cases = 0
     # Explicit rdma without a usable device: both binaries refuse before work.
-    for argv, prog in (([str(efsd), '127.0.0.1:%d' % port(), str(work / 's1')], 'efsd'),
+    for argv, prog in (([str(efsd), '127.0.0.1:%d' % port(), str(stores / 's1')], 'efsd'),
                        ([str(fuse), '127.0.0.1:1', str(mnt)], 'efs-fuse')):
         env = dict(base, EFS_TRANSPORT='rdma', EFS_RDMA_DEV=NODEV)
         p = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30)
@@ -61,32 +63,33 @@ try:
                 f'EFS_RDMA_DEV={NODEV}; refusing to start') in p.stderr, (prog, p.stderr[-600:])
         assert 'transport auto' not in p.stderr and 'listening on' not in p.stdout, p.stderr[-600:]
         cases += 1
-    assert not (work / 's1').exists(), 'refused before touching storage'
+    assert not (stores / 's1').exists(), 'refused before touching storage'
     # Unknown value: refused, not read as auto.
-    p = subprocess.run([str(efsd), '127.0.0.1:%d' % port(), str(work / 's2')],
+    p = subprocess.run([str(efsd), '127.0.0.1:%d' % port(), str(stores / 's2')],
                        env=dict(base, EFS_TRANSPORT='infiniband'), capture_output=True, text=True, timeout=30)
     assert p.returncode == 1 and 'EFS_TRANSPORT=infiniband is not auto, tcp or rdma' in p.stderr, p.stderr[-600:]
     cases += 1
     # auto with no usable device: serves over TCP and says so.
-    err = serve_until_listening(dict(base, EFS_RDMA_DEV=NODEV), work / 's3')
+    err = serve_until_listening(dict(base, EFS_RDMA_DEV=NODEV), stores / 's3')
     assert f'efsd: transport auto: tcp (no usable RDMA device named by EFS_RDMA_DEV={NODEV})' in err, err[-800:]
     cases += 1
     # tcp: says so.
-    err = serve_until_listening(dict(base, EFS_TRANSPORT='tcp'), work / 's4')
+    err = serve_until_listening(dict(base, EFS_TRANSPORT='tcp'), stores / 's4')
     assert 'efsd: transport tcp (EFS_TRANSPORT=tcp)' in err, err[-800:]
     cases += 1
     # This host as it is: auto names what it uses; rdma refuses exactly when
     # auto finds no device.
-    err = serve_until_listening(dict(base), work / 's5')
+    err = serve_until_listening(dict(base), stores / 's5')
     line = next((l for l in err.splitlines() if 'efsd: transport auto: ' in l), '')
     assert line, err[-800:]
     if 'auto: tcp' in line:
-        p = subprocess.run([str(efsd), '127.0.0.1:%d' % port(), str(work / 's6')],
+        p = subprocess.run([str(efsd), '127.0.0.1:%d' % port(), str(stores / 's6')],
                            env=dict(base, EFS_TRANSPORT='rdma'), capture_output=True, text=True, timeout=30)
         assert p.returncode == 1 and 'EFS_TRANSPORT=rdma but no usable RDMA device; refusing' in p.stderr, p.stderr
         cases += 1
     print('host transport (auto): ' + line.split('efsd: ', 1)[1])
 finally:
     shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(stores, ignore_errors=True)
 print(f'transport selection: explicit rdma without a device refused by efsd and efs-fuse, unknown '
       f'value refused, auto falls back to tcp and says so, tcp reported ({cases} cases) PASS')

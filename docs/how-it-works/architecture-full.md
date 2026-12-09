@@ -1674,7 +1674,7 @@ Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
 [K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
 and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](../status/k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335. K267 [build of its two GO items](../status/k/K267.md#build-of-the-two-go-items-december-8), Dec 8: home-root probe and aligned read in `alpha-1.1`, less member CPU per GiB read on one host; K267 stays OPEN.
-[K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3.
+[K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3. [alpha-1.1 merge gate](../status/2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](../status/2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
 
 ### Alpha 1.1 planning
 
@@ -1699,7 +1699,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
 
-[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. [K264 built and K265 demand-fetch split](../status/2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265.
+[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. [K264 built and K265 demand-fetch split](../status/2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265. Product change: [K260 64 uploads](../status/2026-12/k260-uploads-64-20261208.md): VERIFY. 10 GiB RDMA write 14% (3 members) and 18% (4) faster, 1 MiB random 9% faster; first 4 KiB random pass 2-3% slower, accepted by the user with the memory cost. K260 stays OPEN.
 
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
@@ -1707,7 +1707,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
-[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336.
+[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336. [Test stores under EFS_STORE_ROOT](../status/2026-12/harness-store-root-20261208.md): VERIFY on `claude/harness-store-root`; set the variable before daemon tests.
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |

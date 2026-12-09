@@ -40,6 +40,11 @@ Check the actual store paths resolved by the test harness before launch,
 including paths derived from `TMPDIR`. If the harness cannot use the designated
 backing-store paths, stop the run.
 
+The test fixtures take the run's store directory from `EFS_STORE_ROOT`: set it to
+that directory before `make test`, `make test-long` or a single daemon test.
+Without it no test daemon starts, and there is no fallback. Work directories and
+FUSE mount points stay under `TMPDIR`, which is not a store location.
+
 Store locations:
 
 - Test hosts with an `/data1/efs` tree: the assigned store directory is

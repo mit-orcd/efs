@@ -26,6 +26,7 @@ scripts/server_processes.py stop-file exactly as stop.sh does:
 """
 from pathlib import Path
 import os, shutil, socket, subprocess, sys, tempfile, threading, time
+from store_root import store_root
 
 root = Path(__file__).resolve().parents[1]
 binary = root/'tests/faults/efsd'
@@ -36,8 +37,7 @@ SLACK_MS = 2500  # process exit, pidfd wake and Python start-up
 if not binary.exists():
     sys.exit(f'{binary} missing: run `make tests/faults/efsd` first')
 
-storage_tmp = os.environ.get('EFS_TEST_STORAGE_TMPDIR') or None
-work = Path(tempfile.mkdtemp(prefix='efs-shutdown-stuck-', dir=storage_tmp))
+work = Path(tempfile.mkdtemp(prefix='efs-shutdown-stuck-', dir=store_root()))
 print('work:', work, flush=True)
 
 
