@@ -397,7 +397,7 @@ Historical October 22 legend (retained):
 | K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 | K272 | An O_APPEND write() on a second descriptor makes the file hold only the appended bytes | client, POSIX: data loss after a successful write() and fsync() on one mount (O_APPEND beside another descriptor) | FIXED | yes | [K272](k/K272.md) |
 | K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | FIXED | yes | [K273](k/K273.md) |
-| K274 | A chunk rewritten completely in two or more pieces before its flush reads the old chunk from the members | Alpha 1.1 blocker (D95), client write path performance (read before a full overwrite) | OPEN | no | [K274](k/K274.md) |
+| K274 | A chunk rewritten completely in two or more pieces before its flush reads the old chunk from the members | Alpha 1.1 blocker (D95), client write path performance (read before a full overwrite) | FIXED | no | [K274](k/K274.md) |
 | K275 | Same-directory rename() spends milliseconds waiting for the mutation reply | Alpha 1.1 performance investigation — Distributed namespace mutation latency | OPEN | no | [K275](k/K275.md) |
 | K276 | Resolving a metadata transaction scans unrelated rows on its shard | Alpha 1.1 performance investigation — Replicated metadata apply CPU | OPEN | no | [K276](k/K276.md) |
 | K277 | Setting file timestamps takes longer than chmod() on clean files | Alpha 1.1 performance investigation — Attribute mutation latency | OPEN | no | [K277](k/K277.md) |
@@ -407,8 +407,9 @@ Historical October 22 legend (retained):
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
 | K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | OPEN | yes | [K282](k/K282.md) |
 | K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | OPEN | yes | [K283](k/K283.md) |
+| K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | OPEN | yes | [K284](k/K284.md) |
 
-Current counts: 49 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (283 rows).
+Current counts: 50 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (284 rows).
 <!-- K-REGISTER:END -->
 
 
