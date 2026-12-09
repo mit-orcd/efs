@@ -63,7 +63,7 @@ def guard():
 
 class Cluster(k.Cluster):
  def start(self,i,join=None,**kw):
-  store=self.dir/f'n{i}';store.mkdir()
+  k.store_root();store=self.dir/f'n{i}';store.mkdir()
   args=[k.EFSD]+([self.ep(i)] if join is None else ['--join',self.ep(join),'--listen',self.ep(i)])+[store,'--quota','2G','--writers','2','--discovery-port','0']
   with open(self.dir/f'n{i}.log','w') as log:self.procs[i],u=start_owned('node'+str(i),args,'512M',600,log)
   self.unit_map[i]=u

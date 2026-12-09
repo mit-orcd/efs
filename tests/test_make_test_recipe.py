@@ -19,7 +19,12 @@ pass silently.
 NOT_WIRED = {
     'tests/test_k269_two_mounts.py': 'K269 mounted case: qualification gate k269-getattr-reuse (scripts/qualify.py, the loopback-3 list), the test-long total being full at 1750 of 1750 s; the invalidation matrix (test_meta_apply test_k269_stat_cache) and test_pack_switch run in make test',
     'tests/test_k257_rolling_flush.py': 'K257: run by test_put_pool_budget.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
+    'tests/test_k274_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 1000 rounds): the test-long total is full at 1750 of 1750 s; test_k274_skip_flush_read.py holds the red-before in make test',
+    'tests/test_k274_lazy_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 200 rounds a case): the test-long total is full at 1750 of 1750 s; test_k274_lazy_load.py holds the red-before in make test',
+    'tests/test_k274_lazy_load.py': 'K274: run by test_writer_fence_merge.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
+    'tests/test_k274_skip_flush_read.py': 'K274: run by test_writer_fence_merge.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
     'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is full at 1750 of 1750 s; test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
+    'tests/test_k280_same_size_truncate.py': 'candidate live group K280 (gate pool full)',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is full at 1750 of 1750 s; test_append_prepared.py holds the red-before in make test',
     'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is full at 1750 of 1750 s, and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
     'tests/test_k122_retained.py': 'K236 retained-close lifecycle is a separate required gate: make k122-retained-check runs both unlink orders and live/dead late REPORTs; make k122-retained-cleanup-check also checks actual local free. See docs/testing/k236-retained-integration-20261203.md',
@@ -38,6 +43,7 @@ NOT_WIRED = {
     'tests/test_k128_writer_stall.py': 'K128 writer stall, open: the writer beside a continuous utimens loop completes under 0.02 of its alone rate (client pause per BUSY of a REPORT while an intent stands); reproducer, run by hand, see docs/status/2026-11/k128-utimens-writer-20261113.md',
     'tests/test_k211_turn_content.py': 'K211 piece 2 mounted content check (writer turns taken, both writers\' bytes intact; three members, 30 s): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
     'tests/test_k211_pack_apply_race.py': 'K211 mounted case (a unit\'s RESOLVE applies while its resend is packed; three members): its tests/budgets.tsv row waits for room in the 1,750 s gate; run by hand, see docs/status/2026-11/k211-append-beside-pwrite-20261130.md',
+    'tests/test_k_repeat_shrink.py': 'K282 mounted case, run by hand: it fails only under load (amd load above 100, or 200 busy loops on 16 cores), and 8 copies at once on amd (load 140 to 200) took 1620 to 2120 s each (24 runs, all passed), far over the 300 s command bound; the test-long total is full at 1750 of 1750 s. Idle it takes about 15 s. The red-before is tests/test_k_trunc_pick.py in make test',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
 }
 from pathlib import Path

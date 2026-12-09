@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D96 — K284 blocks alpha 1.0 (user, Dec 9)
+
+The user, Dec 9, asked "Should K284 block alpha 1.0?" after the coordinator opened it from the K274 gate: "Yes, it blocks". [K284](k/K284.md): after mount A's `fsync()` returns `ENOSPC`, mount B's `read()` of the file returns `EIO`, also after space is freed (3 of 4 runs, on devel too). It stays OPEN with "Blocks alpha: yes".
+
+## D95 — K260, K261 and K274 move to alpha 1.1 (user, Dec 9)
+
+The user, Dec 9, after the coordinator explained the three unmerged attempts: "move these "K" to alpha 1.1". This replaces [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7) for alpha 1.0: [K260](k/K260.md) (sequential `write()` stalls on the file's publication slot) and [K261](k/K261.md) (PUT ticket admission time) no longer block alpha 1.0, and [K274](k/K274.md) (a chunk rewritten in pieces reads its old data) moves with them. All three stay OPEN as alpha 1.1 blockers, under the alpha 1.1 exit checklist; their `Blocks alpha: no` follows D87/K254 (that field counts alpha 1.0 blockers). Nothing in alpha 1.0 depends on them: each is a write-speed item with no wrong byte, errno or lost data known. The tried changes are kept as bundles ([ledger 20261209-101](2026-11/ledger/20261209-101-branch-bundles.md)).
+
 ## D94 — K257: after one upload of a flush fails, the uploads already queued beside it finish (coordinator, Dec 8)
 
 [K257](k/K257.md)'s rolling uploads refill the upload window as each upload ends. When one upload of an `fsync()` or `close()` fails, the uploads already started beside it run to their end instead of being abandoned; no new upload starts after the failure is seen. In POSIX terms nothing an application sees changes: `fsync()` and `close()` still return -1 `EIO`, and after that error the file's unflushed range is unknown (P29). The K257 gate checked on a mount that another mount's later `pwrite()` plus `fsync()` was never overwritten (V2 read on the writer's old and new descriptor, on the other mount after unmount, and on a new mount; 16 rounds per tree, failure at chunk 33 or 60 of 256), and that no `read()` differs from the previous code. Only the unit harness (mode 13 of `tests/test_k257_rolling_flush.py`) pins the difference. Ruled acceptable by the coordinator at the merge (wave 337), as K257's session asked.

@@ -344,3 +344,204 @@ that landed during this work (`fbb702284` to `1210f4910`), a second mount on ano
 two-mount cases, `O_APPEND`, `mmap` writeback, `O_DIRECT`, map eviction under metadata pressure, a member down during a
 skipped flush, why the warm rewrite does not get faster, and an official libfuse 3.18
 build for the timings.
+
+## Load inside write() (December 9)
+
+**Verdict: built and tested, read counts down (2,048 / 2,048 to 0 / 0 on RDMA for the unaligned rewrite), time gain NOT beyond the spread, so the merge rule is NOT met.** Branch `claude/k274-load-in-write-5129aa`
+(on top of the flush-side skip `e399b021e`, merged in; the page sections above this one come from `alpha-1.1`). The merge
+rule's "unaligned rewrite faster beyond the spread" is **not met**: median wall 4.25 s to 3.98 s (6%) with overlapping
+ranges (see "Time on RDMA" below).
+
+### Why the load exists, and what reads its result
+
+`dcache_load_and_patch` reads the old chunk (one GET) on a read-cache miss when the first piece is partial and the local row
+has a generation. The flush never uses that image: since W148 every flush of a non-UNCOND entry reads the base again
+(`dcache_fetch_merge_base`). So the loaded bytes outside the written range are read by exactly three things before a flush:
+a `read()` of the unwritten part (`efs_dcache_copy` serves a whole image only when `have_base` and the map still names the
+base), the reclaim walk (it takes partial chunks only when `have_base`), and `efs_dcache_copy_kept` (a deleted file whose row
+is gone). Everything else (flush, recall, replay, truncate) reads the base itself and overlays the ranges.
+
+The state without the load already exists: a failed load, a chunk with no local row and the O_APPEND stage all leave an entry
+with `have_base=0`, zeros and ranges. K274 reuses it.
+
+### Design (a), smallest form
+
+A first piece that is at least half a chunk and starts or ends at a chunk end, on a read-cache miss with a row, is stored
+without the GET: a **lazy** entry (`have_base=0`, `lazy=1`, exactly one range, zeros elsewhere). Then:
+
+- a later piece that touches or overlaps the range is patched in (`dcache_patch`); when the ranges cover the chunk the entry
+  becomes `have_base=1`, `lazy=0`, `base_gen` unchanged (not UNCOND). It is then what a loaded entry would hold after the
+  second piece, byte for byte, and the flush skip reads nothing;
+- a piece that touches no part of the range is refused by `dcache_patch`; the load reads the base and folds it in under the
+  first range (`dcache_merge_owned`: base, then the entry's ranges, then the piece), so no zero is ever published as the
+  chunk's bytes. The 33rd disjoint range (`DCACHE_NR` is 32) collapses the entry to UNCOND, which sends the whole image: the zeros of a lazy
+  entry would be sent with it, so a lazy entry never reaches it;
+- everything else reads the base as it does for any sparse entry: the flush, a recall, a replay, a `read()` of the gap (the
+  reader fetches the chunk and `efs_dcache_overlay` lays the range over it).
+
+Row generation and compare-and-swap at flush are untouched: a lazy entry's `base_gen` is 0 like every sparse entry, and the
+flush takes the generation and the observation from the row it pulls. No flush or replay code changed in this step.
+
+**Which pieces defer (predicate `len * 2 >= cs && (off == 0 || off + len == cs)`).** It covers the 64 KiB half at a chunk
+edge and the 1 MiB split (first piece all but the last 16 bytes). Left reading as before: a 4 KiB piece (random 4 KiB, K257
+`sparse256`), a piece in the middle of a chunk, a piece under half a chunk, a chunk in the read cache (no GET to save), a
+second piece that arrives after the first was flushed and dropped (a 16-byte tail on a clean chunk).
+
+**Cost.** A deferred entry is not reclaimed by the background walk until it is covered (it skips `have_base=0`); the
+pressure drain of `write()` admission flushes the file with `have_only=1`, so a lazy entry never waits for `fsync()` under
+memory pressure. A gap `read()` now reads from the members each time instead of from the loaded image (one GET, the one the
+load did). If the second piece never comes, the flush reads once; before, the load and the flush both read.
+
+### Case table
+
+| Case | What `read()` / the flush / the other mount sees | State it reduces to | Covered by |
+| --- | --- | --- | --- |
+| `read()` of the gap on the same mount | old bytes from the members with this mount's range over them | sparse entry (as after a failed load) | unit (copy, overlay); mounted `gapread` |
+| `mmap` | cannot happen: the mount refuses `mmap()` with `ENODEV` | none | the first run of the mounted case |
+| another mount opens, reads, writes (recall of cache rights) | A flushes the first half (reads the base, as it must), then patches the second half into the installed image | flushed sparse entry | mounted `peer`; unit `flush between` |
+| pressure flush or `fsync()` between the pieces | reads the base once and uploads base plus first half; second half patched into the image | same | mounted `fsync`; unit |
+| truncate between the pieces | the truncate flushes first, as for any dirty chunk | same | mounted `truncate` |
+| second piece never comes | the flush reads the rest once (before: load and flush) | sparse entry | unit `gap`; mounted `never` |
+| second piece fails | first piece stays as a range; flush as above | sparse entry | not run apart from the unit failed-load control |
+| disjoint second piece, up to 40 more | base read and folded; image is base plus every write; the 33rd range collapses to UNCOND with the base in the gaps | loaded entry | unit (mutant: refusal removed, base not folded); mounted `disjoint` |
+| range cut at a lost byte (K217) | `dcache_cut_at_lost` shortens the range, the chunk is not covered, the flush reads | as today | unit `cut`; `test_k217_shapes.py` |
+| replay after a stale REPORT | replay reads the committed base and overlays the ranges; `whole_seq`, `unheard`, `sent_whole` untouched | as today | `test_k274_skip_flush_read.py` (changed row), K225 test |
+| file unlinked while open, gap read | the ghost row stays while the file is open, so the read takes the normal path and returns old bytes | normal read | mounted `unlink` |
+| row missing on an open fd (`efs_dcache_copy_kept` fallback of `read.c`) | cannot meet a lazy entry: a lazy entry is dirty, so its inode is pinned (`dcache_pin_add`, `efs_dcache_ino_pinned`) and the stage evictor refuses to drop the row (`stage_evict.c` 471, 494, 598, 827); after the flush the entry is a `have_base` image and `copy_kept` serves it | pinned row | source reading only; no test |
+| append stage onto a lazy entry | adds a range as for any sparse entry; a lazy entry with more than one range refuses a further patch until the base is folded | sparse entry | not run |
+
+### Read counts per shape (amd, probe build, TCP, three loopback members; base `6288972af`, head this branch)
+
+`scripts/evidence/k274/probe.py` and `shapes.py` on scratch copies of each tree. Counts of old-chunk data reads, load
+(inside `write()`) / flush; every file equal on a new mount on both sides. Row pulls are unchanged in every row. Times are
+not usable (amd shared, load 37).
+
+| Shape | base warm | head warm | base cold | head cold |
+| --- | --- | --- | --- | --- |
+| rewrite 1 MiB x8, buffer 16 bytes past a page | 8 / 8 | **0 / 0** | 0 / 8 | **0 / 0** |
+| rewrite 1 MiB x8, file offset +4 KiB | 10 / 10 | 8 / 4 | 2 / 10 | 0 / 4 |
+| 8 chunks, each as two 64 KiB `pwrite()` (+3 one-byte writes) | 10 / 10 | 3 / 2 | 4 / 10 | 3 / 2 |
+| 4 KiB + `fsync()` (span), then two 64 KiB over it | 4 / 4 | 3 / 3 | 4 / 4 | 3 / 3 |
+| K257 `64m`, 5 rewrites | 88 / 320 | **0 / 0** | | |
+| K257 `sparse256`, 5 rewrites | 514 / 1280 | 514 / 1280 | | |
+| rewrite one 4 KiB; page-aligned rewrite; new file (both buffers); `ftruncate(0)` shapes; nine and 40 disjoint 1-byte writes | unchanged | unchanged | unchanged | unchanged |
+| A 1 byte, B 4 KiB `fsync()`, A 8 bytes | 2 / 2 | 1 / 1 | | |
+
+Left reading, as designed: at file offset +4 KiB the first chunk of each write is a 4 KiB tail of the previous write, a
+piece under half a chunk, so it loads; the 4 KiB, `sparse256` and one-byte shapes are unchanged. The remaining reads of the
+8-chunk and span rows are the one-byte warm-up writes and the existing span, which are partial. The last row dropped one load
+without a piece that qualifies; not explained (read-cache timing is the likely reason, not checked).
+
+### Time on RDMA
+
+fcstor012 and fcstor013, two members per host (three data slots each, `/data1/08` to `/data1/13`), **client on fcstor012**
+(shared with two members), RDMA `mlx5_2`, buffered, leaders node1/node2 throughout, `errors=0` in every run. Private libfuse
+**3.18.3 from `make libfuse`** (the committed recipe, pinned Meson and Ninja in a venv under the scratch tree; approved by
+the user for this task), the same for both sides. Base `6288972af`, head this branch at `8c1994072` plus the timing-script
+commit; members ran the head `efsd` for both sides. 2 GiB in 1 MiB `pwrite()` then `fsync()`; five runs a side, alternated
+(base first in runs 1, 3, 5); seconds, median (min to max):
+
+| Shape | base wall | head wall | base `fsync()` | head `fsync()` |
+| --- | --- | --- | --- | --- |
+| rewrite, buffer 16 bytes past a page | 4.25 (3.84 to 4.48) | 3.98 (3.88 to 4.10) | 0.26 (0.23 to 0.34) | 0.24 (0.21 to 0.25) |
+| rewrite, page-aligned (control) | 3.32 (3.17 to 3.95) | 3.47 (3.26 to 3.99) | 0.21 (0.10 to 0.33) | 0.27 (0.20 to 0.39) |
+| new file, unaligned (control) | 3.80 (3.64 to 3.94) | 3.85 (3.72 to 3.94) | 0.20 | 0.20 |
+| 65,536 random 4 KiB writes (control) | 68.13 (65.29 to 70.18) | 66.47 (65.50 to 67.59) | 0.83 | 0.81 |
+| 10 GiB sequential read through a new mount (control) | 5.57 (5.50 to 5.64) | 5.73 (5.55 to 5.86) | | |
+
+Old-chunk reads inside `write()` / at flush (one run a side of probe builds of the same two trees, `COUNT=1`): unaligned
+rewrite **2,048 / 2,048 to 0 / 0**; aligned rewrite and new file 0 / 0 on both sides. A final run a side with a byte check
+(each file read back through a new mount): all equal, both sides.
+
+**Reading.** The unaligned rewrite is 6% faster at the median and the ranges overlap (base minimum 3.84 s is below head's
+maximum 4.10 s): **not beyond the spread**. `fsync()` is the same within its spread. No control is slower beyond its spread;
+the aligned rewrite (+0.15 s) and the 10 GiB read (+0.16 s) are higher at the median with overlapping ranges, on code that
+the head does not change on those paths. Why the removed reads do not show in the wall time was not measured. The same finding as the flush-side skip alone (December 8): fewer reads, no time gain beyond noise.
+
+### Tests
+
+- `tests/test_k274_lazy_load.py` (unit, sliced like `test_k274_skip_flush_read.py`, run by `test_writer_fence_merge.py`, TSan,
+  ASan, leak lists): two 64 KiB halves, reversed halves, the 1 MiB split, three pieces: 0 reads inside `write()`, 0 at flush;
+  PUT image equals base overlaid with the writes. Controls that read: gap (flush reads 1), 4 KiB, middle and just-under-half
+  pieces (load reads), flush between (1), disjoint piece (load 1), 40 more disjoint (UNCOND with the base), cut (flush 1),
+  failed load, read-cache hit, no local row. **Red on `6288972af`: "halves: 1 reads inside write(), 1 at flush; want 0 and 0";
+  red on `e399b021e`: 1 and 0.** 7 mutants red: disjoint piece accepted, no end required, any size, never settled, base not
+  folded, flag never set, refused piece folded. `python3 tests/test_k274_lazy_load.py [SOURCE]` runs it on another `write.c`.
+- `tests/test_k274_lazy_two_mounts.py` (amd, three loopback members on TCP, fault build, 200 rounds a case, every round
+  compared byte for byte on a new mount, every round asserting the trace: `lazy-store`, `lazy-settle`, `base-skip`): halves,
+  split, gapread, never, fsync, peer (B reads, writes, `fsync()`s between A's pieces), unlink, truncate, disjoint. All green, no
+  wrong byte. The first 200-round run stopped in `peer` with a `BrokenPipeError` of the harness janitor while `make -i test` and
+  the sanitizer build ran beside it; the four remaining cases were rerun alone, 200 rounds each, green.
+- Slicing tests updated for the new field and helpers only: `test_load_merge_race.py`, `test_partial_uncond.py`,
+  `test_k38_stale_span_replay.py`. Green on amd or the Mac: `test_k217_shapes`, `test_k217_dropped_read`,
+  `test_k225_patched_image`, `test_k130_rewrite_after_span`, `test_k188_flush_after_truncate`, `test_k257_rolling_flush`,
+  `test_k274_skip_flush_read`, and every `tests/*.py` that slices a touched function.
+- Sanitizers on amd, the two K274 entries: TSan 2 of 2, ASan/UBSan 2 of 2. `make -i test` on amd (system libfuse 3.18.2),
+  head and `6288972af`: each has exactly two failing lines (`test_k33_setup.py`, `test_tmpdir_hygiene.py`), the same on both.
+  `make docs-check`: PASS. The 200 rounds ran on the binary built before the commit that completed the `dcache_init`
+initializers (a warning fix, no behaviour); `peer` and later cases ran on the rebuilt one. `py_compile` of both new tests
+passed on Python 3.9.25 (fcstor012).
+
+**Mounted-test mutants and red-before (amd, 3 rounds).** `dcache_patch` refusal removed: `disjoint round 0: WRONG BYTES:
+size 655363 want 655363, first difference at 65536` (the gap holds zeros: real data loss, so the case reaches the collapse
+path on real daemons). Base build (`6288972af` `write.c`): `halves round 0: 0 lazy-store lines, want 1`.
+The janitor's `BrokenPipeError` in the first run: cause not established (no log of an `efs-fuse` or `efsd` exit was found).
+
+### Not checked
+
+A second client host; O_DIRECT; the RDMA read counts are from one run a side; the page-aligned, new-file, 4 KiB random and 10 GiB read
+controls (none touch the changed path but none was measured); a second piece that fails (only the failed load); the append stage meeting a
+lazy entry; map eviction under metadata pressure; `O_DIRECT`; concurrent writer threads on one chunk (the fold refusal,
+`dcache_merge_owned` returning 2, is hit by a direct call in the unit test, not by a race); packed files; a mount on a
+separate host. The mounted case used TCP; the timings used RDMA.
+
+### Reproduce
+
+`sh scripts/evidence/k274/lazy_run.sh TREE RUN` on a Linux host with FUSE, TREE built with
+`make EFS_FUSE_PREFIX= EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client`; `python3 tests/test_k274_lazy_load.py`
+anywhere. Sanitizers: `EFS_SAN_ONLY='k274_lazy_load k274_skip_flush_read' bash tests/sanitizer_check.sh tsan|asan` from a clean
+export of the tree (a tree with a fault build's `.o` files fails to link).
+
+### Twenty pairs, unaligned rewrite only (December 9)
+
+Pass rule, written before the run: head faster in at least 16 of 20 pairs **and** the medians apart by more than the interquartile range of
+base. Sides alternate by run number (odd: base first, even: head first); the cluster formed once and no member restarted, so the metadata
+leaders were the same in all 40 runs (recorded per run: `group0=node1 group2=node3`, errors 0 in every run).
+
+Environment: fcstor012 and fcstor013, four members (two a host), 2+1, RDMA on mlx5_2, one client mount on fcstor012, libfuse 3.18.3 (private
+build), 2 GiB file rewritten with 1 MiB `pwrite()`s 16 bytes past a page boundary then `fsync()`; base `6288972af`, head = this branch's
+product code (`bbaa5436b` differs from the tested head only in scripts). Host load average 6.6 to 10.9 during the series.
+
+| | median | range | IQR |
+|---|---|---|---|
+| base | 4.21 s | 4.09 to 4.39 s | 0.09 s |
+| head | 3.88 s | 3.73 to 3.99 s | 0.08 s |
+
+Head faster in **20 of 20** pairs; medians 0.33 s apart (3.8 times the base IQR); the two ranges do not overlap (the fastest base run, 4.09 s, is slower than the slowest head run, 3.99 s). Verdict: **PASS** on the rule above. The earlier 5-run series showed a
+smaller gap (4.25 to 3.98 s, ranges overlapping); the 20-pair series is the one that decides.
+
+### Where the rest of the gap to the aligned rewrite goes (probe build, one run, not a timing)
+
+Probe build (`probe.py` applied) with `EFS_DCACHE_TRACE=1`, same cluster, `TRACE=1 COUNT=1 NOREAD=1 bash -s -- run phead att1`. Both rewrites read 0
+chunks (`flush-data-reads=0 load-reads=0`). Per 2 GiB rewrite (2048 `write()` calls, 16384 chunks), counted from the trace in the window of each
+shape:
+
+| per 2 GiB rewrite | unaligned (16 + 1048560 bytes) | aligned (1 MiB) |
+|---|---|---|
+| FUSE write requests | 4096 (two per `write()`) | 2048 (one) |
+| chunks inserted dirty, uploaded (`put-record`), reported (`report`), snapshotted | 16384 each (one per chunk) | 16384 each |
+| 128 KiB images installed | 16271 | 15539 |
+| range merges into an existing entry (`patch`) | 2048 (the one split chunk per MiB) | 0 |
+| lazy entries stored / settled / flush read skipped (`base-skip`) | 2047 / 2048 / 2048 | 0 |
+| chunk row lookups for the lazy decision | 2048 (mean 0.87 ms, max 6.3 ms under trace) | 0 |
+| entries handed to the read cache after upload (`to-rdcache`, a pointer move) | 2048 | 0 |
+| bytes copied into a chunk | 131072 per chunk, both | 131072 per chunk |
+
+So uploads, snapshots, reports and bytes copied per chunk are the same; the flush passes are the same count. What the unaligned shape adds is,
+for each of the 2048 split chunks: one extra FUSE request (the kernel splits the 1 MiB `pwrite()` at the page-shifted offset into a 16-byte and a
+1048560-byte request; `k274 req` shows both), one range merge, one row lookup, and a conditional (generation) put with a read-cache hand-over instead of the unconditional put
+of a fully overwritten chunk. These counts explain what differs; they do not give seconds. The traced run is slow in absolute terms (unaligned 4.46 s,
+aligned 4.15 s with the probe and trace printing, so the gap there was 0.3 s, similar to the 0.66 s untraced), and the row-lookup times do not add up to the gap (2048 x 0.87 ms = 1.8 s would exceed it), so they overlap
+with uploads in flight and I do not claim any one of them as the 0.66 s. The two-request split is the kernel's and is outside this row; the
+remaining parts (row lookup, conditional put, read-cache hand-over) are in the change's path and were not timed separately. Not checked: a
+timed run with each of them removed.

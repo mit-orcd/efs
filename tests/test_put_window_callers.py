@@ -230,6 +230,7 @@ static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
 source += function('dcache_snapshot_done_locked') + '\n'
 source += function('dcache_full_overwrite') + '\n'
 source += 'static uint64_t cbase_hint(efs_ino_t i, uint32_t c, uint64_t d) { (void)i; (void)c; (void)d; return 0; }\n'
+source += 'static __attribute__((unused)) int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) { (void)i; (void)c; (void)o; assert(0); return -1; } static __attribute__((unused)) int dcache_trace_on(void) { return 0; }\n' # K274: no chunk here is covered by its own range
 source += function('dcache_fetch_merge_base') + '\n'
 if re.search(r'^static int dcache_cut_at_lost\(', write, re.M):
     source += function('dcache_cut_at_lost') + '\n'

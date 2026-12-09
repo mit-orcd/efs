@@ -455,6 +455,10 @@ mixed-build running cluster is required.
   Each remains OPEN until its evidence is accepted; explicit scope decisions
   are required for any deferral. These are separate from compact-span A11-G.
 
+- [ ] [K260](k/K260.md), [K261](k/K261.md) and [K274](k/K274.md), moved here by
+  [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9): each shows a write-speed gain beyond the
+  spread with its red-before, or gets a recorded scope decision.
+
 - [ ] Proposed A11-G compact-span work has an explicit scope decision and, if
   included, satisfies its [G0–G6 gates](alpha-1.1-compact-span-gate.md). Deferral
   requires a recorded release-scope decision; it is not a PASS or waiver of A11-A–F.

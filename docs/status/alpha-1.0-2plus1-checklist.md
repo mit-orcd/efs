@@ -383,8 +383,8 @@ Historical October 22 legend (retained):
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
-| K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.0 Stage 3 blocker, foreground client write latency | OPEN | yes | [K260](k/K260.md) |
-| K261 | PUT ticket admission dominates the write drain | Alpha 1.0 Stage 3 blocker, client PUT admission throughput | OPEN | yes | [K261](k/K261.md) |
+| K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
+| K261 | PUT ticket admission dominates the write drain | Alpha 1.1 blocker (D95), client PUT admission throughput | OPEN | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | FIXED | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.0 Stage 3 read performance, single-stream latency | OPEN | unstated | [K263](k/K263.md) |
 | K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.0 Stage 3 read performance, decoded-cache placement | OPEN | unstated | [K264](k/K264.md) |
@@ -397,16 +397,19 @@ Historical October 22 legend (retained):
 | K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 | K272 | An O_APPEND write() on a second descriptor makes the file hold only the appended bytes | client, POSIX: data loss after a successful write() and fsync() on one mount (O_APPEND beside another descriptor) | FIXED | yes | [K272](k/K272.md) |
 | K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | FIXED | yes | [K273](k/K273.md) |
-| K274 | A chunk rewritten completely in two or more pieces before its flush reads the old chunk from the members | client write path performance (read before a full overwrite) | OPEN | no | [K274](k/K274.md) |
+| K274 | A chunk rewritten completely in two or more pieces before its flush reads the old chunk from the members | Alpha 1.1 blocker (D95), client write path performance (read before a full overwrite) | FIXED | no | [K274](k/K274.md) |
 | K275 | Same-directory rename() spends milliseconds waiting for the mutation reply | Alpha 1.1 performance investigation — Distributed namespace mutation latency | OPEN | no | [K275](k/K275.md) |
 | K276 | Resolving a metadata transaction scans unrelated rows on its shard | Alpha 1.1 performance investigation — Replicated metadata apply CPU | OPEN | no | [K276](k/K276.md) |
 | K277 | Setting file timestamps takes longer than chmod() on clean files | Alpha 1.1 performance investigation — Attribute mutation latency | OPEN | no | [K277](k/K277.md) |
 | K278 | A sequential read waits for the chunk map after inode checks overlap | Alpha 1.1 performance investigation — Read map latency and extra range requests | OPEN | no | [K278](k/K278.md) |
 | K279 | RDMA receive and reply wakeups consume CPU during metadata operations | Alpha 1.1 performance investigation — Transport CPU and unmeasured wakeup latency | OPEN | no | [K279](k/K279.md) |
-| K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | OPEN | yes | [K280](k/K280.md) |
+| K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | FIXED | yes | [K280](k/K280.md) |
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
+| K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | OPEN | yes | [K282](k/K282.md) |
+| K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | OPEN | yes | [K283](k/K283.md) |
+| K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | OPEN | yes | [K284](k/K284.md) |
 
-Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 34 OPEN (281 rows).
+Current counts: 50 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (284 rows).
 <!-- K-REGISTER:END -->
 
 
@@ -2042,7 +2045,7 @@ changed in Stage 3. The §9 scaling table of the
 round says which physical or software limiter it hit.
 
 - **K32 is a Stage 3 input ([D50](decisions.md#d50--k32-moves-to-stage-3-user-nov-10), user, Nov 10).** `ior easy` write is at 0.36 to 0.6 GiB/s against about 1.3 GiB/s before the fourth wave (row K32, DECIDED). The P1 baseline reruns the O2 measurement; P3-G and P3-J are its candidate causes; Task FI's Stage 1 measurements, once committed, are the starting point.
-- **K260 and K261 block Alpha 1.0 Stage 3 (user, Dec 7, [D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7)).** The same 10 GiB
+- **K260 and K261 moved to alpha 1.1 (user, Dec 9, [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9); was D91, blocking Stage 3).** The same 10 GiB
   sequential RDMA workload exposed two distinct costs:
   [foreground dirty-cache insertion](k/K260.md) and
   [background PUT ticket admission](k/K261.md). Both are OPEN. Measure and

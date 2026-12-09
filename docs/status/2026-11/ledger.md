@@ -4,6 +4,17 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 354: K284 blocks alpha 1.0 (D96)](ledger/20261209-104-d96-k284.md): **Dec 9**
+- [Wave 353: K274 fixed; K284 opened](ledger/20261209-103-k274-fixed.md): **Dec 9**
+- [Wave 352: K260, K261 and K274 move to alpha 1.1](ledger/20261209-102-d95-alpha11.md): **Dec 9**
+- [Wave 351: three unmerged attempts kept as bundles](ledger/20261209-101-branch-bundles.md): **Dec 9**
+- [Wave 350: K269 option b merged](ledger/20261209-100-k269-merged.md): **Dec 9**
+- [Wave 349: K280 fixed](ledger/20261209-099-k280-fixed.md): **Dec 9**
+- [Wave 348: K282 tests wired; K283 opened](ledger/20261209-098-k282-recipe-k283.md): **Dec 9**
+- [Wave 347: K282 sweep age gate](ledger/20261209-097-k282-age-gate.md): **Dec 9**
+- [Wave 346: store-root follow-ups](ledger/20261209-096-store-root-followups.md): **Dec 9**
+- [Wave 345: K280 wait traced](ledger/20261209-095-k280-trace.md): **Dec 9**
+- [Wave 344: K280 reproduced; K282 opened](ledger/20261209-094-k280-k282.md): **Dec 9**
 - [Wave 343: K267 refusal precedence](ledger/20261209-093-k267-precedence.md): **Dec 9**
 - [Wave 342: K260 64 uploads in flight](ledger/20261209-092-k260-uploads-64.md): **Dec 9**
 - [Wave 341: alpha-1.1 4ac2c10bf merged after its second gate; K281 opened](ledger/20261208-091-alpha11-gate-2.md): **Dec 8**

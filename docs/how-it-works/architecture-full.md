@@ -1664,17 +1664,15 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
-The user designated [K260 dirty-cache insertion](../status/k/K260.md) and
-[K261 PUT ticket admission](../status/k/K261.md) as **Alpha 1.0 Stage 3 blockers**.
-Recorded as [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7).
-Both are OPEN. The measured hot paths and the verification still owed are
-in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
+[K260 dirty-cache insertion](../status/k/K260.md) and [K261 PUT ticket admission](../status/k/K261.md)
+remain open Alpha 1.1 blockers under [D95](#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
+[K274](../status/k/K274.md) is fixed on devel by `d7548d0e6`. Its [Dec 9 gate](../status/2026-12/k274-gate-20261209.md)
+compared `09bb6f909` with `6288972af` and passed the exercised cases. Shared `mmap`/`msync`, the
+lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](../status/k/K284.md)
+tracks the read error after a refused flush and remains an Alpha 1.0 blocker under
+[D96](#d96--k284-blocks-alpha-10-user-dec-9).
 
-Read profiling is the active performance investigation. The read-only rounds
-track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
-[K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
-and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](../status/k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335. K267 [build of its two GO items](../status/k/K267.md#build-of-the-two-go-items-december-8), Dec 8: home-root probe and aligned read in `alpha-1.1`, less member CPU per GiB read on one host; K267 stays OPEN.
-[K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3. [alpha-1.1 merge gate](../status/2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](../status/2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
+[alpha-1.1 merge gate](../status/2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](../status/2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
 
 ### Alpha 1.1 planning
 
@@ -1697,7 +1695,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K171 rule B fix evidence](../status/2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
 
-[K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
+[K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code kept as bundles ([ledger 20261209-101](../status/2026-11/ledger/20261209-101-branch-bundles.md)); each moved the wait without a write() or dd gain.
 
 [K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. [K264 built and K265 demand-fetch split](../status/2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265. Product change: [K260 64 uploads](../status/2026-12/k260-uploads-64-20261208.md): VERIFY. 10 GiB RDMA write 14% (3 members) and 18% (4) faster, 1 MiB random 9% faster; first 4 KiB random pass 2-3% slower, accepted by the user with the memory cost. K260 stays OPEN.
 
@@ -1707,7 +1705,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator.
 
-[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336. [Test stores under EFS_STORE_ROOT](../status/2026-12/harness-store-root-20261208.md): VERIFY on `claude/harness-store-root`; set the variable before daemon tests.
+[Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336. [Test stores under EFS_STORE_ROOT](../status/2026-12/harness-store-root-20261208.md): VERIFY on `claude/harness-store-root`; set the variable before daemon tests. [Six follow-ups](../status/2026-12/store-root-followups-20261208.md): VERIFY on `claude/store-root-followups` (K54 seal wait, killed-test cleanup, qualify.py and test-hosts.md rules).
 
 | Effort | Checkpoint and owed gates | Authoritative home |
 | --- | --- | --- |
@@ -1762,9 +1760,9 @@ establish completed implementation.
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](#appendix-1--status--current-index-and-acceptance-entry-points) links newer platform evidence and scope changes; the [complete earlier index](../status/archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
 
-#### December 7: Alpha 1.0 Stage 3 blockers
+#### December 7: Alpha 1.0 Stage 3 blockers (moved to alpha 1.1 on Dec 9, D95)
 
-User-directed ([D91](#d91--k260-and-k261-block-alpha-10-user-dec-7)), OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md) and
+User-directed ([D91](#d91--k260-and-k261-block-alpha-10-user-dec-7), replaced by [D95](#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9)), OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md) and
 [K261 PUT ticket admission](../status/k/K261.md). The 10 GiB sequential RDMA profile
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the
@@ -1987,6 +1985,14 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D96 — K284 blocks alpha 1.0 (user, Dec 9)
+
+The user, Dec 9, asked "Should K284 block alpha 1.0?" after the coordinator opened it from the K274 gate: "Yes, it blocks". [K284](../status/k/K284.md): after mount A's `fsync()` returns `ENOSPC`, mount B's `read()` of the file returns `EIO`, also after space is freed (3 of 4 runs, on devel too). It stays OPEN with "Blocks alpha: yes".
+
+### D95 — K260, K261 and K274 move to alpha 1.1 (user, Dec 9)
+
+The user, Dec 9, after the coordinator explained the three unmerged attempts: "move these "K" to alpha 1.1". This replaces [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7) for alpha 1.0: [K260](../status/k/K260.md) (sequential `write()` stalls on the file's publication slot) and [K261](../status/k/K261.md) (PUT ticket admission time) no longer block alpha 1.0, and [K274](../status/k/K274.md) (a chunk rewritten in pieces reads its old data) moves with them. All three stay OPEN as alpha 1.1 blockers, under the alpha 1.1 exit checklist; their `Blocks alpha: no` follows D87/K254 (that field counts alpha 1.0 blockers). Nothing in alpha 1.0 depends on them: each is a write-speed item with no wrong byte, errno or lost data known. The tried changes are kept as bundles ([ledger 20261209-101](../status/2026-11/ledger/20261209-101-branch-bundles.md)).
 
 ### D94 — K257: after one upload of a flush fails, the uploads already queued beside it finish (coordinator, Dec 8)
 

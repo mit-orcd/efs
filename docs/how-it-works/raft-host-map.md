@@ -306,7 +306,7 @@ State: the finisher ring under `h->fin_mu` with `fin_cv`; `h->rec_mark[]` under 
 
 Entry points: none public.
 
-Functions: `host_fin_add` `host_retire_send` `host_txn_retire` `host_txn_retire_many` `host_resolve_send` `host_resolve_shards` `host_fin_one` `host_fin_take` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_decision_drive` `host_pins_finish` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
+Functions: `host_fin_add` `host_retire_send` `host_txn_retire` `host_txn_retire_many` `host_resolve_send` `host_fault_resolve_entry_delay` `host_resolve_shards` `host_fin_one` `host_fin_take` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_decision_drive` `host_pins_finish` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
 
 Logs: `raft-host` lines from `host_fin_one`, `host_txn_recover_one`
 
@@ -444,15 +444,15 @@ Tests: `tests/test_gc_reap_shutdown.py` `tests/test_gc_fragment_backlog.py` `tes
 
 Does: D25 truncate GC: finds inodes with a pending truncate target old enough to sweep, bounds the pass by the work room, and proposes the sweep, sweep-done and lane commands.
 
-State: `trunc_age[]` (first-seen table, GC thread only).
+State: `trunc_age[]` (first-seen time of each history entry) and `trunc_work[]` (the entry being swept, per inode); GC thread only.
 
 Entry points: none public. In file: `host_gc_trunc_pass` (the GC thread).
 
-Functions: `trunc_sweep_due` `trunc_pass_room` `trunc_scan_cb` `host_gc_trunc_pass`
+Functions: `trunc_slot` `trunc_sweep_due` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `host_gc_trunc_pass`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 
-Tests: `tests/test_trunc_gc_fairness.py`
+Tests: `tests/test_trunc_gc_fairness.py` `tests/test_k_trunc_pick.py`
 
 ## Put-orphan and put-drain passes
 

@@ -32,7 +32,8 @@ cluster description names: `restart` (orderly whole-cluster stop/start for
 E1, a member stop/start for E3 catch-up), `turnover` (raft-step-down for E3)
 and `remount` (client stop without force and remount: durability, E2).
 Every performed step is listed in run.json and the summary. --loopback starts
-a private cluster (127.0.0.1, ports PORT_BASE..+9, stores under --work) that
+a private cluster (127.0.0.1, ports PORT_BASE..+9, stores under --work, which
+must be under /data1/efs/runs/<run> or /data1/NN, tests/store_root.py) that
 the driver owns and removes at the end. The live harnesses always start
 their own private clusters on cluster.private ports. Reserved ports
 (17432-17435, 27432, 27433) and stores under /data1/efs outside runs/<run>
@@ -64,7 +65,7 @@ shell-quoted, so never quote them in the template):
      "plugins": {"b-checks": {"command": "...", "deadline_s": 3600,
                               "host": "local", "needs": [], "items": "B1-B6"}},
      "ssh": "scripts/evidence/orcd-mini/orcd_mini_ssh.sh",       # optional: PROG HOST COMMAND replaces ssh
-     "private_cluster": {"root": "/home/u/efs-qual", "quota": "4G", "env": {}}}
+     "private_cluster": {"root": "/data1/efs/runs/qual", "quota": "4G", "env": {}}}
 
 With private_cluster the driver owns the cluster: every node names its
 "store" (and every mount its path) under that root on its host; the driver
@@ -86,7 +87,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
-from store_root import live_path  # noqa: E402
+from store_root import DESIGNATED, live_path, refusal  # noqa: E402
 RESERVED_PORTS = {17432, 17433, 17434, 17435, 27432, 27433}
 DESTRUCTIVE = ('restart', 'turnover', 'remount')
 NOTRUN_RC = 77
@@ -449,8 +450,9 @@ class Loopback(Controller):
         ports = list(range(self.base, self.base + self.n))
         if any(p in RESERVED_PORTS for p in ports + [self.base + 9]) or not 1024 < self.base < 65000:
             raise SystemExit(f'--port-base {self.base}: reserved or invalid ports')
-        if live_path(work):
-            raise SystemExit('loopback stores may not live under /data1/efs outside runs/<run>')
+        why = None if args.plan else refusal(work)
+        if why:
+            raise SystemExit(f'--work holds the loopback stores: {why}')
         for port in ([] if args.plan else ports):
             with socket.socket() as s:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -738,8 +740,9 @@ def check_private_cluster(cluster):
     """Refusals for a driver-owned multi-host cluster; returns error strings."""
     pc, errors = cluster.get('private_cluster') or {}, []
     root = pc.get('root', '')
-    if not root.startswith('/') or root.rstrip('/').count('/') < 2 or live_path(root):
-        errors.append(f'private_cluster.root {root!r} must be an absolute work directory, not in the live /data1/efs paths')
+    # Path shape only: the stores are on other hosts, where `_node start` also checks the volume.
+    if not DESIGNATED.match(os.path.normpath(root)):
+        errors.append(f'private_cluster.root {root!r} must be under /data1/efs/runs/<run> or /data1/NN')
     for kind, entries, key in (('node', cluster.get('nodes', []), 'store'), ('mount', cluster.get('mounts', []), 'path')):
         for e in entries:
             path = e.get(key, '')
@@ -3317,8 +3320,9 @@ def h_node(a):
             print(f'_node: reserved or invalid endpoint {endpoint}')
             return 2
     pidfile, logfile = store.parent / f'{store.name}.pid', store.parent / f'{store.name}.log'
-    if live_path(store):
-        print('_node: stores may not live under /data1/efs outside runs/<run>')
+    why = refusal(store) if a.op == 'start' else None
+    if why:
+        print(f'_node: refusing store: {why}')
         return 2
     identity_path = pidfile.with_suffix('.identity.json')
     old = int(pidfile.read_text()) if pidfile.exists() and pidfile.read_text().strip().isdigit() else None

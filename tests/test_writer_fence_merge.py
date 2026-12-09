@@ -4,6 +4,7 @@ RPC and immutable-byte transport are mocked; cache ownership code is real.
 """
 from pathlib import Path
 import os
+import sys
 import re
 import shlex
 import subprocess
@@ -108,6 +109,7 @@ static void dcache_install_image(struct dcache_ent *e,uint8_t *body,uint32_t len
 }
 ''' + '\n' + function('dcache_full_overwrite') + '\n'
 if 'static int dcache_fetch_merge_base(' in write:
+    source += 'static __attribute__((unused)) int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) { (void)i; (void)c; (void)o; assert(0); return -1; } static __attribute__((unused)) int dcache_trace_on(void) { return 0; }\n' # K274: no chunk here is covered by its own range
     source += function('dcache_fetch_merge_base') + '\n'
 else:
     source += r'''
@@ -196,3 +198,6 @@ with tempfile.TemporaryDirectory(prefix='efs-writer-fence-') as directory:
     cmd += shlex.split(os.environ.get('WRITER_TEST_CFLAGS',''))
     subprocess.run(cmd+[str(path),'-o',str(path.with_suffix(''))],check=True)
     subprocess.run([str(path.with_suffix(''))],check=True)
+# K274: its unit shares this budget row (the gate total is full).
+subprocess.run([sys.executable,str(root/'tests/test_k274_skip_flush_read.py')],check=True)
+subprocess.run([sys.executable,str(root/'tests/test_k274_lazy_load.py')],check=True) # K274: the load inside write()

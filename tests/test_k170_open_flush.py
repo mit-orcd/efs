@@ -104,7 +104,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(f, 'fuse_unit_begin') + fn(f, 'fuse_append_prepared') +
            fn(f, 'fuse_fsync_run', True) + fn(f, 'efs_fuse_fsync_ino') +
            fn(f, 'efs_fuse_flush_ino') +
-           fn(f, 'efs_rc_to_errno') + fn(f, 'efs_fuse_truncate_run') + fn(f, 'efs_fuse_truncate_ino') +
+           fn(f, 'efs_rc_to_errno') + fn(f, 'efs_fuse_truncate_run') + fn(f, 'truncate_same_size_own') + fn(f, 'efs_fuse_truncate_ino') +
            fn(f, 'll_fallocate_run'))
 
 code = r'''
@@ -331,6 +331,8 @@ static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;replied=e;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *r){r->ino=i;r->mode=0100644;r->size=1u<<30;return EFS_OK;}
+int efs_metadata_local(struct efs_metadata_barrier *b,const struct efs_inode *row){(void)b;(void)row;return EFS_OK;}
+int efs_client_stat_open(efs_ino_t i,struct efs_inode *r){(void)i;(void)r;return EFS_ERR_IO;}
 int efs_client_rpc_getattr(efs_export_id_t e,efs_ino_t i,struct efs_inode *r){(void)e;return efs_client_stat_refresh(i,r);}
 int efs_fuse_truncate_ino(fuse_ino_t i,off_t s,struct fuse_file_info *fi);
 /* ftruncate(): a handle, no access check; the server's cut is counted. */

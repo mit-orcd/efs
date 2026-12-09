@@ -147,6 +147,7 @@ group_view_interface|tests/test_group_view
 # K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
 k205_forward_cut_live|tests/test_k205_forward_cut.py
 k204_pin_finish_live|tests/test_k204_pin_finish.py
+k280_same_size_truncate_live|tests/test_k280_same_size_truncate.py
 k204_own_marks_live|tests/test_k204_own_marks.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
@@ -187,6 +188,8 @@ k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
+k274_skip_flush_read|tests/test_k274_skip_flush_read.py
+k274_lazy_load|tests/test_k274_lazy_load.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -347,6 +350,8 @@ k262_rw_span|tests/test_k262_rw_span.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
+k274_skip_flush_read|tests/test_k274_skip_flush_read.py
+k274_lazy_load|tests/test_k274_lazy_load.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -366,6 +371,7 @@ group_view_interface|tests/test_group_view
 # K205: live daemons; a publish on one thread shuts the socket another thread's forward is receiving on.
 k205_forward_cut_live|tests/test_k205_forward_cut.py
 k204_pin_finish_live|tests/test_k204_pin_finish.py
+k280_same_size_truncate_live|tests/test_k280_same_size_truncate.py
 k204_own_marks_live|tests/test_k204_own_marks.py
 # Task V4: the real read-proof owner (admission, request, wait, leadership loss) through read_proof.h.
 read_proof_interface|tests/test_read_proof
