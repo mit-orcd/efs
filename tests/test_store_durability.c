@@ -237,7 +237,9 @@ static void test_barrier_backoff(void)
 static int test_async_durability(uint8_t *data)
 {
     char root[1024],path[1100],rec[1100];
-    efs_test_path(root,sizeof(root),"efs-async-XXXXXX");assert(efs_test_mkdtemp(root));
+    const char *stores=getenv("EFS_STORE_ROOT"); /* this case needs the data volume's XFS */
+    if(stores && *stores){snprintf(root,sizeof(root),"%s/efs-async-XXXXXX",stores);assert(mkdtemp(root));}
+    else{efs_test_path(root,sizeof(root),"efs-async-XXXXXX");assert(efs_test_mkdtemp(root));}
     struct statfs fs;assert(!statfs(root,&fs));
     if((unsigned long)fs.f_type!=XFS_SUPER_MAGIC_){assert(!rmdir(root));return 0;}
     put_sync_window_ms=100;put_sync_window_bytes=1ull<<20;
@@ -916,7 +918,7 @@ int main(void)
     test_recovered_keeps_record_seq();
     test_record_ring_pair();
     test_recovery_local(data);
-    if(!async_ran)puts("async durability: SKIP (TMPDIR is not XFS)");
+    if(!async_ran)puts("async durability: SKIP (EFS_STORE_ROOT, else TMPDIR, is not XFS)");
     free(data);
     puts("production PUT durability: O_DIRECT aligned/bounce file and pathname barriers, pinned ancestry, restart/recreation, retries, fault refusal and asynchronous acknowledgement PASS");
     return 0;

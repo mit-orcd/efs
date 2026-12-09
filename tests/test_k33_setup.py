@@ -106,6 +106,7 @@ for failed_exit in (False, True):
         process.wait.return_value = 0
         with patch.object(k.subprocess, 'Popen', return_value=process), \
              patch.object(k.subprocess, 'run'), patch.object(k.os.path, 'ismount', return_value=False), \
+             patch.object(k, 'guard'), \
              patch.object(k.time, 'time', side_effect=[0, 0 if failed_exit else 31]):
             try:
                 k.Mount(c, 1, 'mount')
@@ -135,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix='efs-start-order-') as directory:
             (w.dir / 'n2').mkdir()
             (w.dir / 'n2' / 'member').touch()
         with patch.object(k.subprocess, 'Popen', side_effect=lambda *a, **kw: events.append('spawn')), \
-             patch.object(k, 'store_root'):  # the spawn is a stand-in: no daemon starts
+             patch.object(k, 'store_root'), patch.object(k, 'guard'):  # the spawn is a stand-in: no daemon starts
             w.start(2, join=join)
         return events
 
@@ -145,3 +146,28 @@ with tempfile.TemporaryDirectory(prefix='efs-start-order-') as directory:
                  dict(join=1, seed_args=('--join',))):
         assert start(**case) == ['spawn'], case
 print('K33 start order: a new store waits for its live seed to be up, nothing else waits PASS')
+
+# A test killed with SIGKILL runs no teardown: the janitor stops what it had registered.
+import os, select, signal, subprocess
+if hasattr(os, 'pidfd_open'):
+    owner = subprocess.Popen([sys.executable, '-c', '''
+import subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import k33_daemons as k
+p = subprocess.Popen(['sleep', '60'], start_new_session=True, stdout=subprocess.DEVNULL)
+k.guard('pid', p.pid)
+print(p.pid, flush=True)
+time.sleep(60)
+''', str(Path(__file__).resolve().parent)], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    child = os.pidfd_open(int(owner.stdout.readline()))
+    try:
+        os.killpg(owner.pid, signal.SIGKILL)
+        owner.wait()
+        assert select.select([child], [], [], 10)[0], 'the registered process outlived its killed test'
+    finally:
+        try:
+            signal.pidfd_send_signal(child, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.close(child)
+    print('K33 killed test: the janitor stops the registered process PASS')
