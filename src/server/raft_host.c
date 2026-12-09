@@ -6311,17 +6311,20 @@ static void read_prof_tick(void)
     read_prof_fmt(f[10], sizeof(f[10]), "ri_remote", &g_read_proof_prof.ri_remote);
     read_prof_fmt(f[11], sizeof(f[11]), "ri_remote_wait",
                   &g_read_proof_prof.ri_remote_wait);
+    uint64_t hit, miss;
+    efs_meta_stat_cache_counts(&hit, &miss);
     line[0] = '\0';
     for (i = 0; i < 12; i++)
         strncat(line, f[i], sizeof(line) - strlen(line) - 1);
-    efs_telemetry_log(0, "read-prof:%s lk_fwd=%llu ga_fwd=%llu pair_parallel=%llu pair_scalar=%llu stat_exhausted=%llu\n", line,
+    efs_telemetry_log(0, "read-prof:%s lk_fwd=%llu ga_fwd=%llu pair_parallel=%llu pair_scalar=%llu stat_exhausted=%llu stat_hit=%llu stat_miss=%llu\n", line,
             (unsigned long long)__atomic_load_n(&g_read_prof.lk_fwd,
                                                 __ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&g_read_prof.ga_fwd,
                                                 __ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&g_read_proof_prof.pair_parallel,__ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&g_read_proof_prof.pair_scalar,__ATOMIC_RELAXED),
-            (unsigned long long)efs_meta_stat_exhausted());
+            (unsigned long long)efs_meta_stat_exhausted(),
+            (unsigned long long)hit, (unsigned long long)miss);
     const struct read_prof_acc *phase[] = {&g_read_proof_prof.ri_sleep_quorum,
         &g_read_proof_prof.ri_sleep_apply};
     const char *names[] = {"sleep_quorum", "sleep_apply"};
@@ -19421,8 +19424,9 @@ void server_raft_host_getattr(efs_ino_t ino, struct efs_msg_inode_reply *out)
     if (prof)
         p1 = now_us_();
     if (rc == EFS_OK)
-        rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_read_coord, &txn,
-                                        &st, &rev, &epoch);
+        rc = efs_meta_apply_getattr_cached(h->kv, ino, efs_kv_lsm_ino_revision,
+                                           host_txn_read_coord, &txn, &st, &rev,
+                                           &epoch);
     if (rc != EFS_OK && txn.unhosted_coordinator) {
         uint8_t need[2];host_need_both(need);
         host_fwd_getattr(h,ino,out,need,2);

@@ -276,8 +276,8 @@ static uint64_t map_snap_next(void)
     return __atomic_add_fetch(&g_map_snap, 1, __ATOMIC_RELAXED);
 }
 
-static void apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec *recs,
-                             uint32_t n)
+static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec *recs,
+                                 uint32_t n)
 {
     uint64_t snap = map_snap_next();
 
@@ -324,6 +324,7 @@ static void apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec *rec
     }
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_unlock_dir(lock_ino);
+    return snap;
 }
 
 /* Fetch chunk mappings in [start_ci, end_ci). Split at group boundaries so
@@ -794,6 +795,8 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
                 n = EFS_GETCHUNKS_MAX;
             asked = n;
             map_snapshot(ino, cur, group_end, before);
+            struct efs_map_tag tag;
+            efs_client_read_tag(ino, &tag); /* K263: taken before the request leaves */
             int grc = efs_client_rpc_getchunks(g_client.export_id, ino, cur,
                                                recs, &n);
             if (grc != EFS_OK)
@@ -815,7 +818,7 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
             for (uint32_t i = 0; i < n; ++i)
                 if (chunk_rec_valid(&recs[i]) != EFS_OK)
                     return EFS_ERR_PROTO;
-            apply_chunk_recs(ino, recs, n);
+            efs_client_read_tagged(&tag, apply_chunk_recs(ino, recs, n));
             uint32_t next = recs[n - 1].chunk_index + 1;
             if (next <= cur)
                 break;
@@ -834,6 +837,12 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
 uint64_t efs_client_map_clock(void)
 {
     return map_fresh_now_us();
+}
+
+/* K263 (c): a GETATTR sent at `us` proved the held mappings of [ci0, ci1) current. */
+void efs_client_map_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t us)
+{
+    map_fresh_mark(ino, ci0, ci1, us);
 }
 
 /* Read keys of [ci0, ci1) (0 = no row). 1 when every row carries one

@@ -1056,10 +1056,34 @@ static int cleanup_kind(const uint8_t *key, uint32_t len, uint8_t op)
            key[2]==EFS_KV_KIND_LANE || key[2]==EFS_KV_KIND_APPEND_CUR);
 }
 
+static unsigned ino_slot(uint64_t ino)
+{
+    return (unsigned)((ino * 0x9E3779B97F4A7C15ull) >> 52); /* 0..4095 */
+}
+
+/* K269: the inode number is at offset 3, or 4 in a wrapped intent or reduce
+ * key. Every kind the reduction reads must be listed here. */
+static void ino_dirty(struct kv_lsm *l, const uint8_t *key, uint32_t len)
+{
+    uint32_t at;
+    switch (key[2]) {
+    case EFS_KV_KIND_INODE: case EFS_KV_KIND_LANE: case EFS_KV_KIND_APPEND_CUR:
+        at=3; break;
+    case EFS_KV_KIND_INTENT: case EFS_KV_KIND_REDUCE:
+        at=4; break;
+    default: return;
+    }
+    if (len<at+8) return;
+    uint64_t ino=0;
+    for (unsigned i=0;i<8;i++) ino=ino<<8|key[at+i];
+    l->ino_revision[ino_slot(ino)]++;
+}
+
 static void metadata_dirty(struct kv_lsm *l, const uint8_t *key, uint32_t len,uint8_t op,
                            int cleanup)
 {
     if (len<3) return;
+    ino_dirty(l,key,len);
     uint32_t shard=((uint32_t)key[0]<<8)|key[1];
     if (shard>EFS_KV_SHARD_MASK) return;
     if (l->query_tracking && (key[2]==EFS_KV_KIND_INTENT || key[2]==EFS_KV_KIND_GUARD ||
@@ -1445,6 +1469,9 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
         return NULL;
     }
     l->magic = KV_LSM_MAGIC;
+    static uint64_t opens; /* before WAL replay, which bumps */
+    uint64_t stamp=__atomic_add_fetch(&opens,1,__ATOMIC_RELAXED)<<40;
+    for (unsigned i=0;i<4096;i++) l->ino_revision[i]=stamp;
     memcpy(l->dir, dir, dlen + 1);
     if (cfg)
         l->cfg = *cfg;
@@ -2216,6 +2243,21 @@ int efs_kv_lsm_snapshot_query_revisions(struct efs_kv_lsm_snapshot *s,
     memcpy(lineage,s->input.query_lineage,sizeof(s->input.query_lineage));
     memcpy(revisions,s->input.query_revision,sizeof(s->input.query_revision));return EFS_OK;
 }
+/* K269. A commit inserts into the memtable and bumps in one section that holds
+ * peek_mu (lsm_batch_committed), so no get can see a change this value does
+ * not yet count. 0: nothing may be reused (poisoned, or inside an apply scope
+ * whose staged rows are visible before any bump). */
+uint64_t efs_kv_lsm_ino_revision(struct efs_kv *kv, efs_ino_t ino)
+{
+    if (!kv || kv->ops!=&lsm_ops || !kv->ctx) return 0;
+    struct kv_lsm *l=kv->ctx;
+    if (apply_staging(l)) return 0;
+    lsm_peek_lock(l);
+    uint64_t v=l->io_failed ? 0 : l->ino_revision[ino_slot(ino)];
+    lsm_peek_unlock(l);
+    return v;
+}
+
 int efs_kv_lsm_transaction_revision(struct efs_kv *kv,uint64_t *out)
 {
     if (!kv || kv->ops!=&lsm_ops || !kv->ctx || !out) return EFS_ERR_INVAL;

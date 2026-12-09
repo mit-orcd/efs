@@ -260,6 +260,10 @@ struct kv_lsm {
     uint64_t cleanup_deferred; /* deletes kept out of metadata_revision */
     uint64_t query_revision[4096],query_flushed[4096],query_lineage[2];
     int query_tracking; /* startup policy; protected by mu */
+    /* K269: bumped with each committed key the GETATTR reduction reads, in the
+     * hashed slot of the inode the key names. Starts at a per-open stamp, so
+     * a value never repeats across a reopen. */
+    uint64_t ino_revision[4096];
     uint64_t transaction_revision; /* prepare/resolve/decision fence, under mu */
     uint64_t transaction_activity[8]; /* bounded diagnostic hints, not authority */
 #if EFS_FAULTS

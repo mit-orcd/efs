@@ -1630,6 +1630,7 @@ struct chunk_get_job {
     int owned; /* prefetch: get_pool_thread frees chunk + this struct */
     int ext;   /* chunk points into the caller's read buffer: no pool
                 * buffer, no copy-out, never freed here */
+    uint32_t map_end; /* K263 (d): pull the mappings of [ci, map_end) and fetch nothing */
     int rc;
     const struct efs_chunk_entry *map; /* shared read: exactly this mapping, no local staging */
     struct efs_inode *attr; /* shared read: its closing GETATTR, beside the fetches */
@@ -1886,6 +1887,8 @@ static void *get_job_run(void *arg)
     efs_client_rpc_set_deadline_ms(deadline);
     if (efs_client_rpc_past_deadline())
         job->rc = EFS_ERR_BUSY;
+    else if (job->map_end)
+        job->rc = efs_client_pull_chunks_range(job->ino, job->ci, job->map_end);
     else
         chunk_get_worker(job);
     efs_client_rpc_set_deadline_ms(previous);
@@ -2127,6 +2130,20 @@ static int get_pool_try_submit(struct chunk_get_job *job)
     pthread_cond_signal(&g_get_sh[si].cv);
     pthread_mutex_unlock(&g_get_sh[si].mu);
     return 0;
+}
+
+/* K263 (d): mappings of [ci0, ci1) asked ahead of the reader. A full queue drops the request: the read asks itself. */
+static void read_ahead_group(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
+{
+    struct chunk_get_job *job = calloc(1, sizeof(*job));
+    if (!job)
+        return;
+    job->ino = ino;
+    job->ci = ci0;
+    job->map_end = ci1;
+    job->owned = 1;
+    if (get_pool_try_submit(job) != 0)
+        free(job);
 }
 
 static int rdcache_hit(efs_ino_t ino, uint32_t ci)
@@ -2432,8 +2449,15 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
 #define READ_KNOWN_SLOTS 64u
 static struct read_known {
     efs_ino_t ino;
-    uint64_t opened, generation, epoch, size;
+    uint64_t opened, generation, epoch, size, revision;
+    uint32_t ahead; /* 1 + the chunk group last asked ahead under this view */
+    int moved;      /* the last view found a new revision: send both again, or a writer makes every read serial */
 } read_known[READ_KNOWN_SLOTS];
+/* K263 (c): a pull's mappings share one snapshot id. They stay current while GETATTR returns the (generation, epoch,
+ * revision) this client had received before it sent that pull: every publication moves revision (K121, the lane
+ * seqs). The size is the one held then: an append completion moves the size and not revision. */
+#define READ_TAG_SLOTS 4096u
+static struct efs_map_tag read_tags[READ_TAG_SLOTS];
 static pthread_mutex_t read_known_mu = PTHREAD_MUTEX_INITIALIZER;
 static int read_pairs;
 
@@ -2446,12 +2470,81 @@ static struct read_known *read_known_slot(efs_ino_t ino)
 static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row)
 {
     pthread_mutex_lock(&read_known_mu);
-    *read_known_slot(ino) =
-        (struct read_known){ino, opened, row->generation, row->content_epoch, row->size};
+    struct read_known *k = read_known_slot(ino);
+    uint32_t ahead = k->ino == ino && k->opened == opened && k->generation == row->generation &&
+                     k->epoch == row->content_epoch && k->revision == row->revision ? k->ahead : 0;
+    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead, 0};
     pthread_mutex_unlock(&read_known_mu);
 }
 
-/* 1: *row and the mappings of [off, off + size) are one view, asked for at the same time. 0: run the serial sequence. */
+/* Before a GETCHUNKS is sent: what its mappings will be tagged with. revision 0: no tag. */
+void efs_client_read_tag(efs_ino_t ino, struct efs_map_tag *tag)
+{
+    memset(tag, 0, sizeof(*tag));
+    pthread_mutex_lock(&read_known_mu);
+    const struct read_known *k = read_known_slot(ino);
+    if (k->ino == ino && k->opened == efs_client_map_open_stamp(ino))
+        *tag = (struct efs_map_tag){ino, 0, k->opened, k->generation, k->epoch, k->revision, k->size};
+    pthread_mutex_unlock(&read_known_mu);
+}
+
+/* After its reply was installed under snapshot id `snap`. */
+void efs_client_read_tagged(const struct efs_map_tag *tag, uint64_t snap)
+{
+    if (!tag->revision)
+        return;
+    pthread_mutex_lock(&read_known_mu);
+    read_tags[snap % READ_TAG_SLOTS] = *tag;
+    read_tags[snap % READ_TAG_SLOTS].snap = snap;
+    pthread_mutex_unlock(&read_known_mu);
+}
+
+/* 1: every row of [ci0, ci1) is from one pull sent under view k, when the file already reached byte `end`. A missing
+ * row (a hole, or evicted) or one this client changed (snapshot id 0) is not held. */
+static int read_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t end, const struct read_known *k)
+{
+    uint64_t snap = 0;
+    int ok = k->revision != 0;
+    pthread_mutex_lock(&g_client.idx_mu);
+    for (uint32_t ci = ci0; ok && ci < ci1; ci++) {
+        struct efs_chunk_entry ce;
+        ok = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 && ce.map_snap &&
+             (!snap || ce.map_snap == snap);
+        if (ok)
+            snap = ce.map_snap;
+    }
+    pthread_mutex_unlock(&g_client.idx_mu);
+    if (!ok)
+        return 0;
+    pthread_mutex_lock(&read_known_mu);
+    const struct efs_map_tag *t = &read_tags[snap % READ_TAG_SLOTS];
+    ok = t->snap == snap && t->ino == ino && t->opened == k->opened && t->generation == k->generation &&
+         t->epoch == k->epoch && t->revision == k->revision && end <= t->size;
+    pthread_mutex_unlock(&read_known_mu);
+    return ok;
+}
+
+/* K263 (d): a file that did not change since the last view gets the next chunk group's mappings in one request. */
+static void read_ahead_map(efs_ino_t ino, uint32_t ci, const struct read_known *k, uint32_t cs)
+{
+    uint32_t group = ci / EFS_CHUNK_GROUP_SIZE + 1;
+    uint64_t first = (uint64_t)group * EFS_CHUNK_GROUP_SIZE;
+    uint64_t chunks = (k->size + cs - 1) / cs;
+    if (first >= chunks || read_held(ino, (uint32_t)first, (uint32_t)first + 1, first * cs + 1, k))
+        return;
+    pthread_mutex_lock(&read_known_mu);
+    struct read_known *slot = read_known_slot(ino);
+    int mine = slot->ino == ino && slot->ahead != group + 1;
+    if (mine)
+        slot->ahead = group + 1;
+    pthread_mutex_unlock(&read_known_mu);
+    if (mine)
+        read_ahead_group(ino, (uint32_t)first,
+                         (uint32_t)(first + EFS_CHUNK_GROUP_SIZE < chunks ? first + EFS_CHUNK_GROUP_SIZE : chunks));
+}
+
+/* 1: *row and the mappings of [off, off + size) are one view: asked for at the same time, or GETATTR alone proved the
+ * mappings already held (K263 (c)). 0: run the serial sequence. */
 static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs_inode *row)
 {
     uint32_t cs = data_chunk_size();
@@ -2465,23 +2558,44 @@ static int read_view_paired(efs_ino_t ino, uint64_t off, size_t size, struct efs
     if (ci0 / EFS_CHUNK_GROUP_SIZE != (ci1 - 1) / EFS_CHUNK_GROUP_SIZE)
         return 0;
     /* Each pair holds one pooled connection while it takes a second: bound them so the pool cannot wait on itself. */
-    int ok = 0;
+    int ok = 0, same = 0;
     if (__atomic_add_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL) <= g_client.conn_pool_size / 4) {
+        int held = !k.moved && read_held(ino, ci0, ci1, off + size, &k);
+        uint64_t asked = efs_client_map_clock();
         efs_node_id_t nid;
         struct efs_conn *conn = efs_client_rpc_getattr_send(ino, &nid);
         if (conn) {
-            int map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);
+            int map_rc = held ? EFS_OK : efs_client_pull_chunks_range(ino, ci0, ci1);
             int rc = efs_client_rpc_getattr_recv(ino, nid, conn, row);
+            ok = rc == EFS_OK && row->generation == k.generation && row->content_epoch == k.epoch &&
+                 off + size <= row->size;
+            same = ok && row->revision == k.revision;
+            if (held && ok) {
+                if (same && read_held(ino, ci0, ci1, off + size, &k)) {
+                    efs_client_map_held(ino, ci0, ci1, asked);
+                } else { /* changed: GETATTR then GETCHUNKS, tagged with what it just said */
+                    read_known_note(ino, k.opened, row);
+                    map_rc = efs_client_pull_chunks_range(ino, ci0, ci1);
+                }
+            }
             uint64_t seen; /* the newest epoch of any reply, this GETCHUNKS included */
-            ok = map_rc == EFS_OK && rc == EFS_OK && row->generation == k.generation &&
-                 row->content_epoch == k.epoch && off + size <= row->size &&
-                 efs_client_epoch_seen(ino, &seen) == EFS_OK && seen <= k.epoch &&
+            ok = ok && map_rc == EFS_OK && efs_client_epoch_seen(ino, &seen) == EFS_OK && seen <= k.epoch &&
                  !efs_client_ino_has_unpublished_data(ino);
         }
     }
     __atomic_sub_fetch(&read_pairs, 1, __ATOMIC_ACQ_REL);
-    if (ok)
+    if (ok) {
         read_known_note(ino, k.opened, row);
+        if (same) {
+            read_ahead_map(ino, ci0, &k, cs);
+        } else {
+            pthread_mutex_lock(&read_known_mu);
+            struct read_known *slot = read_known_slot(ino);
+            if (slot->ino == ino)
+                slot->moved = 1;
+            pthread_mutex_unlock(&read_known_mu);
+        }
+    }
     return ok;
 }
 

@@ -60,27 +60,29 @@ int server_frag_open(const char *path, int flags, mode_t mode)
     return fd;
 }
 
-/* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer, through
- * an aligned bounce. Returns the bytes read (short at EOF) or -1. */
+/* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer: direct
+ * when buffer and len are aligned, else through an aligned bounce. Returns the
+ * bytes read (short at EOF) or -1. */
 ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
 {
     if (off & 4095) { errno = EINVAL; return -1; }
     size_t alloc = (len + 4095u) & ~(size_t)4095u;
     if (!alloc) alloc = 4096;
     uint8_t *bounce = NULL;
-    if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
+    if (len == alloc && !((uintptr_t)out & 4095u))
+        bounce = out;
+    else if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
     size_t done = 0;
     while (done < alloc) {
         ssize_t n = pread(fd, bounce + done, alloc - done, off + (off_t)done);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) { int e = errno; free(bounce); errno = e; return -1; }
+        if (n < 0) { int e = errno; if (bounce != out) free(bounce); errno = e; return -1; }
         if (n == 0) break;
         done += (size_t)n;
         if (done & 4095) break; /* EOF inside the last page */
     }
     size_t copy = done < len ? done : len;
-    memcpy(out, bounce, copy);
-    free(bounce);
+    if (bounce != out) { memcpy(out, bounce, copy); free(bounce); }
     return (ssize_t)copy;
 }
 
@@ -2981,111 +2983,29 @@ static void frag_loc_note(efs_export_id_t export_id, efs_ino_t ino,
     FRAG_LOC_SET(loc, valid, 1);
 }
 
-/* Combined fragment+record read. Single probe pass per GET: the data
- * open() itself is the probe, and the I25 record is the tail of that
- * file. Roots are probed low to high, same as server_find_fragment_root.
- * The result is verified here (fragment_read_verified): EFS_OK means the
- * record names exactly this object and, for data fragments, the payload
- * hashes to its digest; checksum is then the payload digest and *sum_ok
- * is EFS_STORE_SUM_PRESENT. Anything else is never served. */
-static int read_fragment_impl(struct efsd_server *s, struct efs_export *ex,
-                                  efs_ino_t ino, uint32_t chunk_index,
-                                  uint32_t fragment_index, uint8_t *data,
-                                  uint32_t *data_len,
-                                  uint8_t checksum[EFS_HASH_SIZE], int *sum_ok,
-                                  uint8_t rec[EFS_FRAG_RECORD_BYTES], int *rec_ok,
-                                  char *found, size_t found_len)
-{
-    (void)checksum; /* filled by read_fragment_verified */
-    *sum_ok = 0;
-    *rec_ok = 0;
-    uint32_t n = s->storage_path_count ? s->storage_path_count : 1;
-    if (n != 1) {
-        uint32_t want = server_frag_len(ex, ino);
-        char path[8300];
-        int plen = 0;
-        uint32_t got = 0;
-        int rc = EFS_ERR_NOT_FOUND;
-        struct frag_loc *loc =
-            &frag_loc_cache[frag_loc_slot(ex->id, ino, chunk_index,
-                                          fragment_index)];
-        uint32_t root = FRAG_LOC_GET(loc, root);
-        if (FRAG_LOC_GET(loc, valid) && FRAG_LOC_GET(loc, export_id) == ex->id &&
-            FRAG_LOC_GET(loc, ino) == ino &&
-            FRAG_LOC_GET(loc, chunk_index) == chunk_index &&
-            FRAG_LOC_GET(loc, fragment_index) == fragment_index &&
-            FRAG_LOC_GET(loc, gen) == efs_tls_chunk_gen &&
-            root < n) {
-            fragment_path_at(s, root, ex, ino, chunk_index,
-                             fragment_index, path, sizeof(path));
-            plen = (int)strlen(path);
-            rc = read_file_bytes(path, data, want, &got, rec,
-                                 rec_ok);
-            if (rc == EFS_ERR_NOT_FOUND) {
-                FRAG_LOC_SET(loc, valid, 0);
-                rc = EFS_ERR_NOT_FOUND;
-            } else if (rc != EFS_OK) {
-                return rc;
-            }
-        }
-        if (rc == EFS_ERR_NOT_FOUND) {
-            for (uint32_t ri = 0; ri < n; ri++) {
-                fragment_path_at(s, ri, ex, ino, chunk_index,
-                                 fragment_index, path, sizeof(path));
-                plen = (int)strlen(path);
-                rc = read_file_bytes(path, data, want, &got, rec,
-                                     rec_ok);
-                if (rc == EFS_OK)
-                    frag_loc_note(ex->id, ino, chunk_index, fragment_index,
-                                  efs_tls_chunk_gen, ri);
-                if (rc != EFS_ERR_NOT_FOUND)
-                    break;
-            }
-        }
-        if (rc != EFS_OK)
-            return rc;
-        *data_len = got;
-        snprintf(found, found_len, "%s", path);
-        (void)plen;
-        return EFS_OK;
-    }
-
-    uint32_t want = server_frag_len(ex, ino);
-    char path[8300];
-    int plen;
-    uint32_t got = 0;
-    int rc;
-    fragment_path_at(s, 0, ex, ino, chunk_index, fragment_index, path,
-                     sizeof(path));
-    plen = (int)strlen(path);
-    rc = read_file_bytes(path, data, want, &got, rec, rec_ok);
-    if (rc != EFS_OK)
-        return rc;
-    *data_len = got;
-    snprintf(found, found_len, "%s", path);
-    (void)plen;
-    return EFS_OK;
-}
-
-/* I25 GET gate: missing/torn record, unknown format, another identity, or
- * (data fragments) a payload that does not hash to the recorded digest are
- * all refused with distinct codes; the bytes are never served. Metadata-
- * table pages verify identity only: their payload integrity is the EFSR
- * root checksums. */
-static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
-                                  efs_ino_t ino, uint32_t chunk_index,
-                                  uint32_t fragment_index, uint8_t *data,
-                                  uint32_t *data_len,
-                                  uint8_t checksum[EFS_HASH_SIZE], int *sum_ok)
+/* One root's copy, read and verified: one open and one aligned read; the I25
+ * record is the tail of that file. I25 GET gate: missing/torn record, unknown
+ * format, another identity, or (data fragments) a payload that does not hash
+ * to the recorded digest are all refused with distinct codes; the bytes are
+ * never served. Metadata-table pages verify identity only: their payload
+ * integrity is the EFSR root checksums. */
+static int fragment_read_root(struct efsd_server *s, uint32_t root,
+                              struct efs_export *ex, efs_ino_t ino,
+                              uint32_t chunk_index, uint32_t fragment_index,
+                              uint8_t *data, uint32_t *data_len,
+                              uint8_t checksum[EFS_HASH_SIZE])
 {
     uint8_t rec[EFS_FRAG_RECORD_BYTES];
     int rec_ok = 0;
-    char path[8300] = "";
-    int rc = read_fragment_impl(s, ex, ino, chunk_index, fragment_index, data,
-                                data_len, checksum, sum_ok, rec, &rec_ok,
-                                path, sizeof(path));
+    uint32_t got = 0;
+    char path[8300];
+    fragment_path_at(s, root, ex, ino, chunk_index, fragment_index, path,
+                     sizeof(path));
+    int rc = read_file_bytes(path, data, server_frag_len(ex, ino), &got, rec,
+                             &rec_ok);
     if (rc != EFS_OK)
         return rc;
+    *data_len = got;
     struct efs_frag_ident want;
     const char *field = NULL;
     fragment_ident(ex, ino, chunk_index, fragment_index,
@@ -3098,13 +3018,62 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
     else
         rc = efs_frag_verify(data, *data_len, rec, rec_ok ? sizeof(rec) : 0,
                              &want, checksum, &field);
-    if (rc != EFS_OK) {
+    if (rc != EFS_OK)
         fragment_refused("get", path, rc, field, &want);
-        *sum_ok = 0;
-        return rc;
+    return rc;
+}
+
+/* EFS_OK: the bytes of a copy that verified; checksum is then the payload
+ * digest and *sum_ok is EFS_STORE_SUM_PRESENT. Roots: the cached one, the
+ * writer's home (K267), then 0..n-1. A copy that cannot be read or does not
+ * verify does not end the scan. With no good copy the answer is, by
+ * precedence, an integrity refusal (the handler sends it as INTEGRITY), else
+ * another error (sent as not-found), else not-found: a refusal met on any
+ * root is never lost to an unreadable one. */
+static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
+                                  efs_ino_t ino, uint32_t chunk_index,
+                                  uint32_t fragment_index, uint8_t *data,
+                                  uint32_t *data_len,
+                                  uint8_t checksum[EFS_HASH_SIZE], int *sum_ok)
+{
+    *sum_ok = 0;
+    uint32_t n = s->storage_path_count ? s->storage_path_count : 1;
+    uint32_t cached = n, home = 0;
+    struct frag_loc *loc = NULL;
+    if (n != 1) {
+        loc = &frag_loc_cache[frag_loc_slot(ex->id, ino, chunk_index,
+                                            fragment_index)];
+        uint32_t root = FRAG_LOC_GET(loc, root);
+        if (FRAG_LOC_GET(loc, valid) && FRAG_LOC_GET(loc, export_id) == ex->id &&
+            FRAG_LOC_GET(loc, ino) == ino &&
+            FRAG_LOC_GET(loc, chunk_index) == chunk_index &&
+            FRAG_LOC_GET(loc, fragment_index) == fragment_index &&
+            FRAG_LOC_GET(loc, gen) == efs_tls_chunk_gen && root < n)
+            cached = root;
+        home = path_spread_hash(s, ino, chunk_index, fragment_index) % n;
     }
-    *sum_ok = EFS_STORE_SUM_PRESENT;
-    return EFS_OK;
+    int failed = EFS_ERR_NOT_FOUND;
+    for (uint32_t k = 0; k < n + 2; k++) {
+        uint32_t ri = k == 0 ? cached : k == 1 ? home : k - 2;
+        if (ri >= n || (k > 0 && ri == cached) || (k > 1 && ri == home))
+            continue;
+        int rc = fragment_read_root(s, ri, ex, ino, chunk_index, fragment_index,
+                                    data, data_len, checksum);
+        if (rc == EFS_OK) {
+            if (loc && ri != cached)
+                frag_loc_note(ex->id, ino, chunk_index, fragment_index,
+                              efs_tls_chunk_gen, ri);
+            *sum_ok = EFS_STORE_SUM_PRESENT;
+            return EFS_OK;
+        }
+        if (ri == cached)
+            FRAG_LOC_SET(loc, valid, 0);
+        if (rc == EFS_ERR_FRAG_FORMAT || rc == EFS_ERR_FRAG_IDENTITY ||
+            rc == EFS_ERR_CHECKSUM ||
+            (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
+            failed = rc;
+    }
+    return failed;
 }
 
 
