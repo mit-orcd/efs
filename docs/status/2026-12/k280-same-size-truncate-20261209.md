@@ -28,12 +28,14 @@ though nothing was to change. After: 0 in under 0.2 s. On-disk effect of the fix
 
 ## Test: tests/test_k280_same_size_truncate.py
 
-Three loopback daemons (`EFS_FAULTS` efsd), one mount, a 128 MiB file (`K280_SIZE_MIB`) written and fsynced four times
-(cache rights at the third), `EFS_FAULT_RETIRE_DROP_FILE` keeping the pin, 150 ms per RESOLVE entry. The member log shows
-`txn-sweep ... parts=64` for this file: 64 serial entries are 9.6 s, over the 8 s bound; a drive that batches by Raft group
-is a few entries. `--probe --only=OP` runs same, grow, chmod or utimens on a fresh cluster.
+Three loopback daemons (`EFS_FAULTS` efsd), one mount, a 16 MiB file (`K280_SIZE_MIB`) written and fsynced four times
+(cache rights at the third), `EFS_FAULT_RETIRE_DROP_FILE` keeping the pin, 600 ms per RESOLVE entry. The member log shows
+`txn-sweep ... parts=64` for a 128 MiB file (`K280_SIZE_MIB=128`, `K280_DELAY_MS=150`: 64 serial entries are 9.6 s, over the 8 s bound; the probe
+table below was measured so). The gate fixture is lighter (16 MiB, 600 ms: the participants of that file were not counted; the red-before
+below shows its pin outlasting 8 s on devel). The hold lasts only while the drop file exists, so removing it before teardown ends it. A drive
+that batches by Raft group is a few entries at either setting. `--probe --only=OP` runs same, grow, chmod or utimens on a fresh cluster.
 
-| Op, devel `6b1412df7` + hook only | Result | RESOLVE entries held (all drives in the window) |
+| Op, devel `6b1412df7` + hook only | Result | RESOLVE entries held (all drives in the window, 128 MiB, 150 ms) |
 | --- | --- | --- |
 | same-size ftruncate | EIO after 8.00 s | 331 |
 | growing ftruncate | EIO after 8.00 s | 283 |
@@ -46,7 +48,7 @@ The counts include the sweeper's and finisher's drives and retries beside the ca
 growing truncate wait behind the same change barrier (the mount's own SURRENDER blocked by the pin's serial drive); chmod
 and utimens give up at the 30 s bound of their RPC, truncate at 8 s. They are **not fixed here**: the cure is the member
 finishing the pin faster (batched re-drive, design `design-k280-redrive-batch-20261209.md` of the fable-questions notes),
-its own row. With a 150 ms hold these times show "waits behind the drive", not a measured real-world duration.
+its own row. With a 600 ms hold these times show "waits behind the drive", not a measured real-world duration.
 
 ## Environment and reproduction
 
@@ -59,7 +61,7 @@ K280_SIZE_MIB=128 python3 tests/test_k280_same_size_truncate.py --probe --only=c
 python3 scripts/evidence/k280/ab_run.py BASE HEAD STORE MOUNTS SRC 18                       # the loaded dd series
 ```
 
-Runtime 78 to 80 s per run on amd (`tests/budgets.tsv`).
+Runtime about 14 s solo, 20 to 25 s with 8 copies at once on amd (`tests/budgets.tsv`).
 
 ## Gates
 

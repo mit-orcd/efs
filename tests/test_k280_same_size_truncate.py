@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-SIZE = int(os.environ.get('K280_SIZE_MIB', '32')) << 20  # the participants of the publication grow with the size
+SIZE = int(os.environ.get('K280_SIZE_MIB', '16')) << 20  # the participants of the publication grow with the size
 BOUND_S = 2.0
 
 
