@@ -456,9 +456,7 @@ rewrite **2,048 / 2,048 to 0 / 0**; aligned rewrite and new file 0 / 0 on both s
 **Reading.** The unaligned rewrite is 6% faster at the median and the ranges overlap (base minimum 3.84 s is below head's
 maximum 4.10 s): **not beyond the spread**. `fsync()` is the same within its spread. No control is slower beyond its spread;
 the aligned rewrite (+0.15 s) and the 10 GiB read (+0.16 s) are higher at the median with overlapping ranges, on code that
-the head does not change on those paths. The cost of the load (2,048 reads of 128 KiB, about 1 ms of client time each, spread
-over the writer) is small against the 4 s the 2 GiB write takes on this setup, which is why removing it does not show.
-The same finding as the flush-side skip alone (December 8): fewer reads, no time gain beyond noise.
+the head does not change on those paths. Why the removed reads do not show in the wall time was not measured. The same finding as the flush-side skip alone (December 8): fewer reads, no time gain beyond noise.
 
 ### Tests
 
