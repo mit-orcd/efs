@@ -97,6 +97,18 @@ Gain is stated from the numbers above; none is promised for dd.
 | **D. Fold admission into the PUT** | The storage member admits on the first fragment (a batched, per-member proposal) and acknowledges after commit; the client sends fragments at once | Removes the client admission RPC from the worker's latency (the whole 2.2 ms) **and** can fold the three STATUS calls into the same commit. Largest. | The fence design: the proof taken after the fragment arrives (D92) must stay fresh; admission must still precede any acknowledgement; replay and quota refusal verdicts move to the member. | Member crash after storing and before commit: fragment without ticket, an orphan the collector must find. Needs a new wire and Raft design (no compatibility concern, D95 rule). **Not small.** |
 | **E. Batch the STATUS calls** (the one-proof page's proposal) | A storage member queues STATUS per lane group and asks once per batch | Three STATUS calls per chunk against one ticket: it may remove the leader contention that hid the earlier admission gain, but the leaders' STATUS share is not measured, so no figure is given. | A proof begins after each of its fragments arrived; per-ticket verdicts in the reply. | As in the one-proof page. |
 
+## The earlier attempt (bundle `7f8939433`, not merged)
+
+Read from the bundle (`claude/k261-one-proof`, restored to a temporary local branch, since deleted; never pushed), [its page](k261-one-proof-20261207.md), [K261](../k/K261.md) and [ledger 20261209-101](../2026-11/ledger/20261209-101-branch-bundles.md). It changed only `host_put_ticket_batch_submit` in `src/server/raft_host.c`: one session-owner ReadIndex per batch instead of one per distinct lane shard, with a new unit test (`tests/test_put_ticket_batch.py`, red 4 to green 1) and fence cases. It was not merged because admission fell (median 3.10 to 2.19 ms) but the wait moved to the fragment's ticket STATUS call (the fragment attempt doubled, 2.7 to 5.5 ms with two peer STATUS connections), so the whole PUT and dd did not improve; 8 connections removed the connection wait and still gave no gain.
+
+What this page takes from it:
+- **The same finding from the member side:** the session proof is 0.28 to 0.38 ms of the 0.75 to 1.0 ms ADMIT_BATCH handler here, which is the part that change removes; it is a real share, not the whole.
+- **Its test method** (count owner ReadIndexes per batch) is the model for a red-before count; its fence cases must be kept by any change to the batch path.
+- **Its proposal, batched STATUS (option E)**, kept as unproven for the same reason it gave: no speed promised, judge on dd.
+- Its warning that faster checks make the client close smaller batches (more entries) applies to option A.
+
+What it does not settle, and this page does not either: whether admission bounds the 10 GiB write.
+
 ## Failure cases, for every option
 
 - **Member down or leader change:** a batch that fails or is unanswered keeps its tickets in the ledger as `sent`; each falls back to the single ADMIT with its exact verdicts and retries (admission is idempotent), and the exact body is retried until the thread's deadline. A, B, C keep this. D moves the retry to the storage member and needs it designed. E: a STATUS batch lost is asked again, per ticket.
