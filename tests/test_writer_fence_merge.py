@@ -200,3 +200,4 @@ with tempfile.TemporaryDirectory(prefix='efs-writer-fence-') as directory:
     subprocess.run([str(path.with_suffix(''))],check=True)
 # K274: its unit shares this budget row (the gate total is full).
 subprocess.run([sys.executable,str(root/'tests/test_k274_skip_flush_read.py')],check=True)
+subprocess.run([sys.executable,str(root/'tests/test_k274_lazy_load.py')],check=True) # K274: the load inside write()

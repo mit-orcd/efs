@@ -103,6 +103,7 @@ raft_ack_window|py:tests/test_raft_ack_window.py
 host_outbox|py:tests/test_host_outbox.py
 k257_rolling_flush|py:tests/test_k257_rolling_flush.py
 k274_skip_flush_read|py:tests/test_k274_skip_flush_read.py
+k274_lazy_load|py:tests/test_k274_lazy_load.py
 stage_evict_lru|py:tests/test_stage_evict_lru.py
 kv|tests/test_kv
 kv_lsm|tests/test_kv_lsm
