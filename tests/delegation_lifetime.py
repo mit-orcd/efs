@@ -125,7 +125,7 @@ static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
 ''' + ''.join(func(d, s) for s in [
         'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
         'int efs_delegation_detach(', 'int efs_delegation_enter(',
-        'void efs_delegation_leave(', 'static int local_usable(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
+        'void efs_delegation_leave(', 'static int local_usable(', 'static int local_take(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
         'static int ask_in_flight(', 'int efs_delegation_write_begin(', 'void efs_delegation_write_end(']) + r'''
 static struct efs_file_delegation *gated;
 static int in_shared, in_cached, cached_together;

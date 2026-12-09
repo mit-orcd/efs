@@ -3,11 +3,11 @@
 
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one writer mount on member 1. The mount writes and
 fsyncs a file four times, which gives it cache rights (K236: the third data operation asks). While
-EFS_FAULT_RETIRE_DROP_FILE exists a publication keeps its pin after its RESOLVEs, and EFS_FAULT_RESOLVE_DELAY_MS=9000
-makes each RESOLVE a drive inside a client call (the member's pin finish when the mount surrenders its rights) wait 9 s,
-as a loaded member's Raft commits do. Then `ftruncate(fd, size)` with the file's own size.
+EFS_FAULT_RETIRE_DROP_FILE exists a publication keeps its pin after its RESOLVEs, and EFS_FAULT_RESOLVE_DELAY_MS=150
+holds each Raft entry of RESOLVEs that a drive inside a client call (the member's pin finish when the mount surrenders its
+rights) proposes for 150 ms, as a loaded member's commit does: a serial drive of 64 participants takes 9.6 s, a batched one a few commits. Then `ftruncate(fd, size)` with the file's own size.
 PASS: ftruncate() returns 0 in under 2 s. Before the change it takes the change barrier, which recalls the mount's own
-rights; the member refuses the SURRENDER behind the pin and drives it for 9 s or more; the call fails EIO at 8 s.
+rights; the member refuses the SURRENDER behind the pin and drives it, one entry at a time; the call fails EIO at 8 s.
 `--probe` runs a same-size truncate, a growing truncate, chmod and utimens each on its own file and prints the time and
 errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of them on a fresh cluster (a later op meets the earlier ones' held commits).
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-SIZE = 2 << 20
+SIZE = int(os.environ.get('K280_SIZE_MIB', '128')) << 20  # the participants of the publication grow with the size
 BOUND_S = 2.0
 
 
@@ -34,7 +34,7 @@ def one(c, mount, drop, name, op):
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
     try:
         for r in range(4):  # cache rights: the third data operation asks
-            assert os.pwrite(fd, k.payload('k280 %d' % r, SIZE), 0) == SIZE
+            assert os.pwrite(fd, k.payload('k280 %d' % r, 1 << 20), 0) == 1 << 20
             os.fsync(fd)
         seen = sum(c.last_run(i).count('TXN_RETIRE not proposed') for i in (1, 2, 3))
         drop.write_text('')
@@ -44,13 +44,24 @@ def one(c, mount, drop, name, op):
         while sum(c.last_run(i).count('TXN_RETIRE not proposed') for i in (1, 2, 3)) <= seen:
             assert time.monotonic() < end, 'no publication tried to retire'
             time.sleep(0.02)
+        held0 = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3))
         at = time.monotonic()
         err = None
         try:
             ops(fd, path)[op]()
         except OSError as e:
             err = e.strerror
-        return time.monotonic() - at, err
+        took = time.monotonic() - at
+        held, prev = 0, None
+        end = time.monotonic() + 40
+        while held != prev and time.monotonic() < end:  # the drive goes on after the call returned or failed
+            prev = held
+            time.sleep(2)
+            held = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) - held0
+        if os.environ.get('K280_MAX_ENTRIES'):
+            assert held <= int(os.environ['K280_MAX_ENTRIES']), 'the drive proposed %d RESOLVE entries' % held
+        print('%s: the pin finish proposed %d RESOLVE entries (each held by the fault)' % (op, held), flush=True)
+        return took, err
     finally:
         os.close(fd)
 
@@ -65,7 +76,7 @@ def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env.setdefault('EFS_TRANSPORT', 'tcp')
     env['EFS_FAULT_RETIRE_DROP_FILE'] = str(drop)
-    env['EFS_FAULT_RESOLVE_DELAY_MS'] = '9000'
+    env['EFS_FAULT_RESOLVE_DELAY_MS'] = os.environ.get('K280_DELAY_MS', '150')
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
         for i in (1, 2, 3):
