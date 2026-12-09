@@ -33,6 +33,43 @@ def tool(name):
     return shutil.which(name) or name
 
 
+# A killed test (a caller's subprocess timeout, the runner's killpg) runs no finally. This child, in its own session,
+# is told each daemon, mount process and mount point as it is made; when the test's end of its pipe closes, however
+# the test ended, it kills those processes by pidfd and unmounts what is still mounted.
+JANITOR = r'''
+import os, signal, subprocess, sys
+procs, mounts = [], []
+for line in sys.stdin:
+    kind, value = line.rstrip('\n').split(' ', 1)
+    if kind == 'mount':
+        mounts.append(value)
+        continue
+    try:
+        procs.append(os.pidfd_open(int(value)))
+    except ProcessLookupError:
+        pass
+for fd in procs:
+    try:
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+for path in mounts:
+    subprocess.run([sys.argv[1], '-uz', path], capture_output=True)
+'''
+_janitor = None
+
+
+def guard(kind, value):
+    """Hand `value` (kind 'pid' or 'mount') to the janitor."""
+    global _janitor
+    if _janitor is None:
+        _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR, tool('fusermount3')],
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    text=True, **NO_COPY)
+    _janitor.stdin.write(f'{kind} {value}\n')
+    _janitor.stdin.flush()
+
+
 # EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports of a test, and of the drivers it starts, in that range (shared hosts).
 # shortcut: one test at a time per range, since two processes can pick the same port; unset, the kernel picks.
 # EFS_EVIDENCE_REUSE=1 also takes a port of the range that only has TIME_WAIT connections.
@@ -221,6 +258,7 @@ class Cluster:
             self._log_starts[i] = before, marker.replace('\r\n', '\n').replace('\r', '\n')
             self.procs[i] = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT,
                                              env=dict(self.env, **(extra_env or {})), **NO_COPY)
+        guard('pid', self.procs[i].pid)
         return self.procs[i]
 
     def log(self, i):
@@ -544,9 +582,11 @@ class Mount:
         self.c = c
         c.mount_logs.append(self.logp)
         self.closing = False
+        guard('mount', self.path)
         self.p = subprocess.Popen([str(FUSE), c.ep(node), str(self.path), '-f', '-ofsname=none,subtype=efs-fuse', *extra_args, *options],
                                   stdout=self.log, stderr=subprocess.STDOUT,
                                   env=env or c.env, **NO_COPY)
+        guard('pid', self.p.pid)
         c.mounts.append(self)
         try:
             end = time.time() + 30 * SLOW

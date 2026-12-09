@@ -13117,7 +13117,7 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 
 /* D25 protocol §4.1: drive TRUNC_PENDING inodes of this anchor toward an
  * empty history. Per inode: sweep each active lane not yet done for the
- * newest entry T (TRUNC_SWEEP on its group), record lanes whose applied
+ * entry T chosen by trunc_pick (TRUNC_SWEEP on its group), record lanes whose applied
  * stamp shows swept_epoch >= T (SWEEP_DONE), and retire T once every active
  * lane is done. The proposals return once the local replica applied them,
  * so one pass takes an inode through all three steps, 32 inodes a pass:
@@ -13138,10 +13138,15 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 #define TRUNC_SWEEP_MIN_AGE_NS (2000ull * 1000000ull)
 #define TRUNC_AGE_SLOTS 4096u
 static struct { efs_ino_t ino; uint64_t target, first_ns; } trunc_age[TRUNC_AGE_SLOTS]; /* GC thread only */
+static struct { efs_ino_t ino; uint64_t target; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
+static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
+{
+    return (uint32_t)(((ino ^ target * 0xC2B2AE3D27D4EB4Full) * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+}
 /* 1 when (ino, target) was first seen at least TRUNC_SWEEP_MIN_AGE_NS ago. */
 static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
 {
-    uint32_t slot = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    uint32_t slot = trunc_slot(ino, target);
     if (trunc_age[slot].ino != ino || trunc_age[slot].target != target) {
         trunc_age[slot].ino = ino;
         trunc_age[slot].target = target;
@@ -13149,6 +13154,35 @@ static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
         return 0;
     }
     return now - trunc_age[slot].first_ns >= TRUNC_SWEEP_MIN_AGE_NS;
+}
+/* K282: the entry to sweep, as an index into hist, or -1 while none is old enough. Every entry has its own age, so a
+ * shrink every second does not keep the newest one young for ever. A sweep of an entry covers all older ones and its
+ * RETIRE drops them: the newest old-enough entry is taken, and kept until it is retired, so the next shrink does not
+ * restart the 64-lane round. */
+static int trunc_pick(efs_ino_t ino, const struct efs_fence_history *hist, uint64_t now)
+{
+    int pick = -1;
+
+    for (uint32_t k = hist->count; k-- > 0;)
+        if (trunc_sweep_due(ino, hist->entries[k].epoch, now) && pick < 0)
+            pick = (int)k;
+    uint32_t w = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    if (trunc_work[w].ino == ino)
+        for (uint32_t k = 0; k < hist->count; k++)
+            if (hist->entries[k].epoch == trunc_work[w].target)
+                return (int)k;
+    if (pick >= 0) {
+        trunc_work[w].ino = ino;
+        trunc_work[w].target = hist->entries[pick].epoch;
+    }
+    return pick;
+}
+/* The held entry cannot finish (a lane already reached a newer target): choose again at the next pass. */
+static void trunc_work_drop(efs_ino_t ino)
+{
+    uint32_t w = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    if (trunc_work[w].ino == ino)
+        trunc_work[w].ino = 0;
 }
 /* Serial truncate proposals must yield to fragment collection too. A
  * 128-proposal pass took seconds under the fixed-set rewrite workload,
@@ -13244,9 +13278,11 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
             budget--;
             continue;
         }
-        target = hist.entries[hist.count - 1].epoch;
-        if (!trunc_sweep_due(c.ino[i], target, now))
+        int at = trunc_pick(c.ino[i], &hist, now);
+        if (at < 0)
             continue;
+        hist.count = (uint32_t)at + 1; /* the history up to the entry swept */
+        target = hist.entries[at].epoch;
         swept++;
         for (uint8_t lane = 0; lane < EFS_META_LANES && trunc_pass_room(started, budget); lane++) {
             uint64_t swept = 0;
@@ -13257,6 +13293,12 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
             pending |= 1ull << lane;
             if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &swept) != EFS_OK ||
                 swept < target) {
+                uint64_t reached = 0;
+                if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
+                    reached > target) { /* a sweep for a newer entry holds this lane: this one cannot finish */
+                    trunc_work_drop(c.ino[i]);
+                    break;
+                }
                 cmd[0] = EFS_MD_CMD_TRUNC_SWEEP;
                 wr64be(cmd + 1, c.ino[i]);
                 wr64be(cmd + 9, row.generation);

@@ -35,6 +35,9 @@ static struct efs_export *server_export_acquire_locked(struct fake_server *s,uns
 static unsigned server_data_chunk_size(struct efs_export *ex){(void)ex;return 65536;}
 static void server_export_put(struct fake_server *s,struct efs_export *ex){(void)s;(void)ex;}
 static int trunc_sweep_due(efs_ino_t ino,uint64_t target,uint64_t now){(void)ino;(void)target;(void)now;return 1;}
+static int trunc_pick(efs_ino_t ino,const struct efs_fence_history *hist,uint64_t now){(void)ino;(void)now;return (int)hist->count-1;}
+static void trunc_work_drop(efs_ino_t ino){(void)ino;}
+int efs_meta_get_lane_sweep_target(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,uint64_t *out){(void)kv;(void)ino;(void)gen;(void)lane;*out=0;return EFS_OK;}
 int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *row){
  (void)kv;assert(ino>0&&ino<=N);memset(row,0,sizeof(*row));row->generation=1;row->active_lanes=1;return EFS_OK;}
 int efs_meta_get_fence_history(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t auth,struct efs_fence_history *hist){

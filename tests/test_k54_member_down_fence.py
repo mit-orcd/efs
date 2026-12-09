@@ -103,6 +103,14 @@ def main():
                 got = [put_status(cluster, t, fi) for fi in range(3)]
                 assert got == [ticket_put.STALE] * 3, (what, got)
 
+            def wait_sealed(cert):
+                # The seal follows the STALE reply by a moment: 0.0-0.2 s measured with
+                # 8-job gate load on nuc (Task BM); 15 s bound.
+                end = time.monotonic() + 15
+                while not cert.is_file() and time.monotonic() < end:
+                    time.sleep(.05)
+                assert cert.is_file(), 'the returned member did not seal the epoch it learned'
+
             # 1. control
             t = admit('control')
             pre = set(stored(work, range(4)))
@@ -125,7 +133,7 @@ def main():
             # (it seals a per-stream sequence floor); the late PUT is what makes a member that
             # missed the revoke learn the epoch from the session shard (K54) and seal it.
             cert = work / f'n{victim+1}/meta/put-session' / t.wire[:16].hex()
-            assert cert.is_file(), 'the returned member did not seal the epoch it learned'
+            wait_sealed(cert)
             # K133 removed the orphan-status request (tag 87): no member answers it with a verdict
             # (OK or a status of a record). The group's leader refuses it PROTO (the old probe asked
             # message 177); a member that does not lead the group answers NOT_PRIMARY.
@@ -153,12 +161,7 @@ def main():
             cluster.start(victim)
             late_all_stale(t, 'returned after clean stop, replayed before resync')
             cert = work / f'n{victim+1}/meta/put-session' / t.wire[:16].hex()
-            # The seal follows the STALE reply by a moment: 0.0-0.2 s measured with
-            # 8-job gate load on nuc (Task BM); 15 s bound.
-            end = time.monotonic() + 15
-            while not cert.is_file() and time.monotonic() < end:
-                time.sleep(.05)
-            assert cert.is_file(), 'the returned member did not seal the epoch it learned'
+            wait_sealed(cert)
             after = set(stored(work, [victim]))
             added, removed = sorted(after - set(before)), sorted(set(before) - after)
             assert not added, ('the returned member stored a revoked-epoch fragment', added)

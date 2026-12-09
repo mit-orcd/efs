@@ -1000,7 +1000,8 @@ try:
     def formation_failure(loop):
         seen_marker.append((loop.work / '.nomedia').is_file())
         raise RuntimeError('test formation failure')
-    with patch.object(Q.Loopback, 'start', formation_failure), patch.object(Q.Loopback, 'teardown'):
+    with patch.object(Q.Loopback, 'start', formation_failure), patch.object(Q.Loopback, 'teardown'), \
+         patch.object(Q, 'refusal', lambda path: None):  # no daemon starts
         try:run('--loopback', '3', '--out', str(tmp / 'marker-out'), '--work', str(tmp / 'marker-work'))
         except RuntimeError as exc:assert str(exc) == 'test formation failure'
         else:raise AssertionError('formation failure hidden')
@@ -1027,7 +1028,8 @@ try:
     # prove cleanup uses the child handle and leaves an unrelated PID alone.
     unrelated = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(60)'])
     try:
-        with contextlib.redirect_stdout(io.StringIO()), patch.object(Q, 'ROOT', tree):
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(Q, 'ROOT', tree), \
+             patch.object(Q, 'refusal', lambda path: None):  # a stub efsd keeps no store
             try:
                 with node_fixture_children(tree / 'efsd') as failed_children:
                     assert Q.main(['_node', 'start', '--addr', f'127.0.0.1:{port}',
@@ -1046,7 +1048,7 @@ try:
     finally:
         unrelated.terminate()
         unrelated.wait()
-    with node_fixture_children(tree / 'efsd'), patch.object(Q, 'ROOT', tree):
+    with node_fixture_children(tree / 'efsd'), patch.object(Q, 'ROOT', tree), patch.object(Q, 'refusal', lambda path: None):
         node = ['--addr', f'127.0.0.1:{port}', '--store', str(tmp / 'pc/n1'), '--timeout', '20']
         with contextlib.redirect_stdout(io.StringIO()) as buf:
             assert Q.main(['_node', 'start', *node, '--env=EFS_TRANSPORT=tcp']) == 0, buf.getvalue()
@@ -1106,6 +1108,14 @@ try:
         assert f'efsd 127.0.0.1:{port} {tmp / "pc/n1"} --quota 4G --discovery-port 0' in (tmp / 'pc/n1.log').read_text()
         with contextlib.redirect_stdout(io.StringIO()):
             assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', '/data1/efs/x']) == 2
+            assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', str(tmp / 'in-tmpdir')]) == 2
+    # Loopback and private-cluster stores only on the data volume (tests/store_root.py).
+    rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', str(tmp / 'tmp-work'))
+    assert 'is not under /data1/efs/runs/<run> or /data1/NN' in str(rc), (rc, text)
+    for bad in ('/tmp/a/b', '/home/u/efs-qual', '/data1/efs/x', '/data1/efs/runs/r/../..'):
+        errors = Q.check_private_cluster(dict(private_cluster=dict(root=bad)))
+        assert any('must be under /data1/efs/runs' in e for e in errors), (bad, errors)
+    assert not Q.check_private_cluster(dict(private_cluster=dict(root='/data1/efs/runs/qual')))
 finally:
     shutil.rmtree(tmp)
 print('qualify driver: stub pass/fail/not-run/deadline/liar verdicts, result fields, SHA256SUMS '
