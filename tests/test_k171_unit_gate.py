@@ -74,6 +74,8 @@ void efs_client_map_opened(efs_ino_t i) { (void)i; }
 uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
 static int unit_wait_idle(efs_ino_t ino);
 /* The base fetch (dcache_fetch_merge_base) over a fetch that notes what it ran under. */
+static __attribute__((unused)) int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) { (void)i; (void)c; (void)o; assert(0); return -1; } /* K274: no chunk here is covered by its own range */
+static __attribute__((unused)) int dcache_trace_on(void) { return 0; }
 static uint64_t cbase_hint(efs_ino_t i, uint32_t c, uint64_t h) { (void)i; (void)c; (void)h; return 0; }
 int efs_client_pull_chunks_range_absent(efs_ino_t i, uint32_t a, uint32_t b, uint8_t *absent)
 { (void)i; (void)a; (void)b; *absent = 0; return EFS_OK; }

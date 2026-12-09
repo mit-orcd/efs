@@ -32,6 +32,7 @@ and implementation gates NOTRUN; historical evidence and durability preserved.
 [K260 dirty-cache insertion](k/K260.md), [K261 PUT ticket admission](k/K261.md) and
 [K274 old-chunk read](k/K274.md) are **alpha 1.1 blockers** by the user's
 [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9) (Dec 9; replaces D91). All three are OPEN.
+[K274 load-in-write gate](2026-12/k274-gate-20261209.md), Dec 9, head `09bb6f909` against `6288972af`: PASS on the cases that could be built (failed second piece, `O_DIRECT`, threads and mounts, member down, two hosts, timings); NOTRUN for shared `mmap`/`msync`, the lazy entry meeting `O_APPEND`, and the ENOSPC byte rule. Not merged.
 [alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
 
 ## Alpha 1.1 planning
