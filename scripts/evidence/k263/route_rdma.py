@@ -4,6 +4,8 @@
   route_rdma.py CONF up [TREE]       start the members (TREE: whose efsd, default base), mkfs and write the file once
   route_rdma.py CONF place G0 G2     move the two metadata leaders to these members
   route_rdma.py CONF measure N       N alternated rounds of base then head: plain dd, strace dd, GETCHUNKS reply wait
+  route_rdma.py CONF append N        N alternated rounds of reading 2 GiB of a file a second mount (base) appends 1 MiB
+                                     and fsync()s to every 50 ms, once holding it open and once reopening it each time
   route_rdma.py CONF probe TREE      one read with a probe.py build (members must run it: down keep, up TREE): who forwarded
   route_rdma.py CONF down [keep]     stop everything; without keep, remove the stores and the mount directory
 
@@ -148,6 +150,53 @@ awk '{a[NR]=$1} END {if (NR != %d) exit 1; printf "%%d", a[int(NR/2)]*1e6}' ''' 
         for i, name in ((1, 'GiB/s'), (2, 'p50 us'), (3, 'GETCHUNKS us')):
             x = [r[i] for r in v]
             print('%s %s: median %.3f, range %.3f..%.3f' % (tree, name, statistics.median(x), min(x), max(x)))
+elif cmd == 'append':
+    f, mnt2 = MNT + '/k263.app', W + '/mnt2'
+    writer = '''import os,sys,time
+buf = os.urandom(1 << 20)
+fd = None
+while True:
+    fd = os.open(sys.argv[1], os.O_WRONLY | os.O_APPEND) if fd is None else fd
+    os.write(fd, buf); os.fsync(fd)
+    if sys.argv[2] == "reopen": os.close(fd); fd = None
+    time.sleep(0.05)
+'''
+    sh(C, 'mkdir -p %s; cat >%s/append.py <<"EOF"\n%sEOF' % (mnt2, W, writer))
+    mount('base')
+    sh(C, 'test -e %s || dd if=/dev/urandom of=%s bs=1M count=2048 conv=fsync iflag=fullblock status=none' % (f, f))
+    umount()
+    print('| run | writer | client | GiB/s | appends during the read | GETCHUNKS n | load |')
+    print('| --- | --- | --- | --- | --- | --- | --- |')
+    rows = []
+    for how in ('keep', 'reopen'):
+        for k in range(int(sys.argv[3])):
+            for tree in ('base', 'head'):
+                load = sh(C, 'cut -d" " -f1 /proc/loadavg').strip()
+                mount(tree)
+                sh(C, '''nohup env {e} {w}/base/efs-fuse {ep} {m2} -f >{w}/client2.log 2>&1 </dev/null &
+echo $! >{w}/client2.pid
+for i in $(seq 100); do mountpoint -q {m2} && break; {wait}; done
+nohup python3 {w}/append.py {m2}/k263.app {how} >{w}/append.log 2>&1 </dev/null &
+echo $! >{w}/append.pid'''.format(e=ENV, w=W, ep=EP[0], m2=mnt2, how=how, wait=WAIT))
+                out = sh(C, '''dd if={f} of=/dev/null bs=1M count=2048 status=none
+a=$(stat -c %s {f})
+dd if={f} of=/dev/null bs=1M count=2048 iflag=fullblock 2>&1 | tail -1
+echo grew $(( ($(stat -c %s {f}) - a) >> 20 ))
+kill -0 $(cat {w}/append.pid)'''.format(f=f, w=W))
+                prof = sh(C, 'grep -ao "getchunks=[0-9]*/[0-9]*" %s/client.log | tail -1' % W).strip()
+                sh(C, '''kill $(cat {w}/append.pid); {wait}; fusermount3 -u {m2}
+p=$(cat {w}/client2.pid); for i in $(seq 150); do kill -0 $p 2>/dev/null || exit 0; {wait}; done; exit 1'''.format(
+                    w=W, m2=mnt2, wait=WAIT))
+                umount()
+                secs = float(re.search(r'copied, ([\d.]+) s', out).group(1))
+                grew = int(re.search(r'grew (\d+)', out).group(1))
+                rows.append((how, tree, 2 / secs))
+                print('| %d | %s | %s | %.3f | %d | %s | %s |' % (
+                    k + 1, how, tree, 2 / secs, grew, prof.split('=')[-1].split('/')[0], load), flush=True)
+    for how in ('keep', 'reopen'):
+        for tree in ('base', 'head'):
+            x = [r[2] for r in rows if r[:2] == (how, tree)]
+            print('%s %s GiB/s: median %.3f, range %.3f..%.3f' % (how, tree, statistics.median(x), min(x), max(x)))
 elif cmd == 'probe':
     for host, store, _ in M:
         sh(host, ': >%s.log' % store)

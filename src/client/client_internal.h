@@ -1186,6 +1186,14 @@ extern __thread uint64_t efs_client_metadata_seq;
 int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1);
 void efs_client_map_opened(efs_ino_t ino);
 /* Changes on every efs_client_map_opened() of the file. */
+/* K263 (c): what a pull's mappings are tagged with (read.c). */
+struct efs_map_tag {
+    efs_ino_t ino;
+    uint64_t snap, opened, generation, epoch, revision, size;
+};
+void efs_client_read_tag(efs_ino_t ino, struct efs_map_tag *tag);
+void efs_client_read_tagged(const struct efs_map_tag *tag, uint64_t snap);
+void efs_client_map_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t us);
 uint64_t efs_client_map_open_stamp(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
 void efs_client_map_install(efs_ino_t ino, const struct efs_chunk_rec *recs,
