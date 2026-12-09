@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 348: K282 tests wired; K283 opened](ledger/20261209-098-k282-recipe-k283.md): **Dec 9**
 - [Wave 347: K282 sweep age gate](ledger/20261209-097-k282-age-gate.md): **Dec 9**
 - [Wave 346: store-root follow-ups](ledger/20261209-096-store-root-followups.md): **Dec 9**
 - [Wave 345: K280 wait traced](ledger/20261209-095-k280-trace.md): **Dec 9**
