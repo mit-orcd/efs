@@ -232,8 +232,12 @@ static void test_root_probe(const uint8_t *body)
   char good[8192];fragment_path_at(&s,(uint32_t)pair[i][1],&ex,600,hc,0,good,sizeof(good));
   assert(!unlink(good));
   assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_CHECKSUM);
-  bad_root=dir[0];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_IO);bad_root=NULL; /* lowest wins */
-  bad_root=dir[NROOTS-1];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_CHECKSUM);bad_root=NULL;
+  /* Integrity beats I/O error beats not-found: the GET handler answers an I/O
+   * error as "not found", so a refusal met anywhere must not be lost to it. */
+  const int torn_root=pair[i][0];
+  bad_root=dir[torn_root?0:NROOTS-1];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_CHECKSUM);bad_root=NULL; /* unreadable below, or above if the torn copy is at 0 */
+  bad_root=dir[NROOTS-1];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_CHECKSUM);bad_root=NULL; /* unreadable above */
+  bad_root=dir[torn_root];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_IO);bad_root=NULL; /* the torn one itself cannot be read */
  }
  assert(gc_inode(&s,1,600)==EFS_OK);
  efs_tls_write_root=0;free(out);
