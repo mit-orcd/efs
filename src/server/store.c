@@ -3026,8 +3026,10 @@ static int fragment_read_root(struct efsd_server *s, uint32_t root,
 /* EFS_OK: the bytes of a copy that verified; checksum is then the payload
  * digest and *sum_ok is EFS_STORE_SUM_PRESENT. Roots: the cached one, the
  * writer's home (K267), then 0..n-1. A copy that cannot be read or does not
- * verify does not end the scan; with no good copy the answer is the lowest
- * root's failure. */
+ * verify does not end the scan. With no good copy the answer is, by
+ * precedence, an integrity refusal (the handler sends it as INTEGRITY), else
+ * another error (sent as not-found), else not-found: a refusal met on any
+ * root is never lost to an unreadable one. */
 static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t chunk_index,
                                   uint32_t fragment_index, uint8_t *data,
@@ -3051,7 +3053,6 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
         home = path_spread_hash(s, ino, chunk_index, fragment_index) % n;
     }
     int failed = EFS_ERR_NOT_FOUND;
-    uint32_t failed_root = n;
     for (uint32_t k = 0; k < n + 2; k++) {
         uint32_t ri = k == 0 ? cached : k == 1 ? home : k - 2;
         if (ri >= n || (k > 0 && ri == cached) || (k > 1 && ri == home))
@@ -3067,10 +3068,10 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
         }
         if (ri == cached)
             FRAG_LOC_SET(loc, valid, 0);
-        if (rc != EFS_ERR_NOT_FOUND && ri < failed_root) {
+        if (rc == EFS_ERR_FRAG_FORMAT || rc == EFS_ERR_FRAG_IDENTITY ||
+            rc == EFS_ERR_CHECKSUM ||
+            (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
             failed = rc;
-            failed_root = ri;
-        }
     }
     return failed;
 }
