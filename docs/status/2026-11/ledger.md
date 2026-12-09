@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 345: K280 wait traced](ledger/20261209-095-k280-trace.md): **Dec 9**
 - [Wave 344: K280 reproduced; K282 opened](ledger/20261209-094-k280-k282.md): **Dec 9**
 - [Wave 343: K267 refusal precedence](ledger/20261209-093-k267-precedence.md): **Dec 9**
 - [Wave 342: K260 64 uploads in flight](ledger/20261209-092-k260-uploads-64.md): **Dec 9**
