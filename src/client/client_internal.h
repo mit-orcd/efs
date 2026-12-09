@@ -903,6 +903,8 @@ int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
 uint64_t efs_dcache_discards(void);
 int efs_dcache_flush_all(void);
 int efs_dcache_drain_pending(void);
+/* Not EFS_WRITE_PIPELINE: with 64 chunks here a 4 KiB random writer under pressure waits for twice the uploads (K260). */
+#define EFS_PRESSURE_FLUSH_CHUNKS 32
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */
 int efs_dcache_flush_ino(efs_ino_t ino);

@@ -89,7 +89,7 @@ static pthread_mutex_t g_put_init=PTHREAD_MUTEX_INITIALIZER;
 '''+fn('put_pool_ensure')+fn('put_shard_has_room')+fn('put_pool_pick')+fn('put_pool_submit')+fn('put_pool_done')+fn('put_pool_run')+block('flush_pipe')+r'''
 static int dcache_flush_complete(struct chunk_put_job *j,uint8_t **p,uint32_t n){(void)p;(void)n;return j->rc;}
 '''+'static void flush_pipe_unsent(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t l,uint64_t s){(void)i;(void)c;(void)b;(void)l;(void)s;abort();}\n'+fn('flush_pipe_retire')+'static void put_pool_start(struct chunk_put_job *j,struct put_batch *bp){(void)j;(void)bp;abort();}\n'+fn('flush_pipe_start')+fn('flush_pipe_reap')+fn('flush_pipe_drain')+r'''
-static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_WRITE_PIPELINE);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
+static int dcache_flush_ino_pass(efs_ino_t ino,uint32_t limit){(void)ino;assert(limit==EFS_PRESSURE_FLUSH_CHUNKS);assert(efs_buf_pressure_alloc_active());return EFS_ERR_DRAIN_BUDGET;}
 '''+fn('efs_dcache_flush_pressure_ino')+r'''
 /* One submitter in a wait scope, two jobs each. */
 struct sub {struct chunk_put_job jobs[3];uint32_t n;int done;pthread_t t;};
