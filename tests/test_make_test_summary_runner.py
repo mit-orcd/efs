@@ -92,8 +92,13 @@ def check_store_scratch():
             '        raise OSError(errno.EINVAL, "injected ancestor refusal")\n'
             '    if not stat.S_ISDIR(os.fstat(fd).st_mode): original(fd)\n'
             'os.fsync = fsync\n')
-        for jobs, refuse in ((1, True), (3, True), (1, False)):
-            env = dict(os.environ, TMPDIR=str(alias), PYTHONPATH=str(inject), EFS_TEST_JOBS=str(jobs))
+        (d/'tmp').mkdir()
+        # The probe takes the store root when one is set, else TMPDIR.
+        for jobs, refuse, stores in ((1, True, False), (3, True, True), (1, False, False)):
+            env = dict(os.environ, TMPDIR=str(d/'tmp' if stores else alias), PYTHONPATH=str(inject), EFS_TEST_JOBS=str(jobs))
+            env.pop('EFS_STORE_ROOT', None)
+            if stores:
+                env['EFS_STORE_ROOT'] = str(alias)
             if refuse:
                 env['REFUSE_ANCESTOR'] = str(scratch.parent)
             rc = subprocess.run([sys.executable, '-c', runner], cwd=d, env=env, timeout=10).returncode

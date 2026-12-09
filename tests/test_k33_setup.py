@@ -100,7 +100,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 for failed_exit in (False, True):
     with tempfile.TemporaryDirectory(prefix='efs-mount-setup-') as directory:
-        c = SimpleNamespace(dir=Path(directory), env={}, mounts=[], mount_logs=[], notes=[], ep=lambda i: '127.0.0.1:19999')
+        c = SimpleNamespace(dir=Path(directory), mnt=Path(directory) / '.m', env={}, mounts=[], mount_logs=[], notes=[], ep=lambda i: '127.0.0.1:19999')
         process = Mock()
         process.poll.return_value = 1 if failed_exit else None
         process.wait.return_value = 0
@@ -134,7 +134,8 @@ with tempfile.TemporaryDirectory(prefix='efs-start-order-') as directory:
         if stored:
             (w.dir / 'n2').mkdir()
             (w.dir / 'n2' / 'member').touch()
-        with patch.object(k.subprocess, 'Popen', side_effect=lambda *a, **kw: events.append('spawn')):
+        with patch.object(k.subprocess, 'Popen', side_effect=lambda *a, **kw: events.append('spawn')), \
+             patch.object(k, 'store_root'):  # the spawn is a stand-in: no daemon starts
             w.start(2, join=join)
         return events
 
