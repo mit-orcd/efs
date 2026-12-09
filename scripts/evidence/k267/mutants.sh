@@ -13,11 +13,11 @@ PY
     if ./tests/test_store_gc >"mutant-$1.log" 2>&1; then echo "$1: SURVIVED"; else echo "$1: killed: $(grep -m1 Assertion "mutant-$1.log" | sed 's/.*test_store_gc.c:\([0-9]*\).*Assertion .\(.*\). failed./line \1 \2/')"; fi
 }
 mut start-at-root-0 'fragment_index) % n;' 'fragment_index) % 1;'
-mut home-error-ends-scan 'if (rc == EFS_OK)
-                        break;' 'if (rc != EFS_ERR_NOT_FOUND)
-                        break;'
-mut errored-home-skipped 'if (rc == EFS_ERR_NOT_FOUND)
-                        skip = home;' 'skip = home;'
+mut no-fall-through 'if (rc == EFS_OK) {
+            if (loc' 'if (rc != EFS_ERR_NOT_FOUND) {
+            if (rc != EFS_OK) return rc;
+            if (loc'
+mut last-failure-wins 'ri < failed_root' 'ri < n'
 mut always-bounce 'if (len == alloc && !((uintptr_t)out & 4095u))' 'if (0)'
 cp store.c.k267 src/server/store.c
 make tests/test_store_gc >/dev/null 2>&1
