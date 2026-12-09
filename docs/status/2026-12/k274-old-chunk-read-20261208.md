@@ -206,3 +206,111 @@ RDMA, separate client hosts, map eviction under metadata pressure, `O_APPEND` (i
 what-if, the test suite with the what-if, and any `fsync()` time gain. The collapse at a ninth disjoint range
 (`dcache_add_range` sets UNCOND, also on an entry without a base) was read but not provoked: two burst cases of 40
 one-byte writes stored the right bytes and did not show whether it ran.
+
+## Built (December 8): the GO item, on a task branch, not merged
+
+**Verdict: FAIL against the merge rule, on time only.** The flush data reads are gone and no byte differed, but the
+rewrite's wall time did not improve by more than the spread. Branch `claude/k274-skip-flush-read-13d76c` (product change
+`e4314ab91`); `alpha-1.1` stays at `fbb702284`.
+
+**What changes for an application:** none of `write()`'s or `fsync()`'s bytes or return values on success. When a chunk
+was written completely in pieces, the flush no longer reads the replaced chunk from the members. One side effect:
+`fsync()` or `close()` no longer fails (`EIO`) because the replaced chunk cannot be read.
+
+**What was built.** At both flush sites (`dcache_steal_dirty_budgeted`, `dcache_flush_slot_inner_budgeted`), when
+`nrange == 1 && roff[0] == 0 && rlen[0] == len` on the captured ranges, no base buffer is taken and
+`dcache_fetch_merge_base` gets `base == NULL`: it pulls the row, handles an absent row as before, then reads the row
+once from the table for the base generation and the observation. The image sent is the snapshot. `EFS_DCACHE_TRACE`
+prints `base-skip`. Replays and the load inside `write()` are unchanged.
+
+**Why the stored bytes cannot differ:** the old code copied the owned ranges over the read data and copied that back.
+With one range of the whole chunk the result is the snapshot, whatever was read. The generation and observation came
+from the same one read of the row. One difference besides the error above: when the read failed against a superseded
+map, the old code pulled the row again and named the newer one; now the first row is named, so the compare-and-swap can
+refuse and replay.
+
+| Earlier defect | Rule it protects | In the build |
+| --- | --- | --- |
+| W148/K8 | a partial load must not publish a stale base without CAS | no base byte enters the image; CAS on the pulled row |
+| K130 | an unconditional rewrite over a span is refused | entry not made unconditional; the PUT names the row's span list |
+| K217/D71 | bytes of a failed write are not stored | the cut shortens the range before it is captured, so the chunk is read (unit control) |
+| K225 | which replay may store a whole image | `whole_seq`, `unheard`, `sent_whole` untouched; replay paths read as before |
+| D23 | what happens to the body after commit | depends on the base being unconditional or not: unchanged |
+| W38 | a row-only observation never authorizes a fold | the one exception, only for full coverage: every span byte is replaced by this mount's own |
+
+### The two-mount cases of the verdict cannot skip
+
+A second mount's `open()` takes the first mount's cache rights back and waits for its flush (K236). So a peer cannot
+write between this mount's row pull and its REPORT, and "refused and replayed" cannot be produced through POSIX calls.
+Probed on amd: B writing between A's halves, 0 skips (A flushes the first half, partial, before B's `open()` returns);
+both mounts holding the file open with two writer threads on A, 0 skips (no cache rights, each `write()` uploads at once).
+What the unit test shows instead is that the PUT carries the row's generation and observation, which is what the members
+compare. The starter was asked whether the cases below may replace the two; no answer yet.
+
+`tests/test_k274_two_mounts.py`, amd, three loopback members on TCP, fault build, 200 rounds each, every file compared
+byte for byte on a third mount: all equal.
+
+| Case | Flushes without a data read | What it shows |
+| --- | --- | --- |
+| recall: A holds both halves over a live span, B opens and writes 4 KiB | 200 | the skip happens in A's flush for B's `open()` |
+| held: the same, A's flush held after the row pull | 200 | B's `open()` does not return until the flush is released |
+| between: B writes between A's halves | 0 | the order of the verdict: A reads |
+| cold: another mount rewrites one half | 0 | a half chunk is still read |
+| packed: 1,000-byte file, then two halves | 200 | packed base replaced without reading it |
+
+Red on `alpha-1.1` code: `recall` ("did not skip"). Mutant `covered = nrange == 1`: `cold` red ("a half-chunk flush
+skipped its read"; the bytes were still equal, the entry holding the loaded chunk).
+
+### Other tests
+
+- `tests/test_k274_skip_flush_read.py` (run by `test_writer_fence_merge.py`): both flush sites; covered, absent row and
+  row missing from the table make 0 data reads; one byte short at either end, two ranges and a cut range make 1. Red on
+  `alpha-1.1` (1 read, want 0). Mutants red: `rlen[0] >= len - 1`, observation not taken from the row, either site
+  always reading.
+- `test_k171_unit_gate.py`, `test_put_window_callers.py`, `test_writer_fence_merge.py` got two stubs
+  (`export_chunk_copy`, `dcache_trace_on`) so their sliced `dcache_fetch_merge_base` compiles; no assertion changed.
+- Sanitizers on amd, the 23 flush-path entries including the new one: TSan 23 of 23, ASan/UBSan 23 of 23.
+- `scripts/evidence/k274/shapes.py`, amd: "rewrite, 1 MiB x8, buffer 16 bytes past a page" 8 flush data reads on base,
+  0 on head, warm and cold; K257 `64m` 320 to 0; every shape's bytes equal on a new mount on both.
+
+### Time on RDMA
+
+fcstor012 and fcstor013, two members per host (three data slots each), client on fcstor012 (shared with two members),
+RDMA `mlx5_2`, buffered, leaders node1/node3 throughout, no errors. libfuse 3.17.4 with `FUSE_MIN=3.17.4` on both
+sides: no built 3.18 on these hosts; not a release build. Members ran the head `efsd` for both sides. 2 GiB in 1 MiB
+`pwrite()`, then `fsync()`; five alternated runs a side; seconds, median (min to max). Binaries: client base
+`c4a03d41f1ec`, head `fc3d3b1f945d`, `efsd` `8989d542335d`.
+
+| Shape | base wall | head wall | base `fsync()` | head `fsync()` | flush data reads |
+| --- | --- | --- | --- | --- | --- |
+| rewrite, buffer 16 bytes past a page | 5.27 (5.19 to 5.44) | 5.31 (4.97 to 5.41) | 0.34 (0.33 to 0.37) | 0.29 (0.26 to 0.32) | 2048 to 0 |
+| rewrite, page-aligned (control) | 4.19 (4.14 to 4.77) | 4.64 (4.21 to 4.83) | 0.44 (0.19 to 0.49) | 0.35 (0.24 to 0.38) | 0, 0 |
+| new file, unaligned (control) | 4.79 (4.60 to 5.02) | 5.01 (4.63 to 5.12) | 0.26 (0.24 to 0.27) | 0.26 (0.25 to 0.27) | 0, 0 |
+| extra: cold rewrite, unaligned | 4.97 (4.70 to 5.13) | 4.63 (4.43 to 4.81) | 0.33 (0.30 to 0.35) | 0.30 (0.25 to 0.33) | 2048 to 0 |
+
+Read counts are from one run a side of probe builds. Warm, the 2,048 reads inside `write()` remain, one per chunk
+that was also read at flush. The cold rewrite (a new mount after the file was written; not the rule's shape) is about
+7% faster at the median, with overlapping ranges. The controls run no changed code (no chunk reaches the condition), and
+their spread, up to 0.6 s, is the noise of this setup.
+
+### Reproduce
+
+```bash
+python3 tests/test_k274_skip_flush_read.py
+```
+
+On a Linux tree built with `make EFS_FAULTS=1 all tests/faults/efsd`, `TMPDIR` on the data volume:
+
+```bash
+K274_ROUNDS=200 python3 tests/test_k274_two_mounts.py
+```
+
+Timing: `scripts/evidence/k274/timing.sh` (series), `timing_host.sh` (members and client, `COLD=1`, `COUNT=1` with
+`probe.py` builds, `CHECK=1` for the byte check), `timing_write.py`.
+
+### Not checked
+
+A refused-and-replayed REPORT of a skipped flush (not producible, above), a second mount on another host in the
+two-mount cases, `O_APPEND`, `mmap` writeback, `O_DIRECT`, map eviction under metadata pressure, a member down during a
+skipped flush, why the warm rewrite does not get faster, and an official libfuse 3.18
+build for the timings.
