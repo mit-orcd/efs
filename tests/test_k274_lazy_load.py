@@ -9,7 +9,7 @@ Today two 64 KiB halves of a rewritten chunk cost 1 load + 1 flush read; wanted 
 
 Cases that must read stay reading: a gap never filled (the flush reads), a piece that is under half a chunk or touches
 no end of it (the load reads), a flush between the pieces (it reads, the second piece is then patched into the image),
-a disjoint second piece (the base is read and folded in under the first range: a ninth disjoint range would otherwise
+a disjoint second piece (the base is read and folded in under the first range: a 33rd disjoint range would otherwise
 collapse to UNCOND and publish the zeros of the gaps), a range cut at a lost byte (K217), a failed load. Every case
 compares the image the PUT receives with the bytes the members held overlaid with the writes, in order.
 Each mutant below must turn the test red.

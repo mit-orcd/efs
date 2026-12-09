@@ -8235,7 +8235,7 @@ static void dcache_add_range(struct dcache_ent *e, uint32_t off, uint32_t len)
 
 /* K274: a lazy entry holds zeros outside its one range. A piece that touches or overlaps that range keeps it one
  * range, and a range of the whole chunk makes the entry the whole chunk's bytes: have_base=1, as after a load.
- * Any other piece would add a second range (a ninth collapses to UNCOND and would publish the zeros as the chunk's
+ * Any other piece would add a second range (DCACHE_NR + 1 ranges collapse to UNCOND and would publish the zeros as the chunk's
  * bytes), so it is refused here and the base is read for it. Caller holds the slot mutex. */
 static int dcache_lazy_open(const struct dcache_ent *e)
 {
