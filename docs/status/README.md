@@ -39,8 +39,6 @@ lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](k/K
 tracks the read error after a refused flush and remains an Alpha 1.0 blocker under
 [D96](decisions.md#d96--k284-blocks-alpha-10-user-dec-9).
 
-Open choice (D97, awaits the user): [K285/K286 design note](2026-12/k285-k286-design-20261209.md), `open()` and `stat()` beside a refused flush.
-
 [alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
 
 ## Alpha 1.1 planning

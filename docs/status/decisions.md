@@ -29,6 +29,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D98 — K285 option 2, K286 option 1, the coordinator's session builds; K287 and K288 block alpha 1.0 (user, Dec 9)
+
+The user, Dec 9, answering four questions on the [K285/K286 design note](2026-12/k285-k286-design-20261209.md):
+
+- [K285](k/K285.md): "Option 2: readers work". While a mount holds bytes whose flush was refused `ENOSPC`, a read-only `open()` and `read()` succeed on every mount (the owner reads its own bytes); an `open()` for writing or `O_TRUNC` returns -1 `ENOSPC`, never `EIO`. The row's invariant becomes: *`open()` never returns `EIO` for another call's refused flush; a read-only open succeeds; an open for writing may return `ENOSPC`.*
+- [K286](k/K286.md): "Option 1: stored size". Another mount's `stat()` reports the stored size and mtime, matching its `read()`; the owner keeps its own. This removes the peer-visible size of `8f1e2874a` and keeps the K190/K201 rule that a size never covers unstored bytes.
+- Builder: "My session may build". The coordinator's session builds both, in K236's delegation code, as an exception to [D76](#d76--k236-blocks-alpha-10-and-is-built-by-another-agent-not-by-the-coordinators-sessions-user-dec-2) for these rows, coordinating the touched lines with the other agent.
+- "Both block": [K287](k/K287.md) (the owner's `pread()` returns `ENOSPC` after another mount only read the file) and [K288](k/K288.md) (another mount's `truncate()` returns `EIO` after 8 s, `chmod()` after 30 s, beside refused bytes) block alpha 1.0.
+
 ## D97 — K285 and K286 block alpha 1.0 (user, Dec 9)
 
 The user, Dec 9, asked "Should K285 and K286 block alpha 1.0?" after the coordinator opened them from K284's limits: "Yes, both block". [K285](k/K285.md): `open()` returns `EIO` while a mount holds bytes whose flush was refused `ENOSPC` (a writer's open on another mount, the owner's own reopen). [K286](k/K286.md): `stat()` on another mount reports a size that `read()` does not return for a file whose first flush was refused. Both stay OPEN with "Blocks alpha: yes"; each needs a design choice before its fix.
