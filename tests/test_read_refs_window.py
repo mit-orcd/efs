@@ -449,11 +449,13 @@ static void cases_held(void)
      * before the request, so the next read asks. */
     warm(); attr_view.rev = 6; assert(next(MIB) == EFS_OK && pulls == 1);
     map_ver = 6; serial_view.rev = 6;
-    assert(next(MIB) == EFS_OK && pulls == 2); current(8);
+    assert(next(2 * MIB) == EFS_OK && pulls == 2);       /* finds the file quiet */
+    assert(next(MIB) == EFS_OK && pulls == 3); current(8); /* the older rows are asked for again */
     /* The same when another thread's newer GETATTR lands while the request is out. */
     warm(); note_in_flight = 6; assert(next(MIB) == EFS_OK && pulls == 1);
     serial_view.rev = map_ver = 6;
-    assert(next(MIB) == EFS_OK && pulls == 2); current(8);
+    assert(next(2 * MIB) == EFS_OK && pulls == 2);       /* finds the file quiet */
+    assert(next(MIB) == EFS_OK && pulls == 3); current(8); /* the older rows are asked for again */
     /* An append completion moves the size and not revision: mappings pulled when the file was shorter are asked again. */
     warm(); stamp++; serial_view.size = attr_view.size = MIB / 2;
     assert(next(0) == EFS_OK && serials == 1 && pulls == 1);
