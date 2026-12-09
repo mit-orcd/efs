@@ -2035,6 +2035,7 @@ tests/test_b_geometry tests/test_frag_record tests/test_packed_segment tests/tes
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 
 tests/test_child_vec_index: override LDFLAGS += -Wl,--wrap=realloc -Wl,--wrap=calloc
+tests/test_txn: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=memset
 tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbuf -Wl,--wrap=fsync
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the

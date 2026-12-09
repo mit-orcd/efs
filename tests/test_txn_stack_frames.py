@@ -145,9 +145,9 @@ assert over('src/server/raft_host.c', {'host_gc_expiry_pass_other': 8193})
 
 def mutants():
     t = (root / 'src/meta/txn.c').read_text()
-    heap = 'struct res_acc *a = calloc(1, sizeof(*a));'
+    heap = 'struct res_acc *a = malloc(sizeof(*a));'
     assert heap in t
-    yield 'src/meta/txn.c', t.replace(heap, 'struct res_acc a_stack, *a = &a_stack; memset(a, 0, sizeof(*a));').replace(
+    yield 'src/meta/txn.c', t.replace(heap, 'struct res_acc a_stack, *a = &a_stack;').replace(
         '    free(a);\n    return rc;\n}\n\nstruct pend_acc', '    return rc;\n}\n\nstruct pend_acc')
     h = (root / 'src/server/raft_host.c').read_text()
     cap = '#define HOST_CMD_COHORT_CMD_MAX 2560u'

@@ -42,7 +42,16 @@ int efs_rmsg_decode(struct efs_rmsg_header *h, const void *frame, size_t len);
 /* Initialize before publishing to owners. Reservation operations are atomic,
  * including across different connection owners. limit is immutable. */
 struct efs_rmsg_budget { uint64_t limit, used; };
-struct efs_rmsg_view { uint8_t *frame; uint32_t len; };
+/* Largest reply header (after the status byte) a direct view can hold. */
+#define EFS_RMSG_PLACE_HDR 32u
+/* body != NULL: a direct view. frame is head[] (wire header, status, reply
+ * header), len is the whole message's length, and the body is already in the
+ * caller's buffer: frame+len is NOT readable. */
+struct efs_rmsg_view {
+    uint8_t *frame; uint32_t len;
+    uint32_t body_len; void *body;
+    uint8_t head[6 + EFS_RMSG_PLACE_HDR];
+};
 struct efs_rmsg_rx {
     struct efs_rmsg_budget *global;
     uint64_t limit, used, last_id;
@@ -50,6 +59,8 @@ struct efs_rmsg_rx {
     unsigned capacity, count, head;
     int broken;
     uint8_t *active;
+    void *place; /* set only by efs_rmsg_rx_place */
+    uint32_t place_hdr, place_len;
     struct efs_rmsg_view queue[EFS_RMSG_QUEUE_MAX];
     void *(*alloc)(size_t);
     void (*dealloc)(void *);
@@ -59,6 +70,9 @@ struct efs_rmsg_rx {
 int efs_rmsg_rx_init(struct efs_rmsg_rx *r, struct efs_rmsg_budget *global,
                      uint64_t limit, uint32_t physical_cap,
                      uint32_t logical_cap, unsigned capacity);
+/* Name where the next DATA message's body may go; body NULL forgets it. */
+void efs_rmsg_rx_place(struct efs_rmsg_rx *r, uint32_t hdr_len,
+                       void *body, uint32_t body_len);
 /* 1: newly completed message, 0: incomplete; -1: poisoned stream, retire QP.
  * Caller reposts the physical buffer after this copies it, then returns credit.
  * CREDIT records must be decoded by the progress owner, not passed here. */
