@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 351: three unmerged attempts kept as bundles](ledger/20261209-101-branch-bundles.md): **Dec 9**
 - [Wave 350: K269 option b merged](ledger/20261209-100-k269-merged.md): **Dec 9**
 - [Wave 349: K280 fixed](ledger/20261209-099-k280-fixed.md): **Dec 9**
 - [Wave 348: K282 tests wired; K283 opened](ledger/20261209-098-k282-recipe-k283.md): **Dec 9**
