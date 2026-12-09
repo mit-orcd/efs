@@ -9469,6 +9469,49 @@ static void test_k269_stat_cache(void)
     CHECK(efs_txn_resolve(kv, &t, parts.shard[0], EFS_TXN_COMMIT) == EFS_OK, "k269 fold");
     CHECK(k269_same(kv, ino, "fold").mtime == T0 + 40, "fold values");
 
+    /* An exclusive intent on the inode key (a namespace transaction): the
+     * prepare, the decision and the resolve each change what stat() may say. */
+    {
+        uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_INO_BYTES], now[EFS_META_INO_BYTES];
+        uint32_t kl = 0, nl = sizeof(now), sh = efs_kv_inode_shard(ino);
+        struct efs_txid xt = {{0x62}};
+        struct efs_txn_parts xp = one_part(sh);
+        struct efs_meta_row nr;
+        CHECK(efs_meta_apply_get_inode(kv, ino, &nr) == EFS_OK &&
+              efs_kv_key_inode(sh, ino, key, &kl) == EFS_OK &&
+              efs_kv_get(kv, key, kl, now, &nl) == EFS_OK, "k269 inode row");
+        nr.mode = S_IFREG | 0604;
+        CHECK(efs_meta_pack_inode(&nr, val, sizeof(val)) >= 0, "k269 pack");
+        k269_prime(kv, ino, "exclusive prepare");
+        CHECK(efs_txn_prepare_excl_value(kv, &xt, &xp, key, kl, now, nl, EFS_TXN_PUT, val,
+                                         sizeof(val)) == EFS_OK, "k269 prepare exclusive");
+        CHECK((k269_same(kv, ino, "exclusive prepared").mode & 07777) == 0644, "old mode");
+        CHECK(efs_txn_decide(kv, efs_txn_coordinator(&xt, &xp), &xt, EFS_TXN_COMMIT) == EFS_OK, "k269 x decide");
+        CHECK((k269_same(kv, ino, "exclusive decided").mode & 07777) == 0604, "decided mode");
+        CHECK(efs_txn_resolve(kv, &xt, sh, EFS_TXN_COMMIT) == EFS_OK, "k269 x resolve");
+        CHECK((k269_same(kv, ino, "exclusive resolved").mode & 07777) == 0604, "resolved mode");
+    }
+
+    /* A span (delta publication) on a published chunk. */
+    k269_prime(kv, ino, "span");
+    {
+        struct efs_meta_pub p;
+        struct efs_meta_row now;
+        CHECK(efs_meta_apply_get_inode(kv, ino, &now) == EFS_OK, "k269 span row");
+        memset(&p, 0, sizeof(p));
+        p.ino = ino;
+        p.chunk_index = 1;
+        p.new_size = EFS_MIN_CHUNK_SIZE + 100;
+        p.candidate_gen = 0x302;
+        p.coding_profile_id = EFS_META_PROFILE_K2F1;
+        p.content_epoch = now.content_epoch;
+        p.now = T0 + 45;
+        p.delta_len = 100;
+        fill_ch(&p.ch);
+        CHECK(efs_meta_apply_publish(kv, &p) == EFS_OK, "k269 span publish");
+    }
+    CHECK(k269_same(kv, ino, "span").mtime == T0 + 45, "span mtime");
+
     k269_prime(kv, ino, "chmod");
     struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0640};
     CHECK(efs_meta_apply_setattr(kv, ino, T0 + 50, &sa) == EFS_OK, "k269 chmod");
