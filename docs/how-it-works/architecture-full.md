@@ -1657,6 +1657,8 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart.
 
+Open choice (D97, awaits the user): [K285/K286 design note](../status/2026-12/k285-k286-design-20261209.md), `open()` and `stat()` beside a refused flush.
+
 ### Current-design performance investigation
 
 [General filesystem performance proposal](../status/current-design-performance.md): dirty-cache
