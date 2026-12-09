@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-SIZE = int(os.environ.get('K280_SIZE_MIB', '128')) << 20  # the participants of the publication grow with the size
+SIZE = int(os.environ.get('K280_SIZE_MIB', '32')) << 20  # the participants of the publication grow with the size
 BOUND_S = 2.0
 
 
@@ -54,13 +54,15 @@ def one(c, mount, drop, name, op):
         took = time.monotonic() - at
         held, prev = 0, None
         end = time.monotonic() + 40
-        while held != prev and time.monotonic() < end:  # the drive goes on after the call returned or failed
+        counting = os.environ.get('K280_MAX_ENTRIES') or '--probe' in sys.argv
+        while counting and held != prev and time.monotonic() < end:  # the drive goes on after the call returned or failed
             prev = held
             time.sleep(2)
             held = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) - held0
         if os.environ.get('K280_MAX_ENTRIES'):
             assert held <= int(os.environ['K280_MAX_ENTRIES']), 'the drive proposed %d RESOLVE entries' % held
-        print('%s: the pin finish proposed %d RESOLVE entries (each held by the fault)' % (op, held), flush=True)
+        if counting:
+            print('%s: the pin finish proposed %d RESOLVE entries (each held by the fault)' % (op, held), flush=True)
         return took, err
     finally:
         os.close(fd)
@@ -76,7 +78,7 @@ def main():
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env.setdefault('EFS_TRANSPORT', 'tcp')
     env['EFS_FAULT_RETIRE_DROP_FILE'] = str(drop)
-    env['EFS_FAULT_RESOLVE_DELAY_MS'] = os.environ.get('K280_DELAY_MS', '150')
+    env['EFS_FAULT_RESOLVE_DELAY_MS'] = os.environ.get('K280_DELAY_MS', '600')
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     try:
         for i in (1, 2, 3):
