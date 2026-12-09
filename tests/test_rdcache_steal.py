@@ -8,12 +8,18 @@ GETs per read). The production rdcache functions are compiled here against a
 fixed-budget pool: stores past the budget must reuse LRU bodies, never exceed
 the budget, never take pinned or pending ways, and drop cleanly when nothing
 can be reused.
+
+K264: readers 4,096 chunks (512 MiB) apart in one file must keep their images
+at once, one stream and two inodes must still spread over the ways, and
+concurrent lanes run clean under TSan.
 """
 from pathlib import Path
 import os
 import shlex
 import subprocess
 import tempfile
+
+from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
 s = Path(os.environ.get('EFS_RDCACHE_SOURCE', root / 'src/client/read.c')).read_text()
@@ -49,16 +55,19 @@ static unsigned budget, live, allocs, frees;
 static void *efs_buf_alloc_prefetch(uint32_t n)
 {
     assert(n == LEN);
-    if (live >= budget)
+    if (__atomic_add_fetch(&live, 1, __ATOMIC_RELAXED) > budget) {
+        __atomic_sub_fetch(&live, 1, __ATOMIC_RELAXED);
         return NULL;
-    live++; allocs++;
+    }
+    __atomic_add_fetch(&allocs, 1, __ATOMIC_RELAXED);
     return malloc(n);
 }
 static void efs_buf_pressure_progress(void) {}
 static void efs_buf_free(void *p, uint32_t n)
 {
-    assert(p && n == LEN && live > 0);
-    live--; frees++;
+    assert(p && n == LEN);
+    __atomic_sub_fetch(&live, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&frees, 1, __ATOMIC_RELAXED);
     free(p);
 }
 static uint64_t rdcache_map_gen(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; return 7; }
@@ -81,7 +90,7 @@ static unsigned pending_ways(void)
 }
 static int cached(efs_ino_t ino, uint32_t ci)
 {
-    static uint8_t got[4096];
+    uint8_t got[4096];
     if (efs_rdcache_copy(ino, ci, 4096, got, sizeof(got)) != 0)
         return 0;
     for (unsigned i = 0; i < sizeof(got); i++)
@@ -90,12 +99,85 @@ static int cached(efs_ino_t ino, uint32_t ci)
 }
 static void put(efs_ino_t ino, uint32_t ci)
 {
-    static uint8_t src[LEN];
+    uint8_t src[LEN];
     memset(src, (int)(uint8_t)ci, sizeof(src));
     (void)rdcache_put_inner(ino, ci, src, LEN, 0, 0, 0);
 }
+static void drop_all(void)
+{
+    for (unsigned s = 0; s < RDCACHE_SLOTS; s++)
+        for (unsigned w = 0; w < RDCACHE_WAYS; w++) {
+            struct rdcache_ent *e = &g_rdcache.e[s][w];
+            if (e->data) efs_buf_free(e->data, LEN);
+            memset(e, 0, sizeof(*e));
+        }
+}
+/* Most images any bucket gets from n sequential chunks of each of `inos` files. */
+static unsigned worst_bucket(unsigned inos, uint32_t first, uint32_t n)
+{
+    static unsigned load[RDCACHE_SLOTS];
+    unsigned worst = 0;
+    memset(load, 0, sizeof(load));
+    for (unsigned i = 0; i < inos; i++)
+        for (uint32_t ci = first; ci < first + n; ci++) {
+            unsigned v = ++load[rdcache_slot(42 + i * 4096, ci)];
+            if (v > worst) worst = v;
+        }
+    return worst;
+}
+static void *lane(void *arg)
+{
+    uint32_t base = (uint32_t)(uintptr_t)arg * 4096;
+    for (uint32_t i = 0; i < 64; i++) {
+        put(46, base + i);
+        (void)cached(46, base + i);   /* another lane may have reused the body */
+    }
+    return NULL;
+}
+static void lanes(void)
+{
+    /* One chunk, 16 lanes: not one two-way bucket. */
+    for (uint32_t i = 0; i < 64; i++) {
+        unsigned same = 0;
+        for (uint32_t k = 0; k < 16; k++)
+            same += rdcache_slot(45, k * 4096 + i) == rdcache_slot(45, i);
+        assert(same <= RDCACHE_WAYS);
+    }
+    /* What each lane holds at once, a 1 MiB read() (8) plus read-ahead (16),
+     * stays cached for all lanes, at 16 and at 32 lanes of 8 GiB. */
+    budget = 8192;
+    for (uint32_t n = 16; n <= 32; n += 16)
+        for (uint32_t at = 0; at + 24 <= 65536 / n; at += 37) {
+            for (uint32_t i = 0; i < 24; i++)
+                for (uint32_t k = 0; k < n; k++)
+                    put(45, k * (65536 / n) + at + i);
+            for (uint32_t i = 0; i < 24; i++)
+                for (uint32_t k = 0; k < n; k++)
+                    assert(cached(45, k * (65536 / n) + at + i));
+            drop_all();
+        }
+    /* One stream: a whole cache of consecutive chunks fits from any start. */
+    static const uint32_t starts[] = {0, 1, 4095, 5000, 123457, 999999};
+    for (unsigned i = 0; i < sizeof(starts) / sizeof(starts[0]); i++)
+        assert(worst_bucket(1, starts[i], RDCACHE_SLOTS) <= RDCACHE_WAYS);
+    /* Two files: both fit. */
+    assert(worst_bucket(2, 0, RDCACHE_SLOTS) <= RDCACHE_WAYS);
+    /* Concurrent lanes under a budget that forces body reuse (TSan). */
+    pthread_t th[16];
+    budget = 256;
+    for (unsigned k = 0; k < 16; k++)
+        assert(!pthread_create(&th[k], NULL, lane, (void *)(uintptr_t)k));
+    for (unsigned k = 0; k < 16; k++)
+        assert(!pthread_join(th[k], NULL));
+    assert(live <= budget && cached_bodies() == live && !pending_ways());
+    drop_all();
+    assert(!live);
+    allocs = frees = 0;
+}
 int main(void)
 {
+    lanes();
+
     /* Real allocator stride: 64 files on one metadata shard, chunk 0.
      * Every accepted cache entry must remain readable with its own bytes;
      * the old low-bit hash retained only the last two files. */
@@ -196,9 +278,9 @@ with tempfile.TemporaryDirectory(prefix='efs-rdcache-steal-') as d:
     p.write_text(source)
     exe = Path(d) / 'test'
     cc = shlex.split(os.environ.get('CC', 'cc'))
-    subprocess.run(cc + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    subprocess.run(cc + cflags() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                          '-pthread', '-I'+str(root/'include'), str(p), '-o', str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+    subprocess.run(wrap() + [str(exe)], check=True)
 
 # Both speculative allocations fall back to reusing a cached body.
 assert 'spare = rdcache_steal_body(len);' in s
