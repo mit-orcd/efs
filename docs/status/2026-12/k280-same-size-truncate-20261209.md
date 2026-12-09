@@ -23,8 +23,8 @@ though nothing was to change. After: 0 in under 0.2 s. On-disk effect of the fix
   (`efs_metadata_local`, `src/client/efs_fuse/delegation.c`, which takes a reference without waiting, like the
   reading branch of `efs_metadata_begin`), and `efs_client_stat_open` (authority size overlaid by the local dirty size,
   what getattr uses under own rights) equals the requested size. By-path truncate keeps the old path.
-- Caveat: no SETATTR is sent for a same-size truncate, so mtime/ctime do not advance (POSIX requires that only when the
-  size changes; Linux updates them regardless). Check `tests_for`/pjdfstest-style truncate cases before merging.
+- Not advancing mtime/ctime: no SETATTR is sent for a same-size truncate. POSIX marks st_ctime and st_mtime for update
+  only when the size changes, so this is allowed (Linux updating them regardless is not required).
 
 ## Test: tests/test_k280_same_size_truncate.py
 
@@ -66,6 +66,6 @@ Runtime 78 to 80 s per run on amd (`tests/budgets.tsv`).
 | Check | Result |
 | --- | --- |
 | `gen_settings --check`, `tests/test_env_inventory.py`, `tests/test_sanitizer_run.py`, `make docs-check` | PASS (Mac) |
-| `make -i test`, amd, base vs head | base rc 0 (18 failing lines in the test-long part vs head 18 after fixing 4 slicer harnesses that did not know `truncate_same_size_own`/`local_take`; see commit); differing lines not yet compared one by one: NOTRUN |
-| Sanitizer entries `k280_same_size_truncate_live`, tsan and asan | NOTRUN (entry added, instrumented builds not run: host load 190) |
-| Loaded dd series, head vs base (`ab_run.py`, 18 each, both loads, SPIN=96 DISKW=8, host load 190) | INCOMPLETE: after 4 runs base 2 of 2 failed, head 0 of 2 (about 8 min a run); series continues in amd screen `k280ab`, results `/tmp/k280ab/results.log` |
+| `make -i test`, amd, base vs head | PASS: head-only reds were the four slicer harnesses (`test_write_privileges`, `test_k170_open_flush`, `test_truncate_admission`, `test_k171_progress`/`delegation_lifetime`) that did not know `truncate_same_size_own`/`local_take`; fixed, each of the six touched tests rerun 8 times alternating base/head: 48 of 48 PASS on both. The other differing lines (a `test-stop-control` red on base only, which `make -i test` shows as flaky load reds, and the load-dependent fold/read-repeat `FAIL files=N` lines on either side) are the same tests failing at different file counts under host load 30 to 90 |
+| Sanitizers, head, instrumented (`tests/sanitizer_check.sh`) | tsan and asan PASS: `k280_same_size_truncate_live` (58 s, 50 s), `k170_open_flush`, `k171_progress`. Base is red for the new entry by design (that is the red-before) |
+| Loaded dd series, `ab_run.py`, 8 a side alternating, LOAD=both SPIN=96 DISKW=8, host load 122 to 207 per run (recorded in the driver's log) | `ftruncate()` EIO at 8.00 s: base 3 of 8 (runs 1, 8, 13), head 0 of 8. Other EIO at 31 to 67 s (a `write()` or `fsync()` under the same overload) hit both: base 4 of 8, head 5 of 8; they are not this row (K283/other rows) and the fix does not claim them. Runs: base ok 1; head ok 2 |
