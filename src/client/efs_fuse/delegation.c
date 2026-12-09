@@ -1269,7 +1269,9 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
         }
         return rc;
     }
-    if (v.barrier && v.error)
+    /* K288: a change cannot begin while the recall that the owner's refused flush holds open is pending: say so
+     * at once, in place of waiting out the caller's bound and answering EIO. */
+    if (v.error && (v.barrier || (!reading && v.has_quota_attrs)))
         return v.error;
     /* Our own grant, acknowledged by a data operation still asking (it marks
      * the file exclusive next) or already marked exclusive here. A barrier
