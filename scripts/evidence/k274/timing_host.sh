@@ -48,7 +48,12 @@ run)
         [ -z "${COUNT:-}" ] || echo "$label $3 flush-data-reads=$(($(count snap) - s0)) load-reads=$(($(count load) - l0))"
         [ -z "${CHECK:-}" ] || { mnt_down; mnt_up; echo "$label $3 $($w check $mnt/$label-$1 0 $MIB)"; }
     done
+    echo "$label side=$side rand4k $($w rand $mnt/$label-a 0 $MIB)"
+    if [ -z "${NOREAD:-}" ]; then # a 10 GiB file written by this mount, read back through a new one
+        $w prepare $mnt/$label-r 0 10240; mnt_down; mnt_up
+        echo "$label side=$side read10g $($w read $mnt/$label-r 0 10240)"
+    fi
     echo "$label load=$(cut -d' ' -f1 /proc/loadavg) $leaders errors=$(grep -c 'flush-fail\|I/O error\|report-stuck' $T/fuse-$label.log || true)"
-    rm -f $mnt/$label-u $mnt/$label-a $mnt/$label-n
+    rm -f $mnt/$label-u $mnt/$label-a $mnt/$label-n $mnt/$label-r
     mnt_down ;;
 esac
