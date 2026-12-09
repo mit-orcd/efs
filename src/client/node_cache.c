@@ -1137,6 +1137,7 @@ void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn)
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     int s = slot_for_conn((uint32_t)idx, conn);
     if (s >= 0) {
+        efs_conn_expect_reply(conn, 0, NULL, 0); /* K270: never pooled with a destination */
         g_client.conn_busy[idx][s] = 0;
         if (g_client.conn_wait[idx][s] == CONN_WAIT_CUT) { /* shut down by a cut: never pooled again */
             efs_conn_destroy(conn);

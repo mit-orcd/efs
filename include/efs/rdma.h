@@ -111,6 +111,11 @@ int efs_rdma_message_ready(struct efs_rdma_conn *rc);
 int efs_rdma_message_wait(struct efs_rdma_conn *rc,int timeout_ms);
 void *efs_rdma_message_frame(struct efs_rdma_conn *rc,uint32_t *len);
 void efs_rdma_message_release(struct efs_rdma_conn *rc);
+/* efs_rmsg_rx_place on this connection; body NULL forgets it. */
+void efs_rdma_message_place(struct efs_rdma_conn *rc, uint32_t hdr_len,
+                            void *body, uint32_t body_len);
+/* Body of the head message if it was received directly, else NULL. */
+const void *efs_rdma_message_placed(struct efs_rdma_conn *rc, uint32_t *body_len);
 void *efs_rdma_message_take(struct efs_rdma_conn *rc);
 unsigned efs_rdma_message_capacity(struct efs_rdma_conn *rc);
 int efs_rdma_message_poll_ms(struct efs_rdma_conn *rc);
