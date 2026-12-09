@@ -5,9 +5,10 @@ usage: gate_stress.py TREE plain|snap [ROUNDS]     (TREE = a built tree; EFS_STO
 Three private loopback members; mount A (member 1) changes one file; mounts B (member 2) and C (member 3) stat() it
 twice first (so a stored answer exists), then A does one operation and fsync()s, and B and C at once stat() and read():
   append (O_APPEND), overwrite at 0, shrink, grow, utimens (exact mtime), chmod (exact mode), extend at the end.
-plain: nothing else happens.  snap: member 3 is stopped at round ROUNDS*3/10 and falls behind; at ROUNDS/2 it restarts
+plain: nothing else happens.  snap: member 3 leads (and answers the GETATTRs) from ROUNDS/5; it is stopped at round ROUNDS*3/10 and falls behind; at ROUNDS/2 it restarts
 and is made to install a snapshot (raft-resync of groups 0 and 2, repeated every 10 s to round 4*ROUNDS/5) while C is
-mounted on it again and read throughout. Fails on the first old value."""
+mounted on it again and read throughout; at 4*ROUNDS/5 it leads again and answers from its own table. Leadership of both
+groups also moves in plain. Fails on the first old value."""
 import os, re, shutil, sys, tempfile, threading, time, mmap
 from pathlib import Path
 
@@ -57,7 +58,10 @@ try:
     fds = {}
     size = mdl = mt = 0
     shrinks = 0
+    moves = {ROUNDS // 5: 3, ROUNDS * 3 // 10: 1, ROUNDS * 4 // 5: 3, ROUNDS * 9 // 10: 2} if mode == 'snap' else {ROUNDS // 4: 3, ROUNDS // 2: 2, ROUNDS * 3 // 4: 1}
     for n in range(ROUNDS):
+        if n in moves:
+            k.place_leaders(c, moves[n])
         if mode == 'snap':
             if n == ROUNDS * 3 // 10:
                 c.stop(3)
@@ -71,7 +75,7 @@ try:
                 fds.pop('c', None)
                 th = threading.Thread(target=resync_loop, args=(stop_resync,), daemon=True)
                 th.start()
-            if n == ROUNDS * 4 // 5 and th:
+            if n == ROUNDS * 4 // 5 - 1 and th:
                 stop_resync.set()
                 th.join()
                 th = None
