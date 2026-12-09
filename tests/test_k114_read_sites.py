@@ -369,6 +369,7 @@ static int rpc_status_to_efs(int s){return s;}
 int efs_client_rpc_past_deadline(void){return ++past>deadline_after;}
 uint64_t efs_client_rpc_deadline_ms(void){return 0;}
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
+static efs_node_id_t getattr_route(efs_export_id_t e,efs_ino_t i){(void)e;(void)i;return 0;} /* K263: no note */
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;skips[nskip++]=skip;*n=skip==1?2:1;return skip==1?&c2:&c1;}
 static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *n,efs_node_id_t skip){return raft_voter_conn_skip(0,n,skip);}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[on++]='s';sent++;return 0;}

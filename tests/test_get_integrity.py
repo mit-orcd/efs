@@ -5,6 +5,9 @@ Builds the production fragment readers of src/client/read.c (the chunk
 fetch, the paired data GET, parity reconstruction, retries, span overlays
 and packed segment reads) against fake storage nodes that answer over real
 efs framing on socketpairs (the TCP receive code, efs_conn_recv_msg_into).
+With an RDMA device the chunk GET cases run again over RDMA, where a data
+fragment is received straight into the caller's buffer (K270) and a flipped
+byte must still be refused; without one that part prints NOTRUN.
 Each node can corrupt or substitute its reply at a chosen point: a payload
 byte flipped after the node hashed it (the wire or the client buffer), the
 right key answered with another fragment and that fragment's digest, bytes
@@ -74,6 +77,8 @@ source = r'''
 #define _GNU_SOURCE
 #include "efs/protocol.h"
 #include "efs/network.h"
+#include "efs/rdma.h"
+#include "efs/rdma_message.h"
 #include "efs/metadata.h"
 #include "efs/erasure.h"
 #include "efs/checksum.h"
@@ -153,6 +158,16 @@ enum { M_OK, M_FLIP, M_SUBST, M_LIE, M_INTEGRITY, M_NOTFOUND, M_CLOSE };
 enum { K_BASE, K_SPAN, K_SEG, K_KINDS };
 static uint8_t frag[K_KINDS][3][FL], sums[K_KINDS][3][EFS_HASH_SIZE];
 static uint32_t seg_fl;
+static int use_rdma;
+static unsigned direct_replies;
+static int counted_recv_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
+                             void *hdr, uint32_t hl, void *body, uint32_t bl)
+{
+    uint32_t n;
+    if (c->rc && efs_rdma_message_placed(c->rc, &n)) direct_replies++;
+    return efs_conn_recv_msg_into(c, type, status, hdr, hl, body, bl);
+}
+#define efs_conn_recv_msg_into counted_recv_into
 /* mode[kind][fi][n]: the reply to the n-th request (the last repeats). */
 static int mode[K_KINDS][3][4];
 static int served[K_KINDS][3];
@@ -196,9 +211,21 @@ static void *serve(void *arg)
 {
     int fd = (int)(intptr_t)arg;
     static __thread uint8_t reply[1 + EFS_HASH_SIZE + FL + EFS_SEGMENT_GET_REPLY];
+    struct efs_conn *c = efs_conn_wrap_tcp(fd, 1);
+    assert(c);
+    if (use_rdma) {
+        uint8_t t, rep[EFS_RMSG_SETUP_BYTES]; void *p = NULL; uint32_t n = 0, r = sizeof(rep);
+        assert(!efs_recv_msg(fd, &t, &p, &n) && t == EFS_MSG_RDMA_SETUP);
+        assert(!efs_rdma_server_accept(c, p, n, rep, &r));
+        free(p);
+        assert(!efs_send_msg(fd, EFS_MSG_RDMA_SETUP_REPLY, rep, r));
+    }
     for (;;) {
         uint8_t type = 0; void *req = NULL; uint32_t len = 0;
-        if (efs_recv_msg(fd, &type, &req, &len) != EFS_OK) break;
+        int chan = efs_conn_wait_request(c);
+        if (chan < 0) break;
+        c->recv_chan = chan;
+        if (efs_conn_recv_msg(c, &type, &req, &len) != EFS_OK) break;
         if (type == EFS_MSG_GET_CHUNK && len == sizeof(struct efs_msg_get_chunk)) {
             struct efs_msg_get_chunk *g = req;
             int kind = g->chunk_generation == BASE_GEN ? K_BASE :
@@ -210,7 +237,7 @@ static void *serve(void *arg)
             if (r == M_CLOSE) break;
             reply[0] = r == 0 ? EFS_GET_CHUNK_OK :
                        r == M_INTEGRITY ? EFS_GET_CHUNK_INTEGRITY : EFS_GET_CHUNK_NOT_FOUND;
-            if (efs_send_msg(fd, EFS_MSG_GET_CHUNK_REPLY, reply,
+            if (efs_conn_send_msg(c, EFS_MSG_GET_CHUNK_REPLY, reply,
                              r == 0 ? 1 + EFS_HASH_SIZE + FL : 1)) break;
         } else if (type == EFS_MSG_GET_SEGMENT && len == EFS_SEGMENT_GET_HEADER) {
             const uint8_t *q = req;
@@ -225,13 +252,13 @@ static void *serve(void *arg)
                 reply[i] = (uint8_t)(status >> (24 - 8 * i));
                 reply[4 + i] = (uint8_t)(bytes >> (24 - 8 * i));
             }
-            if (efs_send_msg(fd, EFS_MSG_GET_SEGMENT_REPLY, reply, EFS_SEGMENT_GET_REPLY + bytes)) break;
+            if (efs_conn_send_msg(c, EFS_MSG_GET_SEGMENT_REPLY, reply, EFS_SEGMENT_GET_REPLY + bytes)) break;
         } else {
             free(req);
             break;
         }
     }
-    close(fd);
+    efs_conn_destroy(c);
     return NULL;
 }
 /* One fresh connection per checkout; release and drop both close it. */
@@ -243,7 +270,10 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t node)
     assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv));
     assert(!pthread_create(&t, NULL, serve, (void *)(intptr_t)sv[1]));
     pthread_detach(t);
-    return efs_conn_wrap_tcp(sv[0], 0);
+    struct efs_conn *c = efs_conn_wrap_tcp(sv[0], 0);
+    assert(c);
+    if (use_rdma) assert(!efs_rdma_client_upgrade(c) && c->rc);
+    return c;
 }
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; efs_conn_destroy(c); }
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; efs_conn_destroy(c); }
@@ -491,6 +521,15 @@ int main(void)
     chunk_get_cases();
     span_cases();
     packed_cases();
+    if (efs_rdma_available()) {
+        use_rdma = 1;
+        assert(!direct_replies);
+        chunk_get_cases();
+        assert(direct_replies);
+        printf("chunk GET over RDMA, %u replies received directly: PASS\n", direct_replies);
+    } else {
+        puts("NOTRUN: GET integrity over RDMA: no usable RDMA device");
+    }
     puts("GET integrity with no EFS_* setting: PASS");
     return 0;
 }

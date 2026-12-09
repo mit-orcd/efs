@@ -60,27 +60,29 @@ int server_frag_open(const char *path, int flags, mode_t mode)
     return fd;
 }
 
-/* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer, through
- * an aligned bounce. Returns the bytes read (short at EOF) or -1. */
+/* O_DIRECT pread of len bytes at a 4 KiB aligned off into any buffer: direct
+ * when buffer and len are aligned, else through an aligned bounce. Returns the
+ * bytes read (short at EOF) or -1. */
 ssize_t server_frag_pread(int fd, void *out, size_t len, off_t off)
 {
     if (off & 4095) { errno = EINVAL; return -1; }
     size_t alloc = (len + 4095u) & ~(size_t)4095u;
     if (!alloc) alloc = 4096;
     uint8_t *bounce = NULL;
-    if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
+    if (len == alloc && !((uintptr_t)out & 4095u))
+        bounce = out;
+    else if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }
     size_t done = 0;
     while (done < alloc) {
         ssize_t n = pread(fd, bounce + done, alloc - done, off + (off_t)done);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) { int e = errno; free(bounce); errno = e; return -1; }
+        if (n < 0) { int e = errno; if (bounce != out) free(bounce); errno = e; return -1; }
         if (n == 0) break;
         done += (size_t)n;
         if (done & 4095) break; /* EOF inside the last page */
     }
     size_t copy = done < len ? done : len;
-    memcpy(out, bounce, copy);
-    free(bounce);
+    if (bounce != out) { memcpy(out, bounce, copy); free(bounce); }
     return (ssize_t)copy;
 }
 
@@ -2983,7 +2985,7 @@ static void frag_loc_note(efs_export_id_t export_id, efs_ino_t ino,
 
 /* Combined fragment+record read. Single probe pass per GET: the data
  * open() itself is the probe, and the I25 record is the tail of that
- * file. Roots are probed low to high, same as server_find_fragment_root.
+ * file. The writer's home root is probed first, then the roots low to high.
  * The result is verified here (fragment_read_verified): EFS_OK means the
  * record names exactly this object and, for data fragments, the payload
  * hashes to its digest; checksum is then the payload digest and *sum_ok
@@ -3029,7 +3031,16 @@ static int read_fragment_impl(struct efsd_server *s, struct efs_export *ex,
             }
         }
         if (rc == EFS_ERR_NOT_FOUND) {
-            for (uint32_t ri = 0; ri < n; ri++) {
+            /* K267: the writer's home root first, then 0..n-1. An error at
+             * home does not end the scan: a copy on a lower root still
+             * answers, and home's error is met again in its turn. */
+            uint32_t home = path_spread_hash(s, ino, chunk_index,
+                                             fragment_index) % n;
+            uint32_t skip = n;
+            for (uint32_t k = 0; k <= n; k++) {
+                uint32_t ri = k ? k - 1 : home;
+                if (k && ri == skip)
+                    continue;
                 fragment_path_at(s, ri, ex, ino, chunk_index,
                                  fragment_index, path, sizeof(path));
                 plen = (int)strlen(path);
@@ -3038,8 +3049,15 @@ static int read_fragment_impl(struct efsd_server *s, struct efs_export *ex,
                 if (rc == EFS_OK)
                     frag_loc_note(ex->id, ino, chunk_index, fragment_index,
                                   efs_tls_chunk_gen, ri);
-                if (rc != EFS_ERR_NOT_FOUND)
+                if (!k) {
+                    if (rc == EFS_OK)
+                        break;
+                    if (rc == EFS_ERR_NOT_FOUND)
+                        skip = home;
+                    rc = EFS_ERR_NOT_FOUND;
+                } else if (rc != EFS_ERR_NOT_FOUND) {
                     break;
+                }
             }
         }
         if (rc != EFS_OK)

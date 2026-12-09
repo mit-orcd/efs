@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 339: alpha-1.1 09bd57a55 merged after its gate; K280 opened](ledger/20261208-089-alpha11-gate.md): **Dec 8**
+- [Wave 338: ORCD qualification of 1f28b0e28 recorded](ledger/20261208-088-orcd-qual.md): **Dec 8**
 - [Wave 337: K257 rolling uploads merged (alpha-1.1)](ledger/20261208-087-k257.md): **Dec 8**
 - [Wave 336: three test-long reds fixed (tests only)](ledger/20261208-086-red-tests-2.md): **Dec 8**
 - [Wave 335: K263 step 1b, one wait for a silent member](ledger/20261208-085-k263-step1b.md): **Dec 8**

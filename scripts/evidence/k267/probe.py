@@ -59,12 +59,18 @@ def sub(path, old, new):
 store = tree / 'src/server/store.c'
 sub(store, '#include "efs/telemetry.h"\n', '#include "efs/telemetry.h"\n' + MAP)
 # server_frag_pread: its own bounce buffer and copy
-sub(store, '    if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }\n',
-    '    int k_rc;\n    K267(K_ALLOC, k_rc = posix_memalign((void **)&bounce, 4096, alloc));\n'
-    '    if (k_rc != 0) { errno = ENOMEM; return -1; }\n')
+aligned = 'if (bounce != out) {' in store.read_text()  # the tree that reads into an aligned caller buffer
+if aligned:
+    sub(store, 'else if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }\n',
+        'else { int k_rc; K267(K_ALLOC, k_rc = posix_memalign((void **)&bounce, 4096, alloc));\n'
+        '        if (k_rc != 0) { errno = ENOMEM; return -1; } }\n')
+else:
+    sub(store, '    if (posix_memalign((void **)&bounce, 4096, alloc) != 0) { errno = ENOMEM; return -1; }\n',
+        '    int k_rc;\n    K267(K_ALLOC, k_rc = posix_memalign((void **)&bounce, 4096, alloc));\n'
+        '    if (k_rc != 0) { errno = ENOMEM; return -1; }\n')
 sub(store, '        ssize_t n = pread(fd, bounce + done, alloc - done, off + (off_t)done);\n',
     '        ssize_t n;\n        K267(K_PREAD, n = pread(fd, bounce + done, alloc - done, off + (off_t)done));\n')
-sub(store, '    memcpy(out, bounce, copy);\n', '    K267(K_COPY1, memcpy(out, bounce, copy));\n')
+sub(store, 'memcpy(out, bounce, copy);', 'K267(K_COPY1, memcpy(out, bounce, copy));')
 # read_file_bytes
 sub(store, '    int fd = server_frag_open(path, O_RDONLY, 0);\n    if (fd < 0)\n        return errno == ENOENT',
     '    int fd;\n    K267(K_OPEN, fd = server_frag_open(path, O_RDONLY, 0));\n'

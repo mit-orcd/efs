@@ -195,6 +195,8 @@ static int redial_silent,seen_mute;static int64_t seen_down;static sem_t rediali
 int efs_conn_peer_closed(const struct efs_conn *c){(void)c;return 0;}
 void efs_conn_bind_gen(struct efs_conn *c,uint64_t *slot){(void)c;(void)slot;}
 void efs_conn_note_ok(struct efs_conn *c){(void)c;}
+static int forgotten; /* K270: a release leaves no receive destination on the conn */
+void efs_conn_expect_reply(struct efs_conn *c,uint32_t h,void *b,uint32_t n){(void)c;assert(!h&&!b&&!n);forgotten++;}
 int efs_rdma_available(void){return 0;}
 int efs_rdma_client_upgrade(struct efs_conn *c){(void)c;return 0;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;return 0;}
@@ -499,7 +501,7 @@ int main(int argc,char **argv){
   assert(DECLARES==1&&g_client.node_down_until_ms[0]>0);
   assert(recv(w[ri].sv[0],&x,1,0)==1&&x=='r'&&recv(w[ri].sv[0],&x,1,MSG_DONTWAIT)<0&&errno==EAGAIN&&g_client.conn_wait[0][ri]==0);
   assert(recv(w[oi].sv[0],&x,1,MSG_DONTWAIT)==0&&g_client.conn_wait[0][oi]==CONN_WAIT_CUT);
-  efs_client_conn_release(3,w[ri].c);assert(g_client.conn[0][ri]==w[ri].c&&!g_client.conn_busy[0][ri]&&!destroyed);
+  efs_client_conn_release(3,w[ri].c);assert(forgotten==1&&g_client.conn[0][ri]==w[ri].c&&!g_client.conn_busy[0][ri]&&!destroyed);
   efs_client_conn_release(3,w[oi].c);assert(!g_client.conn[0][oi]&&!g_client.conn_busy[0][oi]&&destroyed==1&&destroyed_conn==w[oi].c&&g_client.conn_wait[0][oi]==0);
   finish(&w[0],0);finish(&w[1],1);
  }else{

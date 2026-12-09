@@ -397,9 +397,15 @@ Historical October 22 legend (retained):
 | K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 | K272 | An O_APPEND write() on a second descriptor makes the file hold only the appended bytes | client, POSIX: data loss after a successful write() and fsync() on one mount (O_APPEND beside another descriptor) | FIXED | yes | [K272](k/K272.md) |
 | K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | FIXED | yes | [K273](k/K273.md) |
-| K274 | A write() that replaces a whole chunk first reads the old chunk from the members | client write path performance (read before a full overwrite) | OPEN | no | [K274](k/K274.md) |
+| K274 | A chunk rewritten completely in two or more pieces before its flush reads the old chunk from the members | client write path performance (read before a full overwrite) | OPEN | no | [K274](k/K274.md) |
+| K275 | Same-directory rename() spends milliseconds waiting for the mutation reply | Alpha 1.1 performance investigation — Distributed namespace mutation latency | OPEN | no | [K275](k/K275.md) |
+| K276 | Resolving a metadata transaction scans unrelated rows on its shard | Alpha 1.1 performance investigation — Replicated metadata apply CPU | OPEN | no | [K276](k/K276.md) |
+| K277 | Setting file timestamps takes longer than chmod() on clean files | Alpha 1.1 performance investigation — Attribute mutation latency | OPEN | no | [K277](k/K277.md) |
+| K278 | A sequential read waits for the chunk map after inode checks overlap | Alpha 1.1 performance investigation — Read map latency and extra range requests | OPEN | no | [K278](k/K278.md) |
+| K279 | RDMA receive and reply wakeups consume CPU during metadata operations | Alpha 1.1 performance investigation — Transport CPU and unmeasured wakeup latency | OPEN | no | [K279](k/K279.md) |
+| K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | OPEN | yes | [K280](k/K280.md) |
 
-Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 27 OPEN (274 rows).
+Current counts: 48 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 33 OPEN (280 rows).
 <!-- K-REGISTER:END -->
 
 

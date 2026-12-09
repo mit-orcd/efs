@@ -136,18 +136,6 @@ int server_default_writer_threads(void)
     return (int)n;
 }
 
-/* Mix inode/chunk/frag/node so stripe members and successive chunks of
- * one file do not all pick the same newly-empty path index. */
-static uint32_t path_spread_hash(const struct writer_job *job)
-{
-    uint64_t k = (uint64_t)job->ino;
-    k ^= (uint64_t)job->chunk_index * 0x9E3779B97F4A7C15ULL;
-    k ^= (uint64_t)job->fragment_index * 0xBF58476D1CE4E5B9ULL;
-    if (job->s)
-        k ^= (uint64_t)job->s->id * 0x94D049BB133111EBULL;
-    return (uint32_t)(k ^ (k >> 32));
-}
-
 /* Pick a local disk: reuse an existing fragment's root on overwrite; else
  * minimize in-flight jobs (latency) with bytes-assigned as tie-break so
  * all paths stay roughly even. Near-ties (new empty disks) are broken by
@@ -186,7 +174,8 @@ static uint32_t pick_write_path(struct writer_job *job, int existing)
     }
     if (nc <= 1)
         return cand[0];
-    return cand[path_spread_hash(job) % nc];
+    return cand[path_spread_hash(job->s, job->ino, job->chunk_index,
+                                 job->fragment_index) % nc];
 }
 
 static int run_job(struct writer_job *job)
