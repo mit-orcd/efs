@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D97 — K285 and K286 block alpha 1.0 (user, Dec 9)
+
+The user, Dec 9, asked "Should K285 and K286 block alpha 1.0?" after the coordinator opened them from K284's limits: "Yes, both block". [K285](k/K285.md): `open()` returns `EIO` while a mount holds bytes whose flush was refused `ENOSPC` (a writer's open on another mount, the owner's own reopen). [K286](k/K286.md): `stat()` on another mount reports a size that `read()` does not return for a file whose first flush was refused. Both stay OPEN with "Blocks alpha: yes"; each needs a design choice before its fix.
+
 ## D96 — K284 blocks alpha 1.0 (user, Dec 9)
 
 The user, Dec 9, asked "Should K284 block alpha 1.0?" after the coordinator opened it from the K274 gate: "Yes, it blocks". [K284](k/K284.md): after mount A's `fsync()` returns `ENOSPC`, mount B's `read()` of the file returns `EIO`, also after space is freed (3 of 4 runs, on devel too). It stays OPEN with "Blocks alpha: yes".
