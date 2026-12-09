@@ -347,7 +347,8 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     efs_client_recall_progress = NULL;
     draining = NULL;
     pthread_mutex_lock(&mu);
-    f->refused = rc == EFS_ERR_QUOTA;
+    /* Only a holder of the rights may read its cache unasked: a drain of an offer not yet acknowledged does not set it. */
+    f->refused = rc == EFS_ERR_QUOTA && f->exclusive;
     pthread_mutex_unlock(&mu);
     if (rc != EFS_OK) {
         pthread_mutex_lock(&mu);
@@ -1272,8 +1273,8 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
         return rc;
     }
     /* K288: a change cannot begin while the recall that the owner's refused flush holds open is pending: say so
-     * at once, in place of waiting out the caller's bound and answering EIO. */
-    if (v.error && (v.barrier || (!reading && v.has_quota_attrs)))
+     * at once, in place of waiting out the caller's bound and answering EIO. A fenced owner is recovered below. */
+    if (v.error && (v.barrier || (!reading && v.has_quota_attrs && !v.owner_fenced)))
         return v.error;
     /* Our own grant, acknowledged by a data operation still asking (it marks
      * the file exclusive next) or already marked exclusive here. A barrier

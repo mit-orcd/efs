@@ -1549,6 +1549,7 @@ def quota_observation(cluster):
                 os.close(fd)
             except OSError as err:  # the owner's close() may report its refused flush
                 assert err.errno == errno.ENOSPC, err
+                print(f'close() of a read-only descriptor of {path.parent.name}/{path.name}: ENOSPC', flush=True)
 
     def same(got, want):
         assert got == want, f'{len(got)} bytes, wanted {len(want)}' if isinstance(got, bytes) else (got, want)
