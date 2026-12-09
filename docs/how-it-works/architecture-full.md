@@ -1655,7 +1655,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ### Alpha 1.1 profiling follow-up
 
-[K269 server GETATTR lookup](../status/k/K269.md), [K270 client fragment receive/decode](../status/k/K270.md) and [K271 server publication and sync attribution](../status/k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
+[December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification.
 
 ### Current-design performance investigation
 
@@ -1673,8 +1673,8 @@ in the item records and the [Stage 3 checklist](../status/alpha-1.0-2plus1-check
 Read profiling is the active performance investigation. The read-only rounds
 track [K263 metadata validation](../status/k/K263.md), [K264 decoded-cache collisions](../status/k/K264.md),
 [K265 demand-fetch latency](../status/k/K265.md), [K266 FUSE copy and page acquisition](../status/k/K266.md),
-and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](../status/k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335.
-[K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3.
+and [K267 fragment verification](../status/k/K267.md). K263 step 1 [merge gate](../status/k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](../status/k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335. K267 [build of its two GO items](../status/k/K267.md#build-of-the-two-go-items-december-8), Dec 8: home-root probe and aligned read in `alpha-1.1`, less member CPU per GiB read on one host; K267 stays OPEN.
+[K260](../status/k/K260.md) and [K261](../status/k/K261.md) remain parked as write blockers for Stage 3. [alpha-1.1 merge gate](../status/2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); VERIFY, not merged.
 
 ### Alpha 1.1 planning
 
@@ -1699,7 +1699,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
 
-[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. A measurement build with 64 uploads: median 14.34 against 17.75 s, write() p99 unchanged; not a product change. 48 gives 15.68 s; more RDMA send buffers change nothing. Product change: [K260 64 uploads](../status/2026-12/k260-uploads-64-20261208.md): held. On 23d1cb65c the 10 GiB write is 9% (3 members) and 18% (4) faster, 1 MiB random 6% slower; the pressure flush batch trades it against 4 KiB random, ruling pending. K260 stays OPEN.
+[K260 buffer stages](../status/2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. [K264 built and K265 demand-fetch split](../status/2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265. Product change: [K260 64 uploads](../status/2026-12/k260-uploads-64-20261208.md): held. On 23d1cb65c the 10 GiB write is 9% (3 members) and 18% (4) faster, 1 MiB random 6% slower; the pressure flush batch trades it against 4 KiB random, ruling pending. K260 stays OPEN.
 
 [K111 test driver deadlock fix](../status/2026-12/k111-driver-deadlock-20261207.md): test only, 5-member half PASS 3/3; VERIFY and landing owed to the coordinator.
 
@@ -1779,6 +1779,8 @@ for one stream, and [K264 cache placement](../status/k/K264.md) and
 as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-read-hot-paths-20261207.md).
 
 ### Alpha 1.1 profiling follow-up
+
+[December 8 hot-path register and evidence](../../results/stage3/orcd-latency-20261208.md) covers [K275 rename reply](../status/k/K275.md), [K276 resolver scan](../status/k/K276.md), [K277 attribute updates](../status/k/K277.md), [K278 read map](../status/k/K278.md), [K279 RDMA wakeup](../status/k/K279.md), and the existing read/write owners.
 
 [K269 server GETATTR lookup](../status/k/K269.md), [K270 client fragment receive/decode](../status/k/K270.md) and [K271 server publication and sync attribution](../status/k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
 

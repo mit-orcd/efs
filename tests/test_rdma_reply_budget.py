@@ -35,6 +35,73 @@ with tempfile.TemporaryDirectory(prefix='efs-rdma-budget-') as d:
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 print('RDMA wrapper: shared deadline, late-frame repost, strict no-fallback and malformed ownership PASS')
 
+a2=s.index('void efs_conn_expect_reply(');b2=s.index('\n/* Drain n already-declared',a2)
+into=r'''
+#include "efs/protocol.h"
+#include "efs/network.h"
+#include "efs/rdma.h"
+#include "efs/rdma_message.h"
+#include "efs/wire.h"
+#include <assert.h>
+#include <limits.h>
+#include <string.h>
+struct efs_rdma_conn {struct efs_rmsg_rx rx;};
+static int remaining,deliver;
+static unsigned char wirebuf[32+6+32+64];
+static size_t frame_of(uint64_t id,uint32_t body){
+ uint32_t total=6+32+body;unsigned char *m=wirebuf+32;
+ struct efs_rmsg_header h={EFS_RMSG_DATA,EFS_RMSG_FINAL,id,total,0,total};
+ assert(!efs_rmsg_encode(wirebuf,&h)&&!efs_wire_frame_header(7,total-5,m));
+ m[5]=0;memset(m+6,0x11,32);memset(m+38,0x22,body);return 32+total;
+}
+int efs_net_remaining_ms(int cap){return remaining<cap?remaining:cap;}
+int efs_rdma_message_wait(struct efs_rdma_conn*c,int ms){(void)ms;
+ if(deliver)assert(efs_rmsg_rx_feed(&c->rx,wirebuf,frame_of(1,64))==1);
+ return efs_rmsg_rx_peek(&c->rx)?EFS_OK:EFS_ERR_NET;}
+void *efs_rdma_message_frame(struct efs_rdma_conn*c,uint32_t*n){const struct efs_rmsg_view*v=efs_rmsg_rx_peek(&c->rx);*n=v->len;return v->frame;}
+void efs_rdma_message_release(struct efs_rdma_conn*c){efs_rmsg_rx_release(&c->rx);}
+void efs_rdma_message_place(struct efs_rdma_conn*c,uint32_t h,void*b,uint32_t n){efs_rmsg_rx_place(&c->rx,h,b,n);}
+const void *efs_rdma_message_placed(struct efs_rdma_conn*c,uint32_t*n){const struct efs_rmsg_view*v=efs_rmsg_rx_peek(&c->rx);if(!v)return NULL;*n=v->body_len;return v->body;}
+int efs_recv_msg_into(int fd,uint8_t*t,uint8_t*s,void*h,uint32_t hl,void*b,uint32_t bl){(void)fd;(void)t;(void)s;(void)h;(void)hl;(void)b;(void)bl;assert(0);return 0;}
+'''+s[a:b]+'\n'+s[a2:b2]+r'''
+static struct efs_rmsg_budget budget={4096,0};
+static struct efs_rdma_conn rc;
+static struct efs_conn c;
+static uint8_t body[64],other[64],hdr[32],type,status;
+static void reset(void){
+ if(rc.rx.global)efs_rmsg_rx_destroy(&rc.rx);
+ assert(!efs_rmsg_rx_init(&rc.rx,&budget,4096,256,256,2));
+ c.rc=&rc;c.recv_timeout_ms=100;remaining=10;deliver=0;
+ memset(body,0xee,sizeof(body));memset(hdr,0,sizeof(hdr));
+}
+static void late_reply_leaves_body(void){
+ assert(efs_rmsg_rx_feed(&rc.rx,wirebuf,frame_of(1,64))==1);
+ for(int i=0;i<64;i++)assert(body[i]==0xee);
+}
+static int recv_into(uint8_t*dst){return efs_conn_recv_msg_into(&c,&type,&status,hdr,32,dst,64);}
+int main(void){
+ /* received inside the call, and received by an earlier readiness poll */
+ for(int early=0;early<2;early++){
+  reset();
+  if(early){efs_conn_expect_reply(&c,32,body,64);assert(efs_rmsg_rx_feed(&rc.rx,wirebuf,frame_of(1,64))==1);}
+  else deliver=1;
+  assert(!recv_into(body)&&type==7&&!status&&hdr[31]==0x11&&body[0]==0x22&&body[63]==0x22&&!budget.used);
+ }
+ /* a direct reply for another destination is never reported as success */
+ reset();efs_conn_expect_reply(&c,32,body,64);assert(efs_rmsg_rx_feed(&rc.rx,wirebuf,frame_of(1,64))==1);
+ assert(recv_into(other)==EFS_ERR_PROTO);
+ /* every return forgets the destination */
+ reset();efs_conn_expect_reply(&c,32,body,64);remaining=0;assert(recv_into(body)==EFS_ERR_BUSY);late_reply_leaves_body();
+ reset();efs_conn_expect_reply(&c,32,body,64);assert(recv_into(body)==EFS_ERR_NET);late_reply_leaves_body();
+ efs_rmsg_rx_destroy(&rc.rx);assert(!budget.used);
+ return 0;}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-rdma-into-') as d:
+ p=Path(d)/'t.c';p.write_text(into)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),str(root/'src/wire/wire.c'),str(root/'src/common/rdma_message.c'),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
+print('RDMA direct receive: early and in-call placement, wrong destination refused, no destination left after a return PASS')
+
 # Exercise the production send-slot selector without requiring a local HCA.
 rdma=(root/'src/common/rdma.c').read_text()
 assert re.search(r'^#define EFS_RDMA_NSEND +EFS_WRITE_PIPELINE$',rdma,re.M)

@@ -2199,6 +2199,75 @@ static int g_argc, g_list;
 static char **g_argv;
 static char *g_used;
 
+/* K238: one RESOLVE of a one-record shard zeroes only the accumulator's head, and hands the store whole items. */
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t sz);
+void *__real_memset(void *p, int c, size_t n);
+static int g_watch;
+static size_t g_zeroed;
+
+void *__wrap_malloc(size_t n)
+{
+    void *p = __real_malloc(n);
+
+    /* only while watching: a filled block is a defined one to valgrind */
+    if (p && g_watch && n > 65536)
+        __real_memset(p, 0xA5, n);
+    return p;
+}
+
+void *__wrap_calloc(size_t n, size_t sz)
+{
+    if (g_watch)
+        g_zeroed += n * sz;
+    return __real_calloc(n, sz);
+}
+
+void *__wrap_memset(void *p, int c, size_t n)
+{
+    if (g_watch && !c)
+        g_zeroed += n;
+    return __real_memset(p, c, n);
+}
+
+static const struct efs_kv_ops *g_spied;
+static int g_dels, g_bad_dels;
+
+static int spy_batch(void *ctx, const struct efs_kv_item *items, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++)
+        if (items[i].op == EFS_KV_DEL) {
+            g_dels++;
+            g_bad_dels += items[i].val != NULL || items[i].vlen != 0;
+        }
+    return g_spied->batch(ctx, items, n);
+}
+
+static void test_k238_resolve_head_only(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_txn_parts p = two(1, 2);
+    struct efs_txid t;
+    uint8_t key[EFS_KV_KEY_MAX], val[8] = { 0 };
+    uint32_t kl = 0;
+
+    CHECK(kv && efs_kv_key_pver(1, 900, key, &kl) == EFS_OK, "key");
+    tid(&t, 90);
+    CHECK(efs_txn_prepare_excl(kv, &t, &p, key, kl, 0, EFS_TXN_PUT, val, 8) == EFS_OK, "prepare");
+    struct efs_kv_ops ops = *kv->ops;
+    struct efs_kv view = *kv;
+    g_spied = kv->ops;
+    ops.batch = spy_batch;
+    view.ops = &ops;
+    g_watch = 1;
+    int rc = efs_txn_resolve(&view, &t, 1, EFS_TXN_COMMIT);
+    g_watch = 0;
+    CHECK(rc == EFS_OK, "resolve");
+    CHECK(g_zeroed < 8192, "one record's RESOLVE zeroes only a few KB");
+    CHECK(g_dels > 0 && g_bad_dels == 0, "a delete item carries no value");
+    efs_kv_mem_free(kv);
+}
+
 static void run_init(int argc, char **argv)
 {
     g_argc = argc;
@@ -2361,6 +2430,7 @@ int main(int argc, char **argv)
     RUN(test_lane_fold_preserves_tail);
     RUN(test_apply_prepare_wire);
     RUN(test_ino_delta_absent_row_intent);
+    RUN(test_k238_resolve_head_only);
     RUN(test_k199_resolve_grows);
     RUN(test_k199_drop_pages);
     if (g_list)
