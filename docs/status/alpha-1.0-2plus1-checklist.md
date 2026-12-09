@@ -407,9 +407,11 @@ Historical October 22 legend (retained):
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
 | K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | OPEN | yes | [K282](k/K282.md) |
 | K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | OPEN | yes | [K283](k/K283.md) |
-| K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | OPEN | yes | [K284](k/K284.md) |
+| K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | FIXED | yes | [K284](k/K284.md) |
+| K285 | open() returns EIO while a mount holds bytes whose flush was refused with ENOSPC | client open of a file with retained refused bytes; application-visible errno | OPEN | yes | [K285](k/K285.md) |
+| K286 | stat() on another mount reports a size that read() does not return for a file whose first flush was refused | client attributes served from a refused owner's rights row; size without bytes | OPEN | yes | [K286](k/K286.md) |
 
-Current counts: 50 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (284 rows).
+Current counts: 51 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 36 OPEN (286 rows).
 <!-- K-REGISTER:END -->
 
 

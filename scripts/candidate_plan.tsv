@@ -218,3 +218,4 @@ K272	a	G,K272	test_append_prepared,test_append_stage_order	-	-	tcp	3	30
 K273	a	G,K273	test_append_prepared	-	-	tcp	3	30
 K274	b	G	test_writer_fence_merge	-	-	tcp	3	30
 K280	a	G,K280	-	-	-	tcp	3	30
+K284	a	G,K284	-	-	-	tcp	3	30
