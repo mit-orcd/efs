@@ -21,6 +21,8 @@ import threading
 import socket
 import subprocess
 from raft_form import form
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from store_root import store_root
 import select
 import tempfile
 from raft_tail import commands as raft_commands
@@ -238,7 +240,7 @@ if a.memory_limit_bytes:
     assert ceiling!='max' and int(ceiling)==a.memory_limit_bytes,(memory_group,ceiling)
     assert (memory_group/'memory.swap.max').read_text().strip()=='0'
     memory_before=dict(line.split() for line in (memory_group/'memory.events').read_text().splitlines())
-parents = a.root or ['/data1/efs', '/data2/efs']
+parents = a.root or [store_root()] * 2
 assert len(parents) == 2
 for port in range(a.port, a.port+4):
     with socket.socket() as sock:
