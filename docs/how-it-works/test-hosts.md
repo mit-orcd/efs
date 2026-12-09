@@ -78,7 +78,8 @@ when the task ends.
 - Cleanup: delete trees with `~/bin/edelete --force --delete <dir>` (guard with
   `[ ! -e "$d" ] ||`, it returns 2 for a missing path), single files with
   `rm -f`; `rm -rf` only where `~/bin/edelete` is absent. Remove the tar too.
-  `scripts/wave_gate.sh --clean <name>` does this for `/tmp/efs-<name>*`.
+  `scripts/wave_gate.sh --clean <name>` does this for `/tmp/efs-<name>*` and the
+  gate's store directory `/data1/efs/runs/<name>`.
 
 ## A shipped tree has no `.git`
 
@@ -86,6 +87,9 @@ when the task ends.
 without it.
 
 ## The wave gate
+
+Daemon stores go to `/data1/efs/runs/<name>` ([`EFS_STORE_ROOT`](testing.md#testing-across-hosts)),
+so run the gate as the account that owns `/data1/efs`.
 
 Ship a tar of the tree to the host, then run **on the host**:
 

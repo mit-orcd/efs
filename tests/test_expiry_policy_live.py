@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons  # noqa: E402
 from k33_daemons import Cluster, MGMT, Mount, fuse_ok, mgmt, SLOW  # noqa: E402
+from store_root import store_root
 
 root = Path(__file__).resolve().parents[1]
 EFSD = root / 'efsd'
@@ -140,7 +141,8 @@ m = None
 ok = False
 try:
     # 1. The removed environment switch refuses and names the policy.
-    p = subprocess.run([str(EFSD), c.ep(1), str(work / 'refused')], capture_output=True, text=True,
+    store_root()
+    p = subprocess.run([str(EFSD), c.ep(1), str(c.dir / 'refused')], capture_output=True, text=True,
                        env=dict(env, EFS_EXPIRY='1'), timeout=30)
     assert p.returncode != 0 and 'EFS_EXPIRY' in p.stderr and \
         'efs-mgmt expiry-policy NODE:PORT cluster set on|off' in p.stderr, p

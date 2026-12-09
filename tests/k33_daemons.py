@@ -2,7 +2,7 @@
 
 Used by tests/test_w153_formation.py, tests/test_k33_growth.py and
 tests/test_k33_autoid.py. Every daemon gets a free loopback port (never
-17xxx), a store under the test's work directory and a discovery port that
+17xxx), a store under EFS_STORE_ROOT (tests/store_root.py) and a discovery port that
 is 0 (off) unless the test names a private one; discovery probes only `lo`.
 The seed starts as `efsd ADDR:PORT STORAGE`; a joiner as `efsd --join
 [SEED] --listen ADDR:PORT STORAGE`. Ports are handed out in increasing
@@ -17,6 +17,8 @@ neither hook.
 """
 import _thread, codecs, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
+
+from store_root import store_dir, store_root
 
 root = Path(__file__).resolve().parents[1]
 EFSD, MGMT, FUSE = root / 'tests/faults/efsd', root / 'efs-mgmt', root / 'efs-fuse'
@@ -101,8 +103,14 @@ class Cluster:
     poll_max = 1.0   # longest sleep between two looks in the formation and placement waits; a test may lower its own
 
     def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
-        self.dir = work / name
-        self.dir.mkdir()
+        # Stores (and the logs beside them) go on the data volume; work/name links there. Without EFS_STORE_ROOT
+        # nothing can start (start() refuses), which is enough for the units that drive a Cluster with stubs.
+        if os.environ.get('EFS_STORE_ROOT'):
+            self.dir = store_dir(work / name)
+        else:
+            self.dir = work / name
+            self.dir.mkdir()
+        self.mnt = work / '.m' / name   # mount points stay off the store volume (a host may refuse FUSE there)
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}
@@ -174,6 +182,7 @@ class Cluster:
     def start(self, i, join=None, store=None, extra_env=None, listen=True, args=(), quota='1G'):
         """join: None (seed / restart by endpoint), a node number, 'discover'
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
+        store_root()
         store = self.dir / (store or f'n{i}')
         store.mkdir(exist_ok=True)
         # A new store that asks its seed before the seed listens loses a whole join retry.
@@ -527,8 +536,8 @@ class Mount:
     def __init__(self, c, node, name, env=None, extra_args=(), *, options=(), path_name=None):
         # A desktop host reaches into test mounts. The dot directory hides one from the volume monitor (it holds
         # the root open: fusermount3 -u returns EBUSY) and the file indexer; fsname=none below from gvfsd-trash.
-        (c.dir / '.m').mkdir(exist_ok=True)
-        self.path = c.dir / '.m' / (name if path_name is None else path_name)
+        c.mnt.mkdir(parents=True, exist_ok=True)
+        self.path = c.mnt / (name if path_name is None else path_name)
         self.path.mkdir()
         self.logp = c.dir / f'{name}.log'
         self.log = open(self.logp, 'w')

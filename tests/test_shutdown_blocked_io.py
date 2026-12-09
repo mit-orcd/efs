@@ -27,6 +27,7 @@ wait gives up (negative control: run one case per argument, e.g.
 """
 from pathlib import Path
 import os, shutil, socket, subprocess, sys, tempfile, threading, time
+from store_root import store_root
 
 root = Path(__file__).resolve().parents[1]
 binary = Path(os.environ.get('EFS_SHUTDOWN_FAULT_BINARY') or root/'tests/faults/efsd')
@@ -39,8 +40,7 @@ BOUND_MS = TOTAL_MS + REPORT_MS + SLACK_MS
 if not binary.exists():
     sys.exit(f'{binary} missing: run `make tests/faults/efsd` first')
 
-storage_tmp = os.environ.get('EFS_TEST_STORAGE_TMPDIR') or None
-work = Path(tempfile.mkdtemp(prefix='efs-shutdown-blocked-', dir=storage_tmp))
+work = Path(tempfile.mkdtemp(prefix='efs-shutdown-blocked-', dir=store_root()))
 print('work:', work, 'binary:', binary, flush=True)
 
 

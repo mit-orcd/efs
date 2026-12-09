@@ -17,7 +17,7 @@ import time
 from k33_daemons import Cluster, place_leaders
 
 root=Path(__file__).resolve().parents[1]
-work=Path(tempfile.mkdtemp(prefix='efs-read-proof-stop-',dir=os.environ.get('EFS_TEST_STORAGE_TMPDIR') or os.environ.get('TMPDIR')))
+work=Path(tempfile.mkdtemp(prefix='efs-read-proof-stop-',dir=os.environ.get('TMPDIR')))
 print('work:',work,flush=True)
 keep=os.environ.get('EFS_TEST_KEEP')=='1'
 client=root/'tests/test_read_proof_shutdown_client'

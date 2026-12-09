@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k05-mount-') as directory:
                 process.communicate()
 
     class NoCluster:
-        dir, env = work / 'cluster', None
+        dir, mnt, env = work / 'cluster', work / 'cluster/.m', None
         mount_logs, mounts, notes = [], [], []
 
         def ep(self, node):

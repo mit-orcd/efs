@@ -35,6 +35,20 @@ In the result, distinguish a required case blocked by a missing capability
 
 ## Testing across hosts
 
+**Set the store root first.** Every test that starts a daemon puts its backing
+store under `EFS_STORE_ROOT`, an existing writable run directory on the host's
+data volume: `/data1/efs/runs/<run>`, or `/data1/NN` on a numbered slot. The
+[check](../../tests/store_root.py) refuses an unset variable, any other path,
+tmpfs and NFS, and names the path it refused. Work directories and FUSE mount
+points stay under `TMPDIR`, so keep `TMPDIR` where the host allows FUSE mounts.
+Remove the run directory when the run ends.
+
+```sh
+mkdir /data1/efs/runs/$RUN
+mkdir -p $HOME/tmp-$RUN
+EFS_STORE_ROOT=/data1/efs/runs/$RUN TMPDIR=$HOME/tmp-$RUN make test
+```
+
 Choose the host layout by what the test must demonstrate.
 
 | What you need to demonstrate | How to run it |
