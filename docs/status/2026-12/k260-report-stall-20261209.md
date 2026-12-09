@@ -2,7 +2,7 @@
 
 - **Purpose:** a design for [K260](../k/K260.md) (D95, alpha 1.1): how `write()` keeps being fed while a REPORT is out. Asked for by the "fable questions" session.
 - **Verdict:** design only, **no product change**. The RDMA measurement was **NOTRUN**: no libfuse >= 3.17.4 exists on the ORCD hosts and a build needs a download (meson and ninja by pip, or a git clone), which this session may not do. The by-id wait was probed on amd (functional counts, a loaded host, no RDMA, not a timing). Source: devel `6288972af`, unchanged.
-- **Gate:** none. Reproduction: `scripts/evidence/k260/report-stall/` (`probe.py`, `run_amd.py`, `reduce.py`).
+- **Gate:** none. Reproduction: `scripts/evidence/k260/report-stall/probe.py TREE` (timing probes on a scratch copy), `scripts/evidence/k260/report-stall/run_amd.py GIB OUT` (3 members, one mount, needs `EFS_STORE_ROOT`) and `scripts/evidence/k260/report-stall/reduce.py OUT`. Steps: `git archive 6288972af` to a scratch dir, `python3 probe.py src`, `make efsd efs-mgmt efs-fuse` (system fuse3 3.18.2 on amd, `EFS_FUSE_PREFIX=/usr`), link `tests/faults/efsd` to `efsd`, run, reduce, delete the run directory and the scratch tree.
 
 ## What the code says (read, not measured)
 
