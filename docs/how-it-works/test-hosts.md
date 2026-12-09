@@ -53,7 +53,8 @@ gate does the same. Set `EFS_FUSE_PREFIX=<dir>` only to take another prefix
 ## Never touch
 
 On any host: `efsd` on ports 17432 to 17435, everything under `/data1/efs`
-(read only), the `efs` user and its mounts, ports 27432 and 27433,
+outside your own `runs/<run>` directory (read only), the `efs` user's mounts and
+processes that you did not start, ports 27432 and 27433,
 `/data1/efs/mnt`, `/data1/efs/orcd-mini-mnt`, the `efs-fuse` process of that
 mount on node9900, the stores on fcstor003 to 006 and the `/tmp/efs-mount`
 mounts on fcstor007 to 013. Stop only processes you started, by pid. Never
@@ -61,15 +62,25 @@ mounts on fcstor007 to 013. Stop only processes you started, by pid. Never
 [distinct-host recipe](../status/2026-11/k38-distinct-host-rdma-20261107.md)
 for private clusters on fcstor hosts is a record of earlier runs.
 
-On the bare-metal hosts: work under `$HOME/efs-<name>/` (not `/tmp/efs-<name>`),
-never use `/data1` or `/data2` or ports 17432 to 17435, copy a tree only with
-`git archive HEAD | ssh <host> 'tar -x -C <dir>'`, and remove the directory
-when the task ends.
+On the bare-metal hosts, follow "Store locations" in
+[`AGENTS.md`](../../AGENTS.md):
+
+- Daemon stores go only in your run's `/data1/efs/runs/<run>`, never in `/tmp`
+  or `$HOME`. Create only that `<run>` directory; if `runs` is missing, report
+  it. Log in as the account that owns `/data1/efs`.
+- Never place stores beside the live cluster's or live client's paths.
+- Trees, `TMPDIR` and FUSE mount points go under `$HOME/efs-<name>/`.
+- Never use ports 17432 to 17435. Copy a tree only with
+  `git archive HEAD | ssh <host> 'tar -x -C <dir>'`.
+- Remove the run directory and `$HOME/efs-<name>/` when the task ends.
 
 ## Work layout
 
-- Tree `/tmp/efs-<name>`, `TMPDIR=/tmp/efs-<name>-tmp`, ports 18000 to 19999
-  only, a name such as `taskT6` for a task.
+- Behind the jump host: tree `/tmp/efs-<name>`, `TMPDIR=/tmp/efs-<name>-tmp`.
+  On the bare-metal hosts both go under `$HOME/efs-<name>/`.
+- Stores: `EFS_STORE_ROOT=/data1/efs/runs/<name>`, or the `/data1/NN` slot your
+  run owns.
+- Ports 18000 to 19999 only, a name such as `taskT6` for a task.
 - `SCREENDIR=$HOME/.screen` for `screen`. It is on the shared home, so
   `screen -ls` on one host lists other hosts' sessions as dead: never
   `screen -wipe`; match sessions by name and host.

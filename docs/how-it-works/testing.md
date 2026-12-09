@@ -76,7 +76,9 @@ The [default matrix](../../scripts/qualify_matrix.json) contains loopback
 topologies. For a distinct-host example, see the [ORCD TCP/RDMA runbook](../status/2026-11/batch-d-distinct-host-20261109.md#reproduction)
 and its [four-member RDMA description](../../scripts/evidence/task-ey/fcstor-4x1-rdma.json).
 That example uses `private_cluster`, which gives the driver ownership of
-startup and teardown, including removal of its private roots. Omit that block
+startup and teardown, including removal of its private roots. That root, and
+`--work` of a `--loopback` run, must be under `/data1/efs/runs/<run>` or
+`/data1/NN`; the driver refuses other paths. Omit that block
 when describing an existing cluster that must stay running. Use the actual
 deployment’s endpoints, paths and build identity.
 
