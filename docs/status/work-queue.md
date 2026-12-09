@@ -4,9 +4,9 @@
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](README.md) links newer platform evidence and scope changes; the [complete earlier index](archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
 
-### December 7: Alpha 1.0 Stage 3 blockers
+### December 7: Alpha 1.0 Stage 3 blockers (moved to alpha 1.1 on Dec 9, D95)
 
-User-directed ([D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7)), OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
+User-directed ([D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7), replaced by [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9)), OPEN: [K260 foreground dirty-cache insertion](k/K260.md) and
 [K261 PUT ticket admission](k/K261.md). The 10 GiB sequential RDMA profile
 separates the two costs. Qualification requires measured improvement and the
 affected Stage 2 gates on the resulting candidate. See the

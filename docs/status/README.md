@@ -29,17 +29,10 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
-The user designated [K260 dirty-cache insertion](k/K260.md) and
-[K261 PUT ticket admission](k/K261.md) as **Alpha 1.0 Stage 3 blockers**.
-Recorded as [D91](decisions.md#d91--k260-and-k261-block-alpha-10-user-dec-7).
-Both are OPEN. The measured hot paths and the verification still owed are
-in the item records and the [Stage 3 checklist](alpha-1.0-2plus1-checklist.md#p-stage-3-performance).
-
-Read profiling is the active performance investigation. The read-only rounds
-track [K263 metadata validation](k/K263.md), [K264 decoded-cache collisions](k/K264.md),
-[K265 demand-fetch latency](k/K265.md), [K266 FUSE copy and page acquisition](k/K266.md),
-and [K267 fragment verification](k/K267.md). K263 step 1 [merge gate](k/K263.md#merge-gate-of-step-1-december-8), Dec 8: bytes and units PASS; FAIL on time, a `read()` under a stopped metadata leader can take 12 s (devel 5–6 s). Fixed by [step 1b](k/K263.md#step-1b-december-8-one-wait-for-a-silent-member-verify), merged in wave 335. K267 [build of its two GO items](k/K267.md#build-of-the-two-go-items-december-8), Dec 8: home-root probe and aligned read in `alpha-1.1`, less member CPU per GiB read on one host; K267 stays OPEN.
-[K260](k/K260.md) and [K261](k/K261.md) remain parked as write blockers for Stage 3. [alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
+[K260 dirty-cache insertion](k/K260.md), [K261 PUT ticket admission](k/K261.md) and
+[K274 old-chunk read](k/K274.md) are **alpha 1.1 blockers** by the user's
+[D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9) (Dec 9; replaces D91). All three are OPEN.
+[alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
 
 ## Alpha 1.1 planning
 
@@ -62,7 +55,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K171 rule B fix evidence](2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
 
-[K261 one session proof per ticket batch](2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](2026-12/k260-lent-slot-20261208.md): code held on `claude/k261-one-proof` and `claude/k260-open-before-send`; each moved the wait without a write() or dd gain.
+[K261 one session proof per ticket batch](2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](2026-12/k260-lent-slot-20261208.md): code kept as bundles ([ledger 20261209-101](2026-11/ledger/20261209-101-branch-bundles.md)); each moved the wait without a write() or dd gain.
 
 [K260 buffer stages](2026-12/k260-buffer-stages-20261208.md): measured on devel 5eea08287; about 3 s of a 17.5 s 10 GiB write has no upload while a large REPORT is out, and 32 uploads at 5.4 ms bound the rest. [K264 built and K265 demand-fetch split](2026-12/k265-demand-fetch-20261208.md): aligned lanes fixed on alpha-1.1; at 32 readers queue wait and a 128 MiB cache body budget limit the rate; no product change for K265. Product change: [K260 64 uploads](2026-12/k260-uploads-64-20261208.md): VERIFY. 10 GiB RDMA write 14% (3 members) and 18% (4) faster, 1 MiB random 9% faster; first 4 KiB random pass 2-3% slower, accepted by the user with the memory cost. K260 stays OPEN.
 
