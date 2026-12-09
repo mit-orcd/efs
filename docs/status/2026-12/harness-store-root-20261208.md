@@ -35,6 +35,7 @@ the tree (`git archive <commit>`):
 
 ```sh
 mkdir /data1/efs/runs/$RUN
+mkdir -p $HOME/tmp-$RUN
 make test-bins
 EFS_STORE_ROOT=/data1/efs/runs/$RUN TMPDIR=$HOME/tmp-$RUN make -i test
 EFS_STORE_ROOT=/data1/efs/runs/$RUN TMPDIR=$HOME/tmp-$RUN EFS_TEST_TARGET=test-long EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh

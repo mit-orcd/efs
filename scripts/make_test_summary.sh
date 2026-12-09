@@ -22,6 +22,7 @@
 # output; then `NOTRUN index command first-mark` lines
 # (a fifth column `host limit` for a known host limit).
 # EFS_TEST_CMD_TIMEOUT (seconds, default 900) bounds each command.
+# EFS_STORE_ROOT must name the run's store directory (tests/store_root.py): without it no test daemon starts.
 # EFS_TEST_HARNESS_CACHE names a fresh run-private build directory. The
 # serial runner creates and removes one by default. Set it explicitly to
 # enable reuse in a parallel run, or leave it empty to disable reuse.

@@ -45,6 +45,7 @@ Remove the run directory when the run ends.
 
 ```sh
 mkdir /data1/efs/runs/$RUN
+mkdir -p $HOME/tmp-$RUN
 EFS_STORE_ROOT=/data1/efs/runs/$RUN TMPDIR=$HOME/tmp-$RUN make test
 ```
 
