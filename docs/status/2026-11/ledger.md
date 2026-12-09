@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 346: store-root follow-ups](ledger/20261209-096-store-root-followups.md): **Dec 9**
 - [Wave 345: K280 wait traced](ledger/20261209-095-k280-trace.md): **Dec 9**
 - [Wave 344: K280 reproduced; K282 opened](ledger/20261209-094-k280-k282.md): **Dec 9**
 - [Wave 343: K267 refusal precedence](ledger/20261209-093-k267-precedence.md): **Dec 9**

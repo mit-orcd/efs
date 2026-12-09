@@ -1,0 +1,3 @@
+# Wave 346: store-root follow-ups
+
+[Register](../../alpha-1.0-2plus1-checklist.md): **Dec 9**. Six test-harness follow-ups of wave 340 merged ([page](../../2026-12/store-root-followups-20261208.md)), tests, scripts and docs only: the K54 seal step waits on its condition (devel 22 of 24 red, head 24 of 24); timed-out daemon tests no longer leave daemons or FUSE mounts behind; host docs follow the store locations; `qualify.py` refuses stores off the data volume; `test_store_durability` runs on amd; evidence `Cluster.start()` overrides use the store root. `make -i test` 0 failed on both trees on amd and nuc; amd `test-long` 18 failed against devel's 27 under outside load (17 common), so a quiet-host `test-long` is owed. No K row changes.
