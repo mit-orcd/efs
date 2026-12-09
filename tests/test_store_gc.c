@@ -179,7 +179,7 @@ static void test_root_probe(const uint8_t *body)
   home[ci]=server_find_fragment_root(&s,&ex,600,ci,0);assert(home[ci]>=0);used|=1u<<home[ci];
   assert(!probe_get(&s,&ex,600,ci,body,out)&&!probe_misses);
   assert(aligned_allocs==1); /* one aligned buffer per GET, read into directly */
-  if(home[ci]>0&&home[ci]<NROOTS-1&&h<0){h=home[ci];hc=ci;}
+  if(home[ci]>0&&home[ci]<NROOTS-2&&h<0){h=home[ci];hc=ci;}
  }
  assert(__builtin_popcount(used)>=8&&h>0);
  server_writer_pool_stop(&s);
@@ -196,8 +196,8 @@ static void test_root_probe(const uint8_t *body)
   assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
   assert(!probe_get(&s,&ex,600,hc,body,out)&&probe_misses==1+r-(h<r));
   if(r==h-1||r==h+1){
-   /* Home unreadable: found before it in the old order, else EIO. */
-   bad_root=dir[h];assert(probe_get(&s,&ex,600,hc,body,out)==(r<h?EFS_OK:EFS_ERR_IO));bad_root=NULL;
+   /* Home unreadable: the good copy is served from either side. */
+   bad_root=dir[h];assert(!probe_get(&s,&ex,600,hc,body,out));bad_root=NULL;
    /* Home missing altogether: found. */
    char away[EFS_TEST_PATH+8];snprintf(away,sizeof(away),"%s.away",dir[h]);
    assert(!rename(dir[h],away));assert(!probe_get(&s,&ex,600,hc,body,out));assert(!rename(away,dir[h]));
@@ -210,6 +210,31 @@ static void test_root_probe(const uint8_t *body)
  efs_tls_write_root=h;
  assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
  bad_root=dir[h-1];assert(!probe_get(&s,&ex,600,hc,body,out)&&!probe_misses);bad_root=NULL;
+ /* A torn copy never hides a good one, wherever the two sit; with no good
+  * copy the answer is the lowest root's, as the 0..n-1 scan gave it. */
+ const int pair[][2]={{h,h-1},{h,h+1},{h-1,h+1},{h+1,h-1}}; /* torn, good */
+ for(int i=0;i<4;i++){
+  char torn[8192];
+  assert(!server_unlink_fragment_files(&s,&ex,600,hc,0));
+  efs_tls_write_root=pair[i][1];
+  assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
+  efs_tls_write_root=pair[i][0]; /* last: the location cache now names it */
+  assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
+  fragment_path_at(&s,(uint32_t)pair[i][0],&ex,600,hc,0,torn,sizeof(torn));
+  assert(!truncate(torn,EFS_FRAGMENT_SIZE/2));
+  uint8_t got[EFS_HASH_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
+  assert(!server_read_fragment_with_sum(&s,&ex,600,hc,0,out,&len,got,&ok)); /* cache hit */
+  assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
+  uint64_t refused=server_fragment_refusals();
+  assert(!probe_get(&s,&ex,600,hc,body,out));
+  /* Logged when the scan meets it: at home, or before the good copy. */
+  assert(server_fragment_refusals()==refused+(pair[i][0]==h||pair[i][0]<pair[i][1]));
+  char good[8192];fragment_path_at(&s,(uint32_t)pair[i][1],&ex,600,hc,0,good,sizeof(good));
+  assert(!unlink(good));
+  assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_CHECKSUM);
+  bad_root=dir[0];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_IO);bad_root=NULL; /* lowest wins */
+  bad_root=dir[NROOTS-1];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_CHECKSUM);bad_root=NULL;
+ }
  assert(gc_inode(&s,1,600)==EFS_OK);
  efs_tls_write_root=0;free(out);
 }

@@ -158,7 +158,7 @@ enum { M_OK, M_FLIP, M_SUBST, M_LIE, M_INTEGRITY, M_NOTFOUND, M_CLOSE };
 enum { K_BASE, K_SPAN, K_SEG, K_KINDS };
 static uint8_t frag[K_KINDS][3][FL], sums[K_KINDS][3][EFS_HASH_SIZE];
 static uint32_t seg_fl;
-static int use_rdma;
+static _Atomic int use_rdma; /* read by server threads */
 static unsigned direct_replies;
 static int counted_recv_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
                              void *hdr, uint32_t hl, void *body, uint32_t bl)
@@ -169,8 +169,9 @@ static int counted_recv_into(struct efs_conn *c, uint8_t *type, uint8_t *status,
 }
 #define efs_conn_recv_msg_into counted_recv_into
 /* mode[kind][fi][n]: the reply to the n-th request (the last repeats). */
-static int mode[K_KINDS][3][4];
-static int served[K_KINDS][3];
+/* Atomic: main reads and sets these while server threads run, and TSan sees no ordering through RDMA. */
+static _Atomic int mode[K_KINDS][3][4];
+static _Atomic int served[K_KINDS][3];
 static pthread_mutex_t serve_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void reset(void)
