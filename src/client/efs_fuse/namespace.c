@@ -730,6 +730,22 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
     return efs_rc_to_errno(rc);
 }
 
+/* K280: a truncate to the size the file has changes nothing. With this mount's own exclusive rights no peer can have
+ * changed it, so the size is the one a stat() under those rights shows: no barrier, no recall of the mount's own
+ * rights (which waits behind a publication's RESOLVEs for as long as the members take). `row` is the authoritative
+ * row. An open handle only (the by-path checks stay); a setuid/setgid file keeps the kernel's privilege removal. */
+static int truncate_same_size_own(fuse_ino_t ino, const struct efs_inode *row, off_t size, struct fuse_file_info *fi)
+{
+    struct efs_inode cur;
+    struct efs_metadata_barrier own = {0};
+    int same = 0;
+    if (fi && fi->fh && S_ISREG(row->mode) && !(row->mode & (S_ISUID | S_ISGID)) &&
+        efs_metadata_local(&own, row) == EFS_OK && own.local.file)
+        same = efs_client_stat_open((efs_ino_t)ino, &cur) == EFS_OK && cur.size == (uint64_t)size;
+    efs_metadata_end(&own);
+    return same;
+}
+
 int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
                                  struct fuse_file_info *fi)
 {
@@ -751,6 +767,10 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     struct efs_metadata_barrier barrier = {0};
     struct efs_inode row;
     int rc = efs_client_stat_refresh(ino, &row);
+    if (rc == EFS_OK && truncate_same_size_own(ino, &row, size, fi)) {
+        efs_client_rpc_set_deadline_ms(previous);
+        return 0;
+    }
     if (rc == EFS_OK)
         rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {

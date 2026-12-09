@@ -64,6 +64,8 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     b->id.seq = 1;
     return EFS_OK;
 }
+int efs_metadata_local(struct efs_metadata_barrier *b,const struct efs_inode *row){(void)b;(void)row;return EFS_OK;}
+int efs_client_stat_open(efs_ino_t i,struct efs_inode *r){(void)i;(void)r;return EFS_ERR_IO;}
 int efs_metadata_end(struct efs_metadata_barrier *b)
 {
     (void)b;
@@ -194,7 +196,7 @@ int main(void){
  return 0;
 }
 '''
-body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','fuse_write_errno','fuse_write_remove_privileges','efs_fuse_write','efs_fuse_write_buf','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','efs_fuse_truncate_ino'])
+body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','fuse_write_errno','fuse_write_remove_privileges','efs_fuse_write','efs_fuse_write_buf','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','truncate_same_size_own','efs_fuse_truncate_ino'])
 def run(body):
     with tempfile.TemporaryDirectory(prefix='efs-write-privileges-') as d:
         c=pathlib.Path(d)/'a.c';c.write_text(pre+body+main)

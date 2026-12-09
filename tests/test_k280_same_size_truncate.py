@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""K280: ftruncate() to the size a file already has returns 0 at once, however slow the members' commits are.
+
+Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one writer mount on member 1. The mount writes and
+fsyncs a file four times, which gives it cache rights (K236: the third data operation asks). While
+EFS_FAULT_RETIRE_DROP_FILE exists a publication keeps its pin after its RESOLVEs, and EFS_FAULT_RESOLVE_DELAY_MS=150
+holds each Raft entry of RESOLVEs that a drive inside a client call (the member's pin finish when the mount surrenders its
+rights) proposes for 150 ms, as a loaded member's commit does: a serial drive of 64 participants takes 9.6 s, a batched one a few commits. Then `ftruncate(fd, size)` with the file's own size.
+PASS: ftruncate() returns 0 in under 2 s. Before the change it takes the change barrier, which recalls the mount's own
+rights; the member refuses the SURRENDER behind the pin and drives it, one entry at a time; the call fails EIO at 8 s.
+`--probe` runs a same-size truncate, a growing truncate, chmod and utimens each on its own file and prints the time and
+errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of them on a fresh cluster (a later op meets the earlier ones' held commits).
+"""
+import os, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+SIZE = int(os.environ.get('K280_SIZE_MIB', '16')) << 20  # the participants of the publication grow with the size
+BOUND_S = 2.0
+
+
+def ops(fd, path):
+    return {
+        'same': lambda: os.ftruncate(fd, SIZE),
+        'grow': lambda: os.ftruncate(fd, SIZE + 4096),
+        'chmod': lambda: os.chmod(path, 0o600),
+        'utimens': lambda: os.utime(path, (1_000_000_000, 1_000_000_000)),
+    }
+
+
+def one(c, mount, drop, name, op):
+    path = mount.path / name
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        for r in range(4):  # cache rights: the third data operation asks
+            assert os.pwrite(fd, k.payload('k280 %d' % r, 1 << 20), 0) == 1 << 20
+            os.fsync(fd)
+        seen = sum(c.last_run(i).count('TXN_RETIRE not proposed') for i in (1, 2, 3))
+        drop.write_text('')
+        assert os.pwrite(fd, k.payload('k280 new', SIZE), 0) == SIZE
+        os.fsync(fd)
+        end = time.monotonic() + 30
+        while sum(c.last_run(i).count('TXN_RETIRE not proposed') for i in (1, 2, 3)) <= seen:
+            assert time.monotonic() < end, 'no publication tried to retire'
+            time.sleep(0.02)
+        held0 = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3))
+        at = time.monotonic()
+        err = None
+        try:
+            ops(fd, path)[op]()
+        except OSError as e:
+            err = e.strerror
+        took = time.monotonic() - at
+        held, prev = 0, None
+        end = time.monotonic() + 40
+        counting = os.environ.get('K280_MAX_ENTRIES') or '--probe' in sys.argv
+        while counting and held != prev and time.monotonic() < end:  # the drive goes on after the call returned or failed
+            prev = held
+            time.sleep(2)
+            held = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) - held0
+        if os.environ.get('K280_MAX_ENTRIES'):
+            assert held <= int(os.environ['K280_MAX_ENTRIES']), 'the drive proposed %d RESOLVE entries' % held
+        if counting:
+            print('%s: the pin finish proposed %d RESOLVE entries (each held by the fault)' % (op, held), flush=True)
+        return took, err
+    finally:
+        os.close(fd)
+
+
+def main():
+    if not k.fuse_ok():
+        print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
+        return 0
+    probe = '--probe' in sys.argv
+    work = Path(tempfile.mkdtemp(prefix='efs-k280-', dir=os.environ.get('TMPDIR')))
+    drop = work / 'drop-retire'
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env.setdefault('EFS_TRANSPORT', 'tcp')
+    env['EFS_FAULT_RETIRE_DROP_FILE'] = str(drop)
+    env['EFS_FAULT_RESOLVE_DELAY_MS'] = os.environ.get('K280_DELAY_MS', '600')
+    c = k.Cluster(work, 'c', (1, 2, 3), env)
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1)
+        c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, 1, groups=(0,), timeout=15)
+        k.place_leaders(c, 2, groups=(2,), timeout=15)
+        w = k.Mount(c, 1, 'writer')
+        only = [x[7:] for x in sys.argv if x.startswith('--only=')]
+        names = tuple(only) or (('same', 'grow', 'chmod', 'utimens') if probe else ('same',))
+        for op in names:
+            took, err = one(c, w, drop, 'f-' + op, op)
+            print('%s: %s after %.2f s' % (op, err or '0', took), flush=True)
+            drop.unlink(missing_ok=True)
+            if not probe and not only:
+                assert err is None and took < BOUND_S, 'same-size ftruncate(): %s after %.2f s' % (err or '0', took)
+        print('K280 same-size ftruncate PASS' if not probe else 'K280 probe done')
+        return 0
+    finally:
+        c.stop_all()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

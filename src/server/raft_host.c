@@ -11428,6 +11428,25 @@ static int host_resolve_send(struct efs_raft_host *h, const struct efs_txid *t, 
     return rc;
 }
 
+#if EFS_FAULTS
+/* K280 test hook (tests/test_k280_same_size_truncate.py): while EFS_FAULT_RETIRE_DROP_FILE names an existing file,
+ * EFS_FAULT_RESOLVE_DELAY_MS=<n> holds each Raft entry that carries
+ * RESOLVEs, proposed by a drive made inside a client call (stop set: host_pins_finish), for n ms, as a loaded member's
+ * commit does. Call it once per proposed RESOLVE entry: a drive that batches its RESOLVEs (K29 TXN_BATCH) must call it once
+ * per batch entry, or the fault is not in play. One stderr line per call; the test counts them. */
+static void host_fault_resolve_entry_delay(int stop)
+{
+    const char *delay = stop ? getenv("EFS_FAULT_RESOLVE_DELAY_MS") : NULL;
+    const char *drop = getenv("EFS_FAULT_RETIRE_DROP_FILE"); /* the hold lasts while the pin-keeping file exists */
+
+    if (delay && *delay && drop && access(drop, F_OK) == 0) {
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "raft-host: fault: RESOLVE entry held %s ms\n", delay);
+        usleep((useconds_t)strtoul(delay, NULL, 10) * 1000u);
+    }
+}
+#endif
+
 struct host_resolve_miss {
     uint32_t sh;         /* the first shard that failed */
     uint32_t refused;    /* shards whose apply refused */
@@ -11454,6 +11473,9 @@ static int host_resolve_shards(struct efs_raft_host *h, const struct efs_txid *t
             miss->unanswered++;
             continue;
         }
+#if EFS_FAULTS
+        host_fault_resolve_entry_delay(stop);
+#endif
         int rc = host_resolve_send(h, t, shards[i], decision, &refused);
         if (rc == EFS_OK)
             continue;
