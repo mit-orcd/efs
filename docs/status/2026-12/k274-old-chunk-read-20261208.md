@@ -347,11 +347,10 @@ build for the timings.
 
 ## Load inside write() (December 9)
 
-**Verdict: built and tested, read counts down (above all 0 / 0 for the unaligned rewrite), RDMA timing NOTRUN, so the merge rule is NOT met (the speed gain is not shown).** Branch `claude/k274-load-in-write-5129aa`
+**Verdict: built and tested, read counts down (2,048 / 2,048 to 0 / 0 on RDMA for the unaligned rewrite), time gain NOT beyond the spread, so the merge rule is NOT met.** Branch `claude/k274-load-in-write-5129aa`
 (on top of the flush-side skip `e399b021e`, merged in; the page sections above this one come from `alpha-1.1`). The merge
-rule's "unaligned rewrite faster beyond the spread" is **not shown**: fcstor012 and fcstor013 have no built private libfuse,
-and a build needs meson and ninja, which neither host has (the starter allowed a build from the local tarball only if no tool
-had to be installed). No timing of any kind was taken.
+rule's "unaligned rewrite faster beyond the spread" is **not met**: median wall 4.25 s to 3.98 s (6%) with overlapping
+ranges (see "Time on RDMA" below).
 
 ### Why the load exists, and what reads its result
 
@@ -433,6 +432,34 @@ piece under half a chunk, so it loads; the 4 KiB, `sparse256` and one-byte shape
 8-chunk and span rows are the one-byte warm-up writes and the existing span, which are partial. The last row dropped one load
 without a piece that qualifies; not explained (read-cache timing is the likely reason, not checked).
 
+### Time on RDMA
+
+fcstor012 and fcstor013, two members per host (three data slots each, `/data1/08` to `/data1/13`), **client on fcstor012**
+(shared with two members), RDMA `mlx5_2`, buffered, leaders node1/node2 throughout, `errors=0` in every run. Private libfuse
+**3.18.3 from `make libfuse`** (the committed recipe, pinned Meson and Ninja in a venv under the scratch tree; approved by
+the user for this task), the same for both sides. Base `6288972af`, head this branch at `8c1994072` plus the timing-script
+commit; members ran the head `efsd` for both sides. 2 GiB in 1 MiB `pwrite()` then `fsync()`; five runs a side, alternated
+(base first in runs 1, 3, 5); seconds, median (min to max):
+
+| Shape | base wall | head wall | base `fsync()` | head `fsync()` |
+| --- | --- | --- | --- | --- |
+| rewrite, buffer 16 bytes past a page | 4.25 (3.84 to 4.48) | 3.98 (3.88 to 4.10) | 0.26 (0.23 to 0.34) | 0.24 (0.21 to 0.25) |
+| rewrite, page-aligned (control) | 3.32 (3.17 to 3.95) | 3.47 (3.26 to 3.99) | 0.21 (0.10 to 0.33) | 0.27 (0.20 to 0.39) |
+| new file, unaligned (control) | 3.80 (3.64 to 3.94) | 3.85 (3.72 to 3.94) | 0.20 | 0.20 |
+| 65,536 random 4 KiB writes (control) | 68.13 (65.29 to 70.18) | 66.47 (65.50 to 67.59) | 0.83 | 0.81 |
+| 10 GiB sequential read through a new mount (control) | 5.57 (5.50 to 5.64) | 5.73 (5.55 to 5.86) | | |
+
+Old-chunk reads inside `write()` / at flush (one run a side of probe builds of the same two trees, `COUNT=1`): unaligned
+rewrite **2,048 / 2,048 to 0 / 0**; aligned rewrite and new file 0 / 0 on both sides. A final run a side with a byte check
+(each file read back through a new mount): all equal, both sides.
+
+**Reading.** The unaligned rewrite is 6% faster at the median and the ranges overlap (base minimum 3.84 s is below head's
+maximum 4.10 s): **not beyond the spread**. `fsync()` is the same within its spread. No control is slower beyond its spread;
+the aligned rewrite (+0.15 s) and the 10 GiB read (+0.16 s) are higher at the median with overlapping ranges, on code that
+the head does not change on those paths. The cost of the load (2,048 reads of 128 KiB, about 1 ms of client time each, spread
+over the writer) is small against the 4 s the 2 GiB write takes on this setup, which is why removing it does not show.
+The same finding as the flush-side skip alone (December 8): fewer reads, no time gain beyond noise.
+
 ### Tests
 
 - `tests/test_k274_lazy_load.py` (unit, sliced like `test_k274_skip_flush_read.py`, run by `test_writer_fence_merge.py`, TSan,
@@ -464,11 +491,11 @@ The janitor's `BrokenPipeError` in the first run: cause not established (no log 
 
 ### Not checked
 
-RDMA and every timing (above); `fsync()` and wall-time gain (only counts are measured); the page-aligned, new-file, 4 KiB random and 10 GiB read
+A second client host; O_DIRECT; the RDMA read counts are from one run a side; the page-aligned, new-file, 4 KiB random and 10 GiB read
 controls (none touch the changed path but none was measured); a second piece that fails (only the failed load); the append stage meeting a
 lazy entry; map eviction under metadata pressure; `O_DIRECT`; concurrent writer threads on one chunk (the fold refusal,
 `dcache_merge_owned` returning 2, is hit by a direct call in the unit test, not by a race); packed files; a mount on a
-separate host. The mounted case used TCP.
+separate host. The mounted case used TCP; the timings used RDMA.
 
 ### Reproduce
 

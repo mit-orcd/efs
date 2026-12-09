@@ -9,7 +9,7 @@ for i in 1 2 3 4 5 check; do
     case $i in 2|4) order="head base" ;; *) order="base head" ;; esac
     for side in $order; do
         env=; [ $i != check ] || env=CHECK=1
-        $O fcstor012 "$env timeout 600 bash -s -- run $side $side$i" < "$H" 2>&1 | grep -v bashrc
+        $O fcstor012 "$env timeout 1200 bash -s -- run $side $side$i" < "$H" 2>&1 | grep -v bashrc
         [ ${PIPESTATUS[0]} = 0 ] || { echo "STOP at $side$i"; exit 1; }
     done
 done

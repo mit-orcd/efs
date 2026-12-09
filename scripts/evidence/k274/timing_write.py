@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K274 timing writer. usage: timing_write.py prepare|run|check|rand|read FILE SHIFT MIB
-rand: 4 KiB pwrite() at random 4 KiB offsets of the existing file (MIB/32 writes, so a 2 GiB file gets 65,536), then
+rand: 4 KiB pwrite() at random 4 KiB offsets of the existing file (MIB x 32 writes: 65,536 for a 2 GiB file), then
 fsync(); read: sequential 1 MiB pread() of the whole file (MIB of them); both print wall (and fsync) seconds.
 run: MIB x 1 MiB pwrite() from a buffer SHIFT bytes past a page, then fsync(); prints wall and fsync seconds.
 prepare: the same bytes from a page-aligned buffer (the file that run then rewrites). check: compare the bytes."""
@@ -20,7 +20,7 @@ if mode == 'rand':
     fd = os.open(path, os.O_WRONLY)
     rnd, small = random.Random(2740), block[:4096]
     t0 = time.monotonic()
-    for i in range(mib // 32):
+    for i in range(mib * 32):
         assert os.pwrite(fd, small, rnd.randrange(mib * 256) * 4096) == 4096
     t1 = time.monotonic()
     os.fsync(fd)
