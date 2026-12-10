@@ -408,12 +408,13 @@ Historical October 22 legend (retained):
 | K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | OPEN | yes | [K282](k/K282.md) |
 | K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | OPEN | yes | [K283](k/K283.md) |
 | K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | FIXED | yes | [K284](k/K284.md) |
-| K285 | open() returns EIO while a mount holds bytes whose flush was refused with ENOSPC | client open of a file with retained refused bytes; application-visible errno | VERIFY | yes | [K285](k/K285.md) |
-| K286 | stat() on another mount reports a size that read() does not return for a file whose first flush was refused | client attributes served from a refused owner's rights row; size without bytes | VERIFY | yes | [K286](k/K286.md) |
-| K287 | The owner's read() returns ENOSPC after another mount only read a file whose flush was refused | owner read admission during a recall of a file with retained refused bytes; application-visible errno | VERIFY | yes | [K287](k/K287.md) |
-| K288 | truncate() and chmod() on another mount return EIO after 8 s and 30 s beside a refused flush | mutating metadata calls during a recall of a file with retained refused bytes; application-visible errno and wait | VERIFY | yes | [K288](k/K288.md) |
+| K285 | open() returns EIO while a mount holds bytes whose flush was refused with ENOSPC | client open of a file with retained refused bytes; application-visible errno | FIXED | yes | [K285](k/K285.md) |
+| K286 | stat() on another mount reports a size that read() does not return for a file whose first flush was refused | client attributes served from a refused owner's rights row; size without bytes | FIXED | yes | [K286](k/K286.md) |
+| K287 | The owner's read() returns ENOSPC after another mount only read a file whose flush was refused | owner read admission during a recall of a file with retained refused bytes; application-visible errno | FIXED | yes | [K287](k/K287.md) |
+| K288 | truncate() and chmod() on another mount return EIO after 8 s and 30 s beside a refused flush | mutating metadata calls during a recall of a file with retained refused bytes; application-visible errno and wait | FIXED | yes | [K288](k/K288.md) |
+| K289 | The first mount of a newly formed cluster fails with "cluster not formed" in about 1 of 70 starts | client mount start-up against a member that has not applied formation yet | OPEN | yes | [K289](k/K289.md) |
 
-Current counts: 51 FIXED / 114 VERIFIED / 76 VERIFY / 6 CLOSED / 7 DECIDED / 34 OPEN (288 rows).
+Current counts: 55 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (289 rows).
 <!-- K-REGISTER:END -->
 
 
