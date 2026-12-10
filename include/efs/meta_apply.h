@@ -519,7 +519,7 @@ int efs_meta_apply_trunc_sweep(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                                uint8_t lane, uint64_t target, uint32_t cs,
                                const struct efs_fence_history *snap);
 int efs_meta_apply_sweep_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
-                              uint8_t lane, uint64_t target);
+                              uint64_t lanes, uint64_t target);
 int efs_meta_apply_retire(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                           uint64_t target);
 /* Sweep state of a lane stamp: swept_epoch; NOT_FOUND without a stamp. */

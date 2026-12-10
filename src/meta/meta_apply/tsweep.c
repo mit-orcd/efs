@@ -267,24 +267,25 @@ int efs_meta_get_lane_sweep_target(struct efs_kv *kv, efs_ino_t ino, uint64_t ge
     return sweep_target ? lane_sweep_read(kv, ino, gen, lane, &swept, sweep_target) : EFS_ERR_INVAL;
 }
 
-/* Inode group: record that `lane` holds swept_epoch >= target. Obsolete or
- * foreign evidence is OK with no change. */
+/* Inode group: record that every lane in the mask `lanes` holds swept_epoch >=
+ * target. Obsolete or foreign evidence is OK with no change. */
 int efs_meta_apply_sweep_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
-                              uint8_t lane, uint64_t target)
+                              uint64_t lanes, uint64_t target)
 {
     struct efs_meta_row row;
     struct efs_fence_history h;
     uint8_t k[EFS_KV_KEY_MAX], v[EFS_META_FENCE_BYTES];
     uint32_t kl = 0, vl = 0;
     int rc;
-    if (!kv || !ino || lane >= EFS_META_LANES || !target)
+    if (!kv || !ino || !lanes || !target)
         return EFS_ERR_INVAL;
     rc = efs_meta_apply_get_inode(kv, ino, &row);
     if (rc == EFS_ERR_NOT_FOUND)
         return EFS_OK;
     if (rc != EFS_OK)
         return rc;
-    if (row.generation != gen || !(row.active_lanes & (1ull << lane)))
+    lanes &= row.active_lanes;
+    if (row.generation != gen || !lanes)
         return EFS_OK;
     rc = fence_history_read(kv, ino, gen, EFS_META_FENCE_INODE, NULL, NULL, NULL, &h);
     if (rc != EFS_OK)
@@ -292,9 +293,9 @@ int efs_meta_apply_sweep_done(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     for (uint32_t i = 0; i < h.count; i++) {
         if (h.entries[i].epoch != target)
             continue;
-        if (h.entries[i].done & (1ull << lane))
+        if ((h.entries[i].done & lanes) == lanes)
             return EFS_OK;
-        h.entries[i].done |= 1ull << lane;
+        h.entries[i].done |= lanes;
         rc = content_fence_key(ino, gen, EFS_META_FENCE_INODE, k, &kl);
         if (rc == EFS_OK)
             rc = efs_meta_pack_fence_history(&h, v, sizeof(v), &vl);

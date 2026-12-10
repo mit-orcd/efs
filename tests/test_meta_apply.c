@@ -9178,14 +9178,14 @@ static void test_trunc_sweep(void)
                   EFS_ERR_INVAL, "target 0 refused");
     }
     /* Retirement waits for every active lane. */
-    CHECK(efs_meta_apply_sweep_done(kv, ino, r.generation, 0, 1) == EFS_OK, "done lane 0");
+    CHECK(efs_meta_apply_sweep_done(kv, ino, r.generation, 1u, 1) == EFS_OK, "done lane 0");
     CHECK(efs_meta_apply_retire(kv, ino, r.generation, 1) == EFS_ERR_INVAL,
           "retire refused while lane 1 is not done");
     CHECK(sweep_lane(kv, ino, 1) == EFS_OK &&
               efs_meta_apply_get_chunk(kv, ino, 1, &got) == EFS_OK && got.base_clip == 0,
           "lane 1 row lies below the boundary");
-    CHECK(efs_meta_apply_sweep_done(kv, ino, r.generation, 1, 1) == EFS_OK, "done lane 1");
-    CHECK(efs_meta_apply_sweep_done(kv, ino, r.generation, 1, 7) == EFS_OK,
+    CHECK(efs_meta_apply_sweep_done(kv, ino, r.generation, 2u, 1) == EFS_OK, "done lane 1");
+    CHECK(efs_meta_apply_sweep_done(kv, ino, r.generation, 2u, 7) == EFS_OK,
           "evidence for an unknown target is OK with no change");
     CHECK(efs_meta_apply_retire(kv, ino, r.generation, 1) == EFS_OK, "retire");
     CHECK(efs_meta_get_inode_authority_tx(kv, ino, coord_fn, &cc, &r, &h) == EFS_OK &&

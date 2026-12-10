@@ -310,9 +310,12 @@
 #define EFS_MD_CMD_BOOTSTRAP_LANE 79 /* [ino:8][gen:8][lane:1][epoch:8], 26 B */
 /* D25 sweep (protocol §1.2, §4). TRUNC_SWEEP on the lane's group, the other
  * two on the inode's group. */
-#define EFS_MD_CMD_TRUNC_SWEEP 80 /* [ino:8][gen:8][lane:1][target:8][cs:4]
+/* Both carry a lane mask (K282): one entry per lane made a 64-lane round 129 commits, which outlasted ftruncate()'s
+ * 8 s on a loaded host. TRUNC_SWEEP takes at most TRUNC_SWEEP_LANES_MAX lanes, all of the entry's group. */
+#define EFS_MD_TRUNC_SWEEP_LANES_MAX 16 /* bounds one entry's apply work: 64 chunk rows a lane */
+#define EFS_MD_CMD_TRUNC_SWEEP 80 /* [ino:8][gen:8][lanes:8][target:8][cs:4]
                                    * [count:1][count x (epoch:8 size:8)] */
-#define EFS_MD_CMD_SWEEP_DONE  81 /* [ino:8][gen:8][lane:1][target:8], 26 B */
+#define EFS_MD_CMD_SWEEP_DONE  81 /* [ino:8][gen:8][lanes:8][target:8], 33 B */
 #define EFS_MD_CMD_RETIRE      82 /* [ino:8][gen:8][target:8], 25 B */
 /* Data-plane GC (spec L7). GC_ACK runs on the group whose anchor shard
  * holds the record: sets one fragment's ack bit, retiring the record when

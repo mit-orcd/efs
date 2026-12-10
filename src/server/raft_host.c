@@ -2592,40 +2592,54 @@ static int apply_trunc_sweep_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 {
     struct efs_fence_history snap;
     efs_ino_t ino;
-    uint8_t lane, count;
-    int rc;
+    uint64_t lanes;
+    uint8_t count;
+    int rc, any = 0, refused = EFS_OK;
 
-    if (clen < 31 || (count = cmd[30]) == 0 || count > EFS_FENCE_HISTORY_MAX ||
-        clen != 31u + 16u * count || !rd64be(cmd + 1) || !rd64be(cmd + 9) ||
-        cmd[17] >= EFS_META_LANES || !rd64be(cmd + 18))
+    if (clen < 38 || (count = cmd[37]) == 0 || count > EFS_FENCE_HISTORY_MAX ||
+        clen != 38u + 16u * count || !rd64be(cmd + 1) || !rd64be(cmd + 9) ||
+        !(lanes = rd64be(cmd + 17)) || __builtin_popcountll(lanes) > EFS_MD_TRUNC_SWEEP_LANES_MAX ||
+        !rd64be(cmd + 25))
         return EFS_ERR_PROTO;
     ino = rd64be(cmd + 1);
-    lane = cmd[17];
-    if (efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
-        return EFS_ERR_INVAL;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++)
+        if ((lanes & (1ull << lane)) && efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
+            return EFS_ERR_INVAL;
     memset(&snap, 0, sizeof(snap));
     snap.count = count;
     for (uint32_t i = 0; i < count; i++) {
-        snap.entries[i].epoch = rd64be(cmd + 31 + 16 * i);
-        snap.entries[i].size = rd64be(cmd + 39 + 16 * i);
+        snap.entries[i].epoch = rd64be(cmd + 38 + 16 * i);
+        snap.entries[i].size = rd64be(cmd + 46 + 16 * i);
     }
-    rc = efs_meta_apply_trunc_sweep(h->kv, ino, rd64be(cmd + 9), lane,
-                                    rd64be(cmd + 18), rd32be(cmd + 26), &snap);
-    if (rc != EFS_OK)
+    /* Each lane stands alone: one held by a transaction intent keeps its cursor and the others advance. The verdict
+     * is OK when any lane applied; the proposer reads each lane's stamp. */
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+        if (!(lanes & (1ull << lane)))
+            continue;
+        rc = efs_meta_apply_trunc_sweep(h->kv, ino, rd64be(cmd + 9), lane,
+                                        rd64be(cmd + 25), rd32be(cmd + 33), &snap);
+        if (rc == EFS_OK) {
+            any = 1;
+            continue;
+        }
         efs_telemetry_log(0, "raft-host: apply trunc-sweep rc=%d index=%llu ino=%llu lane=%u\n",
                 rc, (unsigned long long)index, (unsigned long long)ino, (unsigned)lane);
-    return rc;
+        if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM)
+            return rc;
+        refused = rc;
+    }
+    return any ? EFS_OK : refused;
 }
 
 static int apply_sweep_done_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                                 uint32_t clen, uint8_t group)
 {
-    if (clen != 26 || !rd64be(cmd + 1) || cmd[17] >= EFS_META_LANES || !rd64be(cmd + 18))
+    if (clen != 33 || !rd64be(cmd + 1) || !rd64be(cmd + 17) || !rd64be(cmd + 25))
         return EFS_ERR_UNSUPPORTED;
     if (efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd + 1))) != group)
         return EFS_ERR_INVAL;
-    return efs_meta_apply_sweep_done(h->kv, rd64be(cmd + 1), rd64be(cmd + 9), cmd[17],
-                                     rd64be(cmd + 18));
+    return efs_meta_apply_sweep_done(h->kv, rd64be(cmd + 1), rd64be(cmd + 9), rd64be(cmd + 17),
+                                     rd64be(cmd + 25));
 }
 
 static int apply_retire_cmd(struct efs_raft_host *h, const uint8_t *cmd,
@@ -13121,10 +13135,10 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 }
 
 /* D25 protocol §4.1: drive TRUNC_PENDING inodes of this anchor toward an
- * empty history. Per inode: sweep each active lane not yet done for the
- * entry T chosen by trunc_pick (TRUNC_SWEEP on its group), record lanes whose applied
- * stamp shows swept_epoch >= T (SWEEP_DONE), and retire T once every active
- * lane is done. The proposals return once the local replica applied them,
+ * empty history. Per inode: sweep the active lanes not yet done for the
+ * entry T chosen by trunc_pick (one TRUNC_SWEEP per 16 lanes of a group),
+ * record the lanes whose applied stamp shows swept_epoch >= T (one
+ * SWEEP_DONE), and retire T once every active lane is done. The proposals return once the local replica applied them,
  * so one pass takes an inode through all three steps, 32 inodes a pass:
  * 16 inodes over three passes retired about 5 a second, a 75 s rewrite
  * load left ~600 for the drain (each sweep a metadata change the index
@@ -13264,7 +13278,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         struct efs_meta_row row;
         struct efs_fence_history hist;
         uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(c.ino[i]));
-        uint8_t cmd[31 + 16 * EFS_FENCE_HISTORY_MAX];
+        uint8_t cmd[38 + 16 * EFS_FENCE_HISTORY_MAX];
         uint64_t target, pending = 0;
         int rc = efs_meta_apply_get_inode(h->kv, c.ino[i], &row);
 
@@ -13289,49 +13303,65 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         hist.count = (uint32_t)at + 1; /* the history up to the entry swept */
         target = hist.entries[at].epoch;
         swept++;
-        for (uint8_t lane = 0; lane < EFS_META_LANES && trunc_pass_room(started, budget); lane++) {
-            uint64_t swept = 0;
-            if (!(row.active_lanes & (1ull << lane)))
+        uint64_t todo[2] = {0, 0}, ready = 0; /* lanes still to sweep, by group; lanes swept, not yet recorded */
+        int stale = 0;
+        for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+            uint64_t bit = 1ull << lane, at_epoch = 0, reached = 0;
+            if (!(row.active_lanes & bit) || (hist.entries[hist.count - 1].done & bit))
                 continue;
-            if (hist.entries[hist.count - 1].done & (1ull << lane))
-                continue;
-            pending |= 1ull << lane;
-            if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &swept) != EFS_OK ||
-                swept < target) {
-                uint64_t reached = 0;
-                if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
-                    reached > target) { /* a sweep for a newer entry holds this lane: this one cannot finish */
-                    trunc_work_drop(c.ino[i]);
-                    break;
+            pending |= bit;
+            if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
+                at_epoch >= target)
+                ready |= bit;
+            else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
+                     reached > target)
+                stale = 1;
+            else
+                todo[efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)) >> 1] |= bit;
+        }
+        if (stale) { /* a sweep for a newer entry holds a lane: this one cannot finish */
+            trunc_work_drop(c.ino[i]);
+            continue;
+        }
+        for (unsigned g = 0; g < 2; g++) {
+            while (todo[g] && trunc_pass_room(started, budget)) {
+                uint64_t batch = 0;
+                for (unsigned n = 0; n < EFS_MD_TRUNC_SWEEP_LANES_MAX && todo[g]; n++) {
+                    batch |= todo[g] & -todo[g];
+                    todo[g] &= todo[g] - 1;
                 }
                 cmd[0] = EFS_MD_CMD_TRUNC_SWEEP;
                 wr64be(cmd + 1, c.ino[i]);
                 wr64be(cmd + 9, row.generation);
-                cmd[17] = lane;
-                wr64be(cmd + 18, target);
-                wr32be(cmd + 26, cs);
-                cmd[30] = (uint8_t)hist.count;
+                wr64be(cmd + 17, batch);
+                wr64be(cmd + 25, target);
+                wr32be(cmd + 33, cs);
+                cmd[37] = (uint8_t)hist.count;
                 for (uint32_t k = 0; k < hist.count; k++) {
-                    wr64be(cmd + 31 + 16 * k, hist.entries[k].epoch);
-                    wr64be(cmd + 39 + 16 * k, hist.entries[k].size);
+                    wr64be(cmd + 38 + 16 * k, hist.entries[k].epoch);
+                    wr64be(cmd + 46 + 16 * k, hist.entries[k].size);
                 }
-                int src = host_gc_propose(h, efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)),
-                                          cmd, 31 + 16 * hist.count);
-                if(src==EFS_OK)result.progress++;
+                if (host_gc_propose(h, (uint8_t)(g << 1), cmd, 38 + 16 * hist.count) == EFS_OK)
+                    result.progress++;
                 budget--;
-                if (src != EFS_OK || !trunc_pass_room(started, budget) ||
-                    efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &swept) != EFS_OK ||
-                    swept < target)
-                    continue;
+                for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+                    uint64_t at_epoch = 0;
+                    if ((batch & (1ull << lane)) &&
+                        efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
+                        at_epoch >= target)
+                        ready |= 1ull << lane;
+                }
             }
+        }
+        if (ready && trunc_pass_room(started, budget)) {
             cmd[0] = EFS_MD_CMD_SWEEP_DONE;
             wr64be(cmd + 1, c.ino[i]);
             wr64be(cmd + 9, row.generation);
-            cmd[17] = lane;
-            wr64be(cmd + 18, target);
-            if (host_gc_propose(h, ig, cmd, 26) == EFS_OK) {
+            wr64be(cmd + 17, ready);
+            wr64be(cmd + 25, target);
+            if (host_gc_propose(h, ig, cmd, 33) == EFS_OK) {
                 result.progress++;
-                pending &= ~(1ull << lane);
+                pending &= ~ready;
             }
             budget--;
         }
