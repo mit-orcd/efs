@@ -21709,33 +21709,62 @@ _Static_assert(sizeof(struct host_command_cohort) <= 24u * 1024u,
 static __thread struct host_command_cohort *host_command_capture;
 static int host_report_release(struct efs_raft_host *h, int held);
 
+static int host_cohort_group_prepare(struct host_command_cohort *c,
+                                     unsigned first, unsigned *merged, int *hint);
+
 static int host_command_cohort_flush(struct host_command_cohort *c,int *hint)
 {
-    unsigned i=0;
+    unsigned i=0, merged=0;
     int rc=EFS_OK;
     while (i<c->n && rc==EFS_OK) {
-        unsigned end=i;
-        int held=0;
+        if (merged & (1u << i)) {
+            i++;
+            continue;
+        }
+        unsigned end=i, local=0;
+        int held=0, remote=0;
         pthread_mutex_lock(&c->host->mu);
         /* All hosted groups share one physical Raft log. A bounded local
          * prefix can therefore share its checked fsync across groups without
          * reordering commands or changing any group's quorum/apply verdict. */
         while(end<c->n) {
+            if (merged & (1u << end)) {
+                end++;
+                continue;
+            }
             struct efs_raft *r=group_raft(c->host,c->item[end].ref->group);
             uint32_t voters=r ? efs_raft_voters(r) : 0;
-            if(!r || efs_raft_role(r)!=EFS_RAFT_LEADER || !voters ||
-                !(voters&(voters-1)))break;
+            if (!r || efs_raft_role(r) != EFS_RAFT_LEADER) {
+                remote = end == i;
+                break;
+            }
+            if (!voters || !(voters & (voters - 1)))
+                break;
+            local++;
             end++;
         }
         pthread_mutex_unlock(&c->host->mu);
+        if (remote) {
+            unsigned added = 0;
+            rc = host_cohort_group_prepare(c, i, &added, hint);
+            if (rc != EFS_OK)
+                break;
+            if (added) {
+                merged |= added;
+                i++;
+                continue;
+            }
+        }
         if(end==i)end=i+1;
         /* Own the entire prefix even when another caller already holds
          * the log. Borrowing its hold lets that caller release between our
          * entries, turning a bounded cohort into separate fsync rounds. */
-        if (c->host->disk && end-i>1 &&
+        if (c->host->disk && local>1 &&
             efs_raft_disk_sync_hold(c->host->disk)==EFS_OK)
             held=1;
         for (;i<end && rc==EFS_OK;i++) {
+            if (merged & (1u << i))
+                continue;
             struct host_idx_ref *ref=c->item[i].ref;
             rc=host_propose_mode(c->host,ref->group,c->item[i].cmd,
                 c->item[i].bytes,&ref->idx,&ref->term,hint,held);
@@ -22410,6 +22439,62 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
                            int *hint)
 {
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
+}
+
+/* Forward only a same-transaction sequence of non-resendable PREPAREs.
+ * A different command in this group ends the sequence, even if commands
+ * for other groups are interleaved. Never submit under the cohort disk hold. */
+static int host_cohort_group_prepare(struct host_command_cohort *c,
+                                     unsigned first, unsigned *merged, int *hint)
+{
+    uint8_t group = c->item[first].ref->group;
+    const uint8_t *cmd = c->item[first].cmd;
+    uint32_t bytes = c->item[first].bytes;
+    if (bytes < 19 || cmd[0] != EFS_MD_CMD_PREPARE ||
+        host_prepare_resendable(cmd, bytes))
+        return EFS_OK;
+    const uint8_t *txid = server_raft_host_prepare_txid(cmd, bytes);
+    unsigned mask = 1u << first;
+    for (unsigned i = first + 1; i < c->n; i++) {
+        if (c->item[i].ref->group != group)
+            continue;
+        cmd = c->item[i].cmd;
+        bytes = c->item[i].bytes;
+        if (bytes < 19 || cmd[0] != EFS_MD_CMD_PREPARE ||
+            memcmp(txid, server_raft_host_prepare_txid(cmd, bytes), 16) ||
+            host_prepare_resendable(cmd, bytes))
+            break;
+        mask |= 1u << i;
+    }
+    if (mask == (1u << first))
+        return EFS_OK;
+
+    /* The builder must not submit halfway through this one cohort. */
+    _Static_assert(HOST_CMD_COHORT_MAX <= EFS_MD_TXN_BATCH_MAX &&
+        4u + HOST_CMD_COHORT_MAX * (2u + HOST_CMD_COHORT_CMD_MAX) <= HOST_TXN_BATCH_BYTES,
+        "one group of cohort PREPAREs must fit in one transaction batch");
+    struct host_txn_batch batch;
+    struct host_idx_ref ref;
+    int nrefs = 0, rc = EFS_OK;
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, &ref, &nrefs, 1);
+    for (unsigned i = first; i < c->n && rc == EFS_OK; i++) {
+        if (mask & (1u << i))
+            rc = host_txn_batch_add(c->host, &batch, group, c->item[i].cmd,
+                                    c->item[i].bytes, hint);
+    }
+    if (rc != EFS_OK) {
+        host_txn_batch_drop(&batch);
+        return rc;
+    }
+    rc = host_txn_batch_flush(c->host, &batch, hint);
+    if (rc == EFS_OK) {
+        for (unsigned i = first; i < c->n; i++) {
+            if (mask & (1u << i))
+                *c->item[i].ref = ref;
+        }
+        *merged = mask;
+    }
+    return rc;
 }
 
 /* After a COMMIT answered PROTO: is the transaction decided against it? The DECIDE may have been forwarded and this

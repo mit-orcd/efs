@@ -10,7 +10,8 @@ command verdict, the other commands still applied) and after DECIDE plus the
 RESOLVE batch; a storage failure returns IO at once and no later command is
 attempted (the host then drops the entry's scope and retries it); malformed
 frames are UNSUPPORTED and a command for another group's shard is refused,
-both with nothing applied. Not covered here: the apply scope and the Raft
+both with nothing applied. K290: the seven PREPARE kinds one rename() puts
+in a group's entry apply as one batch as they do one by one, through COMMIT. Not covered here: the apply scope and the Raft
 core (test_apply_unsupported.py, test_txn_apply_retry.py).
 
 K205, a second program on tests/test_pub_stage.c's fixtures: the commands a forwarder may send twice
@@ -48,7 +49,9 @@ code = r'''
 #include "efs/kv_key.h"
 #include "efs/meta_apply.h"
 #include "efs/meta_cmd.h"
+#include "efs/opid.h"
 #include "efs/raft.h"
+#include "efs/session.h"
 #include "efs/txn.h"
 #include <assert.h>
 #include <stdio.h>
@@ -63,7 +66,9 @@ static void host_rec_mark(struct efs_raft_host *h,uint32_t shard){(void)h;(void)
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
 static void wr32be(uint8_t *p,uint32_t v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}
-''' + function('static uint32_t pack_prep_raw(') + function('static uint32_t pack_decide(') \
+static void wr64be(uint8_t *p,uint64_t v){wr32be(p,(uint32_t)(v>>32));wr32be(p+4,(uint32_t)v);}
+''' + function('static uint32_t pack_prep_raw(') + function('static uint32_t pack_prep(') \
+    + function('static uint32_t pack_decide(') \
     + function('static void pack_resolve(') + function('static int apply_txn_cmd(') \
     + function('static uint32_t txn_batch_shard(') + function('static int txn_batch_frame_check(') \
     + function('static int apply_txn_batch_cmd(') + r'''
@@ -208,8 +213,45 @@ int main(void){
     for(unsigned i=0;i<2;i++){len=prepare(cmd,&w,&mixed,mixed.shard[i],50+i,NULL,EFS_TXN_ABSENT,9);batch_add(&b,cmd,len);}
     assert(efs_raft_shard_group(2)!=0);
     assert(apply_txn_batch_cmd(&hb,b.cmd,b.len,0)==EFS_ERR_INVAL && snapshot(many)==before);
+    /* K290: the kinds one rename() puts in a group's entry (a merged forward), one by one and as one batch. */
+    {struct efs_txid rn={{7}};struct efs_txn_parts p={0};p.n=2;p.shard[0]=1;p.shard[1]=3;
+     /* fresh stores: the failure cases above wrote to `many` alone */
+     struct efs_kv *one=efs_kv_mem_create(),*many=efs_kv_mem_create();assert(one&&many);
+     struct efs_raft_host h1={.kv=one},hb={.kv=many};
+     uint8_t key[EFS_KV_KEY_MAX],pay[256],v8[8]={0};uint32_t kl=0;
+     batch_begin(&b,EFS_MD_CMD_PREPARE);
+#define BOTH() do{assert(len && apply_txn_cmd(&h1,cmd,len)==EFS_OK);batch_add(&b,cmd,len);}while(0)
+     len=prepare(cmd,&rn,&p,1,70,NULL,EFS_TXN_ABSENT,7);BOTH(); /* EXCL_VALUE: a name */
+     assert(!efs_kv_key_pver(1,4300,key,&kl));
+     len=pack_prep(cmd,EFS_TXN_EXCL,&rn,&p,key,kl,0,EFS_TXN_PUT,v8,8);BOTH();
+     assert(!efs_kv_key_dseq(1,4301,0,key,&kl));
+     len=pack_prep(cmd,EFS_TXN_GUARD,&rn,&p,key,kl,0,0,NULL,0);BOTH();
+     struct efs_txn_reduce red={.max_mtime=5,.max_ctime=5};efs_txn_encode_reduce(pay,&red);
+     assert(!efs_kv_key_lane(1,4302,1,0,key,&kl));
+     len=pack_prep_raw(cmd,EFS_TXN_REDUCE,&rn,&p,key,kl,pay,EFS_TXN_REDUCE_WIRE);BOTH();
+     efs_txn_encode_add(pay,1);assert(!efs_kv_key_dseq(1,4303,0,key,&kl));
+     len=pack_prep_raw(cmd,EFS_TXN_REDUCE_ADD,&rn,&p,key,kl,pay,EFS_TXN_REDUCE_ADD_WIRE);BOTH();
+     struct efs_txn_ino_delta d={.max_ctime=5};efs_txn_encode_ino_delta(pay,&d);
+     assert(!efs_kv_key_inode(1,4304,key,&kl));
+     {struct efs_meta_row row={.ino=4304,.generation=1,.mode=040755,.nlink=2,.layout=EFS_META_LAYOUT_LOCAL,.parent=1};
+      uint8_t v[EFS_META_INO_BYTES];assert(!efs_meta_pack_inode(&row,v,sizeof(v)));
+      assert(!efs_kv_put(one,key,kl,v,sizeof(v)) && !efs_kv_put(many,key,kl,v,sizeof(v)));}
+     len=pack_prep_raw(cmd,EFS_TXN_REDUCE_INO,&rn,&p,key,kl,pay,EFS_TXN_REDUCE_INO_WIRE);BOTH();
+     struct efs_opid_req q;struct efs_opid_reply rep;memset(&q,0,sizeof(q));memset(&rep,0,sizeof(rep));
+     memset(q.id.client_uuid,9,sizeof(q.id.client_uuid));q.id.session_epoch=1;q.id.seq=rep.seq=1;
+     efs_txn_encode_opid(pay,&q,&rep);assert(!efs_kv_key_opid(1,q.id.client_uuid,1,key,&kl));
+     assert(!efs_session_establish(one,1,q.id.client_uuid,1) && !efs_session_establish(many,1,q.id.client_uuid,1));
+     len=pack_prep_raw(cmd,EFS_TXN_REDUCE_OPID,&rn,&p,key,kl,pay,EFS_TXN_REDUCE_OPID_WIRE);BOTH();
+#undef BOTH
+     assert(b.n==7 && apply_txn_batch_cmd(&hb,b.cmd,b.len,0)==EFS_OK);same(one,many);
+     len=pack_decide(cmd,&rn,efs_txn_coordinator(&rn,&p),EFS_TXN_COMMIT,&p);
+     if(efs_raft_shard_group(efs_txn_coordinator(&rn,&p))==0)
+         assert(apply_txn_cmd(&h1,cmd,len)==apply_txn_cmd(&hb,cmd,len));
+     pack_resolve(cmd,&rn,1,EFS_TXN_COMMIT);
+     {int a1=apply_txn_cmd(&h1,cmd,22),a2=apply_txn_cmd(&hb,cmd,22);assert(a1==EFS_OK && a2==EFS_OK);}
+     same(one,many);efs_kv_mem_free(one);efs_kv_mem_free(many);}
     efs_kv_mem_free(one);efs_kv_mem_free(many);
-    puts("txn batch apply: same KV as single entries for PREPARE, conflicting PREPARE (first verdict, rest applied) and RESOLVE; IO stops at the failing command; malformed frames UNSUPPORTED; foreign shard refused PASS");
+    puts("txn batch apply: same KV as single entries for PREPARE, conflicting PREPARE (first verdict, rest applied) and RESOLVE; IO stops at the failing command; malformed frames UNSUPPORTED; foreign shard refused; the seven kinds of a rename in one entry PASS");
     return 0;
 }
 '''

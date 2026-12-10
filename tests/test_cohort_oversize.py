@@ -10,7 +10,6 @@ from pathlib import Path
 import os, subprocess, tempfile
 import csrc
 root = Path(__file__).resolve().parents[1]; s = csrc.module('raft_host')
-a = s.index('#define HOST_CMD_COHORT_MAX'); b = s.index('/* DECIDE COMMIT at the coordinator', a)
 code = r'''
 #include "efs/raft.h"
 #include <assert.h>
@@ -28,7 +27,7 @@ static int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;
 static int host_propose_mode(struct efs_raft_host*h,uint8_t g,const uint8_t*p,uint32_t n,uint64_t*i,uint64_t*t,int*hint,int local){
  (void)h;(void)g;(void)hint;(void)local;order[nprop]=p[0];sizes[nprop]=n;*i=++nprop;*t=3;return 0;}
 static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*p,uint32_t n,uint64_t*i,uint64_t*t,int*hint){return host_propose_mode(h,g,p,n,i,t,hint,0);}
-'''+s[a:b]+r'''
+'''+csrc.command_cohort(s)+r'''
 static int host_report_release(struct efs_raft_host*h,int held){assert(held && h->disk->depth);h->disk->depth--;return 0;}
 static uint8_t big[HOST_CMD_COHORT_CMD_MAX+1];
 int main(void){
