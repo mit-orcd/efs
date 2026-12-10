@@ -32,7 +32,7 @@ static int efs_delegation_shared_write_failed(struct fuse_file_info *fi, struct 
 static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(!s->active);}
 static uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){assert(fi);return 0;}
 static void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie){(void)fi;(void)cookie;assert(0);}
-struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known;};
+struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known,read_only;};
 static struct efs_file_handle description;
 static int efs_delegation_detach(struct fuse_file_info *fi){assert(fi);return EFS_OK;}
 static struct efs_file_handle*efs_file_handle(const struct fuse_file_info*f){description.ino=f?f->fh:0;return f?&description:NULL;}

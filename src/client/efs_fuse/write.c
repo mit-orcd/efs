@@ -1121,7 +1121,13 @@ int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)
                 report_rc != EFS_OK ? "report" : "writeback", (unsigned long long)file,
                 report_rc, rc, was_stalled);
         efs_fuse_log_err("flush-meta", rc, ino, 0, 0, NULL);
-        return rc == EFS_ERR_QUOTA ? -ENOSPC : -EIO;
+        if (rc != EFS_ERR_QUOTA)
+            return -EIO; /* a stalled publication fails every descriptor's close() (D27) */
+        /* K285: a flush refused for room is the writer's error: its fsync() and close() report it for as long
+         * as the flush is refused. A read-only descriptor wrote nothing: close it. */
+        struct efs_file_handle *h = efs_file_handle(fi);
+        if (!h || !h->read_only)
+            return -ENOSPC;
     }
     /* FLUSH also runs when one dup/fork copy is closed. Flock belongs to
      * the open file description; only RELEASE's flock_release flag permits

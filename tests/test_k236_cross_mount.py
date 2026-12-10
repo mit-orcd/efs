@@ -1545,11 +1545,7 @@ def quota_observation(cluster):
         try:
             return os.pread(fd, 2 << 20, 0)
         finally:
-            try:
-                os.close(fd)
-            except OSError as err:  # the owner's close() may report its refused flush
-                assert err.errno == errno.ENOSPC, err
-                print(f'close() of a read-only descriptor of {path.parent.name}/{path.name}: ENOSPC', flush=True)
+            os.close(fd)  # it wrote nothing: close() returns 0, also on the owner beside its refused flush
 
     def same(got, want):
         assert got == want, f'{len(got)} bytes, wanted {len(want)}' if isinstance(got, bytes) else (got, want)
@@ -1637,6 +1633,10 @@ def quota_observation(cluster):
     # K287: that the peer read the file takes nothing from the owner's reads. A write is still refused.
     expect('K287 owner pread after a peer read', lambda: same(os.pread(keep, CHUNK, 0), mine))
     expect('owner pwrite after a peer read', lambda: refused(lambda: os.pwrite(keep, fresh, 0)))
+    # A descriptor open for writing reports the refused flush on every fsync() and close() while it is refused,
+    # whether or not an earlier call already said so.
+    expect('writer fsync again', lambda: refused(lambda: os.fsync(keep)))
+    expect('writer close() after its fsync() ENOSPC', lambda: refused(lambda: os.close(os.dup(keep))))
 
     def read_cost():
         began = time.monotonic()
