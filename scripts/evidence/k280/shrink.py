@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K280 second case: shrink one file again and again until ftruncate() fails. usage: shrink.py TREE STORE MOUNTS
 Variants: one mount or two (the second stat()s each round), and 0, 1 or 9 appending write()+fsync() before each
-shrink. ONLY=2 picks variants, PAUSE=seconds sleeps after each shrink, N=count (default 300). After the failure: how long it
+shrink. ONLY=2 picks variants, WRITES=count overrides the appends per shrink (2 or more: the lengths keep rising, so
+the history fills sooner than with 9; K282), PAUSE=seconds sleeps after each shrink, N=count (default 300). After the failure: how long it
 took, the same call repeated, and the size seen by the same descriptor, the same mount and a new mount."""
 import errno, os, re, sys, time
 from pathlib import Path
@@ -30,6 +31,7 @@ def main(tree, store, mounts):
     for v, (nmounts, writes) in enumerate(((1, 0), (2, 0), (1, 9), (2, 9), (1, 1))):
         if only and str(v) not in only:
             continue
+        writes = int(os.environ.get('WRITES', writes))
         work, mnt = store / ('v%d' % v), mounts / ('v%d' % v)
         work.mkdir()
         mnt.mkdir()
