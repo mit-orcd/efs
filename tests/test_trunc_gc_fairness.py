@@ -26,7 +26,7 @@ code=r'''
 #define N 100
 struct fake_server {pthread_mutex_t lock;uint64_t gc_trunc_seen[2];};
 struct efs_raft_host {struct fake_server *s;struct efs_kv *kv;uint8_t trunc_cursor[2][11];uint32_t trunc_cursor_len[2];};
-static uint64_t clock_us,commit_us=60000,active=1,refuse;static unsigned calls,blocked,scan_error,page_limit=4096;
+static uint64_t clock_us,commit_us=60000,active=1,refuse,held_row;static unsigned need=1,examined[64];static unsigned calls,blocked,scan_error,page_limit=4096;
 static unsigned pending[N+1],retired[N+1];static uint64_t lane_swept[N+1],done[N+1];
 static uint64_t now_us_(void){return clock_us;}
 static uint64_t now_ns(void){return clock_us*1000;}
@@ -40,7 +40,9 @@ static void server_export_put(struct fake_server *s,struct efs_export *ex){(void
 static int trunc_sweep_due(efs_ino_t ino,uint64_t target,uint64_t now){(void)ino;(void)target;(void)now;return 1;}
 static int trunc_pick(efs_ino_t ino,const struct efs_fence_history *hist,uint64_t now){(void)ino;(void)now;return (int)hist->count-1;}
 static void trunc_work_drop(efs_ino_t ino){(void)ino;}
-int efs_meta_get_lane_sweep_target(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,uint64_t *out){(void)kv;(void)ino;(void)gen;(void)lane;*out=0;return EFS_OK;}
+/* a lane takes `need` entries; its cursor is the number applied */
+int efs_meta_get_lane_sweep_target(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,uint64_t *out){(void)kv;(void)ino;(void)gen;*out=examined[lane]!=0;return EFS_OK;}
+int efs_meta_get_lane_sweep_next(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t lane,uint64_t *out){(void)kv;(void)ino;(void)gen;*out=examined[lane];return EFS_OK;}
 int efs_meta_apply_get_inode(struct efs_kv *kv,efs_ino_t ino,struct efs_meta_row *row){
  (void)kv;assert(ino>0&&ino<=N);memset(row,0,sizeof(*row));row->generation=1;row->active_lanes=active;return EFS_OK;}
 int efs_meta_get_fence_history(struct efs_kv *kv,efs_ino_t ino,uint64_t gen,uint8_t auth,struct efs_fence_history *hist){
@@ -58,7 +60,11 @@ static int host_gc_propose(struct efs_raft_host *h,uint8_t group,const uint8_t *
   assert(rd64be(cmd+(old?18:25))==1&&lanes&&!(lanes&~active));
   assert(__builtin_popcountll(lanes)<=EFS_MD_TRUNC_SWEEP_LANES_MAX);
   for(unsigned l=0;l<64;l++)if(lanes>>l&1)assert(efs_raft_shard_group(efs_kv_lane_shard(ino,(uint8_t)l))==group);
-  lane_swept[ino]|=lanes&~refuse;return lanes&~refuse?EFS_OK:EFS_ERR_BUSY;
+  for(unsigned l=0;l<64;l++)if((lanes&~refuse)>>l&1){
+   if(need==1)lane_swept[ino]|=1ull<<l;
+   else {if(!(held_row>>l&1)||!examined[l])examined[l]++;if(examined[l]>=need)lane_swept[ino]|=1ull<<l;}
+  }
+  return lanes&~refuse?EFS_OK:EFS_ERR_BUSY;
  }
  if(cmd[0]==EFS_MD_CMD_SWEEP_DONE){uint64_t lanes=old?1ull<<cmd[17]:rd64be(cmd+17);assert(lanes&&!(lanes&~lane_swept[ino]));done[ino]|=lanes;}
  else {assert(cmd[0]==EFS_MD_CMD_RETIRE&&done[ino]==active);pending[ino]=0;retired[ino]++;}
@@ -79,7 +85,7 @@ static int host_gc_scan_work(struct efs_raft_host *h,const uint8_t *prefix,uint3
  visit_fn cb,void *user,uint8_t *last,uint32_t *last_len,uint32_t cap){(void)h;assert(pn==3&&cap==11);return scan(prefix,start,sn,cb,user,last,last_len);}
 int efs_kv_scan_prefix(struct efs_kv *kv,const uint8_t *prefix,uint32_t pn,visit_fn cb,void *user){(void)kv;assert(pn==3);return scan(prefix,NULL,0,cb,user,NULL,NULL);}
 '''+s[a:b]+r'''
-static void reset(struct efs_raft_host *h){memset(h->trunc_cursor_len,0,sizeof(h->trunc_cursor_len));memset(lane_swept,0,sizeof(lane_swept));memset(done,0,sizeof(done));memset(retired,0,sizeof(retired));for(unsigned i=1;i<=N;i++)pending[i]=1;clock_us=0;calls=blocked=scan_error=0;page_limit=4096;}
+static void reset(struct efs_raft_host *h){memset(h->trunc_cursor_len,0,sizeof(h->trunc_cursor_len));memset(lane_swept,0,sizeof(lane_swept));memset(done,0,sizeof(done));memset(retired,0,sizeof(retired));memset(examined,0,sizeof(examined));for(unsigned i=1;i<=N;i++)pending[i]=1;clock_us=0;calls=blocked=scan_error=0;page_limit=4096;}
 int main(void){struct fake_server server={0};pthread_mutex_init(&server.lock,NULL);struct efs_raft_host h={.s=&server};
  for(unsigned group=0;group<=2;group+=2){
   reset(&h);struct trunc_pass_result result=host_gc_trunc_pass(&h,group,group?2:1);
@@ -126,6 +132,20 @@ int main(void){struct fake_server server={0};pthread_mutex_init(&server.lock,NUL
  assert(held.progress==0); /* refused work alone must not ask for the 20 ms retry */
  refuse=0;for(unsigned pass=0;pass<20&&!retired[1];pass++)host_gc_trunc_pass(&h,0,1);
  assert(retired[1]==1);
+ /* lanes with more rows than one entry takes (a large file), quiet host: the pass asks for the 20 ms retry while
+  * cursors move, not the 1 s idle, and does not while a lane sits on a row held by a transaction intent */
+ commit_us=5000;need=6;reset(&h);for(unsigned i=2;i<=N;i++)pending[i]=0;
+ uint64_t idle_us=0;
+ for(unsigned pass=0;pass<100&&!retired[1];pass++){
+  struct trunc_pass_result r=host_gc_trunc_pass(&h,0,1);
+  if(!retired[1])idle_us+=r.capped&&r.progress?20000:1000000;
+ }
+ printf("lanes=64 entries_per_lane=6 round_ms=%llu\n",(unsigned long long)((clock_us+idle_us)/1000));
+ assert(retired[1]==1&&clock_us+idle_us<=1000000);
+ reset(&h);for(unsigned i=2;i<=N;i++)pending[i]=0;held_row=UINT64_MAX;
+ host_gc_trunc_pass(&h,0,1);host_gc_trunc_pass(&h,0,1);
+ assert(!host_gc_trunc_pass(&h,0,1).capped);
+ held_row=0;need=1;
  puts("truncate GC: time-bounded proposals, partial proofs resume, stuck prefix isolated, tombstone pages advance, both groups, round independent of lanes PASS");
 }
 '''

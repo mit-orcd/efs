@@ -233,11 +233,10 @@ int efs_meta_apply_trunc_sweep(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 }
 
 static int lane_sweep_read(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
-                           uint8_t lane, uint64_t *swept_epoch, uint64_t *sweep_target)
+                           uint8_t lane, struct lane_rec *ln)
 {
     uint8_t key[EFS_KV_KEY_MAX], val[LANE_VAL];
     uint32_t kl = 0, vn = sizeof(val);
-    struct lane_rec ln;
     int rc;
     if (!kv || !ino || !gen || lane >= EFS_META_LANES)
         return EFS_ERR_INVAL;
@@ -245,26 +244,38 @@ static int lane_sweep_read(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     if (rc == EFS_OK)
         rc = efs_kv_get(kv, key, kl, val, &vn);
     if (rc == EFS_OK)
-        rc = efs_kv_decode_result(kv, key, kl, unpack_lane(val, vn, &ln));
-    if (rc == EFS_OK) {
-        *swept_epoch = ln.swept_epoch;
-        *sweep_target = ln.sweep_target;
-    }
+        rc = efs_kv_decode_result(kv, key, kl, unpack_lane(val, vn, ln));
     return rc;
 }
 
 int efs_meta_get_lane_swept(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                             uint8_t lane, uint64_t *swept_epoch)
 {
-    uint64_t target;
-    return swept_epoch ? lane_sweep_read(kv, ino, gen, lane, swept_epoch, &target) : EFS_ERR_INVAL;
+    struct lane_rec ln;
+    int rc = swept_epoch ? lane_sweep_read(kv, ino, gen, lane, &ln) : EFS_ERR_INVAL;
+    if (rc == EFS_OK)
+        *swept_epoch = ln.swept_epoch;
+    return rc;
 }
 
 int efs_meta_get_lane_sweep_target(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
                                    uint8_t lane, uint64_t *sweep_target)
 {
-    uint64_t swept;
-    return sweep_target ? lane_sweep_read(kv, ino, gen, lane, &swept, sweep_target) : EFS_ERR_INVAL;
+    struct lane_rec ln;
+    int rc = sweep_target ? lane_sweep_read(kv, ino, gen, lane, &ln) : EFS_ERR_INVAL;
+    if (rc == EFS_OK)
+        *sweep_target = ln.sweep_target;
+    return rc;
+}
+
+int efs_meta_get_lane_sweep_next(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+                                 uint8_t lane, uint64_t *next_ci)
+{
+    struct lane_rec ln;
+    int rc = next_ci ? lane_sweep_read(kv, ino, gen, lane, &ln) : EFS_ERR_INVAL;
+    if (rc == EFS_OK)
+        *next_ci = ln.sweep_next_ci;
+    return rc;
 }
 
 /* Inode group: record that every lane in the mask `lanes` holds swept_epoch >=

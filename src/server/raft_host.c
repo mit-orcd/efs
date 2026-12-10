@@ -13243,6 +13243,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     uint64_t started = now_us_();
     unsigned gi = group == 0 ? 0 : 1;
     uint32_t visited = 0;
+    int more = 0;
 
     memset(&c, 0, sizeof(c));
 
@@ -13304,6 +13305,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         target = hist.entries[at].epoch;
         swept++;
         uint64_t todo[2] = {0, 0}, ready = 0; /* lanes still to sweep, by group; lanes swept, not yet recorded */
+        uint64_t was_target[EFS_META_LANES], was_next[EFS_META_LANES]; /* of the lanes in todo */
         int stale = 0;
         for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
             uint64_t bit = 1ull << lane, at_epoch = 0, reached = 0;
@@ -13316,8 +13318,12 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
             else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
                      reached > target)
                 stale = 1;
-            else
+            else {
+                was_target[lane] = reached;
+                was_next[lane] = 0;
+                (void)efs_meta_get_lane_sweep_next(h->kv, c.ino[i], row.generation, lane, &was_next[lane]);
                 todo[efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)) >> 1] |= bit;
+            }
         }
         if (stale) { /* a sweep for a newer entry holds a lane: this one cannot finish */
             trunc_work_drop(c.ino[i]);
@@ -13345,11 +13351,17 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
                     result.progress++;
                 budget--;
                 for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
-                    uint64_t at_epoch = 0;
-                    if ((batch & (1ull << lane)) &&
-                        efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
+                    uint64_t at_epoch = 0, reached = 0, next = 0;
+                    if (!(batch & (1ull << lane)))
+                        continue;
+                    if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
                         at_epoch >= target)
                         ready |= 1ull << lane;
+                    else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
+                             reached == target &&
+                             efs_meta_get_lane_sweep_next(h->kv, c.ino[i], row.generation, lane, &next) == EFS_OK &&
+                             (was_target[lane] != target || next > was_next[lane]))
+                        more = 1; /* the cursor moved and the lane has rows left: not a reason to idle */
                 }
             }
         }
@@ -13389,7 +13401,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     }
     /* A known unfinished page/time slice is backlog, not an idle scan.
      * Only successful applied proposals authorize the short retry below. */
-    result.capped=visited<c.n || scan_rc>0 || swept>=TRUNC_PASS_INODES ||
+    result.capped=more || visited<c.n || scan_rc>0 || swept>=TRUNC_PASS_INODES ||
                   !trunc_pass_room(started,budget);
     return result;
 }
