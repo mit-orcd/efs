@@ -12,6 +12,8 @@ count = collections.Counter()
 length = collections.Counter()
 longest = collections.Counter()
 per_gap = []
+waits = {c: [] for c in ('ordinary', 'slow')}
+rcs = {c: collections.Counter() for c in ('ordinary', 'slow')}
 for arm in sys.argv[2:]:
     logs = sorted((root / ('mr' + arm)).glob('efsd.*.log'), key=lambda p: p.stat().st_size)
     rows = []
@@ -33,7 +35,20 @@ for arm in sys.argv[2:]:
         length[cls] += g / 1e6
         inside = rows[bisect.bisect_left(at, a):bisect.bisect_left(at, b)]
         steps = collections.Counter()
+        one = ('none', 0.0)  # the longest single step on the reply path (TXN_RETIRE, cmd 83, is the finisher's)
         for _, _, text in inside:
+            r = re.match(r'inode-rc rc=(-?\d+)', text)
+            if r:
+                rcs[cls][r.group(1)] += 1
+            d = re.search(r'\bus=(\d+)', text)
+            if d and (text.startswith('wait ') or text.startswith('fsync ') or
+                      (text.startswith('prop ') and ' cmd=6 ' in text)):
+                ms = int(d.group(1)) / 1000
+                name = text.split()[0] if not text.startswith('prop') else 'DECIDE'
+                if name == 'wait':
+                    waits[cls].append(ms)
+                if ms > one[1]:
+                    one = (name, ms)
             m = re.search(r'\bus=(\d+)', text)
             if not m or text.startswith('lockwait'):
                 continue
@@ -45,8 +60,7 @@ for arm in sys.argv[2:]:
             if hole:
                 strip = lambda t: re.sub(r' (idx|us|fd|len|slept|asked|remote_sent|peer|mine)=\S+', '', t)
                 longest[(strip(hole[0][2]), strip(hole[1][2]))] += 1
-            top = max(steps.items(), key=lambda kv: kv[1], default=('none', 0))
-            per_gap.append((arm, g / 1e6, top))
+            per_gap.append((arm, g / 1e6, one))
 
 for c in ('ordinary', 'slow'):
     print('%s gaps: %d, mean %.1f ms' % (c, count[c], length[c] / max(1, count[c])))
@@ -58,6 +72,17 @@ for k in sorted(keys, key=diff, reverse=True)[:12]:
 print('\nlongest silence inside each slow gap: events before and after it')
 for (x, y), n in longest.most_common(8):
     print('%3d  [%s] -> [%s]' % (n, x, y))
+
+print('\neach slow gap: arm, gap ms, its longest single step and ms, longest first')
+for arm, g, (name, ms) in sorted(per_gap, key=lambda r: -r[2][1]):
+    print('  %s %6.1f  %-6s %6.1f' % (arm, g, name, ms))
+print('\nsingle waits for commit and apply, count by 5 ms bin')
+for c in ('ordinary', 'slow'):
+    bins = collections.Counter(int(v // 5) * 5 for v in waits[c])
+    print('  %-8s %s' % (c, ' '.join('%d:%d' % kv for kv in sorted(bins.items()))))
+print('\nnon-OK inode replies (rc: count per gap)')
+for c in ('ordinary', 'slow'):
+    print('  %-8s %s' % (c, ' '.join('%s: %.2f' % (k, v / count[c]) for k, v in sorted(rcs[c].items()))))
 
 print('\nper arm: median gap, the cohort fsync() as logged, and the store device from /proc/diskstats over the renames')
 for arm in sys.argv[2:]:
