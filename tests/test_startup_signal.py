@@ -31,13 +31,14 @@ GATE = r"""
 #include <sys/syscall.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-DIR *opendir(const char *path)
+/* Park the calling thread until the test releases it, letting stop signals in. */
+static void hold(const char *name, const char *path)
 {
-    DIR *(*original)(const char *) = dlsym(RTLD_NEXT, "opendir");
-    const char *target = getenv("K291_GATE_TARGET");
-    if (!target || strcmp(path, target)) return original(path);
+    const char *target = getenv(name);
+    if (!target || strcmp(path, target)) return;
     int ready = atoi(getenv("K291_GATE_READY"));
     int release = atoi(getenv("K291_GATE_RELEASE"));
     struct pollfd waiter = { .fd = release, .events = POLLIN };
@@ -58,7 +59,21 @@ DIR *opendir(const char *path)
     }
     if (pthread_sigmask(SIG_SETMASK, &previous, NULL)) _exit(96);
     if (result != 1 || read(release, &byte, 1) != 1 || byte != 'G') _exit(97);
+}
+
+DIR *opendir(const char *path)
+{
+    DIR *(*original)(const char *) = dlsym(RTLD_NEXT, "opendir");
+    hold("K291_GATE_TARGET", path);
     return original(path);
+}
+
+/* The member store's directory: after the records changed, before the join. */
+int mkdir(const char *path, mode_t mode)
+{
+    int (*original)(const char *, mode_t) = dlsym(RTLD_NEXT, "mkdir");
+    hold("K291_GATE_MKDIR", path);
+    return original(path, mode);
 }
 """
 
@@ -157,7 +172,34 @@ def run(work, predecessor_only=False):
                     assert process.wait(timeout=10) == 1, log.read_text()
                     assert log.read_text().count("previous durability record restored") == len(roots), log.read_text()
                     assert "listening on" not in log.read_text()
+                    # The stop is noticed inside the walk, not after it.
+                    assert "storage-inventory:" not in log.read_text(), log.read_text()
                 return pending
+        finally:
+            for fd in (r, w, rr, ww):
+                os.close(fd)
+
+    def stop_before_join(stack):
+        """A stop between the record change and the join loop cancels the join."""
+        root = store_dir(work / "peer-join")
+        record = root / ".efs-durable-epoch"
+        r, w = os.pipe()
+        rr, ww = os.pipe()
+        try:
+            extra = dict(LD_PRELOAD=str(gate), K291_GATE_MKDIR=os.path.realpath(root) + "/mdraft",
+                         K291_GATE_READY=str(w), K291_GATE_RELEASE=str(rr))
+            join = [SERVER, "--join", endpoint, "--listen", listener(stack), root, *options]
+            with daemon(extra, (w, rr), join) as (process, log):
+                assert select.select([r], [], [], 10)[0], log.read_text()
+                tid, = struct.unpack("=i", os.read(r, 4))
+                assert fields(record.read_bytes()) == (1, 0, 0)
+                assert libc.tgkill(process.pid, tid, int(signal.SIGTERM)) == 0, ctypes.get_errno()
+                assert select.select([r], [], [], 10)[0] and os.read(r, 1) == b"S", log.read_text()
+                os.write(ww, b"G")
+                assert process.wait(timeout=10) == 0, log.read_text()
+            assert "previous durability record removed" in log.read_text(), log.read_text()
+            assert not record.exists()
+            print("join-cancelled exit 0, record removed", flush=True)
         finally:
             for fd in (r, w, rr, ww):
                 os.close(fd)
@@ -209,6 +251,7 @@ def run(work, predecessor_only=False):
             process.terminate()
             assert process.wait(timeout=20) == 0, log.read_text()
         assert all(fields(record)[1] == 1 for record in snapshot("verified-clean"))
+        stop_before_join(stack)
     print("K291 startup-signal regression PASS", flush=True)
 
 
