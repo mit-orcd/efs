@@ -4,7 +4,8 @@ TREE is a tree built after probe.py. OUT is a new directory for logs (not a stor
 leads metadata group 0, member 2 leads group 2) or `dual` (member 2 leads both). SERIES: `direct` (efs-bench rename
 driver, one process: same, xgroup, sgroup), `mount` (one efs-fuse, POSIX calls), `conc` (1 then 8 efs-bench processes,
 xgroup then same, no gap). Four members on loopback TCP, 2+1, stores under $EFS_STORE_ROOT (a /data1/efs/runs/<run>
-directory that exists). One cluster per invocation, stopped at the end. CONC_LOG=0 runs `conc` with the probe silent."""
+directory that exists). One cluster per invocation, stopped at the end. MR_OPS limits the mounted operations.
+CONC_LOG=0 runs with the probes silent."""
 import ctypes, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -17,7 +18,8 @@ from k33_daemons import Cluster, Mount, place_leaders  # noqa: E402
 k33_daemons.EFSD, k33_daemons.FUSE, k33_daemons.MGMT = tree / 'efsd', tree / 'efs-fuse', tree / 'efs-mgmt'
 logs = out / 'mr'
 logs.mkdir(parents=True)
-env = dict(os.environ, EFS_TRANSPORT='tcp', EFS_MR_DIR=str(logs))
+# CONC_LOG=0: no process writes probe lines (rates only, to see what the logging costs)
+env = dict(os.environ, EFS_TRANSPORT='tcp', EFS_MR_DIR='' if os.environ.get('CONC_LOG') == '0' else str(logs))
 results = open(out / 'results.log', 'a')
 
 
@@ -68,11 +70,11 @@ def mounted(c):
     (a, ai), (x, xi), (s, si) = dirs['a'], dirs['x'], dirs['s']
     say('mount dirs a=%d x=%d s=%d (stat: %d %d %d)' % (ai, xi, si, *(os.stat(d).st_ino for d in (a, x, s))))
     total = N + WARM
-    for op in ('rename_same', 'rename_xgroup', 'rename_sgroup', 'chmod', 'utime_clean', 'utime_dirty',
-               'create_excl', 'unlink', 'mkdir'):
+    every = 'rename_same rename_xgroup rename_sgroup chmod utime_clean utime_dirty utime_newdirty create_excl unlink mkdir'
+    for op in os.environ.get('MR_OPS', every).split():
         dst = {'rename_same': a, 'rename_xgroup': x, 'rename_sgroup': s}.get(op, a)
         inos = {}
-        if op not in ('create_excl', 'mkdir'):
+        if op not in ('create_excl', 'mkdir', 'utime_newdirty'):
             for i in range(total):
                 inos[i] = make(a / ('%s.%d' % (op, i)))
         time.sleep(3)
@@ -81,8 +83,8 @@ def mounted(c):
             p = str(a / ('%s.%d' % (op, i)))
             q = str(dst / ('%s.%d.to' % (op, i)))
             fd = None
-            if op == 'utime_dirty':
-                fd = os.open(p, os.O_WRONLY)
+            if op in ('utime_dirty', 'utime_newdirty'):  # 4 KiB written, descriptor still open at the utimensat()
+                fd = os.open(p, os.O_WRONLY | (os.O_CREAT | os.O_EXCL if op == 'utime_newdirty' else 0), 0o644)
                 os.write(fd, b'd' * 4096)
             mark('op begin %s i=%d warm=%d sg=0 dg=%d cg=%d' % (op, i, i < WARM, 2 if dst is x else 0,
                  group(inos[i]) if i in inos else -1))
@@ -139,15 +141,12 @@ def direct(c):
 
 
 def conc(c):
-    quiet = os.environ.get('CONC_LOG') == '0'
     k = 0
     for op in ('xgroup', 'same'):
         for workers in (1, 8):
             k += 1
             start = time.monotonic_ns() + 45 * 10**9
             extra = {'EFS_MR_N': '400', 'EFS_MR_START_NS': str(start)}
-            if quiet:
-                extra['EFS_MR_DIR'] = ''  # the client probe writes nothing; the members still log
             label = 'conc %s workers=%d' % (op, workers)
             ps = [bench(c, op, 1000 * k + w, extra) for w in range(workers)]
             done = [finish(p, label) for p in ps]
