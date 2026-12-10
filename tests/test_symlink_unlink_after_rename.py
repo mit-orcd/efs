@@ -4,14 +4,20 @@
 Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), two mounts. Mount A renames d/old-i to d/new-i;
 mount B waits until lstat(new-i) succeeds and unlinks it. (One mount cannot do it: the kernel holds the directory
 lock until rename() returns.) EFS_FAULT_RENAME_HOLD_DECIDED_FILE holds each rename between its DECIDE and its
-RESOLVEs. `--natural N` runs N rounds a kind with no hold, group leaders on different members.
+RESOLVEs. `--natural N` runs N rounds a kind with no hold, group leaders on different members. `--after N` is the
+control: the unlink() starts only after rename() returned, N rounds from the renaming mount and N from the other.
 PASS: no unlink() fails. Needs make EFS_FAULTS=1 all tests/faults/efsd and FUSE."""
 import errno, os, shutil, stat, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-natural = int(sys.argv[sys.argv.index('--natural') + 1]) if '--natural' in sys.argv else 0
+def arg(name):
+    return int(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else 0
+
+
+after = arg('--after')
+natural = arg('--natural') or after  # no hold
 ROUNDS = natural or 20
 
 
@@ -32,13 +38,14 @@ def seen(path, deadline):
     return None
 
 
-def one_round(c, a, b, gate, kind, i):
-    old, new = f'{kind}-old-{i}', f'{kind}-new-{i}'
+def one_round(c, a, b, gate, kind, i, who='other'):
+    old, new = f'{kind}-{who}-old-{i}', f'{kind}-{who}-new-{i}'
     if kind == 'symlink':
         os.symlink('target', a.path / 'd' / old)
     else:
         (a.path / 'd' / old).write_bytes(b'x')
-    os.lstat(b.path / 'd' / old)
+    u = a if who == 'same' else b  # the unlinking mount
+    os.lstat(u.path / 'd' / old)
     held0 = sum(c.last_run(n).count('RENAME_HOLD_DECIDED_FILE held') for n in (1, 2, 3))
     if not natural:
         os.mkfifo(gate)
@@ -50,10 +57,12 @@ def one_round(c, a, b, gate, kind, i):
         while sum(c.last_run(n).count('RENAME_HOLD_DECIDED_FILE held') for n in (1, 2, 3)) <= held0:
             assert time.monotonic() < end and ren.is_alive(), ('rename never reached the hold', out)
             time.sleep(.01)
-    st = seen(b.path / 'd' / new, time.monotonic() + 10)
+    if after:
+        ren.join(60)
+    st = seen(u.path / 'd' / new, time.monotonic() + 10)
     assert st and stat.S_ISLNK(st.st_mode) == (kind == 'symlink'), (kind, i, st, out)
     out['in_flight'] = ren.is_alive()
-    un = threading.Thread(target=lambda: out.update(unlink=code(os.unlink, b.path / 'd' / new)))
+    un = threading.Thread(target=lambda: out.update(unlink=code(os.unlink, u.path / 'd' / new)))
     un.start()
     if not natural:
         un.join(1)  # a retrying unlink() waits for the RESOLVE, so release while it is still out
@@ -63,9 +72,9 @@ def one_round(c, a, b, gate, kind, i):
     un.join(60)
     ren.join(60)
     assert not un.is_alive() and not ren.is_alive(), ('hung', kind, i, out)
-    # what is stored afterwards, from the listing of the other mount
-    out['listed'] = new in os.listdir(b.path / 'd')
-    out['lstat'] = code(os.lstat, b.path / 'd' / new)
+    # what is stored afterwards, as both mounts list it, and lstat() from the one that did not unlink
+    out['listed'] = [new in os.listdir(m.path / 'd') for m in (a, b)]
+    out['lstat'] = code(os.lstat, (b if u is a else a).path / 'd' / new)
     return out
 
 
@@ -89,16 +98,16 @@ def main():
         k.place_leaders(c, 2 if natural else 1, groups=(2,))
         a, b = k.Mount(c, 1, 'a'), k.Mount(c, 1, 'b')
         os.mkdir(a.path / 'd')
-        for kind in ('symlink', 'regular'):
+        for kind, who in [(kd, w) for kd in ('symlink', 'regular') for w in (('same', 'other') if after else ('other',))]:
             count = {}
             for i in range(ROUNDS):
-                o = one_round(c, a, b, gate, kind, i)
-                key = (f"rename={o['rename']} unlink={o['unlink']} listed_after={o['listed']} lstat_after={o['lstat']}"
+                o = one_round(c, a, b, gate, kind, i, who)
+                key = (f"rename={o['rename']} unlink={o['unlink']} listed_after(A,B)={o['listed']} lstat_after={o['lstat']}"
                        f" in_flight={o['in_flight']}" + ('' if natural else f" while_held={o['held_answer']}"))
                 count[key] = count.get(key, 0) + 1
                 bad += o['unlink'] != 'ok'
             for key, n in sorted(count.items()):
-                print(f'{kind}: {n} of {ROUNDS}: {key}', flush=True)
+                print(f'{kind}, unlink on the {who} mount: {n} of {ROUNDS}: {key}', flush=True)
     finally:
         if gate.exists():
             os.close(os.open(gate, os.O_RDWR))
