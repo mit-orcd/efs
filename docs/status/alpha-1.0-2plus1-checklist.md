@@ -412,7 +412,7 @@ Historical October 22 legend (retained):
 | K286 | stat() on another mount reports a size that read() does not return for a file whose first flush was refused | client attributes served from a refused owner's rights row; size without bytes | FIXED | yes | [K286](k/K286.md) |
 | K287 | The owner's read() returns ENOSPC after another mount only read a file whose flush was refused | owner read admission during a recall of a file with retained refused bytes; application-visible errno | FIXED | yes | [K287](k/K287.md) |
 | K288 | truncate() and chmod() on another mount return EIO after 8 s and 30 s beside a refused flush | mutating metadata calls during a recall of a file with retained refused bytes; application-visible errno and wait | FIXED | yes | [K288](k/K288.md) |
-| K289 | The first mount of a newly formed cluster fails with "cluster not formed" in about 1 of 70 starts | client mount start-up against a member that has not applied formation yet | OPEN | yes | [K289](k/K289.md) |
+| K289 | The first mount of a newly formed cluster fails with "cluster not formed" in about 1 of 70 starts | client mount start-up against a member that has not recorded formation yet | VERIFY | yes | [K289](k/K289.md) |
 
 Current counts: 55 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (289 rows).
 <!-- K-REGISTER:END -->
