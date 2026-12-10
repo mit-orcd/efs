@@ -31,6 +31,8 @@ no performance or release gate).
   [probe.py](../../../scripts/evidence/meta-rounds/probe.py). Built on amd
   (32 CPUs, system libfuse 3.18.2, nothing downloaded):
   `make -j16 EFS_FUSE_PREFIX= efsd efs-fuse efs-bench efs-mgmt`.
+  Probe build SHA-256: efsd `2a7683b29827e59b`, efs-fuse `c70608f8d567737a`,
+  efs-bench `e9fc299d66a312c3`, efs-mgmt `dceebd433d180d70` (first 16 hex digits).
 - Four `efsd` on loopback TCP, 2+1, buffered I/O, stores on amd's local NVMe under
   `/data1/efs/runs/mr-rounds`. G0 voters are members 1, 2, 3; G2 voters 2, 3, 4.
   M1 hosts only G0, M4 only G2, M2 and M3 both.
