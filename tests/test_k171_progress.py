@@ -3448,6 +3448,10 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
     if not sys.argv[1:]:
         from delegation_lifetime import lifetime_source
         passed(run(build(d, 'delegation-lifetime', lifetime_source(root), [])), 'delegation lifetime')
+        from delegation_refused_read import refused_read_source
+        passed(run(build(d, 'refused-read', refused_read_source(root), [])), 'reads beside a refused flush')
+        r = run(build(d, 'refused-read-uncounted', refused_read_source(root, mutant=True), []))
+        assert r.returncode and 'flush runs beside a cached read' in r.stderr, (r.returncode, r.stderr[-2000:])
         passed(run(build(d, 'barrier-end', BARRIER_END, ['-DEFS_WAIT_HOOKS'])), 'metadata barrier release')
         passed(run(build(d, 'shared-access', ACCESS, ['-DEFS_WAIT_HOOKS'])), 'shared ACCESS budget')
     exe = build(d, 'stepped', STEPPED, ['-DEFS_WAIT_HOOKS'])
