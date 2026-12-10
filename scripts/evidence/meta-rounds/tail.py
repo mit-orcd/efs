@@ -15,6 +15,9 @@ same before and after it; other arms are discarded and listed. With at least 4 c
   R1 median over pairs of (fix median gap / stock median gap) <= 1.10
   R2 median over pairs of (fix p95 gap / stock p95 gap) <= 1.15
   R3 gaps over 40 ms, summed over counted arms: fix <= stock + 2 * sqrt(stock + fix) + 2
+
+Added after one stock smoke arm and before any comparison, reported but not part of the verdict: its median gap was
+39 ms, so "over 40 ms" splits ordinary renames in half. `over` counts gaps more than 40 ms above the arm's median.
 """
 import json, math, os, re, subprocess, sys, threading, time
 from pathlib import Path
@@ -100,10 +103,11 @@ def arm(tree, benchtree, out, label):
         gaps = [(b - a_) / 1e6 for a_, b in zip(ends, ends[1:])]
         lat = [(e - s) / 1e6 for e, s in done[WARM:]]
         stalls = [g for g in gaps if g > STALL_MS]
+        over = [g for g in gaps if g > pct(gaps, 50) + STALL_MS]
         row = dict(label=label, tree=tree.name, wall=wall, n=len(gaps), errors=len(errors), leaders_before=before,
                    leaders_after=after, load=[round(load0, 1), round(load1, 1)],
                    gap_median=round(pct(gaps, 50), 2), gap_p95=round(pct(gaps, 95), 2), gap_max=round(max(gaps), 1),
-                   stalls=len(stalls), stall_sum_ms=round(sum(stalls)), lat_p50=round(pct(lat, 50), 1),
+                   stalls=len(stalls), stall_sum_ms=round(sum(stalls)), over=len(over), lat_p50=round(pct(lat, 50), 1),
                    lat_p95=round(pct(lat, 95), 1))
         row['counted'] = (not errors and before == after and len(before) == 2 and
                           before['0'][0] == before['2'][0] and len(gaps) >= N)
@@ -120,11 +124,11 @@ def arm(tree, benchtree, out, label):
 
 def table(path):
     rows = [json.loads(l) for l in open(path)]
-    print('| arm | load | median gap ms | p95 gap ms | max gap ms | gaps > 40 ms | their sum ms | latency p50/p95 ms | counted |')
-    print('|---|---|---|---|---|---|---|---|---|')
+    print('| arm | load | median gap ms | p95 gap ms | max gap ms | gaps > 40 ms | their sum ms | gaps > median + 40 ms | latency p50/p95 ms | counted |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
     for r in rows:
-        print('| %s | %s to %s | %.2f | %.2f | %.1f | %d | %d | %.1f / %.1f | %s |' % (
-            r['label'], *r['load'], r['gap_median'], r['gap_p95'], r['gap_max'], r['stalls'], r['stall_sum_ms'],
+        print('| %s | %s to %s | %.2f | %.2f | %.1f | %d | %d | %d | %.1f / %.1f | %s |' % (
+            r['label'], *r['load'], r['gap_median'], r['gap_p95'], r['gap_max'], r['stalls'], r['stall_sum_ms'], r['over'],
             r['lat_p50'], r['lat_p95'], 'yes' if r['counted'] else 'NO'))
     by = {}
     for r in rows:
@@ -142,6 +146,7 @@ def table(path):
     r3 = tot['fix'] <= limit
     print('\ncounted pairs %d' % len(pairs))
     for b in ('stock', 'fix'):
+        print('%s: %d gaps > median + 40 ms (not in the verdict)' % (b, sum(p[b]['over'] for p in pairs)))
         print('%s: %d gaps > 40 ms in %d (%.2f per 1000)' % (b, tot[b], n[b], 1000 * tot[b] / n[b]))
     print('R1 median-gap ratio %.3f (pairs %s) <= 1.10: %s' % (mid(med), ' '.join('%.2f' % v for v in med), r1))
     print('R2 p95-gap ratio %.3f (pairs %s) <= 1.15: %s' % (mid(p95), ' '.join('%.2f' % v for v in p95), r2))
