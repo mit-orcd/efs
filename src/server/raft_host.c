@@ -21777,6 +21777,7 @@ static int host_command_cohort_end(struct host_command_cohort *c,int prior,
  * DECIDE is in the log goes to the finisher; the caller still sees the
  * error (the client retries, and the op-id window answers the retry). */
 #if EFS_FAULTS
+static __thread int g_fault_rename_commit;
 /* Owned namespace gate only: stop a large transaction before its decision,
  * or after durable COMMIT and before participant resolution. */
 static void host_txn_fault_barrier(struct efs_raft_host *h,
@@ -22357,6 +22358,9 @@ static int host_txn_commit_ex(struct efs_raft_host *h, const struct efs_txid *t,
         return rc;
     }
 #if EFS_FAULTS
+    /* tests/test_symlink_unlink_after_rename.py: a rename's COMMIT is durable, none of its RESOLVEs is proposed. */
+    if (g_fault_rename_commit)
+        host_fault_hold_file("EFS_FAULT_RENAME_HOLD_DECIDED_FILE");
     host_txn_fault_barrier(h, parts, "commit");
     (void)host_pub_fault(h, "commit");
     if (host_fault_pub_race_hold(t, parts, coord))
@@ -29091,6 +29095,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
             host_fault_hold_file("EFS_FAULT_NAME_HOLD_PREPARED_FILE");
 #endif
             coord = efs_txn_coordinator(&t, &parts);
+#if EFS_FAULTS
+            g_fault_rename_commit = 1;
+#endif
             if (ug.on) {
                 uint8_t gd[9 + EFS_META_PIN_WIRE_MAX];
                 uint32_t gn = 0;
@@ -29102,6 +29109,9 @@ void server_raft_host_rename_at(efs_ino_t old_parent, const char *old_name,
                     (void)host_drop_parts(h, &t, &parts, &hint);
             } else
                 rc = host_txn_commit(h, &t, &parts, coord, &hint);
+#if EFS_FAULTS
+            g_fault_rename_commit = 0;
+#endif
             rc = host_aborted_busy(h, &t, coord, rc);
         }
     }
