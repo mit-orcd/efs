@@ -5506,9 +5506,12 @@ static void test_w36_unlink_before_rename_prepare(void)
                                      key, kl, pay, pn) == EFS_OK &&
               efs_meta_apply_unlink(kv, EFS_ROOT_INO, "w36-a", T0 + 2) == EFS_ERR_BUSY,
           "W36 source PREPARE before unlink still blocks log deletion");
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "w36-b", T0 + 2) == EFS_ERR_NOT_FOUND,
+          "K293 unlink of an absent name with no intent stays NOT_FOUND");
     CHECK(efs_txn_prepare_excl_value(kv, &t, &parts, dst, dl, NULL,
               EFS_TXN_ABSENT, EFS_TXN_PUT, expected, sizeof(expected)) == EFS_OK &&
               efs_txn_decide(kv, parts.shard[0], &t, EFS_TXN_COMMIT) == EFS_OK &&
+              efs_meta_apply_unlink(kv, EFS_ROOT_INO, "w36-b", T0 + 2) == EFS_ERR_BUSY &&
               efs_txn_resolve(kv, &t, parts.shard[0], EFS_TXN_COMMIT) == EFS_OK &&
               efs_meta_apply_unlink(kv, EFS_ROOT_INO, "w36-a", T0 + 3) == EFS_ERR_NOT_FOUND &&
               efs_meta_apply_resolve(kv, EFS_ROOT_INO, "w36-b", &dent, &row) == EFS_OK &&
