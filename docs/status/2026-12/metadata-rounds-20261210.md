@@ -10,7 +10,8 @@ no performance or release gate).
   DECIDE, RESOLVE). A cross-directory rename whose two directories are in different
   Raft groups, with the two group leaders on different members, waits for **8**,
   because the 4 PREPAREs for the other member's group are forwarded and committed
-  one at a time.
+  one at a time. A member that leads neither group forwards all 8 and waits for
+  **11**.
 - Every `host_read_index` on a leader sends a heartbeat round to its followers; on a
   follower it asks the leader (which runs a round). Each costs 0.03 to 0.4 ms here.
   A mounted rename makes 11 to 13 of them. They are not where the time goes.
@@ -102,6 +103,46 @@ Over 10% unexplained, split placement:
 
 The dual member counts and ordering were compared in detail only for the direct
 renames. Why several dual mounted operations are slower than split was not examined.
+
+## Cross-group rename by who runs it
+
+Same-name-absent `rename()` of a file between two LOCAL directories in different
+groups, direct client, one worker, 200 repetitions. "One" is split, "both" is dual,
+"neither" is a third placement (`run.py tree n1 neither direct`, M1 leads G0, M4
+leads G2; M1 hosts only G0, so it forwards the whole operation to M2, which leads
+nothing). The neither run was added later the same day with a rebuild of the same
+product source.
+
+| | Leads both | Leads one (G2) | Leads neither |
+|---|---|---|---|
+| PREPARE proposals, G0 + G2 | 4 + 4 | 4 + 4 | 4 + 4 |
+| PREPAREs forwarded | 0 | 4 (G0) | 8 |
+| PREPARE commits waited for in turn | 1 (all 8 share a fsync) | 5 (4 forwards, then 1 shared fsync) | 8 |
+| us per forwarded PREPARE | none | 2023, 3968, 3746, 4414 | 4515 to 7939 |
+| DECIDE (one, on a coordinator picked by hash of the transaction id) | local | forwarded in 48% | forwarded always |
+| RESOLVE (one per group) | 2, sharing one fsync | 2 in turn, 1 forwarded | 2 in turn, both forwarded |
+| Commits on the reply path | **3** | **8** | **11** |
+| Handler p50 ms (indication) | 16.7 | 35.4 | 86.3 |
+
+The forwards are strictly sequential: each starts after the previous reply. A forward
+costs one whole commit at the other leader; getting the request there and back is
+under 0.1 ms (concurrency series). The us values are medians in the most frequent
+order. The neither run's disk was slower (its same-directory rename ran at 22/s
+against 30/s in the split run), so compare its counts, not its times.
+
+**Why four per group.** `host_rename_txn_prepare` (`src/server/raft_host.c:28151`)
+proposes one PREPARE command per row the rename changes, and each group holds four:
+
+| Source directory's group | Destination directory's group |
+|---|---|
+| delete the old name | put the new name |
+| bump the source directory's change sequence | bump the destination directory's change sequence |
+| source directory inode: mtime, ctime, entry count | destination directory inode: mtime, ctime, entry count |
+| moved file's inode: parent, ctime (the file's inode was in this group in every run) | retry receipt, so a resent request gets the first answer |
+
+Same directory is 6 (one directory, so one sequence and one directory inode). The
+timestamp path sends its PREPAREs for one group as a single TXN_BATCH entry
+(one forward, one commit); rename's PREPAREs do not go through that batch.
 
 ## Sequence tables
 
