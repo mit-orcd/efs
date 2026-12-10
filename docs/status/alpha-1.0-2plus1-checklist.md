@@ -413,8 +413,9 @@ Historical October 22 legend (retained):
 | K287 | The owner's read() returns ENOSPC after another mount only read a file whose flush was refused | owner read admission during a recall of a file with retained refused bytes; application-visible errno | FIXED | yes | [K287](k/K287.md) |
 | K288 | truncate() and chmod() on another mount return EIO after 8 s and 30 s beside a refused flush | mutating metadata calls during a recall of a file with retained refused bytes; application-visible errno and wait | FIXED | yes | [K288](k/K288.md) |
 | K289 | The first mount of a newly formed cluster fails with "cluster not formed" in about 1 of 70 starts | client mount start-up against a member that has not recorded formation yet | FIXED | yes | [K289](k/K289.md) |
+| K290 | A rename() across directories waits for each forwarded PREPARE in turn when its member does not lead both groups | server, speed: cross-group `rename()` latency (no stored data at risk) | OPEN | no | [K290](k/K290.md) |
 
-Current counts: 56 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 34 OPEN (289 rows).
+Current counts: 56 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 35 OPEN (290 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D100 — K290 does not block alpha 1.0 (user, Dec 10)
+
+The user, Dec 10, asked whether to open K290 for one-at-a-time forwarded PREPAREs in cross-group renames: "Yes, not blocking". [K290](k/K290.md) opens with "Blocks alpha: no".
+
 ## D99 — K289 blocks alpha 1.0 (user, Dec 9)
 
 The user, Dec 9, asked "Should K289 block alpha 1.0?": "Yes, it blocks". [K289](k/K289.md): the first mount of a newly formed cluster fails with "cluster not formed" in about 3 of 200 starts. It stays OPEN with "Blocks alpha: yes".
