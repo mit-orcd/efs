@@ -2499,7 +2499,7 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
                     command[1]!=0))return EFS_ERR_INVAL;
     body[0]=efs_raft_shard_group(shard);memcpy(body+1,command,bytes);
     efs_node_id_t target=0,skip=0;
-    int lost=0;
+    int lost=0,unformed=0;
     /* OPEN/CLOSE and session establishment share the caller's existing
      * deadline. Eight mixed redirects/lost exchanges can expire far before
      * it while a surviving quorum is still making progress, surfacing NET
@@ -2509,7 +2509,7 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
     for (unsigned attempt=0;bounded || attempt<8;attempt++) {
-        if (efs_wait_over(&w)) return lost?EFS_ERR_NET:EFS_ERR_BUSY;
+        if (efs_wait_over(&w)) return unformed?EFS_ERR_UNFORMED:lost?EFS_ERR_NET:EFS_ERR_BUSY;
         efs_node_id_t nid;
         struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid); /* K232: not a member marked down */
         uint8_t type=0;uint32_t len=0;void *payload=NULL;
@@ -2532,6 +2532,10 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
         }
         struct efs_msg_raft_mkfs_reply reply;memcpy(&reply,payload,sizeof(reply));free(payload);
         if (efs_client_rpc_past_deadline()) return EFS_ERR_BUSY;
+        /* K289: the formation notice reaches members one at a time, so one that has not recorded it yet is
+         * skipped like a voter with no leader to name. UNFORMED is returned only if that stays the answer. */
+        unformed=reply.rc==EFS_ERR_UNFORMED;
+        if (unformed) {reply.rc=EFS_ERR_NOT_PRIMARY;reply.leader_hint=-1;skip=nid;}
         /* Session/lease commands name their authoritative group as inode
          * replies do. Retain only a validated successful routing hint; this
          * cache is never session authority or proof of a stored verdict. */
@@ -2563,9 +2567,9 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
             if (reply.rc==EFS_ERR_FENCED) efs_client_session_fence(reply.rc);
             return reply.rc;
         }
-        if (rpc_writer_retry_pause(attempt)!=EFS_OK) return EFS_ERR_BUSY;
+        if (rpc_writer_retry_pause(attempt)!=EFS_OK) return unformed?EFS_ERR_UNFORMED:EFS_ERR_BUSY;
     }
-    return lost?EFS_ERR_NET:EFS_ERR_BUSY;
+    return unformed?EFS_ERR_UNFORMED:lost?EFS_ERR_NET:EFS_ERR_BUSY;
 }
 
 int efs_client_rpc_identity_revoked(const struct efs_opid *id,int *revoked)
@@ -3215,6 +3219,7 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
             *state=(uint32_t)reply.salt;return EFS_OK;
         }
         if(reply.salt)return EFS_ERR_PROTO;
+        if(reply.rc==EFS_ERR_UNFORMED) {reply.rc=EFS_ERR_NOT_PRIMARY;reply.leader_hint=-1;skip=nid;} /* K289 */
         /* A full stream ends by a settle, which the ticket's owner waits for:
          * asking again from here would poll. */
         if(reply.rc==EFS_ERR_BUSY && !probe_only && efs_client_put_stream_full(ticket))
@@ -3312,6 +3317,7 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino,uint64_t inode_gen,uint64_t objec
             free(payload);return EFS_ERR_PROTO;
         }
         struct efs_msg_raft_mkfs_reply reply;memcpy(&reply,payload,bytes);free(payload);
+        if(reply.rc==EFS_ERR_UNFORMED) {reply.rc=EFS_ERR_NOT_PRIMARY;reply.leader_hint=-1;skip=nid;} /* K289 */
         if(reply.rc==EFS_ERR_NOT_PRIMARY) {
             if(reply.leader_hint< -1 || reply.leader_hint>=EFS_MAX_NODES)return EFS_ERR_PROTO;
             rpc_forget_leader(body[0],nid,reply.leader_hint>=0?(efs_node_id_t)(reply.leader_hint+1):0);
@@ -5157,6 +5163,7 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
             free(reply);return out->rc=EFS_ERR_PROTO;
         }
         memcpy(out,reply,sizeof(*out));free(reply);
+        if (out->rc==EFS_ERR_UNFORMED) {out->rc=EFS_ERR_NOT_PRIMARY;out->leader_hint=-1;} /* K289 */
         if (out->rc==EFS_ERR_BUSY && efs_session_busy_retry_ok(payload,plen)) {
             if (rpc_writer_retry_pause(attempt)!=EFS_OK) return out->rc;
             continue;
@@ -5279,6 +5286,10 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 }
                 memcpy(out, reply, sizeof(*out));
                 free(reply);
+                if (out->rc == EFS_ERR_UNFORMED) { /* K289 */
+                    out->rc = EFS_ERR_NOT_PRIMARY;
+                    out->leader_hint = -1;
+                }
                 if (out->rc != EFS_ERR_NOT_PRIMARY)
                     return out->rc;
                 if (out->leader_hint < -1 || out->leader_hint >= EFS_MAX_NODES)

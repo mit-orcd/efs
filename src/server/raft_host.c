@@ -17487,8 +17487,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                           ? host_member_add(h, &j) : EFS_ERR_NOT_PRIMARY;
         return;
     }
-    if (!__atomic_load_n(&h->formed, __ATOMIC_ACQUIRE) &&
-        !(clen && cmd[0] == EFS_MD_CMD_MKFS && group == EFS_RAFT_GROUP_SHARD)) {
+    int formed = __atomic_load_n(&h->formed, __ATOMIC_ACQUIRE);
+#if EFS_FAULTS
+    /* K289 test: while the file exists, answer commands as a member the formation notice has not reached. */
+    const char *unformed_gate = getenv("EFS_FAULT_UNFORMED_FILE");
+    if (unformed_gate && access(unformed_gate, F_OK) == 0)
+        formed = 0;
+#endif
+    if (!formed && !(clen && cmd[0] == EFS_MD_CMD_MKFS && group == EFS_RAFT_GROUP_SHARD)) {
         out->rc = EFS_ERR_UNFORMED;
         return;
     }
