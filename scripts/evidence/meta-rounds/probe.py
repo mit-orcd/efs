@@ -104,13 +104,23 @@ static int mr_direct(const char *op, unsigned long long id)
     unsigned long long start = getenv("EFS_MR_START_NS") ? strtoull(getenv("EFS_MR_START_NS"), NULL, 10) : 0;
     int same = !strcmp(op, "same"), cross = !strcmp(op, "xgroup");
     char name[64], to[64];
-    snprintf(name, sizeof(name), "mr-%s-%llu", op, id);
-    efs_ino_t top = efs_client_create(EFS_ROOT_INO, name, S_IFDIR | 0755, 0, 0), a = 0, b = 0;
-    for (int i = 0; top && i < 64 && !b; i++) {
-        snprintf(name, sizeof(name), "d%d", i);
-        efs_ino_t d = efs_client_create(top, name, S_IFDIR | 0755, 0, 0);
+    efs_ino_t a = 0, b = 0;
+    /* Directly under the root: a directory nested deeper stays on its parent's shard, so only these spread over
+     * both groups. "dirs": make 12 such directories, mode 0777, for the mount driver, and print their inodes. */
+    if (!strcmp(op, "dirs")) {
+        for (int i = 0; i < 12; i++) {
+            snprintf(name, sizeof(name), "mr-dirs-%d", i);
+            printf("MR_DIR %s %llu\n", name,
+                   (unsigned long long)efs_client_create(EFS_ROOT_INO, name, S_IFDIR | 0777, 0, 0));
+        }
+        return 0;
+    }
+    for (int i = 0; i < 64 && !b; i++) {
+        snprintf(name, sizeof(name), "mr-%s-%llu-d%d", op, id, i);
+        efs_ino_t d = efs_client_create(EFS_ROOT_INO, name, S_IFDIR | 0755, 0, 0);
         if (!d)
             break;
+        printf("MR_DIR %s %llu g%u\n", name, (unsigned long long)d, mr_grp(d));
         if (!a) {
             if (mr_grp(d) == srcg)
                 a = d;
@@ -169,15 +179,15 @@ PROPOSE = wrap('host_propose_impl', 'int',
                'struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen, uint64_t *idx,\n'
                '                        uint64_t *term, int *leader_hint, int local_only',
                'h, group, cmd, clen, idx, term, leader_hint, local_only',
-               'mr_log("prop group=%u cmd=%u sub=%u count=%u forwarded=%d idx=%llu rc=%d us=%llu", group, cmd[0], '
-               'clen > 1 ? cmd[1] : 0, cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 3 ? (cmd[2] << 8 | cmd[3]) : 1, '
+               'mr_log("prop group=%u cmd=%u sub=%u count=%u forwarded=%d idx=%llu rc=%d us=%llu", group, clen ? cmd[0] : 0, '
+               'clen > 1 ? cmd[1] : 0, clen > 3 && cmd[0] == EFS_MD_CMD_TXN_BATCH ? (cmd[2] << 8 | cmd[3]) : 1, '
                'mr_forwards != mr_f0, (unsigned long long)(idx ? *idx : 0), mr_r, ' + US + ')',
                '    unsigned mr_f0 = mr_forwards;\n')
 FWD = wrap('host_remote_cmd_impl', 'int',
            'struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen,\n'
            '                           struct efs_msg_raft_mkfs_reply *rep, int prefer_rid',
            'h, group, cmd, clen, rep, prefer_rid',
-           'mr_forwards++; mr_log("fwd group=%u cmd=%u sub=%u rc=%d us=%llu", group, cmd[0], clen > 1 ? cmd[1] : 0, '
+           'mr_forwards++; mr_log("fwd group=%u cmd=%u sub=%u rc=%d us=%llu", group, clen ? cmd[0] : 0, clen > 1 ? cmd[1] : 0, '
            'mr_r, ' + US + ')')
 WAIT = wrap('host_wait_applied_mode', 'int',
             'struct efs_raft_host *h, uint8_t group, uint64_t idx, int *leader_hint, int own',

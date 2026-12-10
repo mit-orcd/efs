@@ -58,23 +58,15 @@ def make(path):
 
 
 def mounted(c):
+    made = finish(bench(c, 'dirs', 1, {'EFS_MR_N': '0'}), 'mkdirs')
     m = Mount(c, 1, 'm', env=env, extra_args=('-d',))
-    top = m.path / 'mr'
-    os.mkdir(top)
-    dirs, n = {}, 0
-    while len(dirs) < 3 and n < 64:  # a: group 0; x: group 2; s: a second one in group 0
-        d = top / ('d%d' % n)
-        n += 1
-        os.mkdir(d)
-        g = group(os.stat(d).st_ino)
-        if g == 0 and 'a' not in dirs:
-            dirs['a'] = d
-        elif g == 2:
-            dirs.setdefault('x', d)
-        elif g == 0:
-            dirs.setdefault('s', d)
-    a, x, s = dirs['a'], dirs['x'], dirs['s']
-    say('mount dirs a=%d x=%d s=%d' % tuple(os.stat(d).st_ino for d in (a, x, s)))
+    dirs = {}
+    for l in made:  # a: group 0; x: group 2; s: a second one in group 0
+        _, name, ino = l.split()
+        key = 'x' if group(int(ino)) == 2 else 's' if 'a' in dirs else 'a'
+        dirs.setdefault(key, (m.path / name, int(ino)))
+    (a, ai), (x, xi), (s, si) = dirs['a'], dirs['x'], dirs['s']
+    say('mount dirs a=%d x=%d s=%d (stat: %d %d %d)' % (ai, xi, si, *(os.stat(d).st_ino for d in (a, x, s))))
     total = N + WARM
     for op in ('rename_same', 'rename_xgroup', 'rename_sgroup', 'chmod', 'utime_clean', 'utime_dirty',
                'create_excl', 'unlink', 'mkdir'):
@@ -92,8 +84,8 @@ def mounted(c):
             if op == 'utime_dirty':
                 fd = os.open(p, os.O_WRONLY)
                 os.write(fd, b'd' * 4096)
-            mark('op begin %s i=%d warm=%d sg=%d dg=%d cg=%d' % (op, i, i < WARM, group(os.stat(a).st_ino) if i == 0 else 0,
-                 2 if dst is x else 0, group(inos[i]) if i in inos else -1))
+            mark('op begin %s i=%d warm=%d sg=0 dg=%d cg=%d' % (op, i, i < WARM, 2 if dst is x else 0,
+                 group(inos[i]) if i in inos else -1))
             t = time.monotonic_ns()
             new = None
             try:
