@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D101 — K293 blocks alpha 1.0 (user, Dec 10)
+
+The user, Dec 10, asked "Should K293 block alpha 1.0?": "Yes, it blocks". [K293](k/K293.md): unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays. It stays OPEN with "Blocks alpha: yes".
+
 ## D100 — K290 does not block alpha 1.0 (user, Dec 10)
 
 The user, Dec 10, asked whether to open K290 for one-at-a-time forwarded PREPAREs in cross-group renames: "Yes, not blocking". [K290](k/K290.md) opens with "Blocks alpha: no".
