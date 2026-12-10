@@ -711,12 +711,23 @@ static void sigint_handler(int sig)
     uint64_t unset = 0;
     /* clock_gettime is async-signal-safe. */
     __atomic_compare_exchange_n(&g_stop_signal_ms, &unset, shutdown_now_ms(), 0,
-                                __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+                                __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
     /* Async-signal-safe only: flip the flag. Do not close(listen_fd) here —
      * racing accept()/other threads on a closed fd has segfaulted on Engaging.
      * Without SA_RESTART, accept() returns EINTR and the loop exits. */
     if (g_server)
-        __atomic_store_n(&g_server->running, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_server->running, 0, __ATOMIC_SEQ_CST);
+}
+
+/* A signal may run on another thread between publishing running and
+ * checking the stop flag. Publish first so a stop cannot be overwritten. */
+static int startup_begin_running(struct efsd_server *s)
+{
+    __atomic_store_n(&s->running, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&g_stop_signal_ms, __ATOMIC_SEQ_CST))
+        return 1;
+    __atomic_store_n(&s->running, 0, __ATOMIC_SEQ_CST);
+    return 0;
 }
 
 /* K33 discovery answer (discovery.h): this node's service endpoint and
@@ -849,14 +860,8 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
     int nfound = 0, next = 0, nalt = 0, cur = -1;
     uint64_t noted_ms = 0;
     time_t last_note = 0;
-    struct sigaction sa;
-
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = sigint_handler;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
-    __atomic_store_n(&s->running, 1, __ATOMIC_RELEASE);
+    if (!startup_begin_running(s))
+        return -1;
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
         char host[64];
         uint16_t port;
@@ -1043,8 +1048,8 @@ int main(int argc, char **argv)
         }
     }
 
-    struct efsd_server server;
-    memset(&server, 0, sizeof(server));
+    /* The signal handler may still refer to this during startup atexit. */
+    static struct efsd_server server;
     server.nwriters = EFS_DEFAULT_WRITERS; /* eight durable I/O workers; --writers overrides */
     server.listen_fd = -1;
     g_server = &server;
@@ -1243,11 +1248,25 @@ int main(int argc, char **argv)
                  server.storage_path);
         (void)unlink(exit_record);
     }
+    /* Install both dispositions before changing any PUT durability
+     * records, and keep them through join and the serving transition. */
+    struct sigaction stop_action = { .sa_handler = sigint_handler };
+    sigemptyset(&stop_action.sa_mask);
+    if (sigaction(SIGINT, &stop_action, NULL) ||
+        sigaction(SIGTERM, &stop_action, NULL)) {
+        perror("startup signal handlers");
+        return 1;
+    }
+    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
+        return 1;
     if (server_storage_roots_init(&server) != EFS_OK) return 1;
     if (server_put_sync_init(&server) != EFS_OK) return 1;
-    /* Any refusal below exits before serving; it must not leave the roots
-     * marked as an unclean boot (that fences COMMIT until K36 recovery). */
-    atexit(server_put_sync_abandon);
+    if (atexit(server_put_sync_abandon)) {
+        fprintf(stderr, "cannot register pre-serving PUT sync cleanup\n");
+        return 1;
+    }
+    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE))
+        return 1;
     if (server.meta_storage[0] &&
         mkdir_p(server.meta_storage) != 0 && errno != EEXIST) {
         /* sync: startup, before the reporter exists */
@@ -1347,10 +1366,6 @@ int main(int argc, char **argv)
             server_test_member_exit("before-hello");
             int jr = join_as_new(&server, seed_host[0] ? seed_host : NULL, seed_port,
                                  listen_ep != NULL);
-            /* The rest of startup runs as for any node: a signal before
-             * serving ends the process (the serving handler comes later). */
-            signal(SIGINT, SIG_DFL);
-            signal(SIGTERM, SIG_DFL);
             if (jr) {
                 if (server.listen_fd >= 0)
                     close(server.listen_fd);
@@ -1404,6 +1419,10 @@ int main(int argc, char **argv)
     fprintf(stderr, "storage-inventory: roots=%u used=%llu elapsed_ms=%lld\n",
             server.storage_path_count, (unsigned long long)local_usage,
             (long long)inventory_ms);
+    if (__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE)) {
+        fprintf(stderr, "startup cancelled before serving\n");
+        return 1;
+    }
     struct efs_storage_fs_budget fs_budget[EFS_MAX_STORAGE_PATHS];
     uint32_t fs_budgets = 0;
     if (efs_storage_safe_quota_detail(server.storage_paths, root_usage,
@@ -1544,22 +1563,13 @@ int main(int argc, char **argv)
      * so joiners never came up and the client timed out every GET. Catch-up
      * rebuilds in the background; GET_CHUNK is served from disk immediately. */
 
-    {
-        struct sigaction sa;
-        memset(&sa, 0, sizeof(sa));
-        sa.sa_handler = sigint_handler;
-        sigemptyset(&sa.sa_mask);
-        /* Do not set SA_RESTART: we want accept() to surface EINTR as a
-         * fallback if close(listen_fd) races with the syscall entry. */
-        sigaction(SIGINT, &sa, NULL);
-        sigaction(SIGTERM, &sa, NULL);
+    if (!startup_begin_running(&server)) {
+        fprintf(stderr, "startup cancelled before serving\n");
+        return 1;
     }
+    /* Past this point use the serving shutdown path. A concurrent stop
+     * leaves running false and cannot enter the accept loop. */
     server_put_sync_serving();
-    /* A stop signal caught while joining (join_as_new) still stops. */
-    /* Every reader of `running` on another thread (heartbeat, rejoin, the
-     * host) loads it atomically; the signal handler stores it so too. */
-    __atomic_store_n(&server.running, !__atomic_load_n(&g_stop_signal_ms, __ATOMIC_ACQUIRE),
-                     __ATOMIC_RELEASE);
     if (server_writer_pool_start(&server) != 0) {
         /* sync: startup, before the reporter exists */
         fprintf(stderr, "Failed to start writer pool (%d threads, %u paths)\n",
