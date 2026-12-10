@@ -861,7 +861,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
     uint64_t noted_ms = 0;
     time_t last_note = 0;
     if (!startup_begin_running(s))
-        return -1;
+        return 2; /* operator cancelled the join */
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
         char host[64];
         uint16_t port;
