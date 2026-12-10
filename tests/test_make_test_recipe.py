@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k255_packer_full.py': 'K255 mounted case by hand (make all tests/faults/efsd, FUSE, EFS_STORE_ROOT; 72 to 81 s on a busy disk): the test-long total is full at 1750 of 1750 s',
     'tests/test_k269_two_mounts.py': 'K269 mounted case: qualification gate k269-getattr-reuse (scripts/qualify.py, the loopback-3 list), the test-long total being full at 1750 of 1750 s; the invalidation matrix (test_meta_apply test_k269_stat_cache) and test_pack_switch run in make test',
     'tests/test_k257_rolling_flush.py': 'K257: run by test_put_pool_budget.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
     'tests/test_k274_two_mounts.py': 'K274 mounted case by hand (make EFS_FAULTS=1 all tests/faults/efsd, FUSE; 1000 rounds): the test-long total is full at 1750 of 1750 s; test_k274_skip_flush_read.py holds the red-before in make test',
@@ -26,7 +27,7 @@ NOT_WIRED = {
     'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is full at 1750 of 1750 s; test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
     'tests/test_k280_same_size_truncate.py': 'candidate live group K280 (gate pool full)',
     'tests/test_k289_first_mount.py': 'K289 mounted case (8 s on amd): candidate group K289 runs it, the test-long total being full at 1750 of 1750 s',
-    'tests/test_symlink_unlink_after_rename.py': 'red-before of an open defect (unlink() ENOENT on a just-renamed symlink), by hand until it is fixed; see docs/status/2026-12/symlink-unlink-after-rename-20261210.md',
+    'tests/test_symlink_unlink_after_rename.py': 'K293 mounted case: candidate group K293 runs it, the test-long total being full at 1750 of 1750 s; test_meta_apply (the K293 cases beside W36) holds the red-before in make test',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is full at 1750 of 1750 s; test_append_prepared.py holds the red-before in make test',
     'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is full at 1750 of 1750 s, and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
     'tests/test_k122_retained.py': 'K236 retained-close lifecycle is a separate required gate: make k122-retained-check runs both unlink orders and live/dead late REPORTs; make k122-retained-cleanup-check also checks actual local free. See docs/testing/k236-retained-integration-20261203.md',

@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D102 — K294 blocks alpha 1.0 (user, Dec 10)
+
+The user, Dec 10, asked "Should K294 block alpha 1.0?": "Yes, it blocks". [K294](k/K294.md): after close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO. It stays OPEN with "Blocks alpha: yes".
+
 ## D101 — K293 blocks alpha 1.0 (user, Dec 10)
 
 The user, Dec 10, asked "Should K293 block alpha 1.0?": "Yes, it blocks". [K293](k/K293.md): unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays. It stays OPEN with "Blocks alpha: yes".

@@ -1655,7 +1655,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ### Alpha 1.1 profiling follow-up
 
-[Metadata round counts](../status/2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart. [Design](../status/2026-12/rename-forward-batch-design-20261210.md) for one forward per group (not built).
+[Metadata round counts](../status/2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart. [Design](../status/2026-12/rename-forward-batch-design-20261210.md) for one forward per group (not built). [K255 packer pause at a full member](../status/2026-12/k255-packer-full-pause-20261210.md), Dec 10: `close()` of a new file returned `ENOSPC` after 30 s while the packer sat out its failure pause; fixed on `claude/k255-full-quota-close`, VERIFY and landing owed to the coordinator. A natural stall on a disk was not reproduced.
 
 The [December 9 K274 and K275 review](../../results/stage3/k274-k275-sol-review-20261209.md) records the independent rewrite benchmark, focused integration tests and rename wait breakdown.
 
@@ -1705,7 +1705,7 @@ K register, catalog and ledgers above retain the other efforts.
 
 [K272 O_APPEND beside unpublished pwrite()s](../status/2026-12/k272-append-second-fd-20261207.md): fix on `claude/infallible-gates-53156a`; VERIFY and landing owed to the coordinator; a separate refused-REPORT defect found, not fixed.
 
-[K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator. [K289 first mount of a new cluster](../status/2026-12/k289-first-mount-20261209.md): fix on `claude/agitated-antonelli-dace6f`; VERIFY and landing owed to the coordinator. [unlink() of a symlink during another mount's rename()](../status/2026-12/symlink-unlink-after-rename-20261210.md): reproduced Dec 10 (ENOENT, the name stays); not fixed.
+[K273 write() past an unpublished O_APPEND write()](../status/2026-12/k273-write-past-append-20261208.md): fix on `claude/k273-refused-report`; VERIFY and landing owed to the coordinator. [K289 first mount of a new cluster](../status/2026-12/k289-first-mount-20261209.md): fix on `claude/agitated-antonelli-dace6f`; VERIFY and landing owed to the coordinator. [unlink() of a symlink during another mount's rename()](../status/2026-12/symlink-unlink-after-rename-20261210.md): reproduced Dec 10 (ENOENT, the name stays); not fixed. [K293 unlink() beside an in-flight rename](../status/2026-12/k293-fix-20261210.md): fix on `claude/k293-fix`; VERIFY.
 
 [Four tests red on devel](../status/2026-12/devel-red-tests-20261208.md): frame limit, readindex control, K122 retained, k129; merged in wave 333. [Second set](../status/2026-12/devel-red-tests-2-20261208.md) (K152, two unmount-busy stop tests): tests and fixture only, merged in wave 336. [Test stores under EFS_STORE_ROOT](../status/2026-12/harness-store-root-20261208.md): VERIFY on `claude/harness-store-root`; set the variable before daemon tests. [Six follow-ups](../status/2026-12/store-root-followups-20261208.md): VERIFY on `claude/store-root-followups` (K54 seal wait, killed-test cleanup, qualify.py and test-hosts.md rules).
 
@@ -1987,6 +1987,10 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D102 — K294 blocks alpha 1.0 (user, Dec 10)
+
+The user, Dec 10, asked "Should K294 block alpha 1.0?": "Yes, it blocks". [K294](../status/k/K294.md): after close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO. It stays OPEN with "Blocks alpha: yes".
 
 ### D101 — K293 blocks alpha 1.0 (user, Dec 10)
 
@@ -11387,7 +11391,8 @@ idle periods, plus the wait for the next batch, after its file closes (600 to
 660 s at the built-in 60 s). An output with no hole and 8 KiB or more
 live is not a candidate again until a record in it dies, so part-full outputs
 are not merged. A failed or degraded segment write stops the batch until the
-group's backoff ends. Compaction runs on three triggers:
+group's backoff ends (30 s; one pass interval when every refusal only said
+that a member is full, K255). Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while

@@ -14,8 +14,9 @@
 /* B6 test hook (tests/test_b6_unavailable.py), EFS_FAULTS builds only:
  * EFS_FAULT_DEST_FILE=<path> makes this member an unavailable fragment
  * destination while <path> exists. Its first line is
- *   refuse|slow:<ms> [op,op,...]
- * refuse answers the data operation with an error (EFS_ERR_IO); slow
+ *   refuse|full|slow:<ms> [op,op,...]
+ * refuse answers the data operation with an error (EFS_ERR_IO); full
+ * answers it as a member at its quota does (EFS_ERR_QUOTA, K255); slow
  * sleeps <ms> (at most 120000) and then serves it, so a client deadline
  * runs out first. The ops are put (fragment PUT), get (fragment GET),
  * commit (DATA_COMMIT), segput and segget (packed segment fragments,
@@ -67,6 +68,8 @@ static inline int server_test_dest_fault(const char *op)
         fprintf(stderr, "fault: EFS_FAULT_DEST_FILE %s %s\n", line, op);
     if (!strcmp(line, "refuse"))
         return EFS_ERR_IO;
+    if (!strcmp(line, "full"))
+        return EFS_ERR_QUOTA;
     if (!strncmp(line, "slow:", 5)) {
         long ms = strtol(line + 5, NULL, 10);
         if (ms > 120000)
