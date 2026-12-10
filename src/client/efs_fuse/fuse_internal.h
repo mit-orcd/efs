@@ -62,6 +62,7 @@ struct efs_file_handle {
     uint64_t flock_owner;
     uint64_t shared_cookie, shared_revision, shared_inode_revision, shared_epoch; /* protected by delegation mu */
     int flock_owner_known; /* inode edge stripe protects owner binding */
+    int read_only; /* opened O_RDONLY: it has no write of its own for close() to report (K285) */
     struct efs_wb_description *errors;
     char *snapshot; /* Immutable virtual-file bytes owned by this open. */
     size_t snapshot_len;

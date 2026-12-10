@@ -1507,7 +1507,9 @@ def metadata_revision(cluster, work):
 
 
 def quota_observation(cluster):
-    """A failed owner's logical EOF is observable without handing over its data."""
+    """Beside an owner whose flush is refused for room: a read works on every mount (the owner reads its own bytes,
+    another mount the stored ones, with the stored size), and what would store data says ENOSPC at once (D98: K285,
+    K286, K287, K288). Every expectation is tried before the first failure is raised."""
     quota = 4 << 20
     env = dict(cluster.env, EFS_FAULT_FULL_WAIT_MS='1000')
     original = k.FUSE
@@ -1517,6 +1519,36 @@ def quota_observation(cluster):
         peer = mount(cluster, 2, 'peer', env=env)
     finally:
         k.FUSE = original
+    failed = []
+
+    def expect(what, check):
+        try:
+            check()
+        except (AssertionError, OSError) as err:
+            failed.append(what)
+            print(f'FAIL {what}: {err!r}', flush=True)
+
+    def refused(call, within=5):
+        began = time.monotonic()
+        try:
+            got = call()
+        except OSError as err:
+            took = time.monotonic() - began
+            assert err.errno == errno.ENOSPC and took < within, f'{errno.errorcode[err.errno]} after {took:.1f} s'
+        else:
+            if isinstance(got, int) and got > 2:
+                os.close(got)
+            raise AssertionError('succeeded')
+
+    def read_only(path):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            return os.pread(fd, 2 << 20, 0)
+        finally:
+            os.close(fd)  # it wrote nothing: close() returns 0, also on the owner beside its refused flush
+
+    def same(got, want):
+        assert got == want, f'{len(got)} bytes, wanted {len(want)}' if isinstance(got, bytes) else (got, want)
 
     def used():
         rc, reply = k.mgmt(env, 'gc-status', cluster.ep(3))
@@ -1524,14 +1556,18 @@ def quota_observation(cluster):
         assert not rc and match, reply
         return int(match[1])
 
-    # K284: a stored file that the owner keeps open with its cache rights; its flush is refused once room is gone.
+    def owned(name, contents):  # a stored file that the owner keeps open with its cache rights
+        fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        assert os.pwrite(fd, contents, 0) == len(contents)
+        os.fsync(fd)
+        for _ in range(3):  # the third data call of a mount asks for the cache rights
+            assert os.pwrite(fd, contents[:PART], 0) == PART
+            os.fsync(fd)
+        return fd
+
     stored = k.payload('k284-stored', CHUNK)
-    keep = os.open(owner.path / 'k284', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-    assert os.pwrite(keep, stored, 0) == CHUNK
-    os.fsync(keep)
-    for _ in range(3):  # the third data call of a mount asks for the cache rights
-        assert os.pwrite(keep, stored[:PART], 0) == PART
-        os.fsync(keep)
+    keep = owned('k284', stored)
+    grown = owned('k286', stored)
     prior = used()
     charge = 0
     for i in range(16):
@@ -1544,45 +1580,46 @@ def quota_observation(cluster):
         current = used()
         charge, prior = max(charge, current - prior), current
     assert charge and quota - prior < charge
-    local, remote = owner.path / 'held', peer.path / 'held'
     body = k.payload('retained-extent', 1 << 20)
-    fd = os.open(local, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    assert os.pwrite(fd, body, 0) == len(body)
-    try:
-        os.close(fd)
-    except OSError as err:
-        assert err.errno == errno.ENOSPC, err
-    else:
-        raise AssertionError('full-member close succeeded')
-    # This extends beyond the durable EOF. Reading the old inode row without
-    # obtaining the quiesced owner's attributes would return size zero.
+
+    def never_stored(name):
+        fd = os.open(owner.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        assert os.pwrite(fd, body, 0) == len(body)
+        try:
+            os.close(fd)
+        except OSError as err:
+            assert err.errno == errno.ENOSPC, err
+        else:
+            raise AssertionError('full-member close succeeded')
+
+    never_stored('held')
+    local, remote = owner.path / 'held', peer.path / 'held'
     first = remote.stat()
-    assert first.st_size == len(body), first
-    # K284: a read-only open is not refused for the owner's refused flush. It reads what is stored (nothing of
-    # this new file: the owner's bytes are retained, never zeros or a prefix of them), as POSIX allows.
-    with remote.open('rb') as f:
-        got = f.read()
-    print(f'retained new file read on the peer: {len(got)} bytes', flush=True)
-    assert got == b'', f'the peer read {len(got)} bytes of a file whose bytes are not stored'
-    try:
-        os.open(remote, os.O_RDWR)
-    except OSError as err:
-        assert err.errno == errno.EIO, err
-    else:
-        raise AssertionError('a writer was admitted beside the owner\'s retained data')
-    try:
-        os.chmod(remote, 0o640)
-    except OSError as err:
-        assert err.errno in (errno.EIO, errno.ENOSPC), err
-    else:
-        raise AssertionError('chmod committed under a failed publication')
+    # K286: nothing of this file is stored, so the peer's size is 0 and matches what it reads (K284).
+    expect('K286 new file: peer size', lambda: same(first.st_size, 0))
+    expect('K284 new file: peer reads the stored bytes', lambda: same(read_only(remote), b''))
+    # K285: an open that would store data is refused for room, not with EIO.
+    for label, flags in (('O_RDWR', os.O_RDWR), ('O_WRONLY', os.O_WRONLY), ('O_APPEND', os.O_WRONLY | os.O_APPEND),
+                         ('O_TRUNC', os.O_RDWR | os.O_TRUNC), ('O_CREAT', os.O_RDWR | os.O_CREAT)):
+        expect(f'K285 peer open {label}', lambda: refused(lambda: os.open(remote, flags, 0o600)))
+    # K288: so is a metadata change, at once.
+    expect('K288 peer chmod', lambda: refused(lambda: os.chmod(remote, 0o640)))
+    expect('K288 peer truncate', lambda: refused(lambda: os.truncate(remote, 0)))
     observed = remote.stat()
     assert (observed.st_size, observed.st_mode, observed.st_mtime_ns) == (
         first.st_size, first.st_mode, first.st_mtime_ns)
+    # K285: the owner keeps its size and can read its bytes; it cannot open for writing.
+    expect('owner size of its new file', lambda: same(local.stat().st_size, len(body)))
+    expect('K285 owner read-only reopen', lambda: same(read_only(local), body))
+    expect('K285 owner writer reopen', lambda: refused(lambda: os.open(local, os.O_RDWR)))
+    never_stored('alone')  # no other mount touches it: the owner's own stat() starts the recall
+    expect('owner size, no peer', lambda: same((owner.path / 'alone').stat().st_size, len(body)))
+    expect('K285 owner read-only reopen, no peer', lambda: same(read_only(owner.path / 'alone'), body))
     # K284: the owner's pwrite() of a stored file returns, its fsync() is refused for room. A mount that never
     # wrote the file reads the stored bytes, on every open and on each of several reads (the third asks for rights).
     fresh = k.payload('k284-fresh', PART)
     assert os.pwrite(keep, fresh, PART) == PART
+    mine = stored[:PART] + fresh + stored[2 * PART:]
     try:
         os.fsync(keep)
     except OSError as err:
@@ -1593,18 +1630,73 @@ def quota_observation(cluster):
         with (peer.path / 'k284').open('rb') as f:
             for off in (0, CHUNK // 2, 0, PART):
                 assert os.pread(f.fileno(), PART, off) == stored[off:off + PART], 'the peer did not read the stored bytes'
-    cluster.stop(3)
-    cluster.start(3, quota='1G')
-    cluster.wait_members([1, 2, 3], 3)
+    # K287: that the peer read the file takes nothing from the owner's reads. A write is still refused.
+    expect('K287 owner pread after a peer read', lambda: same(os.pread(keep, CHUNK, 0), mine))
+    expect('owner pwrite after a peer read', lambda: refused(lambda: os.pwrite(keep, fresh, 0)))
+    # A descriptor open for writing reports the refused flush on every fsync() and close() while it is refused,
+    # whether or not an earlier call already said so.
+    expect('writer fsync again', lambda: refused(lambda: os.fsync(keep)))
+    expect('writer close() after its fsync() ENOSPC', lambda: refused(lambda: os.close(os.dup(keep))))
+
+    def read_cost():
+        began = time.monotonic()
+        for _ in range(100):
+            same(os.pread(keep, PART, PART), fresh)
+        print(f'owner pread beside its refused flush: {(time.monotonic() - began) * 10:.2f} ms each', flush=True)
+
+    expect('K287 hundred owner reads', read_cost)
+    # K286: a stored file the owner extends: the peer's size stays the stored one.
+    assert os.pwrite(grown, stored, CHUNK) == CHUNK
+    try:
+        os.fsync(grown)
+    except OSError as err:
+        assert err.errno == errno.ENOSPC, err
+    else:
+        raise AssertionError('fsync() on a full member returned 0')
+    expect('K286 extended file: peer size', lambda: same((peer.path / 'k286').stat().st_size, CHUNK))
+    expect('K286 extended file: peer bytes', lambda: same(read_only(peer.path / 'k286'), stored))
+    expect('owner size of its extended file', lambda: same(os.fstat(grown).st_size, 2 * CHUNK))
+    never_stored('doomed')
+    (peer.path / 'doomed').stat()
+    expect('peer unlink of a refused file', lambda: os.unlink(peer.path / 'doomed'))
+    # A reader that never pauses must not hold off the retry that stores the bytes once room is back.
+    done, reads, errors = threading.Event(), [0], []
+
+    def reader():
+        while not done.is_set():
+            try:
+                same(os.pread(keep, PART, PART), fresh)
+                reads[0] += 1
+            except (AssertionError, OSError) as err:
+                errors.append(repr(err))
+                done.wait(0.1)
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        cluster.stop(3)
+        cluster.start(3, quota='1G')
+        cluster.wait_members([1, 2, 3], 3)
+        expect('peer reads the owner bytes under a steady reader', lambda: same((peer.path / 'k284').read_bytes(), mine))
+    finally:
+        done.set()
+        thread.join()
+    expect('K287 steady reader saw no error', lambda: same(errors[:3], []))
+    print(f'steady reader: {reads[0]} reads, {len(errors)} errors', flush=True)
     # The same owner can now drain its original dirty data. Reopening the
     # peer must return all those bytes, not a zero-filled durable prefix.
     with local.open('rb') as f:
         os.fsync(f.fileno())
     assert remote.read_bytes() == body
+    os.close(os.open(remote, os.O_RDWR))
     os.fsync(keep)  # room is back: the retained write is stored
-    assert (peer.path / 'k284').read_bytes() == stored[:PART] + fresh + stored[2 * PART:]
+    assert (peer.path / 'k284').read_bytes() == mine
+    os.fsync(grown)
+    assert (peer.path / 'k286').read_bytes() == stored + stored
     os.close(keep)
-    print('PASS retained-quota-observation, stored bytes for a reader, denied writer/mutation and exact recovery', flush=True)
+    os.close(grown)
+    assert not failed, f'{len(failed)} expectations failed: {failed}'
+    print('PASS retained-quota-observation: reads work on every mount, stores say ENOSPC, exact recovery', flush=True)
 
 
 def failed_shared_append(cluster):
@@ -1898,7 +1990,8 @@ NOT_WIRED_MODES = {
     '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s; with the K284 case (a reader on '
                            'the second mount reads the stored bytes beside an owner whose flush was refused) one copy '
                            'ran 41.9 s on amd (Dec 9; red on devel `0e4f0958b`: the peer open fails EIO). A 60 s row at '
-                           'two slots does not fit the budgeted gate (1750 of 1750 s); candidate live group, the lead rules',
+                           'two slots does not fit the budgeted gate (1750 of 1750 s); candidate live group, the lead rules. The K285 to K288 '
+                           'cases (Dec 9) are in this mode too, red on devel `08c36f6aa`',
 }
 
 

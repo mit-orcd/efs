@@ -23,6 +23,10 @@ struct efs_file_delegation {
     struct efs_unknown_report failed_flush;
     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
     int exclusive, blocked, retain, scheduled, closed_unknown;
+    /* K285/K287 (D98): this mount's last drain was refused for room, so its rights and bytes are all still here and
+     * it serves reads from them. Written under transition and mu, by answer() and set_mode(); it stays set while a
+     * retry runs. */
+    int refused;
     int mirror_due; /* D83: rights from the create's open step; the other group has not been told yet (file_grant) */
     unsigned uses, lost; /* data operations since the last loss or refusal; how many of those, each doubles the next wait */
     int asking; /* a data operation of this mount is asking for cache rights (OPEN_CACHE) */
@@ -200,6 +204,7 @@ static void set_mode(struct efs_file_delegation *f, int exclusive, int blocked, 
     f->exclusive = exclusive;
     f->blocked = blocked;
     f->retain = retain;
+    f->refused = 0;
     efs_cv_broadcast(&f->changed);
     pthread_mutex_unlock(&mu);
 }
@@ -230,7 +235,7 @@ struct open_drain_wait {
     struct open_drain_wait *next;
     uint64_t grant;
     int error;
-    int read_only; /* K284: a plain O_RDONLY open, which can be served the stored bytes */
+    int read_only; /* K284/K285: a plain O_RDONLY open, which a flush refused for room does not refuse */
 };
 
 /* mu held. Each waiting OPEN retains its first drain failure even if a
@@ -341,10 +346,15 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
     }
     efs_client_recall_progress = NULL;
     draining = NULL;
+    pthread_mutex_lock(&mu);
+    /* Only a holder of the rights may read its cache unasked: a drain of an offer not yet acknowledged does not set it. */
+    f->refused = rc == EFS_ERR_QUOTA && f->exclusive;
+    pthread_mutex_unlock(&mu);
     if (rc != EFS_OK) {
         pthread_mutex_lock(&mu);
+        /* A read-only open does not fail for room: its next look finds f->refused. */
         for (struct open_drain_wait *d = f->open_drains; d; d = d->next)
-            if (d->grant == v->grant && !d->error)
+            if (d->grant == v->grant && !d->error && !(f->refused && d->read_only))
                 d->error = rc;
         pthread_mutex_unlock(&mu);
         uint64_t previous = recall_deadline(w);
@@ -483,6 +493,9 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
         if (retain_failed)
             return EFS_ERR_IO;
     }
+    /* K285: the owner's own read-only open beside its refused flush attaches and reads the mount's bytes. */
+    if (deferred && deferred->read_only && v.owner && f->refused)
+        return EFS_OK;
     if (v.owner && (v.phase == EFS_DELEG_OFFER || v.phase == EFS_DELEG_RECALL ||
                     v.phase == EFS_DELEG_PAUSING || (closing && (v.phase == EFS_DELEG_EXCLUSIVE || v.phase == EFS_DELEG_PAUSED)))) {
         if (deferred) {
@@ -953,6 +966,23 @@ static void wait_again(struct efs_wait *w)
     efs_wait_begin(w);
 }
 
+/* K287: a read of a file whose drain was refused for room. Counted under transition, so a later drain that succeeds
+ * waits for this read before it gives the rights back. 0: another drain moved the state first. */
+static int admit_refused_reader(struct efs_file_delegation *f)
+{
+    if (wb_lock_budget(&f->transition) != EFS_OK)
+        return 0;
+    pthread_mutex_lock(&mu);
+    int admit = f->refused;
+    if (admit) {
+        f->references++;
+        f->admitted++;
+    }
+    pthread_mutex_unlock(&mu);
+    transition_release(f);
+    return admit;
+}
+
 int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *use)
 {
     struct efs_file_handle *h = efs_file_handle(fi);
@@ -960,7 +990,7 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         return EFS_OK;
     struct efs_file_delegation *f = h->delegation;
     pthread_mutex_lock(&mu);
-    int rc = EFS_OK;
+    int rc = EFS_OK, cached = 0; /* cached: admitted by admit_refused_reader, already counted */
     int ask = !f->exclusive && !f->blocked && (f->own_loss == 2 ||
               (f->uses < (unsigned)CACHE_AFTER_USES << f->lost &&
                ++f->uses == (unsigned)CACHE_AFTER_USES << f->lost));
@@ -992,19 +1022,27 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
             /* A competing open can cancel an unacknowledged offer while the
              * receiver is paused. Re-read the replicated state on a missed edge. */
             while (rc == EFS_OK && f->blocked) {
+                int refused = use->reading && f->refused;
                 pthread_mutex_unlock(&mu);
+                /* K287: a read does not retry the refused flush itself; the recall's callbacks do. */
+                if (refused && (cached = admit_refused_reader(f))) {
+                    pthread_mutex_lock(&mu);
+                    break;
+                }
                 wait_again(&w);
                 rc = reconcile(f, 0, 0);
                 wait_again(&w);
+                if (rc == EFS_ERR_QUOTA && use->reading)
+                    rc = EFS_OK; /* the next turn admits it, or finds the state moved */
                 pthread_mutex_lock(&mu);
-                if (rc == EFS_OK && f->blocked) {
+                if (rc == EFS_OK && f->blocked && !(use->reading && f->refused)) {
                     rc = efs_wait_cond(&w, &f->changed, &mu, NULL, efs_wait_now_ms() + 20);
                     if (rc == EFS_ERR_BUSY)
                         rc = EFS_ERR_NO_QUORUM; /* EIO, as reconcile and a metadata wait */
                 }
             }
             /* The wait can be what learns that this mount's own change ended its rights: ask in this operation. */
-            if (rc != EFS_OK || f->own_loss != 2 || f->exclusive)
+            if (cached || rc != EFS_OK || f->own_loss != 2 || f->exclusive)
                 break;
             ask = 1;
         }
@@ -1018,10 +1056,12 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
         f->closed_unknown = 0;
         /* A FUSE reply can admit RELEASE before this operation leaves.
          * Keep its FileID alive independently of the open description. */
-        f->references++;
-        f->admitted++;
+        if (!cached) {
+            f->references++;
+            f->admitted++;
+        }
         use->file = f;
-        use->shared = !f->exclusive;
+        use->shared = !cached && !f->exclusive;
     }
     pthread_mutex_unlock(&mu);
     if (rc == EFS_OK && !use->shared && (rc = efs_client_session_usable()) != EFS_OK)
@@ -1216,6 +1256,10 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
     if (v.barrier && v.phase == EFS_DELEG_PAUSED)
         return rc;
     if (reading && v.barrier && v.has_quota_attrs && v.phase == EFS_DELEG_PAUSING) {
+        /* K286 (D98): the row's size and mtime cover bytes only the owner has. Another mount is told what is
+         * stored, which is what its read() returns. */
+        if (!v.owner)
+            return rc;
         struct efs_inode attrs;
         rc = efs_client_delegation_read_attrs(b->ino, b->generation, &b->id, &attrs);
         if (rc == EFS_ERR_STALE || election_in_progress(rc))
@@ -1228,7 +1272,9 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
         }
         return rc;
     }
-    if (v.barrier && v.error)
+    /* K288: a change cannot begin while the recall that the owner's refused flush holds open is pending: say so
+     * at once, in place of waiting out the caller's bound and answering EIO. A fenced owner is recovered below. */
+    if (v.error && (v.barrier || (!reading && v.has_quota_attrs && !v.owner_fenced)))
         return v.error;
     /* Our own grant, acknowledged by a data operation still asking (it marks
      * the file exclusive next) or already marked exclusive here. A barrier
@@ -1551,8 +1597,7 @@ static void finish_pending_open(struct pending_open *p, int status, int interrup
         else if (p->created.ino)
             rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
         else
-            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE :
-                 status == EFS_ERR_QUOTA ? -EIO : fuse_stat_errno(status);
+            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(status);
     }
     if (p->name[0]) {
         lookup_memo_mutation_begin();

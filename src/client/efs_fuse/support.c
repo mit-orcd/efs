@@ -415,6 +415,7 @@ int efs_file_open(struct fuse_file_info *fi, efs_ino_t ino)
     if (!h)
         return -ENOMEM;
     h->ino = ino;
+    h->read_only = (fi->flags & O_ACCMODE) == O_RDONLY;
     h->errors = efs_wb_description_open(ino);
     if (!h->errors) {
         free(h);

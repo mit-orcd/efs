@@ -382,7 +382,7 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
              struct fuse_file_info *fi)
 {
     uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
-    struct efs_delegation_use use = {0};
+    struct efs_delegation_use use = {.reading = 1};
     /* D92: a mount that knows it is fenced serves no byte it holds (the .efs files are its own text). */
     int rc = !virt_kind(ino) && efs_client_session_fenced() ? EFS_ERR_FENCED : efs_delegation_enter(fi, &use);
     if (rc == EFS_OK && use.shared)
