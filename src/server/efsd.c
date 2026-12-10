@@ -1400,7 +1400,8 @@ int main(int argc, char **argv)
     uint64_t root_usage[EFS_MAX_STORAGE_PATHS], safe_quota;
     if (server_compute_roots_usage(&server, root_usage) != EFS_OK) {
         /* sync: startup, before the reporter exists */
-        fprintf(stderr, "Storage quota: cannot inventory storage roots; refusing startup\n");
+        fprintf(stderr, "%s\n", server_stop_requested() ? "startup cancelled before serving" :
+                "Storage quota: cannot inventory storage roots; refusing startup");
         return 1;
     }
     uint64_t local_usage = 0;

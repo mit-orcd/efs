@@ -3085,6 +3085,9 @@ int server_read_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
     return read_fragment_verified(s, ex, ino, ci, fi, data, len, sum, sum_ok);
 }
 
+/* efsd.c's stop flag. Weak: test and bench binaries link this file without it. */
+extern int server_stop_requested(void) __attribute__((weak));
+
 static uint64_t compute_dir_usage(const char *path, size_t root_len)
 {
     uint64_t total = 0;
@@ -3094,6 +3097,13 @@ static uint64_t compute_dir_usage(const char *path, size_t root_len)
 
     struct dirent *entry;
     for (;;) {
+        /* K291: the start-up inventory can take tens of seconds; a stop
+         * must not wait for it, or the sender's SIGKILL leaves the roots
+         * unclean. A cut-short count is no count. */
+        if (server_stop_requested && server_stop_requested()) {
+            total = UINT64_MAX;
+            break;
+        }
         errno = 0;
         entry = readdir(d);
         if (!entry) {
