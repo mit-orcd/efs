@@ -149,10 +149,18 @@ def used_bytes(cluster):
     return [int(x) for x in re.findall(r'^\s+bytes: used=(\d+) ', out, re.M)]   # the members' lines, not 'Usable bytes:'
 
 
-def sampler(cluster, start, stop, samples):
-    """Once a second: seconds since START and every member's used bytes."""
+def pack_counters(cluster):
+    """Per member, in the node list's order: [put_errors, degraded, admit_errors, files_packed] since its start."""
+    rc, out = k.mgmt(cluster.env, 'pack-compact', cluster.ep(1))
+    return [[int(re.search(rf'\b{n}=(\d+)', l)[1]) for n in ('put_errors', 'degraded', 'admit_errors', 'files_packed')]
+            for l in out.splitlines() if l.lstrip().startswith('packer:')]
+
+
+def sampler(cluster, start, stop, samples, counters):
+    """Once a second: seconds since START, every member's used bytes, and (apart) its packer counters."""
     while not stop.is_set():
         samples.append([round(time.monotonic() - start, 1)] + used_bytes(cluster))
+        counters.append([samples[-1][0]] + pack_counters(cluster))
         stop.wait(1)
 
 
@@ -283,8 +291,8 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
             dirs.append((m, d))
     time.sleep(1)   # the mkdirs and the last shape's releases are not counted
     space_before = space(cluster)
-    samples, stop = [], threading.Event()
-    sampler_thread = threading.Thread(target=sampler, args=(cluster, time.monotonic(), stop, samples), daemon=True)
+    samples, counters, stop = [], [], threading.Event()
+    sampler_thread = threading.Thread(target=sampler, args=(cluster, time.monotonic(), stop, samples, counters), daemon=True)
     sampler_thread.start()
     host_start = host_info(str(cluster.dir))
     before, start, wall_start = commits(cluster), time.monotonic(), time.time()
@@ -358,7 +366,7 @@ def shape(cluster, mounts, threads, writes, tag, idle_per_s, a):
             'space_after': space(cluster), 'files_per_s': round(files / a.seconds), 'per_mount_per_s': per_mount,
             'per_thread_files_min_max': [per_thread[0], per_thread[-1]], 'per_second': timeline,
             'latency': lat, 'errors': errors, 'stuck': stuck, 'snapshot': snap, 'packer_counts': packer_counts(cluster),
-            'live_file_bytes': files * a.size if writes else 0, 'error_samples': sorted([x for w in pool for x in w.samples], key=lambda x: x[2])[:400], 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples,
+            'live_file_bytes': files * a.size if writes else 0, 'error_samples': sorted([x for w in pool for x in w.samples], key=lambda x: x[2])[:400], 'packer_per_s': packer_series(cluster, wall_start, a.seconds) if snap else None, 'readback': verify(dirs, a.size, writes) if a.verify else None, 'used_bytes_per_s': samples, 'pack_counters_per_s': counters,
             'packer_log': member_lines(cluster, r'packer: group') if snap else None,
             'packer_failures': member_lines(cluster, r'packer: (?!group=)', 4) if snap else None,
             'mount_log': {f'mount{i}': log_lines(m.logp) for i, m in enumerate(mounts)} if snap else None, 'loop_s': round(took, 1),
