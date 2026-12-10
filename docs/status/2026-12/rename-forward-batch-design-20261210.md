@@ -218,6 +218,9 @@ also call the `host_prep_*` helpers; whether the append close puts several
 transactions into one cohort. Step 2 changes which group's verdict is read first
 when both refuse (EBUSY against ESTALE).
 
+Checked by source: the design changes none of `host_resolve_shards`,
+`host_fin_one` or `host_pins_finish` ([K283](../k/K283.md)).
+
 One thing for the tech lead, read from the source and not tested: the symlink
 ENOENT in section 2 does not need the change proposed here. Between DECIDE and the
 RESOLVE proposal today, another mount can already see the new name, and an
