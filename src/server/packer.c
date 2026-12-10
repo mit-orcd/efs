@@ -100,7 +100,8 @@ static struct {
     double idle_rate, busy_rate, busy_commits;
     uint64_t unpacked_start; /* bytes per node */
     uint64_t compact_idle_ns, compact_cold_ns, compact_batch_budget_ns;
-    uint64_t fail_backoff_ns; /* per group after a failed or degraded upload (30 s): leaves a member
+    uint64_t fail_backoff_ns; /* per group after a failed or degraded upload (30 s; one pass
+                               * interval when every refusal said "full", K255): leaves a member
                                * that just failed alone; tests that run with a member down shorten it */
     uint32_t compact_idle_segs, compact_daily_start, compact_daily_min; /* minutes, UTC */
     double space_start, space_full; /* quota fractions */
@@ -951,6 +952,14 @@ static void pk_unindex(uint8_t group, const struct pk_entry *e, uint32_t n)
     }
 }
 
+/* A pass's segment jobs run side by side: a short pause does not cut a long one. */
+static void pk_back_off(uint8_t group, uint64_t pause)
+{
+    uint64_t *u = &pk.g[pk_gi(group)].backoff_until_ns;
+    uint64_t want = pk_now_ns() + pause, old = __atomic_load_n(u, __ATOMIC_RELAXED);
+    while (want > old && !__atomic_compare_exchange_n(u, &old, want, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        ;
+}
 /* Pack files[0..n) (already read) into one segment. Returns the number of
  * files switched; *done receives the index entries to drop. */
 /* Segment ids: time-ordered and node-tagged as before, now also unique
@@ -983,6 +992,11 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
     uint64_t id = 0, gen = 1;
     uint32_t skip = 0;
     int put_ok = 0;
+    /* K255: the group's pause after a failed or degraded upload. When every
+     * refusal said "full" it is one pass interval: packing is what makes that
+     * member's room, and writers wait for it. */
+    uint64_t pause = pk.interval_ms * 1000000ull;
+    if (pause > PK_FAIL_BACKOFF_NS) pause = PK_FAIL_BACKOFF_NS;
     for (uint32_t attempt = 0;; attempt++) {
         id = pk_segment_id();
         memset(o, 0, sizeof(*o));
@@ -1072,6 +1086,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
         for (uint32_t i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             if (puts[i].rc != EFS_OK) { put_ok = 0; missing = i; refused |= 1u << (o->nodes[i] - 1); }
             else nok++;
+            if (puts[i].rc != EFS_OK && puts[i].rc != EFS_ERR_QUOTA) pause = PK_FAIL_BACKOFF_NS;
         }
         /* K41: a destination that refused at write time is replaced by a live
          * spare: this admission is cancelled (its fragments are reclaimed as
@@ -1093,7 +1108,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
                 continue;
             }
             STAT_ADD(put_errors, 1);
-            pk.g[pk_gi(group)].backoff_until_ns = pk_now_ns() + PK_FAIL_BACKOFF_NS;
+            pk_back_off(group, pause);
             goto out;
         }
         /* K37: two fragments durable (each fsynced before its acknowledgement)
@@ -1108,7 +1123,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
                     puts[missing].rc);
             STAT_ADD(put_errors, 1);
             STAT_ADD(degraded, 1);
-            pk.g[pk_gi(group)].backoff_until_ns = pk_now_ns() + PK_FAIL_BACKOFF_NS;
+            pk_back_off(group, pause);
             put_ok = 1;
         }
         break;
@@ -1119,7 +1134,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
          * says so). Retrying every pass would keep failing and push
          * this node's peer-connection cooldown for that member past its
          * return, starving foreground traffic to it: back off. */
-        pk.g[pk_gi(group)].backoff_until_ns = pk_now_ns() + PK_FAIL_BACKOFF_NS;
+        pk_back_off(group, pause);
         pk_cancel(group, id, gen);
         goto out;
     }

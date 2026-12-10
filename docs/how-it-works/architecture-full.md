@@ -1655,7 +1655,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ### Alpha 1.1 profiling follow-up
 
-[Metadata round counts](../status/2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart. [Design](../status/2026-12/rename-forward-batch-design-20261210.md) for one forward per group (not built).
+[Metadata round counts](../status/2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart. [Design](../status/2026-12/rename-forward-batch-design-20261210.md) for one forward per group (not built). [K255 packer pause at a full member](../status/2026-12/k255-packer-full-pause-20261210.md), Dec 10: `close()` of a new file returned `ENOSPC` after 30 s while the packer sat out its failure pause; fixed on `claude/k255-full-quota-close`, VERIFY and landing owed to the coordinator. A natural stall on a disk was not reproduced.
 
 The [December 9 K274 and K275 review](../../results/stage3/k274-k275-sol-review-20261209.md) records the independent rewrite benchmark, focused integration tests and rename wait breakdown.
 
@@ -11387,7 +11387,8 @@ idle periods, plus the wait for the next batch, after its file closes (600 to
 660 s at the built-in 60 s). An output with no hole and 8 KiB or more
 live is not a candidate again until a record in it dies, so part-full outputs
 are not merged. A failed or degraded segment write stops the batch until the
-group's backoff ends. Compaction runs on three triggers:
+group's backoff ends (30 s; one pass interval when every refusal only said
+that a member is full, K255). Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while

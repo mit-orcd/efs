@@ -1086,7 +1086,8 @@ idle periods, plus the wait for the next batch, after its file closes (600 to
 660 s at the built-in 60 s). An output with no hole and 8 KiB or more
 live is not a candidate again until a record in it dies, so part-full outputs
 are not merged. A failed or degraded segment write stops the batch until the
-group's backoff ends. Compaction runs on three triggers:
+group's backoff ends (30 s; one pass interval when every refusal only said
+that a member is full, K255). Compaction runs on three triggers:
 
 - **Idle:** after 60 s without busy load, a batch of up to 256 output
   segments, capped at 10 s of work per batch, repeated every 60 s while
