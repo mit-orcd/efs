@@ -69,16 +69,16 @@ for p in (out / 'mr').glob('*.log'):
             clients.append(e)
 
 # member handler spans: `rx type=T` to the same thread's `send type=T+1`
-handlers = []  # (t0, t1, member, type, [events inside])
+handlers = []  # (t0, t1, member, type, [events inside], the caller's port)
 other = []  # (member, event): steps outside any request (background threads)
 for (m, tid), ev in members.items():
     ev.sort(key=lambda e: e.t)
     cur = None
     for e in ev:
         if e.kind == 'rx':
-            cur = [e.t, None, m, int(e.f['type']), []]
+            cur = [e.t, None, m, int(e.f['type']), [], None]
         elif cur and e.kind == 'send' and int(e.f['type']) == cur[3] + 1:
-            cur[1] = e.t
+            cur[1], cur[5] = e.t, e.f['peer']
             handlers.append(cur)
             cur = None
         elif cur:
@@ -88,7 +88,7 @@ for (m, tid), ev in members.items():
 handlers.sort(key=lambda h: h[0])
 
 # client RPC spans: `send type=T` to the same thread's `recv type=T+1`
-rpcs = []  # (t0, t1, client, tid, type, member)
+rpcs = []  # (t0, t1, client, tid, type, member, the client's port)
 open_rpc = {}
 fuse = []  # (t0, t1, opcode)
 fuse_open = {}
@@ -98,7 +98,7 @@ for e in sorted(clients, key=lambda e: e.t):
     elif e.kind == 'recv':
         s = open_rpc.pop((e.who, e.tid), None)
         if s and int(e.f['type']) == int(s.f['type']) + 1:
-            rpcs.append((s.t, e.t, e.who, e.tid, int(s.f['type']), port_member.get(int(s.f['peer']), 0)))
+            rpcs.append((s.t, e.t, e.who, e.tid, int(s.f['type']), port_member.get(int(s.f['peer']), 0), s.f['mine']))
     elif e.kind == 'fuse':
         r = re.search(r'unique: (\d+), opcode: (\w+)', e.text)
         if r:
@@ -164,7 +164,7 @@ class Out:
 
     def __init__(self, s, r):
         self.t0, self.t, self.type = s.t, r.t, int(s.f['type'])
-        self.member = port_member.get(int(s.f['peer']), 0)
+        self.member, self.port = port_member.get(int(s.f['peer']), 0), s.f['mine']
         self.f = {'us': str((r.t - s.t) // 1000)}
 
     def start(self):
@@ -184,7 +184,7 @@ def outbound(h):
 
 def remote(o):
     for r in within(handlers, o.t0, o.t):
-        if r[2] == o.member and r[3] == o.type and r[1] <= o.t:
+        if r[2] == o.member and r[3] == o.type and r[5] == o.port and r[1] <= o.t:
             return r
 
 
@@ -258,13 +258,15 @@ def series(name):
         sum_rpc += covered([(r[0], r[1]) for r in mine], b, e)
         sum_fuse += covered([(t0, t1) for t0, t1, _ in within(fuse, b, e)], b, e)
         used, hspans, sspans, sig, times = set(), [], [], [], []
-        for t0, t1, who, tid, typ, m in mine:
+        busy_until = 0
+        for t0, t1, who, tid, typ, m, port in mine:
             req = 'client -> %s %s' % (mname(m), MSG.get(typ, typ))
             rcount[req] += 1
-            sig.append((0, req))
+            sig.append((0, req + (' (parallel: sent before the previous reply)' if t0 < busy_until else '')))
+            busy_until = max(busy_until, t1)
             times.append((t1 - t0) / 1e3)
             for h in within(handlers, t0, t1):
-                if h[2] == m and h[3] == typ and h[1] <= t1 and id(h) not in used:
+                if h[2] == m and h[3] == typ and h[5] == port and h[1] <= t1 and id(h) not in used:
                     used.add(id(h))
                     hspans.append((h[0], h[1]))
                     sig.append((1, '%s handler' % mname(m)))
@@ -367,12 +369,22 @@ def conc():
         print('mutex waits of 20 us or more, ms per rename (all member threads): total %.3f' % (sum(lock.values()) / n))
         for (mem, fn, mx), v in sorted(lock.items(), key=lambda kv: -kv[1])[:5]:
             print('  %.3f  M%d %s %s' % (v / n, mem, fn, mx))
+        parts = collections.defaultdict(list)
+        for h in hs:
+            for o in outbound(h):
+                r = remote(o)
+                if r:
+                    inner = 'ReadIndex' if any(e.kind == 'ri' for e in r[4]) and not any(e.kind == 'prop' for e in r[4]) else 'proposal'
+                    parts[inner].append(((r[0] - o.t0) / 1e6, (r[1] - r[0]) / 1e6, (o.t - r[1]) / 1e6))
+        for k, v in sorted(parts.items()):
+            print('requests to the other leader (%s): %.2f per rename; mean ms before it starts there %.3f, there %.3f, reply back %.3f' % (
+                k, len(v) / n, *(statistics.mean(x[i] for x in v) for i in range(3))))
         # time from the client's send to the member starting the handler
         mine = [r for r in within(rpcs, t0, t1) if r[4] == RENAME]
         gaps, used = [], set()
         for r in mine:
             for h in within(received, r[0], r[1]):
-                if h[2] == r[5] and h[1] <= r[1] and id(h) not in used:
+                if h[2] == r[5] and h[5] == r[6] and h[1] <= r[1] and id(h) not in used:
                     used.add(id(h))
                     gaps.append(((h[0] - r[0]) / 1e6, (r[1] - h[1]) / 1e6, (r[1] - r[0]) / 1e6))
                     break
