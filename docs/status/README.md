@@ -20,7 +20,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ## Alpha 1.1 profiling follow-up
 
-[December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart.
+[Metadata round counts](2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart.
 
 The [December 9 K274 and K275 review](../../results/stage3/k274-k275-sol-review-20261209.md) records the independent rewrite benchmark, focused integration tests and rename wait breakdown.
 
@@ -40,8 +40,6 @@ tracks the read error after a refused flush and remains an Alpha 1.0 blocker und
 [D96](decisions.md#d96--k284-blocks-alpha-10-user-dec-9).
 
 [alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
-
-[Metadata round counts](2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run.
 
 ## Alpha 1.1 planning
 

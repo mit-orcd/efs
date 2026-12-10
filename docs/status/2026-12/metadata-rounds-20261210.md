@@ -44,6 +44,12 @@ no performance or release gate).
 
 ## Reproduce
 
+Scripts: [probe.py](../../../scripts/evidence/meta-rounds/probe.py) (the test-only
+edits), [run.py](../../../scripts/evidence/meta-rounds/run.py) (cluster and
+workloads: `scripts/evidence/meta-rounds/run.py`),
+[analyze.py](../../../scripts/evidence/meta-rounds/analyze.py) (the tables:
+`scripts/evidence/meta-rounds/analyze.py`).
+
 On amd, from a checkout of this branch (`D` is a new directory of your own under
 `/tmp`, `S` one under `/data1/efs/runs`):
 
