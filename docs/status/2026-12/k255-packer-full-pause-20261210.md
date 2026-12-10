@@ -44,7 +44,8 @@ answer a segment write as a full one does.
 | member 3's refusal lifted: `Protection: full`, 32 files read back | after 2.6 s, 0 wrong | after 2.6 s, 0 wrong |
 
 The first row is the silent site (only `put_errors` rises, nothing is logged), the second the `written degraded` one. Two
-of the four stalls of Dec 6 logged nothing, which fits the first.
+of the four stalls of Dec 6 logged nothing. Inferred, not shown: that fits the first, but a timeout or network error at
+the same site, and a failed admit proposal, are silent too and still pause 30 s.
 
 While a member refuses, the packer now tries about once a second instead of once in 30 s, so `put_errors` rises faster,
 and with one member full more segments are written with two fragments and rebuilt later (at most one pass a second a
@@ -104,7 +105,9 @@ All on `ef8a511d8`.
 
 - amd, TCP, live: `test_k255_packer_full`, `test_k37_segment_rebuild`, `test_k38_protection_now`,
   `test_b6_unavailable` (all modes, `full` has a member really at its quota), `test_k41_packer_placement`,
-  `test_d4_progress`, `test_put_quota_reclaim`, `test_k176_full_store`: all PASS.
+  `test_d4_progress`, `test_put_quota_reclaim`, `test_k176_full_store`: all PASS. B6, K37 and K38 shorten the pause to
+  2 s, so they show that nothing broke, not that the fix acted on a really full member. No case asserts that a refusal
+  other than "full" still pauses 30 s.
 - amd, `make -i test`, fix against devel `2e855776f`: the same three `Error 1` on both (Makefile:874
   `test_k33_setup.py`, 925 `test_tmpdir_hygiene.py`, 953 `test_qualify_driver.py`); nothing new.
 - Mac: the packer slicer tests (`test_pack_*.py`, `test_b6_log_accounting.py`), `make docs-check`,
@@ -116,6 +119,8 @@ All on `ef8a511d8`.
 - A natural stall on a disk, and so which site starts it. If it is a failed admit proposal (`admit_errors`, the other
   silent site), this fix does not cover it: that site still pauses 30 s.
 - The K41 spare path (more than three members) with a full member.
+- A segment write that times out because the full member is slow to answer: it still pauses 30 s, and on Dec 6 members
+  left status calls unanswered for 27 to 30 s.
 - Why `efs-mgmt status` got no answer for 27 to 30 s during the Dec 6 tmpfs stalls.
 - The cost of a member that stays full for a long time: the packer now tries each second (up to 8 segments a group), each
   try an admit and, when it stores too little, a cancel proposal; degraded segments pile up for the rebuild. Neither was
