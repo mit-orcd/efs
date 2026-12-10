@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Metadata round counter: driver. usage: run.py TREE OUT PLACEMENT SERIES...
 TREE is a tree built after probe.py. OUT is a new directory for logs (not a store). PLACEMENT is `split` (member 1
-leads metadata group 0, member 2 leads group 2) or `dual` (member 2 leads both). SERIES: `direct` (efs-bench rename
+leads metadata group 0, member 2 leads group 2), `dual` (member 2 leads both) or `neither` (members 1 and 4 lead, so
+the member that runs a cross-group rename leads no group). SERIES: `direct` (efs-bench rename
 driver, one process: same, xgroup, sgroup), `mount` (one efs-fuse, POSIX calls), `conc` (1 then 8 efs-bench processes,
 xgroup then same, no gap). Four members on loopback TCP, 2+1, stores under $EFS_STORE_ROOT (a /data1/efs/runs/<run>
 directory that exists). One cluster per invocation, stopped at the end. MR_OPS limits the mounted operations.
@@ -171,8 +172,8 @@ try:
         c.start(i, join=1, quota='4G')
     for i in (1, 2, 3, 4):
         c.wait_log(i, r'raft-host: formed: 4 members', timeout=180)
-    place_leaders(c, 1 if placement == 'split' else 2, groups=(0,))
-    place_leaders(c, 2, groups=(2,))
+    place_leaders(c, 2 if placement == 'dual' else 1, groups=(0,))
+    place_leaders(c, 4 if placement == 'neither' else 2, groups=(2,))
     led = c.leader_placement(1)
     meta = {'ports': c.ports, 'pids': {i: p.pid for i, p in c.procs.items()},
             'ids': {i: c.node_id(i) for i in c.ports}, 'leaders': led, 'placement': placement}
