@@ -205,6 +205,7 @@ put_sync_commit_roots|tests/test_put_sync_commit_roots.py
 k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
+startup_signal|tests/test_startup_signal.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
 receipt_table|tests/test_w155_receipt_table.py
@@ -286,6 +287,7 @@ readindex_pair|tests/test_readindex_pair.py
 raft_ack_window|tests/test_raft_ack_window.py
 host_outbox|tests/test_host_outbox.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
+startup_signal|tests/test_startup_signal.py
 rdma_handler_alignment|tests/test_rdma_handler_alignment.py
 stage_evict_lru|tests/test_stage_evict_lru.py
 # Harnesses with an ASan switch (EFS_TEST_SANITIZE / EFS_SANITIZE / --sanitize).
