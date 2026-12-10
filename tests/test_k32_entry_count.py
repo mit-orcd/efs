@@ -50,7 +50,7 @@ macros = s[s.index('#define HOST_PUBLISH_LEN'):s.index('#define HOST_ACTIVATE_AT
 unpack = fn('static void unpack_publication(') + fn('static void unpack_report_ticket(')
 packs = fn('static uint32_t pack_prep_raw(') + '#define HOST_DECIDE_MAX (23u + 4u * EFS_TXN_MAX_PART)\n' + \
     fn('static uint32_t pack_decide(') + fn('static void pack_resolve(')
-cohort = s[s.index('#define HOST_CMD_COHORT_MAX'):s.index('/* DECIDE COMMIT at the coordinator')]
+cohort = csrc.command_cohort(s)
 batch = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('static int host_txn_commit_ex(')] + fn('static int host_txn_commit_ex(') + fn('static int host_txn_commit(') + fn('static int host_commit_aborted(') + fn('static int host_aborted_busy(')
 rawpack = s[s.index('#define HOST_STAGED_TXNS'):s.index('/* noinline, here and on host_prep_async')] + fn('static int host_prep_raw_pack(')
 # ends where the REPORT's resolve pass begins (K194), which has its own test

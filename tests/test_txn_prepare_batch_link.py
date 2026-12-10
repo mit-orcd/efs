@@ -57,8 +57,6 @@ def variant(s):
 
 
 def program(s, variants=None):
-    a = s.index('#define HOST_CMD_COHORT_MAX')
-    b = s.index('/* DECIDE COMMIT at the coordinator', a)
     st = s.index('#define HOST_STAGED_TXNS')
     st_end = s.index('\n}\n', s.index('static int host_txn_stage(', st)) + 3
     fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
@@ -67,7 +65,7 @@ def program(s, variants=None):
            'static int host_prep_opid(', 'static int host_prep_lane_stamp(', 'static int host_prep_dentry_value(',
            'static int host_old_key_prep(']
     body = '\n'.join(cut(s, f) for f in fns)
-    common = HEAD + s[a:b] + s[st:st_end] + body + STUBS + variant(s)[0]
+    common = HEAD + csrc.command_cohort(s) + s[st:st_end] + body + STUBS + variant(s)[0]
     # One program for every variant, as in test_txn_prepare_batch_rename.py: each variant's helper and handler are
     # renamed by macro; main forks one child per variant.
     out, names = [common], []

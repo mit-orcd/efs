@@ -220,3 +220,20 @@ def group_view_func(name):
             cut += s[a:s.index('\n}', a) + 2] + '\n'
         body = '#include <sys/socket.h>\n' + cut + body
     return body
+
+
+def command_cohort(s, *, forward_prepare_fixture=False):
+    """Slice cohort code. Isolate the forward-batch dependency in unrelated tests."""
+    start = s.index('#define HOST_CMD_COHORT_MAX')
+    end = s.index('/* DECIDE COMMIT at the coordinator', start)
+    body = s[start:end]
+    if not forward_prepare_fixture and 'host_cohort_group_prepare' in body:
+        body += """
+static int host_cohort_group_prepare(struct host_command_cohort *c,
+                                     unsigned first, unsigned *merged, int *hint)
+{
+    (void)c; (void)first; (void)merged; (void)hint;
+    return EFS_OK;
+}
+"""
+    return body

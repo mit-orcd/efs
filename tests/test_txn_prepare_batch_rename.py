@@ -49,8 +49,6 @@ def cut(s, head, end='\n}\n'):
 
 
 def program(s, variants=None):
-    a = s.index('#define HOST_CMD_COHORT_MAX')
-    b = s.index('/* DECIDE COMMIT at the coordinator', a)
     st = s.index('#define HOST_STAGED_TXNS')
     st_end = s.index('\n}\n', s.index('static int host_txn_stage(', st)) + 3
     fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
@@ -61,7 +59,7 @@ def program(s, variants=None):
     body = '\n'.join(cut(s, f) for f in fns)
     ug = cut(s, 'struct host_ug {', '\n};\n')
     pg = cut(s, 'struct host_pver_guard {', '\n};\n')
-    common = HEAD + s[a:b] + s[st:st_end] + body + ug + pg + STUBS + variant(s)[0]
+    common = HEAD + csrc.command_cohort(s) + s[st:st_end] + body + ug + pg + STUBS + variant(s)[0]
     # One program for every variant: each variant's helper and handler are renamed by macro; main forks one child
     # per variant (one compile and one exec in all, the time budget's sake).
     out, names = [common], []

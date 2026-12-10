@@ -39,8 +39,6 @@ def cut(s, head, end='\n}\n'):
 
 
 def program(s):
-    a = s.index('#define HOST_CMD_COHORT_MAX')
-    b = s.index('/* DECIDE COMMIT at the coordinator', a)
     st = s.index('#define HOST_STAGED_TXNS')
     st_end = s.index('\n}\n', s.index('static int host_txn_stage(', st)) + 3
     fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
@@ -53,7 +51,7 @@ def program(s):
         ha = s.index('struct host_unlink_prep {')
         hb = s.index('\n}\n', s.index('static int host_unlink_txn_prepare(', ha)) + 3
     unlink = cut(s, 'static void host_unlink_txn(')
-    return HEAD + s[a:b] + s[st:st_end] + body + s[ha:hb] + unlink + MAIN
+    return HEAD + csrc.command_cohort(s) + s[st:st_end] + body + s[ha:hb] + unlink + MAIN
 
 
 HEAD = r'''

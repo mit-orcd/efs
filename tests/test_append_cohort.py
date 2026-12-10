@@ -4,7 +4,6 @@ from pathlib import Path
 import os,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
-a=s.index('#define HOST_CMD_COHORT_MAX');b=s.index('/* DECIDE COMMIT at the coordinator',a)
 c=s.index('struct host_append_batch {');d=s.index('/* A granted offset must be representable',c)
 batch=s[c:d]
 # Reservation uses the separately tested ordered guard adapter. This gate
@@ -45,7 +44,7 @@ static int host_propose_mode(struct efs_raft_host*h,uint8_t g,const uint8_t*p,ui
  (void)h;(void)g;(void)hint;(void)local;
  assert(n==1 && p[0]==submitted);*i=++submitted;*t=3;return 0;}
 static int host_propose(struct efs_raft_host*h,uint8_t g,const uint8_t*p,uint32_t n,uint64_t*i,uint64_t*t,int*hint){return host_propose_mode(h,g,p,n,i,t,hint,0);}
-'''+s[a:b]+r'''
+'''+csrc.command_cohort(s)+r'''
 static int host_report_release(struct efs_raft_host*h,int held){assert(held && h->disk->depth);h->disk->depth--;return sync_rc;}
 int efs_txn_encode_excl_value(uint8_t *p,uint32_t cap,uint32_t *pn,const uint8_t *before,uint32_t bn,int op,const uint8_t *after,uint32_t an){
  (void)cap;(void)before;(void)bn;(void)op;(void)after;(void)an;p[0]=(uint8_t)prepared++;*pn=1;return pack_rc;}
