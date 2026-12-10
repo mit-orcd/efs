@@ -117,6 +117,25 @@ int efs_meta_apply_expiry_renew(struct efs_kv *kv, efs_ino_t ino,
     return meta_write_batch(kv,change.items,change.count);
 }
 
+/* K293: a decided rename's new name is only an intent until its RESOLVE applies, while readers already see it:
+ * an unlink that misses the row there is retried, not answered NOT_FOUND. Keys and K136 rule as the W36 probe. */
+static int unlink_miss_busy(struct efs_kv *kv, efs_ino_t parent, const char *name)
+{
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t len = 0, psh = efs_kv_inode_shard(parent);
+    uint32_t hsh = efs_kv_dentry_shard(parent, name, EFS_META_LAYOUT_HASHED);
+    int rc = efs_kv_key_dentry(psh, parent, name, key, &len);
+
+    if (rc == EFS_OK)
+        rc = efs_txn_key_busy(kv, key, len);
+    if (rc == EFS_OK && hsh != psh && efs_raft_shard_group(hsh) == efs_raft_shard_group(psh)) {
+        rc = efs_kv_key_dentry(hsh, parent, name, key, &len);
+        if (rc == EFS_OK)
+            rc = efs_txn_key_busy(kv, key, len);
+    }
+    return rc;
+}
+
 static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
                              uint64_t now, const struct efs_opid_req *q,
                              const struct efs_expiry_due *expiry,
@@ -198,6 +217,11 @@ static int unlink_batch(struct efs_kv *kv, efs_ino_t parent, const char *name,
     } else
         rc = efs_meta_apply_resolve(kv, parent, name, &dent, &row);
     if (expiry && rc != EFS_OK) return rc;
+    if (rc == EFS_ERR_NOT_FOUND) { /* a guarded miss already answered STALE */
+        int busy = unlink_miss_busy(kv, parent, name);
+        if (busy != EFS_OK)
+            return busy;
+    }
     if (rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_IO) {
         int repaired = apply_orphan_unlink(kv,parent,name,now,q);
         return repaired == EFS_ERR_NOT_FOUND ? rc : repaired;

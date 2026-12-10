@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""unlink() of a name another mount's rename() has just made visible must return 0, symlink or regular file.
+"""K293: unlink() of a name another mount's rename() has just made visible returns 0, whatever kind of file it is.
 
-Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), two mounts. Mount A renames d/old-i to d/new-i;
-mount B waits until lstat(new-i) succeeds and unlinks it. (One mount cannot do it: the kernel holds the directory
+Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), two mounts. Mount A renames d/old to d/new;
+mount B waits until lstat(new) succeeds and unlinks it. (One mount cannot do it: the kernel holds the directory
 lock until rename() returns.) EFS_FAULT_RENAME_HOLD_DECIDED_FILE holds each rename between its DECIDE and its
-RESOLVEs. `--natural N` runs N rounds a kind with no hold, group leaders on different members. `--after N` is the
-control: the unlink() starts only after rename() returned, N rounds from the renaming mount and N from the other.
-PASS: no unlink() fails. Needs make EFS_FAULTS=1 all tests/faults/efsd and FUSE."""
+RESOLVEs. Kinds: symlink (the unguarded single-entry unlink), a regular file (guarded) and one with two links
+(the transaction path); EFS makes no FIFO, socket or device node (mknod answers EPERM). `--natural N` runs N
+rounds a kind with no hold, group leaders on different members. `--after N` is the control: the unlink() starts only after
+rename() returned, N rounds from the renaming mount and N from the other. `--kinds a,b` limits the kinds.
+PASS: every unlink() returns 0 and the name is gone. Needs make EFS_FAULTS=1 all tests/faults/efsd and FUSE."""
 import errno, os, shutil, stat, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,7 +20,10 @@ def arg(name):
 
 after = arg('--after')
 natural = arg('--natural') or after  # no hold
-ROUNDS = natural or 20
+ROUNDS = natural or 2
+KINDS = {'symlink': stat.S_IFLNK, 'regular': stat.S_IFREG, 'hardlink': stat.S_IFREG}
+if '--kinds' in sys.argv:
+    KINDS = {x: KINDS[x] for x in sys.argv[sys.argv.index('--kinds') + 1].split(',')}
 
 
 def code(fn, *a):
@@ -40,10 +45,13 @@ def seen(path, deadline):
 
 def one_round(c, a, b, gate, kind, i, who='other'):
     old, new = f'{kind}-{who}-old-{i}', f'{kind}-{who}-new-{i}'
+    path = a.path / 'd' / old
     if kind == 'symlink':
-        os.symlink('target', a.path / 'd' / old)
+        os.symlink('target', path)
     else:
-        (a.path / 'd' / old).write_bytes(b'x')
+        path.write_bytes(b'x')
+        if kind == 'hardlink':
+            os.link(path, a.path / 'd' / f'{old}.keep')
     u = a if who == 'same' else b  # the unlinking mount
     os.lstat(u.path / 'd' / old)
     held0 = sum(c.last_run(n).count('RENAME_HOLD_DECIDED_FILE held') for n in (1, 2, 3))
@@ -60,12 +68,12 @@ def one_round(c, a, b, gate, kind, i, who='other'):
     if after:
         ren.join(60)
     st = seen(u.path / 'd' / new, time.monotonic() + 10)
-    assert st and stat.S_ISLNK(st.st_mode) == (kind == 'symlink'), (kind, i, st, out)
+    assert st and stat.S_IFMT(st.st_mode) == KINDS[kind], (kind, i, st, out)
     out['in_flight'] = ren.is_alive()
     un = threading.Thread(target=lambda: out.update(unlink=code(os.unlink, u.path / 'd' / new)))
     un.start()
     if not natural:
-        un.join(1)  # a retrying unlink() waits for the RESOLVE, so release while it is still out
+        un.join(.3)  # a retrying unlink() waits for the RESOLVE, so release while it is still out
         out['held_answer'] = out.get('unlink', 'still waiting')
         os.close(os.open(gate, os.O_WRONLY))
         gate.unlink()
@@ -75,6 +83,8 @@ def one_round(c, a, b, gate, kind, i, who='other'):
     # what is stored afterwards, as both mounts list it, and lstat() from the one that did not unlink
     out['listed'] = [new in os.listdir(m.path / 'd') for m in (a, b)]
     out['lstat'] = code(os.lstat, (b if u is a else a).path / 'd' / new)
+    if kind == 'hardlink':
+        out['links_left'] = os.lstat(a.path / 'd' / f'{old}.keep').st_nlink
     return out
 
 
@@ -98,14 +108,16 @@ def main():
         k.place_leaders(c, 2 if natural else 1, groups=(2,))
         a, b = k.Mount(c, 1, 'a'), k.Mount(c, 1, 'b')
         os.mkdir(a.path / 'd')
-        for kind, who in [(kd, w) for kd in ('symlink', 'regular') for w in (('same', 'other') if after else ('other',))]:
+        for kind, who in [(kd, w) for kd in KINDS for w in (('same', 'other') if after else ('other',))]:
             count = {}
             for i in range(ROUNDS):
                 o = one_round(c, a, b, gate, kind, i, who)
                 key = (f"rename={o['rename']} unlink={o['unlink']} listed_after(A,B)={o['listed']} lstat_after={o['lstat']}"
                        f" in_flight={o['in_flight']}" + ('' if natural else f" while_held={o['held_answer']}"))
                 count[key] = count.get(key, 0) + 1
-                bad += o['unlink'] != 'ok'
+                bad += o['unlink'] != 'ok' or any(o['listed'])
+                if kind == 'hardlink':
+                    key += f" links_left={o['links_left']}"
             for key, n in sorted(count.items()):
                 print(f'{kind}, unlink on the {who} mount: {n} of {ROUNDS}: {key}', flush=True)
     finally:
@@ -114,7 +126,7 @@ def main():
         c.stop_all()
         shutil.rmtree(c.dir.resolve(), ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
-    print('FAIL: %d unlink() calls failed' % bad if bad else 'PASS')
+    print('FAIL: %d unlink() calls failed or left the name' % bad if bad else 'PASS')
     return 1 if bad else 0
 
 

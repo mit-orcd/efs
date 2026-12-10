@@ -416,9 +416,9 @@ Historical October 22 legend (retained):
 | K290 | A rename() across directories waits for each forwarded PREPARE in turn when its member does not lead both groups | server, speed: cross-group `rename()` latency (no stored data at risk) | OPEN | no | [K290](k/K290.md) |
 | K291 | Why an ORCD member ran a full store scan after the rollout rollback | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | OPEN | no | [K291](k/K291.md) |
 | K292 | Parallel verified recovery | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | OPEN | no | [K292](k/K292.md) |
-| K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | OPEN | yes | [K293](k/K293.md) |
+| K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | VERIFY | yes | [K293](k/K293.md) |
 
-Current counts: 56 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 38 OPEN (293 rows).
+Current counts: 56 FIXED / 114 VERIFIED / 73 VERIFY / 6 CLOSED / 7 DECIDED / 37 OPEN (293 rows).
 <!-- K-REGISTER:END -->
 
 
