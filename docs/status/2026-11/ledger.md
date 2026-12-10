@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 368: K293 fixed](ledger/20261210-115-k293-fixed.md): **Dec 10**
 - [Wave 367: D101](ledger/20261210-114-d101.md): **Dec 10**
 - [Wave 366: K293 opened](ledger/20261210-113-k293.md): **Dec 10**
 - [Wave 364: K290 design merged](ledger/20261210-112-k290-design.md): **Dec 10**
