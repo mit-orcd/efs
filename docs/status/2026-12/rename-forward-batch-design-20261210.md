@@ -1,7 +1,8 @@
 # Design: one forward per group for rename() PREPAREs
 
-Dec 10 2026. A gap left by [K243](../k/K243.md). Design only, nothing built, nothing
-run. Read from devel `60b35fa80`; line numbers are `src/server/raft_host.c` unless
+Dec 10 2026. Design for [K290](../k/K290.md) (open, does not block alpha 1.0,
+[D100](../decisions.md#d100--k290-does-not-block-alpha-10-user-dec-10)), a gap left by [K243](../k/K243.md). Design only, nothing built,
+nothing run. Read from devel `60b35fa80` (`src/` is the same at `cac63f306`); line numbers are `src/server/raft_host.c` unless
 another file is named. Counts for today come from
 [the measurements](metadata-rounds-20261210.md).
 
@@ -109,6 +110,11 @@ refuse on a pending intent, and at least one does not. It would also drop the
 RESOLVE result from `rename()`'s return, which includes it today
 (`host_txn_commit_ex`). Leave it. All of this is read from the source, not
 reproduced.
+
+**K283.** Nothing in this design changes `host_resolve_shards`, `host_fin_one` or
+`host_pins_finish`, where [K283](../k/K283.md) plans its own change. The commit step
+here is `host_txn_commit_ex`, whose RESOLVEs go through the cohort flush; it only
+queues work for the finisher (`host_fin_add`), and that does not change.
 
 ## 3. What K243 batched, and why forwards fell outside it
 
