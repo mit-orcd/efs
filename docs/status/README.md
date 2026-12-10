@@ -41,6 +41,8 @@ tracks the read error after a refused flush and remains an Alpha 1.0 blocker und
 
 [alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
 
+[Metadata round counts](2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run.
+
 ## Alpha 1.1 planning
 
 [Architectural consolidation](alpha-1.1-consolidation.md) now includes a
