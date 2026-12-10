@@ -1988,6 +1988,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D99 — K289 blocks alpha 1.0 (user, Dec 9)
+
+The user, Dec 9, asked "Should K289 block alpha 1.0?": "Yes, it blocks". [K289](../status/k/K289.md): the first mount of a newly formed cluster fails with "cluster not formed" in about 3 of 200 starts. It stays OPEN with "Blocks alpha: yes".
+
 ### D98 — K285 option 2, K286 option 1, the coordinator's session builds; K287 and K288 block alpha 1.0 (user, Dec 9)
 
 The user, Dec 9, answering four questions on the [K285/K286 design note](../status/2026-12/k285-k286-design-20261209.md):

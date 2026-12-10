@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 359: K289 blocks alpha 1.0 (D99)](ledger/20261209-109-d99.md): **Dec 9**
 - [Wave 358: K285 to K288 fixed; K289 opened](ledger/20261209-108-k285-k288-fixed.md): **Dec 9**
 - [Wave 357: K285/K286 options chosen (D98); K287 and K288 opened](ledger/20261209-107-d98.md): **Dec 9**
 - [Wave 356: K285 and K286 block alpha 1.0 (D97)](ledger/20261209-106-d97.md): **Dec 9**
