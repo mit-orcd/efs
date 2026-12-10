@@ -405,7 +405,7 @@ Historical October 22 legend (retained):
 | K279 | RDMA receive and reply wakeups consume CPU during metadata operations | Alpha 1.1 performance investigation — Transport CPU and unmeasured wakeup latency | OPEN | no | [K279](k/K279.md) |
 | K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | FIXED | yes | [K280](k/K280.md) |
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
-| K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | OPEN | yes | [K282](k/K282.md) |
+| K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | FIXED | yes | [K282](k/K282.md) |
 | K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | OPEN | yes | [K283](k/K283.md) |
 | K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | FIXED | yes | [K284](k/K284.md) |
 | K285 | open() returns EIO while a mount holds bytes whose flush was refused with ENOSPC | client open of a file with retained refused bytes; application-visible errno | FIXED | yes | [K285](k/K285.md) |
@@ -419,7 +419,7 @@ Historical October 22 legend (retained):
 | K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | FIXED | yes | [K293](k/K293.md) |
 | K294 | After close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO | client and server, a file whose only writer died with unstored bytes (availability of an existing name) | OPEN | yes | [K294](k/K294.md) |
 
-Current counts: 58 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 37 OPEN (294 rows).
+Current counts: 59 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 36 OPEN (294 rows).
 <!-- K-REGISTER:END -->
 
 

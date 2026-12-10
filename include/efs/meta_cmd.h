@@ -22,14 +22,16 @@
  * APPEND_RES 17 (folded into APPEND_CATCHUP), LANE_FENCE 20 (D25 logical
  * truncate), LANE_SWEEP 21 and REAP_DONE 22, direct CLOSE_CLEANUP 32
  * (K136: replaced by identified transaction cleanup), LANE_SWEEP_BATCH 33 and
- * REAP_BATCH 34 (replaced by the W124 *_MULTI forms). The refusal stays until a format-marker change retires these
+ * REAP_BATCH 34 (replaced by the W124 *_MULTI forms), one-lane TRUNC_SWEEP 80
+ * and SWEEP_DONE 81 (K282: replaced by the lane-mask forms). The refusal stays until a format-marker change retires these
  * values; do not assign them to new commands before that. */
 #define EFS_MD_CMD_RESERVED_MIN 45
 #define EFS_MD_CMD_RESERVED_MAX 51
 #define EFS_MD_CMD_RESERVED2_MIN 55
 #define EFS_MD_CMD_RESERVED2_MAX 57
 #define EFS_MD_CMD_IS_RETIRED(c) \
-    ((c) == 16 || (c) == 17 || (c) == 20 || (c) == 21 || (c) == 22 || (c) == 32 || (c) == 33 || (c) == 34)
+    ((c) == 16 || (c) == 17 || (c) == 20 || (c) == 21 || (c) == 22 || (c) == 32 || (c) == 33 || (c) == 34 || \
+     (c) == 80 || (c) == 81)
 #define EFS_MD_CMD_IS_RESERVED(c) \
     (((c) >= EFS_MD_CMD_RESERVED_MIN && (c) <= EFS_MD_CMD_RESERVED_MAX) || \
      ((c) >= EFS_MD_CMD_RESERVED2_MIN && (c) <= EFS_MD_CMD_RESERVED2_MAX) || \
@@ -310,9 +312,12 @@
 #define EFS_MD_CMD_BOOTSTRAP_LANE 79 /* [ino:8][gen:8][lane:1][epoch:8], 26 B */
 /* D25 sweep (protocol §1.2, §4). TRUNC_SWEEP on the lane's group, the other
  * two on the inode's group. */
-#define EFS_MD_CMD_TRUNC_SWEEP 80 /* [ino:8][gen:8][lane:1][target:8][cs:4]
-                                   * [count:1][count x (epoch:8 size:8)] */
-#define EFS_MD_CMD_SWEEP_DONE  81 /* [ino:8][gen:8][lane:1][target:8], 26 B */
+/* Both carry a lane mask (K282): one entry per lane made a 64-lane round 129 commits, which outlasted ftruncate()'s
+ * 8 s on a loaded host. TRUNC_SWEEP takes at most TRUNC_SWEEP_LANES_MAX lanes, all of the entry's group. */
+#define EFS_MD_TRUNC_SWEEP_LANES_MAX 16 /* bounds one entry's apply work: 64 chunk rows a lane */
+#define EFS_MD_CMD_TRUNC_SWEEP 113 /* [ino:8][gen:8][lanes:8][target:8][cs:4]
+                                    * [count:1][count x (epoch:8 size:8)] */
+#define EFS_MD_CMD_SWEEP_DONE  114 /* [ino:8][gen:8][lanes:8][target:8], 33 B */
 #define EFS_MD_CMD_RETIRE      82 /* [ino:8][gen:8][target:8], 25 B */
 /* Data-plane GC (spec L7). GC_ACK runs on the group whose anchor shard
  * holds the record: sets one fragment's ack bit, retiring the record when
