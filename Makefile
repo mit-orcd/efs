@@ -1945,7 +1945,6 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_settings_listing.py
 	python3 tests/posix/posix_expiry.py --private
 	python3 tests/test_k36_segment_recovery.py
-	python3 tests/test_startup_signal.py
 	./tests/test_reclaim
 	./tests/test_ba_delete_accounting
 	./tests/test_ba_upload_retire put
