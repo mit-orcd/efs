@@ -237,3 +237,40 @@ static int host_cohort_group_prepare(struct host_command_cohort *c,
 }
 """
     return body
+
+
+def forward_prepare(s):
+    """command_cohort() with the real K290 merge, the batch builder it calls and what they use. A source without the
+    merge (devel before K290) gives the same slice without it, so a forwarded-proposal count can fail there."""
+    def cut(head):
+        a = s.index(head)
+        return s[a:s.index('\n}\n', a) + 3]
+    a = s.index('#define HOST_TXN_BATCH_BYTES')
+    out = (cut('static int host_prepare_resendable(') + command_cohort(s, forward_prepare_fixture=True)
+           + s[a:s.index('static int host_txn_commit_ex(', a)])
+    if 'static int host_cohort_group_prepare(' in s:
+        at = s.index('static int host_cohort_group_prepare(', s.index('/* Forward only a same-transaction'))
+        out += cut('const uint8_t *server_raft_host_prepare_txid(') + s[at:s.index('\n}\n', at) + 3]
+    return out
+
+
+# For a harness with forward_prepare(): it defines assert and struct host_idx_ref first.
+FORWARD_STUBS = r'''
+#define HOST_NGROUPS 2
+static unsigned preps,fwds,refuse_fwd,gseq[3];  /* PREPAREs proposed (a batch counts its members); forwarded proposals */
+/* a stub PREPARE: the real header (tag, kind, txid, no participants, so never resendable), the harness's bytes at +19 */
+static uint8_t *stub_header(uint8_t *out,int kind,const struct efs_txid *t){
+ memset(out,0,32);out[0]=EFS_MD_CMD_PREPARE;out[1]=(uint8_t)kind;memcpy(out+2,t->bytes,16);return out+19;}
+/* the PREPAREs of one proposal: the command, or the members of a TXN_BATCH (only to a group led elsewhere) */
+static unsigned stub_members(const uint8_t *cmd,uint32_t n,int follower,const uint8_t **one,uint32_t *len){
+ if(cmd[0]!=EFS_MD_CMD_TXN_BATCH){assert(cmd[0]==EFS_MD_CMD_PREPARE);one[0]=cmd;len[0]=n;return 1;}
+ unsigned count=(unsigned)cmd[2]<<8|cmd[3],at=4;assert(follower && cmd[1]==EFS_MD_CMD_PREPARE && count>=2 && count<=8);
+ for(unsigned i=0;i<count;i++){len[i]=(unsigned)cmd[at]<<8|cmd[at+1];one[i]=cmd+at+2;at+=2+len[i];
+  assert(one[i][0]==EFS_MD_CMD_PREPARE);}
+ assert(at==n);return count;}
+/* the log entries a wait covers: a batch has one reference per member, all with its index */
+static unsigned stub_entries(const struct host_idx_ref *refs,int n){
+ unsigned entries=0;
+ for(int i=0;i<n;i++){int first=1;for(int j=0;j<i;j++)if(refs[j].idx==refs[i].idx)first=0;entries+=first;}
+ return entries;}
+'''
