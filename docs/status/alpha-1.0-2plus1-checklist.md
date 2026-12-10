@@ -378,7 +378,7 @@ Historical October 22 legend (retained):
 | K252 | write() returns an error or a short count for a piece whose upload failed, and the next flush stores that piece's bytes | client, POSIX: a failed `write()` on the write-back route takes effect later (the caller's own bytes at the caller's own offset) | FIXED | yes | [K252](k/K252.md) |
 | K253 | utimensat() by a caller who is not the file's owner succeeds: explicit times are stored, and a touch needs no write permission | client, POSIX permissions: the mount did not authorize time changes (it does not use `default_permissions`, so the kernel checks nothing) | VERIFY | yes | [K253](k/K253.md) |
 | K254 | The mount has never run over the FUSE io_uring transport: a test on amd is a gate for alpha 1.0 (user, D82) | gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
-| K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | OPEN | yes | [K255](k/K255.md) |
+| K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | FIXED | yes | [K255](k/K255.md) |
 | K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | OPEN | no | [K256](k/K256.md) |
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
@@ -417,8 +417,9 @@ Historical October 22 legend (retained):
 | K291 | Why an ORCD member ran a full store scan after the rollout rollback | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | OPEN | no | [K291](k/K291.md) |
 | K292 | Parallel verified recovery | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | OPEN | no | [K292](k/K292.md) |
 | K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | FIXED | yes | [K293](k/K293.md) |
+| K294 | After close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO | client and server, a file whose only writer died with unstored bytes (availability of an existing name) | OPEN | yes | [K294](k/K294.md) |
 
-Current counts: 57 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 37 OPEN (293 rows).
+Current counts: 58 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 7 DECIDED / 37 OPEN (294 rows).
 <!-- K-REGISTER:END -->
 
 
