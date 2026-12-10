@@ -45,6 +45,9 @@ entry's index is copied into every merged item's `host_idx_ref`, so
 - Merge only PREPAREs for which `host_prepare_resendable` (5997) is false. All of
   rename's are. A batch is resendable only if every member is, so merging a
   resendable PREPARE with another would take its K205 resend away.
+- Merge only items of one transaction id (`txn_batch_frame_check` does not require
+  it, but `server_raft_host_prepare_txid` reads only the first member's), and never
+  move a PREPARE ahead of a non-PREPARE item of the same group.
 - Order inside one group is kept. Order between groups changes, and nothing needs
   it: K243's own note says only the order inside a group matters.
 
@@ -91,19 +94,21 @@ mount**, because handlers ask the coordinator for the decision:
 | `readdir()` | new name listed, old not | `dir_scan_one_tx`, `readdir.c:205` |
 | `open()` of the new name | succeeds; the moved file carries no exclusive intent, so `lease_open_guard` (`src/meta/session.c:718`) does not answer EBUSY | |
 
-**Changes are not right.** Apply cannot ask a coordinator and reads plain rows:
+**Changes are not all right.** Apply cannot ask a coordinator and reads plain rows,
+so a change to the new name right after the reply depends on its path:
 
-- `unlink("b/y")` where `y` did not exist before: `unlink_batch` calls
-  `efs_meta_apply_resolve` (`src/meta/meta_apply/namespace.c:199`) before its
-  intent check. The new name has only an intent, so the plain read says not found
-  and the call returns **ENOENT** for a name `stat()` just showed. POSIX wants 0.
-- `rename("b/y", ...)` reads the same way (`namespace.c:612`, `:854`).
-- `open("a/x", O_CREAT)` gets EBUSY from `create_name_busy` (`create.c:70`) and
-  retries: right result, slower.
+| Next call | What happens | Source |
+|---|---|---|
+| `unlink()` of the new name, a regular file with one link, same group | the guarded entry's plain lookup misses and answers "victim moved"; the client looks up again and retries until RESOLVE applies | `namespace.c:186-191`; `EFS_INODE_RPC_MOVED` at 8625 |
+| `unlink()` of the new name, a **symlink** or other non-regular file, same group, name absent before | no guard (`host_ug_capture_own` guards only regular files), so apply calls `efs_meta_apply_resolve`, misses, and returns **ENOENT** for a name `stat()` just showed. POSIX wants 0 | `namespace.c:199`; the comment after 2210 says NOT_FOUND reaches the caller |
+| `open(old, O_CREAT)` | EBUSY from `create_name_busy`, retried: right result, slower | `create.c:70` |
+| `unlink()` through the transaction path (across groups, 2+ links), `rename()`, `rmdir()`, `link()` | expected to meet the standing intent at PREPARE; **not traced** | |
 
-Making this safe means every apply-side reader of a name answering EBUSY on a
-pending intent. That is a separate change; K161 was this class for `mkdir()`.
-Read from the source, not reproduced.
+So replying before RESOLVE would need every apply-side reader of a name shown to
+refuse on a pending intent, and at least one does not. It would also drop the
+RESOLVE result from `rename()`'s return, which includes it today
+(`host_txn_commit_ex`). Leave it. All of this is read from the source, not
+reproduced.
 
 ## 3. What K243 batched, and why forwards fell outside it
 
@@ -126,7 +131,7 @@ measured.
 |---|---|---|
 | Atomic `rename()`: all PREPAREs applied before DECIDE | `host_wait_refs` still runs over every item before DECIDE | `test_txn_prepare_batch_rename`; `test_k189_commit_aborted` (call held between PREPARE and COMMIT until recovery aborts) |
 | Same, across a **crash** between PREPARE and DECIDE | unchanged: recovery aborts by transaction id | **none found** that kills a member there for `rename()` (step 3) |
-| EBUSY / ESTALE verdicts reach the proposer | the leader waits for apply and returns the entry's verdict as the submit rc (comment in `host_propose_wait_idx_impl`, 7055) | `test_txn_batch_apply`, `test_txn_batch_mixed` |
+| EBUSY / ESTALE verdicts reach the proposer | the leader waits for apply and returns the entry's verdict as the submit rc (comment in `host_propose_wait_idx_impl`, 7055) | `test_txn_batch_apply`, `test_txn_batch_mixed`; forwarded batch refusal reaching the proposer: `test_pub_unit_forward_abort` (publication only) |
 | One member refused | see below | `test_txn_prepare_batch_rename` (led groups only); forwarded refusal of a rename: **none** |
 | Retry receipt (I16) | still one `REDUCE_OPID` PREPARE in the destination group, applied by the same `apply_txn_cmd` | `test_txn_prepare_batch_rename` (present in the PREPARE list), `test_k189_commit_aborted` (resend) |
 | K126: a late rename must not remove a replaced destination | PREPAREs and the DECIDE guard are byte for byte the same | `test_k126_rename_guard` (test-long), `test_k126_victim` |
@@ -170,11 +175,11 @@ Count forwarded proposals for one cross-directory rename where this member leads
 one group. `tests/test_txn_prepare_batch_rename.py` already makes one group a
 follower (`cs[i].follower`) and routes every proposal through a stub
 `host_propose_mode`: add a count of calls for the follower group and require **1**.
-On devel it is **4** (line 21689 takes one item). The stub's commands are not real
+On devel it is **4** for the 8-PREPARE case (line 21689 takes one item). The stub's commands are not real
 PREPARE encodings (their first two bytes are a sequence number), so the harness
 must give them the PREPARE tag, slice in the batch builder and unpack a batch when
 it records the PREPARE list. Its order table is strict across groups and will need
-to compare per group (step 2).
+to compare per group (at step 1 already, if a case interleaves the groups).
 
 ## 7. Build order
 
@@ -184,7 +189,10 @@ Each step lands alone.
    red then green, plus a unit case in `test_txn_batch_apply` for the kinds rename
    puts in one entry (`REDUCE`, `REDUCE_ADD`, `REDUCE_INO`, `REDUCE_OPID`, `GUARD`,
    `EXCL`, `EXCL_VALUE`), which I did not find covered together. Rerun the other
-   cohort harnesses and the mounted K126, K165, K189, K205, K221 commands.
+   cohort harnesses and the mounted K126, K165, K189, K205, K221 commands. This is
+   the main cost of changing the shared flush: 13 test files mention the cohort, and
+   those that cut the flush out of the source will need the batch builder and
+   `host_prepare_resendable` cut out with it.
 2. Propose led items before forwarded ones in the same flush (also orders the
    RESOLVEs). Compare the rename test's PREPARE list per group.
 3. Mounted test: split leaders, one group refuses the forwarded batch (EBUSY from a
@@ -200,7 +208,11 @@ Measure with `scripts/evidence/meta-rounds/run.py` (placements `split`, `dual`,
 Nothing was built or run for this page. Not examined: HASHED parents; a leader
 change while a merged entry is in flight; whether two overlapping renames are
 refused more often; `host_dir_migrate_txn` and the expiry transactions, which
-also call the `host_prep_*` helpers. One possible gap seen while reading, not
-tested: between DECIDE and the RESOLVE proposal, another mount can already see the
-new name, and an `unlink()` of it that is ordered ahead of the RESOLVE would take
-the `namespace.c:199` path to ENOENT.
+also call the `host_prep_*` helpers; whether the append close puts several
+transactions into one cohort. Step 2 changes which group's verdict is read first
+when both refuse (EBUSY against ESTALE).
+
+One thing for the tech lead, read from the source and not tested: the symlink
+ENOENT in section 2 does not need the change proposed here. Between DECIDE and the
+RESOLVE proposal today, another mount can already see the new name, and an
+`unlink()` ordered ahead of the RESOLVE would take that path.
