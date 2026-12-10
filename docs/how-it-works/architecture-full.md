@@ -1031,11 +1031,12 @@ so a fence or publication during GET/PUT forces a fresh merge.
 **The sweep clips, reclaims and retires the history.** The GC pass on the
 inode's anchor group finds work through `TRUNC_PENDING`. For the newest
 history entry `T` and a snapshot of the history, it proposes `TRUNC_SWEEP`
-to each active lane's group until that lane reports `swept_epoch ≥ T`, then
-`SWEEP_DONE(lane, T)` to the inode group, and `RETIRE(T)` once every active
-lane is done. `TRUNC_SWEEP` first adopts `T`, then continues from a cursor
-stored in the lane stamp: each entry examines at most 256 chunk rows and
-changes at most 64, and stops at a row under a pending transaction intent.
+to each lane group, one entry for up to 16 lanes, until each lane reports
+`swept_epoch ≥ T`, then `SWEEP_DONE(lanes, T)` to the inode group, and
+`RETIRE(T)` once every active lane is done. For each lane of the entry,
+`TRUNC_SWEEP` first adopts `T`, then continues from a cursor stored in the
+lane stamp: it examines at most 256 chunk rows and changes at most 64, and
+stops at a row under a pending transaction intent.
 Each row is masked part by part with the snapshot: a dead span or base is
 removed and its fragments queued as GC records in the same batch (a packed
 base is released once through its segment ledger); a partly visible part
