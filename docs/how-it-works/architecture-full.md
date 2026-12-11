@@ -1696,7 +1696,7 @@ One row per effort; the owner supplies the exact-source verdict and remaining
 gates. This is a bounded view, not an exhaustive open-work register: the queue,
 K register, catalog and ledgers above retain the other efforts.
 
-[K171 rule B fix evidence](../status/2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
+[K171 rule B fix evidence](../status/2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator. [K291 stop during start-up](../status/2026-12/k291-startup-stop-20261210.md), Dec 10: VERIFY on `claude/k291-startup-stop`; landing owed to the coordinator.
 
 [K261 one session proof per ticket batch](../status/2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](../status/2026-12/k260-lent-slot-20261208.md): code kept as bundles ([ledger 20261209-101](../status/2026-11/ledger/20261209-101-branch-bundles.md)); each moved the wait without a write() or dd gain.
 
