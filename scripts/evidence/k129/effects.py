@@ -10,10 +10,14 @@ member 3. A dies by SIGKILL, or with --gone by SIGSTOP (a vanished host: connect
   (retried until raft-append-holders shows an OPEN row). P = published size, E = reserved end. On B's descriptor:
   shrink    ftruncate(64 KiB)
   grow      ftruncate(E + 2 MiB)
-  far       pwrite 128 KiB at E + 1 MiB, fsync
-  just      pwrite 128 KiB at E, fsync, close
+  other     pwrite 128 KiB at the first odd-numbered block from E (its lane is in the OTHER Raft group than the
+            inode: lane shard = inode shard + lane * odd stride, group = shard parity), fsync
+  same      the same at the first even-numbered block (the inode's own group)
   append    write() 4 KiB with O_APPEND, fsync
-  killb     `far` on a mount of its own, SIGKILLed after fsync() returned, before the fence
+  killb     `other` on a mount of its own, SIGKILLed after fsync() returned, before the fence
+  live      A is only paused (SIGSTOP) inside a write(): `other`, pread() on the same descriptor, then A resumes and
+            B reads again. No fence. (K338)
+  natural   A appends without pause; B does `other` plus a pread() 50 times, each past the current size. (K338)
 Calls are [call, 'OK' or errno, seconds]. Prints one `K129 {json}` line per run.
 """
 import argparse, json, os, random, re, signal, subprocess, sys, time
@@ -27,7 +31,7 @@ from k33_daemons import MGMT, Mount  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--runs', type=int, default=10)
-ap.add_argument('--cells', default='alone,shrink,grow,far,just,append,killb')
+ap.add_argument('--cells', default='alone,shrink,grow,other,same,append,killb')
 ap.add_argument('--gone', action='store_true')
 a = ap.parse_args()
 R, MB = lib.CHUNK, lib.MIB
@@ -85,9 +89,14 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
         h = re.search(r'holder uuid=([0-9a-f]{32}) .*?rows=(\d+) first_off=(\d+)', q)
         return (h.group(1), int(h.group(2)), int(h.group(3))) if h else None
 
-    def die(A):
+    def block(start, parity):
+        """offset of the first 128 KiB block at or past start whose number has that parity"""
+        n = (start + R - 1) // R
+        return (n + (n % 2 != parity)) * R
+
+    def die(A, gone):
         A.closing = True
-        if a.gone:
+        if gone:
             A.p.send_signal(signal.SIGSTOP)
         else:
             A.p.kill()
@@ -142,7 +151,7 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
         A = mount(1, 'a')
         data = blob(name, 16 * R)
         w, ino = writer(A.path / name, name, 'alone')
-        die(A)
+        die(A, a.gone)
         rec = dict(cell='alone', run=run, gone=a.gone, holders=holders(ino) and holders(ino)[1:])
         p = B.path / name
 
@@ -178,7 +187,7 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
             w.stdin.write('go\n')
             w.stdin.flush()
             time.sleep(random.uniform(0.05, 0.3))  # where inside a write() the death falls
-            die(A)
+            die(A, a.gone or cell == 'live')
             time.sleep(0.5)  # a request already sent may still apply
             h = holders(ino)
             if h:
@@ -206,17 +215,28 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
                 off, want = end, mine[:4096]
                 calls.append(call('write(O_APPEND)', os.write, bfd, want)[1])
             else:
-                off, want = end + (0 if cell == 'just' else MB), mine
+                off, want = block(end, 0 if cell == 'same' else 1), mine
                 calls.append(call('pwrite', os.pwrite, bfd, want, off)[1])
             calls.append(call('fsync', os.fsync, bfd)[1])
         rec['calls'] = calls
         rec['chunk'] = None if off is None else off // R
         rec['same_fd'] = same_fd(bfd, path, off, want)
         checks = {'A_synced': (0, data)}
-        if cell in ('far', 'just', 'killb') and all(x[1] == 'OK' for x in calls):
+        if cell in ('other', 'same', 'killb', 'live') and all(x[1] == 'OK' for x in calls):
             checks['B_synced'] = (off, want)
-        if cell == 'just':
-            calls.append(call('close', os.close, bfd)[1])
+        if cell == 'live':
+            rec['third_mount'] = observe(name, checks)
+            A.p.send_signal(signal.SIGCONT)
+            t = time.monotonic()
+            while True:  # until A's resumed write() has ended and B's bytes are inside the size
+                got = lib.call(os.pread, bfd, len(want), off)[0]
+                if got == want or time.monotonic() - t > 60:
+                    break
+                time.sleep(0.01)
+            rec['after_resume'] = [got == want, round(time.monotonic() - t, 3)]
+            lib.call(os.close, bfd)
+            bury(A, w)
+            return rec
         if cell == 'killb':
             Bm.closing = True
             Bm.p.kill()
@@ -226,22 +246,53 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
         rec['third_mount'] = observe(name, checks)
         fence(ino, rec)
         rec['after'] = observe(name, checks)
-        if cell in ('shrink', 'grow', 'far'):
-            if cell == 'far':
+        if cell in ('shrink', 'grow', 'other'):
+            if cell == 'other':
                 rec['same_fd_after'] = same_fd(bfd, path, off, want)
             else:
                 size = R // 2 if cell == 'shrink' else end + 2 * MB
                 calls_after = call('retry ftruncate', os.ftruncate, bfd, size)[1]
                 rec['retry'] = calls_after + [os.fstat(bfd).st_size]
-        if cell not in ('just', 'killb'):
+        if cell != 'killb':
             lib.call(os.close, bfd)
         bury(A, w)
+        return rec
+
+    def natural(run):
+        name = 'natural-%d' % run
+        A = mount(1, 'a')
+        os.close(os.open(A.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+        bfd = os.open(B.path / name, os.O_RDWR)
+        w, ino = writer(A.path / name, name, 'loop')
+        w.stdin.write('go\n')
+        w.stdin.flush()
+        mine = blob(name + 'B', R)
+        seen, errors, times = dict(visible=0, hidden=0, failed=0), [], []
+        for i in range(50):
+            off = block(os.fstat(bfd).st_size + MB, 1)
+            t = time.monotonic()
+            rc = lib.call(os.pwrite, bfd, mine, off)[1]
+            if rc == 'OK':
+                rc = lib.call(os.fsync, bfd)[1]
+            times.append(time.monotonic() - t)
+            if rc != 'OK':
+                seen['failed'] += 1
+                errors.append(rc)
+                continue
+            got = lib.call(os.pread, bfd, R, off)[0]
+            seen['visible' if got == mine else 'hidden'] += 1
+        rec = dict(cell='natural', run=run, ino=ino, writer_alive=w.poll() is None, errors=errors[:5],
+                   write_fsync_ms=lib.pct(times), **seen)
+        w.kill()
+        w.wait()
+        lib.call(os.close, bfd)
+        A.close()
         return rec
 
     for run in range(a.runs):
         for cell in a.cells.split(','):
             try:
-                rec = alone(run) if cell == 'alone' else shared(cell, run)
+                rec = alone(run) if cell == 'alone' else natural(run) if cell == 'natural' else shared(cell, run)
             except Exception as e:  # one broken run must not lose the series; it is printed and counted
                 rec = dict(cell=cell, run=run, error=repr(e))
             print('K129 ' + json.dumps(rec), flush=True)
