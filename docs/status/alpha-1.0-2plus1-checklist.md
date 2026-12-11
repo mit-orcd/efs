@@ -461,13 +461,14 @@ Historical October 22 legend (retained):
 | K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 | K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
-| K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | OPEN | yes | [K338](k/K338.md) |
+| K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | VERIFY | yes | [K338](k/K338.md) |
 | K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput | OPEN | unstated | [K339](k/K339.md) |
 | K340 | a member's per-fragment store cost grows with its number of stores, so one writer is slower with 14 stores than with 4 | server, fragment store path (before the writer hand-off), against D113 | OPEN | unstated | [K340](k/K340.md) |
 | K341 | a member times out reads on a metadata group it leads, with no read round pending | server, ReadIndex on the leader, under a disk stall | OPEN | yes | [K341](k/K341.md) |
 | K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |
+| K343 | a fuse worker's thread-exit destructor frees a buffer credit while other threads use the reserved count (TSan) | client, data race in the buffer pool (TSan lane; no wrong result seen) | OPEN | unstated | [K343](k/K343.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 64 OPEN (342 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 10 VERIFY / 8 CLOSED / 9 DECIDED / 64 OPEN (343 rows).
 <!-- K-REGISTER:END -->
 
 
