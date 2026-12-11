@@ -4,8 +4,8 @@ Purpose: [K338](../k/K338.md), blocks alpha 1.0. `pwrite()` and `fsync()` return
 `O_APPEND` reservation, yet a `pread()` on the same descriptor returned 0 bytes, when the 128 KiB block's metadata is in
 the other Raft group than the inode's (an odd block).
 
-**Verdict: PASS (VERIFY)** on branch `claude/keen-robinson-28231b`; not merged. Owed before closing: the gate hosts' full
-run, and the TSan entry `k190_wave`, which reports a client race on the unfixed tree as well (below).
+**Verdict: PASS (VERIFY)** on branch `claude/keen-robinson-28231b`; not merged. Owed before closing: room in the long-test gate (the test, about 50 s, is not wired: the gate
+stands at 1,746 s of 1,750 s; it runs in the ASan and TSan entries), the gate hosts' full run, and the TSan entry `k190_wave`, which reports a client race on the unfixed tree as well (below).
 
 ## Fix
 
