@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 418: K268 FIXED; K337 parked](ledger/20261211-163-k268-k337.md): **Dec 11**
 - [Wave 416: K301 FIXED](ledger/20261211-162-k301.md): **Dec 11**
 - [Wave 415: K208 FIXED; K336 opened](ledger/20261211-161-k208-k336.md): **Dec 11**
 - [Wave 413: K333 FIXED, K332 FIXED](ledger/20261211-160-k333.md): **Dec 11**

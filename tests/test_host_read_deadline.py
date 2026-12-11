@@ -391,6 +391,9 @@ static struct efs_conn *server_peer_conn_get_armed(const char *h,uint16_t p,cons
 static void server_peer_conn_drop(const char *h,uint16_t p,struct efs_conn *c){(void)h;(void)p;assert(c==&peer && !armed);drops++;}
 static void server_peer_conn_release(const char *h,uint16_t p,struct efs_conn *c){(void)h;(void)p;assert(c==&peer && !armed);releases++;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;sends++;return 0;}
+static int host_submit_stopped,stop_cut; /* K268 */
+static int host_reply_wait(struct efs_conn *c,const char *host,uint16_t port,int ms){(void)c;(void)host;(void)port;assert(!ms);
+ if(stop_cut){host_submit_stopped=1;return -1;}return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **b,uint32_t *n){(void)c;if(cut_recv){assert(armed);armed->cut=HOST_CUT_MARK;}
  if(fail_recv)return -1;
  *t=EFS_MSG_INODE_SETATTR_REPLY;*n=sizeof(struct efs_msg_inode_reply);*b=calloc(1,*n);return 0;}
@@ -423,6 +426,9 @@ int main(void)
  /* a request that may not be sent twice: pooled, never armed */
  reset();assert(!fwd(EFS_MSG_INODE_HOLD,sizeof(struct efs_msg_inode_hold)) && pooled==1 && !armed_gets && !arms && releases==1);
  reset();assert(!fwd(EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)+EFS_OPID_WIRE_LEN) && pooled==1 && !armed_gets && releases==1);
+ /* K268: the wait this member's stop ended drops the connection, and the next member is not asked */
+ reset();stop_cut=1;assert(fwd(HELD)==-1 && sends==1 && drops==1 && !releases && !armed);
+ reset();assert(fwd(HELD)==-1 && fwd(EFS_MSG_INODE_SETATTR,sizeof(struct efs_msg_inode_setattr)+EFS_OPID_WIRE_LEN)==-1 && !sends && !pooled && !armed_gets);
  puts("K205 inode forward: reads, identified HOLD and flock only, cut dial or exchange dropped and reported PASS");
  return 0;
 }

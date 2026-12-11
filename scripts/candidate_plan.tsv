@@ -241,3 +241,4 @@ K332	b	G	test_k171_buffer_admission.py	-	-	tcp	3	30
 K333	b	G	test_k171_buffer_admission.py	-	-	tcp	3	30
 K208	b	G	test_k208_epoch_wait.py,test_k208_old_epoch_set	-	-	tcp	3	30
 K301	b	G	test_k171_progress.py	-	-	tcp	3	30
+K268	a	G,K268	test_host_read_deadline.py	-	-	tcp	6	30

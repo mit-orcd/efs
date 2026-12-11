@@ -5735,7 +5735,7 @@ struct host_fwd {
 };
 static __thread struct host_fwd *host_submit_fwd;
 
-/* K268: the last exchange ended because this member is stopping. It is not sent again. */
+/* K268: an exchange of this thread ended because this member is stopping. It is not sent again. */
 static __thread int host_submit_stopped;
 
 /* Waits for the first of a forwarded command's reply, at most io_ms: 0 to receive it, -1 to drop the connection.
@@ -7274,6 +7274,9 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
     void *reply = NULL;
     uint32_t rlen = 0;
 
+    /* K268: this member's stop ended a forward of this request; the callers' loops must not send it on. */
+    if (host_submit_stopped)
+        return -1;
     if (rid < 0 || rid == h->raft_id || !req || !out || outlen == 0)
         return -1;
     if (peer_addr(h, rid, host, sizeof(host), &port) != 0)
@@ -7299,6 +7302,7 @@ static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t req_typ
         goto cut_log;
     }
     if (efs_conn_send_msg(pc, req_type, req, reqlen) != 0 ||
+        host_reply_wait(pc, host, port, 0) != 0 ||
         efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0) {
         host_inode_peer_done(host, port, pc, w, 0);
         goto cut_log;
