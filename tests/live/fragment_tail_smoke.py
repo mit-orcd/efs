@@ -33,10 +33,10 @@ def exact(sock, length):
         result += part
     return result
 
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',23,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 23
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',24,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,23),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,24),('declaration refused',reply)
 
 with tempfile.TemporaryDirectory(prefix='efs-tail-smoke-') as work:
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}

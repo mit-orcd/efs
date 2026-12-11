@@ -41,7 +41,7 @@ helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
     'report_streak_same', 'report_streak_note', 'report_rec_stuck',
     'report_round_sig', 'report_view_mix', 'report_no_progress'))
 # Absent from the pinned baseline of scripts/evidence/k122/report_loop_mutants.py.
-helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied')
+helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied', 'report_waits_on_epoch')
                          if n + '(' in src)
 # K188: the production claim, over a written end that moves with each replay.
 claim = ''
@@ -104,6 +104,11 @@ uint64_t efs_wait_now_ms(void){return now;}
 uint64_t efs_net_deadline_ms(void){return deadline;}
 int efs_wait_sleep(pthread_cond_t *c,pthread_mutex_t *m,uint64_t u){(void)c;(void)m;(void)u;assert(0);return 0;}
 static int expected_cn, reply_at, transient, lock_depth, replay_result;
+/* K208: the captured epoch a rebuilt record carries: 100 + replays * epoch_step, none unless epoch_on. */
+static uint64_t epoch_on, epoch_step;
+static const char *epoch_script; /* K208: one digit a rebuild, the epoch it carries (100 + digit); the last repeats */
+static int cancel_at; /* K208: the replay (counted from 1) after which the call's record is cancelled; 0: never */
+static int signal_at; /* K208: the replay after which a handled signal reaches the caller; 0: never */
 /* K211, mode 8: this many sends are answered "aborted", then this many BUSY, then OK. */
 static int aborts, busy_after;
 static uint64_t sent_seq, pause_us[12];
@@ -139,7 +144,7 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
  if(scoped)assert(deadline==caller_deadline);             /* nothing narrower */
  if(n)assert(r[0].ino==7);sends++;now+=send_ms;
  /* A dead exit is diagnosed by a bounded number of sends, not a hang. */
- assert(sends<12);
+ assert(sends<(epoch_on||epoch_script?200:12));
  if(mode==3 || mode==6)return EFS_ERR_NET;
  if(mode==4)return EFS_ERR_IO;
  if(mode==2 && sends==2)return transient;
@@ -151,7 +156,7 @@ static int report_retry_pause(unsigned us){if(pauses<12)pause_us[pauses]=us;
  assert(!background||deadline==caller_deadline); /* a send's end does not outlive it */
  pauses++;now++;if(pauses==wanted_in_pause)marked=1;return EFS_OK;}
 static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_chunk_rec *r,uint64_t *s,uint32_t cn,struct efs_ino_size_rec *i,uint32_t in){
- (void)ino;(void)r;(void)s;(void)cn;(void)i;(void)in;replays++;now+=replay_ms;
+ (void)ino;(void)r;(void)s;(void)cn;(void)i;(void)in;replays++;now+=replay_ms;if(replays==cancel_at)efs_wait_cancel(efs_wait_record());if(replays==signal_at)efs_wait_interrupt(efs_wait_record());
  if(replay_ms)efs_wait_event();          /* its PUTs are acknowledged */
  if(land>>(replays-1) & 1)               /* one of its records is found applied */
   for(uint64_t k=0;k<d->chunk_count;k++)if(d->chunk_inos[k]){d->chunk_inos[k]=0;landed_at=now;break;}
@@ -169,7 +174,7 @@ static __attribute__((unused)) int report_get_chunk(efs_ino_t only,efs_ino_t ino
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t s){(void)i;(void)c;(void)s;assert(0);}
 static uint64_t dcache_base_gen_of(efs_ino_t i,uint32_t c,int x){(void)i;(void)c;(void)x;return EFS_CHUNK_BASE_UNCOND;}
 static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint64_t *s,const efs_node_id_t *n){
- (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;return 1;
+ (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;r->publish_epoch=epoch_script?100+(uint64_t)(epoch_script[replays-1<(int)strlen(epoch_script)?replays-1:(int)strlen(epoch_script)-1]-'0'):epoch_on?100+(uint64_t)replays*epoch_step:0;return 1;
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
@@ -241,7 +246,7 @@ static int run_loop(void){
 }
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
- aborts=busy_after=0;sent_seq=0;
+ aborts=busy_after=0;sent_seq=0;epoch_on=epoch_step=cancel_at=signal_at=0;epoch_script=NULL;
  scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
@@ -255,6 +260,40 @@ static uint64_t stamped(int r,int cn){
  assert(run()==EFS_OK);uint64_t at=efs_wait_record()->event_ms;
  efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);return at;}
 int main(void){
+ if(getenv("K208_ONLY")){
+ /* K208 (B = 1 s): a captured epoch that rises from round to round renews the wait, as a record applied does: the
+  * call outlasts several B and ends when a round gets through. */
+ reset(1,1);replay_ms=400;epoch_on=1;epoch_step=1;reply_at=20;
+ assert(run_scoped(0)==EFS_OK && sends==20 && commits==1 && now>=began+5000);
+ /* The same rounds with the epoch unchanged: B after the start, as without the rule. */
+ reset(1,1);replay_ms=400;epoch_on=1;epoch_step=0;reply_at=20;
+ assert(run_scoped(0)==EFS_ERR_STALE && sends<=4 && !commits && now>=began+1000 && now<began+1500);
+ /* No epoch on the records (no captured read view): nothing to compare. */
+ reset(1,1);replay_ms=400;reply_at=20;assert(run_scoped(0)==EFS_ERR_STALE && now>=began+1000 && now<began+2000);
+ /* The caller's deadline clips a moving epoch. */
+ reset(1,1);replay_ms=400;epoch_on=1;epoch_step=1;reply_at=20;assert(run_scoped(2500)==EFS_ERR_STALE && now<3500);
+ /* A call without a wait scope keeps its 8 s wall: no scope, no renewal. */
+ reset(1,1);replay_ms=400;epoch_on=1;epoch_step=1;reply_at=100;began=now;assert(run()==EFS_ERR_STALE && now>=began+8000 && now<began+9000);
+ /* Members that answer with different epochs (5, 6, 5, 6, 5): the marker only rises, so it renews once (after the second round)
+  * and the call ends one budget later, not never. */
+ reset(1,1);replay_ms=400;epoch_script="56565";reply_at=100;
+ assert(run_scoped(0)==EFS_ERR_STALE && sends>=3 && now>=began+1800 && now<began+2600);
+ /* A first round has no previous epoch: one round that moves nothing ends at B like the second case. */
+ reset(1,1);replay_ms=2000;epoch_on=1;epoch_step=1;reply_at=20;assert(run_scoped(0)==EFS_ERR_STALE && sends==1);
+ /* A cancelled record (an interrupt, a kill) ends it at once, the epoch still moving; the caller maps that to EINTR. */
+ {reset(1,1);replay_ms=400;epoch_on=1;epoch_step=1;reply_at=100;cancel_at=3;
+  began=now;assert(run_scoped(0)==EFS_ERR_STALE && sends==3 && !commits && now<began+1500);}
+ /* A handled signal ends a call that waits on a rising epoch at once, as a cancel (EINTR to the caller). */
+ {reset(1,1);replay_ms=400;epoch_on=1;epoch_step=1;reply_at=100;signal_at=3;
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);scoped=1;began=now;
+  assert(run()==EFS_ERR_STALE && sends==3 && !commits && efs_wait_cancelled());
+  efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);}
+ /* Not while the epoch stands still: an ordinary signal does not turn a write into an error (K171). */
+ {reset(1,1);replay_ms=400;epoch_on=1;epoch_step=0;reply_at=2;signal_at=1;
+  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);scoped=1;
+  assert(run()==EFS_OK && commits==1 && !efs_wait_cancelled());
+  efs_wait_end(&own_wait,NULL);efs_wait_scope_leave(&s);}
+ puts("K208 REPORT loop: a rising captured epoch renews the wait and a signal ends it; an unchanged one, no scope and a cancel do not renew PASS");return 0;}
  reset(0,1);assert(run()==EFS_ERR_STALE);assert(sends==2 && replays==2 && resolves==0);
  assert(remarks==1 && releases==1 && freed==1 && !drops && !commits && !lock_depth && !deadline);
  reset(1,1);reply_at=5;assert(run()==EFS_OK);assert(sends==5 && replays==4 && commits==1 && drops==1 && !remarks);

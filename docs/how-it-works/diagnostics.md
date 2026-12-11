@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 144 diagnostic keys in 352 (key, function) rows, 36 error codes; 428 `fprintf(stderr` calls carry no key and are not listed.
+Found: 145 diagnostic keys in 354 (key, function) rows, 36 error codes; 428 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -117,6 +117,7 @@ Found: 144 diagnostic keys in 352 (key, function) rows, 36 error codes; 428 `fpr
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_pause` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_refuse` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_stale` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_resolve_held` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_remove_replay` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_report_once` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_unlink_impl` | `server/raft_host` |
@@ -373,6 +374,7 @@ Found: 144 diagnostic keys in 352 (key, function) rows, 36 error codes; 428 `fpr
 | `report-stale` | `src/client/write.c` | `stale_repull_replay` | `client/write` |
 | `report-stuck` | `src/client/write.c` | `report_dirty_ino_run` | `client/write` |
 | `report-sync-fail` | `src/client/write.c` | `report_dirty_ino_complete` | `client/write` |
+| `report-wait` | `src/client/write.c` | `report_waits_on_epoch` | `client/write` |
 | `report-yield` | `src/client/write.c` | `report_yields` | `client/write` |
 | `rpc-create` | `src/client/inode_rpc.c` | `rpc_create_target` | `client/inode_rpc` |
 | `segment-rebuild` | `src/server/segment_rebuild.c` | `server_segment_rebuild_pass` | `server/segment_rebuild` |

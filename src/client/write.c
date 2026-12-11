@@ -3116,6 +3116,23 @@ static void report_applied(struct efs_wait *applied, efs_ino_t ino)
         efs_wait_moved(applied, efs_wait_now_ms());
 }
 
+/* K208: the file's epoch rose between two refused rounds, so this call waits on whoever raises it. That wait has no
+ * end of its own while they go on, so here, and only here, any signal ends the call (EINTR), not just SIGKILL. */
+static void report_waits_on_epoch(struct efs_wait *applied, efs_ino_t ino)
+{
+    static int told;
+
+    if (efs_wait_interrupted()) {
+        efs_wait_cancel(efs_wait_record());
+        return;
+    }
+    efs_wait_moved(applied, efs_wait_now_ms());
+    if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED))
+        fprintf(stderr, "report-wait ino=%llu: another mount keeps truncating or appending to this file; fsync() and "
+                "write() wait until a publication gets through, a signal ends the wait with EINTR (logged once)\n",
+                (unsigned long long)ino);
+}
+
 /* Phase 2b: report the dirty set to the metadata primary (chunk mappings +
  * inode size/mtime) instead of blob-flushing the whole table. The primary
  * applies them to its in-memory table; the server meta-flush thread persists
@@ -3732,6 +3749,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t t_rpc_ms = 0, t_replay_ms = 0, t_sleep_ms = 0;
     struct report_streak *streaks = NULL; /* K38 */
     uint64_t prev_sig = 0;                /* K122 no-progress exit */
+    uint64_t prev_epoch = 0;              /* K208: the captured epoch of the previous STALE round */
     uint32_t nstreaks = 0, nstuck = 0, naborted = 0; /* K211: aborted answers, for a sync caller since the last replay */
     if (sync) {
         clock_gettime(CLOCK_MONOTONIC, &ts_budget);
@@ -3897,6 +3915,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             }
             report_snapshot_lock(only_ino);
             uint64_t view_h = 1469598103934665603ull; /* what the pull showed of every record's chunk */
+            uint64_t epoch_max = 0;
             cn = 0;
             for (uint64_t i = 0; i < ds.chunk_count; i++) {
                 struct efs_chunk_entry ce;
@@ -3929,6 +3948,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     continue;
                 }
                 cbase_apply(&crecs[cn]);
+                if (crecs[cn].publish_epoch > epoch_max)
+                    epoch_max = crecs[cn].publish_epoch;
                 view_h = report_view_mix(view_h, &ce);
                 const struct report_streak *stuck =
                     report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation);
@@ -3966,6 +3987,13 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 rc = shape_rc;
                 break;
             }
+            /* K208: the file's epoch rose since the previous round: another mount's truncate or append landed between
+             * the pulls, a cluster that answers and a file that changes, not a stuck one. That renews this wait as an
+             * applied record does (D64: a call waits on progress; an unchanged epoch renews nothing). */
+            if (applied && prev_epoch && epoch_max > prev_epoch)
+                report_waits_on_epoch(applied, only_ino);
+            if (epoch_max > prev_epoch)
+                prev_epoch = epoch_max; /* only up: members that answer 5, 6, 5, 6 renew once */
             /* Two refusals in a row of the same records against the same
              * host state: nothing was replayed, committed or moved by
              * anyone, and the host's answer does not change on a resend.

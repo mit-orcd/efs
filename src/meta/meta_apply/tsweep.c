@@ -107,7 +107,18 @@ int efs_meta_apply_trunc_sweep(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         ln.sweep_next_ci = 0;
     }
     (void)lane_adopt(&ln, target);
-    if (ln.swept_epoch >= target) {
+    int wait = 0;
+    if (ln.swept_epoch < target &&
+        efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != efs_raft_shard_group(efs_kv_inode_shard(ino))) {
+        /* K208: on the other group's lane a stage captured below the target may still be committed (its RESOLVE skips
+         * the lane stamp, and no inode row is there to judge it), and its chunk is masked only while the history holds
+         * what cut after it. The lane is not swept until it is gone. In the inode's group a late commit is judged
+         * against the history again (publish.c), so the sweep need not wait there. */
+        wait = efs_meta_pub_staged_below(kv, ino, gen, lane, target);
+        if (wait < 0)
+            return wait;
+    }
+    if (ln.swept_epoch >= target || wait) {
         pack_lane(lv, &ln);
         return meta_write_put(kv, lk, lkl, lv, LANE_VAL);
     }
@@ -365,6 +376,7 @@ int efs_meta_apply_retire(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     for (uint32_t i = at + 1; i < h.count; i++)
         next.entries[next.count++] = h.entries[i];
     next.revision++;
+    next.complete_from = max_u64(next.complete_from, h.entries[at].epoch); /* K208: what they cut is forgotten */
     rc = content_fence_key(ino, gen, EFS_META_FENCE_INODE, k, &kl);
     if (rc == EFS_OK)
         rc = efs_meta_pack_fence_history(&next, v, sizeof(v), &vl);

@@ -5662,6 +5662,7 @@ static void test_content_fence_history(void)
                                     EFS_META_FENCE_INODE, &h) == EFS_OK &&
               h.count == EFS_FENCE_HISTORY_MAX && h.entries[0].size == 100,
           "D25 full history preserved");
+    h.complete_from = 7; /* K208: persisted with the entries */
     CHECK(efs_meta_pack_fence_history(&h, value, sizeof(value), &len) == EFS_OK &&
               len == sizeof(value), "D25 format pack");
     CHECK(efs_meta_unpack_fence_history(value, len, &decoded) == EFS_OK &&
@@ -5671,10 +5672,13 @@ static void test_content_fence_history(void)
     value[3] = 1;
     CHECK(efs_meta_unpack_fence_history(value, len, &decoded) == EFS_ERR_PROTO,
           "D25 removed format 1 fails closed");
-    value[3] = 3;
+    value[3] = 2;
+    CHECK(efs_meta_unpack_fence_history(value, len, &decoded) == EFS_ERR_PROTO,
+          "K208 removed format 2 fails closed");
+    value[3] = 4;
     CHECK(efs_meta_unpack_fence_history(value, len, &decoded) == EFS_ERR_PROTO,
           "D25 unknown format fails closed");
-    value[3] = 2; value[7] = EFS_FENCE_HISTORY_MAX + 1;
+    value[3] = 3; value[7] = EFS_FENCE_HISTORY_MAX + 1;
     CHECK(efs_meta_unpack_fence_history(value, len, &decoded) == EFS_ERR_PROTO,
           "D25 corrupt count fails closed");
     CHECK(efs_meta_apply_check(kv) == EFS_OK, "D25 KV consistency");

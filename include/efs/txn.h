@@ -31,7 +31,7 @@
 #define EFS_TXN_APPLY_RECORDS (EFS_KV_APPLY_KEYS / EFS_TXN_RECORD_APPLY_KEYS)
 #define EFS_TXN_NAMESPACE_MAX_PART EFS_TXN_MAX_PART
 #define EFS_TXN_PARTS_BYTES (1u + 4u * EFS_TXN_MAX_PART)
-#define EFS_TXN_BASE_VALUE_MAX (16u + 24u * EFS_FENCE_HISTORY_MAX)
+#define EFS_TXN_BASE_VALUE_MAX (24u + 24u * EFS_FENCE_HISTORY_MAX) /* a full fence history */
 /* Atomic symlink targets; larger intents require the SYMLINK reader bit. */
 #define EFS_TXN_VALUE_MAX 4095u
 #define EFS_TXN_RECORD_MAX (16u + EFS_TXN_PARTS_BYTES + 14u + EFS_TXN_VALUE_MAX)
