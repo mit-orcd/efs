@@ -1989,6 +1989,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D105 — Recovery verification is driven by metadata (K295) (user, Dec 10)
+
+The user, Dec 10, to fable questions about [K295](../status/k/K295.md) (recovery reads each fragment payload twice: a disk walk proves every file, then a metadata walk proves every referenced fragment again): "why don't we only do 2." (the metadata-driven check) and "meta data, is the source of truth, not fragments that may or may not exist". Relayed by fable; recorded on the user's "Yes, record D105" in the coordinator's chat. Direction: recovery verifies each fragment the metadata (including admitted tickets) refers to, once; a file no metadata names is garbage, removed by a name-only walk. This is preferred over a table of remembered proofs. Not yet checked in the source: fragments written but not committed at a crash, the K110 barrier history, duplicates in a second root. Alpha 1.1 work (K295 is another agent's row); no code yet.
+
 ### D104 — K297 blocks alpha 1.0 (user, Dec 10)
 
 The user, Dec 10, asked whether [K297](../status/k/K297.md) (reclaim removes a chunk or a packed segment while a recovery proof guards it, reported by another agent) blocks alpha 1.0: "Yes, it blocks". It stays OPEN with "Blocks alpha: yes".
