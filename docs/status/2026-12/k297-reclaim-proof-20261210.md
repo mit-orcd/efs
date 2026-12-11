@@ -1,7 +1,9 @@
 # K297: reclaim removes a file while recovery is proving it
 
 Dec 10. Verdict: **VERIFY**. Branch `claude/k297-reclaim-proof-777cb4`, built on
-devel `3e3cf3336`. This page does not edit the [K297 row](../k/K297.md). Line
+devel `3e3cf3336`; code and tests were run at `9bf714653` (ASan, the candidate
+row and the catalogued units at the final tree), and the later merge of devel
+`fb1e00e63` brought documentation only. This page does not edit the [K297 row](../k/K297.md). Line
 numbers are those of this branch.
 
 ## Defect and effect
@@ -50,6 +52,8 @@ both builds:
     store: put sync root=... barrier history forgotten (1 entries): a published fragment is missing without a mark
     recovery: verified ... missing=16 marked=0 ... superseded=16
 
+Not found recorded in the K rows, decisions, known errors or the K110 page. It is
+not a reason to hold this fix; whether it gets a row is the tech lead's call.
 Recovery still verifies and later writes are fine. By the comment at the top of
 `recovery.c`, a client holding writes the crashed boot acknowledged can then no
 longer count that member's fragments in its `fsync()`. That consequence was not
@@ -77,9 +81,9 @@ group K297 and both sanitizer lists. Not in `make test-long`: its budget is full
 
 | Operation | Held when it takes the guard | Taken while holding it |
 | --- | --- | --- |
-| chunk PUT, chunk rebuild | inode guard, read (`store.c:3546`, `:3579`); guard at `:3550`, `:3583` | `s->lock` (`store.c:3420`, `:3459`, `:3490`, `:3524`), usage file lock (`:3483`, `:3515`), put-sync root locks |
-| fragment drop (`server_delete_fragment_if_sum`) | nothing (`store.c:804`) | `s->lock`; directory `fsync()` |
-| recovery proof, chunk | nothing (`store.c:2604`) | in `server_recovery_drop`: put-sync locks (root `mu`, then `rec_mu`), `s->lock` |
+| chunk PUT, chunk rebuild | inode guard, read (`store.c:3546`, `:3579`); guard at `:3550`, `:3583` | `s->lock` (`store.c:3420`, `:3459`, `:3490`, `:3524`), usage file lock (`:3483`, `:3515`), `put_sync_mu` (`:2092`), `zero_dio_mu` (`:2837`) |
+| fragment drop (`server_delete_fragment_if_sum`) | nothing (`store.c:804`) | `s->lock` (`:889`); directory `fsync()` (`:818`, `:872`, `:897`) |
+| recovery proof, chunk | nothing (`store.c:2604`) | in `server_recovery_drop`: root `mu` then `rec_mu` (`store.c:2419`, `:2420`), `put_sync_mu` (`:2440`), `s->lock` (`:2518`) |
 | recovery proof, segment | nothing (`segment_store.c:640`) | same |
 | segment PUT and rebuild (packer, `segment_rebuild.c:483`) | nothing (`segment_store.c:312`) | a Raft read (`:314`), `fence_mu` read (`:332`), `s->lock` (`:366`, `:380`, `:397`); file and directory `fsync()` |
 | reclaim accept | `rj.mu` (`reclaim.c:566`); guard at `:611` (segment guard or inode guard) | `fence_mu` write (`:612`) |
@@ -111,7 +115,8 @@ on these paths. All can run while recovery is active.
 
 No other site removes or renames these files; there is no start-up sweep of
 them. The other calls act on the journal, ledgers, death pages, usage file,
-durability record, probe files and test flags. `rmdir` removes only empty
+durability record, membership files, metadata snapshot images (`raft_host.c`),
+probe files and test-hook markers. `rmdir` removes only empty
 directories.
 
 Files `gc_dead_directory` still removes without a guard: anything directly in
@@ -138,7 +143,7 @@ journal and segment code in the unit fixture:
 | `server_segment_delete`, p50 / max of 300 | 6.1 / 16.3 ms | 6.1 / 13.7 ms (this is the guard hold) |
 | `server_segment_put`, p50 / max (holds the same slot) | 15.7 / 75.2 ms | 15.5 / 69.3 ms |
 
-Existing units, three runs each, same on both: `test_reclaim` 14.6 to 14.9 s,
+Existing units, three runs each (store roots under `/tmp`, tmpfs on amd), same on both: `test_reclaim` 14.6 to 14.9 s,
 `test_store_gc` 24 to 27 ms, `test_ba_upload_retire` 58 to 115 ms.
 
 ## Tests
@@ -154,7 +159,11 @@ On the branch (both exit 0):
     whole-inode journal deleter while proof guard held: lock attempts=1 unlink completions=0 rc=0 errno=0
     segment journal deleter while proof guard held: lock attempts=1 unlink completions=0 rc=0 errno=0
 
-Eight copies of both at once, three rounds: 24 of 24 pass, 2.13 to 2.14 s.
+Eight copies of both at once, three rounds (store roots on tmpfs): 24 of 24
+pass, 2.13 to 2.14 s. The candidate group's command, run as written: rc 0.
+
+ASan: `sanitizer_check.sh asan` with `reclaim_inode_proof` and
+`reclaim_segment_proof`: 2 run, 0 failed.
 
 TSan: `sanitizer_check.sh tsan` with `reclaim`, `reclaim_inode_proof`,
 `reclaim_segment_proof`, `put_orphan`, `k36_recovery`, `k36_segment_recovery`,
@@ -167,6 +176,9 @@ With TSan's deadlock detector on (the catalogue runs without it) the full
 `test_reclaim` is clean; the two new cases report a cycle that the fixture makes
 itself: its thread holds the guard and then takes `rj.mu` to release the worker,
 the reverse of `accept`'s order. The product has no such path.
+
+Every unit `scripts/tests_for.py` lists for `server/store`, `server/reclaim` and
+`server/segment_store` passes on the final tree (or on the Mac, below).
 
 Mounted, on the branch's normal build: `test_k36_recovery.py` PASS (77 s),
 `test_k36_segment_recovery.py` PASS (33 s).
@@ -185,7 +197,8 @@ On the Mac: `test_put_sync_commit_roots.py`, `test_storage_root_inventory.py`,
 `test_sanitizer_run.py`, `test_env_inventory.py`, `test_make_test_recipe.py`,
 `test_candidate_run.py` PASS. `test_code_graph.py`: 14 of 15; the paraphrase
 case has no entry for the route question "which session holds a file's cache
-rights", which this branch does not touch.
+rights": devel has the route in `tools/graphify/routes.json` and no paraphrase
+in the test.
 
 ## Reproduce
 
@@ -203,7 +216,12 @@ For the devel column, copy `scripts/evidence/k297/` into a devel tree.
 ## Not checked
 
 - RDMA (no changed code is on a transport path).
-- ASan, leak check and `make test-long` as a whole.
+- ASan beyond the two new cases, leak check and `make test-long` as a whole.
+- Python 3.9: amd runs 3.14.4, so `py_compile` was under 3.14 only.
+- Reclaim time under concurrent PUT load, where the fragment mutex buckets are
+  shared.
+- On real members the fixed build's segment case never reached a held proof (the
+  journal worker won); only the unit holds that guard against the worker.
 - Power loss; the stops here are `SIGKILL`.
 - The client-side consequence of the separate finding above.
 - A corrupt file racing reclaim on a real member.
