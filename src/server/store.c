@@ -1043,11 +1043,66 @@ static void gc_account_removed(struct efsd_server *s,uint64_t count,
     __atomic_fetch_add(&s->gc_removed_payload_bytes,payload,__ATOMIC_RELAXED);
     __atomic_store_n(&s->gc_last_delete_us,gc_clock_us(),__ATOMIC_RELAXED);
 }
+/* Strict decimal component: digits only, no sign, at most `max` digits. */
+static int recovery_digits(const char *p, unsigned max, uint64_t *out)
+{
+    uint64_t v = 0;
+    unsigned k = 0;
+    for (; p[k]; k++) {
+        if (p[k] < '0' || p[k] > '9' || k >= max || v > (UINT64_MAX - 9) / 10)
+            return 0;
+        v = v * 10 + (uint64_t)(p[k] - '0');
+    }
+    *out = v;
+    return k > 0;
+}
+
+/* "<ci>.<fi>.<gen>" */
+static int recovery_frag_name(const char *name, uint32_t *ci, uint32_t *fi, uint64_t *gen)
+{
+    char tmp[96];
+    uint64_t a, b;
+    if (strlen(name) >= sizeof(tmp))
+        return 0;
+    strcpy(tmp, name);
+    char *d1 = strchr(tmp, '.'), *d2 = d1 ? strchr(d1 + 1, '.') : NULL;
+    if (!d1 || !d2)
+        return 0;
+    *d1 = *d2 = 0;
+    if (!recovery_digits(tmp, 10, &a) || !recovery_digits(d1 + 1, 1, &b) ||
+        !recovery_digits(d2 + 1, 20, gen) || a > UINT32_MAX || b >= EFS_NUM_FRAGMENTS || !*gen)
+        return 0;
+    *ci = (uint32_t)a;
+    *fi = (uint32_t)b;
+    return 1;
+}
+
+/* Match the recovery proof's physical key, independent of storage root
+ * and generation. Admission has already fenced new writes to this inode. */
+static int gc_dead_fragment(struct efsd_server *s, const char *path,
+                            pthread_mutex_t *guard, struct stat *st)
+{
+    if (guard && pthread_mutex_lock(guard))
+        return EFS_ERR_IO;
+
+    int rc = EFS_OK;
+    if (guard && lstat(path, st))
+        rc = errno == ENOENT ? EFS_ERR_NOT_FOUND : EFS_ERR_IO;
+    else if (!S_ISREG(st->st_mode))
+        rc = EFS_ERR_IO;
+    else if (gc_unlink_file(s, path))
+        rc = errno == ENOENT ? EFS_ERR_NOT_FOUND : EFS_ERR_IO;
+
+    if (guard)
+        pthread_mutex_unlock(guard);
+    return rc;
+}
+
 /* Bounded physical orphan sweep, called only after Raft-confirmed lane
  * sweeps. These bodies include losing CAS attempts absent from chunk rows. */
-static int gc_dead_directory(struct efsd_server *s, const char *path, unsigned *left, unsigned depth)
+static int gc_dead_directory(struct efsd_server *s, const char *path, unsigned *left,
+                             unsigned depth, efs_export_id_t eid, efs_ino_t ino)
 {
-    (void)depth;
     int dfd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (dfd < 0)
         return errno == ENOENT ? (t_gc_defer_sync ? EFS_OK : fragment_parent_sync(s, path)) : EFS_ERR_IO;
@@ -1081,7 +1136,7 @@ static int gc_dead_directory(struct efsd_server *s, const char *path, unsigned *
             if (depth >= 1) { rc = EFS_ERR_IO; break; }
             if (!*left) { rc = EFS_ERR_BUSY; break; }
             (*left)--;
-            rc = gc_dead_directory(s, child, left, depth + 1);
+            rc = gc_dead_directory(s, child, left, depth + 1, eid, ino);
             if (rc != EFS_OK)
                 break;
         } else if (S_ISREG(st.st_mode)) {
@@ -1089,13 +1144,19 @@ static int gc_dead_directory(struct efsd_server *s, const char *path, unsigned *
                 rc = EFS_ERR_BUSY;
                 break;
             }
-            uint64_t payload = 0, stored_bytes = (uint64_t)st.st_size;
-            if (gc_unlink_file(s, child)) {
-                if (errno == ENOENT)
-                    continue;
-                rc = EFS_ERR_IO;
+            uint32_t ci, fi;
+            uint64_t gen;
+            pthread_mutex_t *guard = NULL;
+            if (depth == 1 && recovery_frag_name(de->d_name, &ci, &fi, &gen))
+                guard = fragment_mutex(eid, ino, ci, fi);
+            int rr = gc_dead_fragment(s, child, guard, &st);
+            if (rr == EFS_ERR_NOT_FOUND)
+                continue;
+            if (rr != EFS_OK) {
+                rc = rr;
                 break;
             }
+            uint64_t payload = 0, stored_bytes = (uint64_t)st.st_size;
             (*left)--;
             if (fragment_payload_bytes((uint64_t)st.st_size, &payload) != EFS_OK)
                 payload = (uint64_t)st.st_size;
@@ -1307,7 +1368,7 @@ int server_gc_inode_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t
         *strrchr(path, '/') = '\0';
         do {
             unsigned left = 4096;
-            rc = gc_dead_directory(s, path, &left, 0);
+            rc = gc_dead_directory(s, path, &left, 0, eid, ino);
         } while (rc == EFS_ERR_BUSY);
         if (rc == EFS_OK) rc = gc_dead_ancestors(s, path);
     }
@@ -2571,40 +2632,6 @@ int server_recovery_fragment_check(struct efsd_server *s, efs_export_id_t eid, e
             return rc;
     }
     return proven ? EFS_OK : EFS_ERR_NOT_FOUND;
-}
-
-/* Strict decimal component: digits only, no sign, at most `max` digits. */
-static int recovery_digits(const char *p, unsigned max, uint64_t *out)
-{
-    uint64_t v = 0;
-    unsigned k = 0;
-    for (; p[k]; k++) {
-        if (p[k] < '0' || p[k] > '9' || k >= max || v > (UINT64_MAX - 9) / 10)
-            return 0;
-        v = v * 10 + (uint64_t)(p[k] - '0');
-    }
-    *out = v;
-    return k > 0;
-}
-
-/* "<ci>.<fi>.<gen>" */
-static int recovery_frag_name(const char *name, uint32_t *ci, uint32_t *fi, uint64_t *gen)
-{
-    char tmp[96];
-    uint64_t a, b;
-    if (strlen(name) >= sizeof(tmp))
-        return 0;
-    strcpy(tmp, name);
-    char *d1 = strchr(tmp, '.'), *d2 = d1 ? strchr(d1 + 1, '.') : NULL;
-    if (!d1 || !d2)
-        return 0;
-    *d1 = *d2 = 0;
-    if (!recovery_digits(tmp, 10, &a) || !recovery_digits(d1 + 1, 1, &b) ||
-        !recovery_digits(d2 + 1, 20, gen) || a > UINT32_MAX || b >= EFS_NUM_FRAGMENTS || !*gen)
-        return 0;
-    *ci = (uint32_t)a;
-    *fi = (uint32_t)b;
-    return 1;
 }
 
 struct recovery_walk {
