@@ -1,0 +1,62 @@
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 187f1270e..762123775 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -17453,16 +17453,36 @@ static int host_delegation_step(struct efs_raft_host *h, uint8_t group, const ui
+     return rep.rc;
+ }
+ 
++static uint64_t query_mono_ms(void);
++/* K329: "leg" is the caller's view of one of the two commits; "served" and "proof" are the member that runs it. */
++struct k329_leg { uint64_t from, ino; const struct efs_msg_raft_mkfs_reply *out; int op; };
++static void k329_leg_end(struct k329_leg *l)
++{
++    if (l->from)
++        efs_telemetry_log(0, "k329 served ino=%llu op=%s rc=%d ms=%llu\n", (unsigned long long)l->ino,
++                          l->op == EFS_MD_SESS_DELEG_MIRROR ? "mirror" : "sync", l->out->rc,
++                          (unsigned long long)(query_mono_ms() - l->from));
++}
++
+ static int host_delegation_sync(struct efs_raft_host *h, uint8_t home, efs_ino_t ino,
+                                 uint64_t gen, const struct efs_delegation *s)
+ {
+     uint8_t cmd[EFS_MD_DELEG_MIRROR_LEN];
+     efs_delegation_mirror_command(ino, gen, s, cmd);
++    uint64_t k329_from = query_mono_ms();
+     int rc = host_delegation_step(h, home ^ 2u, cmd);
++    efs_telemetry_log(0, "k329 leg ino=%llu op=mirror group=%u lead=%d rc=%d ms=%llu\n", (unsigned long long)ino,
++                      home ^ 2u, host_local_leader(h, home ^ 2u) == h->raft_id, rc,
++                      (unsigned long long)(query_mono_ms() - k329_from));
+     if (rc != EFS_OK)
+         return rc;
+     cmd[1] = EFS_MD_SESS_DELEG_SYNC;
+-    return host_delegation_step(h, home, cmd);
++    k329_from = query_mono_ms();
++    rc = host_delegation_step(h, home, cmd);
++    efs_telemetry_log(0, "k329 leg ino=%llu op=sync group=%u lead=%d rc=%d ms=%llu\n", (unsigned long long)ino,
++                      home, host_local_leader(h, home) == h->raft_id, rc,
++                      (unsigned long long)(query_mono_ms() - k329_from));
++    return rc;
+ }
+ 
+ /* Files whose other group a query on this member is telling. A full table only loses the saving. */
+@@ -17556,6 +17576,7 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+     uint64_t salt = 0;
+     int hint = -1;
+     int rc;
++    __attribute__((cleanup(k329_leg_end))) struct k329_leg k329 = {0};
+ 
+     memset(out, 0, sizeof(*out));
+     out->leader_hint = -1;
+@@ -17819,7 +17840,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+         uint8_t proof[EFS_MD_DELEG_MIRROR_LEN];
+         memcpy(proof, cmd, sizeof(proof));
+         proof[0] = EFS_MD_REQ_DELEG_PROOF;
++        k329 = (struct k329_leg){query_mono_ms(), rd64be(cmd + 2), out, cmd[1]};
+         rc = host_delegation_step(h, group ^ 2u, proof);
++        efs_telemetry_log(0, "k329 proof ino=%llu op=%s rc=%d ms=%llu\n", (unsigned long long)k329.ino,
++                          k329.op == EFS_MD_SESS_DELEG_MIRROR ? "mirror" : "sync", rc,
++                          (unsigned long long)(query_mono_ms() - k329.from));
+         if (rc != EFS_OK) {
+             out->rc = rc;
+             return;
