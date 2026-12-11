@@ -1,7 +1,7 @@
 # K291 (reserved): a stop during start-up leaves every root not clean
 
-Dec 10. Verdict: **VERIFY**. Branch `claude/k291-startup-stop` on devel
-`f000f5dcb`. K291 is reserved for another agent's row
+Dec 10. Verdict: **VERIFY**. Branch `claude/k291-startup-stop`, built on devel
+`f000f5dcb`, then merged with devel `598346ee9`. K291 is reserved for another agent's row
 ([placeholder](../k/K291.md)); this page does not edit it. Line numbers are
 those of this branch.
 
@@ -30,9 +30,17 @@ Added in review:
 - The storage inventory polls the flag at every directory entry
   (`src/server/store.c:3103`). Without this a stop waited for the whole walk.
 - Test cases: the walk is left, not finished; a stop between the record change
-  and the join loop.
+  and the join loop. The join case parks the process with a preload gate;
+  the `server_test_member_exit` fault hook does not fit, because it calls
+  `_exit` and delivers no signal. A stop during a pending join attempt or after
+  admission is not tested.
 - Catalogue: candidate group K291 and both sanitizer lists. Not in
   `make test-long`: its budget total is full at 1750 of 1750 s.
+
+The inventory walk has one other caller, `server_compute_local_usage` from the
+HELLO at `cluster.c:39`, used only when the member's own table row is missing;
+start-up refuses without that row, so a cut-short count does not reach a peer in
+any path found.
 
 ## Stop latency (amd)
 
@@ -68,8 +76,9 @@ controller's grace is not known.
 | `server_join_cluster` (only unformed, or one known node) | 1532 | no | connect 2 s plus receive 30 s |
 
 After the serving transition and still before the "listening on" line:
-`server_raft_host_start` (1581) opens and replays Raft and KV state. It does not
-poll the flag. A stop that lands there is handled by the serving shutdown after
+`server_raft_host_start` (1581) opens the KV store and the Raft log
+(`raft_host.c:15598`, `15605`). It does not poll the flag, and its duration was
+not measured. A stop that lands there is handled by the serving shutdown after
 it returns; a SIGKILL before that leaves the roots not clean.
 
 ### b. Deadlines
@@ -139,6 +148,18 @@ A second signal changes nothing: only SIGKILL ends the process sooner.
 - Controller sent SIGKILL: no. SIGKILL cannot be handled; the roots stay not
   clean, by design.
 
+## Findings and whether they stop the landing
+
+| finding | stops the landing? |
+| --- | --- |
+| A cancelled start-up writes no exit record, so `stop.sh` aborts at that member | no: same as devel |
+| Reclaim replay, the join calls and the Raft/KV open do not poll the flag | no: a stop there is later, not worse than a kill; no red-before, so no fix |
+| The Dec 10 controller's signal is unknown | no for the code; yes for claiming the incident is fixed |
+
+To settle the incident two facts are needed: the signals the controller sent
+(with their times), and the `storage-inventory: ... elapsed_ms=` line in that
+member's log.
+
 ## Tests
 
 On amd (Linux, Python 3.14.4), stores under `/data1/efs/runs/k291ss`.
@@ -164,6 +185,8 @@ group K291.
 
 Other checks:
 
+- On the merged head, only `test_startup_signal.py` on amd and the Mac catalogue
+  and slicing checks were run. Everything below ran before the merge.
 - `make -i test` on amd, branch (`fd84a1a48`) against devel `f000f5dcb`: the
   same two recipe lines fail in both, `test_k33_setup.py`
   (`AttributeError: 'NoneType' object has no attribute 'pid'`) and
