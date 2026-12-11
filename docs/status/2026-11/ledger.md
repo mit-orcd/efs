@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 433: K338 correction](ledger/20261211-173-k338-correction.md): **Dec 11**
 - [Wave 432: K129 measured, K338 confirmed](ledger/20261211-172-k129-k338.md): **Dec 11**
 - [Wave 431: D113, K340](ledger/20261211-171-d113-k340.md): **Dec 11**
 - [Wave 430: K339 and K260 evidence](ledger/20261211-170-k339-gate.md): **Dec 11**
