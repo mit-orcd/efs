@@ -406,7 +406,7 @@ Historical October 22 legend (retained):
 | K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | VERIFIED | yes | [K280](k/K280.md) |
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
 | K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | FIXED | yes | [K282](k/K282.md) |
-| K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | OPEN | yes | [K283](k/K283.md) |
+| K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | FIXED | yes | [K283](k/K283.md) |
 | K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | VERIFIED | yes | [K284](k/K284.md) |
 | K285 | open() returns EIO while a mount holds bytes whose flush was refused with ENOSPC | client open of a file with retained refused bytes; application-visible errno | VERIFIED | yes | [K285](k/K285.md) |
 | K286 | stat() on another mount reports a size that read() does not return for a file whose first flush was refused | client attributes served from a refused owner's rights row; size without bytes | VERIFIED | yes | [K286](k/K286.md) |
@@ -426,7 +426,7 @@ Historical October 22 legend (retained):
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
 | K301 | chmod() and truncate() on a file this mount wrote take about 40 ms, four times a file another mount wrote | Alpha 1.1 performance investigation: metadata calls after the mount's own write (cache-rights barrier rounds) | OPEN | no | [K301](k/K301.md) |
 
-Current counts: 10 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 35 OPEN (301 rows).
+Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 34 OPEN (301 rows).
 <!-- K-REGISTER:END -->
 
 
