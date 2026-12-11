@@ -9,7 +9,10 @@ rights) proposes for 150 ms, as a loaded member's commit does: a serial drive of
 PASS: ftruncate() returns 0 in under 2 s. Before the change it takes the change barrier, which recalls the mount's own
 rights; the member refuses the SURRENDER behind the pin and drives it, one entry at a time; the call fails EIO at 8 s.
 `--probe` runs a same-size truncate, a growing truncate, chmod and utimens each on its own file and prints the time and
-errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of them on a fresh cluster (a later op meets the earlier ones' held commits).
+errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of them on a fresh cluster (a later op meets the earlier ones' held commits),
+and without `--probe` requires it to return 0. K283 (candidate live group K283): grow, chmod and utimens so, at 128 MiB and 150 ms,
+with K280_MAX_ENTRIES=64: the member finishes every pin of the file with one entry per group (38 for 19 pins), where
+one entry per participant took 283 or more and the call failed EIO.
 """
 import os, sys, tempfile, time
 from pathlib import Path
@@ -93,9 +96,10 @@ def main():
             took, err = one(c, w, drop, 'f-' + op, op)
             print('%s: %s after %.2f s' % (op, err or '0', took), flush=True)
             drop.unlink(missing_ok=True)
-            if not probe and not only:
-                assert err is None and took < BOUND_S, 'same-size ftruncate(): %s after %.2f s' % (err or '0', took)
-        print('K280 same-size ftruncate PASS' if not probe else 'K280 probe done')
+            if not probe:
+                assert err is None, '%s: %s after %.2f s' % (op, err, took)
+                assert op != 'same' or took < BOUND_S, 'same-size ftruncate(): 0 after %.2f s' % took
+        print('K280 probe done' if probe else 'K280 %s PASS' % ' '.join(names))
         return 0
     finally:
         c.stop_all()
