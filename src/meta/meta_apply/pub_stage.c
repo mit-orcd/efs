@@ -283,7 +283,7 @@ static int pub_claim_cb(void *user, const uint8_t *key, uint32_t klen,
         a->rc = EFS_ERR_PROTO;
     if (a->rc != EFS_OK)
         return 1;
-    if (rd64(val + used + 9) > a->epoch || rd64(val + used + 17) <= a->off) /* K208: a pin may be below the row */
+    if (rd64(val + used + 9) != a->epoch || rd64(val + used + 17) <= a->off)
         return 0;
     memcpy(a->key, key, klen);
     a->found = 1;
@@ -503,8 +503,7 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
         return EFS_ERR_STALE;
     if (rc != EFS_OK)
         return rc;
-    if (row.generation != gen || (row.content_epoch != epoch &&
-        !efs_meta_k208_uncut(kv, "pin", ino, gen, UINT32_MAX, epoch, row.content_epoch, rd64(pay + 17))))
+    if (row.generation != gen || row.content_epoch != epoch)
         return EFS_ERR_STALE;
     pub_pin_prefix(ino, gen, pk);
     memcpy(pk + 24, t->bytes, EFS_TXN_ID_LEN);
@@ -697,9 +696,6 @@ static int pub_stage_commit(struct efs_kv *kv, const struct efs_txid *t,
     if (rc != EFS_OK)
         return rc;
     rc = publish_inner_as(kv, &p, &del, &self);
-    if (rc != EFS_OK)
-        fprintf(stderr, "k208: site=stage-commit ci=%u E=%llu rc=%d ok=0\n", p.chunk_index,
-                (unsigned long long)p.content_epoch, rc);
     if (rc == EFS_OK) {
         /* A replay (or a P3 no-op) answers OK without writing its batch. */
         rc = efs_kv_get(kv, sk, 24, probe, &pl);
