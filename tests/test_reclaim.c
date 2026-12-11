@@ -10,6 +10,14 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <pthread.h>
+
+static int proof_mutex_lock(pthread_mutex_t *lock);
+static int proof_rwlock_write(pthread_rwlock_t *lock);
+static int proof_unlink(const char *path);
+#define pthread_mutex_lock proof_mutex_lock
+#define pthread_rwlock_wrlock proof_rwlock_write
+#define unlink proof_unlink
 #define EFS_BENCH_BUILD
 #define EFS_SEGMENT_TEST_AUTHORITY
 #define EFS_SEGMENT_TEST_PACK_STATE
@@ -20,9 +28,82 @@ static void (*after_root_sync)(void);
 int server_gc_sync_roots(struct efsd_server *s);
 int server_gc_sync_roots(struct efsd_server *s)
 {int rc=real_gc_sync_roots(s);if(!rc&&after_root_sync)after_root_sync();return rc;}
+static int proof_thread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+#define pthread_create proof_thread_create
 #include "../src/server/reclaim.c"
+#undef pthread_create
 #include "../src/server/segment_store.c"
+#undef unlink
+#undef pthread_rwlock_wrlock
+#undef pthread_mutex_lock
 #include "test_tmpdir.h"
+
+/* The real journal deleter emits either a lock attempt or a completed
+ * unlink. A distinct test mutex orders the receipt with the proof owner. */
+static pthread_mutex_t proof_event_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t proof_event_cv = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t *watched_mutex;
+static pthread_rwlock_t *watched_rwlock;
+static const char *watched_path[2];
+static _Thread_local int proof_deleter;
+
+static void *proof_deleter_main(void *arg)
+{
+    proof_deleter = 1;
+    return deleter_main(arg);
+}
+
+static int proof_thread_create(pthread_t *thread, const pthread_attr_t *attrs,
+                               void *(*start)(void *), void *arg)
+{
+    return pthread_create(thread, attrs, start == deleter_main ? proof_deleter_main : start, arg);
+}
+
+static int proof_waits, proof_unlinks, proof_unlink_rc, proof_unlink_errno;
+
+static int proof_mutex_lock(pthread_mutex_t *lock)
+{
+    if (!proof_deleter) return pthread_mutex_lock(lock);
+    pthread_mutex_lock(&proof_event_mu);
+    if (lock == watched_mutex) {
+        assert(pthread_mutex_trylock(lock) == EBUSY);
+        proof_waits++;
+        pthread_cond_signal(&proof_event_cv);
+    }
+    pthread_mutex_unlock(&proof_event_mu);
+    return pthread_mutex_lock(lock);
+}
+
+static int proof_rwlock_write(pthread_rwlock_t *lock)
+{
+    if (!proof_deleter) return pthread_rwlock_wrlock(lock);
+    pthread_mutex_lock(&proof_event_mu);
+    if (lock == watched_rwlock) {
+        assert(pthread_rwlock_trywrlock(lock) == EBUSY);
+        proof_waits++;
+        pthread_cond_signal(&proof_event_cv);
+    }
+    pthread_mutex_unlock(&proof_event_mu);
+    return pthread_rwlock_wrlock(lock);
+}
+
+static int proof_unlink(const char *path)
+{
+    int rc = unlink(path), saved = errno;
+    if (!proof_deleter) return rc;
+    pthread_mutex_lock(&proof_event_mu);
+    for (unsigned i = 0; i < 2; i++) {
+        if (watched_path[i] && !strcmp(watched_path[i], path)) {
+            proof_unlinks++;
+            proof_unlink_rc = rc;
+            proof_unlink_errno = rc ? saved : 0;
+            pthread_cond_signal(&proof_event_cv);
+        }
+    }
+    pthread_mutex_unlock(&proof_event_mu);
+    errno = saved;
+    return rc;
+}
 
 /* No Raft host: recovery asks this oracle instead. */
 static int host_active; /* read by the recovery thread: atomic */
@@ -613,6 +694,88 @@ static int seg_file(uint64_t id)
     char p[8192]; server_segment_path(&S, 0, id, 1, 0, p, sizeof(p)); return !access(p, F_OK);
 }
 
+static void t_proof_reclaim(int segment)
+{
+    const efs_ino_t ino = 120001;
+    const uint64_t id = 0x1234;
+    char target[2][8192], live[8192];
+    uint64_t want;
+    boot();
+    assert(put(120002, 0, 0) == EFS_OK);
+    fragment_path_at(&S, 0, &EX, 120002, 0, 0, live, sizeof(live));
+    pthread_mutex_lock(&rj.mu);
+    rj.hold = 1;
+    pthread_mutex_unlock(&rj.mu);
+    if (segment) {
+        seg_setup(id);
+        assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_OK);
+        server_segment_path(&S, 0, id, 1, 0, target[0], sizeof(target[0]));
+        seg_phase = EFS_PACK_RECLAIMING;
+        assert(seg_accept(id) == EFS_OK);
+        want = 8192;
+        assert(pthread_rwlock_wrlock(server_segment_guard(0, id)) == 0);
+    } else {
+        assert(put(ino, 0, 0) == EFS_OK);
+        efs_tls_chunk_gen = 1000;
+        for (unsigned r = 0; r < 2; r++)
+            fragment_path_at(&S, r, &EX, ino, 0, 0, target[r], sizeof(target[r]));
+        assert(server_write_fragment_to_path(&S, &EX, ino, 0, 0, body,
+                                             EFS_FRAGMENT_SIZE, target[1], sum) == EFS_OK);
+        struct stat a, b;
+        assert(!stat(target[0], &a) && !stat(target[1], &b) && a.st_ino != b.st_ino);
+        accept_range(ino, 1, EFS_OK);
+        assert(put(ino, 0, 0) == EFS_ERR_STALE);
+        want = 2ull * EFS_FRAGMENT_SIZE;
+        assert(pthread_mutex_lock(fragment_mutex(1, ino, 0, 0)) == 0);
+    }
+    assert(pending() == want);
+    pthread_mutex_lock(&proof_event_mu);
+    watched_mutex = segment ? NULL : fragment_mutex(1, ino, 0, 0);
+    watched_rwlock = segment ? server_segment_guard(0, id) : NULL;
+    watched_path[0] = target[0];
+    watched_path[1] = segment ? NULL : target[1];
+    pthread_mutex_unlock(&proof_event_mu);
+    pthread_mutex_lock(&rj.mu);
+    rj.hold = 0;
+    pthread_cond_broadcast(&rj.work);
+    pthread_mutex_unlock(&rj.mu);
+    struct timespec until;
+    assert(clock_gettime(CLOCK_REALTIME, &until) == 0);
+    until.tv_sec += 10;
+    pthread_mutex_lock(&proof_event_mu);
+    while (!proof_waits && !proof_unlinks)
+        assert(pthread_cond_timedwait(&proof_event_cv, &proof_event_mu, &until) == 0);
+    printf("%s journal deleter while proof guard held: lock attempts=%d unlink completions=%d rc=%d errno=%d\n",
+           segment ? "segment" : "whole-inode", proof_waits, proof_unlinks,
+           proof_unlink_rc, proof_unlink_errno);
+    fflush(stdout);
+    int guarded = proof_waits > 0 && proof_unlinks == 0;
+    if (guarded) {
+        assert(!access(target[0], F_OK));
+        if (!segment) assert(!access(target[1], F_OK));
+    }
+    pthread_mutex_unlock(&proof_event_mu);
+    if (segment)
+        pthread_rwlock_unlock(server_segment_guard(0, id));
+    else
+        pthread_mutex_unlock(fragment_mutex(1, ino, 0, 0));
+    wait_drained();
+    for (unsigned r = 0; r < (segment ? 1u : 2u); r++) {
+        struct stat st;
+        int rc = lstat(target[r], &st);
+        int error = rc ? errno : 0;
+        printf("after reclaim: path=%s lstat=%d errno=%d\n", target[r], rc, error);
+        assert(rc == -1 && error == ENOENT);
+    }
+    fflush(stdout);
+    assert(!access(live, F_OK) && pending() == 0);
+    assert(server_compute_local_usage(&S) == EFS_FRAGMENT_SIZE && used() == EFS_FRAGMENT_SIZE);
+    assert(guarded);
+}
+
+static void t_inode_proof_reclaim(void) { t_proof_reclaim(0); }
+static void t_segment_proof_reclaim(void) { t_proof_reclaim(1); }
+
 static pthread_mutex_t authority_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t authority_cv = PTHREAD_COND_INITIALIZER;
 static int authority_seen, authority_release, delayed_put_rc;
@@ -1162,6 +1325,14 @@ int main(int argc, char **argv)
         segment_retirement_control=!strcmp(argv[1], "--segment-replay-retired-control");
         run("segment crash after accept",t_segment_crash,1);
         run("segment record replays",t_segment_replay,0);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--inode-proof-lock")) {
+        run(argv[1], t_inode_proof_reclaim, 0);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--segment-proof-lock")) {
+        run(argv[1], t_segment_proof_reclaim, 0);
         return 0;
     }
     if (argc == 2) {
