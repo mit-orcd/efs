@@ -5734,6 +5734,46 @@ struct host_fwd {
 };
 static __thread struct host_fwd *host_submit_fwd;
 
+/* K268: the last exchange ended because this member is stopping. It is not sent again. */
+static __thread int host_submit_stopped;
+
+/* Waits for the first of a forwarded command's reply, at most io_ms: 0 to receive it, -1 to drop the connection.
+ * K268: a stop drains the handlers before it cuts the peer connections, so a handler waiting here on a hung member
+ * held the exit for the whole 30 s. Once this member stops, the target is dialled (hello, EFS_CONNECT_TIMEOUT_SEC):
+ * no answer ends the wait, and the command's outcome is unknown, as after a timeout. A member that answers is waited
+ * for as before. The leader view cannot tell the two apart: a stopping member hears no more Raft, so its view can
+ * keep naming the hung leader. A call under a deadline (a read) keeps its own short budget. */
+static int host_reply_wait(struct efs_conn *pc, const char *host, uint16_t port, int io_ms)
+{
+    uint64_t end = efs_iostats_now_us() + (uint64_t)(io_ms > 0 ? io_ms : EFS_IO_TIMEOUT_MS) * 1000u;
+    uint64_t probe_at = 0;
+
+    for (;;) {
+        int fd = efs_conn_reply_watch(pc);
+        if (fd == EFS_CONN_REPLY_READY)
+            return 0;
+        if (fd < 0)
+            return -1;
+        uint64_t now = efs_iostats_now_us();
+        int left = now < end ? efs_net_remaining_ms((int)((end - now) / 1000u)) : 0;
+        if (!left)
+            return -1;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        int ready = poll(&p, 1, left < 100 ? left : 100); /* 100 ms: how soon a stop is seen */
+        if (ready < 0 && errno != EINTR)
+            return -1;
+        if (ready <= 0 && now >= probe_at && server_stop_requested() && !efs_net_deadline_ms()) {
+            struct efs_conn *alive = server_peer_conn_new(host, port);
+            if (!alive) {
+                host_submit_stopped = 1;
+                return -1;
+            }
+            efs_conn_destroy(alive);
+            probe_at = efs_iostats_now_us() + 1000000u;
+        }
+    }
+}
+
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
                            const uint8_t *cmd, uint32_t clen,
                            struct efs_msg_raft_mkfs_reply *rep, int io_ms)
@@ -5753,6 +5793,7 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
 
     if (f)
         f->lw.cut = 0; /* an earlier copy's cut says nothing about this one */
+    host_submit_stopped = 0;
     memset(rep, 0, sizeof(*rep));
     rep->leader_hint = -1; /* K168: no hint, not node 1 (a zeroed hint names member 0) */
     /* HOST_CMD_MAX is the stack buffer, not a protocol max. A publication
@@ -5825,6 +5866,7 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
         if(pc->fd>=0)efs_set_send_timeout(pc->fd,io_ms);
     }
     int bad = efs_conn_send_msg(pc, EFS_MSG_RAFT_MKFS, payload, plen) != 0 ||
+              host_reply_wait(pc, host, port, io_ms) != 0 ||
               efs_conn_recv_msg(pc, &rtype, &reply, &rlen) != 0 ||
               rtype != EFS_MSG_RAFT_MKFS_REPLY || rlen < sizeof(*rep);
     /* Disarmed before the conn leaves this call: a publish must not shut a pooled conn's next user. */
@@ -5972,7 +6014,7 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
         rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);
         if (rc != EFS_OK) {
             /* K205: a new mark ends this routing call: the next copy starts after it. */
-            if (host_past_deadline(&end) ||
+            if (host_past_deadline(&end) || host_submit_stopped ||
                 (host_submit_fwd && host_submit_fwd->lw.cut == HOST_CUT_MARK))
                 return rc;
             usleep(HOST_TICK_US);

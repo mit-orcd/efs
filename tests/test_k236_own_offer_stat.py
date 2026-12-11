@@ -50,6 +50,8 @@ static int asking;
 __attribute__((unused)) static int ask_in_flight(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; return asking; }
 static struct efs_delegation_view view;
 static int applied, applied_op;
+__attribute__((unused)) static int own_release(efs_ino_t ino, uint64_t gen, struct efs_wait *w)
+{ (void)ino; (void)gen; (void)w; return 0; } /* K301: no close() is running in these cases */
 static int efs_dcache_trace_on(void) { return 0; }
 uint64_t efs_net_deadline_ms(void) { return 0; }
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,

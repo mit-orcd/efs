@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k268_stop_forward.py': 'K268 mounted case (8 copies at once on amd: 43 s): candidate group K268 runs it, the test-long total being full at 1750 of 1750 s',
     'tests/test_startup_signal.py': 'K291 start-up stop case (4.3 to 5.9 s with 8 copies at once on amd): candidate group K291 runs it, the test-long total being full at 1750 of 1750 s; also tsan and asan',
     'tests/test_k296_rights_holder.py': 'K296 mounted case by hand (make all tests/faults/efsd, FUSE, EFS_STORE_ROOT): the test-long total is full at 1750 of 1750 s',
     'tests/test_k298_trunc_leader_stop.py': 'K298 mounted case (about 2 min for 20 leader stops): candidate group K298 runs it, the test-long total being full at 1750 of 1750 s; delegation_lifetime.py holds the red-before in make test',
