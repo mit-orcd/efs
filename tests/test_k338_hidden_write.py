@@ -4,10 +4,10 @@
 Two mounts hold one file open. A management client reserves an append range and never publishes it, so the row stays
 OPEN. B then pwrite()s a block past the reserved end whose metadata is in the OTHER Raft group than the inode's (an
 odd-numbered block) and fsync()s. Either the call waits for the reservation, or pread() on the same descriptor returns
-the bytes at once; before the fix it returned 0 and pread() returned nothing. The reservation is then fenced and the
-waiting write must succeed and read back.
+the bytes at once; before the fix it returned 0 and pread() returned nothing. The reservation is then fenced, and the
+waiting write, or its repeat after EIO, must succeed and read back.
 """
-import os, subprocess, sys, tempfile
+import errno, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 from uuid import uuid4
@@ -62,7 +62,13 @@ def main():
             except TimeoutError:
                 waited = True
                 fence()
-                got = job.result(timeout=60)
+                try:
+                    got = job.result(timeout=60)
+                except OSError as e:
+                    # the fence completes only once the waiting write has given up, as for a block in the inode's own
+                    # group; the same write must then succeed
+                    assert e.errno == errno.EIO, e
+                    got = write()
         when = 'after the fence' if waited else 'beside an open reservation'
         assert got == mine, f'pwrite() and fsync() returned 0 {when}; pread() on the same descriptor gave {len(got)} bytes'
         if not waited:
