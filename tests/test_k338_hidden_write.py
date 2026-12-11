@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sanitize_env import timeout  # noqa: E402
 from k33_daemons import Cluster, Mount, MGMT, cached, fuse_ok  # noqa: E402
 
 CS = 128 * 1024
@@ -63,7 +64,7 @@ def main():
                 waited = True
                 fence()
                 try:
-                    got = job.result(timeout=60)
+                    got = job.result(timeout=timeout(60))
                 except OSError as e:
                     # the fence completes only once the waiting write has given up, as for a block in the inode's own
                     # group; the same write must then succeed
