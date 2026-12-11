@@ -124,20 +124,29 @@ static int host_status_forward(struct efs_raft_host *h, uint8_t group, const uin
     return rep->rc;
 }
 
+/* Ticket i of a STATUS_BATCH command. Decoded one at a time: 32 of them overrun a frame. */
+static int status_ticket(const uint8_t *cmd, uint32_t i, struct efs_put_ticket *t)
+{
+    return efs_put_ticket_decode(cmd + 2 + i * EFS_PUT_TICKET_WIRE_LEN, EFS_PUT_TICKET_WIRE_LEN, t);
+}
+
 /* The session owner's verdicts for every ticket in `want`, in one request to the group this
  * member does not host. Anything but an answer leaves them BUSY. */
-static void host_status_ask_owner(struct efs_raft_host *h, uint8_t owner, const struct efs_put_ticket *t,
-                                  uint32_t n, uint32_t want, int *admit)
+static void host_status_ask_owner(struct efs_raft_host *h, uint8_t owner, const uint8_t *batch,
+                                  uint32_t want, int *admit)
 {
+    uint32_t n = batch[1];
+    struct efs_put_ticket t;
     uint8_t cmd[2 + EFS_PUT_TICKET_BATCH_MAX * STATUS_OWNER_ENTRY];
     uint32_t m = 0, entry[EFS_PUT_TICKET_BATCH_MAX];
     for (uint32_t i = 0; i < n; i++) {
         if (!(want & (1u << i)))
             continue;
         uint8_t e[STATUS_OWNER_ENTRY];
-        memcpy(e, t[i].id.client_uuid, 16);
-        wr32be(e + 16, t[i].id.session_epoch);
-        wr32be(e + 20, efs_kv_lane_shard(t[i].ino, t[i].ci % EFS_META_LANES));
+        (void)status_ticket(batch, i, &t); /* the caller decoded every one */
+        memcpy(e, t.id.client_uuid, 16);
+        wr32be(e + 16, t.id.session_epoch);
+        wr32be(e + 20, efs_kv_lane_shard(t.ino, t.ci % EFS_META_LANES));
         uint32_t j = 0;
         while (j < m && memcmp(cmd + 2 + j * STATUS_OWNER_ENTRY, e, sizeof(e)))
             j++;
@@ -173,18 +182,22 @@ static unsigned status_verdict(int rc, uint32_t state)
 static void host_status_batch_serve(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
                                     uint32_t clen, struct efs_msg_raft_mkfs_reply *out)
 {
-    struct efs_put_ticket t[EFS_PUT_TICKET_BATCH_MAX];
+    struct efs_put_ticket t;
     uint32_t n = clen >= 2 ? cmd[1] : 0;
+    uint32_t far = 0; /* tickets whose session another group owns */
     if (!n || n > EFS_PUT_TICKET_BATCH_MAX || clen != 2 + n * EFS_PUT_TICKET_WIRE_LEN) {
         out->rc = EFS_ERR_INVAL;
         return;
     }
-    for (uint32_t i = 0; i < n; i++)
-        if (efs_put_ticket_decode(cmd + 2 + i * EFS_PUT_TICKET_WIRE_LEN, EFS_PUT_TICKET_WIRE_LEN, &t[i]) != EFS_OK ||
-            group != efs_raft_shard_group(efs_kv_lane_shard(t[i].ino, t[i].ci % EFS_META_LANES))) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (status_ticket(cmd, i, &t) != EFS_OK ||
+            group != efs_raft_shard_group(efs_kv_lane_shard(t.ino, t.ci % EFS_META_LANES))) {
             out->rc = EFS_ERR_INVAL;
             return;
         }
+        if (efs_raft_shard_group(efs_kv_session_shard(t.id.client_uuid)) != group)
+            far |= 1u << i;
+    }
     struct host_view view;
     host_view_get(&h->gv, group, &view);
     if (!host_hosts(h, group) || !view.has || view.role != EFS_RAFT_LEADER) {
@@ -194,20 +207,16 @@ static void host_status_batch_serve(struct efs_raft_host *h, uint8_t group, cons
         return;
     }
     uint8_t other = group == EFS_RAFT_GROUP_SHARD ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD;
-    uint32_t far = 0; /* tickets whose session another group owns */
     int admit[EFS_PUT_TICKET_BATCH_MAX], hint = -1;
-    for (uint32_t i = 0; i < n; i++) {
-        if (efs_raft_shard_group(efs_kv_session_shard(t[i].id.client_uuid)) != group)
-            far |= 1u << i;
+    for (uint32_t i = 0; i < n; i++)
         admit[i] = EFS_ERR_BUSY;
-    }
     /* Every proof below begins here, after the whole batch arrived. */
     uint8_t covered = 0;
     if (far && host_hosts(h, other)) {
         if (host_read_index_pair(h, other, group, &hint) == EFS_OK)
             covered = (uint8_t)((1u << group) | (1u << other));
     } else if (far) {
-        host_status_ask_owner(h, other, t, n, far, admit);
+        host_status_ask_owner(h, other, cmd, far, admit);
     }
     if (!covered) {
         int rc = host_read_index(h, group, &hint);
@@ -220,19 +229,20 @@ static void host_status_batch_serve(struct efs_raft_host *h, uint8_t group, cons
     }
     uint64_t salt = 0;
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t shard = efs_kv_lane_shard(t[i].ino, t[i].ci % EFS_META_LANES), state = 0;
+        (void)status_ticket(cmd, i, &t);
+        uint32_t shard = efs_kv_lane_shard(t.ino, t.ci % EFS_META_LANES), state = 0;
         if (!(far & (1u << i)) || (covered & (1u << other))) {
             uint8_t admission[HOST_SESS_REG_LEN] = {EFS_MD_CMD_SESSION, EFS_MD_SESS_ESTABLISH};
-            memcpy(admission + 2, t[i].id.client_uuid, 16);
-            wr32be(admission + 18, t[i].id.session_epoch);
+            memcpy(admission + 2, t.id.client_uuid, 16);
+            wr32be(admission + 18, t.id.session_epoch);
             wr32be(admission + 22, shard);
             admit[i] = host_session_establish_admit_covered(h, admission, sizeof(admission), group, &hint, covered);
         }
         int rc = admit[i];
         if (rc == EFS_OK)
-            rc = efs_session_accept(h->kv, shard, t[i].id.client_uuid, t[i].id.session_epoch);
+            rc = efs_session_accept(h->kv, shard, t.id.client_uuid, t.id.session_epoch);
         if (rc == EFS_OK)
-            rc = efs_put_ticket_get(h->kv, &t[i], &state);
+            rc = efs_put_ticket_get(h->kv, &t, &state);
         salt |= (uint64_t)status_verdict(rc, state) << (2 * i);
     }
     out->rc = EFS_OK;

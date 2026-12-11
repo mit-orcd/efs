@@ -73,7 +73,7 @@ int efs_put_ticket_decode(const uint8_t *w, uint32_t n, struct efs_put_ticket *t
     t->ino = w[2];
     return EFS_OK;
 }
-int efs_session_accept(struct efs_kv *kv, uint32_t shard, const uint8_t *uuid, uint32_t epoch)
+int efs_session_accept(struct efs_kv *kv, uint32_t shard, const uint8_t uuid[EFS_OPID_UUID_LEN], uint32_t epoch)
 {(void)kv;(void)shard;(void)uuid;(void)epoch;return EFS_OK;}
 int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t, uint32_t *state)
 {
