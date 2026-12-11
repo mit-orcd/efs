@@ -1,0 +1,33 @@
+# Hosts for scripts/efs-build.sh. A binary built with -march=native runs only on
+# hosts of the same CPU generation and OS, so each group is built once, on build_host.
+# login: an ssh alias, "orcd" (the shared-socket wrapper) or "wsl" (script on stdin).
+# share: hosts with the same name here share one NFS home and copy through it
+# ("-" = none). libfuse_root: where the pinned libfuse is deployed on the build
+# host, as <libfuse_root>/<version>/ (the libfuse session owns the names).
+# host	group	build_host	login	source_root	bin_root	share	libfuse_root
+fcstor003	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor004	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor005	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor006	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor007	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor008	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor009	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor010	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor011	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor012	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fcstor013	A	fcstor003	orcd	$HOME/efs/src	/tmp/efs/bin	fcstor	$HOME/efs/libfuse
+fstor007	A	fcstor003	orcd	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+node9900	A	fcstor003	orcd	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+node9901	A	fcstor003	orcd	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+intel1	B	intel1	intel1_efs	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+intel2	B	intel1	intel2_efs	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xefs1	C	xefs1	xefs1	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xefs2	C	xefs1	xefs2	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xefs3	C	xefs1	xefs3	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+efs1	D	efs1	efs1	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+efs2	D	efs1	efs2	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+efs3	D	efs1	efs3	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+amd	-	amd	amd_efs	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+nuc	-	nuc	nuc_efs	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xorinox	-	xorinox	xorinox_efs	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+windows	-	windows	wsl	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
