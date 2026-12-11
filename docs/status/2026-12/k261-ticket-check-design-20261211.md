@@ -10,9 +10,9 @@
 1. **Reproduced on hardware RDMA.** A fragment PUT takes 2.1 to 3.4 ms on the member, of which the disk store is 0.13 to 0.17 ms and the ticket check 0.95 to 1.86 ms. Two thirds or three quarters of the checks are forwarded.
 2. **Most of a forwarded check is a queue, not work.** A member has **2 connections** per peer for forwarded checks. With one writer, 0.75 to 1.98 ms of a 1.1 to 2.4 ms forwarded check is waiting for one of them; with 16 mounts the wait is 64 to 91 ms. Some 16-mount runs also refused checks; step 1 found they are timeouts of that queue.
 3. **Recommendation: batch the questions** (option A): one request carries up to 32 tickets, the lane leader takes one fresh proof after receiving it and answers per ticket. The safety rule is unchanged. **Its case is many mounts writing at once.** For one writer, expect little: a 32-connection pool removed nearly all of the same wait and the wall time did not clearly move.
-4. **The write-speed gain is small, and bounded by measurement.** With the check removed altogether (unsafe, measurement only), one writer's 1 GiB write went from a median 2.25 s to 1.95 s (about 13%), 16 mounts from 2.72 s to 2.12 s, and 16 writers on one mount (64 MiB each) did not change. No option can do better than that on this fixture.
+4. **The write-speed gain is small, and bounded by measurement.** With the check removed altogether (unsafe, measurement only), one writer's 1 GiB write went from a median 2.25 s to 1.95 s (about 13%), 16 mounts from 2.72 s to 2.12 s, and 16 writers on one mount (64 MiB each) did not change (2 writer threads per member; with 8, step 1 found about 10%, and nothing at 1 GiB each). No option can do better than that on this fixture.
 
-5. **16 writers on one mount are limited by the mount, not by this check** (step 1): `write()` waits for room in the mount's buffer pool, whatever the pool's size. A would not change that much. The extra 10% of fragment PUTs are half-written chunks uploaded twice.
+5. **16 writers on one mount are limited by the mount, not by this check** (step 1): `write()` waits for its turn in the buffer pool's admission queue while the pool is nearly empty. A would not change that much. The extra 10% of fragment PUTs are half-written chunks uploaded twice.
 
 ## The check, in POSIX and protocol terms
 
@@ -143,7 +143,7 @@ Size: a per-group queue in `put_upload.c` or beside it, one request type, a loop
 
 #### Rules a build must follow (review by "fable questions", December 11)
 
-- **a. Fail closed on the wire.** Per ticket: `0` retry, `1` admitted, `2` refused (stale or not admitted), `3` fenced. A verdict nobody wrote is therefore never "admitted". The reply echoes the count; a short reply, or a count that differs from the number sent, refuses **every** fragment of the batch.
+- **a. Fail closed on the wire.** Per ticket: `0` retry, `1` admitted, `2` refused (stale or not admitted), `3` fenced. A verdict nobody wrote is therefore never "admitted". The reply echoes the count in its `index` field (`salt` is full at 32 tickets); a short reply, or a count that differs from the number sent, refuses **every** fragment of the batch.
 - **b. Freshness.** The leader starts its ReadIndex after it has received the **whole** batch, and every lookup reads state applied at or past that index: for the lane group and for each owner group. That includes the owner list query: the owner group's leader answers from a ReadIndex it began after receiving the list.
 - **c. Per-ticket verdicts.** The same ticket twice in one batch gets the same verdict twice. When one owner group cannot be reached, the tickets that need it get `retry` and the others get their verdicts.
 - **d. A failing sender strands nobody.** A sender that finishes, by reply, error or member stop, frees its slot and wakes the thread of the oldest question still queued, which takes up to 32 and sends them. Each question keeps the deadline counted from **its own** arrival: one that expires while queued or in flight leaves the queue and refuses its own fragment (`EBUSY`, the client retries). The batch holds copies of its tickets, so a waiter that left early frees nothing the sender still reads.
@@ -191,7 +191,24 @@ Existing cells to keep green: `tests/test_put_upload_server.c`, `tests/test_tick
 
 ## Step 1: what 16 writers on one mount wait for
 
-**The dominant wait is on the client: `write()` waiting for room in the mount's buffer pool.** A larger pool does not remove it. With 16 writers of 1 GiB each, 99% of the time inside `write()` is spent in that admission step. No wait on the member comes close, and the member's waits per fragment are smaller with 16 writers than with 4.
+**The dominant wait is on the client, in the buffer pool's admission queue: `write()` waits for its turn, not for room.** With 16 writers of 1 GiB each, 99% of the time inside `write()` is spent in admission, while the pool holds 6.5 MiB of its 256 MiB. No wait on the members comes close.
+
+### What a writer is short of when it goes to sleep
+
+Sampled under the pool's lock each time a writer went to sleep in `efs_buf_pressure_wait()` (one run each, no lock timer):
+
+| Run | sleeps | pool held, mean | room free, but not first in the queue | room free, first in the queue | short of pool bytes | short of the 8 MiB metadata limit |
+|---|---|---|---|---|---|---|
+| 16 writers, 256 MiB pool (223 MB/s) | 1,527,808 | 6.5 MiB | **99.7%** | 0.3% | 130 sleeps | 0 |
+| 16 writers, 1 GiB pool (223 MB/s) | 1,454,080 | 13.7 MiB | **99.7%** | 0.3% | 17 sleeps | 0 |
+| 4 writers, 256 MiB pool (434 MB/s) | 8,192 | 108.7 MiB | 68% | 0.6% | 32% | 0 |
+| 4 writers, 64 MiB pool (290 MB/s) | 28,672 | 22.4 MiB | 82% | 0.7% | 17% | 0 |
+
+**By the code** (`efs_buf_reserve_request()` in `src/client/bufpool.c`): a reservation is granted only when nobody is queued or the caller is the head of the queue. A `write()` that must wait joins the queue, and from then on every new `write()` has to queue behind it. With 16 writers the queue does not empty: requests are admitted one at a time (32,766 in 77 s, one per 2.4 ms), although there is room for hundreds.
+
+**Inferred, not traced:** the writers queued behind run pressure drains meanwhile, on a nearly empty cache, which keeps few uploads in flight, uploads half-written chunks (K332 below) and sends many tiny REPORTs. How the queue first forms and what makes one turn take 2.4 ms were not traced.
+
+### The shapes compared
 
 `fcstor004`, same fixture, `--writers 8` (the daemon's default). Wall timers around the client's stages (`status_probe.py`) and `lockprof.c`, an `LD_PRELOAD` timer of contended mutexes and condition waits. One run of each with the lock timer; it costs speed (16 writers: 193 and 204 MB/s with it, 224 without).
 
@@ -200,7 +217,7 @@ Existing cells to keep green: `tests/test_put_upload_server.c`, `tests/test_tick
 | Write speed | 427 MB/s | 193 MB/s |
 | `write()` time spent in buffer admission | 94% | 99% |
 | Chunk uploads in flight, mean | 41 | 8.7 |
-| Sleeps for room per FUSE write request | 1.3 | 42 |
+| Sleeps in admission per FUSE write request | 1.3 | 42 |
 | Chunks uploaded per pressure flush a writer runs | 10 | 0.6 |
 | One chunk upload: ticket admission, then sending | 7.3 ms, 5.1 ms | 3.3 ms, 1.9 ms |
 
@@ -208,7 +225,7 @@ Where the 16 writers' 1,394 thread-seconds inside `write()` went:
 
 | | thread-s | share |
 |---|---|---|
-| Asleep waiting for room (`efs_buf_pressure_wait()`) | 501 | 36% |
+| Asleep in the admission queue (`efs_buf_pressure_wait()`) | 501 | 36% |
 | The writer running a pressure flush itself (uploads) | 281 | 20% |
 | The writer sending a REPORT itself | 224 | 16% |
 | Trimming the caches | 103 | 7% |
@@ -223,27 +240,32 @@ The named locks, same run:
 | Dirty-cache shard locks | 139 | picking a file to drain, trimming, the reclaim walk |
 | Read-cache trim lock | 18 | |
 | Ticket admission `g_admit.mu` | 9 | upload threads also sleep 263 thread-s for the admission **reply**, which is a Raft commit, not a lock |
-| Publication op-id lock ([K313](../k/K313.md)) | not seen | not among the 40 largest sites |
+| Publication op-id lock ([K313](../k/K313.md)) | under 1 | not among the mount's 40 largest wait sites, the smallest of which is 0.97 |
 | Dirty-byte counters ([K311](../k/K311.md)) | not measured | atomics; a lock timer cannot see them |
-| Member: per-session guard ([K331](../k/K331.md)) | 41 | about 93 µs per fragment PUT (4 writers: 319 µs) |
-| Member: writer slot ([K317](../k/K317.md)) | 56 | 126 µs per PUT, waiting for its own write to finish |
-| Member: quota lock ([K309](../k/K309.md)) | not seen | 0.1 µs in `put_upload()`; no site in `store.c` among the 40 largest |
 
-**Making the pool larger does not help.** Pool size changed for the measurement only (`EFS_DCACHE_HARD_BYTES`), two runs each, no lock timer:
+The members, same run (all four together, 441,687 fragment PUTs):
+
+| Wait | thread-s | note |
+|---|---|---|
+| Delegation query parked at the member (`host_delegation_park()`) | 178 | 322 parks of 0.55 s: a long poll for a change, by its code not a wait of a fragment PUT |
+| For one of the 2 status connections (this page's check) | 145 | the sleeps only, 1.1 ms each |
+| Writer thread: its own fragment being written ([K317](../k/K317.md)) | 56 | 126 µs per PUT, the write itself; no wait for a free slot among the 40 largest sites |
+| Per-session guard ([K331](../k/K331.md)) | 41 | about 93 µs per fragment PUT (4 writers: 319 µs) |
+| Quota lock ([K309](../k/K309.md)) | under 16 | 0.1 µs where `put_upload()` takes it; no site in `store.c` that large (the 40th largest is 15.5, idle threads included) |
+
+**Making the pool larger does not help**, as the sampling above predicts. Pool size changed for the measurement only (`EFS_DCACHE_HARD_BYTES`), two runs each, no lock timer:
 
 | Pool | 4 writers, MB/s | 16 writers, MB/s |
 |---|---|---|
 | 256 MiB (default) | 450, 438 | 234, 301 |
-| 1 GiB | 418, 451 (never waited for room) | 247, 227 |
+| 1 GiB | 418, 451 (never queued) | 247, 227 |
 | 64 MiB | 306, 304 | not run |
 
-16 writers fill a pool four times larger and run no faster; 4 writers with a pool four times smaller lose a third. The speed drops once writers have to **wait** for room, and in that state the mount keeps fewer uploads in flight: 4 writers 41 with the default pool and 18 with 64 MiB, 16 writers 9 to 11 with either size.
-
-**What holds the uploads down in that state is not isolated.** Inferred from the counts: the waiting writers drain the pool themselves in small pieces (0.6 chunks per pressure flush with 16 writers, 10 with 4), each piece followed by its own REPORT, while every finished upload or REPORT wakes all of them (42 sleeps per write request). At 16 writers the mount used about 1.2 cores (4 writers: 1.9) and no thread was saturated.
+16 writers run no faster with a pool four times larger; 4 writers with a pool four times smaller lose a third (they queue more). The mount keeps fewer uploads in flight whenever writers queue: 4 writers 41 with the default pool and 18 with 64 MiB, 16 writers 9 to 11 with either size. At 16 writers the mount used about 1.2 cores (4 writers: 1.9) and no thread was saturated.
 
 ## Step 1: the extra fragment PUTs ([K332](../k/K332.md))
 
-**All of them are a second upload of a chunk that was first uploaded half-written.** Not one refusal, lost reply, resend, re-placement, recall or replay.
+**All of them are a second upload of a chunk that was first uploaded half-written.** Not one refusal, lost reply, resend, re-placement or replay.
 
 | Shape | chunk uploads | second uploads | share |
 |---|---|---|---|
@@ -251,9 +273,9 @@ The named locks, same run:
 | 16 writers x 64 MiB | 9,012 | 820 | 10% |
 | 4 writers x 1 GiB | 33,012 | 244 | 0.7% |
 
-Every second upload came from the flush pipeline a pressure drain feeds, both times as a span, with different bytes. The mount counted 0 failed uploads, 0 resends inside an upload and 0 re-placements; the members refused 0 checks. In the 64 MiB run, 820 chunks x 3 = 2,460 fragments, exactly the surplus the members counted (27,036 against 24,576).
+Every second upload came from the flush pipeline, with different bytes. The first upload was a span, and so was the second except in 1 case (4 writers: 9 of 244). A later run tagged who fed the pipeline: **a pressure drain** for all but 6 of 51,750 jobs at 16 writers, so not `fsync()`, `close()` or a recall. The mount counted 0 failed uploads, 0 resends inside an upload and 0 re-placements; the members refused 0 checks. In the 64 MiB run, 820 chunks x 3 = 2,460 fragments, exactly the surplus the members counted (27,036 against 24,576).
 
-Inferred, not traced: each 1 MiB `write()` reaches the mount as **two** FUSE write requests (32,768 requests for 16,384 calls). A drain that runs while the second request waits for room uploads the chunk the first one ended in.
+Inferred, not traced: each 1 MiB `write()` reaches the mount as **two** FUSE write requests (32,768 requests for 16,384 calls). A drain that runs while the second request is queued uploads the chunk the first one ended in.
 
 ## Step 1: the refused checks with 16 mounts
 
@@ -284,9 +306,23 @@ Wall time of the write in seconds, `fcstor004`, `--writers 8`, no lock timer, 0 
 **A ranks above the guard.** Releasing the guard alone gains nothing measurable (medians against stock: one writer 2.37 against 2.32 s, 16 mounts 3.06 against 3.06, 16 writers on one mount 4.32 against 4.68). Skipping the check takes 17% off the one-writer time and 30% off the 16-mount time. With the check gone, also releasing the guard may add a little (1.92 to 1.78 s, 2.14 to 2.01 s), within the spread. For 16 writers on one mount at 1 GiB each, no cell moves the result beyond the stock runs' own spread (57 to 77 s).
 
 
+### Step 1 runs
+
+`fcstor004`, in the order run: wall seconds (leaders of group0/group2; 1-minute load at the start). Leaders did not move during a run.
+
+| Set | Runs |
+|---|---|
+| T1 (lock timer on) | w16big 88.8 (1/3; 0.5), w4big 10.0 (1/3; 4.7) |
+| T2 | stock, skip alternating. one: 2.32 (1/4; 3.0), 1.92 (3/2; 3.6), 2.46 (1/4; 23), 1.99 (1/3; 20), 2.22 (1/3; 10), 1.83 (1/2; 9). w16m1: 4.56 (1/3; 3.0), 4.13 (1/3; 3.1), 4.68 (1/4; 17), 4.07 (1/4; 16), 4.69 (1/3; 9), 4.37 (1/4; 9). w16m16: 5.07 (1/4; 3.5), 2.14 (1/3; 14), 3.06 (3/2; 15), 2.18 (1/3; 12), 2.77 (1/2; 10), 2.04 (1/3; 8). w4big stock: 9.88 (1/2; 7), 9.61 (3/4; 9). w16big: stock 76.5 (1/4; 6), skip 72.9 (1/4; 7) |
+| T3 guard | guard early, both alternating. one: 1.86 (2/2; 6), 1.94 (1/3; 6), 2.37 (1/3; 5), 1.78 (1/2; 4), 2.45 (1/3; 32), 1.56 (3/3; 27). w16m1: 4.00 (1/2; 6), 4.28 (1/4; 7), 4.54 (1/3; 4), 3.76 (1/2; 7), 4.32 (1/4; 24), 4.21 (1/4; 22). w16m16: 5.45 (1/3; 7), 1.79 (3/3; 6), 3.06 (3/4; 6), 2.01 (1/2; 5), 2.99 (2/3; 18), 2.11 (1/3; 15). w16big: 75.1 (1/2; 12), 67.7 (1/2; 9) |
+| T4 admission sampling | w16big 77.1 (1/4; 0.8), w4big 9.91 (1/3; 7); 1 GiB w16big 76.9 (1/4; 9); 64 MiB w4big 14.8 (1/3; 7) |
+| T3 pool | 256 MiB: w16big 73.3 (1/2; 8), w4big 9.54 (2/4; 9); then w16big 57.0 (**3/3**; 8), w4big 9.81 (1/4; 9). 1 GiB: w16big 69.5 (1/2; 10), w4big 10.28 (1/3; 8); then w16big 75.7 (1/4; 10), w4big 9.52 (1/2; 9). 64 MiB: w4big 14.05 (1/4; 8), 14.13 (1/4; 9) |
+
+The one fast 16-writer run (57.0 s) is the only one with node 1, which the mount uses, leading neither group.
+
 ## Not this design: the per-session storage guard
 
-`put_upload()` takes `server_put_stream_begin()` and releases it after the store. The mutex is chosen by the client's session id, so **one member stores one mount's fragments one at a time**. Mean wait was 0.5 to 2.3 ms with one writer, and it absorbs much of what a faster check saves. Releasing it early (unsafe; it is what makes a fence wait for stores in flight) did not by itself shorten the write. A reader/writer lock (stores shared, seal exclusive) would keep the rule. No K row found for it; for the coordinator to decide.
+`put_upload()` takes `server_put_stream_begin()` and releases it after the store. The mutex is chosen by the client's session id, so **one member stores one mount's fragments one at a time**. Mean wait was 0.5 to 2.3 ms with one writer, and it absorbs much of what a faster check saves. Releasing it early (unsafe; it is what makes a fence wait for stores in flight) did not by itself shorten the write. A reader/writer lock (stores shared, seal exclusive) would keep the rule. It is now [K331](../k/K331.md).
 
 ## Limits
 
@@ -298,6 +334,7 @@ Wall time of the write in seconds, `fcstor004`, `--writers 8`, no lock timer, 0 
 - The owner-call cost and A's expected wait are inferred from the stage times, not measured.
 - Before step 1, refused checks were counted without their code and the 16-writer shapes wrote 1 GiB in total; step 1 has both.
 - The wait ranking is one run per shape with the timers, on one host. The Codex cluster's own run was not repeated there.
+- The admission sampling is one run per row; its counts are printed every 4,096 sleeps, so the last few are missing. It shows what a writer lacks when it sleeps, not how long each such sleep lasts.
 - The lock timer sees mutexes, condition waits and sleeps, not time inside an RPC or on an atomic.
 
 ## Reproduce
@@ -331,6 +368,6 @@ EFS_DCACHE_HARD_BYTES=1073741824 python3 scripts/evidence/k261/status_run.py TRE
 python3 scripts/evidence/k261/status_run.py TREE noguard+skip one                              # guard columns
 ```
 
-`w16big` needs about 25 GiB of store space. Binaries: `fcstor004` `efsd` `b9157c46b372`, `efs-fuse` `0c76ee09d860` (the first lock-timer runs, 204 MB/s and the 64 MiB K332 count: `efs-fuse` `dfabf2fd3d67`); amd `efsd` `1c9ff79db6b9`, `efs-fuse` `e133d77b4003`.
+`w16big` needs about 25 GiB of store space. Binaries: `fcstor004` `efsd` `b9157c46b372`, `efs-fuse` `0c76ee09d860` (the first lock-timer runs, 204 MB/s and the 64 MiB K332 count: `efs-fuse` `dfabf2fd3d67`); the admission sampling and the pipeline tag: `efsd` `9b0834c7efcd`, `efs-fuse` `04f0f1d1418b` (its `K5BP` line); amd `efsd` `1c9ff79db6b9`, `efs-fuse` `e133d77b4003`.
 
 All run directories, build trees and stores on both hosts were removed. No raw output is kept.

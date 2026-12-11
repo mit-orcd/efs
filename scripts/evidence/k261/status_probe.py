@@ -222,6 +222,10 @@ static void *k332_print(void *a){
             n+=snprintf(line+n,sizeof(line)-n," %s.%s.%s=%llu",nm[s],cl[c],p?"span":"whole",(unsigned long long)k332_c[s][c][p]);
         for(int s=0;s<KS_N;s++)if(k332_part[s])n+=snprintf(line+n,sizeof(line)-n," %s.after_partial=%llu",nm[s],(unsigned long long)k332_part[s]);
         for(int i=0;i<K5_N;i++)n+=snprintf(line+n,sizeof(line)-n," T_%s=%llu/%.1f",k5_nm[i],(unsigned long long)k5_n[i],k5_ns[i]/1e9);
+        static double dsum;static long dn;
+        uint64_t d=__atomic_load_n(&g_dcache.dirty_bytes,__ATOMIC_RELAXED);if(d){dsum+=d;dn++;}
+        n+=snprintf(line+n,sizeof(line)-n," pipe_other_whole=%llu pipe_other_span=%llu pipe_pressure_whole=%llu pipe_pressure_span=%llu dirty_avg_MiB=%.1f",
+            (unsigned long long)k5_pipe[0][0],(unsigned long long)k5_pipe[0][1],(unsigned long long)k5_pipe[1][0],(unsigned long long)k5_pipe[1][1],dn?dsum/dn/1048576:0.0);
         fprintf(stderr,"%s put_err=%llu resend_attempts=%llu replacements=%llu table_full=%llu\\n",line,
             (unsigned long long)k332_err,(unsigned long long)k332_resend,(unsigned long long)k332_replace,(unsigned long long)k332_lost);
     }
@@ -313,7 +317,7 @@ for f, after in (('src/client/efs_fuse/write.c', '#include "../rw_span.h"\n'),
                  ('src/client/efs_fuse/ll_run.c', '#include "../reply_buffers.h"\n')):
     sub(f, after, after + K5)
 sub(W, '#include <sys/stat.h>\n', '#include <sys/stat.h>\n' + K5 +
-    'uint64_t k5_n[K5_N],k5_ns[K5_N];\nstatic const char *k5_nm[K5_N]={%s};\n' % ','.join('"%s"' % n for n in T))
+    'uint64_t k5_n[K5_N],k5_ns[K5_N];\n__thread int k5_in_pressure;\nstatic uint64_t k5_pipe[2][2];\nstatic const char *k5_nm[K5_N]={%s};\n' % ','.join('"%s"' % n for n in T))
 timed('src/client/efs_fuse/ll_run.c', 'wcall', '    n = efs_fuse_write_buf(ino, bufv, off, fi);\n')
 F = 'src/client/efs_fuse/write.c'
 timed(F, 'admit', '    rc = fuse_write_admit_run(size, &waiter);\n')
@@ -329,5 +333,34 @@ timed(W, 'upload', '    rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size,
 timed(W, 'ticket', '        rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,\n                                  delta_off, delta_len, ticket);\n')
 timed(W, 'send', '        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,\n                                        ack_pos, &away_mask, &own);\n')
 timed(W, 'bgreport', '        (void)efs_client_report_dirty_ino(ino, 0);\n')
+
+# ---- who put each chunk into the flush pipeline: a pressure drain, or anything else (fsync, close, recall)
+sub(W, '    j->flush_put = 1;\n', '    __atomic_add_fetch(&k5_pipe[!!k5_in_pressure][dlen>0],1,__ATOMIC_RELAXED);\n    j->flush_put = 1;\n')
+sub(A, 'static int pressure_flush_locked(efs_ino_t ino)\n{\n', 'extern __thread int k5_in_pressure;\nstatic int pressure_flush_locked(efs_ino_t ino)\n{\n    k5_in_pressure=1;\n')
+sub(A, '    k5_add(K5_pflush,k5f);\n', '    k5_add(K5_pflush,k5f);\n    k5_in_pressure=0;\n')
+# ---- what a writer is short of each time it goes to sleep for room (sampled under the pool's lock)
+B = 'src/client/bufpool.c'
+sub(B, '''        return EFS_ERR_IO;
+    pthread_mutex_lock(&g_bp_mu);
+    for (;;) {
+        efs_wait_moved(&w->wait, w->moved_ms);
+''', '''        return EFS_ERR_IO;
+    pthread_mutex_lock(&g_bp_mu);
+    {
+        /* [head?][short of bytes?][short of the 8 MiB metadata limit?] */
+        static uint64_t n,c[2][2][2],live,resv,meta;
+        int head=pressure_head_locked()==w;
+        int sb=!(g_live+g_reserved+w->bytes<=g_hard);
+        int sm=!(g_metadata+g_meta_reserved+w->metadata<=(8ull<<20));
+        c[head][sb][sm]++;live+=g_live;resv+=g_reserved;meta+=g_metadata+g_meta_reserved;
+        if(!(++n&0xfff))fprintf(stderr,"K5BP sleeps=%llu head_bytes=%llu head_meta=%llu head_both=%llu head_room=%llu "
+            "behind_bytes=%llu behind_meta=%llu behind_both=%llu behind_room=%llu hard_MiB=%llu live_MiB=%.1f reserved_MiB=%.1f meta_KiB=%.0f\\n",
+            (unsigned long long)n,(unsigned long long)c[1][1][0],(unsigned long long)c[1][0][1],(unsigned long long)c[1][1][1],(unsigned long long)c[1][0][0],
+            (unsigned long long)c[0][1][0],(unsigned long long)c[0][0][1],(unsigned long long)c[0][1][1],(unsigned long long)c[0][0][0],
+            (unsigned long long)(g_hard>>20),(double)live/n/1048576,(double)resv/n/1048576,(double)meta/n/1024);
+    }
+    for (;;) {
+        efs_wait_moved(&w->wait, w->moved_ms);
+''')
 
 print('patched', tree)
