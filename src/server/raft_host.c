@@ -32681,6 +32681,30 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             host_fault_report_one_wait(recs[0].ino, recs[0].chunk_index, one);
         }
 #endif
+        /* K338: a lane-local apply has no append cursor. A record that would publish plain past an open reservation
+         * (stat stays below it) goes as a pinned set instead, which the inode group judges: BUSY (pub_pin_prepare). */
+        efs_ino_t cur_ino = 0;
+        uint64_t cur_wm = 0;
+        uint32_t cur_open = 0;
+        for (struct host_pub_unit *u = units; u && cut.rc == EFS_OK; u = u->next) {
+            if (u->n != 1 || u->keep || u->group[0] == efs_raft_shard_group(efs_kv_inode_shard(u->ino)))
+                continue;
+            if (u->ino != cur_ino) {
+                int arc = efs_meta_apply_append_state(h->kv, u->ino, &cur_wm, NULL, &cur_open);
+
+                if (arc == EFS_ERR_NOT_FOUND)
+                    cur_open = 0;
+                else if (arc != EFS_OK)
+                    cut.rc = arc;
+                cur_ino = u->ino;
+            }
+            if (cut.rc == EFS_OK && cur_open && rd64be(u->cmd[0] + 13) > cur_wm) { /* its size claim */
+                if (pubid)
+                    u->keep = 1;
+                else
+                    cut.rc = EFS_ERR_INVAL; /* K240: a set takes its id from the publication id */
+            }
+        }
         int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;
         free(cut.v);
         if (prc != EFS_OK) { /* an unlowered claim is never proposed */
