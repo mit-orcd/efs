@@ -2,6 +2,7 @@
 """K171: writers short of buffer room are admitted in order of registration, the
 head's wait is renewed by a new low of what it is short of, every queued wait by
 a body's first acknowledged upload and by a committed body's return, and demand reads and drains allocate whoever is queued.
+K333: while the head's request fits, others reserve what fits beside it in both budgets, never the head's own room.
 
 The real pool of bufpool.c over the real progress.c with a stopped clock. The
 admission loop of efs_fuse/write.c is not here (test_pressure_wait_budget.py).
@@ -323,6 +324,126 @@ static void overdue_is_asked_without_sleeping(void) {
     quiet();
 }
 
+/* K333. In these the head is this thread, which is elsewhere (draining) and does not reserve yet. */
+static void beside_a_head_that_fits_nobody_sleeps(void) {
+    struct efs_buf_pressure_waiter w;
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(4 * MB, 0);
+    static struct writer c[16];
+    unsigned before = SLEPT();
+    for (int i = 0; i < 16; i++) {
+        c[i] = (struct writer){ .bytes = MB };
+        run(&c[i]);
+        UNTIL(DONE(c[i]) || SLEPT() > before);
+        assert(SLEPT() == before && c[i].rc == EFS_OK); /* sleeps with room free: 0 */
+    }
+    struct writer d = { .bytes = 13 * MB };  /* fits alone (16 + 13), not beside the head's 4 */
+    block(&d);
+    assert(efs_buf_reserve_request(4 * MB, 0) == EFS_OK);
+    efs_buf_unreserve();
+    efs_buf_pressure_end(&w);                /* d is the head now and fits */
+    end(&d); assert(d.rc == EFS_OK);
+    for (int i = 0; i < 16; i++) end(&c[i]);
+    quiet();
+}
+/* Another thread, not queued: what it is told. */
+static uint64_t ask_bytes, ask_meta;
+static void *ask(void *rc) {
+    *(int *)rc = efs_buf_reserve_request(ask_bytes, ask_meta);
+    if (!*(int *)rc) efs_buf_unreserve();
+    return NULL;
+}
+static int other(uint64_t bytes, uint64_t metadata) {
+    pthread_t t; int rc;
+    ask_bytes = bytes; ask_meta = metadata;
+    assert(!pthread_create(&t, NULL, ask, &rc) && !pthread_join(t, NULL));
+    return rc;
+}
+/* Small writes that keep what they take, 1 MiB each, until one is refused. */
+static void *small_ones(void *passed) {
+    while (!efs_buf_reserve_request(MB, 0)) {
+        body[held] = efs_buf_alloc(MB); assert(body[held]); held++;
+        efs_buf_unreserve();
+        ++*(int *)passed;
+    }
+    return NULL;
+}
+static void small_ones_never_take_the_heads_room(void) {
+    struct efs_buf_pressure_waiter w;
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(24 * MB, 0);
+    struct writer b = { .bytes = 31 * MB };
+    block(&b);
+    pthread_t t; int passed = 0;
+    assert(!pthread_create(&t, NULL, small_ones, &passed) && !pthread_join(t, NULL));
+    assert(passed == 8);                     /* exactly what is left beside 24 of 32 */
+    pthread_mutex_lock(&g_bp_mu);
+    assert(!w.next->moved_ms);               /* passing the head renews nobody */
+    pthread_mutex_unlock(&g_bp_mu);
+    assert(efs_buf_reserve_request(24 * MB, 0) == EFS_OK);
+    efs_buf_unreserve();
+    efs_buf_pressure_end(&w);
+    while (held) drop();
+    end(&b); assert(b.rc == EFS_OK);
+    /* A head that is short: nobody passes, and each free brings it nearer. 24 MiB short of 30 held: 22 frees. */
+    hold_mb(30);
+    struct writer a = { .bytes = 24 * MB };
+    block(&a);
+    for (int i = 0; i < 22; i++) {
+        assert(!DONE(a) && other(MB, 0) == EFS_ERR_BUSY);
+        drop();
+    }
+    UNTIL(DONE(a)); assert(a.rc == EFS_OK);
+    end(&a); quiet();
+}
+static void freed_room_wakes_every_waiter_that_fits(void) {
+    hold_mb(32);
+    struct efs_buf_pressure_waiter w;
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(4 * MB, 0);
+    struct writer b = { .bytes = 2 * MB };
+    struct writer c = { .bytes = 2 * MB };
+    block(&b); block(&c);
+    for (int i = 0; i < 8; i++) drop();      /* room for the head and both */
+    UNTIL(DONE(b) && DONE(c)); assert(b.rc == EFS_OK && c.rc == EFS_OK);
+    end(&b); end(&c);
+    efs_buf_pressure_end(&w);
+    quiet();
+}
+/* A short head gives up: the next one and everyone who fits beside it wake in that step. */
+static void a_head_that_leaves_wakes_every_waiter_that_fits(void) {
+    hold_mb(20);
+    struct writer x = { .bytes = 28 * MB, .scoped = 1 };
+    block(&x);
+    struct efs_buf_pressure_waiter w;
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(4 * MB, 0);
+    struct writer b = { .bytes = 2 * MB };
+    struct writer c = { .bytes = 2 * MB };
+    block(&b); block(&c);                    /* they fit alone, not beside x's 28 */
+    advance(B, 0);                           /* x ends; no byte is freed */
+    UNTIL(DONE(b) && DONE(c)); assert(b.rc == EFS_OK && c.rc == EFS_OK);
+    end(&x); assert(x.rc == EFS_ERR_BUSY);
+    end(&b); end(&c);
+    efs_buf_pressure_end(&w);
+    quiet();
+}
+static void the_heads_metadata_is_kept_too(void) {
+    struct efs_buf_pressure_waiter w;
+    efs_buf_pressure_begin(&w);
+    efs_buf_pressure_need(MB, 6 * MB);
+    assert(other(MB, 3 * MB) == EFS_ERR_BUSY); /* the bytes fit beside, the metadata does not */
+    assert(other(MB, MB) == EFS_OK);
+    void *m = efs_buf_metadata_alloc(4 * MB); assert(m); /* now the head is short, of metadata only */
+    assert(other(MB, 0) == EFS_ERR_BUSY);
+    efs_buf_metadata_free(m, 4 * MB);
+    efs_buf_pressure_end(&w);
+    m = efs_buf_metadata_alloc(8 * MB); assert(m); /* no queue, the budget full, the data pool empty */
+    assert(other(MB, 1) == EFS_ERR_BUSY && other(MB, 0) == EFS_OK);
+    efs_buf_metadata_free(m, 8 * MB);
+    quiet();
+}
+
 int main(void) {
     assert(!setenv("EFS_DCACHE_HARD_BYTES", "33554432", 1));
     fake_now = 1000;
@@ -339,7 +460,12 @@ int main(void) {
     notifications_do_not_carry_past_the_bound();
     at_the_expiry_the_heads_room_comes_first();
     overdue_is_asked_without_sleeping();
-    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead, the head's new low, a body's first upload or its return PASS");
+    beside_a_head_that_fits_nobody_sleeps();
+    small_ones_never_take_the_heads_room();
+    freed_room_wakes_every_waiter_that_fits();
+    a_head_that_leaves_wakes_every_waiter_that_fits();
+    the_heads_metadata_is_kept_too();
+    puts("K171 buffer admission: in order of registration, reads and drains unrefused, B after a reservation ahead, the head's new low, a body's first upload or its return; K333: beside a head that fits, never its room PASS");
     return 0;
 }
 '''
