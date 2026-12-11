@@ -20,7 +20,8 @@ No acknowledged data can be lost by this race.**
   does not change what an open descriptor reads, so the proof passes on the same
   bytes whether the name goes away during it or just after it.
 - Reproduced on three real members with one proof held inside its `pread()`
-  (`scripts/evidence/k297/recovery_race.py`):
+  (`scripts/evidence/k297/recovery_race.py` with the preload
+  `scripts/evidence/k297/shim.c`):
 
 | Case | devel `3e3cf3336` | this branch |
 | --- | --- | --- |
@@ -127,8 +128,9 @@ as it is: the delete holds the slot less than a segment PUT already does.
 
 ## Numbers
 
-amd (32 CPUs, store on `/data1`, NVMe), `scripts/evidence/k297/bench.sh`, two
-runs per build, real store, journal and segment code in the unit fixture:
+amd (32 CPUs, store on `/data1`, NVMe), `scripts/evidence/k297/bench.sh`
+(which builds `scripts/evidence/k297/bench.c`), two runs per build, real store,
+journal and segment code in the unit fixture:
 
 | | devel | this branch |
 | --- | --- | --- |
