@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 406: K330 opened](ledger/20261211-153-k330.md): **Dec 11**
 - [Wave 405: K328 FIXED](ledger/20261211-152-k328-fixed.md): **Dec 11**
 - [Wave 404: K300 findings](ledger/20261211-151-k300-findings.md): **Dec 11**
 - [Wave 403: K261 ticket check per fragment](ledger/20261211-150-k261-ticket.md): **Dec 11**
