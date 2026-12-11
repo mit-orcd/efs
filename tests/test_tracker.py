@@ -118,6 +118,10 @@ def run():
     assert 'Not saved: NOT NULL' in ok(409, 'POST', '/ui/work_item/K339', form={'title': '', 'state': 'OPEN'})
     assert 'Not deleted: FOREIGN KEY' in ok(409, 'POST', '/ui/host/amd?delete=1', form={})
 
+    assert 'leave empty to number it' not in ok(200, 'GET', '/ui/member/%d' % member['id'])
+    cleared = dict(member, id='')
+    assert 'Not saved' in ok(409, 'POST', '/ui/member/%d' % member['id'], form=cleared)
+
     # the redirect after each POST is followed, so these end in 200
     html = ok(200, 'POST', '/ui/work_item', form={'id': 'K5', 'title': 'a\r\nb', 'state': 'OPEN', 'kind': ''})
     assert 'Row added.' in html

@@ -194,7 +194,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;vertical-align:top;padding:10px 14px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 td{white-space:pre-wrap;min-width:9em;max-width:26em;overflow-wrap:break-word}
-td.actions{white-space:nowrap}
+th.actions,td.actions{position:sticky;right:0;min-width:0;white-space:nowrap;background:var(--card);box-shadow:-1px 0 var(--line)}
 tr:last-child td{border-bottom:0}
 .pad{padding:20px}
 .empty{color:var(--muted);padding:20px;margin:0}
@@ -282,9 +282,9 @@ def field(db, tables, table, column, value):
     auto = column['type'] == 'INTEGER' and spec['key'] == [name]
     required = column['not_null'] and not auto
     mark = '<span class="req">required</span>' if required else ''
-    if auto:
+    if auto and not value:
         mark = '<span class="hint">leave empty to number it automatically</span>'
-    elif column['type'] == 'INTEGER':
+    elif column['type'] == 'INTEGER' and not auto:
         mark += '<span class="hint">whole number</span>'
     attrs = f'id="f-{name}" name="{name}"' + (' required' if required else '')
     out = f'<label for="f-{name}">{name}{mark}</label>'
@@ -322,7 +322,7 @@ def table_page(db, tables, table, banner='', typed=None):
     names = [c['name'] for c in spec['columns']]
     rows = list_rows(db, tables, table, {})
     if rows:
-        out = ['<div class="scroll"><table><tr>', ''.join(f'<th>{n}</th>' for n in names), '<th>actions</th></tr>']
+        out = ['<div class="scroll"><table><tr>', ''.join(f'<th>{n}</th>' for n in names), '<th class="actions">actions</th></tr>']
         for row in rows:
             link = escape(url(table, row, spec['key']))
             out.append('<tr>' + ''.join('<td>' + escape('' if row[n] is None else str(row[n])) + '</td>'
