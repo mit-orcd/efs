@@ -697,6 +697,10 @@ static int stripe_prove(efs_ino_t ino, int all)
                         int s2 = slot[node];
                         if (!p || prc != EFS_OK || p->state[sl[j]] != FRAG_PENDING || s2 < 0)
                             continue;
+                        /* The verdict is about the acknowledgement the request was built from: a retried PUT
+                         * acknowledged since (its ack came after the member's barrier) is judged by the next sweep. */
+                        if (p->epoch[sl[j]] != st[j]->epoch[sl[j]] || p->ack[sl[j]] != st[j]->ack[sl[j]])
+                            continue;
                         if (verdict[j] == EFS_PROVE_PROVEN) {
                             p->state[sl[j]] = FRAG_DURABLE;
                             p->epoch[sl[j]] = jobs[s2].epoch; /* durable at the member's incarnation */

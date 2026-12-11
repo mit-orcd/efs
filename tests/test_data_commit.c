@@ -43,6 +43,8 @@ static uint32_t hist_n[NN];
  * that proves nothing (the behaviour before K344: the fragment counts lost). */
 static uint32_t prove_verdict[NN], prove_n[NN], last_type[NN], prove_bad[NN]; /* prove_bad: 1 short reply, 2 rc!=OK, 3 verdict 0 */
 static int prove_calls[NN], prove_items[NN], prove_max_batch;
+/* A retried PUT acknowledged by the new incarnation while the DATA_PROVE request is out (fired once, in the reply). */
+static struct { struct efs_put_ticket t; uint64_t seq[3], ep[3], ack[3]; int armed; } renote;
 int efs_put_ticket_encode(const struct efs_put_ticket *t, uint8_t wire[EFS_PUT_TICKET_WIRE_LEN])
 {
     memset(wire, 0, EFS_PUT_TICKET_WIRE_LEN);
@@ -100,6 +102,10 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
     if (expire_commit[id]) return -1;
     if (last_type[id] == EFS_MSG_DATA_PROVE) {
         uint32_t cnt = prove_n[id];
+        if (renote.armed) {
+            renote.armed = 0;
+            assert(efs_client_stripe_note(&renote.t, renote.seq, renote.ep, renote.ack) == EFS_OK);
+        }
         struct efs_msg_data_prove_reply *pr = calloc(1, sizeof(*pr) + cnt * sizeof(uint32_t));
         uint32_t *v = (uint32_t *)(pr + 1);
         pr->rc = prove_bad[id] == 2 ? EFS_ERR_IO : EFS_OK; pr->count = cnt;
@@ -476,7 +482,7 @@ static void test_ring_depth(void)
 {
     efs_ino_t ino = 3000;
     const uint64_t p100 = efs_put_ack_make(0, 100);
-    enum { BOTH_PROVEN, ONE_ABSENT, BOTH_ABSENT, ERRORS, SHORT_REPLY, RC_IO, ZERO_VERDICT, IN_RING, SAME_BOOT, UNPUBLISHED, MODES };
+    enum { BOTH_PROVEN, ONE_ABSENT, BOTH_ABSENT, ERRORS, SHORT_REPLY, RC_IO, ZERO_VERDICT, IN_RING, SAME_BOOT, UNPUBLISHED, RETRIED, MODES };
     for (int mode = 0; mode < MODES; mode++) {
         ino++;
         heal();
@@ -509,6 +515,13 @@ static void test_ring_depth(void)
         if (mode == SHORT_REPLY) prove_bad[1] = prove_bad[3] = 1;
         if (mode == RC_IO) prove_bad[1] = prove_bad[3] = 2;
         if (mode == ZERO_VERDICT) prove_bad[1] = prove_bad[3] = 3;
+        if (mode == RETRIED) { /* node 1's fragment is written again and acknowledged by incarnation 308 meanwhile */
+            memset(&renote, 0, sizeof(renote));
+            renote.t = t; renote.seq[0] = efs_client_commit_note(1); renote.ep[0] = 308;
+            renote.ack[0] = efs_put_ack_make(0, 900);
+            renote.seq[1] = seq[1]; renote.ep[1] = 500; renote.ack[1] = p100; /* durable already: not replaced */
+            renote.armed = 1;
+        }
         reset();
         int rc = efs_client_data_commit(ino);
         const int asked = prove_items[1] + prove_items[3];
@@ -530,6 +543,9 @@ static void test_ring_depth(void)
             break;
         case UNPUBLISHED: /* no REPORT yet: the member's ticket proves nothing about a mapping; lost as before */
             assert(rc == EFS_ERR_IO && marks == 0 && live() == before && asked == 0);
+            break;
+        case RETRIED: /* the verdict was about the older ack: node 1 is not marked durable; two durable, one degraded mark */
+            assert(rc == EFS_OK && marks == 1 && mark_fi == 0 && prove_items[1] == 1 && !renote.armed);
             break;
         case SAME_BOOT: /* the incarnation did not change: COMMIT proves it, no DATA_PROVE */
             assert(rc == EFS_OK && live() == before - 1 && marks == 0 && asked == 0);

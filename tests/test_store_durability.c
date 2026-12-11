@@ -870,6 +870,9 @@ static void test_k344_prove(void)
     /* The ticket's BLAKE3 is not the file's: another object's bytes under this identity. */
     it[0]=prove_item(500,1,0,0x11,other,L);
     assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT);
+    /* The ticket's fragment length is not the inode's: no file here can be this object. Absent, not error. */
+    it[0]=prove_item(500,1,0,0x11,data,L+4096);
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT);
     /* Only absent or erroring items: no barrier. */
     barriers=r->barriers;it[0]=prove_item(500,9,0,0x1a,data,L);
     assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT && r->barriers==barriers);

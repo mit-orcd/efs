@@ -3172,8 +3172,12 @@ int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct serv
         int r = fragment_retired_since(ex->id, p->ino, p->ci, p->fi);
         efs_tls_retire_mark = EFS_RETIRE_MARK_NONE;
         if (r == EFS_ERR_STALE) { p->verdict = EFS_PROVE_ABSENT; continue; }
-        if (r != EFS_OK || server_frag_len(ex, p->ino) != p->fragment_len)
-            continue; /* BUSY: the ring cannot judge; a geometry mismatch is not this ticket's fragment */
+        /* BUSY: more retires than the ring remembers cannot be judged now. Transient: the client keeps the
+         * fragment pending and the next fsync asks again with a fresh mark. */
+        if (r != EFS_OK)
+            continue;
+        /* The inode's fragment length is not the ticket's: no file under this name can be this object. Permanent. */
+        if (server_frag_len(ex, p->ino) != p->fragment_len) { p->verdict = EFS_PROVE_ABSENT; continue; }
         if (cap < p->fragment_len) {
             free(buf);
             buf = malloc(p->fragment_len);
