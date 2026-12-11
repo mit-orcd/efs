@@ -2489,6 +2489,8 @@ static int rpc_mkfs_exchange(efs_node_id_t nid,struct efs_conn *conn,const uint8
 
 /* Raw session replies carry an EFS rc, not an inode status byte. Keep this
  * separate from rpc_send_recv_shard so a Raft rc cannot be misinterpreted. */
+__thread int (*efs_client_session_stop)(void);
+
 static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t bytes,
     uint64_t *known,int probe)
 {
@@ -2510,6 +2512,7 @@ static int session_command_reply(uint32_t shard,const uint8_t *command,uint32_t 
     efs_wait_begin(&w);
     for (unsigned attempt=0;bounded || attempt<8;attempt++) {
         if (efs_wait_over(&w)) return unformed?EFS_ERR_UNFORMED:lost?EFS_ERR_NET:EFS_ERR_BUSY;
+        if (efs_client_session_stop && efs_client_session_stop()) return EFS_ERR_BUSY;
         efs_node_id_t nid;
         struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid); /* K232: not a member marked down */
         uint8_t type=0;uint32_t len=0;void *payload=NULL;

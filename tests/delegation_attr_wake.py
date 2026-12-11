@@ -130,6 +130,7 @@ static uint64_t recall_deadline(struct efs_wait *w)
 { uint64_t previous = rpc_until; rpc_until = efs_wait_until(w, NULL); return previous; }
 static int identity(struct efs_opid *id) { memset(id, 0, sizeof(*id)); return EFS_OK; }
 static int efs_client_session_admit(unsigned shard, const struct efs_opid *id) { (void)shard; (void)id; return EFS_OK; }
+static int admit_reading(unsigned shard, const struct efs_opid *id) { return efs_client_session_admit(shard, id); }
 static void *efs_buf_metadata_alloc(size_t n) { return calloc(1, n); }
 static void efs_buf_metadata_free(void *p, size_t n) { (void)n; free(p); }
 static int start_callbacks(void) { return 1; }

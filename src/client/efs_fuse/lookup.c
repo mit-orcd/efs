@@ -302,7 +302,7 @@ static int lookup_regular_barrier(fuse_ino_t parent, const char *name, struct ef
         struct efs_metadata_barrier barrier = {.allow_shared_observation = optimistic};
         struct efs_inode directory = {0};
         int status = efs_metadata_begin(&barrier, &identified, 1);
-        int result = fuse_stat_errno(status);
+        int result = status && efs_metadata_interrupted() ? -EINTR : fuse_stat_errno(status);
         if (status == EFS_OK) {
             status = efs_client_rpc_lookup_parent(g_client.export_id, parent, name, row, &directory);
             if (status == EFS_ERR_BUSY || status == EFS_ERR_NOT_PRIMARY)
