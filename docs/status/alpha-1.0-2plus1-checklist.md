@@ -424,7 +424,7 @@ Historical October 22 legend (retained):
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | FIXED | yes | [K298](k/K298.md) |
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
-| K301 | chmod() and truncate() on a file this mount wrote take about 40 ms, four times a file another mount wrote | Alpha 1.1 performance investigation: metadata calls after the mount's own write (cache-rights barrier rounds) | OPEN | no | [K301](k/K301.md) |
+| K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Alpha 1.1 performance investigation: metadata calls after the mount's own write (cache-rights barrier rounds) | OPEN | no | [K301](k/K301.md) |
 
 Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 34 OPEN (301 rows).
 <!-- K-REGISTER:END -->
