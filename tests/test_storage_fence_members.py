@@ -32,11 +32,14 @@ static void *tramp_run(void *p) {
  pthread_mutex_lock(&mu);exited++;pthread_cond_broadcast(&cv);pthread_mutex_unlock(&mu);
  return NULL;
 }
-int efsd_pthread_create(pthread_t *tid, void *(*fn)(void *), void *arg) {
+int efsd_pthread_create_detached(void *(*fn)(void *), void *arg) {
  struct tramp *t=malloc(sizeof(*t));t->fn=fn;t->arg=arg;
  if(fail_spawn){free(t);return EAGAIN;}
  pthread_mutex_lock(&mu);spawned++;pthread_mutex_unlock(&mu);
- int rc=pthread_create(tid,NULL,tramp_run,t);
+ pthread_t tid;pthread_attr_t at;
+ assert(!pthread_attr_init(&at)&&!pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED));
+ int rc=pthread_create(&tid,&at,tramp_run,t);
+ pthread_attr_destroy(&at);
  if(rc){pthread_mutex_lock(&mu);spawned--;pthread_mutex_unlock(&mu);free(t);}
  return rc;
 }
