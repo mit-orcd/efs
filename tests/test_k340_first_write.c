@@ -117,7 +117,7 @@ static void run(unsigned roots)
     assert(put(&nv, &id, body, sum, 1, 1) == EFS_OK);
     assert(accesses >= 1);
     assert(copies(&s, &ex, id.ino, 0, &root) == 1 && root == first_root);
-    assert(s.nodes[0].used == 2 * EFS_FRAGMENT_SIZE && server_compute_local_usage(&s) == 2 * EFS_FRAGMENT_SIZE);
+    assert(s.nodes[0].used == 4 * EFS_FRAGMENT_SIZE && server_compute_local_usage(&s) == 4 * EFS_FRAGMENT_SIZE); /* id, id2, idlow, idrb; the duplicate adds none */
     /* An unclaimed key on non-fresh roots walks every root. */
     struct efs_frag_id id3 = id;
     id3.chunk_index = 2;
@@ -133,6 +133,7 @@ static void many(void)
 {
     enum { N = 70000 };
     uint8_t u[16] = {9};
+    unsigned base = server_put_stream_first_count(); /* streams left by run() */
     for (uint64_t seq = 1; seq <= N; seq++) /* one stream, 70,000 stores */
         assert(server_put_stream_first(u, 1, 0, seq) == 1);
     assert(server_put_stream_first(u, 1, 0, N) == 0);   /* a retry of the last one */
@@ -141,15 +142,15 @@ static void many(void)
         uint8_t w[16] = {8, (uint8_t)k, (uint8_t)(k >> 8), (uint8_t)(k >> 16)};
         assert(server_put_stream_first(w, 1, 0, 1) == 1);
     }
-    assert(server_put_stream_first_count() == N + 1);
+    assert(server_put_stream_first_count() == base + N + 1);
     for (unsigned k = 1; k <= N; k++) {
         uint8_t w[16] = {8, (uint8_t)k, (uint8_t)(k >> 8), (uint8_t)(k >> 16)};
         server_put_stream_first_release(w, 2);          /* floor passed epoch 1 */
     }
     server_put_stream_first_release(u, 1);              /* floor 1: epoch 1 not below it, kept */
-    assert(server_put_stream_first_count() == 1);
+    assert(server_put_stream_first_count() == base + 1);
     server_put_stream_first_release(u, 2);
-    assert(server_put_stream_first_count() == 0);
+    assert(server_put_stream_first_count() == base);
 }
 
 int main(void)
