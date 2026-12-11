@@ -415,7 +415,7 @@ Historical October 22 legend (retained):
 | K289 | The first mount of a newly formed cluster fails with "cluster not formed" in about 1 of 70 starts | client mount start-up against a member that has not recorded formation yet | VERIFIED | yes | [K289](k/K289.md) |
 | K290 | A rename() across directories waits for each forwarded PREPARE in turn when its member does not lead both groups | server, speed: cross-group `rename()` latency (no stored data at risk) | FIXED | no | [K290](k/K290.md) |
 | K291 | A stop during start-up leaves every root not clean, so the next start verifies every fragment file | server start-up and stop (another agent's alpha 1.1 row, found on ORCD; fixed on devel from its hand-off) | FIXED | no | [K291](k/K291.md) |
-| K292 | Parallel verified recovery | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | OPEN | no | [K292](k/K292.md) |
+| K292 | Parallel verified recovery | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | CLOSED | no | [K292](k/K292.md) |
 | K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | FIXED | yes | [K293](k/K293.md) |
 | K294 | After close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO | client and server, a file whose only writer died with unstored bytes (availability of an existing name) | DECIDED | no | [K294](k/K294.md) |
 | K295 | Recovery reads each fragment payload twice | Alpha 1.1, another agent's row (Codex, `efs-stage3-review-20261125` worktrees, verified on Windows WSL) | CLOSED | no | [K295](k/K295.md) |
@@ -454,7 +454,7 @@ Historical October 22 legend (retained):
 | K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk (by reading, not reproduced) | OPEN | no | [K328](k/K328.md) |
 | K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | OPEN | yes | [K329](k/K329.md) |
 
-Current counts: 12 FIXED / 232 VERIFIED / 9 VERIFY / 7 CLOSED / 9 DECIDED / 60 OPEN (329 rows).
+Current counts: 12 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (329 rows).
 <!-- K-REGISTER:END -->
 
 

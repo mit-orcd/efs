@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 401: K292 closed](ledger/20261211-148-k292-closed.md): **Dec 11**
 - [Wave 400: K295 closed](ledger/20261211-147-k295-closed.md): **Dec 11**
 - [Wave 399: K208 red on devel, design reviewed; K282 sighting](ledger/20261211-146-k208-design.md): **Dec 11**
 - [Wave 398: K236 FIXED, K329 opened](ledger/20261211-145-k236-fixed.md): **Dec 11**
