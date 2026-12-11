@@ -3,7 +3,7 @@
 Dec 11 2026. For [K301](../k/K301.md) (blocks alpha 1.0, D107). **This change is ready
 for VERIFY; K301 stays OPEN.** PASS for commits: `chmod()` right after `close()` now
 makes 3 Raft commits, as on a settled file (`devel` 6). FAIL for the rest of the target:
-15 RPCs against 11, and 19.4 ms against 10.5 ms (`devel` 39.3 ms).
+15 RPCs against 11, and 19.2 ms against 10.5 ms (`devel` 39 ms).
 
 ## In POSIX terms
 
@@ -46,8 +46,8 @@ metadata step run with real threads against a model of the member.
 | release that did not free the file: exactly one more look, then the timer | FAIL | pass | pass |
 | lookup during the mount's own close: nothing sent until it ends, no barrier | FAIL | FAIL | pass |
 | the close could not give the rights back: then one barrier | FAIL | FAIL | pass |
-| lookup before the RELEASE: barrier as before, woken by the close | FAIL | not run | pass |
-| close with no exclusive rights does not hold a lookup up | pass | not run | pass |
+| lookup before the RELEASE: barrier as before, woken by the close | FAIL | FAIL | pass |
+| close with no exclusive rights does not hold a lookup up | pass | pass | pass |
 
 Red run: `EFS_ATTR_WAKE_SOURCE=<other delegation.c> python3 tests/delegation_attr_wake.py`.
 `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1`: clean, on the Mac.
@@ -76,10 +76,11 @@ resumed LOOKUP sends only reads and the SETATTR sends what it sends on a settled
 With the wake alone (`e1b160543` against `8a0e0adb2`) the same table gave 26.8, 35.9,
 30.3 and 21.0 ms with RPC counts unchanged.
 
-A `close()` with data still to publish: 512 MiB written without `fsync()`, `close()`,
-then `stat()` and `chmod()` at once, 10 files: all succeeded with the full size,
-`stat()` in 31 to 65 ms (`scripts/evidence/meta-rounds/close_stat.py TREE OUT`, same
-environment; not run on `devel`).
+A larger file: 512 MiB written without `fsync()`, `close()`, then `stat()` and
+`chmod()` at once, 10 files: all succeeded with the full size, `stat()` in 31 to 65 ms
+(`scripts/evidence/meta-rounds/close_stat.py TREE OUT`, same environment; not run on
+`devel`). Times that short mean the data was published by the time `close()` returned,
+so this does not exercise a long publication inside the RELEASE.
 
 ## What is left
 
@@ -89,8 +90,8 @@ environment; not run on `devel`).
   but a fresh run that needs a barrier would block the one thread that serves all parked
   calls, so it is not done.
 - The wall time: 9 ms more than settled, of which about 8 ms is waiting for the RELEASE
-  to give the rights back (four RPCs). Nothing on the lookup's side removes that;
-  a shorter release would.
+  to give the rights back (three of its four RPCs; the fourth runs beside the call).
+  Nothing on the lookup's side removes that; a shorter release would.
 
 ## Reproduce
 
@@ -194,5 +195,13 @@ not.
   count. Over 200 `chmod()` calls the mean proposal count fell by 2.99 of a barrier's 3,
   so it was rare there.
 - Non-parked waits (a change by this mount, `reconcile`'s retry) still use 20 ms waits.
+- A waiting call's no-progress budget following a long publication inside the RELEASE
+  (`note_recall_progress` to `release_moved` to `own_release`): no unit or mounted case.
+  The new lock there was checked by reading: none of the locks taken in the function
+  that calls it is held at its three call sites; its callers were not traced.
+- A `stat()` by path while this mount's RELEASE is stalled now waits for it, where
+  before the recall thread could serve it. The one test that holds a RELEASE
+  (`--reopen`) calls `open()` during the hold and passed; none calls `stat()` there.
+- `test_k201_mounted.py` and `test_k188_held_append.py`, which use the changed observer.
 - RDMA; `make test-long`; `make tsan-check` and `asan-check` beyond the one TSan entry;
   ASan/TSan of the mounted client.
