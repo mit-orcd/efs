@@ -6237,13 +6237,6 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           const uint8_t *cmd,uint32_t clen,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
-    /* K261: a ticket question leaves this member in a batch with the others waiting. The batch
-     * says only "admitted" or "not": a ticket that is not goes on alone below, for its exact
-     * state and code (a mount asks this too, to tell published from rejected). */
-    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS) {
-        int rc=host_status_forward(h,group,cmd,clen,rep,prefer_rid);
-        if(rc!=EFS_ERR_STALE)return rc;
-    }
     if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
     uint64_t previous=efs_net_deadline_ms();
@@ -6251,11 +6244,20 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
     uint64_t deadline=(uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000+
                       HOST_READ_TRIES*HOST_TICK_US/1000;
     if(!previous || deadline<previous)efs_net_set_deadline_ms(deadline);
-    int rc=host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
-    /* Expired read authority remains retryable, exactly like a local round
-     * that missed its quorum deadline. Earlier transport/protocol errors
-     * remain hard failures; this never manufactures a successful proof. */
-    if(rc==EFS_ERR_IO && !efs_net_remaining_ms(1))rc=EFS_ERR_BUSY;
+    /* K261: a ticket question leaves this member in a batch with the others waiting. The batch
+     * says only "admitted" or "not": a ticket that is not is then asked alone, in what is left
+     * of the same budget, for its exact state and code (a mount asks this too, to tell
+     * published from rejected). */
+    int rc=EFS_ERR_STALE;
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)
+        rc=host_status_forward(h,group,cmd,clen,rep,prefer_rid);
+    if(rc==EFS_ERR_STALE) {
+        rc=host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
+        /* Expired read authority remains retryable, exactly like a local round
+         * that missed its quorum deadline. Earlier transport/protocol errors
+         * remain hard failures; this never manufactures a successful proof. */
+        if(rc==EFS_ERR_IO && !efs_net_remaining_ms(1))rc=EFS_ERR_BUSY;
+    }
     efs_net_set_deadline_ms(previous);
     return rc;
 }
