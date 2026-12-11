@@ -1,0 +1,214 @@
+diff -ru base/src/client/put_ticket_owner.c probe/src/client/put_ticket_owner.c
+--- base/src/client/put_ticket_owner.c	2026-12-09 08:28:04
++++ probe/src/client/put_ticket_owner.c	2026-12-09 08:38:42
+@@ -7,6 +7,28 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
++#include <time.h>
++/* K261 probe (scratch build only, never committed to src): per-ticket and per-batch admission timing. */
++static uint64_t k_now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000ull+(uint64_t)t.tv_nsec;}
++struct k_stat{uint64_t n,sum,max;};
++static struct{pthread_mutex_t mu;
++  struct k_stat total,prep,queue,linger,rpc_batch,single,hand,done_wake;
++  uint64_t batches,batch_tickets,hist[33],lone,mask_miss,sess_n,sess_ns;
++  int waiting;uint64_t waiting_sum,waiting_n,waiting_max,t_first,t_last,admits;
++} K={.mu=PTHREAD_MUTEX_INITIALIZER};
++static __thread uint64_t k_admit_end;
++static void k_add(struct k_stat*s,uint64_t ns){s->n++;s->sum+=ns;if(ns>s->max)s->max=ns;}
++static void k_print(const char*why){
++  fprintf(stderr,"k261probe client %s admits=%llu span_s=%.3f batches=%llu batch_tickets=%llu lone=%llu mask_miss=%llu waiting_mean=%.2f waiting_max=%llu |",why,
++    (unsigned long long)K.admits,(K.t_last-K.t_first)/1e9,(unsigned long long)K.batches,(unsigned long long)K.batch_tickets,(unsigned long long)K.lone,(unsigned long long)K.mask_miss,
++    K.waiting_n?(double)K.waiting_sum/K.waiting_n:0.0,(unsigned long long)K.waiting_max);
++  #define KP(nm) fprintf(stderr," " #nm "=n%llu/mean_us%.1f/max_us%.0f",(unsigned long long)K.nm.n,K.nm.n?K.nm.sum/1e3/K.nm.n:0.0,K.nm.max/1e3)
++  KP(total);KP(prep);KP(queue);KP(linger);KP(rpc_batch);KP(single);KP(hand);
++  fprintf(stderr," sess_n=%llu sess_mean_us=%.1f hist=",(unsigned long long)K.sess_n,K.sess_n?K.sess_ns/1e3/K.sess_n:0.0);
++  for(int i=1;i<=32;i++)if(K.hist[i])fprintf(stderr,"%d:%llu,",i,(unsigned long long)K.hist[i]);
++  fprintf(stderr,"\n");}
++__attribute__((destructor)) static void k_fini(void){if(K.admits)k_print("final");}
++void efs_k261_hand_note(void){if(k_admit_end){uint64_t d=k_now()-k_admit_end;k_admit_end=0;pthread_mutex_lock(&K.mu);k_add(&K.hand,d);pthread_mutex_unlock(&K.mu);}}
+ 
+ /* K13 mount ticket ledger. Every data PUT object is named by a ticket that
+  * is admitted before its first fragment is sent. The ledger holds every
+@@ -394,6 +416,7 @@
+     struct admit_slot *next;
+     struct efs_put_ticket *ticket;
+     int taken, done, admitted; /* taken: in a sender's batch, which reads it */
++    uint64_t t_enq, t_taken;
+ };
+ static struct {
+     pthread_mutex_t mu;
+@@ -464,6 +487,8 @@
+ 
+     if (g >= ADMIT_GROUPS) return 0;
+     pthread_mutex_lock(&g_admit.mu);
++    me.t_enq = k_now();
++    { pthread_mutex_lock(&K.mu); K.waiting++; K.waiting_sum += K.waiting; K.waiting_n++; if ((uint64_t)K.waiting > K.waiting_max) K.waiting_max = K.waiting; pthread_mutex_unlock(&K.mu); }
+     if (!g_admit.tail[g]) g_admit.tail[g] = &g_admit.head[g];
+     *g_admit.tail[g] = &me;
+     g_admit.tail[g] = &me.next;
+@@ -510,15 +535,18 @@
+         }
+         efs_watch_set(&g_admit.sender[g], efs_wait_record(), &g_admit.answered);
+         struct timespec until;
++        uint64_t k_l0 = k_now();
+         admit_deadline(&until, EFS_PUT_ADMIT_LINGER_US);
+         while (mine && mine->running && g_admit.queued[g] < EFS_PUT_TICKET_BATCH_MAX &&
+                pthread_cond_timedwait(&g_admit.cv, &g_admit.mu, &until) == 0)
+             ;
++        uint64_t k_l1 = k_now();
+         struct admit_slot *take[EFS_PUT_TICKET_BATCH_MAX];
+         struct efs_put_ticket batch[EFS_PUT_TICKET_BATCH_MAX];
+         uint32_t n = 0, mask = 0;
+         while (g_admit.head[g] && n < EFS_PUT_TICKET_BATCH_MAX) {
+             take[n] = g_admit.head[g];
++            take[n]->t_taken = k_now();
+             g_admit.head[g] = take[n]->next;
+             batch[n] = *take[n]->ticket;
+             take[n]->taken = 1;
+@@ -528,9 +556,12 @@
+         g_admit.queued[g] -= n;
+         pthread_mutex_unlock(&g_admit.mu);
+         int rc = EFS_ERR_INVAL;
++        if (n == 1) { pthread_mutex_lock(&K.mu); K.lone++; pthread_mutex_unlock(&K.mu); }
+         if (n >= 2) {
+             for (uint32_t i = 0; i < n; i++) ledger_mark_sent(batch[i].id.seq);
++            uint64_t k_r0 = k_now();
+             rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);
++            { uint64_t k_r1 = k_now(); pthread_mutex_lock(&K.mu); k_add(&K.rpc_batch, k_r1 - k_r0); k_add(&K.linger, k_l1 - k_l0); K.batches++; K.batch_tickets += n; K.hist[n]++; pthread_mutex_unlock(&K.mu); }
+             if (ticket_debug())
+                 fprintf(stderr, "put-ticket admit batch group=%u n=%u mask=%#x rc=%d\n",
+                         g, n, mask, rc);
+@@ -548,15 +579,16 @@
+         pthread_cond_broadcast(&g_admit.cv);
+     }
+     efs_wait_end(&wait, &sender);
++    { pthread_mutex_lock(&K.mu); K.waiting--; if (me.taken) k_add(&K.queue, me.t_taken - me.t_enq); if (me.taken && !me.admitted) K.mask_miss++; pthread_mutex_unlock(&K.mu); }
+     pthread_mutex_unlock(&g_admit.mu);
+     return ended != EFS_OK ? ended : me.admitted;
+ }
+ 
+-int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
++static int put_admit_real(efs_ino_t ino, uint32_t ci,
+                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                          const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
+-                         struct efs_put_ticket *out)
++                         struct efs_put_ticket *out, uint64_t k_t0)
+ {
+     const uint64_t order = efs_put_snap_order;
+     efs_put_snap_order = 0;
+@@ -570,7 +602,9 @@
+      * settle retires it, whatever this call returns. The lane shard must
+      * know this session first (K5); the client caches that per shard. */
+     uint32_t state = 0;
++    uint64_t k_s0 = k_now();
+     rc = efs_client_session_admit(ticket_shard(out), &out->id);
++    { uint64_t k_s1 = k_now(); pthread_mutex_lock(&K.mu); k_add(&K.prep, k_s0 - k_t0); K.sess_n++; K.sess_ns += k_s1 - k_s0; pthread_mutex_unlock(&K.mu); }
+     if (rc == EFS_OK) {
+         int batched = admit_batched(out);
+         if (batched > 0)
+@@ -584,7 +618,9 @@
+     int enlisted = 0;
+     /* tries counts the retries no event of this mount leads to. */
+     for (unsigned tries = 0; rc == EFS_OK;) {
++        uint64_t k_g0 = k_now();
+         rc = efs_client_rpc_put_ticket(out, 0, &state);
++        { uint64_t k_g1 = k_now(); pthread_mutex_lock(&K.mu); k_add(&K.single, k_g1 - k_g0); pthread_mutex_unlock(&K.mu); }
+         /* UNREGISTERED: this lane shard has not admitted the session (K5). */
+         if ((rc == EFS_ERR_UNREGISTERED || rc == EFS_ERR_NOT_FOUND) && tries < 8) {
+             rc = efs_client_session_admit(ticket_shard(out), &out->id);
+@@ -619,6 +655,25 @@
+         fprintf(stderr, "put-ticket admit ino=%llu ci=%u seq=%llu shard=%u rc=%d state=%u\n",
+                 (unsigned long long)ino, ci, (unsigned long long)out->id.seq,
+                 ticket_shard(out), rc, state);
++    return rc;
++}
++
++int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
++                         const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
++                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
++                         uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
++                         struct efs_put_ticket *out)
++{
++    uint64_t t0 = k_now();
++    int rc = put_admit_real(ino, ci, nodes, checksums, frag_len, delta_off, delta_len, out, t0);
++    uint64_t t1 = k_now();
++    pthread_mutex_lock(&K.mu);
++    if (!K.t_first) K.t_first = t0;
++    K.t_last = t1;
++    k_add(&K.total, t1 - t0);
++    if (++K.admits % 8192 == 0) k_print("periodic");
++    pthread_mutex_unlock(&K.mu);
++    k_admit_end = rc == EFS_OK ? t1 : 0;
+     return rc;
+ }
+ 
+diff -ru base/src/client/write.c probe/src/client/write.c
+--- base/src/client/write.c	2026-12-09 08:28:04
++++ probe/src/client/write.c	2026-12-09 08:38:42
+@@ -5945,6 +5945,7 @@
+         int had = acked[0] + acked[1] + acked[2];
+         memset(quota, 0, sizeof(quota));
+         *quota_mask = 0;
++        if (attempt == 1) { extern void efs_k261_hand_note(void); efs_k261_hand_note(); }
+         struct efs_put_phase_token attempt_phase=efs_put_phase_begin(EFS_PP_ATTEMPT);
+         rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);
+         efs_put_phase_end(attempt_phase,rc);
+diff -ru base/src/server/raft_host.c probe/src/server/raft_host.c
+--- base/src/server/raft_host.c	2026-12-09 08:28:04
++++ probe/src/server/raft_host.c	2026-12-09 08:40:11
+@@ -17213,6 +17213,8 @@
+  * Session GET (sub=0) is a ReadIndex, not a
+  * log command: salt carries epoch + state + touched-bit (10.5c-35a). */
+ 
++static uint64_t ks_now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000ull+(uint64_t)t.tv_nsec;}
++static __thread uint64_t ks_est, ks_prop; /* set inside the batch submit: end of the session proof, end of the proposal */
+ /* K32: the ADMIT_BATCH / SETTLE_BATCH RPC. One entry for many tickets of
+  * one group; each ticket's admission or settle proof is exactly the single
+  * form's, read after the entry applied (or after a fresh ReadIndex when its
+@@ -17246,7 +17248,9 @@
+         rc=host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
+         if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
+     }
++    ks_est=ks_now();
+     rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
++    ks_prop=ks_now();
+     if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
+         int proof=rc==EFS_OK && idx?EFS_OK:host_read_index(h,group,&hint);
+         uint64_t mask=0;
+@@ -17400,7 +17404,34 @@
+     return state->mirror_pending ? EFS_ERR_BUSY : EFS_OK;
+ }
+ 
++static void server_raft_host_submit_real(const uint8_t *payload, uint32_t plen,
++                             struct efs_msg_raft_mkfs_reply *out);
++/* K261 probe (scratch build only): handler time of ticket commands, window of 2 s. */
++static struct{pthread_mutex_t mu;uint64_t last;struct{uint64_t n,tickets,tot,est,prop,max;}c[5];}KS={.mu=PTHREAD_MUTEX_INITIALIZER};
+ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
++                             struct efs_msg_raft_mkfs_reply *out)
++{
++    int cls=-1;
++    if(plen>=2){switch(payload[1]){case EFS_MD_CMD_PUT_TICKET_ADMIT:cls=0;break;case EFS_MD_REQ_PUT_TICKET_STATUS:cls=1;break;
++        case EFS_MD_CMD_PUT_TICKET_SETTLE:cls=2;break;case EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH:cls=3;break;case EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH:cls=4;break;}}
++    if(cls<0){server_raft_host_submit_real(payload,plen,out);return;}
++    uint64_t t0=ks_now();ks_est=ks_prop=0;
++    server_raft_host_submit_real(payload,plen,out);
++    uint64_t t1=ks_now();
++    uint32_t nt=1;
++    if(cls>=3&&plen>=4)nt=((uint32_t)payload[2]<<8)|payload[3];
++    pthread_mutex_lock(&KS.mu);
++    KS.c[cls].n++;KS.c[cls].tickets+=nt;KS.c[cls].tot+=t1-t0;if(t1-t0>KS.c[cls].max)KS.c[cls].max=t1-t0;
++    if(ks_est&&ks_prop){KS.c[cls].est+=ks_est-t0;KS.c[cls].prop+=ks_prop-ks_est;}
++    if(t1-KS.last>2000000000ull){
++        if(KS.last){static const char*nm[5]={"admit1","status","settle1","admitB","settleB"};
++            fprintf(stderr,"k261probe member");
++            for(int i=0;i<5;i++)if(KS.c[i].n)fprintf(stderr," %s:n=%llu,tickets=%llu,mean_us=%.0f,est_us=%.0f,prop_us=%.0f,max_us=%.0f",nm[i],(unsigned long long)KS.c[i].n,(unsigned long long)KS.c[i].tickets,KS.c[i].tot/1e3/KS.c[i].n,KS.c[i].est/1e3/KS.c[i].n,KS.c[i].prop/1e3/KS.c[i].n,KS.c[i].max/1e3);
++            fprintf(stderr,"\n");}
++        memset(KS.c,0,sizeof(KS.c));KS.last=t1;}
++    pthread_mutex_unlock(&KS.mu);
++}
++static void server_raft_host_submit_real(const uint8_t *payload, uint32_t plen,
+                              struct efs_msg_raft_mkfs_reply *out)
+ {
+     __attribute__((cleanup(host_serving_forward_restore))) int serving_outer = host_serving_forward;

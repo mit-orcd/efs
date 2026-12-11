@@ -80,8 +80,8 @@ for body, name in ((forced, 'shutdown_forced'), (report, 'shutdown_report'),
                    (fn(efsd, 'static int shutdown_drain('), 'shutdown_drain')):
     for call in ('fprintf(', 'fputs(', 'fflush(', 'printf(', 'open(', 'fsync(', 'rename('):
         assert call not in body.replace('snprintf(', '').replace('vsnprintf(', ''), (name, call)
-assert 'efsd_pthread_create(&tid, shutdown_record_thread, NULL)' in report
-assert 'efsd_pthread_create(&tid, shutdown_line_thread, NULL)' in report
+assert 'efsd_pthread_create_detached(shutdown_record_thread, NULL)' in report
+assert 'efsd_pthread_create_detached(shutdown_line_thread, NULL)' in report
 assert 'const uint64_t end = shutdown_now_ms() + EFS_SHUTDOWN_REPORT_MS;' in report
 assert 'shutdown_now_ms() < end)' in report
 record_park = fn(efsd, 'static void shutdown_fault_record_park(const char *step)')

@@ -4,6 +4,14 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 396: K261 dd evidence](ledger/20261211-143-k261-dd.md): **Dec 11**
+- [Wave 395: K328 opened](ledger/20261211-142-k328.md): **Dec 11**
+- [Wave 394: D111, K208 owned by the coordinator](ledger/20261211-141-d111.md): **Dec 11**
+- [Wave 393: K260 and K261 findings pages](ledger/20261211-140-k260-k261.md): **Dec 11**
+- [Wave 392: hot-path shared state, K309-K327](ledger/20261211-139-g-rows.md): **Dec 11**
+- [Wave 391: telemetry rows K302-K308](ledger/20261211-138-telemetry-rows.md): **Dec 11**
+- [Wave 390: K302 opened, D110](ledger/20261211-137-k302.md): **Dec 11**
+- [Wave 389: K239 follow-up](ledger/20261211-136-k239-efsd.md): **Dec 11**
 - [Wave 388: K283 fixed](ledger/20261211-135-k283-fixed.md): **Dec 11**
 - [Wave 387: D106, K186 decided](ledger/20261211-134-d106.md): **Dec 11**
 - [Wave 386: K301 opened](ledger/20261211-133-k301.md): **Dec 11**
