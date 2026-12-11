@@ -11470,6 +11470,9 @@ struct host_resolve_miss {
     uint32_t unanswered; /* shards with no answer, sent or not */
 };
 
+static int host_resolve_batch(struct efs_raft_host *h, const struct efs_txid *t, const uint32_t *shards,
+                              uint32_t n, int decision, int stop);
+
 /* K209: RESOLVE every shard. A refusal by one shard's apply is passed over, so the shards behind it still
  * apply. With no answer from a group the rest of its shards would wait the same way: they are left for a
  * later pass. Returns the first failure; EFS_OK only when every shard answered OK.
@@ -11482,6 +11485,8 @@ static int host_resolve_shards(struct efs_raft_host *h, const struct efs_txid *t
     int first = EFS_OK;
 
     memset(miss, 0, sizeof(*miss));
+    if (host_resolve_batch(h, t, shards, n, decision, stop) == EFS_OK)
+        return EFS_OK;
     for (uint32_t i = 0; i < n; i++) {
         unsigned group = 1u << efs_raft_shard_group(shards[i]);
         int refused = 0;
@@ -11639,7 +11644,8 @@ static void host_fin_one(struct efs_raft_host *h, const struct host_fin_item *it
 #endif
     unsigned silent = 0; /* groups whose RESOLVE got no answer */
     int missed = 0;
-    for (i = 0; i < it->parts.n; i++) {
+    int batched = host_resolve_batch(h, &it->t, it->parts.shard, it->parts.n, dec, 0) == EFS_OK;
+    for (i = 0; !batched && i < it->parts.n; i++) {
         uint32_t sh = it->parts.shard[i];
         unsigned group = 1u << efs_raft_shard_group(sh);
 
@@ -22995,6 +23001,49 @@ static int host_resize_decide(void *user, const struct efs_txid *t,
         host_fin_add(ctx->host, t, parts, coord, HOST_FIN_ABORT);
     } else if (rc == EFS_ERR_BUSY)
         host_fin_add(ctx->host, t, parts, coord, 0);
+    return rc;
+}
+
+/* K283: a re-drive's RESOLVEs as one TXN_BATCH entry per group and one wait, as the first attempt sends them (K29).
+ * EFS_OK only when every RESOLVE answered OK. Anything else may have applied in part: the caller's per-shard loop
+ * sends them all again (replay-safe) and does K209's accounting.
+ * host_serving_forward: a SURRENDER a member forwarded (leadership moved under it) is served with the flag set, so
+ * that it is not forwarded again. These RESOLVEs are our own: they go one hop, marked, as the per-shard loop's
+ * (host_bg_propose) do from this thread, and the member that gets them does not forward them on. */
+static int host_resolve_batch(struct efs_raft_host *h, const struct efs_txid *t, const uint32_t *shards,
+                              uint32_t n, int decision, int stop)
+{
+    struct host_idx_ref refs[EFS_TXN_MAX_PART + 1];
+    struct host_txn_batch batch;
+    uint8_t cmd[22];
+    int rc = EFS_OK, nrefs = 0, hint = -1, serving = host_serving_forward;
+#if EFS_FAULTS
+    unsigned held = 0; /* groups whose entry the hook has seen */
+#else
+    (void)stop;
+#endif
+
+    if (n < 2)
+        return EFS_ERR_INVAL; /* one RESOLVE is one entry already */
+    host_serving_forward = 0;
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, refs, &nrefs, EFS_TXN_MAX_PART + 1);
+    for (uint32_t i = 0; i < n && rc == EFS_OK; i++) {
+        uint8_t group = efs_raft_shard_group(shards[i]);
+
+#if EFS_FAULTS
+        if (!(held & (1u << group)))
+            host_fault_resolve_entry_delay(stop);
+        held |= 1u << group;
+#endif
+        pack_resolve(cmd, t, shards[i], decision);
+        rc = host_txn_batch_add(h, &batch, group, cmd, sizeof(cmd), &hint);
+    }
+    if (rc == EFS_OK)
+        rc = host_txn_batch_flush(h, &batch, &hint);
+    host_txn_batch_drop(&batch);
+    host_serving_forward = serving;
+    if (rc == EFS_OK)
+        rc = host_wait_refs(h, refs, nrefs, &hint);
     return rc;
 }
 
