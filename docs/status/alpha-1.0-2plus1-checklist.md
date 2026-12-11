@@ -463,8 +463,9 @@ Historical October 22 legend (retained):
 | K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
 | K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | OPEN | yes | [K338](k/K338.md) |
 | K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput | OPEN | unstated | [K339](k/K339.md) |
+| K340 | a member's per-fragment store cost grows with its number of stores, so one writer is slower with 14 stores than with 4 | server, fragment store path (before the writer hand-off), against D113 | OPEN | unstated | [K340](k/K340.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 10 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (339 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 10 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (340 rows).
 <!-- K-REGISTER:END -->
 
 

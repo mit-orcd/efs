@@ -104,8 +104,27 @@ def run():
         assert '<script>' not in html and escape(NASTY) in html, path
     assert 'never a password, key or token' in ok(200, 'GET', '/ui/host_login')
     assert 'never a password, key or token' in ok(200, 'GET', '/ui/host_login/amd')
+    # a form page carries the stylesheet and marks NOT NULL columns required
+    html = ok(200, 'GET', '/ui/work_item/K339')
+    assert '<style>' in html and 'prefers-color-scheme:dark' in html
+    assert '<textarea id="f-title" name="title" required' in html and 'name="kind" required' not in html
+    assert '<option value="local_1" selected>' in ok(200, 'GET', '/ui/session_work/local_1/K339/fix')
+    ok(200, 'PATCH', '/api/work_item/K339', body={'state': 'ODD'})
+    assert '<option value="ODD" selected>' in ok(200, 'GET', '/ui/work_item/K339')
+    assert 'Nothing here yet' not in ok(200, 'GET', '/ui/host')
+    # a database error is shown beside the form, which keeps what was typed
+    html = ok(409, 'POST', '/ui/work_item', form={'id': 'K339', 'title': 'typed', 'state': 'OPEN'})
+    assert 'Not saved: UNIQUE' in html and '>\ntyped</textarea>' in html
+    assert 'Not saved: NOT NULL' in ok(409, 'POST', '/ui/work_item/K339', form={'title': '', 'state': 'OPEN'})
+    assert 'Not deleted: FOREIGN KEY' in ok(409, 'POST', '/ui/host/amd?delete=1', form={})
+
+    assert 'leave empty to number it' not in ok(200, 'GET', '/ui/member/%d' % member['id'])
+    cleared = dict(member, id='')
+    assert 'Not saved' in ok(409, 'POST', '/ui/member/%d' % member['id'], form=cleared)
+
     # the redirect after each POST is followed, so these end in 200
-    ok(200, 'POST', '/ui/work_item', form={'id': 'K5', 'title': 'a\r\nb', 'state': 'OPEN', 'kind': ''})
+    html = ok(200, 'POST', '/ui/work_item', form={'id': 'K5', 'title': 'a\r\nb', 'state': 'OPEN', 'kind': ''})
+    assert 'Row added.' in html
     assert ok(200, 'GET', '/api/work_item/K5')['title'] == 'a\nb'
     ok(200, 'POST', '/ui/work_item/K5', form={'id': 'K5', 'title': NASTY, 'state': 'FIXED', 'kind': ''})
     row = ok(200, 'GET', '/api/work_item/K5')

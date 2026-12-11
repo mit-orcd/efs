@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D113 — More drives must never make an operation slower: software uses every store in parallel (user, Dec 11)
+
+The user, Dec 11, in fable's chat, on the K339 finding that 14 stores per member wrote slower than 4: "it makes no sense to me, that more stores make read or write or meta data ops slower, that's a total any pattern.. more drives provide more raw perfirmance, the software needs to fully utilize that in parallel manners, more drives obviously also provide more capacity". What holds: a read, write or metadata rate that falls as stores per member rise is a defect, not an observation. A design that uses one store at a time for one mount where more are present is a defect against this rule. [K340](k/K340.md) (a per-fragment cost that grows with the store count) and [K331](k/K331.md) (one mount's fragment stores one at a time per member) are defects under it. Standing check proposed by fable, not yet built: the same write, read and create test at two store counts per member, the rate with more stores equal or higher. Whether either row blocks alpha 1.0 is the user's to say; not asked yet.
+
 ## D112 — K256 and K300 block alpha 1.0: find and fix the cost of one member leading both metadata groups (user, Dec 11)
 
 The user, Dec 11, in the coordinator's chat, asked whether the slowdown when one member leads both metadata groups should block alpha 1.0: "Yes, find and fix". What holds: [K256](k/K256.md) (the create rate about halves with that placement) and [K300](k/K300.md) (seven RDMA mounts run into their test limits with it) both block alpha 1.0. The answer is a found cause on the member and a fix with a red-before, not a published limit. A leader spread that only avoids the placement is not by itself the fix; it may come with one if the cause cannot be removed, by a further ruling.
