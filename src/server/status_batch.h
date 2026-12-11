@@ -170,8 +170,6 @@ static unsigned status_verdict(int rc, uint32_t state)
 {
     if (rc == EFS_OK)
         return state == EFS_PUT_TICKET_ADMITTED ? STATUS_ADMITTED : STATUS_REFUSED;
-    if (rc == EFS_ERR_FENCED) /* the asking member seals its floor on this one */
-        return STATUS_FENCED;
     return rc == EFS_ERR_STALE || rc == EFS_ERR_PROTO || rc == EFS_ERR_NOT_FOUND ||
                    rc == EFS_ERR_UNREGISTERED
                ? STATUS_REFUSED
@@ -243,7 +241,9 @@ static void host_status_batch_serve(struct efs_raft_host *h, uint8_t group, cons
             rc = efs_session_accept(h->kv, shard, t.id.client_uuid, t.id.session_epoch);
         if (rc == EFS_OK)
             rc = efs_put_ticket_get(h->kv, &t, &state);
-        salt |= (uint64_t)status_verdict(rc, state) << (2 * i);
+        /* FENCED comes only from efs_session_accept above, and the asking member seals its floor
+         * on it. A session owner never says it, here or in the single form: STALE or PROTO. */
+        salt |= (uint64_t)(rc == EFS_ERR_FENCED ? STATUS_FENCED : status_verdict(rc, state)) << (2 * i);
     }
     out->rc = EFS_OK;
     out->index = n;

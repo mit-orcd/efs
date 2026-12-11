@@ -365,6 +365,10 @@ How it follows rules a to d: two verdict bits per ticket and the count echoed, a
 
 **A ticket that is not admitted is then asked on its own**, with the single form. The mount asks this question too (to tell a published image from a rejected one), and the two verdict bits cannot carry that state. The first build dropped it: `test_k38_swept_hint_live` failed with `fsync()` = `EIO` (7 of 12 runs on amd with the first build, 0 of 12 on devel, alternating).
 
+**Only "not admitted" (`STALE`) asks alone.** A lost or failed exchange (a transport error, or `NOT_PRIMARY` after a leader change) refuses every fragment in the batch, and the mount retries them. A ticket answered `retry` or `fenced` is refused with that answer.
+
+**The session's owner group never answers `fenced`.** When the lane leader does not host that group it asks it once per batch, and the answer comes from the session record alone: admitted, refused (`STALE`, `PROTO`) or retry. A mount whose session has moved on is refused there, then asked alone, and gets the same `STALE` the single form gives on devel in that placement. `FENCED`, on which a member seals its floor (K54), comes only from the lane leader's own floor (`efs_session_accept`), after the owner has admitted. Unit cells: `tests/test_status_batch.c`.
+
 ### Measured: the fixed build, `fcstor004`, RDMA, four members
 
 Source `66be871e9` against devel `89e69e518`. 16 mounts, three runs each, alternating:

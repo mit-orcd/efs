@@ -433,6 +433,11 @@ static void owner_cells(void)
     host_status_owner_serve(&h, EFS_RAFT_GROUP_SHARD2, cmd, sizeof(cmd), &r);
     assert(r.rc == EFS_OK && r.index == 3 && reads == 1);
     assert(verdict(&r, 0) == STATUS_ADMITTED && verdict(&r, 1) == STATUS_REFUSED && verdict(&r, 2) == STATUS_ADMITTED);
+    /* An owner never says FENCED (the asking leader has no mapping for it): a session it no
+     * longer accepts is REFUSED, above. Whatever else arrives is "retry". */
+    admit_error = EFS_ERR_FENCED;
+    host_status_owner_serve(&h, EFS_RAFT_GROUP_SHARD2, cmd, sizeof(cmd), &r);
+    assert(verdict(&r, 0) == STATUS_ADMITTED && verdict(&r, 1) == STATUS_RETRY && verdict(&r, 2) == STATUS_ADMITTED);
     host_status_owner_serve(&h, EFS_RAFT_GROUP_SHARD, cmd, sizeof(cmd), &r);
     assert(r.rc == EFS_ERR_INVAL); /* sessions this group does not own */
     hosts_other = 0;
