@@ -12,7 +12,6 @@ code=r'''
 #include "efs/metadata.h"
 #include "delegation_fixture.h"
 __thread uint64_t efs_client_metadata_seq;
-#define EFS_WAIT_B_MS 30000u /* progress.h */
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
@@ -24,7 +23,10 @@ static uint64_t deadline,now=1000,seen;
 static int flush_rc,stat_rc,truncate_rc,flushes,truncates;
 static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
+#define EFS_WAIT_B_MS 30000u /* progress.h */
 static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
+static uint64_t busy_end,busy_seen; /* K335: what a BUSY answer would move the deadline to */
+static void efs_client_rpc_set_busy_end_ms(uint64_t e){busy_end=e;if(e)busy_seen=e;}
 static int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
 static int virt_kind(fuse_ino_t ino) {(void)ino;return 0;}
 static const struct fuse_ctx *ll_ctx(void) {return NULL;}
@@ -44,13 +46,17 @@ int main(void) {
  assert(!truncates&&seen==1200&&deadline==1200);
  flush_rc=EFS_OK;deadline=0;
  assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(truncates==1&&seen==31000&&!deadline);
+ assert(truncates==1&&seen==9000&&!deadline);
+ assert(busy_seen==31000&&!busy_end);
+ deadline=1200;assert(!efs_fuse_truncate_ino(1,0,&fi));
+ assert(busy_seen==1200&&!busy_end&&deadline==1200); /* never past the caller's own */
+ truncates=1;deadline=0;
  int before=flushes;deadline=1000;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
  assert(flushes==before&&deadline==1000);
  deadline=0;stat_rc=EFS_ERR_IO;
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
- assert(flushes==before&&seen==31000&&!deadline);
+ assert(flushes==before&&seen==9000&&!deadline);
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
  /* Real errno adapter: BUSY is distinct from already-expired admission. */
  stat_rc=EFS_ERR_BUSY;before=flushes;

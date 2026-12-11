@@ -759,11 +759,13 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
     uint64_t previous = efs_client_rpc_deadline_ms();
-    /* K335: the common no-progress budget (D64). A lock an attempt of this call lost with its member goes only with
-     * the recovery pass, at 5 s of age or more; a shorter bound answered EBUSY for a cluster that was recovering. */
-    uint64_t deadline = stats_now_ms() + EFS_WAIT_B_MS;
+    /* K335: 8 s for an answer. A member that answers BUSY has a lock or a pin in the way: from that answer on the call
+     * has the common no-progress budget (D64), counted from here. A request nobody answers still fails at the 8 s. */
+    uint64_t start = stats_now_ms(), deadline = start + 8000, busy_end = start + EFS_WAIT_B_MS;
     if (previous && previous < deadline)
         deadline = previous;
+    if (previous && previous < busy_end)
+        busy_end = previous;
     /* Include access discovery and flushing without extending a caller budget. */
     efs_client_rpc_set_deadline_ms(deadline);
     struct efs_metadata_barrier barrier = {0};
@@ -777,7 +779,9 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
         rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {
         efs_client_metadata_seq = barrier.id.seq;
+        efs_client_rpc_set_busy_end_ms(busy_end);
         rc = efs_fuse_truncate_run(ino, size, fi);
+        efs_client_rpc_set_busy_end_ms(0);
         efs_client_metadata_seq = 0;
     } else
         rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);

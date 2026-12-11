@@ -53,7 +53,9 @@ static uint64_t now_ms=1000, deadline, expected_deadline;
 static int deadline_checks, deadline_visits, refresh_error;
 static uint64_t stats_now_ms(void) { return now_ms; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
+#define EFS_WAIT_B_MS 30000u /* progress.h */
 static void efs_client_rpc_set_deadline_ms(uint64_t end) { deadline=end; }
+static void efs_client_rpc_set_busy_end_ms(uint64_t e){(void)e;}
 static void check_deadline(void) {
     if (deadline_checks) {
         assert(deadline==expected_deadline);

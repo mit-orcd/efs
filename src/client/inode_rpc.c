@@ -80,6 +80,20 @@ static __thread unsigned rpc_tl_lost;
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
 
+/* K335: ftruncate() gives its request 8 s. A member that answers BUSY has something in the way that goes when a
+ * transaction is driven or recovered, so that answer, and only that, moves the thread deadline to the end the caller
+ * set (the 30 s no-progress budget from its start). No answer: the deadline stays. */
+static __thread uint64_t rpc_tl_busy_end;
+void efs_client_rpc_set_busy_end_ms(uint64_t mono_ms)
+{
+    rpc_tl_busy_end = mono_ms;
+}
+static void rpc_busy_answered(uint8_t type)
+{
+    if (type == EFS_MSG_INODE_SETATTR && rpc_tl_busy_end > efs_client_rpc_deadline_ms())
+        efs_client_rpc_set_deadline_ms(rpc_tl_busy_end);
+}
+
 /* 1 for a directory mutation framed with its op-id suffix (I16). */
 static int rpc_identified(uint8_t type, uint32_t req_len)
 {
@@ -1403,6 +1417,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         }
         if (r->status == EFS_INODE_RPC_BUSY) {
             saw_busy = 1;
+            rpc_busy_answered(type);
             /* INODE_APPEND uses BUSY as the unflushed-reservation barrier.
              * The caller must flush + report before retrying; spinning here
              * holds g_append_mu for ~10s and deadlocks concurrent O_APPEND. */

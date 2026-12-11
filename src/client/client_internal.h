@@ -654,6 +654,8 @@ struct efs_ino_size_rec;
 void efs_client_rpc_set_deadline_ms(uint64_t mono_ms);
 uint64_t efs_client_rpc_deadline_ms(void);
 int efs_client_rpc_past_deadline(void);
+/* K335: monotonic ms the thread deadline moves to when a member answers a SETATTR BUSY. 0 clears. */
+void efs_client_rpc_set_busy_end_ms(uint64_t mono_ms);
 /* NULL, or called when the noted leader of a metadata group changes, from the
  * thread that read the reply: it must not block. */
 extern void (*efs_client_leader_moved)(void);
