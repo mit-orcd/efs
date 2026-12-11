@@ -70,7 +70,8 @@ EFS_EVIDENCE_PORTS=19450-19499 $P alone,shrink,grow,other,same,append,killb --go
 ```
 
 [`effects.py`](../../../scripts/evidence/k129/effects.py) prints one `K129 {json}` line per run and judges nothing;
-its header describes each cell. A death inside a `write()` is retried until `raft-append-holders` shows an open row.
+its header describes each cell
+([`effects_data.py`](../../../scripts/evidence/k129/effects_data.py) holds the written bytes). A death inside a `write()` is retried until `raft-append-holders` shows an open row.
 Tracebacks `ConnectionAbortedError` in its output are the writer process losing its killed mount. It deletes the member
 stores and stops its processes; delete both run directories afterwards.
 
