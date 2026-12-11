@@ -9,16 +9,24 @@
 static int snapshot(efs_ino_t ino, const char *path, char *bytes, size_t capacity)
 {
     int rc;
-    struct efs_inode row;
-    rc = efs_client_rpc_getattr(1, ino, &row);
+    struct efs_inode row, after;
     size_t got = 0;
-    if (rc == EFS_OK) {
-        efs_client_strict_ino = ino;
-        rc = efs_client_read(ino, 0, capacity, bytes, &got);
+    /* The size and the bytes come from two requests: when a publication lands between them, look again. */
+    for (int looks = 0; looks < 100; ++looks) {
+        rc = efs_client_rpc_getattr(1, ino, &row);
+        got = 0;
+        if (rc == EFS_OK) {
+            efs_client_strict_ino = ino;
+            rc = efs_client_read(ino, 0, capacity, bytes, &got);
+        }
+        if (rc == EFS_OK)
+            rc = efs_client_rpc_getattr(1, ino, &after);
+        if (rc != EFS_OK || after.size == row.size)
+            break;
     }
-    if (rc != EFS_OK || got != row.size) {
-        fprintf(stderr, "committed observation failed ino=%llu rc=%d bytes=%zu\n",
-                (unsigned long long)ino, rc, got);
+    if (rc != EFS_OK || got != row.size || after.size != row.size) {
+        fprintf(stderr, "committed observation failed ino=%llu rc=%d bytes=%zu size=%llu\n",
+                (unsigned long long)ino, rc, got, rc == EFS_OK ? (unsigned long long)row.size : 0ull);
         return 1;
     }
     FILE *out = fopen(path, "wb");
