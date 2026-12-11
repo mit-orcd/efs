@@ -130,8 +130,8 @@ static int status_ticket(const uint8_t *cmd, uint32_t i, struct efs_put_ticket *
     return efs_put_ticket_decode(cmd + 2 + i * EFS_PUT_TICKET_WIRE_LEN, EFS_PUT_TICKET_WIRE_LEN, t);
 }
 
-/* The session owner's verdicts for every ticket in `want`, in one request to the group this
- * member does not host. Anything but an answer leaves them BUSY. */
+/* The session owner's verdicts for every ticket in `want`, in one request to the leader of a
+ * group this member does not lead. Anything but an answer leaves them BUSY. */
 static void host_status_ask_owner(struct efs_raft_host *h, uint8_t owner, const uint8_t *batch,
                                   uint32_t want, int *admit)
 {
@@ -210,7 +210,7 @@ static void host_status_batch_serve(struct efs_raft_host *h, uint8_t group, cons
         admit[i] = EFS_ERR_BUSY;
     /* Every proof below begins here, after the whole batch arrived. */
     uint8_t covered = 0;
-    if (far && host_hosts(h, other)) {
+    if (far && host_leads_view(h, other)) {
         if (host_read_index_pair(h, other, group, &hint) == EFS_OK)
             covered = (uint8_t)((1u << group) | (1u << other));
     } else if (far) {
@@ -266,7 +266,7 @@ static void host_status_owner_serve(struct efs_raft_host *h, uint8_t group, cons
             return;
         }
     }
-    if (!host_hosts(h, group)) {
+    if (!host_leads_view(h, group)) {
         out->rc = EFS_ERR_NOT_PRIMARY;
         out->leader_hint = host_hint_leader(h, group);
         return;

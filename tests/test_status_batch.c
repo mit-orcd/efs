@@ -47,10 +47,12 @@ static int host_remote_cmd(struct efs_raft_host *, uint8_t, const uint8_t *, uin
                            struct efs_msg_raft_mkfs_reply *, int);
 
 /* ---- the leader's world ---- */
-static int leader = 1, hosts_other = 1, pair_rc, read_rc, reads, pairs, admits_fail_session = -1, admit_error;
+static int leader = 1, hosts_other = 1, leads_other = 1, pair_rc, read_rc, reads, pairs, admits_fail_session = -1, admit_error;
 static void host_view_get(int *gv, uint8_t g, struct host_view *v)
 {(void)gv;(void)g;*v=(struct host_view){1, leader ? EFS_RAFT_LEADER : 0, 2};}
 static int host_hosts(struct efs_raft_host *h, uint8_t g){(void)h;return g == EFS_RAFT_GROUP_SHARD || hosts_other;}
+static int host_leads_view(struct efs_raft_host *h, uint8_t g)
+{(void)h;return g == EFS_RAFT_GROUP_SHARD ? leader : hosts_other && leads_other;}
 static int host_group_retired(struct efs_raft_host *h, uint8_t g){(void)h;(void)g;return 0;}
 static int host_hint_leader(struct efs_raft_host *h, uint8_t g){(void)h;(void)g;return 3;}
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint){(void)h;(void)g;(void)hint;reads++;return read_rc;}
@@ -368,6 +370,14 @@ static void leader_cells(void)
     assert(verdict(&r, 0) == STATUS_ADMITTED && verdict(&r, 5) == STATUS_FENCED);
     pair_rc = 0;
 
+    /* K329: hosted but followed: no wait for the local copy, ONE request for all 32 tickets */
+    leads_other = 0;
+    owner_salt = STATUS_ADMITTED;
+    r = serve(cmd, len);
+    assert(r.rc == EFS_OK && owner_asks == 1 && owner_entries == 1 && !pairs && reads == 1);
+    assert(verdict(&r, 1) == STATUS_ADMITTED && verdict(&r, 2) == STATUS_ADMITTED);
+    leads_other = 1;
+
     /* not hosted: ONE request for all of them, one entry per distinct session */
     hosts_other = 0;
     for (unsigned i = 0; i < 32; i++)
@@ -444,6 +454,12 @@ static void owner_cells(void)
     host_status_owner_serve(&h, EFS_RAFT_GROUP_SHARD2, cmd, sizeof(cmd), &r);
     assert(r.rc == EFS_ERR_NOT_PRIMARY && r.leader_hint == 3);
     hosts_other = 1;
+    leads_other = 0; /* asked as the leader after it moved: says so, takes no read */
+    r = (struct efs_msg_raft_mkfs_reply){.leader_hint = -1};
+    reads = 0;
+    host_status_owner_serve(&h, EFS_RAFT_GROUP_SHARD2, cmd, sizeof(cmd), &r);
+    assert(r.rc == EFS_ERR_NOT_PRIMARY && r.leader_hint == 3 && !reads);
+    leads_other = 1;
     assert(STATUS_OWNER_ENTRY == 24 && rd32be(cmd + 18) == 1);
 }
 

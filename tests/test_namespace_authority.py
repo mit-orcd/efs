@@ -26,7 +26,7 @@ static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;
 int efs_session_get(struct efs_kv *kv,const uint8_t id[EFS_OPID_UUID_LEN],struct efs_session_rec *out){(void)kv;(void)id;fetches++;*out=rec;return store_rc;}
 int efs_session_bit_get(const uint8_t *bits,uint32_t shard){return (bits[shard>>3]>>(shard&7))&1;}
 uint32_t efs_kv_session_shard(const uint8_t id[EFS_OPID_UUID_LEN]){(void)id;return 1;}
-static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==0);return hosted;}
+static int host_leads_view(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==0);return hosted;}
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t len,struct efs_msg_raft_mkfs_reply *out,int prefer);
 '''+f+r'''
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t len,struct efs_msg_raft_mkfs_reply *out,int prefer){assert(prefer==-1);return host_session_get(h,cmd,len,group,NULL,&out->salt);}

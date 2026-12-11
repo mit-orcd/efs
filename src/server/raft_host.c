@@ -5923,6 +5923,15 @@ static int host_local_view(struct efs_raft_host *h, uint8_t group)
     return v.has && !host_group_retired(h, group);
 }
 
+/* K329: this member leads the group, by the published view (lock-free: asked on every stored write). */
+static int host_leads_view(struct efs_raft_host *h, uint8_t group)
+{
+    struct host_view v;
+
+    host_view_get(&h->gv, group, &v);
+    return host_hosts(h, group) && v.has && v.role == EFS_RAFT_LEADER;
+}
+
 /* K232 part 2: the cross-group mirror step (host_delegation_step) holds for the other group's leader while that
  * group has none, until a leader is known, the member stops, or HOST_DELEGATION_PARK_MS (900 ms, K236's bound, a
  * fixed park and not the request's deadline; under the client's 1 s probe of a member that owes a reply) passes;
@@ -16855,12 +16864,16 @@ static int host_session_establish_admit_covered(struct efs_raft_host *h,
     wr32be(query+18,shard);
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(cmd+2));
     uint64_t salt=0;int rc;
-    if (host_hosts(h,owner)) rc=host_session_get_covered(h,query,sizeof(query),owner,hint,&salt,covered);
+    /* K329: a following copy of the owner group can stay seconds behind, so each retry waits for a
+     * newer position and never gets there. Only its leader reads it here; anyone else asks the leader.
+     * A routing failure is "busy": the owner's leader is not where the client should send this. */
+    if (host_leads_view(h,owner)) rc=host_session_get_covered(h,query,sizeof(query),owner,hint,&salt,covered);
     else {
         struct efs_msg_raft_mkfs_reply reply;
         memset(&reply,0,sizeof(reply));
         rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);
         if (rc==EFS_OK) salt=reply.salt;
+        else if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_IO) rc=EFS_ERR_BUSY;
     }
     if (rc!=EFS_OK) return rc;
     uint32_t current=(uint32_t)salt;
@@ -16879,7 +16892,8 @@ static int host_session_establish_admit(struct efs_raft_host *h,
 
 /* STATUS is read-only: establish both fresh barriers before reading either
  * session or ticket. Overlap owner/lane waits through the existing bounded
- * pair mechanism; a missing local owner retains its authoritative RPC path.
+ * pair mechanism where this member leads the owner group; otherwise that
+ * group's leader is asked (K329).
  * The mask is request-local and is never carried across a proposal. */
 static int host_ticket_status_admit(struct efs_raft_host *h,const uint8_t *admission,
     uint32_t len,uint8_t group,int *hint,uint8_t *covered)
@@ -16887,7 +16901,7 @@ static int host_ticket_status_admit(struct efs_raft_host *h,const uint8_t *admis
     *covered=0;
     if(len!=HOST_SESS_REG_LEN)return EFS_ERR_INVAL;
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(admission+2));
-    if(host_hosts(h,owner)) {
+    if(host_leads_view(h,owner)) {
         int rc=host_read_index_pair(h,owner,group,hint);
         if(rc!=EFS_OK)return rc;
         *covered=(uint8_t)((1u<<owner)|(1u<<group));
@@ -18006,12 +18020,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * as settlement, or infer success from a zero index. */
         int settled=cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK && idx;
         /* STATUS has performed no proposal since its fresh paired proofs.
-         * Reuse only this request's covered lane (or the owner proof when
-         * they are the same group). A remote-only owner leaves the lane
-         * uncovered; ambiguous mutations still need a fresh lane proof. */
+         * Reuse only this request's covered lane. A remote-only owner leaves
+         * the lane uncovered; ambiguous mutations still need a fresh lane
+         * proof. */
         int status_covered=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS && rc==EFS_OK &&
-            ((ticket_read_covered&(1u<<group)) ||
-             group==efs_raft_shard_group(efs_kv_session_shard(ticket->id.client_uuid)));
+            (ticket_read_covered&(1u<<group));
         if(rc==EFS_OK || rc==EFS_ERR_BUSY || rc==EFS_ERR_STALE) {
             int proof=(settled || status_covered)?EFS_OK:host_read_index(h,group,&hint);uint32_t state=0;
             if(proof==EFS_OK)proof=efs_session_accept(h->kv,shard,ticket->id.client_uuid,ticket->id.session_epoch);
@@ -18292,6 +18305,12 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             rc = host_remote_cmd(h, group, cmd, clen, out, -1);
             if (rc != EFS_OK)
                 out->rc = rc;
+            return;
+        }
+        /* K329: a member asked as the leader that is not says so; it does not wait for its copy. */
+        if (host_serving_forward && !host_leads_view(h, group)) {
+            out->rc = EFS_ERR_NOT_PRIMARY;
+            out->leader_hint = host_hint_leader(h, group);
             return;
         }
         rc = host_session_get(h, cmd, clen, group, &hint, &salt);
