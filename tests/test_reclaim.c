@@ -754,6 +754,10 @@ static void t_proof_reclaim(int segment)
         assert(!access(target[0], F_OK));
         if (!segment) assert(!access(target[1], F_OK));
     }
+    /* Only attempts in the held window must find the guard busy: the second
+     * root's file takes the same mutex after this release. */
+    watched_mutex = NULL;
+    watched_rwlock = NULL;
     pthread_mutex_unlock(&proof_event_mu);
     if (segment)
         pthread_rwlock_unlock(server_segment_guard(0, id));
