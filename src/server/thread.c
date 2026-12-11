@@ -8,8 +8,8 @@ static int thread_create(pthread_t *tid, int detach, void *(*fn)(void *), void *
 {
     pthread_attr_t attr;
     int rc = pthread_attr_init(&attr);
-    if (rc != 0)
-        return rc;
+    if (rc != 0) /* a joinable thread can do without attributes; a detached one cannot */
+        return detach ? rc : pthread_create(tid, NULL, fn, arg);
     /* A refused stack size leaves the default one. */
     (void)pthread_attr_setstacksize(&attr, EFSD_THREAD_STACK);
     if (detach)
