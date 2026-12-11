@@ -424,7 +424,7 @@ Historical October 22 legend (retained):
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | FIXED | yes | [K298](k/K298.md) |
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
-| K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | OPEN | yes | [K301](k/K301.md) |
+| K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | FIXED | yes | [K301](k/K301.md) |
 | K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.2 observability (D110): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
 | K303 | a system call cannot be followed from the mount to the members | Alpha 1.2 observability (D110): a call ID on the wire | OPEN | no | [K303](k/K303.md) |
 | K304 | 22 trace switches, each with its own format | Alpha 1.2 observability (D110): one span record | OPEN | no | [K304](k/K304.md) |
@@ -461,7 +461,7 @@ Historical October 22 legend (retained):
 | K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 
-Current counts: 17 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (336 rows).
+Current counts: 18 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (336 rows).
 <!-- K-REGISTER:END -->
 
 
