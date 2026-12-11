@@ -58,13 +58,14 @@ FUSE_PREFIX=${EFS_FUSE_PREFIX-$(make -s fuse-prefix)}
 FUSE_LIBDIR=$FUSE_PREFIX/lib
 [ ! -d "$FUSE_PREFIX/lib64/pkgconfig" ] || FUSE_LIBDIR=$FUSE_PREFIX/lib64
 export PKG_CONFIG_PATH="$FUSE_LIBDIR/pkgconfig" LD_LIBRARY_PATH="$FUSE_LIBDIR"
-FL="$(pkg-config --libs fuse3) -Wl,-rpath,$FUSE_LIBDIR"
+FL="$(pkg-config --libs fuse3) -Wl,-rpath,/data1/efs/libfuse/$PIN/lib -Wl,-rpath,$FUSE_LIBDIR"
 build_start=$(date +%s)
 make -j"${EFS_BUILD_JOBS:-$(nproc)}" FUSE_LIBS="$FL" test-bins > build.log 2>&1 || echo "BUILD FAILED" > build.failed
 export EFS_BUILD_SECONDS=$(( $(date +%s) - build_start ))
 if [ ! -e build.failed ]; then
-    got=$(./efs-fuse --version | sed -n 's/^libfuse //p')
-    echo "efs-fuse loads libfuse ${got:-unknown} (pin $PIN, prefix $FUSE_PREFIX)" | tee -a libfuse.log
+    line=$(./efs-fuse --version | sed -n 's/^libfuse //p')
+    got=${line%% *}
+    echo "efs-fuse loads libfuse ${line:-unknown} (pin $PIN, prefix $FUSE_PREFIX)" | tee -a libfuse.log
     [ "$got" = "$PIN" ] || refuse "efs-fuse loads libfuse ${got:-unknown}, not the pinned $PIN"
 fi
 # Same FUSE_LIBS as the build: a relink inside the test recipe must keep

@@ -266,7 +266,8 @@ FUSE_CHECK = $(if $(findstring n,$(firstword -$(MAKEFLAGS))),,$(if $(filter $(LI
 # Recursive: read when a recipe runs, after a fresh tree built its prefix.
 FUSE_CFLAGS = $(FUSE_CHECK)$(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
 FUSE_LIBS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --libs fuse3 2>/dev/null)
-FUSE_LIBS += -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib64 -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib
+# The local root first, so a binary built over the shared fcstor home still loads the local copy (never NFS).
+FUSE_LIBS += -Wl,-rpath,/data1/efs/libfuse/$(LIBFUSE_VERSION)/lib -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib
 
 BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
               $(BLAKE3_DIR)/blake3_portable.o \

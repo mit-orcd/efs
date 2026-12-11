@@ -17,6 +17,7 @@
 
 #ifdef EFS_TABLE_CHECK
 #include <sys/syscall.h>
+#include <dlfcn.h>
 /* K224: does this thread hold idx_mu? glibc keeps the owner's thread id in the mutex. */
 static int idx_mu_held(void)
 {
@@ -795,6 +796,54 @@ static size_t client_settings_text(char *buf, size_t size)
     return efs_settings_render(buf, size, &rows, &cut);
 }
 
+/* io_uring=yes|no of the libfuse this process loaded: scripts/deps/build_libfuse.sh writes it into
+ * <prefix>/.efs-libfuse beside <prefix>/lib/libfuse3.so; "unknown" for a library without that file. */
+static const char *libfuse_io_uring(void)
+{
+    Dl_info di;
+    char dir[PATH_MAX], marker[PATH_MAX + 16], line[128];
+    const char *answer = "unknown";
+    if (!dladdr((void *)fuse_pkgversion, &di) || !di.dli_fname)
+        return answer;
+    snprintf(dir, sizeof(dir), "%s", di.dli_fname);
+    for (int up = 0; up < 2; up++) {
+        char *slash = strrchr(dir, '/');
+        if (!slash)
+            return answer;
+        *slash = '\0';
+    }
+    snprintf(marker, sizeof(marker), "%s/.efs-libfuse", dir);
+    FILE *f = fopen(marker, "r");
+    if (!f)
+        return answer;
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "io_uring=yes", 12))
+            answer = "yes";
+        else if (!strncmp(line, "io_uring=no", 11))
+            answer = "no";
+    }
+    fclose(f);
+    return answer;
+}
+
+/* "-o io_uring" in any form libfuse takes: -o a,io_uring / -oio_uring / -o io_uring=... */
+static int wants_io_uring(int argc, char **argv)
+{
+    for (int i = 1; i < argc; i++) {
+        const char *s = argv[i];
+        if (!strcmp(s, "-o") && i + 1 < argc)
+            s = argv[++i];
+        else if (!strncmp(s, "-o", 2))
+            s += 2;
+        else
+            continue;
+        for (const char *p = strstr(s, "io_uring"); p; p = strstr(p + 1, "io_uring"))
+            if ((p == s || p[-1] == ',') && (p[8] == '\0' || p[8] == ',' || p[8] == '='))
+                return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     /* Before transport, client pools or FUSE start any worker threads. */
@@ -838,10 +887,15 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--version")) {
             char buf[256];
-            printf("%s\nlibfuse %s\n", efs_version_string("efs-fuse", buf, sizeof(buf)),
-                   fuse_pkgversion());
+            printf("%s\nlibfuse %s io_uring=%s\n", efs_version_string("efs-fuse", buf, sizeof(buf)),
+                   fuse_pkgversion(), libfuse_io_uring());
             return 0;
         }
+    }
+    if (wants_io_uring(argc, argv) && !strcmp(libfuse_io_uring(), "no")) {
+        fprintf(stderr, "efs-fuse: -o io_uring needs a libfuse built with liburing; this host's has io_uring=no: "
+                "install liburing-devel (liburing-dev) and numactl-devel, then LIBFUSE_FORCE=1 scripts/deploy-libfuse.sh\n");
+        return 1;
     }
 
     /* Line-buffer logs even when stdout is a pipe (client.sh | tee). */

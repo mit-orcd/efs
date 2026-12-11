@@ -210,7 +210,7 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     assert not prefix.exists()
     out = installed(prefix, '3.18.4', LIBFUSE_VERSION='3.18.4')
     assert 'source: fuse-3.18.4 at commit %s' % c3184 in out and 'fuse-3.18.4 is not in the checked table' in out, out
-    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.18.4 commit %s\n' % c3184
+    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.18.4 commit %s\nio_uring=no\n' % c3184
     refused('holds libfuse 3.18.4, not 3.18.3; LIBFUSE_FORCE=1 replaces it')
     git(remote, 'branch', 'fuse-3.18.4', 'fuse-3.9.9')
     c399 = git(remote, 'rev-parse', 'fuse-3.9.9^{commit}')
@@ -222,7 +222,7 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     out = installed(prefix, '3.18.3', LIBFUSE_TARBALL=str(fake), LIBFUSE_FORCE='1',
                     PKG_CONFIG_PATH=str(prefix / 'lib/pkgconfig'))
     assert 'LIBFUSE_FORCE=1: replacing %s (held libfuse 3.18.4)' % prefix in out, out
-    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.18.3 tarball sha256 %s\n' % fake_sha
+    assert (prefix / '.efs-libfuse').read_text() == 'fuse-3.18.3 tarball sha256 %s\nio_uring=no\n' % fake_sha
     assert not (prefix / 'lib/libfuse3.so.3.18.4').exists()
     kept = tree_of(prefix)
     (prefix / 'bin').mkdir()
@@ -246,6 +246,7 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-') as d:
     installed(empty, '3.18.3', LIBFUSE_TARBALL=str(fake))
     git(remote, 'branch', '-D', 'fuse-3.18.4')
     installed(empty, '3.19.0', LIBFUSE_VERSION='3.19.0', LIBFUSE_FORCE='1', STUB_URING='1')
+    assert (empty / '.efs-libfuse').read_text().endswith('\nio_uring=yes\n')   # what efs-fuse --version prints
 
 # 6. Makefile: the host's fixed directory <root>/<pin> is the default fuse prefix (the first root that
 # holds it, else the first root), built by scripts/deploy-libfuse.sh, never by the tree; an explicit
@@ -291,6 +292,9 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:
     fixed(r1)
     assert shown() == 'prefix=[%s/%s]' % (r1, pin)                         # both: the first root
     assert shown('EFS_FUSE_PREFIX=/opt/fuse') == 'prefix=[/opt/fuse]'
+    (d / 'show.mk').write_text((d / 'show.mk').read_text() + 'show-libs:\n\t@echo "$(FUSE_LIBS)"\n')
+    libs = mk('show-libs', 'EFS_FUSE_PREFIX=/opt/fuse')[1]   # the local root first, never lib64
+    assert ('-Wl,-rpath,/data1/efs/libfuse/%s/lib -Wl,-rpath,/opt/fuse/lib' % pin) in libs and 'lib64' not in libs.replace('-L', ''), libs
     failed('EFS_FUSE_PREFIX is empty: efs never builds against the system fuse3', 'EFS_FUSE_PREFIX=', target='show-fuse-prefix')
     failed('EFS_FUSE_PREFIX is empty', target='show-fuse-prefix', EFS_FUSE_PREFIX='')
     # The check every fuse compile expands. It reads the prefix's own fuse3.pc, so a system one never answers.
@@ -333,14 +337,25 @@ with tempfile.TemporaryDirectory(prefix='efs-deploy-libfuse-') as d:
         return p.returncode, p.stdout + p.stderr
     rc, out = deploy()
     want = d / 'root/3.18.3'
-    assert rc == 0 and 'libfuse 3.18.3 at %s\n' % want in out, out
+    assert rc == 0 and 'libfuse 3.18.3 at %s io_uring=no\n' % want in out and 'no io_uring transport: -o io_uring is refused here' in out, out
     assert 'fusermount3 fusermount3 version: 3.99.9' in out and 'kernel %s' % os.uname().release in out and '(recorded, not pinned)' in out, out
     assert (want / '.efs-libfuse').is_file() and 'Version: 3.18.3\n' in (want / 'lib/pkgconfig/fuse3.pc').read_text()
-    before = (want / '.efs-libfuse').stat().st_mtime_ns
     rc, out = deploy()
-    assert rc == 0 and 'nothing to do' in out and 'libfuse 3.18.3 at %s\n' % want in out, out
-    assert (want / '.efs-libfuse').stat().st_mtime_ns == before
+    assert rc == 0 and 'nothing to do' in out and 'libfuse 3.18.3 at %s io_uring=no\n' % want in out, out
+    marker = (want / '.efs-libfuse')
+    marker.write_text(marker.read_text().split('\nio_uring=')[0] + '\n')   # a marker from before the line existed
+    rc, out = deploy(STUB_URING='1')
+    assert rc == 0 and 'io_uring=yes\n' in out and marker.read_text().endswith('\nio_uring=yes\n'), out
+    rc, out = deploy(LIBFUSE_ROOT=str(marker))   # a root that cannot be made
+    assert rc == 1 and 'create %s with this host' % marker in out and 'sudo mkdir -p' in out, out
     rc, out = deploy(LIBFUSE_VERSION='3.18.9')   # another version needs its own pinned tarball: refused, nothing written
     assert rc == 1 and not (d / 'root/3.18.9').exists(), out
+# 8. A built efs-fuse in this tree (Linux, after make): its RUNPATH lists the local root first.
+efs_fuse = root / 'efs-fuse'
+if efs_fuse.is_file() and shutil.which('readelf'):
+    dyn = subprocess.run(['readelf', '-d', str(efs_fuse)], capture_output=True, text=True).stdout
+    runpath = [l.split('[')[1].rstrip(']') for l in dyn.splitlines() if '(RUNPATH)' in l or '(RPATH)' in l]
+    pin = (root / 'scripts/deps/libfuse.version').read_text().strip()
+    assert runpath and runpath[0].split(':')[0] == '/data1/efs/libfuse/%s/lib' % pin, runpath
 print('build_libfuse: inputs, prefixes, marker, lock, git route, tarball route, FORCE replace and its failures, '
       'Makefile pin and prefix refusals, deploy script PASS')

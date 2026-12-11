@@ -634,15 +634,16 @@ class Driver(unittest.TestCase):
         (self.src / 'efsd').unlink(missing_ok=True)
         (self.src / 'efsd').symlink_to(efsd_stub(sha))
 
-    def stub_fuse(self, libfuse):
-        exe = self.src / 'efs-fuse'
-        exe.write_text(f'#!/bin/sh\necho "efs-fuse {SHA} (branch main)"\necho "libfuse {libfuse}"\n')
+    def stub_fuse(self, libfuse, uring='no', where=None):
+        exe = (where or self.src) / 'efs-fuse'
+        exe.parent.mkdir(exist_ok=True)
+        exe.write_text(f'#!/bin/sh\necho "efs-fuse {SHA} (branch main)"\necho "libfuse {libfuse} io_uring={uring}"\n')
         exe.chmod(0o755)
 
     def test_another_libfuse_is_refused(self):
         """Every measurement runs on the one pinned libfuse: nothing starts on another, or on none."""
         rc, text = self.go('--rows', 'K001')
-        self.assertIn(f'efs-fuse: libfuse {PIN}', (self.out / 'logs/libfuse.log').read_text())
+        self.assertIn(f'efs-fuse: libfuse {PIN} io_uring=no', (self.out / 'logs/libfuse.log').read_text())
         for make, want in ((lambda: self.stub_fuse('3.18.2'), f'loads libfuse 3.18.2, not the pinned {PIN}'),
                            (lambda: self.stub_fuse(''), f'loads libfuse unknown, not the pinned {PIN}'),
                            (lambda: (self.src / 'efs-fuse').unlink(), 'efs-fuse is missing: build the tree first')):
@@ -651,6 +652,17 @@ class Driver(unittest.TestCase):
                 self.go('--rows', 'K001')
             self.assertIn(want, str(stop.exception.code))
             self.assertFalse(self.d.joinpath(f'out{self.n}').exists())
+
+    def test_trees_with_different_libfuse_builds_are_refused(self):
+        """A tree built on a host with io_uring and one without differ: one measurement, one libfuse."""
+        other = self.d / 'faults'
+        self.stub_fuse(PIN, 'yes', other)
+        (other / 'efsd').symlink_to(efsd_stub(SHA))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as stop:
+            cr.main(['--plan', str(self.d / 'plan.tsv'), '--groups-file', str(self.d / 'groups.tsv'), '--src', str(self.src),
+                     '--faults', str(other), '--sha', SHA, '--dir', str(self.d / 'outx'), '--rows', 'K001'])
+        self.assertIn('load different libfuse builds', str(stop.exception.code))
 
     def fixture(self, mt, sha):
         """A make test result: test_raft passes (test_raft_store is another test), test_bad fails, test_slow is NOTRUN,

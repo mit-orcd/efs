@@ -912,17 +912,19 @@ def main(argv=None):
         if verdict:
             sys.exit(f'candidate_run: {t}: {why}')
     pin = (HERE / 'deps/libfuse.version').read_text().strip()
-    loaded = []  # one libfuse for every measurement: what each tree's efs-fuse loads at run time
+    loaded = []  # one libfuse for every measurement: what each tree's efs-fuse loads at run time, io_uring marker included
     for t in dict.fromkeys((a.src, a.faults)):
         exe = Path(t) / 'efs-fuse'
         if not exe.is_file():
             if t == a.src:
                 sys.exit(f'candidate_run: {exe} is missing: build the tree first')
             continue  # the groups that need it in the faults tree build it there, where make checks the pin
-        m = re.search(r'(?m)^libfuse (\S+)$', subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=30).stdout)
+        m = re.search(r'(?m)^libfuse (\S+)( io_uring=\S+)?$', subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=30).stdout)
         if not m or m.group(1) != pin:
             sys.exit(f'candidate_run: {exe} loads libfuse {m.group(1) if m else "unknown"}, not the pinned {pin}')
-        loaded.append(f'{exe}: libfuse {pin}')
+        loaded.append(f'{exe}: libfuse {pin}{m.group(2) or " io_uring=unknown"}')
+    if len({x.split(': ', 1)[1] for x in loaded}) > 1:
+        sys.exit('candidate_run: the trees load different libfuse builds: ' + '; '.join(loaded))
     (out / 'logs').mkdir(parents=True, exist_ok=True)
     put(out / 'logs' / 'libfuse.log', ''.join(x + '\n' for x in loaded))
     print('\n'.join(loaded))

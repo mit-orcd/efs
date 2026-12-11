@@ -201,7 +201,9 @@ dynamic=$(readelf -d "$libs")
 soname=$(printf '%s\n' "$dynamic" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
 # The io_uring transport (libfuse 3.18 on) is built only with liburing: read it
 # from the library's own NEEDED entries, not from what Meson was asked for.
+yn=no
 if printf '%s\n' "$dynamic" | grep -q '(NEEDED).*\[liburing\.so'; then
+    yn=yes
     uring="built (the library links liburing)"
 elif ver_lt "$version" 3.18.0; then
     uring="not built (libfuse $version has none; it comes with 3.18)"
@@ -211,7 +213,8 @@ fi
 [ -n "$soname" ] || die "no soname in $libs"
 lib=$libdir/$(basename "$libs")
 sum=$(sha256 "$libs")
-echo "$origin" > "$staged/$MARKER"
+# io_uring=yes|no: efs-fuse --version reads it from this file beside the library it loads
+printf '%s\nio_uring=%s\n' "$origin" "$yn" > "$staged/$MARKER"
 
 was_empty=0
 if [ $replace = 1 ]; then
