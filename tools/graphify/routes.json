@@ -1,4 +1,5 @@
 {"routes": [
+    {"question": "which session holds a file's cache rights", "component": "mgmt/efs_mgmt", "why": "efs-mgmt raft-rights-holder NODE:PORT INO (cmd_raft_rights_holder) prints the owner and barrier session; docs/how-it-works/failure-routes.md#raft-rights-holder is the P25 fence runbook (K296)"},
  {"question": "leader admission proposal windows", "component": "harness/stage3",
   "why": "scripts/evidence/p3j/private/README.md describes the bounded generated host/core producer; actual host arrival and ready proposal cohorts preserve identities and loss accounting; live Linux/P1/AB/Stage2 remain NOTRUN"},
  {"question": "Stage 3 round phases committed entries measurement", "component": "harness/stage3",
