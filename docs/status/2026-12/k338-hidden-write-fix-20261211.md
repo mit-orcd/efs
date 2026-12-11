@@ -87,11 +87,11 @@ built with `make libfuse`; on amd it is a copy of the K256 build's 3.18.3 (FUSE-
 
 **Disturbed runs.** The libfuse session also built and ran on amd (its run directory was created at 12:12 amd time and
 written until 12:46; the load average was 10.9 over 15 minutes at 12:44, mine having ended at about 12:41). My runs
-from about 12:30 on overlapped it: the unfixed healthy-appender series on amd, the two rounds of eight copies, and the
-ASan and TSan entries (their pass or fail does not depend on timing, but the TSan and ASan times do). The load average
-was 0.7 at 12:16, during my rate probe, and the fixed healthy-appender, cell and K190 runs were over by 12:12 or ran
-with no other load that I saw; the rate rows (about 12:05 to 12:20) are not known to be disturbed, not proven clean.
-The hidden-read counts and the pass or fail results stand; the timings named above do not.
+from about 12:20 on may have overlapped it: the mounted K190 cells, the ASan and TSan entries, the unfixed
+healthy-appender series on amd and the two rounds of eight copies. The fixed healthy-appender and dead-appender cells
+and the neighbouring K211 and K137 tests ran about 11:26 to 12:00, before its first file; the rate rows (about 12:05 to
+12:20) saw a load average of 0.7 at 12:16, so they are not known to be disturbed, but I did not record the load for
+each. The hidden-read counts and the pass or fail results stand; the timings of the runs named do not.
 
 **Limits.** The unfixed series ran on nuc, the fixed ones on amd. The healthy-appender series is a rate of one shape,
 not a count of every interleaving. A reservation opened after the host's read still lets a record through (the "not
