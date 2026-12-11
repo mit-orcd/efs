@@ -29,8 +29,8 @@ All 8 hidden reads of the unfixed nuc series were odd blocks.
 
 | check | devel `0629d300e` (unfixed) | fix |
 |---|---|---|
-| `tests/test_k338_hidden_write.py` (a reservation by `efs-mgmt raft-append`, B writes block 3) | FAIL 3 of 3 on nuc, 1 of 1 on amd: both calls return 0, `pread()` returns 0 bytes | PASS 3 of 3 alone, 36 to 38 s; 16 of 16 copies in two rounds of eight, 38.2 to 41.2 s (a first round started with no stagger lost 4 of 16 at startup: harness ports, not examined) |
-| healthy appender, B writes an odd block past the size 50 times a run, 10 runs, `effects.py natural` | nuc: **8 of 500** hidden, none lost, no call failed; amd (5 runs): 12 of 250. Each hidden read returned 0 bytes; after the appender stopped, B's descriptor and a fresh mount returned B's 131,072 bytes | amd: **0 of 500**, no call failed; write+fsync median 80 to 120 ms, longest 8.2 s (unfixed on amd: median 175 to 300 ms) |
+| `tests/test_k338_hidden_write.py` (a reservation by `efs-mgmt raft-append`, B writes block 3) | FAIL 3 of 3 on nuc, 1 of 1 on amd: both calls return 0, `pread()` returns 0 bytes | PASS 3 of 3 alone, 36 to 38 s; 16 of 16 copies in two rounds of eight, 38.2 to 41.2 s (disturbed: see below, so an upper bound) (a first round started with no stagger lost 4 of 16 at startup: harness ports, not examined) |
+| healthy appender, B writes an odd block past the size 50 times a run, 10 runs, `effects.py natural` | nuc: **8 of 500** hidden, none lost, no call failed; amd (5 runs, disturbed: see below): 12 of 250. Each hidden read returned 0 bytes; after the appender stopped, B's descriptor and a fresh mount returned B's 131,072 bytes | amd: **0 of 500**, no call failed; write+fsync median 80 to 120 ms, longest 8.2 s (unfixed on amd, disturbed: median 175 to 300 ms, so no latency comparison is claimed) |
 | dead appender, cells `other`, `killb`, `same`, `alone`, `append`, 3 runs each | | odd block (`other`, `killb`): `pwrite()` `EIO` after 31.7 s, the `fsync()` after it 0, no bytes stored, `stat()` and a third mount agree; after the fence the file is intact. `same`: `EIO` 30.1 s. `alone` and `append`: as before (`stat()` `EIO` 30 s; `O_APPEND` `write()` `EIO` 30 s) |
 | paused appender (`SIGSTOP` in a `write()`), cell `live`, 3 runs | hidden 10 of 10 on intel1 (readable 28 to 75 ms after the resume) | `pwrite()` `EIO` after 31.7 s, 3 of 3: refused, not hidden |
 | operator fence while the odd-block `pwrite()` waits | | the fence returns only once the waiting write gives up, ~27 s later; the retried write then succeeds and reads back. The same on the unfixed build for an even block (30.4 s), so it is not new; it is K129's |
@@ -84,6 +84,14 @@ method.
 **Placement and fuse.** Source and build trees were under `/tmp/efs-k338` on both hosts (before rule D114 reached
 this session); stores and mounts were under `/data1/efs/runs` and `/data1/efs/mounts`. The libfuse 3.18.3 on nuc was
 built with `make libfuse`; on amd it is a copy of the K256 build's 3.18.3 (FUSE-ONE allows a copy for this series).
+
+**Disturbed runs.** The libfuse session also built and ran on amd (its run directory was created at 12:12 amd time and
+written until 12:46; the load average was 10.9 over 15 minutes at 12:44, mine having ended at about 12:41). My runs
+from about 12:30 on overlapped it: the unfixed healthy-appender series on amd, the two rounds of eight copies, and the
+ASan and TSan entries (their pass or fail does not depend on timing, but the TSan and ASan times do). The load average
+was 0.7 at 12:16, during my rate probe, and the fixed healthy-appender, cell and K190 runs were over by 12:12 or ran
+with no other load that I saw; the rate rows (about 12:05 to 12:20) are not known to be disturbed, not proven clean.
+The hidden-read counts and the pass or fail results stand; the timings named above do not.
 
 **Limits.** The unfixed series ran on nuc, the fixed ones on amd. The healthy-appender series is a rate of one shape,
 not a count of every interleaving. A reservation opened after the host's read still lets a record through (the "not
