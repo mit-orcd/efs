@@ -1,6 +1,6 @@
 # Session tracking: entity-relationship model (Dec 11, 2026)
 
-An entity-relationship model (ERM) lists the tables of a database and how they connect. This one, for a small SQLite database, records which agent session works on which K row (a numbered defect or task) and on which hosts. Design only. **Login data says how to log in. It never holds a password, key, token or Duo answer.**
+An entity-relationship model (ERM) lists the tables of a database and how they connect. This one, for a small SQLite database, records which agent session works on which K row (a numbered defect or task) and on which hosts. Built in [`tools/tracker/`](../../tools/tracker/README.md). **Login data says how to log in. It never holds a password, key, token or Duo answer.**
 
 ```mermaid
 erDiagram
@@ -87,7 +87,7 @@ PK is primary key, FK is foreign key. All PK columns are NOT NULL. Times are UTC
 |---|---|---|---|
 | name PK | TEXT | cluster name | `fcstor-four` |
 | owner NOT NULL | TEXT | person or agent it belongs to | `codex` |
-| standing NOT NULL | INTEGER | 1 if long-lived and reserved, 0 for a test run's own | `1` |
+| standing NOT NULL | INTEGER | 1 if long-lived and reserved, 0 for a test run's own; no other value | `1` |
 | build_commit | TEXT | source commit of the running build | `4c12fa1438a2` |
 | transport | TEXT | tcp or rdma | `rdma` |
 | state NOT NULL | TEXT | up, down, removed | `up` |
