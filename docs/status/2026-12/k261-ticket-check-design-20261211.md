@@ -359,35 +359,41 @@ At one mount no check is refused; a forwarded check waits 1.7 to 2.1 ms (one wri
 
 ## A built (December 11)
 
-Code: `src/server/status_batch.h` (member queue, lane leader handler, owner list handler), one line in `host_remote_cmd()`, two new RPC tags in `include/efs/meta_cmd.h`. `put_upload.c` and the local-leader path are unchanged. Source `b44c77ae6` against devel `89e69e518`.
+Code: `src/server/status_batch.h` (member queue, lane leader handler, owner list handler), one line in `host_remote_cmd()`, two new RPC tags in `include/efs/meta_cmd.h`. `put_upload.c` and the local-leader path are unchanged. The first build was `b44c77ae6`; the fix for the bug below is `66be871e9`.
 
 How it follows rules a to d: two verdict bits per ticket and the count echoed, a count that differs refuses the whole batch; the leader's proofs start after the whole batch arrived, and it asks a group it does not host once per batch; a sender that finishes wakes the oldest queued question; each question keeps the 400 ms read budget counted from its own arrival.
 
-**A ticket that is not admitted is then asked on its own**, with the single form. The mount asks this question too (to tell a published image from a rejected one), and the two verdict bits cannot carry that state. The first build dropped it: `test_k38_swept_hint_live` failed with `fsync()` = `EIO` (@@K38@@).
+**A ticket that is not admitted is then asked on its own**, with the single form. The mount asks this question too (to tell a published image from a rejected one), and the two verdict bits cannot carry that state. The first build dropped it: `test_k38_swept_hint_live` failed with `fsync()` = `EIO` (7 of 12 runs on amd with the first build, 0 of 12 on devel, alternating).
 
-### Measured: `fcstor004`, RDMA, four members, three runs each, alternating
+### Measured: the fixed build, `fcstor004`, RDMA, four members
 
-| | devel | with A |
+Source `66be871e9` against devel `89e69e518`. 16 mounts, three runs each, alternating:
+
+| 16 mounts | devel | with A |
 |---|---|---|
-| 16 mounts, MB/s | 351, 363, 249 | **483, 501, 445** |
-| 16 mounts, checks refused for lack of a connection | 163, 58, 75 | **0, 0, 0** |
-| 16 mounts, fragments refused for any reason (of about 18,500) | 180, 59, 88 | 0, 1, 66 |
-| 16 mounts, wait for a connection per request | 92, 119, 57 ms | 0.9, 1.0, 1.7 ms |
-| 16 mounts, requests sent per forwarded fragment | 1.0 | 0.18, 0.16, 0.10 |
-| One writer, MB/s | 488, 490, 499 | 475, 534, 484 |
-| One writer, wait; requests per fragment | 1.1 to 1.3 ms; 1.0 | 0.01 ms; 0.46 to 0.61 |
-| 16 writers on one mount, MB/s | 522, 513, 451 | 557, 516, 505 |
-| 16 writers, wait; requests per fragment | 2.6 to 3.0 ms; 1.0 | under 0.01 ms; 0.44 to 0.48 |
+| MB/s | 201, 347, 346 (median 346) | **501, 497, 476 (median 497)** |
+| Checks refused for lack of a connection | 1,793, 143, 61 | **0, 0, 0** |
+| Fragments refused for any reason (of about 18,500) | 1,845, 145, 61 | 0, 0, 13 |
+| Wait for a connection per request | 91, 125, 88 ms | 0.8, 0.6, 0.8 ms |
+| Requests sent per forwarded fragment | 1.0 | 0.16, 0.21, 0.21 |
 
-No wrong files in any run. **The speed gain is in the 16-mount shape** (median 351 to 483 MB/s); the other two shapes did not move, as the design expected.
+One run each of the other shapes: one writer 478 (devel) and 469 MB/s (A), wait 1.6 ms and 0.02 ms; 16 writers on one mount 424 and 493 MB/s, wait 2.6 ms and under 0.01 ms. The first build (`b44c77ae6`, with the bug below) had three runs of each: one writer 488, 490, 499 against 475, 534, 484; 16 writers 522, 513, 451 against 557, 516, 505. No wrong files in any run.
 
-**Not zero: refusals for other reasons.** The third A run refused 66 fragments and the second 1 (all `EBUSY`, retried by the client). None was for lack of a connection: they were requests that ran out of their budget, or whose exchange failed, on members that were opening a new connection, and a setup took up to 400 ms in those runs, which is the whole budget of a check (from the counters; not traced). devel has the same two failures (up to 11 in a run), but with A one of them refuses every fragment in its batch.
+**The speed gain is in the 16-mount shape**; the other two did not move beyond their spread, as the design expected.
+
+**Not zero: refusals for other reasons.** One A run refused 13 fragments (`EBUSY`, retried by the client) and one first-build run 66. None was for lack of a connection: they were requests that ran out of their budget, or whose exchange failed, on members that were opening a new connection, and a setup took up to 400 ms in those runs, which is the whole budget of a check (from the counters; not traced). devel has the same two failures, but with A one of them refuses every fragment in its batch.
 
 ### Tests
 
 - `tests/test_status_batch.c` (run by `tests/test_ticket_status_pair.py`, the gate's time budget being full): the real queue and both handlers against stubs. 33 questions with replies held leave in 3 requests, two out at most; per-ticket verdicts; a question queued after a batch left gets a later proof (a fence between them is seen); a short or failed reply admits nobody; a deadline while queued and while in flight; one proof and one owner request per batch; an unreachable owner group makes only its tickets retry. 20 runs each under TSan and ASan+UBSan, no failure. Seven deliberate breakages of the header are all caught.
-- `tests/test_host_read_deadline.py` and `tests/test_read_retry_budget.py`: the 400 ms read budget now belongs to the batch request.
-@@TESTS@@
+- The same unit runs the real `host_remote_cmd` in front of the queue: a published, a rejected and an unknown ticket come back with their state and code. **Red on `b44c77ae6`**, green with the fix.
+- `tests/test_host_read_deadline.py` and `tests/test_read_retry_budget.py`: the 400 ms read budget now belongs to the batch request; "not admitted" from a batch asks the ticket alone.
+**On `amd` (December 11), head `67d2b6fa5` (the fix merged with devel `7a82c4bf2`) against that devel:**
+
+- `make -i -j8 EFS_FUSE_PREFIX= test`: the same three failures on both trees (`test_build_libfuse.py`, `test_k33_setup.py`, `test_qualify_driver.py`), nothing head-only. An earlier run of the first build had also failed `test_ticket_status_pair.py` (a gcc `-Werror` in the new unit), `test_txn_stack_frames.py` (9,216-byte frame; fixed by decoding one ticket at a time) and `test_k38_swept_hint_live.py`.
+- `test_k38_swept_hint_live.py`, 20 runs with the fix: 20 pass.
+- Mounted, with the fix, all exit 0: `test_w166_authority.py`, `test_k96_status_slots_live.py`, `test_k133_orphan_bodies.py`, `test_k54_member_down_fence.py`, `test_k54_member2_unmount.py`, `test_k225_patched_image.py`, `test_k190_swept_base_live.py`, `test_k88_chunk_hints_live.py`, and `test_k236_cross_mount.py` plain, `--members 6 --fence-receipt`, `--failed-shared-write`, `--failed-shared-append`, `--recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier`, `--concurrent-shared-writes`, `--fenced-resume-late`.
+- On the Mac: the new unit under TSan and under ASan+UBSan, 10 runs each, clean; seven deliberate breakages of the queue and the handlers, all caught.
 **Not covered:** a mounted case for a leader change with a batch out, or for a member stop with a batch in flight; more than one host; more than four members.
 
 ## Not this design: the per-session storage guard
@@ -396,7 +402,7 @@ No wrong files in any run. **The speed gain is in the 16-mount shape** (median 3
 
 ## Limits
 
-- A was measured on one host and one fixture; the 16-mount runs are 2 to 4 s long and devel's own rate there ranged from 212 to 363 MB/s across the day's runs.
+- A was measured on one host and one fixture; the 16-mount runs are 2 to 5 s long and devel's own rate there ranged from 201 to 363 MB/s across the day's runs.
 
 - The red-before after K333 is one host (`fcstor004`) and one fixture; its 16-mount runs are 2 to 5 s long.
 
@@ -415,7 +421,7 @@ No wrong files in any run. **The speed gain is in the 16-mount shape** (median 3
 
 ### A against devel
 
-`git archive` exports of `89e69e518` and `b44c77ae6`, each patched with `scripts/evidence/k261/status_probe.py TREE`, then `make libfuse && make efsd efs-fuse efs-mgmt`. Per cell `K261_WRITERS=8 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 K261_HOST=<rdma address> K261_ROOTS=<four store dirs> python3 scripts/evidence/k261/status_run.py TREE base one|w16big|w16m16`, three rounds with the trees alternating. Binaries: devel `efsd` `2e19cca1351e`, `efs-fuse` `8d824b02f44f`; with A `54a3c1fdc4f3`, `f6f415679d93`.
+`git archive` exports of `89e69e518` and `66be871e9`, each patched with `scripts/evidence/k261/status_probe.py TREE`, then `make libfuse && make efsd efs-fuse efs-mgmt`. Per cell `K261_WRITERS=8 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 K261_HOST=<rdma address> K261_ROOTS=<four store dirs> python3 scripts/evidence/k261/status_run.py TREE base one|w16big|w16m16`, three rounds with the trees alternating. Binaries: devel `efsd` `2e19cca1351e`, `efs-fuse` `8d824b02f44f`; with A `ae9744cda759`, `eb60f27e9560` (first build `54a3c1fdc4f3`, `f6f415679d93`). The 16-mount cells are `w16m16`.
 
 ### A's red-before after K333
 
