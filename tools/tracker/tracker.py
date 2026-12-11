@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sqlite3
+import time
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,23 +17,16 @@ SCHEMA = (Path(__file__).resolve().parent / 'schema.sql').read_text()
 SECRET_NOTE = 'host_login holds how to log in, never a password, key or token.'
 MAX_BODY = 1 << 20
 
-# Selects the standing clusters that still exist, for member rows `m`.
-STANDING = "JOIN cluster c ON c.name = m.cluster_name WHERE c.standing = 1 AND c.state <> 'removed'"
-# name -> (takes an argument, SQL)
+# name -> (takes an argument, SQL). 'login' is answered by host_detail().
 QUERIES = {
     'work': (True, '''SELECT s.id AS session_id, s.title, s.agent, s.state, w.role, u.host_name
         FROM session_work w JOIN session s ON s.id = w.session_id
         LEFT JOIN session_use u ON u.session_id = s.id AND u.ended_at IS NULL
         WHERE w.work_item_id = ? ORDER BY s.id, w.role, u.host_name'''),
-    'free-hosts': (False, f'''SELECT * FROM host WHERE name NOT IN (
-        SELECT m.host_name FROM member m {STANDING}
-        UNION SELECT t.host_name FROM mount t JOIN member m ON m.id = t.member_id {STANDING})
-        ORDER BY name'''),
-    'login': (True, '''SELECT h.name AS host_name, h.store_root, h.mount_root, h.allowed_uses, h.restrictions,
-        l.alias, l.method, l.user_name, l.wrapper, l.human_step
-        FROM host h LEFT JOIN host_login l ON l.host_name = h.name
-        WHERE h.name = ? ORDER BY l.alias'''),
-    'clusters': (False, '''SELECT c.name AS cluster_name, c.owner, c.standing, c.build_commit, c.transport, c.state,
+    'free-hosts': (False, '''SELECT * FROM host WHERE (can_build OR can_cluster)
+        AND name NOT IN (SELECT host_name FROM session_use WHERE ended_at IS NULL) ORDER BY name'''),
+    'login': (True, None),
+    'clusters': (False, '''SELECT c.name AS cluster_name, c.kind, c.nodes, c.build_commit, c.transport, c.state,
         m.node_no, m.host_name AS member_host, t.host_name AS mount_host, t.mount_point
         FROM cluster c LEFT JOIN member m ON m.cluster_name = c.name
         LEFT JOIN mount t ON t.member_id = m.id
@@ -44,12 +38,16 @@ QUERIES = {
         AND (u.ended_at IS NULL OR u.ended_at >= date('now'))
         ORDER BY u.started_at'''),
 }
+ACTIONS = {'POST /api/checkout': 'session_id, purpose, and cluster | kind | host; optional rdma, nodes',
+           'POST /api/release': 'session_id, optional cluster | host',
+           'GET /api/free': 'optional ?kind=', 'GET /api/held': ''}
 
 
 class Fail(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, held=None):
         super().__init__(message)
         self.status = status
+        self.held = held
 
 
 def connect(path):
@@ -166,6 +164,184 @@ def delete_row(db, tables, table, raw):
     return row
 
 
+# Check-out and release. The caller holds the write lock (BEGIN IMMEDIATE), so what
+# is read as free here is still free when the rows are inserted.
+
+def now():
+    return time.strftime('%Y-%m-%d %H:%M', time.gmtime())
+
+
+def rows_of(db, sql, *args):
+    return [dict(r) for r in db.execute(sql, args)]
+
+
+def open_holds(db):
+    return rows_of(db, '''SELECT u.session_id, s.agent, u.cluster_name AS cluster, u.host_name AS host, u.purpose,
+        u.started_at AS since, round((julianday('now') - julianday(u.started_at)) * 24, 1) AS hours
+        FROM session_use u JOIN session s ON s.id = u.session_id
+        WHERE u.ended_at IS NULL ORDER BY u.started_at, u.cluster_name, u.host_name''')
+
+
+def host_detail(db, name):
+    """Everything an agent needs to start on a host."""
+    found = rows_of(db, 'SELECT * FROM host WHERE name = ?', name)
+    if not found:
+        raise Fail(404, f'no such host: {name}')
+    host = found[0]
+    host['logins'] = rows_of(db, 'SELECT alias, method, user_name, wrapper FROM host_login '
+                                 'WHERE host_name = ? ORDER BY alias', name)
+    host['rules'] = rows_of(db, 'SELECT r.id, r.text FROM host_rule h JOIN rule r ON r.id = h.rule_id '
+                                'WHERE h.host_name = ? ORDER BY r.id', name)
+    return host
+
+
+def cluster_hosts(db, name):
+    return rows_of(db, 'SELECT host_name AS name, h.can_cluster, h.rdma_device FROM member m '
+                       'JOIN host h ON h.name = m.host_name WHERE cluster_name = ? '
+                       'GROUP BY host_name ORDER BY min(node_no)', name)
+
+
+def blockers(db, name, holds):
+    """Why this cluster cannot be handed out now, apart from its state. Empty: it can."""
+    hosts = cluster_hosts(db, name)
+    if not hosts:
+        return ['it has no members']
+    why = [h['name'] + ' has can_cluster=0' for h in hosts if not h['can_cluster']]
+    names = {h['name'] for h in hosts}
+    against = {r[0] for r in db.execute(
+        'SELECT b FROM cluster_conflict WHERE a = ? UNION SELECT a FROM cluster_conflict WHERE b = ?', [name, name])}
+    for h in holds:
+        if h['cluster'] == name or h['host'] in names or h['cluster'] in against:
+            text = f"{h['cluster'] or h['host']} is held by {h['session_id']} since {h['since']}"
+            if text not in why:
+                why.append(text)
+    return why
+
+
+def matching_clusters(db, kind=None, rdma=False, nodes=None):
+    out = []
+    for c in rows_of(db, 'SELECT * FROM cluster ORDER BY name'):
+        if kind is not None and c['kind'] != kind:
+            continue
+        if nodes is not None and c['nodes'] != nodes:
+            continue
+        hosts = cluster_hosts(db, c['name'])
+        c['rdma'] = int(bool(hosts) and all(h['rdma_device'] for h in hosts))
+        if rdma and not c['rdma']:
+            continue
+        out.append(c)
+    return out
+
+
+def free_things(db, kind=None):
+    holds = open_holds(db)
+    clusters = [c for c in matching_clusters(db, kind)
+                if c['state'] != 'down' and not blockers(db, c['name'], holds)]
+    hosts = [] if kind else [r['name'] for r in rows_of(db, QUERIES['free-hosts'][1])]
+    return {'clusters': clusters, 'hosts': hosts}
+
+
+def text_value(body, name):
+    value = body.get(name)
+    if not isinstance(value, str) or not value.strip():
+        raise Fail(400, f'{name} is required')
+    return value
+
+
+def check_session(db, body):
+    session = text_value(body, 'session_id')
+    if not db.execute('SELECT 1 FROM session WHERE id = ?', [session]).fetchone():
+        raise Fail(400, f'unknown session: {session} (POST /api/session first)')
+    return session
+
+
+def check_out(db, body):
+    unknown = set(body) - {'session_id', 'purpose', 'cluster', 'kind', 'host', 'rdma', 'nodes'}
+    if unknown:
+        raise Fail(400, 'unknown field: ' + ', '.join(sorted(unknown)))
+    session = check_session(db, body)
+    purpose = text_value(body, 'purpose')
+    targets = [t for t in ('cluster', 'kind', 'host') if t in body]
+    filtered = 'rdma' in body or 'nodes' in body
+    if len(targets) > 1 or not (targets or filtered):
+        raise Fail(400, 'give one of cluster, kind or host (or rdma / nodes)')
+    if body.get('rdma', 0) not in (0, 1):
+        raise Fail(400, 'rdma must be 0 or 1')
+    if 'nodes' in body and not isinstance(body['nodes'], int):
+        raise Fail(400, 'nodes must be a whole number')
+    holds = open_holds(db)
+    cluster = None
+    if 'host' in body:
+        if filtered:
+            raise Fail(400, 'rdma and nodes pick a cluster, not a host')
+        host = host_detail(db, text_value(body, 'host'))
+        mine = [h for h in holds if h['host'] == host['name']]
+        if not (host['can_build'] or host['can_cluster']):
+            raise Fail(409, host['name'] + ' has can_build=0 and can_cluster=0', [])
+        if mine:
+            h = mine[0]
+            raise Fail(409, f"{host['name']} is held by {h['session_id']} since {h['since']}", mine)
+        hosts = [host['name']]
+    else:
+        kind = text_value(body, 'kind') if 'kind' in body else None
+        candidates = matching_clusters(db, kind, bool(body.get('rdma')), body.get('nodes'))
+        if 'cluster' in body:
+            # Asked for by name: a cluster that is down may be held, for example to repair it.
+            name = text_value(body, 'cluster')
+            candidates = [c for c in candidates if c['name'] == name]
+            if not candidates:
+                raise Fail(404, f'no such cluster, or it does not match rdma / nodes: {name}')
+        reasons = []
+        for c in candidates:
+            why = ['it is down'] if c['state'] == 'down' and 'cluster' not in body else []
+            why += blockers(db, c['name'], holds)
+            if not why:
+                cluster = c
+                break
+            reasons.append(c['name'] + ': ' + ', '.join(why))
+        if cluster is None:
+            raise Fail(409, 'nothing free: ' + ('; '.join(reasons) or 'no cluster matches'), holds)
+        hosts = [h['name'] for h in cluster_hosts(db, cluster['name'])]
+        cluster['rules'] = rows_of(db, 'SELECT r.id, r.text FROM cluster_rule c JOIN rule r ON r.id = c.rule_id '
+                                       'WHERE c.cluster_name = ? ORDER BY r.id', cluster['name'])
+        cluster['members'] = rows_of(db, 'SELECT node_no, host_name, store_paths FROM member '
+                                         'WHERE cluster_name = ? ORDER BY node_no', cluster['name'])
+    since = now()
+    for host in hosts:
+        db.execute('INSERT INTO session_use (session_id, host_name, cluster_name, purpose, started_at) '
+                   'VALUES (?, ?, ?, ?, ?)', [session, host, cluster and cluster['name'], purpose, since])
+    return {'session_id': session, 'since': since, 'cluster': cluster,
+            'hosts': [host_detail(db, h) for h in hosts]}
+
+
+def release(db, body):
+    unknown = set(body) - {'session_id', 'cluster', 'host'}
+    if unknown:
+        raise Fail(400, 'unknown field: ' + ', '.join(sorted(unknown)))
+    if 'cluster' in body and 'host' in body:
+        raise Fail(400, 'give cluster or host, not both')
+    session = check_session(db, body)
+    mine = [h for h in open_holds(db) if h['session_id'] == session]
+    if 'cluster' in body:
+        name = text_value(body, 'cluster')
+        released = [h for h in mine if h['cluster'] == name]
+        where, args = ' AND cluster_name = ?', [name]
+    elif 'host' in body:
+        name = text_value(body, 'host')
+        released = [h for h in mine if h['host'] == name and h['cluster'] is None]
+        where, args = ' AND host_name = ? AND cluster_name IS NULL', [name]
+        part_of = [h['cluster'] for h in mine if h['host'] == name and h['cluster']]
+        if not released and part_of:
+            raise Fail(409, f'{name} is held as part of cluster {part_of[0]}: release the cluster', mine)
+    else:
+        name, released, where, args = 'anything', mine, '', []
+    if not released:
+        raise Fail(409, f'{session} does not hold {name}', mine)
+    db.execute('UPDATE session_use SET ended_at = ? WHERE session_id = ? AND ended_at IS NULL' + where,
+               [now(), session] + args)
+    return {'session_id': session, 'released': released}
+
+
 # HTML
 
 STYLE = """
@@ -226,12 +402,16 @@ CHOICES = {
     ('session', 'state'): ('running', 'idle', 'done', 'stopped'),
     ('session_work', 'role'): ('fix', 'review', 'gate'),
     ('host_login', 'method'): ('ssh', 'orcd-wrapper', 'wsl'),
-    ('cluster', 'standing'): ('0', '1'),
+    ('cluster', 'kind'): ('orcd-mini', 'orcd-micro', 'orcd-medium', 'local-mini', 'local-micro'),
+    ('host', 'can_build'): ('0', '1'),
+    ('host', 'can_cluster'): ('0', '1'),
+    ('host', 'long_runs'): ('0', '1'),
     ('cluster', 'transport'): ('tcp', 'rdma'),
-    ('cluster', 'state'): ('up', 'down', 'removed'),
+    ('cluster', 'state'): ('up', 'off', 'down'),
 }
 SELECT_LIMIT = 200
-DONE = {'added': 'Row added.', 'saved': 'Changes saved.', 'deleted': 'Row deleted.'}
+DONE = {'added': 'Row added.', 'saved': 'Changes saved.', 'deleted': 'Row deleted.',
+        'checked-out': 'Checked out.', 'released': 'Released.'}
 
 
 def hue(tables, table):
@@ -239,8 +419,8 @@ def hue(tables, table):
 
 
 def page(tables, title, body, current=None):
-    links = ''.join(f'<a href="/ui/{t}"' + (' aria-current="page"' if t == current else '') + f'>{t}</a>'
-                    for t in tables)
+    links = ''.join(f'<a href="/ui/{t}"' + (' aria-current="page"' if t == current else '') +
+                    f'>{"In use" if t == "inuse" else t}</a>' for t in ['inuse'] + list(tables))
     return ('<!doctype html><html lang="en"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>' + escape(title) + '</title><style>' + STYLE + '</style>'
@@ -357,6 +537,52 @@ def delete_page(tables, table, action, row, banner=''):
     return page(tables, f'delete from {table}?', banner + card('this cannot be undone', inner), table)
 
 
+def done_banner(query):
+    message = DONE.get(query.get('done', [''])[0])
+    return f'<p class="done" role="status">{message}</p>' if message else ''
+
+
+def options(values):
+    return ''.join(f'<option value="{escape(v)}">{escape(label)}</option>' for v, label in values)
+
+
+def inuse_page(db, tables, banner=''):
+    groups = {}
+    for h in open_holds(db):
+        what = ('cluster', h['cluster']) if h['cluster'] else ('host', h['host'])
+        groups.setdefault((h['session_id'], what, h['purpose'], h['since']), []).append(h['host'])
+    if groups:
+        out = ['<div class="scroll"><table><tr><th>what</th><th>hosts</th><th>session</th><th>purpose</th>'
+               '<th>since (UTC)</th><th class="actions">actions</th></tr>']
+        for (session, (kind, name), purpose, since), hosts in groups.items():
+            cells = ''.join('<td>' + escape(v) + '</td>'
+                            for v in (name, ', '.join(hosts), session, purpose, since))
+            out.append(f'<tr>{cells}<td class="actions"><form class="inline" method="post" action="/ui/inuse">'
+                       '<input type="hidden" name="action" value="release">'
+                       f'<input type="hidden" name="session_id" value="{escape(session)}">'
+                       f'<input type="hidden" name="{kind}" value="{escape(name)}">'
+                       '<button class="danger small">release</button></form></td></tr>')
+        listing = ''.join(out) + '</table></div>'
+    else:
+        listing = '<p class="empty">Nothing is checked out.</p>'
+    column = lambda sql: [r[0] for r in db.execute(sql)]
+    what = ('<option value="">choose one</option><optgroup label="any free of a kind">' +
+            options(('kind:' + k, k) for k in column('SELECT DISTINCT kind FROM cluster ORDER BY 1')) +
+            '</optgroup><optgroup label="cluster">' +
+            options(('cluster:' + c, c) for c in column('SELECT name FROM cluster ORDER BY 1')) +
+            '</optgroup><optgroup label="host">' +
+            options(('host:' + h, h) for h in column('SELECT name FROM host ORDER BY 1')) + '</optgroup>')
+    sessions = '<option value="">choose one</option>' + options(
+        (i, i) for i in column('SELECT id FROM session ORDER BY 1'))
+    form = ('<form class="pad" method="post" action="/ui/inuse"><input type="hidden" name="action" value="checkout">'
+            f'<label for="f-what">what<span class="req">required</span></label><select id="f-what" name="what" required>{what}</select>'
+            f'<label for="f-session">session<span class="req">required</span></label><select id="f-session" name="session_id" required>{sessions}</select>'
+            '<label for="f-purpose">purpose<span class="req">required</span></label><textarea id="f-purpose" name="purpose" rows="1" cols="32" required></textarea>'
+            '<p class="buttons"><button class="primary">check out</button></p></form>')
+    count = '1 hold' if len(groups) == 1 else f'{len(groups)} holds'
+    return page(tables, 'In use', banner + card(count, listing) + card('check out', form), 'inuse')
+
+
 class Handler(BaseHTTPRequestHandler):
     db_path = ''
     tables = {}
@@ -372,6 +598,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def body(self):
+        if self.raw is None:
+            self.raw = self.read_body()
+        return self.raw
+
+    def read_body(self):
         try:
             n = int(self.headers.get('Content-Length', 0))
         except ValueError:
@@ -408,11 +639,17 @@ class Handler(BaseHTTPRequestHandler):
     def handle_any(self):
         parts = urlsplit(self.path)
         is_api = parts.path == '/api' or parts.path.startswith('/api/')
+        self.raw = None
         try:
             self.check_origin()
+            if self.command != 'GET':
+                self.body()  # read before taking the lock
             db = connect(self.db_path)
             try:
                 with db:  # one transaction per request
+                    if self.command != 'GET':
+                        # Take the write lock before reading, or two check-outs both see "free".
+                        db.execute('BEGIN IMMEDIATE')
                     if is_api:
                         status, result = self.api(db, parts)
                         reply = (status, json.dumps(result, indent=1))
@@ -421,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 db.close()
         except Fail as e:
-            self.error(is_api, e.status, str(e))
+            self.error(is_api, e.status, str(e), e.held)
         except sqlite3.IntegrityError as e:
             self.error(is_api, 409, str(e))
         except (sqlite3.Error, OverflowError, UnicodeError) as e:
@@ -432,9 +669,12 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = do_POST = do_PATCH = do_DELETE = handle_any
 
-    def error(self, is_api, status, message):
+    def error(self, is_api, status, message, held=None):
         if is_api:
-            self.send(status, json.dumps({'error': message}))
+            reply = {'error': message}
+            if held is not None:
+                reply['held'] = held
+            self.send(status, json.dumps(reply, indent=1))
         else:
             self.send(status, page(self.tables, 'error', alert(message)), 'text/html')
 
@@ -449,9 +689,19 @@ class Handler(BaseHTTPRequestHandler):
         if not path:
             if method != 'GET':
                 raise Fail(405, 'read only')
-            return 200, {'tables': self.tables,
+            return 200, {'tables': self.tables, 'actions': ACTIONS,
                          'queries': ['/api/q/' + n + ('/<arg>' if a else '') for n, (a, _) in QUERIES.items()]}
         name, slash, raw = path.partition('/')
+        if name in ('checkout', 'release') and not slash:
+            if method != 'POST':
+                raise Fail(405, 'POST only')
+            return 200, (check_out if name == 'checkout' else release)(db, self.json_body())
+        if name in ('free', 'held') and not slash:
+            if method != 'GET':
+                raise Fail(405, 'read only')
+            if name == 'held':
+                return 200, open_holds(db)
+            return 200, free_things(db, parse_qs(parts.query).get('kind', [None])[0])
         if name == 'q':
             query, _, arg = raw.partition('/')
             if method != 'GET':
@@ -459,6 +709,8 @@ class Handler(BaseHTTPRequestHandler):
             if query not in QUERIES or bool(arg) != QUERIES[query][0]:
                 raise Fail(404, f'unknown query: {raw}')
             needs_arg, sql = QUERIES[query]
+            if query == 'login':
+                return 200, host_detail(db, unquote(arg))
             return 200, [dict(r) for r in db.execute(sql, [unquote(arg)] if needs_arg else [])]
         table = self.table(name)
         if not slash:
@@ -490,20 +742,21 @@ class Handler(BaseHTTPRequestHandler):
             for t in self.tables:
                 count = db.execute('SELECT count(*) FROM "' + t + '"').fetchone()[0]
                 items += f'<li style="--h:{hue(self.tables, t)}"><a href="/ui/{t}">{t}</a>: {count} rows</li>'
-            body = '<ul class="tables">' + items + '</ul><p><a href="/api">API</a></p>'
+            body = ('<p><a class="button primary" href="/ui/inuse">In use: check out and release</a></p>'
+                    '<ul class="tables">' + items + '</ul><p><a href="/api">API</a></p>')
             return 200, page(self.tables, 'EFS tracker', body), 'text/html'
         if not parts.path.startswith('/ui/'):
             raise Fail(404, 'no such page')
         name, slash, raw = parts.path[len('/ui/'):].partition('/')
+        if name == 'inuse' and not slash:
+            return self.inuse(db, parts)
         table = self.table(name)
         spec = self.tables[table]
         query = parse_qs(parts.query)
         deleting = 'delete' in query
         if self.command == 'GET':
             if not slash:
-                message = DONE.get(query.get('done', [''])[0])
-                banner = f'<p class="done" role="status">{message}</p>' if message else ''
-                return 200, table_page(db, self.tables, table, banner), 'text/html'
+                return 200, table_page(db, self.tables, table, done_banner(query)), 'text/html'
             row = get_row(db, self.tables, table, raw)
             action = url(table, row, spec['key'])
             if deleting:
@@ -537,6 +790,29 @@ class Handler(BaseHTTPRequestHandler):
                 body = edit_page(db, self.tables, table, parts.path, form, banner)
             return status, body, 'text/html'
         return 303, '', 'text/html', f'/ui/{table}?done={done}'
+
+
+    def inuse(self, db, parts):
+        if self.command == 'GET':
+            return 200, inuse_page(db, self.tables, done_banner(parse_qs(parts.query))), 'text/html'
+        form = {k: v[-1] for k, v in parse_qs(self.body()).items()}
+        action = form.pop('action', '')
+        try:
+            if action == 'release':
+                release(db, form)
+                done = 'released'
+            elif action == 'checkout':
+                kind, _, name = form.pop('what', '').partition(':')
+                if kind not in ('kind', 'cluster', 'host'):
+                    raise Fail(400, 'choose what to check out')
+                form[kind] = name
+                check_out(db, form)
+                done = 'checked-out'
+            else:
+                raise Fail(400, 'unknown action')
+        except Fail as e:
+            return e.status, inuse_page(db, self.tables, alert(str(e))), 'text/html'
+        return 303, '', 'text/html', '/ui/inuse?done=' + done
 
 
 def main():

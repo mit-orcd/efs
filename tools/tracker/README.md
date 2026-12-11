@@ -16,14 +16,24 @@ The database file is `--db`, else `$EFS_TRACKER_DB`, else `~/efs-artifacts/track
 
 There is no authentication. That is why the server binds `127.0.0.1` only and must never bind another address. It also refuses requests from other web sites (wrong `Host` or `Origin` header).
 
-## If your database is older
+## Check out and release
 
-A database made before `host` had `source_dir`, `build_dir` and `build_notes` is refused. Add them once, with `sqlite3 ~/efs-artifacts/tracker.db`:
+Create your session once (`POST /api/session`), then:
 
-```sql
-ALTER TABLE host ADD COLUMN source_dir TEXT;
-ALTER TABLE host ADD COLUMN build_dir TEXT;
-ALTER TABLE host ADD COLUMN build_notes TEXT;
+```bash
+curl -H 'Content-Type: application/json' -d '{"session_id":"local_1111","purpose":"K339","kind":"orcd-micro"}' http://127.0.0.1:8765/api/checkout
+```
+
+```bash
+curl -H 'Content-Type: application/json' -d '{"session_id":"local_1111"}' http://127.0.0.1:8765/api/release
+```
+
+```bash
+curl 'http://127.0.0.1:8765/api/free?kind=orcd-micro'
+```
+
+```bash
+curl http://127.0.0.1:8765/api/held
 ```
 
 ## API
@@ -71,15 +81,10 @@ Times are UTC text, `YYYY-MM-DD HH:MM`. `ended_at` is null while something is st
 | URL | answers |
 |---|---|
 | `/api/q/work/K339` | sessions on K339 and the hosts they use now |
-| `/api/q/free-hosts` | hosts with no member or mount of a standing cluster |
-| `/api/q/login/fcstor011` | how to log in, and where stores and mounts go |
-| `/api/host/amd` | the whole host row, including where source goes and how to build |
-| `/api/q/clusters` | each cluster's commit, members and mounts |
+| `/api/q/free-hosts` | hosts with no hold |
+| `/api/q/login/fcstor011` | logins, flags, paths and rules of a host |
+| `/api/q/clusters` | each cluster's kind, commit, members and mounts |
 | `/api/q/host-sessions/amd` | sessions that used amd today (UTC) |
-
-```bash
-curl http://127.0.0.1:8765/api/q/free-hosts
-```
 
 ## Test
 
