@@ -4,6 +4,15 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 435: K341 opened](ledger/20261211-174-k341.md): **Dec 11**
+- [Wave 433: K338 correction](ledger/20261211-173-k338-correction.md): **Dec 11**
+- [Wave 432: K129 measured, K338 confirmed](ledger/20261211-172-k129-k338.md): **Dec 11**
+- [Wave 431: D113, K340](ledger/20261211-171-d113-k340.md): **Dec 11**
+- [Wave 430: K339 and K260 evidence](ledger/20261211-170-k339-gate.md): **Dec 11**
+- [Wave 429: K339 evidence](ledger/20261211-169-k339-evidence.md): **Dec 11**
+- [Wave 425: evidence notes](ledger/20261211-168-evidence.md): **Dec 11**
+- [Wave 423: K339 opened, K338 note](ledger/20261211-167-k339.md): **Dec 11**
+- [Wave 421: K338 opened](ledger/20261211-166-k338.md): **Dec 11**
 - [Wave 420: K261 FIXED](ledger/20261211-165-k261.md): **Dec 11**
 - [Wave 419: D112, K256 blocks alpha](ledger/20261211-164-d112.md): **Dec 11**
 - [Wave 418: K268 FIXED; K337 parked](ledger/20261211-163-k268-k337.md): **Dec 11**
