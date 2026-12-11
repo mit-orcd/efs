@@ -3,7 +3,8 @@
 #
 # Environment (the Makefile target passes its variables through):
 #   LIBFUSE_VERSION  3.X.Y to build instead of libfuse.version (3.18.0 or newer)
-#   LIBFUSE_PREFIX   install path; default deps/libfuse in the source tree
+#   LIBFUSE_PREFIX   install path; scripts/deploy-libfuse.sh gives the host's fixed directory,
+#                    run by hand the default is deps/libfuse in the source tree (only when asked)
 #   LIBFUSE_FORCE    1 = replace an existing libfuse prefix
 #   LIBFUSE_TARBALL  offline route: a fuse-3.X.Y.tar.gz with a pinned sha256
 #   LIBFUSE_REMOTE   a file:// git repository to read tags from (tests only)
@@ -228,6 +229,4 @@ fi
 say "installed fuse3 $installed in $prefix"
 say "library $lib soname $soname sha256 $sum"
 say "io_uring transport: $uring"
-if [ "$prefix" != "$(canon "$default_prefix")" ]; then
-    say "make needs EFS_FUSE_PREFIX=$prefix to build against it"
-fi
+say "make finds the host's fixed directory by itself; any other needs EFS_FUSE_PREFIX=$prefix"

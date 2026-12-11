@@ -238,17 +238,20 @@ MGMT_SRC = src/mgmt/efs_mgmt.c
 MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 
-# fuse3 is always one exact libfuse, the version in scripts/deps/libfuse.version, from a
-# private prefix: deps/libfuse by default (when it is missing, `make` builds it first), or
-# EFS_FUSE_PREFIX=<dir>. Never the system fuse3. LIBFUSE_VERSION=3.X.Y changes the version
-# only when given explicitly.
+# fuse3 is always one exact libfuse, the version in scripts/deps/libfuse.version, built once
+# per host by scripts/deploy-libfuse.sh into /data1/efs/libfuse/<version> (the fcstor NFS
+# home: ~/efs/libfuse/<version>) and found there by itself; or EFS_FUSE_PREFIX=<dir>. Never
+# the system fuse3, and no tree builds its own copy. LIBFUSE_VERSION=3.X.Y changes the
+# version only when given explicitly. docs/how-it-works/libfuse.md.
 LIBFUSE_VERSION ?= $(shell cat scripts/deps/libfuse.version)
-FUSE_DEFAULT_PREFIX = $(CURDIR)/deps/libfuse
+LIBFUSE_VERSION := $(LIBFUSE_VERSION)
+FUSE_ROOTS ?= /data1/efs/libfuse $(HOME)/efs/libfuse
+FUSE_FIXED := $(firstword $(foreach r,$(FUSE_ROOTS),$(if $(wildcard $(r)/$(LIBFUSE_VERSION)/lib/pkgconfig/fuse3.pc),$(r)/$(LIBFUSE_VERSION))) $(firstword $(FUSE_ROOTS))/$(LIBFUSE_VERSION))
 ifeq ($(origin EFS_FUSE_PREFIX),undefined)
-EFS_FUSE_PREFIX := $(FUSE_DEFAULT_PREFIX)
+EFS_FUSE_PREFIX := $(FUSE_FIXED)
 endif
 ifeq ($(strip $(EFS_FUSE_PREFIX)),)
-$(error EFS_FUSE_PREFIX is empty: efs never builds against the system fuse3. Unset it to use deps/libfuse, or name a directory holding libfuse $(LIBFUSE_VERSION))
+$(error EFS_FUSE_PREFIX is empty: efs never builds against the system fuse3. Unset it to use $(FUSE_FIXED), or name a directory holding libfuse $(LIBFUSE_VERSION))
 endif
 # fuse3 comes from <prefix>/lib64 or <prefix>/lib, with an rpath to it. Make < 4.4 does not
 # export to $(shell), so the path is passed there inline.
@@ -257,9 +260,9 @@ export PKG_CONFIG_PATH := $(EFS_FUSE_PREFIX)/lib64/pkgconfig:$(EFS_FUSE_PREFIX)/
 export LD_LIBRARY_PATH := $(EFS_FUSE_PREFIX)/lib64:$(EFS_FUSE_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
 # The version in the prefix's own fuse3.pc: pkg-config would fall through to the system's.
 FUSE_HAVE = $(shell cat '$(EFS_FUSE_PREFIX)/lib64/pkgconfig/fuse3.pc' '$(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc' 2>/dev/null | sed -n 's/^Version: *//p' | head -n 1)
-# Refuses another version, and a named prefix without a fuse3.pc. A missing deps/libfuse
-# passes: the rule below builds it before any recipe that gets here runs (make -n does not).
-FUSE_CHECK = $(if $(filter-out $(LIBFUSE_VERSION),$(FUSE_HAVE))$(if $(FUSE_HAVE),,$(filter-out $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX))),$(error efs needs libfuse $(LIBFUSE_VERSION), but $(EFS_FUSE_PREFIX) holds $(or $(FUSE_HAVE),no fuse3.pc); run: make libfuse LIBFUSE_VERSION=$(LIBFUSE_VERSION)$(if $(filter $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX)), LIBFUSE_FORCE=1, LIBFUSE_PREFIX=$(EFS_FUSE_PREFIX))))
+# Refuses a prefix without fuse3.pc or with another version. Not under make -n (a dry run
+# builds nothing, and the Mac has no libfuse).
+FUSE_CHECK = $(if $(findstring n,$(firstword -$(MAKEFLAGS))),,$(if $(filter $(LIBFUSE_VERSION),$(FUSE_HAVE)),,$(error efs needs libfuse $(LIBFUSE_VERSION), but $(EFS_FUSE_PREFIX) holds $(or $(FUSE_HAVE),no fuse3.pc); on this host run: scripts/deploy-libfuse.sh (docs/how-it-works/libfuse.md))))
 # Recursive: read when a recipe runs, after a fresh tree built its prefix.
 FUSE_CFLAGS = $(FUSE_CHECK)$(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
 FUSE_LIBS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --libs fuse3 2>/dev/null)
@@ -1251,8 +1254,8 @@ efs-fuse: $(CLIENT_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
 
 # make libfuse [LIBFUSE_VERSION=3.X.Y] [LIBFUSE_PREFIX=dir] [LIBFUSE_FORCE=1]
-#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: private libfuse, the version in
-#   scripts/deps/libfuse.version by default, into deps/libfuse; a plain `make` runs it when that is missing.
+#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: the engine of scripts/deploy-libfuse.sh, the version in
+#   scripts/deps/libfuse.version by default. By itself it builds into deps/libfuse, only when asked.
 .PHONY: libfuse
 libfuse:
 	LIBFUSE_VERSION='$(LIBFUSE_VERSION)' LIBFUSE_PREFIX='$(LIBFUSE_PREFIX)' LIBFUSE_FORCE='$(LIBFUSE_FORCE)' \
@@ -1263,20 +1266,12 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
 # A new private libfuse (make libfuse) recompiles and relinks the client.
-$(CLIENT_OBJS) efs-fuse: $(if $(filter $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX)),$(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc,$(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc))
-ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
-$(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc:
-	$(MAKE) libfuse
-endif
-# Every other target that compiles or links with FUSE_CFLAGS/FUSE_LIBS needs the prefix too.
-# Order-only: $^ in their recipes must not list the .pc file.
-FUSE_TARGETS = tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface \
-  tests/faults/symlink_namespace.o tests/faults/symlink-client tests/faults/symlink-replay-client \
-  tests/faults/flock_open.o tests/faults/flock-client tests/faults/mapttl-client \
-  tests/faults/fullwait-client tests/faults/fullwait_delegation.o tests/nodirect_fs
-ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
-$(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc
-endif
+$(CLIENT_OBJS) efs-fuse: $(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)
+
+# The prefix a build uses (scripts/make_test_summary.sh asks).
+.PHONY: fuse-prefix
+fuse-prefix:
+	@echo $(EFS_FUSE_PREFIX)
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)

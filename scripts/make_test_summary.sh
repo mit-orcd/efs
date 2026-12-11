@@ -36,8 +36,9 @@
 # first and never oversubscribes its slots; a command past its budget is
 # listed `OVERBUDGET index seconds budget command` after the NOTRUN lines
 # and counted `OVERBUDGET n` on line 1 (the status does not change). EFS_BUILD_JOBS (default nproc) bounds the build; EFS_FUSE_PREFIX names
-# another private libfuse prefix (default deps/libfuse). The libfuse efs-fuse loads must be
-# the version in scripts/deps/libfuse.version, or the run fails; libfuse.log records it.
+# another libfuse prefix (default: the host's fixed directory, scripts/deploy-libfuse.sh). The
+# libfuse efs-fuse loads must be the version in scripts/deps/libfuse.version, or the run
+# fails; libfuse.log records it.
 # summary.txt line 1 ends with the build time, e.g. `(233s) BUILD 31s`.
 cd "$(dirname "$0")/.." || exit 2
 [ -f Makefile ] || { echo "make_test_summary: no Makefile in $PWD" >&2; exit 2; }
@@ -53,10 +54,7 @@ export TMPDIR=$(cd "$TMPDIR" && pwd)
 PIN=$(cat scripts/deps/libfuse.version)
 refuse() { echo "make_test_summary: $*" >&2; echo "TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL ($*)" > summary.txt; exit 1; }
 [ "${EFS_FUSE_PREFIX-unset}" != "" ] || refuse "EFS_FUSE_PREFIX is empty: the system fuse3 is never used; unset it"
-FUSE_PREFIX=${EFS_FUSE_PREFIX-$PWD/deps/libfuse}
-if [ "$FUSE_PREFIX" = "$PWD/deps/libfuse" ] && [ ! -f "$FUSE_PREFIX/lib/pkgconfig/fuse3.pc" ]; then
-    make libfuse > libfuse.log 2>&1 || { echo "BUILD FAILED" > build.failed; cp libfuse.log build.log; }
-fi
+FUSE_PREFIX=${EFS_FUSE_PREFIX-$(make -s fuse-prefix)}
 FUSE_LIBDIR=$FUSE_PREFIX/lib
 [ ! -d "$FUSE_PREFIX/lib64/pkgconfig" ] || FUSE_LIBDIR=$FUSE_PREFIX/lib64
 export PKG_CONFIG_PATH="$FUSE_LIBDIR/pkgconfig" LD_LIBRARY_PATH="$FUSE_LIBDIR"
