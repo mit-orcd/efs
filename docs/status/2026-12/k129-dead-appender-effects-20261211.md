@@ -5,8 +5,9 @@ fenced ([K129](../k/K129.md), D59), and whether the silent-success `pwrite()` al
 ([K338](../k/K338.md)). No product code changed.
 
 **Verdict: FAIL** for K338 (`pwrite()` and `fsync()` return 0 and an immediate `pread()` on the same descriptor does
-not return the bytes, beside a dead appender 30 of 30 and beside a healthy one 23 of 500). The other effects are
-errors or delays, wider than the published K129 limit. In no run was a byte lost that `fsync()` had acknowledged.
+not return the bytes, beside a dead appender 40 of 40 and beside a paused live one 10 of 10). The other effects are
+errors or delays, wider than the published K129 limit. In the dead-appender and paused-appender cases no byte that
+`fsync()` had acknowledged was lost. The unpaused-appender case is **not classified** (below).
 
 ## Results
 
@@ -34,7 +35,7 @@ Beside a **live** appender (K338):
 | case | result |
 |---|---|
 | the appender paused (`SIGSTOP`) inside a `write()`; B `pwrite()`s an odd block past the reserved end, `fsync()` | both 0, `pread()` returns 0 bytes, 10 of 10; after the appender resumes the bytes are readable within 28 to 75 ms, 10 of 10 |
-| the appender appending without pause; B 50 times per run: `pwrite()` an odd block 1 MiB or more past the size, `fsync()`, `pread()` once | **23 of 500** reads did not return the bytes; 477 did; no call failed |
+| the appender appending without pause; B 50 times per run: `pwrite()` an odd block 1 MiB or more past the size, `fsync()`, `pread()` once | 23 of 500 reads did not equal what B wrote; 477 did; no call failed. **Unclassified:** neither the length read nor its content was recorded and nothing was read again, so these may be short reads behind the size (K338), the appender's bytes at that offset, or bytes that never appear |
 
 ## Why (by reading, source `fb04d5d2f`; the block parity above agrees with it)
 
@@ -78,4 +79,4 @@ stores and stops its processes; delete both run directories afterwards.
 ## Limits
 
 One host, loopback, TCP, no member fault or leader change. Multi-block writes (staged sets) beside the dead appender
-were not run. The 23 of 500 rate is this host's and this timing's, not a general figure. Raw logs are not kept.
+were not run. The 23 unpaused misses need a rerun that records what each read returned. Raw logs are not kept.
