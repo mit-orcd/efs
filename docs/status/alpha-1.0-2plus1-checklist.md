@@ -391,7 +391,7 @@ Historical October 22 legend (retained):
 | K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | unstated | [K265](k/K265.md) |
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
-| K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | OPEN | no | [K268](k/K268.md) |
+| K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | FIXED | no | [K268](k/K268.md) |
 | K269 | Server inode lookup accounts for much of a read's GETATTR wait | Alpha 1.1 performance investigation, server metadata reads | OPEN | no | [K269](k/K269.md) |
 | K270 | Receiving and decoding read fragments costs client CPU | Alpha 1.1 performance investigation, client read CPU | OPEN | no | [K270](k/K270.md) |
 | K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
@@ -460,8 +460,9 @@ Historical October 22 legend (retained):
 | K334 | a close() that gives back cache rights costs three commits in series, and the next path call waits for them | Alpha 1.1 metadata latency (speed; no wrong result): the cache-rights give-back after close() commits three times in series | OPEN | no | [K334](k/K334.md) |
 | K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
+| K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
 
-Current counts: 18 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (336 rows).
+Current counts: 19 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (337 rows).
 <!-- K-REGISTER:END -->
 
 
