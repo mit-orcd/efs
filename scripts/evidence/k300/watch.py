@@ -8,7 +8,7 @@ that mount's efs-fuse and the three members, the mount's FUSE waiting count and 
 test name per run (gdb pauses the members, so a dumped run is marked in its row).
 
 Usage: watch.py --tree BUILT_TREE --root RUNDIR --name SERIES --runs N [--rdma-dev mlx5_0 --rdma-ip IP]
-                [--stop-after-reds K] [--keep-logs]
+                [--stop-after-reds K] [--keep-logs] [--no-dumps] [--force-leaders]
 Second pass: set EFS_RPC_PROF=1 EFS_OPID_TRACE=1 in the environment (inherited by members and mounts).
 Output: RUNDIR/SERIES.jsonl (one line per run) and RUNDIR/SERIES/<run>/ with call logs, dumps and, for a red run,
 the member and mount logs. Stores are deleted after each run.
@@ -25,6 +25,9 @@ p.add_argument('--runs', type=int, required=True)
 p.add_argument('--rdma-dev')
 p.add_argument('--rdma-ip')
 p.add_argument('--stop-after-reds', type=int, default=0)
+p.add_argument('--no-dumps', action='store_true', help='no gdb dumps: nothing stops the members during the run')
+p.add_argument('--force-leaders', action='store_true',
+               help='odd runs: one member leads both groups; even runs: two members (placed_seven_clients.py)')
 p.add_argument('--keep-logs', action='store_true', help='keep member and mount logs of green runs too')
 a = p.parse_args()
 HOOK = Path(__file__).resolve().parent / 'hook'
@@ -142,7 +145,11 @@ for run in range(1, a.runs + 1):
     if a.rdma_dev:
         ENV['EFS_RDMA_DEV'] = a.rdma_dev
         cmd += ['--rdma-dev', a.rdma_dev, '--rdma-ip', a.rdma_ip]
-    row = {'run': run, 'start': time.strftime('%FT%TZ', time.gmtime()), 'load_before': os.getloadavg(),
+    if a.force_leaders:
+        one = (run // 2) % 3 + 1
+        ENV['K300_PLACE'] = f'{one},{one}' if run % 2 else f'{one},{one % 3 + 1}'
+        cmd[1] = str(HOOK.parent / 'placed_seven_clients.py')
+    row = {'forced': ENV.get('K300_PLACE') if a.force_leaders else None, 'run': run, 'start': time.strftime('%FT%TZ', time.gmtime()), 'load_before': os.getloadavg(),
            'leaders': [], 'load': [], 'tests': {}, 'dumps': []}
     suite = subprocess.Popen(cmd, cwd=a.tree, env=ENV, stdout=open(out / 'harness.out', 'w'),
                              stderr=subprocess.STDOUT)
@@ -166,7 +173,7 @@ for run in range(1, a.runs + 1):
             mount, test = key.split('.')
             if state in 'ZX':
                 s['end'] = now
-            elif now - s['start'] > LIMIT[test] / 2 and test not in dumped:
+            elif not a.no_dumps and now - s['start'] > LIMIT[test] / 2 and test not in dumped:
                 dumped.add(test)
                 row['dumps'].append({'test': test, 'mount': mount, 'at_s': round(now - s['start'], 1)})
                 th = threading.Thread(target=dump, args=(out, f'{test}.{mount}', mount, s['pid'], stores))
@@ -175,7 +182,7 @@ for run in range(1, a.runs + 1):
         if now - tick > 10:
             tick = now
             row['load'].append(round(os.getloadavg()[0], 1))
-            led = leaders(stores)
+            led = leaders(stores) if seen or not a.force_leaders else None
             if led and (not row['leaders'] or row['leaders'][-1][1] != led):
                 row['leaders'].append((round(now - t0), led))
         time.sleep(0.1)
