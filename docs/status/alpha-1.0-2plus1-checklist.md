@@ -451,8 +451,9 @@ Historical October 22 legend (retained):
 | K325 | reclaim updates about a dozen shared counters per deleted fragment | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K325](k/K325.md) |
 | K326 | every rename(), link() or rmdir() takes a transaction number from one counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K326](k/K326.md) |
 | K327 | opens, appends and chunk flushes update small shared totals | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K327](k/K327.md) |
+| K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk (by reading, not reproduced) | OPEN | no | [K328](k/K328.md) |
 
-Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 60 OPEN (327 rows).
+Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 61 OPEN (328 rows).
 <!-- K-REGISTER:END -->
 
 
