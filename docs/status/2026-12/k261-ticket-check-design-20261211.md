@@ -1,7 +1,7 @@
 # K261: the forwarded ticket check on the fragment PUT (design, December 11, 2026)
 
 - **Purpose:** design a fix for the write-ticket check that a storage member forwards on each fragment PUT ([K261](../k/K261.md), D95 alpha 1.1). For review by the coordinator and "fable questions" before any code.
-- **Verdict:** design only, **NOTRUN** (nothing built). Measurements below are from a scratch probe. The row stays OPEN.
+- **Verdict:** A is **built** (see "A built" below), at VERIFY, awaiting review; not merged. The sections before that one are the design and the measurements behind it, written when nothing was built. The row stays OPEN.
 - **Source:** devel `2ecc19909` plus `scripts/evidence/k261/status_probe.py`; the step 1 sections below are devel `cf7a1b869`.
 - **Step 1 (measurement only, after review):** done. No product code changed; no build go for A.
 
@@ -357,11 +357,46 @@ At one mount no check is refused; a forwarded check waits 1.7 to 2.1 ms (one wri
 
 **Not measured:** A itself (nothing was built), the arms together, more than one host, more than four members.
 
+## A built (December 11)
+
+Code: `src/server/status_batch.h` (member queue, lane leader handler, owner list handler), one line in `host_remote_cmd()`, two new RPC tags in `include/efs/meta_cmd.h`. `put_upload.c` and the local-leader path are unchanged. Source `b44c77ae6` against devel `89e69e518`.
+
+How it follows rules a to d: two verdict bits per ticket and the count echoed, a count that differs refuses the whole batch; the leader's proofs start after the whole batch arrived, and it asks a group it does not host once per batch; a sender that finishes wakes the oldest queued question; each question keeps the 400 ms read budget counted from its own arrival.
+
+**A ticket that is not admitted is then asked on its own**, with the single form. The mount asks this question too (to tell a published image from a rejected one), and the two verdict bits cannot carry that state. The first build dropped it: `test_k38_swept_hint_live` failed with `fsync()` = `EIO` (@@K38@@).
+
+### Measured: `fcstor004`, RDMA, four members, three runs each, alternating
+
+| | devel | with A |
+|---|---|---|
+| 16 mounts, MB/s | 351, 363, 249 | **483, 501, 445** |
+| 16 mounts, checks refused for lack of a connection | 163, 58, 75 | **0, 0, 0** |
+| 16 mounts, fragments refused for any reason (of about 18,500) | 180, 59, 88 | 0, 1, 66 |
+| 16 mounts, wait for a connection per request | 92, 119, 57 ms | 0.9, 1.0, 1.7 ms |
+| 16 mounts, requests sent per forwarded fragment | 1.0 | 0.18, 0.16, 0.10 |
+| One writer, MB/s | 488, 490, 499 | 475, 534, 484 |
+| One writer, wait; requests per fragment | 1.1 to 1.3 ms; 1.0 | 0.01 ms; 0.46 to 0.61 |
+| 16 writers on one mount, MB/s | 522, 513, 451 | 557, 516, 505 |
+| 16 writers, wait; requests per fragment | 2.6 to 3.0 ms; 1.0 | under 0.01 ms; 0.44 to 0.48 |
+
+No wrong files in any run. **The speed gain is in the 16-mount shape** (median 351 to 483 MB/s); the other two shapes did not move, as the design expected.
+
+**Not zero: refusals for other reasons.** The third A run refused 66 fragments and the second 1 (all `EBUSY`, retried by the client). None was for lack of a connection: they were requests that ran out of their budget, or whose exchange failed, on members that were opening a new connection, and a setup took up to 400 ms in those runs, which is the whole budget of a check (from the counters; not traced). devel has the same two failures (up to 11 in a run), but with A one of them refuses every fragment in its batch.
+
+### Tests
+
+- `tests/test_status_batch.c` (run by `tests/test_ticket_status_pair.py`, the gate's time budget being full): the real queue and both handlers against stubs. 33 questions with replies held leave in 3 requests, two out at most; per-ticket verdicts; a question queued after a batch left gets a later proof (a fence between them is seen); a short or failed reply admits nobody; a deadline while queued and while in flight; one proof and one owner request per batch; an unreachable owner group makes only its tickets retry. 20 runs each under TSan and ASan+UBSan, no failure. Seven deliberate breakages of the header are all caught.
+- `tests/test_host_read_deadline.py` and `tests/test_read_retry_budget.py`: the 400 ms read budget now belongs to the batch request.
+@@TESTS@@
+**Not covered:** a mounted case for a leader change with a batch out, or for a member stop with a batch in flight; more than one host; more than four members.
+
 ## Not this design: the per-session storage guard
 
 `put_upload()` takes `server_put_stream_begin()` and releases it after the store. The mutex is chosen by the client's session id, so **one member stores one mount's fragments one at a time**. Mean wait was 0.5 to 2.3 ms with one writer, and it absorbs much of what a faster check saves. Releasing it early (unsafe; it is what makes a fence wait for stores in flight) did not by itself shorten the write. A reader/writer lock (stores shared, seal exclusive) would keep the rule. It is now [K331](../k/K331.md).
 
 ## Limits
+
+- A was measured on one host and one fixture; the 16-mount runs are 2 to 4 s long and devel's own rate there ranged from 212 to 363 MB/s across the day's runs.
 
 - The red-before after K333 is one host (`fcstor004`) and one fixture; its 16-mount runs are 2 to 5 s long.
 
@@ -377,6 +412,10 @@ At one mount no check is refused; a forwarded check waits 1.7 to 2.1 ms (one wri
 - The lock timer sees mutexes, condition waits and sleeps, not time inside an RPC or on an atomic.
 
 ## Reproduce
+
+### A against devel
+
+`git archive` exports of `89e69e518` and `b44c77ae6`, each patched with `scripts/evidence/k261/status_probe.py TREE`, then `make libfuse && make efsd efs-fuse efs-mgmt`. Per cell `K261_WRITERS=8 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 K261_HOST=<rdma address> K261_ROOTS=<four store dirs> python3 scripts/evidence/k261/status_run.py TREE base one|w16big|w16m16`, three rounds with the trees alternating. Binaries: devel `efsd` `2e19cca1351e`, `efs-fuse` `8d824b02f44f`; with A `54a3c1fdc4f3`, `f6f415679d93`.
 
 ### A's red-before after K333
 
