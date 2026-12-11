@@ -759,8 +759,8 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
     uint64_t previous = efs_client_rpc_deadline_ms();
-    /* K335: 8 s for an answer. A member that answers BUSY has a lock or a pin in the way: from that answer on the call
-     * has the common no-progress budget (D64), counted from here. A request nobody answers still fails at the 8 s. */
+    /* K335: 8 s for an answer. A member that answers BUSY with file_held (a lock, pin or open append on the file) moves
+     * the end to the common no-progress budget (D64), counted from here. Any other answer, or none, keeps the 8 s. */
     uint64_t start = stats_now_ms(), deadline = start + 8000, busy_end = start + EFS_WAIT_B_MS;
     if (previous && previous < deadline)
         deadline = previous;
