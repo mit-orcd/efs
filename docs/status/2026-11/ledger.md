@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 404: K300 findings](ledger/20261211-151-k300-findings.md): **Dec 11**
 - [Wave 403: K261 ticket check per fragment](ledger/20261211-150-k261-ticket.md): **Dec 11**
 - [Wave 402: candidate 3 soak rerun](ledger/20261211-149-soak-rerun.md): **Dec 11**
 - [Wave 401: K292 closed](ledger/20261211-148-k292-closed.md): **Dec 11**
