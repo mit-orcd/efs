@@ -1989,6 +1989,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D117 — fcstor003 to fcstor006 may also be RDMA clients; a host booked as a client is not in a cluster (user, Dec 11)
+
+The user, Dec 11, in fable's chat: "let's allow fcstor003-06 to be used also as rdma clients, explain to agent update efs tracker. make sure if client is booked, can't be used for cluster(s)".
+
+What holds:
+- fcstor003, fcstor004, fcstor005 and fcstor006 may run EFS mounts as RDMA clients. fcstor007 to fcstor015 stay servers only (D114).
+- A host checked out as a client cannot be taken into a cluster while booked, and the reverse; the EFS tracker enforces both.
+- A mount on these hosts goes under `/tmp/efs/mounts/<run>/` (the coordinator's choice: D114 gives fcstor `/tmp/efs` and no `/data1/efs`; `/data1/NN` holds stores). The client uses the host's libfuse 3.18.3 (D116) at `~/efs/libfuse/3.18.3` on the shared home unless a local copy is deployed.
+- Owed: harnesses that refuse mounts outside `/data1/efs/mounts` (devel `f8a3ca3f0` and the rehearsal's fixes) must accept `/tmp/efs/mounts/<run>` on these four hosts only.
+
+Amends D114's role and mounts rows.
+
 ### D116 — One libfuse, 3.18.3, deployed once per host; all testing for alpha 1.0 and later uses it (user, Dec 11)
 
 The user, Dec 11, in fable's chat: "i want to make sure you configure or document somewhere that we always use the same fuse client, always local, always the latest, the process for getting that fuse client needs to be documented so, that a agent get's it quickly, the fuse clientin fact, once deployed on the hosts, we dont need to repeat that work, until we change the fuse client"; on fable's proposal: "yes, go ahead with libfuse"; and later: "all testing for alpha >= 1.0 is done using libfuse 3.18.3".
@@ -2012,9 +2024,9 @@ The user, Dec 11, in fable's chat, agreed a table ("the table looks good"). What
 
 | | fcstor003 to fcstor015 | every other host |
 |---|---|---|
-| role | EFS servers only: no mounts | anything allowed |
+| role | EFS servers only: no mounts; fcstor003 to fcstor006 may also be RDMA clients (D117) | anything allowed |
 | stores | `/data1/NN` directly | `/data1/efs/runs/<run>/` |
-| mounts | none | `/data1/efs/mounts/<run>/` |
+| mounts | none; on fcstor003 to fcstor006 as clients `/tmp/efs/mounts/<run>/` (D117) | `/data1/efs/mounts/<run>/` |
 | source and compiling | `~/efs/src/<commit>/` | `/data1/efs/src/<commit>/` |
 | cluster binaries | `/tmp/efs/bin/<commit>/` | `/data1/efs/bin/<commit>/` |
 | private libfuse (amended by D116) | `~/efs/libfuse/<version>/` on the shared home, for building only | `/data1/efs/libfuse/<version>/`, built once per host |
