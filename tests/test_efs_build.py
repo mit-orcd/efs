@@ -9,6 +9,10 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+if subprocess.run(['git', '-C', str(root), 'rev-parse', '--verify', '-q', 'HEAD'], capture_output=True).returncode:
+    # efs-build.sh builds a Git commit from the coordinator checkout; host trees come from git archive
+    print('SKIP: efs-build.sh needs a Git checkout (this tree has no .git)')
+    raise SystemExit(0)
 with tempfile.TemporaryDirectory() as tmp:
     stub = Path(tmp) / 'ssh'
     stub.write_text('#!/bin/sh\nexit 99\n')

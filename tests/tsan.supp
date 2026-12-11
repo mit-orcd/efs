@@ -1,0 +1,2 @@
+# K343: TSan loses the lock a pthread TSD destructor holds at thread exit (tests/test_tsan_tsd_destructor.py).
+race:credit_destroy

@@ -456,7 +456,7 @@ int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
     /* First write of this fragment generation. The name cannot collide,
      * so the access() walk is pure overhead. The writer picks the
      * least-queued root when this returns "not found". */
-    if (hint == EFS_PATH_HINT_SKIP)
+    if (hint == EFS_PATH_HINT_SKIP || efs_tls_first_write_proof)
         return -1;
 
     /* Do not fall back to gen=0 when the caller asked for a candidate.

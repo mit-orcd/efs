@@ -921,6 +921,10 @@ static void test_root_format(void)
     server->storage_path_count=1;strcpy(server->storage_paths[0],dir);
     booting=1;assert(!server_storage_roots_init(server));booting=0;
     assert(server_storage_root_mode(dir)==(int)EFS_STORAGE_ROOT_FORMAT);
+    assert(server->fresh_roots==1); /* K340: formatted by this start, the first-write proof may arm */
+    server_storage_roots_close(server);
+    booting=1;assert(!server_storage_roots_init(server));booting=0;
+    assert(server->fresh_roots==0); /* K340: a restart on marked roots takes the stock walk */
     server_storage_roots_close(server);
     /* Rewrite the marker as format 0, with a valid marker digest. */
     char path[1100];snprintf(path,sizeof(path),"%s/.efs-engine",dir);
