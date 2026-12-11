@@ -6292,7 +6292,9 @@ static int host_ask_leader(struct efs_raft_host *h, uint8_t group, const uint8_t
     if (getenv("EFS_FAULT_SESS_ASK_HOLD_FILE")) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         /* sync: test-only fault or debug hook */
-        fprintf(stderr, "host-fault: session ask group=%u rc=%d ms=%llu\n", group, rc,
+        fprintf(stderr, "host-fault: session ask group=%u kind=%s sessions=%u bytes=%u rc=%d ms=%llu\n", group,
+                cmd[0] == EFS_MD_REQ_SESSION_ADMIT_LIST ? "status" : "admit", cmd[0] == EFS_MD_REQ_SESSION_ADMIT_LIST ? cmd[1] : 1u,
+                clen, rc,
                 (unsigned long long)((uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000 - began));
     }
 #endif

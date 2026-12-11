@@ -13,7 +13,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k329t-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 env['EFS_TRANSPORT'] = 'tcp'
 count = os.environ.get('K329_COUNT') == '1'
-extra = {'EFS_FAULT_SESS_ASK_HOLD_FILE': str(work / 'never')} if count else {}
+extra = {'EFS_FAULT_SESS_ASK_HOLD_FILE': str(work / 'never'), 'K329_RI': '1'} if count else {}
 c = k.Cluster(work, 'c', (1, 2, 3), env)
 passed = False
 
@@ -52,9 +52,20 @@ try:
     took = time.monotonic() - started
     used = ' '.join(f'm{i}={cpu(c.procs[i].pid) - before[i]:.1f}' for i in (1, 2, 3))
     assert not errors, errors
-    asks = sum((c.dir / f'n{i}.log').read_text(errors='replace').count('host-fault: session ask ') for i in (1, 2, 3))
-    print(f'TPUT mounts={n} mib_each={mib} seconds={took:.1f} MiB/s={n * mib / took:.0f} cpu_s {used}' +
-          (f' asks={asks} asks_per_GiB={asks * 1024 / (n * mib):.0f}' if count else ''), flush=True)
+    gib = n * mib / 1024
+    text = ''.join((c.dir / f'n{i}.log').read_text(errors='replace') for i in (1, 2, 3))
+    out = f'TPUT mounts={n} mib_each={mib} seconds={took:.1f} MiB/s={n * mib / took:.0f} cpu_s {used}'
+    if count:
+        import re
+        asks = re.findall(r'session ask group=\d+ kind=(\w+) sessions=(\d+) bytes=(\d+) rc=(-?\d+) ms=(\d+)', text)
+        batches = [int(x) for x in re.findall(r'status batch tickets=(\d+)', text)]
+        ri = text.count('k329 read-index')
+        by = {k: [a for a in asks if a[0] == k] for k in ('admit', 'status')}
+        out += f' read_index_per_GiB={ri / gib:.0f} asks_per_GiB={len(asks) / gib:.0f}'
+        for k, v in by.items():
+            out += f' {k}_per_GiB={len(v) / gib:.0f} {k}_bytes={sum(int(a[2]) for a in v) // max(len(v), 1)} {k}_mean_ms={sum(int(a[4]) for a in v) / max(len(v), 1):.2f}'
+        out += f' status_batches_per_GiB={len(batches) / gib:.0f} tickets_per_batch={sum(batches) / max(len(batches), 1):.2f}'
+    print(out, flush=True)
     c.check_alive()
     passed = True
 finally:

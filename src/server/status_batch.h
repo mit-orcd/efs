@@ -205,6 +205,10 @@ static void host_status_batch_serve(struct efs_raft_host *h, uint8_t group, cons
         return;
     }
     uint8_t other = group == EFS_RAFT_GROUP_SHARD ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD;
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_SESS_ASK_HOLD_FILE")) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: status batch tickets=%u far=%u\n", n, (unsigned)__builtin_popcount(far));
+#endif
     int admit[EFS_PUT_TICKET_BATCH_MAX], hint = -1;
     for (uint32_t i = 0; i < n; i++)
         admit[i] = EFS_ERR_BUSY;
