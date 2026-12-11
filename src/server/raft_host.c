@@ -6271,6 +6271,34 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
     return rc;
 }
 
+/* K329: a question a member asks another group's leader while it serves a request ends on the wait the
+ * read-position request had there, HOST_READ_TRIES x HOST_TICK_US (400 ms) with every routing retry, and the
+ * caller answers "busy". The long wait is the client's: a leader that is silent but not deposed must not hold
+ * this member's handlers, one for every stored write, for the transport bound. */
+static int host_ask_leader(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen,
+                           struct efs_msg_raft_mkfs_reply *rep)
+{
+    uint64_t previous = efs_net_deadline_ms();
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint64_t began = (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+    uint64_t until = began + HOST_READ_TRIES * HOST_TICK_US / 1000;
+    if (!previous || until < previous)
+        efs_net_set_deadline_ms(until);
+    int rc = host_remote_cmd_impl(h, group, cmd, clen, rep, -1);
+    efs_net_set_deadline_ms(previous);
+#if EFS_FAULTS
+    if (getenv("EFS_FAULT_SESS_ASK_HOLD_FILE")) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: session ask group=%u rc=%d ms=%llu\n", group, rc,
+                (unsigned long long)((uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000 - began));
+    }
+#endif
+    return rc;
+}
+
 static int host_wait_applied(struct efs_raft_host *h, uint8_t group,
                              uint64_t idx, int *leader_hint);
 static void host_pump_kick(struct efs_raft_host *h);
@@ -16852,6 +16880,22 @@ static int host_session_get(struct efs_raft_host *h,const uint8_t *cmd,
  * owner. This is a one-time admission check, not a global lookup per write.
  * If fencing starts after this read, REGISTER is already in its frozen set;
  * ordered FENCE_LOC then rejects a delayed old-epoch ESTABLISH on the lane. */
+/* K329: the owner group's record of a session. A following copy of that group can stay seconds behind, so
+ * each retry waits for a newer position and never gets there. This member reads its own copy only if it
+ * leads the group, or this request already holds a read proof for it; otherwise it asks the leader. A routing
+ * failure is "busy" and leaves *hint alone: the owner's leader is not where the client should send this. */
+static int host_session_owner_get(struct efs_raft_host *h,uint8_t owner,const uint8_t *query,uint32_t len,
+    int *hint,uint64_t *salt,uint8_t covered)
+{
+    if (((covered & (1u<<owner)) && host_hosts(h,owner)) || host_leads_view(h,owner))
+        return host_session_get_covered(h,query,len,owner,hint,salt,covered);
+    struct efs_msg_raft_mkfs_reply reply;
+    memset(&reply,0,sizeof(reply));
+    int rc=host_ask_leader(h,owner,query,len,&reply);
+    if (rc==EFS_OK) *salt=reply.salt;
+    return rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_IO ? EFS_ERR_BUSY : rc;
+}
+
 static int host_session_establish_admit_covered(struct efs_raft_host *h,
     const uint8_t *cmd, uint32_t clen, uint8_t group, int *hint,uint8_t covered)
 {
@@ -16863,18 +16907,8 @@ static int host_session_establish_admit_covered(struct efs_raft_host *h,
     memcpy(query,cmd,HOST_SESS_HDR_LEN);query[1]=HOST_SESS_GET;
     wr32be(query+18,shard);
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(cmd+2));
-    uint64_t salt=0;int rc;
-    /* K329: a following copy of the owner group can stay seconds behind, so each retry waits for a
-     * newer position and never gets there. Only its leader reads it here; anyone else asks the leader.
-     * A routing failure is "busy": the owner's leader is not where the client should send this. */
-    if (host_leads_view(h,owner)) rc=host_session_get_covered(h,query,sizeof(query),owner,hint,&salt,covered);
-    else {
-        struct efs_msg_raft_mkfs_reply reply;
-        memset(&reply,0,sizeof(reply));
-        rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);
-        if (rc==EFS_OK) salt=reply.salt;
-        else if (rc==EFS_ERR_NOT_PRIMARY || rc==EFS_ERR_IO) rc=EFS_ERR_BUSY;
-    }
+    uint64_t salt=0;
+    int rc=host_session_owner_get(h,owner,query,sizeof(query),hint,&salt,covered);
     if (rc!=EFS_OK) return rc;
     uint32_t current=(uint32_t)salt;
     uint8_t state=(uint8_t)(salt>>32);
@@ -16928,12 +16962,7 @@ static int host_session_owner_view(struct efs_raft_host *h,const uint8_t *uuid,
     uint8_t query[HOST_SESS_HDR_LEN+4]={EFS_MD_CMD_SESSION,HOST_SESS_GET};
     memcpy(query+2,uuid,EFS_OPID_UUID_LEN);wr32be(query+18,shard);
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(uuid));
-    if(host_hosts(h,owner))return host_session_get(h,query,sizeof(query),owner,hint,salt);
-    struct efs_msg_raft_mkfs_reply reply;
-    memset(&reply,0,sizeof(reply));
-    int rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);
-    if(rc==EFS_OK)*salt=reply.salt;
-    return rc;
+    return host_session_owner_get(h,owner,query,sizeof(query),hint,salt,0);
 }
 
 /* Global authority is consulted before proposal, never during replicated
@@ -16962,12 +16991,8 @@ static int host_append_session_admit_covered(struct efs_raft_host *h,efs_ino_t i
     uint32_t shard=efs_kv_inode_shard(ino);uint8_t query[HOST_SESS_HDR_LEN+4]={EFS_MD_CMD_SESSION,HOST_SESS_GET};
     memcpy(query+2,q->id.client_uuid,16);wr32be(query+18,shard);
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(q->id.client_uuid));
-    uint64_t salt=0;int rc;
-    if(host_hosts(h,owner))rc=host_session_get_covered(h,query,sizeof(query),owner,hint,&salt,covered);
-    else {
-        struct efs_msg_raft_mkfs_reply reply={0};
-        rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);salt=reply.salt;
-    }
+    uint64_t salt=0;
+    int rc=host_session_owner_get(h,owner,query,sizeof(query),hint,&salt,covered);
     if(rc==EFS_ERR_NOT_FOUND)return EFS_ERR_UNREGISTERED;
     if(rc!=EFS_OK)return rc;
     if((uint32_t)salt!=q->id.session_epoch)return EFS_ERR_FENCED;
@@ -18313,6 +18338,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
             out->leader_hint = host_hint_leader(h, group);
             return;
         }
+#if EFS_FAULTS
+        if (host_serving_forward)
+            host_fault_hold_file("EFS_FAULT_SESS_ASK_HOLD_FILE"); /* silent, still leading */
+#endif
         rc = host_session_get(h, cmd, clen, group, &hint, &salt);
         {
             struct host_view v;
@@ -20760,15 +20789,7 @@ static int host_namespace_session_prepare_owner(struct efs_raft_host *h,
     memcpy(cmd+2,q->id.client_uuid,16);
     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(q->id.client_uuid));
     uint64_t session=0;
-    int rc;
-    if(host_hosts(h,owner))
-        rc=host_session_get_covered(h,cmd,HOST_SESS_HDR_LEN,owner,hint,&session,0);
-    else {
-        struct efs_msg_raft_mkfs_reply reply={0};
-        rc=host_remote_cmd(h,owner,cmd,HOST_SESS_HDR_LEN,&reply,-1);
-        if(reply.leader_hint>=0)*hint=reply.leader_hint;
-        if(rc==EFS_OK)session=reply.salt;
-    }
+    int rc=host_session_owner_get(h,owner,cmd,HOST_SESS_HDR_LEN,hint,&session,0);
     if(rc==EFS_OK) {
         if((uint32_t)session!=q->id.session_epoch)return EFS_ERR_FENCED;
         uint8_t state=(uint8_t)(session>>32);
@@ -20801,13 +20822,7 @@ static int host_namespace_session_prepare(struct efs_raft_host *h,uint32_t shard
     uint8_t query[HOST_SESS_HDR_LEN+4];
     memcpy(query,cmd,HOST_SESS_HDR_LEN);query[1]=HOST_SESS_GET;wr32be(query+18,shard);
     uint64_t session=0;
-    if(host_hosts(h,owner))rc=host_session_get_covered(h,query,sizeof(query),owner,hint,&session,covered);
-    else {
-        struct efs_msg_raft_mkfs_reply reply={0};
-        rc=host_remote_cmd(h,owner,query,sizeof(query),&reply,-1);
-        if(reply.leader_hint>=0)*hint=reply.leader_hint;
-        if(rc==EFS_OK)session=reply.salt;
-    }
+    rc=host_session_owner_get(h,owner,query,sizeof(query),hint,&session,covered);
     int registered=0;
     if(rc==EFS_ERR_NOT_FOUND) {
         rc=EFS_ERR_UNREGISTERED;
@@ -20834,7 +20849,9 @@ static int host_namespace_session_prepare(struct efs_raft_host *h,uint32_t shard
     cmd[1]=EFS_MD_SESS_REGISTER;
     if(!registered)rc=host_namespace_session_command(h,owner,cmd,sizeof(cmd),hint);
     if(rc!=EFS_OK)return rc;
-    if(host_hosts(h,owner))covered|=(uint8_t)(1u<<owner);
+    /* A proof this member took before a REGISTER it forwarded does not cover that entry (K329). */
+    if(host_leads_view(h,owner))covered|=(uint8_t)(1u<<owner);
+    else if(!registered)covered&=(uint8_t)~(1u<<owner);
     cmd[1]=EFS_MD_SESS_ESTABLISH;
     rc=host_session_establish_admit_covered(h,cmd,sizeof(cmd),group,hint,covered);
     if(rc==EFS_OK && deferred){*deferred=1;return EFS_OK;}

@@ -6,7 +6,7 @@ import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 f=''
-for name in ('host_session_establish_admit_covered','host_session_establish_admit'):
+for name in ('host_session_owner_get','host_session_establish_admit_covered','host_session_establish_admit'):
  a=s.index('static int '+name+'(');f+='\n'+s[a:s.index('\n}',a)+2]
 for name in ('host_session_owner_view','host_session_cleanup_admit','host_pack_session_cleanup','host_unpack_session_cleanup'):
  a=s.index('static int '+name+'(');f+='\n'+s[a:s.index('\n}',a)+2]
@@ -41,8 +41,10 @@ int efs_session_cleanup_select(struct efs_kv *kv,uint32_t shard,const uint8_t uu
 static unsigned local_reads,remote_reads;
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static void wr32be(uint8_t *p,uint32_t n){for(unsigned i=0;i<4;i++)p[i]=n>>(24-8*i);}
-static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return hosted;}
-static int host_leads_view(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return hosted;}
+static int follows,asks; /* K329: holds the owner group but does not lead it */
+static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return hosted||follows;}
+static int host_leads_view(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return hosted&&!follows;}
+#define host_ask_leader(h,g,c,n,r) (asks++,host_remote_cmd(h,g,c,n,r,-1))
 static int host_session_get(struct efs_raft_host *h,const uint8_t *cmd,uint32_t len,
  uint8_t group,int *hint,uint64_t *out) {
  (void)h;(void)hint;assert(len==22 && cmd[0]==EFS_MD_CMD_SESSION && cmd[1]==0 && rd32be(cmd+18)==123);
@@ -80,6 +82,10 @@ int main(void) {
  read_rc=EFS_ERR_IO;assert(host_session_establish_admit(&host,cmd,26,group,&hint)==EFS_ERR_BUSY && hint==7);
  read_rc=0;hosted=1;asked=remote_reads;
  assert(host_session_establish_admit(&host,cmd,26,group,&hint)==EFS_OK && remote_reads==asked); /* leading: local, as before */
+ follows=1;asks=0;
+ assert(host_session_establish_admit(&host,cmd,26,group,&hint)==EFS_OK && asks==1); /* a following copy is not read */
+ {uint64_t v=0;assert(!host_session_owner_view(&host,cmd+2,123,&hint,&v) && asks==2 && v==salt);}
+ follows=0;
  assert(host_session_establish_admit(&host,cmd,25,group,&hint)==EFS_ERR_INVAL);
  assert(host_session_establish_admit(&host,cmd,26,group^1,&hint)==EFS_ERR_INVAL);
  cmd[1]=EFS_MD_SESS_LEASE_LOCK_NEXT;wr32be(cmd+18,1);

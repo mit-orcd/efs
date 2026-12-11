@@ -95,6 +95,7 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t, uint32
 #define efs_kv_session_shard(uuid) ((uint32_t)(uuid)[0])
 #define efs_raft_shard_group(shard) ((uint8_t)((shard) & 1u ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD))
 
+#define host_ask_leader(h,g,c,n,r) host_remote_cmd(h,g,c,n,r,-1) /* its 400 ms scope is tests/test_k329_stat.py silent */
 #include "../src/server/status_batch.h"
 static int host_remote_cmd_impl(struct efs_raft_host *, uint8_t, const uint8_t *, uint32_t,
                                 struct efs_msg_raft_mkfs_reply *, int);

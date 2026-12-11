@@ -5,6 +5,8 @@ import os,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host');a=s.index('static int host_append_session_admit_covered(');b=s.index('static int host_pack_session_cleanup(',a);f=s[a:b]
+helper=s[s.index('static int host_session_owner_get('):];helper=helper[:helper.index('\n}')+2]+'\n'
+f=helper+f
 c=r'''
 #include "efs/meta_cmd.h"
 #include "efs/protocol.h"
@@ -22,6 +24,8 @@ static uint64_t global_salt;
 static void wr32be(uint8_t *p,uint32_t n){for(unsigned i=0;i<4;i++)p[i]=n>>(24-8*i);}
 uint32_t efs_kv_session_shard(const uint8_t uuid[EFS_OPID_UUID_LEN]){assert(uuid[0]==42);return 2;}
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==2);return hosted;}
+static int host_leads_view(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==2);return hosted;}
+#define host_ask_leader(h,g,c,n,r) host_remote_cmd(h,g,c,n,r,-1)
 static int host_session_get_covered(struct efs_raft_host *h,const uint8_t *p,uint32_t n,uint8_t g,int *hint,uint64_t *salt,uint8_t covered)
 {if(!(covered&(1u<<g)))owner_reads++;(void)h;(void)hint;assert(n==22 && g==2 && p[1]==0 && p[2]==42 && p[21]==1);*salt=global_salt;return global_rc;}
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t g,const uint8_t *p,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int target)

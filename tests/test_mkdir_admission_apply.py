@@ -45,6 +45,8 @@ static int reads,read_error;
 static void host_pins_finish(struct efs_raft_host *h,efs_ino_t ino){(void)h;(void)ino;abort();}
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint){(void)h;(void)group;(void)hint;reads++;return read_error;}
 static int host_leads_view(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return 1;}
+static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return 1;}
+#define host_ask_leader(h,g,c,n,r) host_remote_cmd(h,g,c,n,r,-1)
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *out,int id){(void)h;(void)group;(void)cmd;(void)n;(void)out;(void)id;abort();}
 static int fail_mkdir;
 int __real_efs_meta_apply_mkdir_log_op(struct efs_kv *,const struct efs_meta_attrs *,efs_ino_t,uint32_t,const char *,efs_ino_t,int,const struct efs_opid_req *,efs_ino_t *);
@@ -52,7 +54,7 @@ int __wrap_efs_meta_apply_mkdir_log_op(struct efs_kv *kv,const struct efs_meta_a
  if(fail_mkdir)return fail_mkdir;
  return __real_efs_meta_apply_mkdir_log_op(kv,at,p,mode,name,ino,layout,q,out);
 }
-'''+constants+'\n'+'\n'.join(fn(n) for n in ('pack_opid_trailer','unpack_opid_trailer','pack_create_cmd','host_mkdir_admission_decode','host_mkdir_admission_apply','apply_create_cmd','host_session_get_covered','host_session_establish_admit_covered','host_session_establish_admit','host_mkdir_admission_admit'))+r'''
+'''+constants+'\n'+'\n'.join(fn(n) for n in ('pack_opid_trailer','unpack_opid_trailer','pack_create_cmd','host_mkdir_admission_decode','host_mkdir_admission_apply','apply_create_cmd','host_session_get_covered','host_session_owner_get','host_session_establish_admit_covered','host_session_establish_admit','host_mkdir_admission_admit'))+r'''
 /* Execute the unchanged final submit branch, stubbing only unrelated routes
  * and the ordered proposal primitive. This is not a transport/Raft test. */
 static int submissions;

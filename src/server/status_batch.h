@@ -157,7 +157,7 @@ static void host_status_ask_owner(struct efs_raft_host *h, uint8_t owner, const 
     cmd[0] = EFS_MD_REQ_SESSION_ADMIT_LIST;
     cmd[1] = (uint8_t)m;
     struct efs_msg_raft_mkfs_reply rep = {.leader_hint = -1};
-    int rc = host_remote_cmd(h, owner, cmd, 2 + m * STATUS_OWNER_ENTRY, &rep, -1);
+    int rc = host_ask_leader(h, owner, cmd, 2 + m * STATUS_OWNER_ENTRY, &rep);
     for (uint32_t i = 0; i < n; i++) {
         if (!(want & (1u << i)))
             continue;
@@ -271,6 +271,9 @@ static void host_status_owner_serve(struct efs_raft_host *h, uint8_t group, cons
         out->leader_hint = host_hint_leader(h, group);
         return;
     }
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_SESS_ASK_HOLD_FILE"); /* silent, still leading */
+#endif
     int hint = -1, rc = host_read_index(h, group, &hint); /* after the whole list arrived */
     if (rc != EFS_OK) {
         out->rc = rc;

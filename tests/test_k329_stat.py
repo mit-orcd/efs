@@ -11,8 +11,13 @@ unstored returns that size once the group moves again; it never returns -1 EBUSY
 signal: stat() calls waiting like that for their session end when the process gets a signal, with the group still
 held. A call still in its name lookup request does not look at signals (not changed here), so not all must end.
 
-Usage: test_k329_stat.py lag|busy|signal. Skipped (NOTRUN) without FUSE."""
-import errno, os, shutil, signal, subprocess, sys, tempfile, threading, time
+silent: the leader of group 0 stops answering the other members' session questions but goes on leading (hook
+EFS_FAULT_SESS_ASK_HOLD_FILE, a FIFO) for 12 s. The member asking answers inside 1 s each time (it waits 400 ms),
+mounts whose session the other group holds store meanwhile, and every mount's pwrite() and fsync() succeed once
+the leader answers again.
+
+Usage: test_k329_stat.py lag|busy|signal|silent. Skipped (NOTRUN) without FUSE."""
+import errno, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -21,11 +26,12 @@ if not k.fuse_ok():
     print('K329 stat: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
 mode = sys.argv[1]
-assert mode in ('lag', 'busy', 'signal'), mode
+assert mode in ('lag', 'busy', 'signal', 'silent'), mode
 work = Path(tempfile.mkdtemp(prefix='efs-k329-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 env['EFS_TRANSPORT'] = 'tcp'
 holds = {n: work / f'hold{n}' for n in (1, 2, 3)}
+asks = {n: work / f'ask{n}' for n in (1, 2, 3)}
 c = k.Cluster(work, 'c', (1, 2, 3), env)
 new = os.O_RDWR | os.O_CREAT | os.O_EXCL
 passed = False
@@ -155,14 +161,58 @@ def busy(a):
     assert not bad, f'stat() while a group did not apply (group, file, result, seconds): {bad}'
 
 
+def silent(a):
+    mounts = [a] + [k.Mount(c, 1 + i % 3, f's{i}') for i in range(5)]   # a session lands in either group at random
+    files = []
+    for i, m in enumerate(mounts):
+        files.append([])
+        for j in range(8):
+            os.mkdir(m.path / f's{i}-d{j}')
+            files[i].append(os.open(m.path / f's{i}-d{j}/f', new, 0o644))
+    results = {}
+
+    def store(i):
+        for fd in files[i]:
+            assert os.pwrite(fd, b'd' * 4096, 0) == 4096
+            os.fsync(fd)
+        return 'stored'
+    threads = [threading.Thread(target=lambda i=i: results.update({i: call(lambda: store(i))})) for i in range(6)]
+    os.mkfifo(asks[1])
+    try:
+        for t in threads:
+            t.start()
+        time.sleep(12)
+        meanwhile = sorted(results)
+    finally:
+        released = asks[1].with_suffix('.released')
+        asks[1].rename(released)   # later questions pass; opening for write lets the held ones go
+        try:
+            os.close(os.open(released, os.O_WRONLY | os.O_NONBLOCK))
+        except OSError:
+            pass   # nothing was held
+    for t in threads:
+        t.join()
+    logs = ''.join((c.dir / f'n{n}.log').read_text(errors='replace') for n in (1, 2, 3))
+    took = [int(x) for x in re.findall(r'host-fault: session ask group=0 rc=-?\d+ ms=(\d+)', logs)]
+    held = logs.count('host-fault: EFS_FAULT_SESS_ASK_HOLD_FILE held')
+    print(f'{held} questions held by the silent leader; {len(took)} asked, longest answered after '
+          f'{max(took, default=0)} ms; {len(meanwhile)} of 6 mounts stored meanwhile', flush=True)
+    got = {i: (r[0], round(r[1], 1)) for i, r in results.items()}
+    assert held, 'no session question reached the silent leader'
+    assert 0 < len(meanwhile) < 6, f'expected some mounts to wait on it and some not: {got}'
+    assert max(took) < 1000, f'a member waited {max(took)} ms for the silent leader'
+    assert all(r[0] == 'stored' for r in results.values()) and len(results) == 6, f'pwrite()+fsync(): {got}'
+
+
 try:
     for n in (1, 2, 3):
-        c.start(n, join=None if n == 1 else 1, quota='4G', extra_env={'EFS_FAULT_GROUP_APPLY_FILE': str(holds[n])})
+        c.start(n, join=None if n == 1 else 1, quota='4G', extra_env={'EFS_FAULT_GROUP_APPLY_FILE': str(holds[n]),
+                                                                      'EFS_FAULT_SESS_ASK_HOLD_FILE': str(asks[n])})
     c.wait_voters((1, 2, 3), lambda n, v: v == {0: (1, 7), 2: (1, 7)})
     k.place_leaders(c, 1, groups=(0,))
     k.place_leaders(c, 2, groups=(2,))
     a = k.Mount(c, 1, 'a')
-    {'lag': lag, 'busy': busy, 'signal': signalled}[mode](a)
+    {'lag': lag, 'busy': busy, 'signal': signalled, 'silent': silent}[mode](a)
     c.check_alive()
     passed = True
     print(f'PASS K329 {mode}')
