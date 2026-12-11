@@ -465,8 +465,9 @@ Historical October 22 legend (retained):
 | K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput | OPEN | unstated | [K339](k/K339.md) |
 | K340 | a member's per-fragment store cost grows with its number of stores, so one writer is slower with 14 stores than with 4 | server, fragment store path (before the writer hand-off), against D113 | OPEN | unstated | [K340](k/K340.md) |
 | K341 | a member times out reads on a metadata group it leads, with no read round pending | server, ReadIndex on the leader, under a disk stall | OPEN | yes | [K341](k/K341.md) |
+| K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 63 OPEN (341 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 64 OPEN (342 rows).
 <!-- K-REGISTER:END -->
 
 

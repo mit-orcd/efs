@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 438: K342 opened](ledger/20261211-177-k342.md): **Dec 11**
 - [Wave 437: D114 host layout](ledger/20261211-176-d114.md): **Dec 11**
 - [Wave 436: K338 confirmed](ledger/20261211-175-k338-confirmed.md): **Dec 11**
 - [Wave 435: K341 opened](ledger/20261211-174-k341.md): **Dec 11**
