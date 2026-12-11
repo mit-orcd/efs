@@ -457,8 +457,9 @@ Historical October 22 legend (retained):
 | K331 | a member stores one mount's fragments one at a time (per-session storage guard) | Alpha 1.1 hot-path shared state (speed; no wrong result): a member's per-session storage guard serialises one mount's fragment PUTs | OPEN | no | [K331](k/K331.md) |
 | K332 | 16 writers on one mount send about 10% more fragment PUTs than the data needs | Alpha 1.1 hot-path (speed; no wrong result): extra fragment PUTs from one mount under many writers | OPEN | no | [K332](k/K332.md) |
 | K333 | with 16 writers on one mount, write() spends 99% of its time queued for a buffer-pool turn while the pool has room | Alpha 1.1 hot-path (speed; no wrong result): the client buffer pool's first-come admission queue serialises writers | OPEN | no | [K333](k/K333.md) |
+| K334 | a close() that gives back cache rights costs three commits in series, and the next path call waits for them | Alpha 1.1 metadata latency (speed; no wrong result): the cache-rights give-back after close() commits three times in series | OPEN | no | [K334](k/K334.md) |
 
-Current counts: 14 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (333 rows).
+Current counts: 14 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 62 OPEN (334 rows).
 <!-- K-REGISTER:END -->
 
 
