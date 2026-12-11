@@ -283,6 +283,11 @@ with tempfile.TemporaryDirectory(prefix='efs-rejoin-join-') as d:
     subprocess.run([str(p.with_suffix(''))], check=True, timeout=10)
 
 main = efsd[efsd.index('int main(int argc, char **argv)'):]
-assert main.index('__atomic_store_n(&server.running') < main.index('if (rejoin_needed) server_start_rejoin')
+start_running = fn(efsd, 'static int startup_begin_running(')
+assert start_running.index('__atomic_store_n(&s->running, 1') < start_running.index('__atomic_load_n(&g_stop_signal_ms')
+assert main.index('startup_begin_running(&server)') < main.index('if (rejoin_needed) server_start_rejoin')
+join_start = fn(efsd, 'static int join_as_new(')
+assert re.search(r'if \(!startup_begin_running\(s\)\)\s+return 2;', join_start)
+assert 'return jr == 2 ? 0 : 1;' in main
 assert main.index('if (server_raft_host_start') < main.index('if (rejoin_needed) server_start_rejoin')
 assert phases.index('"rejoin"') < phases.index('"raft-host"') < phases.index('"peer-pool"')
