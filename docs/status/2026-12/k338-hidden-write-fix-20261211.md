@@ -81,6 +81,10 @@ EFS_SAN_ONLY="k338_hidden_write k211_turn k190_wave k190_split_live" bash tests/
 Expect `k338 hidden write: PASS` and 0 hidden reads in `natural`. The data on nuc and amd is deleted; this page is the
 method.
 
+**Placement and fuse.** Source and build trees were under `/tmp/efs-k338` on both hosts (before rule D114 reached
+this session); stores and mounts were under `/data1/efs/runs` and `/data1/efs/mounts`. The libfuse 3.18.3 on nuc was
+built with `make libfuse`; on amd it is a copy of the K256 build's 3.18.3 (FUSE-ONE allows a copy for this series).
+
 **Limits.** The unfixed series ran on nuc, the fixed ones on amd. The healthy-appender series is a rate of one shape,
 not a count of every interleaving. A reservation opened after the host's read still lets a record through (the "not
 chased" case); not seen in 500 runs.
