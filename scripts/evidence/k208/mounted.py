@@ -270,7 +270,9 @@ def cell_raced(w, ci):
     got, size = w.read(name, off, CS)
     n = w.refused(since)
     how = 'masked at the cut' if got == new[:4096] + bytes(CS - 4096) else 'sent again, whole' if got == new else 'WRONG'
-    print(f'  A {result}, {n} refused rounds, third mount: {how}, size {size}', flush=True)
+    lane, home = re.findall(rf'host-fault: report lane ino={ino} ci={ci} lane_group=(\d+) inode_group=(\d+)', w.daemon_logs())[-1]
+    group = "the inode's group" if lane == home else 'the other group'
+    print(f'  lane in {group}: A {result}, {n} refused rounds, third mount: {how}, size {size}', flush=True)
     check(result == ['0'], f'A: pwrite()+fsync() gave {result}')
     check(how != 'WRONG', 'bytes that are neither masked nor A\'s whole write')
     check(size == TOP, f'size {size}')

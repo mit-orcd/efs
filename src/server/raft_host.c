@@ -30271,8 +30271,12 @@ static int host_fault_report_one(efs_ino_t ino, char *held, size_t cap)
     return !unlink(claim);
 }
 
-static void host_fault_report_one_wait(efs_ino_t ino, const char *held)
+static void host_fault_report_one_wait(efs_ino_t ino, uint32_t ci, const char *held)
 {
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr,"host-fault: report lane ino=%llu ci=%u lane_group=%u inode_group=%u\n",(unsigned long long)ino,ci,
+            (unsigned)efs_raft_shard_group(efs_kv_lane_shard(ino,(uint8_t)(ci%EFS_META_LANES))),
+            (unsigned)efs_raft_shard_group(efs_kv_inode_shard(ino)));
     /* sync: test-only fault or debug hook */
     fprintf(stderr,"host-fault: report held ino=%llu\n",(unsigned long long)ino);
     /* sync: test-only fault or debug hook */
@@ -32606,7 +32610,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         if (!paused && rc == EFS_OK && count && host_fault_report_one(recs[0].ino, one, sizeof one)) {
             (void)host_report_release(h, held);
             held = 0;
-            host_fault_report_one_wait(recs[0].ino, one);
+            host_fault_report_one_wait(recs[0].ino, recs[0].chunk_index, one);
         }
 #endif
         int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;
