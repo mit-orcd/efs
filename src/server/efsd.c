@@ -256,9 +256,10 @@ static void conn_wake_readers(void)
  * without SIGKILL. One deadline, EFS_SHUTDOWN_TOTAL_MS from the moment
  * SIGTERM/SIGINT is received, covers every phase: handlers get at most four fifths of
  * it (server_handlers_begin_stop closes each connection before its next
- * request; a group read or apply wait is bounded at 400 ms; forwarded
- * mutations by their RPC timeout), and each later stop phase runs on one
- * teardown thread and gets whatever remains of the total.
+ * request; a group read or apply wait is bounded at 400 ms; a forwarded
+ * command by its RPC timeout, sooner if its target answers no hello,
+ * K268), and each later stop phase runs on one teardown thread and gets
+ * whatever remains of the total.
  * If a handler or a phase's worker is still live at the deadline, efsd
  * refuses to tear shared state down under it (a use-after-free), names the
  * phase and the worker, writes the exit record and exits without teardown,
