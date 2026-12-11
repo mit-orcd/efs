@@ -3,8 +3,9 @@
 calls printed and the metadata leaders before and after. One run; repeat it from the shell.
 The case's mounts: creator (the stat'ed files) on member 1, other (the stat() caller) on member 2, load also from
 mounts on members 2, 3 and 1.
-Usage (tree built with `make all tests/faults/efsd`, EFS_STORE_ROOT set): stat_beside_times.py [together]
-together: both metadata leaders (groups 0 and 2) are moved to member 1 before the case starts."""
+Usage (tree built with `make all tests/faults/efsd`, EFS_STORE_ROOT set): stat_beside_times.py [together|split]
+Before the case starts, together moves both metadata leaders (groups 0 and 2) to member 1; split moves group 0 to
+member 1 and group 2 to member 2."""
 import errno, os, sys, time
 from pathlib import Path
 
@@ -36,13 +37,14 @@ def leaders(cluster, when):
     print('LEADERS %s g0=m%d g2=m%d' % (when, logical[led[0]], logical[led[2]]), flush=True)
 
 
-TOGETHER = sys.argv[1:] == ['together']
-assert TOGETHER or not sys.argv[1:], sys.argv[1:]
+PLACE = ' '.join(sys.argv[1:])
+assert PLACE in ('', 'together', 'split'), PLACE
 
 
 def case(cluster):
-    if TOGETHER:
-        t.k.place_leaders(cluster, 1, groups=(0, 2))
+    if PLACE:
+        t.k.place_leaders(cluster, 1, groups=(0,))
+        t.k.place_leaders(cluster, 2 if PLACE == 'split' else 1, groups=(2,))
     leaders(cluster, 'before')
     os.stat = timed
     try:
