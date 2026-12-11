@@ -59,7 +59,7 @@ def run(r, arm):
     if a.attach:
         c = h.Cluster.__new__(h.Cluster)
         c.dir, c.mnt, c.env, c.dead = a.attach, sub / '.m', env, None
-        c.ports, c.hosts = {i: a.port for i in (1, 2, 3)}, dict(zip((1, 2, 3), a.ips.split(',')))
+        c.ports, c.hosts = {i: a.port + i - 1 for i in (1, 2, 3)}, dict(zip((1, 2, 3), a.ips.split(',')))
         c.procs, c.mounts, c.mount_logs, c.notes = {}, [], [], []
     else:
         c = h.Cluster(sub, 'c', [1, 2, 3], env, hosts=hosts)
