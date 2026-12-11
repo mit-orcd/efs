@@ -14,10 +14,10 @@
 #include "lookup.h"
 #include "../stop_control.h"
 #include "../put_phase.h"
+#include <dlfcn.h>
 
 #ifdef EFS_TABLE_CHECK
 #include <sys/syscall.h>
-#include <dlfcn.h>
 /* K224: does this thread hold idx_mu? glibc keeps the owner's thread id in the mutex. */
 static int idx_mu_held(void)
 {
