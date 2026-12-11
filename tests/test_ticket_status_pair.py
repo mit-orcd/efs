@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Actual STATUS admission: fresh paired proofs, no stale mask or mutation reuse."""
 from pathlib import Path
-import subprocess,tempfile,csrc
+import os,shlex,subprocess,tempfile,csrc,sanitize_env
 root=Path(__file__).resolve().parents[1]
 s=csrc.module('raft_host')
 a=s.index('static int host_ticket_status_admit(');body=s[a:s.index('\n}',a)+2]
@@ -54,3 +54,12 @@ a=s.index('        uint8_t ticket_read_covered=0;');b=s.index('        out->rc=r
 assert 'cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS ?' in s[a:b]
 assert 'if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}' in s[a:b]
 assert 'host_session_establish_admit(h,admission,sizeof(admission),group,&hint)' in s[a:b]
+# K261: the batch queue and its two handlers (tests/test_status_batch.c), run from here, the budget total being full.
+with tempfile.TemporaryDirectory(prefix='efs-status-batch-') as d:
+ exe=str(Path(d)/'t')
+ def cut(head):
+  a=s.index(head);return s[a:s.index('\n}',a)+2]+'\n'
+ Path(d,'remote_cmd.inc').write_text(cut('static int host_submit_read_only(')+cut('static int host_remote_cmd(struct'))
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE']+sanitize_env.cflags()+
+  ['-I'+str(root/'include'),'-I'+d,str(root/'tests/test_status_batch.c'),'-o',exe,'-pthread'],check=True)
+ subprocess.run([exe],check=True)

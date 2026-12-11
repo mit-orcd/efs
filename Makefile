@@ -1684,7 +1684,7 @@ $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(MGMT_OBJ) $(BENCH_CLIENT_OBJ) $(B
 
 
 
-src/server/raft_host.o: src/server/publication_session_fast.h
+src/server/raft_host.o: src/server/publication_session_fast.h src/server/status_batch.h
 # W155 request receipts (server table, client resolve, receipt query wire).
 src/common/request_receipt.o src/server/raft_host.o src/server/handler.o src/client/inode_rpc.o src/client/write.o: include/efs/request_receipt.h include/efs/protocol.h
 # Read-only pinned snapshot audit; isolated real-LSM fixtures only.

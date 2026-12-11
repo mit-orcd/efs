@@ -17,6 +17,8 @@ assert not (tree / '.git').exists(), 'scratch export only'
 
 NAMES = 'put hash status guard slock store local fwdout served follower connwait rpc admit_local admit_served admit_follower owner_remote not_ok poolbusy dial noconn nobudget rpcfail remrc poolfail pooldown'.split()
 ENUM = ','.join('K_' + n for n in NAMES)
+# A forwarded check's request on the wire: one ticket, or since K261 a batch of them (tag 116).
+ASKS = '(cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS||cmd[0]==116)'
 
 COMMON = '''
 #include <time.h>
@@ -88,14 +90,14 @@ sub(R, '''        pc = !clen ? server_peer_read_conn_get(host, port) :
         pc = !clen ? server_peer_read_conn_get(host, port) :
              host_submit_read_only(cmd,clen) ? server_peer_status_conn_get(host, port) :
                                                server_peer_conn_get(host, port);
-        if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)k261_add(K_connwait,kc);
-''')
+        if(clen && ASKS)k261_add(K_connwait,kc);
+'''.replace('ASKS', ASKS))
 sub(R, '    int bad = efs_conn_send_msg(pc, EFS_MSG_RAFT_MKFS, payload, plen) != 0 ||\n',
     '    uint64_t kr=k261_now();\n    int bad = efs_conn_send_msg(pc, EFS_MSG_RAFT_MKFS, payload, plen) != 0 ||\n')
 sub(R, '''              rtype != EFS_MSG_RAFT_MKFS_REPLY || rlen < sizeof(*rep);
     /* Disarmed''', '''              rtype != EFS_MSG_RAFT_MKFS_REPLY || rlen < sizeof(*rep);
-    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)k261_add(K_rpc,kr);
-    /* Disarmed''')
+    if(clen && ASKS)k261_add(K_rpc,kr);
+    /* Disarmed'''.replace('ASKS', ASKS))
 sub(R, '            if(!host_hosts(h,group) || !authority.has || authority.role!=EFS_RAFT_LEADER) {\n',
     '''            static int kfol=-1;
             int kstatus=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS;
@@ -130,7 +132,7 @@ sub(R, '''        rc=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS ?
         }
 ''')
 # Where a forwarded check fails: no connection, budget spent after getting one, send/reply, or the leader's own answer.
-KS = 'if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)k261_add(K_%s,0);'
+KS = 'if(clen && ' + ASKS + ')k261_add(K_%s,0);'
 sub(R, '''    if (!pc) {
         rc = EFS_ERR_BUSY;
         goto out;
@@ -297,7 +299,7 @@ sub(W, '/* Retries reuse the ticket: same object name, placement and bytes.\n',
     'static uint64_t k332_resend,k332_replace;\n/* Retries reuse the ticket: same object name, placement and bytes.\n')
 
 # ---- where a write() spends its time, thread-seconds summed over the mount's life: T_name=calls/seconds
-T = 'wcall admit trim pwait pflush preport upload ticket send bgreport'.split()
+T = 'wcall admit trim pwait pflush preport upload ticket send bgreport abatch abtix'.split()
 K5 = '''
 #include <stdint.h>
 #include <time.h>
@@ -332,6 +334,12 @@ sub(A, '        int rr = efs_client_report_pressure_ino(ino);\n',
 timed(W, 'upload', '    rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,\n                                  snap_seq, snap_end, delta_off, delta_len, obs);\n')
 timed(W, 'ticket', '        rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,\n                                  delta_off, delta_len, ticket);\n')
 timed(W, 'send', '        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,\n                                        ack_pos, &away_mask, &own);\n')
+# the ticket admission batch RPC: T_abatch=batches/seconds, T_abtix=tickets in them
+O = 'src/client/put_ticket_owner.c'
+sub(O, 'static __thread struct efs_put_admit_cohort *tl_cohort;\n', K5 + 'static __thread struct efs_put_admit_cohort *tl_cohort;\n')
+sub(O, '            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);\n',
+    '            uint64_t k5a=k5_now();\n            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);\n            k5_add(K5_abatch,k5a);\n'
+    '            __atomic_add_fetch(&k5_n[K5_abtix],n,__ATOMIC_RELAXED);\n')
 timed(W, 'bgreport', '        (void)efs_client_report_dirty_ino(ino, 0);\n')
 
 # ---- who put each chunk into the flush pipeline: a pressure drain, or anything else (fsync, close, recall)

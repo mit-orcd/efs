@@ -31,6 +31,12 @@ static int host_remote_cmd_impl(struct efs_raft_host *h,uint8_t g,const uint8_t 
 static unsigned resends;
 static int host_remote_cmd_resend(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
 {(void)h;(void)r;assert(g==2 && rid==3 && n && cmd);resends++;return status;}
+/* K261: a single ticket question is handed to the batch queue (tests/test_status_batch.c). */
+static unsigned questions;
+static int question_rc;
+static uint64_t question_ms;
+static int host_status_forward(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
+{(void)h;(void)r;assert(g==2 && rid==3 && n && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS);questions++;now_ms+=question_ms;return question_rc;}
 #define clock_gettime controlled_clock
 '''+function('host_submit_read_only')+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd')+r'''
 #undef clock_gettime
@@ -42,7 +48,16 @@ int main(void){struct efs_raft_host h;struct efs_msg_raft_mkfs_reply reply;uint8
  status=EFS_ERR_IO;assert(host_remote_cmd(&h,2,NULL,0,&reply,3)==EFS_ERR_IO && deadline==15000);
  expire=1;assert(host_remote_cmd(&h,2,NULL,0,&reply,3)==EFS_ERR_BUSY && deadline==15000);
  now_ms=10000;deadline=15000;assert(host_remote_cmd(&h,2,&cmd,1,&reply,3)==EFS_ERR_IO && observed==15000 && deadline==15000);
- now_ms=10000;deadline=15000;cmd=EFS_MD_REQ_PUT_TICKET_STATUS;expire=0;status=EFS_OK;
+ cmd=EFS_MD_REQ_PUT_TICKET_STATUS;observed=0;assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && questions==1 && !observed);
+ question_rc=EFS_ERR_BUSY;assert(host_remote_cmd(&h,2,&cmd,1,&reply,3)==EFS_ERR_BUSY && questions==2 && !observed);
+ question_rc=EFS_ERR_FENCED;assert(host_remote_cmd(&h,2,&cmd,1,&reply,3)==EFS_ERR_FENCED && !observed);
+ /* "not admitted" from a batch: the ticket is asked alone, under the read budget, for its state */
+ question_rc=EFS_ERR_STALE;status=EFS_OK;expire=0;now_ms=10000;deadline=15000;
+ assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && questions==4 && observed==10400 && deadline==15000);
+ /* one budget for both asks: what the batch used is gone */
+ question_ms=250;now_ms=10000;
+ assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && questions==5 && observed==10400 && deadline==15000);
+ now_ms=10000;deadline=15000;cmd=EFS_MD_REQ_PUT_TICKET_STATUS_BATCH;expire=0;status=EFS_OK;
  assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && observed==10400 && deadline==15000);
  deadline=10100;assert(!host_remote_cmd(&h,2,&cmd,1,&reply,3) && observed==10100 && deadline==10100);
  now_ms=10000;deadline=15000;expire=1;status=EFS_ERR_IO;
@@ -300,7 +315,10 @@ static int host_rpc_submit(struct efs_raft_host *h,int rid,uint8_t g,const uint8
  if(host_submit_fwd){struct host_fwd *f=host_submit_fwd;f->lw.cut=e->cut;f->lw.target=rid;f->replied|=rc==EFS_OK;f->lost=rc!=EFS_OK&&e->cut;f->cut|=f->lost;}
  return rc;}
 '''+'static int host_submit_stopped; /* K268: this member is not stopping */\n'+r'''
-'''+function('host_submit_read_only')+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+function('host_remote_cmd')+r'''
+'''+function('host_submit_read_only')+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+r'''
+static int host_status_forward(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid)
+{(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}
+'''+function('host_remote_cmd')+r'''
 static struct efs_raft_host h={.raft_id=0};static struct efs_msg_raft_mkfs_reply rep;static uint8_t cmd[27]={EFS_MD_CMD_DECIDE};
 /* a size report of n records, each ticketed with the given flags */
 static uint8_t report[HOST_REPORT_PREFIX_LEN+2*HOST_REPORT_REC_LEN];

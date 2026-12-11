@@ -5719,7 +5719,8 @@ static int host_report_primary_pick(struct efs_raft_host *h,
  * Keep its route off the mutation pool and within the read budget. */
 static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 {
-    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF || cmd[0]==EFS_MD_REQ_DELEG_PROOF));
+    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH ||
+                             cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF || cmd[0]==EFS_MD_REQ_DELEG_PROOF));
 }
 
 /* K205: set by host_remote_cmd_resend around its host_remote_cmd_impl call; this thread's exchanges then
@@ -6225,6 +6226,9 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
     }
 }
 
+static int host_status_forward(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
+                               uint32_t clen, struct efs_msg_raft_mkfs_reply *rep, int prefer_rid);
+
 /* A read-only forwarded proof must not borrow the mutation RPC's 30-second
  * transport wait. One absolute budget covers pool admission, connection,
  * all leader retries and TCP/RDMA frames. Mutation uncertainty retains its
@@ -6240,11 +6244,20 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
     uint64_t deadline=(uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000+
                       HOST_READ_TRIES*HOST_TICK_US/1000;
     if(!previous || deadline<previous)efs_net_set_deadline_ms(deadline);
-    int rc=host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
-    /* Expired read authority remains retryable, exactly like a local round
-     * that missed its quorum deadline. Earlier transport/protocol errors
-     * remain hard failures; this never manufactures a successful proof. */
-    if(rc==EFS_ERR_IO && !efs_net_remaining_ms(1))rc=EFS_ERR_BUSY;
+    /* K261: a ticket question leaves this member in a batch with the others waiting. The batch
+     * says only "admitted" or "not": a ticket that is not is then asked alone, in what is left
+     * of the same budget, for its exact state and code (a mount asks this too, to tell
+     * published from rejected). */
+    int rc=EFS_ERR_STALE;
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)
+        rc=host_status_forward(h,group,cmd,clen,rep,prefer_rid);
+    if(rc==EFS_ERR_STALE) {
+        rc=host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
+        /* Expired read authority remains retryable, exactly like a local round
+         * that missed its quorum deadline. Earlier transport/protocol errors
+         * remain hard failures; this never manufactures a successful proof. */
+        if(rc==EFS_ERR_IO && !efs_net_remaining_ms(1))rc=EFS_ERR_BUSY;
+    }
     efs_net_set_deadline_ms(previous);
     return rc;
 }
@@ -17333,6 +17346,7 @@ static int host_storage_fence_members(struct efs_raft_host *h,const uint8_t uuid
 }
 
 #include "publication_session_fast.h"
+#include "status_batch.h"
 
 /* Payload: group byte, then command bytes (empty command = ReadIndex).
  * A hosted replica proposes (or ReadIndexes) even when it is not the
@@ -17908,6 +17922,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         out->rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
         out->index=idx;out->leader_hint=hint;return;
+    }
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH) {
+        host_status_batch_serve(h,group,cmd,clen,out);
+        return;
+    }
+    if(clen && cmd[0]==EFS_MD_REQ_SESSION_ADMIT_LIST) {
+        host_status_owner_serve(h,group,cmd,clen,out);
+        return;
     }
     if(clen && (cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH ||
                cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)) {

@@ -1,7 +1,7 @@
 # K261: the forwarded ticket check on the fragment PUT (design, December 11, 2026)
 
 - **Purpose:** design a fix for the write-ticket check that a storage member forwards on each fragment PUT ([K261](../k/K261.md), D95 alpha 1.1). For review by the coordinator and "fable questions" before any code.
-- **Verdict:** design only, **NOTRUN** (nothing built). Measurements below are from a scratch probe. The row stays OPEN.
+- **Verdict:** A is **built** (see "A built" below), at VERIFY, awaiting review; not merged. The sections before that one are the design and the measurements behind it, written when nothing was built. The row stays OPEN.
 - **Source:** devel `2ecc19909` plus `scripts/evidence/k261/status_probe.py`; the step 1 sections below are devel `cf7a1b869`.
 - **Step 1 (measurement only, after review):** done. No product code changed; no build go for A.
 
@@ -320,11 +320,99 @@ Wall time of the write in seconds, `fcstor004`, `--writers 8`, no lock timer, 0 
 
 The one fast 16-writer run (57.0 s) is the only one with node 1, which the mount uses, leading neither group.
 
+## A's red-before again, with K333 landed (devel `a1c4758aa`)
+
+**A is still worth building, and comes first.** Taking the check away is the only change measured that gains in all three shapes; more upload threads gain nothing; more admission batches in flight help only the 16-mount shape, by less.
+
+`fcstor004`, four members on one host, RDMA, `--writers 8`, three rounds with the arms alternating, load 2 to 10, 0 wrong files in all 33 runs. Four arms, all but the first scratch-only:
+
+- **stock**;
+- **no check**: the member admits without asking (A's ceiling, not A: A still sends one request per batch);
+- **128 upload threads** in the mount instead of 64;
+- **4 admission batches** in flight per Raft group instead of 1.
+
+| MB/s, three runs | stock | no check | 128 upload threads | 4 admission batches |
+|---|---|---|---|---|
+| One writer, 1 GiB | 459, 435, 430 | **512, 550, 572** | 462, 450, 522 | 442, 448, 439 |
+| 16 writers x 1 GiB, one mount | 493, 526, 438 | **582, 630, 602** | 490, 452, 464 | 432, 495, 477 |
+| 16 writers x 64 MiB, 16 mounts | 264, 198, 215 | **488, 541, 522** | not run | 379, 385, 389 |
+
+**The red-before for a build of A** (16 mounts, stock):
+
+| | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| Checks refused for lack of a connection (the cell wants 0) | 402 | 2,248 | 851 |
+| All refused checks, of those forwarded | 423 of 18,855 | 2,317 of 20,749 | 873 of 19,305 |
+| A forwarded check waits for a connection, mean | 55 ms | 99 ms | 76 ms |
+| Its round trip once it has one | 0.8 ms | 0.8 ms | 0.8 ms |
+
+At one mount no check is refused; a forwarded check waits 1.7 to 2.1 ms (one writer) and 2.5 to 3.0 ms (16 writers) for a connection, against 0.5 to 0.8 ms on the wire.
+
+**The new limits at 16 writers on one mount** (stock): 61 to 62 of the 64 upload threads busy; a chunk upload takes 15 to 18 ms, of which ticket admission 8 to 12 ms (an admission batch's round trip is 4.5 to 5 ms and carries 9 tickets, so a ticket waits for about one batch ahead and then its own).
+
+- **The upload threads are not what is short.** With 128, 108 are busy, each upload takes twice as long (29 to 32 ms) and the speed does not rise.
+- **Admission is not what is short at one mount.** With 4 batches in flight a ticket takes 3 to 5 ms instead of 8 to 12, and the speed does not rise. With 16 mounts it does (215 to 385 MB/s, median), and refused checks fall to 6 to 44; why was not examined.
+
+**`amd` (TCP) could not confirm or contradict this.** Its disk set the speed of every run: an admission batch took 28 to 385 ms under a load of 4 to 55 from other work. Stock against no check, three runs each: one writer 10, 68, 95 against 15, 51, 85 MB/s; 16 mounts 118, 190, 118 against 85, 104, 55. No check was refused there this time (in step 1 two of three runs refused thousands). Its 16 x 1 GiB cells took 12 minutes each and were dropped.
+
+**Not measured:** A itself (nothing was built), the arms together, more than one host, more than four members.
+
+## A built (December 11)
+
+Code: `src/server/status_batch.h` (member queue, lane leader handler, owner list handler), one line in `host_remote_cmd()`, two new RPC tags in `include/efs/meta_cmd.h`. `put_upload.c` and the local-leader path are unchanged. The first build was `b44c77ae6`; the fix for the bug below is `66be871e9`.
+
+How it follows rules a to d: two verdict bits per ticket and the count echoed, a count that differs refuses the whole batch; the leader's proofs start after the whole batch arrived, and it asks a group it does not host once per batch; a sender that finishes wakes the oldest queued question; each question keeps the 400 ms read budget counted from its own arrival.
+
+**A ticket that is not admitted is then asked on its own**, with the single form. The mount asks this question too (to tell a published image from a rejected one), and the two verdict bits cannot carry that state. The first build dropped it: `test_k38_swept_hint_live` failed with `fsync()` = `EIO` (7 of 12 runs on amd with the first build, 0 of 12 on devel, alternating).
+
+**Only "not admitted" (`STALE`) asks alone.** A lost or failed exchange (a transport error, or `NOT_PRIMARY` after a leader change) refuses every fragment in the batch, and the mount retries them. A ticket answered `retry` or `fenced` is refused with that answer.
+
+**The session's owner group never answers `fenced`.** When the lane leader does not host that group it asks it once per batch, and the answer comes from the session record alone: admitted, refused (`STALE`, `PROTO`) or retry. A mount whose session has moved on is refused there, then asked alone, and gets the same `STALE` the single form gives on devel in that placement. `FENCED`, on which a member seals its floor (K54), comes only from the lane leader's own floor (`efs_session_accept`), after the owner has admitted. Unit cells: `tests/test_status_batch.c`.
+
+### Measured: the fixed build, `fcstor004`, RDMA, four members
+
+Source `66be871e9` against devel `89e69e518`. 16 mounts, three runs each, alternating:
+
+| 16 mounts | devel | with A |
+|---|---|---|
+| MB/s | 201, 347, 346 (median 346) | **501, 497, 476 (median 497)** |
+| Checks refused for lack of a connection | 1,793, 143, 61 | **0, 0, 0** |
+| Fragments refused for any reason (of about 18,500) | 1,845, 145, 61 | 0, 0, 13 |
+| Wait for a connection per request | 91, 125, 88 ms | 0.8, 0.6, 0.8 ms |
+| Requests sent per forwarded fragment | 1.0 | 0.16, 0.21, 0.21 |
+
+One run each of the other shapes: one writer 478 (devel) and 469 MB/s (A), wait 1.6 ms and 0.02 ms; 16 writers on one mount 424 and 493 MB/s, wait 2.6 ms and under 0.01 ms. The first build (`b44c77ae6`, with the bug below) had three runs of each: one writer 488, 490, 499 against 475, 534, 484; 16 writers 522, 513, 451 against 557, 516, 505. No wrong files in any run.
+
+**The speed gain is in the 16-mount shape**; the other two did not move beyond their spread, as the design expected.
+
+**Not zero: refusals for other reasons.** One A run refused 13 fragments (`EBUSY`, retried by the client) and one first-build run 66. None was for lack of a connection: they were requests that ran out of their budget, or whose exchange failed, on members that were opening a new connection, and a setup took up to 400 ms in those runs, which is the whole budget of a check (from the counters; not traced). devel has the same two failures, but with A one of them refuses every fragment in its batch.
+
+### Tests
+
+- `tests/test_status_batch.c` (run by `tests/test_ticket_status_pair.py`, the gate's time budget being full): the real queue and both handlers against stubs. 33 questions with replies held leave in 3 requests, two out at most; per-ticket verdicts; a question queued after a batch left gets a later proof (a fence between them is seen); a short or failed reply admits nobody; a deadline while queued and while in flight; one proof and one owner request per batch; an unreachable owner group makes only its tickets retry. 20 runs each under TSan and ASan+UBSan, no failure. Seven deliberate breakages of the header are all caught.
+- The same unit runs the real `host_remote_cmd` in front of the queue: a published, a rejected and an unknown ticket come back with their state and code. **Red on `b44c77ae6`**, green with the fix.
+- `tests/test_host_read_deadline.py` and `tests/test_read_retry_budget.py`: the 400 ms read budget now belongs to the batch request; "not admitted" from a batch asks the ticket alone.
+**The ask-alone shares the check's 400 ms** (`d262abc2d`). It first started a budget of its own, so a ticket that is not admitted could take 800 ms; the cell in `test_host_read_deadline.py` was red before.
+
+**On `amd` (December 11), head `d262abc2d` (merged with devel `7a82c4bf2`) against that devel.** The throughput above is `66be871e9` against devel `89e69e518`: neither the K268 merge nor `d262abc2d` was measured.
+
+- `make -i -j8 EFS_FUSE_PREFIX= test`: the same three failures on both trees (`test_build_libfuse.py`, `test_k33_setup.py`, `test_qualify_driver.py`), nothing head-only. An earlier run of the first build had also failed `test_ticket_status_pair.py` (a gcc `-Werror` in the new unit), `test_txn_stack_frames.py` (9,216-byte frame; fixed by decoding one ticket at a time) and `test_k38_swept_hint_live.py`.
+- `test_k38_swept_hint_live.py`, 20 runs with the fix: 20 pass.
+- Mounted, with the fix, all exit 0: `test_w166_authority.py`, `test_k96_status_slots_live.py`, `test_k133_orphan_bodies.py`, `test_k54_member_down_fence.py`, `test_k54_member2_unmount.py`, `test_k225_patched_image.py`, `test_k190_swept_base_live.py`, `test_k88_chunk_hints_live.py`, and `test_k236_cross_mount.py` plain, `--members 6 --fence-receipt`, `--failed-shared-write`, `--failed-shared-append`, `--recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier`, `--concurrent-shared-writes`, `--fenced-resume-late`.
+- On the Mac only: the new unit under TSan and under ASan+UBSan, 10 runs each at `66be871e9` and once each at `d262abc2d` (with `test_host_read_deadline.py`), clean; seven deliberate breakages of the queue and the handlers, all caught.
+- At `90b5dad46` (the owner-path change after review), on `amd`: the new unit under TSan and under ASan+UBSan pass; `make -i test` on head and devel `7a82c4bf2` fails the same three tests; `test_k54_member_down_fence.py` and `test_k54_member2_unmount.py` pass.
+- Not measured: a load where many tickets are not admitted (each costs the batch round trip and then a single ask).
+**Not covered:** a mounted case for a leader change with a batch out, or for a member stop with a batch in flight; more than one host; more than four members.
+
 ## Not this design: the per-session storage guard
 
 `put_upload()` takes `server_put_stream_begin()` and releases it after the store. The mutex is chosen by the client's session id, so **one member stores one mount's fragments one at a time**. Mean wait was 0.5 to 2.3 ms with one writer, and it absorbs much of what a faster check saves. Releasing it early (unsafe; it is what makes a fence wait for stores in flight) did not by itself shorten the write. A reader/writer lock (stores shared, seal exclusive) would keep the rule. It is now [K331](../k/K331.md).
 
 ## Limits
+
+- A was measured on one host and one fixture; the 16-mount runs are 2 to 5 s long and devel's own rate there ranged from 201 to 363 MB/s across the day's runs.
+
+- The red-before after K333 is one host (`fcstor004`) and one fixture; its 16-mount runs are 2 to 5 s long.
 
 - One host for all members and clients; load average rose to 85 during the 16-mount series (the test's own processes). No multi-host run.
 - Single runs vary by up to 20% with leader placement; no cell has more than seven repeats.
@@ -338,6 +426,14 @@ The one fast 16-writer run (57.0 s) is the only one with node 1, which the mount
 - The lock timer sees mutexes, condition waits and sleeps, not time inside an RPC or on an atomic.
 
 ## Reproduce
+
+### A against devel
+
+`git archive` exports of `89e69e518` and `66be871e9`, each patched with `scripts/evidence/k261/status_probe.py TREE`, then `make libfuse && make efsd efs-fuse efs-mgmt`. Per cell `K261_WRITERS=8 EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 K261_HOST=<rdma address> K261_ROOTS=<four store dirs> python3 scripts/evidence/k261/status_run.py TREE base one|w16big|w16m16`, three rounds with the trees alternating. Binaries: devel `efsd` `2e19cca1351e`, `efs-fuse` `8d824b02f44f`; with A `ae9744cda759`, `eb60f27e9560` (first build `54a3c1fdc4f3`, `f6f415679d93`). The 16-mount cells are `w16m16`.
+
+### A's red-before after K333
+
+Source `a1c4758aa`, an export patched with `scripts/evidence/k261/status_probe.py TREE`; the two limit arms are copies of it patched with `scripts/evidence/k261/limits_arms.py TREE pool128|admit4`, rebuilding `efs-fuse` only. Each cell: `K261_WRITERS=8 [env as below] python3 scripts/evidence/k261/status_run.py TREE base|skip one|w16big|w16m16`, three rounds with the arms alternating. `fcstor004` binaries: `efsd` `2ad7aa77f715`; `efs-fuse` stock `0308c77c1257`, 128 threads `fd482ac7aad5`, 4 batches `b6e84f96b517`. `amd`: `efsd` `436ec65dcea6`, `efs-fuse` `fdbdc05f4efa`. Run directories on both hosts were removed afterwards.
 
 On a build host, from a `git archive 2ecc19909` unpacked in `TREE` (never a checkout):
 
