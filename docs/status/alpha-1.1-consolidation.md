@@ -459,6 +459,9 @@ mixed-build running cluster is required.
   [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9): each shows a write-speed gain beyond the
   spread with its red-before, or gets a recorded scope decision.
 
+- [ ] Automatic fencing of a silent session (design at tag `archive/k129-auto-fence`), the fix
+  [D103](decisions.md#d103--k294-is-the-published-limit-p25-kept-d102-withdrawn-automatic-fencing-goes-to-alpha-11-delegated-by-the-user-to-fable-questions-dec-10) defers for [K294](k/K294.md), P25 and [K129](k/K129.md): built, or a recorded scope decision.
+
 - [ ] Proposed A11-G compact-span work has an explicit scope decision and, if
   included, satisfies its [G0–G6 gates](alpha-1.1-compact-span-gate.md). Deferral
   requires a recorded release-scope decision; it is not a PASS or waiver of A11-A–F.
