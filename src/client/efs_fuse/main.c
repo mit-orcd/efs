@@ -834,7 +834,15 @@ int main(int argc, char **argv)
             fprintf(stderr, "efs-fuse: stop control refused or unavailable (%d); mount retained\n", rc);
         return rc;
     }
-    efs_version_check_argv("efs-fuse", argc, argv);
+    /* Not efs_version_check_argv: a second line names the libfuse loaded at run time. */
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--version")) {
+            char buf[256];
+            printf("%s\nlibfuse %s\n", efs_version_string("efs-fuse", buf, sizeof(buf)),
+                   fuse_pkgversion());
+            return 0;
+        }
+    }
 
     /* Line-buffer logs even when stdout is a pipe (client.sh | tee). */
     setvbuf(stdout, NULL, _IOLBF, 0);

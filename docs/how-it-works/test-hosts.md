@@ -45,9 +45,10 @@ Since Nov 12, 2026 new work uses only the eight hosts below
 | fcstor003 to 015 | Not used for new work since Nov 12. Pages that name them record earlier runs. |
 
 The home directory is shared by fstor007, node9900 and node9901. No host needs a
-libfuse shim or `EFS_FUSE_PREFIX`: the tree builds its own libfuse 3.18.x into
-`deps/libfuse` (D84; `make` or `make libfuse`, needs git and github.com), and the wave
-gate does the same. Set `EFS_FUSE_PREFIX=<dir>` only to take another prefix
+libfuse shim or `EFS_FUSE_PREFIX`: the tree builds its own libfuse 3.18.3 into
+`deps/libfuse` (`make` or `make libfuse`, needs git and github.com), and the wave
+gate does the same and refuses any other version. The system fuse3 is never used.
+Set `EFS_FUSE_PREFIX=<dir>` only to take another prefix holding 3.18.3
 ([build page](../status/2026-11/fuse-prefix-build-20261109.md), earlier shim).
 
 ## Never touch

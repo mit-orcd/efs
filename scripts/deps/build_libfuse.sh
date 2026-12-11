@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# `make libfuse`: build a private libfuse 3 without root (D84: 3.18.0 or newer, default the latest 3.18.x).
+# `make libfuse`: build a private libfuse 3 without root, the one version in libfuse.version beside this script.
 #
 # Environment (the Makefile target passes its variables through):
-#   LIBFUSE_VERSION  3.X.Y to build (3.18.0 or newer); empty = the latest fuse-3.18.Y release tag
+#   LIBFUSE_VERSION  3.X.Y to build instead of libfuse.version (3.18.0 or newer)
 #   LIBFUSE_PREFIX   install path; default deps/libfuse in the source tree
 #   LIBFUSE_FORCE    1 = replace an existing libfuse prefix
 #   LIBFUSE_TARBALL  offline route: a fuse-3.X.Y.tar.gz with a pinned sha256
@@ -21,12 +21,11 @@ NINJA_PIP=ninja==1.13.2
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 deps=$root/deps
 MIN=3.18.0
-SERIES=3.18   # the default version is the latest release of this series
 remote=https://github.com/libfuse/libfuse.git
 if [ -n "${LIBFUSE_REMOTE:-}" ]; then
     case $LIBFUSE_REMOTE in file://*) remote=$LIBFUSE_REMOTE ;; *) die "LIBFUSE_REMOTE must be a file:// URL (tests only)" ;; esac
 fi
-version=${LIBFUSE_VERSION:-}
+version=${LIBFUSE_VERSION:-$(cat "$root/scripts/deps/libfuse.version")}
 default_prefix=$deps/libfuse
 prefix=${LIBFUSE_PREFIX:-$default_prefix}
 case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
@@ -80,17 +79,14 @@ canon() {
 }
 
 # Inputs first: nothing below touches the disk before they are valid.
-if [ -n "$version" ]; then
-    is_version "$version" || die "LIBFUSE_VERSION=$version is not a 3.X.Y release version"
-    ! ver_lt "$version" "$MIN" || die "libfuse $version is below the minimum $MIN (D84)"
-fi
+is_version "$version" || die "LIBFUSE_VERSION=$version is not a 3.X.Y release version"
+! ver_lt "$version" "$MIN" || die "libfuse $version is below the minimum $MIN (D84)"
 if [ -n "$tarball" ]; then
     name=$(basename "$tarball")
     [[ $name =~ ^fuse-(3\.[0-9]+\.[0-9]+)\.tar\.gz$ ]] || die "LIBFUSE_TARBALL $name is not named fuse-3.X.Y.tar.gz"
     tver=${BASH_REMATCH[1]}
-    [ -z "$version" ] || [ "$version" = "$tver" ] || die "LIBFUSE_VERSION=$version but the tarball is $tver"
-    version=$tver
-    ! ver_lt "$version" "$MIN" || die "libfuse $version is below the minimum $MIN (D84)"
+    ! ver_lt "$tver" "$MIN" || die "libfuse $tver is below the minimum $MIN (D84)"
+    [ "$version" = "$tver" ] || die "the tarball is libfuse $tver, but $version is wanted (LIBFUSE_VERSION=$tver builds it)"
     want=$(pinned_sha256 "$version")
     [ -n "$want" ] || die "no pinned sha256 for fuse-$version.tar.gz; use the git route or a pinned version"
 fi
@@ -133,9 +129,8 @@ elif [ -d "$prefix" ] && [ -n "$(ls -A "$prefix")" ]; then
     else
         if [ -f "$prefix/$MARKER" ]; then hint="LIBFUSE_FORCE=1 replaces it"; else hint="make libfuse did not install it, so LIBFUSE_FORCE=1 will not replace it"; fi
         is_version "$have" || die "LIBFUSE_PREFIX $prefix is not empty and holds no libfuse 3 (no lib/pkgconfig/fuse3.pc); remove it yourself"
-        ! ver_lt "$have" "$MIN" || die "$prefix holds libfuse $have, below the minimum $MIN; $hint"
-        [ -z "$version" ] || [ "$version" = "$have" ] || die "$prefix holds libfuse $have, not $version; $hint"
-        say "$prefix already holds libfuse $have (minimum $MIN); nothing to do ($hint)"
+        [ "$version" = "$have" ] || die "$prefix holds libfuse $have, not $version; $hint"
+        say "$prefix already holds libfuse $have; nothing to do ($hint)"
         exit 0
     fi
 fi
@@ -153,14 +148,6 @@ if [ -n "$tarball" ]; then
     origin="fuse-$version tarball sha256 $got"
 else
     tags=$(git ls-remote --tags -- "$remote" 'refs/tags/fuse-3.*') || die "cannot list tags of $remote"
-    if [ -z "$version" ]; then
-        sre=${SERIES//./\\.}
-        for t in $(printf '%s\n' "$tags" | sed -n "s|^[0-9a-f]*[[:space:]]*refs/tags/fuse-\\($sre\\.[0-9]*\\)\$|\\1|p"); do
-            if [ -z "$version" ] || ver_lt "$version" "$t"; then version=$t; fi
-        done
-        [ -n "$version" ] || die "no fuse-$SERIES.Y release tag in $remote"
-        say "latest $SERIES release in $remote: fuse-$version"
-    fi
     tag=fuse-$version
     # The commit the tag names: its peeled (^{}) line, else the tag line itself.
     tagged=$(printf '%s\n' "$tags" | awk -v r="refs/tags/$tag" '$2 == r "^{}" {p = $1} $2 == r {t = $1} END {print (p != "" ? p : t)}')

@@ -19,7 +19,7 @@ before choosing a workload.
 ## Build and start
 
 Requires Linux, a C compiler, `make`, `pkg-config`, Python ≥3.9,
-**libibverbs** development libraries; `make` builds a private **libfuse 3.18.x** into `deps/libfuse` first when it is missing (git and internet access to github.com needed, see the [alpha 1.0 guide](docs/using/alpha-1.0-guide.md)). Build on the
+**libibverbs** development libraries; `make` builds a private **libfuse 3.18.3** (exactly that version, never the system fuse3) into `deps/libfuse` first when it is missing (git and internet access to github.com needed, see the [alpha 1.0 guide](docs/using/alpha-1.0-guide.md)). Build on the
 machine class that runs the binaries (`-march=native`).
 
 ```bash

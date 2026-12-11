@@ -36,40 +36,39 @@
 # first and never oversubscribes its slots; a command past its budget is
 # listed `OVERBUDGET index seconds budget command` after the NOTRUN lines
 # and counted `OVERBUDGET n` on line 1 (the status does not change). EFS_BUILD_JOBS (default nproc) bounds the build; EFS_FUSE_PREFIX names
-# a private libfuse (default /data1/efs/deps/libfuse, used when present).
+# another private libfuse prefix (default deps/libfuse). The libfuse efs-fuse loads must be
+# the version in scripts/deps/libfuse.version, or the run fails; libfuse.log records it.
 # summary.txt line 1 ends with the build time, e.g. `(233s) BUILD 31s`.
 cd "$(dirname "$0")/.." || exit 2
 [ -f Makefile ] || { echo "make_test_summary: no Makefile in $PWD" >&2; exit 2; }
 # A previous run's markers and results must never decide this run.
-rm -f build.failed enum.failed store-scratch.log summary.txt progress.txt timings.tsv cmds.txt tmp/fail-*.log
+rm -f build.failed enum.failed libfuse.log store-scratch.log summary.txt progress.txt timings.tsv cmds.txt tmp/fail-*.log
 mkdir -p tmp  # C tests mkdtemp under TMPDIR and assert on failure
 # Caller may choose a short XFS directory outside Git (Unix sockets have a
 # small path limit; qualification drivers refuse raw outputs in a worktree).
 export TMPDIR=${TMPDIR:-$PWD/tmp}
 mkdir -p "$TMPDIR" || exit 2
 export TMPDIR=$(cd "$TMPDIR" && pwd)
-# The private libfuse 3.18.x of the tree (deps/libfuse, built by make libfuse) unless
-# EFS_FUSE_PREFIX names another prefix; an empty EFS_FUSE_PREFIX means the system one.
+# One libfuse everywhere: never the system fuse3, and never another version.
+PIN=$(cat scripts/deps/libfuse.version)
+refuse() { echo "make_test_summary: $*" >&2; echo "TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL ($*)" > summary.txt; exit 1; }
+[ "${EFS_FUSE_PREFIX-unset}" != "" ] || refuse "EFS_FUSE_PREFIX is empty: the system fuse3 is never used; unset it"
 FUSE_PREFIX=${EFS_FUSE_PREFIX-$PWD/deps/libfuse}
 if [ "$FUSE_PREFIX" = "$PWD/deps/libfuse" ] && [ ! -f "$FUSE_PREFIX/lib/pkgconfig/fuse3.pc" ]; then
     make libfuse > libfuse.log 2>&1 || { echo "BUILD FAILED" > build.failed; cp libfuse.log build.log; }
 fi
-FUSE_LIBDIR=""
-for candidate in "$FUSE_PREFIX/lib64" "$FUSE_PREFIX/lib"; do
-    if [ -d "$candidate/pkgconfig" ]; then
-        FUSE_LIBDIR=$candidate
-        break
-    fi
-done
-if [ -n "$FUSE_LIBDIR" ]; then
-    export PKG_CONFIG_PATH="$FUSE_LIBDIR/pkgconfig" LD_LIBRARY_PATH="$FUSE_LIBDIR"
-    FL="$(pkg-config --libs fuse3) -Wl,-rpath,$FUSE_LIBDIR"
-else
-    FL="$(pkg-config --libs fuse3)"
-fi
+FUSE_LIBDIR=$FUSE_PREFIX/lib
+[ ! -d "$FUSE_PREFIX/lib64/pkgconfig" ] || FUSE_LIBDIR=$FUSE_PREFIX/lib64
+export PKG_CONFIG_PATH="$FUSE_LIBDIR/pkgconfig" LD_LIBRARY_PATH="$FUSE_LIBDIR"
+FL="$(pkg-config --libs fuse3) -Wl,-rpath,$FUSE_LIBDIR"
 build_start=$(date +%s)
 make -j"${EFS_BUILD_JOBS:-$(nproc)}" FUSE_LIBS="$FL" test-bins > build.log 2>&1 || echo "BUILD FAILED" > build.failed
 export EFS_BUILD_SECONDS=$(( $(date +%s) - build_start ))
+if [ ! -e build.failed ]; then
+    got=$(./efs-fuse --version | sed -n 's/^libfuse //p')
+    echo "efs-fuse loads libfuse ${got:-unknown} (pin $PIN, prefix $FUSE_PREFIX)" | tee -a libfuse.log
+    [ "$got" = "$PIN" ] || refuse "efs-fuse loads libfuse ${got:-unknown}, not the pinned $PIN"
+fi
 # Same FUSE_LIBS as the build: a relink inside the test recipe must keep
 # the private libfuse rpath, or efs-fuse is left unusable outside this run.
 # The enumeration's own status counts: a failed make -n can still print a

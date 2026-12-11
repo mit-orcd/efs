@@ -34,7 +34,8 @@ run here and DIR/commit names --sha (the operator's word). Q cells answer each r
 the `[ts] gate NAME FAIL` lines of qualify.py's output when it left none; a gate of an RDMA cell needs `transport rdma: rdma on <dev>`,
 and no other transport line, from every member and mount of the cell's cluster.json and from every member and mount log the
 gate kept, else it is NOTRUN (a gate that failed stays FAIL). A row that names a Q cell without a gate, or a batch without a
-repetition, is refused at start. Trees must carry the candidate's build identity. results.tsv,
+repetition, is refused at start. Trees must carry the candidate's build identity, and
+their efs-fuse must load the libfuse of scripts/deps/libfuse.version (logs/libfuse.log). results.tsv,
 results.md, groups.tsv and SHA256SUMS are rewritten after every group and on interrupt, the `complete` marker last.
 Exit 0 when no row is FAIL, no group was cut at its ceiling and the attempt finished.
 """
@@ -910,7 +911,21 @@ def main(argv=None):
         verdict, why = q.candidate_mismatch(q.identity_key(subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=30).stdout), a.sha)
         if verdict:
             sys.exit(f'candidate_run: {t}: {why}')
+    pin = (HERE / 'deps/libfuse.version').read_text().strip()
+    loaded = []  # one libfuse for every measurement: what each tree's efs-fuse loads at run time
+    for t in dict.fromkeys((a.src, a.faults)):
+        exe = Path(t) / 'efs-fuse'
+        if not exe.is_file():
+            if t == a.src:
+                sys.exit(f'candidate_run: {exe} is missing: build the tree first')
+            continue  # the groups that need it in the faults tree build it there, where make checks the pin
+        m = re.search(r'(?m)^libfuse (\S+)$', subprocess.run([str(exe), '--version'], capture_output=True, text=True, timeout=30).stdout)
+        if not m or m.group(1) != pin:
+            sys.exit(f'candidate_run: {exe} loads libfuse {m.group(1) if m else "unknown"}, not the pinned {pin}')
+        loaded.append(f'{exe}: libfuse {pin}')
     (out / 'logs').mkdir(parents=True, exist_ok=True)
+    put(out / 'logs' / 'libfuse.log', ''.join(x + '\n' for x in loaded))
+    print('\n'.join(loaded))
     interrupted = False
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     for s in STOPS - {signal.SIGINT}:
