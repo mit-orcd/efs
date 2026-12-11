@@ -388,12 +388,15 @@ One run each of the other shapes: one writer 478 (devel) and 469 MB/s (A), wait 
 - `tests/test_status_batch.c` (run by `tests/test_ticket_status_pair.py`, the gate's time budget being full): the real queue and both handlers against stubs. 33 questions with replies held leave in 3 requests, two out at most; per-ticket verdicts; a question queued after a batch left gets a later proof (a fence between them is seen); a short or failed reply admits nobody; a deadline while queued and while in flight; one proof and one owner request per batch; an unreachable owner group makes only its tickets retry. 20 runs each under TSan and ASan+UBSan, no failure. Seven deliberate breakages of the header are all caught.
 - The same unit runs the real `host_remote_cmd` in front of the queue: a published, a rejected and an unknown ticket come back with their state and code. **Red on `b44c77ae6`**, green with the fix.
 - `tests/test_host_read_deadline.py` and `tests/test_read_retry_budget.py`: the 400 ms read budget now belongs to the batch request; "not admitted" from a batch asks the ticket alone.
-**On `amd` (December 11), head `67d2b6fa5` (the fix merged with devel `7a82c4bf2`) against that devel:**
+**The ask-alone shares the check's 400 ms** (`d262abc2d`). It first started a budget of its own, so a ticket that is not admitted could take 800 ms; the cell in `test_host_read_deadline.py` was red before.
+
+**On `amd` (December 11), head `d262abc2d` (merged with devel `7a82c4bf2`) against that devel.** The throughput above is `66be871e9` against devel `89e69e518`: neither the K268 merge nor `d262abc2d` was measured.
 
 - `make -i -j8 EFS_FUSE_PREFIX= test`: the same three failures on both trees (`test_build_libfuse.py`, `test_k33_setup.py`, `test_qualify_driver.py`), nothing head-only. An earlier run of the first build had also failed `test_ticket_status_pair.py` (a gcc `-Werror` in the new unit), `test_txn_stack_frames.py` (9,216-byte frame; fixed by decoding one ticket at a time) and `test_k38_swept_hint_live.py`.
 - `test_k38_swept_hint_live.py`, 20 runs with the fix: 20 pass.
 - Mounted, with the fix, all exit 0: `test_w166_authority.py`, `test_k96_status_slots_live.py`, `test_k133_orphan_bodies.py`, `test_k54_member_down_fence.py`, `test_k54_member2_unmount.py`, `test_k225_patched_image.py`, `test_k190_swept_base_live.py`, `test_k88_chunk_hints_live.py`, and `test_k236_cross_mount.py` plain, `--members 6 --fence-receipt`, `--failed-shared-write`, `--failed-shared-append`, `--recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier`, `--concurrent-shared-writes`, `--fenced-resume-late`.
-- On the Mac: the new unit under TSan and under ASan+UBSan, 10 runs each, clean; seven deliberate breakages of the queue and the handlers, all caught.
+- On the Mac only: the new unit under TSan and under ASan+UBSan, 10 runs each at `66be871e9` and once each at `d262abc2d` (with `test_host_read_deadline.py`), clean; seven deliberate breakages of the queue and the handlers, all caught.
+- Not measured: a load where many tickets are not admitted (each costs the batch round trip and then a single ask).
 **Not covered:** a mounted case for a leader change with a batch out, or for a member stop with a batch in flight; more than one host; more than four members.
 
 ## Not this design: the per-session storage guard
