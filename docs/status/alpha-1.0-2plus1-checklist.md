@@ -458,8 +458,9 @@ Historical October 22 legend (retained):
 | K332 | 16 writers on one mount send about 10% more fragment PUTs than the data needs | Alpha 1.1 hot-path (speed; no wrong result): extra fragment PUTs from one mount under many writers | OPEN | no | [K332](k/K332.md) |
 | K333 | with 16 writers on one mount, write() spends 99% of its time queued for a buffer-pool turn while the pool has room | Alpha 1.1 hot-path (speed; no wrong result): the client buffer pool's first-come admission queue serialises writers | OPEN | no | [K333](k/K333.md) |
 | K334 | a close() that gives back cache rights costs three commits in series, and the next path call waits for them | Alpha 1.1 metadata latency (speed; no wrong result): the cache-rights give-back after close() commits three times in series | OPEN | no | [K334](k/K334.md) |
+| K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
 
-Current counts: 14 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 62 OPEN (334 rows).
+Current counts: 14 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 63 OPEN (335 rows).
 <!-- K-REGISTER:END -->
 
 
