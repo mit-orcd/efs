@@ -1090,6 +1090,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_ack
 	./tests/test_pub_stage
 	./tests/test_k208_old_epoch_set
+	python3 tests/test_k335_decided_lock.py
 	./tests/test_k211_pin_claim
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity

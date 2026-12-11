@@ -84,7 +84,9 @@ static uint64_t truncate_deadline_seen;
 static uint64_t now_ms=1000,deadline,ceiling=31000;
 static uint64_t stats_now_ms(void){return now_ms;}
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
+#define EFS_WAIT_B_MS 30000u /* progress.h */
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static void efs_client_rpc_set_busy_end_ms(uint64_t e){(void)e;}
 static int efs_client_rpc_past_deadline(void){return deadline && now_ms>=deadline;}
 /* K171: a write() takes one wait scope, which ends only where a caller's deadline does. */
 struct efs_wait_scope{int unused;};
@@ -216,7 +218,7 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
  ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
- ('truncate budget extended',body.replace('stats_now_ms() + 8000','stats_now_ms() + 8001')),
+ ('truncate budget extended',body.replace('deadline = start + 8000','deadline = start + 8001')),
  ('root stripped',body.replace(' || ctx->uid == 0','')),
  ('zero stripped',body.replace('if (!size || off < 0', '(void)size; if (off < 0')),
  ('held row ignored',body.replace('!(held.mode & (S_ISUID | S_ISGID)))','0)')),

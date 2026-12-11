@@ -759,9 +759,15 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 8000;
+    /* K335: 8 s for an answer. A member that answers BUSY with file_held (a lock, pin or open append on the file) moves
+     * the end to the common no-progress budget (D64). Whoever shortens the caller's deadline says where such an answer
+     * may move it: here for open(O_TRUNC), also under create's 30 s; lookup.c where SETATTR set the 8 s already. */
+    uint64_t start = stats_now_ms(), deadline = start + 8000, busy_end = start + EFS_WAIT_B_MS;
     if (previous && previous < deadline)
         deadline = previous;
+    if (previous && previous < busy_end)
+        busy_end = previous;
+    int own = deadline != previous;
     /* Include access discovery and flushing without extending a caller budget. */
     efs_client_rpc_set_deadline_ms(deadline);
     struct efs_metadata_barrier barrier = {0};
@@ -775,13 +781,19 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
         rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {
         efs_client_metadata_seq = barrier.id.seq;
+        if (own)
+            efs_client_rpc_set_busy_end_ms(busy_end);
         rc = efs_fuse_truncate_run(ino, size, fi);
+        if (own)
+            efs_client_rpc_set_busy_end_ms(0);
         efs_client_metadata_seq = 0;
     } else
         rc = rc == EFS_ERR_NOT_FOUND && !(fi && fi->fh) ? -ESTALE : efs_rc_to_errno(rc);
     int end = efs_metadata_end(&barrier);
     if (!rc && end != EFS_OK)
         rc = efs_rc_to_errno(end);
-    efs_client_rpc_set_deadline_ms(previous);
+    /* Only what was changed here: a caller's own bound that a BUSY answer moved stays, its reply is still to be read. */
+    if (own)
+        efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

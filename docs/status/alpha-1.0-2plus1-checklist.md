@@ -458,7 +458,7 @@ Historical October 22 legend (retained):
 | K332 | 16 writers on one mount send about 10% more fragment PUTs than the data needs | Alpha 1.1 hot-path (speed; no wrong result): extra fragment PUTs from one mount under many writers | FIXED | no | [K332](k/K332.md) |
 | K333 | with 16 writers on one mount, write() spends 99% of its time queued for a buffer-pool turn while the pool has room | Alpha 1.1 hot-path (speed; no wrong result): the client buffer pool's first-come admission queue serialises writers | FIXED | no | [K333](k/K333.md) |
 | K334 | a close() that gives back cache rights costs three commits in series, and the next path call waits for them | Alpha 1.1 metadata latency (speed; no wrong result): the cache-rights give-back after close() commits three times in series | OPEN | no | [K334](k/K334.md) |
-| K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
+| K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | VERIFY | yes | [K335](k/K335.md) |
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 | K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
 | K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | VERIFY | yes | [K338](k/K338.md) |
@@ -468,7 +468,7 @@ Historical October 22 legend (retained):
 | K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |
 | K343 | a fuse worker's thread-exit destructor frees a buffer credit while other threads use the reserved count (TSan) | client, data race in the buffer pool (TSan lane; no wrong result seen) | OPEN | unstated | [K343](k/K343.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 10 VERIFY / 8 CLOSED / 9 DECIDED / 64 OPEN (343 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 11 VERIFY / 8 CLOSED / 9 DECIDED / 63 OPEN (343 rows).
 <!-- K-REGISTER:END -->
 
 
