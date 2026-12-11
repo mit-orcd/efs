@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D104 — K297 blocks alpha 1.0 (user, Dec 10)
+
+The user, Dec 10, asked whether [K297](k/K297.md) (reclaim removes a chunk or a packed segment while a recovery proof guards it, reported by another agent) blocks alpha 1.0: "Yes, it blocks". It stays OPEN with "Blocks alpha: yes".
+
 ## D103 — K294 is the published limit P25: kept, D102 withdrawn; automatic fencing goes to alpha 1.1 (delegated by the user to fable questions, Dec 10)
 
 The user, Dec 10, in the coordinator's chat: "ask 'fable questions' for a decision" on K294's four options. Recorded as the user delegated to fable questions, per the coordinator's chat; fable told the user its answer in its own chat so the user can overrule it. Its answer: option A. [K294](k/K294.md) is P25 exactly (a mount killed while holding a file's cache rights blocks that file for others, -1 `EIO` after 30 s on every try, until `efs-mgmt raft-session fence`); a control without a full member behaves the same, no data is lost or misreported (after the fence the file reads as stored, size 0). D59 and D78 stand; [D102](#d102--k294-blocks-alpha-10-user-dec-10) is withdrawn and K294 no longer blocks alpha 1.0. Conditions: P25's text gains the `ENOSPC` case, the duration and the command; the operator must be able to find the session to fence ([K296](k/K296.md) where that is missing); automatic fencing of a silent session (design at tag `archive/k129-auto-fence`) goes on the alpha 1.1 list as the fix for K294, P25 and K129, so this is a deferral, not a closure.
