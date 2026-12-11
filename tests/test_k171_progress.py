@@ -2909,6 +2909,8 @@ static void *other_report(void *unused)
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int open_started, attr_started, stopping; /* no parked open() or stat() in these cases */
 static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER, attr_ready = PTHREAD_COND_INITIALIZER;
+#define DELEG_BUCKETS 257u
+__attribute__((unused)) static uint64_t attr_wakes[DELEG_BUCKETS];
 static uint64_t now, revision, view_cost;
 static unsigned views, applies, scenario;
 static struct efs_delegation_view closing_view;

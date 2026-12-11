@@ -52,6 +52,8 @@ static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi) { retu
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER, attr_ready = PTHREAD_COND_INITIALIZER;
 static int open_started, attr_started, stopping;
+#define DELEG_BUCKETS 257u
+__attribute__((unused)) static uint64_t attr_wakes[DELEG_BUCKETS]; /* K301: no parked stat() in these cases */
 static struct efs_file_delegation file;
 uint64_t efs_net_deadline_ms(void) { return 0; }
 static __thread uint64_t rpc_until;

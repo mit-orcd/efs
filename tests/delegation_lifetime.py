@@ -62,6 +62,8 @@ static int reconcile_error, stuck, reconciles;
 /* K287: only a reader beside a refused flush takes these; no case here drains with QUOTA. */
 static int wb_lock_budget(pthread_mutex_t *m) { assert(!pthread_mutex_lock(m)); return EFS_OK; }
 static void transition_release(struct efs_file_delegation *f) { assert(!pthread_mutex_unlock(&f->transition)); }
+static uint64_t attr_wakes[DELEG_BUCKETS];
+static void wake_attrs(efs_ino_t ino) { (void)ino; } /* K301: nothing is parked in these cases */
 static uint64_t inherited_ms;
 enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2, METADATA_LOCAL=3 };
 enum { OPEN_CACHE=2, CACHE_AFTER_USES=3 };
@@ -115,9 +117,9 @@ static int virt_kind(fuse_ino_t ino) { (void)ino; return 0; }
 static int fenced_now, usable_rc, usable_asks, expect_err;
 static int efs_client_session_fenced(void) { return fenced_now; }
 static int efs_client_session_usable(void) { ++usable_asks; return usable_rc; }
-static int park_attr(struct efs_metadata_barrier *b, struct efs_file_delegation *f, uint64_t releases,
+static int park_attr(struct efs_metadata_barrier *b, uint64_t wakes,
                      const struct recall_wait *s, const struct efs_wait *w, uint64_t last)
-{ (void)b; (void)f; (void)releases; (void)s; (void)w; (void)last; assert(0); return EFS_ERR_IO; }
+{ (void)b; (void)wakes; (void)s; (void)w; (void)last; assert(0); return EFS_ERR_IO; }
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                      struct efs_delegation_view *v)
 { (void)ino; (void)gen; (void)id; (void)v; assert(0); return EFS_ERR_IO; }

@@ -33,7 +33,9 @@ struct efs_file_delegation {
     int own_loss; /* 1: this mount's own change or close is ending its rights; 2: they ended, so it asks again */
     uint64_t own_grant; /* the grant own_loss is about: another one lost later was not this mount's doing */
     pthread_mutex_t transition;
-    uint64_t releases; /* of transition, under mu: what a parked open(), lookup or stat waits for */
+    uint64_t releases; /* of transition, under mu: what a parked open() that found it held waits for */
+    unsigned releasing; /* under mu: close()s of the last handle still giving exclusive rights back (K301) */
+    uint64_t release_moved; /* under mu: when such a close() began, or its drain last moved */
     struct efs_cv changed;
 };
 
@@ -54,6 +56,9 @@ static int open_started;
 static __thread struct open_call *opening_call;
 static int try_open_attach(struct efs_file_delegation *f, int read_only);
 static int attr_started;
+/* K301, under mu, by inode bucket: counts what a parked lookup or stat may be waiting for. A shared bucket costs an
+ * extra look; a counter of the file's own would keep its record alive for as long as the call is parked. */
+static uint64_t attr_wakes[DELEG_BUCKETS];
 static unsigned live;
 static uint64_t sequence;
 
@@ -268,6 +273,9 @@ static void note_recall_progress(efs_ino_t ino)
         return;
     uint64_t now = efs_wait_now_ms();
     efs_wait_moved(p->wait, now);
+    pthread_mutex_lock(&mu);
+    p->file->release_moved = now;
+    pthread_mutex_unlock(&mu);
     if (!p->notify_peer || now - p->last_ms < EFS_IO_TIMEOUT_MS / 4)
         return;
     p->last_ms = now;
@@ -566,6 +574,14 @@ static int observe(struct efs_file_delegation *f, const struct efs_opid *id,
     return EFS_OK;
 }
 
+/* mu held. */
+static void wake_attrs(efs_ino_t ino)
+{
+    attr_wakes[ino % DELEG_BUCKETS]++;
+    if (attr_started && !stopping) /* the condition is destroyed after stop */
+        pthread_cond_signal(&attr_ready);
+}
+
 static void transition_release(struct efs_file_delegation *f)
 {
     pthread_mutex_unlock(&f->transition);
@@ -573,8 +589,7 @@ static void transition_release(struct efs_file_delegation *f)
     f->releases++;
     if (open_started && !stopping) /* the condition is destroyed after stop */
         pthread_cond_signal(&open_ready);
-    if (attr_started && !stopping)
-        pthread_cond_signal(&attr_ready); /* K301: this mount's own close() ends here, not at a parked call's timer */
+    wake_attrs(f->ino); /* K301: the state a parked lookup or stat waits on may have moved */
     pthread_mutex_unlock(&mu);
 }
 
@@ -935,12 +950,24 @@ int efs_delegation_detach(struct fuse_file_info *fi)
     h->delegation = NULL;
     pthread_mutex_lock(&mu);
     int surrender = !--f->handles;
+    int exclusive = surrender && f->exclusive; /* shared rights never hold a read up */
+    if (exclusive) {
+        f->releasing++;
+        f->release_moved = efs_wait_now_ms();
+    }
     pthread_mutex_unlock(&mu);
 #if EFS_FAULTS
     if (surrender) /* an open() can arrive between a RELEASE and its handling */
         (void)efs_fault_delegation_hold("release", f->ino);
 #endif
     int rc = surrender ? reconcile(f, 0, CLOSE_DESCRIPTION) : EFS_OK;
+    if (exclusive) {
+        pthread_mutex_lock(&mu);
+        f->releasing--;
+        efs_cv_broadcast(&f->changed);
+        wake_attrs(f->ino); /* given back or not: a waiting read goes on */
+        pthread_mutex_unlock(&mu);
+    }
     file_put(f);
     return rc;
 }
@@ -1234,9 +1261,27 @@ static int ask_in_flight(efs_ino_t ino, uint64_t gen)
     return asking;
 }
 
+/* This mount's last close() of the file is still giving its rights back. Its progress is the waiter's. */
+static int own_release(efs_ino_t ino, uint64_t gen, struct efs_wait *w)
+{
+    int releasing = 0;
+    pthread_mutex_lock(&mu);
+    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
+        if (f->ino == ino && f->gen == gen && f->releasing && !f->handles) {
+            efs_wait_moved(w, f->release_moved);
+            releasing = 1;
+        }
+    pthread_mutex_unlock(&mu);
+    return releasing;
+}
+
 static int metadata_step(struct efs_metadata_barrier *b, int reading, struct recall_wait *seen,
                          struct efs_wait *w, uint64_t *last)
 {
+    /* K301: a barrier sent while this mount is giving the rights back costs three commits and ends nothing sooner.
+     * The read waits for the close() instead; the look below then finds no rights, or the ones a failure kept. */
+    if (reading && !b->cleanup->issued && own_release(b->ino, b->generation, w))
+        return METADATA_WAIT;
     struct efs_delegation_view v;
     int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
     if (election_in_progress(rc))
@@ -1321,8 +1366,7 @@ struct pending_attr {
     struct efs_metadata_barrier barrier;
     struct recall_wait seen;
     uint64_t from, moved, last, absolute, retry_at;
-    struct efs_file_delegation *file; /* a reference, for its releases count */
-    uint64_t releases; /* as read before the last step: a release since then makes the call due */
+    uint64_t wakes; /* attr_wakes as read before the last step: a change since then makes the call due */
 };
 
 static __thread struct attr_call *attr_call;
@@ -1372,7 +1416,7 @@ static void run_attr_step(struct pending_attr *p, int stop)
     uint64_t until = efs_wait_until(&w, NULL);
     efs_client_rpc_set_deadline_ms(until);
     pthread_mutex_lock(&mu);
-    p->releases = p->file->releases;
+    p->wakes = attr_wakes[p->barrier.ino % DELEG_BUCKETS];
     pthread_mutex_unlock(&mu);
     int rc;
     int interrupted = !stop && fuse_req_interrupted(p->req);
@@ -1398,7 +1442,6 @@ static void run_attr_step(struct pending_attr *p, int stop)
         else
             ll_getattr(p->req, p->ino, NULL);
         efs_client_rpc_set_deadline_ms(previous);
-        file_put(p->file);
         efs_buf_metadata_free(p, sizeof(*p));
         return;
     }
@@ -1425,7 +1468,6 @@ static void run_attr_step(struct pending_attr *p, int stop)
         fuse_reply_err(p->req, interrupted ? EINTR : -fuse_stat_errno(rc));
     /* The name may have been removed or redirected during the recall. */
     abandon_attr(p);
-    file_put(p->file);
     efs_buf_metadata_free(p, sizeof(*p));
 }
 
@@ -1442,7 +1484,7 @@ static void *attr_events(void *unused)
         uint64_t now = efs_wait_now_ms(), first = UINT64_MAX;
         struct pending_attr **at = &attrs, *p;
         for (; (p = *at); at = &p->next) {
-            if (stopping || p->releases != p->file->releases || p->retry_at <= now)
+            if (stopping || p->wakes != attr_wakes[p->barrier.ino % DELEG_BUCKETS] || p->retry_at <= now)
                 break;
             if (p->retry_at < first)
                 first = p->retry_at;
@@ -1732,8 +1774,8 @@ static int try_open_attach(struct efs_file_delegation *f, int read_only)
     return EFS_OK;
 }
 
-static int park_attr(struct efs_metadata_barrier *b, struct efs_file_delegation *f, uint64_t releases,
-                     const struct recall_wait *seen, const struct efs_wait *w, uint64_t last)
+static int park_attr(struct efs_metadata_barrier *b, uint64_t wakes, const struct recall_wait *seen,
+                     const struct efs_wait *w, uint64_t last)
 {
     /* Parked requests and retained CANCEL obligations share the existing
      * client metadata budget, including its outstanding reservations. */
@@ -1749,10 +1791,8 @@ static int park_attr(struct efs_metadata_barrier *b, struct efs_file_delegation 
         return EFS_ERR_IO;
     }
     attr_handoffs++;
-    f->references++;
     pthread_mutex_unlock(&mu);
-    p->file = f;
-    p->releases = releases;
+    p->wakes = wakes;
     p->req = attr_call->req;
     p->ino = attr_call->ino;
     if (attr_call->name) {
@@ -1890,7 +1930,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
     }
     while (rc == EFS_OK) {
         pthread_mutex_lock(&mu);
-        uint64_t releases = f->releases; /* before the step: a release during it is not missed */
+        uint64_t wakes = attr_wakes[b->ino % DELEG_BUCKETS]; /* before the step: a wake during it is not missed */
         pthread_mutex_unlock(&mu);
         uint64_t previous = recall_deadline(&w);
         if (efs_wait_now_ms() >= efs_client_rpc_deadline_ms())
@@ -1926,7 +1966,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
          * may dereference handle-owned snapshot data and stays synchronous. */
         if (reading && attr_call && !attr_call->pending && attr_call->req == t_req &&
             (attr_call->name || !virt_kind(attr_call->ino))) {
-            rc = park_attr(b, f, releases, &seen, &w, last);
+            rc = park_attr(b, wakes, &seen, &w, last);
             break;
         }
         pthread_mutex_lock(&mu);
