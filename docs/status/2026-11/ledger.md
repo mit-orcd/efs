@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 441: K339 and K340 evidence](ledger/20261211-180-k339-k340.md): **Dec 11**
 - [Wave 440: K338 fixed (VERIFY); K343 opened](ledger/20261211-179-k338-verify.md): **Dec 11**
 - [Wave 439: K254 retargeted to alpha 1.2 (D115)](ledger/20261211-178-k254-alpha12.md): **Dec 11**
 - [Wave 438: K342 opened](ledger/20261211-177-k342.md): **Dec 11**
