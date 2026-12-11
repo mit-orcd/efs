@@ -129,8 +129,10 @@ unpack() {
 facts='facts() {
     lib=$(ldd ./efs-fuse | awk "/libfuse3/ { print \$3 }")
     for b in efsd efs-mgmt efs-bench efs-fuse; do
-        if [ $b = efs-fuse ] && { [ "$lib" != "$1" ] || [ ! -e "$lib" ]; }; then
-            echo "REFUSED $(hostname -s): efs-fuse needs libfuse at $1, not there (efsd, efs-mgmt, efs-bench are in place)" >&2
+        # The library may differ in path from the builder'"'"'s, but must resolve and not be the system one.
+        if [ $b = efs-fuse ]; then case $lib in /usr/*|/lib*|"") lib= ;; esac; fi
+        if [ $b = efs-fuse ] && [ ! -e "$lib" ]; then
+            echo "REFUSED $(hostname -s): efs-fuse finds no private libfuse here: run scripts/deploy-libfuse.sh on $(hostname -s) (efsd, efs-mgmt, efs-bench are in place)" >&2
             return 1
         fi
         v=$(./$b --version) || { echo "REFUSED $(hostname -s): $b --version failed (status $?)" >&2; return 1; }
@@ -150,7 +152,7 @@ build() { # <build host>
         prefix="EFS_FUSE_PREFIX=$fuse"
     elif [ -n "$fetch" ]; then prefix=
     else
-        echo "$b: REFUSED, libfuse $v is not deployed at $fuse; deploy it with the libfuse session's script, or give --fetch-libfuse" >&2
+        echo "$b: REFUSED, libfuse $v is not deployed at $fuse; run scripts/deploy-libfuse.sh on $b, or give --fetch-libfuse" >&2
         return 1
     fi
     echo "$b: sending source to $src"
@@ -175,7 +177,7 @@ echo \"$b: libfuse \$((t1 - t0)) s, compile \$((t2 - t1)) s\"
 cp $BINS \"$bin/\"
 cd \"$bin\"
 lib=\$(ldd ./efs-fuse | awk '/libfuse3/ { print \$3 }')
-{ printf 'commit=%s\ntree=%s\nbuild_host=%s\nlibfuse=%s\n' $commit $tree $b \"\$lib\"; facts \"\$lib\"; } >BUILD_OK.tmp
+{ printf 'commit=%s\ntree=%s\nbuild_host=%s\nlibfuse=%s\n' $commit $tree $b \"\$lib\"; facts; } >BUILD_OK.tmp
 mv BUILD_OK.tmp BUILD_OK"
 }
 
@@ -197,7 +199,7 @@ $facts
 cd \"$to\"
 for f in $BINS; do mv -f .in/\$f .; done
 mv -f .in/BUILD_OK BUILD_OK.tmp; rmdir .in
-facts \"\$(sed -n 's/^libfuse=//p' BUILD_OK.tmp)\" >facts.tmp
+facts >facts.tmp
 tail -n +5 BUILD_OK.tmp | cmp - facts.tmp || { echo \"REFUSED $h: --version differs from $b\" >&2; exit 1; }
 rm facts.tmp; mv BUILD_OK.tmp BUILD_OK"
 }

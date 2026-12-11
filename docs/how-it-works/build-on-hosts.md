@@ -42,13 +42,13 @@ that does not answer (`--no-tracker` skips both).
 other per-commit directories, the next holder may remove the stage directories
 of other commits (CLEAN-IN).
 
-**libfuse.** `efs-fuse` is linked with an rpath to the pinned libfuse in the
-build host's libfuse root, so the same path must exist on every target. If the
-build host lacks it the script refuses, naming the path. `--fetch-libfuse`
-builds one inside the tree instead; then every other host is refused for
-`efs-fuse` (it gets the other three binaries and no `BUILD_OK`). The libfuse
-root names are the libfuse session's; the fcstor path above is a placeholder
-until its branch settles it.
+**libfuse.** The build host needs the pinned libfuse in its libfuse root
+(`scripts/deploy-libfuse.sh`, page `libfuse.md` of the libfuse branch); otherwise the script
+refuses, naming the path. `--fetch-libfuse` builds one inside the tree instead.
+On a target `efs-fuse` must resolve libfuse outside the system directories (its
+path may differ from the build host's); without one it is refused: the other
+three binaries are in place and there is no `BUILD_OK`. The `--version` lines
+(with the library's, where the tree prints it) must equal the build host's.
 
 **Local changes:** `scripts/efs-build.sh --suffix k329 <tree> <host>...` builds
 the tree's uncommitted changes (new files must be `git add`ed) into
