@@ -1,8 +1,9 @@
 # K301: a path call right after close() no longer waits out a 20 ms timer
 
-Dec 11 2026. For [K301](../k/K301.md) (blocks alpha 1.0, D107). State proposed:
-**VERIFY**. Verdict: PASS for the wake-up (the idle wait is gone); the call still costs
-more than on a settled file (see "What is left").
+Dec 11 2026. For [K301](../k/K301.md) (blocks alpha 1.0, D107). **This change is ready
+for VERIFY; K301 stays OPEN.** PASS for the wake-up: the 20 ms idle wait is gone. FAIL
+for K301's target: `chmod()` right after `close()` is 26.8 ms against 10.4 ms on a
+settled file, still with 20 RPCs (see "What is left").
 
 ## In POSIX terms
 
@@ -44,7 +45,8 @@ Red run: `EFS_ATTR_WAKE_SOURCE=<devel's delegation.c> python3 tests/delegation_a
 
 Four `efsd` on loopback TCP, 2+1, buffered I/O, stores under `/data1/efs/runs/k301`
 (local NVMe), member 1 leads group 0, member 2 group 2, idle host, system gcc, libfuse
-3.18.3 from `make libfuse`. `devel` is `8a0e0adb2`; fix is merge `e1b160543` (`595a30c6d`
+3.18.3 from `make libfuse`. The trees were `git archive` exports (build id
+"unknown"; no binary hashes kept). `devel` is `8a0e0adb2`; fix is merge `e1b160543` (`595a30c6d`
 plus that `devel`). Both with the test-only probes of the
 [round counter](metadata-rounds-20261210.md). 200 calls per row after 20 warm-up, two
 repetitions alternating builds, 0 errors. A new file gets 4 KiB, `fsync()`, `close()`;
@@ -112,12 +114,62 @@ All on the fix as `e1b160543`, against `devel` `8a0e0adb2`.
   twice on the fix before that: its observer (`tests/live/k201_committed_read.c`) reads
   the size and then the bytes in two calls, and the publication it waits for can land
   between them (`committed observation failed ... rc=0 bytes=1048576`).
-- `test_k236_cross_mount.py --stat-beside-creates`: **flaky on both sides** (the other
-  mount's `stat()` takes more than its 5 s bound): `devel` failed 9 of 29, the fix 17
-  of 30, with other gates loading the host. The change is not the cause: an
-  instrumented build of the fix, 8 runs of which 4 failed, parked 1 or 2 calls per run
-  (the other mount's `stat()`) and **woke none** through the new path. This is
-  [K329](../k/K329.md), which asks whether this fix changes it: it does not.
+- TSan through the gate entry on amd:
+  `EFS_FUSE_PREFIX= EFS_SAN_ONLY=k171_progress bash tests/sanitizer_check.sh tsan`: PASS.
+- `test_k236_cross_mount.py --stat-beside-creates` fails on `devel` too; see below.
+
+## `stat()` beside a create load (K329)
+
+[K329](../k/K329.md) asks whether this fix changes it. The case: another mount's
+`stat()` of a file held open must return its size within 5 s beside a create load.
+
+**fcstor005**, 10 runs each, alternating, leaders as elected,
+`scripts/evidence/k236/stat_beside_times.py`, built with `make libfuse` and
+`make -j24 all tests/faults/efsd`, stores under `/data1/10`. Another session's K208 job
+ran on the host (1-minute load 8.9 to 10.0, 24 CPUs). Every `stat()` returned the right
+size. `devel` `5c5aeec87`; fix `045003ade` (same product code but for this change).
+`efs-fuse` sha256: `devel` `6a7e234860d0d1e9…`, fix `a9b4d6c081826d84…`.
+
+| Seconds | `devel` p50 / max | Fix p50 / max | K236 series on `410ad5d4d`, idle host |
+|---|---|---|---|
+| `stat()` of the open file | 0.93 / 1.01 | 0.59 / 0.98 | 0.61 / 1.07 |
+| `stat()` of the closed file | 0.37 / 0.55 | 0.29 / 0.53 | 0.26 / 0.49 |
+
+Leaders (group 0, group 2 as member) and open-file seconds, per run:
+
+| Run | `devel` | Fix |
+|---|---|---|
+| 1 | m1,m1 0.99 | m2,m2 0.86 |
+| 2 | m1,m2 0.68 | m1,m2 0.22 |
+| 3 | m1,m1 0.99 | m1,m1 0.98 |
+| 4 | m3,m3 0.91 | m2,m3 0.61 |
+| 5 | m1,m2 0.34 | m1,m1 0.80 |
+| 6 | m1,m3 0.34 | m2,m1 0.39 |
+| 7 | m1,m1 0.95 | m1,m3 0.58 |
+| 8 | m1,m1 0.97 | m1,m2 0.31 |
+| 9 | m1,m3 1.01 | m1,m1 0.95 |
+| 10 | m1,m2 0.34 | m1,m3 0.32 |
+
+With one member leading both groups both builds take 0.8 to 1.0 s, so the p50
+difference is mostly which placement each side drew, not a gain from the fix.
+
+**amd**, the unwrapped case (5 s bound; leaders not recorded), alternating series,
+fix against `devel`. Failed runs / runs, with the failing `stat()` times:
+
+| Series (1-minute load) | `devel` | Fix |
+|---|---|---|
+| 5 pairs (3 to 6) | 2/5: 6.6, 5.9 s | 3/5: 5.9, 7.0, 5.8 s |
+| 12 pairs (5 to 57) | 4/12: 5.2 to 16.6 s | 8/12: 6.9 to 17.4 s, one `EIO` at 30.4 s, one `EBUSY` at 20.5 s |
+| 12 pairs, fix first (4 to 8) | 3/12: 6.0 to 9.4 s | 5/12: 5.9 to 6.6 s |
+| 15 pairs, order alternating (4 to 7) | 7/15: 5.5 to 7.8 s | 7/15: 6.1 to 9.4 s |
+
+In all, `devel` failed 16 of 44 and the fix 23 of 44. The quiet-host series is even and
+fcstor005 shows no slowdown, but a small effect on a loaded host is **not excluded**.
+What is known about reach: an instrumented build of the fix (8 runs, 4 failed) parked 1
+or 2 calls per run, the other mount's `stat()`, and woke none early. The one other
+difference is that a parked call now keeps the mount's record of the file, so that
+mount's recall poll stays running while the call is parked. The `EIO` and `EBUSY` are
+errors K329 already records on `devel` without this change.
 
 ## What is left
 
@@ -137,5 +189,5 @@ changes who asks for what, not just when a waiter wakes, so it is not in this ch
   `reconcile`'s retry) still use their 20 ms waits.
 - RDMA; more than one mount in the measurement (two-mount behaviour is covered by the
   `test_k236_cross_mount.py` cases above only).
-- `make test-long`, `make tsan-check` / `asan-check` as a whole.
+- `make test-long`; `make tsan-check` and `asan-check` beyond the one TSan entry above.
 - ASan/TSan of the mounted client.
