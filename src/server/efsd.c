@@ -349,12 +349,8 @@ static void shutdown_say(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, 512, fmt, ap);
     va_end(ap);
-    pthread_t tid;
-    if (efsd_pthread_create(&tid, shutdown_say_thread, line) != 0) {
+    if (efsd_pthread_create_detached(shutdown_say_thread, line) != 0)
         free(line);
-        return;
-    }
-    pthread_detach(tid);
 }
 
 /* Waits for every handler until DEADLINE (monotonic ms); -1 if any is
@@ -560,15 +556,10 @@ static int shutdown_report(const struct efsd_server *s, const char *preface,
     snprintf(g_report.tmp, sizeof(g_report.tmp), "%s.tmp.%ld", g_report.path, (long)getpid());
 
     int started = 0;
-    pthread_t tid;
-    if (efsd_pthread_create(&tid, shutdown_line_thread, NULL) == 0) {
-        pthread_detach(tid);
+    if (efsd_pthread_create_detached(shutdown_line_thread, NULL) == 0)
         started++;
-    }
-    if (efsd_pthread_create(&tid, shutdown_record_thread, NULL) == 0) {
-        pthread_detach(tid);
+    if (efsd_pthread_create_detached(shutdown_record_thread, NULL) == 0)
         started++;
-    }
     const uint64_t end = shutdown_now_ms() + EFS_SHUTDOWN_REPORT_MS;
     while (__atomic_load_n(&g_report.done, __ATOMIC_ACQUIRE) < started &&
            shutdown_now_ms() < end)
@@ -1728,13 +1719,10 @@ int main(int argc, char **argv)
             close(fd);
             continue;
         }
-        pthread_t tid;
-        if (efsd_pthread_create(&tid, conn_thread, (void *)(intptr_t)fd) != 0) {
+        if (efsd_pthread_create_detached(conn_thread, (void *)(intptr_t)fd) != 0) {
             conn_unregister(fd);
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);
-        } else {
-            pthread_detach(tid);
         }
     }
 

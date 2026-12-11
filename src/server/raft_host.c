@@ -21932,7 +21932,6 @@ static int host_fault_resolve_defer(struct efs_raft_host *h, const struct efs_tx
 {
     const char *gate = getenv("EFS_FAULT_MKDIR_HOLD_RESOLVE_FILE");
     struct host_fault_defer *d;
-    pthread_t th;
 
     if (!g_fault_mkdir_defer || !gate || access(gate, F_OK) != 0 || !(d = calloc(1, sizeof(*d))))
         return 0;
@@ -21945,12 +21944,11 @@ static int host_fault_resolve_defer(struct efs_raft_host *h, const struct efs_tx
         free(d);
         return 0;
     }
-    if (pthread_create(&th, NULL, host_fault_defer_run, d) != 0) {
+    if (efsd_pthread_create_detached(host_fault_defer_run, d) != 0) {
         __atomic_fetch_sub(&g_fault_defer_live, 1, __ATOMIC_RELEASE);
         free(d);
         return 0;
     }
-    pthread_detach(th);
     return 1;
 }
 #endif
