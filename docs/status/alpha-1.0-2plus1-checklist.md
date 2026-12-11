@@ -420,10 +420,11 @@ Historical October 22 legend (retained):
 | K294 | After close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO | client and server, a file whose only writer died with unstored bytes (availability of an existing name) | DECIDED | no | [K294](k/K294.md) |
 | K295 | Recovery reads each fragment payload twice | Alpha 1.1, another agent's row (Codex, `efs-stage3-review-20261125` worktrees, verified on Windows WSL) | OPEN | no | [K295](k/K295.md) |
 | K296 | No server-side way to find the session that holds a file's cache rights | operations, mgmt / the operator fence of a dead mount under P25 (K236, K294) | FIXED | no | [K296](k/K296.md) |
-| K297 | Reclaim removes a chunk or a packed segment while a recovery proof guards it | server, store: reclaim against recovery (reported by another agent, Codex; not yet reproduced on this workstream) | OPEN | yes | [K297](k/K297.md) |
+| K297 | Reclaim removes a chunk or a packed segment while a recovery proof guards it | server, store: reclaim against recovery (reported by another agent, Codex; not yet reproduced on this workstream) | FIXED | yes | [K297](k/K297.md) |
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | OPEN | yes | [K298](k/K298.md) |
+| K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
 
-Current counts: 62 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 8 DECIDED / 36 OPEN (298 rows).
+Current counts: 63 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 8 DECIDED / 36 OPEN (299 rows).
 <!-- K-REGISTER:END -->
 
 

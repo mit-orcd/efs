@@ -45,7 +45,7 @@ AUDITED = frozenset([
     'flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own',
 ] + [f'put_window_callers_{case}|tests/test_put_window_callers.py {case}'
      for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'exits')])
-EXPECTED = {'asan': 138, 'tsan': 125}
+EXPECTED = {'asan': 140, 'tsan': 127}
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 NOTRUN = re.compile(rb'^(?:[^:\r\n]+: )?NOTRUN(?=[: \t(]|$)')
 OPTIONAL_LEAK_PROBE = (b'NOTRUN: independent ASan/LSan runtime probe: host refuses '

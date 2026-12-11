@@ -558,6 +558,11 @@ int server_segment_delete(struct efsd_server *s, uint32_t group, uint64_t id, ui
 {
     char dir[EFS_MAX_PATH + 64];
     int rc = EFS_OK, any = 0;
+    /* Use the same guard as proof, drop, rebuild and PUT. The journal
+     * worker enters without rj.mu held. */
+    pthread_rwlock_t *guard = server_segment_guard(group, id);
+    if (pthread_rwlock_wrlock(guard))
+        return EFS_ERR_IO;
     sg_dir(s, group, id, dir, sizeof(dir));
     for (uint32_t fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
         char path[EFS_MAX_PATH + 128];
@@ -569,12 +574,11 @@ int server_segment_delete(struct efsd_server *s, uint32_t group, uint64_t id, ui
         any = 1;
         if (removed_here && (uint64_t)st.st_size > SG_TAIL)
             server_disk_freed(s, (uint64_t)st.st_size - SG_TAIL);
-        /* Recovery may have won the unlink after our stat and debited its
-         * bytes. The journal must not also claim that physical removal. */
         if (removed_here && removed && (uint64_t)st.st_size > SG_TAIL)
             *removed += (uint64_t)st.st_size - SG_TAIL;
     }
     if (any && rc == EFS_OK && sg_sync_path(dir) != EFS_OK) rc = EFS_ERR_IO;
+    pthread_rwlock_unlock(guard);
     return rc;
 }
 
