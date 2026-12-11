@@ -166,6 +166,7 @@ struct efs_progress {
     int of_self; /* a set that holds the merger's own record */
     unsigned joined; /* scopes other jobs have on this record */
     int cancelled;
+    int interrupted; /* efs_wait_interrupt: a signal reached the caller; by itself it cancels nothing */
     int (*ask)(int); /* efs_wait_cancel_ask */
     int ask_arg;
 };
@@ -319,6 +320,10 @@ void efs_wait_cancel(struct efs_progress *rec);
 void efs_wait_cancel_ask(struct efs_progress *rec, int (*ask)(int), int arg);
 int efs_wait_cancelled(void);
 int efs_progress_cancelled(struct efs_progress *rec);
+/* Any thread: note that the caller was signalled. A wait that could last for as long as others keep it going asks
+ * efs_wait_interrupted and cancels itself. */
+void efs_wait_interrupt(struct efs_progress *rec);
+int efs_wait_interrupted(void);
 
 /* The clock. A test builds with EFS_WAIT_HOOKS and supplies it and the one
  * blocking call, a sleep on a condition progress.c made on that clock;

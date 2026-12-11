@@ -553,6 +553,7 @@ test-wb-runtime:
 	python3 tests/test_k38_stale_span_replay.py
 	python3 tests/test_k38_report_bound.py
 	python3 tests/test_k122_report_loop.py
+	python3 tests/test_k208_epoch_wait.py
 	python3 tests/test_k122_flush_direct.py
 	python3 tests/test_k38_install_order.py
 	python3 tests/test_k262_rw_span.py
