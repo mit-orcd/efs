@@ -359,7 +359,7 @@ Historical October 22 legend (retained):
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | VERIFIED | no | [K233](k/K233.md) |
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFIED | yes | [K235](k/K235.md) |
-| K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
+| K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | FIXED | yes | [K236](k/K236.md) |
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFIED | yes | [K237](k/K237.md) |
 | K238 | A stream that extends a file is 17 to 28% slower since wave 252: publishing a file's new records as one set costs two more commit round trips a flush | server and client, publication of a file's records past its size as one atomic set (speed; no errno, no wrong byte) | OPEN | no | [K238](k/K238.md) |
 | K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | FIXED | no | [K239](k/K239.md) |
@@ -425,8 +425,36 @@ Historical October 22 legend (retained):
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
 | K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | OPEN | yes | [K301](k/K301.md) |
+| K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.2 observability (D110): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
+| K303 | a system call cannot be followed from the mount to the members | Alpha 1.2 observability (D110): a call ID on the wire | OPEN | no | [K303](k/K303.md) |
+| K304 | 22 trace switches, each with its own format | Alpha 1.2 observability (D110): one span record | OPEN | no | [K304](k/K304.md) |
+| K305 | waits have no name | Alpha 1.2 observability (D110): fixed stages and named waits | OPEN | no | [K305](k/K305.md) |
+| K306 | the old switches stay beside the new record | Alpha 1.2 observability (D110): retiring the old trace switches | OPEN | no | [K306](k/K306.md) |
+| K307 | every investigation writes its own join and export | Alpha 1.2 observability (D110): one exporter and join tool | OPEN | no | [K307](k/K307.md) |
+| K308 | nothing stops a shared counter or lock from entering the hot path | Alpha 1.2 observability (D110): the gate for no global atomic collectors | OPEN | no | [K308](k/K308.md) |
+| K309 | concurrent PUTs of new fragments take one member-wide lock to charge quota | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K309](k/K309.md) |
+| K310 | every cached read() writes one counter shared by all reading threads | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K310](k/K310.md) |
+| K311 | concurrent write()s all update the dirty-byte total and the reclaim kick counters | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K311](k/K311.md) |
+| K312 | every reply from a member rewrites health and leader notes shared by all threads | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K312](k/K312.md) |
+| K313 | concurrent creates, unlinks and chunk PUTs queue on the one operation ID mutex | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K313](k/K313.md) |
+| K314 | every stat() and lookup on a mount takes one mutex for the lookup memo | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K314](k/K314.md) |
+| K315 | every chunk buffer the client takes or returns goes through one mutex | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K315](k/K315.md) |
+| K316 | every write() increments one wake generation shared by all writers | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K316](k/K316.md) |
+| K317 | every PUT updates a shared writer cursor and per-disk counters | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K317](k/K317.md) |
+| K318 | every metadata change updates one proposer count twice | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K318](k/K318.md) |
+| K319 | concurrent fsync() publications write shared statistics beside the apply progress word | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K319](k/K319.md) |
+| K320 | every member GETATTR writes a shared cache hit or miss counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K320](k/K320.md) |
+| K321 | RDMA connections share one receive-memory counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K321](k/K321.md) |
+| K322 | every qualifying read() updates one in-flight pair count twice | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K322](k/K322.md) |
+| K323 | flushing threads draw sequence numbers from shared counters | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K323](k/K323.md) |
+| K324 | read and write batches pick a worker through a shared round-robin cursor | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K324](k/K324.md) |
+| K325 | reclaim updates about a dozen shared counters per deleted fragment | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K325](k/K325.md) |
+| K326 | every rename(), link() or rmdir() takes a transaction number from one counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K326](k/K326.md) |
+| K327 | opens, appends and chunk flushes update small shared totals | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K327](k/K327.md) |
+| K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk (by reading, not reproduced) | OPEN | no | [K328](k/K328.md) |
+| K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | OPEN | yes | [K329](k/K329.md) |
 
-Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 34 OPEN (301 rows).
+Current counts: 12 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 61 OPEN (329 rows).
 <!-- K-REGISTER:END -->
 
 
