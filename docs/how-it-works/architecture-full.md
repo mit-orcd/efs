@@ -1993,9 +1993,9 @@ remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). E
 
 The user, Dec 10, in the coordinator's chat: "ask 'fable questions' for a decision" on K294's four options. Recorded as the user delegated to fable questions, per the coordinator's chat; fable told the user its answer in its own chat so the user can overrule it. Its answer: option A. [K294](../status/k/K294.md) is P25 exactly (a mount killed while holding a file's cache rights blocks that file for others, -1 `EIO` after 30 s on every try, until `efs-mgmt raft-session fence`); a control without a full member behaves the same, no data is lost or misreported (after the fence the file reads as stored, size 0). D59 and D78 stand; [D102](#d102--k294-blocks-alpha-10-user-dec-10) is withdrawn and K294 no longer blocks alpha 1.0. Conditions: P25's text gains the `ENOSPC` case, the duration and the command; the operator must be able to find the session to fence ([K296](../status/k/K296.md) where that is missing); automatic fencing of a silent session (design at tag `archive/k129-auto-fence`) goes on the alpha 1.1 list as the fix for K294, P25 and K129, so this is a deferral, not a closure.
 
-### D102 — K294 blocks alpha 1.0 (user, Dec 10; withdrawn by D103)
+### D102 — K294 blocks alpha 1.0 (user, Dec 10)
 
-The user, Dec 10, asked "Should K294 block alpha 1.0?": "Yes, it blocks". [K294](../status/k/K294.md): after close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO. It stays OPEN with "Blocks alpha: yes".
+The user, Dec 10, asked "Should K294 block alpha 1.0?": "Yes, it blocks". [K294](../status/k/K294.md): after close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO. It stays OPEN with "Blocks alpha: yes". Withdrawn the same day by [D103](#d103--k294-is-the-published-limit-p25-kept-d102-withdrawn-automatic-fencing-goes-to-alpha-11-delegated-by-the-user-to-fable-questions-dec-10).
 
 ### D101 — K293 blocks alpha 1.0 (user, Dec 10)
 
