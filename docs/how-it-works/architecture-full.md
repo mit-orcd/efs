@@ -1989,6 +1989,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D112 — K256 and K300 block alpha 1.0: find and fix the cost of one member leading both metadata groups (user, Dec 11)
+
+The user, Dec 11, in the coordinator's chat, asked whether the slowdown when one member leads both metadata groups should block alpha 1.0: "Yes, find and fix". What holds: [K256](../status/k/K256.md) (the create rate about halves with that placement) and [K300](../status/k/K300.md) (seven RDMA mounts run into their test limits with it) both block alpha 1.0. The answer is a found cause on the member and a fix with a red-before, not a published limit. A leader spread that only avoids the placement is not by itself the fix; it may come with one if the cause cannot be removed, by a further ruling.
+
 ### D111 — The coordinator owns K208 again; D77 superseded (user, Dec 11)
 
 The user, Dec 11, in the coordinator's chat, after a table of the rows still open for alpha 1.0 listed K208 as another agent's: "k208 is also yours". What holds: [K208](../status/k/K208.md) is the coordinator's row and still blocks alpha 1.0. [D77](#d77--k208-is-built-by-another-agent-the-coordinators-wait-on-progress-fix-is-dropped-user-dec-2) is superseded in its "another agent" part. Nothing from another agent landed since Dec 2: no K208 commit in devel after wave 252, no K208 branch, no Codex checkout with K208 work. The fix dropped on Dec 2 (`/Users/mike/efs-artifacts/k208-wait-fix-20261202/`, 12 lines in `report_dirty_ino_run`) is a starting point, not a patch to apply: `src/client/write.c` has changed by about 7,600 lines since.
