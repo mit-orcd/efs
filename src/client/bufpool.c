@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <errno.h>
 #include <unistd.h>
+#include <assert.h>
 #include "client_internal.h"
 #include "buf_memory_limit.h"
 
@@ -87,6 +88,19 @@ static struct efs_buf_pressure_waiter *pressure_head_locked(void)
         w = w->next;
     return w;
 }
+/* May `self` (NULL: not queued) reserve now? The head: when its request fits. Anyone else: when its request fits
+ * BESIDE the head's, in both budgets, so passing the head never makes the head short (K333). A head that is short
+ * therefore keeps everyone out. */
+static int admissible_locked(const struct efs_buf_pressure_waiter *head,
+                             const struct efs_buf_pressure_waiter *self,
+                             uint64_t bytes, uint64_t metadata)
+{
+    if (!room_for_locked(bytes, metadata))
+        return 0;
+    return !head || head == self || /* both terms are within their budget: no overflow */
+           room_for_locked(bytes + head->bytes, metadata + head->metadata);
+}
+
 /* A head less short of its request than ever renews its wait and the waits of
  * those queued behind it, whose turn that is progress toward. The first look as
  * head sets the mark; only a new low after it counts, and only those ahead of a
@@ -115,12 +129,12 @@ static void pressure_changed_locked(int progress)
     int wake = 0;
     struct efs_buf_pressure_waiter *head = pressure_head_near_locked();
     for (struct efs_buf_pressure_waiter *w = g_pressure_waiters; w; w = w->next) {
-        /* Capacity events wake only a waiter the freed room can satisfy, and of
-         * the requests only the head's may be reserved; progress (reclaimable
-         * memory) wakes every waiter. */
+        /* Capacity events wake only waiters that may now reserve (the head, and
+         * any whose request fits beside it); progress (reclaimable memory) wakes
+         * every waiter. */
         if (progress || (w != t_pressure_waiter &&
                          (!w->need_set ||
-                          (w == head && room_for_locked(w->bytes, w->metadata)) ||
+                          admissible_locked(head, w, w->bytes, w->metadata) ||
                           (w->scratch && scratch_room_locked())))) {
             w->changed = 1;
             /* t_pressure_owner is left out of `foreign` only, not of `changed`.
@@ -162,6 +176,10 @@ void efs_buf_pressure_end(void *arg)
     struct efs_buf_pressure_waiter *head = pressure_head_near_locked();
     if (was_head && head) { /* its turn: the room may be there already */
         head->changed = 1;
+        /* and with a new head others may fit beside it: wake them in the same step */
+        for (struct efs_buf_pressure_waiter *q = head->next; q; q = q->next)
+            if (q->need_set && admissible_locked(head, q, q->bytes, q->metadata))
+                q->changed = 1;
         efs_cv_broadcast(&g_pressure_cv);
     }
     pthread_mutex_unlock(&g_bp_mu);
@@ -274,10 +292,11 @@ void efs_buf_pressure_progress(void)
     pthread_mutex_unlock(&g_bp_mu);
 }
 /* K171/D64: a cached body's bytes reached the members (its first acknowledged
- * PUT), or its record committed and its room came back. A queued head keeps
- * every other reservation out, so what can still be cached is bounded (the
- * calls admitted before it and those queued ahead): each is progress toward the
- * head's turn and toward those queued behind it. A body renews once for its PUT
+ * PUT), or its record committed and its room came back. A short head keeps
+ * every other reservation out, and one that passes a head that fits takes only
+ * room beside the head's (K333), so what can be cached without the store giving
+ * room back is bounded by the pool: each is progress toward the head's turn and
+ * toward those queued behind it. A body renews once for its PUT
  * (dcache_ent.room_noted) and its room returns once per commit, so PUTs and
  * REPORTs that go on failing run out of renewals. The head's new low alone misses
  * both: its mark can be older than the drain copies that raised the use. A
@@ -444,9 +463,10 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata)
     pthread_mutex_lock(&g_bp_mu);
     struct efs_buf_pressure_waiter *head = pressure_head_locked();
     ok = !t_credit_owner->body && !t_credit_owner->metadata &&
-         (!head || head == t_pressure_waiter) && room_for_locked(bytes, metadata);
+         admissible_locked(head, t_pressure_waiter, bytes, metadata);
     if (ok) {
-        if (head) { /* those queued behind move up */
+        /* The head's turn: those queued behind move up. A reservation that passed the head is no progress. */
+        if (head && head == t_pressure_waiter) {
             uint64_t now = efs_wait_now_ms();
             for (struct efs_buf_pressure_waiter *w = head->next; w; w = w->next)
                 w->moved_ms = now;
@@ -455,6 +475,8 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata)
         g_reserved += bytes;
         t_credit_owner->metadata = metadata;
         g_meta_reserved += metadata;
+        /* K333: whoever passed the head left the head's room whole. */
+        assert(!head || head == t_pressure_waiter || room_for_locked(head->bytes, head->metadata));
     }
     pthread_mutex_unlock(&g_bp_mu);
     return ok ? 0 : EFS_ERR_BUSY;

@@ -28,8 +28,9 @@ int efs_buf_reserve(uint64_t bytes);
 int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata);
 /* One stack waiter per admission; no cache/append lock across wait. Waiters are
  * queued in order of registration; the first with a request the budget can hold
- * is the head, and while there is one nobody else reserves and no prefetch
- * allocates (demand reads and drains do). The pool mutex protects
+ * is the head. While there is one, others reserve only what fits beside the
+ * head's request in both budgets (K333), and no prefetch allocates (demand
+ * reads and drains do). The pool mutex protects
  * registration, interests and notification predicates.
  * Stripe interests are installed BEFORE trylock; unlock publishes afterward.
  * Capacity notifications exclude their own thread (drain scratch is not
