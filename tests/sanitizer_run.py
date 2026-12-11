@@ -107,8 +107,10 @@ def entry_command(cmd, mode, prefix, scratch, lsan, fixture):
         # KV/Raft/session crash children start threads after fork. The lock
         # detector also aborts on the efs-fuse inode stripe set (W138); its
         # stack dump deadlocks in libtsan/glibc. Data race detection stays on.
+        # tests/tsan.supp: K343, a TSD destructor run by a cancelled worker's unwind inside read().
+        supp = Path(__file__).with_name('tsan.supp')
         env['TSAN_OPTIONS'] = (f'log_path={prefix}.tsan halt_on_error=0 die_after_fork=0 '
-                               'detect_deadlocks=0 exitcode=66 ' + os.getenv('TSAN_OPTIONS', ''))
+                               f'detect_deadlocks=0 exitcode=66 suppressions={supp} ' + os.getenv('TSAN_OPTIONS', ''))
         env['EFS_TEST_TSAN'] = '1'
     else:
         # The slow-fsync interposer for test_pump_logging loads before libasan.

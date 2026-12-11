@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""K343: ThreadSanitizer misses the mutex a pthread TSD destructor takes at
-thread exit, so it reports a race on data that is always locked (the client's
-g_reserved in credit_destroy, src/client/bufpool.c). tests/tsan.supp suppresses
+"""K343: a fuse worker cancelled inside read() runs its TSD destructors from the
+forced unwind, inside ThreadSanitizer's read interceptor, where the destructor's
+mutex calls are not tracked: TSan reports a race on data that is always locked
+(g_reserved in credit_destroy, src/client/bufpool.c). tests/tsan.supp suppresses
 that one function. This builds tests/tsan_tsd_destructor.c under TSan and
 requires (1) a report without the suppression, so the entry is dropped when a
 toolchain stops reporting, (2) a clean run with it."""
