@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 379: D105](ledger/20261210-126-d105.md): **Dec 10**
 - [Wave 378: K290 ORCD rerun](ledger/20261210-125-k290-orcd.md): **Dec 10**
 - [Wave 377: candidate 3 TCP half, K298 opened](ledger/20261210-124-c3-tcp.md): **Dec 10**
 - [Wave 376: D104](ledger/20261210-123-d104.md): **Dec 10**
