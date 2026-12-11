@@ -359,7 +359,7 @@ Historical October 22 legend (retained):
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | VERIFIED | no | [K233](k/K233.md) |
 | K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFIED | yes | [K235](k/K235.md) |
-| K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | OPEN | yes | [K236](k/K236.md) |
+| K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | FIXED | yes | [K236](k/K236.md) |
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFIED | yes | [K237](k/K237.md) |
 | K238 | A stream that extends a file is 17 to 28% slower since wave 252: publishing a file's new records as one set costs two more commit round trips a flush | server and client, publication of a file's records past its size as one atomic set (speed; no errno, no wrong byte) | OPEN | no | [K238](k/K238.md) |
 | K239 | A unit test of the storage fence crashes once in about 500 runs under load: SIGSEGV in pthread_detach() right after the fence code created a helper thread | server, thread creation in the storage fence round (a crash in the unit harness; not seen in a mounted run) | FIXED | no | [K239](k/K239.md) |
@@ -451,8 +451,10 @@ Historical October 22 legend (retained):
 | K325 | reclaim updates about a dozen shared counters per deleted fragment | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K325](k/K325.md) |
 | K326 | every rename(), link() or rmdir() takes a transaction number from one counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K326](k/K326.md) |
 | K327 | opens, appends and chunk flushes update small shared totals | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K327](k/K327.md) |
+| K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk (by reading, not reproduced) | OPEN | no | [K328](k/K328.md) |
+| K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | OPEN | yes | [K329](k/K329.md) |
 
-Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 60 OPEN (327 rows).
+Current counts: 12 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 61 OPEN (329 rows).
 <!-- K-REGISTER:END -->
 
 
