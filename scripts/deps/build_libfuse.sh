@@ -46,8 +46,8 @@ checked_commit() {
 # Release tarballs for the offline route: version -> sha256.
 pinned_sha256() {
     case $1 in
-        # No 3.18 release tarball sha256 is pinned yet: the tarball route refuses every version.
-        none) ;;
+        # The GitHub release tarball; its tree equals the tag's commit 3dbcfce6 (diff -r, Dec 11).
+        3.18.3) echo bcd19582c5e30f7fe45dd86a5540e998590aa01903afc7ebcbeea6c8ac5421ee ;;
     esac
 }
 

@@ -40,7 +40,7 @@ Usage: python3 tests/test_build_libfuse.py"""
 from pathlib import Path
 import hashlib, io, os, shutil, subprocess, tarfile, tempfile
 root = Path(__file__).resolve().parents[1]
-PIN = '        none) ;;\n'
+PIN = '        3.18.3) echo bcd19582c5e30f7fe45dd86a5540e998590aa01903afc7ebcbeea6c8ac5421ee ;;\n'
 CHECKED_3183 = '3dbcfce64ba0dd529cec7b94305662e7901a991b'
 GIT_ENV = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
 GIT_ENV.update(GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')

@@ -64,31 +64,32 @@ format needs a fresh format; there is no migration.
 ### The private libfuse (the default)
 
 Every build, test and measurement uses one exact libfuse, **3.18.3** (the
-version in `scripts/deps/libfuse.version`), from a private prefix, never the
-system fuse3. A plain `make` builds it into `deps/libfuse` first when that is
-missing, so a fresh tree needs only `make`. `./efs-fuse --version` prints, on
-its second line, the libfuse it loaded; the test gate and
-`scripts/candidate_run.py` record it and refuse any other. The build needs git,
-internet access to github.com, and no root (run on Rocky Linux 10; RHEL 9 with
-its Python 3.9 not yet):
+version in `scripts/deps/libfuse.version`), a private build made once per host,
+never the system fuse3. Run `scripts/deploy-libfuse.sh` once on the host; it
+builds into `/data1/efs/libfuse/3.18.3` and does nothing when that is there.
+`make` finds it by itself. `./efs-fuse --version` prints, on its second line, the
+libfuse it loaded; the test gate and `scripts/candidate_run.py` record it and
+refuse any other. The build needs git, internet access to github.com, and no
+root (run on Rocky Linux 10; RHEL 9 with its Python 3.9 not yet). Where it is,
+how to check it and how to change the version:
+[the one libfuse](../how-it-works/libfuse.md).
 
 ```bash
-make            # builds deps/libfuse first when it is missing, then everything
-make libfuse    # the same libfuse build alone
+scripts/deploy-libfuse.sh   # once per host: libfuse into /data1/efs/libfuse/3.18.3
+make                        # then everything, against it
 ```
 
 The source is tag `fuse-3.18.3` of github.com/libfuse/libfuse. Another release
 (3.18.0 or newer) is built and used only when it is named on both commands,
-`make libfuse LIBFUSE_VERSION=3.X.Y` and `make LIBFUSE_VERSION=3.X.Y`; the gate
+`make libfuse LIBFUSE_VERSION=3.X.Y LIBFUSE_PREFIX=<dir>` and `make LIBFUSE_VERSION=3.X.Y EFS_FUSE_PREFIX=<dir>`; the gate
 and `candidate_run.py` still refuse it. A second `make libfuse` does nothing
 while the installed one is that version; to put the pinned version over another
 install, add `LIBFUSE_FORCE=1`, which replaces only a prefix that
 `make libfuse` itself installed. If Meson or Ninja
 is missing, it installs both with pip into a private Python environment under
-`deps/`. A host without internet uses a copied release tarball instead: `make
-libfuse LIBFUSE_TARBALL=/path/fuse-3.X.Y.tar.gz` (only versions whose sha256
-the script pins; none is pinned yet, so for now the route refuses every
-tarball and a host without internet copies `deps/libfuse` from a built tree);
+`deps/`. A host without internet uses a copied release tarball instead:
+`LIBFUSE_TARBALL=/path/fuse-3.18.3.tar.gz scripts/deploy-libfuse.sh` (only a version
+whose sha256 the script pins; 3.18.3 is);
 that route still needs Meson and Ninja on the host, or
 network access for pip. `efs-fuse` records the prefix path as its library
 search path (rpath), so the prefix must exist at the same path on every host
@@ -97,7 +98,7 @@ private 3.18.3 build is `libfuse3.so.4`, the system 3.16.2 is
 `libfuse3.so.3`. The private build has no `fusermount3`: the system one still
 performs the mount and keeps its own version, so fixes to the setuid helper in
 newer libfuse releases do not reach a host this way. `make` uses
-`deps/libfuse` by itself, also on a host whose system libfuse is newer or has
+the fixed directory by itself, also on a host whose system libfuse is newer or has
 the io_uring transport; `EFS_FUSE_PREFIX=<dir>` takes another prefix, whose
 `fuse3.pc` must name exactly the pinned version. An empty `EFS_FUSE_PREFIX=` is
 refused. The private build has the

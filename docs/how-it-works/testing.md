@@ -116,17 +116,16 @@ to the common mount pathname and use the same fresh `PARENT` for both commands.
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).
 
 Use a C compiler, GNU make, pkg-config, libibverbs development headers/library,
-and **libfuse 3.18.3, exactly** (`scripts/deps/libfuse.version`). The default is
-the private build in `deps/libfuse`, which a plain `make` makes first when it is
-missing (git and internet access to github.com; see the
-[alpha 1.0 guide](../using/alpha-1.0-guide.md)). `./efs-fuse --version` prints
-the libfuse it loads. FUSE runtime support also needs an accessible `/dev/fuse`
-and `fusermount3`.
+and **libfuse 3.18.3, exactly** (`scripts/deps/libfuse.version`), the host's private
+build in `/data1/efs/libfuse/3.18.3` (fcstor: `~/efs/libfuse/3.18.3`) made once by
+`scripts/deploy-libfuse.sh` (git and internet access to github.com; see
+[the one libfuse](libfuse.md)). `./efs-fuse --version` prints the libfuse it loads.
+FUSE runtime support also needs an accessible `/dev/fuse` and `fusermount3`.
 
 The system fuse3 is never used, whatever its version: an empty
 `EFS_FUSE_PREFIX=` fails the build, and so does a prefix whose `fuse3.pc` is
 absent or names another version. Do not remove worker bounds or add an
-old-FUSE fallback. Use the default private prefix, or set `EFS_FUSE_PREFIX` to
+old-FUSE fallback. Use the host's fixed directory, or set `EFS_FUSE_PREFIX` to
 another private prefix holding that version. The Makefile derives compile, link
 and runtime paths from it; do not require a separate manual `PKG_CONFIG_PATH`
 override. See the [build workflow](test-hosts.md).
