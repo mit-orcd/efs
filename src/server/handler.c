@@ -997,6 +997,22 @@ void server_handle_conn(struct efs_conn *conn)
                                          reply.head.history * sizeof(reply.hist[0])));
             break;
         }
+        case EFS_MSG_DATA_PROVE: {
+            /* K344: prove named fragments of an earlier incarnation (verify, one barrier). */
+            struct {
+                struct efs_msg_data_prove_reply head;
+                uint32_t verdict[EFS_DATA_PROVE_MAX];
+            } reply;
+            memset(&reply, 0, sizeof(reply));
+            uint32_t count = 0;
+            reply.head.rc = server_data_prove(g_server, payload, payload_len, reply.verdict, &count);
+            reply.head.count = count;
+            if (reply.head.rc != EFS_OK)
+                memset(reply.verdict, 0, sizeof(reply.verdict)); /* a whole answer not proven */
+            efs_conn_send_msg(conn, EFS_MSG_DATA_PROVE_REPLY, &reply,
+                              (uint32_t)(sizeof(reply.head) + count * sizeof(uint32_t)));
+            break;
+        }
         case EFS_MSG_SYNC_STATS: {
             struct efs_msg_sync_stats_reply *reply = calloc(1, sizeof(*reply));
             if (!reply)

@@ -3122,6 +3122,116 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
 
 
 
+/* K344: prove named fragments of an earlier incarnation. The identity is the
+ * caller's (export 1, inode, chunk, slot, generation = the ticket's object,
+ * length, BLAKE3); the file's own header is checked against it, never trusted
+ * for it. Under the fragment mutexes (taken in bucket order, held from the
+ * checksum through the barrier, so a same-slot retire or retried PUT cannot
+ * interleave), each copy is read in full and verified, then ONE barrier per
+ * root that holds a proven copy: syncfs(root), which commits the file data and
+ * the directory entry, and the root's record. A failed or uncertain barrier
+ * turns every PROVEN into ERROR. */
+static int prove_bucket_cmp(const void *a, const void *b)
+{
+    unsigned x = *(const unsigned *)a, y = *(const unsigned *)b;
+    return x < y ? -1 : x > y;
+}
+
+int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct server_prove_item *it, uint32_t n)
+{
+    uint32_t roots = s->storage_path_count ? s->storage_path_count : 1;
+    unsigned buckets[EFS_DATA_PROVE_MAX], nb = 0;
+    uint32_t found[EFS_DATA_PROVE_MAX];
+    uint64_t saved_gen = efs_tls_chunk_gen, saved_mark = efs_tls_retire_mark;
+    int rc = EFS_OK;
+    if (!n || n > EFS_DATA_PROVE_MAX)
+        return EFS_ERR_INVAL;
+    for (uint32_t k = 0; k < n; k++) {
+        efs_tls_chunk_gen = it[k].object;
+        buckets[nb++] = fragment_bucket(ex->id, it[k].ino, it[k].ci, it[k].fi);
+        it[k].verdict = EFS_PROVE_ERROR;
+        found[k] = UINT32_MAX;
+    }
+    qsort(buckets, nb, sizeof(buckets[0]), prove_bucket_cmp);
+    unsigned u = 0;
+    for (unsigned k = 0; k < nb; k++)
+        if (!k || buckets[k] != buckets[k - 1])
+            buckets[u++] = buckets[k];
+    nb = u;
+    for (unsigned k = 0; k < nb; k++)
+        pthread_mutex_lock(&frag_locks[buckets[k]]);
+    uint32_t cap = 0;
+    uint8_t *buf = NULL;
+    for (uint32_t k = 0; k < n; k++) {
+        struct server_prove_item *p = &it[k];
+        efs_tls_chunk_gen = p->object;
+        /* The member's own reclaim fence (journal-backed): the inode was unlinked and is being reclaimed. */
+        if (server_reclaim_fenced(ex->id, p->ino)) { p->verdict = EFS_PROVE_ABSENT; continue; }
+        /* A retire of this identity since the authority was read: superseded. */
+        efs_tls_retire_mark = p->mark;
+        int r = fragment_retired_since(ex->id, p->ino, p->ci, p->fi);
+        efs_tls_retire_mark = EFS_RETIRE_MARK_NONE;
+        if (r == EFS_ERR_STALE) { p->verdict = EFS_PROVE_ABSENT; continue; }
+        if (r != EFS_OK || server_frag_len(ex, p->ino) != p->fragment_len)
+            continue; /* BUSY: the ring cannot judge; a geometry mismatch is not this ticket's fragment */
+        if (cap < p->fragment_len) {
+            free(buf);
+            buf = malloc(p->fragment_len);
+            cap = buf ? p->fragment_len : 0;
+            if (!buf)
+                continue;
+        }
+        int failed = EFS_ERR_NOT_FOUND;
+        for (uint32_t ri = 0; ri < roots && found[k] == UINT32_MAX; ri++) {
+            uint32_t got = 0;
+            uint8_t sum[EFS_HASH_SIZE];
+            int rr = fragment_read_root(s, ri, ex, p->ino, p->ci, p->fi, buf, &got, sum);
+            if (rr == EFS_OK && got == p->fragment_len && !memcmp(sum, p->sum, EFS_HASH_SIZE))
+                found[k] = ri;
+            else if (rr == EFS_OK)
+                failed = EFS_ERR_CHECKSUM; /* another object under this name */
+            else if (rr == EFS_ERR_FRAG_FORMAT || rr == EFS_ERR_FRAG_IDENTITY || rr == EFS_ERR_CHECKSUM)
+                failed = EFS_ERR_CHECKSUM;
+            else if (rr != EFS_ERR_NOT_FOUND && failed == EFS_ERR_NOT_FOUND)
+                failed = rr;
+        }
+        if (found[k] != UINT32_MAX)
+            p->verdict = EFS_PROVE_PROVEN;
+        else if (failed == EFS_ERR_NOT_FOUND || failed == EFS_ERR_CHECKSUM)
+            p->verdict = EFS_PROVE_ABSENT;
+    }
+    free(buf);
+    uint64_t mask = 0;
+    for (uint32_t k = 0; k < n; k++)
+        if (it[k].verdict == EFS_PROVE_PROVEN)
+            mask |= 1ull << found[k];
+    for (uint32_t ri = 0; ri < roots && ri < EFS_MAX_STORAGE_PATHS && rc == EFS_OK; ri++) {
+        if (!(mask & (1ull << ri)))
+            continue;
+        pthread_mutex_lock(&put_sync_mu);
+        int on = put_sync_state[ri] > 0;
+        pthread_mutex_unlock(&put_sync_mu);
+        if (!on) {
+            rc = EFS_ERR_IO;
+            break;
+        }
+        /* Nothing of this boot is open on the root: count a zero-byte entry so the
+         * syncer runs the barrier, then wait for it (EIO when the root is in error or
+         * recovery uncertain). */
+        put_sync_note(&put_sync_roots[ri], 0);
+        rc = put_sync_commit_root(&put_sync_roots[ri]);
+    }
+    if (rc != EFS_OK)
+        for (uint32_t k = 0; k < n; k++)
+            if (it[k].verdict == EFS_PROVE_PROVEN)
+                it[k].verdict = EFS_PROVE_ERROR;
+    for (unsigned k = nb; k-- > 0;)
+        pthread_mutex_unlock(&frag_locks[buckets[k]]);
+    efs_tls_chunk_gen = saved_gen;
+    efs_tls_retire_mark = saved_mark;
+    return rc;
+}
+
 int server_read_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t ci, uint32_t fi,
                                   uint8_t *data, uint32_t *len, uint8_t sum[EFS_HASH_SIZE], int *sum_ok)

@@ -258,3 +258,72 @@ int server_rebuild_put(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
     return server_rebuild_put_parts(s,body,body+EFS_REBUILD_PUT_HEADER_LEN,
                                    bytes-EFS_REBUILD_PUT_HEADER_LEN,path_used);
 }
+
+/* K344: DATA_PROVE. A restarted member proves fragments of an earlier
+ * incarnation that its barrier history no longer names. The ticket authority
+ * is read first, as a PUT reads it: an ADMITTED or PUBLISHED ticket, or one
+ * retired under the floor after publication (STALE), names an object to
+ * verify; rejected, unknown or fenced is answered ABSENT. Nothing is written
+ * but the barrier, so nothing is revived. Then the store verifies the
+ * exact fragment and runs one barrier (server_store_prove). */
+_Static_assert(EFS_DATA_PROVE_TICKET_LEN==EFS_PUT_TICKET_WIRE_LEN,"DATA_PROVE carries the wire ticket");
+int server_data_prove(struct efsd_server *s,const uint8_t *body,uint32_t bytes,uint32_t *verdicts,uint32_t *count)
+{
+    const struct efs_msg_data_prove *q=(const void *)body;
+    *count=0;
+    if(!s||!body||bytes<sizeof(*q)||q->count>EFS_DATA_PROVE_MAX||
+       bytes!=sizeof(*q)+q->count*sizeof(struct efs_data_prove_item))return EFS_ERR_INVAL;
+    const struct efs_data_prove_item *in=(const void *)(q+1);
+    struct server_prove_item it[EFS_DATA_PROVE_MAX];
+    uint32_t idx[EFS_DATA_PROVE_MAX],n=0;
+    *count=q->count;
+    for(uint32_t k=0;k<q->count;k++){
+        struct efs_put_ticket t;
+        verdicts[k]=EFS_PROVE_ERROR;
+        if(efs_put_ticket_decode(in[k].ticket,EFS_PUT_TICKET_WIRE_LEN,&t)!=EFS_OK||
+           in[k].slot>=EFS_NUM_FRAGMENTS||t.nodes[in[k].slot]!=s->id)continue;
+        uint32_t fi=in[k].slot;
+        uint64_t mark=server_fragment_retire_mark(1,t.ino,t.ci,fi);
+        uint8_t query[2+EFS_PUT_TICKET_WIRE_LEN];
+        query[0]=efs_raft_shard_group(efs_kv_lane_shard(t.ino,t.ci%EFS_META_LANES));
+        query[1]=EFS_MD_REQ_PUT_TICKET_STATUS;memcpy(query+2,in[k].ticket,EFS_PUT_TICKET_WIRE_LEN);
+        struct efs_msg_raft_mkfs_reply authority;
+        server_raft_host_submit(query,sizeof(query),&authority);
+        if(authority.rc==EFS_ERR_FENCED)
+            (void)server_put_session_fence(s,t.id.client_uuid,t.id.session_epoch+1);
+        if(authority.rc==EFS_ERR_FENCED||authority.rc==EFS_ERR_NOT_FOUND){verdicts[k]=EFS_PROVE_ABSENT;continue;}
+        /* STALE: the ticket is retired under the lane's floor. That follows publication (or a rejection whose
+         * body the orphan collector deletes), so for the published object the client names it is the normal
+         * state of an old fragment, not a sign that it died: the file is read and verified as for any other.
+         * The client sends only fragments of published objects. */
+        if(authority.rc==EFS_ERR_STALE)authority.rc=EFS_OK,authority.salt=EFS_PUT_TICKET_PUBLISHED;
+        if(authority.rc!=EFS_OK){
+            static uint64_t said;
+            if(__atomic_add_fetch(&said,1,__ATOMIC_RELAXED)<=8)
+                efs_telemetry_log(0,"data-prove: ticket authority rc=%d ino=%llu ci=%u\n",authority.rc,
+                        (unsigned long long)t.ino,t.ci);
+            continue;
+        }
+        if(authority.salt!=EFS_PUT_TICKET_ADMITTED&&authority.salt!=EFS_PUT_TICKET_PUBLISHED){
+            verdicts[k]=EFS_PROVE_ABSENT;continue;
+        }
+        it[n]=(struct server_prove_item){.ino=t.ino,.object=t.object,.mark=mark,.ci=t.ci,.fi=fi,
+            .fragment_len=t.fragment_len,.verdict=EFS_PROVE_ERROR};
+        memcpy(it[n].sum,t.checksums[fi],EFS_HASH_SIZE);
+        idx[n++]=k;
+    }
+    int rc=EFS_OK;
+    if(n){
+        pthread_mutex_lock(&s->lock);
+        struct efs_export *ex=server_export_acquire_or_create_locked(s,1);
+        pthread_mutex_unlock(&s->lock);
+        if(!ex)return EFS_ERR_NOMEM;
+        rc=server_store_prove(s,ex,it,n);
+        server_export_put(s,ex);
+        for(uint32_t j=0;j<n;j++)verdicts[idx[j]]=it[j].verdict;
+        static uint64_t said;
+        if(rc!=EFS_OK && __atomic_add_fetch(&said,1,__ATOMIC_RELAXED)<=8)
+            efs_telemetry_log(0,"data-prove: %u of %u fragments reached the store, barrier rc=%d\n",n,q->count,rc);
+    }
+    return rc;
+}

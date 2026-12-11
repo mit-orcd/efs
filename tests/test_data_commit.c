@@ -37,8 +37,18 @@ static int down[NN];          /* in cooldown and not listening */
 static uint64_t epochs[NN];
 static uint64_t reply_at[NN], commit_deadlines[NN], mark_at;
 static int expire_commit[NN];
-static struct efs_data_commit_history hist[NN][2]; /* a restarted node's barrier history (K110) */
+static struct efs_data_commit_history hist[NN][EFS_DATA_COMMIT_RING + 1]; /* a restarted node's barrier history (K110) */
 static uint32_t hist_n[NN];
+/* K344 DATA_PROVE stub: what a restarted member answers per fragment. Default ABSENT = a member
+ * that proves nothing (the behaviour before K344: the fragment counts lost). */
+static uint32_t prove_verdict[NN], prove_n[NN], last_type[NN], prove_bad[NN]; /* prove_bad: 1 short reply, 2 rc!=OK, 3 verdict 0 */
+static int prove_calls[NN], prove_items[NN], prove_max_batch;
+int efs_put_ticket_encode(const struct efs_put_ticket *t, uint8_t wire[EFS_PUT_TICKET_WIRE_LEN])
+{
+    memset(wire, 0, EFS_PUT_TICKET_WIRE_LEN);
+    memcpy(wire, &t->ino, sizeof(t->ino)); /* the stub member needs no more */
+    return EFS_OK;
+}
 static int bad_len[NN];       /* reply length not header plus entries (truncated or padded) */
 static int end_late[NN];      /* the COMMIT ends unanswered 60 s later, at its own end */
 static uint64_t mono_ms(void)
@@ -59,7 +69,17 @@ void efs_client_conn_await_reply(efs_node_id_t id, struct efs_conn *c) { (void)i
 int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t n)
 {
     int id = (int)(c - conns);
+    if (type == EFS_MSG_DATA_PROVE) {
+        const struct efs_msg_data_prove *q = p;
+        assert(q && n == sizeof(*q) + q->count * sizeof(struct efs_data_prove_item) && q->count && q->count <= EFS_DATA_PROVE_MAX);
+        last_type[id] = type; prove_n[id] = q->count;
+        __atomic_fetch_add(&prove_calls[id], 1, __ATOMIC_ACQ_REL);
+        __atomic_fetch_add(&prove_items[id], (int)q->count, __ATOMIC_ACQ_REL);
+        if ((int)q->count > prove_max_batch) prove_max_batch = (int)q->count;
+        return __atomic_load_n(&fail_net[id], __ATOMIC_ACQUIRE) ? -1 : 0;
+    }
     assert(type == EFS_MSG_DATA_COMMIT && !p && !n);
+    last_type[id] = type;
     __atomic_store_n(&commit_deadlines[id], efs_client_rpc_deadline_ms(), __ATOMIC_RELEASE);
     __atomic_fetch_add(&commits[id], 1, __ATOMIC_ACQ_REL);
     return __atomic_load_n(&fail_net[id], __ATOMIC_ACQUIRE) ? -1 : 0;
@@ -78,6 +98,17 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
         return -1;
     }
     if (expire_commit[id]) return -1;
+    if (last_type[id] == EFS_MSG_DATA_PROVE) {
+        uint32_t cnt = prove_n[id];
+        struct efs_msg_data_prove_reply *pr = calloc(1, sizeof(*pr) + cnt * sizeof(uint32_t));
+        uint32_t *v = (uint32_t *)(pr + 1);
+        pr->rc = prove_bad[id] == 2 ? EFS_ERR_IO : EFS_OK; pr->count = cnt;
+        for (uint32_t k = 0; k < cnt; k++)
+            v[k] = prove_bad[id] == 3 ? 0 : prove_verdict[id] ? prove_verdict[id] : EFS_PROVE_ABSENT;
+        *type = EFS_MSG_DATA_PROVE_REPLY; *p = pr;
+        *n = (uint32_t)(sizeof(*pr) + cnt * sizeof(uint32_t)) - (prove_bad[id] == 1 ? 4u : 0u);
+        return 0;
+    }
     if (die_in_commit[id]) { /* the member died after the request arrived */
         down[id] = 1;
         return -1;
@@ -141,6 +172,8 @@ static void heal(void)
     memset(die_in_commit, 0, sizeof(die_in_commit)); memset(down, 0, sizeof(down));
     memset(reply_at, 0, sizeof(reply_at)); memset(expire_commit, 0, sizeof(expire_commit));
     memset(hist_n, 0, sizeof(hist_n)); memset(bad_len, 0, sizeof(bad_len));
+    memset(prove_verdict, 0, sizeof(prove_verdict)); memset(prove_bad, 0, sizeof(prove_bad));
+    memset(prove_calls, 0, sizeof(prove_calls)); memset(prove_items, 0, sizeof(prove_items)); prove_max_batch = 0;
     memset(end_late, 0, sizeof(end_late));
 }
 /* One acknowledged PUT object: ack bit i set = fragment i acknowledged. */
@@ -431,6 +464,82 @@ static void test_history_table(void)
         bad_len[3] = mode <= 2 ? mode : 0;
         reset();
         assert(efs_client_data_commit(ino) == EFS_OK && marks == 1 && mark_fi == 2);
+        heal();
+    }
+}
+
+
+/* K344: a member restarted more often than its barrier-history ring is deep (EFS_DATA_COMMIT_RING = 7)
+ * has no entry for the incarnation that acknowledged an old fragment: LLD, one durable, EIO (K110 sigkill-8k
+ * on intel2, 13 to 17 restarts). The member then proves the fragment from the client's record. */
+static void test_ring_depth(void)
+{
+    efs_ino_t ino = 3000;
+    const uint64_t p100 = efs_put_ack_make(0, 100);
+    enum { BOTH_PROVEN, ONE_ABSENT, BOTH_ABSENT, ERRORS, SHORT_REPLY, RC_IO, ZERO_VERDICT, IN_RING, SAME_BOOT, UNPUBLISHED, MODES };
+    for (int mode = 0; mode < MODES; mode++) {
+        ino++;
+        heal();
+        struct efs_put_ticket t; uint64_t seq[3], ep[3], ack[3] = {p100, p100, p100};
+        memset(&t, 0, sizeof(t)); t.ino = ino; t.inode_gen = 5; t.object = ino * 1000;
+        /* nodes 1 and 3 acknowledged in incarnation 300, node 2 in 500 (restarted not at all) */
+        epochs[1] = epochs[3] = 300; epochs[2] = 500;
+        for (int i = 0; i < 3; i++) {
+            t.nodes[i] = (efs_node_id_t)(i + 1);
+            seq[i] = efs_client_commit_note(t.nodes[i]); ep[i] = epochs[i + 1];
+        }
+        assert(efs_client_stripe_note(&t, seq, ep, ack) == EFS_OK);
+        struct efs_chunk_rec rec = {.ino=ino, .chunk_index=0, .chunk_generation=ino*1000, .file_generation=5};
+        if (mode != UNPUBLISHED)
+            efs_client_stripes_published(&rec, 1);
+        const int before = live();
+        if (mode != SAME_BOOT)
+            epochs[1] = epochs[3] = 308; /* eight restarts later */
+        for (int n = 1; n <= 3; n += 2) { /* the ring: the last 7 predecessors; 300 only when IN_RING */
+            for (uint32_t k = 0; k < EFS_DATA_COMMIT_RING; k++)
+                hist[n][k] = (struct efs_data_commit_history){.verifier = 301 + k, .position = 100};
+            if (mode == IN_RING)
+                hist[n][0].verifier = 300;
+            hist_n[n] = EFS_DATA_COMMIT_RING;
+        }
+        prove_verdict[1] = prove_verdict[3] = EFS_PROVE_PROVEN;
+        if (mode == ONE_ABSENT) prove_verdict[3] = EFS_PROVE_ABSENT;
+        if (mode == BOTH_ABSENT) prove_verdict[1] = prove_verdict[3] = EFS_PROVE_ABSENT;
+        if (mode == ERRORS) prove_verdict[1] = prove_verdict[3] = EFS_PROVE_ERROR;
+        if (mode == SHORT_REPLY) prove_bad[1] = prove_bad[3] = 1;
+        if (mode == RC_IO) prove_bad[1] = prove_bad[3] = 2;
+        if (mode == ZERO_VERDICT) prove_bad[1] = prove_bad[3] = 3;
+        reset();
+        int rc = efs_client_data_commit(ino);
+        const int asked = prove_items[1] + prove_items[3];
+        switch (mode) {
+        case BOTH_PROVEN: /* durable 3: no mark */
+            assert(rc == EFS_OK && live() == before - 1 && marks == 0 && prove_items[1] == 1 && prove_items[3] == 1 && prove_items[2] == 0);
+            break;
+        case ONE_ABSENT: /* two durable, one lost: the existing degraded mark */
+            assert(rc == EFS_OK && live() == before - 1 && marks == 1 && mark_fi == 2 && asked == 2);
+            break;
+        case BOTH_ABSENT: /* one durable: EIO, exactly as before K344 */
+            assert(rc == EFS_ERR_IO && marks == 0 && live() == before && asked == 2);
+            break;
+        case ERRORS: case SHORT_REPLY: case RC_IO: case ZERO_VERDICT: /* not proven: EIO, the record stays */
+            assert(rc == EFS_ERR_IO && marks == 0 && live() == before && asked >= 2);
+            break;
+        case IN_RING: /* the ring is the fast path: no DATA_PROVE */
+            assert(rc == EFS_OK && live() == before - 1 && marks == 0 && asked == 0);
+            break;
+        case UNPUBLISHED: /* no REPORT yet: the member's ticket proves nothing about a mapping; lost as before */
+            assert(rc == EFS_ERR_IO && marks == 0 && live() == before && asked == 0);
+            break;
+        case SAME_BOOT: /* the incarnation did not change: COMMIT proves it, no DATA_PROVE */
+            assert(rc == EFS_OK && live() == before - 1 && marks == 0 && asked == 0);
+            break;
+        }
+        if (rc != EFS_OK) { /* retire the record (the object is gone) so the table does not fill */
+            heal(); object_rc = EFS_OK; object_live = 0; terminal_rc = EFS_OK; reset();
+            assert(efs_client_data_commit(ino) == EFS_OK && live() == before - 1);
+            object_rc = EFS_ERR_NET; object_live = 1; terminal_rc = EFS_ERR_BUSY;
+        }
         heal();
     }
 }
@@ -808,6 +917,7 @@ int main(int argc, char **argv)
     assert(put(43, 0, 1, 2, 3, 7) == EFS_OK && live() == lost + 1);
     assert(efs_client_data_commit(43) == EFS_OK && live() == lost);
     test_history_table();
+    test_ring_depth();
     puts("data commit (K35): per-stripe proof, COMMIT only on the file's nodes; member down "
          "before/after the write and dying in COMMIT marked degraded; unrelated member "
          "ignored; two down, uncertain or re-incarnated needed fragments and unwritten marks "

@@ -44,6 +44,7 @@ struct stripe {
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint64_t seq[EFS_NUM_FRAGMENTS], epoch[EFS_NUM_FRAGMENTS], ack[EFS_NUM_FRAGMENTS];
     uint8_t state[EFS_NUM_FRAGMENTS];
+    struct efs_put_ticket ticket; /* K344: the identity, length and BLAKE3 a restarted member proves a fragment by */
     uint8_t published; /* this object had a successful REPORT/receipt */
     uint8_t closed; /* durable ticket settlement forbids any later publication */
 };
@@ -196,6 +197,7 @@ static int stripe_note_locked(const struct efs_put_ticket *t,
     }
     struct stripe s;
     memset(&s, 0, sizeof(s));
+    s.ticket = *t;
     s.ino = t->ino;
     s.inode_gen = t->inode_gen;
     s.object = t->object;
@@ -381,6 +383,53 @@ static void *commit_one(void *arg)
  * An operation with no end (a scope without one, no thread deadline) keeps no
  * reserve: it waits for every COMMIT, each ended by its own `deadline`.
  * Answers are progress of an operation around this one. */
+/* K344: ask the restarted member to prove up to EFS_DATA_PROVE_MAX fragments (exact identity from the
+ * client's record; the member verifies them and runs one barrier). EFS_OK with a verdict each, or the
+ * failure: nothing is then proven. Idempotent, so a transport failure is retried once like COMMIT. */
+static int prove_rpc(efs_node_id_t node, const struct stripe *const *st, const int *slot_of, uint32_t n,
+                     uint64_t deadline, uint32_t verdict[])
+{
+    uint8_t req[sizeof(struct efs_msg_data_prove) + EFS_DATA_PROVE_MAX * sizeof(struct efs_data_prove_item)];
+    struct efs_msg_data_prove *q = (void *)req;
+    struct efs_data_prove_item *it = (void *)(q + 1);
+    memset(req, 0, sizeof(req));
+    q->count = n;
+    for (uint32_t k = 0; k < n; k++) {
+        int rc = efs_put_ticket_encode(&st[k]->ticket, it[k].ticket);
+        if (rc != EFS_OK)
+            return rc;
+        it[k].slot = (uint32_t)slot_of[k];
+    }
+    uint64_t saved = efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(deadline);
+    int rc = EFS_ERR_NET;
+    for (unsigned attempt = 0; attempt < 2 && rc == EFS_ERR_NET; attempt++) {
+        struct efs_conn *conn = efs_client_conn_get(node);
+        if (conn) {
+            uint8_t type = 0; void *reply = NULL; uint32_t bytes = 0;
+            if (efs_conn_send_msg(conn, EFS_MSG_DATA_PROVE, req,
+                                  (uint32_t)(sizeof(*q) + n * sizeof(*it))) ||
+                efs_conn_recv_msg(conn, &type, &reply, &bytes)) {
+                efs_client_conn_drop(node, conn);
+            } else {
+                efs_client_node_note_reply(node);
+                efs_client_conn_release(node, conn);
+                if (type == EFS_MSG_DATA_PROVE_REPLY && efs_data_prove_reply_ok(reply, bytes, n)) {
+                    memcpy(verdict, (const struct efs_msg_data_prove_reply *)reply + 1, n * sizeof(uint32_t));
+                    rc = EFS_OK;
+                } else {
+                    rc = EFS_ERR_PROTO; /* no verdicts (an older member, a refusal): not proven */
+                }
+            }
+            free(reply);
+        } else if (!efs_client_node_reprobe(node)) {
+            break;
+        }
+    }
+    efs_client_rpc_set_deadline_ms(saved);
+    return rc;
+}
+
 static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadline)
 {
     const struct efs_wait_scope *outer = efs_wait_current();
@@ -565,7 +614,8 @@ static int stripe_prove(efs_ino_t ino, int all)
         deadline = sweep_now_ms() + EFS_WAIT_B_MS;
 
     int rc = EFS_OK, expired_logged = 0;
-    unsigned logged = 0, marked = 0, remaining = ns, by_history = 0, lost_frags = 0;
+    unsigned logged = 0, prove_logged = 0, marked = 0, remaining = ns, by_history = 0, by_verify = 0, lost_frags = 0;
+    struct prove_todo { uint32_t k; int i; } *todo = malloc((size_t)ns * EFS_NUM_FRAGMENTS * sizeof(*todo));
     const char *what = all ? "data-commit sweep" : "fsync";
     efs_client_rpc_set_deadline_ms(deadline);
     for (int pass = 0; pass < 2; pass++) {
@@ -585,6 +635,7 @@ static int stripe_prove(efs_ino_t ino, int all)
 
         /* Fold the COMMIT verdicts into the live records (a concurrent fsync
          * may have proven or retired some meanwhile). */
+        uint32_t ntodo = 0;
         pthread_mutex_lock(&commit_mu);
         for (uint32_t k = 0; k < ns; k++) {
             if (!snap[k].ino) continue;
@@ -604,6 +655,10 @@ static int stripe_prove(efs_ino_t ino, int all)
                 } else if (history_covers(&jobs[s], p->epoch[i], p->ack[i])) {
                     p->state[i] = FRAG_DURABLE;
                     by_history++;
+                } else if (todo && p->published) {
+                    /* K344: the ring (7 incarnations) has no entry for it. The member proves it from the
+                     * client's record below; until then it stays PENDING. */
+                    todo[ntodo++] = (struct prove_todo){ k, i };
                 } else {
                     p->state[i] = FRAG_LOST;
                     lost_frags++;
@@ -612,6 +667,59 @@ static int stripe_prove(efs_ino_t ino, int all)
             snap[k] = *p;
         }
         pthread_mutex_unlock(&commit_mu);
+
+        /* K344: DATA_PROVE per node, in batches, until the deadline. Verdicts: proven (durable at the
+         * member's current incarnation), absent or mismatching (lost, as before), error (stays pending). */
+        for (efs_node_id_t node = 0; node < COMMIT_NODES && ntodo; node++) {
+            const struct stripe *st[EFS_DATA_PROVE_MAX];
+            int sl[EFS_DATA_PROVE_MAX];
+            uint32_t ref[EFS_DATA_PROVE_MAX], nb = 0;
+            for (uint32_t t = 0; t <= ntodo; t++) {
+                if (t < ntodo && snap[todo[t].k].nodes[todo[t].i] == node) {
+                    st[nb] = &snap[todo[t].k];
+                    sl[nb] = todo[t].i;
+                    ref[nb++] = t;
+                }
+                if (nb && (t == ntodo || nb == EFS_DATA_PROVE_MAX)) {
+                    uint32_t verdict[EFS_DATA_PROVE_MAX];
+                    int prc = sweep_expired(deadline) ? EFS_ERR_BUSY : prove_rpc(node, st, sl, nb, deadline, verdict);
+                    if (prc != EFS_OK || prove_logged < 8) {
+                        unsigned c[4] = {0};
+                        for (uint32_t j = 0; prc == EFS_OK && j < nb; j++)
+                            c[verdict[j] & 3]++;
+                        if (prove_logged++ < 8)
+                            fprintf(stderr, "%s: DATA_PROVE node %u: %u fragments, rc %d: %u proven, %u absent, %u error\n",
+                                    what, (unsigned)node, nb, prc, c[EFS_PROVE_PROVEN], c[EFS_PROVE_ABSENT], c[EFS_PROVE_ERROR]);
+                    }
+                    pthread_mutex_lock(&commit_mu);
+                    for (uint32_t j = 0; j < nb; j++) {
+                        struct stripe *p = stripe_find(st[j]->ino, st[j]->ci, st[j]->object);
+                        int s2 = slot[node];
+                        if (!p || prc != EFS_OK || p->state[sl[j]] != FRAG_PENDING || s2 < 0)
+                            continue;
+                        if (verdict[j] == EFS_PROVE_PROVEN) {
+                            p->state[sl[j]] = FRAG_DURABLE;
+                            p->epoch[sl[j]] = jobs[s2].epoch; /* durable at the member's incarnation */
+                            by_verify++;
+                        } else if (verdict[j] == EFS_PROVE_ABSENT) {
+                            p->state[sl[j]] = FRAG_LOST;
+                            lost_frags++;
+                        }
+                    }
+                    pthread_mutex_unlock(&commit_mu);
+                    nb = 0;
+                }
+            }
+        }
+        if (ntodo) {
+            pthread_mutex_lock(&commit_mu);
+            for (uint32_t t = 0; t < ntodo; t++) {
+                struct stripe *p = stripe_find(snap[todo[t].k].ino, snap[todo[t].k].ci, snap[todo[t].k].object);
+                if (p)
+                    snap[todo[t].k] = *p;
+            }
+            pthread_mutex_unlock(&commit_mu);
+        }
 
         for (uint32_t k = 0; k < ns; k++) {
             struct stripe *s = &snap[k];
@@ -713,6 +821,9 @@ static int stripe_prove(efs_ino_t ino, int all)
             }
         }
     }
+    free(todo);
+    if (by_verify)
+        fprintf(stderr, "%s: restarted members: %u fragments proven by verification\n", what, by_verify);
     if (by_history || lost_frags)
         fprintf(stderr, "%s: restarted members: %u fragments proven by their barrier history, "
                 "%u lost\n", what, by_history, lost_frags);

@@ -181,6 +181,16 @@ int server_put_upload(struct efsd_server *,const uint8_t *,uint32_t,uint8_t *);
 uint64_t server_put_sync_position(struct efsd_server *,uint8_t root);
 /* K110: the proven predecessor barriers (up to EFS_DATA_COMMIT_HISTORY_MAX). */
 uint32_t server_put_sync_history(struct efs_data_commit_history *out);
+/* K344: one fragment the client named; see server_store_prove (store.c). */
+struct server_prove_item {
+    efs_ino_t ino;
+    uint64_t object, mark; /* chunk generation; retire mark read before the authority */
+    uint32_t ci, fi, fragment_len;
+    uint8_t sum[EFS_HASH_SIZE];
+    uint32_t verdict; /* EFS_PROVE_* */
+};
+int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct server_prove_item *it, uint32_t n);
+int server_data_prove(struct efsd_server *s, const uint8_t *body, uint32_t bytes, uint32_t *verdicts, uint32_t *count);
 /* K13 + W154: EFS_MSG_REBUILD_PUT. Stores the one missing fragment of a
  * degraded stripe only when the mark's group holds exactly that mark. */
 int server_rebuild_put(struct efsd_server *,const uint8_t *,uint32_t,uint8_t *);

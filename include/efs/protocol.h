@@ -277,6 +277,10 @@ enum efs_msg_type {
      * inode_getattr framing, reply is struct efs_msg_append_holders_reply. */
     EFS_MSG_INODE_APPEND_HOLDERS = 181,
     EFS_MSG_INODE_APPEND_HOLDERS_REPLY = 182,
+    /* K344: a client asks a restarted member to prove named fragments of an
+     * earlier incarnation (verify, then one barrier); layout below. */
+    EFS_MSG_DATA_PROVE = 183,
+    EFS_MSG_DATA_PROVE_REPLY = 184,
     /* K33 live client view: this node's committed membership record, for a
      * mounted client to install a later revision without a remount
      * (efs/member_view.h). No request payload; reply
@@ -1021,6 +1025,38 @@ static inline int efs_data_commit_reply_ok(const void *reply, uint32_t len)
     for (uint32_t i = 0; i < r->history; i++)
         if (!h[i].verifier || (h[i].position & ~EFS_PUT_POS_MASK) ||
             h[i].root >= EFS_MAX_STORAGE_PATHS)
+            return 0;
+    return 1;
+}
+
+/* DATA_PROVE (K344): the barrier history (above) keeps EFS_DATA_COMMIT_RING
+ * predecessors, so a fragment of an older incarnation has no entry. The client
+ * then names such fragments from its own record: the member proves each exact
+ * object (identity from the ticket, never from the file's header; length and
+ * BLAKE3 from the ticket), runs one store barrier over the roots that hold
+ * proven copies, and answers one verdict per item. rc != EFS_OK, a count or
+ * a verdict outside the table is a whole answer not proven. */
+#define EFS_DATA_PROVE_TICKET_LEN 224u /* == EFS_PUT_TICKET_WIRE_LEN (static assert in the server) */
+#define EFS_DATA_PROVE_MAX 32u
+#define EFS_PROVE_PROVEN 1u /* exact fragment verified and made durable by the barrier */
+#define EFS_PROVE_ABSENT 2u /* missing, mismatching, retired, fenced or superseded: not this fragment */
+#define EFS_PROVE_ERROR 3u  /* could not tell (I/O, authority unreachable, barrier failed) */
+struct efs_data_prove_item {
+    uint8_t ticket[EFS_DATA_PROVE_TICKET_LEN];
+    uint32_t slot; /* fragment index within the ticket */
+    uint32_t reserved;
+};
+struct efs_msg_data_prove { uint32_t count, reserved; /* then count items */ };
+struct efs_msg_data_prove_reply { int32_t rc; uint32_t count; /* then count uint32_t verdicts */ };
+static inline int efs_data_prove_reply_ok(const void *reply, uint32_t len, uint32_t want)
+{
+    const struct efs_msg_data_prove_reply *r = reply;
+    if (!r || len < sizeof(*r) || r->rc != EFS_OK || r->count != want || want > EFS_DATA_PROVE_MAX ||
+        len != sizeof(*r) + want * sizeof(uint32_t))
+        return 0;
+    const uint32_t *v = (const void *)(r + 1);
+    for (uint32_t i = 0; i < want; i++)
+        if (v[i] < EFS_PROVE_PROVEN || v[i] > EFS_PROVE_ERROR)
             return 0;
     return 1;
 }
