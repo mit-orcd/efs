@@ -377,7 +377,7 @@ HELPER_USERS = {
     'host_expiry_policy_txn': 1, 'host_utimens': 1, 'server_raft_host_setattr': 1,
     'server_raft_host_mkdir': 2, 'server_raft_host_link': 2, 'server_raft_host_rename_at': 1,
     'server_raft_host_readdir': 2, 'server_raft_host_flock': 1, 'server_raft_host_hold': 1,
-    'server_raft_host_submit': 2, 'host_still_local': 1,
+    'server_raft_host_submit': 3, 'host_still_local': 1,  # K296: the rights-holder query reads a file's generation after its ReadIndex
 }
 
 
