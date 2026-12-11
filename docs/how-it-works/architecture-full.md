@@ -1989,6 +1989,19 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D116 — One libfuse, 3.18.3, deployed once per host; all testing for alpha 1.0 and later uses it (user, Dec 11)
+
+The user, Dec 11, in fable's chat: "i want to make sure you configure or document somewhere that we always use the same fuse client, always local, always the latest, the process for getting that fuse client needs to be documented so, that a agent get's it quickly, the fuse clientin fact, once deployed on the hosts, we dont need to repeat that work, until we change the fuse client"; on fable's proposal: "yes, go ahead with libfuse"; and later: "all testing for alpha >= 1.0 is done using libfuse 3.18.3".
+
+What holds:
+- The pin is `scripts/deps/libfuse.version` (3.18.3, the newest upstream release when pinned). A newer version is a deliberate step on all hosts at once, by the user's word.
+- Each client and build host holds one build at `/data1/efs/libfuse/<version>/`, made once by `scripts/deploy-libfuse.sh` (a no-op when present). fcstor hosts are servers only and need none at run time; the build host of that group links against `~/efs/libfuse/<version>/` on the shared home. `efs-fuse` always looks in the host's local root first.
+- No tree fetches or builds its own libfuse; `make` refuses an empty `EFS_FUSE_PREFIX` (the system fuse3) and a prefix that is not the pin.
+- `efs-fuse --version` prints `libfuse <version> io_uring=yes|no` on its second line; the candidate run refuses trees whose lines differ. The system `fusermount3` and the kernel are recorded per host, not pinned.
+- How to deploy, build against it, check it and change it: [libfuse](libfuse.md).
+
+Fable's reading, labelled as fable's: a gate, measurement or evidence run counting for alpha 1.0 or later with a client on another libfuse (the system fuse3, or an older private build) does not count; it is rerun or marked. This amends the libfuse row of D114. The io_uring transport is D115's (alpha 1.2); today no deployed host has it.
+
 ### D115 — The io_uring transport test of the mount goes to alpha 1.2 (user, Dec 11)
 
 The user, Dec 11, in fable's chat: "add a "K" for alpha 1.2 to test fuse io uring". [K254](../status/k/K254.md) already owes that test, so it is retargeted, not duplicated: from alpha 1.1 (D87) to alpha 1.2. What it owes: the mount over libfuse 3.18's io_uring transport, a functional gate and a rate comparison against the default `/dev/fuse` transport on the same host and build. It does not block alpha 1.0; alpha 1.0 mounts only over `/dev/fuse`. Prerequisite: a host whose kernel offers the transport and a libfuse built with liburing; both need root installs the user has not approved, so nothing is installed now. The user did not answer whether liburing goes on every host; by fable's reading, io_uring is not an alpha 1.0 matter, so the libfuse deploy records `io_uring=yes|no` per host and refuses nothing.
@@ -2004,7 +2017,7 @@ The user, Dec 11, in fable's chat, agreed a table ("the table looks good"). What
 | mounts | none | `/data1/efs/mounts/<run>/` |
 | source and compiling | `~/efs/src/<commit>/` | `/data1/efs/src/<commit>/` |
 | cluster binaries | `/tmp/efs/bin/<commit>/` | `/data1/efs/bin/<commit>/` |
-| private libfuse | `/tmp/efs/bin/<commit>/lib/` | `/data1/efs/bin/<commit>/lib/` |
+| private libfuse (amended by D116) | `~/efs/libfuse/<version>/` on the shared home, for building only | `/data1/efs/libfuse/<version>/`, built once per host |
 | logs and profiles | `/tmp/efs/logs/<commit>/<run>/` | `/data1/efs/logs/<commit>/<run>/` |
 | test scratch space | `/tmp/efs/runs/<run>/` | `/data1/efs/runs/<run>/` |
 

@@ -683,6 +683,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
 	python3 tests/test_build_libfuse.py
+	python3 tests/test_efs_build.py
 	python3 scripts/gen_settings.py --check
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
