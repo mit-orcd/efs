@@ -2,14 +2,17 @@
 
 - **Purpose:** design a fix for the write-ticket check that a storage member forwards on each fragment PUT ([K261](../k/K261.md), D95 alpha 1.1). For review by the coordinator and "fable questions" before any code.
 - **Verdict:** design only, **NOTRUN** (nothing built). Measurements below are from a scratch probe. The row stays OPEN.
-- **Source:** devel `2ecc19909` plus `scripts/evidence/k261/status_probe.py`.
+- **Source:** devel `2ecc19909` plus `scripts/evidence/k261/status_probe.py`; the step 1 sections below are devel `cf7a1b869`.
+- **Step 1 (measurement only, after review):** done. No product code changed; no build go for A.
 
 ## Answer first
 
 1. **Reproduced on hardware RDMA.** A fragment PUT takes 2.1 to 3.4 ms on the member, of which the disk store is 0.13 to 0.17 ms and the ticket check 0.95 to 1.86 ms. Two thirds or three quarters of the checks are forwarded.
-2. **Most of a forwarded check is a queue, not work.** A member has **2 connections** per peer for forwarded checks. With one writer, 0.75 to 1.98 ms of a 1.1 to 2.4 ms forwarded check is waiting for one of them; with 16 mounts the wait is 64 to 91 ms. Some 16-mount runs also refused checks (up to 321 in a run; the refusal code was not recorded).
+2. **Most of a forwarded check is a queue, not work.** A member has **2 connections** per peer for forwarded checks. With one writer, 0.75 to 1.98 ms of a 1.1 to 2.4 ms forwarded check is waiting for one of them; with 16 mounts the wait is 64 to 91 ms. Some 16-mount runs also refused checks; step 1 found they are timeouts of that queue.
 3. **Recommendation: batch the questions** (option A): one request carries up to 32 tickets, the lane leader takes one fresh proof after receiving it and answers per ticket. The safety rule is unchanged. **Its case is many mounts writing at once.** For one writer, expect little: a 32-connection pool removed nearly all of the same wait and the wall time did not clearly move.
 4. **The write-speed gain is small, and bounded by measurement.** With the check removed altogether (unsafe, measurement only), one writer's 1 GiB write went from a median 2.25 s to 1.95 s (about 13%), 16 mounts from 2.72 s to 2.12 s, and 16 writers on one mount (64 MiB each) did not change. No option can do better than that on this fixture.
+
+5. **16 writers on one mount are limited by the mount, not by this check** (step 1): `write()` waits for room in the mount's buffer pool, whatever the pool's size. A would not change that much. The extra 10% of fragment PUTs are half-written chunks uploaded twice.
 
 ## The check, in POSIX and protocol terms
 
@@ -87,6 +90,22 @@ The stage table uses the seven stock one-writer runs with counters (S1, S5 with 
 | Forwarded share, forwarded check | 2/3, 0.957 ms | 2/3 or 3/4, 1.1 to 2.4 ms |
 | Writers on separate files | 1 GiB each: 683 MB/s (1), 588 MB/s (16) | 1: 1 GiB at 440 to 540 MB/s; 16 of 64 MiB, one mount: 225 to 262 MB/s |
 
+### Connection acquisition, timed separately
+
+Five more stock runs on `fcstor004` (same fixture; probe now also times, inside `peer_conn_get()`, the sleep because both status connections are busy, and each new dial). Means per forwarded check:
+
+| Run (leaders; load) | whole check | acquire a connection | of it: asleep, both busy | the acquisition itself | send to reply | wall |
+|---|---|---|---|---|---|---|
+| 1 writer (1/2; 0.9) | 1.098 ms | 0.750 ms | 0.731 ms | 0.019 ms | 0.344 ms | 2.18 s |
+| 1 writer (1/4; 1.1) | 1.729 ms | 1.274 ms | 1.269 ms | 0.005 ms | 0.450 ms | 2.29 s |
+| 1 writer (1/3; 1.1) | 1.365 ms | 0.958 ms | 0.951 ms | 0.007 ms | 0.402 ms | 2.30 s |
+| 16 mounts (1/3; 5) | 67.7 ms | 66.8 ms | 57.0 ms (successful ones only) | not separable | 0.85 ms | 4.65 s (514 refused) |
+| 16 mounts (1/4; 47) | 120.6 ms | 119.6 ms | 118.4 ms (successful ones only) | not separable | 1.03 ms | 3.08 s (29 refused) |
+
+Acquiring a free connection costs 5 to 19 µs including the 12 dials of a run; the rest is waiting for a busy one. With 16 mounts the two columns count different calls (the sleep counter also sees the other users of this connection class and skips acquisitions that gave up), so they are not subtracted.
+
+This matches the Codex agent's breakdown of 16,384 forwarded checks (relayed, not in the repository): 0.957 ms each, of which 0.625 ms before the send (both connections busy for 0.585 ms of it), 0.324 ms send to reply, 0.007 ms after.
+
 ## Invariants every option must keep
 
 1. Admission before PUT, exact ticket ownership, durable apply, 2+1 protection (K261).
@@ -97,9 +116,13 @@ The stage table uses the seven stock one-writer runs with counters (S1, S5 with 
 
 ### A. Batch the questions per lane leader (recommended)
 
-The storage member keeps one queue per lane group for questions it has to forward. A fragment thread appends its ticket; if fewer than two batches are out to that group, it takes everything queued (at most 32, `EFS_PUT_TICKET_BATCH_MAX`) and sends it, else it waits for its answer. No linger, no timer. The local-leader path does not change.
+The storage member keeps one queue per lane group (one destination: its leader) for questions it has to forward. A fragment thread appends its ticket; if fewer than two batches are out to that group, it takes everything queued (at most 32, `EFS_PUT_TICKET_BATCH_MAX`) and sends it, else it waits for its answer. So a batch is whatever queued while the connections were busy: no linger, no timer. The local-leader path does not change. ("fable questions" proposed the same shape.)
 
-- **Wire:** a new `EFS_MD_REQ_PUT_TICKET_STATUS_BATCH` (count, then the 224-byte tickets). The existing reply's 64-bit `salt` holds 2 bits per ticket: admitted, refused (stale or not admitted), fenced, retry.
+**What keeps a revoked ticket from being honoured:** the leader's ReadIndex begins after it received the batch, so after every fragment in it arrived. A revoke, reject or fence committed before that is seen and the verdict refuses. One committed after it is the same window as today between a check and the store, closed by the member's durable session and stream floors, whose seal waits for a store in flight.
+
+What it saves is requests, connection occupancy and leader handler threads. It saves fewer quorum rounds than requests: checks that wait at the leader together already share a ReadIndex round (`read_proof.h`, S3).
+
+- **Wire:** a new `EFS_MD_REQ_PUT_TICKET_STATUS_BATCH` (count, then the 224-byte tickets). The existing reply's 64-bit `salt` holds 2 bits per ticket, encoded as in rule a below.
 - **Leader:** after receiving the batch, one paired ReadIndex (lane group and each owner group it hosts), then per ticket the checks of today: session state, `efs_session_accept`, `efs_put_ticket_get`. For owner groups it does not host it must ask **once per batch** with a list of (session, epoch, lane shard), not once per ticket; one call per ticket there would recreate the cost that [one-proof](k261-one-proof-20261207.md) removed from admission.
 - **Connections:** the batch uses the existing status class, kept apart from the proof slots (the DQ deadlock, `peer_pool.c`). The owner list query stays where today's session GET goes, the data class (`host_rpc_submit` puts only `host_submit_read_only` commands on the status class); on the status class two leaders asking each other could hold every slot while waiting for one, the DQ shape again.
 
@@ -118,6 +141,13 @@ The storage member keeps one queue per lane group for questions it has to forwar
 
 Size: a per-group queue in `put_upload.c` or beside it, one request type, a loop in the leader's ticket branch, and the owner list query.
 
+#### Rules a build must follow (review by "fable questions", December 11)
+
+- **a. Fail closed on the wire.** Per ticket: `0` retry, `1` admitted, `2` refused (stale or not admitted), `3` fenced. A verdict nobody wrote is therefore never "admitted". The reply echoes the count; a short reply, or a count that differs from the number sent, refuses **every** fragment of the batch.
+- **b. Freshness.** The leader starts its ReadIndex after it has received the **whole** batch, and every lookup reads state applied at or past that index: for the lane group and for each owner group. That includes the owner list query: the owner group's leader answers from a ReadIndex it began after receiving the list.
+- **c. Per-ticket verdicts.** The same ticket twice in one batch gets the same verdict twice. When one owner group cannot be reached, the tickets that need it get `retry` and the others get their verdicts.
+- **d. A failing sender strands nobody.** A sender that finishes, by reply, error or member stop, frees its slot and wakes the thread of the oldest question still queued, which takes up to 32 and sends them. Each question keeps the deadline counted from **its own** arrival: one that expires while queued or in flight leaves the queue and refuses its own fragment (`EBUSY`, the client retries). The batch holds copies of its tickets, so a waiter that left early frees nothing the sender still reads.
+
 ### B. A larger connection pool (one line)
 
 Raise `EFS_PEER_STATUS_CONNS`. Same invariants, no protocol change. Measured above: it removes most of the wait with one writer, but with 16 mounts 32 connections still leave 4 to 39 ms and the leader's check gets up to 8 times slower, since every question still costs its own request, handler thread and owner call. The ceiling (connections per round trip) moves; it is not removed. The Dec 7 runs with 8 connections found the same. **Not recommended as the fix;** it is the cheap fallback if A is judged not worth its size.
@@ -128,7 +158,9 @@ It takes a follower ReadIndex (shared by all waiting readers) and reads its own 
 
 ### D. Cache the verdict, or carry a proof the member checks by itself
 
-Each (ticket, member) pair asks **exactly once**, so a per-ticket cache never hits. A verdict per batch or per session, or a signed receipt from admission, is older than the fragment: it breaks invariants 2 and 3, and a member the fence did not reach would store a fenced mount's bytes. It would need the user or coordinator to reopen the fence design (D92, K54). **Rejected.**
+**A verdict cached per chunk on the holder** looks attractive because one ticket covers all three fragments. It never hits: the three holders of a ticket must be three different members (`ticket_key()` in `src/meta/put_ticket.c` refuses a ticket with a repeated node), so each holder receives one fragment of the chunk and asks once. The only second question is a retry of the same fragment, which is rare and exactly when the answer may have changed. **What would keep a revoked ticket from being honoured from such a cache: nothing in the cache.** A reject or fence at the lane group sends the holder no message; only the durable floors would stop it, and a member the fence did not reach (K54) has none.
+
+One holder asking for all three and passing the verdict on gives the other two a proof older than their fragment, plus a hop. A verdict per batch or per session, or a signed receipt from admission, is also older than the fragment: it breaks invariants 2 and 3, and a member the fence did not reach would store a fenced mount's bytes. It would need the user or coordinator to reopen the fence design (D92, K54). **Rejected.**
 
 Moving the store to the lane leader, where the ticket lives, is the same network hop with the data on it instead of the ticket.
 
@@ -139,25 +171,118 @@ Each is red on devel or has a negative control.
 | Cell | Assert |
 |---|---|
 | Leader's reply held; 33 fragments of one group arrive | forwarded status requests in total at most 3: two out, one for the 31 queued (devel: 33) |
-| Four-member mounted write, member counters | status requests sent per forwarded fragment < 1; checks refused for any reason = 0 with 16 mounts and a stable leader (record each refusal's code) |
+| Four-member mounted write, member counters | checks refused for any reason = 0 with 16 mounts and a stable leader (record each refusal's code) |
 | Session fenced while a question is queued | that fragment's verdict `fenced`; fragment files created for it = 0; the member's floor sealed |
 | Session fenced after batch 1 was sent, question 2 queued behind it | question 2 is answered by a later proof: `fenced`, 0 files. Negative control: letting it join batch 1's answer fails the cell |
 | One batch: 1 fenced, 1 rejected, 30 admitted tickets | exactly 30 files stored, 2 refusals with their own codes |
 | Leader changes with a batch out; reply lost | 0 files from refused fragments; `fsync()` returns 0 after retry; wrong bytes = 0 on a fresh mount |
 | Serving leader without the owner group | owner requests per batch = 1 |
 | Follower with lagging apply | `tests/test_w166_authority.py` unchanged and green |
+| The sender's request fails with 31 questions queued | each of the 31 gets an answer or a refusal within its own deadline; none is left waiting |
+| A 33rd question while two batches are out | it waits: no third request leaves before a reply |
+| A batch in flight when the member stops | every question in it is refused; no fragment file is left for any of them |
+| Reply truncated, or count one short (fault injected) | 0 files from the whole batch |
+| Same ticket twice, and one owner group unreachable | two equal verdicts; `retry` for the tickets of that group only |
+| Mounted write on four members | status requests sent per forwarded fragment < 1 (devel: 1) |
 
 Existing cells to keep green: `tests/test_put_upload_server.c`, `tests/test_ticket_status_pair.py`, `tests/test_ticket_operation_route.py`, `tests/test_forward_once.py`, `tests/test_put_ticket_rpc.py`, `tests/test_put_seq_floor.c`, `tests/test_k54_member_down_fence.py`, `tests/test_k133_orphan_bodies.py`, `tests/test_k236_cross_mount.py` (including `--fenced-resume-late`, run by hand).
 
 [Task AN](../2026-10/an-put-status-batching-20261028.md) (Oct 28) measured status batching as not worth building. Its load was a fixed 2 operations per second per writer, so nothing queued; it does not cover a streaming write.
 
-## The 16-writer drop (separate)
+## Step 1: what 16 writers on one mount wait for
 
-**In the shape measured here the ticket check does not explain it, nor does anything on the member's PUT path.** This is not the Codex shape: there each writer wrote 1 GiB (683 to 588 MB/s from 1 to 16 writers); here 16 writers wrote 64 MiB each, so creates, `fsync()`s and closes weigh far more. **A 1 GiB-per-writer run is owed** before this is applied to the Codex numbers. 16 writers on one mount ran at about half the one-writer rate (225 to 262 MB/s), and cutting the member's PUT handler from 1.2 to 1.5 ms down to 0.36 to 0.48 ms (check skipped, guard released) left the wall time unchanged. The wait for the member-wide `s->lock` in `put_upload()` was under 1 µs on average. 16 **mounts** did not show the same floor (2.1 s with the check skipped), so the limit is in what one mount shares.
+**The dominant wait is on the client: `write()` waiting for room in the mount's buffer pool.** A larger pool does not remove it. With 16 writers of 1 GiB each, 99% of the time inside `write()` is spent in that admission step. No wait on the member comes close, and the member's waits per fragment are smaller with 16 writers than with 4.
 
-One count points at the client: with 16 writers on one mount about 10% more fragment PUTs were sent than the data needs (about 27,000 against 24,576; one writer and 16 mounts send 24,576 plus a few retries). Why chunks are sent twice is not known.
+`fcstor004`, same fixture, `--writers 8` (the daemon's default). Wall timers around the client's stages (`status_probe.py`) and `lockprof.c`, an `LD_PRELOAD` timer of contended mutexes and condition waits. One run of each with the lock timer; it costs speed (16 writers: 193 and 204 MB/s with it, 224 without).
 
-K309/K317 are **not tested** by this: the fixture ran 2 writer threads per member on one host, and `s->lock` inside the store call (quota charge) was not timed separately. The Codex report does not say whether its writers shared a mount. A lock profile would need: production writer counts and separate hosts; in-process wait timing (no root, so not `perf lock`) of the client's dirty-cache, admission (`g_admit.mu`) and publication locks, and on the member of the session guard, the writer-slot wait and the quota lock; and the count of chunks PUT twice with its reason.
+| | 4 writers x 1 GiB | 16 writers x 1 GiB |
+|---|---|---|
+| Write speed | 427 MB/s | 193 MB/s |
+| `write()` time spent in buffer admission | 94% | 99% |
+| Chunk uploads in flight, mean | 41 | 8.7 |
+| Sleeps for room per FUSE write request | 1.3 | 42 |
+| Chunks uploaded per pressure flush a writer runs | 10 | 0.6 |
+| One chunk upload: ticket admission, then sending | 7.3 ms, 5.1 ms | 3.3 ms, 1.9 ms |
+
+Where the 16 writers' 1,394 thread-seconds inside `write()` went:
+
+| | thread-s | share |
+|---|---|---|
+| Asleep waiting for room (`efs_buf_pressure_wait()`) | 501 | 36% |
+| The writer running a pressure flush itself (uploads) | 281 | 20% |
+| The writer sending a REPORT itself | 224 | 16% |
+| Trimming the caches | 103 | 7% |
+| The rest of admission, mostly lock waits (below) | 271 | 19% |
+| Outside admission | 14 | 1% |
+
+The named locks, same run:
+
+| Wait | thread-s | note |
+|---|---|---|
+| Buffer-pool lock `g_bp_mu` ([K315](../k/K315.md)) | 178 | seven call sites, all in the admission loop |
+| Dirty-cache shard locks | 139 | picking a file to drain, trimming, the reclaim walk |
+| Read-cache trim lock | 18 | |
+| Ticket admission `g_admit.mu` | 9 | upload threads also sleep 263 thread-s for the admission **reply**, which is a Raft commit, not a lock |
+| Publication op-id lock ([K313](../k/K313.md)) | not seen | not among the 40 largest sites |
+| Dirty-byte counters ([K311](../k/K311.md)) | not measured | atomics; a lock timer cannot see them |
+| Member: per-session guard ([K331](../k/K331.md)) | 41 | about 93 µs per fragment PUT (4 writers: 319 µs) |
+| Member: writer slot ([K317](../k/K317.md)) | 56 | 126 µs per PUT, waiting for its own write to finish |
+| Member: quota lock ([K309](../k/K309.md)) | not seen | 0.1 µs in `put_upload()`; no site in `store.c` among the 40 largest |
+
+**Making the pool larger does not help.** Pool size changed for the measurement only (`EFS_DCACHE_HARD_BYTES`), two runs each, no lock timer:
+
+| Pool | 4 writers, MB/s | 16 writers, MB/s |
+|---|---|---|
+| 256 MiB (default) | 450, 438 | 234, 301 |
+| 1 GiB | 418, 451 (never waited for room) | 247, 227 |
+| 64 MiB | 306, 304 | not run |
+
+16 writers fill a pool four times larger and run no faster; 4 writers with a pool four times smaller lose a third. The speed drops once writers have to **wait** for room, and in that state the mount keeps fewer uploads in flight: 4 writers 41 with the default pool and 18 with 64 MiB, 16 writers 9 to 11 with either size.
+
+**What holds the uploads down in that state is not isolated.** Inferred from the counts: the waiting writers drain the pool themselves in small pieces (0.6 chunks per pressure flush with 16 writers, 10 with 4), each piece followed by its own REPORT, while every finished upload or REPORT wakes all of them (42 sleeps per write request). At 16 writers the mount used about 1.2 cores (4 writers: 1.9) and no thread was saturated.
+
+## Step 1: the extra fragment PUTs ([K332](../k/K332.md))
+
+**All of them are a second upload of a chunk that was first uploaded half-written.** Not one refusal, lost reply, resend, re-placement, recall or replay.
+
+| Shape | chunk uploads | second uploads | share |
+|---|---|---|---|
+| 16 writers x 1 GiB | 147,229 | 16,157 | 12% of the chunks |
+| 16 writers x 64 MiB | 9,012 | 820 | 10% |
+| 4 writers x 1 GiB | 33,012 | 244 | 0.7% |
+
+Every second upload came from the flush pipeline a pressure drain feeds, both times as a span, with different bytes. The mount counted 0 failed uploads, 0 resends inside an upload and 0 re-placements; the members refused 0 checks. In the 64 MiB run, 820 chunks x 3 = 2,460 fragments, exactly the surplus the members counted (27,036 against 24,576).
+
+Inferred, not traced: each 1 MiB `write()` reaches the mount as **two** FUSE write requests (32,768 requests for 16,384 calls). A drain that runs while the second request waits for room uploads the chunk the first one ended in.
+
+## Step 1: the refused checks with 16 mounts
+
+**They are timeouts of the connection queue.** Every refused check came back `EBUSY` (-13) except 95 of 103,451 that were "not the leader" (-15).
+
+| Run (16 mounts, 16 x 64 MiB) | refused | no connection within the budget | got one, budget already spent | sent, no reply in the time left | not the leader |
+|---|---|---|---|---|---|
+| `fcstor004` 1 | 2,167 | 2,098 | 36 | 33 | 0 |
+| `fcstor004` 2 | 86 | 86 | 0 | 0 | 0 |
+| `fcstor004` 3 | 12 | 11 | 0 | 1 | 0 |
+| amd TCP 1 | 65,090 | 61,381 | 101 | 3,549 | 59 |
+| amd TCP 2 | 36,096 | 33,293 | 66 | 2,701 | 36 |
+| amd TCP 3 | 0 | 0 | 0 | 0 | 0 |
+
+So 92% to 100% never got one of the 2 connections; nearly all the others got one so late that the reply did not fit (inferred from the budget). **A removes these (inferred, not built), and that is its strongest case:** each is a fragment the client has to send again.
+
+## Step 1: A's ceiling with 8 writer threads per member
+
+Wall time of the write in seconds, `fcstor004`, `--writers 8`, no lock timer, 0 wrong files in every run. "Check skipped" is the most A could gain.
+
+| Shape | stock | check skipped | guard released early | both |
+|---|---|---|---|---|
+| 1 writer, 1 GiB | 2.32, 2.46, 2.22 | 1.92, 1.99, 1.83 | 1.86, 2.37, 2.45 | 1.94, 1.78, 1.56 |
+| 16 writers, 1 mount, 64 MiB each | 4.56, 4.68, 4.69 | 4.13, 4.07, 4.37 | 4.00, 4.54, 4.32 | 4.28, 3.76, 4.21 |
+| 16 writers, 16 mounts | 5.07, 3.06, 2.77 | 2.14, 2.18, 2.04 | 5.45, 3.06, 2.99 | 1.79, 2.01, 2.11 |
+| 16 writers, 1 mount, 1 GiB each | 76.5, 73.3, 57.0 | 72.9 | 75.1 | 67.7 |
+
+**A ranks above the guard.** Releasing the guard alone gains nothing measurable (medians against stock: one writer 2.37 against 2.32 s, 16 mounts 3.06 against 3.06, 16 writers on one mount 4.32 against 4.68). Skipping the check takes 17% off the one-writer time and 30% off the 16-mount time. With the check gone, also releasing the guard may add a little (1.92 to 1.78 s, 2.14 to 2.01 s), within the spread. For 16 writers on one mount at 1 GiB each, no cell moves the result beyond the stock runs' own spread (57 to 77 s).
+
 
 ## Not this design: the per-session storage guard
 
@@ -167,12 +292,13 @@ K309/K317 are **not tested** by this: the fixture ran 2 writer threads per membe
 
 - One host for all members and clients; load average rose to 85 during the 16-mount series (the test's own processes). No multi-host run.
 - Single runs vary by up to 20% with leader placement; no cell has more than seven repeats.
-- The "guard released early" and 16-mount cells ran with 2 writer threads per member; do not read them as the limit with a production pool.
+- The sections before step 1 ran with 2 writer threads per member; step 1 repeats the ceiling with 8.
 - The probe's switches change one thing each but its counters add atomics on every PUT.
 - The first `fcstor004` series hashed the data inside the timed loop; the wall times above are from runs after that was moved out, except where option C compares within the older series.
 - The owner-call cost and A's expected wait are inferred from the stage times, not measured.
-- Refused checks were counted without their code.
-- The 16-writer shapes wrote 1 GiB in total, not 1 GiB per writer.
+- Before step 1, refused checks were counted without their code and the 16-writer shapes wrote 1 GiB in total; step 1 has both.
+- The wait ranking is one run per shape with the timers, on one host. The Codex cluster's own run was not repeated there.
+- The lock timer sees mutexes, condition waits and sleeps, not time inside an RPC or on an atomic.
 
 ## Reproduce
 
@@ -186,8 +312,25 @@ python3 scripts/evidence/k261/status_run.py TREE base one      # MODE: base, ski
 python3 scripts/evidence/k261/status_run.py TREE base w16m16   # SHAPE: one, w16m1, w16m16
 ```
 
+The connection-acquisition table is the same script (`base one` three times, `base w16m16` twice); its binaries were `efsd` `e24b1a252c8e`, `efs-fuse` `a4d5aaf00804`.
+
 `fcstor004` environment: `EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 K261_HOST=172.16.223.58`, `K261_ROOTS=/data1/05/<run>,/data1/06/<run>,/data1/07/<run>,/data1/08/<run>`, `EFS_STORE_ROOT=/data1/07/<run>`. amd soft RoCE: `EFS_TRANSPORT=rdma EFS_RDMA_DEV=rxe0 K261_HOST=10.0.0.206`. Pool variants: copy `TREE`, edit `#define EFS_PEER_STATUS_CONNS` in `src/server/peer_pool.c`, rebuild `efsd`, run `base`.
 
 Binaries (sha256 prefixes): `fcstor004` probe `efsd` `0f7b6ad63fcf`, `efs-fuse` `8202a94e6e13`; 8 connections `d6e2a1a3f7de`; 32 connections `a3ed35da91d1`; transport-line run `9b04b98a6b84`, `141c17569ff6`. amd soft RoCE `35c02662de80`, `92626ac8d3ef` (the amd TCP counting binaries were not recorded).
+
+### Step 1
+
+Same procedure from `git archive cf7a1b869`, plus on the host `cc -O2 -fPIC -shared scripts/evidence/k261/lockprof.c -o lockprof.so -ldl -pthread`.
+
+```sh
+export K261_WRITERS=8
+K261_LOCKPROF=$PWD/lockprof.so python3 scripts/evidence/k261/status_run.py TREE base w16big   # also w4big: WAIT, CPU and K332 lines
+python3 scripts/evidence/k261/status_run.py TREE base w16m16                                   # "refused by code" and noconn/nobudget/rpcfail
+python3 scripts/evidence/k261/status_run.py TREE skip one                                      # MODE x SHAPE of the ceiling table
+EFS_DCACHE_HARD_BYTES=1073741824 python3 scripts/evidence/k261/status_run.py TREE base w16big  # pool check; also 67108864 with w4big
+python3 scripts/evidence/k261/status_run.py TREE noguard+skip one                              # guard columns
+```
+
+`w16big` needs about 25 GiB of store space. Binaries: `fcstor004` `efsd` `b9157c46b372`, `efs-fuse` `0c76ee09d860` (the first lock-timer runs, 204 MB/s and the 64 MiB K332 count: `efs-fuse` `dfabf2fd3d67`); amd `efsd` `1c9ff79db6b9`, `efs-fuse` `e133d77b4003`.
 
 All run directories, build trees and stores on both hosts were removed. No raw output is kept.
