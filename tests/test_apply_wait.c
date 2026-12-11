@@ -50,6 +50,20 @@ int main(void)
     CHECK(w.extensions == 19);
     CHECK(efs_apply_wait_remaining_us(&w, now) == 0);
 
+    /* K329 (b): with the 30 s ceiling of a rights change's commits, progress for 10 s runs on past the 2 s cap
+     * of other proposals, and the first grant without progress ends the wait there, not at the ceiling. */
+    efs_apply_wait_start(&w, 0, 0, budget, 30000000);
+    now = 0;
+    applied = 0;
+    while (now < 10000000) {
+        CHECK(!efs_apply_wait_expired(&w, now, applied));
+        now = w.end_us;
+        applied++;
+    }
+    CHECK(now > 2000000 && !efs_apply_wait_expired(&w, now - 1, applied));
+    now = w.end_us;
+    CHECK(efs_apply_wait_expired(&w, now, applied - 1) && now < 11000000);
+
     /* A cap shorter than one grant bounds the first grant too. */
     efs_apply_wait_start(&w, 5, 0, budget, 100);
     CHECK(w.end_us == 105);

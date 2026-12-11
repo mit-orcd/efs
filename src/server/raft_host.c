@@ -6479,6 +6479,18 @@ static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
  * serve the replica (host_propose_wait_idx_impl forwards; host_wait_applied_mode finds no replica). */
 static __thread unsigned host_ok_unapplied;
 
+/* K329 (b): a rights change's two commits end their own wait only when the group's applies stop advancing (one grant
+ * of HOST_READ_TRIES x HOST_TICK_US without progress), not at HOST_APPLY_WAIT_CAP_US while they advance: a slow
+ * commit is not a failure, and giving up made the caller propose the pair again. The 30 s is the transport bound
+ * of the call that carries it, a ceiling, never a wait taken. */
+#define HOST_PROGRESS_WAIT_CAP_US 30000000ull
+static __thread int host_wait_progress_only;
+
+static void host_wait_progress_restore(int *outer)
+{
+    host_wait_progress_only = *outer;
+}
+
 static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
                                   uint64_t idx, int *leader_hint, int own)
 {
@@ -6498,7 +6510,7 @@ static int host_wait_applied_mode(struct efs_raft_host *h, uint8_t group,
                          (v.has ? v.applied : 0) +
                              __atomic_load_n(&h->apply_progress, __ATOMIC_RELAXED),
                          (uint64_t)HOST_READ_TRIES * HOST_TICK_US,
-                         own ? HOST_APPLY_WAIT_CAP_US
+                         own ? (host_wait_progress_only ? HOST_PROGRESS_WAIT_CAP_US : HOST_APPLY_WAIT_CAP_US)
                              : (uint64_t)HOST_READ_TRIES * HOST_TICK_US);
     for (;;) {
         host_view_get(&h->gv, group, &v);
@@ -17621,6 +17633,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
     host_serving_forward = host_submit_serves_forward(payload, plen, &group);
     cmd = payload + 1;
     clen = plen - 1;
+    __attribute__((cleanup(host_wait_progress_restore))) int progress_outer = host_wait_progress_only;
+    host_wait_progress_only = clen == EFS_MD_DELEG_MIRROR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
+                              (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC);
+    (void)progress_outer;
     if(efs_md_cmd_retired(cmd,clen)) {out->rc=EFS_ERR_UNSUPPORTED;return;}
     if (host_serving_forward && host_group_retired(h, group)) {
         out->rc = EFS_ERR_NOT_PRIMARY;
