@@ -64,6 +64,7 @@ has_row = 'const struct efs_meta_row *row;' in unit
 code = r'''
 #include "efs/meta_apply.h"
 #include "efs/protocol.h"
+#include "efs/raft.h"
 #include "efs/txn.h"
 #include <assert.h>
 #include <stdint.h>
@@ -94,17 +95,20 @@ static int host_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *c
     return EFS_OK;
 }
 static efs_ino_t append_ino;
+static uint64_t append_wm;
 static int append_rc, append_reads;
 int efs_meta_apply_append_state(struct efs_kv *kv, efs_ino_t ino, uint64_t *watermark, uint64_t *frontier,
                                 uint32_t *nopen)
 {
-    (void)kv; (void)watermark; (void)frontier;
+    (void)kv; (void)frontier;
     append_reads++;
     if (append_rc)
         return append_rc;
     if (ino != append_ino)
         return EFS_ERR_NOT_FOUND;
     *nopen = 1;
+    if (watermark)
+        *watermark = append_wm;
     return EFS_OK;
 }
 /* the size the file already has: nothing, unless a case says otherwise */
@@ -688,6 +692,48 @@ int main(void)
     narrow();
     gate();
     assert(gate_rc == EFS_OK && strstr(batched(), "60:0 ") && strstr(batched(), "60:5 "));
+    /* K338: a one-record unit on a lane in the other group than its inode, claiming past an open reservation's watermark,
+     * is kept as a pinned set; no other unit is touched, and the cursor is read once per file */
+    {
+        efs_ino_t ino = 12;
+        uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(ino)), other = ig ^ 2; /* groups are 0 and 2 */
+        uint32_t odd = 1;
+        struct host_pub_unit *u;
+
+        reset();
+        append_ino = ino; append_wm = 4 * CS;
+        single(ino, odd, 6 * CS); single(ino, odd + 2, 6 * CS); single(ino, 4, 6 * CS); unit_n(ino, 20, 3, 6 * CS);
+        for (u = units; u; u = u->next)
+            for (uint32_t i = 0; i < u->n; i++)
+                u->group[i] = other;
+        units->next->next->group[0] = ig; /* the third record's lane is in the inode's group */
+        assert(host_pub_reserved(&host, units, 1) == EFS_OK && append_reads == 1);
+        assert(units->keep && units->next->keep && !units->next->next->keep && !units->next->next->next->keep);
+        /* a claim at the watermark, or below it, is no claim past it */
+        reset();
+        append_ino = ino; append_wm = 4 * CS;
+        single(ino, odd, 4 * CS); single(ino, odd + 2, 3 * CS); units->group[0] = units->next->group[0] = other;
+        assert(host_pub_reserved(&host, units, 1) == EFS_OK && !units->keep && !units->next->keep);
+        /* no open row: publish as before; another file's row does not count */
+        reset();
+        single(ino, odd, 6 * CS); units->group[0] = other;
+        assert(host_pub_reserved(&host, units, 1) == EFS_OK && !units->keep);
+        reset();
+        append_ino = ino + 1; append_wm = 0;
+        single(ino, odd, 6 * CS); units->group[0] = other;
+        assert(host_pub_reserved(&host, units, 1) == EFS_OK && !units->keep);
+        /* a REPORT without a publication id cannot make the set: refused, nothing is marked */
+        reset();
+        append_ino = ino; append_wm = 4 * CS;
+        single(ino, odd, 6 * CS); units->group[0] = other;
+        assert(host_pub_reserved(&host, units, 0) == EFS_ERR_INVAL && !units->keep);
+        /* a failed cursor read is the REPORT's error, never a plain publication */
+        reset();
+        append_ino = ino; append_rc = EFS_ERR_BUSY;
+        single(ino, odd, 6 * CS); units->group[0] = other;
+        assert(host_pub_reserved(&host, units, 1) == EFS_ERR_BUSY && !units->keep);
+        reset();
+    }
     reset();
     puts("K190 cut: batch entries, cut from the first refused unit past the size, claims lowered, placement, narrowed claim PASS");
     return 0;

@@ -32216,6 +32216,39 @@ static int host_pub_place(struct host_pub_unit **units, struct host_pub_batch *b
     return EFS_OK;
 }
 
+/* K338: a lane-local apply has no append cursor, so a plain record on a lane in the other group than its inode would
+ * publish past another mount's open append reservation and stay hidden behind the size. Such a record (a one-record
+ * unit whose size claim is past the file's watermark while a row is open) is marked keep: host_pub_place leaves it
+ * as a one-record pinned set, which the inode group refuses BUSY (pub_pin_prepare), as publish.c refuses the same
+ * record in the inode's own group. One cursor read per file; no open row: unchanged. A REPORT without a publication
+ * id cannot make a set: EFS_ERR_INVAL (K240). A reservation opened after the read is not chased. */
+static int host_pub_reserved(struct efs_raft_host *h, struct host_pub_unit *units, int ids)
+{
+    efs_ino_t seen = 0;
+    uint64_t wm = 0;
+    uint32_t open = 0;
+
+    for (struct host_pub_unit *u = units; u; u = u->next) {
+        if (u->n != 1 || u->keep || u->group[0] == efs_raft_shard_group(efs_kv_inode_shard(u->ino)))
+            continue;
+        if (u->ino != seen) {
+            int rc = efs_meta_apply_append_state(h->kv, u->ino, &wm, NULL, &open);
+
+            if (rc == EFS_ERR_NOT_FOUND)
+                open = 0;
+            else if (rc != EFS_OK)
+                return rc;
+            seen = u->ino;
+        }
+        if (open && rd64be(u->cmd[0] + 13) > wm) { /* the unit's size claim */
+            if (!ids)
+                return EFS_ERR_INVAL;
+            u->keep = 1;
+        }
+    }
+    return EFS_OK;
+}
+
 /* The default export's chunk size (a cold member has no export object yet: the default geometry). */
 static uint32_t host_report_chunk_size(struct efs_raft_host *h)
 {
@@ -32681,30 +32714,8 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             host_fault_report_one_wait(recs[0].ino, recs[0].chunk_index, one);
         }
 #endif
-        /* K338: a lane-local apply has no append cursor. A record that would publish plain past an open reservation
-         * (stat stays below it) goes as a pinned set instead, which the inode group judges: BUSY (pub_pin_prepare). */
-        efs_ino_t cur_ino = 0;
-        uint64_t cur_wm = 0;
-        uint32_t cur_open = 0;
-        for (struct host_pub_unit *u = units; u && cut.rc == EFS_OK; u = u->next) {
-            if (u->n != 1 || u->keep || u->group[0] == efs_raft_shard_group(efs_kv_inode_shard(u->ino)))
-                continue;
-            if (u->ino != cur_ino) {
-                int arc = efs_meta_apply_append_state(h->kv, u->ino, &cur_wm, NULL, &cur_open);
-
-                if (arc == EFS_ERR_NOT_FOUND)
-                    cur_open = 0;
-                else if (arc != EFS_OK)
-                    cut.rc = arc;
-                cur_ino = u->ino;
-            }
-            if (cut.rc == EFS_OK && cur_open && rd64be(u->cmd[0] + 13) > cur_wm) { /* its size claim */
-                if (pubid)
-                    u->keep = 1;
-                else
-                    cut.rc = EFS_ERR_INVAL; /* K240: a set takes its id from the publication id */
-            }
-        }
+        if (cut.rc == EFS_OK)
+            cut.rc = host_pub_reserved(h, units, pubid != NULL);
         int prc = cut.rc == EFS_OK ? host_pub_place(&units, bat) : cut.rc;
         free(cut.v);
         if (prc != EFS_OK) { /* an unlowered claim is never proposed */
