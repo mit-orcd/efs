@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 383: K298 fixed](ledger/20261211-130-k298-fixed.md): **Dec 11**
 - [Wave 382: candidate 3, 118 rows VERIFIED](ledger/20261211-129-c3-verified.md): **Dec 11**
 - [Wave 381: candidate 3 RDMA half, K300 opened](ledger/20261211-128-c3-rdma.md): **Dec 11**
 - [Wave 380: K297 fixed, K299 opened](ledger/20261211-127-k297-fixed.md): **Dec 11**
