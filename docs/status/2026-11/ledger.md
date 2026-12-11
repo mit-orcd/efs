@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 375: K296 fixed](ledger/20261210-122-k296-fixed.md): **Dec 10**
 - [Wave 374: K291 fixed](ledger/20261210-121-k291-fixed.md): **Dec 10**
 - [Wave 373: D103, K294 decided, K296 opened](ledger/20261210-120-d103.md): **Dec 10**
 - [Wave 372: K290 step 1 fixed](ledger/20261210-119-k290-step1.md): **Dec 10**

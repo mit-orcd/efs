@@ -291,8 +291,11 @@ revoke, and fences the session of a dead appender: name it with
 [user guide](../using/alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)
 and the [failure route](../how-it-works/failure-routes.md#append-foreign-open)).
 With one member down the fence completes within its 15 s deadline (K163).
+When one file returns `EIO` after 30 s from every other mount, name the session to
+fence with `raft-rights-holder NODE:PORT INO`
+([failure route](../how-it-works/failure-routes.md#raft-rights-holder)).
 
-Except for those two (and `raft-resync`, below, which alpha supports), the `raft-<op>` commands are debug commands: they bypass FUSE and are
+Except for those two, `raft-rights-holder` (and `raft-resync`, below, which alpha supports), the `raft-<op>` commands are debug commands: they bypass FUSE and are
 the fastest way to test one operation against one node, which is what the smoke scripts under
 `tests/stress/` use. `raft-resync NODE:PORT GROUP` asks a follower to take the leader's
 snapshot (the leader refuses it: `this node leads the group`), and

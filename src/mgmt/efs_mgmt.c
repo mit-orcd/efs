@@ -2580,6 +2580,41 @@ static int cmd_raft_create(int argc, char **argv)
     return 0;
 }
 
+/* K296: who holds a file's cache rights, so the operator knows what to fence (P25). */
+static int cmd_raft_rights_holder(int argc, char **argv)
+{
+    static const char *const phases[] = {"shared", "offer", "exclusive", "recall", "pausing", "paused"};
+    char host[64];
+    uint16_t port;
+    uint64_t ino;
+    if (argc != 2 || parse_host_port(argv[0], host, sizeof(host), &port) ||
+        expiry_u64(argv[1], &ino) || !ino) {
+        fprintf(stderr, "Usage:\n  efs-mgmt raft-rights-holder <node:port> <ino>\n");
+        return 1;
+    }
+    uint8_t payload[11] = {efs_raft_shard_group(efs_kv_inode_shard(ino)), EFS_MD_REQ_RIGHTS_HOLDER};
+    wr64be_mgmt(payload + 2, ino);
+    for (int role = 0; role < 2; role++) {
+        struct efs_msg_raft_mkfs_reply r;
+        payload[10] = (uint8_t)role;
+        int rc = sess_rpc(host, port, payload, sizeof(payload), &r);
+        unsigned phase = (r.salt >> 32) & 0xff;
+        if (rc || phase >= sizeof(phases) / sizeof(*phases)) {
+            printf("raft-rights-holder rc=%d ino=%llu\n", rc ? rc : EFS_ERR_PROTO, (unsigned long long)ino);
+            return 1;
+        }
+        if (!role)
+            printf("raft-rights-holder rc=0 ino=%llu phase=%s\n", (unsigned long long)ino, phases[phase]);
+        const char *name = role ? "barrier" : "owner";
+        if (!(uint32_t)r.salt)
+            printf("%s none\n", name);
+        else
+            printf("%s uuid=%016llx%016llx epoch=%u fenced=%u\n", name, (unsigned long long)r.index,
+                   (unsigned long long)r.term, (uint32_t)r.salt, (unsigned)((r.salt >> 40) & 1));
+    }
+    return 0;
+}
+
 /* K155: which sessions hold OPEN append rows on an inode. Read-only. */
 static int cmd_raft_append_holders(int argc, char **argv)
 {
@@ -4005,6 +4040,8 @@ int main(int argc, char **argv)
         return cmd_raft_readlink(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-append-holders") == 0)
         return cmd_raft_append_holders(argc - 2, argv + 2);
+    if (strcmp(cmd, "raft-rights-holder") == 0)
+        return cmd_raft_rights_holder(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-unlink") == 0)
         return cmd_raft_unlink(argc - 2, argv + 2);
     if (strcmp(cmd, "raft-rmdir") == 0)

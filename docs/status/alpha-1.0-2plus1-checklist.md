@@ -419,9 +419,9 @@ Historical October 22 legend (retained):
 | K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | FIXED | yes | [K293](k/K293.md) |
 | K294 | After close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO | client and server, a file whose only writer died with unstored bytes (availability of an existing name) | DECIDED | no | [K294](k/K294.md) |
 | K295 | Recovery reads each fragment payload twice | Alpha 1.1, another agent's row (Codex, `efs-stage3-review-20261125` worktrees, verified on Windows WSL) | OPEN | no | [K295](k/K295.md) |
-| K296 | No server-side way to find the session that holds a file's cache rights | operations, mgmt / the operator fence of a dead mount under P25 (K236, K294) | OPEN | no | [K296](k/K296.md) |
+| K296 | No server-side way to find the session that holds a file's cache rights | operations, mgmt / the operator fence of a dead mount under P25 (K236, K294) | FIXED | no | [K296](k/K296.md) |
 
-Current counts: 61 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 8 DECIDED / 35 OPEN (296 rows).
+Current counts: 62 FIXED / 114 VERIFIED / 72 VERIFY / 6 CLOSED / 8 DECIDED / 34 OPEN (296 rows).
 <!-- K-REGISTER:END -->
 
 

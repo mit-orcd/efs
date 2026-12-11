@@ -234,6 +234,8 @@
 #define EFS_MD_REQ_DELEGATION_ATTRS 110
 #define EFS_MD_REQ_DELEGATION 112
 #define EFS_MD_REQ_DELEGATION_NEXT 108
+#define EFS_MD_REQ_RIGHTS_HOLDER 115 /* RPC only, ReadIndex: ino[8], role[1] (0 owner, 1 barrier); reply
+    * index/term = session uuid, salt = epoch | phase << 32 | fenced << 40; epoch 0 = nobody (K296) */
 #define EFS_MD_DELEGATION_QUERY_LEN 45u /* tag, uuid, epoch, seq, ino, gen */
 #define EFS_MD_SESS_HEADER_LEN 18u /* command, subcommand, mount UUID */
 /* FENCE_LOC [tag,sub,uuid:16,epoch:4,word:4,mask:8] fences shard

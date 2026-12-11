@@ -18067,6 +18067,41 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         out->leader_hint = hint;
         return;
     }
+    if (clen && cmd[0] == EFS_MD_REQ_RIGHTS_HOLDER) {
+        /* The operator's read for the P25 fence. Only the stored row: no mirror sync, nothing proposed. */
+        if (clen != 10 || !rd64be(cmd + 1) || cmd[9] > 1 ||
+            group != efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd + 1)))) {
+            out->rc = EFS_ERR_INVAL;
+            return;
+        }
+        efs_ino_t file = rd64be(cmd + 1);
+        struct host_view view;
+        host_view_get(&h->gv, group, &view);
+        if (!view.has || view.role != EFS_RAFT_LEADER) {
+            out->rc = EFS_ERR_NOT_PRIMARY;
+            out->leader_hint = view.has ? view.leader : host_hint_peer(h, &group, 1);
+            return;
+        }
+        struct efs_meta_row row;
+        struct efs_delegation state;
+        rc = host_read_index(h, group, &hint);
+        if (rc == EFS_OK)
+            rc = host_get_dir_row(h, file, NULL, &row);
+        if (rc == EFS_OK)
+            rc = efs_delegation_get(h->kv, file, row.generation, &state);
+        if (rc == EFS_OK) {
+            const struct efs_opid *id = cmd[9] ? &state.barrier : &state.owner;
+            out->index = rd64be(id->client_uuid);
+            out->term = rd64be(id->client_uuid + 8);
+            out->salt = id->session_epoch | ((uint64_t)state.phase << 32);
+            if (id->session_epoch && efs_session_cleanup_floor(h->kv, efs_kv_inode_shard(file),
+                    id->client_uuid, id->session_epoch) == EFS_OK)
+                out->salt |= UINT64_C(1) << 40;
+        }
+        out->rc = rc;
+        out->leader_hint = hint;
+        return;
+    }
     if (clen && cmd[0] == EFS_MD_REQ_SESSION_TERMINATED) {
         if (clen != 1 + EFS_OPID_UUID_LEN + 4 ||
             group != efs_raft_shard_group(efs_kv_session_shard(cmd + 1)) ||

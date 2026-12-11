@@ -88,7 +88,8 @@ build switch, no environment variable; findings F7 and F8 closed).
 | `raft-change` | out | Manual voter change; K33 changes the voters itself, and a manual change leaves the default layout |
 | `raft-session fence` | in | Resumes a failed mount-session revoke and fences a dead appender's session (K129 runbook, [guide](alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)). Decided Nov 24 |
 | `raft-append-holders NODE:PORT INO` | in | Read-only (K155): names the sessions that hold OPEN append rows on an inode, so the operator knows which session to fence (K129, [failure routes](../how-it-works/failure-routes.md#append-foreign-open)). Decided Nov 24 |
-| `raft-dir`, every other `raft-session` subcommand and every `raft-<op>`: `raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`, `raft-readlink`, `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`, `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`, `raft-hold`, `raft-flock`, `raft-fcntl` | out | Debug commands that bypass FUSE and read or change metadata directly. Only `raft-session fence` and `raft-append-holders` are in (rows above); the rest stay *out* |
+| `raft-rights-holder NODE:PORT INO` | in | Read-only (K296): names the session that holds a file's cache rights, so the operator knows which session to fence under P25 ([failure routes](../how-it-works/failure-routes.md#raft-rights-holder)). Added Dec 10 |
+| `raft-dir`, every other `raft-session` subcommand and every `raft-<op>`: `raft-getattr`, `raft-lookup`, `raft-lookup-path`, `raft-create`, `raft-readlink`, `raft-unlink`, `raft-rmdir`, `raft-link`, `raft-setattr`, `raft-rename`, `raft-readdir`, `raft-publish`, `raft-getchunks`, `raft-append`, `raft-hold`, `raft-flock`, `raft-fcntl` | out | Debug commands that bypass FUSE and read or change metadata directly. Only `raft-session fence`, `raft-append-holders` and `raft-rights-holder` are in (rows above); the rest stay *out* |
 | `add-node` | removed | Refused, naming `efsd --join`: one way to add a node (K33, finding F4) |
 | `add-storage` | removed | Refused: a node's storage roots are fixed when its store is created; a restart with other roots is refused (finding F11) |
 | `expiry-policy` | in | D43: `expiry-policy NODE:PORT cluster get` / `cluster set on\|off EXPECTED_VERSION` turns expiry on or off for the whole cluster at runtime (versioned like `commands-policy`, off by default); `get`/`set ROOT GENERATION ...` reads and sets a folder policy (set needs uid 0). Qualified by the `d5-expiry` gate |
@@ -197,7 +198,7 @@ Removed settings (A6, `docs/how-it-works/settings.md`) such as `EFS_FEATURES_TTL
 
 The user answered run-map question 6 as the audit recommended ([D61](../status/decisions.md#d61--alpha-10-surface-the-proposed-operator-commands-user-nov-24)).
 
-- **In:** `efsd --writers N` (justified operator configuration, 0 to 64), `efs-mgmt sync-status`, `pack-compact`, `raft-resync`, and, for the K129 runbook, `raft-session fence` and `raft-append-holders`.
+- **In:** `efsd --writers N` (justified operator configuration, 0 to 64), `efs-mgmt sync-status`, `pack-compact`, `raft-resync`, and, for the K129 runbook, `raft-session fence` and `raft-append-holders`; for P25, `raft-rights-holder`.
 - **Out:** `shrink-quota` (lost at restart; `--quota` is the supported way), `raft-step-down` (a failover-harness tool; no operator workflow) and `data-commit` (the orderly stop already runs it). The binaries still contain them.
 
 ## Qualification and history
