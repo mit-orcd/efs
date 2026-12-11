@@ -65,7 +65,7 @@ static void transition_release(struct efs_file_delegation *f) { assert(!pthread_
 static uint64_t attr_wakes[DELEG_BUCKETS];
 static void wake_attrs(efs_ino_t ino) { (void)ino; } /* K301: nothing is parked in these cases */
 static uint64_t inherited_ms;
-enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2, METADATA_LOCAL=3 };
+enum { CLOSE_DESCRIPTION=2, METADATA_WAIT=1, METADATA_RECHECK=2, METADATA_LOCAL=3, METADATA_AFRESH=4 };
 enum { OPEN_CACHE=2, CACHE_AFTER_USES=3 };
 static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 {

@@ -8,7 +8,8 @@ call that is answered was woken.
 
 Part 2: the LOOKUP waits for the mount's own close() to give the rights back before it sends a rights barrier. Those
 cases run the production efs_delegation_detach and metadata_step against a model of the member's view, with the
-close()'s drain held at a gate, and count the barriers sent. EFS_ATTR_WAKE_SOURCE selects another delegation.c (the old source must fail).
+close()'s drain held at a gate, and count the barriers and views sent and the lookups run afresh: after the close the
+call is run again from its entry point, which sends one lookup and, with no rights out, nothing else. EFS_ATTR_WAKE_SOURCE selects another delegation.c (the old source must fail).
 
 Included in K171's native and sanitizer gates. Alone: arguments are case names; none runs all."""
 from pathlib import Path
@@ -25,8 +26,10 @@ CASES = {
     'during-retry': 'the release ends while the worker is asking again',
     'behind': 'a woken call behind one still waiting on another file runs',
     'failed': 'a release that did not free the file: one more look, then the timer',
-    'own-release': 'a lookup during this mount\'s own close() sends nothing until it ends, and no barrier',
-    'own-release-fails': 'the close() could not give the rights back: then the lookup sends its barrier',
+    'own-release': 'a lookup during this mount\'s own close() sends nothing until it ends, then one lookup and no view',
+    'own-release-fails': 'the close() could not give the rights back: the fresh lookup sends its barrier and parks',
+    'own-release-taken': 'another mount took the rights as the close() ended: the fresh lookup recalls them and parks',
+    'own-release-sync': 'a read that cannot park waits for the close() where it is, with no barrier',
     'close-not-seen': 'the lookup arrives before the RELEASE: it sends its barrier as before',
     'shared-close': 'a close() with no exclusive rights does not hold a lookup up',
 }
@@ -64,7 +67,7 @@ typedef uint64_t fuse_ino_t;
 ''' + struct(client, 'efs_unknown_report') + struct(client, 'efs_delegation_view') + struct(d, 'efs_file_delegation') + struct(d, 'barrier_cleanup') + \
     struct(d, 'pending_attr') + struct(attr, 'attr_call') + r'''
 #define DELEG_BUCKETS 257u
-enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3, METADATA_AFRESH = 4 };
 static struct efs_file_delegation *files[DELEG_BUCKETS];
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER, attr_ready, open_ready = PTHREAD_COND_INITIALIZER;
@@ -139,12 +142,32 @@ static int virt_kind(fuse_ino_t ino) { (void)ino; return 0; }
 static int fuse_req_interrupted(fuse_req_t req) { (void)req; return 0; }
 static void fuse_reply_err(fuse_req_t req, int error) { (void)req; (void)error; assert(0); }
 static int fuse_stat_errno(int rc) { return rc; }
+int efs_attr_call_parked(struct attr_call *call);
+/* The member's side of the file, part 2: rights held by this mount, by another one, and a barrier on it. */
+static int held, peer, barriered, views, begins, lookups;
+/* The entry point. A fresh run (not the resume of a finished barrier) sends a lookup; with rights out it takes a
+ * barrier, and may park again, as lookup_regular_barrier() does. */
 static void ll_lookup(fuse_req_t req, fuse_ino_t ino, const char *name)
-{ (void)req; (void)name; __atomic_add_fetch(&replied[ino], 1, __ATOMIC_SEQ_CST); }
+{
+    if (real && !resuming_attr) {
+        __atomic_add_fetch(&lookups, 1, __ATOMIC_SEQ_CST);
+        if (GET(held) || GET(peer)) {
+            struct attr_call call = {.req = req, .ino = ino, .name = name};
+            attr_call = &call;
+            t_req = req;
+            struct efs_metadata_barrier b = {.allow_shared_observation = 1};
+            struct efs_inode row = {.ino = ino, .generation = 1, .mode = S_IFREG | 0600};
+            (void)efs_metadata_begin(&b, &row, 1);
+            t_req = NULL;
+            if (efs_attr_call_parked(&call))
+                return;
+        }
+    }
+    __atomic_add_fetch(&replied[ino], 1, __ATOMIC_SEQ_CST);
+}
 static void ll_getattr(fuse_req_t req, fuse_ino_t ino, void *fi) { (void)fi; ll_lookup(req, ino, NULL); }
 
 /* The member's view of the file, and what this mount sent it. */
-static int held, barriered, views, begins;
 static int efs_dcache_trace_on(void) { return 0; }
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                       struct efs_delegation_view *v)
@@ -155,9 +178,11 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
     v->revision = 1;
     v->phase = EFS_DELEG_SHARED;
     if (GET(barriered)) {
-        v->phase = GET(held) ? EFS_DELEG_RECALL : EFS_DELEG_PAUSED; v->barrier = 1; v->grant = 1;
+        v->phase = GET(held) || GET(peer) ? EFS_DELEG_RECALL : EFS_DELEG_PAUSED; v->barrier = 1; v->grant = 1;
     } else if (GET(held)) {
         v->phase = EFS_DELEG_EXCLUSIVE; v->owner = 1; v->grant = 1;
+    } else if (GET(peer)) {
+        v->phase = EFS_DELEG_EXCLUSIVE; v->grant = 2;
     }
     return EFS_OK;
 }
@@ -174,7 +199,7 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
     return EFS_OK;
 }
 /* The close()'s drain: one pass over the rights ends, then it stays until the gate opens. */
-static int closing_now, gate, release_fails;
+static int closing_now, gate, release_fails, release_taken;
 static void transition_release(struct efs_file_delegation *f);
 static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 {
@@ -184,6 +209,8 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     SET(closing_now, 1);
     while (!GET(gate))
         usleep(1000);
+    if (GET(release_taken))
+        SET(peer, 1);
     if (!GET(release_fails))
         SET(held, 0);
     return GET(release_fails) ? EFS_ERR_IO : EFS_OK;
@@ -230,10 +257,20 @@ static void start_release(void)
     while (!GET(closing_now))
         usleep(1000);
 }
+static void *cannot_park(void *done)
+{
+    struct efs_metadata_barrier b = {.allow_shared_observation = 1};
+    struct efs_inode row = {.ino = A, .generation = 1, .mode = S_IFREG | 0600};
+    int rc = efs_metadata_begin(&b, &row, 1);
+    SET(*(int *)done, rc == EFS_OK && b.observing_shared ? 1 : -1);
+    free(b.cleanup);
+    return NULL;
+}
 /* A peer's recall ends with no wake on this mount: the timed retry finds it. */
 static void freed_by_timer(void)
 {
     SET(held, 0);
+    SET(peer, 0);
     SET(timer_on, 1);
     pthread_mutex_lock(&mu);
     pthread_cond_broadcast(&attr_ready);
@@ -319,10 +356,13 @@ int main(int argc, char **argv)
         EXPECT(!GET(views) && !GET(begins), "the lookup asked the member while this mount's close() was running");
         end_release();
         EXPECT(answered(A), "the close() ended and the lookup waited for its timer");
-        EXPECT(!GET(begins) && GET(views) == 1 && release_rc == EFS_OK, "rights given back: one look, no barrier");
-    } else if (!strcmp(c, "own-release-fails")) {
+        EXPECT(!GET(begins) && !GET(views) && GET(lookups) == 1 && release_rc == EFS_OK,
+               "rights given back: one lookup, no view, no barrier");
+    } else if (!strcmp(c, "own-release-fails") || !strcmp(c, "own-release-taken")) {
+        int taken = !strcmp(c, "own-release-taken");
         opened(1);
-        SET(release_fails, 1);
+        SET(release_fails, !taken);
+        SET(release_taken, taken);
         start_release();
         park(A); queue(A);
         usleep(10000);
@@ -330,9 +370,25 @@ int main(int argc, char **argv)
         end_release();
         for (int i = 0; i < 2000 && !GET(begins); ++i)
             usleep(1000);
-        EXPECT(GET(begins) == 1 && release_rc == EFS_ERR_IO, "rights kept: the close() ended and one barrier is sent");
+        EXPECT(GET(begins) == 1 && GET(lookups) == 1 && release_rc == (taken ? EFS_OK : EFS_ERR_IO),
+               "rights still out: the close() ended, one fresh lookup and one barrier");
+        usleep(10000);
+        EXPECT(!GET(replied[A]), "the lookup was answered while the rights were out");
         freed_by_timer();
-        EXPECT(answered(A), "the lookup did not go on after a close() that failed");
+        EXPECT(answered(A), "the lookup parked again was not answered once the rights were back");
+        EXPECT(GET(begins) == 1 && GET(lookups) == 1, "the parked-again lookup sent a second barrier or started over");
+    } else if (!strcmp(c, "own-release-sync")) {
+        opened(1);
+        start_release();
+        pthread_t reader;
+        int done = 0;
+        assert(!pthread_create(&reader, NULL, cannot_park, &done));
+        usleep(60000);
+        EXPECT(!GET(done) && !GET(views) && !GET(begins), "the read did not wait for this mount's close()");
+        end_release();
+        assert(!pthread_join(reader, NULL));
+        EXPECT(done == 1 && GET(views) == 1 && !GET(begins), "after the close() it looks once and goes on");
+        SET(replied[A], 1);
     } else if (!strcmp(c, "close-not-seen")) {
         opened(1);
         park(A); queue(A);
