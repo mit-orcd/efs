@@ -32,7 +32,7 @@ Seen in the first core (pid 562746):
 - The compare-and-exchange had succeeded (ZF set, `rax` 0): the thread was joinable until this call, so nothing had detached or joined it before. There is no double release in the fence code or the harness; the other `pthread_detach()` in `raft_host.c` (the `EFS_FAULTS` deferred resolve) is not in the sliced harness.
 - `tid` in `host_storage_fence_members` equals the faulting address, `0x7f31517fa6c0`; no thread with that descriptor is left in the process and the memory is not mapped.
 - The helper had run to its end (its member state was SEALED).
-- Another exiting thread was in `munmap()` under `__nptl_free_stacks`: stacks were being unmapped at that moment.
+- Another thread (descriptor `0x7f3135ffb6c0`, not the helper) was exiting and was in `munmap()` under `__nptl_free_stacks`, on a range that does not hold the faulting address: the stack cache was being trimmed at that moment.
 
 All 44 cores fault at the same instruction (`libc.so.6 + 0x96b7b`). That the exiting thread frees its stack between `+16` and `+27` is inferred from the instructions and the state above; it was not traced live. Not checked: which glibc versions have this window.
 
@@ -42,9 +42,11 @@ This answers the review's objection that a joinable thread's descriptor stays ma
 
 `efsd_pthread_create_detached()` (`src/server/thread.c`) creates the thread with `PTHREAD_CREATE_DETACHED`; `host_storage_fence_members` uses it and no longer calls `pthread_detach()`. The stub in `tests/test_storage_fence_members.py` does the same. `efsd_pthread_create` behaves as before.
 
+The loop shows that the crash goes away when the helper is created detached and `pthread_detach()` is not called; it runs the harness's stub, not `thread.c`. The new function in `thread.c` was run only by a scratch program on the Mac (2,000 threads, all ran); no daemon run exercised the fence round.
+
 ## Environment and reproduction
 
-intel1: 8 cores, glibc 2.39, gcc 14.4.1, Python 3.12, otherwise idle; trees under `$HOME`. No daemons, no FUSE, no network. The harness was built by the test itself with `CC="gcc -g"`. About 20 minutes per tree. The task named fcstor hosts; the coordinator moved the runs to intel1 when ORCD was unreachable.
+intel1: 8 cores, glibc 2.39, gcc 14.4.1, Python 3.12, no other user's work running (the core reading overlapped the second loop, whose SSH session also dropped once; the loop itself ran on to its end); trees under `$HOME`. No daemons, no FUSE, no network. The harness was built by the test itself with `CC="gcc -g"`. About 20 minutes per tree. The task named fcstor hosts; the coordinator moved the runs to intel1 when ORCD was unreachable.
 
 From a copy of the tree (`git archive <commit> src include tests`):
 
@@ -66,7 +68,7 @@ SHA-256 of what was read: first core `efc0e14cba8e71bc372a73368e371ae5040f85175f
 
 ## Other checks
 
-- Mac: `tests/test_storage_fence_members.py`, the only test that slices `host_storage_fence_members`: PASS.
+- Mac: `tests/test_storage_fence_members.py`, the only test that slices `host_storage_fence_members`: PASS. Of the tests that name `efsd_pthread_create` (none compiles `thread.c`), `host_pending_entries`, `txn_recover_thread`, `checkpoint_worker`, `shutdown_bounded` and `kv_prefix_worker` PASS; `heartbeat_shutdown` does not compile on the Mac, on devel `168d066d0` too.
 - amd (glibc 2.43), `make -i test EFS_FUSE_PREFIX=` on `26fd0b4dc` and on devel `168d066d0`: the same 14 `Error 1` lines in both (Makefile lines 492 to 494, 559 to 561, 675, 696, 701, 703, 704, 874, 925, 953); none new.
 - amd, `EFS_SAN_ONLY=storage_fence_members bash tests/sanitizer_check.sh tsan` on `26fd0b4dc`: PASS.
 - `make docs-check` on the branch: PASS.
