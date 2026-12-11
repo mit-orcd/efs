@@ -167,7 +167,7 @@ static void test_startup_abandon(uint8_t *data)
     server_put_sync_serving();server_put_sync_abandon();
     abandon_reset();reattach(r,root);assert(!r->prev_clean && r->recovery_uncertain);
     /* Restore an honest clean lineage for the next case (fresh record). */
-    close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;assert(!unlink(rec));
+    quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;assert(!unlink(rec));
     abandon_reset();booting=1;put_sync_attach(r,root,101,1,0);booting=0;put_sync_state[0]=1;
     server_put_sync_stop(NULL);abandon_reset();reattach(r,root);
     /* A boot that acknowledged a PUT is never restored, even before serving. */
@@ -238,7 +238,7 @@ static int test_async_durability(uint8_t *data)
 {
     char root[1024],path[1100],rec[1100];
     const char *stores=getenv("EFS_STORE_ROOT"); /* this case needs the data volume's XFS */
-    if(stores && *stores){snprintf(root,sizeof(root),"%s/efs-async-XXXXXX",stores);assert(mkdtemp(root));}
+    if(stores && *stores){snprintf(root,sizeof(root),"%s/efs-async-XXXXXX",stores);assert(efs_test_mkdtemp(root));}
     else{efs_test_path(root,sizeof(root),"efs-async-XXXXXX");assert(efs_test_mkdtemp(root));}
     struct statfs fs;assert(!statfs(root,&fs));
     if((unsigned long)fs.f_type!=XFS_SUPER_MAGIC_){assert(!rmdir(root));return 0;}
@@ -265,8 +265,11 @@ static int test_async_durability(uint8_t *data)
     b=r->barriers;
     /* The window alone triggers a barrier (no COMMIT). */
     snprintf(path,sizeof(path),"%s/data/a/f2",root);assert(async_put(r,path,data)==EFS_OK);
-    for(int i=0;i<200 && (r->cur_frags||r->inflight_frags);i++)usleep(10000);
+    /* The syncer writes these under mu: poll them under it. */
+    for(int i=0;i<200;i++){pthread_mutex_lock(&r->mu);int open_frags=r->cur_frags||r->inflight_frags;pthread_mutex_unlock(&r->mu);if(!open_frags)break;usleep(10000);}
+    pthread_mutex_lock(&r->mu);
     assert(!r->cur_frags && !r->inflight_frags && r->barriers>b && r->synced_bytes==r->acked_bytes);
+    pthread_mutex_unlock(&r->mu);
     /* Clean stop marks the record clean. */
     server_put_sync_stop(NULL);
     struct put_sync_record record;int fd=open(rec,O_RDONLY);assert(fd>=0);
@@ -503,11 +506,11 @@ static void test_recovered_keeps_record_seq(void)
  * re-arms an unvalidated ring, voids it and validates, and a reader checks
  * that no record on disk says validated with entries. */
 static struct put_sync_root *stress_root;
-static volatile int stress_stop;
+static int stress_stop; /* atomic */
 static void *stress_writer(void *arg)
 {
     (void)arg;
-    while(!stress_stop)(void)put_sync_record_put(stress_root,PUT_SYNC_KEEP_SEQ,0,0);
+    while(!__atomic_load_n(&stress_stop,__ATOMIC_ACQUIRE))(void)put_sync_record_put(stress_root,PUT_SYNC_KEEP_SEQ,0,0);
     return NULL;
 }
 static void test_record_ring_pair(void)
@@ -518,7 +521,7 @@ static void test_record_ring_pair(void)
     memset(r,0,sizeof(*r));
     history_attach(r,root,221);assert(!put_sync_record_write(r,4,0));
     history_attach(r,root,222);assert(r->ring_n==1);
-    stress_root=r;stress_stop=0;
+    stress_root=r;__atomic_store_n(&stress_stop,0,__ATOMIC_RELEASE);
     pthread_t t;assert(!pthread_create(&t,NULL,stress_writer,NULL));
     char f[1200];snprintf(f,sizeof(f),"%s/%s",root,PUT_SYNC_RECORD);
     int fd=open(f,O_RDONLY);assert(fd>=0);
@@ -534,10 +537,91 @@ static void test_record_ring_pair(void)
             if(!put_sync_record_read(fd,&rec))assert(!(rec.ring_ok && rec.ring_n));
         }
     }
-    stress_stop=1;pthread_join(t,NULL);close(fd);
+    __atomic_store_n(&stress_stop,1,__ATOMIC_RELEASE);pthread_join(t,NULL);close(fd);
     server_put_sync_stop(NULL);quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;
     assert(!unlink(f));assert(!rmdir(root));
     puts("store durability: K110 record ring/flag pair PASS");
+}
+
+/* K328: a drop that voids the barrier history happens only once the voided
+ * record is durable. The record write fails: a read-only record_fd (EBADF). */
+static int k328_break(struct put_sync_root *r)
+{
+    char rec[1100];snprintf(rec,sizeof(rec),"%s/%s",r->root,PUT_SYNC_RECORD);
+    int ro=open(rec,O_RDONLY);assert(ro>=0);
+    pthread_mutex_lock(&r->rec_mu);int good=r->record_fd;r->record_fd=ro;pthread_mutex_unlock(&r->rec_mu);
+    return good;
+}
+static void k328_repair(struct put_sync_root *r,int good)
+{
+    pthread_mutex_lock(&r->rec_mu);int ro=r->record_fd;r->record_fd=good;pthread_mutex_unlock(&r->rec_mu);
+    close(ro);
+}
+/* A validated one-entry history, in memory and on disk (ring_ok=1): after
+ * verified recovery, or (clean) inherited by a start after an orderly stop. */
+static void k328_history(struct put_sync_root *r,const char *root,int clean)
+{
+    struct put_sync_record rec;
+    char f[1200];snprintf(f,sizeof(f),"%s/%s",root,PUT_SYNC_RECORD);
+    if(r->fd>0){server_put_sync_stop(NULL);quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;assert(!unlink(f));}
+    history_attach(r,root,301);assert(!put_sync_record_write(r,5,0));
+    history_attach(r,root,302);server_put_sync_recovered();
+    if(clean){server_put_sync_stop(NULL);history_attach(r,root,302);assert(r->prev_clean && !r->recovery_uncertain);}
+    history_record(r,&rec);assert(rec.ring_ok && rec.ring_n==1);
+}
+static void test_void_write_fails(void)
+{
+    char root[1024],old[1200],stray[1200];
+    efs_test_path(root,sizeof(root),"efs-hvoid-XXXXXX");assert(efs_test_mkdtemp(root));
+    snprintf(old,sizeof(old),"%s/old",root);snprintf(stray,sizeof(stray),"%s.stray",root);
+    struct put_sync_root *r=&put_sync_roots[0];struct put_sync_record rec;
+    struct efs_data_commit_history out[EFS_DATA_COMMIT_HISTORY_MAX];
+    memset(r,0,sizeof(*r));
+    struct efsd_server *s=calloc(1,sizeof(*s));assert(s);
+    assert(!pthread_mutex_init(&s->lock,NULL));
+    s->storage_path_count=1;strcpy(s->storage_paths[0],root);
+    s->node_count=1;s->nodes[0].id=s->id=1;
+    struct target attached={0};s->storage_roots[0]=&attached;
+    struct server_recovery_files c={0};
+    /* 1: a covered file, after verified recovery. It stays, so does the record. */
+    k328_history(r,root,0);
+    {int fd=open(old,O_CREAT|O_WRONLY,0644);assert(fd>=0);close(fd);}
+    struct timespec before[2]={{.tv_sec=(time_t)(r->covered_until_ns/1000000000ull)-5},{.tv_sec=(time_t)(r->covered_until_ns/1000000000ull)-5}};
+    assert(!utimensat(AT_FDCWD,old,before,0));
+    int good=k328_break(r);
+    booting=1;assert(server_recovery_drop(s,old,0,0,&c)==EFS_ERR_IO);booting=0;
+    assert(!access(old,F_OK) && !c.dropped && !r->covered_drops);
+    history_record(r,&rec);assert(rec.ring_ok && rec.ring_n==1);
+    assert(!server_put_sync_history(out) && put_sync_commit_root(r)==EFS_ERR_IO);
+    k328_repair(r,good);
+    /* The retry voids on disk, then unlinks. */
+    booting=1;assert(!server_recovery_drop(s,old,0,0,&c));booting=0;
+    assert(access(old,F_OK) && c.dropped==1);
+    history_record(r,&rec);assert(!rec.ring_n);
+    puts("store durability: K328 covered drop with a failing record write keeps file and record PASS");
+    /* 2: nothing left in memory after the failed void; the next one still writes. */
+    k328_history(r,root,0);
+    good=k328_break(r);server_put_sync_void_all("test");k328_repair(r,good);
+    history_record(r,&rec);assert(rec.ring_n==1);
+    server_put_sync_void_all("test");
+    history_record(r,&rec);assert(!rec.ring_n);
+    puts("store durability: K328 a void after a failed one writes the record PASS");
+    /* 3: a clean start, no recovery; a file under no known root. Then a crash:
+     * the file is still there and the next boot's drop voids before unlinking. */
+    k328_history(r,root,1);
+    {int fd=open(stray,O_CREAT|O_WRONLY,0644);assert(fd>=0);close(fd);}
+    good=k328_break(r);
+    booting=1;assert(server_recovery_drop(s,stray,0,0,&c)==EFS_ERR_IO);booting=0;
+    assert(!access(stray,F_OK) && c.dropped==1);
+    history_record(r,&rec);assert(rec.ring_ok && rec.ring_n==1);
+    k328_repair(r,good);
+    history_attach(r,root,303);assert(r->recovery_uncertain && r->ring_n && !access(stray,F_OK));
+    booting=1;assert(!server_recovery_drop(s,stray,0,0,&c));booting=0;
+    assert(access(stray,F_OK));history_record(r,&rec);assert(!rec.ring_n);
+    puts("store durability: K328 clean start with a failing record write keeps the file PASS");
+    free(s);
+    server_put_sync_stop(NULL);quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;
+    snprintf(old,sizeof(old),"%s/%s",root,PUT_SYNC_RECORD);assert(!unlink(old));assert(!rmdir(root));
 }
 
 /* K110 fail closed: a record that cannot be trusted is refused or forgotten,
@@ -917,6 +1001,7 @@ int main(void)
     test_failed_barrier_not_named();
     test_recovered_keeps_record_seq();
     test_record_ring_pair();
+    test_void_write_fails();
     test_recovery_local(data);
     if(!async_ran)puts("async durability: SKIP (EFS_STORE_ROOT, else TMPDIR, is not XFS)");
     free(data);
