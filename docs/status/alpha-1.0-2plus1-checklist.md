@@ -462,8 +462,9 @@ Historical October 22 legend (retained):
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 | K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
 | K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | OPEN | yes | [K338](k/K338.md) |
+| K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput | OPEN | unstated | [K339](k/K339.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (338 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (339 rows).
 <!-- K-REGISTER:END -->
 
 
