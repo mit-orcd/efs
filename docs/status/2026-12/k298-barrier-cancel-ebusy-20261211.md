@@ -22,9 +22,22 @@ K282's later sweep changes are not involved. [K204](../k/K204.md) fixed the wait
 
 `efs_metadata_end()` returns success once a failed cancel is queued to the cleaner: the wrapped call keeps its own result. A fenced session is still returned as before. No retry, wait or limit was added.
 
-The function is shared, so `chmod()`/`utimensat()` combined with a size change, `fallocate()` and `stat()` stop reporting a cancel's failure too (by reading; only `ftruncate()` was run).
+Until the cleaner's cancel succeeds, another call on that file that needs a barrier waits for it, as before the fix.
 
-Until the cleaner's cancel succeeds, another mount's access to that file waits for it, as it did before the fix.
+## Callers of `efs_metadata_end()`
+
+Before the fix, a cancel refused with `BUSY` after the wrapped step had succeeded gave these (by reading; only `ftruncate()` was run mounted):
+
+| Caller | System calls | `BUSY` gave | `NOT_PRIMARY` gave | `NET`, `NO_QUORUM` gave |
+| --- | --- | --- | --- | --- |
+| `efs_fuse_truncate_ino` (`namespace.c`) | `truncate`, `ftruncate`, `open(O_TRUNC)` | `EBUSY` | `EIO` | `EIO` |
+| `fuse_setattr_held` (`lookup.c`) | `chmod`, `chown`, `utimensat` | `EBUSY` | `EIO` | `EIO` |
+| `ll_fallocate_run` (`ll_run.c`) | `fallocate` that grows the file | `EBUSY` | `EIO` | `EIO` |
+| `efs_fuse_getattr_ino` (`getattr.c`) | `stat`, `fstat` | `EBUSY` | `EBUSY` | `EIO` |
+| `lookup_regular_barrier` (`lookup.c`) | name lookup of a regular file (`stat`, `open` by path) | `EBUSY` | `EBUSY` | `EIO` |
+| `truncate_same_size_own` (`namespace.c`) | same-size `ftruncate` | ignored; it holds local rights only, no cancel | | |
+
+No caller relied on the value to repeat or undo anything: none of them re-sends the size or attribute change after a failed end. The one use of the return value for correctness is the shared observation (`observing_shared`, in `getattr.c` and `lookup.c`): `STALE` makes them read again. That branch returns before the cancel and is unchanged.
 
 ## Reproduce
 
