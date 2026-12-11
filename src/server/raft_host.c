@@ -17497,9 +17497,19 @@ static int host_delegation_sync(struct efs_raft_host *h, uint8_t home, efs_ino_t
 {
     uint8_t cmd[EFS_MD_DELEG_MIRROR_LEN];
     efs_delegation_mirror_command(ino, gen, s, cmd);
-    int rc = host_delegation_step(h, home ^ 2u, cmd);
-    if (rc != EFS_OK)
-        return rc;
+    /* K329: a redo resumes at the commit that failed. The first commit is done if this member's applied copy of
+     * the other group already holds this mirror: an applied entry is committed, so no read proof is needed and
+     * the answer holds whichever member leads now. An older or missing row only repeats a commit that applies as
+     * a no-op. The second commit still proves the mirror at the other group's leader. Without it a commit slower
+     * than the 2 s apply wait made the whole pair start over: 1080 of 3276 s of commit waits in three stalled runs. */
+    cmd[1] = EFS_MD_SESS_DELEG_SYNC;
+    int mirrored = host_hosts(h, home ^ 2u) && efs_delegation_mirror_proof(h->kv, cmd) == EFS_OK;
+    cmd[1] = EFS_MD_SESS_DELEG_MIRROR;
+    if (!mirrored) {
+        int rc = host_delegation_step(h, home ^ 2u, cmd);
+        if (rc != EFS_OK)
+            return rc;
+    }
     cmd[1] = EFS_MD_SESS_DELEG_SYNC;
     return host_delegation_step(h, home, cmd);
 }

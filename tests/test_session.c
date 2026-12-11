@@ -1891,6 +1891,14 @@ static int delegation_step(struct efs_kv *home, struct efs_kv *peer, efs_ino_t i
     rc = efs_delegation_mirror_apply(peer, cmd);
     if (rc != EFS_OK)
         return rc;
+    /* K329: a redo of the first commit is a no-op, and the applied state alone shows it done: that is how a redo
+     * of the pair resumes at the second commit. */
+    if (efs_delegation_mirror_apply(peer, cmd) != EFS_OK)
+        return EFS_ERR_PROTO;
+    cmd[1] = EFS_MD_SESS_DELEG_SYNC;
+    if (efs_delegation_mirror_proof(peer, cmd) != EFS_OK)
+        return EFS_ERR_PROTO;
+    cmd[1] = EFS_MD_SESS_DELEG_MIRROR;
     efs_store_be64(cmd + 18, s.revision - 1);
     if (efs_delegation_mirror_apply(peer, cmd) != EFS_ERR_STALE)
         return EFS_ERR_PROTO;
@@ -1899,6 +1907,8 @@ static int delegation_step(struct efs_kv *home, struct efs_kv *peer, efs_ino_t i
     rc = efs_delegation_mirror_proof(peer, cmd);
     if (rc == EFS_OK)
         rc = efs_delegation_mirror_apply(home, cmd);
+    if (rc == EFS_OK && efs_delegation_mirror_apply(home, cmd) != EFS_OK) /* K329: the second commit twice */
+        return EFS_ERR_PROTO;
     if (rc == EFS_OK && efs_delegation_publish_group(home, group, ino, gen, id, s.grant) !=
                          efs_delegation_publish_group(peer, group ^ 2u, ino, gen, id, s.grant))
         return EFS_ERR_PROTO;
