@@ -116,7 +116,8 @@ All on the fix as `e1b160543`, against `devel` `8a0e0adb2`.
   mount's `stat()` takes more than its 5 s bound): `devel` failed 9 of 29, the fix 17
   of 30, with other gates loading the host. The change is not the cause: an
   instrumented build of the fix, 8 runs of which 4 failed, parked 1 or 2 calls per run
-  (the other mount's `stat()`) and **woke none** through the new path.
+  (the other mount's `stat()`) and **woke none** through the new path. This is
+  [K329](../k/K329.md), which asks whether this fix changes it: it does not.
 
 ## What is left
 
