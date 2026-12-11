@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 445: K340 VERIFY; K331 not landed](ledger/20261211-184-k340-verify.md): **Dec 11**
 - [Wave 444: K343 VERIFY (TSan false report)](ledger/20261211-183-k343-verify.md): **Dec 11**
 - [Wave 443: K335 fixed (VERIFY)](ledger/20261211-182-k335-verify.md): **Dec 11**
 - [Wave 442: one libfuse per host (D116); build once per host group](ledger/20261211-181-libfuse-d116.md): **Dec 11**
