@@ -29,6 +29,27 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D114 — Where things go on the test hosts: fcstor are servers only; per-commit source, binaries and logs (user, Dec 11)
+
+The user, Dec 11, in fable's chat, agreed a table ("the table looks good"). What holds:
+
+| | fcstor003 to fcstor015 | every other host |
+|---|---|---|
+| role | EFS servers only: no mounts | anything allowed |
+| stores | `/data1/NN` directly | `/data1/efs/runs/<run>/` |
+| mounts | none | `/data1/efs/mounts/<run>/` |
+| source and compiling | `~/efs/src/<commit>/` | `/data1/efs/src/<commit>/` |
+| cluster binaries | `/tmp/efs/bin/<commit>/` | `/data1/efs/bin/<commit>/` |
+| private libfuse | `/tmp/efs/bin/<commit>/lib/` | `/data1/efs/bin/<commit>/lib/` |
+| logs and profiles | `/tmp/efs/logs/<commit>/<run>/` | `/data1/efs/logs/<commit>/<run>/` |
+| test scratch space | `/tmp/efs/runs/<run>/` | `/data1/efs/runs/<run>/` |
+
+The user's own words cover: fcstor hosts are servers only, stores directly in `/data1/NN`; other hosts' stores under `/data1/efs/runs`; source on fcstor in `~/efs/src`, elsewhere `/data1/efs/src`; `/tmp` only on fcstor; per-commit directories for binaries and logs; missing directories are created; cleaning is done by the next session at check-out, not at release ("a new session after release and new checkout will clean"). Fable's, shown in the table and not objected to: `<commit>` is 12 characters, plus a suffix for a patched build; libfuse beside the binaries; fstor007 is the client host for both fcstor clusters, one at a time for measurements. Home on fcstor is NFS shared across nodes, so one build in `~/efs/src` serves all; binaries are copied per node. On the VMs (efs1-3, xefs1-3) the efs account has full sudo and may run root POSIX tests, which must leave nothing the efs account cannot remove. This answers the open mount-path question for fcstor011-013: no mounts there.
+
+## D113 — More drives must never make an operation slower: software uses every store in parallel (user, Dec 11)
+
+The user, Dec 11, in fable's chat, on the K339 finding that 14 stores per member wrote slower than 4: "it makes no sense to me, that more stores make read or write or meta data ops slower, that's a total any pattern.. more drives provide more raw perfirmance, the software needs to fully utilize that in parallel manners, more drives obviously also provide more capacity". What holds: a read, write or metadata rate that falls as stores per member rise is a defect, not an observation. A design that uses one store at a time for one mount where more are present is a defect against this rule. [K340](k/K340.md) (a per-fragment cost that grows with the store count) and [K331](k/K331.md) (one mount's fragment stores one at a time per member) are defects under it. Standing check proposed by fable, not yet built: the same write, read and create test at two store counts per member, the rate with more stores equal or higher. Whether either row blocks alpha 1.0 is the user's to say; not asked yet.
+
 ## D112 — K256 and K300 block alpha 1.0: find and fix the cost of one member leading both metadata groups (user, Dec 11)
 
 The user, Dec 11, in the coordinator's chat, asked whether the slowdown when one member leads both metadata groups should block alpha 1.0: "Yes, find and fix". What holds: [K256](k/K256.md) (the create rate about halves with that placement) and [K300](k/K300.md) (seven RDMA mounts run into their test limits with it) both block alpha 1.0. The answer is a found cause on the member and a fix with a red-before, not a published limit. A leader spread that only avoids the placement is not by itself the fix; it may come with one if the cause cannot be removed, by a further ruling.
