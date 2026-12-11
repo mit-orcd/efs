@@ -4,6 +4,15 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 403: K261 ticket check per fragment](ledger/20261211-150-k261-ticket.md): **Dec 11**
+- [Wave 402: candidate 3 soak rerun](ledger/20261211-149-soak-rerun.md): **Dec 11**
+- [Wave 401: K292 closed](ledger/20261211-148-k292-closed.md): **Dec 11**
+- [Wave 400: K295 closed](ledger/20261211-147-k295-closed.md): **Dec 11**
+- [Wave 399: K208 red on devel, design reviewed; K282 sighting](ledger/20261211-146-k208-design.md): **Dec 11**
+- [Wave 398: K236 FIXED, K329 opened](ledger/20261211-145-k236-fixed.md): **Dec 11**
+- [Wave 397: K261 correction, K309/K317 scaling evidence](ledger/20261211-144-k261-put.md): **Dec 11**
+- [Wave 396: K261 dd evidence](ledger/20261211-143-k261-dd.md): **Dec 11**
+- [Wave 395: K328 opened](ledger/20261211-142-k328.md): **Dec 11**
 - [Wave 394: D111, K208 owned by the coordinator](ledger/20261211-141-d111.md): **Dec 11**
 - [Wave 393: K260 and K261 findings pages](ledger/20261211-140-k260-k261.md): **Dec 11**
 - [Wave 392: hot-path shared state, K309-K327](ledger/20261211-139-g-rows.md): **Dec 11**

@@ -57,6 +57,8 @@ The user, Dec 11, in the coordinator's chat: "ask 'fable questions' to make a de
 
 ## D105 — Recovery verification is driven by metadata (K295) (user, Dec 10)
 
+Note Dec 11: [K295](k/K295.md) was closed unresolved (user, relayed by fable questions); nothing is built on this decision. It stays as the recorded principle for any later recovery verification.
+
 The user, Dec 10, to fable questions about [K295](k/K295.md) (recovery reads each fragment payload twice: a disk walk proves every file, then a metadata walk proves every referenced fragment again): "why don't we only do 2." (the metadata-driven check) and "meta data, is the source of truth, not fragments that may or may not exist". Relayed by fable; recorded on the user's "Yes, record D105" in the coordinator's chat. Direction: recovery verifies each fragment the metadata (including admitted tickets) refers to, once; a file no metadata names is garbage, removed by a name-only walk. This is preferred over a table of remembered proofs. Not yet checked in the source: fragments written but not committed at a crash, the K110 barrier history, duplicates in a second root. Alpha 1.1 work (K295 is another agent's row); no code yet.
 
 ## D104 — K297 blocks alpha 1.0 (user, Dec 10)
