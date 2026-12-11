@@ -2649,7 +2649,10 @@ static int apply_retire_cmd(struct efs_raft_host *h, const uint8_t *cmd,
         return EFS_ERR_UNSUPPORTED;
     if (efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd + 1))) != group)
         return EFS_ERR_INVAL;
-    return efs_meta_apply_retire(h->kv, rd64be(cmd + 1), rd64be(cmd + 9), rd64be(cmd + 17));
+    int rc = efs_meta_apply_retire(h->kv, rd64be(cmd + 1), rd64be(cmd + 9), rd64be(cmd + 17));
+    APPLY_LOG("raft-host: applied history-retire ino=%llu epoch=%llu rc=%d\n",
+              (unsigned long long)rd64be(cmd + 1), (unsigned long long)rd64be(cmd + 17), rc);
+    return rc;
 }
 
 /* EFS_MD_CMD_BOOTSTRAP_LANE on the lane's group (D25). Exact length, and
@@ -6702,6 +6705,33 @@ static int host_forward_refused(struct efs_raft_host *h, uint8_t group, int *lea
     return 1;
 }
 
+#if EFS_FAULTS
+/* Test-only (K208, scripts/evidence/k208/mounted.py): while the file EFS_FAULT_RESOLVE_HOLD_FILE holds this group's
+ * number, no RESOLVE is proposed to it: a decided transaction stays unresolved there, its pin standing. While it holds
+ * "decide", no DECIDE is proposed: a prepared transaction stays undecided. */
+static int host_fault_resolve_held(uint8_t group, const uint8_t *cmd, uint32_t clen)
+{
+    const char *path = getenv("EFS_FAULT_RESOLVE_HOLD_FILE");
+    char named[8] = {0};
+    if (!path || !clen)
+        return 0;
+    uint8_t op = cmd[0] == EFS_MD_CMD_TXN_BATCH && clen > 1 ? cmd[1] : cmd[0];
+    int decide = op == EFS_MD_CMD_DECIDE || op == EFS_MD_CMD_DECIDE_GUARD;
+    if (!decide && op != EFS_MD_CMD_RESOLVE)
+        return 0;
+    /* sync: test-only fault or debug hook */
+    FILE *f = fopen(path, "re");
+    if (!f)
+        return 0;
+    int held = fscanf(f, "%7s", named) == 1 &&
+               (decide ? !strcmp(named, "decide") : strcmp(named, "decide") && atoi(named) == group);
+    fclose(f);
+    if (held) /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: K208 %s held, group %u\n", decide ? "DECIDE" : "RESOLVE", group);
+    return held;
+}
+#endif
+
 static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
                         const uint8_t *cmd, uint32_t clen, uint64_t *idx,
                         uint64_t *term, int *leader_hint, int local_only)
@@ -6720,6 +6750,10 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
     /* W140: never append a tag the apply cannot handle. */
     if (host_tag_refused(group, cmd, clen))
         return EFS_ERR_PROTO;
+#if EFS_FAULTS
+    if (host_fault_resolve_held(group, cmd, clen))
+        return EFS_ERR_BUSY;
+#endif
     /* W127/B4: an incompatible group accepts no new entries. */
     if (host_group_incompatible(h, group)) {
         if (leader_hint) *leader_hint = host_halted_hint(h, group);
