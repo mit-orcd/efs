@@ -379,7 +379,7 @@ Historical October 22 legend (retained):
 | K253 | utimensat() by a caller who is not the file's owner succeeds: explicit times are stored, and a touch needs no write permission | client, POSIX permissions: the mount did not authorize time changes (it does not use `default_permissions`, so the kernel checks nothing) | VERIFIED | yes | [K253](k/K253.md) |
 | K254 | The mount has never run over the FUSE io_uring transport: a test for alpha 1.2 (user, D82, D115) | Alpha 1.2 (D115), gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | FIXED | yes | [K255](k/K255.md) |
-| K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | OPEN | yes | [K256](k/K256.md) |
+| K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | VERIFY | yes | [K256](k/K256.md) |
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
@@ -469,7 +469,7 @@ Historical October 22 legend (retained):
 | K343 | TSan reports a race on the always-locked reserved count in a cancelled fuse worker's thread-exit destructor (false report, suppressed) | client, TSan false report in the buffer pool (TSan lane; no wrong result, every access holds the lock) | VERIFY | no | [K343](k/K343.md) |
 | K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | OPEN | yes | [K344](k/K344.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 13 VERIFY / 8 CLOSED / 9 DECIDED / 62 OPEN (344 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 14 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (344 rows).
 <!-- K-REGISTER:END -->
 
 

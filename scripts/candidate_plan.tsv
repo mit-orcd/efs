@@ -247,3 +247,4 @@ K268	a	G,K268	test_host_read_deadline.py	-	-	tcp	6	30
 K261	b	G	test_ticket_status_pair.py,test_host_read_deadline.py	-	-	tcp	3	30
 K343	c	-	-	-	-	tcp	0	0
 K340	b	G	test_k340_first_write,test_store_durability	-	-	tcp	3	30
+K256	b	G	test_raft	-	-	tcp	3	30

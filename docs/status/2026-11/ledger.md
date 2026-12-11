@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 446: K256 VERIFY](ledger/20261211-185-k256-verify.md): **Dec 11**
 - [Wave 445: K340 VERIFY; K331 not landed](ledger/20261211-184-k340-verify.md): **Dec 11**
 - [Wave 444: K343 VERIFY (TSan false report)](ledger/20261211-183-k343-verify.md): **Dec 11**
 - [Wave 443: K335 fixed (VERIFY)](ledger/20261211-182-k335-verify.md): **Dec 11**
