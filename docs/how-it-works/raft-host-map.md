@@ -300,13 +300,13 @@ Tests: `tests/test_append_prepare_batch.py` `tests/test_prepare_cohort.py` `test
 
 ## Transaction recovery and finisher
 
-Does: Completes transactions a crash or a lost reply left half-done. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log and retires the queued decisions, one `TXN_BATCH` per coordinator group (`host_fin_take`, `host_txn_retire_many`); the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
+Does: Completes transactions a crash or a lost reply left half-done. A re-drive sends its RESOLVEs as one `TXN_BATCH` per group (`host_resolve_batch`) and falls back to one entry per shard. The finisher thread (`host_fin_thread`) finishes a coordinator whose DECIDE is in the log and retires the queued decisions, one `TXN_BATCH` per coordinator group (`host_fin_take`, `host_txn_retire_many`); the GC thread's recovery pass marks, scans and resolves stranded participants (`host_txn_recover_*`) and sweeps live decisions for retirement.
 
 State: the finisher ring under `h->fin_mu` with `fin_cv`; `h->rec_mark[]` under `h->rec_mu` (set by the apply path under `h->mu`, read by the GC thread); `rec_hot_next`/`rec_cold_next` are GC-thread cursors; decision-sweep continuations are GC-thread-only.
 
 Entry points: none public.
 
-Functions: `host_fin_add` `host_retire_send` `host_txn_retire` `host_txn_retire_many` `host_resolve_send` `host_fault_resolve_entry_delay` `host_resolve_shards` `host_fin_one` `host_fin_take` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_decision_drive` `host_pins_finish` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
+Functions: `host_fin_add` `host_retire_send` `host_txn_retire` `host_txn_retire_many` `host_resolve_send` `host_fault_resolve_entry_delay` `host_resolve_shards` `host_resolve_batch` `host_fin_one` `host_fin_take` `host_fin_thread` `host_rec_mark` `host_rec_mark_all` `txid_ns` `host_leads` `host_txn_recover_one` `host_decision_drive` `host_pins_finish` `host_txn_decision_sweep` `host_txn_recover_pass` `host_peer_silent` `host_recover_dead_issuers` `host_recover_thread`
 
 Logs: `raft-host` lines from `host_fin_one`, `host_txn_recover_one`
 
