@@ -4,12 +4,13 @@ Purpose: [K338](../k/K338.md), blocks alpha 1.0. `pwrite()` and `fsync()` return
 `O_APPEND` reservation, yet a `pread()` on the same descriptor returned 0 bytes, when the 128 KiB block's metadata is in
 the other Raft group than the inode's (an odd block).
 
-**Verdict: PASS (VERIFY)** on branch `claude/keen-robinson-28231b`; not merged. Owed before closing: room in the long-test gate (the test, about 50 s, is not wired: the gate
+**Verdict: PASS (VERIFY)** on branch `claude/keen-robinson-28231b`; not merged. Owed before closing: room in the long-test gate (the test, about 19 s, is not wired: the gate
 stands at 1,746 s of 1,750 s; it runs in the ASan and TSan entries), the gate hosts' full run, and the TSan entry `k190_wave`, which reports a client race on the unfixed tree as well (below).
 
 ## Fix
 
-`src/server/raft_host.c`, in `host_report_once`, just before `host_pub_place`: for each plain one-record unit whose lane
+`src/server/raft_host.c`, `host_pub_reserved`, called from `host_report_once` after the narrowing and before
+`host_pub_place`: for each plain one-record unit whose lane
 is in the other group than the inode, read the file's append cursor once per file (`efs_meta_apply_append_state`). With a
 row open and the record's size claim past the watermark, the unit is marked `keep`, so `host_pub_place` leaves it as a
 one-record pinned set. The inode group then refuses its PREPARE `BUSY` (`pub_stage.c:592`), as `publish.c:336` refuses
@@ -29,8 +30,10 @@ All 8 hidden reads of the unfixed nuc series were odd blocks.
 
 | check | devel `0629d300e` (unfixed) | fix |
 |---|---|---|
-| `tests/test_k338_hidden_write.py` (a reservation by `efs-mgmt raft-append`, B writes block 3) | FAIL 3 of 3 on nuc, 1 of 1 on amd: both calls return 0, `pread()` returns 0 bytes | PASS 3 of 3 alone, 36 to 38 s; 16 of 16 copies in two rounds of eight, 38.2 to 41.2 s (disturbed: see below, so an upper bound) (a first round started with no stagger lost 4 of 16 at startup: harness ports, not examined) |
-| healthy appender, B writes an odd block past the size 50 times a run, 10 runs, `effects.py natural` | nuc: **8 of 500** hidden, none lost, no call failed; amd (5 runs, disturbed: see below): 12 of 250. Each hidden read returned 0 bytes; after the appender stopped, B's descriptor and a fresh mount returned B's 131,072 bytes | amd: **0 of 500**, no call failed; write+fsync median 80 to 120 ms, longest 8.2 s (unfixed on amd, disturbed: median 175 to 300 ms, so no latency comparison is claimed) |
+| `tests/test_k338_hidden_write.py`: a stopped appender (`EFS_FAULT_APPEND_RESERVED_STOP`) holds its reservation; B writes block 3; a third mount reads | FAIL 3 of 3, 15.4 s: both calls return 0, the third mount reads 0 bytes there (an earlier version, a reservation by `efs-mgmt raft-append`, failed 4 of 4) | PASS 3 of 3 with a 3 s pause, 18 to 19 s: the write waits, returns 131072 after the resume, the third mount reads B's bytes and the appender's record |
+| wait cell: the same, appender stopped 10 s | | PASS 3 of 3, 25 s: `pwrite()` returns 131072 after the resume, no `EIO`, a third mount reads B's bytes |
+| unit cells for `host_pub_reserved` in `tests/test_k190_cut.py`: open row and claim past the watermark kept; a claim at or below it, no row, another file's row, the inode's own group, a multi-record unit untouched; no publication id `INVAL`; a failed read returns its error; one read per file | | PASS; 5 of 5 source mutants killed |
+| healthy appender, B writes an odd block past the size 50 times a run, 10 runs, `effects.py natural` (the fix: re-run on `3640b0f6c245` after the refactor into `host_pub_reserved`) | nuc: **8 of 500** hidden, none lost, no call failed; amd (5 runs, disturbed: see below): 12 of 250. Each hidden read returned 0 bytes; after the appender stopped, B's descriptor and a fresh mount returned B's 131,072 bytes | amd: **0 of 500** (twice, before and after the refactor), no call failed; write+fsync median 80 to 120 ms, longest 8.2 s (unfixed on amd, disturbed: median 175 to 300 ms, so no latency comparison is claimed) |
 | dead appender, cells `other`, `killb`, `same`, `alone`, `append`, 3 runs each | | odd block (`other`, `killb`): `pwrite()` `EIO` after 31.7 s, the `fsync()` after it 0, no bytes stored, `stat()` and a third mount agree; after the fence the file is intact. `same`: `EIO` 30.1 s. `alone` and `append`: as before (`stat()` `EIO` 30 s; `O_APPEND` `write()` `EIO` 30 s) |
 | paused appender (`SIGSTOP` in a `write()`), cell `live`, 3 runs | hidden 10 of 10 on intel1 (readable 28 to 75 ms after the resume) | `pwrite()` `EIO` after 31.7 s, 3 of 3: refused, not hidden |
 | operator fence while the odd-block `pwrite()` waits | | the fence returns only once the waiting write gives up, ~27 s later; the retried write then succeeds and reads back. The same on the unfixed build for an even block (30.4 s), so it is not new; it is K129's |
@@ -40,13 +43,13 @@ All 8 hidden reads of the unfixed nuc series were odd blocks.
 | 12 unit tests that slice the REPORT path (`test_k190_cut`, `test_report_*`, `test_k165_*`, `test_k194_report_resolve`, ...), Mac | | PASS |
 | `make -i test`, amd | one ignored error (a libfuse-prefix unit; I passed the prefix by hand) | the same one, nothing else |
 | ASan + UBSan entries `k338_hidden_write`, `k211_turn`, `k190_wave`, `k190_split_live` | | PASS |
-| TSan, the same four | | 3 PASS; `k190_wave`: 4 reports in the client (`credit_destroy` against `efs_buf_unreserve`, `bufpool.c`, a thread-exit destructor); the unfixed tree reports 2 in the same place |
+| TSan, the same four | | 3 PASS; `k190_wave`: 5 reports in the client, all on the global `g_reserved` (`credit_destroy`, a thread-exit destructor, against `efs_buf_unreserve` or `buf_alloc`, `bufpool.c`). The tree before K333 (`9528c087e034`) reports 3, 4 and 4 in 3 of 3 runs: the race is older than K333 (stacks in the coordinator's notes `k338-tsan-bufpool-stacks-20261211.md`) |
 
 **What changes for a user.** `pwrite()` past another mount's open append reservation no longer returns early with its
-bytes unreadable. It waits for the reservation, as the same call on an even block always did. With a live appender it
-completes when the appender's `write()` ends. With a dead or stopped one it fails `EIO` after about 30 s, as the even
-block did; the fence then releases the file. The paused-appender case used to succeed 28 to 75 ms after the resume and
-now fails after 30 s: the cost of the rule.
+bytes unreadable. It waits for the reservation, as the same call on an even block always did. An appender paused for
+less than the bound (about 30 s): the write waits and succeeds when the appender resumes (10 s: 3 of 3). Paused beyond
+it, or dead: `EIO` after about 30 s (31.7 s measured), as the even block did, within D64's bound. That the fence returns
+only after a waiting write has given up is [K129](../k/K129.md)'s (item 6).
 
 **Ordinary writes take no new path.** A temporary probe (one `fprintf` where `keep` is set; not committed) printed 12
 times in the K338 case and 0 times in a single writer: streaming, extending `pwrite()`+`fsync()` alone, the same with a
@@ -71,7 +74,7 @@ Branch `claude/keen-robinson-28231b` (fix `5d65996a8`; later commits are tests a
 
 ```
 export EFS_STORE_ROOT=/data1/efs/runs/<run> TMPDIR=/data1/efs/mounts/<run> EFS_EVIDENCE_PORTS=19400-19449
-python3 -u scripts/evidence/k185/gate_ports.py tests/test_k338_hidden_write.py
+python3 -u scripts/evidence/k185/gate_ports.py tests/test_k338_hidden_write.py     # 3 s pause; add 10 for the wait cell
 python3 -u scripts/evidence/k185/gate_ports.py scripts/evidence/k129/effects.py --runs 10 --cells natural
 python3 -u scripts/evidence/k185/gate_ports.py scripts/evidence/k129/effects.py --runs 3 --cells live,other,killb,same,alone,append
 python3 -u scripts/evidence/k185/gate_ports.py scripts/evidence/k338/rate.py    # from the root of the tree under test
