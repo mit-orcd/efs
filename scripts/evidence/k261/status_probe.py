@@ -297,7 +297,7 @@ sub(W, '/* Retries reuse the ticket: same object name, placement and bytes.\n',
     'static uint64_t k332_resend,k332_replace;\n/* Retries reuse the ticket: same object name, placement and bytes.\n')
 
 # ---- where a write() spends its time, thread-seconds summed over the mount's life: T_name=calls/seconds
-T = 'wcall admit trim pwait pflush preport upload ticket send bgreport'.split()
+T = 'wcall admit trim pwait pflush preport upload ticket send bgreport abatch abtix'.split()
 K5 = '''
 #include <stdint.h>
 #include <time.h>
@@ -332,6 +332,12 @@ sub(A, '        int rr = efs_client_report_pressure_ino(ino);\n',
 timed(W, 'upload', '    rc = dcache_put_now_budgeted(ino, ci, chunk, chunk_size, base_gen,\n                                  snap_seq, snap_end, delta_off, delta_len, obs);\n')
 timed(W, 'ticket', '        rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,\n                                  delta_off, delta_len, ticket);\n')
 timed(W, 'send', '        rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,\n                                        ack_pos, &away_mask, &own);\n')
+# the ticket admission batch RPC: T_abatch=batches/seconds, T_abtix=tickets in them
+O = 'src/client/put_ticket_owner.c'
+sub(O, 'static __thread struct efs_put_admit_cohort *tl_cohort;\n', K5 + 'static __thread struct efs_put_admit_cohort *tl_cohort;\n')
+sub(O, '            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);\n',
+    '            uint64_t k5a=k5_now();\n            rc = efs_client_rpc_put_ticket_batch(batch, n, 0, &mask);\n            k5_add(K5_abatch,k5a);\n'
+    '            __atomic_add_fetch(&k5_n[K5_abtix],n,__ATOMIC_RELAXED);\n')
 timed(W, 'bgreport', '        (void)efs_client_report_dirty_ino(ino, 0);\n')
 
 # ---- who put each chunk into the flush pipeline: a pressure drain, or anything else (fsync, close, recall)
