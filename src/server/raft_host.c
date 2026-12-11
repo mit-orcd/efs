@@ -29877,6 +29877,13 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
      * Never re-stamp an old materialization with a later truncation epoch. */
     uint64_t publish_epoch;
     int epoch_rc = efs_chunk_publish_authority(rec, row.generation, row.content_epoch, &publish_epoch);
+    if (epoch_rc == EFS_ERR_STALE && (rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH) &&
+        (!(rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_FILEID) || rec->file_generation == row.generation) &&
+        efs_meta_k208_uncut(h->kv, "pack", rec->ino, row.generation, rec->chunk_index, rec->publish_epoch,
+                            row.content_epoch, 0)) {
+        epoch_rc = EFS_OK;
+        publish_epoch = rec->publish_epoch;
+    }
     if (epoch_rc == EFS_ERR_STALE)
         host_pub_stale_note("authority", rec, row.content_epoch, row.generation);
     if (epoch_rc != EFS_OK) {
@@ -32266,6 +32273,14 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             uint64_t captured_epoch;
             rc = efs_chunk_publish_authority(&recs[i], ic[k].row.generation,
                                               ic[k].row.content_epoch, &captured_epoch);
+            if (rc == EFS_ERR_STALE && (recs[i].publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH) &&
+                (!(recs[i].publish_flags & EFS_CHUNK_REC_F_CAPTURED_FILEID) ||
+                 recs[i].file_generation == ic[k].row.generation) &&
+                efs_meta_k208_uncut(h->kv, "preflight", recs[i].ino, ic[k].row.generation, recs[i].chunk_index,
+                                    recs[i].publish_epoch, ic[k].row.content_epoch, 0)) {
+                rc = EFS_OK;
+                captured_epoch = recs[i].publish_epoch;
+            }
             if (rc == EFS_ERR_STALE)
                 host_pub_stale_note("authority", &recs[i], ic[k].row.content_epoch,
                                     ic[k].row.generation);

@@ -503,7 +503,8 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
         return EFS_ERR_STALE;
     if (rc != EFS_OK)
         return rc;
-    if (row.generation != gen || row.content_epoch != epoch)
+    if (row.generation != gen || (row.content_epoch != epoch &&
+        !efs_meta_k208_uncut(kv, "pin", ino, gen, UINT32_MAX, epoch, row.content_epoch, rd64(pay + 17))))
         return EFS_ERR_STALE;
     pub_pin_prefix(ino, gen, pk);
     memcpy(pk + 24, t->bytes, EFS_TXN_ID_LEN);

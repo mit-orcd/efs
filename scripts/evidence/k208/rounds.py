@@ -8,6 +8,9 @@ Mount B ftruncate()s 4 KiB off the far end of that file, cutting none of A's byt
   storm  one round = B shrinks back to back for K208_STORM_S seconds (default 30), while A writes and fsyncs.
 Every call is timed and its errno kept. Prints one line per round ("round N cell: calls, longest fsync, errors") and a total
 ("TOTAL cell: rounds, fsync calls, EIO count, longest, errno counts"). A call that fails does not end the run.
+K208_CHUNK=n: one chunk instead: every pwrite() is 128 KiB at chunk n (even n: its lane is in the inode's metadata group, odd:
+in the other). Counts the mount's stale REPORT rounds per pwrite(). K208_PREWRITE=1 writes the chunk once before the storm
+(else the lane's first use is inside it). K208_CUT_INTO=1: B cuts into the chunk and extends again (negative control).
 Mounts A, B, C talk to members 1, 2, 3. Each round line ends with both metadata leaders and the host's 1 min load.
 """
 import collections, errno, hashlib, os, re, shutil, sys, tempfile, threading, time
@@ -22,6 +25,8 @@ GAP_S = float(os.environ.get('K208_GAP_S', 0.2))
 STORM_S = float(os.environ.get('K208_STORM_S', 30))
 STORM_ROUNDS = int(os.environ.get('K208_STORM_ROUNDS', 10))  # a storm cuts thousands of 4 KiB: 100 rounds would outrun the 1 GiB file
 MIB, TOP, CUT, SHRINKS, SPOTS = 1 << 20, 1 << 30, 4096, 30, 8
+CHUNK = os.environ.get('K208_CHUNK')
+SIZE = 1 << 17 if CHUNK else MIB
 if not fuse_ok():
     sys.exit('NOTRUN: no /dev/fuse, fusermount3 or efs-fuse')
 
@@ -43,13 +48,20 @@ def main(c):
     fd, cut = os.open(A.path / 'f', os.O_WRONLY), os.open(B.path / 'f', os.O_WRONLY)
     os.ftruncate(fd, TOP)
     state = {'size': TOP, 'k': 0}
-    total = {x: {'fsync': 0, 'pwrite': 0, 'shrink': 0, 'longest': 0.0, 'wlong': 0.0, 'slong': 0.0, 'err': collections.Counter(), 'slow': []} for x in CELLS}
+    total = {x: {'fsync': 0, 'pwrite': 0, 'shrink': 0, 'longest': 0.0, 'wlong': 0.0, 'slong': 0.0, 'stale': 0, 'stalemax': 0, 'err': collections.Counter(), 'slow': []} for x in CELLS}
+
+    def at(k):
+        return int(CHUNK) * SIZE if CHUNK else k % SPOTS * MIB
 
     def shrink(t):
         state['size'] -= CUT
         s = time.monotonic()
         try:
-            os.ftruncate(cut, state['size'])
+            if os.environ.get('K208_CUT_INTO'):
+                os.ftruncate(cut, at(0) + 4096)
+                os.ftruncate(cut, TOP)
+            else:
+                os.ftruncate(cut, state['size'])
             t['shrink'] += 1
         except OSError as e:
             t['err'][('ftruncate', errno.errorcode[e.errno])] += 1
@@ -57,22 +69,29 @@ def main(c):
 
     def put(t):
         k = state['k'] = state['k'] + 1
-        data = hashlib.shake_256(b'k208r-%d' % k).digest(MIB)
+        data = hashlib.shake_256(b'k208r-%d' % k).digest(SIZE)
+        seen = len(A.text())  # shortcut: rereads the mount log per call; fine for a 30 s round
         s = time.monotonic()
         try:
-            os.pwrite(fd, data, k % SPOTS * MIB)
+            os.pwrite(fd, data, at(k))
+            n = A.text()[seen:].count('report-stale:')
+            t['stale'] += n
+            t['stalemax'] = max(t['stalemax'], n)
             t['pwrite'] += 1
-            stored[k % SPOTS * MIB] = data
+            stored[at(k)] = data
             t['wlong'] = max(t['wlong'], time.monotonic() - s)
         except OSError as e:
             d = time.monotonic() - s
             t['err'][('pwrite', errno.errorcode[e.errno])] += 1
             t['wlong'] = max(t['wlong'], d)
-            off = k % SPOTS * MIB
+            n = A.text()[seen:].count('report-stale:')
+            t['stale'] += n
+            t['stalemax'] = max(t['stalemax'], n)
+            off = at(k)
             r3 = os.open(C.path / 'f', os.O_RDONLY)
-            got = os.pread(r3, MIB, off)
+            got = os.pread(r3, SIZE, off)
             os.close(r3)
-            what = ('all of the previous bytes' if got == stored.get(off, bytes(MIB)) else
+            what = ('all of the previous bytes' if got == stored.get(off, bytes(SIZE)) else
                     'all of the failed call\'s bytes' if got == data else 'NEITHER (mixed or short)')
             print(f'  pwrite() {errno.errorcode[e.errno]} after {d:.2f} s; a third mount then reads {what}', flush=True)
             return 0
@@ -81,7 +100,7 @@ def main(c):
             os.fsync(fd)
         except OSError as e:
             t['err'][('fsync', errno.errorcode[e.errno])] += 1
-            last['bad'] = (k % SPOTS * MIB, data)
+            last['bad'] = (at(k), data)
             t['slow'].append(('EIO', time.monotonic() - s))
         t['fsync'] += 1
         d = time.monotonic() - s
@@ -90,6 +109,8 @@ def main(c):
             t['slow'].append(('ok', d))
         return d
 
+    if os.environ.get('K208_PREWRITE'):
+        os.pwrite(fd, bytes(SIZE), at(0))
     for cell in CELLS:
         t = total[cell]
         rounds = STORM_ROUNDS if cell == 'storm' else ROUNDS
@@ -108,6 +129,8 @@ def main(c):
                     made[0] += 1
             n0, e0, l0 = t['fsync'], sum(t['err'].values()), 0.0
             t['wlong'] = t['slong'] = 0.0  # per round
+            t['stale'] = t['stalemax'] = 0
+            w0 = t['pwrite']
             th = threading.Thread(target=shrinker)
             th.start()
             try:
@@ -133,14 +156,14 @@ def main(c):
                 except OSError as e:
                     cl = f'close() {errno.errorcode[e.errno]}'
                 r3 = os.open(C.path / 'f', os.O_RDONLY)
-                got = os.pread(r3, MIB, off)
+                got = os.pread(r3, SIZE, off)
                 os.close(r3)
                 same = sum(a == b for a, b in zip(got, data))
                 fd = os.open(A.path / 'f', os.O_WRONLY)
                 print(f'  after EIO at {off}: {nxt}; third mount read {len(got)} bytes, {same} equal to the pwrite(); {cl}', flush=True)
             print(f'round {r} {cell}: {t["fsync"] - n0} fsync, longest {l0:.3f} s, longest pwrite {t["wlong"]:.3f} s, '
                   f'{made[0]} shrinks, longest ftruncate {t["slong"]:.3f} s, '
-                  f'errors {sum(t["err"].values()) - e0}, {where(c)}', flush=True)
+                  f'errors {sum(t["err"].values()) - e0}, {t["pwrite"] - w0} pwrite, stale rounds {t["stale"]} (most in one pwrite {t["stalemax"]}), {where(c)}', flush=True)
     for cell in CELLS:
         t = total[cell]
         print(f'TOTAL {cell}: rounds {STORM_ROUNDS if cell == "storm" else ROUNDS}, fsync {t["fsync"]}, pwrite {t["pwrite"]}, shrinks {t["shrink"]}, longest fsync '
@@ -165,6 +188,8 @@ try:
     c.leader_placement(1)
     print(f'mounts a=m1 b=m2 c=m3; {where(c)}', flush=True)
     main(c)
+    n = collections.Counter(m for p in work.rglob('*.log') for m in re.findall(r'k208: site=(\S+) .*ok=(\d)', p.read_text(errors='replace')))
+    print('member epoch checks (site, accepted):', dict(sorted(n.items())), flush=True)
 finally:
     c.stop_all()
     print(f'logs in {work}', flush=True)

@@ -215,6 +215,22 @@ static int late_image(struct efs_kv *kv, const struct efs_meta_pub *p,
     return (same ? got->image_owner.seq > p->put_id.seq : got->image_stamp > admit) ? 1 : 0;
 }
 
+/* K208 SCRATCH PROTOTYPE (not for merge): complete_from is stubbed, chunk size hard-coded. */
+int efs_meta_k208_uncut(struct efs_kv *kv, const char *site, efs_ino_t ino, uint64_t gen, uint32_t ci,
+                        uint64_t epoch, uint64_t current, uint64_t claim)
+{
+    struct efs_fence_history h;
+    if (epoch >= current || efs_meta_get_fence_history(kv, ino, gen, EFS_META_FENCE_INODE, &h) != EFS_OK)
+        return 0;
+    uint64_t end = ci == UINT32_MAX ? 0 : (uint64_t)(ci + 1) * 131072u;
+    uint64_t valid = efs_fence_valid_end(&h, epoch);
+    int ok = valid >= end && valid >= claim;
+    fprintf(stderr, "k208: site=%s ci=%u E=%llu C=%llu end=%llu claim=%llu valid=%llu ok=%d\n", site, ci,
+            (unsigned long long)epoch, (unsigned long long)current, (unsigned long long)end,
+            (unsigned long long)claim, (unsigned long long)valid, ok);
+    return ok;
+}
+
 int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
                             const struct efs_kv_item *receipt,
                             const struct publish_mode *mode)
@@ -269,7 +285,10 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
         struct efs_meta_writer_view authority;
         rc=efs_meta_get_lane_writer_view(kv,p->ino,p->inode_gen,p->chunk_index,cs,&authority);
         if(rc!=EFS_OK)return rc;
-        if(p->content_epoch!=authority.authority_epoch)return EFS_ERR_STALE;
+        if(p->content_epoch!=authority.authority_epoch){
+            fprintf(stderr,"k208: site=lane-authority ci=%u E=%llu lane=%llu ok=0\n",p->chunk_index,
+                    (unsigned long long)p->content_epoch,(unsigned long long)authority.authority_epoch);
+            return EFS_ERR_STALE;}
     }
     if (p->lane_local) {
         /* Cross-group lane: this group's KV has no inode row. The host read
@@ -302,8 +321,10 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
          * only regular files take publications. */
         if (!S_ISREG(row.mode))
             return EFS_ERR_INVAL;
-        if ((p->durable_result && p->content_epoch != row.content_epoch) ||
-            p->content_epoch < row.content_epoch)
+        if (((p->durable_result && p->content_epoch != row.content_epoch) ||
+             p->content_epoch < row.content_epoch) &&
+            !efs_meta_k208_uncut(kv, "apply-row", p->ino, row.generation, p->chunk_index,
+                                 p->content_epoch, row.content_epoch, p->new_size))
             PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);
         {
             struct append_cur cur;
@@ -379,6 +400,9 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
         return rc;
     }
     if (p->durable_result && p->lane_local) mtime_gen = ln.mtime_gen;
+    if (p->content_epoch < ln.fenced_epoch)
+        fprintf(stderr, "k208: site=lane-fenced ci=%u local=%d E=%llu lane=%llu ok=0\n", p->chunk_index,
+                (int)p->lane_local, (unsigned long long)p->content_epoch, (unsigned long long)ln.fenced_epoch);
     if (p->content_epoch < ln.fenced_epoch)
         PUB_STALE(EFS_PUB_STALE_LANE_EPOCH);
     (void)lane_adopt(&ln, p->content_epoch);
