@@ -803,7 +803,9 @@ static const char *libfuse_io_uring(void)
     Dl_info di;
     char dir[PATH_MAX], marker[PATH_MAX + 16], line[128];
     const char *answer = "unknown";
-    if (!dladdr((void *)fuse_pkgversion, &di) || !di.dli_fname)
+    /* dlsym, not &fuse_pkgversion: in a non-PIE executable that is its PLT stub, not the library. */
+    void *sym = dlsym(RTLD_DEFAULT, "fuse_pkgversion");
+    if (!sym || !dladdr(sym, &di) || !di.dli_fname)
         return answer;
     snprintf(dir, sizeof(dir), "%s", di.dli_fname);
     for (int up = 0; up < 2; up++) {
