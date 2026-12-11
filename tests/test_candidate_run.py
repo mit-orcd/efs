@@ -706,6 +706,14 @@ class Driver(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(int(pid), 0)
 
+    def test_groups_get_the_candidate_identity(self):
+        """A group's make must not rebuild a tree under another identity."""
+        lines = (self.d / 'groups.tsv').read_text().splitlines()
+        cmd = 'echo "$EFS_GIT_ID $EFS_GIT_DESCRIBE $EFS_GIT_BRANCH" > {DIR}/ident'
+        text = ''.join(('\t'.join(l.split('\t')[:-1] + [cmd]) if l.startswith('OK\t') else l) + '\n' for l in lines)
+        self.go('--rows', 'K001', groups=text)
+        self.assertEqual((self.out / 'ident').read_text(), f'{SHA} {SHA} candidate\n')
+
     def test_stale_and_failed_g(self):
         """A failed G leaves the recipe rows NOTRUN; stale files in the tree never answer."""
         self.fixture(self.src, SHA)
