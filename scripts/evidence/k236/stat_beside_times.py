@@ -28,7 +28,8 @@ def timed(path, *args, **kw):
         raise
     finally:
         took = time.monotonic() - start
-        print('STAT %s returned=%s seconds=%.3f' % (os.path.basename(str(path)), got, took), flush=True)
+        print('STAT %s returned=%s seconds=%.3f ended=%s' % (os.path.basename(str(path)), got, took,
+                                                         time.strftime('%FT%TZ', time.gmtime())), flush=True)
 
 
 def leaders(cluster, when):
