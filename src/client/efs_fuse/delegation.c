@@ -78,6 +78,7 @@ struct barrier_cleanup {
     efs_ino_t ino;
     uint64_t generation, sent_revision, until;
     int issued;
+    int deferred; /* K301: the read waited for this mount's own close() and has asked nothing since */
 };
 static struct barrier_cleanup *cleanups, **cleanup_tail = &cleanups;
 
@@ -1237,7 +1238,7 @@ int efs_delegation_surrender_all(void)
 
 /* WAIT requires a later authoritative view, including after an ambiguous
  * command. RECHECK follows a confirmed BEGIN and can run immediately. */
-enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3, METADATA_AFRESH = 4 };
 
 /* A read may skip the barrier. Besides an uncached file, this mount's own
  * unacknowledged OFFER: it carries shared publication rights only, so no mount
@@ -1279,9 +1280,15 @@ static int metadata_step(struct efs_metadata_barrier *b, int reading, struct rec
                          struct efs_wait *w, uint64_t *last)
 {
     /* K301: a barrier sent while this mount is giving the rights back costs three commits and ends nothing sooner.
-     * The read waits for the close() instead; the look below then finds no rights, or the ones a failure kept. */
-    if (reading && !b->cleanup->issued && own_release(b->ino, b->generation, w))
-        return METADATA_WAIT;
+     * The read waits for the close() instead and then starts over: one fresh lookup or stat answers it. */
+    if (reading && !b->cleanup->issued) {
+        if (own_release(b->ino, b->generation, w)) {
+            b->cleanup->deferred = 1;
+            return METADATA_WAIT;
+        }
+        if (b->cleanup->deferred)
+            return METADATA_AFRESH;
+    }
     struct efs_delegation_view v;
     int rc = efs_client_delegation_view(b->ino, b->generation, &b->id, &v);
     if (election_in_progress(rc))
@@ -1432,9 +1439,10 @@ static void run_attr_step(struct pending_attr *p, int stop)
     efs_wait_scope_leave(&scope);
     if (rc == METADATA_LOCAL && ask_in_flight(p->barrier.ino, p->barrier.generation) != 2)
         rc = METADATA_WAIT; /* still asking, or the ask failed: look again */
-    if (rc == METADATA_LOCAL) {
-        /* Exclusive here now: no barrier was sent. Run the syscall afresh;
-         * its entry point reads the local file. */
+    if (rc == METADATA_LOCAL || rc == METADATA_AFRESH) {
+        /* Exclusive here now, or this mount's close() has ended: no barrier was
+         * sent. Run the syscall afresh; its entry point reads the local file, or
+         * takes the member's word that no rights are out, or parks again. */
         abandon_attr(p);
         efs_client_rpc_set_deadline_ms(rewalk_until);
         if (p->lookup)
@@ -1938,7 +1946,9 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         else
             rc = metadata_step(b, reading, &seen, &w, &last);
         efs_client_rpc_set_deadline_ms(previous);
-        if (rc == METADATA_RECHECK) {
+        if (rc == METADATA_AFRESH) /* a read that cannot park goes on where it is */
+            b->cleanup->deferred = 0;
+        if (rc == METADATA_RECHECK || rc == METADATA_AFRESH) {
             rc = EFS_OK;
             continue;
         }
