@@ -182,6 +182,60 @@ static int session_floor_durable(unsigned stripe,const char *spath,const uint8_t
     if(rc==EFS_OK)sealed_note(stripe,spath,uuid,floor);
     return rc;
 }
+/* K340: per ticket stream, the highest seq stored since this process started.
+ * A retry reuses its ticket's seq, so a seq above the mark was never stored
+ * before (the caller also needs roots no older than the process). Entries are
+ * dropped when the session floor passes their epoch: every store of that
+ * epoch is refused from then on, so none can come back as a retry. */
+struct first_seq { uint8_t uuid[16]; uint32_t epoch, shard; uint64_t mark; };
+static struct first_stripe {
+    pthread_mutex_t mu; struct first_seq *e; size_t n, cap; int lost; /* an entry could not be kept: no proof here */
+} first_stripes[PUT_SESSION_STRIPES]={[0 ... PUT_SESSION_STRIPES-1]={.mu=PTHREAD_MUTEX_INITIALIZER}};
+static struct first_stripe *first_for(const uint8_t uuid[16])
+{
+    unsigned h=0;for(unsigned i=0;i<16;i++)h=h*31+uuid[i];
+    return &first_stripes[h%PUT_SESSION_STRIPES];
+}
+int server_put_stream_first(const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t seq)
+{
+    struct first_stripe *st=first_for(uuid);int first=0;
+    pthread_mutex_lock(&st->mu);
+    struct first_seq *e=NULL;
+    for(size_t i=0;i<st->n && !e;i++)
+        if(st->e[i].epoch==epoch && st->e[i].shard==shard && !memcmp(st->e[i].uuid,uuid,16))e=&st->e[i];
+    if(e){first=seq>e->mark;if(first)e->mark=seq;}
+    else {
+        if(st->n==st->cap){
+            size_t cap=st->cap?st->cap*2:8;
+            struct first_seq *grown=realloc(st->e,cap*sizeof(*grown));
+            if(grown){st->e=grown;st->cap=cap;}else st->lost=1;
+        }
+        if(st->n<st->cap){
+            e=&st->e[st->n++];memcpy(e->uuid,uuid,16);e->epoch=epoch;e->shard=shard;e->mark=seq;first=1;
+        }
+    }
+    if(st->lost)first=0;
+    pthread_mutex_unlock(&st->mu);
+    return first;
+}
+void server_put_stream_first_release(const uint8_t uuid[16],uint32_t floor)
+{
+    struct first_stripe *st=first_for(uuid);
+    pthread_mutex_lock(&st->mu);
+    for(size_t i=0;i<st->n;)
+        if(st->e[i].epoch<floor && !memcmp(st->e[i].uuid,uuid,16))st->e[i]=st->e[--st->n];
+        else i++;
+    pthread_mutex_unlock(&st->mu);
+}
+unsigned server_put_stream_first_count(void)
+{
+    unsigned n=0;
+    for(unsigned i=0;i<PUT_SESSION_STRIPES;i++){
+        pthread_mutex_lock(&first_stripes[i].mu);n+=(unsigned)first_stripes[i].n;
+        pthread_mutex_unlock(&first_stripes[i].mu);
+    }
+    return n;
+}
 /* K140: stream certificates (meta/put-stream/<uuid>.<epoch>.<shard>) of this
  * uuid whose epoch is below the durable session floor, and every temporary of
  * this uuid. begin() refuses epoch < floor through the session gate before it
@@ -206,6 +260,7 @@ static int stream_sweep_entry(const char *dir,const char *name,uint32_t floor)
 static void stream_sweep_uuid(struct efsd_server *s,const uint8_t uuid[16],uint32_t floor)
 {
     char dir[EFS_MAX_PATH+80],hex[33];
+    server_put_stream_first_release(uuid,floor);
     for(unsigned i=0;i<16;i++)snprintf(hex+2*i,3,"%02x",uuid[i]);
     if(snprintf(dir,sizeof(dir),"%s/meta/put-stream",s->storage_paths[0])>=(int)sizeof(dir))return;
     DIR *d=opendir(dir);if(!d)return;

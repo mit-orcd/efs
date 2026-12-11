@@ -4,6 +4,26 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 446: K256 VERIFY](ledger/20261211-185-k256-verify.md): **Dec 11**
+- [Wave 445: K340 VERIFY; K331 not landed](ledger/20261211-184-k340-verify.md): **Dec 11**
+- [Wave 444: K343 VERIFY (TSan false report)](ledger/20261211-183-k343-verify.md): **Dec 11**
+- [Wave 443: K335 fixed (VERIFY)](ledger/20261211-182-k335-verify.md): **Dec 11**
+- [Wave 442: one libfuse per host (D116); build once per host group](ledger/20261211-181-libfuse-d116.md): **Dec 11**
+- [Wave 441: K339 and K340 evidence](ledger/20261211-180-k339-k340.md): **Dec 11**
+- [Wave 440: K338 fixed (VERIFY); K343 opened](ledger/20261211-179-k338-verify.md): **Dec 11**
+- [Wave 439: K254 retargeted to alpha 1.2 (D115)](ledger/20261211-178-k254-alpha12.md): **Dec 11**
+- [Wave 438: K342 opened](ledger/20261211-177-k342.md): **Dec 11**
+- [Wave 437: D114 host layout](ledger/20261211-176-d114.md): **Dec 11**
+- [Wave 436: K338 confirmed](ledger/20261211-175-k338-confirmed.md): **Dec 11**
+- [Wave 435: K341 opened](ledger/20261211-174-k341.md): **Dec 11**
+- [Wave 433: K338 correction](ledger/20261211-173-k338-correction.md): **Dec 11**
+- [Wave 432: K129 measured, K338 confirmed](ledger/20261211-172-k129-k338.md): **Dec 11**
+- [Wave 431: D113, K340](ledger/20261211-171-d113-k340.md): **Dec 11**
+- [Wave 430: K339 and K260 evidence](ledger/20261211-170-k339-gate.md): **Dec 11**
+- [Wave 429: K339 evidence](ledger/20261211-169-k339-evidence.md): **Dec 11**
+- [Wave 425: evidence notes](ledger/20261211-168-evidence.md): **Dec 11**
+- [Wave 423: K339 opened, K338 note](ledger/20261211-167-k339.md): **Dec 11**
+- [Wave 421: K338 opened](ledger/20261211-166-k338.md): **Dec 11**
 - [Wave 420: K261 FIXED](ledger/20261211-165-k261.md): **Dec 11**
 - [Wave 419: D112, K256 blocks alpha](ledger/20261211-164-d112.md): **Dec 11**
 - [Wave 418: K268 FIXED; K337 parked](ledger/20261211-163-k268-k337.md): **Dec 11**

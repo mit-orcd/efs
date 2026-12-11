@@ -150,8 +150,8 @@ COMMON_SRCS = src/meta/append_plan.c $(COMMON_DIR)/publication.c $(COMMON_DIR)/p
 COMMON_OBJS = $(COMMON_SRCS:.c=.o)
 LIB = libefs.a
 
-TEST_SRCS = tests/test_buf_memory_limit.c tests/test_telemetry.c tests/test_rdma_segmented.c tests/test_expiry.c tests/test_query_policy.c tests/test_query_refresh.c tests/test_txn_resolve_faults.c tests/test_txn_retire.c tests/test_pub_stage.c tests/test_k208_old_epoch_set.c tests/test_k211_pin_claim.c tests/test_namespace_session.c tests/test_query_catalog.c tests/test_name_index.c tests/test_append_transaction.c tests/test_append_cleanup.c tests/test_store_durability.c tests/test_append_receipt.c tests/test_put_ticket.c tests/test_k122_late_report.c tests/test_put_orphan.c tests/test_store_gc.c tests/test_reclaim.c tests/test_bench_latency.c tests/test_store_overwrite.c tests/test_writer_routing.c tests/test_kv_snapshot_tail.c tests/test_kv_seg_index.c tests/test_kv_seg_bloom.c tests/test_kv_lsm_concurrent.c tests/test_kv_block_hash.c tests/test_mtime_barrier.c tests/test_publication_session.c tests/test_publication_ack.c tests/test_publication_recovery.c tests/test_lane_bootstrap_recovery.c tests/test_fence_view.c tests/test_reply_buffers.c tests/test_bufpool.c tests/test_erasure.c tests/test_placement.c tests/test_rdma_xprt.c tests/test_wire.c tests/test_declaration_gate.c tests/test_data.c tests/test_kv.c tests/test_kv_lsm.c tests/test_raft_store.c tests/test_meta_apply.c tests/test_raft.c tests/test_follower_bound.c tests/test_sim.c tests/test_txn.c tests/test_session.c tests/test_lock.c tests/test_stage_evict.c tests/test_hardlink_alias.c tests/test_conn_fd.c tests/test_query_disk.c tests/test_query_delta.c tests/test_query_disk_io.c tests/test_verification_matrix.c
-TEST_BINS = tests/test_buf_memory_limit tests/test_telemetry tests/test_rdma_segmented tests/test_expiry tests/test_query_policy tests/test_query_refresh tests/test_txn_resolve_faults tests/test_txn_retire tests/test_pub_stage tests/test_k208_old_epoch_set tests/test_k211_pin_claim tests/test_namespace_session tests/test_query_catalog tests/test_name_index tests/test_append_transaction tests/test_append_cleanup tests/test_store_durability tests/test_append_receipt tests/test_put_ticket tests/test_k122_late_report tests/test_put_orphan tests/test_store_gc tests/test_reclaim tests/test_bench_latency tests/test_store_overwrite tests/test_writer_routing tests/test_kv_snapshot_tail tests/test_kv_seg_index tests/test_kv_seg_bloom tests/test_kv_lsm_concurrent tests/test_kv_block_hash tests/test_mtime_barrier tests/test_publication_session tests/test_publication_ack tests/test_publication_recovery tests/test_lane_bootstrap_recovery tests/test_fence_view tests/test_reply_buffers tests/test_bufpool tests/test_erasure tests/test_placement tests/test_rdma_xprt tests/test_wire tests/test_declaration_gate tests/test_data tests/test_kv tests/test_kv_lsm tests/test_raft_store tests/test_meta_apply tests/test_raft tests/test_follower_bound tests/test_sim tests/test_txn tests/test_session tests/test_lock tests/test_stage_evict tests/test_hardlink_alias tests/test_conn_fd tests/test_query_disk tests/test_query_delta tests/test_query_disk_io tests/test_verification_matrix
+TEST_SRCS = tests/test_buf_memory_limit.c tests/test_telemetry.c tests/test_rdma_segmented.c tests/test_expiry.c tests/test_query_policy.c tests/test_query_refresh.c tests/test_txn_resolve_faults.c tests/test_txn_retire.c tests/test_pub_stage.c tests/test_k208_old_epoch_set.c tests/test_k211_pin_claim.c tests/test_namespace_session.c tests/test_query_catalog.c tests/test_name_index.c tests/test_append_transaction.c tests/test_append_cleanup.c tests/test_store_durability.c tests/test_append_receipt.c tests/test_put_ticket.c tests/test_k122_late_report.c tests/test_put_orphan.c tests/test_store_gc.c tests/test_k340_first_write.c tests/test_reclaim.c tests/test_bench_latency.c tests/test_store_overwrite.c tests/test_writer_routing.c tests/test_kv_snapshot_tail.c tests/test_kv_seg_index.c tests/test_kv_seg_bloom.c tests/test_kv_lsm_concurrent.c tests/test_kv_block_hash.c tests/test_mtime_barrier.c tests/test_publication_session.c tests/test_publication_ack.c tests/test_publication_recovery.c tests/test_lane_bootstrap_recovery.c tests/test_fence_view.c tests/test_reply_buffers.c tests/test_bufpool.c tests/test_erasure.c tests/test_placement.c tests/test_rdma_xprt.c tests/test_wire.c tests/test_declaration_gate.c tests/test_data.c tests/test_kv.c tests/test_kv_lsm.c tests/test_raft_store.c tests/test_meta_apply.c tests/test_raft.c tests/test_follower_bound.c tests/test_sim.c tests/test_txn.c tests/test_session.c tests/test_lock.c tests/test_stage_evict.c tests/test_hardlink_alias.c tests/test_conn_fd.c tests/test_query_disk.c tests/test_query_delta.c tests/test_query_disk_io.c tests/test_verification_matrix.c
+TEST_BINS = tests/test_buf_memory_limit tests/test_telemetry tests/test_rdma_segmented tests/test_expiry tests/test_query_policy tests/test_query_refresh tests/test_txn_resolve_faults tests/test_txn_retire tests/test_pub_stage tests/test_k208_old_epoch_set tests/test_k211_pin_claim tests/test_namespace_session tests/test_query_catalog tests/test_name_index tests/test_append_transaction tests/test_append_cleanup tests/test_store_durability tests/test_append_receipt tests/test_put_ticket tests/test_k122_late_report tests/test_put_orphan tests/test_store_gc tests/test_k340_first_write tests/test_reclaim tests/test_bench_latency tests/test_store_overwrite tests/test_writer_routing tests/test_kv_snapshot_tail tests/test_kv_seg_index tests/test_kv_seg_bloom tests/test_kv_lsm_concurrent tests/test_kv_block_hash tests/test_mtime_barrier tests/test_publication_session tests/test_publication_ack tests/test_publication_recovery tests/test_lane_bootstrap_recovery tests/test_fence_view tests/test_reply_buffers tests/test_bufpool tests/test_erasure tests/test_placement tests/test_rdma_xprt tests/test_wire tests/test_declaration_gate tests/test_data tests/test_kv tests/test_kv_lsm tests/test_raft_store tests/test_meta_apply tests/test_raft tests/test_follower_bound tests/test_sim tests/test_txn tests/test_session tests/test_lock tests/test_stage_evict tests/test_hardlink_alias tests/test_conn_fd tests/test_query_disk tests/test_query_delta tests/test_query_disk_io tests/test_verification_matrix
 TEST_SRCS += tests/test_iostats_snapshot.c
 TEST_BINS += tests/test_iostats_snapshot
 TEST_SRCS += tests/test_tcp_counts.c
@@ -238,27 +238,36 @@ MGMT_SRC = src/mgmt/efs_mgmt.c
 MGMT_OBJ = $(MGMT_SRC:.c=.o)
 
 
-# fuse3 is the private libfuse 3.18.x in deps/libfuse (D84): when it is missing, `make`
-# builds it first (the libfuse recipe). EFS_FUSE_PREFIX=<dir> takes another prefix;
-# an empty EFS_FUSE_PREFIX= takes the system fuse3, which must also be >= $(FUSE_MIN).
-FUSE_MIN = 3.18.0
-FUSE_DEFAULT_PREFIX = $(CURDIR)/deps/libfuse
+# fuse3 is always one exact libfuse, the version in scripts/deps/libfuse.version, built once
+# per host by scripts/deploy-libfuse.sh into /data1/efs/libfuse/<version> (the fcstor NFS
+# home: ~/efs/libfuse/<version>) and found there by itself; or EFS_FUSE_PREFIX=<dir>. Never
+# the system fuse3, and no tree builds its own copy. LIBFUSE_VERSION=3.X.Y changes the
+# version only when given explicitly. docs/how-it-works/libfuse.md.
+LIBFUSE_VERSION ?= $(shell cat scripts/deps/libfuse.version)
+LIBFUSE_VERSION := $(LIBFUSE_VERSION)
+FUSE_ROOTS ?= /data1/efs/libfuse $(HOME)/efs/libfuse
+FUSE_FIXED := $(firstword $(foreach r,$(FUSE_ROOTS),$(if $(wildcard $(r)/$(LIBFUSE_VERSION)/lib/pkgconfig/fuse3.pc),$(r)/$(LIBFUSE_VERSION))) $(firstword $(FUSE_ROOTS))/$(LIBFUSE_VERSION))
 ifeq ($(origin EFS_FUSE_PREFIX),undefined)
-EFS_FUSE_PREFIX := $(FUSE_DEFAULT_PREFIX)
+EFS_FUSE_PREFIX := $(FUSE_FIXED)
 endif
-# EFS_FUSE_PREFIX=<dir> takes fuse3 from <dir>/lib64 or <dir>/lib first and links an rpath
-# to it. Make < 4.4 does not export to $(shell), so the path is passed there inline.
+ifeq ($(strip $(EFS_FUSE_PREFIX)),)
+$(error EFS_FUSE_PREFIX is empty: efs never builds against the system fuse3. Unset it to use $(FUSE_FIXED), or name a directory holding libfuse $(LIBFUSE_VERSION))
+endif
+# fuse3 comes from <prefix>/lib64 or <prefix>/lib, with an rpath to it. Make < 4.4 does not
+# export to $(shell), so the path is passed there inline.
 # LD_LIBRARY_PATH reaches recipes for tests that build their own fuse3 binary.
-ifneq ($(EFS_FUSE_PREFIX),)
 export PKG_CONFIG_PATH := $(EFS_FUSE_PREFIX)/lib64/pkgconfig:$(EFS_FUSE_PREFIX)/lib/pkgconfig$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH))
 export LD_LIBRARY_PATH := $(EFS_FUSE_PREFIX)/lib64:$(EFS_FUSE_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
-endif
+# The version in the prefix's own fuse3.pc: pkg-config would fall through to the system's.
+FUSE_HAVE = $(shell cat '$(EFS_FUSE_PREFIX)/lib64/pkgconfig/fuse3.pc' '$(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc' 2>/dev/null | sed -n 's/^Version: *//p' | head -n 1)
+# Refuses a prefix without fuse3.pc or with another version. Not under make -n (a dry run
+# builds nothing, and the Mac has no libfuse).
+FUSE_CHECK = $(if $(findstring n,$(firstword -$(MAKEFLAGS))),,$(if $(filter $(LIBFUSE_VERSION),$(FUSE_HAVE)),,$(error efs needs libfuse $(LIBFUSE_VERSION), but $(EFS_FUSE_PREFIX) holds $(or $(FUSE_HAVE),no fuse3.pc); on this host run: scripts/deploy-libfuse.sh (docs/how-it-works/libfuse.md))))
 # Recursive: read when a recipe runs, after a fresh tree built its prefix.
-FUSE_CFLAGS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
+FUSE_CFLAGS = $(FUSE_CHECK)$(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
 FUSE_LIBS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --libs fuse3 2>/dev/null)
-ifneq ($(EFS_FUSE_PREFIX),)
-FUSE_LIBS += -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib64 -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib
-endif
+# The local root first, so a binary built over the shared fcstor home still loads the local copy (never NFS).
+FUSE_LIBS += -Wl,-rpath,/data1/efs/libfuse/$(LIBFUSE_VERSION)/lib -Wl,-rpath,$(EFS_FUSE_PREFIX)/lib
 
 BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
               $(BLAKE3_DIR)/blake3_portable.o \
@@ -674,6 +683,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
 	python3 tests/test_build_libfuse.py
+	python3 tests/test_efs_build.py
 	python3 scripts/gen_settings.py --check
 	python3 scripts/check_k_register.py
 	python3 scripts/check_include_boundary.py --selftest
@@ -1063,6 +1073,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_put_orphan
 	./tests/test_store_gc
 	./tests/test_store_gc unlimited
+	./tests/test_k340_first_write
 	./tests/test_iostats_snapshot
 	python3 tests/test_metrics.py
 	python3 tests/test_metrics_e2e_report.py
@@ -1081,6 +1092,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_publication_ack
 	./tests/test_pub_stage
 	./tests/test_k208_old_epoch_set
+	python3 tests/test_k335_decided_lock.py
 	./tests/test_k211_pin_claim
 	./tests/test_publication_recovery
 	./tests/test_meta_apply test_k114_truncate_identity
@@ -1244,14 +1256,11 @@ efsd: $(SERVER_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SERVER_OBJS) $(LIB) $(LDFLAGS)
 
 efs-fuse: $(CLIENT_OBJS) $(LIB)
-	@pkg-config --atleast-version=$(FUSE_MIN) fuse3 || { \
-	  echo "efs-fuse needs fuse3 >= $(FUSE_MIN) (pkg-config fuse3 finds $$(pkg-config --modversion fuse3 2>/dev/null || echo none)); run: make libfuse" >&2; \
-	  exit 1; }
 	$(CC) $(CFLAGS) $(INCLUDES) $(FUSE_CFLAGS) -o $@ $(CLIENT_OBJS) $(LIB) $(LDFLAGS) $(FUSE_LIBS)
 
 # make libfuse [LIBFUSE_VERSION=3.X.Y] [LIBFUSE_PREFIX=dir] [LIBFUSE_FORCE=1]
-#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: private libfuse >= 3.18.0 (D84), latest
-#   3.18.x release by default, into deps/libfuse; a plain `make` runs it when that is missing.
+#   [LIBFUSE_TARBALL=fuse-3.X.Y.tar.gz]: the engine of scripts/deploy-libfuse.sh, the version in
+#   scripts/deps/libfuse.version by default. By itself it builds into deps/libfuse, only when asked.
 .PHONY: libfuse
 libfuse:
 	LIBFUSE_VERSION='$(LIBFUSE_VERSION)' LIBFUSE_PREFIX='$(LIBFUSE_PREFIX)' LIBFUSE_FORCE='$(LIBFUSE_FORCE)' \
@@ -1262,20 +1271,12 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
 # A new private libfuse (make libfuse) recompiles and relinks the client.
-$(CLIENT_OBJS) efs-fuse: $(if $(EFS_FUSE_PREFIX),$(if $(filter $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX)),$(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc,$(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)))
-ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
-$(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc:
-	$(MAKE) libfuse
-endif
-# Every other target that compiles or links with FUSE_CFLAGS/FUSE_LIBS needs the prefix too.
-# Order-only: $^ in their recipes must not list the .pc file.
-FUSE_TARGETS = tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface \
-  tests/faults/symlink_namespace.o tests/faults/symlink-client tests/faults/symlink-replay-client \
-  tests/faults/flock_open.o tests/faults/flock-client tests/faults/mapttl-client \
-  tests/faults/fullwait-client tests/faults/fullwait_delegation.o tests/nodirect_fs
-ifeq ($(EFS_FUSE_PREFIX),$(FUSE_DEFAULT_PREFIX))
-$(FUSE_TARGETS): | $(FUSE_DEFAULT_PREFIX)/lib/pkgconfig/fuse3.pc
-endif
+$(CLIENT_OBJS) efs-fuse: $(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)
+
+# The prefix a build uses (scripts/make_test_summary.sh asks).
+.PHONY: fuse-prefix
+fuse-prefix:
+	@echo $(EFS_FUSE_PREFIX)
 
 efs-mgmt: $(MGMT_OBJ) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(MGMT_OBJ) $(LIB) $(LDFLAGS)
@@ -1545,6 +1546,9 @@ tests/test_put_storage_fence: tests/test_put_storage_fence.c src/server/put_fenc
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 
 # K133: per-stream sequence floor of a storage member (real certificates, real lock).
+tests/test_k340_first_write: tests/test_k340_first_write.c src/server/store.c src/server/store_nvme.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
 tests/test_put_seq_floor: tests/test_put_seq_floor.c src/server/put_fence.c src/server/server_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -I. -o $@ $< $(LIB) $(LDFLAGS)
 

@@ -55,14 +55,6 @@ struct efs_raft {
     uint64_t ae_inflight_tick[EFS_RAFT_MAX_PEERS];
     uint64_t ae_inflight_commit[EFS_RAFT_MAX_PEERS];
     uint64_t ae_inflight_end[EFS_RAFT_MAX_PEERS]; /* last index that batch carried */
-    /* The batch stopped at EFS_RAFT_AE_MAX / EFS_RAFT_AE_BYTES with more
-     * entries behind it. A replacement batch for a later send_idx would
-     * carry the same window again (nothing new fits): under a publish
-     * storm (2048-pub entries, ~400 KiB each) every propose re-sent the
-     * outstanding ~1 MiB window and the follower's inbox dropped them
-     * (Sep 30 IO-500: inbox_drop 3102 on fcstor005, 950 KB AEs). A full
-     * batch waits for its reply or the heartbeat-interval resend. */
-    uint8_t ae_inflight_full[EFS_RAFT_MAX_PEERS];
     uint64_t peer_ack_tick[EFS_RAFT_MAX_PEERS]; /* transfer liveness only */
     uint64_t lead_tick; /* ticks when this replica last became leader */
     unsigned peer_ack_bits;
@@ -854,15 +846,8 @@ static int send_snap(struct efs_raft *r, int to)
     rc = send_msg(r, &m);
     free(pay);
     if (rc == EFS_OK)
-        /* End is not next_index. ae_inflight_fresh treats a batch as
-         * stale when send_idx moves past its end, so the next flush
-         * resends. A snapshot chunk's bytes do not change when a later
-         * entry is proposed, and send_idx is already past next_index
-         * for a peer in the snap window — that resend fired on every
-         * pump wake (outbox hi=2048, ~20k duplicate chunks/s, the
-         * follower's part file advancing ~10/s). The reply or one
-         * heartbeat retransmits. UINT64_MAX keeps the send_idx check
-         * from matching. */
+        /* The reply or one heartbeat retransmits. UINT64_MAX: this is no
+         * entry batch, so no reply "covers" it in the batch counters. */
         ae_inflight_set(r, to, r->next_index[to] ? r->next_index[to] : 1,
                         UINT64_MAX);
     if (rc == EFS_ERR_AGAIN) {
@@ -875,7 +860,6 @@ static int send_snap(struct efs_raft *r, int to)
         r->ae_inflight[to] = r->next_index[to] ? r->next_index[to] : 1;
         r->ae_inflight_tick[to] = r->ticks;
         r->ae_inflight_end[to] = UINT64_MAX;
-        r->ae_inflight_full[to] = 0;
         return EFS_OK;
     }
     return rc;
@@ -883,21 +867,16 @@ static int send_snap(struct efs_raft *r, int to)
 
 /* 1 if a catch-up send starting at ni to `to` is still outstanding and
  * younger than one heartbeat interval — skip; the reply or the age will
- * trigger the next send. */
+ * trigger the next send. Entries appended meanwhile wait for that reply and
+ * go as one batch (on_ae_rep sends it). Re-sending a longer batch for each of
+ * them made the bytes grow with the square of the window, and a follower that
+ * syncs per batch of a group fell hundreds of ms behind when it received both
+ * groups from one leader (K256). */
 static int ae_inflight_fresh(const struct efs_raft *r, int to, uint64_t ni)
 {
     if (r->ae_inflight[to] != ni)
         return 0;
-    if (r->ticks - r->ae_inflight_tick[to] >= (uint64_t)r->heartbeat_ticks)
-        return 0;
-    /* The outstanding batch does not cover entries appended since it
-     * was built. Waiting out the heartbeat (50 ms) left apply one
-     * index behind while every raft ACK was still ~10 us. Resend from
-     * the same next_index with the longer end; that is a replacement
-     * batch, not a second window. */
-    if (r->send_idx > r->ae_inflight_end[to] && !r->ae_inflight_full[to])
-        return 0;
-    return 1;
+    return r->ticks - r->ae_inflight_tick[to] < (uint64_t)r->heartbeat_ticks;
 }
 
 static void ae_inflight_set(struct efs_raft *r, int to, uint64_t ni,
@@ -907,7 +886,6 @@ static void ae_inflight_set(struct efs_raft *r, int to, uint64_t ni,
     r->ae_inflight_tick[to] = r->ticks;
     r->ae_inflight_commit[to] = r->commit_index;
     r->ae_inflight_end[to] = end;
-    r->ae_inflight_full[to] = 0;
 }
 
 /* Tell the follower the commit index moved, without resending the
@@ -1205,11 +1183,6 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
         }
         ae_inflight_set(r, to, m.nentries ? ni : 0,
                         m.nentries ? ni + m.nentries - 1 : m.prev_index);
-        /* Entries were left behind this window: it hit the entry or
-         * byte cap, and a later send_idx has nothing new that fits. */
-        if (m.nentries && ni + m.nentries - 1 < last_i &&
-            (!r->ae_capped || ni + m.nentries - 1 < r->send_idx))
-            r->ae_inflight_full[to] = 1;
     }
     free(m.wire);
     /* The entry is already in the leader log. A full outbox must not
@@ -1224,6 +1197,7 @@ static int broadcast_ae(struct efs_raft *r)
 {
     int i, rc = EFS_OK;
     uint32_t mask = peer_mask(r);
+    uint64_t hb = r->heartbeat_ticks;
 
     for (i = 0; i < EFS_RAFT_MAX_PEERS; i++) {
         if (i == r->id || !(mask & (1u << i)))
@@ -1236,7 +1210,13 @@ static int broadcast_ae(struct efs_raft *r)
         if (rc != EFS_OK)
             return rc;
     }
-    r->hb_elapsed = 0;
+    /* K256: the next broadcast comes when the oldest unanswered batch is a heartbeat interval old, not a whole
+     * interval after this one: a batch sent a tick after a broadcast was resent two ticks late. */
+    uint64_t wait = hb;
+    for (i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        if (r->ae_inflight[i] && r->ticks - r->ae_inflight_tick[i] < hb && hb - (r->ticks - r->ae_inflight_tick[i]) < wait)
+            wait = hb - (r->ticks - r->ae_inflight_tick[i]);
+    r->hb_elapsed = (uint32_t)(hb - wait);
     return EFS_OK;
 }
 

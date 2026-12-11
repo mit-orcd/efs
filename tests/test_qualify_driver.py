@@ -1141,6 +1141,7 @@ try:
         for d in ('/data1/efs/runs/r/w', '/data1/07/w'):
             said = subprocess.run(['bash', '-c', f'D={d}; {rule}; echo $M'], capture_output=True, text=True, check=True).stdout.strip()
             assert said == str(Q.mount_path(d)), (script, d, said)
+    assert Q.mount_dir('/data1/07/w') == '/data1/07/w'
     # Loopback and private-cluster stores only on the data volume (tests/store_root.py).
     # (not under TMPDIR: that may itself be a run directory, and the loopback would then start)
     rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', '/var/tmp/qualify-test-refused')

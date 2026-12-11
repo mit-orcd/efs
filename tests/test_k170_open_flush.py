@@ -156,6 +156,7 @@ static uint64_t stats_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTON
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 uint64_t efs_net_deadline_ms(void){return deadline;} /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+void efs_client_rpc_set_busy_end_ms(uint64_t e){(void)e;}
 int efs_client_rpc_past_deadline(void){return deadline&&stats_now_ms()>=deadline;}
 static int fenced;
 int efs_client_session_fenced(void){return __atomic_load_n(&fenced,__ATOMIC_SEQ_CST);}
