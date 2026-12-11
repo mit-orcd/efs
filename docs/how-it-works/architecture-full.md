@@ -1989,6 +1989,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D115 — The io_uring transport test of the mount goes to alpha 1.2 (user, Dec 11)
+
+The user, Dec 11, in fable's chat: "add a "K" for alpha 1.2 to test fuse io uring". [K254](../status/k/K254.md) already owes that test, so it is retargeted, not duplicated: from alpha 1.1 (D87) to alpha 1.2. What it owes: the mount over libfuse 3.18's io_uring transport, a functional gate and a rate comparison against the default `/dev/fuse` transport on the same host and build. It does not block alpha 1.0; alpha 1.0 mounts only over `/dev/fuse`. Prerequisite: a host whose kernel offers the transport and a libfuse built with liburing; both need root installs the user has not approved, so nothing is installed now. The user did not answer whether liburing goes on every host; by fable's reading, io_uring is not an alpha 1.0 matter, so the libfuse deploy records `io_uring=yes|no` per host and refuses nothing.
+
 ### D114 — Where things go on the test hosts: fcstor are servers only; per-commit source, binaries and logs (user, Dec 11)
 
 The user, Dec 11, in fable's chat, agreed a table ("the table looks good"). What holds:
