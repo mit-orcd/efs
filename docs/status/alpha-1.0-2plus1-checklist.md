@@ -432,8 +432,27 @@ Historical October 22 legend (retained):
 | K306 | the old switches stay beside the new record | Alpha 1.2 observability (D110): retiring the old trace switches | OPEN | no | [K306](k/K306.md) |
 | K307 | every investigation writes its own join and export | Alpha 1.2 observability (D110): one exporter and join tool | OPEN | no | [K307](k/K307.md) |
 | K308 | nothing stops a shared counter or lock from entering the hot path | Alpha 1.2 observability (D110): the gate for no global atomic collectors | OPEN | no | [K308](k/K308.md) |
+| K309 | concurrent PUTs of new fragments take one member-wide lock to charge quota | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K309](k/K309.md) |
+| K310 | every cached read() writes one counter shared by all reading threads | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K310](k/K310.md) |
+| K311 | concurrent write()s all update the dirty-byte total and the reclaim kick counters | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K311](k/K311.md) |
+| K312 | every reply from a member rewrites health and leader notes shared by all threads | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K312](k/K312.md) |
+| K313 | concurrent creates, unlinks and chunk PUTs queue on the one operation ID mutex | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K313](k/K313.md) |
+| K314 | every stat() and lookup on a mount takes one mutex for the lookup memo | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K314](k/K314.md) |
+| K315 | every chunk buffer the client takes or returns goes through one mutex | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K315](k/K315.md) |
+| K316 | every write() increments one wake generation shared by all writers | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K316](k/K316.md) |
+| K317 | every PUT updates a shared writer cursor and per-disk counters | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K317](k/K317.md) |
+| K318 | every metadata change updates one proposer count twice | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K318](k/K318.md) |
+| K319 | concurrent fsync() publications write shared statistics beside the apply progress word | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K319](k/K319.md) |
+| K320 | every member GETATTR writes a shared cache hit or miss counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K320](k/K320.md) |
+| K321 | RDMA connections share one receive-memory counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K321](k/K321.md) |
+| K322 | every qualifying read() updates one in-flight pair count twice | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K322](k/K322.md) |
+| K323 | flushing threads draw sequence numbers from shared counters | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K323](k/K323.md) |
+| K324 | read and write batches pick a worker through a shared round-robin cursor | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K324](k/K324.md) |
+| K325 | reclaim updates about a dozen shared counters per deleted fragment | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K325](k/K325.md) |
+| K326 | every rename(), link() or rmdir() takes a transaction number from one counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K326](k/K326.md) |
+| K327 | opens, appends and chunk flushes update small shared totals | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K327](k/K327.md) |
 
-Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 41 OPEN (308 rows).
+Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 60 OPEN (327 rows).
 <!-- K-REGISTER:END -->
 
 

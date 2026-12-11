@@ -91,6 +91,8 @@ connection, hashed slot, segment), have one writing thread, or write only when a
 
 ## Draft rows
 
+Opened Dec 11 (wave 392) as [K309](../k/K309.md) (G1), [K310](../k/K310.md) (G2), [K311](../k/K311.md) (G3), [K312](../k/K312.md) (G4), [K313](../k/K313.md) (G5), [K314](../k/K314.md) (G6), [K315](../k/K315.md) (G7), [K316](../k/K316.md) (G8), [K317](../k/K317.md) (G9), [K318](../k/K318.md) (G10), [K319](../k/K319.md) (G11), [K320](../k/K320.md) (G12), [K321](../k/K321.md) (G13), [K322](../k/K322.md) (G14), [K323](../k/K323.md) (G15), [K324](../k/K324.md) (G16), [K325](../k/K325.md) (G17), [K326](../k/K326.md) (G18), [K327](../k/K327.md) (G19).
+
 Searched `docs/status/k/` (through K308), `decisions.md` and `known-errors.md` for these names, "cache line", "false
 sharing" and "contention": no row owns the fix of any finding. [K308](../k/K308.md) names `opid_mu` (G5) and the
 `gc_*` atomics (G17) as examples and lists an inventory as owed, but its gate covers the new telemetry of K302 to K305.

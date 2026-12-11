@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 392: hot-path shared state, K309-K327](ledger/20261211-139-g-rows.md): **Dec 11**
 - [Wave 391: telemetry rows K302-K308](ledger/20261211-138-telemetry-rows.md): **Dec 11**
 - [Wave 390: K302 opened, D110](ledger/20261211-137-k302.md): **Dec 11**
 - [Wave 389: K239 follow-up](ledger/20261211-136-k239-efsd.md): **Dec 11**
