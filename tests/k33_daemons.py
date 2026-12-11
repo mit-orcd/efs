@@ -38,6 +38,7 @@ def tool(name):
 # the test ended, it kills those processes by pidfd and unmounts what is still mounted.
 JANITOR = r'''
 import os, signal, subprocess, sys
+print(flush=True)   # in its own session now: a kill of the test's process group no longer reaches it
 procs, mounts = [], []
 for line in sys.stdin:
     kind, value = line.rstrip('\n').split(' ', 1)
@@ -64,8 +65,9 @@ def guard(kind, value):
     global _janitor
     if _janitor is None:
         _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR, tool('fusermount3')],
-                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     text=True, **NO_COPY)
+        _janitor.stdout.readline()   # until setsid has run, killing the test's group kills the janitor too
     _janitor.stdin.write(f'{kind} {value}\n')
     _janitor.stdin.flush()
 
