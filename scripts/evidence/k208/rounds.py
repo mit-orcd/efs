@@ -115,7 +115,7 @@ def main(c):
         t = total[cell]
         rounds = STORM_ROUNDS if cell == 'storm' else ROUNDS
         for r in range(1, rounds + 1):
-            stop, made = threading.Event(), [0]
+            stop, made, warm = threading.Event(), [0], threading.Event()
 
             def shrinker():
                 end = time.monotonic() + STORM_S
@@ -127,6 +127,9 @@ def main(c):
                         break
                     shrink(t)
                     made[0] += 1
+                    if made[0] == 20:
+                        warm.set()
+                warm.set()
             n0, e0, l0 = t['fsync'], sum(t['err'].values()), 0.0
             t['wlong'] = t['slong'] = 0.0  # per round
             t['stale'] = t['stalemax'] = 0
@@ -134,6 +137,8 @@ def main(c):
             th = threading.Thread(target=shrinker)
             th.start()
             try:
+                if CHUNK and not os.environ.get('K208_PREWRITE') and r == 1:  # the lane's first use is after real shrinks
+                    warm.wait()
                 while th.is_alive():
                     l0 = max(l0, put(t))
             finally:
@@ -161,6 +166,13 @@ def main(c):
                 same = sum(a == b for a, b in zip(got, data))
                 fd = os.open(A.path / 'f', os.O_WRONLY)
                 print(f'  after EIO at {off}: {nxt}; third mount read {len(got)} bytes, {same} equal to the pwrite(); {cl}', flush=True)
+            if not os.environ.get('K208_CUT_INTO'):  # what a third mount sees once both writers are quiet
+                r3 = os.open(C.path / 'f', os.O_RDONLY)
+                good = sum(os.pread(r3, SIZE, off) == d for off, d in stored.items())
+                size = os.fstat(r3).st_size
+                os.close(r3)
+                print(f'  third mount: {good}/{len(stored)} written places read back, size {size} '
+                      f'({"as" if size == state["size"] else "NOT as"} the last ftruncate())', flush=True)
             print(f'round {r} {cell}: {t["fsync"] - n0} fsync, longest {l0:.3f} s, longest pwrite {t["wlong"]:.3f} s, '
                   f'{made[0]} shrinks, longest ftruncate {t["slong"]:.3f} s, '
                   f'errors {sum(t["err"].values()) - e0}, {t["pwrite"] - w0} pwrite, stale rounds {t["stale"]} (most in one pwrite {t["stalemax"]}), {where(c)}', flush=True)
@@ -188,8 +200,10 @@ try:
     c.leader_placement(1)
     print(f'mounts a=m1 b=m2 c=m3; {where(c)}', flush=True)
     main(c)
-    n = collections.Counter(m for p in work.rglob('*.log') for m in re.findall(r'k208: site=(\S+) .*ok=(\d)', p.read_text(errors='replace')))
+    n = collections.Counter(m for p in c.dir.glob('*.log') for m in re.findall(r'k208: site=(\S+) .*ok=(\d)', p.read_text(errors='replace')))
     print('member epoch checks (site, accepted):', dict(sorted(n.items())), flush=True)
+    text = ''.join(p.read_text(errors='replace') for p in c.dir.glob('n*.log'))
+    print(f'log lines over three members: {text.count("k208: sweep ")} sweep starts, {text.count("k208: retire ")} retires', flush=True)
 finally:
     c.stop_all()
-    print(f'logs in {work}', flush=True)
+    print(f'logs in {c.dir}', flush=True)

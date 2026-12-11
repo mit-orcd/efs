@@ -30910,10 +30910,8 @@ static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_un
             p.inode_gen = row.generation;
             if (!p.lane_local)
                 p.mtime_gen = 0; /* the inode group's apply reads the row's */
-            if (stages++ == 0)
-                epoch = p.content_epoch;
-            else if (p.content_epoch != epoch)
-                rc = EFS_ERR_STALE; /* one transaction, one content epoch */
+            if (stages++ == 0 || p.content_epoch < epoch)
+                epoch = p.content_epoch; /* K208 SCRATCH: the pin carries the set's lowest; each record is judged on its own */
             lane = (uint8_t)(p.chunk_index % EFS_META_LANES);
             lsh = efs_kv_lane_shard(p.ino, lane);
             if (rc == EFS_OK)

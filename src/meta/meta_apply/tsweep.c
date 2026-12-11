@@ -103,6 +103,7 @@ int efs_meta_apply_trunc_sweep(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     if (target < ln.sweep_target)
         return EFS_OK; /* obsolete command */
     if (target > ln.sweep_target) {
+        fprintf(stderr, "k208: sweep lane=%u target=%llu\n", lane, (unsigned long long)target);
         ln.sweep_target = target;
         ln.sweep_next_ci = 0;
     }
@@ -360,6 +361,7 @@ int efs_meta_apply_retire(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
         return EFS_ERR_INVAL;
     if (h.revision == UINT64_MAX)
         return EFS_ERR_INVAL;
+    fprintf(stderr, "k208: retire target=%llu\n", (unsigned long long)target);
     next = h;
     next.count = 0;
     for (uint32_t i = at + 1; i < h.count; i++)
