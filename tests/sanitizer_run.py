@@ -45,7 +45,7 @@ AUDITED = frozenset([
     'flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own',
 ] + [f'put_window_callers_{case}|tests/test_put_window_callers.py {case}'
      for case in ('ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'exits')])
-EXPECTED = {'asan': 141, 'tsan': 128}
+EXPECTED = {'asan': 142, 'tsan': 130}
 ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 NOTRUN = re.compile(rb'^(?:[^:\r\n]+: )?NOTRUN(?=[: \t(]|$)')
 OPTIONAL_LEAK_PROBE = (b'NOTRUN: independent ASan/LSan runtime probe: host refuses '
@@ -107,8 +107,10 @@ def entry_command(cmd, mode, prefix, scratch, lsan, fixture):
         # KV/Raft/session crash children start threads after fork. The lock
         # detector also aborts on the efs-fuse inode stripe set (W138); its
         # stack dump deadlocks in libtsan/glibc. Data race detection stays on.
+        # tests/tsan.supp: K343, a TSD destructor run by a cancelled worker's unwind inside read().
+        supp = Path(__file__).with_name('tsan.supp')
         env['TSAN_OPTIONS'] = (f'log_path={prefix}.tsan halt_on_error=0 die_after_fork=0 '
-                               'detect_deadlocks=0 exitcode=66 ' + os.getenv('TSAN_OPTIONS', ''))
+                               f'detect_deadlocks=0 exitcode=66 suppressions={supp} ' + os.getenv('TSAN_OPTIONS', ''))
         env['EFS_TEST_TSAN'] = '1'
     else:
         # The slow-fsync interposer for test_pump_logging loads before libasan.

@@ -340,6 +340,7 @@ int server_storage_roots_init(struct efsd_server *s)
                 "all of them as a new store)\n",fresh,n);
         goto fail;
     }
+    s->fresh_roots=fresh && fresh==n;
     for(unsigned i=0;i<n && fresh;i++){
         memcpy(markers[i],"EFSENG01",8);
         markers[i][8]=EFS_STORAGE_ROOT_FORMAT;

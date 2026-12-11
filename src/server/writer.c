@@ -38,6 +38,8 @@ __thread int efs_tls_write_known_zero;
 /* Selected --storage root for the in-flight write (see store path helpers). */
 __thread int efs_tls_write_root = -1;
 __thread int efs_tls_path_hint = -1;
+__thread int efs_tls_first_write_proof;
+__thread const struct efs_put_first_ctx *efs_tls_put_first_ctx;
 __thread int efs_tls_path_used = -1;
 
 /* One shared queue + thread set for every --storage path. Path choice is a

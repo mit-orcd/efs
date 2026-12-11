@@ -42,20 +42,29 @@ def head(line, total, fail, notrun, status):
     assert line.startswith(want), (line, want)
 
 
-def check_private_fuse_layout(layout):
-    """Run the real shell entry point with observable make/pkg-config tools."""
+def check_private_fuse_layout(layout, loads=None):
+    """Run the real shell entry point with observable make/pkg-config tools.
+    The mocked build's efs-fuse reports libfuse `loads` (default: the pin)."""
+    pin=(root/'scripts/deps/libfuse.version').read_text().strip()
     with tempfile.TemporaryDirectory(prefix='efs-summary-prefix-') as tmp:
         d = Path(tmp); (d/'scripts').mkdir(); (d/'bin').mkdir()
         prefix=d/'fuse'; lib=prefix/layout; (lib/'pkgconfig').mkdir(parents=True)
         (d/'Makefile').write_text('# mocked build and command enumeration\n')
         script=d/'scripts/make_test_summary.sh'; script.write_text(source)
+        (d/'scripts/deps').mkdir(); (d/'scripts/deps/libfuse.version').write_text(pin+'\n')
+        (d/'efs-fuse').write_text('#!/bin/sh\necho efs-fuse\necho "libfuse %s"\n' % (loads or pin)); (d/'efs-fuse').chmod(0o700)
         (d/'bin/pkg-config').write_text('#!'+sys.executable+'\nimport os\nprint("-L"+os.path.dirname(os.environ.get("PKG_CONFIG_PATH","/system/pkgconfig"))+" -lfuse3")\n')
         (d/'bin/make').write_text('#!'+sys.executable+'\nimport os,sys,json\nwith open("make-calls.jsonl","a") as f: f.write(json.dumps(dict(args=sys.argv[1:],pkg=os.environ.get("PKG_CONFIG_PATH"),ld=os.environ.get("LD_LIBRARY_PATH")))+"\\n")\nif "-n" in sys.argv: print("true")\n')
         for tool in (d/'bin').iterdir(): tool.chmod(0o700)
         env=dict(os.environ,PATH=str(d/'bin')+os.pathsep+os.environ['PATH'], EFS_FUSE_PREFIX=str(prefix),EFS_BUILD_JOBS='2',EFS_TEST_JOBS='1',TMPDIR=str(d/'tmp'))
         env.pop('PKG_CONFIG_PATH',None);env.pop('LD_LIBRARY_PATH',None)
         r=subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True,timeout=20)
+        if loads:
+            assert r.returncode==1,(r.stdout,r.stderr)
+            assert 'loads libfuse %s, not the pinned %s' % (loads,pin) in (d/'summary.txt').read_text()
+            return
         assert r.returncode==0,(layout,r.stdout,r.stderr)
+        assert 'efs-fuse loads libfuse %s (pin %s' % (pin,pin) in (d/'libfuse.log').read_text()
         rows=[json.loads(x) for x in (d/'make-calls.jsonl').read_text().splitlines()]
         assert len(rows)==2,rows
         for row in rows:
@@ -63,6 +72,8 @@ def check_private_fuse_layout(layout):
             flags=next(x for x in row['args'] if x.startswith('FUSE_LIBS='))
             assert '-L'+str(lib) in flags and '-Wl,-rpath,'+str(lib) in flags,(layout,flags)
         head((d/'summary.txt').read_text().splitlines()[0],1,0,0,'PASS')
+        empty=subprocess.run(['bash',str(script)],env=dict(env,EFS_FUSE_PREFIX=''),capture_output=True,text=True,timeout=20)
+        assert empty.returncode==1 and 'EFS_FUSE_PREFIX is empty' in (d/'summary.txt').read_text(),(empty.stdout,empty.stderr)
 
 
 def check_store_scratch():
@@ -123,6 +134,7 @@ check_store_scratch()
 
 check_private_fuse_layout('lib64')
 check_private_fuse_layout('lib')
+check_private_fuse_layout('lib', loads='3.18.2')
 
 dirs = []
 try:
