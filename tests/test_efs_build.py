@@ -37,9 +37,26 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run('xefs2', 'nohost')
     assert r.returncode == 2 and 'unknown host nohost' in r.stderr and not r.stdout, (r.stdout, r.stderr)
 
+    # Holds: the tracker is a stub curl. Another session's hold on a target refuses; one's own does not.
+    held = '[{"host":"xefs3","title":"K1 run","session_id":"other"},{"host":"xefs1","title":"mine","session_id":"me"}]'
+    curl = Path(tmp) / 'curl'
+    curl.write_text("#!/bin/sh\necho '%s'\n" % held)
+    curl.chmod(0o755)
+    env['EFS_SESSION_ID'] = 'me'
+    r = run('xefs1', 'xefs2')
+    assert r.returncode == 0, r.stderr
+    r = run('xefs2', 'xefs3')
+    assert r.returncode == 2 and 'xefs3 is held by K1 run (other)' in r.stderr, r.stderr
+    curl.write_text('#!/bin/sh\nexit 7\n')
+    r = run('xefs2')
+    assert r.returncode == 2 and 'tracker does not answer' in r.stderr, r.stderr
+    del env['EFS_SESSION_ID']
+    r = subprocess.run([str(root / 'scripts/efs-build.sh'), 'HEAD', 'xefs2'], env=env, capture_output=True, text=True)
+    assert r.returncode == 2 and 'EFS_SESSION_ID' in r.stderr, r.stderr
+
 # Every build host has a row of its own, in the same group.
 rows = {f[0]: f for f in (l.split() for l in (root / 'scripts/build-groups.tsv').read_text().splitlines())
         if f and not f[0].startswith('#')}
 for name, f in rows.items():
-    assert len(f) == 7 and rows[f[2]][1] == f[1] and rows[f[2]][2] == f[2], f
+    assert len(f) == 8 and rows[f[2]][1] == f[1] and rows[f[2]][2] == f[2], f
 print('PASS: efs-build.sh dry run and build-groups.tsv')

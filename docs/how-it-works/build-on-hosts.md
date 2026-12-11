@@ -23,19 +23,32 @@ hosts **and the build host** out of the tracker first.
 
 | | fcstor | every other host |
 | --- | --- | --- |
-| source | `~/efs/src/<commit>/` (NFS, shared) | `/data1/efs/src/<commit>/` |
-| compiled in | `/tmp/efs/build/<commit>/` on fcstor003 | the source directory |
+| source, compiled in place | `~/efs/src/<commit>/` (NFS, shared) | `/data1/efs/src/<commit>/` |
 | binaries | `/tmp/efs/bin/<commit>/` | `/data1/efs/bin/<commit>/` |
+| pinned libfuse | `~/efs/libfuse/<version>/` | `/data1/efs/libfuse/<version>/` |
 
 The binaries are `efsd`, `efs-fuse`, `efs-mgmt` and `efs-bench`. `BUILD_OK`
-beside them is written last, after each one ran there and printed the same
-`--version` as on the build host. `<commit>` is 12 characters.
+beside them is written last, after each one ran on the target and printed the
+same `--version` as on the build host. That proves they start and are the same
+build, not that every code path runs on the target's CPU; the group table is
+what guarantees that. `<commit>` is 12 characters.
 
-**libfuse.** `efs-fuse` needs libfuse on the target at the path it has on the
-build host. The build uses `/data1/efs/libfuse/<version>/` where the build host
-has it; otherwise the tree's own `deps/libfuse`, which exists only on the build
-host, so every other host is refused (`REFUSED ... efs-fuse needs libfuse at`):
-it gets the other three binaries and no `BUILD_OK`.
+**Holds.** Set `EFS_SESSION_ID` to the id you checked the hosts and the build
+host out with; a host held by another session is refused, and so is a tracker
+that does not answer (`--no-tracker` skips both).
+
+**Stage directory.** Copies inside the fcstor group go through
+`~/efs/bin-stage/<commit>/` on the shared home. D114 does not list it; like
+other per-commit directories, the next holder may remove the stage directories
+of other commits (CLEAN-IN).
+
+**libfuse.** `efs-fuse` is linked with an rpath to the pinned libfuse in the
+build host's libfuse root, so the same path must exist on every target. If the
+build host lacks it the script refuses, naming the path. `--fetch-libfuse`
+builds one inside the tree instead; then every other host is refused for
+`efs-fuse` (it gets the other three binaries and no `BUILD_OK`). The libfuse
+root names are the libfuse session's; the fcstor path above is a placeholder
+until its branch settles it.
 
 **Local changes:** `scripts/efs-build.sh --suffix k329 <tree> <host>...` builds
 the tree's uncommitted changes (new files must be `git add`ed) into
