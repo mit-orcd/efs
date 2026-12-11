@@ -162,14 +162,28 @@ Eight copies at once, three rounds: all pass, 4.3 to 5.9 s each. A 10 s
 1751.50 s of 1750 s, so the test is listed as not wired and runs as candidate
 group K291.
 
-RESULTS_PLACEHOLDER
+Other checks:
+
+- `make -i test` on amd, branch (`fd84a1a48`) against devel `f000f5dcb`: the
+  same two recipe lines fail in both, `test_k33_setup.py`
+  (`AttributeError: 'NoneType' object has no attribute 'pid'`) and
+  `test_tmpdir_hygiene.py` (bare `mkdtemp()` in `tests/test_store_durability.c`).
+- `tests/test_store_durability`, `test_shutdown_bounded.py`,
+  `test_heartbeat_shutdown.py`, `tests/test_reclaim`, `tests/test_store_gc`:
+  PASS on amd.
+- TSan and ASan, entries `startup_signal` and `heartbeat_shutdown`: PASS.
+- Candidate group K291's command: PASS, 18 s with its build.
+- Mac: the tests that slice `efsd.c` or `store.c` pass, except two that need
+  Linux or a built `libefs.a`. `gen_settings --check`,
+  `test_env_inventory.py`, `test_sanitizer_run.py`, `test_code_graph.py`,
+  `make docs-check`: PASS.
 
 ## Reproduce
 
 Build on Linux, with `EFS_STORE_ROOT` set to a run directory on the data volume:
 
 ```
-make -j16 all tests/faults/efsd
+make -j16 EFS_FAULTS=1 efs-mgmt tests/faults/efsd
 python3 tests/test_startup_signal.py
 python3 tests/test_startup_signal.py --expect-legacy    # on a devel build
 EFS_SAN_ONLY="startup_signal heartbeat_shutdown" bash tests/sanitizer_check.sh tsan
@@ -186,4 +200,4 @@ delete the run directory afterwards.
 - A stop during Raft replay on this branch.
 - The Dec 10 controller's source and signals.
 - `make test-long` and the whole sanitizer lists; Python 3.9 execution (syntax
-  only).
+  only, with macOS Python 3.9.6; amd has 3.14).
