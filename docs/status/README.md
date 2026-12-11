@@ -60,7 +60,7 @@ One row per effort; the owner supplies the exact-source verdict and remaining
 gates. This is a bounded view, not an exhaustive open-work register: the queue,
 K register, catalog and ledgers above retain the other efforts.
 
-[K171 rule B fix evidence](2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
+[Candidate 3, TCP half](2026-12/candidate-3-tcp-20261210.md) at `2e855776f`, Dec 10: FAIL, 181 PASS, 9 FAIL, 31 NOTRUN of 221 rows; new: `ftruncate()` returned `EBUSY` across a clean leader stop in the soak. RDMA half owed. [K171 rule B fix evidence](2026-12/k171-rule-b-fix-20261207.md): built on `claude/k171-rule-b`, scoped checks PASS; VERIFY and landing owed to the coordinator.
 
 [K261 one session proof per ticket batch](2026-12/k261-one-proof-20261207.md) and [K260 step 1, lent publication slot](2026-12/k260-lent-slot-20261208.md): code kept as bundles ([ledger 20261209-101](2026-11/ledger/20261209-101-branch-bundles.md)); each moved the wait without a write() or dd gain.
 
