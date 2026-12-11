@@ -27094,6 +27094,42 @@ static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const st
     return 0;
 }
 
+/* K335: a transaction that has its verdict and lost a RESOLVE still locks a lane, and a publication committed over that
+ * lane cannot apply: its pin stays and refuses this shrink. The lock may be an earlier attempt's of this very call,
+ * under another request identity. Drive every such lock with the recorded verdict (read after a ReadIndex,
+ * host_txn_coord); never decide: an undecided lock is its driver's or recovery's. */
+__attribute__((noinline))
+static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino)
+{
+    struct efs_meta_row row;
+    struct efs_txid last = {{0}};
+
+    if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK)
+        return; /* the truncate itself reports the state */
+    for (uint32_t lane = 0; lane < EFS_META_LANES; lane++) {
+        uint8_t key[EFS_KV_KEY_MAX], ik[EFS_KV_KEY_MAX], val[EFS_TXN_RECORD_MAX];
+        uint32_t kl = 0, il = 0, vl = sizeof(val);
+        struct efs_txid t;
+        struct efs_txn_parts parts;
+        int decision = EFS_TXN_UNDECIDED;
+
+        if (!(row.active_lanes & (1ull << lane)) ||
+            efs_kv_key_lane(efs_kv_lane_shard(ino, (uint8_t)lane), ino, row.generation, (uint8_t)lane, key, &kl) != EFS_OK ||
+            efs_kv_key_intent(key, kl, ik, &il) != EFS_OK ||
+            efs_kv_get(h->kv, ik, il, val, &vl) != EFS_OK ||
+            efs_txn_record_head_parse(val, vl, &t, &parts, NULL) != EFS_OK ||
+            !memcmp(t.bytes, last.bytes, EFS_TXN_ID_LEN))
+            continue;
+        last = t; /* one transaction locks many lanes */
+        uint32_t coord = efs_txn_coordinator(&t, &parts);
+        if (host_txn_coord(h, &t, coord, &decision) != EFS_OK ||
+            (decision != EFS_TXN_COMMIT && decision != EFS_TXN_ABORT))
+            continue;
+        int rc = host_decision_drive(h, &t, &parts, coord, decision, 1);
+        APPLY_LOG("raft-host: truncate-lock-finish ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
+    }
+}
+
 /* K204: the mount drops the connection of a reply it stops waiting for. A handler that goes on after that (its member
  * stopped and resumed) must not cut: the application may have been told the call failed. */
 static int host_caller_gone(efs_ino_t ino)
@@ -27171,6 +27207,8 @@ static void host_truncate_lazy(efs_ino_t ino, uint64_t size, uint64_t mtime,
         rc = (covered & (1u << g)) ? EFS_OK : host_read_index(h, g, &hint);
         if (rc == EFS_OK)
             covered |= (uint8_t)(1u << g);
+        if (rc == EFS_OK)
+            host_locks_finish(h, ino); /* first: a lock with a verdict can keep a pin's RESOLVE out */
         if (rc == EFS_OK && size < ex->size)
             host_pins_finish(h, ino); /* before the capture, which an unresolved one refuses */
         if (rc == EFS_OK)

@@ -759,7 +759,9 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     if (efs_client_metadata_seq)
         return efs_fuse_truncate_run(ino, size, fi); /* compound SETATTR holds the barrier */
     uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 8000;
+    /* K335: the common no-progress budget (D64). A lock an attempt of this call lost with its member goes only with
+     * the recovery pass, at 5 s of age or more; a shorter bound answered EBUSY for a cluster that was recovering. */
+    uint64_t deadline = stats_now_ms() + EFS_WAIT_B_MS;
     if (previous && previous < deadline)
         deadline = previous;
     /* Include access discovery and flushing without extending a caller budget. */
