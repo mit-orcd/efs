@@ -168,7 +168,7 @@ if [ -z \"$prefix\" ]; then
     make libfuse LIBFUSE_VERSION=$v </dev/null >libfuse.log 2>&1 || { tail -20 libfuse.log; exit 1; }
 fi
 t1=\$(date +%s)
-make -j${jobs:-\$(nproc)} \$prefix EFS_GIT_ID=$id EFS_GIT_DESCRIBE=$describe EFS_GIT_BRANCH=efs-build $BINS </dev/null >build.log 2>&1 ||
+make -j${jobs:-\$(nproc)} $prefix EFS_GIT_ID=$id EFS_GIT_DESCRIBE=$describe EFS_GIT_BRANCH=efs-build $BINS </dev/null >build.log 2>&1 ||
     { grep -m5 -B3 'error' build.log || true; tail -15 build.log; exit 1; }
 t2=\$(date +%s)
 echo \"$b: libfuse \$((t1 - t0)) s, compile \$((t2 - t1)) s\"
