@@ -17213,9 +17213,8 @@ static int host_storage_fence_members(struct efs_raft_host *h,const uint8_t uuid
         }
         snprintf(m->host,sizeof(m->host),"%s",members[i].addr);m->port=members[i].port;
         pthread_mutex_lock(&r->mu);r->refs++;pthread_mutex_unlock(&r->mu);
-        pthread_t tid;
-        if(efsd_pthread_create(&tid,host_fence_worker,m)==0)pthread_detach(tid);
-        else host_fence_worker(m); /* no thread: ask inline, as before */
+        if(efsd_pthread_create_detached(host_fence_worker,m)!=0)
+            host_fence_worker(m); /* no thread: ask inline, as before */
     }
     if(own){
         struct efs_msg_storage_session_fence_reply reply={0};

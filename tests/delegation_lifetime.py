@@ -122,9 +122,12 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
                                      struct efs_delegation_view *v)
 { (void)ino; (void)gen; (void)id; (void)v; assert(0); return EFS_ERR_IO; }
 static int observable_view(const struct efs_delegation_view *v) { (void)v; assert(0); return 0; }
+/* K298: what the cancel at a barrier's end answers, and what was left to the cleaner. */
+static int cancel_rc;
+static struct barrier_cleanup *queued;
 static int cancel_barrier(const struct barrier_cleanup *c, uint64_t until)
-{ (void)c; (void)until; assert(0); return EFS_ERR_IO; }
-static void cleanup_add(struct barrier_cleanup *c) { (void)c; assert(0); }
+{ (void)c; (void)until; assert(cancel_rc); return cancel_rc; }
+static void cleanup_add(struct barrier_cleanup *c) { assert(!queued); queued=c; }
 ''' + ''.join(func(d, s) for s in [
         'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void rearm(', 'static void wait_again(',
         'int efs_delegation_detach(', 'static int admit_refused_reader(', 'int efs_delegation_enter(',
@@ -236,6 +239,19 @@ int main(void)
         assert(efs_metadata_end(&b)==EFS_OK);
         if (!close_first) release_after_reply(&fi);
         assert(!live);
+    }
+
+    /* K298: a barrier whose cancel is refused mid-election goes to the cleaner, and the call it wrapped keeps its
+     * own verdict: ftruncate() had committed and returned EBUSY. A fenced mount still says so. */
+    {
+        const int refused[]={EFS_ERR_BUSY,EFS_ERR_NOT_PRIMARY,EFS_ERR_NO_QUORUM,EFS_ERR_NET,EFS_ERR_FENCED};
+        for (int n=0;n<5;++n) {
+            struct barrier_cleanup c={.issued=1};
+            struct efs_metadata_barrier b={.cleanup=&c};
+            cancel_rc=refused[n]; queued=NULL;
+            assert(efs_metadata_end(&b)==(refused[n]==EFS_ERR_FENCED?EFS_ERR_FENCED:EFS_OK));
+            assert(queued==&c && !b.cleanup);
+        }
     }
 
     /* K236: what a stat that sees this mount's own EXCLUSIVE grant does: wait for an ask in flight (1), read the
