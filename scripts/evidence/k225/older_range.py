@@ -11,8 +11,12 @@ Three members, two mounts (release daemons), one 128 KiB chunk, file per run.
   chunks  A's 4 KiB range is in chunk 1 and B's whole write in chunk 0 of the same two-chunk file (no overlap): both stay?
   partial both mounts write partial, overlapping ranges, neither whole: A writes [8192,12288), then B writes
           [10240,14336) and fsync()s, then A fsync()s. Who owns [8192,10240), [10240,12288) (the overlap), [12288,14336)?
-Usage (tree built with `make all`): scripts/evidence/k185/gate_ports.py scripts/evidence/k225/older_range.py [N]
-One line per run with the monotonic ms of each return, then a total per case."""
+Usage (tree built with `make all`): scripts/evidence/k185/gate_ports.py scripts/evidence/k225/older_range.py
+    [N=20] [WINDOW_RUNS=2] [LEADERS=any|together|split]
+Mount A is on logical member 1, mount B on member 2. together: both metadata leaders (groups 0 and 2) on member 1;
+split: group 0 on member 1, group 2 on member 2; any: where the elections put them.
+One line per run with the leaders, the monotonic ms of each return and the verdict (the whole file, read on both
+mounts, against what POSIX requires), then wrong/total per case. Exit 1 if any run is wrong."""
 import os, shutil, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -22,6 +26,9 @@ from k33_daemons import Cluster, Mount, root
 k33_daemons.EFSD, k33_daemons.FUSE = root / 'efsd', root / 'efs-fuse'
 CS, SMALL, AT = 128 * 1024, 4096, 8192
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+WINDOW_RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 2
+LEADERS = sys.argv[3] if len(sys.argv) > 3 else 'any'
+assert LEADERS in ('any', 'together', 'split'), LEADERS
 work = Path(tempfile.mkdtemp(prefix='efs-k225-older-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 c = Cluster(work, 'k225o', [1, 2, 3], env)
@@ -42,8 +49,34 @@ def regions(path, case):
     return ''.join((v[x:y][:1] or b'?').decode() for x, y in pick)
 
 
+def leaders():
+    """'g0=member g2=member' by logical member number, as raft-status has it now."""
+    logical = {c.node_id(i): i for i in c.ports}
+    led = c.leader_placement(1)
+    return 'g0=m%d g2=m%d' % (logical[led[0]], logical[led[2]])
+
+
+def expected(case):
+    """The file POSIX requires: every write() applied in the order the calls returned."""
+    v = bytearray(b'A' * CS)
+    if case == 'before':
+        v[:] = b'E' * CS
+    elif case == 'after':
+        v[:] = b'E' * CS
+        v[AT:AT + SMALL] = b'D' * SMALL
+    elif case == 'chunks':
+        v = bytearray(b'E' * CS + b'A' * CS)
+        v[CS + AT:CS + AT + SMALL] = b'D' * SMALL
+    else:  # window, partial
+        v[AT:AT + SMALL] = b'D' * SMALL
+        if case == 'partial':
+            v[AT + 2048:AT + 2048 + SMALL] = b'E' * SMALL
+    return bytes(v)
+
+
 def one(a, b, case, i):
     name = f'{case}{i}'
+    led = leaders()
     fa = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
     assert os.pwrite(fa, b'A' * CS, 0) == CS
     os.fsync(fa)
@@ -107,8 +140,13 @@ def one(a, b, case, i):
         ra, rb = regions(a.path / name, case), regions(b.path / name, case)
     else:
         ra, rb = at(a.path / name), at(b.path / name)
-    print(f'RUN {case} {i} A={ra} B={rb} ' + ' '.join(f'{k}={v}' for k, v in ev), flush=True)
-    return ra, rb, ev
+    want = expected(case)
+    wrong = (a.path / name).read_bytes() != want or (b.path / name).read_bytes() != want
+    wrong = wrong or ('B.sees.D', 'not in 100 s') in ev
+    verdict = 'WRONG' if wrong else 'ok'
+    times = ' '.join(f'{k}={v}' for k, v in ev)
+    print(f'RUN {case} {i} {verdict} A={ra} B={rb} leaders[{led}] mountA=m1 mountB=m2 {times}', flush=True)
+    return wrong, led
 
 
 try:
@@ -116,21 +154,22 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
     c.wait_members([1, 2, 3], 3)
+    if LEADERS != 'any':
+        k33_daemons.place_leaders(c, 1, groups=(0,))
+        k33_daemons.place_leaders(c, 2 if LEADERS == 'split' else 1, groups=(2,))
     a, b = Mount(c, 1, 'mnta'), Mount(c, 2, 'mntb')
+    bad = 0
     for case in ('before', 'after', 'window', 'chunks', 'partial'):
-        res = [one(a, b, case, i) for i in range(2 if case == 'window' else N)]
-        if case == 'window':
-            print('TOTAL window: see the RUN lines (B.sees.D is the monotonic ms B first read A\'s bytes, no fsync() by A)', flush=True)
-        elif case in ('chunks', 'partial'):
-            seen = sorted({(r[0], r[1]) for r in res})
-            print(f'TOTAL {case}: regions read (A mount, B mount) over {N} runs: {seen}', flush=True)
-        else:
-            want = 'E' if case == 'before' else 'D'
-            lost = sum(1 for r in res if r[0] != want or r[1] != want)
-            print(f'TOTAL {case}: {N - lost} of {N} read {want} on both mounts, {lost} did not', flush=True)
+        res = [one(a, b, case, i) for i in range(WINDOW_RUNS if case == 'window' else N)]
+        lost = sum(wrong for wrong, _ in res)
+        bad += lost
+        seen = ', '.join(sorted({led for _, led in res}))
+        print(f'TOTAL {case} mode={LEADERS}: {lost} wrong of {len(res)}; leaders seen: {seen}', flush=True)
+    print(f'RESULT mode={LEADERS}: {"FAIL" if bad else "PASS"} ({bad} wrong runs)', flush=True)
 finally:
     c.stop_all()
     if sys.exc_info()[0] is None:
         shutil.rmtree(work, ignore_errors=True)
     else:
         print('kept', work)
+sys.exit(1 if bad else 0)

@@ -198,6 +198,7 @@ K226	b	G	test_k226_lock_release_mounted,test_k226_waiter_owed_mounted	-	-	tcp	3	
 K235	b	G	test_k235_ofd_release_mounted	-	-	tcp	3	30
 K204	b	G	test_k204_pin_finish,test_k204_own_marks,test_k204_getattr_eio,test_k204_lookup_eio	-	-	tcp	3	30
 K230	b	G	test_k190_wave,test_k190_unmount_hold	-	-	tcp	3	30
+K236	a	G,K236	test_k236_cross_mount.py --members 6 --fence-receipt,test_k236_cross_mount.py --failed-shared-write,test_k236_cross_mount.py --failed-shared-append,test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier,test_k236_cross_mount.py --cancel-stat --worker-pressure --open-pressure --independent-recall --lost-access-reply --metadata-revision,test_k236_cross_mount.py --fence-receipt-restart,test_k236_cross_mount.py --concurrent-shared-writes,test_k236_cross_mount.py,test_k236_cross_mount.py --contended-recall,test_k236_cross_mount.py --created-lost-reply --created-first-flush --created-commits,test_k236_cross_mount.py --created-window-peer,test_k236_cross_mount.py --stat-beside-creates,test_k236_cross_mount.py --own-barrier,test_k236_cross_mount.py --reopen,test_k236_cross_mount.py --parked-open	-	-	tcp	3	30
 K237	b	G	test_k237_again_wait,test_k171_held_unit_deadline	-	-	tcp	3	30
 K190	b	G	test_k190_cut,test_k190_dead_set,test_k190_wave,test_k190_size_past_refused	-	-	tcp	3	30
 K240	b	G	test_k240_report_no_id	-	-	tcp	3	30
