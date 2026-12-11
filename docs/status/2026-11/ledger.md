@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 410: K261 measurement; K333 opened](ledger/20261211-156-k333.md): **Dec 11**
 - [Wave 408: K330 FIXED](ledger/20261211-155-k330-fixed.md): **Dec 11**
 - [Wave 407: K261 design; K331, K332 opened](ledger/20261211-154-k261-design.md): **Dec 11**
 - [Wave 406: K330 opened](ledger/20261211-153-k330.md): **Dec 11**
