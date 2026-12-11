@@ -1,7 +1,7 @@
 # K283: metadata calls behind an unresolved publication (December 11)
 
 Verdict: red-before PASS, fix PASS on an idle-to-moderately-loaded host; gates below. Stops at VERIFY. Not merged.
-Branch `claude/elegant-tesla-4ee1e7` from devel `168d066d0`. Row: [K283](../k/K283.md); follows the
+Branch `claude/elegant-tesla-4ee1e7` from devel `168d066d0`, devel `7f5ef1531` merged in. Row: [K283](../k/K283.md); follows the
 [K280 same-size page](k280-same-size-truncate-20261209.md).
 
 ## In POSIX terms
@@ -77,7 +77,8 @@ a fallback would have added held entries.
 ## Limits
 
 - The time left still grows with the number of pinned publications: 19 × 2 × 150 ms = 5.7 s of the 8 s that
-  `ftruncate()` has. A slower commit, or more pins, can still end in `EIO`.
+  `ftruncate()` has. A slower commit, or more pins, can still end in `EIO`. On `bdd1f3a15`, growing `ftruncate()`
+  returned 0 in 13 of 13 runs: 6.38 to 6.43 s alone (5), 6.53 to 7.12 s with four copies at once (8).
 - A member that holds a retired replica of a group (after a membership change) gets no local verdict for the batch and
   falls back to the serial loop: as slow as before for that group. By reading, not run.
 - When a group gives no answer, a drive now waits for the batch and then for the loop's first shard of that group.
@@ -88,8 +89,9 @@ a fallback would have added held entries.
 
 ## Environment and reproduction
 
-Tested source: red on devel `168d066d0`, green on `202caef3a` (`src/` unchanged by the later docs commits); trees
-copied with `git archive` and built there with `tests/faults/efsd` (no build id).
+Tested source: red on devel `168d066d0`; first green on `202caef3a` (later commits there change only a comment in
+`src/`); repeats, one-hop check and `make test` on the merged head `bdd1f3a15`. Trees copied with `git archive` and
+built there with `tests/faults/efsd` (no build id).
 amd (32 CPUs, shared, load 8 to 12), three loopback members, TCP, buffered I/O, system libfuse 3.18.2
 (`EFS_FUSE_PREFIX=`), stores `/data1/efs/runs/k283-20261211/store` (`EFS_STORE_ROOT`), 1 GiB quota, 128 MiB file.
 fcstor005 and fcstor006/008-012 did not answer ssh, so nothing ran there.
@@ -105,4 +107,11 @@ assertion. Cleanup: the test stops its own daemons and mounts; delete `<dir>`.
 
 ## Gates
 
-GATES
+| Check | Result |
+| --- | --- |
+| `make -i test`, amd, `EFS_FUSE_PREFIX=`, merged head `bdd1f3a15` | PASS against devel: the same four `Error 1` lines as devel `168d066d0` (Makefile:675 `test_build_libfuse` prefix, :874 `k33_daemons` pid, :925 `test_tmpdir_hygiene`, :953 qualify plan). Devel `7f5ef1531` itself was not run. An earlier head had a fifth, `test_k168_hint_writers` (new local hint not counted), fixed |
+| K283 group commands (grow, chmod, utimens), `one_hop.py`, `test_k152_double_stale` (log order holds), `test_k204_pin_finish`, merged head | PASS |
+| `test_k280_same_size_truncate`, `test_k148_dead_coordinator`, `test_k148_peer_silent`, `test_k209_late_prepare`, `test_k211_pack_apply_race`, `202caef3a` | PASS |
+| `test_k208_shrink_beside_fsync` | FAIL on both: "0 stale rounds, the cell tested nothing", 3 of 3 on devel `168d066d0` and 3 of 3 on `202caef3a` |
+| Mac: slicer tests of the touched functions, `gen_settings --check`, env inventory, sanitizer scheduler, `make docs-check` | PASS (`test_k32_entry_count`, `test_mkdir_admission_apply`, `test_txn_decision_sweep`, `test_dir_migrate_visibility` need `libefs.a`: run on amd, PASS) |
+| Sanitizers | NOTRUN |
