@@ -42,8 +42,7 @@ backing-store paths, stop the run.
 
 The test fixtures take the run's store directory from `EFS_STORE_ROOT`: set it to
 that directory before `make test`, `make test-long` or a single daemon test.
-Without it no test daemon starts, and there is no fallback. Work directories and
-FUSE mount points stay under `TMPDIR`, which is not a store location.
+Without it no test daemon starts, and there is no fallback. Temporary work directories may use `TMPDIR`.
 
 Store locations:
 
@@ -57,6 +56,15 @@ Store locations:
   `/data1/NN`, the slot your run owns (D47), cleaned when the run ends.
 - Never place a run's stores beside the live cluster's or live client's paths
   on a host that runs one.
+
+## EFS client mount points
+
+Create every EFS client mount point under `/data1/efs/mounts/` on the client
+host, including private clusters, benchmarks and test fixtures. Before mounting,
+verify the designated data volume is mounted, create the mount directory there
+if needed, and check the resolved path that the client or harness will use.
+If the directory cannot be created or used, stop before mounting and tell the
+user the host, exact path and error. Never substitute scratch, home or `/tmp`.
 
 ## Evidence and reproducibility
 

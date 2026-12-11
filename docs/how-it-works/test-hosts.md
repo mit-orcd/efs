@@ -53,7 +53,7 @@ gate does the same. Set `EFS_FUSE_PREFIX=<dir>` only to take another prefix
 ## Never touch
 
 On any host: `efsd` on ports 17432 to 17435, everything under `/data1/efs`
-outside your own `runs/<run>` directory (read only), the `efs` user's mounts and
+outside your own `runs/<run>` and assigned [client mount directory](../../AGENTS.md#efs-client-mount-points) under `/data1/efs/mounts/` (read only), the `efs` user's mounts and
 processes that you did not start, ports 27432 and 27433,
 `/data1/efs/mnt`, `/data1/efs/orcd-mini-mnt`, the `efs-fuse` process of that
 mount on node9900, the stores on fcstor003 to 006 and the `/tmp/efs-mount`
