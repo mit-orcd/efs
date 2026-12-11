@@ -418,7 +418,7 @@ Historical October 22 legend (retained):
 | K292 | Parallel verified recovery | Alpha 1.1, another agent's row (Codex, worktree `alpha11-hot-path-register`, `docs/status/k/alpha-1.1/`) | OPEN | no | [K292](k/K292.md) |
 | K293 | unlink() of a symlink returns ENOENT while another mount's rename() onto that name is in progress, and the name stays | server, namespace: unlink() beside a decided but unresolved rename (a name lstat() shows is reported absent) | FIXED | yes | [K293](k/K293.md) |
 | K294 | After close() returned ENOSPC and the writing mount was killed, stat() and read() from another mount return EIO | client and server, a file whose only writer died with unstored bytes (availability of an existing name) | DECIDED | no | [K294](k/K294.md) |
-| K295 | Recovery reads each fragment payload twice | Alpha 1.1, another agent's row (Codex, `efs-stage3-review-20261125` worktrees, verified on Windows WSL) | OPEN | no | [K295](k/K295.md) |
+| K295 | Recovery reads each fragment payload twice | Alpha 1.1, another agent's row (Codex, `efs-stage3-review-20261125` worktrees, verified on Windows WSL) | CLOSED | no | [K295](k/K295.md) |
 | K296 | No server-side way to find the session that holds a file's cache rights | operations, mgmt / the operator fence of a dead mount under P25 (K236, K294) | FIXED | no | [K296](k/K296.md) |
 | K297 | Reclaim removes a chunk or a packed segment while a recovery proof guards it | server, store: reclaim against recovery (reported by another agent, Codex; not yet reproduced on this workstream) | FIXED | yes | [K297](k/K297.md) |
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | FIXED | yes | [K298](k/K298.md) |
@@ -454,7 +454,7 @@ Historical October 22 legend (retained):
 | K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk (by reading, not reproduced) | OPEN | no | [K328](k/K328.md) |
 | K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | OPEN | yes | [K329](k/K329.md) |
 
-Current counts: 12 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 61 OPEN (329 rows).
+Current counts: 12 FIXED / 232 VERIFIED / 9 VERIFY / 7 CLOSED / 9 DECIDED / 60 OPEN (329 rows).
 <!-- K-REGISTER:END -->
 
 
