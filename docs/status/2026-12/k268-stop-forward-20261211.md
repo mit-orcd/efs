@@ -30,7 +30,7 @@ Cost: a member stopped beside a hung leader exits in about 2.2 s, not 1 s; a for
 
 ## Results
 
-Source: devel `168d066d0` against this branch. Builds: `make EFS_FAULTS=1`-style targets `all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client`. Three members and the mounts on one host, stores on the data volume.
+Source: devel `168d066d0` against this branch (the fix as in `cea16904a`). After merging devel `8a0e0adb2` (K283, also in `raft_host.c`) the forced case ran again on amd: TCP 5 of 5 at 2.07 to 2.83 s, RDMA 3 of 3 at 2.22 to 2.77 s. Builds: `make EFS_FAULTS=1`-style targets `all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client`. Three members and the mounts on one host, stores on the data volume.
 
 - fcstor003: TCP, private libfuse (`make libfuse`), stores on `/data1/07`.
 - amd: TCP, and RDMA over soft RoCE `rxe0` (functional only), system libfuse (`EFS_FUSE_PREFIX=`), stores under `/data1/efs/runs/k268-stop`.
@@ -64,7 +64,16 @@ Rolling restart beside a hung leader (`scripts/evidence/k268/rolling.py hung`, a
 
 The second stop took at most 2.1 s on both. Every exit was status 0, `orderly`; every restart served again; every name a successful call made was present at the end. The `EIO` share of runs is higher on the fix (7 of 40 against 2 of 21); on these counts that is not distinguishable from chance, and `EIO` is what a forward cut with an unknown outcome returns. One further run of the fix printed no result line (the loop kept only that line, so the reason is lost); 20 runs after it all completed.
 
-Healthy control (`rolling.py healthy 3`, 9 restarts a run, 3 runs a tree): exits at most 2.1 s on both; no `EIO` on either; `rename()` `EBUSY` 13 times on devel and 3 on the fix; every successful call's name was present afterwards.
+On fcstor003, 3 runs a tree: devel's first stop 29.55 to 29.6 s in 3 of 3, the fix's 2.22 to 2.32 s; two calls returned `EIO` on the fix, none on devel.
+
+Healthy control (`rolling.py healthy 3`: 9 restarts a run, no hung member, 3 runs a tree on each host): exits at most 2.1 s on both trees and every successful call's name was present afterwards.
+
+| Host | devel errors | fix errors |
+| --- | --- | --- |
+| amd | `rename()` `EBUSY` 13 | `rename()` `EBUSY` 3 |
+| fcstor003 | `rename()` `EBUSY` 2 | `rename()` `EBUSY` 6, `EIO` 1 |
+
+To see whether the fix causes errors there, a scratch build that logged every dial ran 8 more healthy runs (72 restarts) on amd: it dialled twice, both answered, and cut nothing. The one `EIO` on fcstor003 was not traced.
 
 The leader resumed right after SIGTERM (`tell_leader_lost.py stop-resume`, so the dial is answered): `fsync()` and `stat()` succeed on both trees, TCP and RDMA, exit 0.7 to 2.3 s.
 
@@ -75,7 +84,8 @@ Whether it blocks a rolling restart: it delays one. On devel the stop of the for
 - `tests/test_k268_stop_forward.py`: mounted, candidate group `K268`; red on devel in all 19 forced runs above, green on the fix. Eight copies at once on amd: all pass in 43 s, slowest exit 3.0 s.
 - `tests/test_remote_cmd_halted_peer.py`: a forward the stop cut is not sent again; fails with that line removed.
 - Four other harnesses that compile slices of these functions got stubs.
-- `make -i test` on amd: UNIT_GATE
+- `make -i test` on amd, devel `8a0e0adb2` and merged head `ed1cf2e30`: the same four commands fail on both (`test_build_libfuse.py`, `test_k33_setup.py`, `test_tmpdir_hygiene.py`, `test_qualify_driver.py`).
+- `make docs-check` passes.
 
 ## Reproduce
 
@@ -96,3 +106,4 @@ For RDMA add `EFS_TRANSPORT=rdma EFS_RDMA_DEV=<device> EFS_TEST_HOST=<its IPv4 a
 - A target that is itself stopping refuses the dial, so a forward to it is cut: two members stopped at once.
 - A healthy target too loaded to answer a hello in 2 s is cut the same way.
 - Six or nine members, multi-host RDMA, and hardware RDMA were not run.
+- The row's timing reproducer was not run with the final build on amd or over RDMA; the forced case was.
