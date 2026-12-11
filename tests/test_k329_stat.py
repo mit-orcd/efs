@@ -94,9 +94,10 @@ def lag(a):
 
 
 def held_files(a, group):
-    """Eight files a mount holds open with 12 KiB unstored, and a fresh mount that has not used their shards. A file
-    lives in its directory's group, and directories are spread over both: some of eight are in this one."""
-    names = [f'g{group}-d{i}/f' for i in range(8)]
+    """Sixteen files a mount holds open with 12 KiB unstored, and a fresh mount that has not used their shards. A file
+    lives in its directory's group, and directories are spread over both: some are in this one (all in the other:
+    1 in 65536)."""
+    names = [f'g{group}-d{i}/f' for i in range(16)]
     fds = []
     for name in names:
         os.mkdir((a.path / name).parent)
@@ -161,8 +162,12 @@ def busy(a):
     assert not bad, f'stat() while a group did not apply (group, file, result, seconds): {bad}'
 
 
+SESSIONS = 12
+
+
 def silent(a):
-    mounts = [a] + [k.Mount(c, 1 + i % 3, f's{i}') for i in range(5)]   # a session lands in either group at random
+    # a session lands in either group at random: twelve of them are all alike 1 time in 2048
+    mounts = [a] + [k.Mount(c, 1 + i % 3, f's{i}') for i in range(SESSIONS - 1)]
     files = []
     for i, m in enumerate(mounts):
         files.append([])
@@ -176,7 +181,7 @@ def silent(a):
             assert os.pwrite(fd, b'd' * 4096, 0) == 4096
             os.fsync(fd)
         return 'stored'
-    threads = [threading.Thread(target=lambda i=i: results.update({i: call(lambda: store(i))})) for i in range(6)]
+    threads = [threading.Thread(target=lambda i=i: results.update({i: call(lambda: store(i))})) for i in range(SESSIONS)]
     os.mkfifo(asks[1])
     try:
         for t in threads:
@@ -196,12 +201,12 @@ def silent(a):
     took = [int(x) for x in re.findall(r'host-fault: session ask group=0 rc=-?\d+ ms=(\d+)', logs)]
     held = logs.count('host-fault: EFS_FAULT_SESS_ASK_HOLD_FILE held')
     print(f'{held} questions held by the silent leader; {len(took)} asked, longest answered after '
-          f'{max(took, default=0)} ms; {len(meanwhile)} of 6 mounts stored meanwhile', flush=True)
+          f'{max(took, default=0)} ms; {len(meanwhile)} of {SESSIONS} mounts stored meanwhile', flush=True)
     got = {i: (r[0], round(r[1], 1)) for i, r in results.items()}
     assert held, 'no session question reached the silent leader'
-    assert 0 < len(meanwhile) < 6, f'expected some mounts to wait on it and some not: {got}'
+    assert 0 < len(meanwhile) < SESSIONS, f'expected some mounts to wait on it and some not: {got}'
     assert max(took) < 1000, f'a member waited {max(took)} ms for the silent leader'
-    assert all(r[0] == 'stored' for r in results.values()) and len(results) == 6, f'pwrite()+fsync(): {got}'
+    assert all(r[0] == 'stored' for r in results.values()) and len(results) == SESSIONS, f'pwrite()+fsync(): {got}'
 
 
 try:
