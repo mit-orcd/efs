@@ -218,6 +218,51 @@ int efs_meta_pub_pinned(struct efs_kv *kv, efs_ino_t ino, uint64_t gen)
     return any ? EFS_ERR_BUSY : EFS_OK;
 }
 
+int efs_meta_pub_pin_held(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_txid *t)
+{
+    uint8_t pk[24 + EFS_TXN_ID_LEN], have[PUB_STAGE_VAL_MAX];
+    uint32_t hl = sizeof(have);
+
+    pub_pin_prefix(ino, gen, pk);
+    memcpy(pk + 24, t->bytes, EFS_TXN_ID_LEN);
+    int rc = efs_kv_get(kv, pk, sizeof(pk), have, &hl);
+    return rc == EFS_OK ? 1 : rc == EFS_ERR_NOT_FOUND ? 0 : rc;
+}
+
+struct pub_below { uint64_t target; int found, rc; };
+static int pub_below_cb(void *user, const uint8_t *key, uint32_t klen, const uint8_t *val, uint32_t vlen)
+{
+    struct pub_below *a = user;
+    struct efs_meta_pub p;
+    struct efs_txid t;
+    uint32_t used = 0;
+
+    (void)key;
+    if (klen != 24)
+        return 0;
+    a->rc = efs_txn_record_head_parse(val, vlen, &t, NULL, &used);
+    if (a->rc == EFS_OK && vlen - used != EFS_PUB_STAGE_LEN)
+        a->rc = EFS_ERR_PROTO;
+    if (a->rc == EFS_OK)
+        a->rc = efs_meta_pub_stage_decode(val + used, EFS_PUB_STAGE_LEN, &p, NULL);
+    a->found = a->rc == EFS_OK && p.content_epoch < a->target;
+    return a->rc != EFS_OK || a->found;
+}
+
+int efs_meta_pub_staged_below(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint8_t lane, uint64_t target)
+{
+    uint8_t pref[24];
+    struct pub_below a = {.target = target};
+    int rc = pub_stage_key(ino, gen, lane, pref); /* chunk `lane` is in that lane: its key's first 20 bytes */
+
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_kv_scan_prefix(kv, pref, 20, pub_below_cb, &a);
+    if (a.rc != EFS_OK)
+        return a.rc;
+    return rc < 0 ? rc : a.found;
+}
+
 struct pub_owners { struct efs_txid *t; struct efs_txn_parts *parts; uint32_t cap, n; int rc; };
 static int pub_owner_cb(void *user, const uint8_t *key, uint32_t klen,
                         const uint8_t *val, uint32_t vlen)
@@ -503,15 +548,30 @@ static int pub_pin_prepare(struct efs_kv *kv, const struct efs_txid *t,
         return EFS_ERR_STALE;
     if (rc != EFS_OK)
         return rc;
-    if (row.generation != gen || row.content_epoch != epoch)
+    if (row.generation != gen)
         return EFS_ERR_STALE;
     pub_pin_prefix(ino, gen, pk);
     memcpy(pk + 24, t->bytes, EFS_TXN_ID_LEN);
     rc = efs_kv_get(kv, pk, sizeof(pk), have, &hl);
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) /* a standing pin was judged when it was written; its history may since have been retired */
         return pub_record_same(have, hl, t, pay, plen);
     if (rc != EFS_ERR_NOT_FOUND)
         return rc;
+    if (row.content_epoch != epoch) {
+        /* K208: shrinks since the capture, in this group's log order. None may have cut a byte the set claims or a
+         * byte of a chunk it stages; once written, the pin keeps every later one out. */
+        struct efs_fence_history hist;
+        uint64_t claim = rd64(pay + 17), end = rd64(pay + EFS_PUB_PIN_REACH_AT);
+        if (claim > end)
+            end = claim;
+        if (epoch > row.content_epoch || !claim)
+            return EFS_ERR_STALE;
+        rc = efs_meta_get_fence_history(kv, ino, gen, EFS_META_FENCE_INODE, &hist);
+        if (rc != EFS_OK)
+            return rc;
+        if (!efs_fence_uncut(&hist, epoch, row.content_epoch, end))
+            return EFS_ERR_STALE;
+    }
     struct efs_opid sender = {.session_epoch=efs_load_be32(pay + 41)};
     memcpy(sender.client_uuid, pay + 25, 16);
     rc = efs_delegation_publish(kv, ino, gen, &sender, rd64(pay + 45));

@@ -31,7 +31,7 @@
  * Authority 64 is the inode; 0..63 are its publication lanes. The FileID
  * generation is in the key, so inode reuse cannot inherit discarded bytes. */
 #define EFS_META_FENCE_INODE 64u
-#define EFS_META_FENCE_BYTES (16u + 24u * EFS_FENCE_HISTORY_MAX)
+#define EFS_META_FENCE_BYTES (24u + 24u * EFS_FENCE_HISTORY_MAX)
 int efs_meta_get_fence_history(struct efs_kv *kv, efs_ino_t ino,
                                uint64_t generation, uint8_t authority,
                                struct efs_fence_history *out);
@@ -1172,12 +1172,15 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
  * shows the previous mapping (and an undecided one is rechecked), a
  * committed one is BUSY until resolved, an unknown decision is BUSY. */
 #define EFS_PUB_STAGE_VERSION 3u /* includes the captured delegation grant */
-#define EFS_PUB_PIN_VERSION 4u /* includes session and grant */
+#define EFS_PUB_PIN_VERSION 5u /* includes session, grant and the staged reach (K208) */
 #define EFS_PUB_STAGE_LEN 246u
 /* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
  * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
 #define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)
-#define EFS_PUB_PIN_LEN 53u
+#define EFS_PUB_PIN_LEN 61u
+/* K208: the end of the highest staged chunk, which a set captured before a shrink must find uncut. Written by the
+ * host after efs_meta_pub_pin_encode; 0 judges the size claim alone. */
+#define EFS_PUB_PIN_REACH_AT 53u
 #define EFS_PUB_STAGE_PIN_LANE 0xFFu
 /* Most stage records one RESOLVE applies on one shard. */
 #define EFS_PUB_STAGE_RESOLVE_MAX 64u
@@ -1191,6 +1194,10 @@ int efs_meta_pub_stage_abort_hint(struct efs_kv *kv, const uint8_t *chunk_key, u
 int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub *p,
                               struct efs_opid *session);
 /* claim: the largest size any stage of the publication claims. */
+/* K208: 1 while transaction t's pin on the file stands (inode group only), 0 not, else an error. */
+int efs_meta_pub_pin_held(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, const struct efs_txid *t);
+/* K208: 1 while a stage of this file's lane captured below `target` waits for its RESOLVE, 0 none, else an error. */
+int efs_meta_pub_staged_below(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint8_t lane, uint64_t target);
 void efs_meta_pub_pin_encode(uint64_t inode_gen, uint64_t content_epoch, uint64_t claim,
                              uint8_t out[EFS_PUB_PIN_LEN]);
 int efs_meta_apply_publication_stage(struct efs_kv *kv, const struct efs_txid *t,

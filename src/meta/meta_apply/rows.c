@@ -355,8 +355,8 @@ int unpack_inode(const uint8_t *p, uint32_t n, struct efs_meta_row *r)
     return EFS_OK;
 }
 
-/* D25 history, format 2 (BE): u32 format, u32 count, u64 revision, then
- * count*(epoch, size, done lane bitmap). Absent is the empty history at
+/* D25 history, format 3 (BE): u32 format, u32 count, u64 revision, u64
+ * complete_from, then count*(epoch, size, done lane bitmap). Absent is the empty history at
  * revision 0. Malformed or other formats fail closed, never become an
  * empty history that could expose discarded bytes. */
 int efs_meta_pack_fence_history(const struct efs_fence_history *h,
@@ -365,16 +365,17 @@ int efs_meta_pack_fence_history(const struct efs_fence_history *h,
     uint32_t need;
     if (!out || !len || efs_fence_history_valid(h) != EFS_OK)
         return EFS_ERR_INVAL;
-    need = 16u + h->count * 24u;
+    need = 24u + h->count * 24u;
     if (cap < need)
         return EFS_ERR_INVAL;
-    efs_store_be32(out, 2);
+    efs_store_be32(out, 3);
     efs_store_be32(out + 4, h->count);
     be64(out + 8, h->revision);
+    be64(out + 16, h->complete_from);
     for (uint32_t i = 0; i < h->count; ++i) {
-        be64(out + 16 + i * 24, h->entries[i].epoch);
-        be64(out + 24 + i * 24, h->entries[i].size);
-        be64(out + 32 + i * 24, h->entries[i].done);
+        be64(out + 24 + i * 24, h->entries[i].epoch);
+        be64(out + 32 + i * 24, h->entries[i].size);
+        be64(out + 40 + i * 24, h->entries[i].done);
     }
     *len = need;
     return EFS_OK;
@@ -384,16 +385,17 @@ int efs_meta_unpack_fence_history(const uint8_t *value, uint32_t len,
                                   struct efs_fence_history *out)
 {
     struct efs_fence_history h = {0};
-    if (!value || !out || len < 16 || efs_load_be32(value) != 2)
+    if (!value || !out || len < 24 || efs_load_be32(value) != 3)
         return EFS_ERR_PROTO;
     h.count = efs_load_be32(value + 4);
-    if (h.count > EFS_FENCE_HISTORY_MAX || len != 16u + h.count * 24u)
+    if (h.count > EFS_FENCE_HISTORY_MAX || len != 24u + h.count * 24u)
         return EFS_ERR_PROTO;
     h.revision = rd64(value + 8);
+    h.complete_from = rd64(value + 16);
     for (uint32_t i = 0; i < h.count; ++i) {
-        h.entries[i].epoch = rd64(value + 16 + i * 24);
-        h.entries[i].size = rd64(value + 24 + i * 24);
-        h.entries[i].done = rd64(value + 32 + i * 24);
+        h.entries[i].epoch = rd64(value + 24 + i * 24);
+        h.entries[i].size = rd64(value + 32 + i * 24);
+        h.entries[i].done = rd64(value + 40 + i * 24);
     }
     if (efs_fence_history_valid(&h) != EFS_OK)
         return EFS_ERR_PROTO;

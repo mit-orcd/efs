@@ -591,9 +591,12 @@ static int sigkill_pending(int tid)
 /* libfuse calls this once for an interrupted request, under that request's lock.
  * Only a pending SIGKILL ends the call's waits: an ordinary signal must not turn
  * a write into an error. The kernel sends no second interrupt for a SIGKILL
- * that follows a handled signal, so from here on every look reads again. */
+ * that follows a handled signal, so from here on every look reads again.
+ * The signal is noted for the one wait that others can prolong without end
+ * (K208, report_waits_on_epoch). */
 static void fuse_call_interrupted(fuse_req_t req, void *rec)
 {
+    efs_wait_interrupt(rec);
     efs_wait_cancel_ask(rec, sigkill_pending, (int)fuse_req_ctx(req)->pid);
     efs_progress_cancelled(rec);
 }

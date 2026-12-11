@@ -769,6 +769,18 @@ void efs_wait_cancel(struct efs_progress *rec)
     pthread_mutex_unlock(&state_mu);
 }
 
+void efs_wait_interrupt(struct efs_progress *rec)
+{
+    if (rec)
+        __atomic_store_n(&rec->interrupted, 1, __ATOMIC_RELEASE);
+}
+
+int efs_wait_interrupted(void)
+{
+    struct efs_progress *rec = own_record();
+    return rec && __atomic_load_n(&rec->interrupted, __ATOMIC_ACQUIRE);
+}
+
 void efs_wait_cancel_ask(struct efs_progress *rec, int (*ask)(int), int arg)
 {
     rec->ask_arg = arg;

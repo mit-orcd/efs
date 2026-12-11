@@ -1,9 +1,11 @@
 # K301: a path call right after close() waits for that close, not for a timer or a barrier of its own
 
-Dec 11 2026. For [K301](../k/K301.md) (blocks alpha 1.0, D107). **This change is ready
-for VERIFY; K301 stays OPEN.** PASS for commits: `chmod()` right after `close()` now
-makes 3 Raft commits, as on a settled file (`devel` 6). FAIL for the rest of the target:
-15 RPCs against 11, and 19.2 ms against 10.5 ms (`devel` 39 ms).
+Dec 11 2026. For [K301](../k/K301.md) (blocks alpha 1.0, D107). Two changes: the first is
+merged (`4b44375ff`), the [second](#second-change-the-call-starts-over-after-the-close)
+(`f404869db`) is ready for VERIFY. The target, as restated by the coordinator: a path call
+right after `close()` costs a settled call plus the time the close takes to give its
+rights back, with 3 Raft commits, 12 RPCs and no fixed retry sleep. PASS for `chmod()` on
+intel2: 3 commits, 12 RPCs (settled 11), 19 ms against 10.5 ms settled.
 
 ## In POSIX terms
 
@@ -82,16 +84,106 @@ A larger file: 512 MiB written without `fsync()`, `close()`, then `stat()` and
 `devel`). Times that short mean the data was published by the time `close()` returned,
 so this does not exercise a long publication inside the RELEASE.
 
-## What is left
+## Second change: the call starts over after the close
 
-- 4 RPCs more than on a settled file, all reads: the LOOKUP's first look at the name
-  before it parks, and after the wake a rights view, the lookup, and a second view that
-  checks nothing changed in between. Running the syscall afresh instead would save three,
-  but a fresh run that needs a barrier would block the one thread that serves all parked
-  calls, so it is not done.
-- The wall time: 9 ms more than settled, of which about 8 ms is waiting for the RELEASE
-  to give the rights back (three of its four RPCs; the fourth runs beside the call).
-  Nothing on the lookup's side removes that; a shorter release would.
+After the first change `chmod()` still sent 15 RPCs against 11. All four extra ones were
+reads: the LOOKUP of the name before the call parks, and after the wake a rights view, that
+LOOKUP again, the same LOOKUP once more and a second view that checks nothing moved in
+between. A settled file needs one LOOKUP, because its reply says no mount holds rights.
+
+Now a call that waited for its own mount's `close()`, and has sent no barrier, is not
+resumed but run again from `ll_lookup`/`ll_getattr`. One LOOKUP answers it. If rights are
+still out (the close failed, or another mount took them) the fresh run takes a barrier and
+parks again. A read that cannot park carries on where it is.
+
+The eight milliseconds are the close's own work, three commits in series: the SURRENDER,
+then, before the next rights view is answered, one commit on the other metadata group and
+one on the home group (`host_delegation_sync`, `raft_host.c`). The call's SETATTR needs
+them done too: its barrier is refused BUSY until the other group has been told. Removing
+that time needs a server protocol change, which is a separate row.
+
+Unit cases in `tests/delegation_attr_wake.py`, `devel` `0dfeb8952` against `f404869db`:
+
+| Case | `devel` | Fix |
+|---|---|---|
+| lookup during the mount's own close: nothing sent until it ends, then one lookup, no view, no barrier | FAIL | pass |
+| the close could not give the rights back: one fresh lookup, one barrier, parked until they are back | FAIL | pass |
+| another mount took the rights as the close ended: the same | FAIL | pass |
+| a read that cannot park waits for the close, then one view, no barrier | pass | pass |
+
+The other eight cases pass on both. All twelve: three runs each with `EFS_TEST_TSAN=1` and
+`EFS_TEST_SANITIZE=1` on the Mac, clean.
+
+**intel2**, environment and method as above, `devel` `0dfeb8952` against `f404869db`,
+`efs-fuse` sha256 `7111f16d8899aad2…` and `0a5fdb34e9c1f16a…`, two repetitions, 200 calls
+per row, 0 errors:
+
+| Call right after `close()` | The call's RPCs | p50 ms `devel` | p50 ms fix |
+|---|---|---|---|
+| `chmod()` | 15 → 12 | 19.0, 19.3 | 19.7, 19.3 |
+| `utimensat()` | 15 → 12 | 28.7, 28.6 | 29.1, 28.6 |
+| `rename()` | 14 → 11 | 22.6, 22.4 | 22.4, 22.2 |
+| `unlink()` | 8 → 5 | 13.7, 14.0 | 13.5, 13.8 |
+| `chmod()`, settled file (control) | 11 | 10.4, 10.4 | 10.5, 10.5 |
+
+**Time did not change**; three reads fewer per call is the whole gain. About 1 ms was
+expected. Why it did not show was not traced. Commit proposals per call window are the same
+on both builds, RELEASE included (first repetition, `devel` and fix): `chmod()` 6.75 and
+6.80, `utimensat()` 8.82 and 8.76, `rename()` 11.74 and 11.75, `unlink()` 4.79 and 4.77.
+Settled `chmod()`: 3.
+
+### K329 on the second change
+
+Same script and method as [below](#stat-beside-a-create-load-k329), `devel` `0dfeb8952`
+against `f404869db`, 20 alternating pairs per row. No `EIO`, `EBUSY` or wrong size in any
+run; every failure is the `stat()` taking longer than 5 s.
+
+| Host, leaders | Build | Over the 5 s bound | `stat()` of the open file, p50 / max s |
+|---|---|---|---|
+| amd, split | `devel` | 0 of 20 | 1.49 / 4.20 |
+| amd, split | fix | 0 of 20 | 1.35 / 3.51 |
+| amd, together | `devel` | 17 of 20 | 6.53 / 9.02 |
+| amd, together | fix | 20 of 20 | 7.10 / 9.07 |
+| intel2, together | `devel` | 2 of 20 | 2.50 / 5.24 |
+| intel2, together | fix | 1 of 20 | 2.48 / 5.43 |
+
+amd had other jobs on it (1-minute load 3.6 to 11.6) and the fix was the slower one in 14
+of 20 pairs there with leaders together. On idle intel2 it was slower in 9 of 20, median
+difference -0.05 s, so the amd gap is not read as caused by the change. `efs-fuse` sha256:
+amd `03da224cda883f14…` and `3509f47813c75125…`, intel2 `ab8dbee74eaaee4a…` and
+`61a3e2d2e6e8b356…`.
+
+### Gates on the second change
+
+`f404869db` against `devel` `0dfeb8952`.
+
+- Mac: `test_k171_progress.py`, `test_k236_own_offer_stat.py`,
+  `test_k236_one_request_proof.py`, `test_k167_setattr_estale.py`,
+  `test_lookup_memo.py`, `test_write_privileges.py`, `test_write_budget.py`,
+  `test_flock_description_release.py`, `test_open_lease.py`, `test_put_phase.py`,
+  `test_d39_model.py`, `test_make_test_recipe.py`, `test_sanitizer_run.py`,
+  `test_rdma_progress_ready.py`, `test_soak_put_attribution.py`,
+  `delegation_lifetime.py`: pass.
+- amd: `test_k236_cross_mount.py`, every Makefile line but `--stat-beside-creates`: pass.
+  The `--created-lost-reply` line needed `tests/faults/symlink-replay-client` built first;
+  then 3 of 3.
+- amd: `test_k280_same_size_truncate.py`, `test_k296_rights_holder.py`,
+  `test_k171_idle_kick.py` 40 of 40, TSan `k171_progress`: pass.
+- amd, `make -i EFS_FUSE_PREFIX= test`: three errors on each side. Two are the same
+  (Makefile lines 675 and 874). The third differs: `test_append_single_host.py` on the
+  fix, `test_readindex_tickets.py` on `devel`, both a deliberately broken harness binary
+  that hung past its 5 s limit instead of failing (lines 1099 and 810). With 15 more runs
+  of each on both builds, `test_append_single_host.py` timed out 2 times in 16 on the fix
+  and 0 in 16 on `devel`; `test_readindex_tickets.py` 0 in 16 on the fix and 1 in 16 on
+  `devel`. Neither compiles client code, and `delegation.c` is the only source file that
+  differs.
+
+The amd and intel2 runs are of `f404869db`, before `devel` was merged into the branch.
+
+Not checked on this change: a `stat()` run again through `ll_getattr` (the unit cases and
+the mounted rows go through `ll_lookup`); `stat()` or `chmod()` after a large `close()`
+(`close_stat.py` was not rerun); settled-file RPC counts for `utimensat()`, `rename()` and
+`unlink()`, so only `chmod()` is compared with a settled call; RDMA; `make test-long`.
 
 ## Reproduce
 

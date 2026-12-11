@@ -45,7 +45,7 @@ source = r'''
 #include <stdio.h>
 #include <string.h>
 ''' + struct(client, 'efs_delegation_view') + struct(d, 'barrier_cleanup') + r'''
-enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3 };
+enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3, METADATA_AFRESH = 4 };
 static int asking;
 __attribute__((unused)) static int ask_in_flight(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; return asking; }
 static struct efs_delegation_view view;
