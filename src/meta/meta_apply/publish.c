@@ -315,11 +315,13 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
         if (p->durable_result && p->content_epoch != row.content_epoch)
             PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);
         if (p->content_epoch < row.content_epoch) {
-            /* While the set's own pin stands, nothing has cut it since the PREPARE judged it, even if the history
-             * that showed so is retired by now. Without the pin (a late stage, K215) it is judged again. */
-            rc = mode && mode->self && !mode->dry ? efs_meta_pub_pin_held(kv, p->ino, row.generation, mode->self) : 0;
-            if (rc == 0)
-                rc = publish_uncut(kv, p, &row);
+            /* A set's commit stands only while its own pin does: nothing has cut it since the PREPARE judged it, even
+             * if the history that showed so is retired by now. Without the pin (a late stage, K215) it is refused: the
+             * claim alone does not cover the whole stored chunk, the apply knows no chunk size, and the sweep may have
+             * passed the lane already. A PREPARE or a direct publication is judged by the history; the lane stamp
+             * below refuses it once the sweep has been there, and before that the sweep clips what it stored. */
+            rc = mode && mode->self && !mode->dry ? efs_meta_pub_pin_held(kv, p->ino, row.generation, mode->self)
+                                                  : publish_uncut(kv, p, &row);
             if (rc < 0)
                 return rc;
             if (!rc)

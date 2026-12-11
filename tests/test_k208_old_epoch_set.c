@@ -335,6 +335,77 @@ static void cell_late_home(int swept)
     efs_kv_mem_free(f.kv);
 }
 
+/* A late stage whose claim ends inside its chunk, and a cut above the claim: the lane is swept, then the stage commits,
+ * then the entry is retired. The stored image is a whole chunk, so a commit judged by its claim alone would bring back
+ * the bytes beyond the cut. */
+static void cell_late_tail(void)
+{
+    uint64_t claim = 2ull * CS + 100, cut = 2ull * CS + 1000;
+    struct fixture f;
+    struct set s;
+    int before = failures;
+
+    start(&f);
+    uint32_t lsh2 = efs_kv_lane_shard(f.ino, 2);
+    CHECK(efs_meta_apply_activate_lanes_at(f.kv, f.ino, 1ull << 2, f.row.content_epoch) == EFS_OK &&
+          efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "lane 2, in the inode's group");
+    CHECK(cut_to(&f, FAR - 4096) == EFS_OK, "a shrink far from A's bytes");
+    struct efs_meta_pub p = pub_of(&f, 2, 0, 0xC2);
+    p.new_size = claim;
+    p.lane_local = 0;
+    mint(&s.t, 95);
+    s.parts = parts_for(&f, &s.t);
+    s.parts.shard[s.parts.shard[0] == f.ish] = lsh2;
+    CHECK(prep_chunk(&f, &s.t, &s.parts, &p) == EFS_OK, "stage chunk 2");
+    CHECK(prep_pin(&f, &s.t, &s.parts, f.row.content_epoch) == EFS_OK, "pin");
+    CHECK(efs_txn_decide_parts(f.kv, f.ish, &s.t, &s.parts, EFS_TXN_COMMIT) == EFS_OK, "decide");
+    CHECK(efs_meta_apply_txn_resolve(f.kv, &s.t, f.ish, EFS_TXN_COMMIT) == EFS_OK, "resolve the inode shard");
+    CHECK(efs_meta_apply_txn_retire(f.kv, f.ish, &s.t, T0 + 1000) == EFS_OK, "retire: the pin goes, a stage remains");
+    CHECK(cut_to(&f, cut) == EFS_OK, "B cuts above the claim, inside the chunk");
+    CHECK(sweep(&f, 0) == 0, "the sweep finishes every lane, the entry is not yet retired");
+    int late = efs_meta_apply_txn_resolve(f.kv, &s.t, lsh2, EFS_TXN_COMMIT);
+    CHECK(sweep(&f, 1) == 0, "the entry is retired");
+    uint32_t seen = gen_of(&f, 2) == G(2, 0xC2) ? visible(&f, 2) : 0;
+    printf("late commit rc=%d, a read of chunk 2 returns %u stored bytes (cut at %u)\n", late, seen, 1000u);
+    CHECK(seen <= 1000, "no stored byte beyond the cut");
+    CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+    printf("%s: a stage that outlived its pin, cut above its claim inside its chunk\n", failures == before ? "ok" : "RED");
+    efs_kv_mem_free(f.kv);
+}
+
+/* The direct publication of the same shape, judged by its claim alone: before the sweep it is stored and the cut masks
+ * it, then the sweep clips it; after the sweep the lane stamp refuses it. */
+static void cell_direct_tail(int swept)
+{
+    uint64_t claim = 2ull * CS + 100, cut = 2ull * CS + 1000;
+    struct fixture f;
+    int before = failures;
+
+    start(&f);
+    CHECK(efs_meta_apply_activate_lanes_at(f.kv, f.ino, 1ull << 2, f.row.content_epoch) == EFS_OK &&
+          efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "lane 2, in the inode's group");
+    CHECK(cut_to(&f, FAR - 4096) == EFS_OK, "a shrink far from A's bytes");
+    CHECK(efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "row");
+    struct efs_meta_pub p = pub_of(&f, 2, 0, 0xC2);
+    p.new_size = claim;
+    p.lane_local = 0;
+    CHECK(cut_to(&f, cut) == EFS_OK, "B cuts above the claim, inside the chunk");
+    if (swept)
+        CHECK(sweep(&f, 0) == 0, "the sweep finishes every lane, the entry is not yet retired");
+    int rc = efs_meta_apply_publish(f.kv, &p);
+    if (swept) {
+        CHECK(rc == EFS_ERR_STALE && gen_of(&f, 2) != G(2, 0xC2), "the lane stamp refuses it");
+    } else {
+        CHECK(rc == EFS_OK && visible(&f, 2) == 1000, "stored, and a read stops at the cut");
+    }
+    CHECK(sweep(&f, 1) == 0, "the entry is retired");
+    CHECK(gen_of(&f, 2) != G(2, 0xC2) || visible(&f, 2) == 1000, "no stored byte beyond the cut after the retire");
+    CHECK(size_now(&f) == cut && efs_meta_apply_check(f.kv) == EFS_OK, "st_size stays at the cut");
+    printf("%s: a direct publication cut above its claim inside its chunk, %s\n", failures == before ? "ok" : "RED",
+           swept ? "applied after the sweep" : "applied before the sweep");
+    efs_kv_mem_free(f.kv);
+}
+
 /* O_APPEND beside the pinned old-epoch set. */
 static struct efs_opid g_appender;
 
@@ -430,6 +501,9 @@ int main(void)
     cell_late(1, EFS_META_LANES + 1);
     cell_late_home(0);
     cell_late_home(1);
+    cell_late_tail();
+    cell_direct_tail(0);
+    cell_direct_tail(1);
     cell_append(0, "reserved while pinned");
     cell_append(1, "reserved before the PREPARE");
     printf("K208 old-epoch set: %d failed checks\n", failures);
