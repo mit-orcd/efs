@@ -1976,7 +1976,7 @@ def g_a13(q, g):
         return NOTRUN, f'a13 names {len(nodes)} members; the gate grows 3 -> 4 -> 5'
     bad = [n['addr'] for n in nodes if int(n['addr'].rsplit(':', 1)[1]) in RESERVED_PORTS or
            live_path(n['store'])]
-    if bad or mnt['path'].startswith('/data1/efs'):
+    if bad or live_path(mnt['path']):
         return FAIL, f'a13 layout uses reserved ports or /data1/efs: {bad or mnt["path"]}'
     seed = nodes[0]['addr']
     g.fixture.update(members=[f'{n["addr"]} ({n["host"]})' for n in nodes], mount=f'{mnt["host"]}:{mnt["path"]}',

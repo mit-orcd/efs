@@ -36,6 +36,10 @@ a = h.parse(__doc__, lambda p: [
     p.add_argument('--no-restart-scan', action='store_true', help='skip the restart and hardscan phases (K38 O1)'),
     p.add_argument('--ior', default=str(HOME / 'orcd/scratch/efs-io500/io500/bin/ior')),
     p.add_argument('--mpivars', default='/usr/mpi/gcc/openmpi-5.0.10rc2.2605121430/bin/mpivars.sh')])
+for p in (a.ior, a.mpivars):
+    if not Path(p).exists():   # a missing tool is the host's, not the product's: NOTRUN, before any store is made
+        print(f'VERDICT harness NOTRUN {p} missing: pass --ior / --mpivars (see the header)')
+        sys.exit(3)
 v = h.Verdicts()
 env = h.base_env(a)
 ids = list(range(1, a.members + 1))
@@ -115,8 +119,6 @@ def case(ranks, clients):
 
 
 def body():
-    for p in (Path(a.ior), Path(a.mpivars)):
-        assert p.exists(), f'{p} missing: pass --ior / --mpivars (see the header)'
     if not a.no_restart_scan:
         r = run(['cc', '-O2', '-pthread', str(h.ROOT / 'tests/tools/hardscan.c'), '-o', str(a.work / 'hardscan')])
         assert r.returncode == 0, r.stderr

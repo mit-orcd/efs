@@ -4,6 +4,8 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 423: K339 opened, K338 note](ledger/20261211-167-k339.md): **Dec 11**
+- [Wave 421: K338 opened](ledger/20261211-166-k338.md): **Dec 11**
 - [Wave 420: K261 FIXED](ledger/20261211-165-k261.md): **Dec 11**
 - [Wave 419: D112, K256 blocks alpha](ledger/20261211-164-d112.md): **Dec 11**
 - [Wave 418: K268 FIXED; K337 parked](ledger/20261211-163-k268-k337.md): **Dec 11**
