@@ -123,6 +123,10 @@ struct efs_conn *server_peer_conn_get_armed(const char *host,uint16_t port,const
 {assert(!strcmp(host,"peer") && port==17432 && ar->arm==host_leader_wait_arm && ar->disarm==host_leader_wait_disarm);
  struct host_leader_wait *w=ar->ctx;assert(ar->cut==&w->cut);
  armed_gets++;if(move_dial){w->cut=1;return NULL;}if(move_dialled)w->cut=1;return dial_fail?NULL:&peer;}
+static int host_submit_stopped;
+/* K268: the reply is there at once; tests/test_k268_stop_forward.py runs the real wait. */
+static int host_reply_wait(struct efs_conn *c,const char *host,uint16_t port,int ms)
+{(void)c;(void)host;(void)port;(void)ms;return 0;}
 '''+function('host_submit_read_only')+function('host_rpc_submit')+r'''
 static void during_recv(void){if(move_recv){assert(armed && host_submit_fwd);host_submit_fwd->lw.cut=move_recv;}}
 static struct host_fwd fw;
@@ -295,6 +299,7 @@ static int host_rpc_submit(struct efs_raft_host *h,int rid,uint8_t g,const uint8
  int rc=e->cut?EFS_ERR_IO:EFS_OK;now_us+=100;
  if(host_submit_fwd){struct host_fwd *f=host_submit_fwd;f->lw.cut=e->cut;f->lw.target=rid;f->replied|=rc==EFS_OK;f->lost=rc!=EFS_OK&&e->cut;f->cut|=f->lost;}
  return rc;}
+'''+'static int host_submit_stopped; /* K268: this member is not stopping */\n'+r'''
 '''+function('host_submit_read_only')+function('host_prepare_resendable')+csrc.report_resend_rule(s)+function('host_cmd_resendable')+function('host_remote_cmd_impl')+function('host_remote_cmd_resend')+function('host_remote_cmd')+r'''
 static struct efs_raft_host h={.raft_id=0};static struct efs_msg_raft_mkfs_reply rep;static uint8_t cmd[27]={EFS_MD_CMD_DECIDE};
 /* a size report of n records, each ticketed with the given flags */

@@ -26,6 +26,7 @@ code = r'''
 struct efs_raft_host { int raft_id; int gv; };
 #define HOST_CUT_MARK 2
 static struct { struct { int cut; } lw; } *host_submit_fwd; /* K205: not a re-sending forward */
+static int host_submit_stopped; /* K268: this member is not stopping */
 static void host_peers_get(const int *gv, uint32_t *missed, uint32_t *marked) { (void)gv; *missed = *marked = 0; }
 static uint64_t now_us;                 /* simulated clock */
 static uint64_t elected_at_us;          /* local view names rid 0 from here */
