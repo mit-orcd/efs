@@ -16,9 +16,7 @@ code=r'''
 #include <stdio.h>
 struct efs_raft_host {struct efs_kv *kv;};
 static unsigned reads,floors,ticket_reads,retire_checks;
-static uint8_t owner_group=2, ticket_read_covered;
-uint32_t efs_kv_session_shard(const uint8_t uuid[16]){assert(uuid[0]==9);return owner_group;}
-static uint8_t efs_raft_shard_group(uint32_t shard){return (uint8_t)shard;}
+static uint8_t ticket_read_covered;
 static int read_rc,floor_rc,ticket_rc,retire_rc,retired=1;
 static uint32_t ticket_state=EFS_PUT_TICKET_ADMITTED;
 static int host_read_index(struct efs_raft_host*h,uint8_t g,int*hint){(void)h;(void)g;(void)hint;reads++;return read_rc;}
@@ -32,7 +30,7 @@ static int run(uint8_t tag,int rc,uint64_t idx,uint64_t *reply_salt){
 ''' + body + r'''
  *reply_salt=rc==EFS_OK?salt:0;return rc;
 }
-static void reset(void){owner_group=2;ticket_read_covered=0;reads=floors=ticket_reads=retire_checks=0;read_rc=floor_rc=ticket_rc=retire_rc=0;retired=1;ticket_state=EFS_PUT_TICKET_ADMITTED;}
+static void reset(void){ticket_read_covered=0;reads=floors=ticket_reads=retire_checks=0;read_rc=floor_rc=ticket_rc=retire_rc=0;retired=1;ticket_state=EFS_PUT_TICKET_ADMITTED;}
 int main(void){uint64_t salt=99;
  reset();assert(!run(EFS_MD_CMD_PUT_TICKET_ADMIT,EFS_OK,7,&salt)&&salt==EFS_PUT_TICKET_ADMITTED&&!reads&&floors==1&&ticket_reads==1);
  reset();assert(!run(EFS_MD_CMD_PUT_TICKET_SETTLE,EFS_OK,7,&salt)&&salt==1&&!reads&&floors==1&&retire_checks==1);
@@ -41,17 +39,17 @@ int main(void){uint64_t salt=99;
  assert(!run(EFS_MD_REQ_PUT_TICKET_STATUS,EFS_OK,0,&salt)&&!reads&&floors==1&&ticket_reads==1);
  reset();ticket_read_covered=1;floor_rc=EFS_ERR_FENCED;
  assert(run(EFS_MD_REQ_PUT_TICKET_STATUS,EFS_OK,0,&salt)==EFS_ERR_FENCED&&!reads&&!ticket_reads&&!salt);
- /* The caller has just obtained a successful fresh owner proof. Reuse
-  * only its matching group for read-only STATUS, never across a proposal. */
+ /* STATUS skips the lane read only for a lane this request already proved: sharing a group with
+  * the session owner is not a proof when the owner's leader was asked (K329). Never across a proposal. */
  reset();read_rc=EFS_ERR_BUSY;
  assert(run(EFS_MD_REQ_PUT_TICKET_STATUS,EFS_OK,0,&salt)==EFS_ERR_BUSY&&reads==1&&!floors&&!salt);
- reset();owner_group=0;read_rc=EFS_ERR_BUSY;
+ reset();ticket_read_covered=1;read_rc=EFS_ERR_BUSY;
  assert(!run(EFS_MD_REQ_PUT_TICKET_STATUS,EFS_OK,0,&salt)&&!reads&&floors==1&&ticket_reads==1);
- reset();owner_group=0;floor_rc=EFS_ERR_FENCED;
+ reset();ticket_read_covered=1;floor_rc=EFS_ERR_FENCED;
  assert(run(EFS_MD_REQ_PUT_TICKET_STATUS,EFS_OK,0,&salt)==EFS_ERR_FENCED&&!reads&&!ticket_reads&&!salt);
- reset();owner_group=0;ticket_rc=EFS_ERR_NOT_FOUND;
+ reset();ticket_read_covered=1;ticket_rc=EFS_ERR_NOT_FOUND;
  assert(run(EFS_MD_REQ_PUT_TICKET_STATUS,EFS_OK,0,&salt)==EFS_ERR_NOT_FOUND&&!reads&&!salt);
- reset();owner_group=0;read_rc=EFS_ERR_BUSY;
+ reset();ticket_read_covered=1;read_rc=EFS_ERR_BUSY;
  assert(run(EFS_MD_CMD_PUT_TICKET_ADMIT,EFS_ERR_BUSY,7,&salt)==EFS_ERR_BUSY&&reads==1&&!floors);
  reset();assert(!run(EFS_MD_CMD_PUT_TICKET_ADMIT,EFS_OK,0,&salt)&&reads==1&&ticket_reads==1);
  int ambiguous[]={EFS_ERR_BUSY,EFS_ERR_STALE};
