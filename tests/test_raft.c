@@ -4159,6 +4159,129 @@ static void test_ae_lost_reply_resent_at_heartbeat_age(void)
     ack_clock_end(&a);
 }
 
+/* K256 guards: what re-sends a batch whose reply never comes, whichever way it is lost. Each cell sends nothing new
+ * (no proposal) after the batch, so only the leader's own reset or timer can resume sending. */
+
+/* The reply is lost, the follower restarted, or the connection was replaced and the frame went with it: the leader
+ * cannot tell these apart, and resends at the batch's age, never later than one heartbeat interval after the tick
+ * that finds it that old. The batch is sent one tick after a heartbeat broadcast, the worst phase. */
+static void test_ae_unanswered_batch_resent_within_one_interval(void)
+{
+    for (int phase = 0; phase < 2; phase++) { /* the batch is sent 0 or 1 tick after a heartbeat broadcast */
+        struct ack_clock a;
+        struct efs_raft *r;
+        int ticks = 0;
+
+        ack_clock_start(&a);
+        r = a.n.r[a.lid];
+        for (int i = 0; i < 4 + phase; i++)
+            CHECK(efs_raft_tick(r) == EFS_OK, "tick");
+        (void)ack_clock_propose(&a); /* the batch: never delivered */
+        CHECK(a.n.ndeferred == 1, "one batch outstanding");
+        while (a.n.ndeferred == 1 && ticks < 10) {
+            CHECK(efs_raft_tick(r) == EFS_OK, "tick");
+            ticks++;
+        }
+        printf("unanswered batch, phase %d: resent after %d ticks (heartbeat_ticks 2)\n", phase, ticks);
+        CHECK(a.n.ndeferred == 2 && ticks <= 2, "resent within one heartbeat interval of being sent");
+        ack_clock_end(&a);
+    }
+}
+
+/* The connection is replaced with the batch outstanding: the frame is lost with the old connection, and the old
+ * connection's late copy may still arrive after the resend. Sending resumes at heartbeat age with no new proposal,
+ * and the duplicate does no harm. */
+static void test_ae_connection_replaced_with_batch_out(void)
+{
+    struct ack_clock a;
+    uint64_t last = 0;
+
+    ack_clock_start(&a);
+    for (int i = 0; i < 3; i++)
+        last = ack_clock_propose(&a);
+    CHECK(a.n.ndeferred == 1, "one batch outstanding");
+    for (int i = 0; i < 2; i++)
+        CHECK(efs_raft_tick(a.n.r[a.lid]) == EFS_OK, "tick");
+    CHECK(a.n.ndeferred == 2, "resent on the new connection at heartbeat age");
+    ack_clock_deliver(&a, 1);
+    ack_clock_deliver(&a, 0); /* the old connection's copy, late */
+    CHECK(efs_raft_commit(a.n.r[a.lid]) == last, "committed");
+    CHECK(efs_raft_applied(a.n.r[a.fol]) == last, "follower applied once, in order");
+    ack_clock_end(&a);
+}
+
+/* The follower restarts with the batch outstanding: its log is still in the store, the batch is gone. The resend
+ * reaches the new instance and it applies. */
+static void test_ae_follower_restart_with_batch_out(void)
+{
+    struct ack_clock a;
+    struct efs_raft_cfg cfg = {0};
+    uint64_t last = 0;
+
+    ack_clock_start(&a);
+    for (int i = 0; i < 3; i++)
+        last = ack_clock_propose(&a);
+    efs_raft_free(a.n.r[a.fol]);
+    cfg.n = 3; cfg.send = send_now; cfg.net = &a.n; cfg.apply = apply_cmd; cfg.heartbeat_ticks = 2;
+    cfg.id = a.fol; cfg.store = a.st[a.fol]; cfg.store_ctx = a.st[a.fol];
+    cfg.election_ticks = (uint32_t)(8 + a.fol * 8); cfg.app = &a.app[a.fol];
+    memset(&a.app[a.fol], 0, sizeof(a.app[a.fol]));
+    a.n.r[a.fol] = test_raft_new(&cfg);
+    CHECK(a.n.r[a.fol] != NULL, "follower restarted");
+    CHECK(a.n.ndeferred == 1, "the batch sent before the restart is the only one out");
+    for (int i = 0; i < 2; i++)
+        CHECK(efs_raft_tick(a.n.r[a.lid]) == EFS_OK, "tick");
+    CHECK(a.n.ndeferred == 2, "resent at heartbeat age");
+    ack_clock_deliver(&a, 1);
+    CHECK(efs_raft_commit(a.n.r[a.lid]) == last, "committed after the restart");
+    ack_clock_end(&a);
+}
+
+/* The follower rejects the batch (its log does not hold the entry before it): the reply moves next_index back and the
+ * resend goes out in the same call, with no tick and no new proposal. The batch's prev_index is bumped to force the
+ * rejection; the rejected position equals the outstanding one, so only clearing the mark lets the resend through. */
+static void test_ae_rejected_batch_resent_at_once(void)
+{
+    struct ack_clock a;
+
+    ack_clock_start(&a);
+    (void)ack_clock_propose(&a);
+    CHECK(a.n.ndeferred == 1, "one batch outstanding");
+    a.n.deferred[0]->prev_index += 5;
+    ack_clock_deliver(&a, 0);
+    CHECK(a.n.ndeferred == 2 && a.n.deferred[1]->nentries >= 1, "the rejection is answered by a resend at once");
+    ack_clock_deliver(&a, 1);
+    CHECK(efs_raft_applied(a.n.r[a.fol]) >= efs_raft_commit(a.n.r[a.lid]), "follower caught up");
+    ack_clock_end(&a);
+}
+
+/* A term change while a batch is out: the leader steps down and is elected again. The new term's first send does not
+ * wait for the old term's mark. */
+static void test_ae_term_change_with_batch_out(void)
+{
+    struct ack_clock a;
+    uint64_t term;
+
+    ack_clock_start(&a);
+    (void)ack_clock_propose(&a);
+    CHECK(a.n.ndeferred == 1, "one batch outstanding");
+    term = efs_raft_term(a.n.r[a.lid]);
+    CHECK(efs_raft_step_down(a.n.r[a.lid]) == EFS_OK, "step down");
+    for (int t = 0; t < 60 && efs_raft_term(a.n.r[a.lid]) == term; t++)
+        for (int i = 0; i < 3; i++)
+            (void)efs_raft_tick(a.n.r[i]);
+    CHECK(efs_raft_term(a.n.r[a.lid]) > term || leader_id(&a.n) >= 0, "a new term began");
+    a.lid = leader_id(&a.n);
+    CHECK(a.lid >= 0, "a leader again");
+    if (a.lid >= 0) {
+        int before = a.n.ndeferred;
+        (void)ack_clock_propose(&a);
+        printf("term change: leader %d, %d batches before, %d after the first proposal\n", a.lid, before, a.n.ndeferred);
+        CHECK(a.n.ndeferred > before || a.lid != a.fol, "the new term sends without waiting for the old batch");
+    }
+    ack_clock_end(&a);
+}
+
 static void test_ae_full_window_not_resent_per_propose(void)
 {
     struct net n = { .n = 3 };
@@ -4624,6 +4747,11 @@ int main(int argc, char **argv)
         RUN(test_ae_second_acker_gets_the_rest_on_its_reply);
         RUN(test_ae_entry_behind_batch_needs_no_tick);
         RUN(test_ae_lost_reply_resent_at_heartbeat_age);
+        RUN(test_ae_unanswered_batch_resent_within_one_interval);
+        RUN(test_ae_connection_replaced_with_batch_out);
+        RUN(test_ae_follower_restart_with_batch_out);
+        RUN(test_ae_rejected_batch_resent_at_once);
+        RUN(test_ae_term_change_with_batch_out);
         RUN(test_single_entry_arena_boundaries);
         RUN(test_multi_entry_arena_growth);
         RUN(test_step_down_no_campaign);

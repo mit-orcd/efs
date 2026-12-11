@@ -1197,6 +1197,7 @@ static int broadcast_ae(struct efs_raft *r)
 {
     int i, rc = EFS_OK;
     uint32_t mask = peer_mask(r);
+    uint64_t hb = r->heartbeat_ticks;
 
     for (i = 0; i < EFS_RAFT_MAX_PEERS; i++) {
         if (i == r->id || !(mask & (1u << i)))
@@ -1209,7 +1210,13 @@ static int broadcast_ae(struct efs_raft *r)
         if (rc != EFS_OK)
             return rc;
     }
-    r->hb_elapsed = 0;
+    /* K256: the next broadcast comes when the oldest unanswered batch is a heartbeat interval old, not a whole
+     * interval after this one: a batch sent a tick after a broadcast was resent two ticks late. */
+    uint64_t wait = hb;
+    for (i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        if (r->ae_inflight[i] && r->ticks - r->ae_inflight_tick[i] < hb && hb - (r->ticks - r->ae_inflight_tick[i]) < wait)
+            wait = hb - (r->ticks - r->ae_inflight_tick[i]);
+    r->hb_elapsed = (uint32_t)(hb - wait);
     return EFS_OK;
 }
 
