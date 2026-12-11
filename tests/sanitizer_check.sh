@@ -123,6 +123,8 @@ meta_apply|tests/test_meta_apply
 append_transaction|tests/test_append_transaction
 session|tests/test_session
 reclaim|tests/test_reclaim
+reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
+reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
 query_disk_io|tests/test_query_disk_io
 query_dirty_ascending|tests/test_query_disk_io dirty-ascending
 query_dirty_descending|tests/test_query_disk_io dirty-descending
@@ -288,6 +290,8 @@ raft_ack_window|tests/test_raft_ack_window.py
 host_outbox|tests/test_host_outbox.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 startup_signal|tests/test_startup_signal.py
+reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
+reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
 rdma_handler_alignment|tests/test_rdma_handler_alignment.py
 stage_evict_lru|tests/test_stage_evict_lru.py
 # Harnesses with an ASan switch (EFS_TEST_SANITIZE / EFS_SANITIZE / --sanitize).
