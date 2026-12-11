@@ -56,12 +56,21 @@ Deterministic case: `python3 tests/delegation_lifetime.py` (in `make test`) ends
 
 amd (Ubuntu 26.04, 32 cores, system fuse3), stores under `/data1/efs/runs/k298-20261210`, other sessions' load on the host. One copy at a time.
 
-| Tree | Leader stops | Stops with `EBUSY` | Failed calls |
-| --- | ---: | ---: | ---: |
-| candidate 3, `2e855776f` | 20 | 4 | 5 |
-| devel `6d86c7039` | 20 | 2 | 2 |
-| devel `6d86c7039` plus the fix | 20 | 0 | 0 |
-SERIES_ROWS
+The deciding pair, back to back, same test file:
+
+| Tree | Start (UTC, Dec 11) | Leader stops | Stops with `EBUSY` | Failed calls | Overwrites |
+| --- | --- | ---: | ---: | ---: | ---: |
+| devel `fb1e00e63` | 03:14 | 60 | 11 | 17 | 10,902 |
+| `f12513cde` (that devel plus the fix) | 03:20 | 60 | 0 | 0 | 11,765 |
+
+Earlier runs, Dec 11 02:40 to 03:12 UTC:
+
+| Tree | Leader stops | Stops with `EBUSY` | Failed calls | Overwrites |
+| --- | ---: | ---: | ---: | ---: |
+| candidate 3, `2e855776f` | 20 | 4 | 5 | 3,751 |
+| devel `6d86c7039` | 20 | 2 | 2 | 3,801 |
+| devel `6d86c7039` plus the fix | 20 | 0 | 0 | 3,916 |
+| devel `6d86c7039` plus the fix | 60 | 0 | 0 | 11,179 |
 
 Eight copies at once completed 40 stops on candidate 3 with no failure: each copy ran only about 40 overwrites per stop, so few calls were in flight at a stop. Run one copy.
 
@@ -73,11 +82,21 @@ Eight copies at once completed 40 stops on candidate 3 with no failure: each cop
 
 ## Gates
 
-GATES
+Head `3bd4cb725` (the fix merged with devel `168d066d0`) against devel `168d066d0`. Later commits on the branch change this page and the generated docs only.
+
+| Gate | Result |
+| --- | --- |
+| `tests/delegation_lifetime.py`, Mac | red on devel (aborts at the new assertion), green on the fix |
+| Mac tests that slice `efs_metadata_end`, its callers or their files (26) | 25 PASS; `test_k150_collector` does not compile on macOS (`pthread_condattr_setclock`), on devel too |
+| Mounted on amd, head: `test_k280_same_size_truncate`, `test_k236_cross_mount`, `test_k296_rights_holder` | PASS |
+| `make -i EFS_FUSE_PREFIX= test`, amd, head | 3 `Error 1`: `test_build_libfuse.py`, `test_k33_setup.py`, `test_tmpdir_hygiene.py` |
+| the same, devel | the same 3, and `test_k171_progress.py` ("stepped harness hung"), which passed on the head |
+| `make docs-check`, Mac | PASS |
 
 ## Not checked
 
 - RDMA, and more than three members.
 - The soak itself was not rerun.
 - `chmod()`, `utimensat()`, `fallocate()` and `stat()` across a leader stop on a mounted file system.
-- Why the client does not re-send a `BUSY` cancel inside the call; the cleaner does it afterwards.
+- Whether the client should re-send a `BUSY` cancel inside the call; the existing cleaner sends it afterwards.
+- How long the cleaner took to end a refused barrier. Later calls in the runs did not fail.
