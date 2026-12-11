@@ -55,7 +55,8 @@ static uint64_t stats_now_ms(void) { return now_ms; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 #define EFS_WAIT_B_MS 30000u /* progress.h */
 static void efs_client_rpc_set_deadline_ms(uint64_t end) { deadline=end; }
-static void efs_client_rpc_set_busy_end_ms(uint64_t e){(void)e;}
+static uint64_t busy_end,busy_seen;
+static void efs_client_rpc_set_busy_end_ms(uint64_t e){busy_end=e;if(e)busy_seen=e;}
 static void check_deadline(void) {
     if (deadline_checks) {
         assert(deadline==expected_deadline);
@@ -138,6 +139,8 @@ int main(void)
     assert(go(FUSE_SET_ATTR_MTIME, 0, 0, 0, -ENOENT, 0) == -ESTALE);
     /* a handle comes with an ftruncate; a mode beside its size (a set-id file, if the kernel keeps the bit killing) */
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -ENOENT, 0, 1) == -ENOENT);
+    /* K335: the entry of ftruncate() says a held BUSY may move its 8 s to 30 s from its start, and only while it runs */
+    assert(busy_seen==now_ms+30000 && !busy_end);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, 0, 0, 1) == 0);
     assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EPERM, 0, -EACCES, 0, 0) == -EACCES);
     context.uid=0;assert(go(FUSE_SET_ATTR_MODE | FUSE_SET_ATTR_SIZE, -EIO, 0, 0, 0, 1)==-EIO);context.uid=100;

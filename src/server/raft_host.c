@@ -27416,8 +27416,11 @@ unpin:
                     pins.n = 0; /* undecided here: the recovery pass drives it */
                 }
             }
-            if (pins.n)
+            if (pins.n) {
+                /* K335 test hook (scripts/evidence/k335/leader_stop.py): the verdict is recorded, no lane resolved. */
+                host_test_exit("truncate-decided");
                 (void)host_resize_resolve_at(&rctx, &txid, &pins, efs_kv_inode_shard(ino), decided);
+            }
         }
         if (rc != EFS_ERR_STALE && rc != EFS_ERR_BUSY)
             break;
