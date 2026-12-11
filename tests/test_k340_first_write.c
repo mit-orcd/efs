@@ -10,6 +10,11 @@
 /* -DK340_BASELINE builds this file against a tree without the field (red-before on devel). */
 #ifdef K340_BASELINE
 #define SET_FRESH(s, v) ((void)(s), (void)(v))
+struct efs_put_first_ctx { uint8_t uuid[16]; uint32_t epoch, shard; uint64_t seq; };
+static const struct efs_put_first_ctx *efs_tls_put_first_ctx;
+static int server_put_stream_first(const uint8_t *u, uint32_t e, uint32_t sh, uint64_t q) { (void)u; (void)e; (void)sh; (void)q; return 0; }
+static unsigned server_put_stream_first_count(void) { return 0; }
+static void server_put_stream_first_release(const uint8_t *u, uint32_t f) { (void)u; (void)f; }
 #else
 #define SET_FRESH(s, v) ((s)->fresh_roots = (v))
 #endif
