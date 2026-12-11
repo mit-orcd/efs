@@ -584,7 +584,10 @@ def run_group(g, a, out):
     gr = a.groups_all[g]
     log = out / 'logs' / f'{g}.log'
     tr = gr['transport'] if gr['transport'] != 'any' else a.transport
-    env = dict(os.environ, EFS_TRANSPORT=tr, RDMA_DEV=a.rdma_dev or '', RDMA_IP=a.rdma_ip or '')
+    # a group's own `make` in a `git archive` tree must keep the candidate's build identity, or it rebuilds the binaries as
+    # "(no git metadata)" and every later group runs those
+    env = dict(os.environ, EFS_TRANSPORT=tr, RDMA_DEV=a.rdma_dev or '', RDMA_IP=a.rdma_ip or '',
+               EFS_GIT_ID=a.sha, EFS_GIT_DESCRIBE=a.sha, EFS_GIT_BRANCH='candidate')
     if tr == 'rdma':
         env['EFS_RDMA_DEV'] = a.rdma_dev
     if g == 'G':  # the test suite runs as a gate runs it: an exported transport fails test_settings_listing; stale results never answer this run

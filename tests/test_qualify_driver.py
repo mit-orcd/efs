@@ -8,8 +8,9 @@ exit status, SHA256SUMS (and that tampering is caught: negative control),
 the summary draft and the F3 row, the refusal of an output directory inside
 Git, and --plan command lines for the real gates. Nothing touches a cluster.
 """
-import contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, time
+import collections, contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
@@ -1109,6 +1110,23 @@ try:
         with contextlib.redirect_stdout(io.StringIO()):
             assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', '/data1/efs/x']) == 2
             assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', str(tmp / 'in-tmpdir')]) == 2
+    # A13 takes a layout in a run directory (stores and mount) and refuses one in the live paths.
+    class Reached(Exception):
+        pass
+
+    def reached(**_):
+        raise Reached
+
+    def a13(mount):
+        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(5)]
+        q = SimpleNamespace(cluster=dict(a13=dict(nodes=nodes, root='/data1/efs/runs/r', mount=dict(host='local', path=mount))),
+                            fixture=collections.defaultdict(int))
+        return Q.g_a13(q, SimpleNamespace(fixture=SimpleNamespace(update=reached)))
+    assert a13('/data1/efs/mnt')[0] == Q.FAIL
+    try:
+        raise AssertionError(a13('/data1/efs/runs/r/mnt'))
+    except Reached:
+        pass
     # Loopback and private-cluster stores only on the data volume (tests/store_root.py).
     rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', str(tmp / 'tmp-work'))
     assert 'is not under /data1/efs/runs/<run> or /data1/NN' in str(rc), (rc, text)
