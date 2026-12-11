@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 389: K239 follow-up](ledger/20261211-136-k239-efsd.md): **Dec 11**
 - [Wave 388: K283 fixed](ledger/20261211-135-k283-fixed.md): **Dec 11**
 - [Wave 387: D106, K186 decided](ledger/20261211-134-d106.md): **Dec 11**
 - [Wave 386: K301 opened](ledger/20261211-133-k301.md): **Dec 11**
