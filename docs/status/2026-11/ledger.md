@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 430: K339 and K260 evidence](ledger/20261211-170-k339-gate.md): **Dec 11**
 - [Wave 429: K339 evidence](ledger/20261211-169-k339-evidence.md): **Dec 11**
 - [Wave 425: evidence notes](ledger/20261211-168-evidence.md): **Dec 11**
 - [Wave 423: K339 opened, K338 note](ledger/20261211-167-k339.md): **Dec 11**
