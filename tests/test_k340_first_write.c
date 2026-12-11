@@ -35,10 +35,10 @@ static uint32_t run_shard;
 static int put(struct efs_nvme_store *nv, const struct efs_frag_id *id, const uint8_t *body,
                const uint8_t *sum, uint64_t seq, int ticketed)
 {
-    struct efs_put_stream st = {.uuid = {7, 7}, .epoch = 1, .shard = run_shard, .seq = seq};
-    efs_tls_put_stream = ticketed ? &st : NULL;
+    struct efs_put_first_ctx st = {.uuid = {7, 7}, .epoch = 1, .shard = run_shard, .seq = seq};
+    efs_tls_put_first_ctx = ticketed ? &st : NULL;
     int rc = nvme_put(nv, id, body, EFS_FRAGMENT_SIZE, sum);
-    efs_tls_put_stream = NULL;
+    efs_tls_put_first_ctx = NULL;
     return rc;
 }
 

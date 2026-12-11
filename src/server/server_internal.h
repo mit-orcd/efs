@@ -340,8 +340,8 @@ extern __thread int efs_tls_path_hint;
 extern __thread int efs_tls_first_write_proof;
 /* K340: the ticket stream (client uuid, session epoch, shard, seq) of the
  * ticketed PUT this thread is storing; NULL for rebuild and other stores. */
-struct efs_put_stream { uint8_t uuid[16]; uint32_t epoch, shard; uint64_t seq; };
-extern __thread const struct efs_put_stream *efs_tls_put_stream;
+struct efs_put_first_ctx { uint8_t uuid[16]; uint32_t epoch, shard; uint64_t seq; };
+extern __thread const struct efs_put_first_ctx *efs_tls_put_first_ctx;
 /* 1 when seq is above every seq stored for the stream since this process
  * started (the entry is recorded either way). Released when the session floor
  * passes the epoch. */

@@ -54,7 +54,7 @@ static int nvme_put(void *ctx, const struct efs_frag_id *id,
         return EFS_ERR_INVAL;
     if (id->export_id != n->ex->id || !id->chunk_generation)
         return EFS_ERR_INVAL;
-    const struct efs_put_stream *st = efs_tls_put_stream;
+    const struct efs_put_first_ctx *st = efs_tls_put_first_ctx;
     efs_tls_first_write_proof = n->s->fresh_roots && st && !efs_ino_is_meta_table(id->ino) &&
         server_put_stream_first(st->uuid, st->epoch, st->shard, st->seq);
     efs_tls_chunk_gen = id->chunk_generation;
