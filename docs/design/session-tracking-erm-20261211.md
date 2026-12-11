@@ -73,11 +73,14 @@ PK is primary key, FK is foreign key. All PK columns are NOT NULL. Times are UTC
 | libfuse | TEXT | libfuse (user-space file system library): system or private build | `private` |
 | allowed_uses NOT NULL | TEXT | builds, clusters, long runs | `clusters, long runs` |
 | restrictions | TEXT | what not to do | `no ports 17000-17999` |
+| source_dir | TEXT | where a source tree goes, as a pattern, and how it gets there | `~/orcd/scratch/efs/<run>, copied with git archive` |
+| build_dir | TEXT | where it is built, NULL if built in place | NULL |
+| build_notes | TEXT | how to build there: make line and variables, temporary directory, cleanup | `make libfuse first, then make` |
 
 | `host_login`: one way in | type | meaning | example |
 |---|---|---|---|
 | alias PK | TEXT | ssh name, or the wrapper's host argument | `fcstor011` |
-| host_name NOT NULL, FK host | TEXT | the host, which may have several logins (`amd`, `amd_efs`) | `fcstor011` |
+| host_name NOT NULL, FK host | TEXT | the host, which may have several logins | `fcstor011` |
 | method NOT NULL | TEXT | ssh, orcd-wrapper, wsl | `orcd-wrapper` |
 | user_name | TEXT | remote account | `erbmi1` |
 | wrapper | TEXT | command to run, NULL for plain ssh | `.claude/coord-scripts/orcd fcstor011 '<cmd>'` |

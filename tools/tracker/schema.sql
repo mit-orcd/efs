@@ -35,7 +35,10 @@ CREATE TABLE host (
     rdma_device  TEXT,
     libfuse      TEXT,
     allowed_uses TEXT NOT NULL,
-    restrictions TEXT
+    restrictions TEXT,
+    source_dir   TEXT,
+    build_dir    TEXT,
+    build_notes  TEXT
 );
 
 CREATE TABLE host_login (
