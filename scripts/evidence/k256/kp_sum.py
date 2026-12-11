@@ -10,6 +10,10 @@ for line in open(sys.argv[1]):
     r = json.loads(line)
     print(f"== {r['arm']} run {r['run']} leaders {r['leaders']} mount {r['mount_members']} files/s {r['files_per_s']}")
     for node in (1, 2, 3):
+        obs = [x for x in open(f"{r['logs']}/n{node}.log", errors='replace') if 'batch-obs {' in x]
+        if obs:  # EFS_BATCH_OBS=1: the last periodic line, so up to 5 s short of the end
+            c = json.loads(obs[-1].split('batch-obs ', 1)[1])['counters']
+            print(f'  n{node} sends ' + ' '.join(f'{k}={c[k]}' for k in ('ae_initial', 'ae_extend', 'ae_timeout', 'ae_other', 'inbox_drop', 'sync')))
         rows = defaultdict(lambda: [0, 0, defaultdict(int)])
         for x in open(f"{r['logs']}/n{node}.log", errors='replace'):
             m = re.search(r'\bKP (\S+) (\S+) (\d+) (\d+)(.*)', x)
