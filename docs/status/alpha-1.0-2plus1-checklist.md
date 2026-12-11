@@ -453,9 +453,11 @@ Historical October 22 legend (retained):
 | K327 | opens, appends and chunk flushes update small shared totals | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K327](k/K327.md) |
 | K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk | FIXED | no | [K328](k/K328.md) |
 | K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | OPEN | yes | [K329](k/K329.md) |
-| K330 | a rebuilt fragment lost within 2 s of its mark being retired is forgotten, leaving the stripe with 2 of 3 fragments and no mark | server, recovery: the watch pass after a rebuild counts a failed or vanished copy as superseded (redundancy lost silently; bytes stay right) | OPEN | no | [K330](k/K330.md) |
+| K330 | a rebuilt fragment lost within 2 s of its mark being retired is forgotten, leaving the stripe with 2 of 3 fragments and no mark | server, recovery: the watch pass after a rebuild counts a failed or vanished copy as superseded (redundancy lost silently; bytes stay right) | FIXED | no | [K330](k/K330.md) |
+| K331 | a member stores one mount's fragments one at a time (per-session storage guard) | Alpha 1.1 hot-path shared state (speed; no wrong result): a member's per-session storage guard serialises one mount's fragment PUTs | OPEN | no | [K331](k/K331.md) |
+| K332 | 16 writers on one mount send about 10% more fragment PUTs than the data needs | Alpha 1.1 hot-path (speed; no wrong result): extra fragment PUTs from one mount under many writers | OPEN | no | [K332](k/K332.md) |
 
-Current counts: 13 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (330 rows).
+Current counts: 14 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (332 rows).
 <!-- K-REGISTER:END -->
 
 

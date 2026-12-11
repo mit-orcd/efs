@@ -167,7 +167,7 @@ static void test_startup_abandon(uint8_t *data)
     server_put_sync_serving();server_put_sync_abandon();
     abandon_reset();reattach(r,root);assert(!r->prev_clean && r->recovery_uncertain);
     /* Restore an honest clean lineage for the next case (fresh record). */
-    close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;assert(!unlink(rec));
+    quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;assert(!unlink(rec));
     abandon_reset();booting=1;put_sync_attach(r,root,101,1,0);booting=0;put_sync_state[0]=1;
     server_put_sync_stop(NULL);abandon_reset();reattach(r,root);
     /* A boot that acknowledged a PUT is never restored, even before serving. */
@@ -238,7 +238,7 @@ static int test_async_durability(uint8_t *data)
 {
     char root[1024],path[1100],rec[1100];
     const char *stores=getenv("EFS_STORE_ROOT"); /* this case needs the data volume's XFS */
-    if(stores && *stores){snprintf(root,sizeof(root),"%s/efs-async-XXXXXX",stores);assert(mkdtemp(root));}
+    if(stores && *stores){snprintf(root,sizeof(root),"%s/efs-async-XXXXXX",stores);assert(efs_test_mkdtemp(root));}
     else{efs_test_path(root,sizeof(root),"efs-async-XXXXXX");assert(efs_test_mkdtemp(root));}
     struct statfs fs;assert(!statfs(root,&fs));
     if((unsigned long)fs.f_type!=XFS_SUPER_MAGIC_){assert(!rmdir(root));return 0;}
@@ -265,8 +265,11 @@ static int test_async_durability(uint8_t *data)
     b=r->barriers;
     /* The window alone triggers a barrier (no COMMIT). */
     snprintf(path,sizeof(path),"%s/data/a/f2",root);assert(async_put(r,path,data)==EFS_OK);
-    for(int i=0;i<200 && (r->cur_frags||r->inflight_frags);i++)usleep(10000);
+    /* The syncer writes these under mu: poll them under it. */
+    for(int i=0;i<200;i++){pthread_mutex_lock(&r->mu);int open_frags=r->cur_frags||r->inflight_frags;pthread_mutex_unlock(&r->mu);if(!open_frags)break;usleep(10000);}
+    pthread_mutex_lock(&r->mu);
     assert(!r->cur_frags && !r->inflight_frags && r->barriers>b && r->synced_bytes==r->acked_bytes);
+    pthread_mutex_unlock(&r->mu);
     /* Clean stop marks the record clean. */
     server_put_sync_stop(NULL);
     struct put_sync_record record;int fd=open(rec,O_RDONLY);assert(fd>=0);
@@ -503,11 +506,11 @@ static void test_recovered_keeps_record_seq(void)
  * re-arms an unvalidated ring, voids it and validates, and a reader checks
  * that no record on disk says validated with entries. */
 static struct put_sync_root *stress_root;
-static volatile int stress_stop;
+static int stress_stop; /* atomic */
 static void *stress_writer(void *arg)
 {
     (void)arg;
-    while(!stress_stop)(void)put_sync_record_put(stress_root,PUT_SYNC_KEEP_SEQ,0,0);
+    while(!__atomic_load_n(&stress_stop,__ATOMIC_ACQUIRE))(void)put_sync_record_put(stress_root,PUT_SYNC_KEEP_SEQ,0,0);
     return NULL;
 }
 static void test_record_ring_pair(void)
@@ -518,7 +521,7 @@ static void test_record_ring_pair(void)
     memset(r,0,sizeof(*r));
     history_attach(r,root,221);assert(!put_sync_record_write(r,4,0));
     history_attach(r,root,222);assert(r->ring_n==1);
-    stress_root=r;stress_stop=0;
+    stress_root=r;__atomic_store_n(&stress_stop,0,__ATOMIC_RELEASE);
     pthread_t t;assert(!pthread_create(&t,NULL,stress_writer,NULL));
     char f[1200];snprintf(f,sizeof(f),"%s/%s",root,PUT_SYNC_RECORD);
     int fd=open(f,O_RDONLY);assert(fd>=0);
@@ -534,7 +537,7 @@ static void test_record_ring_pair(void)
             if(!put_sync_record_read(fd,&rec))assert(!(rec.ring_ok && rec.ring_n));
         }
     }
-    stress_stop=1;pthread_join(t,NULL);close(fd);
+    __atomic_store_n(&stress_stop,1,__ATOMIC_RELEASE);pthread_join(t,NULL);close(fd);
     server_put_sync_stop(NULL);quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;
     assert(!unlink(f));assert(!rmdir(root));
     puts("store durability: K110 record ring/flag pair PASS");

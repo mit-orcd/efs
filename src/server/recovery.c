@@ -765,7 +765,9 @@ static int rv_settle_pass(void)
 }
 
 /* One pass over the marks this run wrote or found: a retired one was
- * rebuilt here (a proven copy) or superseded. */
+ * rebuilt here (a proven copy) or superseded. K330: only the check's "gone"
+ * retires one; an unreadable copy is watched on, a vanished one is marked
+ * again (the leader says whether the object still lives). */
 static void rv_watch_pass(void)
 {
     uint32_t keep = 0, n = rv.nmarks;
@@ -774,17 +776,18 @@ static void rv_watch_pass(void)
         struct efs_meta_degraded d = rv.marks[i];
         server_degraded_mark_encode(mark, &d);
         int rc = rv_stopping() ? EFS_ERR_BUSY : server_raft_host_degraded_check(mark);
-        if (rc == EFS_OK || rv_transient(rc)) {
+        if (rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE) {
             rv.marks[keep++] = d;
             continue;
         }
         struct server_recovery_files ignore = {0};
         int fi = __builtin_ctz(d.missing_mask);
-        if (server_recovery_fragment_check(rv.s, RV_EXPORT, d.ino, d.chunk_index, (uint32_t)fi,
-                                           d.object_gen, d.checksums[fi], &ignore) == EFS_OK)
+        rc = server_recovery_fragment_check(rv.s, RV_EXPORT, d.ino, d.chunk_index, (uint32_t)fi,
+                                            d.object_gen, d.checksums[fi], &ignore);
+        if (rc == EFS_OK)
             RV_ADD(rebuilt, 1);
-        else
-            RV_ADD(superseded, 1);
+        else if (rc != EFS_ERR_NOT_FOUND || rv_mark(&d, 0))
+            rv.marks[keep++] = d; /* no verdict: the next pass tries again */
     }
     pthread_mutex_lock(&rv.mu);
     if (rv.nmarks > n) /* rv.marks may be NULL (see rv_seg_watch_pass) */
