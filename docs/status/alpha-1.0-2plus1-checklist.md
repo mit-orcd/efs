@@ -331,7 +331,7 @@ Historical October 22 legend (retained):
 | K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFIED | yes | [K205](k/K205.md) |
 | K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFIED | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | VERIFIED | yes | [K207](k/K207.md) |
-| K208 | write() blocks up to 30 s and returns EIO on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | OPEN | yes | [K208](k/K208.md) |
+| K208 | write() blocks up to 30 s and returns EIO on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | FIXED | yes | [K208](k/K208.md) |
 | K209 | A committed write is refused by one server for as long as watched: read() returns EBUSY, fsync() EIO, beside ftruncate() | server, a publication against a shrink of the same file (two clients) | VERIFIED | yes | [K209](k/K209.md) |
 | K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | VERIFIED | no | [K210](k/K210.md) |
 | K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | VERIFIED | yes | [K211](k/K211.md) |
@@ -459,8 +459,9 @@ Historical October 22 legend (retained):
 | K333 | with 16 writers on one mount, write() spends 99% of its time queued for a buffer-pool turn while the pool has room | Alpha 1.1 hot-path (speed; no wrong result): the client buffer pool's first-come admission queue serialises writers | FIXED | no | [K333](k/K333.md) |
 | K334 | a close() that gives back cache rights costs three commits in series, and the next path call waits for them | Alpha 1.1 metadata latency (speed; no wrong result): the cache-rights give-back after close() commits three times in series | OPEN | no | [K334](k/K334.md) |
 | K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
+| K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 
-Current counts: 16 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (335 rows).
+Current counts: 17 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (336 rows).
 <!-- K-REGISTER:END -->
 
 

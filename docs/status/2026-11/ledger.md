@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 415: K208 FIXED; K336 opened](ledger/20261211-161-k208-k336.md): **Dec 11**
 - [Wave 413: K333 FIXED, K332 FIXED](ledger/20261211-160-k333.md): **Dec 11**
 - [Wave 412: K335 opened](ledger/20261211-159-k335.md): **Dec 11**
 - [Wave 411: K268 fixed (forwards through host_rpc_submit); K301 target restated; K334 opened](ledger/20261211-158-k268-k334.md): **Dec 11**
