@@ -6237,8 +6237,13 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           const uint8_t *cmd,uint32_t clen,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
-    /* K261: a ticket question leaves this member in a batch with the others waiting. */
-    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)return host_status_forward(h,group,cmd,clen,rep,prefer_rid);
+    /* K261: a ticket question leaves this member in a batch with the others waiting. The batch
+     * says only "admitted" or "not": a ticket that is not goes on alone below, for its exact
+     * state and code (a mount asks this too, to tell published from rejected). */
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS) {
+        int rc=host_status_forward(h,group,cmd,clen,rep,prefer_rid);
+        if(rc!=EFS_ERR_STALE)return rc;
+    }
     if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
     uint64_t previous=efs_net_deadline_ms();

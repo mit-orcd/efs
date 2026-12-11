@@ -1,6 +1,7 @@
-/* K261: the real batch queue and the two server handlers of src/server/status_batch.h.
- * Stubbed: the exchange, the proofs and the stored rows. A fake ticket is
- * [0]=its mark (what the leader's rows say), [1]=session, [2]=lane shard. */
+/* K261: the real batch queue and the two server handlers of src/server/status_batch.h, behind the
+ * real host_remote_cmd (remote_cmd.inc, cut from raft_host.c by tests/test_ticket_status_pair.py,
+ * which builds and runs this). Stubbed: the exchange, the proofs and the stored rows. A fake ticket
+ * is [0]=its mark (what the leader's rows say), [1]=session, [2]=lane shard. */
 #include "efs/common.h"
 #include "efs/meta_cmd.h"
 #include "efs/protocol.h"
@@ -23,7 +24,7 @@
 struct host_view {int has, role, leader;};
 struct efs_raft_host {int gv, raft_id; struct efs_kv *kv;};
 
-enum {M_OK = 1, M_FENCED, M_REJECTED, M_GONE, M_LATER};
+enum {M_OK = 1, M_FENCED, M_REJECTED, M_GONE, M_LATER, M_PUBLISHED};
 
 static void wr32be(uint8_t *p, uint32_t v){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}
 static uint32_t rd32be(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
@@ -82,6 +83,7 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t, uint32
     switch (t->object) {
     case M_FENCED: return EFS_ERR_FENCED;
     case M_REJECTED: *state = EFS_PUT_TICKET_REJECTED; return EFS_OK;
+    case M_PUBLISHED: *state = EFS_PUT_TICKET_PUBLISHED; return EFS_OK;
     case M_GONE: return EFS_ERR_NOT_FOUND;
     case M_LATER: return EFS_ERR_BUSY;
     }
@@ -92,17 +94,35 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t, uint32
 #define efs_raft_shard_group(shard) ((uint8_t)((shard) & 1u ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD))
 
 #include "../src/server/status_batch.h"
+static int host_remote_cmd_impl(struct efs_raft_host *, uint8_t, const uint8_t *, uint32_t,
+                                struct efs_msg_raft_mkfs_reply *, int);
+static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen){(void)cmd;(void)clen;return 0;}
+static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t g, const uint8_t *c, uint32_t n,
+                                  struct efs_msg_raft_mkfs_reply *r, int rid)
+{(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}
+#include "remote_cmd.inc"
 
 /* ---- the exchange: held until `released` reaches its number ---- */
 static pthread_mutex_t net_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t net_cv = PTHREAD_COND_INITIALIZER;
-static int sent, released, sizes[64], fail_request, short_count, refuse_from = 1000, owner_asks, owner_entries, owner_rc;
+static int sent, released, sizes[64], fail_request, short_count, refuse_from = 1000, owner_asks, owner_entries, owner_rc, alone;
 static uint64_t owner_salt;
 
-static int host_remote_cmd(struct efs_raft_host *h, uint8_t g, const uint8_t *cmd, uint32_t len,
-                           struct efs_msg_raft_mkfs_reply *rep, int prefer)
+static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t g, const uint8_t *cmd, uint32_t len,
+                                struct efs_msg_raft_mkfs_reply *rep, int prefer)
 {
     (void)h;(void)prefer;
+    /* the single form: the leader answers with the ticket's state */
+    if (cmd[0] == EFS_MD_REQ_PUT_TICKET_STATUS) {
+        struct efs_put_ticket t;
+        assert(len == 1 + EFS_PUT_TICKET_WIRE_LEN);
+        __atomic_add_fetch(&alone, 1, __ATOMIC_RELAXED);
+        efs_put_ticket_decode(cmd + 1, EFS_PUT_TICKET_WIRE_LEN, &t);
+        uint32_t state = 0;
+        rep->rc = efs_put_ticket_get(NULL, &t, &state);
+        rep->salt = rep->rc == EFS_OK ? state : 0;
+        return rep->rc;
+    }
     if (cmd[0] == EFS_MD_REQ_SESSION_ADMIT_LIST) {
         assert(g == EFS_RAFT_GROUP_SHARD2 && len == 2u + cmd[1] * STATUS_OWNER_ENTRY);
         owner_asks++;
@@ -112,7 +132,7 @@ static int host_remote_cmd(struct efs_raft_host *h, uint8_t g, const uint8_t *cm
         return owner_rc;
     }
     assert(cmd[0] == EFS_MD_REQ_PUT_TICKET_STATUS_BATCH && len == 2u + cmd[1] * EFS_PUT_TICKET_WIRE_LEN);
-    assert(!scope); /* not under what is left of the sender's own question */
+    assert(scope > 12345); /* a read budget of its own, not what is left of the sender's question */
     pthread_mutex_lock(&net_mu);
     int me = ++sent;
     sizes[me] = cmd[1];
@@ -126,7 +146,8 @@ static int host_remote_cmd(struct efs_raft_host *h, uint8_t g, const uint8_t *cm
     for (unsigned i = 0; i < cmd[1]; i++) {
         uint8_t mark = cmd[2 + i * EFS_PUT_TICKET_WIRE_LEN];
         unsigned v = me >= refuse_from ? STATUS_FENCED : mark == M_FENCED ? STATUS_FENCED :
-                     mark == M_REJECTED ? STATUS_REFUSED : mark == M_LATER ? STATUS_RETRY : STATUS_ADMITTED;
+                     mark == M_REJECTED || mark == M_PUBLISHED || mark == M_GONE ? STATUS_REFUSED :
+                     mark == M_LATER ? STATUS_RETRY : STATUS_ADMITTED;
         salt |= (uint64_t)v << (2 * i);
     }
     rep->index = cmd[1] - (unsigned)short_count;
@@ -143,7 +164,7 @@ static void *ask(void *arg)
     struct efs_msg_raft_mkfs_reply rep;
     budget_ms = a->ms;
     scope = 12345;
-    a->rc = host_status_forward(&h, EFS_RAFT_GROUP_SHARD, cmd, sizeof(cmd), &rep, -1);
+    a->rc = host_remote_cmd(&h, EFS_RAFT_GROUP_SHARD, cmd, sizeof(cmd), &rep, -1);
     assert(a->rc == rep.rc && scope == 12345);
     a->salt = rep.salt;
     return NULL;
@@ -167,7 +188,7 @@ static unsigned queued(void)
 }
 static void wait_queued(unsigned n){while(queued()!=n)sched_yield();}
 static void net_reset(void)
-{assert(!queued()&&!status_queues[0].out);sent=released=fail_request=short_count=0;refuse_from=1000;}
+{assert(!queued()&&!status_queues[0].out);sent=released=fail_request=short_count=alone=0;refuse_from=1000;}
 
 /* Two batches held out, n more questions queued behind them. */
 static void fill(struct asker *a, unsigned n, const uint8_t *marks)
@@ -214,9 +235,23 @@ static void member_cells(void)
     release(3);
     for (unsigned i = 0; i < 8; i++)
         join(&a[i]);
-    assert(a[2].rc == EFS_OK && a[3].rc == EFS_ERR_FENCED && a[4].rc == EFS_ERR_STALE);
+    assert(a[2].rc == EFS_OK && a[3].rc == EFS_ERR_FENCED);
+    assert(a[4].rc == EFS_OK && a[4].salt == EFS_PUT_TICKET_REJECTED);
     assert(a[5].rc == EFS_ERR_BUSY && a[6].rc == EFS_ERR_FENCED && a[7].rc == EFS_OK);
-    assert(sent == 3 && !a[3].salt && !a[4].salt && !a[5].salt);
+    assert(sent == 3 && !a[3].salt && !a[5].salt && alone == 1); /* only the not-admitted one asks again */
+    net_reset();
+
+    /* The mount asks to tell a published image from a rejected one: the state
+     * comes back through the batch, as it did from the single form. */
+    const uint8_t settled[3] = {M_PUBLISHED, M_REJECTED, M_GONE};
+    fill(a, 3, settled);
+    release(3);
+    for (unsigned i = 0; i < 5; i++)
+        join(&a[i]);
+    assert(a[2].rc == EFS_OK && a[2].salt == EFS_PUT_TICKET_PUBLISHED);
+    assert(a[3].rc == EFS_OK && a[3].salt == EFS_PUT_TICKET_REJECTED);
+    assert(a[4].rc == EFS_ERR_NOT_FOUND && !a[4].salt);
+    assert(sent == 3 && alone == 3);
     net_reset();
 
     /* A question queued after a batch left is answered by a later one: a fence
@@ -413,6 +448,6 @@ int main(void)
     leader_cells();
     owner_cells();
     puts("ticket STATUS batches: 33 questions in 3 requests, two out at most, 32 a batch, per-ticket verdicts, "
-         "a later question gets a later proof, short/failed replies admit nobody, deadlines in queue and in "
+         "a published or rejected ticket keeps its state, a later question gets a later proof, short/failed replies admit nobody, deadlines in queue and in "
          "flight, one proof and one owner request per batch PASS");
 }

@@ -57,6 +57,9 @@ assert 'host_session_establish_admit(h,admission,sizeof(admission),group,&hint)'
 # K261: the batch queue and its two handlers (tests/test_status_batch.c), run from here, the budget total being full.
 with tempfile.TemporaryDirectory(prefix='efs-status-batch-') as d:
  exe=str(Path(d)/'t')
+ def cut(head):
+  a=s.index(head);return s[a:s.index('\n}',a)+2]+'\n'
+ Path(d,'remote_cmd.inc').write_text(cut('static int host_submit_read_only(')+cut('static int host_remote_cmd(struct'))
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE']+sanitize_env.cflags()+
-  ['-I'+str(root/'include'),str(root/'tests/test_status_batch.c'),'-o',exe,'-pthread'],check=True)
+  ['-I'+str(root/'include'),'-I'+d,str(root/'tests/test_status_batch.c'),'-o',exe,'-pthread'],check=True)
  subprocess.run([exe],check=True)
