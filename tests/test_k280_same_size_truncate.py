@@ -47,7 +47,7 @@ def one(c, mount, drop, name, op):
         while sum(c.last_run(i).count('TXN_RETIRE not proposed') for i in (1, 2, 3)) <= seen:
             assert time.monotonic() < end, 'no publication tried to retire'
             time.sleep(0.02)
-        if '--relay' in sys.argv:  # the mount still asks member 1, which now relays its SURRENDER to member 3
+        if '--relay' in sys.argv:  # a leader move before the call; the mount finds member 3 itself (nothing is relayed)
             k.place_leaders(c, 3, groups=(0,), timeout=15)
         before = [c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)]
         held0 = sum(before)

@@ -11,9 +11,9 @@ that holds the file's cache rights then calls `ftruncate()` (growing), `chmod()`
 
 | Call | POSIX expects | devel | With the fix |
 | --- | --- | --- | --- |
-| `ftruncate(fd, size + 4096)` | 0 | -1 `EIO` after 8.00 s, 344 RESOLVE entries | 0 after 6.39 s, 38 entries |
-| `chmod(path, 0600)` | 0 | -1 `EIO` after 30.00 s, 470 entries | 0 after 6.33 s, 38 entries |
-| `utimens(path)` | 0 | -1 `EIO` after 30.00 s, 516 entries | 0 after 6.40 s, 38 entries |
+| `ftruncate(fd, size + 4096)` | 0 | -1 `EIO` after 8.00 s, 344 RESOLVE entries | 0 after 6.40 s, 38 entries |
+| `chmod(path, 0600)` | 0 | -1 `EIO` after 30.00 s, 470 entries | 0 after 6.36 s, 38 entries |
+| `utimens(path)` | 0 | -1 `EIO` after 30.00 s, 516 entries | 0 after 6.47 s, 38 entries |
 
 On-disk effect: none beyond what a successful call writes. The same RESOLVE and RETIRE commands are applied; they
 travel in fewer Raft entries.
@@ -82,8 +82,10 @@ a fallback would have added held entries.
 - A member that holds a retired replica of a group (after a membership change) gets no local verdict for the batch and
   falls back to the serial loop: as slow as before for that group. By reading, not run.
 - When a group gives no answer, a drive now waits for the batch and then for the loop's first shard of that group.
-- The fault hook sees only drives inside a client call. The sweeper ran beside the green runs (`txn-sweep` lines), but
-  its and the finisher's entry counts come from the unit test only.
+- The fault hook sees only drives inside a client call. For the others, a scratch build of `bdd1f3a15` with one trace
+  line at the end of `host_resolve_batch` and one in `host_fin_one` (never committed): the sweeper's drives (`stop=0`)
+  beside a `grow` probe were 8 of 8 batched, 2 entries, rc 0; `test_k211_pack_apply_race` had 20 of 20 finisher drives
+  batched. `test_k148_dead_coordinator` produced no re-drive: recovery's call is covered by reading only.
 - Not checked: sanitizers, a leader change during the batch wait, a restart between RESOLVE and RETIRE, real slow disks,
   6 or 9 members, RDMA, the K280 page's untraced `write()`/`fsync()` `EIO` under load.
 
