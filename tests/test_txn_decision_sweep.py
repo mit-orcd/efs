@@ -91,6 +91,13 @@ static __thread int host_verdict_read;
 static int host_bg_propose(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
                            uint32_t clen, int verdict);
 static int apply_txn_cmd(struct efs_raft_host *h, const uint8_t *cmd, uint32_t clen);
+/* K283: the batched try fails, so these cases see the per-shard loop; tests/test_fin_abort_handoff.py runs the batch. */
+static int host_resolve_batch(struct efs_raft_host *h, const struct efs_txid *t, const uint32_t *shards,
+                              uint32_t n, int decision, int stop)
+{
+    (void)h; (void)t; (void)shards; (void)n; (void)decision; (void)stop;
+    return EFS_ERR_BUSY;
+}
 /* K148: what a recovery leaves to the finisher. */
 static unsigned handed;
 static struct { struct efs_txid t; struct efs_txn_parts p; uint32_t coord; int mode; } hand;

@@ -6,7 +6,9 @@ A11 finding 2: a COMMIT whose DECIDE failed across a leader change
 (NOT_PRIMARY) is handed off the same way; decide-once keeps a COMMIT that
 survived (PROTO, resolved as COMMIT). A BUSY COMMIT keeps the read-only
 finish, which decides ABORT itself once no decision appeared within
-HOST_FIN_DECIDE_NS (the COMMIT entry was truncated)."""
+HOST_FIN_DECIDE_NS (the COMMIT entry was truncated).
+K283: a re-drive (host_decision_drive, host_fin_one) of 64 participants is one
+TXN_BATCH entry per group; anything but all-OK falls back to the per-shard loop."""
 import os, shlex, subprocess, tempfile
 from pathlib import Path
 import csrc
@@ -16,6 +18,11 @@ def function(head):
     a = s.index(head)
     return s[a:s.index('\n}', a) + 2]
 assert '#define HOST_FIN_ABORT 2' in s
+# the K29 builder, as it is in the source
+BATCH = s[s.index('#define HOST_TXN_BATCH_BYTES'):s.index('#if EFS_FAULTS\n/* K121 test hook')]
+# the definition, not the forward declaration above host_resolve_shards
+resolve_batch = s[s.rindex('static int host_resolve_batch('):]
+resolve_batch = resolve_batch[:resolve_batch.index('\n}') + 2]
 code = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -28,13 +35,19 @@ void efs_telemetry_log(int critical, const char *format, ...) {
 #define EFS_OK 0
 #define EFS_ERR_NOT_FOUND -2
 #define EFS_ERR_IO -6
+#define EFS_ERR_NOMEM -3
+#define EFS_ERR_INVAL -4
+#define EFS_ERR_OVERFLOW -5
+#include <stdlib.h>
 #define EFS_ERR_PROTO -7
 #define EFS_ERR_BUSY -13
 #define EFS_ERR_STALE -14
 #define EFS_ERR_NOT_PRIMARY -15
 #define EFS_TXN_COMMIT 1
 #define EFS_TXN_ABORT 2
-#define EFS_TXN_MAX_PART 4
+#define EFS_TXN_MAX_PART 144
+#define HOST_NGROUPS 3
+#define APPLY_LOG(...) ((void)0)
 #define HOST_DECIDE_MAX 64
 #define HOST_FIN_ABORT 2
 #define HOST_FIN_MAX_NS (10ull*1000000000ull)
@@ -59,9 +72,9 @@ static int usleep(unsigned us){clock_ns += (uint64_t)us*1000; return 0;}
 static uint8_t efs_raft_shard_group(uint32_t s){return (s&1)?0:2;}
 static uint32_t efs_txn_coordinator(const struct efs_txid *t,const struct efs_txn_parts *p){(void)t;return p->shard[0];}
 static uint32_t pack_decide(uint8_t *o,const struct efs_txid *t,uint32_t c,int d,const struct efs_txn_parts *p){(void)t;(void)c;(void)p;o[0]=EFS_MD_CMD_DECIDE;o[1]=(uint8_t)d;return 23;}
-static void pack_resolve(uint8_t *o,const struct efs_txid *t,uint32_t sh,int d){(void)t;o[0]=EFS_MD_CMD_RESOLVE;o[1]=(uint8_t)d;o[2]=(uint8_t)sh;}
+static void pack_resolve(uint8_t *o,const struct efs_txid *t,uint32_t sh,int d){(void)t;memset(o,0,22);o[0]=EFS_MD_CMD_RESOLVE;o[1]=(uint8_t)d;o[2]=(uint8_t)sh;}
 /* Scripted cluster: the coordinator group has no leader for `election` polls. */
-static int election, decided, resolved[8], propose_calls, finished_kind=-1, retired;
+static int election, decided, resolved[256], propose_calls, finished_kind=-1, retired;
 static int forced_rc, bad_sh, bad_rc, busy_left;
 static __thread int host_verdict_read;
 static int host_bg_propose(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,int verdict){
@@ -71,6 +84,25 @@ static int host_bg_propose(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,
  if(cmd[0]==EFS_MD_CMD_DECIDE){if(decided && decided!=cmd[1])return EFS_ERR_PROTO;decided=cmd[1];return EFS_OK;}
  assert(cmd[0]==EFS_MD_CMD_RESOLVE && decided && cmd[1]==decided);if(cmd[2]==bad_sh){if(bad_rc==EFS_ERR_BUSY){host_verdict_read=1;if(busy_left--<=0){resolved[cmd[2]]++;return EFS_OK;}}return bad_rc;}resolved[cmd[2]]++;return EFS_OK;
 }
+/* The batched path. batch_on=0 refuses its proposal, so the cases written for the per-shard loop still run it.
+ * An entry applies as apply_txn_batch_cmd does: a refused command does not stop those behind it, and the entry's
+ * verdict is the first non-OK one. Group 2 is led elsewhere: a thread serving a forward may not forward to it
+ * (host_forward_refused); lost: the forward gets no answer, so there is no ref. */
+static int batch_on, entries, verdict, wait_rc, lost;
+static __thread int host_serving_forward;
+struct host_idx_ref {uint8_t group; uint64_t idx, term;};
+static int host_propose(struct efs_raft_host *h,uint8_t g,const uint8_t *cmd,uint32_t n,uint64_t *idx,uint64_t *term,int *hint){
+ (void)h;(void)n;(void)idx;(void)term;(void)hint;
+ if(!batch_on||(g==2&&(host_serving_forward||lost)))return EFS_ERR_NOT_PRIMARY;
+ assert(cmd[0]==EFS_MD_CMD_TXN_BATCH&&cmd[1]==EFS_MD_CMD_RESOLVE);entries++;
+ for(uint32_t i=0,at=4;i<(uint32_t)(cmd[2]<<8|cmd[3]);i++,at+=2+22){const uint8_t *c=cmd+at+2;
+  assert(c[0]==EFS_MD_CMD_RESOLVE&&c[1]==decided&&efs_raft_shard_group(c[2])==g);
+  if(c[2]==bad_sh){if(!verdict)verdict=bad_rc;}else resolved[c[2]]++;}
+ return EFS_OK;}
+static int host_command_cohort_add(struct efs_raft_host *h,struct host_idx_ref *r,const uint8_t *c,uint32_t n,int *hint){
+ (void)h;(void)r;(void)c;(void)n;(void)hint;assert(!"a re-drive uses no cohort");return EFS_ERR_IO;}
+static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *r,int n,int *hint){
+ (void)h;(void)r;(void)hint;assert(n==entries);return wait_rc?wait_rc:verdict;}
 static int host_hosts(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 1;}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)g;(void)hint;return EFS_OK;}
 static int efs_txn_decision_get(void *kv,uint32_t c,const struct efs_txid *t,int *d){(void)kv;(void)c;(void)t;if(!decided)return EFS_ERR_NOT_FOUND;*d=decided;return EFS_OK;}
@@ -91,8 +123,11 @@ static void push(struct efs_raft_host *h,int kind,uint32_t coord,uint8_t id){
  struct host_fin_item *it=&ring[(h->fin_head+h->fin_n++)%HOST_FIN_MAX];
  memset(it,0,sizeof(*it));it->t.bytes[0]=id;it->coord=coord;it->retire_only=kind;}
 ''' + function('static void pack_retire(') + '\n' + function('static void host_txn_retire_many(') + '\n' \
-    + function('static uint32_t host_fin_take(') + '\n' + function('static int host_resolve_send(') + '\n' + function('static void host_fin_one(') + '\n' + function('static int host_resize_decide(') + r'''
-static void reset(void){election=decided=propose_calls=retired=forced_rc=bad_sh=bad_rc=busy_left=0;memset(resolved,0,sizeof(resolved));finished_kind=-1;clock_ns=0;}
+    + function('static uint32_t host_fin_take(') + '\n' + function('static int host_resolve_send(') + '\n' \
+    + BATCH + resolve_batch + '\n' + function('struct host_resolve_miss {') + ';\n' \
+    + function('static int host_resolve_shards(') + '\n' + function('static int host_decision_drive(') + '\n' \
+    + function('static void host_fin_one(') + '\n' + function('static int host_resize_decide(') + r'''
+static void reset(void){election=decided=propose_calls=retired=forced_rc=bad_sh=bad_rc=busy_left=0;batch_on=entries=verdict=wait_rc=lost=0;memset(resolved,0,sizeof(resolved));finished_kind=-1;clock_ns=0;}
 int main(void){
  struct efs_raft_host h={.fin_running=1};int hint=-1;
  struct efs_txn_parts parts={3,{1,2,5}};struct efs_txid t={{0}};
@@ -179,10 +214,47 @@ int main(void){
  assert(clock_ns>HOST_FIN_DECIDE_NS&&clock_ns<3000000000ull);
  /* Reclaimed while waiting: stop. */
  reset();it.retire_only=0;forced_rc=EFS_ERR_STALE;host_fin_one(&h,&it);assert(!retired&&!resolved[1]);
+ /* K283: 64 participants over two groups. */
+ {struct efs_txn_parts wide={64,{0}};for(int i=0;i<64;i++)wide.shard[i]=(uint32_t)(i+1);
+  struct host_resolve_miss miss;
+#define ONCE_EACH(n) for(int i=1;i<=64;i++)assert(resolved[i]==(n))
+#define RE_DRIVE() reset();decided=EFS_TXN_COMMIT;batch_on=1
+  RE_DRIVE();assert(host_decision_drive(&h,&t,&wide,1,decided,1)==EFS_OK);
+  assert(entries==2&&!propose_calls&&retired==1);ONCE_EACH(1);
+  /* inside a forwarded SURRENDER, a group this member does not lead */
+  RE_DRIVE();host_serving_forward=1;assert(host_decision_drive(&h,&t,&wide,1,decided,1)==EFS_OK);
+  assert(entries==2&&!propose_calls&&retired==1&&host_serving_forward==1);host_serving_forward=0;
+  /* one shard refuses: the others applied, the loop finds the refusal, nothing is retired */
+  RE_DRIVE();bad_sh=3;bad_rc=EFS_ERR_STALE;
+  assert(host_resolve_shards(&h,&t,wide.shard,64,decided,0,&miss)==EFS_ERR_STALE);
+  assert(entries==2&&propose_calls==64&&miss.sh==3&&miss.refused==1&&!miss.unanswered&&resolved[64]==2&&!resolved[3]);
+  RE_DRIVE();bad_sh=3;bad_rc=EFS_ERR_STALE;assert(host_decision_drive(&h,&t,&wide,1,decided,0)==EFS_ERR_STALE&&!retired);
+  /* a forward with no answer, and a wait that fails, are never done: the loop sends every shard */
+  RE_DRIVE();lost=1;assert(host_decision_drive(&h,&t,&wide,1,decided,1)==EFS_OK&&propose_calls==64&&retired==1);
+  RE_DRIVE();wait_rc=EFS_ERR_BUSY;assert(host_decision_drive(&h,&t,&wide,1,decided,1)==EFS_OK&&propose_calls==64);
+  /* one participant is one entry already */
+  RE_DRIVE();assert(host_decision_drive(&h,&t,&(struct efs_txn_parts){1,{7}},7,decided,1)==EFS_OK&&!entries&&propose_calls==1);
+  /* the finisher */
+  struct host_fin_item big={.t=t,.parts=wide,.coord=1,.retire_only=0};
+  RE_DRIVE();host_fin_one(&h,&big);assert(entries==2&&!propose_calls&&retired==1);ONCE_EACH(1);}
  puts("finisher ABORT handoff: coordinator leader change aborts promptly, a surviving COMMIT stays COMMIT, idempotent with recovery PASS");
 }
 '''
+MUTANTS = {
+    'no-batch': ('if (host_resolve_batch(h, t, shards, n, decision, stop) == EFS_OK)', 'if (0)'),
+    'verdict-ignored': ('rc = host_wait_refs(h, refs, nrefs, &hint);', '(void)host_wait_refs(h, refs, nrefs, &hint);'),
+    'forward-refused': ('host_serving_forward = 0;', ''),
+    'finisher-serial': ('int batched = host_resolve_batch(h, &it->t, it->parts.shard, it->parts.n, dec, 0) == EFS_OK;', 'int batched = 0;'),
+}
 with tempfile.TemporaryDirectory(prefix='efs-fin-abort-') as d:
-    src = Path(d) / 't.c'; src.write_text(code); exe = src.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=c99', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', str(src), '-o', str(exe)], check=True)
+    src = Path(d) / 't.c'; exe = src.with_suffix('')
+    cc = shlex.split(os.environ.get('CC', 'cc')) + ['-std=c99', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', str(src), '-o', str(exe)]
+    src.write_text(code)
+    subprocess.run(cc, check=True)
     subprocess.run([str(exe)], check=True, timeout=60)
+    for name, (old, new) in MUTANTS.items():
+        assert code.count(old) == 1, name
+        src.write_text(code.replace(old, new))
+        subprocess.run(cc, check=True)
+        assert subprocess.run([str(exe)], capture_output=True, timeout=60).returncode, f'mutant {name} survived'
+        print(f'K283 mutant {name} killed')

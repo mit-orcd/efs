@@ -1955,11 +1955,13 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
             EFS_OK : EFS_ERR_STALE;
     }
     int rc = c->issued ? cancel_barrier(c, c->until) : EFS_OK;
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
         efs_buf_metadata_free(c, sizeof(*c));
-    else
-        cleanup_add(c);
-    return rc;
+        return EFS_OK;
+    }
+    cleanup_add(c);
+    /* K298: the cleaner ends the barrier; its refusal (BUSY mid-election) is not the verdict of the call it wrapped. */
+    return rc == EFS_ERR_FENCED ? rc : EFS_OK;
 }
 
 /* A shared pwrite to a previously empty first chunk failed, with its

@@ -408,6 +408,8 @@ void server_gc_status(struct efsd_server *s, struct efs_msg_gc_status_reply *out
 
 /* pthread_create with a larger stack (hello_ack / node snapshots are ~16KiB). */
 int efsd_pthread_create(pthread_t *tid, void *(*fn)(void *), void *arg);
+/* The same, detached from the start: the caller gets no id to join or detach (K239). */
+int efsd_pthread_create_detached(void *(*fn)(void *), void *arg);
 
 /* Compute total bytes used under one storage root's data/. */
 uint64_t server_compute_usage(const char *path);
