@@ -83,3 +83,19 @@ Not changed here, same create-then-detach pattern on a thread that can end at on
 - `src/server/efsd.c:357`, `:565`, `:569`: shutdown reporting threads.
 
 `src/server/discovery.c:262`, `src/common/rdma.c:989` and `src/client/write.c:12937` detach long-running threads, which do not end during the call.
+
+## Follow-up: the other sites (Dec 11, branch `claude/k239-efsd-detach`)
+
+PASS, VERIFY asked. Source `9edafb944` on devel `7f5ef1531`. Replaces the "not changed here" list above.
+
+Now created detached with `efsd_pthread_create_detached`: the accept loop's connection thread, the shutdown line thread and the two shutdown report threads in `efsd.c`, and the `EFS_FAULTS` deferred resolve in `raft_host.c` (its stack goes from the default to efsd's 1 MiB). None of them used the thread id.
+
+Still calling `pthread_detach()`, all on threads that run for the life of their owner and so do not end during the call: `src/server/discovery.c:262` (discovery responder; the file is also linked without `thread.c`), `src/common/rdma.c:989` (receive poller) and `src/client/write.c:12937` (cache reclaim threads).
+
+Checks, on amd (glibc 2.43) with `EFS_FUSE_PREFIX=`, head against devel:
+
+- `make -i test`: the same 14 `Error` lines in both.
+- Real daemons, stores under `EFS_STORE_ROOT`: `tests/test_k33_autoid.py`, `tests/test_k33_join_retry.py`, `tests/test_w153_formation.py` (connections through the accept loop), `tests/test_shutdown_blocked_io.py` and `tests/test_shutdown_stuck_worker.py` (the shutdown report threads; need `make tests/faults/efsd`): all five PASS on both.
+- Mac: `shutdown_bounded` (two source assertions updated to the new call), `peer_pool_deadline`, `k106_accept_starved`, `recorder_stop`, `address_parser`, `k161_fault_hooks`, `txn_recover_thread` PASS. `heartbeat_shutdown` and `faults_env_ignored` fail on the Mac on devel too (compile error; no `libefs.a`).
+
+No crash count was taken for these sites; the mechanism is the one shown above.
