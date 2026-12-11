@@ -2907,8 +2907,8 @@ static void *other_report(void *unused)
 }
 ''' + structure(client, 'efs_unknown_report') + '\n' + structure(delegation, 'efs_file_delegation') + '\n' + structure(client, 'efs_delegation_view') + r'''
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static int open_started, stopping; /* no parked open() in these cases */
-static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER;
+static int open_started, attr_started, stopping; /* no parked open() or stat() in these cases */
+static pthread_cond_t open_ready = PTHREAD_COND_INITIALIZER, attr_ready = PTHREAD_COND_INITIALIZER;
 static uint64_t now, revision, view_cost;
 static unsigned views, applies, scenario;
 static struct efs_delegation_view closing_view;
@@ -3450,6 +3450,10 @@ with tempfile.TemporaryDirectory(prefix='efs-k171-progress-') as d:
         passed(run(build(d, 'delegation-lifetime', lifetime_source(root), [])), 'delegation lifetime')
         from delegation_refused_read import refused_read_source
         passed(run(build(d, 'refused-read', refused_read_source(root), [])), 'reads beside a refused flush')
+        from delegation_attr_wake import CASES, attr_wake_source
+        exe = build(d, 'attr-wake', attr_wake_source(root), [])
+        for case in CASES:
+            passed(run(exe, [case]), 'release wakes a parked lookup: ' + case)
         r = run(build(d, 'refused-read-uncounted', refused_read_source(root, mutant=True), []))
         assert r.returncode and 'flush runs beside a cached read' in r.stderr, (r.returncode, r.stderr[-2000:])
         passed(run(build(d, 'barrier-end', BARRIER_END, ['-DEFS_WAIT_HOOKS'])), 'metadata barrier release')

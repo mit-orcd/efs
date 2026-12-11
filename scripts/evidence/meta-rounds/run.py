@@ -6,7 +6,8 @@ the member that runs a cross-group rename leads no group). SERIES: `direct` (efs
 driver, one process: same, xgroup, sgroup), `mount` (one efs-fuse, POSIX calls), `conc` (1 then 8 efs-bench processes,
 xgroup then same, no gap). Four members on loopback TCP, 2+1, stores under $EFS_STORE_ROOT (a /data1/efs/runs/<run>
 directory that exists). One cluster per invocation, stopped at the end. MR_OPS limits the mounted operations.
-CONC_LOG=0 runs with the probes silent."""
+CONC_LOG=0 runs with the probes silent. MR_OPS=ac_chmod,ac_utime,ac_rename,ac_unlink (space separated; K301, not in
+the default list): a new file gets 4 KiB, fsync() and close(), and the call follows at once, beside its FUSE RELEASE."""
 import ctypes, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -75,7 +76,7 @@ def mounted(c):
     for op in os.environ.get('MR_OPS', every).split():
         dst = {'rename_same': a, 'rename_xgroup': x, 'rename_sgroup': s}.get(op, a)
         inos = {}
-        if op not in ('create_excl', 'mkdir', 'utime_newdirty'):
+        if op not in ('create_excl', 'mkdir', 'utime_newdirty') and not op.startswith('ac_'):
             for i in range(total):
                 inos[i] = make(a / ('%s.%d' % (op, i)))
         time.sleep(3)
@@ -87,20 +88,26 @@ def mounted(c):
             if op in ('utime_dirty', 'utime_newdirty'):  # 4 KiB written, descriptor still open at the utimensat()
                 fd = os.open(p, os.O_WRONLY | (os.O_CREAT | os.O_EXCL if op == 'utime_newdirty' else 0), 0o644)
                 os.write(fd, b'd' * 4096)
+            if op.startswith('ac_'):
+                w = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                os.write(w, b'd' * 4096)
+                os.fsync(w)
+                os.close(w)
             mark('op begin %s i=%d warm=%d sg=0 dg=%d cg=%d' % (op, i, i < WARM, 2 if dst is x else 0,
                  group(inos[i]) if i in inos else -1))
             t = time.monotonic_ns()
             new = None
             try:
-                if op.startswith('rename'):
+                call = op.removeprefix('ac_')
+                if call.startswith('rename'):
                     os.rename(p, q)
-                elif op == 'chmod':
+                elif call == 'chmod':
                     os.chmod(p, 0o600)
-                elif op.startswith('utime'):
+                elif call.startswith('utime'):
                     set_mtime(p, 1500000000 + i)
-                elif op == 'create_excl':
+                elif call == 'create_excl':
                     new = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-                elif op == 'unlink':
+                elif call == 'unlink':
                     os.unlink(p)
                 else:
                     os.mkdir(p)
