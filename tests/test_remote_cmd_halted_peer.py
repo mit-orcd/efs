@@ -26,6 +26,8 @@ code = r'''
 struct efs_raft_host { int raft_id; int gv; };
 #define HOST_CUT_MARK 2
 static struct { struct { int cut; } lw; } *host_submit_fwd; /* K205: not a re-sending forward */
+static int host_submit_stopped; /* K268: set by a submit that the stop of this member ended */
+static int stop_cut;            /* K268: the next submit ends that way, at once */
 static void host_peers_get(const int *gv, uint32_t *missed, uint32_t *marked) { (void)gv; *missed = *marked = 0; }
 static uint64_t now_us;                 /* simulated clock */
 static uint64_t elected_at_us;          /* local view names rid 0 from here */
@@ -51,6 +53,8 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t g, const ui
 {
     (void)h; (void)g; (void)c; (void)n;
     memset(rep, 0, sizeof(*rep));
+    host_submit_stopped = stop_cut;
+    if (stop_cut) { leader_calls++; now_us += 200; return EFS_ERR_IO; }
     if (rid == 2) { halted_calls++; now_us += (uint64_t)io_ms * 1000; return EFS_ERR_IO; }
     leader_calls++;
     now_us += 200;
@@ -81,6 +85,9 @@ int main(void)
     assert(run(1, 2000000) == EFS_ERR_NOT_PRIMARY && halted_calls == 0 && now_us < 500000);
     /* No local replica: peers are the only source of a leader, as before. */
     assert(run(0, 0) == EFS_OK && picks > 0 && leader_calls == 1);
+    /* K268: an exchange the stop ended has an unknown outcome: EIO, sent once, although the routing budget is open. */
+    stop_cut = 1;
+    assert(run(1, 0) == EFS_ERR_IO && leader_calls + halted_calls == 1 && now_us < 400000);
     puts("remote cmd: a hosting replica waits for its own leader view and never asks a halted peer PASS");
     return 0;
 }

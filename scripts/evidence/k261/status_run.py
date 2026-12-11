@@ -187,6 +187,9 @@ finally:
             print(f'K332 {p.name}: {line}')
         for line in re.findall(r'K5BP (.*)$', p.read_text(errors='replace') if p.exists() else '', re.M)[-1:]:
             print(f'K5BP {p.name}: {line}')
+        k333 = re.findall(r'K333 (.*)$', p.read_text(errors='replace') if p.exists() else '', re.M)   # k333/trace_probe.py
+        for line in [x for x in k333 if not x.startswith('sum')] + [x for x in k333 if x.startswith('sum')][-1:]:
+            print(f'K333 {p.name}: {line}')
     if ok:
         print('ALL', ' '.join(f'{n}={a[0]}/{a[1] / max(a[0], 1):.1f}' for n, a in tot.items()))
         print(f'RESULT mode={mode} shape={shape} MiB={nw * per} secs={secs:.2f} MB/s={nw * per * 1.048576 / secs:.0f} '
