@@ -3,7 +3,7 @@
 
 Mount A is killed with a file open, so stat() from mount B waits on A (limit P25). The uuid to fence comes
 from `efs-mgmt raft-rights-holder`, not from A's log, and fencing it lets B's stat() answer."""
-import os, re, sys, tempfile, threading, time
+import errno, os, re, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, Mount, cached, fuse_ok, mgmt  # noqa: E402
@@ -29,8 +29,8 @@ def main():
         a, b = Mount(c, 1, 'A'), Mount(c, 1, 'B')
         fd = cached(os.open(a.path / 'f', os.O_WRONLY | os.O_CREAT, 0o644))
         os.write(fd, b'k' * 4096)
-        rc, text = mgmt(env, 'raft-lookup-path', c.ep(1), '/f')
-        ino = re.search(r' ino=(\d+)', text)[1]
+
+        ino = str(os.fstat(fd).st_ino)
 
         def holder(node):
             rc, text = mgmt(env, 'raft-rights-holder', c.ep(node), ino)
@@ -45,6 +45,10 @@ def main():
         a.closing = True
         a.p.kill(); a.p.wait()
 
+        # The runbook's way to the inode number: asked of the cluster, since a listing on a mount can wait on A too.
+        # It does not follow the leader: a follower answers status=7, so ask each member until one says status=0.
+        found = [mgmt(env, 'raft-lookup-path', c.ep(node), '/f')[1] for node in (1, 2, 3)]
+        assert any('status=0 ' in t and f' ino={ino} ' in t for t in found), found
         got = []
 
         def stat():
@@ -64,10 +68,14 @@ def main():
         rc, appends = mgmt(env, 'raft-append-holders', c.ep(1), ino)
         assert ' holders=0 ' in appends, appends   # the older query does not name it
 
+        waiter.join()                               # an operator looks after the EIO
+        assert got == [errno.EIO], got
+        text = holder(1)
+        print('after the EIO:', text.strip(), flush=True)
         dead = re.search(r'owner uuid=([0-9a-f]{32})', text)[1]
+        assert dead == uuid_of(a), text
         rc, out = mgmt(env, 'raft-session', c.ep(1), 'fence', dead)
         assert rc == 0, out
-        waiter.join()
         size = os.stat(b.path / 'f').st_size
         after = holder(1)
         print(f'after the fence: stat() {size}; {after.strip()}', flush=True)
