@@ -3996,6 +3996,148 @@ static void test_commit_probe_overtakes_batch(void)
     }
 }
 
+/* K256: one batch is outstanding per follower. Only follower `fol` is reachable, so every commit needs it, and its
+ * entry batches wait in n->deferred[] until the test delivers them; empty AppendEntries pass at once. */
+struct ack_clock {
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    int lid, fol;
+};
+
+static void ack_clock_start(struct ack_clock *a)
+{
+    struct efs_raft_cfg cfg = {0};
+    int i;
+
+    memset(a, 0, sizeof(*a));
+    a->n.n = 3;
+    cfg.n = 3; cfg.send = send_now; cfg.net = &a->n; cfg.apply = apply_cmd;
+    cfg.heartbeat_ticks = 2;
+    for (i = 0; i < 3; i++) {
+        a->st[i] = efs_raft_mem_create(); cfg.id = i; cfg.store = a->st[i];
+        cfg.store_ctx = a->st[i]; cfg.election_ticks = (uint32_t)(8 + i * 8);
+        cfg.app = &a->app[i];
+        a->n.r[i] = test_raft_new(&cfg);
+        CHECK(a->n.r[i] != NULL, "ack clock raft");
+    }
+    CHECK(elect(&a->n, 40) == 1, "ack clock election");
+    a->lid = leader_id(&a->n);
+    a->fol = (a->lid + 1) % 3;
+    for (i = 0; i < 4; i++)
+        CHECK(efs_raft_tick(a->n.r[a->lid]) == EFS_OK, "settle after election");
+    efs_raft_arm_durable(a->n.r[a->lid]);
+    a->n.drop[(a->lid + 2) % 3] = 1;
+    a->n.defer_on = 1;
+    a->n.defer_to = a->fol;
+}
+
+/* The host's sequence for one proposal. */
+static uint64_t ack_clock_propose(struct ack_clock *a)
+{
+    uint8_t c = 'a';
+    uint64_t idx = 0;
+    struct efs_raft *r = a->n.r[a->lid];
+
+    CHECK(efs_raft_propose_local(r, &c, 1, &idx) == EFS_OK, "propose_local");
+    CHECK(efs_raft_submit(r, idx) == EFS_OK, "submit");
+    CHECK(efs_raft_durable(r, idx) == EFS_OK, "durable");
+    CHECK(efs_raft_flush(r) == EFS_OK, "flush");
+    return idx;
+}
+
+static void ack_clock_deliver(struct ack_clock *a, int k)
+{
+    CHECK(k < a->n.ndeferred, "a batch is waiting");
+    if (k < a->n.ndeferred)
+        CHECK(efs_raft_recv(a->n.r[a->fol], a->n.deferred[k]) == EFS_OK, "batch delivered");
+}
+
+static unsigned ack_clock_entries(const struct ack_clock *a)
+{
+    unsigned sum = 0;
+    for (int i = 0; i < a->n.ndeferred; i++)
+        sum += a->n.deferred[i]->nentries;
+    return sum;
+}
+
+static void ack_clock_end(struct ack_clock *a)
+{
+    for (int i = 0; i < a->n.ndeferred; i++)
+        msg_free_deep(a->n.deferred[i]);
+    for (int i = 0; i < 3; i++) {
+        efs_raft_free(a->n.r[i]);
+        efs_raft_mem_free(a->st[i]);
+    }
+}
+
+/* A slow follower is sent each entry once, whatever the number proposed while it has not answered. Re-sending the
+ * longer window per proposal sent N(N+1)/2 entries for N. */
+static void test_ae_slow_follower_gets_each_entry_once(void)
+{
+    for (unsigned count = 8; count <= 32; count *= 4) {
+        struct ack_clock a;
+        uint64_t last = 0;
+
+        ack_clock_start(&a);
+        for (unsigned i = 0; i < count; i++)
+            last = ack_clock_propose(&a);
+        printf("slow follower: %u proposals, %d batches carrying %u entries before its first reply\n",
+               count, a.n.ndeferred, ack_clock_entries(&a));
+        CHECK(a.n.ndeferred == 1 && ack_clock_entries(&a) == 1,
+              "nothing more is sent while the first batch is unanswered");
+        ack_clock_deliver(&a, 0);
+        CHECK(a.n.ndeferred == 2 && ack_clock_entries(&a) == count,
+              "the reply sends the rest as one batch, each entry once");
+        ack_clock_deliver(&a, 1);
+        CHECK(efs_raft_commit(a.n.r[a.lid]) == last, "all committed without a tick");
+        CHECK(efs_raft_applied(a.n.r[a.fol]) == last, "follower applied without a tick");
+        ack_clock_end(&a);
+    }
+}
+
+/* An entry appended while a batch is out, and not yet submitted when the reply is processed, goes with the next
+ * flush: it is never left for the heartbeat. */
+static void test_ae_entry_behind_batch_needs_no_tick(void)
+{
+    struct ack_clock a;
+    uint8_t c = 'b';
+    uint64_t idx = 0;
+
+    ack_clock_start(&a);
+    (void)ack_clock_propose(&a);
+    CHECK(efs_raft_propose_local(a.n.r[a.lid], &c, 1, &idx) == EFS_OK, "append behind the batch");
+    ack_clock_deliver(&a, 0);
+    CHECK(a.n.ndeferred == 1, "an unsubmitted entry is not sent");
+    CHECK(efs_raft_submit(a.n.r[a.lid], idx) == EFS_OK, "submit");
+    CHECK(efs_raft_durable(a.n.r[a.lid], idx) == EFS_OK, "durable");
+    CHECK(efs_raft_flush(a.n.r[a.lid]) == EFS_OK, "flush");
+    ack_clock_deliver(&a, 1);
+    CHECK(efs_raft_applied(a.n.r[a.fol]) == idx, "applied without a tick");
+    ack_clock_end(&a);
+}
+
+/* A lost reply: the batch is resent when it is one heartbeat interval old, with what was proposed since. */
+static void test_ae_lost_reply_resent_at_heartbeat_age(void)
+{
+    struct ack_clock a;
+    uint64_t last;
+
+    ack_clock_start(&a);
+    (void)ack_clock_propose(&a);
+    a.n.hold_ae_replies = 1;
+    ack_clock_deliver(&a, 0);
+    a.n.hold_ae_replies = 0;
+    last = ack_clock_propose(&a);
+    CHECK(a.n.ndeferred == 1, "a new proposal does not resend");
+    CHECK(efs_raft_tick(a.n.r[a.lid]) == EFS_OK && a.n.ndeferred == 1, "not resent before its age");
+    CHECK(efs_raft_tick(a.n.r[a.lid]) == EFS_OK && a.n.ndeferred == 2, "resent at heartbeat age");
+    ack_clock_deliver(&a, 1);
+    CHECK(efs_raft_commit(a.n.r[a.lid]) == last, "committed after the resend");
+    CHECK(efs_raft_applied(a.n.r[a.fol]) == last, "follower applied");
+    ack_clock_end(&a);
+}
+
 static void test_ae_full_window_not_resent_per_propose(void)
 {
     struct net n = { .n = 3 };
@@ -4041,13 +4183,9 @@ static void test_ae_full_window_not_resent_per_propose(void)
         CHECK(efs_raft_durable(n.r[lid], idx) == EFS_OK, "durable");
         CHECK(efs_raft_flush(n.r[lid]) == EFS_OK, "flush");
     }
-    /* Window 1 (entries 1..3) went out on the first flushes; while it
-     * is unanswered and full, proposes 4..12 must not re-send it. Allow
-     * the replacement sends that built the window up to full. */
-    CHECK(n.batches[fol] - before <= 4,
+    /* The first batch is unanswered: proposes 2..12 add no send. */
+    CHECK(n.batches[fol] - before == 1,
           "full window is not re-sent on every propose");
-    /* Small entries: the replacement rule still applies (one resend per
-     * propose while the window is not full). */
     n.drop[fol] = 0;
     for (i = 0; i < 6; i++)
         CHECK(efs_raft_tick(n.r[lid]) == EFS_OK, "tick");
@@ -4461,6 +4599,9 @@ int main(int argc, char **argv)
         RUN(test_ae_duplicate_ack_preserves_newer_window);
         RUN(test_ae_full_window_not_resent_per_propose);
         RUN(test_commit_probe_overtakes_batch);
+        RUN(test_ae_slow_follower_gets_each_entry_once);
+        RUN(test_ae_entry_behind_batch_needs_no_tick);
+        RUN(test_ae_lost_reply_resent_at_heartbeat_age);
         RUN(test_single_entry_arena_boundaries);
         RUN(test_multi_entry_arena_growth);
         RUN(test_step_down_no_campaign);
