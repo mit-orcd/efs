@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='efs-start-order-') as directory:
         if stored:
             (w.dir / 'n2').mkdir()
             (w.dir / 'n2' / 'member').touch()
-        with patch.object(k.subprocess, 'Popen', side_effect=lambda *a, **kw: events.append('spawn')), \
+        with patch.object(k.subprocess, 'Popen', side_effect=lambda *a, **kw: events.append('spawn') or SimpleNamespace(pid=0)), \
              patch.object(k, 'store_root'), patch.object(k, 'guard'):  # the spawn is a stand-in: no daemon starts
             w.start(2, join=join)
         return events
