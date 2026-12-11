@@ -17,6 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as kd  # noqa: E402
+from store_root import mount_path  # noqa: E402
 
 if not sys.platform.startswith('linux'):   # the gate is a Linux script (findmnt, ss, GNU wc)
     print('mount failure: SKIP, Linux only')
@@ -53,18 +54,21 @@ with tempfile.TemporaryDirectory(prefix='efs-k05-mount-') as directory:
         for client_rc, run, process in runs:
             output, _ = process.communicate(timeout=15)
             assert process.returncode == 1, (client_rc, process.returncode, output)
-            assert f'GATE FAIL: {run}/mntA is not an EFS mount' in output, output
+            assert f'GATE FAIL: {mount_path(run)}/mntA is not an EFS mount' in output, output
             assert 'CHECK mount-A FAIL' in output, output
             for later in ('mount-B', 'posix-core-A', 'fixtures-A', 'fence-A', 'fenced-', 'peer-B'):
                 assert f'CHECK {later}' not in output, (later, output)
             assert not (work / f'posix-ran{client_rc}').exists(), output
-            left = [str(p) for m in ('mntA', 'mntB') for p in (run / m).iterdir()]
+            left = [str(p) for m in ('mntA', 'mntB') for p in (mount_path(run) / m).iterdir()]
             assert not left, ('file calls on an unmounted directory', left, output)
     finally:
         for _, _, process in runs:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
+
+    if mount_path(work) != work:   # a TMPDIR inside a run directory: the gate's mount points are outside `work`
+        shutil.rmtree(mount_path(work))
 
     class NoCluster:
         dir, mnt, env = work / 'cluster', work / 'cluster/.m', None

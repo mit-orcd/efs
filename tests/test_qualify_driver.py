@@ -1109,7 +1109,7 @@ try:
         assert f'efsd 127.0.0.1:{port} {tmp / "pc/n1"} --quota 4G --discovery-port 0' in (tmp / 'pc/n1.log').read_text()
         with contextlib.redirect_stdout(io.StringIO()):
             assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', '/data1/efs/x']) == 2
-            assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', str(tmp / 'in-tmpdir')]) == 2
+            assert Q.main(['_node', 'start', '--addr', '127.0.0.1:1', '--store', '/var/tmp/qualify-test-refused']) == 2
     # A13 takes a layout in a run directory (stores and mount) and refuses one in the live paths.
     class Reached(Exception):
         pass
@@ -1142,7 +1142,8 @@ try:
             said = subprocess.run(['bash', '-c', f'D={d}; {rule}; echo $M'], capture_output=True, text=True, check=True).stdout.strip()
             assert said == str(Q.mount_path(d)), (script, d, said)
     # Loopback and private-cluster stores only on the data volume (tests/store_root.py).
-    rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', str(tmp / 'tmp-work'))
+    # (not under TMPDIR: that may itself be a run directory, and the loopback would then start)
+    rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', '/var/tmp/qualify-test-refused')
     assert 'is not under /data1/efs/runs/<run> or /data1/NN' in str(rc), (rc, text)
     for bad in ('/tmp/a/b', '/home/u/efs-qual', '/data1/efs/x', '/data1/efs/runs/r/../..'):
         errors = Q.check_private_cluster(dict(private_cluster=dict(root=bad)))
