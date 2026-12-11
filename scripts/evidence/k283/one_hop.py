@@ -45,7 +45,7 @@ try:
     answers = []
     for member in (3, 2):
         with socket.create_connection((k.HOST, c.ports[member]), timeout=10) as s:
-            tag, body = rpc(s, 165, struct.pack('@4sIQ', b'EFSP', 23, 0))
+            tag, body = rpc(s, 165, struct.pack('@4sIQ', b'EFSP', 24, 0))
             assert tag == 166 and struct.unpack('@iI', body)[0] == 0, (tag, body)
             tag, body = rpc(s, 95, bytes([GROUP | 0x80]) + batch)
             assert tag == 96, (tag, body)

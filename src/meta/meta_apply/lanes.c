@@ -144,6 +144,8 @@ int efs_meta_apply_content_fence(struct efs_kv *kv, efs_ino_t ino,
     rc = efs_fence_history_append(&history, epoch, size);
     if (rc != EFS_OK)
         return rc; /* in particular BUSY: no stamp or size was changed */
+    if (authority == EFS_META_FENCE_INODE)
+        history.complete_from = epoch; /* K208: a fence is not a plain shrink; nothing older is judged by range */
     rc = content_fence_key(ino, gen, authority, hk, &hkl);
     if (rc == EFS_OK)
         rc = efs_meta_pack_fence_history(&history, hv, sizeof(hv), &hvl);
@@ -297,6 +299,8 @@ int efs_meta_prepare_content_fence(struct efs_kv *kv, const struct efs_txid *t,
         rc = efs_fence_history_append(&history, epoch, size);
         if (rc != EFS_OK)
             return rc;
+        if (authority == EFS_META_FENCE_INODE)
+            history.complete_from = epoch; /* K208, as in efs_meta_apply_content_fence */
         rc = efs_meta_pack_fence_history(&history, new_history, sizeof(new_history), &hlen);
         if (rc != EFS_OK)
             return rc;
@@ -576,7 +580,7 @@ int efs_meta_apply_lane_bootstrap(struct efs_kv *kv, const struct efs_txid *t,
     q.lane_epoch = rd64(pay + 48); q.lane_seq = rd64(pay + 56);
     q.chunk_size = efs_load_be32(pay + 64); q.lane = pay[68]; q.lane_present = pay[69];
     uint8_t authority = pay[70]; q.mtime_gen = rd64(pay + 72);
-    int rc = efs_meta_unpack_fence_history(pay + 80, 16u + 24u * efs_load_be32(pay + 84), &q.view.history);
+    int rc = efs_meta_unpack_fence_history(pay + 80, 24u + 24u * efs_load_be32(pay + 84), &q.view.history);
     if (rc != EFS_OK || efs_meta_encode_lane_bootstrap(&q, authority, expected, &len, encoded) != EFS_OK ||
         kl != len || memcmp(key, expected, kl) || memcmp(pay, encoded, plen))
         return EFS_ERR_PROTO;
@@ -647,7 +651,7 @@ int efs_meta_apply_lane_bootstrap(struct efs_kv *kv, const struct efs_txid *t,
         pack_lane_authority(av, q.chunk_size, q.view.authority_epoch, q.view.oldest_complete_epoch);
     }
     requests[0] = (struct efs_txn_value_cas){key, kl, old, old_len, EFS_TXN_PUT, value, vl};
-    uint32_t nh = 16u + 24u * q.view.history.count;
+    uint32_t nh = 24u + 24u * q.view.history.count;
     requests[1] = (struct efs_txn_value_cas){hk, hkl, hv, hlen, EFS_TXN_PUT, pay + 80, nh};
     if (authority != EFS_META_FENCE_INODE)
         requests[2] = (struct efs_txn_value_cas){ak, akl, NULL, EFS_TXN_ABSENT, EFS_TXN_PUT, av, sizeof(av)};

@@ -460,6 +460,21 @@ int efs_meta_apply_epoch_fence(struct efs_kv *kv, efs_ino_t ino)
                          epoch_lane_upd, &row.content_epoch, it, &n, k_ln, v_ln);
     if (rc != EFS_OK)
         return rc;
+    /* K208: this raise records no cut, so no range answers for an older epoch. */
+    struct efs_fence_history history;
+    uint8_t k_h[EFS_KV_KEY_MAX], v_h[EFS_META_FENCE_BYTES];
+    uint32_t kh = 0, vh = 0;
+    rc = fence_history_read(kv, ino, row.generation, EFS_META_FENCE_INODE, NULL, NULL, NULL, &history);
+    if (rc != EFS_OK)
+        return rc;
+    history.complete_from = row.content_epoch;
+    history.revision++;
+    rc = content_fence_key(ino, row.generation, EFS_META_FENCE_INODE, k_h, &kh);
+    if (rc == EFS_OK)
+        rc = efs_meta_pack_fence_history(&history, v_h, sizeof(v_h), &vh);
+    if (rc != EFS_OK)
+        return rc;
+    it[n++] = (struct efs_kv_item){EFS_KV_PUT, k_h, kh, v_h, vh};
     return meta_write_batch(kv, it, n);
 }
 

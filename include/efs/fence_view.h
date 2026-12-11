@@ -18,10 +18,13 @@ struct efs_content_fence {
 };
 
 /* `revision` moves on every append and retirement, so (content epoch,
- * revision) never repeats for an inode; it is not an epoch. */
+ * revision) never repeats for an inode; it is not an epoch.
+ * `complete_from`: the entries answer "what was cut after epoch E" only for E >= complete_from. A retire drops entries,
+ * and a raise that is not a shrink records no cut; both move it up (K208). */
 struct efs_fence_history {
     uint32_t count;
     uint64_t revision;
+    uint64_t complete_from;
     struct efs_content_fence entries[EFS_FENCE_HISTORY_MAX];
 };
 
@@ -104,6 +107,14 @@ static inline uint64_t efs_fence_valid_end(const struct efs_fence_history *h,
         if (h->entries[i].epoch > part_epoch && h->entries[i].size < end)
             end = h->entries[i].size;
     return end;
+}
+
+/* K208: nothing between `epoch` and the file's `current` epoch cut any byte below `end`. Unknown answers no: an epoch
+ * below complete_from, or a history that does not reach `current` (a raise it never heard of). */
+static inline int efs_fence_uncut(const struct efs_fence_history *h, uint64_t epoch, uint64_t current, uint64_t end)
+{
+    uint64_t newest = h->count && h->count <= EFS_FENCE_HISTORY_MAX ? h->entries[h->count - 1].epoch : h->complete_from;
+    return epoch >= h->complete_from && newest >= current && efs_fence_valid_end(h, epoch) >= end;
 }
 
 /* Call only after resolving authority. Revision is the fence revision to

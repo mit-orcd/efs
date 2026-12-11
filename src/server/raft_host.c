@@ -29807,6 +29807,33 @@ static void host_pub_stale_note(const char *why, const struct efs_chunk_rec *rec
  * *lg is the raft group that must host the entry. skip_ri is for the
  * REPORT batch path (ReadIndex already done per group). cached is the
  * inode row from the report's one get_inode; NULL falls back to a get. */
+static uint32_t host_report_chunk_size(struct efs_raft_host *h);
+
+/* efs_chunk_publish_authority, and K208: a record captured before the row's epoch is accepted at its own epoch when no
+ * shrink since cut a byte of its chunk or of the size it claims. Another mount's ftruncate() past this writer's bytes
+ * then costs it nothing. The apply judges again, in log order. */
+static int host_publish_authority(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
+                                  const struct efs_meta_row *row, uint64_t claim, uint64_t *epoch)
+{
+    int rc = efs_chunk_publish_authority(rec, row->generation, row->content_epoch, epoch);
+    struct efs_fence_history hist;
+
+    if (rc != EFS_ERR_STALE || !(rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH) ||
+        rec->publish_epoch >= row->content_epoch ||
+        ((rec->publish_flags & EFS_CHUNK_REC_F_CAPTURED_FILEID) && rec->file_generation != row->generation))
+        return rc;
+    rc = efs_meta_get_fence_history(h->kv, rec->ino, row->generation, EFS_META_FENCE_INODE, &hist);
+    if (rc != EFS_OK)
+        return rc;
+    uint64_t end = ((uint64_t)rec->chunk_index + 1) * host_report_chunk_size(h);
+    if (claim > end)
+        end = claim;
+    if (!efs_fence_uncut(&hist, rec->publish_epoch, row->content_epoch, end))
+        return EFS_ERR_STALE;
+    *epoch = rec->publish_epoch;
+    return EFS_OK;
+}
+
 static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_rec *rec,
                          const struct efs_ino_size_rec *size, int *hint, int skip_ri,
                          struct efs_meta_row *cached, const struct efs_opid *session, int activate,
@@ -29876,7 +29903,8 @@ static int host_pub_pack_inner(struct efs_raft_host *h, const struct efs_chunk_r
     /* A fold names the authority epoch of the bytes it actually fetched.
      * Never re-stamp an old materialization with a later truncation epoch. */
     uint64_t publish_epoch;
-    int epoch_rc = efs_chunk_publish_authority(rec, row.generation, row.content_epoch, &publish_epoch);
+    int epoch_rc = host_publish_authority(h, rec, &row,
+                                          size ? host_size_claim(size, rec->publish_epoch) : 0, &publish_epoch);
     if (epoch_rc == EFS_ERR_STALE)
         host_pub_stale_note("authority", rec, row.content_epoch, row.generation);
     if (epoch_rc != EFS_OK) {
@@ -30844,6 +30872,7 @@ static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_un
     uint32_t klen = 0, i, m, clen = 0, stages = 0, ish = efs_kv_inode_shard(u->ino);
     const struct host_pub_unit *x;
     uint64_t epoch = 0, claim = 0;
+    uint32_t top = 0; /* K208: the highest chunk the set stages */
     struct efs_txid *t = &s->t;
     struct efs_txn_parts *parts = &s->parts;
     int rc;
@@ -30898,6 +30927,8 @@ static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_un
             }
             if (p.new_size > claim)
                 claim = p.new_size; /* K211: the pin carries it */
+            if (p.chunk_index > top)
+                top = p.chunk_index;
             if (p.inode_gen && p.inode_gen != row.generation)
                 rc = EFS_ERR_STALE;
             p.inode_gen = row.generation;
@@ -30924,6 +30955,7 @@ static int host_pub_unit_stage(struct efs_raft_host *h, const struct host_pub_un
     if (rc == EFS_OK) {
         uint8_t pin[EFS_PUB_PIN_LEN];
         efs_meta_pub_pin_encode(row.generation, epoch, claim, pin);
+        wr64be(pin + EFS_PUB_PIN_REACH_AT, ((uint64_t)top + 1) * host_report_chunk_size(h)); /* K208 */
         memcpy(pin + 25, session->client_uuid, 16);
         wr32be(pin + 41, session->session_epoch);
         wr64be(pin + 45, rd64be(u->cmd[0] + HOST_PUBLISH_LEN + 16));
@@ -32264,8 +32296,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
             if (!ic[k].have)
                 continue;
             uint64_t captured_epoch;
-            rc = efs_chunk_publish_authority(&recs[i], ic[k].row.generation,
-                                              ic[k].row.content_epoch, &captured_epoch);
+            rc = host_publish_authority(h, &recs[i], &ic[k].row, 0, &captured_epoch);
             if (rc == EFS_ERR_STALE)
                 host_pub_stale_note("authority", &recs[i], ic[k].row.content_epoch,
                                     ic[k].row.generation);

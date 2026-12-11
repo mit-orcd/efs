@@ -13,7 +13,7 @@ for path in [root/'include', root/'src', root/'tests', root/'scripts']:
     for f in path.rglob('*'):
         if f.is_file() and f.suffix in ('.c', '.h', '.py', '.sh') and f != Path(__file__).resolve():
             assert 'EFS_PROTOCOL_' + 'MIN_VERSION' not in f.read_text(errors='replace'), f
-assert re.search(r'#define EFS_PROTOCOL_VERSION 23u /\* per-file delegation grants bind cached publications \*/\n', proto), 'protocol 23 = every request gated, every mutation names a session (K5), every data PUT names a ticket (K13)'
+assert re.search(r'#define EFS_PROTOCOL_VERSION 24u /\* the fence history says how far back it answers \*/\n', proto), 'protocol 24 = every request gated, every mutation names a session (K5), every data PUT names a ticket (K13)'
 
 # Client metadata messages added after W153 (READLINK, K-soak merge) are refused before formation too.
 unformed = handler[handler.index('static int unformed_metadata('):]
@@ -67,11 +67,11 @@ boot = fuse[fuse.index('static int raft_bootstrap_metadata('):]
 boot = boot[:boot.index('\nready:')]
 assert boot.index('efs_fd_declare(fd)') < boot.index('EFS_MSG_RAFT_STATUS'), 'bootstrap declares before RAFT_STATUS'
 # Raw-socket Python senders and the W127 gate script declare too.
-hello = "struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',23,0)"
+hello = "struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',24,0)"
 for f in ['tests/live/expiry_lifecycle.py', 'tests/live/fragment_integrity.py', 'tests/live/fragment_tail_smoke.py',
           'tests/live/io_stats_smoke.py', 'tests/live/gc_reclamation.py', 'tests/live/query_rpc.py',
           'tests/live/raft_read_freshness.py', 'scripts/evidence/w127/w127_incompatible_entry.sh']:
     assert hello in (root/f).read_text(), (f, 'declares with CLIENT_HELLO v23')
 assert 'PASS 2 old client' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text() or \
        'check "2 daemons logged the refusal"' in (root/'scripts/evidence/w125/w125_p3_compat.sh').read_text(), 'compat script expects refusal'
-print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 23 exact PASS')
+print('declaration gate: handler gates every frame before dispatch; every opener declares; protocol 24 exact PASS')

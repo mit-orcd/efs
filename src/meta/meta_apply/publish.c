@@ -215,6 +215,16 @@ static int late_image(struct efs_kv *kv, const struct efs_meta_pub *p,
     return (same ? got->image_owner.seq > p->put_id.seq : got->image_stamp > admit) ? 1 : 0;
 }
 
+/* K208: a publication captured before the row's epoch still stands if no shrink since cut a byte it claims. 1 yes,
+ * 0 no (also: no claim, or the history no longer reaches back that far), else an error. */
+static int publish_uncut(struct efs_kv *kv, const struct efs_meta_pub *p, const struct efs_meta_row *row)
+{
+    struct efs_fence_history h;
+    int rc = efs_meta_get_fence_history(kv, p->ino, row->generation, EFS_META_FENCE_INODE, &h);
+
+    return rc != EFS_OK ? rc : p->new_size && efs_fence_uncut(&h, p->content_epoch, row->content_epoch, p->new_size);
+}
+
 int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
                             const struct efs_kv_item *receipt,
                             const struct publish_mode *mode)
@@ -302,9 +312,19 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
          * only regular files take publications. */
         if (!S_ISREG(row.mode))
             return EFS_ERR_INVAL;
-        if ((p->durable_result && p->content_epoch != row.content_epoch) ||
-            p->content_epoch < row.content_epoch)
+        if (p->durable_result && p->content_epoch != row.content_epoch)
             PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);
+        if (p->content_epoch < row.content_epoch) {
+            /* While the set's own pin stands, nothing has cut it since the PREPARE judged it, even if the history
+             * that showed so is retired by now. Without the pin (a late stage, K215) it is judged again. */
+            rc = mode && mode->self && !mode->dry ? efs_meta_pub_pin_held(kv, p->ino, row.generation, mode->self) : 0;
+            if (rc == 0)
+                rc = publish_uncut(kv, p, &row);
+            if (rc < 0)
+                return rc;
+            if (!rc)
+                PUB_STALE(EFS_PUB_STALE_ROW_EPOCH);
+        }
         {
             struct append_cur cur;
 
@@ -379,7 +399,10 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
         return rc;
     }
     if (p->durable_result && p->lane_local) mtime_gen = ln.mtime_gen;
-    if (p->content_epoch < ln.fenced_epoch)
+    /* K208: the RESOLVE of a decided set does not refuse on the lane stamp. The set was judged at PREPARE; since then
+     * a newer publication, an append or a sweep may have raised it. The history still masks whatever was cut after the
+     * chunk's epoch: the sweep does not finish a lane that holds this stage (efs_meta_pub_staged_below). */
+    if (p->content_epoch < ln.fenced_epoch && !(mode && mode->self && !mode->dry))
         PUB_STALE(EFS_PUB_STALE_LANE_EPOCH);
     (void)lane_adopt(&ln, p->content_epoch);
     if (ln.append_bar && p->new_size > ln.append_bar)
@@ -471,7 +494,10 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
             PUB_STALE(EFS_PUB_STALE_FOLD_LIST);
         }
     }
-    ln.max_end = max_u64(ln.max_end, p->new_size);
+    /* K208: a lane already past the record's epoch takes no size from it. An uncut claim is not past EOF, and one
+     * that was cut since (a late stage, K215) must not come back in st_size. */
+    if (p->content_epoch >= ln.fenced_epoch)
+        ln.max_end = max_u64(ln.max_end, p->new_size);
     /* D17: the chunk row coming into existence is what st_blocks counts;
      * a CAS over a live row changes no count, and the replay returns above
      * never reach this. */

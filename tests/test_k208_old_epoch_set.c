@@ -7,7 +7,8 @@
  * reservation raises the lane stamps too). A reservation that came first refuses the old set at PREPARE, as any newer
  * stamp does, and the replay at the current epoch commits. A shrink that did cut the bytes still refuses.
  *
- * Not in `make test` yet: red until K208's design (b) is built (docs/status/2026-12/k208-design-20261211.md).
+ * A stage that outlived its pin (a late copy, K215) must never bring cut bytes or a cut length back.
+ * Design (b): docs/status/2026-12/k208-design-20261211.md.
  * Same fixtures and entry points as test_pub_stage.c; every shard shares one memory KV. */
 #define main pub_stage_main
 #include "test_pub_stage.c"
@@ -56,10 +57,12 @@ static void start(struct fixture *f)
 
 struct set { struct efs_txid t; struct efs_txn_parts parts; };
 
-/* A's set of chunks 0 and 1 at the epoch in f->row, claiming 2 * CS: both stages, then the pin. */
-static int prepare(struct fixture *f, struct set *s, uint64_t n)
+/* A's set of chunk 0 and one chunk of lane 1 (`second`: 1, which has a stored row, or 65, which has none yet) at the
+ * epoch in f->row: both stages, then the pin. */
+static int prepare_at(struct fixture *f, struct set *s, uint64_t n, uint32_t second)
 {
-    struct efs_meta_pub p0 = pub_of(f, 0, 0xA8, 0xC1), p1 = pub_of(f, 1, 0xB0, 0xC2);
+    struct efs_meta_pub p0 = pub_of(f, 0, 0xA8, 0xC1), p1 = pub_of(f, second, second == 1 ? 0xB0 : 0, 0xC2);
+    p1.new_size = (second + 1ull) * CS;
 
     mint(&s->t, n);
     s->parts = parts_for(f, &s->t);
@@ -67,6 +70,11 @@ static int prepare(struct fixture *f, struct set *s, uint64_t n)
     if (rc == EFS_OK)
         rc = prep_chunk(f, &s->t, &s->parts, &p1);
     return rc == EFS_OK ? prep_pin(f, &s->t, &s->parts, f->row.content_epoch) : rc;
+}
+
+static int prepare(struct fixture *f, struct set *s, uint64_t n)
+{
+    return prepare_at(f, s, n, 1);
 }
 
 /* DECIDE COMMIT is already in; apply it on both shards. */
@@ -80,24 +88,54 @@ static void resolve(struct fixture *f, const struct set *s)
     CHECK(efs_meta_apply_check(f->kv) == EFS_OK, "check");
 }
 
-/* The truncate sweep of every active lane for the newest history entry; with `retire`, the entry is then dropped. */
-static void sweep(struct fixture *f, int retire)
+/* The truncate sweep of every active lane for the newest history entry. As the host does, a lane is recorded done only
+ * if its stamp shows it swept, and the entry is retired (`retire`) only when all are. Returns the lanes not swept. */
+static uint64_t sweep(struct fixture *f, int retire)
 {
     struct efs_fence_history h;
     struct efs_meta_row r;
 
-    CHECK(efs_meta_apply_get_inode(f->kv, f->ino, &r) == EFS_OK &&
-          efs_meta_get_fence_history(f->kv, f->ino, r.generation, EFS_META_FENCE_INODE, &h) == EFS_OK && h.count,
-          "a history entry to sweep");
-    uint64_t target = h.entries[h.count - 1].epoch;
-    for (unsigned lane = 0; lane < EFS_META_LANES; lane++)
-        if (r.active_lanes & (1ull << lane))
-            CHECK(efs_meta_apply_trunc_sweep(f->kv, f->ino, r.generation, (uint8_t)lane, target, CS, &h) == EFS_OK,
-                  "sweep a lane");
-    if (!retire)
-        return;
+    if (efs_meta_apply_get_inode(f->kv, f->ino, &r) != EFS_OK ||
+        efs_meta_get_fence_history(f->kv, f->ino, r.generation, EFS_META_FENCE_INODE, &h) != EFS_OK || !h.count) {
+        CHECK(0, "a history entry to sweep");
+        return UINT64_MAX;
+    }
+    uint64_t target = h.entries[h.count - 1].epoch, left = 0;
+    for (unsigned lane = 0; lane < EFS_META_LANES; lane++) {
+        uint64_t at = 0;
+        if (!(r.active_lanes & (1ull << lane)))
+            continue;
+        CHECK(efs_meta_apply_trunc_sweep(f->kv, f->ino, r.generation, (uint8_t)lane, target, CS, &h) == EFS_OK,
+              "sweep a lane");
+        if (efs_meta_get_lane_swept(f->kv, f->ino, r.generation, (uint8_t)lane, &at) != EFS_OK || at < target)
+            left |= 1ull << lane;
+    }
+    if (!retire || left)
+        return left;
     CHECK(efs_meta_apply_sweep_done(f->kv, f->ino, r.generation, r.active_lanes, target) == EFS_OK, "sweep done");
     CHECK(efs_meta_apply_retire(f->kv, f->ino, r.generation, target) == EFS_OK, "retire the entry");
+    return 0;
+}
+
+static uint64_t size_now(struct fixture *f)
+{
+    struct coord_ctx cc = {f->kv, 0};
+    struct efs_meta_stat st;
+    return efs_meta_apply_getattr(f->kv, f->ino, coord_fn, &cc, &st) == EFS_OK ? st.size : UINT64_MAX;
+}
+
+/* How many bytes of chunk ci a read returns from the stored object; the rest of the chunk reads as zeros. */
+static uint32_t visible(struct fixture *f, uint32_t ci)
+{
+    struct coord_ctx cc = {f->kv, 0};
+    struct efs_meta_row r;
+    struct efs_fence_history h;
+    struct efs_meta_chunk_view v;
+
+    if (efs_meta_get_inode_authority_tx(f->kv, f->ino, coord_fn, &cc, &r, &h) != EFS_OK ||
+        efs_meta_get_chunk_view_auth(f->kv, f->ino, r.generation, ci, CS, r.content_epoch, &h, &v) != EFS_OK)
+        return UINT32_MAX;
+    return v.bytes.parts[0].len;
 }
 
 /* Another writer's publications at the current epoch on A's two lanes (chunks 64 and 65). */
@@ -125,13 +163,18 @@ static void cell_between(enum between what, const char *name)
     CHECK(rc == EFS_OK, "the old-epoch set is staged and pinned");
     if (rc == EFS_OK) {
         CHECK(efs_txn_decide_parts(f.kv, f.ish, &s.t, &s.parts, EFS_TXN_COMMIT) == EFS_OK, "decide commit");
-        if (what == SWEEP || what == RETIRE)
-            sweep(&f, what == RETIRE);
+        if (what == SWEEP || what == RETIRE) /* both lanes hold a stage: neither is swept, nothing is retired */
+            CHECK(sweep(&f, what == RETIRE) == 3, "the sweep waits for the staged lanes");
         if (what == RETIRE) /* a resent PREPARE of the standing pin is not judged against the shortened history */
             CHECK(prep_pin(&f, &s.t, &s.parts, f.row.content_epoch) == EFS_OK, "the pin re-PREPAREs");
         if (what == NEWER)
             newer_publications(&f);
         resolve(&f, &s);
+        CHECK(visible(&f, 0) == CS && visible(&f, 1) == CS, "A's bytes read back");
+        CHECK(size_now(&f) == FAR - 4096, "st_size is B's");
+        if (what == SWEEP || what == RETIRE)
+            CHECK(sweep(&f, 1) == 0 && visible(&f, 1) == CS && size_now(&f) == FAR - 4096,
+                  "with the stages gone the sweep finishes and changes nothing");
     }
     printf("%s: between PREPARE and RESOLVE, %s\n", failures == before ? "ok" : "RED", name);
     efs_kv_mem_free(f.kv);
@@ -152,6 +195,106 @@ static void cell_cut(void)
         efs_kv_mem_free(f.kv);
     }
     printf("%s: a shrink into A's bytes refuses the set\n", failures == before ? "ok" : "RED");
+}
+
+/* The claim is the end of A's bytes, the reach the end of its highest chunk. A shrink between the two cuts bytes of a
+ * stored chunk (a full image holds the tail too): refused. */
+static void cell_reach(void)
+{
+    struct fixture f;
+    int before = failures;
+
+    start(&f);
+    CHECK(cut_to(&f, CS + 4096) == EFS_OK, "a shrink past A's last byte, inside A's last chunk");
+    for (unsigned i = 0; i < 2; i++) {
+        struct efs_txid t;
+        uint8_t key[EFS_KV_KEY_MAX], pin[EFS_PUB_PIN_LEN];
+        uint32_t kl = 0;
+        mint(&t, 40 + i);
+        struct efs_txn_parts parts = parts_for(&f, &t);
+        efs_meta_pub_pin_encode(f.row.generation, f.row.content_epoch, CS + 100, pin);
+        uint64_t reach = i ? 2ull * CS : 0;
+        for (unsigned b = 0; b < 8; b++)
+            pin[EFS_PUB_PIN_REACH_AT + b] = (uint8_t)(reach >> (56 - 8 * b));
+        CHECK(efs_kv_key_inode(f.ish, f.ino, key, &kl) == EFS_OK, "key");
+        int rc = efs_txn_apply_prepare(f.kv, EFS_TXN_PUBLISH, &t, &parts, key, kl, pin, sizeof(pin));
+        CHECK(rc == (i ? EFS_ERR_STALE : EFS_OK), i ? "the chunk end is cut: refused" : "the claim alone is uncut");
+        if (!i)
+            CHECK(efs_txn_decide_parts(f.kv, f.ish, &t, &parts, EFS_TXN_ABORT) == EFS_OK &&
+                  efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_ABORT) == EFS_OK &&
+                  efs_meta_apply_txn_retire(f.kv, f.ish, &t, T0 + 1000) == EFS_OK, "drop it");
+    }
+    printf("%s: the pin is judged to the end of the highest staged chunk\n", failures == before ? "ok" : "RED");
+    efs_kv_mem_free(f.kv);
+}
+
+/* A stage on a lane the file never used is not on the sweep's list, so the entry can be retired while it pends. The
+ * pin says the set was judged, and the retired shrink cut none of it. */
+static void cell_unused_lane(void)
+{
+    struct fixture f;
+    struct efs_txid t;
+    int before = failures;
+
+    start(&f);
+    CHECK(cut_to(&f, FAR - 4096) == EFS_OK, "a shrink far from A's bytes");
+    struct efs_meta_pub p = pub_of(&f, 2, 0, 0xC3);
+    p.lane_local = 0;
+    p.new_size = 3ull * CS;
+    uint32_t lsh2 = efs_kv_lane_shard(f.ino, 2);
+    mint(&t, 70);
+    struct efs_txn_parts parts = {0};
+    parts.shard[parts.n++] = f.ish;
+    if (lsh2 != f.ish)
+        parts.shard[parts.n++] = lsh2;
+    CHECK(efs_raft_shard_group(lsh2) == efs_raft_shard_group(f.ish), "lane 2 is in the inode's group");
+    CHECK(prep_chunk(&f, &t, &parts, &p) == EFS_OK && prep_pin(&f, &t, &parts, f.row.content_epoch) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, efs_txn_coordinator(&t, &parts), &t, &parts, EFS_TXN_COMMIT) == EFS_OK,
+          "staged, pinned, decided");
+    CHECK(sweep(&f, 1) == 0, "the used lanes are swept and the entry retired");
+    CHECK(efs_meta_apply_txn_resolve(f.kv, &t, lsh2, EFS_TXN_COMMIT) == EFS_OK &&
+          (lsh2 == f.ish || efs_meta_apply_txn_resolve(f.kv, &t, f.ish, EFS_TXN_COMMIT) == EFS_OK), "it commits");
+    CHECK(gen_of(&f, 2) == G(2, 0xC3) && visible(&f, 2) == CS && size_now(&f) == FAR - 4096, "and reads back");
+    CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+    printf("%s: a retire while a set on an unused lane pends\n", failures == before ? "ok" : "RED");
+    efs_kv_mem_free(f.kv);
+}
+
+/* The one order that could store wrong data: the other group's stage is still there after the pin is gone (the host
+ * retires only after every RESOLVE, but a late copy of a stage, K215, lands behind that), B cuts into its chunk, the
+ * file is extended again, then the stage commits. Everything beyond the cut must read zeros, and the cut length must
+ * not return in st_size. `swept`: the truncate sweep ran at the lane before the commit. `ci`: the stage's chunk, with a
+ * stored row (the sweep stops on it by itself) or without one (only efs_meta_pub_staged_below holds the sweep). */
+static void cell_late(int swept, uint32_t ci)
+{
+    uint64_t cut = (uint64_t)ci * CS + 10;
+    struct fixture f;
+    struct set s;
+    int before = failures;
+
+    start(&f);
+    CHECK(cut_to(&f, FAR - 4096) == EFS_OK, "a shrink far from A's bytes");
+    CHECK(prepare_at(&f, &s, 80 + swept, ci) == EFS_OK &&
+          efs_txn_decide_parts(f.kv, f.ish, &s.t, &s.parts, EFS_TXN_COMMIT) == EFS_OK &&
+          efs_meta_apply_txn_resolve(f.kv, &s.t, f.ish, EFS_TXN_COMMIT) == EFS_OK, "decided, one shard resolved");
+    CHECK(efs_meta_apply_txn_retire(f.kv, f.ish, &s.t, T0 + 1000) == EFS_OK &&
+          efs_meta_pub_pinned(f.kv, f.ino, f.row.generation) == EFS_OK, "the pin is gone, a stage remains");
+    CHECK(cut_to(&f, cut) == EFS_OK, "B cuts into that stage's chunk");
+    if (swept)
+        CHECK(sweep(&f, 1) == 2, "the lane holding the stage is not swept, so nothing is retired");
+    CHECK(efs_meta_apply_txn_resolve(f.kv, &s.t, f.lsh1, EFS_TXN_COMMIT) == EFS_OK, "the late commit");
+    CHECK(gen_of(&f, ci) == G(ci, 0xC2) && visible(&f, ci) == 10, "10 bytes of the chunk, zeros beyond the cut");
+    CHECK(size_now(&f) == cut, "st_size stays at the cut");
+    struct efs_meta_pub p = pub_of(&f, EFS_META_LANES, 0, 0xE0); /* the file grows again */
+    p.content_epoch = epoch_now(&f);
+    p.new_size = FAR;
+    CHECK(efs_meta_apply_publish(f.kv, &p) == EFS_OK && size_now(&f) == FAR, "extended");
+    CHECK(visible(&f, ci) == 10, "still zeros beyond the cut");
+    CHECK(sweep(&f, 1) == 0 && visible(&f, ci) == 10 && size_now(&f) == FAR, "and after the sweep and retire");
+    CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+    printf("%s: a stage that outlived its pin, chunk %u, the lane %s\n", failures == before ? "ok" : "RED", ci,
+           swept ? "reached by the sweep first" : "not yet swept");
+    efs_kv_mem_free(f.kv);
 }
 
 /* O_APPEND beside the pinned old-epoch set. */
@@ -241,6 +384,12 @@ int main(void)
     cell_between(RETIRE, "a sweep and the retire");
     cell_between(NEWER, "a newer publication on each lane");
     cell_cut();
+    cell_reach();
+    cell_unused_lane();
+    cell_late(0, 1);
+    cell_late(1, 1);
+    cell_late(0, EFS_META_LANES + 1);
+    cell_late(1, EFS_META_LANES + 1);
     cell_append(0, "reserved while pinned");
     cell_append(1, "reserved before the PREPARE");
     printf("K208 old-epoch set: %d failed checks\n", failures);
