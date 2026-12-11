@@ -425,13 +425,13 @@ Historical October 22 legend (retained):
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
 | K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | OPEN | yes | [K301](k/K301.md) |
-| K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
-| K303 | a system call cannot be followed from the mount to the members | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): a call ID on the wire | OPEN | no | [K303](k/K303.md) |
-| K304 | 22 trace switches, each with its own format | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): one span record | OPEN | no | [K304](k/K304.md) |
-| K305 | waits have no name | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): fixed stages and named waits | OPEN | no | [K305](k/K305.md) |
-| K306 | the old switches stay beside the new record | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): retiring the old trace switches | OPEN | no | [K306](k/K306.md) |
-| K307 | every investigation writes its own join and export | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): one exporter and join tool | OPEN | no | [K307](k/K307.md) |
-| K308 | nothing stops a shared counter or lock from entering the hot path | Alpha 1.2 observability ([D110](../decisions.md#d110--observability-per-operation-totals-call-ids-span-records-goes-to-alpha-12-user-dec-11)): the gate for no global atomic collectors | OPEN | no | [K308](k/K308.md) |
+| K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.2 observability (D110): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
+| K303 | a system call cannot be followed from the mount to the members | Alpha 1.2 observability (D110): a call ID on the wire | OPEN | no | [K303](k/K303.md) |
+| K304 | 22 trace switches, each with its own format | Alpha 1.2 observability (D110): one span record | OPEN | no | [K304](k/K304.md) |
+| K305 | waits have no name | Alpha 1.2 observability (D110): fixed stages and named waits | OPEN | no | [K305](k/K305.md) |
+| K306 | the old switches stay beside the new record | Alpha 1.2 observability (D110): retiring the old trace switches | OPEN | no | [K306](k/K306.md) |
+| K307 | every investigation writes its own join and export | Alpha 1.2 observability (D110): one exporter and join tool | OPEN | no | [K307](k/K307.md) |
+| K308 | nothing stops a shared counter or lock from entering the hot path | Alpha 1.2 observability (D110): the gate for no global atomic collectors | OPEN | no | [K308](k/K308.md) |
 
 Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 41 OPEN (308 rows).
 <!-- K-REGISTER:END -->
