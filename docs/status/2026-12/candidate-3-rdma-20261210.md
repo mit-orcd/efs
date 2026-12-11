@@ -15,7 +15,7 @@ The RDMA groups of the [candidate run plan](../2026-11/candidate-run-plan-202611
 | SIR | fcstor012 | PASS | 6966 s |
 | SR (4 h soak) | fcstor013 | PASS: every acknowledged version and append exact on both mounts; memory trend NOTRUN (needs 12 h) | 14614 s |
 
-Per K row: 34 plan rows have a check in these groups. In 33 every RDMA check passed; their TCP checks are still owed. One, [K031](../k/K031.md), reads FAIL because the plan charges it all of OR. The driver's own `--combine` over these two attempts therefore says **PASS 0, FAIL 1 (K031), NOTRUN for every other row** until the TCP attempts are added.
+Per K row: 34 plan rows have a check in these groups. In 33 every RDMA check passed; their remaining checks (TCP, unit tests) are still owed. One, [K031](../k/K031.md), reads FAIL because the plan charges it all of OR. The driver's own `--combine` over these two attempts therefore says **PASS 0, FAIL 1 (K031), NOTRUN for every other row** until the TCP attempts are added.
 
 SC is a TCP group in `scripts/candidate_groups.tsv`, so SC over RDMA is not owed (extra data below).
 
@@ -48,14 +48,17 @@ In rerun 4 the failing client's RDMA counters show at most 10 `stalls` (other cl
 
 | Checked | Why it does not explain this, or cannot be excluded |
 | --- | --- |
-| [K270](../k/K270.md) (RDMA reply copied once) | The new path is taken only by file-data reads (`src/client/read.c`). `dir_many_files` reads no file data. |
+| [K270](../k/K270.md) (RDMA reply copied once) | Only file-data reads (`src/client/read.c`) use the new destination, and `dir_many_files` reads none. Every request does run the new clearing call when its connection is released (`efs_client_conn_release`), and `names_crazy_dirs` reads a file. Not excluded; nothing points to it. |
 | [K269](../k/K269.md) (repeated `GETATTR` answered from the last result) | On the path of these calls. Not excluded. Its own gate `k269-getattr-reuse` passed in Q3R, Q6R and Q9R. |
-| [K263](../k/K263.md) (read validation overlapped) | Read path. `dir_many_files` does no `read()`. |
+| [K263](../k/K263.md) (read validation overlapped) | Read path. `dir_many_files` does no `read()`; `names_crazy_dirs` does, so not excluded for that test. |
 | [K260](../k/K260.md), [K257](../k/K257.md) (upload scheduling at flush) | Each file is one byte, so one chunk per `close()`; K257 keeps a flush of 32 chunks or fewer as one batch. No evidence either way. |
 | [K275](../k/K275.md), [K279](../k/K279.md) (reply and wakeup waits) | Measured on `rename()` in milliseconds. Neither test renames. |
 | [K276](../k/K276.md) (resolve scans unrelated rows) | Measured at 12 to 31 µs per scan; too small by itself. |
+| [K256](../k/K256.md) (create rate about halves when one member leads both metadata groups; measured over TCP on amd) | Matches the placement in rerun 4, and may add to the slowness. It does not by itself explain it: rerun 3 had the same placement and passed, and K256 records no long call. |
 | [K290](../k/K290.md) (forwarded PREPAREs) | The extra waits occur when a member does not lead both groups; in rerun 4 the slow client's member led both. The fix is not in this candidate. |
 | 50 ms Raft heartbeat stall suspected on K290 | No per-call timing was captured. Cannot be confirmed or excluded. |
+
+In rerun 4, member 1's log has no gap longer than about 1 s between 02:16:10 and 02:17:38, so that member as a whole did not freeze.
 
 No time limit was raised and no sleep added.
 
@@ -84,8 +87,9 @@ Per gate, against candidate 1 only (candidate 2's per-gate logs were not kept):
 | `d3-efs-load`, gate time | 519 / 516 / 516 s | 455 / 509 / 510 s |
 | `e4-scale` gate time (6000 / 12000 / 18000 small files) | 78 / 110 / 139 s | 102 / 188 / 286 s |
 | `d4-progress` gate time | 968 / 981 / 982 s | 994 / 1421 / 1162 s |
+| `leader-placement`: share of 600 s with all leaders on one member | 0 / 0 / 0 % | 100 / 100 / 0 % |
 
-About 38 % fewer file operations in `d3-efs-load` in all three cells, and longer `e4-scale` in all three. Both are small-file, metadata-heavy work, as is the failure above; whether they share a cause was not examined. Q6R ended 40 s under its ceiling. The cause of the shorter OR and SIR times was not examined.
+About 38 % fewer file operations in `d3-efs-load` in all three cells, and longer `e4-scale` in all three. Both are small-file, metadata-heavy work, as is the failure above; whether they share a cause was not examined. Leader placement ([K256](../k/K256.md)) differs in Q3R and Q6R, but Q9R had the same placement as candidate 1 and still did 37 % fewer operations, so placement does not account for all of it. Q6R ended 40 s under its ceiling. OR was shorter although all 82 of its planned repetitions ran; why it and SIR were shorter was not examined.
 
 ## Environment
 
@@ -102,40 +106,40 @@ About 38 % fewer file operations in `d3-efs-load` in all three cells, and longer
 
 | Row | RDMA checks | Groups (host) | Checks |
 | --- | --- | --- | --- |
-| [K002](../k/K002.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `c5-protocol-live` |
-| [K004](../k/K004.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `c5-protocol-live` |
-| [K005](../k/K005.md) | PASS, TCP half owed | OR (fcstor012) | `k05-fence-gate`, `k05-partition` |
-| [K006](../k/K006.md) | PASS, TCP half owed | OR (fcstor012) | `w130-dir-fault` |
-| [K011](../k/K011.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `e1-manifest`, `e4-scale`, `posix-durability` |
-| [K014](../k/K014.md) | PASS, TCP half owed | OR (fcstor012) | `k14-torn-read` |
-| [K015](../k/K015.md) | PASS, TCP half owed | OR (fcstor012), SR (fcstor013) | `lostreply-2k`, `stepdown-8k`, `w52-20k`, SR soak |
-| [K016](../k/K016.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `e1-manifest` |
-| [K020](../k/K020.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `b-checks` |
-| [K022](../k/K022.md) | PASS, TCP half owed | SIR (fcstor012) | `k22-leader-admission`, `k22-snapshot-import-1gib` |
-| [K029](../k/K029.md) | PASS, TCP half owed | OR (fcstor012), SR (fcstor013) | `lostreply-2k`, `stepdown-8k`, `w52-20k`, SR soak |
+| [K002](../k/K002.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `c5-protocol-live` |
+| [K004](../k/K004.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `c5-protocol-live` |
+| [K005](../k/K005.md) | PASS, remaining checks owed | OR (fcstor012) | `k05-fence-gate`, `k05-partition` |
+| [K006](../k/K006.md) | PASS, remaining checks owed | OR (fcstor012) | `w130-dir-fault` |
+| [K011](../k/K011.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `e1-manifest`, `e4-scale`, `posix-durability` |
+| [K014](../k/K014.md) | PASS, remaining checks owed | OR (fcstor012) | `k14-torn-read` |
+| [K015](../k/K015.md) | PASS, remaining checks owed | OR (fcstor012), SR (fcstor013) | `lostreply-2k`, `stepdown-8k`, `w52-20k`, SR soak |
+| [K016](../k/K016.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `e1-manifest` |
+| [K020](../k/K020.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `b-checks` |
+| [K022](../k/K022.md) | PASS, remaining checks owed | SIR (fcstor012) | `k22-leader-admission`, `k22-snapshot-import-1gib` |
+| [K029](../k/K029.md) | PASS, remaining checks owed | OR (fcstor012), SR (fcstor013) | `lostreply-2k`, `stepdown-8k`, `w52-20k`, SR soak |
 | [K031](../k/K031.md) | **FAIL**: `k21-seven-clients`, see above | OR (fcstor012) | whole group |
-| [K033](../k/K033.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `a13-node-addition` |
-| [K034](../k/K034.md) | PASS, TCP half owed | OR (fcstor012), Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `b6-member-down`, `e2-peer-stop-loop-keep`, `k33-payload` |
-| [K035](../k/K035.md) | PASS, TCP half owed | OR (fcstor012) | `k35-fsync-degraded` |
-| [K036](../k/K036.md) | PASS, TCP half owed | OR (fcstor012) | `k36-recovery`, `k36-segment-recovery` |
-| [K037](../k/K037.md) | PASS, TCP half owed | OR (fcstor012) | `k37-segment-rebuild` |
-| [K039](../k/K039.md) | PASS, TCP half owed | OR (fcstor012) | `k35-fsync-degraded` |
-| [K041](../k/K041.md) | PASS, TCP half owed | OR (fcstor012) | `k33-growth`, `k41-packer-placement` |
-| [K042](../k/K042.md) | PASS, TCP half owed | OR (fcstor012), Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `e2-client-stop`, `e2-peer-stop-loop-keep` |
-| [K043](../k/K043.md) | PASS, TCP half owed | OR (fcstor012), SR (fcstor013) | `k43-rdma-variant`, SR soak |
-| [K044](../k/K044.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `a13-node-addition` |
-| [K048](../k/K048.md) | PASS, TCP half owed | OR (fcstor012) | `ao-readdir-live`, `ao-readdir-posix`, `w130-dir-fault` |
-| [K050](../k/K050.md) | PASS, TCP half owed | OR (fcstor012) | `ao-readdir-live`, `dir-ops-busy`, `dir-ops-core` |
-| [K108](../k/K108.md) | PASS, TCP half owed | SIR (fcstor012) | `k22-snapshot-import-1gib` |
-| [K109](../k/K109.md) | PASS, TCP half owed | SIR (fcstor012) | `k22-snapshot-import-1gib` |
-| [K112](../k/K112.md) | PASS, TCP half owed | OR (fcstor012) | `e2-peer-stop-loop-keep` |
-| [K113](../k/K113.md) | PASS, TCP half owed | SIR (fcstor012) | `k22-snapshot-import-1gib` |
-| [K146](../k/K146.md) | PASS, TCP half owed | OR (fcstor012) | `k05-fence-gate` |
-| [K147](../k/K147.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `d4-progress` |
-| [K169](../k/K169.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `d3-efs-load` |
-| [K173](../k/K173.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `d4-progress` |
-| [K178](../k/K178.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `identity`, `soak` |
-| [K197](../k/K197.md) | PASS, TCP half owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `identity`, `soak` |
+| [K033](../k/K033.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `a13-node-addition` |
+| [K034](../k/K034.md) | PASS, remaining checks owed | OR (fcstor012), Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `b6-member-down`, `e2-peer-stop-loop-keep`, `k33-payload` |
+| [K035](../k/K035.md) | PASS, remaining checks owed | OR (fcstor012) | `k35-fsync-degraded` |
+| [K036](../k/K036.md) | PASS, remaining checks owed | OR (fcstor012) | `k36-recovery`, `k36-segment-recovery` |
+| [K037](../k/K037.md) | PASS, remaining checks owed | OR (fcstor012) | `k37-segment-rebuild` |
+| [K039](../k/K039.md) | PASS, remaining checks owed | OR (fcstor012) | `k35-fsync-degraded` |
+| [K041](../k/K041.md) | PASS, remaining checks owed | OR (fcstor012) | `k33-growth`, `k41-packer-placement` |
+| [K042](../k/K042.md) | PASS, remaining checks owed | OR (fcstor012), Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `e2-client-stop`, `e2-peer-stop-loop-keep` |
+| [K043](../k/K043.md) | PASS, remaining checks owed | OR (fcstor012), SR (fcstor013) | `k43-rdma-variant`, SR soak |
+| [K044](../k/K044.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `a13-node-addition` |
+| [K048](../k/K048.md) | PASS, remaining checks owed | OR (fcstor012) | `ao-readdir-live`, `ao-readdir-posix`, `w130-dir-fault` |
+| [K050](../k/K050.md) | PASS, remaining checks owed | OR (fcstor012) | `ao-readdir-live`, `dir-ops-busy`, `dir-ops-core` |
+| [K108](../k/K108.md) | PASS, remaining checks owed | SIR (fcstor012) | `k22-snapshot-import-1gib` |
+| [K109](../k/K109.md) | PASS, remaining checks owed | SIR (fcstor012) | `k22-snapshot-import-1gib` |
+| [K112](../k/K112.md) | PASS, remaining checks owed | OR (fcstor012) | `e2-peer-stop-loop-keep` |
+| [K113](../k/K113.md) | PASS, remaining checks owed | SIR (fcstor012) | `k22-snapshot-import-1gib` |
+| [K146](../k/K146.md) | PASS, remaining checks owed | OR (fcstor012) | `k05-fence-gate` |
+| [K147](../k/K147.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `d4-progress` |
+| [K169](../k/K169.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `d3-efs-load` |
+| [K173](../k/K173.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `d4-progress` |
+| [K178](../k/K178.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `identity`, `soak` |
+| [K197](../k/K197.md) | PASS, remaining checks owed | Q3R (fcstor012), Q6R (fcstor012), Q9R (fcstor012) | `identity`, `soak` |
 
 ## SC over RDMA (extra data, not owed)
 
@@ -186,7 +190,7 @@ Cleanup: `~/bin/edelete --force --delete $R`, then the same for `$TMPDIR` and `$
 
 ## Retained evidence
 
-On the coordinator's Mac, `/Users/mike/efs-artifacts/candidate-2e855776f-rdma/`: the two attempt directories `a012b` and `sr013b` as the driver sealed them (they combine with the TCP attempts), `combined.txt`, the soak's `result.json`, and the logs of reruns 3 and 4. Kept while the OR failure is open.
+Under `/Users/mike/efs-artifacts/candidate-2e855776f-rdma/` on the Mac: the two attempt directories `a012b` and `sr013b` as the driver sealed them (they combine with the TCP attempts), `combined.txt`, the soak's `result.json`, and the logs of reruns 3 and 4. Kept while the OR failure is open.
 
 | File | SHA-256 |
 | --- | --- |
