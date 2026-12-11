@@ -437,6 +437,13 @@ class Controller:
                         host=node.get('host', ''), node=node.get('id', ''))
 
 
+def mount_dir(path):
+    """Where the mount points of work directory PATH go (AGENTS.md "EFS client mount points"):
+    /data1/efs/runs/<run>/X -> /data1/efs/mounts/<run>/X. Anywhere else (a numbered slot, a test): PATH."""
+    # shortcut: the live harness gates still mount under private.root; move them when they must run here
+    return re.sub(r'^/data1/efs/runs/', '/data1/efs/mounts/', str(path))
+
+
 class Loopback(Controller):
     """A private cluster the driver starts, owns and removes: N efsd on
     127.0.0.1 (K33 positional CLI, seed + --join) and two client.sh mounts."""
@@ -462,7 +469,8 @@ class Loopback(Controller):
                     raise SystemExit(f'loopback port {port} is in use')
         self.addrs = [f'127.0.0.1:{p}' for p in ports]
         self.stores = [work / 'loopback' / f'n{i + 1}' for i in range(self.n)]
-        self.mounts = [work / 'loopback' / 'mnt-a', work / 'loopback' / 'mnt-b']
+        self.mount_root = Path(mount_dir(work)) / 'loopback'   # client.sh puts each mount's log beside it
+        self.mounts = [self.mount_root / 'mnt-a', self.mount_root / 'mnt-b']
         self.procs, self.c = {}, {}
         # .efs follows the cluster commands-policy, enabled by default (D42).
         self.rdma_dev = getattr(args, 'rdma_dev', None)
@@ -537,7 +545,8 @@ class Loopback(Controller):
         """The owned daemons' and clients' logs are raw outputs of the run."""
         dest = out / 'loopback'
         dest.mkdir(exist_ok=True)
-        for path in sorted((self.work / 'loopback').glob('*.log')):
+        logs = {p for d in (self.work / 'loopback', self.mount_root) for p in d.glob('*.log')}
+        for path in sorted(logs):
             dest.joinpath(path.name).write_bytes(path.read_bytes())
 
     def stop_daemon(self, i, timeout=120):
@@ -1945,7 +1954,7 @@ def a13_layout(q):
         root = str(q.work / 'a13')
         base = int(q.private['port_base']) + int(fx['a13_port_offset'])
         return ([dict(addr=f'127.0.0.1:{base + i}', host='local', store=f'{root}/n{i + 1}') for i in range(count)],
-                dict(host='local', path=f'{root}/mnt'), root)
+                dict(host='local', path=f'{mount_dir(root)}/mnt'), root)
     if not c.get('private_cluster') or not c.get('nodes') or not c.get('mounts'):
         return None
     topo, root = c['nodes'], c['private_cluster']['root'].rstrip('/') + '/a13'
@@ -1976,7 +1985,8 @@ def g_a13(q, g):
         return NOTRUN, f'a13 names {len(nodes)} members; the gate grows 3 -> 4 -> 5'
     bad = [n['addr'] for n in nodes if int(n['addr'].rsplit(':', 1)[1]) in RESERVED_PORTS or
            live_path(n['store'])]
-    if bad or live_path(mnt['path']):
+    own_mount = not live_path(root) and mnt['path'].startswith(mount_dir(root) + '/')
+    if bad or (live_path(mnt['path']) and not own_mount):
         return FAIL, f'a13 layout uses reserved ports or /data1/efs: {bad or mnt["path"]}'
     seed = nodes[0]['addr']
     g.fixture.update(members=[f'{n["addr"]} ({n["host"]})' for n in nodes], mount=f'{mnt["host"]}:{mnt["path"]}',
@@ -2268,7 +2278,8 @@ def g_c5(q, g):
     rc, text = g.run('fixtures', m['host'], helper2(q, m['host'], 'c5-prepare', '--dir', f'{m["path"]}/{fdir}'), 120)
     if rc:
         return FAIL, 'fixtures failed: ' + text.strip()[-200:]
-    extra = {name: dict(host=m['host'], path=f'{scratch}/mnt-{name}') for name in ('fence', 'revoke')}
+    mdir = mount_dir(scratch) if isinstance(q.control, Loopback) else scratch
+    extra = {name: dict(host=m['host'], path=f'{mdir}/mnt-{name}') for name in ('fence', 'revoke')}
     mounted = []
     try:
         for name, em in extra.items():
@@ -2278,7 +2289,7 @@ def g_c5(q, g):
             if rc:
                 return FAIL, f'extra mount for {name} failed: ' + outcome_from_rc(rc, text)[1]
             mounted.append(em)
-            em['uuid'], em['epoch'] = session_uuid(q, g, em, f'{scratch}/efs-fuse-mnt-{name}.log')
+            em['uuid'], em['epoch'] = session_uuid(q, g, em, f'{mdir}/efs-fuse-mnt-{name}.log')
             if not em['uuid']:
                 return FAIL, f'no session uuid in the {name} mount log'
             rc0, epoch, state = session_get(q, g, em['uuid'], f'session-{name}-at-mount')
@@ -2309,7 +2320,7 @@ def g_c5(q, g):
                                                               f'{m["path"]}/{fdir}', '--expect', 'ok'), 300)
         if rc:
             return FAIL, 'peer mount after the fence: ' + str(json_tail(text))[:300]
-        rc, text = g.run('fenced-log', f['host'], f'grep -m1 "fenced" {shlex.quote(scratch)}/efs-fuse-mnt-fence.log', 60)
+        rc, text = g.run('fenced-log', f['host'], f'grep -m1 "fenced" {shlex.quote(mdir)}/efs-fuse-mnt-fence.log', 60)
         out['fence_latched_in_client_log'] = rc == 0
         if rc:
             return FAIL, 'the fenced client never logged the fence'

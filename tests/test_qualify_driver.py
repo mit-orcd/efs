@@ -1122,11 +1122,18 @@ try:
         q = SimpleNamespace(cluster=dict(a13=dict(nodes=nodes, root='/data1/efs/runs/r', mount=dict(host='local', path=mount))),
                             fixture=collections.defaultdict(int))
         return Q.g_a13(q, SimpleNamespace(fixture=SimpleNamespace(update=reached)))
-    assert a13('/data1/efs/mnt')[0] == Q.FAIL
-    try:
-        raise AssertionError(a13('/data1/efs/runs/r/mnt'))
-    except Reached:
-        pass
+    for bad in ('/data1/efs/mnt', '/data1/efs/mounts/other/mnt'):
+        assert a13(bad)[0] == Q.FAIL, bad
+    for good in ('/data1/efs/runs/r/mnt', '/data1/efs/mounts/r/mnt'):
+        try:
+            raise AssertionError(a13(good))
+        except Reached:
+            pass
+    # A run directory's mounts go under /data1/efs/mounts/<run>, its stores stay.
+    lb = Q.Loopback(SimpleNamespace(plan=True, loopback=3, loopback_quota='4G', port_base=18940), Path('/data1/efs/runs/r/q/w'))
+    assert [str(m) for m in lb.mounts] == [f'/data1/efs/mounts/r/q/w/loopback/mnt-{x}' for x in 'ab'], lb.mounts
+    assert str(lb.stores[0]) == '/data1/efs/runs/r/q/w/loopback/n1', lb.stores
+    assert Q.mount_dir('/data1/07/w') == '/data1/07/w'
     # Loopback and private-cluster stores only on the data volume (tests/store_root.py).
     rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', str(tmp / 'tmp-work'))
     assert 'is not under /data1/efs/runs/<run> or /data1/NN' in str(rc), (rc, text)
