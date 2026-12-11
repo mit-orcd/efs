@@ -236,4 +236,4 @@ K296	a	G,K296	-	-	-	tcp	3	30
 K298	a	G,K298	test_k171_progress	-	-	tcp	3	30
 K297	a	G,K297	-	-	-	tcp	3	30
 K328	b	G	test_store_durability	-	-	tcp	3	30
-K330	b	G	test_k36_recovery	-	-	tcp	3	30
+K330	a	G,K330	-	-	-	tcp	3	30
