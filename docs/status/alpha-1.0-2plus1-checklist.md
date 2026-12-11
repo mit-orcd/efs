@@ -461,8 +461,9 @@ Historical October 22 legend (retained):
 | K335 | ftruncate() into a file with a pinned staged set returns EBUSY after 8 s while another mount writes | client or server, a shrink beside another mount's staged publication (K190 set pinned; two mounts, no fault) | OPEN | yes | [K335](k/K335.md) |
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 | K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
+| K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | OPEN | yes | [K338](k/K338.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (337 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 9 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (338 rows).
 <!-- K-REGISTER:END -->
 
 
