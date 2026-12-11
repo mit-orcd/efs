@@ -363,6 +363,7 @@ PLAIN_OK = {
     'host_resolve_caught_up': (1, 'NOT_FOUND maps to BUSY: the caller retries'),
     'host_try_single_append_inode': (1, 'speculative append-file row after fresh inode-group proof, not a directory parent; an unhandled miss/error rejoins the full authority and reload, whose NOT_FOUND maps to BUSY'),
     'host_append_owner': (1, 'the content epoch for a granted reply, with no quorum read: a miss answers epoch 0, which only makes a later owed end refused'),
+    'host_file_held': (1, 'the generation and active lanes of the file being truncated; a directory has none'),
     'host_locks_finish': (1, 'the generation and active lanes of the file being truncated; a directory has none'),
     'host_pins_finish': (1, 'the generation under which a shrink looks up publication pins; a directory has none'),
     'host_pub_pack_inner': (1, 'publication of a file that has a lane; directories are not published'),

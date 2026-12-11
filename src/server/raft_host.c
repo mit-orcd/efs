@@ -27094,6 +27094,19 @@ static int host_trunc_own_marks(struct efs_raft_host *h, efs_ino_t ino, const st
     return 0;
 }
 
+/* The transaction locking one active lane of the file, if one does (K335). */
+static int host_lane_lock(struct efs_kv *kv, efs_ino_t ino, const struct efs_meta_row *row, uint32_t lane,
+                          struct efs_txid *t, struct efs_txn_parts *parts)
+{
+    uint8_t key[EFS_KV_KEY_MAX], ik[EFS_KV_KEY_MAX], val[EFS_TXN_RECORD_MAX];
+    uint32_t kl = 0, il = 0, vl = sizeof(val);
+
+    return (row->active_lanes & (1ull << lane)) &&
+           efs_kv_key_lane(efs_kv_lane_shard(ino, (uint8_t)lane), ino, row->generation, (uint8_t)lane, key, &kl) == EFS_OK &&
+           efs_kv_key_intent(key, kl, ik, &il) == EFS_OK && efs_kv_get(kv, ik, il, val, &vl) == EFS_OK &&
+           efs_txn_record_head_parse(val, vl, t, parts, NULL) == EFS_OK;
+}
+
 /* K335: a transaction that has its verdict and lost a RESOLVE still locks a lane, and a publication committed over that
  * lane cannot apply: its pin stays and refuses this shrink. The lock may be an earlier attempt's of this very call,
  * under another request identity. Drive every such lock with the recorded verdict (read after a ReadIndex,
@@ -27107,18 +27120,11 @@ static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino)
     if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK)
         return; /* the truncate itself reports the state */
     for (uint32_t lane = 0; lane < EFS_META_LANES; lane++) {
-        uint8_t key[EFS_KV_KEY_MAX], ik[EFS_KV_KEY_MAX], val[EFS_TXN_RECORD_MAX];
-        uint32_t kl = 0, il = 0, vl = sizeof(val);
         struct efs_txid t;
         struct efs_txn_parts parts;
         int decision = EFS_TXN_UNDECIDED;
 
-        if (!(row.active_lanes & (1ull << lane)) ||
-            efs_kv_key_lane(efs_kv_lane_shard(ino, (uint8_t)lane), ino, row.generation, (uint8_t)lane, key, &kl) != EFS_OK ||
-            efs_kv_key_intent(key, kl, ik, &il) != EFS_OK ||
-            efs_kv_get(h->kv, ik, il, val, &vl) != EFS_OK ||
-            efs_txn_record_head_parse(val, vl, &t, &parts, NULL) != EFS_OK ||
-            !memcmp(t.bytes, last.bytes, EFS_TXN_ID_LEN))
+        if (!host_lane_lock(h->kv, ino, &row, lane, &t, &parts) || !memcmp(t.bytes, last.bytes, EFS_TXN_ID_LEN))
             continue;
         last = t; /* one transaction locks many lanes */
         uint32_t coord = efs_txn_coordinator(&t, &parts);
@@ -27128,6 +27134,25 @@ static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino)
         int rc = host_decision_drive(h, &t, &parts, coord, decision, 1);
         APPLY_LOG("raft-host: truncate-lock-finish ino=%llu dec=%d rc=%d\n", (unsigned long long)ino, decision, rc);
     }
+}
+
+/* K335: what makes a truncate's BUSY one the mount waits longer for: a pinned publication or a lane lock on the
+ * file. An overloaded member with nothing standing on the file says no; one that is not the leader says NOT_PRIMARY. */
+__attribute__((noinline))
+static int host_file_held(struct efs_raft_host *h, efs_ino_t ino)
+{
+    struct efs_meta_row row;
+    struct efs_txid t;
+    struct efs_txn_parts parts;
+
+    if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK)
+        return 0;
+    if (efs_meta_pub_pinned(h->kv, ino, row.generation) == EFS_ERR_BUSY)
+        return 1;
+    for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
+        if (host_lane_lock(h->kv, ino, &row, lane, &t, &parts))
+            return 1;
+    return 0;
 }
 
 /* K204: the mount drops the connection of a reply it stops waiting for. A handler that goes on after that (its member
@@ -27425,6 +27450,8 @@ unpin:
     if (rc == EFS_OK)
         rc = efs_meta_apply_getattr_rev(h->kv, ino, host_txn_coord, h, &st, &rev, &epoch);
     set_inode_rc(out, rc, hint);
+    if (rc == EFS_ERR_BUSY && (covered & (1u << g))) /* only on state this attempt's ReadIndex covers */
+        out->file_held = (uint8_t)host_file_held(h, ino);
     if (rc == EFS_OK) {
         stat_to_inode(&st, &out->inode);
         out->inode.revision = rev;

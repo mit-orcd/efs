@@ -26,8 +26,9 @@ def cut(start, end):
 pins = cut('#define HOST_PIN_FINISH 4u', '\n/* Decision sweeper (W83).')
 # absent before the fix: then the handler's only step is the pins one, and the first cell is red
 has = 'static void host_locks_finish(' in s
-locks = cut('static void host_locks_finish(', '\n/* K204: the mount drops') if has else \
-    'static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino){(void)h;(void)ino;}\n'
+locks = cut('static int host_lane_lock(', '\n/* K204: the mount drops') if has else \
+    'static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino){(void)h;(void)ino;}\n' \
+    'static int host_file_held(struct efs_raft_host *h, efs_ino_t ino){(void)h;(void)ino;return 0;}\n'
 if has:
     handler = cut('static void host_truncate_lazy(', '\nvoid server_raft_host_setattr(')
     assert handler.index('host_locks_finish(h, ino)') < handler.index('host_pins_finish(h, ino)'), 'the handler order'
@@ -141,8 +142,27 @@ static void cell_twice(int decision)
         CHECK(efs_meta_apply_txn_resolve(f.kv, &x.t, x.parts.shard[i], decision) == EFS_OK, "after the retire too");
 }
 
+/* The reply's file_held: no for a file nothing stands on (an overloaded member's BUSY), yes for a lane lock alone and
+ * for a pinned set alone. */
+static void cell_held(void)
+{
+    struct fixture f;
+    struct set a, x;
+    struct efs_raft_host h;
+
+    start(&f);
+    h.kv = f.kv;
+    CHECK(!host_file_held(&h, f.ino), "nothing stands on the file");
+    lock_lanes(&f, &x, 3000);
+    CHECK(host_file_held(&h, f.ino), "a lane lock");
+    start(&f);
+    h.kv = f.kv;
+    CHECK(prepare(&f, &a, 7) == EFS_OK && host_file_held(&h, f.ino), "a pinned set");
+}
+
 int main(void)
 {
+    cell_held();
     cell_cycle(1);
     cell_cycle(0);
     cell_twice(EFS_TXN_ABORT);

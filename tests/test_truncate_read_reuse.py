@@ -57,6 +57,7 @@ int efs_meta_pin_guard_pack(const struct efs_meta_pin_guard *g,uint8_t *out,uint
 #define APPLY_LOG(...) do {} while (0)
 static unsigned lock_finishes; /* K335: every attempt, shrink or not, after a fence of the inode's group */
 static void host_locks_finish(struct efs_raft_host *p,efs_ino_t ino){(void)p;assert(reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]);lock_finishes++;}
+static int host_file_held(struct efs_raft_host *p,efs_ino_t ino){(void)p;(void)ino;return 0;}
 static unsigned finishes; /* K204: a shrink finishes leftover publication pins, after a fence of the inode's group */
 static void host_pins_finish(struct efs_raft_host *p,efs_ino_t ino){(void)p;assert(reads[efs_raft_shard_group(efs_kv_inode_shard(ino))]);finishes++;}
 static int sess_rc,precond_rc,preconds;
