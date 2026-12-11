@@ -1989,6 +1989,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D110 — Observability (per-operation totals, call IDs, span records) goes to alpha 1.2 (user, Dec 11)
+
+"fable questions" relayed a proposal the user had agreed to in its chat: (A) always-on per-operation totals of calls, time, RPCs and commits; (B) a call ID per syscall carried through the client, members and forwards; (C) one span record replacing about 17 EFS_*_TRACE/PROF/OBS switches; (D) a fixed stage list with named wait reasons; (E) an OTLP exporter and join script for Grafana. No OpenTelemetry SDK, collector or new dependency; per-thread state only on the hot path, no global atomic collectors (the user's constraint). Fable suggested alpha 1.1 except piece A. Asked "Which part of the observability work goes in alpha 1.0?", the user answered "they all go into alpha 1.2". What holds: [K302](../status/k/K302.md) does not block alpha 1.0 or 1.1; no session before alpha 1.2 work begins.
+
 ### D109 — P24 is a published limit: a hung metadata leader holds another mount's call 30 s (user, Dec 11)
 
 Asked "P24: when one metadata leader hangs (not stopped, not killed), another mount's call that needs a file's cache rights through that leader is held 30 s, then fails with EIO (D78). Publish that as a known alpha 1.0 limit, or fix it?", the user answered "Publish as limit". "fable questions" leaned the same way, consistent with D78 (an error after the no-progress budget, no automatic take-over) and D103. What holds: [P24](../using/alpha-1.0-posix.md) is a published limit, no code. The member stop that waits beside a hung leader stays its own row, [K268](../status/k/K268.md).

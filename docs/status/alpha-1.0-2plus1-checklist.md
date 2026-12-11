@@ -425,8 +425,9 @@ Historical October 22 legend (retained):
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
 | K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | OPEN | yes | [K301](k/K301.md) |
+| K302 | no built-in view of where an operation's time, RPCs and commits go; each investigation needs a private patched build and hand-written trace joins | Alpha 1.2 observability design (D110): per-operation totals, call IDs, span records, OpenTelemetry export | OPEN | no | [K302](k/K302.md) |
 
-Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 34 OPEN (301 rows).
+Current counts: 11 FIXED / 232 VERIFIED / 9 VERIFY / 6 CLOSED / 9 DECIDED / 35 OPEN (302 rows).
 <!-- K-REGISTER:END -->
 
 
