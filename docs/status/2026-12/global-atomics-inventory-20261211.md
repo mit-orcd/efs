@@ -8,9 +8,11 @@ user set for new telemetry ([D110](../decisions.md#d110--observability-per-opera
 ## Method
 
 - Every `__atomic_*` and `__sync_*` write in `src/` and `include/efs/` was listed by function (791 lines; the tree has
-  no `_Atomic` and no `<stdatomic.h>`). Callers were found by name search, and `graphify explain` for ownership.
+  no `_Atomic` and no `<stdatomic.h>`). Callers were found by name search (the code graph was barely used).
 - File-scope mutexes were listed, and plain `static` scalars incremented with `++`, `--`, `+=` or `-=` were scanned.
-  A lock is a finding only where it is taken per call for counting, ID assignment or statistics.
+  A lock is a finding only where what it does per call is mainly accounting (G1, G7), ID assignment (G5) or bumping a
+  serial (G6). Locks over lists and tables that callers search or wait on are not, even if they also number an entry
+  (`put_win_mu`, `g_unit_mu`); they are listed under [Not checked](#not-checked).
 - "Hot" means written once per system call, RPC, fragment PUT or GET, chunk, Raft entry or FUSE request.
 - Line numbers are those of the write or the lock. Chains name the shortest path seen; other callers exist.
 - **The ranking is from reading the code, not from a profile.** It orders by how many threads write the line and how
@@ -26,14 +28,14 @@ threads" are the member's per-connection threads.
 
 | # | Finding | Writes | Hot call chain | Class | Writers | False sharing | Direction |
 |---|---|---|---|---|---|---|---|
-| G1 | Member quota accounting under the server lock `s->lock` | `server/store.c:3459`, `:3490` (charge, `charged_since_save` `:3473`, `:3507`); `:889`, `:1031` (credit); `full_quota_freed` `:832`; `usage_dirty` `:272` | PUT: `handler.c:603` -> `writer.c:584` -> `server_write_fragment_to_path` `store.c:3490` | c | all writer threads, once per new fragment; delete threads | `usage_dirty` beside read-mostly `nwriters`, `mstore` in `struct efsd_server` | reserve quota to threads in blocks; take `s->lock` only to refill |
-| G2 | One LRU clock for the whole read cache (`g_rdcache.tick`), and one per export for shard tables | `client/read.c:1398`, `:1422`, `:1547`, `:1588`, `:1693`, `:2212`; `meta/metadata.c:2523`, `:3193`, `:3635` | `read()`: `ll_run.c:381` -> `client_read_run` `read.c:2848` -> `efs_rdcache_copy` `read.c:1422` | b (need not be unique) | every reading thread, once per chunk hit | `g_rdcache.tick` follows the slot array; the 64 stripe locks do not protect it | a clock per stripe, or a coarse time read |
+| G1 | Member quota accounting under the server lock `s->lock` | `server/store.c:3459`, `:3490` (charge, `charged_since_save` `:3473`, `:3507`); `:889`, `:1031` (credit); `full_quota_freed` `server/server_internal.h:832`; `usage_dirty` `server/store.c:272`; the quota check before an overwrite also locks, `store.c:3422` | PUT: `handler.c:603` -> `writer.c:584` -> writer thread `writer.c:212` -> `store.c:3557` -> `server_write_fragment_to_path`, new fragment `store.c:3459`/`:3490` | c | all writer threads, once per new fragment; delete threads | `usage_dirty` beside read-mostly `nwriters`, `mstore` in `struct efsd_server` | reserve quota to threads in blocks; take `s->lock` only to refill |
+| G2 | One LRU clock for the whole read cache (`g_rdcache.tick`), and one per export for shard tables | `client/read.c:1398`, `:1422`, `:1547`, `:1588`, `:1693`, `:2212`; `meta/metadata.c:2523`, `:3193`, `:3635` (the comment at `:2521` says a global lock covers these today, so they add less than the cache clock) | `read()`: `ll_run.c:381` -> `client_read_run` `read.c:2848` -> `efs_rdcache_copy` `read.c:1422` | b (need not be unique) | every reading thread, once per chunk hit | `g_rdcache.tick` follows the slot array; the 64 stripe locks do not protect it | a clock per stripe, or a coarse time read |
 | G3 | Dirty-byte total and reclaim kick counters | `client/write.c:6852`, `:6859` (`dirty_bytes`); `:12919` (`kicks`), `:12945`, `:12946` (`full_kicks`, `complete`), `:12973` (`cursor`), `:12701`-`:12890` (sweeper side) | `write()`: `efs_fuse/write.c:455` -> `efs_dcache_maybe_reclaim` -> `reclaim_kick` `write.c:12919`; full chunk: `write.c:8515` -> `:12945` | c | every writing thread and 16 sweepers; a source comment records 8 kicks per 1 MiB write | `g_dcache.dirty_bytes` beside read-mostly `inited`; `complete`, `full_kicks`, `owed`, `planned`, `waiters` adjacent in `g_reclaim` | per-thread dirty deltas folded at a step; kick only on a state change |
-| G4 | Per-reply member health and leader notes rewritten even when unchanged | `client/node_cache.c:552` (`node_reply_ms[]`) and `conn_lock[idx]` in `efs_client_node_note_ok` `:556`; `client/inode_rpc.c:773` (`exchange` on `g_group_leader`); `server/raft_host.c:5522` (`g_fwd_leader`) | fragment GET: `read.c:1010` -> `note_ok` -> `node_cache.c:552`; metadata reply: `inode_rpc.c:1355`, and `rpc_learn_leader` -> `:773`; member forward: `raft_host.c:7288` -> `:5522` | d | every client thread, once per reply; every forwarding handler | `node_reply_ms[]` for all members shares lines; both groups' leaders share one | load first, write only on change; coarse timestamp |
-| G5 | Operation ID assignment under one mutex `opid_mu` | `client/inode_rpc.c:341` (publication ID), `:355` (PUT ID), take in `opid_begin` (`opid_take_locked` `:437`) and its release | `unlink()`: `ll_run.c:173` -> `inode_rpc.c:3785` `opid_begin`; PUT: `write.c:6183` -> `put_ticket_owner.c:288` -> `inode_rpc.c:355` | b | every client thread: twice per namespace change, once per chunk PUT, once per publication ID | `opid_next`, `put_next`, `opid_inflight[]` in `g_client` | copy the fixed UUID without the lock; atomic or per-thread ranges for PUT IDs. Namespace sequences need their contiguous ACK window kept |
-| G6 | Lookup memo: one mutex and serial for every lookup, getattr and mutation | `client/efs_fuse/getattr.c:45`, `:57`, `:67`, `:83`, `:134` | `stat()`: `ll_run.c:25` -> `getattr.c:45`, `lookup.c:252` -> `getattr.c:83`; mutation: `ll_run.c:90`/`:142`/`:173` -> `:57` and `:67` | d | every FUSE worker doing metadata | serial, active count, ring index adjacent | per-thread memo checked against a read-mostly mutation generation |
+| G4 | Per-reply member health and leader notes rewritten even when unchanged | `client/node_cache.c:552` (`node_reply_ms[]`) and `conn_lock[idx]` in `efs_client_node_note_ok` `:555`; `client/inode_rpc.c:773` (`exchange` on `g_group_leader`); `server/raft_host.c:5522` (`g_fwd_leader`) | fragment GET: `read.c:1010` -> `note_ok` -> `node_cache.c:552`; metadata reply: `inode_rpc.c:1355`, and `rpc_learn_leader` -> `:773`; member forward: `raft_host.c:7288` -> `:5522` | d | every client thread, once per reply; every forwarding handler | `node_reply_ms[]` for all members shares lines; both groups' leaders share one | load first, write only on change; coarse timestamp |
+| G5 | Operation ID assignment under one mutex `opid_mu` | `client/inode_rpc.c:341` (publication ID), `:355` (PUT ID), take in `opid_begin` (`opid_take_locked` `:433`) and its release | `unlink()`: `ll_run.c:173` -> `inode_rpc.c:3785` `opid_begin`; PUT: `write.c:6183` -> `put_ticket_owner.c:288` -> `inode_rpc.c:355` | b | every client thread: twice per namespace change, once per chunk PUT, once per publication ID | `opid_next`, `put_next`, `opid_inflight[]` in `g_client` | copy the fixed UUID without the lock; atomic or per-thread ranges for PUT IDs. Namespace sequences need their contiguous ACK window kept |
+| G6 | Lookup memo: one mutex and serial for every lookup, getattr and mutation | `client/efs_fuse/getattr.c:45`, `:57`, `:67`, `:83`, `:134` | `stat()`: `ll_run.c:25` -> `getattr.c:45`, `efs_fuse/lookup.c:252` -> `getattr.c:83`; mutation: `ll_run.c:90`/`:142`/`:173` -> `getattr.c:57` and `:67` | d | every FUSE worker doing metadata | serial, active count, ring index adjacent | per-thread memo checked against a read-mostly mutation generation |
 | G7 | Client buffer budget under `g_bp_mu` | `client/bufpool.c:556` (`buf_alloc`), `:629` (`efs_buf_free`), `:444`, `:468` (reserve) | `write()`: `write.c:8407` `dcache_load_and_patch` -> `efs_buf_alloc` -> `bufpool.c:556` | c | every client thread, per chunk buffer taken and returned | `g_live`, `g_reserved`, `g_heap`, free-list count adjacent | per-thread free buffers and byte credit; global lock to refill |
-| G8 | Write-unit wake generation | `client/write.c:10798` (`g_unit_gen`, seq_cst); sleepers `:10874`-`:11091` | `write()`: `main.c:301` -> `efs_fuse/write.c:438` -> `efs_client_unit_end` `write.c:11010` -> `unit_wake`; PUT landing `write.c:7206` | d | every writing thread, per `write()` and per landed PUT | `g_unit_gen`, `g_unit_sleepers`, `g_unit_dead` are adjacent statics | bump only when a sleeper is registered, or a generation per hashed file |
+| G8 | Write-unit wake generation | `client/write.c:10798` (`g_unit_gen`, seq_cst); sleepers `:10874`-`:11091` | `write()`: `main.c:301` -> `efs_fuse/write.c:438` -> `efs_client_unit_end` `write.c:11010` -> `unit_wake`; PUT landing `write.c:7206` | d | every writing thread, per `write()` (there already under `g_unit_mu`) and per landed PUT | `g_unit_gen`, `g_unit_sleepers`, `g_unit_dead` are adjacent statics | bump only when a sleeper is registered, or a generation per hashed file |
 | G9 | Writer pool slot cursor and per-disk load counters | `server/writer.c:332` (`g_slot_rr`), `:419`, `:420` (`inflight[]`, `assigned_bytes[]`), `:271` | PUT: `writer.c:584` -> `submit_and_wait_inner` `:419` -> `slot_handoff` `:332` | c (picks the disk) | handler threads 3 per PUT, writer threads 1 | `g_slot_rr` beside read-mostly `g_slots_live`, `g_stats_enabled`; both arrays adjacent in `g_pool` | per-thread cursor; skip the counters with one disk, else a line per disk |
 | G10 | Queued-proposer count `propose_q` | `server/raft_host.c:6219`, `:6225` | metadata change: handler -> `host_propose_impl` `raft_host.c:6740` -> `:6219` | d (pump waits while non-zero) | every proposing handler, twice per proposal, for both groups | one counter for both groups | one per group on its own line |
 | G11 | Publication and transaction finisher statistics on the Raft host | `server/raft_host.c:30576`-`30582` (`obs_pub_n`, `obs_pub_ring`, max), `:31024`, `:31025`, `:31274`, `:31275`, `:31319`, `:31320` (`obs_pub_units`, `obs_pub_sets`), `:11354`, `:11386`, `:11685` | fsync publication: `host_report_once` `raft_host.c:32575` -> `host_pub_batch_wait` -> `:30576` | a | every publishing handler, finisher thread; 2 to 4 per publication | `apply_progress` (written by the apply thread, read by every waiter) sits among the `obs_*` fields of `struct efs_raft_host` | per-thread slots summed by the status reader; `apply_progress` on its own line |
@@ -64,8 +66,9 @@ diagnostic switch on; 33 fill a value written once; 10 are in the benchmarks and
 connection, hashed slot, segment), have one writing thread, or write only when a value changes.
 
 - **Written once, read per call** (the `env_*` pattern): harmless, not reported.
-- **Diagnostic switches** (`EFS_RPC_PROF`, read and write profiles, batch observation, writer statistics which only the
-  benchmark enables): off they write nothing. [K302](../k/K302.md) piece C replaces the switches; no row drafted.
+- **Diagnostic switches** (`EFS_RPC_PROF`, `EFS_READ_PROF`, write profile, batch observation, writer statistics which
+  only the benchmark enables): off they write nothing. [K304](../k/K304.md) and [K306](../k/K306.md) replace and retire
+  them; no row drafted.
 - **Already per-thread:** `common/metrics.c` (thread slots) and `server/iostats.c` (folds into the shared totals once per
   64 operations).
 - **One writer thread:** apply-thread and pump counters (`apply_progress`, apply ring slots, group view sequence),
@@ -80,17 +83,18 @@ connection, hashed slot, segment), have one writing thread, or write only when a
   client `g_client.idx_mu`, `g_open_mu`, `g_client.dirty_mu`, `g_unit_mu` (per `write()`), `put_win_mu` (per chunk PUT),
   `g_putid_mu`, `g_gen_mu`, `state_mu` (waits), `g_lru_mu`; member `h->mu`, `s->lock` outside G1, `put_sync_mu`
   (locked per PUT acknowledgement to read a flag set at start), `h->fin_mu`.
-- The plain-counter scan matches only simple declarations; counters in static structs updated without atomics under no
-  lock could be missed. The ones it did find were under a lock or were log throttles (`client/read.c:912` is an
-  unlocked one, on an error path).
+- Plain counters: the scan matches only simple declarations, and its roughly 80 hits were **not each opened** to confirm
+  a lock. One unlocked one was seen: the log throttle at `client/read.c:910` reads and writes `last_us` from several
+  threads (a data race that can only double or drop a log line).
 - Call chains came from name search; calls through function pointers were not followed everywhere.
 - False sharing was judged from declaration order, not from the linked layout (`pahole` was not run).
 
 ## Draft rows
 
-Searched `docs/status/k/`, `decisions.md` and `known-errors.md` for these names, "cache line", "false sharing" and
-"contention": no row covers any finding. [K302](../k/K302.md) covers new telemetry only; [K259](../k/K259.md) covers
-REPORT record building under the index locks, not these.
+Searched `docs/status/k/` (through K308), `decisions.md` and `known-errors.md` for these names, "cache line", "false
+sharing" and "contention": no row owns the fix of any finding. [K308](../k/K308.md) names `opid_mu` (G5) and the
+`gc_*` atomics (G17) as examples and lists an inventory as owed, but its gate covers the new telemetry of K302 to K305.
+[K259](../k/K259.md) covers REPORT record building under the index locks, not these.
 
 Every draft has: **State: OPEN. Blocks alpha: no (alpha 1.1). Kind: Alpha 1.1 hot-path shared state (speed; no wrong
 result).** Each "Owed" starts with the measurement, so a row whose cost does not show is closed without a change.
