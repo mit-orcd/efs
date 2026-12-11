@@ -17,7 +17,9 @@ member 3. A dies by SIGKILL, or with --gone by SIGSTOP (a vanished host: connect
   killb     `other` on a mount of its own, SIGKILLed after fsync() returned, before the fence
   live      A is only paused (SIGSTOP) inside a write(): `other`, pread() on the same descriptor, then A resumes and
             B reads again. No fence. (K338)
-  natural   A appends without pause; B does `other` plus a pread() 50 times, each past the current size. (K338)
+  natural   A appends without pause; B does `other` plus a pread() 50 times, each 64 MiB past the current size, so
+            A cannot reach it in one cycle. Each miss records the length read and whose bytes they are; after A's writer
+            is stopped every missed block is read again, by B and by a fresh mount. (K338)
 Calls are [call, 'OK' or errno, seconds]. Prints one `K129 {json}` line per run.
 """
 import argparse, json, os, random, re, signal, subprocess, sys, time
@@ -258,6 +260,15 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
         bury(A, w)
         return rec
 
+    def whose(got, mine, theirs):
+        """a read's length and content: B's bytes, A's record, zeros or other"""
+        if not got:
+            return [None if got is None else 0, 'nothing']
+        for label, ref in (('B', mine), ('A', theirs), ('zeros', bytes(R))):
+            if got == ref[:len(got)]:
+                return [len(got), label]
+        return [len(got), 'other']
+
     def natural(run):
         name = 'natural-%d' % run
         A = mount(1, 'a')
@@ -267,9 +278,10 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
         w.stdin.write('go\n')
         w.stdin.flush()
         mine = blob(name + 'B', R)
-        seen, errors, times = dict(visible=0, hidden=0, failed=0), [], []
+        seen, errors, times, misses = dict(visible=0, hidden=0, failed=0), [], [], []
+        theirs = blob(name, R)  # every record the looping writer appends
         for i in range(50):
-            off = block(os.fstat(bfd).st_size + MB, 1)
+            off = block(os.fstat(bfd).st_size + 64 * MB, 1)
             t = time.monotonic()
             rc = lib.call(os.pwrite, bfd, mine, off)[1]
             if rc == 'OK':
@@ -281,10 +293,19 @@ with lib.cluster('k129', mounts=('b',)) as (work, c, m):
                 continue
             got = lib.call(os.pread, bfd, R, off)[0]
             seen['visible' if got == mine else 'hidden'] += 1
+            if got != mine:
+                misses.append([off, whose(got, mine, theirs)])
         rec = dict(cell='natural', run=run, ino=ino, writer_alive=w.poll() is None, errors=errors[:5],
                    write_fsync_ms=lib.pct(times), **seen)
         w.kill()
         w.wait()
+        C = mount(3, 'c')
+        cfd = os.open(C.path / name, os.O_RDONLY)
+        # [offset, at the time, later on B's descriptor, later on a fresh mount]
+        rec['misses'] = [m + [whose(lib.call(os.pread, fd, R, m[0])[0], mine, theirs) for fd in (bfd, cfd)]
+                         for m in misses]
+        os.close(cfd)
+        C.close()
         lib.call(os.close, bfd)
         A.close()
         return rec
