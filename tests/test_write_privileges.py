@@ -16,6 +16,7 @@ pre=r'''
 #include <unistd.h>
 typedef uint64_t fuse_ino_t;
 #define fills_chunk(n) ((void)(n),0)
+#define EFS_WAIT_B_MS 30000u /* progress.h */
 #define efs_delegation_more_coming(fi) ((void)(fi))
 typedef void *fuse_req_t;
 struct fuse_ctx{uid_t uid;gid_t gid;};
@@ -183,7 +184,7 @@ int main(void){
  }
  /* Truncate asks whatever is held. */
  reset(0644);hold(S_IFREG|0644);assert(!cut(&f));assert(asks==1 && truncates==1);
- reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==9000);
+ reset(06777);f.flags=0;assert(!cut(&f));assert(chmods==1 && truncates==1 && flushes==1 && truncate_deadline_seen==31000);
  reset(06777);ctx.uid=200;assert(!cut(0));assert(chmods==1 && truncates==1);
  reset(06755);permission_error=-EACCES;assert(cut(0)==-EACCES && !chmods && !flushes && !truncates);
  reset(06755);flush_rc=EFS_ERR_IO;assert(cut(&f)==-EIO && chmods==1 && !truncates);
@@ -216,7 +217,7 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
  ('virtual metadata mutation',body.replace('virt_kind(ino) || ', '')),
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
- ('truncate budget extended',body.replace('stats_now_ms() + 8000','stats_now_ms() + 8001')),
+ ('truncate budget extended',body.replace('stats_now_ms() + EFS_WAIT_B_MS','stats_now_ms() + EFS_WAIT_B_MS + 1')),
  ('root stripped',body.replace(' || ctx->uid == 0','')),
  ('zero stripped',body.replace('if (!size || off < 0', '(void)size; if (off < 0')),
  ('held row ignored',body.replace('!(held.mode & (S_ISUID | S_ISGID)))','0)')),

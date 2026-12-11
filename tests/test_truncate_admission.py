@@ -12,6 +12,7 @@ code=r'''
 #include "efs/metadata.h"
 #include "delegation_fixture.h"
 __thread uint64_t efs_client_metadata_seq;
+#define EFS_WAIT_B_MS 30000u /* progress.h */
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
@@ -43,13 +44,13 @@ int main(void) {
  assert(!truncates&&seen==1200&&deadline==1200);
  flush_rc=EFS_OK;deadline=0;
  assert(!efs_fuse_truncate_ino(1,0,&fi));
- assert(truncates==1&&seen==9000&&!deadline);
+ assert(truncates==1&&seen==31000&&!deadline);
  int before=flushes;deadline=1000;
  assert(efs_fuse_truncate_ino(1,0,&fi)==-EAGAIN);
  assert(flushes==before&&deadline==1000);
  deadline=0;stat_rc=EFS_ERR_IO;
  assert(efs_fuse_truncate_ino(1,0,NULL)==-EIO);
- assert(flushes==before&&seen==9000&&!deadline);
+ assert(flushes==before&&seen==31000&&!deadline);
  assert(efs_fuse_truncate_ino(1,-1,&fi)==-EINVAL);
  /* Real errno adapter: BUSY is distinct from already-expired admission. */
  stat_rc=EFS_ERR_BUSY;before=flushes;
