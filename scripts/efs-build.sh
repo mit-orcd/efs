@@ -200,7 +200,7 @@ cd \"$to\"
 for f in $BINS; do mv -f .in/\$f .; done
 mv -f .in/BUILD_OK BUILD_OK.tmp; rmdir .in
 facts >facts.tmp
-tail -n +5 BUILD_OK.tmp | cmp - facts.tmp || { echo \"REFUSED $h: --version differs from $b\" >&2; exit 1; }
+tail -n +5 BUILD_OK.tmp | diff - facts.tmp >&2 || { echo \"REFUSED $h: --version differs from $b (lines above: < build host, > here)\" >&2; exit 1; }
 rm facts.tmp; mv BUILD_OK.tmp BUILD_OK"
 }
 
