@@ -73,7 +73,7 @@ Healthy control (`rolling.py healthy 3`: 9 restarts a run, no hung member, 3 run
 | amd | `rename()` `EBUSY` 13 | `rename()` `EBUSY` 3 |
 | fcstor003 | `rename()` `EBUSY` 2 | `rename()` `EBUSY` 6, `EIO` 1 |
 
-To see whether the fix causes errors there, a scratch build that logged every dial (`scripts/evidence/k268/dial-log-patch.py`) ran 8 more healthy runs (72 restarts) on amd: it dialled twice, both answered, and cut nothing. The same logged build then ran 10 healthy runs (90 restarts) on fcstor003: no `EIO` (`rename()` `EBUSY` only), no dial and no cut; one forward reached its own time bound (run 9, no error at the client; the log line's detail was not kept). **The one `EIO` seen on fcstor003 did not recur and is not explained.**
+To see whether the fix causes errors there, a scratch build that logged every dial (`scripts/evidence/k268/dial-log-patch.py`) ran 8 more healthy runs (72 restarts) on amd: it dialled twice, both answered, and cut nothing. The same logged build then ran 10 healthy runs (90 restarts) on fcstor003: no `EIO` (`rename()` `EBUSY` only), no dial and no cut; run 9 logged one forward that reached its time bound, with no error at the client. The log line was not kept, so it is unknown whether this was a 400 ms read deadline or a full 30 s wait on a stopping member. **The one `EIO` seen on fcstor003 did not recur and is not explained.**
 
 The leader resumed 0.1 s after SIGTERM (`tell_leader_lost.py stop-resume`): `fsync()` and `stat()` succeeded in all 12 runs (3 a tree on TCP, 3 on RDMA), exit 0.7 to 2.3 s. The reply can arrive before any dial there, so the evidence that an answered dial keeps the forward is the two dials in the logged runs above.
 
@@ -86,6 +86,7 @@ Whether it blocks a rolling restart: it delays one. On devel the stop of the for
 - Four other harnesses that compile slices of these functions got stubs.
 - `make -i test` on amd, devel `10242b326` and merged head `2a2b68ed0`: the same four commands fail on both (`test_build_libfuse.py`, `test_k33_setup.py`, `test_tmpdir_hygiene.py`, `test_qualify_driver.py`).
 - `make docs-check` passes.
+- The fcstor003 numbers are all from the fix before the devel merges (`cea16904a`); only amd was rerun on the merged head.
 
 ## Reproduce
 
@@ -101,6 +102,8 @@ For RDMA add `EFS_TRANSPORT=rdma EFS_RDMA_DEV=<device> EFS_TEST_HOST=<its IPv4 a
 
 ## Not checked
 
+- **Limit of the dial:** a target that answers a new hello but never sends the reply still holds a stopping member for the full 30 s. A cut on the stop flag alone would not. No run produced this on purpose.
+- The forward that reached its time bound in fcstor003 run 9: which bound, and whether its member was stopping.
 - The one `rename()` `EIO` in a healthy rolling restart on fcstor003 (above): 10 logged runs did not repeat it.
 - **K268 is fixed for the forwards that go through `host_rpc_submit` only.** `host_inode_rpc_peer` (forwarded inode requests when this member does not host the group, as with six or nine members; also publication, chunk-report and writer-view requests) has its own receive with the 30 s bound and was not changed. Read from the code, not run: its heartbeat cut stops with the stop, so a hung target there can still hold the drain.
 - The added `poll()` was not measured for latency.
