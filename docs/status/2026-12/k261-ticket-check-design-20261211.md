@@ -400,6 +400,7 @@ One run each of the other shapes: one writer 478 (devel) and 469 MB/s (A), wait 
 - `test_k38_swept_hint_live.py`, 20 runs with the fix: 20 pass.
 - Mounted, with the fix, all exit 0: `test_w166_authority.py`, `test_k96_status_slots_live.py`, `test_k133_orphan_bodies.py`, `test_k54_member_down_fence.py`, `test_k54_member2_unmount.py`, `test_k225_patched_image.py`, `test_k190_swept_base_live.py`, `test_k88_chunk_hints_live.py`, and `test_k236_cross_mount.py` plain, `--members 6 --fence-receipt`, `--failed-shared-write`, `--failed-shared-append`, `--recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier`, `--concurrent-shared-writes`, `--fenced-resume-late`.
 - On the Mac only: the new unit under TSan and under ASan+UBSan, 10 runs each at `66be871e9` and once each at `d262abc2d` (with `test_host_read_deadline.py`), clean; seven deliberate breakages of the queue and the handlers, all caught.
+- At `90b5dad46` (the owner-path change after review), on `amd`: the new unit under TSan and under ASan+UBSan pass; `make -i test` on head and devel `7a82c4bf2` fails the same three tests; `test_k54_member_down_fence.py` and `test_k54_member2_unmount.py` pass.
 - Not measured: a load where many tickets are not admitted (each costs the batch round trip and then a single ask).
 **Not covered:** a mounted case for a leader change with a batch out, or for a member stop with a batch in flight; more than one host; more than four members.
 
