@@ -5,7 +5,8 @@ Each thread loops open(O_CREAT|O_EXCL) + pwrite() of 4 KiB + close() in a direct
 Every run is a new three-member cluster; before any mount, groups 0 and 2 are moved with `efs-mgmt raft-step-down`.
 Arms alternate. One JSON line per run: files/s, leaders (asked and found at the end), the mounts' members, and the CPU
 seconds of the busiest threads of each member during the load. A final line gives medians, ranges and together/split.
-Run from a built tree (efsd, efs-fuse, efs-mgmt) with EFS_STORE_ROOT on a data disk; --work is an empty directory.
+Run from a built tree (efsd, efs-fuse, efs-mgmt) with EFS_STORE_ROOT on a data disk; --work is an empty directory
+under /data1/efs/mounts (the mount points go there, AGENTS.md).
 With --attach LOGDIR the three members already run (on three hosts, three_hosts.sh): only placement, mount and load.
 """
 import json, os, statistics, sys, threading, time

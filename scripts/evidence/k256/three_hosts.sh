@@ -13,7 +13,7 @@ for ((r = 0; r < RUNS; r++)); do
   for arm in ${ARMS:-together split}; do
     tag=${TAG:-}$arm$r
     on $H1 "$N start $tag 1 $I1 $I1" && on $H2 "$N start $tag 2 $I1 $I2" && on $H3 "$N start $tag 3 $I1 $I3" || exit 1
-    on $H1 "cd ~/build/k256/src && W=\$(mktemp -d /tmp/efs-k256.XXXX) && EFS_TRANSPORT=rdma timeout 200 python3 scripts/evidence/k256/create_rate.py --work \$W --attach \$HOME/build/k256/run/$tag --ips $I1,$I2,$I3 --rdma-dev mlx5_0 --rdma-ip $I1 --first-run $r --runs 1 --arms $arm --seconds 8; find \$W -depth -type d -empty -delete" | grep '^{' | tee -a $OUT | cut -c1-170
+    on $H1 "cd ~/build/k256/src && W=\$(mktemp -d /data1/efs/mounts/k256.XXXX) && EFS_TRANSPORT=rdma timeout 200 python3 scripts/evidence/k256/create_rate.py --work \$W --attach \$HOME/build/k256/run/$tag --ips $I1,$I2,$I3 --rdma-dev mlx5_0 --rdma-ip $I1 --first-run $r --runs 1 --arms $arm --seconds 8; find \$W -depth -type d -empty -delete" | grep '^{' | tee -a $OUT | cut -c1-170
     on $H1 "$N stop $tag 1"; on $H2 "$N stop $tag 2"; on $H3 "$N stop $tag 3"
   done
 done
