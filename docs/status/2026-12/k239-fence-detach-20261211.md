@@ -9,7 +9,7 @@ PASS for the rule stated before the run (at least 3,000 runs of eight copies wit
 | Tree | Runs (8 copies × 3,000) | Crashes |
 | --- | --- | --- |
 | before: devel `168d066d0` | 24,000 | 44, all SIGSEGV at `pthread_detach+27` |
-| after: `26fd0b4dc` | 24,000 | @AFTER@ |
+| after: `26fd0b4dc` | 24,000 | 0 (no new core either) |
 
 ## What happens
 
@@ -44,7 +44,7 @@ This answers the review's objection that a joinable thread's descriptor stays ma
 
 ## Environment and reproduction
 
-intel1: 8 cores, glibc 2.39, gcc 14.4.1, Python 3.12, otherwise idle; trees under `$HOME`. No daemons, no FUSE, no network. The harness was built by the test itself with `CC="gcc -g"`. About 20 minutes per tree.
+intel1: 8 cores, glibc 2.39, gcc 14.4.1, Python 3.12, otherwise idle; trees under `$HOME`. No daemons, no FUSE, no network. The harness was built by the test itself with `CC="gcc -g"`. About 20 minutes per tree. The task named fcstor hosts; the coordinator moved the runs to intel1 when ORCD was unreachable.
 
 From a copy of the tree (`git archive <commit> src include tests`):
 
