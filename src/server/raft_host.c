@@ -2592,40 +2592,54 @@ static int apply_trunc_sweep_cmd(struct efs_raft_host *h, const uint8_t *cmd,
 {
     struct efs_fence_history snap;
     efs_ino_t ino;
-    uint8_t lane, count;
-    int rc;
+    uint64_t lanes;
+    uint8_t count;
+    int rc, any = 0, refused = EFS_OK;
 
-    if (clen < 31 || (count = cmd[30]) == 0 || count > EFS_FENCE_HISTORY_MAX ||
-        clen != 31u + 16u * count || !rd64be(cmd + 1) || !rd64be(cmd + 9) ||
-        cmd[17] >= EFS_META_LANES || !rd64be(cmd + 18))
+    if (clen < 38 || (count = cmd[37]) == 0 || count > EFS_FENCE_HISTORY_MAX ||
+        clen != 38u + 16u * count || !rd64be(cmd + 1) || !rd64be(cmd + 9) ||
+        !(lanes = rd64be(cmd + 17)) || __builtin_popcountll(lanes) > EFS_MD_TRUNC_SWEEP_LANES_MAX ||
+        !rd64be(cmd + 25))
         return EFS_ERR_PROTO;
     ino = rd64be(cmd + 1);
-    lane = cmd[17];
-    if (efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
-        return EFS_ERR_INVAL;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++)
+        if ((lanes & (1ull << lane)) && efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
+            return EFS_ERR_INVAL;
     memset(&snap, 0, sizeof(snap));
     snap.count = count;
     for (uint32_t i = 0; i < count; i++) {
-        snap.entries[i].epoch = rd64be(cmd + 31 + 16 * i);
-        snap.entries[i].size = rd64be(cmd + 39 + 16 * i);
+        snap.entries[i].epoch = rd64be(cmd + 38 + 16 * i);
+        snap.entries[i].size = rd64be(cmd + 46 + 16 * i);
     }
-    rc = efs_meta_apply_trunc_sweep(h->kv, ino, rd64be(cmd + 9), lane,
-                                    rd64be(cmd + 18), rd32be(cmd + 26), &snap);
-    if (rc != EFS_OK)
+    /* Each lane stands alone: one held by a transaction intent keeps its cursor and the others advance. The verdict
+     * is OK when any lane applied; the proposer reads each lane's stamp. */
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+        if (!(lanes & (1ull << lane)))
+            continue;
+        rc = efs_meta_apply_trunc_sweep(h->kv, ino, rd64be(cmd + 9), lane,
+                                        rd64be(cmd + 25), rd32be(cmd + 33), &snap);
+        if (rc == EFS_OK) {
+            any = 1;
+            continue;
+        }
         efs_telemetry_log(0, "raft-host: apply trunc-sweep rc=%d index=%llu ino=%llu lane=%u\n",
                 rc, (unsigned long long)index, (unsigned long long)ino, (unsigned)lane);
-    return rc;
+        if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM)
+            return rc;
+        refused = rc;
+    }
+    return any ? EFS_OK : refused;
 }
 
 static int apply_sweep_done_cmd(struct efs_raft_host *h, const uint8_t *cmd,
                                 uint32_t clen, uint8_t group)
 {
-    if (clen != 26 || !rd64be(cmd + 1) || cmd[17] >= EFS_META_LANES || !rd64be(cmd + 18))
+    if (clen != 33 || !rd64be(cmd + 1) || !rd64be(cmd + 17) || !rd64be(cmd + 25))
         return EFS_ERR_UNSUPPORTED;
     if (efs_raft_shard_group(efs_kv_inode_shard(rd64be(cmd + 1))) != group)
         return EFS_ERR_INVAL;
-    return efs_meta_apply_sweep_done(h->kv, rd64be(cmd + 1), rd64be(cmd + 9), cmd[17],
-                                     rd64be(cmd + 18));
+    return efs_meta_apply_sweep_done(h->kv, rd64be(cmd + 1), rd64be(cmd + 9), rd64be(cmd + 17),
+                                     rd64be(cmd + 25));
 }
 
 static int apply_retire_cmd(struct efs_raft_host *h, const uint8_t *cmd,
@@ -13121,10 +13135,10 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 }
 
 /* D25 protocol §4.1: drive TRUNC_PENDING inodes of this anchor toward an
- * empty history. Per inode: sweep each active lane not yet done for the
- * entry T chosen by trunc_pick (TRUNC_SWEEP on its group), record lanes whose applied
- * stamp shows swept_epoch >= T (SWEEP_DONE), and retire T once every active
- * lane is done. The proposals return once the local replica applied them,
+ * empty history. Per inode: sweep the active lanes not yet done for the
+ * entry T chosen by trunc_pick (one TRUNC_SWEEP per 16 lanes of a group),
+ * record the lanes whose applied stamp shows swept_epoch >= T (one
+ * SWEEP_DONE), and retire T once every active lane is done. The proposals return once the local replica applied them,
  * so one pass takes an inode through all three steps, 32 inodes a pass:
  * 16 inodes over three passes retired about 5 a second, a 75 s rewrite
  * load left ~600 for the drain (each sweep a metadata change the index
@@ -13229,6 +13243,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     uint64_t started = now_us_();
     unsigned gi = group == 0 ? 0 : 1;
     uint32_t visited = 0;
+    int more = 0;
 
     memset(&c, 0, sizeof(c));
 
@@ -13264,7 +13279,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         struct efs_meta_row row;
         struct efs_fence_history hist;
         uint8_t ig = efs_raft_shard_group(efs_kv_inode_shard(c.ino[i]));
-        uint8_t cmd[31 + 16 * EFS_FENCE_HISTORY_MAX];
+        uint8_t cmd[38 + 16 * EFS_FENCE_HISTORY_MAX];
         uint64_t target, pending = 0;
         int rc = efs_meta_apply_get_inode(h->kv, c.ino[i], &row);
 
@@ -13289,49 +13304,76 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         hist.count = (uint32_t)at + 1; /* the history up to the entry swept */
         target = hist.entries[at].epoch;
         swept++;
-        for (uint8_t lane = 0; lane < EFS_META_LANES && trunc_pass_room(started, budget); lane++) {
-            uint64_t swept = 0;
-            if (!(row.active_lanes & (1ull << lane)))
+        uint64_t todo[2] = {0, 0}, ready = 0; /* lanes still to sweep, by group; lanes swept, not yet recorded */
+        uint64_t was_target[EFS_META_LANES], was_next[EFS_META_LANES]; /* of the lanes in todo */
+        int stale = 0;
+        for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+            uint64_t bit = 1ull << lane, at_epoch = 0, reached = 0;
+            if (!(row.active_lanes & bit) || (hist.entries[hist.count - 1].done & bit))
                 continue;
-            if (hist.entries[hist.count - 1].done & (1ull << lane))
-                continue;
-            pending |= 1ull << lane;
-            if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &swept) != EFS_OK ||
-                swept < target) {
-                uint64_t reached = 0;
-                if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
-                    reached > target) { /* a sweep for a newer entry holds this lane: this one cannot finish */
-                    trunc_work_drop(c.ino[i]);
-                    break;
+            pending |= bit;
+            if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
+                at_epoch >= target)
+                ready |= bit;
+            else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
+                     reached > target)
+                stale = 1;
+            else {
+                was_target[lane] = reached;
+                was_next[lane] = 0;
+                (void)efs_meta_get_lane_sweep_next(h->kv, c.ino[i], row.generation, lane, &was_next[lane]);
+                todo[efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)) >> 1] |= bit;
+            }
+        }
+        if (stale) { /* a sweep for a newer entry holds a lane: this one cannot finish */
+            trunc_work_drop(c.ino[i]);
+            continue;
+        }
+        for (unsigned g = 0; g < 2; g++) {
+            while (todo[g] && trunc_pass_room(started, budget)) {
+                uint64_t batch = 0;
+                for (unsigned n = 0; n < EFS_MD_TRUNC_SWEEP_LANES_MAX && todo[g]; n++) {
+                    batch |= todo[g] & -todo[g];
+                    todo[g] &= todo[g] - 1;
                 }
                 cmd[0] = EFS_MD_CMD_TRUNC_SWEEP;
                 wr64be(cmd + 1, c.ino[i]);
                 wr64be(cmd + 9, row.generation);
-                cmd[17] = lane;
-                wr64be(cmd + 18, target);
-                wr32be(cmd + 26, cs);
-                cmd[30] = (uint8_t)hist.count;
+                wr64be(cmd + 17, batch);
+                wr64be(cmd + 25, target);
+                wr32be(cmd + 33, cs);
+                cmd[37] = (uint8_t)hist.count;
                 for (uint32_t k = 0; k < hist.count; k++) {
-                    wr64be(cmd + 31 + 16 * k, hist.entries[k].epoch);
-                    wr64be(cmd + 39 + 16 * k, hist.entries[k].size);
+                    wr64be(cmd + 38 + 16 * k, hist.entries[k].epoch);
+                    wr64be(cmd + 46 + 16 * k, hist.entries[k].size);
                 }
-                int src = host_gc_propose(h, efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)),
-                                          cmd, 31 + 16 * hist.count);
-                if(src==EFS_OK)result.progress++;
+                if (host_gc_propose(h, (uint8_t)(g << 1), cmd, 38 + 16 * hist.count) == EFS_OK)
+                    result.progress++;
                 budget--;
-                if (src != EFS_OK || !trunc_pass_room(started, budget) ||
-                    efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &swept) != EFS_OK ||
-                    swept < target)
-                    continue;
+                for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+                    uint64_t at_epoch = 0, reached = 0, next = 0;
+                    if (!(batch & (1ull << lane)))
+                        continue;
+                    if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
+                        at_epoch >= target)
+                        ready |= 1ull << lane;
+                    else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
+                             reached == target &&
+                             efs_meta_get_lane_sweep_next(h->kv, c.ino[i], row.generation, lane, &next) == EFS_OK &&
+                             (was_target[lane] != target || next > was_next[lane]))
+                        more = 1; /* the cursor moved and the lane has rows left: not a reason to idle */
+                }
             }
+        }
+        if (ready && trunc_pass_room(started, budget)) {
             cmd[0] = EFS_MD_CMD_SWEEP_DONE;
             wr64be(cmd + 1, c.ino[i]);
             wr64be(cmd + 9, row.generation);
-            cmd[17] = lane;
-            wr64be(cmd + 18, target);
-            if (host_gc_propose(h, ig, cmd, 26) == EFS_OK) {
+            wr64be(cmd + 17, ready);
+            wr64be(cmd + 25, target);
+            if (host_gc_propose(h, ig, cmd, 33) == EFS_OK) {
                 result.progress++;
-                pending &= ~(1ull << lane);
+                pending &= ~ready;
             }
             budget--;
         }
@@ -13359,7 +13401,7 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     }
     /* A known unfinished page/time slice is backlog, not an idle scan.
      * Only successful applied proposals authorize the short retry below. */
-    result.capped=visited<c.n || scan_rc>0 || swept>=TRUNC_PASS_INODES ||
+    result.capped=more || visited<c.n || scan_rc>0 || swept>=TRUNC_PASS_INODES ||
                   !trunc_pass_room(started,budget);
     return result;
 }
@@ -21667,33 +21709,62 @@ _Static_assert(sizeof(struct host_command_cohort) <= 24u * 1024u,
 static __thread struct host_command_cohort *host_command_capture;
 static int host_report_release(struct efs_raft_host *h, int held);
 
+static int host_cohort_group_prepare(struct host_command_cohort *c,
+                                     unsigned first, unsigned *merged, int *hint);
+
 static int host_command_cohort_flush(struct host_command_cohort *c,int *hint)
 {
-    unsigned i=0;
+    unsigned i=0, merged=0;
     int rc=EFS_OK;
     while (i<c->n && rc==EFS_OK) {
-        unsigned end=i;
-        int held=0;
+        if (merged & (1u << i)) {
+            i++;
+            continue;
+        }
+        unsigned end=i, local=0;
+        int held=0, remote=0;
         pthread_mutex_lock(&c->host->mu);
         /* All hosted groups share one physical Raft log. A bounded local
          * prefix can therefore share its checked fsync across groups without
          * reordering commands or changing any group's quorum/apply verdict. */
         while(end<c->n) {
+            if (merged & (1u << end)) {
+                end++;
+                continue;
+            }
             struct efs_raft *r=group_raft(c->host,c->item[end].ref->group);
             uint32_t voters=r ? efs_raft_voters(r) : 0;
-            if(!r || efs_raft_role(r)!=EFS_RAFT_LEADER || !voters ||
-                !(voters&(voters-1)))break;
+            if (!r || efs_raft_role(r) != EFS_RAFT_LEADER) {
+                remote = end == i;
+                break;
+            }
+            if (!voters || !(voters & (voters - 1)))
+                break;
+            local++;
             end++;
         }
         pthread_mutex_unlock(&c->host->mu);
+        if (remote) {
+            unsigned added = 0;
+            rc = host_cohort_group_prepare(c, i, &added, hint);
+            if (rc != EFS_OK)
+                break;
+            if (added) {
+                merged |= added;
+                i++;
+                continue;
+            }
+        }
         if(end==i)end=i+1;
         /* Own the entire prefix even when another caller already holds
          * the log. Borrowing its hold lets that caller release between our
          * entries, turning a bounded cohort into separate fsync rounds. */
-        if (c->host->disk && end-i>1 &&
+        if (c->host->disk && local>1 &&
             efs_raft_disk_sync_hold(c->host->disk)==EFS_OK)
             held=1;
         for (;i<end && rc==EFS_OK;i++) {
+            if (merged & (1u << i))
+                continue;
             struct host_idx_ref *ref=c->item[i].ref;
             rc=host_propose_mode(c->host,ref->group,c->item[i].cmd,
                 c->item[i].bytes,&ref->idx,&ref->term,hint,held);
@@ -22368,6 +22439,62 @@ static int host_txn_commit(struct efs_raft_host *h, const struct efs_txid *t,
                            int *hint)
 {
     return host_txn_commit_ex(h, t, parts, coord, hint, NULL, 0);
+}
+
+/* Forward only a same-transaction sequence of non-resendable PREPAREs.
+ * A different command in this group ends the sequence, even if commands
+ * for other groups are interleaved. Never submit under the cohort disk hold. */
+static int host_cohort_group_prepare(struct host_command_cohort *c,
+                                     unsigned first, unsigned *merged, int *hint)
+{
+    uint8_t group = c->item[first].ref->group;
+    const uint8_t *cmd = c->item[first].cmd;
+    uint32_t bytes = c->item[first].bytes;
+    if (bytes < 19 || cmd[0] != EFS_MD_CMD_PREPARE ||
+        host_prepare_resendable(cmd, bytes))
+        return EFS_OK;
+    const uint8_t *txid = server_raft_host_prepare_txid(cmd, bytes);
+    unsigned mask = 1u << first;
+    for (unsigned i = first + 1; i < c->n; i++) {
+        if (c->item[i].ref->group != group)
+            continue;
+        cmd = c->item[i].cmd;
+        bytes = c->item[i].bytes;
+        if (bytes < 19 || cmd[0] != EFS_MD_CMD_PREPARE ||
+            memcmp(txid, server_raft_host_prepare_txid(cmd, bytes), 16) ||
+            host_prepare_resendable(cmd, bytes))
+            break;
+        mask |= 1u << i;
+    }
+    if (mask == (1u << first))
+        return EFS_OK;
+
+    /* The builder must not submit halfway through this one cohort. */
+    _Static_assert(HOST_CMD_COHORT_MAX <= EFS_MD_TXN_BATCH_MAX &&
+        4u + HOST_CMD_COHORT_MAX * (2u + HOST_CMD_COHORT_CMD_MAX) <= HOST_TXN_BATCH_BYTES,
+        "one group of cohort PREPAREs must fit in one transaction batch");
+    struct host_txn_batch batch;
+    struct host_idx_ref ref;
+    int nrefs = 0, rc = EFS_OK;
+    host_txn_batch_init(&batch, HOST_TXN_BATCH_BYTES, 0, &ref, &nrefs, 1);
+    for (unsigned i = first; i < c->n && rc == EFS_OK; i++) {
+        if (mask & (1u << i))
+            rc = host_txn_batch_add(c->host, &batch, group, c->item[i].cmd,
+                                    c->item[i].bytes, hint);
+    }
+    if (rc != EFS_OK) {
+        host_txn_batch_drop(&batch);
+        return rc;
+    }
+    rc = host_txn_batch_flush(c->host, &batch, hint);
+    if (rc == EFS_OK) {
+        for (unsigned i = first; i < c->n; i++) {
+            if (mask & (1u << i))
+                *c->item[i].ref = ref;
+        }
+        *merged = mask;
+    }
+    return rc;
 }
 
 /* After a COMMIT answered PROTO: is the transaction decided against it? The DECIDE may have been forwarded and this

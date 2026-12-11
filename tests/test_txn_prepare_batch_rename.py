@@ -17,6 +17,8 @@ Required, for every case:
   R1  at most one quorum read per raft group per attempt, the ancestor walk aside; an attempt after a refused one
       reads again (K121: nothing is carried across attempts).
   K165 the victim pin (step A, then step B) and the lease check run before any other PREPARE is proposed.
+  K290 a group led elsewhere costs one forwarded proposal (one TXN_BATCH) for a rename of up to 8 PREPAREs, not one
+       per PREPARE; a refused forward drops every part and never reaches DECIDE.
 
 Cases (old parent shard 3 in group 0; new parent shard 4, the moved inode 6 and the victim 8 in group 2):
   A  same LOCAL directory, a file, no target
@@ -49,8 +51,6 @@ def cut(s, head, end='\n}\n'):
 
 
 def program(s, variants=None):
-    a = s.index('#define HOST_CMD_COHORT_MAX')
-    b = s.index('/* DECIDE COMMIT at the coordinator', a)
     st = s.index('#define HOST_STAGED_TXNS')
     st_end = s.index('\n}\n', s.index('static int host_txn_stage(', st)) + 3
     fns = ['static int host_parts_add(', 'static int host_prep(', 'static int host_prep_async(',
@@ -61,7 +61,13 @@ def program(s, variants=None):
     body = '\n'.join(cut(s, f) for f in fns)
     ug = cut(s, 'struct host_ug {', '\n};\n')
     pg = cut(s, 'struct host_pver_guard {', '\n};\n')
-    common = HEAD + s[a:b] + s[st:st_end] + body + ug + pg + STUBS + variant(s)[0]
+    ba = s.index('#define HOST_TXN_BATCH_BYTES')
+    batch = (cut(s, 'static int host_prepare_resendable(') + csrc.command_cohort(s, forward_prepare_fixture=True)
+             + s[ba:s.index('static int host_txn_commit_ex(', ba)])
+    if 'static int host_cohort_group_prepare(' in s:  # K290: the merge, defined after the batch builder
+        at = s.index('static int host_cohort_group_prepare(', s.index('/* Forward only a same-transaction'))
+        batch += cut(s, 'const uint8_t *server_raft_host_prepare_txid(') + s[at:s.index('\n}\n', at) + 3]
+    common = HEAD + batch + s[st:st_end] + body + ug + pg + STUBS + variant(s)[0]
     # One program for every variant: each variant's helper and handler are renamed by macro; main forks one child
     # per variant (one compile and one exec in all, the time budget's sake).
     out, names = [common], []
@@ -131,13 +137,18 @@ struct host_idx_ref {uint8_t group;uint64_t idx;uint64_t term;};
 static unsigned proposals,blocking,batch_waits,waited_upto,commits,drops,drop_parts_n,reads[3],chain_reads;
 static unsigned still_local_calls,fail_propose_at,phase_done,commit_parts_n,pin_a,pin_b,lease_checked;
 static unsigned packs,oversize_at,last_seq,alone;
+static unsigned preps,fwds,refuse_fwd,gseq[3];  /* PREPAREs proposed (a batch counts its members); forwarded proposals */
+#define HOST_NGROUPS 2
 static int verdict,final_rc;
 static unsigned pack_fail_at,pack_failed;  /* n: the n-th PREPARE fails to encode, before it is proposed */
 static unsigned refuse_wait_at;  /* 0: every wait answers `verdict`; n: only the n-th host_wait_refs answers BUSY */
 /* the PREPAREs in proposal order: group, kind, op (255: a REDUCE payload), key class and key shard; a GUARD or an
  * EXCL adds its expected version (low 16 bits) */
 static char trace[8192];
-static void trace_add(uint8_t group,const uint8_t *cmd){
+static void trace_add(uint8_t group,const uint8_t *prep){
+ /* a stub PREPARE: tag, kind, txid, 0 participants (the real header), then its number and what is traced */
+ CHECK("prep-header",prep[0]==EFS_MD_CMD_PREPARE && !prep[18]);
+ const uint8_t *cmd=prep+19;
  size_t l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,"%s%u:%u:%u:%u:%u",l?" ":"",group,cmd[2],cmd[3],cmd[4],cmd[5]);
  if(cmd[3]!=255 && (cmd[2]==EFS_TXN_GUARD || cmd[2]==EFS_TXN_EXCL)){
   l=strlen(trace);snprintf(trace+l,sizeof(trace)-l,":v%u",(unsigned)cmd[6]|(unsigned)cmd[7]<<8);}}
@@ -155,12 +166,26 @@ int efs_raft_disk_sync_hold(struct efs_raft_disk *d){d->depth++;return 0;}
 void efs_telemetry_log(int critical,const char *f,...){(void)critical;(void)f;}
 static int host_propose_mode(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,
  uint64_t *idx,uint64_t *term,int *hint,int local){
- (void)h;(void)group;(void)hint;assert(!phase_done);
+ (void)hint;assert(!phase_done);
  assert(!XIST || IS_DIR || lease_checked); /* K165: nothing proposed before the pin and the lease check */
- unsigned seq=(unsigned)cmd[0]<<8|cmd[1];assert(seq==last_seq+1);last_seq=seq;
  if(!local)alone++;
- if(n>2560u)assert(seq==oversize_at);
- trace_add(group,cmd);proposals++;if(fail_propose_at && proposals==fail_propose_at)return EFS_ERR_NOT_PRIMARY;
+ int follower=h->r[group].role!=EFS_RAFT_LEADER,split=h->r[0].role!=h->r[2].role||h->r[0].role!=EFS_RAFT_LEADER;
+ unsigned members=1,at=0;
+ if(cmd[0]==EFS_MD_CMD_TXN_BATCH){
+  CHECK("batch-frame",follower && cmd[1]==EFS_MD_CMD_PREPARE);members=(unsigned)cmd[2]<<8|cmd[3];at=4;CHECK("batch-two",members>=2);}
+ for(unsigned m=0;m<members;m++){
+  const uint8_t *one=cmd;unsigned len=n;
+  if(at){len=(unsigned)cmd[at]<<8|cmd[at+1];one=cmd+at+2;at+=2+len;}
+  unsigned seq=(unsigned)one[19]<<8|one[20];
+  /* with a group led elsewhere only the order inside a group is fixed */
+  if(split)CHECK("group-order",seq>gseq[group]);else assert(seq==last_seq+1);
+  last_seq=gseq[group]=seq;
+  if(len>2560u)assert(seq==oversize_at);
+  trace_add(group,one);preps++;
+ }
+ CHECK("batch-length",!at||at==n);
+ proposals++;if(fail_propose_at && proposals==fail_propose_at)return EFS_ERR_NOT_PRIMARY;
+ if(follower){fwds++;if(refuse_fwd)return EFS_ERR_BUSY;}
  *idx=proposals;*term=7;return EFS_OK;
 }
 static int host_propose(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,
@@ -169,26 +194,32 @@ static int host_report_release(struct efs_raft_host *h,int held){(void)held;h->d
 static int host_propose_wait(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t n,int *hint){
  (void)h;(void)group;(void)cmd;(void)n;(void)hint;assert(!phase_done);
  assert(!XIST || IS_DIR || lease_checked);
- last_seq++;trace_add(group,cmd);blocking++;proposals++;waited_upto=proposals;
+ last_seq++;trace_add(group,cmd);blocking++;preps++;proposals++;waited_upto=proposals;
  if(fail_propose_at && proposals==fail_propose_at)return EFS_ERR_NOT_PRIMARY;
  return verdict;
 }
 static int host_wait_refs(struct efs_raft_host *h,struct host_idx_ref *refs,int n,int *hint){
  (void)h;(void)hint;CHECK("pack-no-wait",!pack_failed);assert(!phase_done);batch_waits++;
- for(int i=0;i<n;i++)assert(refs[i].idx>waited_upto && refs[i].idx<=proposals && refs[i].term==7);
- assert((unsigned)n==proposals-waited_upto); /* the round's references are exactly the entries proposed since the last wait */
+ unsigned entries=0;
+ for(int i=0;i<n;i++){assert(refs[i].idx>waited_upto && refs[i].idx<=proposals && refs[i].term==7);
+  int first=1;for(int j=0;j<i;j++)if(refs[j].idx==refs[i].idx)first=0;
+  entries+=first;}
+ /* the round's references name exactly the entries proposed since the last wait (a batch has one per member) */
+ assert(entries==proposals-waited_upto);
  waited_upto=proposals;if(refuse_wait_at)return batch_waits==refuse_wait_at?EFS_ERR_BUSY:EFS_OK;return verdict;
 }
+static uint32_t stub_prep(uint8_t *out,int kind,const struct efs_txid *t,int op,const uint8_t *key){
+ memset(out,0,32);packs++;out[0]=EFS_MD_CMD_PREPARE;out[1]=(uint8_t)kind;memcpy(out+2,t->bytes,16);
+ out[19]=(uint8_t)(packs>>8);out[20]=(uint8_t)packs;out[21]=(uint8_t)kind;out[22]=(uint8_t)op;out[23]=key[0];out[24]=key[1];
+ if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
 static uint32_t pack_prep(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,uint64_t expected,int op,const uint8_t *val,uint32_t vlen){
- (void)t;(void)p;(void)klen;(void)val;(void)vlen;
- memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=(uint8_t)op;out[4]=key[0];out[5]=key[1];out[6]=(uint8_t)expected;out[7]=(uint8_t)(expected>>8);if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
+ (void)p;(void)klen;(void)val;(void)vlen;
+ uint32_t n=stub_prep(out,kind,t,op,key);out[25]=(uint8_t)expected;out[26]=(uint8_t)(expected>>8);return n;}
 static uint32_t pack_prep_raw(uint8_t *out,int kind,const struct efs_txid *t,const struct efs_txn_parts *p,
  const uint8_t *key,uint32_t klen,const uint8_t *pay,uint32_t plen){
- (void)t;(void)p;(void)klen;(void)pay;(void)plen;
- memset(out,0,32);packs++;out[0]=(uint8_t)(packs>>8);out[1]=(uint8_t)packs;
- out[2]=(uint8_t)kind;out[3]=255;out[4]=key[0];out[5]=key[1];if(pack_fail_at && packs==pack_fail_at){pack_failed=1;return 0xffffffffu;}return packs==oversize_at?3000:32;}
+ (void)p;(void)klen;(void)pay;(void)plen;
+ return stub_prep(out,kind,t,255,key);}
 static int host_read_index(struct efs_raft_host *h,uint8_t g,int *hint){(void)h;(void)hint;assert(!proposals && !pin_a);reads[g]++;return EFS_OK;}
 static int host_txn_coord(void *user,const struct efs_txid *t,uint32_t coord_shard,int *dec){(void)user;(void)t;(void)coord_shard;(void)dec;return EFS_OK;}
 static void fill_txid(struct efs_raft_host *h,struct efs_txid *t){(void)h;memset(t,1,sizeof(*t));}
@@ -322,6 +353,7 @@ static void reset(void){
  pack_fail_at=pack_failed=0;
  proposals=blocking=batch_waits=waited_upto=commits=drops=drop_parts_n=chain_reads=still_local_calls=0;
  fail_propose_at=phase_done=commit_parts_n=pin_a=pin_b=lease_checked=packs=oversize_at=last_seq=alone=0;
+ preps=fwds=refuse_fwd=0;memset(gseq,0,sizeof(gseq));
  verdict=EFS_OK;refuse_wait_at=0;trace[0]=0;final_rc=-999;memset(reads,0,sizeof(reads));g_disk.depth=0;g_victim_moved=0;
  for(int g=0;g<3;g++){g_h.r[g].role=EFS_RAFT_LEADER;g_h.r[g].voters=7;}
 }
@@ -337,7 +369,7 @@ static void run(const char *label){
  if(XIST){v.ino=V_INO;v.generation=1;v.nlink=IS_DIR?2:1;}
  rename_fn(OP,"a",NP,"b",&q,&v,&out);
  printf("%s: rc=%d preps=%u blocking=%u batch_waits=%u alone=%u pins=%u+%u reads_g0=%u reads_g2=%u chain_reads=%u commits=%u drops=%u\n",
-        label,final_rc,proposals,blocking,batch_waits,alone,pin_a,pin_b,reads[0],reads[2],chain_reads,commits,drops);
+        label,final_rc,preps,blocking,batch_waits,alone,pin_a,pin_b,reads[0],reads[2],chain_reads,commits,drops);
 }
 static int suite(void){
  struct {const char *label;int cross,is_dir,xist,hashed_v,depth;unsigned vlanes,preps,over;int follower;uint32_t vsh;int hashed_p;} cs[]={
@@ -357,7 +389,7 @@ static int suite(void){
   VSH=cs[i].vsh?cs[i].vsh:8u;
   reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);
   oversize_at=cs[i].over;if(cs[i].follower)g_h.r[2].role=EFS_RAFT_FOLLOWER;
-  run(cs[i].label);unsigned np_all=commit_parts_n,p=proposals;
+  run(cs[i].label);unsigned np_all=commit_parts_n,p=preps;
   printf("TRACE %d %s %s\n",VARIANT,cs[i].label,trace);
   if(trace_only)continue; /* generating the expected table from a serial source */
   CHECK("ok",final_rc==EFS_OK && commits==1 && !drops);CHECK("count",p==cs[i].preps);
@@ -383,6 +415,22 @@ static int suite(void){
    reset();setup(cs[i].cross,cs[i].is_dir,cs[i].xist,cs[i].hashed_v,cs[i].depth,cs[i].vlanes,cs[i].hashed_p);refuse_wait_at=1;run("first-round-refused");
    CHECK("round1-rc",final_rc==EFS_ERR_BUSY);CHECK("round1-one-wait",batch_waits==1);CHECK("round1-no-decide",!commits);
    CHECK("round1-dropped",drops==1);CHECK("round1-all-parts",drop_parts_n==np_all);
+  }
+ }
+ /* K290: forwarded proposals per rename. B is 8 PREPAREs (3 in group 0, 5 in group 2), H is 10 (4 in group 0). */
+ struct {const char *label;int hashed_p;unsigned elsewhere,preps,fwds;} fw[]={
+  {"H-group0-led-elsewhere",1,1u,10,1},
+  {"B-group2-led-elsewhere",0,4u,8,1},
+  {"B-neither-group-led",0,5u,8,2},
+ };
+ for(unsigned i=0;i<sizeof(fw)/sizeof(fw[0]) && !trace_only;i++){
+  for(int refuse=0;refuse<2;refuse++){
+   VSH=8;reset();setup(1,0,0,0,0,0,fw[i].hashed_p);refuse_fwd=refuse;
+   for(unsigned g=0;g<3;g+=2)if(fw[i].elsewhere>>g&1)g_h.r[g].role=EFS_RAFT_FOLLOWER;
+   run(fw[i].label);
+   if(refuse){CHECK("fwd-refused-rc",final_rc==EFS_ERR_BUSY);CHECK("fwd-refused-no-decide",!commits);CHECK("fwd-refused-dropped",drops==1);continue;}
+   CHECK("fwd-ok",final_rc==EFS_OK && commits==1 && !drops && preps==fw[i].preps);
+   if(fwds!=fw[i].fwds){printf("K290 FAIL %s: %u forwarded proposals, want %u\n",fw[i].label,fwds,fw[i].fwds);bad=1;}
   }
  }
  if(bad)return 1;

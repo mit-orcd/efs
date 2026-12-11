@@ -87,8 +87,8 @@ int main(void){
     assert(!efs_md_cmd_applicable(EFS_MD_CMD_CFG)); /* host-only, never logged */
     for(int t=45;t<=51;t++)assert(!efs_md_cmd_applicable((uint8_t)t));
     for(int t=55;t<=57;t++)assert(!efs_md_cmd_applicable((uint8_t)t));
-    static const int retired[]={16,17,20,21,22,32,33,34};
-    for(unsigned i=0;i<8;i++)assert(!efs_md_cmd_applicable((uint8_t)retired[i]));
+    static const int retired[]={16,17,20,21,22,32,33,34,80,81};
+    for(unsigned i=0;i<10;i++)assert(!efs_md_cmd_applicable((uint8_t)retired[i]));
     %s
     puts("applicable predicate: exactly the applied table, every request/reserved/retired/unknown tag refused PASS");
     return 0;

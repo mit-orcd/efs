@@ -1031,11 +1031,12 @@ so a fence or publication during GET/PUT forces a fresh merge.
 **The sweep clips, reclaims and retires the history.** The GC pass on the
 inode's anchor group finds work through `TRUNC_PENDING`. For the newest
 history entry `T` and a snapshot of the history, it proposes `TRUNC_SWEEP`
-to each active lane's group until that lane reports `swept_epoch ≥ T`, then
-`SWEEP_DONE(lane, T)` to the inode group, and `RETIRE(T)` once every active
-lane is done. `TRUNC_SWEEP` first adopts `T`, then continues from a cursor
-stored in the lane stamp: each entry examines at most 256 chunk rows and
-changes at most 64, and stops at a row under a pending transaction intent.
+to each lane group, one entry for up to 16 lanes, until each lane reports
+`swept_epoch ≥ T`, then `SWEEP_DONE(lanes, T)` to the inode group, and
+`RETIRE(T)` once every active lane is done. For each lane of the entry,
+`TRUNC_SWEEP` first adopts `T`, then continues from a cursor stored in the
+lane stamp: it examines at most 256 chunk rows and changes at most 64, and
+stops at a row under a pending transaction intent.
 Each row is masked part by part with the snapshot: a dead span or base is
 removed and its fragments queued as GC records in the same batch (a packed
 base is released once through its segment ledger); a partly visible part
@@ -1655,7 +1656,7 @@ Repository artifact policy: [December cleanup audit](../../results/raw-artifact-
 
 ### Alpha 1.1 profiling follow-up
 
-[Metadata round counts](../status/2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart. [Design](../status/2026-12/rename-forward-batch-design-20261210.md) for one forward per group (not built). [K255 packer pause at a full member](../status/2026-12/k255-packer-full-pause-20261210.md), Dec 10: `close()` of a new file returned `ENOSPC` after 30 s while the packer sat out its failure pause; fixed on `claude/k255-full-quota-close`, VERIFY and landing owed to the coordinator. A natural stall on a disk was not reproduced.
+[K282 truncate sweep round time](../status/2026-12/k282-round-time-20261210.md), Dec 10: a 64-lane sweep round in 6 log entries, not 129; `ftruncate()` EBUSY 5 of 8 clusters on devel, 0 of 8 with the change; landed in wave 371 (format change: fresh clusters only). [Metadata round counts](../status/2026-12/metadata-rounds-20261210.md), Dec 10, for K275/K276/K279: a `rename()` waits for 3 sequential commits, 8 across groups with split leaders; eight clients are not serialized by a lock on a loopback cluster. Investigation only; ORCD not run. [December 8 hot-path register and four-worker trace review](../../results/stage3/orcd-latency-20261208.md) tracks rename, transaction resolve, attributes, sequential I/O and RDMA delivery (K275–K279 and existing owners). [December 7 ORCD profiles](../../results/stage3/orcd-read-write-profile-20261207.md) give the earlier GETATTR, fragment and publication baselines (K269–K271). Both reports distinguish performance observations from release qualification. [December 9 four-session review](../../results/stage3/orcd-ack-publication-20261209.md) records the rename ACK wait, clean timestamp controls, publication validation cost and outstanding measurements. The [mounted rename recovery report](../../results/stage3/rename-visibility-recovery-20261209.md) covers committed-name visibility through server restart. [Design](../status/2026-12/rename-forward-batch-design-20261210.md) for one forward per group (not built). [K255 packer pause at a full member](../status/2026-12/k255-packer-full-pause-20261210.md), Dec 10: `close()` of a new file returned `ENOSPC` after 30 s while the packer sat out its failure pause; fixed in wave 369. A natural stall on a disk was not reproduced.
 
 The [December 9 K274 and K275 review](../../results/stage3/k274-k275-sol-review-20261209.md) records the independent rewrite benchmark, focused integration tests and rename wait breakdown.
 
