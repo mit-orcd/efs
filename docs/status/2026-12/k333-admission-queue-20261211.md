@@ -1,6 +1,6 @@
 # K333: a write() that fits no longer queues behind the admission head
 
-**Verdict: VERIFY** (fix and gates pass; not merged). Item: [K333](../k/K333.md). Found by [K261's step 1](k261-ticket-check-design-20261211.md#step-1-what-16-writers-on-one-mount-wait-for). Base: devel `9528c087e`; fix: `20bb9caa5`.
+**Verdict: VERIFY** (not merged). One of the asked checks holds only in a narrower form: [sleeps with room free](#mounted-before-and-after) are 0 counted with the head's room set aside, not counted by the request alone. Item: [K333](../k/K333.md). Found by [K261's step 1](k261-ticket-check-design-20261211.md#step-1-what-16-writers-on-one-mount-wait-for). Base: devel `9528c087e`; fix: `20bb9caa5`.
 
 **In POSIX terms:** 16 threads each `write()` 1 GiB into their own file on one mount. Before: almost every `write()` waited for its turn in the client's buffer-pool queue while the pool was nearly empty. No call failed and no byte was wrong; it was only slow.
 
@@ -55,10 +55,16 @@ Mutations of the fix, each caught: no "beside" test and no metadata term (the ne
 | Sleeps while it fitted alone only (it must wait: the head's room) | 0 / 4 | 28,280 / 5,992 | 67 / 64 | 1,540 / 1,847 |
 | Sleeps with no room | 174 / 489 | 3,247 / 849 | 801 / 1,111 | 2,378 / 1,431 |
 | Chunk uploads in flight, mean | 9.7 / 8.9 | 61 / 62 | 42 / 39 | 54 / 53 |
+| Pool held, MiB of 256 (sampled at sleeps) | 7.1 / 7.2 | 248 / 248 | 143 / 116 | 256 / 253 |
+| Group 2's leader (node); load | 2; 1.3 / 3; 11.4 | 3; 6.1 / 4; 6.0 | 3; 7.8 / 3; 8.1 | 4; 11.1 / 4; 10.4 |
+
+Node 1, the mount's member, led group 0 in all eight runs and never group 2.
 
 16 writers are 1.7 to 2.5 times as fast, and 6% to 25% behind 4 writers instead of half their speed. 4 writers gain 18% to 31%. The two rounds of the fix differ widely at 16 writers (394, 505) on a shared host.
 
-K261's count, "slept although the request alone had room" (99.7%), is the "beside" and "alone only" rows together: with the fix what remains of it is waiting for room that is kept for the head, by design.
+K261's count, "slept although the request alone had room" (99.7%), is the "beside" and "alone only" rows together: with the fix what remains of it is waiting for room that is kept for the head, by design. **So by K261's count the fix still sleeps with room free** (28,280 and 5,992 times at 16 writers, most of its remaining sleeps); the count is 0 only with the head's request set aside, which "never raise the head's shortfall" requires.
+
+**What limits now:** the pool is full, and 61 to 62 uploads are in flight from a pool of 64 upload threads. A chunk's ticket admission takes 16 and 9 ms (devel 2.8 and 3.5 ms).
 
 ## Extra fragment PUTs ([K332](../k/K332.md)) counted again
 
@@ -77,15 +83,20 @@ amd, `make -i test`, head `20bb9caa5` against devel `9528c087e` one after the ot
 
 | Test | In the full run | Repeated 10 times each, alternating (load 2 to 6) |
 |---|---|---|
-| `test_k102_removed_inode_flush.py` | line 111 (`report-sync-fail` in the log) | head 3 failed, devel 2 failed, all at line 111. Already recorded as intermittent on devel ([K102](../k/K102.md), wave 358) |
+| `test_k102_removed_inode_flush.py` | line 111 (`report-sync-fail` in the log) | head 3 failed, devel 2 failed, all at line 111: with the full run 4 of 11 against 2 of 11, too few to tell apart (it writes through this admission path). Already recorded as intermittent on devel ([K102](../k/K102.md), wave 358) |
 | `test_write_privileges.py` | one of its mutants ran past its 10 s | head 0 failed, devel 0 failed |
 
-TSan and ASan of the admission unit pass on amd (gcc) and the Mac (clang). The Python tests that compile slices of `bufpool.c` pass on the Mac. `make docs-check` passes.
+TSan and ASan of the admission unit pass on amd (gcc) and the Mac (clang). The Python tests that compile slices of `bufpool.c` pass on the Mac. `tests/test_k171_cap_removed.py slow` (K172's mounted gate) passes on head and devel. `make docs-check` passes.
 
-Not run: RDMA across hosts, a TCP mounted run, `ior`.
+The gates ran against devel `9528c087e`. Devel has since moved to wave 412, with source changes in `delegation.c`, `efsd.c` and `raft_host.c`; a trial merge is clean, and the merged tree has not been tested.
+
+## Limits
+
+- A waiter that fits beside the head but reaches its expiry is still refused, as on devel: `efs_buf_pressure_wait()` checks the expiry before the wake. No cell covers it.
+- Not run: the rest of `make test-long`, RDMA across hosts, a TCP mounted run, `ior`.
 
 ## Reproduce
 
 - Unit: `python3 tests/test_k171_buffer_admission.py`; red on devel with `EFS_BUFPOOL_SOURCE=<devel's src/client/bufpool.c>` (put `buf_memory_limit.h` beside it). `EFS_TEST_TSAN=1`, `EFS_TEST_SANITIZE=1` for the sanitizers.
 - Mounted: two `git archive` exports (devel, head), each patched with `scripts/evidence/k261/status_probe.py TREE` and then `scripts/evidence/k333/trace_probe.py TREE`, built with `make efsd efs-fuse efs-mgmt`. Then, alternating, `K261_WRITERS=8 EFS_STORE_ROOT=<dir> TMPDIR=<dir> K261_ROOTS=<4 dirs on 4 disks> EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2 K261_HOST=<ip> python3 scripts/evidence/k261/status_run.py TREE base w16big` (and `w4big`). The `K333 sum` and `K332` lines carry the counts.
-- Binaries: devel `efsd` `e056f5ff3ea4`, `efs-fuse` `d61fcc8ecdd1`; head `efsd` `f50fbbdd9de5`, `efs-fuse` `cc905caac90d`. Stores on `fcstor004:/data1/05..08`, removed after the runs.
+- Binaries: devel `efsd` `e056f5ff3ea4`, `efs-fuse` `d61fcc8ecdd1`; head `efsd` `f50fbbdd9de5`, `efs-fuse` `cc905caac90d`. Run directories on `fcstor004` (stores on `/data1/05..08`) and `amd`, removed after the runs.
