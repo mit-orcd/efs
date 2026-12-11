@@ -128,7 +128,9 @@ per row, 0 errors:
 
 **Time did not change**; three reads fewer per call is the whole gain. About 1 ms was
 expected. Why it did not show was not traced. Commit proposals per call window are the same
-on both builds (`chmod()` 6.8, RELEASE included).
+on both builds, RELEASE included (first repetition, `devel` and fix): `chmod()` 6.75 and
+6.80, `utimensat()` 8.82 and 8.76, `rename()` 11.74 and 11.75, `unlink()` 4.79 and 4.77.
+Settled `chmod()`: 3.
 
 ### K329 on the second change
 
@@ -170,11 +172,16 @@ amd `03da224cda883f14…` and `3509f47813c75125…`, intel2 `ab8dbee74eaaee4a…
 - amd, `make -i EFS_FUSE_PREFIX= test`: three errors on each side. Two are the same
   (Makefile lines 675 and 874). The third differs: `test_append_single_host.py` on the
   fix, `test_readindex_tickets.py` on `devel`, both a deliberately broken harness binary
-  that hung past its 5 s limit instead of failing. Then 15 runs each: the first test timed
-  out once in 15 on the fix and not on `devel`; the second passed all 30. Neither compiles
-  client code, and `delegation.c` is the only source file that differs.
+  that hung past its 5 s limit instead of failing (lines 1099 and 810). With 15 more runs
+  of each on both builds, `test_append_single_host.py` timed out 2 times in 16 on the fix
+  and 0 in 16 on `devel`; `test_readindex_tickets.py` 0 in 16 on the fix and 1 in 16 on
+  `devel`. Neither compiles client code, and `delegation.c` is the only source file that
+  differs.
 
-Not checked on this change: `stat()` or `chmod()` after a large `close()`
+The amd and intel2 runs are of `f404869db`, before `devel` was merged into the branch.
+
+Not checked on this change: a `stat()` run again through `ll_getattr` (the unit cases and
+the mounted rows go through `ll_lookup`); `stat()` or `chmod()` after a large `close()`
 (`close_stat.py` was not rerun); settled-file RPC counts for `utimensat()`, `rename()` and
 `unlink()`, so only `chmod()` is compared with a settled call; RDMA; `make test-long`.
 
