@@ -17,7 +17,7 @@ from k33_daemons import Cluster, Mount, MGMT, cached, fuse_ok  # noqa: E402
 
 CS = 128 * 1024
 # A write that does not wait for the reservation returns in tens of ms.
-RETURNS_S = 5
+RETURNS_S = 3
 
 
 def main():
