@@ -63,6 +63,8 @@ The deciding pair, back to back, same test file:
 | devel `fb1e00e63` | 03:14 | 60 | 11 | 17 | 10,902 |
 | `f12513cde` (that devel plus the fix) | 03:20 | 60 | 0 | 0 | 11,765 |
 
+After the merge with devel `168d066d0`, on `3bd4cb725`, 04:07 UTC: 20 stops, 0 with `EBUSY`, 0 failed calls, 3,766 overwrites.
+
 Earlier runs, Dec 11 02:40 to 03:12 UTC:
 
 | Tree | Leader stops | Stops with `EBUSY` | Failed calls | Overwrites |
@@ -87,11 +89,12 @@ Head `3bd4cb725` (the fix merged with devel `168d066d0`) against devel `168d066d
 | Gate | Result |
 | --- | --- |
 | `tests/delegation_lifetime.py`, Mac | red on devel (aborts at the new assertion), green on the fix |
-| Mac tests that slice `efs_metadata_end`, its callers or their files (26) | 25 PASS; `test_k150_collector` does not compile on macOS (`pthread_condattr_setclock`), on devel too |
+| Mac tests that slice `efs_metadata_end`, its callers or their files (27) | 26 PASS; `test_k150_collector` does not compile on macOS (`pthread_condattr_setclock`), on devel too |
 | Mounted on amd, head: `test_k280_same_size_truncate`, `test_k236_cross_mount`, `test_k296_rights_holder` | PASS |
 | `make -i EFS_FUSE_PREFIX= test`, amd, head | 3 `Error 1`: `test_build_libfuse.py`, `test_k33_setup.py`, `test_tmpdir_hygiene.py` |
-| the same, devel | the same 3, and `test_k171_progress.py` ("stepped harness hung"), which passed on the head |
+| the same, devel | the same 3, and `test_k171_progress.py` ("stepped harness hung"), which passed on the head (one run each, not repeated) |
 | `make docs-check`, Mac | PASS |
+| New test and `delegation_lifetime.py` compile under Python 3.9.6, Mac | PASS |
 
 ## Not checked
 
