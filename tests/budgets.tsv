@@ -44,6 +44,7 @@
 # `test` rows included, so those carry budget 30 and slots 1: far above any fast command
 # (each is well under a second), so they never show OVERBUDGET; the test-all runtime model
 # in tests/test_make_test_recipe.py ignores them (fast commands cost FAST_DEFAULT_S).
+./tests/test_k340_first_write	30	1	fast suite, 30 s ceiling	test	server/store,server/put_fence	K340: a fresh fragment makes no per-root access() walk at 4 and 14 roots; retry, duplicate, out-of-order, rebuild and restart walk; no lifetime cap
 command	budget_s	slots	reason	target	subsystem	purpose	requires
 python3 tests/test_shutdown_blocked_io.py	15	1	EN: gates w60-65 max 11.3 s (fstor007 6 runs, node9900 8 runs), fit 15 s equals 15 s, kept; previously: BN: slowest median 11.4 s (intel2) -> 15 s; amd 11.3, node9900 11.3, intel2 11.4 (2 gates); three passing runs/host (1.25x rounded up to 5 s); previous 15 s	test-long	server/efsd	K1/T2: a forced efsd stop exits within its bound even when the exit record or stderr cannot be written	store-scratch
 python3 tests/test_w153_formation.py	15	1	EN: gates w60-65 max 10.7 s (fstor007 6 runs, node9900 8 runs), fit 15 s equals 15 s, kept; previously: BN: slowest median 11.4 s (intel2) -> 15 s; amd 10.4, node9900 10.6, intel2 11.4 (2 gates); three passing runs/host (1.25x rounded up to 5 s); previous 15 s	test-long	server/member_store	W153: formation commits the membership	store-scratch

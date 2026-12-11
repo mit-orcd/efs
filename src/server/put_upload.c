@@ -162,7 +162,12 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
         efs_store_nvme_bind(&store,&context,s,ex);
         efs_tls_path_used=-1;efs_tls_path_hint=-1;
         efs_tls_retire_mark=retire_mark;
+        struct efs_put_first_ctx stream={.epoch=ticket.id.session_epoch,
+            .shard=efs_kv_lane_shard(ticket.ino,ticket.ci%EFS_META_LANES),.seq=ticket.id.seq};
+        memcpy(stream.uuid,ticket.id.client_uuid,16);
+        efs_tls_put_first_ctx=&stream;
         rc=efs_store_put(&store,&fid,data,ticket.fragment_len,ticket.checksums[fi]);
+        efs_tls_put_first_ctx=NULL;
         efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
         efs_tls_path_hint=-1;
         if(rc==EFS_OK && efs_tls_path_used>=0 && efs_tls_path_used<256)
