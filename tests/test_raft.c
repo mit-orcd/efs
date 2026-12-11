@@ -4096,6 +4096,27 @@ static void test_ae_slow_follower_gets_each_entry_once(void)
     }
 }
 
+/* The slow follower beside a fast one: the entries are already committed when its reply arrives, so no commit push
+ * follows and only the reply's own send can carry the rest. */
+static void test_ae_second_acker_gets_the_rest_on_its_reply(void)
+{
+    struct ack_clock a;
+    uint64_t last = 0;
+
+    ack_clock_start(&a);
+    a.n.drop[(a.lid + 2) % 3] = 0;
+    for (int i = 0; i < 8; i++)
+        last = ack_clock_propose(&a);
+    CHECK(efs_raft_commit(a.n.r[a.lid]) == last, "committed by the fast follower");
+    CHECK(a.n.ndeferred == 1, "one batch outstanding to the slow one");
+    ack_clock_deliver(&a, 0);
+    CHECK(a.n.ndeferred == 2 && ack_clock_entries(&a) == 8,
+          "its reply sends the rest as one batch, each entry once");
+    ack_clock_deliver(&a, 1);
+    CHECK(efs_raft_applied(a.n.r[a.fol]) == last, "slow follower applied without a tick");
+    ack_clock_end(&a);
+}
+
 /* An entry appended while a batch is out, and not yet submitted when the reply is processed, goes with the next
  * flush: it is never left for the heartbeat. */
 static void test_ae_entry_behind_batch_needs_no_tick(void)
@@ -4600,6 +4621,7 @@ int main(int argc, char **argv)
         RUN(test_ae_full_window_not_resent_per_propose);
         RUN(test_commit_probe_overtakes_batch);
         RUN(test_ae_slow_follower_gets_each_entry_once);
+        RUN(test_ae_second_acker_gets_the_rest_on_its_reply);
         RUN(test_ae_entry_behind_batch_needs_no_tick);
         RUN(test_ae_lost_reply_resent_at_heartbeat_age);
         RUN(test_single_entry_arena_boundaries);
