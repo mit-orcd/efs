@@ -3,6 +3,7 @@
  * original copy, charging quota once. Real files, 4 and 14 roots. */
 #include <assert.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
