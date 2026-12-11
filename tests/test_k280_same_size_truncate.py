@@ -11,7 +11,7 @@ rights; the member refuses the SURRENDER behind the pin and drives it, one entry
 `--probe` runs a same-size truncate, a growing truncate, chmod and utimens each on its own file and prints the time and
 errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of them on a fresh cluster (a later op meets the earlier ones' held commits),
 and without `--probe` requires it to return 0. K283 (candidate live group K283): grow, chmod and utimens so, at 128 MiB and 150 ms,
-with K280_MAX_ENTRIES=64: the member finishes every pin of the file with one entry per group (38 for 19 pins), where
+with K280_MAX_ENTRIES=64 (`--relay` moves the inode group's leader to member 3 just before the call): the member finishes every pin of the file with one entry per group (38 for 19 pins), where
 one entry per participant took 283 or more and the call failed EIO.
 """
 import os, sys, tempfile, time
@@ -47,7 +47,10 @@ def one(c, mount, drop, name, op):
         while sum(c.last_run(i).count('TXN_RETIRE not proposed') for i in (1, 2, 3)) <= seen:
             assert time.monotonic() < end, 'no publication tried to retire'
             time.sleep(0.02)
-        held0 = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3))
+        if '--relay' in sys.argv:  # the mount still asks member 1, which now relays its SURRENDER to member 3
+            k.place_leaders(c, 3, groups=(0,), timeout=15)
+        before = [c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)]
+        held0 = sum(before)
         at = time.monotonic()
         err = None
         try:
@@ -64,6 +67,9 @@ def one(c, mount, drop, name, op):
             held = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) - held0
         if os.environ.get('K280_MAX_ENTRIES'):
             assert held <= int(os.environ['K280_MAX_ENTRIES']), 'the drive proposed %d RESOLVE entries' % held
+        if '--relay' in sys.argv:
+            print('%s: entries held by member 1, 2, 3: %s' % (op, [c.last_run(i).count('RESOLVE entry held') - before[i - 1]
+                                                               for i in (1, 2, 3)]), flush=True)
         if counting:
             print('%s: the pin finish proposed %d RESOLVE entries (each held by the fault)' % (op, held), flush=True)
         return took, err

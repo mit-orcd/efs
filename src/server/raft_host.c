@@ -23008,8 +23008,9 @@ static int host_resize_decide(void *user, const struct efs_txid *t,
 /* K283: a re-drive's RESOLVEs as one TXN_BATCH entry per group and one wait, as the first attempt sends them (K29).
  * EFS_OK only when every RESOLVE answered OK. Anything else may have applied in part: the caller's per-shard loop
  * sends them all again (replay-safe) and does K209's accounting.
- * host_serving_forward: a SURRENDER arrives as a forwarded submit, whose command is not forwarded again. These
- * RESOLVEs are our own, and the per-shard loop (host_bg_propose) forwards them from this thread too. */
+ * host_serving_forward: a SURRENDER a member forwarded (leadership moved under it) is served with the flag set, so
+ * that it is not forwarded again. These RESOLVEs are our own: they go one hop, marked, as the per-shard loop's
+ * (host_bg_propose) do from this thread, and the member that gets them does not forward them on. */
 static int host_resolve_batch(struct efs_raft_host *h, const struct efs_txid *t, const uint32_t *shards,
                               uint32_t n, int decision, int stop)
 {
