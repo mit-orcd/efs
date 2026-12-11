@@ -10,6 +10,8 @@ def one(name):
 body=(one('host_remote_cmd_impl')+'\n'+one('host_prepare_resendable')+'\n'+csrc.report_resend_rule(s)+one('host_cmd_resendable')+'\n'
       'static int host_remote_cmd_resend(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,'
       'struct efs_msg_raft_mkfs_reply *r,int rid){(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}\n'
+      'static int host_status_forward(struct efs_raft_host *h,uint8_t g,const uint8_t *c,uint32_t n,'
+      'struct efs_msg_raft_mkfs_reply *r,int rid){(void)h;(void)g;(void)c;(void)n;(void)r;(void)rid;assert(0);return 0;}\n'
       +one('host_remote_cmd'))
 c=s.index('static int host_submit_read_only(');helper=s[c:s.index('\n}',c)+2]
 code=r'''
@@ -64,7 +66,7 @@ int main(void){struct efs_raft_host h={0};struct efs_msg_raft_mkfs_reply reply;
  now_ms=10000;deadline=10100;calls=expired_calls=0;succeed=1;
  assert(host_remote_cmd(&h,2,NULL,0,&reply,-1)==EFS_OK&&now_ms==10000&&calls==1&&!expired_calls&&deadline==10100);
  assert(noted==1&&noted_rid==1);
- now_ms=10000;deadline=10100;calls=expired_calls=0;succeed=0;uint8_t query=EFS_MD_REQ_PUT_TICKET_STATUS;
+ now_ms=10000;deadline=10100;calls=expired_calls=0;succeed=0;uint8_t query=EFS_MD_REQ_PUT_TICKET_STATUS_BATCH;
  assert(host_remote_cmd(&h,2,&query,1,&reply,-1)==EFS_ERR_BUSY && now_ms==10100 && !expired_calls && deadline==10100);
  puts("read retry loop: inherited/no-peer/already-expired budgets stop without expired RPC attempts; unscoped400ms and scope restoration PASS");}
 '''

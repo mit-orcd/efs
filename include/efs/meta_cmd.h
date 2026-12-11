@@ -36,6 +36,12 @@
     (((c) >= EFS_MD_CMD_RESERVED_MIN && (c) <= EFS_MD_CMD_RESERVED_MAX) || \
      ((c) >= EFS_MD_CMD_RESERVED2_MIN && (c) <= EFS_MD_CMD_RESERVED2_MAX) || \
      EFS_MD_CMD_IS_RETIRED(c))
+/* K261, RPC only, never logged: forwarded ticket STATUS in batches (src/server/status_batch.h).
+ * STATUS_BATCH goes to the lane leader: [n:1] then n times [ticket:224]. SESSION_ADMIT_LIST goes
+ * from it to the group owning the sessions: [m:1] then m times [uuid:16][epoch:4][lane shard:4].
+ * Both reply with the count in `index` and two verdict bits per entry in `salt`. */
+#define EFS_MD_REQ_PUT_TICKET_STATUS_BATCH 116
+#define EFS_MD_REQ_SESSION_ADMIT_LIST 117
 /* Exact single-shard APPEND image envelope; no replica-local EOF selection. */
 #define EFS_MD_APPEND_COMPLETE_ATOMIC_LEN 101u
 #define EFS_MD_REQ_EXPIRY_CLOCK 63 /* local clock health only */

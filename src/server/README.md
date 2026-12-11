@@ -29,7 +29,7 @@ evidence, not required introductory reading.
 - `packer.c`, `segment_store.c`, `segment_rebuild.c` — W125 packing, packed segment store, rebuild on return (K37).
 - `reclaim.c` — W124 node reclaim; `recovery.c` — verified recovery after an unclean stop (K36).
 - `iostats.c` — always-on relaxed-atomic I/O counters.
-- Header-only helpers: `apply_ring.h`, `apply_wait.h` (W159), `dest_fault.h` (test hook), `directory_sync_group.h`, `publication_session_fast.h`, `query_export_lease.h`, `query_refresh.h`, `read_index_pair_remote.h`, `write_prof.h` — state owned by the includer.
+- Header-only helpers: `apply_ring.h`, `apply_wait.h` (W159), `dest_fault.h` (test hook), `directory_sync_group.h`, `publication_session_fast.h`, `query_export_lease.h`, `query_refresh.h`, `read_index_pair_remote.h`, `status_batch.h` (forwarded ticket checks travel in batches, K261), `write_prof.h` — state owned by the includer.
 
 **Symptom to concern (`raft_host.c`).**
 

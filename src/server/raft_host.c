@@ -5716,7 +5716,8 @@ static int host_report_primary_pick(struct efs_raft_host *h,
  * Keep its route off the mutation pool and within the read budget. */
 static int host_submit_read_only(const uint8_t *cmd,uint32_t clen)
 {
-    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF || cmd[0]==EFS_MD_REQ_DELEG_PROOF));
+    return !clen || (cmd && (cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS || cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH ||
+                             cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF || cmd[0]==EFS_MD_REQ_DELEG_PROOF));
 }
 
 /* K205: set by host_remote_cmd_resend around its host_remote_cmd_impl call; this thread's exchanges then
@@ -6222,6 +6223,9 @@ static int host_remote_cmd_resend(struct efs_raft_host *h, uint8_t group,
     }
 }
 
+static int host_status_forward(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd,
+                               uint32_t clen, struct efs_msg_raft_mkfs_reply *rep, int prefer_rid);
+
 /* A read-only forwarded proof must not borrow the mutation RPC's 30-second
  * transport wait. One absolute budget covers pool admission, connection,
  * all leader retries and TCP/RDMA frames. Mutation uncertainty retains its
@@ -6230,6 +6234,8 @@ static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,
                           const uint8_t *cmd,uint32_t clen,
                           struct efs_msg_raft_mkfs_reply *rep,int prefer_rid)
 {
+    /* K261: a ticket question leaves this member in a batch with the others waiting. */
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS)return host_status_forward(h,group,cmd,clen,rep,prefer_rid);
     if(host_cmd_resendable(cmd,clen))return host_remote_cmd_resend(h,group,cmd,clen,rep,prefer_rid);
     if(!host_submit_read_only(cmd,clen))return host_remote_cmd_impl(h,group,cmd,clen,rep,prefer_rid);
     uint64_t previous=efs_net_deadline_ms();
@@ -17295,6 +17301,7 @@ static int host_storage_fence_members(struct efs_raft_host *h,const uint8_t uuid
 }
 
 #include "publication_session_fast.h"
+#include "status_batch.h"
 
 /* Payload: group byte, then command bytes (empty command = ReadIndex).
  * A hosted replica proposes (or ReadIndexes) even when it is not the
@@ -17870,6 +17877,14 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         out->rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
         out->index=idx;out->leader_hint=hint;return;
+    }
+    if(clen && cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS_BATCH) {
+        host_status_batch_serve(h,group,cmd,clen,out);
+        return;
+    }
+    if(clen && cmd[0]==EFS_MD_REQ_SESSION_ADMIT_LIST) {
+        host_status_owner_serve(h,group,cmd,clen,out);
+        return;
     }
     if(clen && (cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT_BATCH ||
                cmd[0]==EFS_MD_CMD_PUT_TICKET_SETTLE_BATCH)) {
