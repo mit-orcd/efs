@@ -3,7 +3,8 @@
 
 Three loopback daemons (tests/k33_daemons.py), two mounts, THREADS writers on each. A writer does what the soak's
 `overwrite` does: open without O_TRUNC, write N bytes (1, 512, 4096 or 8192), ftruncate(fd, N), fsync, close.
-Each round puts the group 0 leader on member 1, stops it with SIGTERM under that load, and starts it again.
+Each round pauses the writers, puts the group 0 leader on member 1, lets them run for 1 s, stops member 1 with
+SIGTERM under that load, and starts it again.
 A quorum is up throughout, so PASS is: no call fails. A failure prints the call, its errno, its time against the
 stop, and what both mounts then read. Usage: test_k298_trunc_leader_stop.py [rounds (default 10)]. About one stop in ten failed before the fix, so run 20.
 """
