@@ -297,6 +297,44 @@ static void cell_late(int swept, uint32_t ci)
     efs_kv_mem_free(f.kv);
 }
 
+/* The same on a lane in the inode's group (chunk 2, no stored row): the sweep does not wait for the stage, because its
+ * commit is judged against the history again and refused. */
+static void cell_late_home(int swept)
+{
+    uint64_t cut = 2ull * CS + 10;
+    struct fixture f;
+    struct set s;
+    int before = failures;
+
+    start(&f);
+    uint32_t lsh2 = efs_kv_lane_shard(f.ino, 2);
+    CHECK(lsh2 != f.ish && efs_raft_shard_group(lsh2) == efs_raft_shard_group(f.ish) &&
+          efs_meta_apply_activate_lanes_at(f.kv, f.ino, 1ull << 2, f.row.content_epoch) == EFS_OK &&
+          efs_meta_apply_get_inode(f.kv, f.ino, &f.row) == EFS_OK, "lane 2, in the inode's group");
+    CHECK(cut_to(&f, FAR - 4096) == EFS_OK, "a shrink far from A's bytes");
+    struct efs_meta_pub p = pub_of(&f, 2, 0, 0xC2);
+    p.new_size = 3ull * CS;
+    p.lane_local = 0; /* as the member packs it: only the other group's lanes (pub_of() assumes lane 0 alone) */
+    mint(&s.t, 90 + swept);
+    s.parts = parts_for(&f, &s.t);
+    s.parts.shard[s.parts.shard[0] == f.ish] = lsh2;
+    CHECK(prep_chunk(&f, &s.t, &s.parts, &p) == EFS_OK, "stage chunk 2");
+    CHECK(prep_pin(&f, &s.t, &s.parts, f.row.content_epoch) == EFS_OK, "pin");
+    CHECK(efs_txn_decide_parts(f.kv, f.ish, &s.t, &s.parts, EFS_TXN_COMMIT) == EFS_OK, "decide");
+    CHECK(efs_meta_apply_txn_resolve(f.kv, &s.t, f.ish, EFS_TXN_COMMIT) == EFS_OK, "resolve the inode shard");
+    CHECK(efs_meta_apply_txn_retire(f.kv, f.ish, &s.t, T0 + 1000) == EFS_OK, "retire: the pin goes, a stage remains");
+    CHECK(cut_to(&f, cut) == EFS_OK, "B cuts into that stage's chunk");
+    if (swept)
+        CHECK(sweep(&f, 1) == 0, "the sweep does not wait for it, and the entry is retired");
+    int late = efs_meta_apply_txn_resolve(f.kv, &s.t, lsh2, EFS_TXN_COMMIT);
+    CHECK(late == EFS_ERR_STALE, "the late commit is refused");
+    CHECK(gen_of(&f, 2) != G(2, 0xC2) && size_now(&f) == cut, "nothing stored, st_size stays at the cut");
+    CHECK(efs_meta_apply_check(f.kv) == EFS_OK, "check");
+    printf("%s: a stage that outlived its pin in the inode's group, %s\n", failures == before ? "ok" : "RED",
+           swept ? "after the sweep and retire" : "before any sweep");
+    efs_kv_mem_free(f.kv);
+}
+
 /* O_APPEND beside the pinned old-epoch set. */
 static struct efs_opid g_appender;
 
@@ -390,6 +428,8 @@ int main(void)
     cell_late(1, 1);
     cell_late(0, EFS_META_LANES + 1);
     cell_late(1, EFS_META_LANES + 1);
+    cell_late_home(0);
+    cell_late_home(1);
     cell_append(0, "reserved while pinned");
     cell_append(1, "reserved before the PREPARE");
     printf("K208 old-epoch set: %d failed checks\n", failures);

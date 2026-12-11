@@ -6,7 +6,7 @@ Run from the root of a built tree (make, make tests/faults/efsd tests/faults/ful
 together: one member leads both metadata groups; split: members 1 and 2 lead one each. Every per-chunk cell runs on a
 chunk whose lane is in the inode's metadata group and on one whose lane is in the other (even and odd chunk index of
 the file: lane = index % 64; which parity is the inode's group depends on the inode, both always run).
-Cells: noncut held storm1m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
+Cells: noncut held raced samelane storm1m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
 Assertions are on errnos, bytes and counts of refused publication rounds, never on durations.
 """
 import ctypes, errno, hashlib, mmap, os, re, signal, sys, tempfile, threading, time, traceback
@@ -135,6 +135,7 @@ def cell_noncut(w, ci, first_use, shape):
         os.pwrite(fd, bytes(CS), ci * CS)
         os.fsync(fd)
     out, seen, bad = new_out(), [0], []
+    retired = f'applied history-retire ino={os.fstat(fd).st_ino} '
 
     def during(stop):
         def reader():
@@ -152,7 +153,7 @@ def cell_noncut(w, ci, first_use, shape):
     n, errs = storm(w, name, other, STORM_S, shape, during)
     got, _ = w.read(name, ci * CS, CS)
     print(f'  {n} truncates, {out["ok"]} writes, {out["refused"]} refused rounds, {seen[0]} third-mount reads, '
-          f'errors A {out["err"][:3]} B {errs[:3]}', flush=True)
+          f'errors A {out["err"][:3]} B {errs[:3]}, history retires {w.daemon_logs().count(retired)} lines', flush=True)
     check(not out['err'] and not errs, f'errors {out["err"][:3]} {errs[:3]}')
     check(got == out['last'], 'the third mount reads the last acknowledged bytes')
     check(not bad, f'a read that is no version A wrote: {bad[:3]}')
@@ -231,6 +232,78 @@ def cell_held(w, ci, what):
     os.close(fd), os.close(other)
 
 
+def cell_raced(w, ci):
+    """B cuts into A's chunk after the member has judged A's record and before it is applied. A third mount may read
+    A's chunk masked at the cut, or A's whole write sent again after it; never the old bytes beyond the cut."""
+    name, fd, other = w.file()
+    off = ci * CS
+    os.pwrite(fd, data('base-raced', CS), off)
+    os.fsync(fd)
+    ino = os.fstat(fd).st_ino
+    claim, held = w.work / f'pause.{ino}', w.work / f'pause.{ino}.held'
+    new = data(f'raced-{ci}', CS)
+    mark = f'host-fault: report held ino={ino}'
+    before = w.daemon_logs().count(mark)
+    held.write_text('')
+    claim.write_text('')
+    since, result = len(w.a.text()), []
+
+    def call():
+        try:
+            os.pwrite(fd, new, off)
+            os.fsync(fd)
+            result.append('0')
+        except OSError as e:
+            result.append(errno.errorcode[e.errno])
+    t = threading.Thread(target=call)
+    t.start()
+    try:
+        end = time.monotonic() + 10
+        while w.daemon_logs().count(mark) == before:
+            check(time.monotonic() < end, 'the member never held the REPORT')
+            time.sleep(0.02)
+        os.ftruncate(other, off + 4096)
+        os.ftruncate(other, TOP)
+    finally:
+        held.unlink()
+        t.join()
+    got, size = w.read(name, off, CS)
+    n = w.refused(since)
+    how = 'masked at the cut' if got == new[:4096] + bytes(CS - 4096) else 'sent again, whole' if got == new else 'WRONG'
+    print(f'  A {result}, {n} refused rounds, third mount: {how}, size {size}', flush=True)
+    check(result == ['0'], f'A: pwrite()+fsync() gave {result}')
+    check(how != 'WRONG', 'bytes that are neither masked nor A\'s whole write')
+    check(size == TOP, f'size {size}')
+    os.close(fd), os.close(other)
+
+
+def cell_samelane(w, ci):
+    """Two writers on one lane (chunks ci and ci + 64) beside truncates that reach neither. The lane's stamp rises with
+    each published epoch, so the older record of the two may be refused: counted, not bounded to zero."""
+    name, fd, other = w.file()
+    for c2 in (ci, ci + 64):
+        os.pwrite(fd, bytes(CS), c2 * CS)
+    os.fsync(fd)
+    outs = [new_out(), new_out()]
+    since = len(w.a.text())
+
+    def during(stop):
+        ts = [threading.Thread(target=writes, args=(w, name, fd, c2, stop, o)) for c2, o in zip((ci, ci + 64), outs)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    n, errs = storm(w, name, other, STORM_S, far, during)
+    refused = w.refused(since)
+    errors = outs[0]['err'] + outs[1]['err']
+    total = outs[0]['ok'] + outs[1]['ok']
+    print(f'  {n} truncates, {total} writes by two threads, {refused} refused rounds, errors {errors[:3]} {errs[:3]}', flush=True)
+    check(not errors and not errs, f'errors {errors[:3]} {errs[:3]}')
+    for c2, o in zip((ci, ci + 64), outs):
+        check(w.read(name, c2 * CS, CS)[0] == o['last'], 'the last acknowledged bytes')
+    os.close(fd), os.close(other)
+
+
 def cell_storm1m(w):
     """A 1 MiB write is one staged set over both groups, beside truncates that never reach it."""
     name, fd, other = w.file()
@@ -276,25 +349,27 @@ def cell_signal(w):
     name, fd, other = w.file()
     libc = ctypes.CDLL(None, use_errno=True)
     signal.signal(signal.SIGUSR1, lambda *a: None)
+    libc.pwrite.argtypes, libc.pwrite.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_long], ctypes.c_ssize_t
     results, sent, tid = [], [0], []
+
+    def result(rc):
+        return '0' if rc >= 0 else errno.errorcode[ctypes.get_errno()]
 
     def caller(stop):
         tid.append(threading.get_ident())
         i = 0
         while not stop.is_set():
             i += 1
-            try:
-                os.pwrite(fd, data(f's{i}', CS), 0)
-            except OSError as e:
-                results.append(errno.errorcode[e.errno])
-                continue
-            rc = libc.fsync(fd)  # libc: Python's os.fsync would retry EINTR by itself
-            results.append('0' if rc == 0 else errno.errorcode[ctypes.get_errno()])
+            # libc: Python's os.pwrite and os.fsync would retry EINTR by themselves
+            n = libc.pwrite(fd, data(f's{i}', CS), CS, 0)
+            results.append('pwrite ' + result(n))
+            if n == CS:
+                results.append('fsync ' + result(libc.fsync(fd)))
 
     def during(stop):
         t = threading.Thread(target=caller, args=(stop,))
         t.start()
-        while not stop.wait(0.5):
+        while not stop.wait(0.05):
             if tid:
                 signal.pthread_kill(tid[0], signal.SIGUSR1)
                 sent[0] += 1
@@ -306,7 +381,8 @@ def cell_signal(w):
     os.fsync(fd)
     count = {r: results.count(r) for r in set(results)}
     print(f'  {n} cuts, {sent[0]} signals, calls {count}', flush=True)
-    check(set(count) <= {'0', 'EINTR'}, f'only 0 or EINTR: {count}')
+    check({r.split()[1] for r in count} <= {'0', 'EINTR'}, f'only 0 or EINTR: {count}')
+    check(any(r.endswith('EINTR') for r in count), 'no call was ever ended by a signal')
     check(w.read(name, 0, CS)[0] == d, 'a write after the storm reads back')
     os.close(fd), os.close(other)
 
@@ -328,7 +404,17 @@ def cell_pinned(w, group, move):
     gate = w.work / 'resolve-hold'
     before = w.daemon_logs().count(f'K208 RESOLVE held, group {group}')
     gate.write_text(f'{group}\n')
-    a_rc, b_rc = [], []
+    a_rc, b_rc, busy = [], [], []
+
+    def shrink_into():
+        # devel also answers EBUSY here sometimes after 8 s (K282): counted, and the bytes are still checked
+        while True:
+            try:
+                return os.ftruncate(other, CS + 10)
+            except OSError as e:
+                if e.errno != errno.EBUSY or len(busy) == 3:
+                    raise
+                busy.append(1)
 
     def call(out, f):
         try:
@@ -341,7 +427,7 @@ def cell_pinned(w, group, move):
         os.pwrite(fd, buf, 0)
         os.fsync(fd)
     ta = threading.Thread(target=call, args=(a_rc, a))
-    tb = threading.Thread(target=call, args=(b_rc, lambda: os.ftruncate(other, CS + 10)))
+    tb = threading.Thread(target=call, args=(b_rc, shrink_into))
     try:
         ta.start()
         end = time.monotonic() + 10
@@ -369,7 +455,7 @@ def cell_pinned(w, group, move):
     os.ftruncate(other, 2 * MIB)
     got, size = w.read(name, 0, MIB)
     print(f'  group {group}{" with a leader move" if move else ""}: B waited {waited}, A {a_rc}, B {b_rc}, '
-          f'size {size}, B\'s size before the extend {cut_size}', flush=True)
+          f'size {size}, B\'s size before the extend {cut_size}, EBUSY before that {len(busy)} times', flush=True)
     check(waited, 'B\'s shrink into the pinned set did not wait')
     check(b_rc == ['0'] and cut_size == CS + 10, f'B\'s ftruncate(): {b_rc}, size {cut_size}')
     check(got[CS + 10:] == bytes(MIB - CS - 10), 'beyond the cut a third mount reads zeros')
@@ -456,13 +542,17 @@ def cell_killed(w):
     rel = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
     gate = w.work / 'resolve-hold'
     at = 64 * MIB  # chunks with no stored row: only the new wait holds the sweep on them
+    os.pwrite(fd, data('lanes', MIB), 0)  # their lanes are in use before the shrink, or the stage is not older than it
+    os.fsync(fd)
+    buf = mmap.mmap(-1, MIB)  # page aligned: one FUSE request, so one epoch for the whole set (see cell_pinned)
+    buf[:] = data('killed', MIB)
     w.hold.write_text(f'report-send {at // CS} {fifo} {ino}\n')
     retired = lambda: w.daemon_logs().count(f'applied history-retire ino={ino} ')
     before = w.daemon_logs().count('K208 DECIDE held')
 
     def call():
         try:
-            os.pwrite(fd, data('killed', MIB), at)
+            os.pwrite(fd, buf, at)
             os.fsync(fd)
         except OSError:
             pass
@@ -473,18 +563,21 @@ def cell_killed(w):
     try:
         w.a.wait_log(rf'u1-held phase=report-send ino={ino} ', 8)
         os.ftruncate(other, TOP - 4096)  # after A's capture: the history entry the stage is older than
+        shrunk = time.monotonic()
+        held_retires = retired()
         gate.write_text('decide\n')
         os.write(rel, b'G')
         end = time.monotonic() + 10
         while w.daemon_logs().count('K208 DECIDE held') == before:
             check(time.monotonic() < end, 'the set never reached its DECIDE')
             time.sleep(0.02)
+        time.sleep(max(0, shrunk + 6 - time.monotonic()))  # three times the 2 s at which the sweep takes an entry
+        check(retired() == held_retires, 'the sweep did not wait for the staged set')
         w.a.closing = True
         w.a.p.kill()
         w.c.expect_exit(1)
         w.c.stop(1, signal.SIGKILL)
         t.join()
-        held_retires = retired()
         gate.unlink()
         start = time.monotonic()
         while retired() == held_retires:
@@ -518,7 +611,7 @@ def run(label, f, *a):
 work = Path(tempfile.mkdtemp(prefix='efs-k208m-', dir=os.environ.get('TMPDIR')))
 env = {key: v for key, v in os.environ.items() if not key.startswith('EFS_FAULT_')}
 env.update(EFS_TRANSPORT='tcp', EFS_RAFT_DBG='1', EFS_FAULT_RESOLVE_HOLD_FILE=str(work / 'resolve-hold'),
-           EFS_FAULT_TRUNC_SWEEP_HOLD_FILE=str(work / 'sweep-hold'))
+           EFS_FAULT_TRUNC_SWEEP_HOLD_FILE=str(work / 'sweep-hold'), EFS_FAULT_REPORT_PAUSE_FILE=str(work / 'pause'))
 c = Cluster(work, 'k208m', [1, 2, 3], env)
 try:
     for i in (1, 2, 3):
@@ -532,6 +625,8 @@ try:
         run(f'noncut chunk {ci}', cell_noncut, w, ci, False, far)
         run(f'noncut chunk {ci} first use', cell_noncut, w, ci + 8, True, far)
         run(f'noncut chunk {ci} non-monotonic', cell_noncut, w, ci, False, nonmonotonic)
+        run(f'raced chunk {ci}', cell_raced, w, ci)
+        run(f'samelane chunk {ci}', cell_samelane, w, ci)
         for what in ('shrink-far', 'extend', 'shrink-then-extend', 'o-trunc', 'past-end'):
             run(f'held chunk {ci} {what}', cell_held, w, ci, what)
         run(f'history chunk {ci}', cell_history, w, ci)

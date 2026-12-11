@@ -108,9 +108,12 @@ int efs_meta_apply_trunc_sweep(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
     }
     (void)lane_adopt(&ln, target);
     int wait = 0;
-    if (ln.swept_epoch < target) {
-        /* K208: a stage captured below the target may still be committed (its RESOLVE skips the lane stamp), and its
-         * chunk is masked only while the history holds what cut after it. The lane is not swept until it is gone. */
+    if (ln.swept_epoch < target &&
+        efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != efs_raft_shard_group(efs_kv_inode_shard(ino))) {
+        /* K208: on the other group's lane a stage captured below the target may still be committed (its RESOLVE skips
+         * the lane stamp, and no inode row is there to judge it), and its chunk is masked only while the history holds
+         * what cut after it. The lane is not swept until it is gone. In the inode's group a late commit is judged
+         * against the history again (publish.c), so the sweep need not wait there. */
         wait = efs_meta_pub_staged_below(kv, ino, gen, lane, target);
         if (wait < 0)
             return wait;
