@@ -204,6 +204,8 @@ static void host_leader_wait_disarm(void *wait){(void)wait;}
 static struct efs_conn *server_peer_conn_get_armed(const char *h,uint16_t p,const struct server_peer_arm *ar)
 {(void)ar;return server_peer_conn_get(h,p);}
 #define efs_telemetry_log(...) ((void)0)
+static int host_submit_stopped; /* K268: this member is not stopping */
+static int host_reply_wait(struct efs_conn *c,const char *h,uint16_t p,int ms){(void)c;(void)h;(void)p;(void)ms;return 0;}
 """ + func('static int host_inode_resendable(') + func('static void host_inode_peer_done(') +
             func('static int host_inode_rpc_peer('))
 
