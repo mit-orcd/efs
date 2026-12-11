@@ -80,8 +80,8 @@ static __thread unsigned rpc_tl_lost;
 /* K171: set around a lookup's re-send: the member its query got no answer from, tried last. */
 static __thread efs_node_id_t rpc_tl_avoid;
 
-/* K335: ftruncate() gives its request 8 s. A member that answers BUSY with `file_held` (a lock or a pinned
- * publication on the file) has something in the way that goes when a transaction is driven or recovered, so that
+/* K335: ftruncate() gives its request 8 s. A member that answers BUSY with `file_held` (a lock, a pinned
+ * publication or an OPEN append on the file) has something in the way that ends when its owner finishes it, so that
  * answer, and only that, moves the thread deadline to the end the caller set (the 30 s no-progress budget from its
  * start). Any other BUSY, a redirect or no answer: the deadline stays. */
 static __thread uint64_t rpc_tl_busy_end;

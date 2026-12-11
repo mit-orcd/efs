@@ -27136,18 +27136,21 @@ static void host_locks_finish(struct efs_raft_host *h, efs_ino_t ino)
     }
 }
 
-/* K335: what makes a truncate's BUSY one the mount waits longer for: a pinned publication or a lane lock on the
- * file. An overloaded member with nothing standing on the file says no; one that is not the leader says NOT_PRIMARY. */
+/* K335: what makes a truncate's BUSY one the mount waits longer for: a pinned publication, a lane lock or an OPEN
+ * append reservation on the file (a live appender's ends in milliseconds). An overloaded member with nothing standing on the file says no; one that is not the leader says NOT_PRIMARY. */
 __attribute__((noinline))
 static int host_file_held(struct efs_raft_host *h, efs_ino_t ino)
 {
     struct efs_meta_row row;
     struct efs_txid t;
     struct efs_txn_parts parts;
+    uint64_t mark, frontier;
+    uint32_t nopen = 0;
 
     if (efs_meta_apply_get_inode(h->kv, ino, &row) != EFS_OK)
         return 0;
-    if (efs_meta_pub_pinned(h->kv, ino, row.generation) == EFS_ERR_BUSY)
+    if (efs_meta_pub_pinned(h->kv, ino, row.generation) == EFS_ERR_BUSY ||
+        (efs_meta_apply_append_state(h->kv, ino, &mark, &frontier, &nopen) == EFS_OK && nopen))
         return 1;
     for (uint32_t lane = 0; lane < EFS_META_LANES; lane++)
         if (host_lane_lock(h->kv, ino, &row, lane, &t, &parts))

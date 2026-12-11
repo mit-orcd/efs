@@ -1376,8 +1376,8 @@ struct efs_msg_inode_reply {
     /* Successful LOOKUP/GETATTR of a regular file only: no mount held cache rights on it when the row was read, so no
      * returned write is missing from it (K236). 0 proves nothing. Former alignment padding too. */
     uint8_t uncached;
-    /* A BUSY truncate only: this member sees a lock or a pinned publication on the file, which goes when its
-     * transaction is driven or recovered (K335). 0 on every other BUSY. Former alignment padding too. */
+    /* A BUSY truncate only: this member sees a lock, a pinned publication or an OPEN append on the file, each of
+     * which ends when its owner or recovery finishes it (K335). 0 on every other BUSY. Former alignment padding too. */
     uint8_t file_held;
     /* Phase 2b: on EFS_INODE_RPC_NOT_PRIMARY, the server's view of the
      * metadata primary (lowest-id live node) so the client can retry there. */

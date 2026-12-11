@@ -160,8 +160,31 @@ static void cell_held(void)
     CHECK(prepare(&f, &a, 7) == EFS_OK && host_file_held(&h, f.ino), "a pinned set");
 }
 
+/* A live appender: its OPEN reservation refuses the truncate and says file_held; once it ends the truncate applies. */
+static void cell_open_append(void)
+{
+    struct fixture f;
+    struct efs_raft_host h;
+    struct coord_ctx cc;
+    struct efs_opid op;
+    uint64_t off = 0;
+
+    start(&f);
+    h.kv = f.kv;
+    cc = (struct coord_ctx){f.kv, 0};
+    op = g_session;
+    op.seq = 400;
+    CHECK(efs_meta_apply_append_reserve(f.kv, f.ino, 8, &op, coord_fn, &cc, &off) == EFS_OK, "an OPEN append");
+    CHECK(cut_to(&f, 10) == EFS_ERR_BUSY, "refuses the truncate");
+    CHECK(host_file_held(&h, f.ino), "and the reply says the file is held");
+    CHECK(efs_meta_apply_append_resolve(f.kv, f.ino, off, EFS_META_APPEND_COMPLETED) == EFS_OK, "the append ends");
+    CHECK(!host_file_held(&h, f.ino), "nothing stands");
+    CHECK(cut_to(&f, 10) == EFS_OK && size_now(&f) == 10, "the truncate applies");
+}
+
 int main(void)
 {
+    cell_open_append();
     cell_held();
     cell_cycle(1);
     cell_cycle(0);
