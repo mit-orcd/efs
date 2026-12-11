@@ -259,7 +259,7 @@ export LD_LIBRARY_PATH := $(EFS_FUSE_PREFIX)/lib64:$(EFS_FUSE_PREFIX)/lib$(if $(
 FUSE_HAVE = $(shell cat '$(EFS_FUSE_PREFIX)/lib64/pkgconfig/fuse3.pc' '$(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc' 2>/dev/null | sed -n 's/^Version: *//p' | head -n 1)
 # Refuses another version, and a named prefix without a fuse3.pc. A missing deps/libfuse
 # passes: the rule below builds it before any recipe that gets here runs (make -n does not).
-FUSE_CHECK = $(if $(filter-out $(LIBFUSE_VERSION),$(FUSE_HAVE))$(if $(FUSE_HAVE),,$(filter-out $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX))),$(error efs needs libfuse $(LIBFUSE_VERSION), but $(EFS_FUSE_PREFIX) holds $(or $(FUSE_HAVE),no fuse3.pc); run: make libfuse$(if $(filter $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX)), LIBFUSE_FORCE=1, LIBFUSE_PREFIX=$(EFS_FUSE_PREFIX))))
+FUSE_CHECK = $(if $(filter-out $(LIBFUSE_VERSION),$(FUSE_HAVE))$(if $(FUSE_HAVE),,$(filter-out $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX))),$(error efs needs libfuse $(LIBFUSE_VERSION), but $(EFS_FUSE_PREFIX) holds $(or $(FUSE_HAVE),no fuse3.pc); run: make libfuse LIBFUSE_VERSION=$(LIBFUSE_VERSION)$(if $(filter $(FUSE_DEFAULT_PREFIX),$(EFS_FUSE_PREFIX)), LIBFUSE_FORCE=1, LIBFUSE_PREFIX=$(EFS_FUSE_PREFIX))))
 # Recursive: read when a recipe runs, after a fresh tree built its prefix.
 FUSE_CFLAGS = $(FUSE_CHECK)$(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --cflags fuse3 2>/dev/null)
 FUSE_LIBS = $(shell PKG_CONFIG_PATH='$(PKG_CONFIG_PATH)' pkg-config --libs fuse3 2>/dev/null)

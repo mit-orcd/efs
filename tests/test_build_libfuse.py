@@ -297,7 +297,7 @@ with tempfile.TemporaryDirectory(prefix='efs-build-libfuse-mk-') as d:
     failed('efs needs libfuse 3.18.3, but %s holds 3.18.2' % other, 'EFS_FUSE_PREFIX=%s' % other)
     assert shown('EFS_FUSE_PREFIX=%s' % other, 'LIBFUSE_VERSION=3.18.2') == 'ok'   # only when asked by name
     pc.write_text('Version: 3.18.4\n')
-    failed('holds 3.18.4; run: make libfuse LIBFUSE_FORCE=1')
+    failed('holds 3.18.4; run: make libfuse LIBFUSE_VERSION=3.18.3 LIBFUSE_FORCE=1')
     pc.unlink()
     assert shown() == 'ok'   # a missing deps/libfuse is the pc rule's to build
 print('build_libfuse: inputs, prefixes, marker, lock, git route, tarball route, FORCE replace and its failures, '
