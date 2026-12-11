@@ -476,8 +476,10 @@ static int rv_mark(const struct efs_meta_degraded *d, int void_history)
              * before the mark, so a crash right after cannot keep it. A slot
              * marked at publication (never acknowledged here) is no loss and
              * took the branch above. */
-            if (void_history)
-                server_put_sync_void_all("a published fragment is missing without a mark");
+            if (void_history &&
+                server_put_sync_void_all("a published fragment is missing without a mark") != EFS_OK)
+                return rv_fail("degraded mark ino=%llu ci=%u: barrier history not written",
+                               (unsigned long long)d->ino, d->chunk_index);
             rc = server_raft_host_recovery_mark(d);
         }
         if (rc == EFS_OK) {

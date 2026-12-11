@@ -2412,15 +2412,18 @@ int server_put_sync_identity(struct efsd_server *s, char *why, size_t n)
 
 /* K110: a file the history covered is gone or unprovable, so the root's
  * predecessor barriers prove nothing about it: forget the ring now, in
- * memory and (best effort; every later barrier writes the same) on disk.
- * Also after the fence cleared. */
-static void put_sync_void(struct put_sync_root *r, const char *why, int always)
+ * memory and on disk. Also after the fence cleared. K328: EFS_ERR_IO when
+ * the record could not be written; the caller must then keep the file, or
+ * write no mark. The root's error stays set (COMMIT EIO) until restart. */
+static int put_sync_void(struct put_sync_root *r, const char *why, int always)
 {
     pthread_mutex_lock(&r->mu);
     pthread_mutex_lock(&r->rec_mu);
     uint32_t had = r->ring_n;
     r->ring_n = 0;
     pthread_mutex_unlock(&r->rec_mu);
+    /* After a failed write the disk may still hold a ring memory dropped. */
+    int stale = had || r->error;
     int say = had || (always && !r->void_logged);
     if (always)
         r->void_logged = 1;
@@ -2428,21 +2431,33 @@ static void put_sync_void(struct put_sync_root *r, const char *why, int always)
     if (say)
         efs_telemetry_log(0, "store: put sync root=%s barrier history forgotten (%u entries): %s\n",
                 r->root, had, why);
-    if (had && r->record_fd >= 0)
-        (void)put_sync_record_put(r, PUT_SYNC_KEEP_SEQ, 0, 1);
+    /* Retrying is sound only because the whole record is rewritten with
+     * pwrite: a bare fdatasync retried after an error can report success. */
+    if (!stale || put_sync_record_put(r, PUT_SYNC_KEEP_SEQ, 0, 1) == EFS_OK)
+        return EFS_OK;
+    pthread_mutex_lock(&r->mu);
+    r->error = 1;
+    pthread_cond_broadcast(&r->cv);
+    pthread_mutex_unlock(&r->mu);
+    efs_telemetry_log(0, "store: put sync root=%s cannot write the forgotten barrier history; "
+            "COMMIT and fsync return EIO until restart\n", r->root);
+    return EFS_ERR_IO;
 }
 
 /* A covered file whose root cannot be told, or a published fragment lost
- * that no mark explains: every root forgets its history. */
-void server_put_sync_void_all(const char *why)
+ * that no mark explains: every root forgets its history. EFS_ERR_IO when
+ * any root's record could not be written (the others are still voided). */
+int server_put_sync_void_all(const char *why)
 {
+    int rc = EFS_OK;
     for (uint32_t i = 0; i < EFS_MAX_STORAGE_PATHS; ++i) {
         pthread_mutex_lock(&put_sync_mu);
         int on = put_sync_state[i] > 0;
         pthread_mutex_unlock(&put_sync_mu);
-        if (on)
-            put_sync_void(&put_sync_roots[i], why, 1);
+        if (on && put_sync_void(&put_sync_roots[i], why, 1) != EFS_OK)
+            rc = EFS_ERR_IO;
     }
+    return rc;
 }
 
 /* Verified: clear every root's fence. The record stays clean=0 until an
@@ -2487,7 +2502,8 @@ int server_recovery_drop(struct efsd_server *s, const char *path, uint64_t bytes
     /* K110: a file written before the predecessor's last barrier record is
      * one that barrier may have covered; dropping it voids the history, at
      * once, whether or not the fence has cleared. An unreadable time or an
-     * unknown root counts as covered (every root forgets). */
+     * unknown root counts as covered (every root forgets). The file stays
+     * until the voided history is on disk (K328). */
     struct stat st;
     char root[EFS_MAX_PATH];
     int idx = s ? fragment_root_lookup(s, path, root) : -1;
@@ -2496,11 +2512,12 @@ int server_recovery_drop(struct efsd_server *s, const char *path, uint64_t bytes
         uint64_t mtime = stat(path, &st) ? 0 :
             (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
         if (!mtime || mtime <= r->covered_until_ns) {
+            if (put_sync_void(r, "recovery dropped a file it covered", 0) != EFS_OK)
+                return EFS_ERR_IO;
             __atomic_fetch_add(&r->covered_drops, 1, __ATOMIC_RELAXED);
-            put_sync_void(r, "recovery dropped a file it covered", 0);
         }
-    } else
-        server_put_sync_void_all("recovery dropped a file under an unknown root");
+    } else if (server_put_sync_void_all("recovery dropped a file under an unknown root") != EFS_OK)
+        return EFS_ERR_IO;
     int removed_here = !unlink(path);
     if (!removed_here && errno != ENOENT)
         return EFS_ERR_IO;
