@@ -45,6 +45,8 @@
 # (outside Git). Cleanup: `stop`, then delete DIR.
 set -u
 cmd=$1; REL=$2; D=$3; PORT=${4:-18800}; FREL=${5:-$REL}
+# the mounts: under DIR, but /data1/efs/mounts/<run>/... when DIR is in a run directory (tests/store_root.py mount_path)
+case $D in /data1/efs/runs/*) M=/data1/efs/mounts/${D#/data1/efs/runs/};; *) M=$D;; esac
 ADDR=127.0.0.1
 export EFS_TRANSPORT=${K14_TRANSPORT:-tcp}   # rdma also needs EFS_RDMA_DEV
 export EFS_FAULT_PUB_BARRIER="$D/fault" EFS_RAFT_OBS=1
@@ -79,13 +81,13 @@ stop_nodes() {
   for i in 1 2 3; do kill -9 "$(cat "$D/logs/n$i.pid" 2>/dev/null)" 2>/dev/null; done
 }
 mount_client() { # A|B
-  mkdir -p "$D/mnt$1"
-  (cd "$REL" && EFS_FUSE_LOG="$D/logs/fuse$1.log" ./scripts/client.sh "$ADDR:$((PORT+1))" "$D/mnt$1") \
-    >> "$D/logs/client$1.out" 2>&1 && findmnt -rn "$D/mnt$1" > /dev/null
+  mkdir -p "$M/mnt$1"
+  (cd "$REL" && EFS_FUSE_LOG="$D/logs/fuse$1.log" ./scripts/client.sh "$ADDR:$((PORT+1))" "$M/mnt$1") \
+    >> "$D/logs/client$1.out" 2>&1 && findmnt -rn "$M/mnt$1" > /dev/null
 }
 umount_client() { (cd "$REL" && ./scripts/client.sh stop "$@") >> "$D/logs/client.out" 2>&1; }
 # The efs-fuse serving one of OUR mounts (owned by us, argv names the path).
-fuse_pid() { pgrep -u "$(id -u)" -f "efs-fuse .* $D/mnt$1( |\$)" | head -1; }
+fuse_pid() { pgrep -u "$(id -u)" -f "efs-fuse .* $M/mnt$1( |\$)" | head -1; }
 step_down_all() {
   for g in 0 2; do for i in 1 2 3; do
     "$REL/efs-mgmt" raft-step-down "$ADDR:$((PORT+i))" $g >> "$D/logs/stepdown.out" 2>&1
@@ -96,10 +98,10 @@ start_writers() { # SECONDS -> pids in WPIDS
   local first
   WPIDS=""
   first=$(( $(last_published "$D/logs/w-aligned.log" || echo 0) + 1000 ))
-  "$WL" writer "$D/mntA/aligned.dat" 0 $MIB "$1" "$D/logs/w-aligned.log" $first &
+  "$WL" writer "$M/mntA/aligned.dat" 0 $MIB "$1" "$D/logs/w-aligned.log" $first &
   WPIDS="$WPIDS $!"
   first=$(( $(last_published "$D/logs/w-straddle.log" || echo 0) + 1000 ))
-  "$WL" writer "$D/mntA/straddle.dat" $KIB64 $MIB "$1" "$D/logs/w-straddle.log" $first &
+  "$WL" writer "$M/mntA/straddle.dat" $KIB64 $MIB "$1" "$D/logs/w-straddle.log" $first &
   WPIDS="$WPIDS $!"
 }
 start_readers() { # PHASE SECONDS [FILES...] -> pids in RPIDS
@@ -109,7 +111,7 @@ start_readers() { # PHASE SECONDS [FILES...] -> pids in RPIDS
   for f in "$@"; do
     local off=0; [ "$f" = straddle ] && off=$KIB64
     for r in 1 2 3; do n=$((n+1))
-      "$WL" reader "$D/mntB/$f.dat" $off $MIB $RLEN "$secs" $((n*7919+${#phase})) \
+      "$WL" reader "$M/mntB/$f.dat" $off $MIB $RLEN "$secs" $((n*7919+${#phase})) \
         > "$D/logs/$phase-reader-$f-$r.out" 2> "$D/logs/$phase-reader-$f-$r.err" &
       RPIDS="$RPIDS $!"
     done
@@ -135,7 +137,7 @@ case $cmd in
 run)
   for i in 1 2 3; do ss -ltnH "sport = :$((PORT+i))" | grep -q . && { echo "port $((PORT+i)) in use"; exit 1; }; done
   [ -e "$D/n1" ] && { echo "$D not fresh"; exit 1; }
-  mkdir -p "$D"/{n1,n2,n3,logs,mntA,mntB}
+  mkdir -p "$D"/{n1,n2,n3,logs} "$M"/{mntA,mntB}
   cc -O2 -Wall -Wextra -o "$WL" "$HERE/tests/live/k14_atomic_publication.c" || { echo "FAIL build workload"; exit 1; }
   echo "efsd $("$FREL/efsd" --version 2>&1 | head -1) | efs-fuse $("$REL/efs-fuse" --version 2>&1 | head -1)"
   for i in 1 2 3; do start_node $i; done
@@ -144,8 +146,8 @@ run)
   mount_client A || { echo "FAIL mount A"; tail -5 "$D/logs/clientA.out"; exit 1; }
   mount_client B || { echo "FAIL mount B"; tail -5 "$D/logs/clientB.out"; exit 1; }
   # Version 1 of both files before any reader starts.
-  "$WL" writer "$D/mntA/aligned.dat" 0 $MIB 0.01 "$D/logs/w-aligned.log" 1
-  "$WL" writer "$D/mntA/straddle.dat" $KIB64 $MIB 0.01 "$D/logs/w-straddle.log" 1
+  "$WL" writer "$M/mntA/aligned.dat" 0 $MIB 0.01 "$D/logs/w-aligned.log" 1
+  "$WL" writer "$M/mntA/straddle.dat" $KIB64 $MIB 0.01 "$D/logs/w-straddle.log" 1
   check "initial versions published" '[ -n "$(last_published "$D/logs/w-aligned.log")" ] && [ -n "$(last_published "$D/logs/w-straddle.log")" ]'
 
   if on 1; then
@@ -171,11 +173,11 @@ run)
   start_writers 15; start_readers p3 40
   sleep 6
   B3=$(last_published "$D/logs/w-aligned.log")
-  pid=$(fuse_pid A); echo "  killing efs-fuse $pid serving $D/mntA"
+  pid=$(fuse_pid A); echo "  killing efs-fuse $pid serving $M/mntA"
   [ -n "$pid" ] && kill -9 "$pid"
   wait_all "$WPIDS"
-  fusermount3 -uz "$D/mntA" 2>/dev/null
-  # Without the mount $D/mntA is a local directory: writers there would "publish" without EFS.
+  fusermount3 -uz "$M/mntA" 2>/dev/null
+  # Without the mount $M/mntA is a local directory: writers there would "publish" without EFS.
   mount_client A || { echo "FAIL remount A; stopping before any more file calls"; tail -5 "$D/logs/clientA.out"
     kill $RPIDS 2>/dev/null; exit 1; }
   start_writers 15; wait_all "$WPIDS"; wait_all "$RPIDS"; summary p3
@@ -188,7 +190,7 @@ run)
   echo "phase 4: undecided publication (parked after PREPARE)"
   L=$(last_published "$D/logs/w-aligned.log")
   echo prepare > "$D/fault"
-  "$WL" writer "$D/mntA/aligned.dat" 0 $MIB 0.01 "$D/logs/w-aligned.log" $((L+1)) &
+  "$WL" writer "$M/mntA/aligned.dat" 0 $MIB 0.01 "$D/logs/w-aligned.log" $((L+1)) &
   WP=$!
   for _ in $(seq 50); do [ -e "$D/fault.ready" ] && break; sleep 0.1; done
   check "p4 a unit is parked undecided" '[ -e "$D/fault.ready" ]'
@@ -200,14 +202,14 @@ run)
     '! versions_of p4 aligned | awk -v l=$L "\$1!=l || \$2!=l {bad=1} END {exit !bad}"'
   sleep 1
   check "p4 released: the new version is the file" \
-    '[ "$("$WL" check "$D/mntB/aligned.dat" 0 $MIB)" = "version $(last_published "$D/logs/w-aligned.log")" ]'
+    '[ "$("$WL" check "$M/mntB/aligned.dat" 0 $MIB)" = "version $(last_published "$D/logs/w-aligned.log")" ]'
   fi
 
   if on 5; then
   echo "phase 5: committed, not yet resolved (parked after DECIDE)"
   L=$(last_published "$D/logs/w-aligned.log")
   echo commit > "$D/fault"
-  "$WL" writer "$D/mntA/aligned.dat" 0 $MIB 0.01 "$D/logs/w-aligned.log" $((L+1)) &
+  "$WL" writer "$M/mntA/aligned.dat" 0 $MIB 0.01 "$D/logs/w-aligned.log" $((L+1)) &
   WP=$!
   for _ in $(seq 50); do [ -e "$D/fault.ready" ] && break; sleep 0.1; done
   check "p5 a unit is parked committed" '[ -e "$D/fault.ready" ]'
@@ -219,14 +221,14 @@ run)
     '! versions_of p5 aligned | awk -v l=$L "(\$1!=0 && \$1<l) || \$2>l+1 {bad=1} END {exit !bad}"'
   sleep 1
   check "p5 released: the committed version is the file" \
-    '[ "$("$WL" check "$D/mntB/aligned.dat" 0 $MIB)" = "version $((L+1))" ]'
+    '[ "$("$WL" check "$M/mntB/aligned.dat" 0 $MIB)" = "version $((L+1))" ]'
   fi
 
   if on 6; then
   echo "phase 6: aborted publications"
   L=$(last_published "$D/logs/w-aligned.log")
   echo abort > "$D/fault"
-  "$WL" writer "$D/mntA/aligned.dat" 0 $MIB 4 "$D/logs/w-aligned.log" $((L+1)) &
+  "$WL" writer "$M/mntA/aligned.dat" 0 $MIB 4 "$D/logs/w-aligned.log" $((L+1)) &
   WP=$!
   start_readers p6 4 aligned; wait_all "$RPIDS"; wait "$WP"
   rm -f "$D/fault"; summary p6
@@ -235,34 +237,34 @@ run)
   check "p6 nothing past the last published version $L became visible" \
     '! versions_of p6 aligned | awk -v l=$L "\$2>l {bad=1} END {exit !bad}"'
   check "p6 servers aborted units" 'grep -q "W77 fault: publication unit aborted" "$D"/logs/efsd-n*.log'
-  "$WL" writer "$D/mntA/aligned.dat" 0 $MIB 2 "$D/logs/w-aligned.log" $((L+1000))
+  "$WL" writer "$M/mntA/aligned.dat" 0 $MIB 2 "$D/logs/w-aligned.log" $((L+1000))
   check "p6 released: writers publish again" '[ "$(last_published "$D/logs/w-aligned.log")" -ge $((L+1000)) ]'
   fi
 
   if on 7; then
   echo "phase 7: K32 sets (eight 1 MiB writes per fsync, one transaction; one mount uses the file)"
-  "$WL" writer "$D/mntA/sets.dat" 0 $MIB 0.01 "$D/logs/w-sets.log" 1 8
+  "$WL" writer "$M/mntA/sets.dat" 0 $MIB 0.01 "$D/logs/w-sets.log" 1 8
   sleep 6; U0=$(obs_sum pub_units); S0=$(obs_sum pub_sets)
-  "$WL" writer "$D/mntA/sets.dat" 0 $MIB 10 "$D/logs/w-sets.log" 2 8
+  "$WL" writer "$M/mntA/sets.dat" 0 $MIB 10 "$D/logs/w-sets.log" 2 8
   sleep 6; U1=$(obs_sum pub_units); S1=$(obs_sum pub_sets)
   P7=$(grep -c '^published' "$D/logs/w-sets.log")
   echo "  versions published: $P7; units committed $((U1-U0)) in $((S1-S0)) transactions"
   check "p7 sets: more units than transactions (at least 4 per transaction)" \
     '[ $((S1-S0)) -gt 0 ] && [ $((U1-U0)) -ge $((4*(S1-S0))) ]'
   for r in 0 3 7; do
-    got=$("$WL" check "$D/mntB/sets.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-sets.log")
+    got=$("$WL" check "$M/mntB/sets.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-sets.log")
     check "p7 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
   done
   fi
 
   if on 8; then
   echo "phase 8: eight 1 MiB writes per fsync on A, readers per region on B"
-  "$WL" writer "$D/mntA/two.dat" 0 $MIB 0.01 "$D/logs/w-two.log" 1 8
-  "$WL" writer "$D/mntA/two.dat" 0 $MIB 30 "$D/logs/w-two.log" 2 8 &
+  "$WL" writer "$M/mntA/two.dat" 0 $MIB 0.01 "$D/logs/w-two.log" 1 8
+  "$WL" writer "$M/mntA/two.dat" 0 $MIB 30 "$D/logs/w-two.log" 2 8 &
   WP=$!
   RPIDS=""
   for r in 0 3 7; do
-    "$WL" reader "$D/mntB/two.dat" $((r*MIB)) $MIB $RLEN 30 $((r*104729+7)) \
+    "$WL" reader "$M/mntB/two.dat" $((r*MIB)) $MIB $RLEN 30 $((r*104729+7)) \
       > "$D/logs/p8-reader-two-$r.out" 2> "$D/logs/p8-reader-two-$r.err" &
     RPIDS="$RPIDS $!"
   done
@@ -270,19 +272,19 @@ run)
   check "p8 no torn read" '[ "$(torn_total p8)" = 0 ]'
   check "p8 readers observed new versions" '[ "$(changes_total p8)" -gt 5 ]'
   for r in 0 3 7; do
-    got=$("$WL" check "$D/mntB/two.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-two.log")
+    got=$("$WL" check "$M/mntB/two.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-two.log")
     check "p8 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
   done
   fi
 
   if on 9; then
   echo "phase 9: eight 1 MiB writes per fsync on A, readers per region on A too (K262)"
-  "$WL" writer "$D/mntA/one.dat" 0 $MIB 0.01 "$D/logs/w-one.log" 1 8
-  "$WL" writer "$D/mntA/one.dat" 0 $MIB 10 "$D/logs/w-one.log" 2 8 &
+  "$WL" writer "$M/mntA/one.dat" 0 $MIB 0.01 "$D/logs/w-one.log" 1 8
+  "$WL" writer "$M/mntA/one.dat" 0 $MIB 10 "$D/logs/w-one.log" 2 8 &
   WP=$!
   RPIDS=""
   for r in 0 3 7; do
-    "$WL" reader "$D/mntA/one.dat" $((r*MIB)) $MIB $RLEN 10 $((r*104729+7)) \
+    "$WL" reader "$M/mntA/one.dat" $((r*MIB)) $MIB $RLEN 10 $((r*104729+7)) \
       > "$D/logs/p9-reader-one-$r.out" 2> "$D/logs/p9-reader-one-$r.err" &
     RPIDS="$RPIDS $!"
   done
@@ -292,7 +294,7 @@ run)
   check "p9 no failed read or write" '[ $wrc = 0 ] && ! grep -q "^error" "$D/logs/w-one.log" && [ "$(cat "$D"/logs/p9-reader-*.out | grep -c " errors=0 short=0 ")" = 3 ]'
   check "p9 readers observed new versions" '[ "$(changes_total p9)" -gt 5 ]'
   for r in 0 3 7; do
-    got=$("$WL" check "$D/mntA/one.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-one.log")
+    got=$("$WL" check "$M/mntA/one.dat" $((r*MIB)) $MIB); want=$(last_published "$D/logs/w-one.log")
     check "p9 region $r is one version, the last published $want" '[ "$got" = "version $want" ]'
   done
   fi
@@ -305,7 +307,7 @@ run)
   sleep 1
   for f in aligned straddle; do
     off=0; [ $f = straddle ] && off=$KIB64
-    got=$("$WL" check "$D/mntB/$f.dat" $off $MIB); want=$(last_published "$D/logs/w-$f.log")
+    got=$("$WL" check "$M/mntB/$f.dat" $off $MIB); want=$(last_published "$D/logs/w-$f.log")
     echo "  $f: $got (last published $want)"
     check "final $f is one version, at least the last published" \
       '[ "${got%% *}" = version ] && [ "${got#version }" -ge "$want" ]'
@@ -317,8 +319,8 @@ run)
   ;;
 stop)
   rm -f "$D/fault"
-  umount_client "$D/mntB"; umount_client "$D/mntA"
-  for m in A B; do mountpoint -q "$D/mnt$m" && umount_client --force-discard "$D/mnt$m"; done
+  umount_client "$M/mntB"; umount_client "$M/mntA"
+  for m in A B; do mountpoint -q "$M/mnt$m" && umount_client --force-discard "$M/mnt$m"; done
   stop_nodes; echo stopped
   ;;
 *) echo "usage: $0 run|stop REL DIR [PORT] [FAULT_REL]"; exit 2 ;;

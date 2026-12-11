@@ -87,7 +87,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
-from store_root import DESIGNATED, live_path, refusal  # noqa: E402
+from store_root import DESIGNATED, live_path, mount_path, refusal  # noqa: E402
 RESERVED_PORTS = {17432, 17433, 17434, 17435, 27432, 27433}
 DESTRUCTIVE = ('restart', 'turnover', 'remount')
 NOTRUN_RC = 77
@@ -437,13 +437,6 @@ class Controller:
                         host=node.get('host', ''), node=node.get('id', ''))
 
 
-def mount_dir(path):
-    """Where the mount points of work directory PATH go (AGENTS.md "EFS client mount points"):
-    /data1/efs/runs/<run>/X -> /data1/efs/mounts/<run>/X. Anywhere else (a numbered slot, a test): PATH."""
-    # shortcut: the live harness gates still mount under private.root; move them when they must run here
-    return re.sub(r'^/data1/efs/runs/', '/data1/efs/mounts/', str(path))
-
-
 class Loopback(Controller):
     """A private cluster the driver starts, owns and removes: N efsd on
     127.0.0.1 (K33 positional CLI, seed + --join) and two client.sh mounts."""
@@ -469,7 +462,7 @@ class Loopback(Controller):
                     raise SystemExit(f'loopback port {port} is in use')
         self.addrs = [f'127.0.0.1:{p}' for p in ports]
         self.stores = [work / 'loopback' / f'n{i + 1}' for i in range(self.n)]
-        self.mount_root = Path(mount_dir(work)) / 'loopback'   # client.sh puts each mount's log beside it
+        self.mount_root = mount_path(work) / 'loopback'   # client.sh puts each mount's log beside it
         self.mounts = [self.mount_root / 'mnt-a', self.mount_root / 'mnt-b']
         self.procs, self.c = {}, {}
         # .efs follows the cluster commands-policy, enabled by default (D42).
@@ -1433,9 +1426,9 @@ def b_d5(q, src, work, port, transport):
         d5_port += 4
     if not 1024 < d5_port <= 65532:
         raise ValueError('no valid D5 range clear of parent endpoints')
-    w = shlex.quote(work)
-    return [('d5-expiry', f'mkdir -p {w}/r1 {w}/r2 {w}/mnt {w}/peer && python3 tests/posix/posix_expiry.py '
-             f'{w}/mnt --suite expiry --root {w}/r1 --root {w}/r2 --peer-mount {w}/peer '
+    w, m = shlex.quote(work), shlex.quote(str(mount_path(work)))
+    return [('d5-expiry', f'mkdir -p {w}/r1 {w}/r2 {m}/mnt {m}/peer && python3 tests/posix/posix_expiry.py '
+             f'{m}/mnt --suite expiry --root {w}/r1 --root {w}/r2 --peer-mount {m}/peer '
              f'--port {d5_port} --jobs {q.fixture["posix_jobs"]} --timeout-s {q.fixture["posix_timeout_s"]}',
              False)], \
         dict(ports=f'{d5_port}-{d5_port + 3}', members=4, transport='tcp',
@@ -1954,7 +1947,7 @@ def a13_layout(q):
         root = str(q.work / 'a13')
         base = int(q.private['port_base']) + int(fx['a13_port_offset'])
         return ([dict(addr=f'127.0.0.1:{base + i}', host='local', store=f'{root}/n{i + 1}') for i in range(count)],
-                dict(host='local', path=f'{mount_dir(root)}/mnt'), root)
+                dict(host='local', path=f'{mount_path(root)}/mnt'), root)
     if not c.get('private_cluster') or not c.get('nodes') or not c.get('mounts'):
         return None
     topo, root = c['nodes'], c['private_cluster']['root'].rstrip('/') + '/a13'
@@ -1985,7 +1978,7 @@ def g_a13(q, g):
         return NOTRUN, f'a13 names {len(nodes)} members; the gate grows 3 -> 4 -> 5'
     bad = [n['addr'] for n in nodes if int(n['addr'].rsplit(':', 1)[1]) in RESERVED_PORTS or
            live_path(n['store'])]
-    own_mount = not live_path(root) and mnt['path'].startswith(mount_dir(root) + '/')
+    own_mount = not live_path(root) and mnt['path'].startswith(f'{mount_path(root)}/')
     if bad or (live_path(mnt['path']) and not own_mount):
         return FAIL, f'a13 layout uses reserved ports or /data1/efs: {bad or mnt["path"]}'
     seed = nodes[0]['addr']
@@ -2278,7 +2271,7 @@ def g_c5(q, g):
     rc, text = g.run('fixtures', m['host'], helper2(q, m['host'], 'c5-prepare', '--dir', f'{m["path"]}/{fdir}'), 120)
     if rc:
         return FAIL, 'fixtures failed: ' + text.strip()[-200:]
-    mdir = mount_dir(scratch) if isinstance(q.control, Loopback) else scratch
+    mdir = str(mount_path(scratch)) if isinstance(q.control, Loopback) else scratch
     extra = {name: dict(host=m['host'], path=f'{mdir}/mnt-{name}') for name in ('fence', 'revoke')}
     mounted = []
     try:
