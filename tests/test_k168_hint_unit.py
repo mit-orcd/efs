@@ -83,6 +83,10 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *g, int ng, int
 static void host_fwd_leader_note(uint8_t g, int rid) { (void)g; (void)rid; }
 static int host_fwd_leader_pick(struct efs_raft_host *h, uint8_t g, int skip) { (void)h; (void)skip; return fwd_leader >= 0 ? fwd_leader : g_fwd_leader[g >> 1]; }
 static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *g, int ng) { (void)h; (void)rid; (void)g; (void)ng; return 1; }
+static int host_submit_stopped;
+/* K268: the reply is there at once; tests/test_k268_stop_forward.py runs the real wait. */
+static int host_reply_wait(struct efs_conn *c, const char *host, uint16_t port, int ms)
+{ (void)c; (void)host; (void)port; (void)ms; return 0; }
 ''' + fn('static int host_rpc_submit(') + r'''
 #define host_rpc_submit host_rpc_submit_remote
 static int host_rpc_submit_remote(struct efs_raft_host *h, int rid, uint8_t group, const uint8_t *cmd, uint32_t clen,
