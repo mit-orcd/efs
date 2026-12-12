@@ -61,6 +61,7 @@ struct wk { /* one worker's state */
     uint64_t rng, errors, entries;
     uint64_t dir, dir2;        /* private LOCAL directories for mutations */
     uint64_t file, chunk, size; /* private published file */
+    uint64_t target;            /* a plan file picked outside the timed section */
     struct { uint64_t dir; char name[24]; } *made; /* created, not yet unlinked */
     uint64_t nmade, made_cap;
 };
@@ -197,6 +198,8 @@ static void rename_one(struct wk *w, uint64_t from, uint64_t to)
 }
 static void op_rename(struct wk *w) { rename_one(w, w->dir, w->dir); }
 static void op_rename_x(struct wk *w) { rename_one(w, w->dir, w->dir2); }
+/* The row mutations hit a random file of the fill, not one this worker just wrote. */
+static void prep_target(struct wk *w) { w->target = resolve_random(w); }
 static void op_setattr(struct wk *w)
 {
     struct efs_meta_setattr sa;
@@ -204,7 +207,7 @@ static void op_setattr(struct wk *w)
     sa.mask = EFS_META_SET_MODE;
     sa.mode = S_IFREG | 0600;
     sa.request = opid_of(next_seq());
-    TRY(efs_meta_apply_setattr(w->kv, w->file, now_ns(), &sa));
+    TRY(efs_meta_apply_setattr(w->kv, w->target, now_ns(), &sa));
 }
 static void op_utimens(struct wk *w)
 {
@@ -213,19 +216,19 @@ static void op_utimens(struct wk *w)
     u.mask = EFS_META_SET_ATIME | EFS_META_SET_MTIME;
     u.mtime = u.atime = now_ns();
     struct efs_meta_row row;
-    TRY(efs_meta_apply_get_inode(w->kv, w->file, &row)); /* as the handler: captures mtime_gen */
+    TRY(efs_meta_apply_get_inode(w->kv, w->target, &row)); /* as the handler: captures mtime_gen */
     u.mtime_gen = row.mtime_gen + 1; /* raft_host.c:27051 */
     u.request = opid_of(next_seq());
-    TRY(efs_meta_apply_utimens(w->kv, w->file, u.mtime, &u));
+    TRY(efs_meta_apply_utimens(w->kv, w->target, u.mtime, &u));
 }
 static void op_truncate(struct wk *w)
 {
     struct efs_meta_truncate_lazy t;
     struct efs_meta_row row;
     uint64_t epoch = 0;
-    TRY(efs_meta_apply_get_inode(w->kv, w->file, &row));
+    TRY(efs_meta_apply_get_inode(w->kv, w->target, &row));
     memset(&t, 0, sizeof(t));
-    t.ino = w->file;
+    t.ino = w->target;
     t.inode_gen = row.generation;
     t.expect_epoch = row.content_epoch;
     t.expect_base_size = row.base_size;
@@ -299,14 +302,16 @@ static void op_mix_read(struct wk *w)
     else op_create(w);
 }
 
-static const struct op { const char *name; void (*fn)(struct wk *); uint32_t n; int read; } OPS[] = {
+static const struct op { const char *name; void (*fn)(struct wk *); uint32_t n; int read; void (*prep)(struct wk *); } OPS[] = {
     {"lookup", op_lookup, 100000, 1},     {"getattr", op_getattr, 100000, 1},
     {"chunkmap", op_chunkmap, 100000, 1}, {"readdir_small", op_readdir_small, 5000, 1},
     {"readdir_big", op_readdir_big, 2, 1}, {"create", op_create, 100000, 0},
     {"unlink", op_unlink, 50000, 0},      {"mkdir", op_mkdir, 20000, 0},
     {"rename", op_rename, 20000, 0},      {"rename_x", op_rename_x, 20000, 0},
-    {"setattr", op_setattr, 50000, 0},    {"utimens", op_utimens, 50000, 0},
-    {"truncate", op_truncate, 20000, 0},  {"pub_new", op_pub_new, 50000, 0},
+    {"setattr", op_setattr, 50000, 0, prep_target},
+    {"utimens", op_utimens, 50000, 0, prep_target},
+    {"truncate", op_truncate, 20000, 0, prep_target},
+    {"pub_new", op_pub_new, 50000, 0},
     {"pub_append", op_pub_append, 50000, 0}, {"mix_easy", op_mix_easy, 50000, 0},
     {"mix_hard", op_mix_hard, 20000, 0},  {"mix_ior", op_mix_ior, 50000, 0},
     {"mix_read", op_mix_read, 100000, 0},
@@ -346,6 +351,7 @@ static void *run_ops(void *arg)
 {
     struct run *r = arg;
     for (uint32_t i = 0; i < r->n; i++) {
+        if (r->op->prep) r->op->prep(&r->w);
         double t = now_s();
         r->op->fn(&r->w);
         r->lat[i] = (float)((now_s() - t) * 1e6);
@@ -373,6 +379,17 @@ static void *create_load(void *arg)
     return NULL;
 }
 
+static uint64_t read_bytes(void)
+{
+    char line[256];
+    uint64_t v = 0;
+    FILE *f = fopen("/proc/self/io", "r");
+    while (f && fgets(line, sizeof(line), f))
+        if (!strncmp(line, "read_bytes:", 11)) v = strtoull(line + 11, NULL, 10);
+    if (f) fclose(f);
+    return v;
+}
+
 static void time_op(const struct op *op, struct wk *workers, int threads, uint32_t total, const char *tag, int hold)
 {
     struct run r[64];
@@ -382,6 +399,7 @@ static void time_op(const struct op *op, struct wk *workers, int threads, uint32
     uint64_t errors = 0, entries = 0;
     struct efs_kv_lsm_stats a = {0}, b = {0};
     efs_kv_lsm_stats(workers[0].kv, &a);
+    uint64_t rd = read_bytes();
     double t = now_s();
     for (int i = 0; i < threads; i++) {
         r[i] = (struct run){op, workers[i], lat + (size_t)i * each, each};
@@ -414,10 +432,18 @@ static void time_op(const struct op *op, struct wk *workers, int threads, uint32
         workers[i] = r[i].w;
     }
     size_t n = (size_t)each * threads;
+    double busy_us = 0, slow_us = 0;
+    size_t slow = 0;
+    for (size_t i = 0; i < n; i++) {
+        busy_us += lat[i];
+        if (lat[i] > 500) { slow++; slow_us += lat[i]; }
+    }
+    if (op->prep) t = busy_us / 1e6 / threads; /* the prep is not the operation */
     qsort(lat, n, sizeof(float), cmp_f);
     printf("OP %s name=%s threads=%d n=%zu rate=%.0f p50_us=%.1f p99_us=%.1f entries_s=%.0f errors=%" PRIu64
-           " compactions=%" PRIu64 " n_l0=%u n_l1=%u\n", tag, op->name, threads, n, (double)n / t, lat[n / 2],
-           lat[n * 99 / 100], (double)entries / t, errors, b.compactions - a.compactions, b.n_l0, b.n_l1);
+           " compactions=%" PRIu64 " n_l0=%u n_l1=%u read_bytes=%" PRIu64 " slow_n=%zu slow_ms=%.0f\n", tag, op->name, threads, n, (double)n / t, lat[n / 2],
+           lat[n * 99 / 100], (double)entries / t, errors, b.compactions - a.compactions, b.n_l0, b.n_l1,
+           read_bytes() - rd, slow, slow_us / 1000);
     fflush(stdout);
     free(lat);
 }
@@ -431,7 +457,10 @@ static void count_op(const struct op *op, struct wk *w, uint32_t n)
     memset(&C, 0, sizeof(C));
     w->errors = 0;
     w->kv = &proxy;
-    for (uint32_t i = 0; i < n; i++) op->fn(w);
+    for (uint32_t i = 0; i < n; i++) {
+        if (op->prep) { w->kv = real; op->prep(w); w->kv = &proxy; }
+        op->fn(w);
+    }
     w->kv = real;
     printf("COUNT name=%s get=%.2f put=%.2f del=%.2f scan=%.2f scanned_rows=%.1f rbytes=%.0f wbytes=%.0f errors=%" PRIu64 "\n",
            op->name, (double)C.get / n, (double)C.put / n, (double)C.del / n, (double)C.scan / n,
@@ -477,6 +506,12 @@ static struct efs_kv *open_timed(const char *dir, const char *tag)
     struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
     if (!kv) { fprintf(stderr, "FAIL open %s\n", dir); exit(1); }
     printf("OPEN %s s=%.3f rss_kb=%ld\n", tag, now_s() - t, rss_kb());
+    if (!strcmp(tag, "cold")) {
+        /* The open's background Bloom build reads the segments: let it end, then drop the cache again. */
+        uint64_t was;
+        do { was = read_bytes(); sleep(2); } while (read_bytes() != was);
+        drop_cache(dir);
+    }
     return kv;
 }
 
