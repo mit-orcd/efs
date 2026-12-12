@@ -1995,7 +1995,7 @@ The user, Dec 11, answering the coordinator's question whether the RDMA read hot
 
 What holds:
 - K263, K264, K265, K266, K267 and K339 carry Blocks alpha: no and stay OPEN as alpha 1.1 work.
-- Alpha 1.0 records K339's measured single-writer figure (about 0.8 to 0.94 GiB/s on orcd-mini) as is; 1.5 to 2 GiB/s is the alpha 1.1 target.
+- Alpha 1.0 records the single-writer figure of what is on devel (K340, no shared guard): about 0.70 to 0.76 GiB/s on orcd-mini and 0.63 on orcd-medium1 (Codex, relayed by fable). The 0.8 to 0.94 GiB/s figures include K331's shared guard, which is not on devel. 1.5 to 2 GiB/s is the alpha 1.1 target. (Corrected in wave 454: wave 453 cited the guard's figure.)
 
 ### D117 — fcstor003 to fcstor006 may also be RDMA clients; a host booked as a client is not in a cluster (user, Dec 11)
 
