@@ -477,8 +477,9 @@ Historical October 22 legend (retained):
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.2, by the user's word) | OPEN | no | [K351](k/K351.md) |
 | K352 | a metadata group with more than 4,294,967,294 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit (found by reading code, not reproduced) | OPEN | no | [K352](k/K352.md) |
 | K353 | the metadata store holds one open file per segment, and a failed open is reported as NOT_FOUND, so running out of descriptors looks like a missing segment | Server metadata store (kv_seg), error mapping and descriptor use (found by reading code, not reproduced) | OPEN | no | [K353](k/K353.md) |
+| K354 | every member rewrites its whole metadata group's image every 512 MiB of commands, whether or not any member needs it | Server metadata snapshots, cost growing with store size (source reading; scale derived, not measured in a cluster) | OPEN | no | [K354](k/K354.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 66 OPEN (353 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 67 OPEN (354 rows).
 <!-- K-REGISTER:END -->
 
 
