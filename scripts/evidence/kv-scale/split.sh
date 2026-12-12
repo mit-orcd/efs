@@ -15,6 +15,6 @@ awk '
     rest = v["wr"] - wal - f - s - g
     printf "done=%d t=%s rate=%s n_l0=%s l0_MB=%.0f fds=%s rss_MB=%.0f wr=%.0f wal=%.0f rest=%.0f fold=%.0f small=%.0f big=%.0f fold_x=%.1f\n",
         done, v["t"], v["rate"], v["n_l0"], v["l0_bytes"] / 1e6, v["fds"], v["rss_kb"] / 1024,
-        v["wr"] / 1e6, wal / 1e6, rest / 1e6, f / 1e6, s / 1e6, g / 1e6, rest > 0 ? f / rest : 0
+        v["wr"] / 1e6, wal / 1e6, rest / 1e6, f / 1e6, s / 1e6, g / 1e6, (rest > 0 ? f / rest : 0)
     f = s = g = 0 }
 ' "$1"
