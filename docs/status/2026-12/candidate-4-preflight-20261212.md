@@ -27,13 +27,13 @@ The driver reads FAIL: the harness raised `FileNotFoundError` on the file the 36
 
 ## SK
 
-`SK` PASS, rc 0, 14,597 s (04:28:20Z to 08:31:35Z), 7 members, 2 mounts, TCP, seed 12345, work and stores under `/tmp/efs/mounts/pf-sk/` and `/data1/08/pfsk`.
+`SK` PASS, rc 0, 14,597 s (04:28:20Z to 08:31:35Z), 7 members, 2 mounts, TCP, seed 12345, daemon stores under `/data1/08/pfsk`, mounts, run output and temporary files under `/tmp/efs/mounts/pf-sk/`.
 
 - All 33 scheduled events completed: 23 clean server stops, 4 server crashes, 4 client kills, 2 member adds.
 - Driver's reason: "every acknowledged current version and append exact on both mounts; protection/recovery bounds passed; RSS NOTRUN". 512 files; no `foreign` `efsd` process on the host at the end.
 - **The candidate 3 `EBUSY` did not happen.** The node logs hold 6 voluntary group 0 leader step-downs: 05:09:26, 05:49:26, 05:59:26, 06:49:26, 08:09:26 (five scheduled clean stops) and 08:31:34 (teardown). The 05:09:26 one is the clean stop at 2,400 s of load; candidate 3 first failed at 2,470 s. No `ftruncate()` error stopped the workload.
 - Memory trend (part of K183, K198): NOTRUN, the judge needs 12 h of load and the run has 4; both mounts stayed under their cap (peak 199.3 MiB, cap 823.2 MiB). The driver still marks K183 and K198 PASS, with that note.
-- K015 and K029 read NOTRUN in the driver's table only because their other groups (`OT`, `OR`, `SR`) were skipped; their `SK` part is PASS. K298 has no `SK` column (its groups are `G` and `K298`, not run here): this soak is the field check of its fix, not its row result.
+- K015, K029 and K043 read NOTRUN in the driver's table only because their other groups (`OT`, `OR`, `SR`) were skipped; their `SK` part is PASS. K298 has no `SK` column (its groups are `G` and `K298`, not run here): this soak is the field check of its fix, not its row result.
 
 ## ior
 
