@@ -124,12 +124,24 @@ static void op_end(struct prog *p)
     }
 }
 
+/* Wait for the compactor to go idle: no merge finished for 3 s. efs_kv_lsm_quiesce is not usable: it
+ * spins while n_l0 >= 4 even when no key range qualifies for a merge. */
+static void settle(struct efs_kv *kv)
+{
+    struct efs_kv_lsm_stats a = {0}, b = {0};
+    do {
+        efs_kv_lsm_stats(kv, &a);
+        sleep(3);
+        efs_kv_lsm_stats(kv, &b);
+    } while (a.compactions != b.compactions || a.n_l0 != b.n_l0);
+}
+
 static void finish(struct prog *p)
 {
     if (p->done) OK(efs_kv_lsm_sync_release(p->kv));
     prog_line(p, "LOADED");
     OK(efs_kv_lsm_flush(p->kv));
-    OK(efs_kv_lsm_quiesce(p->kv));
+    settle(p->kv);
     prog_line(p, "DONE");
     efs_kv_lsm_close(p->kv);
 }
@@ -608,7 +620,7 @@ static void export_store(const char *dir, const char *prefix)
 {
     struct efs_kv *kv = open_store(dir);
     OK(efs_kv_lsm_flush(kv));
-    OK(efs_kv_lsm_quiesce(kv));
+    settle(kv);
     for (int group = 0; group <= 2; group += 2) {
         struct efs_kv_lsm_view *v = NULL;
         char path[2048];
