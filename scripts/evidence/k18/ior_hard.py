@@ -81,9 +81,15 @@ def case(ranks, clients):
     mounts = mount_all(clients, f'w{ranks}-')
     path = mounts[0].path / name
     rc = mpirun(ranks, clients, mounts, ['-w'], path, a.work / f'{name}-write.log')
+    if rc:   # a refused launch wrote no file: report the launcher's own words, not the missing path
+        for m in mounts:
+            m.close()
+        v.row('K18' if clients != 2 else 'K38', False, f'IOR hard {ranks} ranks over {clients} mounts: write rc={rc}: '
+              + (a.work / f'{name}-write.log').read_text()[-600:].strip())
+        return
     size = path.stat().st_size
-    if rc or size != REC * ranks * a.segments:
-        why.append(f'write rc={rc} size={size} want {REC * ranks * a.segments}')
+    if size != REC * ranks * a.segments:
+        why.append(f'write size={size} want {REC * ranks * a.segments}')
     for m in mounts:
         m.close()
     mounts = mount_all(clients, f'v{ranks}-')
