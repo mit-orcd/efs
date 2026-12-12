@@ -11,7 +11,7 @@
   (`--ops`, subcommand `bench`), with the shared plan in `kv_scale.h`. Scripts of the recorded runs: `scripts/evidence/kv-scale/`.
 - `latency.h` — exact integer latency counting; `perf_control.h` — perf control helpers (state not stated).
 
-## efs-kv-bench
+### efs-kv-bench flags
 
 `efs-kv-bench --path DIR [options] PHASE...` runs the phases in the order given; options apply to the phases after them; counts
 take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DIR.kvlog` (the store's own messages) beside `DIR`.
@@ -31,6 +31,7 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 | `--big-dirs N` | directories of exactly 1,000,000 files |
 | `--raw` | put/get/del of 128-byte values on synthetic keys, no apply code |
 | `--nosync` | no WAL fsync (control arm) |
+| `--settle S` | after a writing phase, wait until merges are quiet for S seconds (3) |
 | `--seed N` | pick the same random entries again (default: the time) |
 | `--profile[=S]` | `perf record` S seconds (default 30) from the middle of each phase |
 | `--readers N` | model: reader threads (16) |
@@ -40,7 +41,7 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 | `--order interleaved=M\|random\|load` | model: M clients each filling its own directory, interleaved (256); random existing directories; `load`, one directory |
 | `--export-every N` | model: creates between whole-group exports (5M); 0 none; 1 back to back |
 
-### --model efsd: what it copies, and what it leaves out
+#### --model efsd: what it copies, and what it leaves out
 
 | Model | Source (`src/server/raft_host.c` unless named) |
 |---|---|

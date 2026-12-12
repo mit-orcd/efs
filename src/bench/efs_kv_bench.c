@@ -44,6 +44,7 @@ static const char usage[] =
     "  --big-dirs N   directories of exactly 1,000,000 files wanted in all (default 0)\n"
     "  --raw          put/get/put/del of 128 B values on synthetic keys, no apply code\n"
     "  --nosync       no WAL fsync (control arm)\n"
+    "  --settle S     after a writing phase, wait until merges are quiet for S seconds (3)\n"
     "  --seed N       pick the same random entries (and request numbers) again; default: the time\n"
     "  --profile[=S]  perf record S seconds (default 30) from the middle of each phase\n";
 
@@ -59,7 +60,7 @@ static struct {
 } S;
 
 static const char *path;
-static int threads = 1, nosync, raw, bulk, profile_s;
+static int threads = 1, nosync, raw, bulk, profile_s, settle_s = 3;
 static uint32_t big_dirs;
 static uint64_t seed;
 static struct model_cfg MC = {16, 30, -1, 32, 256, 5000000, 0};
@@ -522,7 +523,7 @@ static void run_phase(enum kind kind, uint64_t n)
         struct efs_kv_lsm_stats a, b;
         do {
             efs_kv_lsm_stats(kv, &a);
-            sleep(3);
+            sleep((unsigned)settle_s);
             efs_kv_lsm_stats(kv, &b);
         } while (a.compactions != b.compactions || a.n_l0 != b.n_l0);
     }
@@ -704,6 +705,8 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--mode")) {
             if (strcmp(v, "real") && strcmp(v, "bulk")) { dprintf(err_fd, "FAIL --mode real|bulk\n"); return 2; }
             bulk = !strcmp(v, "bulk");
+        } else if (!strcmp(a, "--settle")) {
+            settle_s = atoi(v);
         } else if (!strcmp(a, "--readers")) {
             MC.readers = atoi(v);
             if (MC.readers < 0 || MC.readers > 4096) { dprintf(err_fd, "FAIL --readers 0..4096\n"); return 2; }

@@ -26,9 +26,10 @@ def run(args):
 def main():
     with tempfile.TemporaryDirectory(prefix='kvbench-') as d:
         store = os.path.join(d, 'store')
-        out = run(['--path', store, '--threads', '2', '--add-entries', '10K',
-                   '--read-random-entries', '2K', '--edit-random-entries', '2K',
-                   '--delete-random-entries', '1K', '--read-random-entries', '2K',
+        # one writer fills (a fsync per 256); two writers, each operation durable, then do a little of everything
+        out = run(['--path', store, '--settle', '0', '--add-entries', '10K', '--threads', '2',
+                   '--read-random-entries', '2K', '--edit-random-entries', '200',
+                   '--delete-random-entries', '200', '--read-random-entries', '2K',
                    '--export', os.path.join(d, 'x')])
         phases = [l for l in out.splitlines() if l.startswith('PHASE')]
         if len(phases) != 5 or any(' errors=0 ' not in l for l in phases) or ' misses=0' in phases[-1]:
