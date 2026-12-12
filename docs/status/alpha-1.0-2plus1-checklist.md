@@ -469,7 +469,7 @@ Historical October 22 legend (retained):
 | K343 | TSan reports a race on the always-locked reserved count in a cancelled fuse worker's thread-exit destructor (false report, suppressed) | client, TSan false report in the buffer pool (TSan lane; no wrong result, every access holds the lock) | VERIFY | no | [K343](k/K343.md) |
 | K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | VERIFY | yes | [K344](k/K344.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 16 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (344 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 17 VERIFY / 8 CLOSED / 9 DECIDED / 58 OPEN (344 rows).
 <!-- K-REGISTER:END -->
 
 
