@@ -483,8 +483,9 @@ Historical October 22 legend (retained):
 | K357 | all of a member's metadata sits on one store root, so a member with many drives keeps its key store, Raft log and snapshots on one | Server metadata placement, a cap per member (D113; source reading) | OPEN | unstated | [K357](k/K357.md) |
 | K358 | degraded stripes are rebuilt one at a time by the group leader, so the time to full protection grows with data and not shorter with more members | Server rebuild, a serial cap (source reading; rate measured on one host in K36) | OPEN | no | [K358](k/K358.md) |
 | K359 | statvfs() asks every member for its usage one after another, so df costs the sum of the members' replies | Client statfs, cost growing with member count (source reading) | OPEN | no | [K359](k/K359.md) |
+| K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size (measured on the bare store, not in a cluster) | OPEN | no | [K360](k/K360.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 72 OPEN (359 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 73 OPEN (360 rows).
 <!-- K-REGISTER:END -->
 
 
