@@ -7,13 +7,15 @@ Purpose: the user's question whether EFS scales with more members and more store
 To reproduce: read the named functions at that commit.
 
 **Short answer.** Data placement spreads over members, but metadata does not: two Raft groups on at most four
-members, whatever the cluster size. Several background jobs run in one thread per group leader. On the store axis,
+members, whatever the cluster size: members 5 to 16 add data capacity only. Several background jobs run in one thread per group leader. On the store axis,
 four paths still walk every root (one of them only after a restart), and one guard uses one store at a time.
 
 Read the columns so: **order** is what the code shows, not a measurement. **Evidence** "read" means nothing measured
 it. "D113" applies to stores per member only, so tables (a) and (d) are n/a for it; for members the governing rule is
 D48 (throughput rises with members). "Cap" means not slower with more stores, but the extra stores are not used.
 Hard caps in the code: 16 members (`EFS_MAX_NODES`), 24 roots per member (`EFS_MAX_STORAGE_PATHS`), 2 metadata groups.
+**For the coordinator:** the [architecture](../../how-it-works/architecture.md) section 1 says 3 to 64 nodes; the code
+caps a cluster at 16 members.
 
 ## (a) Member count
 
@@ -30,13 +32,15 @@ Hard caps in the code: 16 members (`EFS_MAX_NODES`), 24 roots per member (`EFS_M
 | `efs_place_fragments()` (`src/common/placement.c`) | sorts at most 16 ids per chunk | `write()` | constant in practice | read | |
 | `src/client/node_cache.c` | per member: up to 256 connections, down/probe state; each connection is a member handler thread | every mount | linear | read | |
 | no rebalance, no removal | old data stays where written; a lost member's stripes stay two-of-three | adding a member; losing one | new members relieve no full member | [guide](../../using/alpha-1.0-guide.md), [product gaps](../../backlog/product-gaps.md) (W132) | Documented limit, after alpha 1.0 |
-| whole data path | client sends 2+1 fragments per chunk to 3 members | `write()`, `read()` | constant per operation | **measured:** [P1 baseline](../2026-11/ior-scaling-baseline-20261124.md): ior did not rise clearly from 3 to 9 members, but on one host and without showing the 3-member cluster was the limit | D48 **not shown** |
+| whole data path | client sends 2+1 fragments per chunk to 3 members | `write()`, `read()` | constant per operation | **measured:** [P1 baseline](../2026-11/ior-scaling-baseline-20261124.md): ior did not rise clearly from 3 to 9 members, but on one host and without showing the 3-member cluster was the limit | D48 **open, not refuted**: T4 must redo it on distinct hosts |
+| client fan-out (`inode_rpc.c`, `data_commit.c`) | chunk map and report go to metadata voters only, fragments to 3 members per chunk; COMMIT goes to **every member holding a pending fragment**, one thread each | `fsync()` of a large file | linear in members, in parallel | read | waits for the slowest member |
 
 ## (b) Store count per member
 
 | Where | What grows | Who pays | Order | Evidence | D113 |
 | --- | --- | --- | --- | --- | --- |
 | `server_find_fragment_root()` (`store.c`) from `writer.c` | one `access()` per root per fragment | `write()` + `fsync()` | linear; skipped only when `fresh_roots` (roots formatted by **this** start). After any restart of a member with data the walk is back | **measured** before the fix: [K340](../k/K340.md), 0.680 to 0.520 GiB/s from 4 to 14 stores. The after-restart case: unit only | **Yes**, after a restart |
+| metadata placement (`efsd.c`, `server_raft_host_start()`) | the key store, Raft log and snapshots (`mdraft/`) are on the first root, or on the one `--meta-storage` path; PUT session state and the reclaim journal on the first root | every metadata call, `fsync()` | one device whatever the root count | read; [guide](../../using/alpha-1.0-guide.md) "Metadata root" | **Cap** (24 roots, metadata on one) |
 | `read_fragment_verified()` (`store.c`) | cached root, then hashed home, then every root | `read()` | constant on a hit; linear on a miss or an absent fragment (degraded read, hole). The cache is 65,536 entries, and the writer picks the least loaded root, not always the home | read | **Yes** on a miss; miss rate unknown |
 | `server_delete_fragment_if_sum()` (`store.c`) | `open()` on every root, also after the file was found | reclaim after overwrite or `ftruncate()` | linear per fragment; the loop does not stop at the copy it removes. Reclaim passes `durable` 0, so directory syncs are deferred; the non-deferred form (store vtable delete) syncs one per root without the file | read | **Yes** |
 | `server_gc_inode_delete()` (`store.c`) | directory walk on every root | reclaim after `unlink()` | linear per inode | read | **Yes** (background) |
@@ -56,7 +60,10 @@ Hard caps in the code: 16 members (`EFS_MAX_NODES`), 24 roots per member (`EFS_M
 | usage inventory at start (`server_compute_roots_usage()`) | walks every fragment file, 4 threads | member start | linear | read; logs `storage-inventory: elapsed_ms` | | **Cap**: 4 threads for up to 24 roots |
 | fragment files on one XFS store | one new file per fragment | `write()` | allocator CPU grows with live fragments on a striped store | **measured:** [K350](../k/K350.md) (cause partly located), [K351](../k/K351.md) | | **Yes** by K350 and K351 |
 | metadata store (`src/kv/`) | every voter holds its whole group; block index and bloom per segment in memory, compaction | all metadata calls; member memory | memory linear in keys | read; **no measurement at scale** (the 4-billion-object test session is running) | Capacity is one member's disk and memory | n/a |
-| snapshot export and import (`host_snap_export_pass()`, `host_snap_import_pass()`) | whole group image | a member that fell behind, or a new voter | linear in keys, in the GC thread | **measured:** [K108](../k/K108.md) (memory, now bounded; 20-31 million keys took about 26 min to catch up on the old code) | | n/a |
+| compaction write amplification (`kv_compact.c`) | a merge rewrites every L1 file of the chosen key range, about 1/16 of the store once large | `open(O_CREAT)`, `mkdir()`, every `fsync()` that publishes chunks | **create cost linear in store size** | **unmeasured**: the KV scale session's estimate, about 10-20x at 100 million files, 100-200x at 1 billion, 400-800x at 4 billion | n/a |
+| chunk rows (`meta_apply/chunk.c`) | one row per 128 KiB of file data: rows grow with stored bytes, not only with objects. 1 PiB is about 8.6e9 rows | `write()` + `fsync()`, `read()` | linear in bytes; packing (files up to 16 KiB) rewrites a file's row, it does not remove it | read | n/a |
+| snapshot export and import (`host_snap_export_pass()`, `host_snap_import_pass()`) | whole group image | a member behind the retained log (about one 512 MiB window) or resyncing, or a new voter | linear in keys, in the GC thread | **measured:** [K108](../k/K108.md) (memory, now bounded; 20-31 million keys took about 26 min to catch up on the old code) | | n/a |
+| periodic export (`host_maybe_snapshot()` to `host_snap_export_pass()`) | **each voter writes its whole group to a file every 512 MiB of Raft commands** (`EFS_RAFT_SNAP_BYTES`), follower behind or not | background, in the GC thread | per byte of log, linear in store size | read; no register row names the cost | n/a |
 | snapshot export row count (`efs_kv_lsm_view_export`) | a 32-bit count of a group's live rows | a new or lagging member never catches up | **hard ceiling** near 4.29e9 rows per group (about 512 TiB of file data in chunk rows) | read: [K352](../k/K352.md) | n/a |
 | segment descriptors (`kv_seg_open`) | one open file per 64 MiB segment; `EMFILE` reported as not found | member start, then all metadata writes | linear in store size | read: [K353](../k/K353.md) | n/a |
 | packer (`packer.c`) | candidate count every 30 s; 64 inode shards per backfill pass; rate caps 5,000 files/s idle, 50 busy | small files after `close()` | count linear in unpacked files; **rate fixed per leader**, not per member | [K151](../k/K151.md) (about 50 s behind) | | n/a |
@@ -77,10 +84,14 @@ Hard caps in the code: 16 members (`EFS_MAX_NODES`), 24 roots per member (`EFS_M
 
 1. **Two metadata groups on at most four members (W66).** Decide with: create, stat and rename rate at 3, 6 and 9
    members on separate hosts, load fixed and large enough to saturate 3, with each group leader's disk and CPU
-   recorded. Flat rate with leaders busy and members 5 and up idle confirms it.
-2. **Metadata held whole by each voter, never measured at scale.** Decide with: the running key-store test's
-   operation latency, resident memory, descriptor count and compaction bytes at 100 million and 4 billion objects.
-   [K352](../k/K352.md) is already a hard ceiling below the second figure.
+   recorded. Control, in the K256 shape: the same load with both leaders on one member and on two, to separate "two
+   leaders" from "one disk". Flat rate with leaders busy and members 5 and up idle confirms the limit.
+2. **Metadata store cost grows with its size.** Each voter holds its whole group on one root; the predicted mechanism
+   is compaction rewriting about 1/16 of the store per merge, so bytes written per byte inserted grow with the store
+   (unmeasured), and a whole-group export runs every 512 MiB of log. Decide with: write amplification per 1 % of the
+   10 and 100 million rungs of the running KV scale test, then a real-create sample on the bulk-built 1 and 4 billion
+   stores (the bulk build has no insert figure of its own), with export time and bytes per step.
+   [K352](../k/K352.md) is already a hard ceiling below 4 billion files' worth of chunk rows.
 3. **Data throughput not shown to rise with members (D48).** Decide with: T4 on 3, 6 and 9 distinct hosts, client
    load shown to saturate the 3-member cluster, all four ior categories.
 4. **Heal and recovery are serial (one rebuild thread per leader, two-pass single-thread recovery).** Decide with:
@@ -99,12 +110,16 @@ Searched first: the register bodies, the decisions page, known errors, the guide
 | --- | --- |
 | A member deletes a fragment by opening it on every store root | Overwrite and truncate reclaim cost grows with the store count (D113); K325 names the counters only, K340 the PUT walk |
 | Reclaim deletes on four threads per member whatever the store count | Space after `unlink()` cannot use more drives (D113) |
-| Degraded stripes are rebuilt one at a time by the group leader | Time to full protection grows with data per member and does not fall with more members |
+| Degraded stripes are rebuilt one at a time by the group leader | Until a stripe is rebuilt, loss of a second member holding it makes `read()` return `EIO`; the window grows with data per member and does not fall with more members |
+| Each voter exports its whole metadata group every 512 MiB of Raft commands | Background cost per byte of log grows with the number of objects |
+| All of a member's metadata sits on one store root | 24 drives, metadata on one (D113) |
 | `statvfs()` asks every member one at a time | `df` costs the sum of the members' replies; one slow member stalls it |
 
 **Pointer for K340, not a new row:** its fix proves a first write only when `fresh_roots` is set, which needs every
 root new at this start (`storage_roots.c`). On any restarted member the walk returns, so K340's invariant does not
-hold there while the row is at VERIFY. Its owed line names a retry test, not this.
+hold there while the row is at VERIFY. A member with data that restarts is the normal production state and
+`fresh_roots` the exception: recommended to the coordinator that K340 does not close on fresh stores only, and that its
+gate includes a run after restarting the members. Its owed line names a retry test, not this.
 
 Not proposed: metadata placement (W66), the metadata store limits (K352, K353), rebalancing and removal
 (documented limit, W132), the read-path miss (first measure the miss rate).
@@ -112,5 +127,7 @@ Not proposed: metadata placement (W66), the metadata store limits (K352, K353), 
 ## Limits of this page
 
 Loops were found by name search for member, root, key-scan and group identifiers; a cost hidden under another name
-is missed. Lock contention that grows with client or thread count is not one of the four axes (see the
+is missed. **Client and mount count is a fifth axis, not covered.** Known sites: up to 256 connections per member per mount, each
+with a member handler thread; session rows and receipt windows per shard; heartbeat and revoke fan-out. Lock
+contention with thread count is not covered either (see the
 [shared-state inventory](global-atomics-inventory-20261211.md)). K-row figures are quoted from the rows, not rechecked.
