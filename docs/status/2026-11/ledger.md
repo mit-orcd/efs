@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 480: K350 opened: XFS allocator time for new fragment files](ledger/20261212-195-k350-xfs-alloc.md): **Dec 12**
 - [Wave 479: K349 opened for the intel1 seven-mount suite](ledger/20261212-194-k349-suite-row.md): **Dec 12**
 - [Wave 477: K342 stays blocking; K348 opened and parked](ledger/20261212-193-k342-count-k348.md): **Dec 12**
 - [Wave 474: K300 VERIFY; K346 and K347 opened and parked](ledger/20261212-192-k300-verify-k346-k347.md): **Dec 12**
