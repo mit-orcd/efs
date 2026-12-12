@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 453: D118](ledger/20261211-189-d118.md): **Dec 11**
 - [Wave 450: K339 evidence](ledger/20261211-188-k339.md): **Dec 11**
 - [Wave 449: candidate-run rehearsal harness fixes](ledger/20261211-187-rehearsal.md): **Dec 11**
 - [Wave 447: K344 VERIFY](ledger/20261211-186-k344-verify.md): **Dec 11**

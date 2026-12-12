@@ -386,11 +386,11 @@ Historical October 22 legend (retained):
 | K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.1 blocker (D95), client PUT admission throughput | FIXED | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | VERIFIED | yes | [K262](k/K262.md) |
-| K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.0 Stage 3 read performance, single-stream latency | OPEN | unstated | [K263](k/K263.md) |
-| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.0 Stage 3 read performance, decoded-cache placement | OPEN | unstated | [K264](k/K264.md) |
-| K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | unstated | [K265](k/K265.md) |
-| K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | unstated | [K266](k/K266.md) |
-| K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | unstated | [K267](k/K267.md) |
+| K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.0 Stage 3 read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
+| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.0 Stage 3 read performance, decoded-cache placement | OPEN | no | [K264](k/K264.md) |
+| K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | no | [K265](k/K265.md) |
+| K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | no | [K266](k/K266.md) |
+| K267 | Verified fragment reads consume server CPU | Alpha 1.0 Stage 3 read performance, server fragment I/O and verification | OPEN | no | [K267](k/K267.md) |
 | K268 | A member stopped with SIGTERM takes about 30 s to exit when it forwarded a change to a hung metadata leader | server, member stop (availability of operator actions), regression from the K236 merge | FIXED | no | [K268](k/K268.md) |
 | K269 | Server inode lookup accounts for much of a read's GETATTR wait | Alpha 1.1 performance investigation, server metadata reads | OPEN | no | [K269](k/K269.md) |
 | K270 | Receiving and decoding read fragments costs client CPU | Alpha 1.1 performance investigation, client read CPU | OPEN | no | [K270](k/K270.md) |
@@ -462,7 +462,7 @@ Historical October 22 legend (retained):
 | K336 | a pwrite() beside another client's shrink storm waits up to 1.6 s on a lane in the other metadata group | Alpha 1.1 client latency (speed; no wrong result): the publication sleeps on a busy answer while a shrink's lane intent stands | OPEN | no | [K336](k/K336.md) |
 | K337 | rename() returned EIO once during a healthy rolling restart | Server or client, metadata forward during a member restart (rare; seen once, not reproduced) | OPEN | no | [K337](k/K337.md) |
 | K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | VERIFY | yes | [K338](k/K338.md) |
-| K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput | OPEN | unstated | [K339](k/K339.md) |
+| K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput | OPEN | no | [K339](k/K339.md) |
 | K340 | a member's per-fragment store cost grows with its number of stores, so one writer is slower with 14 stores than with 4 | server, fragment store path (before the writer hand-off), against D113 | VERIFY | unstated | [K340](k/K340.md) |
 | K341 | a member times out reads on a metadata group it leads, with no read round pending | server, ReadIndex on the leader, under a disk stall | OPEN | yes | [K341](k/K341.md) |
 | K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |

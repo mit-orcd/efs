@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D118 — K263 to K267 and K339 do not block alpha 1.0; they are alpha 1.1 (user, Dec 11)
+
+The user, Dec 11, answering the coordinator's question whether the RDMA read hot paths (K263-K267) and the single-writer target (K339) stay out of alpha 1.0: "Yes, alpha 1.1".
+
+What holds:
+- K263, K264, K265, K266, K267 and K339 carry Blocks alpha: no and stay OPEN as alpha 1.1 work.
+- Alpha 1.0 records K339's measured single-writer figure (about 0.8 to 0.94 GiB/s on orcd-mini) as is; 1.5 to 2 GiB/s is the alpha 1.1 target.
+
 ## D117 — fcstor003 to fcstor006 may also be RDMA clients; a host booked as a client is not in a cluster (user, Dec 11)
 
 The user, Dec 11, in fable's chat: "let's allow fcstor003-06 to be used also as rdma clients, explain to agent update efs tracker. make sure if client is booked, can't be used for cluster(s)".
