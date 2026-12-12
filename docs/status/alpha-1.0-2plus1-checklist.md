@@ -485,8 +485,9 @@ Historical October 22 legend (retained):
 | K359 | statvfs() asks every member for its usage one after another, so df costs the sum of the members' replies | Client statfs, cost growing with member count (source reading) | OPEN | no | [K359](k/K359.md) |
 | K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size (measured on the bare store, not in a cluster) | OPEN | no | [K360](k/K360.md) |
 | K361 | the metadata key-value store is analysed at 100 million to 4 billion objects: where loading and operating it spend time and bytes, and whether its design holds at 2^32 objects | Server metadata store (`src/kv`), scale analysis and verdict (alpha 1.2, by the user's word) | OPEN | no | [K361](k/K361.md) |
+| K362 | metadata rows are stored larger than they need to be: a file with data costs about 540-640 bytes of rows on each voter, one 213-byte row per 128 KiB chunk | Server metadata store format, space and write volume (alpha 1.2, by the user's word; a store-format change is accepted) | OPEN | no | [K362](k/K362.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 73 OPEN (361 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 74 OPEN (362 rows).
 <!-- K-REGISTER:END -->
 
 
