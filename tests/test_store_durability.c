@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <sys/vfs.h>
 static unsigned file_syncs,directory_syncs,sync_opens;
@@ -962,6 +963,37 @@ static void root_set_init(struct efsd_server *server,const char *const *roots,un
     assert(want ? rc==EFS_OK : rc==EFS_ERR_IO);
     if(!rc)server_storage_roots_close(server);
 }
+/* K350: a striped XFS root is recognised from mountinfo alone. */
+static void test_xfs_stripe(void)
+{
+    char dir[EFS_TEST_PATH];efs_test_path(dir,sizeof(dir),"efs-stripe-XXXXXX");assert(efs_test_mkdtemp(dir));
+    char path[EFS_TEST_PATH+16];snprintf(path,sizeof(path),"%s/mountinfo",dir);
+    FILE *f=fopen(path,"w");assert(f);
+    fputs("1 0 8:1 / /a rw,relatime shared:1 - xfs /dev/a rw,seclabel,inode64,sunit=64,swidth=128,noquota\n"
+          "2 0 8:2 / /b rw - xfs /dev/b rw,noalign,inode64,noquota\n"
+          "3 0 8:3 / /c rw - xfs /dev/c rw,inode64,noquota\n"
+          "4 0 8:4 / /d rw - xfs /dev/d rw,sunit=0,swidth=0\n"
+          "5 0 8:5 / /e rw master:1 shared:2 - ext4 /dev/e rw,stripe=16,sunit=64,swidth=128\n"
+          /* one device mounted twice: the longest mount point over the root counts */
+          "6 0 8:6 / / rw - xfs /dev/f rw,sunit=8,swidth=8\n"
+          "7 0 8:6 /sub /f/sub rw - xfs /dev/f rw,sunit=64,swidth=64\n",f);
+    assert(!fclose(f));
+    unsigned su,sw;
+    assert(efs_xfs_stripe(path,makedev(8,1),"/a/store",&su,&sw)==1&&su==32&&sw==64);
+    assert(efs_xfs_stripe(path,makedev(8,2),"/b",&su,&sw)==0);
+    assert(efs_xfs_stripe(path,makedev(8,3),"/c",&su,&sw)==0);
+    assert(efs_xfs_stripe(path,makedev(8,4),"/d",&su,&sw)==0);
+    assert(efs_xfs_stripe(path,makedev(8,5),"/e",&su,&sw)==0);
+    assert(efs_xfs_stripe(path,makedev(8,6),"/f/sub/store",&su,&sw)==1&&su==32&&sw==32);
+    assert(efs_xfs_stripe(path,makedev(8,6),"/f/subother",&su,&sw)==1&&su==4&&sw==4);
+    assert(efs_xfs_stripe(path,makedev(9,9),"/a",&su,&sw)==-1);
+    assert(!chmod(path,0));
+    if(geteuid())assert(efs_xfs_stripe(path,makedev(8,1),"/a",&su,&sw)==-1);
+    assert(!unlink(path));
+    assert(efs_xfs_stripe(path,makedev(8,1),"/a",&su,&sw)==-1);
+    assert(!rmdir(dir));
+}
+
 static void test_root_set(void)
 {
     char a[EFS_TEST_PATH],b[EFS_TEST_PATH],c[EFS_TEST_PATH],path[1100];
@@ -1096,6 +1128,7 @@ int main(void)
     snprintf(path,sizeof(path),"%s/a",dir);assert(!rmdir(path));snprintf(path,sizeof(path),"%s/.efs-engine",dir);assert(!unlink(path));
     snprintf(path,sizeof(path),"%s/.efs-engine-lock",dir);assert(!unlink(path));
     assert(!rmdir(dir));
+    test_xfs_stripe();
     test_root_format();
     test_root_set();
     int async_ran=test_async_durability(data);

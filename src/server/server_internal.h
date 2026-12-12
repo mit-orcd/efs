@@ -76,6 +76,8 @@ struct efsd_server {
     /* K340: every root was formatted by this start, so no fragment file can
      * predate it; set once by server_storage_roots_init. */
     uint8_t fresh_roots;
+    /* K350: bit per root on a striped XFS mount, set by the same init. */
+    uint32_t striped_roots;
     char storage_path[EFS_MAX_PATH];
     /* D6. Empty means mdraft lives under storage_path (the first
      * --storage root). --meta-storage names a different root; nothing

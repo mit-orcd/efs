@@ -2032,6 +2032,7 @@ tests/measure/kv_block_hash_smoke: tests/measure/kv_block_hash_smoke.c $(LIB)
 
 # Files-engine directory barriers share only pre-barrier namespace mutations.
 src/server/store.o src/bench/store.o tests/test_store_durability tests/test_verification_matrix: src/server/directory_sync_group.h
+src/server/storage_roots.o src/bench/storage_roots.o tests/test_store_durability tests/test_verification_matrix: src/server/storage_stripe.h
 # W125 packed segment format, codec and lifetime ledger.
 tests/test_small_segment: tests/test_small_segment.c src/data/erasure.c include/efs/erasure.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_small_segment.c src/data/erasure.c
