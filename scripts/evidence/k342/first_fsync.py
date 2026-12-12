@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""K342/K339: time the first fsync() of a new 16 MiB file on three members and one mount.
+"""K342/K339: time a new 16 MiB file, first write() to fsync() return, and its fsync() alone, on three members, one mount.
+
+The client reports chunks while write() still runs, so a cost in front of a report shows in the whole span first.
 
     first_fsync.py --work DIR [--delay-ms 50 --shim /path/raft_sync_delay.so] [--leaders A,B] [--files N]
 
@@ -40,21 +42,24 @@ def body():
         h.place_leaders(c, member, groups=(group,))
     m = h.Mount(c, 1, 'm1')
     data = os.urandom(16 << 20)
-    took = []
+    took, whole = [], []
     for k in range(a.files):
         fd = os.open(m.path / f'new{k}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         try:
-            done = 0
+            done, begin = 0, time.monotonic()
             while done < len(data):
                 done += os.write(fd, data[done:])
             start = time.monotonic()
             os.fsync(fd)
-            took.append(time.monotonic() - start)
+            end = time.monotonic()
+            took.append(end - start)
+            whole.append(end - begin)
         finally:
             os.close(fd)
-    s = sorted(took)
-    print(f'leaders={a.leaders} mount_member=1 delay_ms={a.delay_ms} first_fsync_s median={s[len(s) // 2]:.3f} '
-          f'max={s[-1]:.3f} all={" ".join(f"{x:.3f}" for x in took)}', flush=True)
+    for name, values in (('first_fsync_s', took), ('write_to_fsync_s', whole)):
+        s = sorted(values)
+        print(f'leaders={a.leaders} mount_member=1 delay_ms={a.delay_ms} {name} median={s[len(s) // 2]:.3f} '
+              f'max={s[-1]:.3f} all={" ".join(f"{x:.3f}" for x in values)}', flush=True)
     v.row('K342-first-fsync', True, f'{len(took)} files')
 
 
