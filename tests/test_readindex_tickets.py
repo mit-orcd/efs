@@ -46,6 +46,7 @@ static int efs_raft_read_begin(struct efs_raft*r){
 }
 static int kicks,published;
 static void read_proof_host_kick(struct efs_raft_host*h){(void)h;kicks++;}
+static void __attribute__((unused)) read_proof_host_start(struct efs_raft_host*h){(void)h;}
 static void host_publish_view(struct group_views*gv,int i,struct efs_raft*r){(void)gv;(void)i;(void)r;published++;}
 '''+s[a:b]+wrapper+r'''
 int main(void){

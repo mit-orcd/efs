@@ -41,6 +41,7 @@ static int efs_raft_read_begin(struct efs_raft*r){
  return 0;
 }
 static void read_proof_host_kick(struct efs_raft_host*h){(void)h;}
+static void __attribute__((unused)) read_proof_host_start(struct efs_raft_host*h){(void)h;}
 static void host_publish_view(struct group_views*gv,int i,struct efs_raft*r){(void)gv;(void)i;(void)r;}
 '''+s[a:b]+r'''
 static struct efs_raft_host H;static struct read_proof RP;static struct efs_raft core={.round=0,.term=5,.role=EFS_RAFT_LEADER};

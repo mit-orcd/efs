@@ -61,6 +61,7 @@ static void host_view_get(struct group_views *gv,uint8_t g,struct host_view *v){
  if(g==2 && regressed){h->core[2].commit--;regressed=0;}
 }
 static void read_proof_host_kick(struct efs_raft_host*h){(void)h;kicks++;}
+static void __attribute__((unused)) read_proof_host_start(struct efs_raft_host*h){(void)h;}
 int read_proof_read(struct read_proof*rp,uint8_t g,int*hint){(void)hint;
  if(overlap){
   assert(g==2 && deadline==777 && rp->rp_slot[0].ri_request==8 && kicks==1);

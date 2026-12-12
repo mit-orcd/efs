@@ -176,6 +176,8 @@ struct efs_raft_host {
     uint64_t applied_idx;
     /* a hook run when the owner calls the host (at the call number) */
     void (*on_kick)(struct efs_raft_host *);
+    int starts; /* K341: read_proof_host_start calls */
+    void (*on_start)(struct efs_raft_host *, int call);
     void (*on_remote)(struct efs_raft_host *);
     int (*remote_override)(struct efs_raft_host *, uint8_t, struct efs_msg_raft_mkfs_reply *);
     void (*on_gate)(struct efs_raft_host *);
@@ -217,6 +219,13 @@ void read_proof_host_kick(struct efs_raft_host *h)
     __atomic_add_fetch(&h->kicks, 1, __ATOMIC_SEQ_CST);
     if (h->on_kick)
         h->on_kick(h);
+}
+
+void read_proof_host_start(struct efs_raft_host *h)
+{
+    int n = __atomic_add_fetch(&h->starts, 1, __ATOMIC_SEQ_CST);
+    if (h->on_start)
+        h->on_start(h, n);
 }
 
 int read_proof_host_wait_applied(struct efs_raft_host *h, uint8_t group,
@@ -1261,6 +1270,29 @@ static void test_publication_before_registration_never_parks(void)
     free_host(h);
 }
 
+/* K341: h->mu was busy (a thread that is not the pump holds it) when the round was asked for, and the pump is in a
+ * disk wait: nothing begins the round. The reader asks again at each wake and the begin lands at the second ask. */
+static void begin_at_second_start(struct efs_raft_host *h, int call)
+{
+    if (call == 2) {
+        finish_round(h, 5, 12, 12);
+        publish_and_wake(h);
+    }
+}
+
+static void test_busy_mutex_round_begun_by_retry(void)
+{
+    struct efs_raft_host *h = new_host();
+    struct req q;
+    publish(h);
+    h->on_start = begin_at_second_start;
+    start_identified(&q, h, 1, 0);
+    req_join(&q);
+    assert(q.rc == EFS_OK && q.completed == 1);
+    assert(__atomic_load_n(&h->starts, __ATOMIC_SEQ_CST) >= 2);
+    free_host(h);
+}
+
 static int blocked_remote(struct efs_raft_host *h, uint8_t group,
                           struct efs_msg_raft_mkfs_reply *rep)
 {
@@ -1420,6 +1452,7 @@ int main(int argc, char **argv)
     RUN(test_pair_requests_the_led_group_before_asking_the_other);
     RUN(test_follower_redirect_and_failure_matrix);
     RUN(test_publication_before_registration_never_parks);
+    RUN(test_busy_mutex_round_begun_by_retry);
     RUN(test_pair_failure_drains_helper_before_host_free);
     RUN(test_coalescer_freezes_first_reply_across_delayed_delivery);
     RUN(test_coalescer_timeout_detaches_before_late_completion);
