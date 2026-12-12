@@ -42,6 +42,7 @@ FRAMES = {  # gcc 11, x86-64, project CFLAGS; limit = measured rounded up to 1 K
         'drain_inbox': (62720, 64512),
         'host_pending_reads': (29936, 31744),
         'host_report_once': (25208, 26624),
+        'host_stamp_lanes': (22320, 23552),  # gcc 14 on intel1 (K342): owns the BOOTSTRAP_LANE cohort and 64 references
         'host_txn_commit_ex': (24912, 26624),
         'host_pub_unit_abort': (24800, 26624),
         'host_resize_resolve_at': (24304, 25600),

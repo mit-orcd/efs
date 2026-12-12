@@ -8290,7 +8290,11 @@ static int pack_activate_at_cmd(uint8_t *out, uint32_t *len, efs_ino_t ino,
  * inode epoch read under ReadIndex, before any publish lands on it. The local
  * presence check needs no ReadIndex: a stamp, once present, never goes away
  * while the inode lives, so a stale "absent" costs only an idempotent entry.
- * `allow` is 0 while the REPORT holds the log: answer BUSY, as activation. */
+ * `allow` is 0 while the REPORT holds the log: answer BUSY, as activation.
+ * The submit handler answers a forwarded stamp before it applies, so the
+ * proposer waits on its own replica: a REPORT runs only on a member hosting
+ * every group it touches (host_report_once forwards it otherwise). A stamp
+ * still absent after the wait (a replica retired meanwhile) answers BUSY. */
 static int host_bootstrap_lane(struct efs_raft_host *h, efs_ino_t ino,
                                uint64_t gen, uint8_t lane, uint64_t epoch,
                                int allow, int *hint)
@@ -8310,8 +8314,12 @@ static int host_bootstrap_lane(struct efs_raft_host *h, efs_ino_t ino,
     wr64be(cmd + 9, gen);
     cmd[17] = lane;
     wr64be(cmd + 18, epoch);
-    return host_propose_wait(h, efs_raft_shard_group(efs_kv_lane_shard(ino, lane)),
-                             cmd, HOST_BOOTSTRAP_LANE_LEN, hint);
+    rc = host_propose_wait(h, efs_raft_shard_group(efs_kv_lane_shard(ino, lane)),
+                           cmd, HOST_BOOTSTRAP_LANE_LEN, hint);
+    if (rc != EFS_OK)
+        return rc;
+    rc = efs_meta_get_lane_epoch(h->kv, ino, gen, lane, &have);
+    return rc == EFS_ERR_NOT_FOUND ? EFS_ERR_BUSY : rc;
 }
 
 
@@ -18531,11 +18539,12 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
          * This replies with a quorum certificate only; the data-serving
          * replica still waits for its own apply before touching KV rows. */
         rc = read_proof_prove(&h->rp, group, &hint, &idx);
-    } else if (clen >= 1 && cmd[0] == EFS_MD_CMD_PUBLISH) {
+    } else if (clen >= 1 && (cmd[0] == EFS_MD_CMD_PUBLISH || cmd[0] == EFS_MD_CMD_BOOTSTRAP_LANE)) {
         /* Same as the local report path: propose, return the index, let
          * the reporter host_wait_applied the last idx. host_propose_wait
          * here was one Raft round per forwarded batch (~16 × ~150 ms on
-         * the group this dual-host does not lead). */
+         * the group this dual-host does not lead). BOOTSTRAP_LANE: a REPORT
+         * proposes all its stamps, then waits once (host_stamp_lanes). */
         rc = host_propose(h, group, cmd, clen, &idx, &term, &hint);
     } else {
         /* Return THIS command's index, never the live applied index. The
@@ -32416,6 +32425,65 @@ static uint32_t host_report_chunk_size(struct efs_raft_host *h)
     return cs;
 }
 
+/* One inode of a REPORT: its row, and the lanes to activate and to stamp. */
+struct host_report_ic {
+    efs_ino_t ino;
+    struct efs_meta_row row;
+    uint64_t need_act, stamp;
+    int have;
+};
+
+/* D25 for a whole REPORT: propose a stamp for every absent cross-group lane in
+ * ic[].stamp, wait once per lane group, then require each stamp locally. One
+ * propose-and-wait per lane put 32 commit waits in front of a new file's log
+ * hold (K342). */
+__attribute__((noinline))
+static int host_stamp_lanes(struct efs_raft_host *h, const struct host_report_ic *ic,
+                            uint32_t nic, int *hint)
+{
+    struct host_command_cohort cohort;
+    struct host_idx_ref refs[EFS_META_LANES];
+    uint8_t cmd[HOST_BOOTSTRAP_LANE_LEN];
+    uint64_t have;
+    uint32_t k;
+    unsigned lane;
+    int n = 0, rc = EFS_OK;
+
+    host_command_cohort_begin(&cohort, h);
+    for (k = 0; k < nic && rc == EFS_OK; k++)
+        for (lane = 0; lane < EFS_META_LANES && rc == EFS_OK; lane++) {
+            if (!(ic[k].stamp >> lane & 1))
+                continue;
+            rc = efs_meta_get_lane_epoch(h->kv, ic[k].ino, ic[k].row.generation,
+                                         (uint8_t)lane, &have);
+            if (rc != EFS_ERR_NOT_FOUND)
+                continue;
+            cmd[0] = EFS_MD_CMD_BOOTSTRAP_LANE;
+            wr64be(cmd + 1, ic[k].ino);
+            wr64be(cmd + 9, ic[k].row.generation);
+            cmd[17] = (uint8_t)lane;
+            wr64be(cmd + 18, ic[k].row.content_epoch);
+            memset(&refs[n], 0, sizeof(refs[n]));
+            refs[n].group = efs_raft_shard_group(efs_kv_lane_shard(ic[k].ino, (uint8_t)lane));
+            rc = host_command_cohort_add(h, &refs[n], cmd, HOST_BOOTSTRAP_LANE_LEN, hint);
+            if (rc != EFS_OK || ++n < EFS_META_LANES)
+                continue;
+            rc = host_command_cohort_flush(&cohort, hint);
+            if (rc == EFS_OK)
+                rc = host_wait_refs(h, refs, n, hint);
+            n = 0;
+        }
+    rc = host_command_cohort_end(&cohort, rc, hint);
+    if (rc == EFS_OK)
+        rc = host_wait_refs(h, refs, n, hint);
+    for (k = 0; k < nic && rc == EFS_OK; k++)
+        for (lane = 0; lane < EFS_META_LANES && rc == EFS_OK; lane++)
+            if (ic[k].stamp >> lane & 1)
+                rc = efs_meta_get_lane_epoch(h->kv, ic[k].ino, ic[k].row.generation,
+                                             (uint8_t)lane, &have);
+    return rc == EFS_ERR_NOT_FOUND ? EFS_ERR_BUSY : rc;
+}
+
 static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
                              const struct efs_ino_size_rec *irecs,
                              uint32_t ino_count, uint32_t flags, const struct efs_opid *session,
@@ -32540,12 +32608,7 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         uint32_t clen;
         uint8_t lg;
         int bi;
-        struct {
-            efs_ino_t ino;
-            struct efs_meta_row row;
-            uint64_t need_act;
-            int have;
-        } ic[32];
+        struct host_report_ic ic[32];
         uint32_t nic = 0;
         uint64_t t_pack = 0, t_push = 0, t0, t_fin0, t_fin1;
         uint64_t t_submitted, t_synced, t_waited;
@@ -32628,13 +32691,13 @@ static void host_report_once(const struct efs_chunk_rec *recs, uint32_t count,
         for (i = 0; i < count && rc == EFS_OK; i++) {
             uint8_t lane = (uint8_t)(recs[i].chunk_index % EFS_META_LANES);
             for (k = 0; k < nic; k++) if (ic[k].have && ic[k].ino == recs[i].ino) break;
-            if (k == nic ||
-                efs_raft_shard_group(efs_kv_lane_shard(recs[i].ino, lane)) ==
+            if (k < nic &&
+                efs_raft_shard_group(efs_kv_lane_shard(recs[i].ino, lane)) !=
                     efs_raft_shard_group(efs_kv_inode_shard(recs[i].ino)))
-                continue;
-            rc = host_bootstrap_lane(h, recs[i].ino, ic[k].row.generation, lane,
-                                     ic[k].row.content_epoch, 1, &hint);
+                ic[k].stamp |= 1ULL << lane;
         }
+        if (rc == EFS_OK)
+            rc = host_stamp_lanes(h, ic, nic, &hint);
         /* The row cache is bounded at32 inodes. Prepare every uncached
          * record's activation before taking the REPORT log hold as well. */
         for (i = 0; i < count && rc == EFS_OK; i++) {
