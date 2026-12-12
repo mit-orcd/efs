@@ -343,7 +343,7 @@ static void progress(uint64_t done)
 /* One operation with its latency; progress every 1%. */
 static void timed_op(struct worker *w, uint64_t op, uint64_t g)
 {
-    if (S.gone && !raw && P.kind != ADD && (S.gone[g / 8] & (1u << (g % 8)))) {
+    if (S.gone && !raw && P.kind != ADD && (__atomic_load_n(&S.gone[g / 8], __ATOMIC_RELAXED) & (1u << (g % 8)))) {
         w->misses++;
     } else {
         double t = now_s();
@@ -456,12 +456,13 @@ static pid_t profile_start(void)
 }
 
 /* --profile: wait for the middle of the phase, then perf. */
-static volatile int phase_over;
+static int phase_over;
 static void *profiler(void *arg)
 {
     pid_t *c = arg;
-    while (!phase_over && __atomic_load_n(&P.done, __ATOMIC_RELAXED) < P.n / 2) usleep(100000);
-    if (!phase_over) *c = profile_start();
+    while (!__atomic_load_n(&phase_over, __ATOMIC_RELAXED) && __atomic_load_n(&P.done, __ATOMIC_RELAXED) < P.n / 2)
+        usleep(100000);
+    if (!__atomic_load_n(&phase_over, __ATOMIC_RELAXED)) *c = profile_start();
     return NULL;
 }
 
@@ -482,7 +483,7 @@ static void run_phase(enum kind kind, uint64_t n)
     progress(0);
     pid_t perf = 0;
     pthread_t prof;
-    phase_over = 0;
+    __atomic_store_n(&phase_over, 0, __ATOMIC_RELAXED);
     if (profile_s && pthread_create(&prof, NULL, profiler, &perf)) { perror("pthread_create"); exit(1); }
 
     if (kind == ADD && !raw && threads > 1) { /* the 1,000,000-file directories: one writer */
@@ -504,7 +505,7 @@ static void run_phase(enum kind kind, uint64_t n)
     else for (int i = 0; i < threads; i++) pthread_join(w[i].th, NULL);
     double secs = now_s() - P.t0;
 
-    phase_over = 1;
+    __atomic_store_n(&phase_over, 1, __ATOMIC_RELAXED);
     if (profile_s) {
         pthread_join(prof, NULL);
         if (perf > 0) {

@@ -1717,6 +1717,12 @@ test-rdma-message:
 test: test-rdma-message
 test: test-apply-wait
 
+# efs-kv-bench smoke run (W/K361): the binary `make tsan-check` rebuilds with TSan.
+test: test-kv-bench
+test-kv-bench: efs-kv-bench
+	python3 tests/test_kv_bench_smoke.py
+.PHONY: test-kv-bench
+
 # make test-long: tests that wait on real deadlines, start daemons or
 # processes, inject faults or carry heavy workloads (1 s or more each on an
 # 8-core host). Not part of `make test`, the fast unit suite; `make test-all`
