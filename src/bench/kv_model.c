@@ -173,7 +173,7 @@ static void *apply_main(void *arg)
             snprintf(name, sizeof(name), "n%x-%" PRIu64, (unsigned)(C->seed >> 30), k);
             OK(efs_kv_lsm_apply_begin(KV));
             rc = efs_meta_apply_create_file_log_op(KV, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
-            if (rc != EFS_OK && !apply_errors++) fprintf(stderr, "FAIL model create rc=%d\n", rc);
+            if (rc != EFS_OK && !apply_errors++) fprintf(stderr, "FAIL model create rc=%d k=%" PRIu64 " dir=%" PRIu64 "\n", rc, k, dir);
             uint8_t ck[7] = {0xff, 0xff, 'r', 'a', 'f', 't', 0}, cv[16] = {0};
             efs_store_be64(cv, ++index);
             struct efs_kv_item cursor = {EFS_KV_PUT, ck, sizeof(ck), cv, sizeof(cv)};
