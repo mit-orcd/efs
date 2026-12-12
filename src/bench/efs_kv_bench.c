@@ -38,6 +38,7 @@ static const char usage[] =
     "  --big-dirs N   directories of exactly 1,000,000 files wanted in all (default 0)\n"
     "  --raw          put/get/put/del of 128 B values on synthetic keys, no apply code\n"
     "  --nosync       no WAL fsync (control arm)\n"
+    "  --seed N       pick the same random entries (and request numbers) again; default: the time\n"
     "  --profile[=S]  perf record S seconds (default 30) from the middle of each phase\n";
 
 /* ---- what exists ------------------------------------------------------- */
@@ -54,6 +55,9 @@ static struct {
 static const char *path;
 static int threads = 1, nosync, raw, bulk, profile_s;
 static uint32_t big_dirs;
+static uint64_t seed;
+
+static uint64_t run_base(void) { return (seed ? seed++ : (uint64_t)time(NULL)) << 30; }
 
 static void state_path(char *out, size_t n) { snprintf(out, n, "%s.state", path); }
 
@@ -631,7 +635,7 @@ static void add_entries(uint64_t n)
     if (fresh) base_setup(kv);
     else if (!S.ndirs) { dprintf(err_fd, "FAIL %s has no %s.state\n", path, path); exit(1); }
     /* The first batch numbers its requests as kv_scale_load does; later ones stay above every run. */
-    P.seq_base = S.batches ? (uint64_t)time(NULL) << 30 : 0;
+    P.seq_base = S.batches ? run_base() : 0;
     add_dirs(n);
     make_dirs();
     S.batches++;
@@ -687,6 +691,8 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--mode")) {
             if (strcmp(v, "real") && strcmp(v, "bulk")) { dprintf(err_fd, "FAIL --mode real|bulk\n"); return 2; }
             bulk = !strcmp(v, "bulk");
+        } else if (!strcmp(a, "--seed")) {
+            seed = strtoull(v, NULL, 0);
         } else if (!strcmp(a, "--big-dirs")) {
             big_dirs = (uint32_t)atoi(v);
         } else if (!strcmp(a, "--add-entries")) {
@@ -697,7 +703,7 @@ int main(int argc, char **argv)
             enum kind k = a[2] == 'r' ? READ : a[2] == 'e' ? EDIT : DEL;
             if (!(raw ? S.raw : S.entries)) { dprintf(err_fd, "FAIL nothing added to %s yet\n", path); return 1; }
             open_kv();
-            P.seq_base = (uint64_t)time(NULL) << 30;
+            P.seq_base = run_base();
             run_phase(k, number(v));
             state_save();
         } else if (!strcmp(a, "--ops")) {
