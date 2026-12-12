@@ -728,7 +728,7 @@ int main(int argc, char **argv)
             if (!S.entries || S.ndirs <= S.nbig) { dprintf(err_fd, "FAIL --model needs added entries in %s\n", path); return 1; }
             open_kv();
             MC.seed = run_base();
-            struct model_files mf = {S.entries, S.ndirs, S.nbig, S.base, S.ino};
+            struct model_files mf = {S.entries, S.ndirs, S.nbig, S.base, S.ino, S.gone};
             model_run(kv, path, &MC, &mf);
         } else if (!strcmp(a, "--adopt")) {
             if (S.entries || access(path, F_OK)) { dprintf(err_fd, "FAIL --adopt needs a loaded store without a .state\n"); return 1; }

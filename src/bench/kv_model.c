@@ -237,6 +237,7 @@ static void *read_main(void *arg)
     struct efs_meta_dir_ent *ents = xmalloc(256 * sizeof(*ents));
     for (uint64_t i = 0; !stopped(); i++) {
         uint64_t x = mix64(((uint64_t)r->id << 40) + C->seed + i), g = x % F->entries;
+        if (F->gone[g / 8] & (1u << (g % 8))) continue;
         uint32_t lo = 0, hi = F->ndirs;
         while (hi - lo > 1) {
             uint32_t mid = lo + (hi - lo) / 2;

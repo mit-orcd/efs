@@ -19,6 +19,7 @@ struct model_files {
     uint64_t entries;
     uint32_t ndirs, nbig;
     const uint64_t *base, *ino;
+    const uint8_t *gone; /* one bit per entry: unlinked, readers skip it */
 };
 
 void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, const struct model_files *f);
