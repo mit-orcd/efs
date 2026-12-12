@@ -20,6 +20,8 @@ started are signalled. Raw logs stay in --work (outside Git).
 import argparse, hashlib, os, random, re, signal, socket, subprocess, sys, threading, time
 from raft_form import form
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from store_root import mount_path  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--source', type=Path, required=True)
@@ -31,7 +33,7 @@ a = ap.parse_args()
 src, work = a.source.resolve(), a.work.resolve()
 assert 1024 <= a.port and a.port + 2 <= 65535, 'ports must be in 1024-65535'
 work.mkdir(parents=True, exist_ok=True)
-mnt = work / 'mnt'; mnt.mkdir(exist_ok=True)
+mnt = mount_path(work) / 'mnt'; mnt.mkdir(parents=True, exist_ok=True)
 roots = [work / f'n{i+1}' for i in range(3)]
 env = dict(os.environ, EFS_TRANSPORT='tcp', TMPDIR=str(work / 'tmp'))
 (work / 'tmp').mkdir(exist_ok=True)

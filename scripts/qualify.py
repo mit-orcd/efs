@@ -87,7 +87,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
-from store_root import DESIGNATED, live_path, refusal  # noqa: E402
+from store_root import DESIGNATED, live_path, mount_path, refusal  # noqa: E402
 RESERVED_PORTS = {17432, 17433, 17434, 17435, 27432, 27433}
 DESTRUCTIVE = ('restart', 'turnover', 'remount')
 NOTRUN_RC = 77
@@ -438,10 +438,9 @@ class Controller:
 
 
 def mount_dir(path):
-    """Where the mount points of work directory PATH go (AGENTS.md "EFS client mount points"):
-    /data1/efs/runs/<run>/X -> /data1/efs/mounts/<run>/X. Anywhere else (a numbered slot, a test): PATH."""
-    # shortcut: the live harness gates still mount under private.root; move them when they must run here
-    return re.sub(r'^/data1/efs/runs/', '/data1/efs/mounts/', str(path))
+    """Where the mount points of work directory PATH go (AGENTS.md "EFS client mount points"); the rule is
+    tests/store_root.mount_path. Anywhere else (a numbered slot, a test): PATH."""
+    return str(mount_path(path))
 
 
 class Loopback(Controller):
@@ -1433,9 +1432,9 @@ def b_d5(q, src, work, port, transport):
         d5_port += 4
     if not 1024 < d5_port <= 65532:
         raise ValueError('no valid D5 range clear of parent endpoints')
-    w = shlex.quote(work)
-    return [('d5-expiry', f'mkdir -p {w}/r1 {w}/r2 {w}/mnt {w}/peer && python3 tests/posix/posix_expiry.py '
-             f'{w}/mnt --suite expiry --root {w}/r1 --root {w}/r2 --peer-mount {w}/peer '
+    w, m = shlex.quote(work), shlex.quote(str(mount_path(work)))
+    return [('d5-expiry', f'mkdir -p {w}/r1 {w}/r2 {m}/mnt {m}/peer && python3 tests/posix/posix_expiry.py '
+             f'{m}/mnt --suite expiry --root {w}/r1 --root {w}/r2 --peer-mount {m}/peer '
              f'--port {d5_port} --jobs {q.fixture["posix_jobs"]} --timeout-s {q.fixture["posix_timeout_s"]}',
              False)], \
         dict(ports=f'{d5_port}-{d5_port + 3}', members=4, transport='tcp',

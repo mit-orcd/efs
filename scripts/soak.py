@@ -29,6 +29,7 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
+from store_root import live_path
 from k33_daemons import Cluster, Mount, EFSD, MGMT, fuse_ok, payload, hold_port
 sys.path.insert(0, str(ROOT / 'tests/live'))
 import append_failover as APP
@@ -304,7 +305,7 @@ class Soak:
         for path in (self.work, self.out):
             if path.exists():
                 raise ValueError(f'refusing existing directory: {path}')
-            if '/data1/efs' in str(path):
+            if live_path(path):
                 raise ValueError('reserved infrastructure path')
             path.mkdir(parents=True)
         (self.work / '.nomedia').touch()

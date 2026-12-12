@@ -2,6 +2,16 @@
 #include "server_internal.h"
 #include <string.h>
 
+/* K340: a fresh fragment skips the per-root access() walk, which grows with
+ * the store count. Proof that no copy exists: the roots were formatted by this
+ * start (fresh_roots: no fragment file predates the process) and the ticket's
+ * seq is above every seq this process stored for its stream (a retry reuses
+ * its ticket's seq; server_put_stream_first). Anything else (rebuild, retry,
+ * duplicate, out-of-order seq, a restart) takes the stock walk. The retry of a
+ * stream's PUT cannot overtake its predecessor: the session guard is held from
+ * begin to the store's return. A guard shared between stores (K331) needs a
+ * same-slot lock first. */
+
 /* NVMe backend for the store vtable. ctx is struct efs_nvme_store bound
  * to an already-acquired export (handler holds the inflight ref). Every
  * fragment object is named by its chunk generation; generation 0 (the
@@ -33,6 +43,13 @@ static int nvme_get(void *ctx, const struct efs_frag_id *id,
     return rc;
 }
 
+/* efs-bench links this file without put_fence.c and has no ticket stream: the symbol is weak there. */
+#ifdef EFS_BENCH_BUILD
+#pragma weak server_put_stream_first
+#define FIRST_PROVEN() (server_put_stream_first != NULL)
+#else
+#define FIRST_PROVEN() 1
+#endif
 static int nvme_put(void *ctx, const struct efs_frag_id *id,
                     const uint8_t *buf, uint32_t len,
                     const uint8_t sum[EFS_HASH_SIZE])
@@ -44,6 +61,9 @@ static int nvme_put(void *ctx, const struct efs_frag_id *id,
         return EFS_ERR_INVAL;
     if (id->export_id != n->ex->id || !id->chunk_generation)
         return EFS_ERR_INVAL;
+    const struct efs_put_first_ctx *st = efs_tls_put_first_ctx;
+    efs_tls_first_write_proof = n->s->fresh_roots && st && !efs_ino_is_meta_table(id->ino) &&
+        FIRST_PROVEN() && server_put_stream_first(st->uuid, st->epoch, st->shard, st->seq);
     efs_tls_chunk_gen = id->chunk_generation;
     if (sum)
         rc = server_write_fragment_with_sum(n->s, n->ex, id->ino,
@@ -54,6 +74,7 @@ static int nvme_put(void *ctx, const struct efs_frag_id *id,
         rc = server_write_fragment_sync(n->s, n->ex, id->ino, id->chunk_index,
                                         id->fragment_index, buf, len);
     efs_tls_chunk_gen = 0;
+    efs_tls_first_write_proof = 0;
     return rc;
 }
 

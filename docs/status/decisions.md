@@ -29,6 +29,60 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D118 — K263 to K267 and K339 do not block alpha 1.0; they are alpha 1.1 (user, Dec 11)
+
+The user, Dec 11, answering the coordinator's question whether the RDMA read hot paths (K263-K267) and the single-writer target (K339) stay out of alpha 1.0: "Yes, alpha 1.1".
+
+What holds:
+- K263, K264, K265, K266, K267 and K339 carry Blocks alpha: no and stay OPEN as alpha 1.1 work.
+- Alpha 1.0 records the single-writer figure of what is on devel (K340, no shared guard): about 0.70 to 0.76 GiB/s on orcd-mini and 0.63 on orcd-medium1 (Codex, relayed by fable). The 0.8 to 0.94 GiB/s figures include K331's shared guard, which is not on devel. 1.5 to 2 GiB/s is the alpha 1.1 target. (Corrected in wave 454: wave 453 cited the guard's figure.)
+
+## D117 — fcstor003 to fcstor006 may also be RDMA clients; a host booked as a client is not in a cluster (user, Dec 11)
+
+The user, Dec 11, in fable's chat: "let's allow fcstor003-06 to be used also as rdma clients, explain to agent update efs tracker. make sure if client is booked, can't be used for cluster(s)".
+
+What holds:
+- fcstor003, fcstor004, fcstor005 and fcstor006 may run EFS mounts as RDMA clients. fcstor007 to fcstor015 stay servers only (D114).
+- A host checked out as a client cannot be taken into a cluster while booked, and the reverse; the EFS tracker enforces both.
+- A mount on these hosts goes under `/tmp/efs/mounts/<run>/` (the coordinator's choice: D114 gives fcstor `/tmp/efs` and no `/data1/efs`; `/data1/NN` holds stores). The client uses the host's libfuse 3.18.3 (D116) at `~/efs/libfuse/3.18.3` on the shared home unless a local copy is deployed.
+- Owed: harnesses that refuse mounts outside `/data1/efs/mounts` (devel `f8a3ca3f0` and the rehearsal's fixes) must accept `/tmp/efs/mounts/<run>` on these four hosts only.
+
+Amends D114's role and mounts rows.
+
+## D116 — One libfuse, 3.18.3, deployed once per host; all testing for alpha 1.0 and later uses it (user, Dec 11)
+
+The user, Dec 11, in fable's chat: "i want to make sure you configure or document somewhere that we always use the same fuse client, always local, always the latest, the process for getting that fuse client needs to be documented so, that a agent get's it quickly, the fuse clientin fact, once deployed on the hosts, we dont need to repeat that work, until we change the fuse client"; on fable's proposal: "yes, go ahead with libfuse"; and later: "all testing for alpha >= 1.0 is done using libfuse 3.18.3".
+
+What holds:
+- The pin is `scripts/deps/libfuse.version` (3.18.3, the newest upstream release when pinned). A newer version is a deliberate step on all hosts at once, by the user's word.
+- Each client and build host holds one build at `/data1/efs/libfuse/<version>/`, made once by `scripts/deploy-libfuse.sh` (a no-op when present). fcstor hosts are servers only and need none at run time; the build host of that group links against `~/efs/libfuse/<version>/` on the shared home. `efs-fuse` always looks in the host's local root first.
+- No tree fetches or builds its own libfuse; `make` refuses an empty `EFS_FUSE_PREFIX` (the system fuse3) and a prefix that is not the pin.
+- `efs-fuse --version` prints `libfuse <version> io_uring=yes|no` on its second line; the candidate run refuses trees whose lines differ. The system `fusermount3` and the kernel are recorded per host, not pinned.
+- How to deploy, build against it, check it and change it: [libfuse](../how-it-works/libfuse.md).
+
+Fable's reading, labelled as fable's: a gate, measurement or evidence run counting for alpha 1.0 or later with a client on another libfuse (the system fuse3, or an older private build) does not count; it is rerun or marked. This amends the libfuse row of D114. The io_uring transport is D115's (alpha 1.2); today no deployed host has it.
+
+## D115 — The io_uring transport test of the mount goes to alpha 1.2 (user, Dec 11)
+
+The user, Dec 11, in fable's chat: "add a "K" for alpha 1.2 to test fuse io uring". [K254](k/K254.md) already owes that test, so it is retargeted, not duplicated: from alpha 1.1 (D87) to alpha 1.2. What it owes: the mount over libfuse 3.18's io_uring transport, a functional gate and a rate comparison against the default `/dev/fuse` transport on the same host and build. It does not block alpha 1.0; alpha 1.0 mounts only over `/dev/fuse`. Prerequisite: a host whose kernel offers the transport and a libfuse built with liburing; both need root installs the user has not approved, so nothing is installed now. The user did not answer whether liburing goes on every host; by fable's reading, io_uring is not an alpha 1.0 matter, so the libfuse deploy records `io_uring=yes|no` per host and refuses nothing.
+
+## D114 — Where things go on the test hosts: fcstor are servers only; per-commit source, binaries and logs (user, Dec 11)
+
+The user, Dec 11, in fable's chat, agreed a table ("the table looks good"). What holds:
+
+| | fcstor003 to fcstor015 | every other host |
+|---|---|---|
+| role | EFS servers only: no mounts; fcstor003 to fcstor006 may also be RDMA clients (D117) | anything allowed |
+| stores | `/data1/NN` directly | `/data1/efs/runs/<run>/` |
+| mounts | none; on fcstor003 to fcstor006 as clients `/tmp/efs/mounts/<run>/` (D117) | `/data1/efs/mounts/<run>/` |
+| source and compiling | `~/efs/src/<commit>/` | `/data1/efs/src/<commit>/` |
+| cluster binaries | `/tmp/efs/bin/<commit>/` | `/data1/efs/bin/<commit>/` |
+| private libfuse (amended by D116) | `~/efs/libfuse/<version>/` on the shared home, for building only | `/data1/efs/libfuse/<version>/`, built once per host |
+| logs and profiles | `/tmp/efs/logs/<commit>/<run>/` | `/data1/efs/logs/<commit>/<run>/` |
+| test scratch space | `/tmp/efs/runs/<run>/` | `/data1/efs/runs/<run>/` |
+
+The user's own words cover: fcstor hosts are servers only, stores directly in `/data1/NN`; other hosts' stores under `/data1/efs/runs`; source on fcstor in `~/efs/src`, elsewhere `/data1/efs/src`; `/tmp` only on fcstor; per-commit directories for binaries and logs; missing directories are created; cleaning is done by the next session at check-out, not at release ("a new session after release and new checkout will clean"). Fable's, shown in the table and not objected to: `<commit>` is 12 characters, plus a suffix for a patched build; libfuse beside the binaries; fstor007 is the client host for both fcstor clusters, one at a time for measurements. Home on fcstor is NFS shared across nodes, so one build in `~/efs/src` serves all; binaries are copied per node. On the VMs (efs1-3, xefs1-3) the efs account has full sudo and may run root POSIX tests, which must leave nothing the efs account cannot remove. This answers the open mount-path question for fcstor011-013: no mounts there.
+
 ## D113 — More drives must never make an operation slower: software uses every store in parallel (user, Dec 11)
 
 The user, Dec 11, in fable's chat, on the K339 finding that 14 stores per member wrote slower than 4: "it makes no sense to me, that more stores make read or write or meta data ops slower, that's a total any pattern.. more drives provide more raw perfirmance, the software needs to fully utilize that in parallel manners, more drives obviously also provide more capacity". What holds: a read, write or metadata rate that falls as stores per member rise is a defect, not an observation. A design that uses one store at a time for one mount where more are present is a defect against this rule. [K340](k/K340.md) (a per-fragment cost that grows with the store count) and [K331](k/K331.md) (one mount's fragment stores one at a time per member) are defects under it. Standing check proposed by fable, not yet built: the same write, read and create test at two store counts per member, the rate with more stores equal or higher. Whether either row blocks alpha 1.0 is the user's to say; not asked yet.

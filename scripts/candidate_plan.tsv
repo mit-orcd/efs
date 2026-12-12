@@ -184,6 +184,7 @@ K172	b	G	test_k171_cap_removed	-	-	tcp	3	30
 K221	b	G	test_k221_rename_unlinked_dest	-	-	tcp	3	30
 K171	b	G	test_k171_exit_overwrite	-	-	either	3	30
 K211	b	G	test_k211_append_beside	-	-	tcp	3	30
+K338	b	G	test_k190_cut	-	-	tcp	3	30
 K225	b	G	test_k225_patched_image	-	-	tcp	3	30
 K234	b	G	test_k190_unmount_hold	-	-	tcp	3	30
 K210	b	G	test_k210_receipt_after_name_check	-	-	tcp	3	30
@@ -239,7 +240,12 @@ K328	b	G	test_store_durability	-	-	tcp	3	30
 K330	a	G,K330	-	-	-	tcp	3	30
 K332	b	G	test_k171_buffer_admission.py	-	-	tcp	3	30
 K333	b	G	test_k171_buffer_admission.py	-	-	tcp	3	30
+K335	b	G	test_k335_decided_lock.py	-	-	tcp	3	30
 K208	b	G	test_k208_epoch_wait.py,test_k208_old_epoch_set	-	-	tcp	3	30
 K301	b	G	test_k171_progress.py	-	-	tcp	3	30
 K268	a	G,K268	test_host_read_deadline.py	-	-	tcp	6	30
 K261	b	G	test_ticket_status_pair.py,test_host_read_deadline.py	-	-	tcp	3	30
+K344	a	G,OT	test_data_commit,test_store_durability	-	OT=sigkill-8k	tcp	3	73
+K343	c	-	-	-	-	tcp	0	0
+K340	b	G	test_k340_first_write,test_store_durability	-	-	tcp	3	30
+K256	b	G	test_raft	-	-	tcp	3	30

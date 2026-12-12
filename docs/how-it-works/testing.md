@@ -116,26 +116,24 @@ to the common mount pathname and use the same fresh `PARENT` for both commands.
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).
 
 Use a C compiler, GNU make, pkg-config, libibverbs development headers/library,
-and **libfuse3 3.18.0 or newer** (D84). The default is the private 3.18.x in
-`deps/libfuse`, which a plain `make` builds first when it is missing (git and
-internet access to github.com; see the
-[alpha 1.0 guide](../using/alpha-1.0-guide.md)). To check a prefix:
-`pkg-config --modversion fuse3` and `pkg-config --atleast-version=3.18.0 fuse3`.
+and **libfuse 3.18.3, exactly** (`scripts/deps/libfuse.version`), the host's private
+build in `/data1/efs/libfuse/3.18.3` (fcstor: `~/efs/libfuse/3.18.3`) made once by
+`scripts/deploy-libfuse.sh` (git and internet access to github.com; see
+[the one libfuse](libfuse.md)). `./efs-fuse --version` prints the libfuse it loads.
 FUSE runtime support also needs an accessible `/dev/fuse` and `fusermount3`.
 
-A system fuse3-devel older than 3.18 (RHEL9 ships 3.10.2, Rocky 10 3.16.2) is
-insufficient: the link step refuses it. This is a missing prerequisite, not a
-supported alternate client behavior. Do not remove worker bounds or add an
-old-FUSE fallback. Use the default private prefix, an existing compatible
-private prefix (set `EFS_FUSE_PREFIX` to it), or `EFS_FUSE_PREFIX=` (empty) for
-a system fuse3 that is 3.18.0 or newer. The Makefile derives compile, link and runtime paths from it; do not
-require a separate manual `PKG_CONFIG_PATH` override. See the
-[build workflow](test-hosts.md).
+The system fuse3 is never used, whatever its version: an empty
+`EFS_FUSE_PREFIX=` fails the build, and so does a prefix whose `fuse3.pc` is
+absent or names another version. Do not remove worker bounds or add an
+old-FUSE fallback. Use the host's fixed directory, or set `EFS_FUSE_PREFIX` to
+another private prefix holding that version. The Makefile derives compile, link
+and runtime paths from it; do not require a separate manual `PKG_CONFIG_PATH`
+override. See the [build workflow](test-hosts.md).
 No system library needs to be replaced for a private test.
 The K236 client also requires negotiated parallel directory operations; older
 libraries that omit `PARALLEL_DIROPS` can serialize sibling lookups behind a
 parked recall. The [historical K236 checks](../testing/k236-delegation-20261202.md)
-used 3.17.4; current builds retain the newer D84 minimum and private default.
+used 3.17.4; current builds use the pinned version above.
 
 `make test-all` still reports separate host limits, such as a missing RDMA
 device or `valgrind/memcheck.h`; successful compilation does not qualify

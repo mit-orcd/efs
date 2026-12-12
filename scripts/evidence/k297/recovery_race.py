@@ -8,7 +8,7 @@ with shim.c preloaded, which holds one recovery proof inside its pread().
              segment, and race the replayed journal against the proof
   inventory  hold the metadata phase, unlink() the other files of the page
 
-Run from a built tree: make EFS_FUSE_PREFIX= all tests/faults/efsd, then
+Run from a built tree: make all tests/faults/efsd, then
   EFS_STORE_ROOT=/data1/efs/runs/<run> TMPDIR=/tmp/<dir> \
   python3 scripts/evidence/k297/recovery_race.py [chunk segment inventory]
 Prints observations; it asserts only that the cluster answers correctly.

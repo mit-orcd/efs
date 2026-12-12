@@ -59,7 +59,7 @@ cd "$D" || exit 2
 export TMPDIR=$D-tmp; mkdir -p "$TMPDIR"
 export EFS_STORE_ROOT=/data1/efs/runs/$N
 EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh > gate.log 2>&1
-for f in summary.txt timings.tsv store-scratch.log build.log progress.txt gate.log; do [ -f $f ] && cp $f "$A/"; done
+for f in summary.txt timings.tsv libfuse.log store-scratch.log build.log progress.txt gate.log; do [ -f $f ] && cp $f "$A/"; done
 cp -r tmp/fail-*.log "$A/" 2>/dev/null
 cd "$A" && sha256sum * > SHA256SUMS
 INNER

@@ -266,6 +266,9 @@ k208_epoch_wait|tests/test_k208_epoch_wait.py
 # K224: table readers against a writer that grows the table.
 k224_table_race|tests/test_k224_table_race.py
 k211_turn|tests/test_k211_turn.py
+k338_hidden_write|tests/test_k338_hidden_write.py
+# K343: TSan must still report a locked TSD destructor run by a cancelled worker; tests/tsan.supp covers credit_destroy.
+tsan_tsd_destructor|tests/test_tsan_tsd_destructor.py
 k190_wave|tests/test_k190_wave.py none
 k190_wave_park|tests/test_k190_wave.py park
 k190_split_live|tests/test_k190_split.py split-live
@@ -310,6 +313,7 @@ append_lock_per_inode|tests/test_append_lock_per_inode.py
 k206_namespace_size|tests/test_k206_namespace_size.py
 k224_table_race|tests/test_k224_table_race.py
 k211_turn|tests/test_k211_turn.py
+k338_hidden_write|tests/test_k338_hidden_write.py
 k190_wave|tests/test_k190_wave.py none
 k190_wave_park|tests/test_k190_wave.py park
 k190_split_live|tests/test_k190_split.py split-live

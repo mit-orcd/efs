@@ -48,6 +48,7 @@ EXEMPT = {  # not host-backed here: served from the store, the process or the co
     **{n: 'management or status, answers its own state (non-blocking, see the page)' for n in (
         'STATUS', 'QUERY_STATS', 'QUERY_SNAPSHOT', 'GC_STATUS', 'RAFT_STATUS', 'KV_DIGEST',
         'RAFT_RESYNC', 'RAFT_STEP_DOWN')},
+    'DATA_PROVE': 'store verification: the ticket authority query of a host not running fails, and the entry answers that fragment ERROR (not proven); the client keeps it pending',
     'RAFT': 'consensus frames: intake refuses while not running, the reply is transport only',
 }
 names = {n[len('EFS_MSG_'):] for n in requests}

@@ -813,6 +813,107 @@ static void test_recovery_local(uint8_t *data)
     puts("store durability: K36 local recovery keeps proven fragments, drops torn, misnamed, corrupt and mismatching ones PASS");
 }
 
+
+/* K344: a restarted member proves named fragments of an earlier incarnation (DATA_PROVE): identity from
+ * the client's record, never the file's header; one barrier per message; a failed barrier proves nothing. */
+static void prove_write(struct efsd_server *s,efs_ino_t ino,uint32_t ci,uint32_t fi,uint64_t name_gen,uint64_t rec_gen,
+                        const uint8_t *data,uint32_t len,char *path,size_t n)
+{
+    struct efs_export ex={.id=1};uint8_t rec[EFS_FRAG_RECORD_BYTES],d[EFS_HASH_SIZE];
+    efs_tls_chunk_gen=rec_gen;struct efs_frag_ident id;fragment_ident(&ex,ino,ci,fi,len,&id);
+    efs_tls_chunk_gen=name_gen;fragment_path_at(s,0,&ex,ino,ci,fi,path,n);efs_tls_chunk_gen=0;
+    efs_hash(data,len,d);assert(!efs_frag_record_encode(&id,d,rec));
+    make_dir_for_file(path);
+    uint8_t *file=calloc(1,(size_t)len+4096);assert(file);memcpy(file,data,len);memcpy(file+len,rec,sizeof(rec));
+    int fd=open(path,O_CREAT|O_TRUNC|O_WRONLY,0644);assert(fd>=0);
+    assert(write(fd,file,(size_t)len+4096)==(ssize_t)((size_t)len+4096));close(fd);free(file);
+}
+static struct server_prove_item prove_item(efs_ino_t ino,uint32_t ci,uint32_t fi,uint64_t gen,const uint8_t *data,uint32_t len)
+{
+    struct server_prove_item it={.ino=ino,.object=gen,.ci=ci,.fi=fi,.fragment_len=len};
+    efs_hash(data,len,it.sum);it.mark=server_fragment_retire_mark(1,ino,ci,fi);return it;
+}
+static void test_k344_prove(void)
+{
+    char root[1024],p[8300];
+    efs_test_path(root,sizeof(root),"efs-prove-XXXXXX");assert(efs_test_mkdtemp(root));
+    struct put_sync_root *r=&put_sync_roots[0];memset(r,0,sizeof(*r));
+    history_attach(r,root,401);
+    struct efsd_server *s=calloc(1,sizeof(*s));assert(s);assert(!pthread_mutex_init(&s->lock,NULL));
+    s->storage_path_count=1;strcpy(s->storage_paths[0],root);s->node_count=1;s->nodes[0].id=s->id=1;
+    struct efs_export ex={.id=1};const uint32_t L=server_frag_len(&ex,500);assert(L==65536);
+    uint8_t *data;assert(!posix_memalign((void **)&data,4096,L));memset(data,0x5c,L);
+    uint8_t *other=malloc(L);assert(other);memset(other,0x6d,L);
+    struct server_prove_item it[6];
+    /* Good fragments, a missing one, a flipped byte, a truncated file, another generation under the name. */
+    prove_write(s,500,1,0,0x11,0x11,data,L,p,sizeof(p));                       /* good */
+    prove_write(s,500,2,1,0x12,0x12,data,L,p,sizeof(p));                       /* good, second root entry of the batch */
+    it[0]=prove_item(500,1,0,0x11,data,L);it[1]=prove_item(500,2,1,0x12,data,L);
+    it[2]=prove_item(500,3,2,0x13,data,L);                                      /* missing */
+    prove_write(s,500,4,0,0x14,0x14,data,L,p,sizeof(p));
+    {int fd=open(p,O_WRONLY);assert(fd>=0 && pwrite(fd,"X",1,100)==1);close(fd);}   /* one byte flipped */
+    it[3]=prove_item(500,4,0,0x14,data,L);
+    prove_write(s,500,5,1,0x15,0x15,data,L,p,sizeof(p));assert(!truncate(p,L-4096));   /* truncated */
+    it[4]=prove_item(500,5,1,0x15,data,L);
+    prove_write(s,500,6,2,0x16,0x99,data,L,p,sizeof(p));                       /* header names generation 0x99: not this object */
+    it[5]=prove_item(500,6,2,0x16,data,L);
+    uint64_t barriers=r->barriers;
+    assert(server_store_prove(s,&ex,it,6)==EFS_OK);
+    assert(it[0].verdict==EFS_PROVE_PROVEN && it[1].verdict==EFS_PROVE_PROVEN);
+    assert(it[2].verdict==EFS_PROVE_ABSENT && it[3].verdict==EFS_PROVE_ABSENT);
+    assert(it[4].verdict==EFS_PROVE_ABSENT && it[5].verdict==EFS_PROVE_ABSENT);
+    assert(r->barriers==barriers+1);                                            /* one barrier for the whole message */
+    /* Same slot, the ticket's generation is another one: not proven, whatever the neighbour holds. */
+    prove_write(s,500,7,0,0x17,0x17,data,L,p,sizeof(p));
+    it[0]=prove_item(500,7,0,0x18,data,L);                                      /* asks 0x18, the file is 0x17 */
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT);
+    /* The ticket's BLAKE3 is not the file's: another object's bytes under this identity. */
+    it[0]=prove_item(500,1,0,0x11,other,L);
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT);
+    /* The ticket's fragment length is not the inode's: no file here can be this object. Absent, not error. */
+    it[0]=prove_item(500,1,0,0x11,data,L+4096);
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT);
+    /* Only absent or erroring items: no barrier. */
+    barriers=r->barriers;it[0]=prove_item(500,9,0,0x1a,data,L);
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT && r->barriers==barriers);
+    /* A retired object: a superseded delete of this identity ran after the authority was read (the mark).
+     * The delete here refuses (another digest) and leaves the file, yet the identity is retired: absent, never revived. */
+    prove_write(s,500,1,0,0x11,0x11,data,L,p,sizeof(p));
+    {struct server_prove_item late=prove_item(500,1,0,0x11,data,L);
+     uint8_t wrong[EFS_HASH_SIZE]={0};efs_tls_chunk_gen=0x11;
+     (void)server_delete_fragment_if_sum(s,&ex,500,1,0,wrong);efs_tls_chunk_gen=0;
+     assert(!access(p,F_OK));
+     assert(server_store_prove(s,&ex,&late,1)==EFS_OK && late.verdict==EFS_PROVE_ABSENT);
+     late.mark=server_fragment_retire_mark(1,500,1,0); /* read after the retire: the file proves */
+     assert(server_store_prove(s,&ex,&late,1)==EFS_OK && late.verdict==EFS_PROVE_PROVEN);}
+    /* An unlinked object: the inode is reclaim-fenced on this member although its file is still intact. */
+    prove_write(s,501,1,0,0x11,0x11,data,L,p,sizeof(p));
+    it[0]=prove_item(501,1,0,0x11,data,L);
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_PROVEN);
+    pthread_rwlock_wrlock(&fence_mu);
+    if(!fence_cap){fence_cap=64;fence_keys=calloc(fence_cap,sizeof(*fence_keys));fence_eids=calloc(fence_cap,sizeof(*fence_eids));}
+    assert(fence_insert_locked(ex.id,501));
+    pthread_rwlock_unlock(&fence_mu);
+    barriers=r->barriers;
+    it[0]=prove_item(501,1,0,0x11,data,L);
+    assert(!access(p,F_OK));
+    assert(server_store_prove(s,&ex,it,1)==EFS_OK && it[0].verdict==EFS_PROVE_ABSENT && r->barriers==barriers);
+    pthread_rwlock_wrlock(&fence_mu);fence_remove_locked(ex.id,501);pthread_rwlock_unlock(&fence_mu);
+    /* A failed barrier: nothing is proven, the verdict is error and the call says EIO. */
+    prove_write(s,500,1,0,0x11,0x11,data,L,p,sizeof(p));
+    it[0]=prove_item(500,1,0,0x11,data,L);
+    pthread_mutex_lock(&r->mu);int fd=r->fd;r->fd=-1;pthread_mutex_unlock(&r->mu);
+    assert(server_store_prove(s,&ex,it,1)==EFS_ERR_IO && it[0].verdict==EFS_PROVE_ERROR);
+    pthread_mutex_lock(&r->mu);r->fd=fd;pthread_mutex_unlock(&r->mu);
+    /* The root is in error (sticky until restart): later proofs say error too, never proven. */
+    it[0]=prove_item(500,1,0,0x11,data,L);
+    assert(server_store_prove(s,&ex,it,1)==EFS_ERR_IO && it[0].verdict==EFS_PROVE_ERROR);
+    free(other);free(data);free(s);
+    server_put_sync_stop(NULL);quiesce(r);close(r->fd);close(r->record_fd);memset(r,0,sizeof(*r));put_sync_state[0]=0;
+    char cmd[1200];snprintf(cmd,sizeof(cmd),"rm -rf '%s'",root);assert(!system(cmd));
+    puts("store durability: K344 DATA_PROVE proves the exact fragment by the client's identity (missing, flipped, truncated, other generation, other digest, retired, failed barrier) with one barrier PASS");
+}
+
 /* I25 / fragment format 2: no legacy reader. A root marked with format 0
  * (payload-only digest tails) or an unmarked root that already holds
  * fragment data is refused at startup; a fresh root is marked format 1. */
@@ -823,6 +924,10 @@ static void test_root_format(void)
     server->storage_path_count=1;strcpy(server->storage_paths[0],dir);
     booting=1;assert(!server_storage_roots_init(server));booting=0;
     assert(server_storage_root_mode(dir)==(int)EFS_STORAGE_ROOT_FORMAT);
+    assert(server->fresh_roots==1); /* K340: formatted by this start, the first-write proof may arm */
+    server_storage_roots_close(server);
+    booting=1;assert(!server_storage_roots_init(server));booting=0;
+    assert(server->fresh_roots==0); /* K340: a restart on marked roots takes the stock walk */
     server_storage_roots_close(server);
     /* Rewrite the marker as format 0, with a valid marker digest. */
     char path[1100];snprintf(path,sizeof(path),"%s/.efs-engine",dir);
@@ -1003,6 +1108,7 @@ int main(void)
     test_record_ring_pair();
     test_void_write_fails();
     test_recovery_local(data);
+    test_k344_prove();
     if(!async_ran)puts("async durability: SKIP (EFS_STORE_ROOT, else TMPDIR, is not XFS)");
     free(data);
     puts("production PUT durability: O_DIRECT aligned/bounce file and pathname barriers, pinned ancestry, restart/recreation, retries, fault refusal and asynchronous acknowledgement PASS");

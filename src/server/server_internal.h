@@ -73,6 +73,9 @@ struct efsd_server {
      * Cluster advertise (efs_node / HELLO) uses server_format_storage_paths(). */
     char storage_paths[EFS_MAX_STORAGE_PATHS][EFS_MAX_PATH];
     uint32_t storage_path_count;
+    /* K340: every root was formatted by this start, so no fragment file can
+     * predate it; set once by server_storage_roots_init. */
+    uint8_t fresh_roots;
     char storage_path[EFS_MAX_PATH];
     /* D6. Empty means mdraft lives under storage_path (the first
      * --storage root). --meta-storage names a different root; nothing
@@ -181,6 +184,16 @@ int server_put_upload(struct efsd_server *,const uint8_t *,uint32_t,uint8_t *);
 uint64_t server_put_sync_position(struct efsd_server *,uint8_t root);
 /* K110: the proven predecessor barriers (up to EFS_DATA_COMMIT_HISTORY_MAX). */
 uint32_t server_put_sync_history(struct efs_data_commit_history *out);
+/* K344: one fragment the client named; see server_store_prove (store.c). */
+struct server_prove_item {
+    efs_ino_t ino;
+    uint64_t object, mark; /* chunk generation; retire mark read before the authority */
+    uint32_t ci, fi, fragment_len;
+    uint8_t sum[EFS_HASH_SIZE];
+    uint32_t verdict; /* EFS_PROVE_* */
+};
+int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct server_prove_item *it, uint32_t n);
+int server_data_prove(struct efsd_server *s, const uint8_t *body, uint32_t bytes, uint32_t *verdicts, uint32_t *count);
 /* K13 + W154: EFS_MSG_REBUILD_PUT. Stores the one missing fragment of a
  * degraded stripe only when the mark's group holds exactly that mark. */
 int server_rebuild_put(struct efsd_server *,const uint8_t *,uint32_t,uint8_t *);
@@ -330,6 +343,21 @@ extern __thread int efs_tls_write_root;
  * path_used is the root the PUT landed on (-1 until the write picks one). */
 #define EFS_PATH_HINT_SKIP (-2)
 extern __thread int efs_tls_path_hint;
+/* K340: set by nvme_put around one store when the physical key is proven
+ * never written since this member formatted its roots: the root walk is
+ * skipped. Unlike EFS_PATH_HINT_SKIP it leaves create, overwrite and quota
+ * handling untouched. */
+extern __thread int efs_tls_first_write_proof;
+/* K340: the ticket stream (client uuid, session epoch, shard, seq) of the
+ * ticketed PUT this thread is storing; NULL for rebuild and other stores. */
+struct efs_put_first_ctx { uint8_t uuid[16]; uint32_t epoch, shard; uint64_t seq; };
+extern __thread const struct efs_put_first_ctx *efs_tls_put_first_ctx;
+/* 1 when seq is above every seq stored for the stream since this process
+ * started (the entry is recorded either way). Released when the session floor
+ * passes the epoch. */
+int server_put_stream_first(const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t seq);
+void server_put_stream_first_release(const uint8_t uuid[16],uint32_t floor);
+unsigned server_put_stream_first_count(void);
 extern __thread int efs_tls_path_used;
 
 /* Candidate generation for the in-flight fragment PUT/GET (0 = legacy

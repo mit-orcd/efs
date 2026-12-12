@@ -21,6 +21,8 @@
 # set K05_KEEP=1 to keep DIR (e.g. to inspect a failure).
 set -u
 REL=$(cd "$1" && pwd); D=$2; PORT=${3:-18600}
+# the mounts: under DIR, but /data1/efs/mounts/<run>/... when DIR is in a run directory (tests/store_root.py mount_path)
+case $D in /data1/efs/runs/*) M=/data1/efs/mounts/${D#/data1/efs/runs/};; *) M=$D;; esac
 ADDR=${K05_ADDR:-127.0.0.1}
 export EFS_TRANSPORT=${EFS_TRANSPORT:-tcp}
 POSIX_JOBS=${K05_POSIX_JOBS:-2}
@@ -31,9 +33,9 @@ check() { # name rc detail
 stop_all() {
     # A fenced mount can never publish its unwritten data (that is the point
     # of the fence), so A is detached with an explicit discard.
-    (cd "$REL" && ./scripts/client.sh stop --force-discard "$D/mntA" >/dev/null 2>&1)
-    (cd "$REL" && ./scripts/client.sh stop "$D/mntB" >/dev/null 2>&1)
-    for m in "$D/mntA" "$D/mntB"; do mountpoint -q "$m" && fusermount3 -uz "$m" 2>/dev/null; done
+    (cd "$REL" && ./scripts/client.sh stop --force-discard "$M/mntA" >/dev/null 2>&1)
+    (cd "$REL" && ./scripts/client.sh stop "$M/mntB" >/dev/null 2>&1)
+    for m in "$M/mntA" "$M/mntB"; do mountpoint -q "$m" && fusermount3 -uz "$m" 2>/dev/null; done
     for i in 1 2 3; do kill "$(cat "$D/logs/n$i.pid" 2>/dev/null)" 2>/dev/null; done
     sleep 3
     for i in 1 2 3; do kill -9 "$(cat "$D/logs/n$i.pid" 2>/dev/null)" 2>/dev/null; done
@@ -46,7 +48,7 @@ cleanup() {
     else
         rm -rf -- "$D"
     fi
-    rm -f "$D"/.efs-mnt?.lock 2>/dev/null
+    rm -f "$M"/.efs-mnt?.lock 2>/dev/null
     # The parent (e.g. /data1) may only be writable by root; DIR was then
     # created by root and handed to this user, so remove the empty top too.
     [ ! -e "$D" ] || rmdir "$D" 2>/dev/null || sudo -n rmdir "$D" 2>/dev/null
@@ -63,14 +65,14 @@ on_efs() { case $(findmnt -rn -o FSTYPE --mountpoint "$1" 2>/dev/null) in fuse*)
 need_efs() { # A|B ...: end the gate unless each is an EFS mount right now
     local m
     for m in "$@"; do
-        on_efs "$D/mnt$m" && continue
-        echo "GATE FAIL: $D/mnt$m is not an EFS mount; stopping before any more file calls"
+        on_efs "$M/mnt$m" && continue
+        echo "GATE FAIL: $M/mnt$m is not an EFS mount; stopping before any more file calls"
         exit 1
     done
 }
-rm -f "$D"/.efs-mnt?.lock 2>/dev/null # client.sh lock files of an earlier run
+rm -f "$M"/.efs-mnt?.lock 2>/dev/null # client.sh lock files of an earlier run
 [ ! -e "$D" ] || [ -z "$(ls -A "$D")" ] || { echo "$D is not empty"; trap - EXIT; exit 1; }
-mkdir -p "$D"/{n1,n2,n3,logs,mntA,mntB}
+mkdir -p "$D"/{n1,n2,n3,logs} "$M"/{mntA,mntB}
 (cd "$REL" && sha256sum efsd efs-fuse efs-mgmt | sed 's/^/binary /')
 for i in 1 2 3; do
     # K33: the seed starts on its endpoint, members join it; ids come from the cluster.
@@ -87,9 +89,9 @@ for t in $(seq 60); do
 done
 check formed $ok
 for m in A B; do
-    (cd "$REL" && EFS_FUSE_LOG="$D/logs/fuse-$m.log" ./scripts/client.sh $ADDR:$((PORT+1)) "$D/mnt$m" > "$D/logs/client-$m.out" 2>&1)
-    on_efs "$D/mnt$m"; rc=$?
-    check "mount-$m" $rc "$D/mnt$m"
+    (cd "$REL" && EFS_FUSE_LOG="$D/logs/fuse-$m.log" ./scripts/client.sh $ADDR:$((PORT+1)) "$M/mnt$m" > "$D/logs/client-$m.out" 2>&1)
+    on_efs "$M/mnt$m"; rc=$?
+    check "mount-$m" $rc "$M/mnt$m"
     [ $rc = 0 ] || tail -n 5 "$D/logs/client-$m.out"
     need_efs $m
 done
@@ -102,7 +104,7 @@ echo "$out" | grep -q 'rc=0 .*epoch=1 state=1'; check session-active-at-mount $?
 
 # Core POSIX suite on A while its session is live.
 t0=$(date +%s)
-python3 "$REL/tests/posix/posix_suite.py" "$D/mntA" --suite core --jobs "$POSIX_JOBS" \
+python3 "$REL/tests/posix/posix_suite.py" "$M/mntA" --suite core --jobs "$POSIX_JOBS" \
     --results "$D/logs/posix-A.txt" > "$D/logs/posix-A.out" 2>&1
 rc=$?
 summary=$(tail -2 "$D/logs/posix-A.out" | tr '\n' ' ')
@@ -114,11 +116,11 @@ check posix-core-A $rc "$((($(date +%s)-t0)))s $summary"
 # the fence (an open lease taken before the fence; a new open() after it is
 # itself a session mutation and fails).
 need_efs A
-mkdir -p "$D/mntA/k05" && echo before > "$D/mntA/k05/f" && echo keep > "$D/mntA/k05/g" &&
-    echo idle > "$D/mntA/k05/h"
+mkdir -p "$M/mntA/k05" && echo before > "$M/mntA/k05/f" && echo keep > "$M/mntA/k05/g" &&
+    echo idle > "$M/mntA/k05/h"
 check fixtures-A $?
 sync
-python3 - "$D/mntA/k05/g" "$D/logs/reader.go" "$D/logs/reader.out" <<'EOP' &
+python3 - "$M/mntA/k05/g" "$D/logs/reader.go" "$D/logs/reader.out" <<'EOP' &
 import os, sys, time
 fd = os.open(sys.argv[1], os.O_RDONLY)
 open(sys.argv[3] + ".ready", "w").close()
@@ -146,7 +148,7 @@ check fence-A $fence_ok "attempts=$attempt $out"
 
 # Every mutation on A now fails EIO; metadata reads still work.
 need_efs A
-python3 - "$D/mntA/k05" <<'EOP'
+python3 - "$M/mntA/k05" <<'EOP'
 import errno, fcntl, os, sys
 d = sys.argv[1]
 def expect_eio(name, fn):
@@ -203,7 +205,7 @@ grep -q "session $uuidA epoch 1 fenced" "$D/logs/fuse-A.log"; check fence-latche
 
 # B keeps working, and sees A's pre-fence state.
 need_efs B
-python3 - "$D/mntB/k05" <<'EOP'
+python3 - "$M/mntB/k05" <<'EOP'
 import os, sys
 d = sys.argv[1]
 try:

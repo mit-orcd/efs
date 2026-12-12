@@ -18,7 +18,7 @@ neither hook.
 import _thread, codecs, errno, os, re, shutil, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
-from store_root import store_dir, store_root
+from store_root import mount_path, store_dir, store_root
 
 root = Path(__file__).resolve().parents[1]
 EFSD, MGMT, FUSE = root / 'tests/faults/efsd', root / 'efs-mgmt', root / 'efs-fuse'
@@ -149,7 +149,7 @@ class Cluster:
         else:
             self.dir = work / name
             self.dir.mkdir()
-        self.mnt = work / '.m' / name   # mount points stay off the store volume (a host may refuse FUSE there)
+        self.mnt = mount_path(work) / '.m' / name   # mount points stay off the store volume (a host may refuse FUSE there)
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}

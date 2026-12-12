@@ -1,12 +1,19 @@
 """Where test daemons keep their backing stores (AGENTS.md, "EFS backing storage").
 
 EFS_STORE_ROOT names the run's directory on the host's data volume: /data1/efs/runs/<run>, or /data1/NN on a
-numbered slot. There is no fallback. Work directories, logs of the tests and FUSE mount points stay under TMPDIR.
+numbered slot. There is no fallback. Work directories and the tests' logs stay under TMPDIR; so do FUSE mount points,
+except that a TMPDIR inside a run directory mounts under /data1/efs/mounts (mount_path).
 """
 import atexit, os, re, shutil, tempfile
 from pathlib import Path
 
 DESIGNATED = re.compile(r'/data1/(efs/runs/[^/]+|\d\d)(/|$)')
+
+
+def mount_path(path):
+    """Where a mount point that would be PATH goes (AGENTS.md "EFS client mount points"):
+    /data1/efs/runs/<run>/X -> /data1/efs/mounts/<run>/X; anywhere else, PATH."""
+    return Path(re.sub(r'^/data1/efs/runs/', '/data1/efs/mounts/', str(path)))
 
 
 def live_path(path):

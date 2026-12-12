@@ -22,7 +22,7 @@ import socket
 import subprocess
 from raft_form import form
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from store_root import store_root
+from store_root import mount_path, store_root
 import select
 import tempfile
 from raft_tail import commands as raft_commands
@@ -250,10 +250,10 @@ work = Path(tempfile.mkdtemp(prefix='gc-', dir=parents[0]))
 other = Path(tempfile.mkdtemp(prefix='gc-', dir=parents[1]))
 roots = [work/'n1',work/'n2',other/'n3',other/'n4']
 data_roots=[root/('storage'+str(i)) for root in roots for i in range(2)] if a.storage_roots==2 else roots
-mount = a.mount.resolve() if a.mount else work/'mnt'
+mount = a.mount.resolve() if a.mount else mount_path(work)/'mnt'
 if a.mount:
     assert mount.is_dir() and not os.path.ismount(mount) and not any(mount.iterdir()), 'mount path must be empty and unmounted'
-else:mount.mkdir()
+else:mount.mkdir(parents=True)
 digest=hashlib.sha256()
 inputs=[source/'Makefile'] + [x for folder in ('src','include') for x in (source/folder).rglob('*') if x.suffix in ('.c','.h')]
 for path in sorted(inputs):
@@ -328,10 +328,10 @@ if a.namespace_boundary_fault or a.namespace_max_fault:
 servers=[]
 client=None
 peer=None
-peer_mount=a.peer_mount.resolve() if a.peer_mount else work/'peer'
+peer_mount=a.peer_mount.resolve() if a.peer_mount else mount_path(work)/'peer'
 if a.peer_mount:
     assert peer_mount != mount and peer_mount.is_dir() and not os.path.ismount(peer_mount) and not any(peer_mount.iterdir()), 'peer mount must be distinct, empty and unmounted'
-else:peer_mount.mkdir()
+else:peer_mount.mkdir(parents=True)
 handles=[]
 extra_clients=[]
 blocked=None
@@ -2329,7 +2329,7 @@ os.close(fd)
         run(['cc','-O2','-pthread',source/'tests/tools/hardscan.c','-o',work/'hardscan'])
         def start_ior_peers():
             for index in range(1,a.ior_clients):
-                target=work/f'ior-client-{index}';target.mkdir(exist_ok=True)
+                target=mount_path(work)/f'ior-client-{index}';target.mkdir(parents=True,exist_ok=True)
                 log=open(work/f'ior-client-{index}.log','ab');handles.append(log)
                 proc=subprocess.Popen([str(source/'efs-fuse'),f'127.0.0.1:{a.port}',str(target),'-f'],env=env,stdout=log,stderr=log)
                 extra_clients.append((proc,target))
