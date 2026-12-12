@@ -1,6 +1,6 @@
 # Where cost grows: members, stores, objects, metadata groups (Dec 12 2026)
 
-**Verdict: NOTRUN.** A paper inventory, read from the source at devel `d33205964` (rows K352 and K353 from `51d4b6c52`, same source). No build, no host, no run.
+**Verdict: NOTRUN.** A paper inventory, read from the source at devel `d33205964` (rows K352 to K354 from `d51ca75f9`, same source). No build, no host, no run.
 Purpose: the user's question whether EFS scales with more members and more stores. Linked: [W66](../metadata-scaling.md),
 [D113](../decisions.md#d113--more-drives-must-never-make-an-operation-slower-software-uses-every-store-in-parallel-user-dec-11),
 [D48](../decisions.md#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10).
@@ -63,7 +63,7 @@ caps a cluster at 16 members.
 | compaction write amplification (`kv_compact.c`) | a merge rewrites every L1 file of the chosen key range, about 1/16 of the store once large | `open(O_CREAT)`, `mkdir()`, every `fsync()` that publishes chunks | **create cost linear in store size** | **unmeasured**: the KV scale session's estimate, about 10-20x at 100 million files, 100-200x at 1 billion, 400-800x at 4 billion | n/a |
 | chunk rows (`meta_apply/chunk.c`) | one row per 128 KiB of file data: rows grow with stored bytes, not only with objects. 1 PiB is about 8.6e9 rows | `write()` + `fsync()`, `read()` | linear in bytes; packing (files up to 16 KiB) rewrites a file's row, it does not remove it | read | n/a |
 | snapshot export and import (`host_snap_export_pass()`, `host_snap_import_pass()`) | whole group image | a member behind the retained log (about one 512 MiB window) or resyncing, or a new voter | linear in keys, in the GC thread | **measured:** [K108](../k/K108.md) (memory, now bounded; 20-31 million keys took about 26 min to catch up on the old code) | | n/a |
-| periodic export (`host_maybe_snapshot()` to `host_snap_export_pass()`) | **each voter writes its whole group to a file every 512 MiB of Raft commands** (`EFS_RAFT_SNAP_BYTES`), follower behind or not | background, in the GC thread | per byte of log, linear in store size | read; no register row names the cost | n/a |
+| periodic export (`host_maybe_snapshot()` to `host_snap_export_pass()`) | **each voter writes its whole group to a file every 512 MiB of Raft commands** (`EFS_RAFT_SNAP_BYTES`), follower behind or not | background, in the GC thread | per byte of log, linear in store size | **measured** outside a cluster: [K354](../k/K354.md), 3.5 s and 1.01 GB per group at 10 million files; rebuild, reclaim and packing wait meanwhile | n/a |
 | snapshot export row count (`efs_kv_lsm_view_export`) | a 32-bit count of a group's live rows | a new or lagging member never catches up | **hard ceiling** near 4.29e9 rows per group (about 512 TiB of file data in chunk rows) | read: [K352](../k/K352.md) | n/a |
 | segment descriptors (`kv_seg_open`) | one open file per 64 MiB segment; `EMFILE` reported as not found | member start, then all metadata writes | linear in store size | read: [K353](../k/K353.md) | n/a |
 | packer (`packer.c`) | candidate count every 30 s; 64 inode shards per backfill pass; rate caps 5,000 files/s idle, 50 busy | small files after `close()` | count linear in unpacked files; **rate fixed per leader**, not per member | [K151](../k/K151.md) (about 50 s behind) | | n/a |
@@ -88,7 +88,7 @@ caps a cluster at 16 members.
    leaders" from "one disk". Flat rate with leaders busy and members 5 and up idle confirms the limit.
 2. **Metadata store cost grows with its size.** Each voter holds its whole group on one root; the predicted mechanism
    is compaction rewriting about 1/16 of the store per merge, so bytes written per byte inserted grow with the store
-   (unmeasured), and a whole-group export runs every 512 MiB of log. Decide with: write amplification per 1 % of the
+   (unmeasured), and a whole-group export runs every 512 MiB of log ([K354](../k/K354.md)). Decide with: write amplification per 1 % of the
    10 and 100 million rungs of the running KV scale test, then a real-create sample on the bulk-built 1 and 4 billion
    stores (the bulk build has no insert figure of its own), with export time and bytes per step.
    [K352](../k/K352.md) is already a hard ceiling below 4 billion files' worth of chunk rows.
@@ -111,7 +111,6 @@ Searched first: the register bodies, the decisions page, known errors, the guide
 | A member deletes a fragment by opening it on every store root | Overwrite and truncate reclaim cost grows with the store count (D113); K325 names the counters only, K340 the PUT walk |
 | Reclaim deletes on four threads per member whatever the store count | Space after `unlink()` cannot use more drives (D113) |
 | Degraded stripes are rebuilt one at a time by the group leader | Until a stripe is rebuilt, loss of a second member holding it makes `read()` return `EIO`; the window grows with data per member and does not fall with more members |
-| Each voter exports its whole metadata group every 512 MiB of Raft commands | Background cost per byte of log grows with the number of objects |
 | All of a member's metadata sits on one store root | 24 drives, metadata on one (D113) |
 | `statvfs()` asks every member one at a time | `df` costs the sum of the members' replies; one slow member stalls it |
 
@@ -121,7 +120,7 @@ hold there while the row is at VERIFY. A member with data that restarts is the n
 `fresh_roots` the exception: recommended to the coordinator that K340 does not close on fresh stores only, and that its
 gate includes a run after restarting the members. Its owed line names a retry test, not this.
 
-Not proposed: metadata placement (W66), the metadata store limits (K352, K353), rebalancing and removal
+Not proposed: metadata placement (W66), the metadata store limits (K352, K353), the periodic whole-group export (K354), rebalancing and removal
 (documented limit, W132), the read-path miss (first measure the miss rate).
 
 ## Limits of this page
