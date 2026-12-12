@@ -3122,6 +3122,14 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
 
 
 
+#ifdef EFS_BENCH_BUILD
+/* The bench build has no barrier syncer (put_sync is not compiled): nothing is proven. */
+int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct server_prove_item *it, uint32_t n)
+{
+    (void)s; (void)ex; (void)it; (void)n;
+    return EFS_ERR_IO;
+}
+#else
 /* K344: prove named fragments of an earlier incarnation. The identity is the
  * caller's (export 1, inode, chunk, slot, generation = the ticket's object,
  * length, BLAKE3); the file's own header is checked against it, never trusted
@@ -3235,6 +3243,8 @@ int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct serv
     efs_tls_retire_mark = saved_mark;
     return rc;
 }
+
+#endif
 
 int server_read_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t ci, uint32_t fi,
