@@ -475,8 +475,17 @@ Historical October 22 legend (retained):
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | yes | [K349](k/K349.md) |
 | K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | OPEN | yes | [K350](k/K350.md) |
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.2, by the user's word) | OPEN | no | [K351](k/K351.md) |
+| K352 | a metadata group with more than 4,294,967,294 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit (found by reading code, not reproduced) | OPEN | no | [K352](k/K352.md) |
+| K353 | the metadata store holds one open file per segment, and a failed open is reported as NOT_FOUND, so running out of descriptors looks like a missing segment | Server metadata store (kv_seg), error mapping and descriptor use (found by reading code, not reproduced) | OPEN | no | [K353](k/K353.md) |
+| K354 | every member rewrites its whole metadata group's image every 512 MiB of commands, whether or not any member needs it | Server metadata snapshots, cost growing with store size (source reading; scale derived, not measured in a cluster) | OPEN | no | [K354](k/K354.md) |
+| K355 | a member deletes a fragment by opening it on every store root, so reclaim after overwrite or truncate slows as stores are added | Server reclaim, cost growing with store count (D113; source reading, not measured) | OPEN | unstated | [K355](k/K355.md) |
+| K356 | reclaim deletes on four threads per member whatever the store count or backlog, so more drives do not free space faster | Server reclaim, fixed rate per member (D113; source reading, not measured) | OPEN | unstated | [K356](k/K356.md) |
+| K357 | all of a member's metadata sits on one store root, so a member with many drives keeps its key store, Raft log and snapshots on one | Server metadata placement, a cap per member (D113; source reading) | OPEN | unstated | [K357](k/K357.md) |
+| K358 | degraded stripes are rebuilt one at a time by the group leader, so the time to full protection grows with data and not shorter with more members | Server rebuild, a serial cap (source reading; rate measured on one host in K36) | OPEN | no | [K358](k/K358.md) |
+| K359 | statvfs() asks every member for its usage one after another, so df costs the sum of the members' replies | Client statfs, cost growing with member count (source reading) | OPEN | no | [K359](k/K359.md) |
+| K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size (measured on the bare store, not in a cluster) | OPEN | no | [K360](k/K360.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 64 OPEN (351 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 73 OPEN (360 rows).
 <!-- K-REGISTER:END -->
 
 
