@@ -6546,8 +6546,9 @@ int read_proof_host_remote(struct efs_raft_host *h, uint8_t group, int leader,
 /* K341: begin the rounds readers asked for from a reader's thread. The pump begins them, but it may sit in a
  * follower's log fsync() of another group (host_receive_persist releases h->mu there), and a leader answers a read
  * after one heartbeat round whatever its disk does. Safe beside the pump: h->mu covers every field a begin touches
- * (the core, ri_begun, the published view), and read_proof_start_requested begins a round only while
- * read_round < ri_request and none is pending, both read under h->mu, so two starters never begin one round twice.
+ * (the core, read_proof's begun round, the published view), and read_proof_start_requested begins a round only while
+ * the last round is below the requested one and none is pending, both read under h->mu, so two starters never begin
+ * one round twice.
  * Never waits (the mutex may be held by a thread that is not the pump); a reader whose round is still not begun
  * calls it again at each wake (read_proof.c). */
 void read_proof_host_start(struct efs_raft_host *h)
