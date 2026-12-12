@@ -1272,9 +1272,10 @@ efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--gc-sections -o $@ $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB) $(LDFLAGS)
 
 # Metadata KV store bench (src/bench/README.md); not part of `all`.
-KV_BENCH_SRC = src/bench/efs_kv_bench.c src/bench/kv_scale_load.c src/bench/kv_scale_bench.c
-efs-kv-bench: $(KV_BENCH_SRC) src/bench/kv_scale.h $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/meta/meta_apply -o $@ $(KV_BENCH_SRC) $(LIB) $(LDFLAGS) -lm
+KV_BENCH_SRC = src/bench/efs_kv_bench.c src/bench/kv_model.c src/bench/kv_scale_load.c src/bench/kv_scale_bench.c
+# --wrap: --model efsd counts the time the store's locks are waited on.
+efs-kv-bench: $(KV_BENCH_SRC) src/bench/kv_scale.h src/bench/kv_model.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/meta/meta_apply -Wl,--wrap=pthread_mutex_lock,--wrap=pthread_rwlock_rdlock,--wrap=pthread_rwlock_wrlock -o $@ $(KV_BENCH_SRC) $(LIB) $(LDFLAGS) -lm
 
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
 # A new private libfuse (make libfuse) recompiles and relinks the client.

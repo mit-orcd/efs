@@ -1,6 +1,7 @@
 /* efs-kv-bench: the metadata KV store under EFS-shaped work, one process, no daemon, Raft or socket.
  * See usage[] below. An entry is a file as EFS creates it (dentry and inode rows, lane and allocator
  * rows) through the meta_apply functions; --raw uses plain put/get/del of synthetic keys instead. */
+#include "kv_model.h"
 #include "kv_scale.h"
 #include <dirent.h>
 #include <errno.h>
@@ -26,6 +27,12 @@ static const char usage[] =
     "                             readdir_small,readdir_big,pub_new,pub_append,chunkmap,setattr,\n"
     "                             truncate,...), on a store built by one --add-entries\n"
     "  --export PREFIX            snapshot export of both groups to PREFIX.g0 and PREFIX.g2\n"
+    "  --model efsd               the store as one member uses it, for --seconds: one applier (creates),\n"
+    "                             its WAL fsync worker, the export thread and --readers reader threads\n"
+    "  --adopt FILES --big-dirs N take over a store built by the old loader with those figures\n"
+    "model options: --readers N (16), --seconds S (30), --apply-rate max|0|CREATES_PER_S (max),\n"
+    "  --apply-batch N (32: most entries one cycle takes), --order interleaved=M|random|load\n"
+    "  (interleaved=256), --export-every N (5M creates; 0 none; 1 back to back)\n"
     "options (apply to the phases after them):\n"
     "  --threads N    default 1. 1 writes as efsd does: one applying thread, one WAL fsync per 256\n"
     "                 operations. N > 1 is N writers through the store's own locks, each operation\n"
@@ -55,6 +62,7 @@ static const char *path;
 static int threads = 1, nosync, raw, bulk, profile_s;
 static uint32_t big_dirs;
 static uint64_t seed;
+static struct model_cfg MC = {16, 30, -1, 32, 256, 5000000, 0};
 
 static uint64_t run_base(void) { return (seed ? seed++ : (uint64_t)time(NULL)) << 30; }
 
@@ -695,6 +703,38 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--mode")) {
             if (strcmp(v, "real") && strcmp(v, "bulk")) { dprintf(err_fd, "FAIL --mode real|bulk\n"); return 2; }
             bulk = !strcmp(v, "bulk");
+        } else if (!strcmp(a, "--readers")) {
+            MC.readers = atoi(v);
+            if (MC.readers < 0 || MC.readers > 4096) { dprintf(err_fd, "FAIL --readers 0..4096\n"); return 2; }
+        } else if (!strcmp(a, "--seconds")) {
+            MC.seconds = atof(v);
+        } else if (!strcmp(a, "--apply-rate")) {
+            MC.rate = !strcmp(v, "max") ? -1 : !strcmp(v, "0") ? 0 : (double)number(v);
+        } else if (!strcmp(a, "--apply-batch")) {
+            MC.batch = (uint32_t)number(v);
+        } else if (!strcmp(a, "--export-every")) {
+            MC.export_every = !strcmp(v, "0") ? 0 : number(v);
+        } else if (!strcmp(a, "--order")) {
+            if (!strcmp(v, "random")) MC.order = 0;
+            else if (!strcmp(v, "load")) MC.order = 1;
+            else if (!strncmp(v, "interleaved=", 12) && atoi(v + 12) > 1) MC.order = (uint32_t)atoi(v + 12);
+            else { dprintf(err_fd, "FAIL --order interleaved=M|random|load\n"); return 2; }
+        } else if (!strcmp(a, "--model")) {
+            if (strcmp(v, "efsd")) { dprintf(err_fd, "FAIL --model efsd\n"); return 2; }
+            if (!S.entries || S.ndirs <= S.nbig) { dprintf(err_fd, "FAIL --model needs added entries in %s\n", path); return 1; }
+            open_kv();
+            MC.seed = run_base();
+            struct model_files mf = {S.entries, S.ndirs, S.nbig, S.base, S.ino};
+            model_run(kv, path, &MC, &mf);
+        } else if (!strcmp(a, "--adopt")) {
+            if (S.entries || access(path, F_OK)) { dprintf(err_fd, "FAIL --adopt needs a loaded store without a .state\n"); return 1; }
+            static struct plan pl;
+            uint64_t n = number(v);
+            plan_build(&pl, n, big_dirs);
+            S.entries = n, S.ndirs = pl.ndirs, S.nbig = pl.nbig, S.batches = 1;
+            S.base = pl.base, S.ino = pl.ino;
+            S.gone = calloc(n / 8 + 1, 1);
+            state_save();
         } else if (!strcmp(a, "--seed")) {
             seed = strtoull(v, NULL, 0);
         } else if (!strcmp(a, "--big-dirs")) {
