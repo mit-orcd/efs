@@ -472,8 +472,9 @@ Historical October 22 legend (retained):
 | K346 | truncate() returned EIO or EBUSY once while the file was shrunk all the same | Client or server, a shrink under a seven-mount load (rare; seen once, on an unlanded patch) | OPEN | no | [K346](k/K346.md) |
 | K347 | fsync() returned EIO once because a data PUT was refused (rc -13) on a healthy cluster | Client, data upload under a seven-mount load (rare; seen once) | OPEN | no | [K347](k/K347.md) |
 | K348 | fsync() returned EBUSY once after 30 s waiting for the file's append lock, seven mounts on a saturated disk | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
+| K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | yes | [K349](k/K349.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (348 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 62 OPEN (349 rows).
 <!-- K-REGISTER:END -->
 
 
