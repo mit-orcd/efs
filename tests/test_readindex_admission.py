@@ -31,6 +31,7 @@ static int efs_raft_read_pending(struct efs_raft*r){return r->pending;}
 static int efs_raft_read_quorum(struct efs_raft*r){return r->quorum;}
 static int efs_raft_read_begin(struct efs_raft*r){starts++;if(r->fail)return r->fail;r->round++;r->pending=1;r->quorum=0;return EFS_OK;}
 static void read_proof_host_kick(struct efs_raft_host*h){(void)h;kicks++;}
+static void __attribute__((unused)) read_proof_host_start(struct efs_raft_host*h){(void)h;}
 static void host_publish_view(struct group_views*gv,int i,struct efs_raft*r){(void)gv;(void)i;(void)r;published++;}
 '''+s[a:b]+r'''
 int main(void){

@@ -1048,6 +1048,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k134_mtime_rerun.py
 	python3 tests/test_k165_report_wait.py
 	python3 tests/test_host_batch_handoff.py
+	python3 tests/test_k341_read_round_start.py
 	python3 tests/test_k232_leader_hold.py
 	python3 tests/test_receive_persist.py
 	python3 tests/test_raft_sync_rotation.py

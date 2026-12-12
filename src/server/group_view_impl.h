@@ -117,7 +117,7 @@ static inline int host_view_wait_apply(const struct host_view *v, uint64_t want,
           v->read_index >= want && v->applied < v->read_index));
 }
 
-/* The pump starts rounds (host_read_start_requested), so an idle round is
+/* The pump, and a reader that finds h->mu free, start rounds (host_read_start_requested), so an idle round is
  * not a reason to wake this reader: only a proof, a covering round or a
  * change of role, term or replica is. */
 static inline int host_read_wait_ready(const struct host_view *v,

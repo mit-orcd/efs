@@ -54,6 +54,7 @@ static void host_deadline_us(struct timespec*t,long us){(void)us;*t=(struct time
 static int host_past_deadline(const struct timespec*t){(void)t;return deadline;}
 static void host_view_get(struct group_views*h,uint8_t g,struct host_view*v){(void)h;(void)g;if(cv_progress&&++views==2){current.read_done=1;current.proven_done=1;}*v=current;}
 static int host_remote_read_index(struct read_proof*h,uint8_t g,int l,const struct timespec*t,uint64_t*i,int*hint){(void)h;(void)g;(void)l;(void)t;*i=222;*hint=1;return remote_rc;}
+static void __attribute__((unused)) read_proof_host_start(struct efs_raft_host*h){(void)h;}
 static int read_proof_host_wait_applied(struct efs_raft_host*h,uint8_t g,uint64_t i,int*hint){(void)h;(void)g;(void)hint;assert(i==222);return apply_rc;}
 static int host_follower_read_result(int rc,int id,int n,int hint,int*out){(void)id;(void)n;(void)hint;(void)out;return rc;}
 static void host_waiter_sleep(struct group_views*h,uint8_t g,int any,uint64_t i,uint64_t seen,const struct timespec*t,uint64_t r,uint64_t term,int proof_only,struct host_read_floor *floor){(void)floor;(void)h;(void)g;(void)any;(void)i;(void)seen;(void)t;(void)r;(void)term;(void)proof_only;

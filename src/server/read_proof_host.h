@@ -34,8 +34,10 @@ int read_proof_host_gate(struct efs_raft_host *h, uint8_t group, int *hint);
  * peers; `leader` is a preference, -1 allowed. OK fills *rep. Blocks. */
 int read_proof_host_remote(struct efs_raft_host *h, uint8_t group, int leader,
                            struct efs_msg_raft_mkfs_reply *rep);
-/* Wake the pump so it runs a cycle now. */
+/* Wake the pump so it runs a cycle now, and begin the requested round at once when h->mu is free (K341). */
 void read_proof_host_kick(struct efs_raft_host *h);
+/* K341: begin the requested rounds now if h->mu is free; never waits. */
+void read_proof_host_start(struct efs_raft_host *h);
 /* The follower read's applied wait: OK once the local replica applied idx,
  * else NOT_PRIMARY or BUSY; sets *hint. It has its own budget. */
 int read_proof_host_wait_applied(struct efs_raft_host *h, uint8_t group,
