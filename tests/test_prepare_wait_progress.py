@@ -75,6 +75,8 @@ unapplied=r'''
 #define HOST_READ_TRIES 80
 #define HOST_TICK_US 5000
 #define HOST_APPLY_WAIT_CAP_US 2000000ull
+#define HOST_PROGRESS_WAIT_CAP_US 30000000ull
+static __thread int host_wait_progress_only;
 #define EFS_TXN_PREPARE_MAX 256
 #define EFS_TXN_EXCL_VALUE 1
 struct host_view {int has,leader;uint64_t applied;};

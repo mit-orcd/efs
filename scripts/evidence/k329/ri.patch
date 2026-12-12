@@ -1,0 +1,12 @@
+diff --git a/src/server/read_proof.c b/src/server/read_proof.c
+index f80e2de51..18e97c61a 100644
+--- a/src/server/read_proof.c
++++ b/src/server/read_proof.c
+@@ -179,6 +179,7 @@ static int host_remote_read_index(struct read_proof *rp, uint8_t group,
+         if (!c->inflight) {
+             struct efs_msg_raft_mkfs_reply rep;
+             uint64_t round=++c->started;
++            if (getenv("K329_RI")) fprintf(stderr, "k329 read-index group=%u\n", group);
+             c->inflight=1;
+             pthread_mutex_unlock(&c->mu);
+             memset(&rep,0,sizeof(rep));

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1];s=csrc.module('raft_host')
+helper=s[s.index('static int host_session_owner_get('):];helper=helper[:helper.index('\n}')+2]+'\n'
 a=s.index('static int host_namespace_session_prepare(') if 'static int host_namespace_session_prepare(' in s else s.index('static int host_namespace_session_admit_covered(');b=s.index('\n}',s.index('static int host_namespace_session_admit(',a))+2
 code=r'''
 #include "efs/session.h"
@@ -35,7 +36,10 @@ static int accept_unreg_once;
 int efs_session_accept(struct efs_kv *kv,uint32_t sh,const uint8_t id[EFS_OPID_UUID_LEN],uint32_t epoch){(void)kv;(void)sh;(void)id;(void)epoch;accepts++;if(accept_unreg_once){accept_unreg_once=0;return EFS_ERR_UNREGISTERED;}return accept_rc;}
 int efs_session_accept_floor(struct efs_kv *kv,uint32_t sh,const uint8_t u[EFS_OPID_UUID_LEN],uint32_t e,uint64_t *fo,uint64_t *fw){if(fo)*fo=0;if(fw)*fw=0;return efs_session_accept(kv,sh,u,e);} /* K150: nothing collected here */
 uint32_t efs_kv_session_shard(const uint8_t id[EFS_OPID_UUID_LEN]){(void)id;return 1;}
-static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==0);return owner_hosted;}
+static int follows,asks; /* K329: holds the owner group but does not lead it */
+static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==0);return owner_hosted||follows;}
+static int host_leads_view(struct efs_raft_host *h,uint8_t group){(void)h;assert(group==0);return owner_hosted&&!follows;}
+#define host_ask_leader(h,g,c,n,r) (asks++,host_remote_cmd(h,g,c,n,r,-1))
 static int host_session_get(struct efs_raft_host *h,const uint8_t *q,uint32_t n,uint8_t group,int *hint,uint64_t *out){(void)h;(void)group;(void)hint;assert(q[1]==0 && n==22);owner_reads++;*out=owner_value;return owner_rc;}
 static int host_remote_cmd(struct efs_raft_host *h,uint8_t group,const uint8_t *q,uint32_t n,struct efs_msg_raft_mkfs_reply *r,int rid){(void)rid;r->leader_hint=1;return host_session_get(h,q,n,group,NULL,&r->salt);}
 static int host_namespace_session_command(struct efs_raft_host *h,uint8_t group,const uint8_t *q,uint32_t n,int *hint){(void)h;(void)group;(void)hint;
@@ -46,7 +50,7 @@ static int host_namespace_session_command(struct efs_raft_host *h,uint8_t group,
 static int host_session_establish_admit_covered(struct efs_raft_host *h,const uint8_t *q,uint32_t n,uint8_t group,int *hint,uint8_t covered){(void)h;(void)q;(void)n;(void)group;(void)hint;(void)covered;est_checks++;return est_rc;}
 int efs_opid_req_valid(const struct efs_opid_req *q){return q!=NULL;}
 static int host_session_get_covered(struct efs_raft_host *h,const uint8_t *q,uint32_t n,uint8_t group,int *hint,uint64_t *out,uint8_t covered){if(!(covered&(1u<<group))){int rc=host_read_index(h,group,hint);if(rc)return rc;}return host_session_get(h,q,n,group,hint,out);}
-'''+s[a:b]+('' if 'static int host_namespace_session_prepare(' in s else r'''
+'''+helper+s[a:b]+('' if 'static int host_namespace_session_prepare(' in s else r'''
 static int host_namespace_session_prepare(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int *hint,uint8_t covered,int *deferred) {if(deferred)*deferred=0;return host_namespace_session_admit_covered(h,shard,q,hint,covered);}
 ''')+r'''
 static void reset(void){local_floor=accept_rc=local_error=owner_rc=est_rc=command_rc=0;owner_value=7ull|((uint64_t)EFS_SESSION_ACTIVE<<32);creates=registers=establishes=owner_reads=est_checks=accepts=fences=combined=0;read_error=0;}
@@ -55,7 +59,7 @@ int main(void){struct efs_raft_host h={0};struct efs_opid_req q={0};int hint=-1;
  reset();assert(!host_namespace_session_admit(&h,2,&q,&hint));assert(!creates && registers==1 && establishes==1 && owner_reads==1 && est_checks==1 && accepts==1);
  reset();owner_value|=1ull<<40;assert(!host_namespace_session_admit(&h,2,&q,&hint));assert(!creates && !registers && establishes==1 && est_checks==1);
  reset();owner_rc=EFS_ERR_NOT_FOUND;assert(host_namespace_session_admit(&h,2,&q,&hint)==EFS_ERR_UNREGISTERED);assert(!creates && !registers && !establishes && !accepts);
- reset();owner_rc=EFS_ERR_IO;assert(host_namespace_session_admit(&h,2,&q,&hint)==EFS_ERR_IO && !creates && !registers && !establishes);
+ reset();owner_rc=EFS_ERR_IO;assert(host_namespace_session_admit(&h,2,&q,&hint)==(remote?EFS_ERR_BUSY:EFS_ERR_IO) && !creates && !registers && !establishes);
  reset();owner_value=8ull|((uint64_t)EFS_SESSION_ACTIVE<<32);assert(host_namespace_session_admit(&h,2,&q,&hint)==EFS_ERR_FENCED && !registers && !establishes);
  reset();owner_value=7ull|((uint64_t)EFS_SESSION_FENCING<<32);assert(host_namespace_session_admit(&h,2,&q,&hint)==EFS_ERR_BUSY && !registers && !establishes);
  reset();owner_value=7;assert(host_namespace_session_admit(&h,2,&q,&hint)==EFS_ERR_PROTO && !registers && !establishes);
@@ -101,6 +105,9 @@ int main(void){struct efs_raft_host h={0};struct efs_opid_req q={0};int hint=-1;
  reset();command_rc=EFS_ERR_IO;assert(host_namespace_session_prepare(&h,2,&q,&hint,5,&deferred)==EFS_ERR_IO && !deferred && !est_checks);
  reset();owner_value=7ull|((uint64_t)EFS_SESSION_FENCING<<32);
  assert(host_namespace_session_prepare(&h,1,&q,&hint,1,&deferred)==EFS_ERR_BUSY && !deferred && !combined);
+ follows=1;asks=0;reset();
+ assert(!host_namespace_session_admit(&h,2,&q,&hint) && asks==1 && registers==1); /* a following copy is not read */
+ follows=0;
  puts("namespace admission: fresh local/remote authority, unknown owner and missing identity UNREGISTERED, ACTIVE/touched shortcuts, fenced/error rejection and final durable floor PASS");
 }
 '''

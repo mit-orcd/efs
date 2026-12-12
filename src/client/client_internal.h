@@ -403,6 +403,8 @@ int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, un
 int efs_client_rpc_publication_session(uint32_t shard,const struct efs_opid *);
 /* Established-floor scheduling cache; never continuing mutation permission. */
 int efs_client_session_admit(uint32_t shard,const struct efs_opid *);
+/* Set around an admission its caller may give up (a signal): asked between tries, nonzero ends it with BUSY. */
+extern __thread int (*efs_client_session_stop)(void);
 /* Mount session lifecycle (K5). start: create this mount's session on its
  * owner shard; called at mount, and lazily before the first mutation of a
  * library user that never mounted. check: EFS_ERR_FENCED once fenced, else

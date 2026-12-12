@@ -57,6 +57,7 @@ static void efs_client_lookup_note(const struct efs_inode *r) { (void)r; }
 static void efs_client_adopt_lookup(struct efs_inode *a, struct efs_inode *b) { (void)a; (void)b; }
 static void fill_entry_row(fuse_ino_t n, struct fuse_entry_param *e, struct efs_inode *r) { (void)r; e->ino = n; }
 static int fuse_stat_errno_create(int rc, const char *w, efs_ino_t p, const char *n) { (void)w; (void)p; (void)n; return rc ? -EIO : 0; }
+int efs_metadata_interrupted(void) { return 0; }
 static int lookup_fill(fuse_ino_t n, struct fuse_entry_param *e, void *p) { (void)p; e->ino = n; return 0; }
 static int efs_client_stat_refresh(efs_ino_t n, struct efs_inode *o) { memset(o, 0, sizeof(*o)); o->ino = n; return 0; }
 ''' + fn('fuse_stat_errno') + fn('lookup_regular_barrier')+fn('efs_fuse_lookup_at') + r'''

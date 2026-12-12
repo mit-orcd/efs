@@ -1877,6 +1877,24 @@ int efs_metadata_local(struct efs_metadata_barrier *b, const struct efs_inode *r
     return local_take(b, row) ? local_usable(b) : EFS_OK;
 }
 
+int efs_metadata_interrupted(void)
+{
+    return t_req && fuse_req_interrupted(t_req);
+}
+
+/* K329: a read admits its session inside a wait scope. Without one the admission gave up after 8 tries and
+ * stat() returned EBUSY while a member was only behind. A signal ends it between tries. */
+static int admit_reading(uint32_t shard, const struct efs_opid *id)
+{
+    struct efs_wait_scope scope;
+    efs_wait_scope_enter(&scope, efs_client_rpc_deadline_ms());
+    efs_client_session_stop = efs_metadata_interrupted;
+    int rc = efs_client_session_admit(shard, id);
+    efs_client_session_stop = NULL;
+    efs_wait_scope_leave(&scope);
+    return rc == EFS_ERR_BUSY ? EFS_ERR_NO_QUORUM : rc;
+}
+
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
     if (reading && attr_call && attr_call->pending)
@@ -1899,7 +1917,7 @@ int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *r
         return local_usable(b);
     int rc = identity(&b->id);
     if (rc == EFS_OK)
-        rc = efs_client_session_admit(efs_kv_inode_shard(b->ino), &b->id);
+        rc = (reading ? admit_reading : efs_client_session_admit)(efs_kv_inode_shard(b->ino), &b->id);
     if (rc != EFS_OK)
         return rc;
     struct efs_wait_scope scope;

@@ -104,6 +104,7 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
 static int identity(struct efs_opid *id) { (void)id; assert(0); return EFS_ERR_IO; }
 static int efs_client_session_admit(unsigned g, const struct efs_opid *id)
 { (void)g; (void)id; assert(0); return EFS_ERR_IO; }
+static int admit_reading(unsigned g, const struct efs_opid *id) { return efs_client_session_admit(g, id); }
 static void abandon_attr(struct pending_attr *p) { (void)p; assert(0); }
 static void *efs_buf_metadata_alloc(size_t n) { (void)n; assert(0); return NULL; }
 static void efs_buf_metadata_free(void *p, size_t n) { (void)p; (void)n; assert(0); }

@@ -42,6 +42,8 @@ code = r'''
 #define HOST_SESS_CREATE_LEN 22
 #define HOST_SUBMIT_FORWARDED 0x80
 static __thread int host_serving_forward;
+static __thread int host_wait_progress_only;
+static void host_wait_progress_restore(int *outer){host_wait_progress_only=*outer;}
 struct efs_raft_host {struct efs_kv *kv;int single;};
 static int host_hint_leader(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 0;}
 

@@ -1,0 +1,276 @@
+diff --git a/src/client/efs_fuse/delegation.c b/src/client/efs_fuse/delegation.c
+index c9587d762..5113eee59 100644
+--- a/src/client/efs_fuse/delegation.c
++++ b/src/client/efs_fuse/delegation.c
+@@ -606,10 +606,14 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
+     efs_wait_begin(&w);
+     struct recall_wait seen = {0};
+     int terminal = 0;
++    uint64_t k329_from = efs_wait_now_ms(), k329_lock = 0, k329_passes = 0;
+     for (;;) {
+         int waiting;
+         uint64_t previous = recall_deadline(&w);
++        uint64_t k329_before = efs_wait_now_ms();
+         rc = wb_lock_budget(&f->transition);
++        k329_lock += efs_wait_now_ms() - k329_before;
++        k329_passes++;
+         efs_client_rpc_set_deadline_ms(previous);
+         if (rc != EFS_OK)
+             break;
+@@ -631,6 +635,9 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
+         if (rc != EFS_OK)
+             break;
+     }
++    if (efs_dcache_trace_on()) fprintf(stderr, "k329 reconcile ino=%llu open=%d close=%d rc=%d ms=%llu lockms=%llu passes=%llu\n",
++            (unsigned long long)f->ino, opening, closing, rc, (unsigned long long)(efs_wait_now_ms() - k329_from),
++            (unsigned long long)k329_lock, (unsigned long long)k329_passes);
+     efs_wait_operation_moved(w.seen_ms); /* a recall's progress is the caller's too */
+     efs_wait_end(&w, NULL);
+     efs_wait_scope_leave(&scope);
+@@ -656,6 +663,7 @@ static void *drain_callbacks(void *unused)
+         int closing = !f->handles;
+         int stop = stopping;
+         pthread_mutex_unlock(&mu);
++        if (efs_dcache_trace_on()) fprintf(stderr, "k329 dequeue ino=%llu close=%d left=%d\n", (unsigned long long)f->ino, closing, (int)queued);
+         int answered = !stop && reconcile(f, 0, closing) == EFS_OK;
+         pthread_mutex_lock(&mu);
+         f->callback_pass++;
+@@ -684,6 +692,9 @@ static int schedule_callback(struct efs_file_delegation *f)
+         queued++;
+         pthread_cond_signal(&drain_ready);
+     }
++    if (efs_dcache_trace_on())
++        fprintf(stderr, "k329 queue ino=%llu accept=%d queued=%d handles=%d\n", (unsigned long long)f->ino, accept,
++                (int)queued, (int)f->handles);
+     pthread_mutex_unlock(&mu);
+     return accept;
+ }
+@@ -770,11 +781,16 @@ static void *callbacks(void *group)
+         uint64_t asked = efs_wait_now_ms();
+         id.seq = held_shard(efs_raft_shard_group(g + 1));
+         int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen);
++        if (efs_dcache_trace_on()) fprintf(stderr, "k329 next g=%u ino=%llu rc=%d ms=%llu queued=%d\n", g + 1, (unsigned long long)cursor, rc,
++                (unsigned long long)(efs_wait_now_ms() - asked), (int)queued);
+         if (rc == EFS_ERR_FENCED)
+             efs_client_session_fence(rc);
+         if (rc == EFS_OK && cursor) {
+             struct efs_file_delegation *f = file_get(cursor, gen);
+-            if (f && schedule_callback(f))
++            int k329_took = f && schedule_callback(f);
++            if (efs_dcache_trace_on()) fprintf(stderr, "k329 schedule ino=%llu %s queued=%d\n", (unsigned long long)cursor,
++                    k329_took ? "taken" : f ? "REFUSED" : "NOFILE", (int)queued);
++            if (k329_took)
+                 found = 1;
+             else if (f)
+                 file_put(f);
+@@ -1427,8 +1443,13 @@ static void run_attr_step(struct pending_attr *p, int stop)
+     pthread_mutex_unlock(&mu);
+     int rc;
+     int interrupted = !stop && fuse_req_interrupted(p->req);
+-    if (stop || interrupted || efs_wait_now_ms() >= until)
++    if (stop || interrupted || efs_wait_now_ms() >= until) {
+         rc = EFS_ERR_NO_QUORUM;
++        uint64_t k329_now = efs_wait_now_ms();
++        if (efs_dcache_trace_on()) fprintf(stderr, "k329 attr-giveup ino=%llu stop=%d intr=%d since_start=%lld since_moved=%lld past_absolute=%lld\n",
++                (unsigned long long)p->barrier.ino, stop, interrupted, (long long)(k329_now - p->from),
++                (long long)(k329_now - p->moved), p->absolute ? (long long)(k329_now - p->absolute) : 0);
++    }
+     else
+         rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
+     p->moved = w.seen_ms;
+diff --git a/src/client/efs_fuse/support.c b/src/client/efs_fuse/support.c
+index 75fe8347e..0433dc6be 100644
+--- a/src/client/efs_fuse/support.c
++++ b/src/client/efs_fuse/support.c
+@@ -1094,6 +1094,8 @@ static uint64_t inode_allocated_bytes(const struct efs_inode *ino)
+ /* W16.1: BUSY and NOT_PRIMARY are not a missing inode. */
+ int fuse_stat_errno(int rc)
+ {
++    if (rc == EFS_ERR_BUSY || rc == -15)
++        fprintf(stderr, "k329 errno rc=%d from=%p base=%p\n", rc, __builtin_return_address(0), (void *)fuse_stat_errno);
+     if (rc == EFS_OK)
+         return 0;
+     if (rc == EFS_ERR_ACCES)
+diff --git a/src/client/inode_rpc.c b/src/client/inode_rpc.c
+index 5d5373e4e..20b29709e 100644
+--- a/src/client/inode_rpc.c
++++ b/src/client/inode_rpc.c
+@@ -3203,6 +3203,9 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
+             free(payload);return EFS_ERR_PROTO;
+         }
+         struct efs_msg_raft_mkfs_reply reply;memcpy(&reply,payload,bytes);free(payload);
++        if(reply.rc!=EFS_OK)
++            fprintf(stderr,"k329 ticket-rpc op=%d ino=%llu nid=%u attempt=%u rc=%d\n",probe_only,
++                    (unsigned long long)ticket->ino,nid,attempt,reply.rc);
+         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
+         if(reply.rc==EFS_OK && probe_only>2) {
+             if(reply.salt>>n)return EFS_ERR_PROTO;
+@@ -5316,7 +5319,11 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
+                                struct efs_delegation_view *v)
+ {
+     struct efs_msg_raft_mkfs_reply r;
++    uint64_t k329_from = efs_wait_now_ms();
+     int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
++    if (rc != EFS_OK || efs_wait_now_ms() - k329_from > 200)
++        fprintf(stderr, "k329 view ino=%llu rc=%d ms=%llu\n", (unsigned long long)ino, rc,
++                (unsigned long long)(efs_wait_now_ms() - k329_from));
+     if (rc != EFS_OK)
+         return rc;
+     if ((r.salt & 63) > EFS_DELEG_PAUSED ||
+diff --git a/src/client/put_ticket_owner.c b/src/client/put_ticket_owner.c
+index fe632722a..93fb16076 100644
+--- a/src/client/put_ticket_owner.c
++++ b/src/client/put_ticket_owner.c
+@@ -570,7 +570,10 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
+      * settle retires it, whatever this call returns. The lane shard must
+      * know this session first (K5); the client caches that per shard. */
+     uint32_t state = 0;
++    uint64_t k329_from = efs_wait_now_ms();
+     rc = efs_client_session_admit(ticket_shard(out), &out->id);
++    fprintf(stderr, "k329 session-admit ino=%llu rc=%d ms=%llu\n", (unsigned long long)ino, rc,
++            (unsigned long long)(efs_wait_now_ms() - k329_from));
+     if (rc == EFS_OK) {
+         int batched = admit_batched(out);
+         if (batched > 0)
+diff --git a/src/client/write.c b/src/client/write.c
+index 8dc568d53..385ba2ced 100644
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -6208,15 +6208,23 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
+             ack_pos[EFS_NUM_FRAGMENTS];
+         efs_put_snap_order = snap_order;
+         struct efs_put_phase_token admit_phase=efs_put_phase_begin(EFS_PP_ADMIT);
++        struct timespec k329_a, k329_b, k329_c;
++        clock_gettime(CLOCK_MONOTONIC, &k329_a);
+         rc = efs_client_put_admit(ino, chunk_index, nodes, checksums, frag_len,
+                                   delta_off, delta_len, ticket);
+         efs_put_phase_end(admit_phase,rc);
++        clock_gettime(CLOCK_MONOTONIC, &k329_b);
++        fprintf(stderr, "k329 admit ino=%llu rc=%d ms=%lld\n", (unsigned long long)ino, rc,
++                (long long)(k329_b.tv_sec - k329_a.tv_sec) * 1000 + (k329_b.tv_nsec - k329_a.tv_nsec) / 1000000);
+         if (rc != EFS_OK)
+             break;
+         struct efs_put_phase_token run_phase=efs_put_phase_begin(EFS_PP_RUN);
+         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
+                                         ack_pos, &away_mask, &own);
+         efs_put_phase_end(run_phase,rc);
++        clock_gettime(CLOCK_MONOTONIC, &k329_c);
++        fprintf(stderr, "k329 fragments ino=%llu rc=%d ms=%lld\n", (unsigned long long)ino, rc,
++                (long long)(k329_c.tv_sec - k329_b.tv_sec) * 1000 + (k329_c.tv_nsec - k329_b.tv_nsec) / 1000000);
+         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
+             !efs_client_rpc_past_deadline()) {
+             /* K35: a member failed hard and the stripe was acknowledged on
+diff --git a/src/server/put_upload.c b/src/server/put_upload.c
+index e657bcd84..1f5e8da37 100644
+--- a/src/server/put_upload.c
++++ b/src/server/put_upload.c
+@@ -121,7 +121,12 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
+     query[0]=efs_raft_shard_group(efs_kv_lane_shard(ticket.ino,ticket.ci%EFS_META_LANES));
+     query[1]=EFS_MD_REQ_PUT_TICKET_STATUS;memcpy(query+2,body+8,EFS_PUT_TICKET_WIRE_LEN);
+     struct efs_msg_raft_mkfs_reply authority;
++    struct timespec k329_a, k329_b;
++    clock_gettime(CLOCK_MONOTONIC, &k329_a);
+     server_raft_host_submit(query,sizeof(query),&authority);
++    clock_gettime(CLOCK_MONOTONIC, &k329_b);
++    fprintf(stderr, "k329 put-status ino=%llu rc=%d ms=%lld\n", (unsigned long long)ticket.ino, authority.rc,
++            (long long)(k329_b.tv_sec - k329_a.tv_sec) * 1000 + (k329_b.tv_nsec - k329_a.tv_nsec) / 1000000);
+     if(authority.rc!=EFS_OK && getenv("EFS_PUT_TICKET_DBG"))
+         efs_telemetry_log(0,"put-upload status rc=%d hint=%d group=%u\n",authority.rc,
+                 authority.leader_hint,query[0]);
+diff --git a/src/server/raft_host.c b/src/server/raft_host.c
+index 187f1270e..6ff964a3c 100644
+--- a/src/server/raft_host.c
++++ b/src/server/raft_host.c
+@@ -16887,12 +16887,22 @@ static int host_ticket_status_admit(struct efs_raft_host *h,const uint8_t *admis
+     *covered=0;
+     if(len!=HOST_SESS_REG_LEN)return EFS_ERR_INVAL;
+     uint8_t owner=efs_raft_shard_group(efs_kv_session_shard(admission+2));
++    uint64_t k329_from=query_mono_ms();
+     if(host_hosts(h,owner)) {
+         int rc=host_read_index_pair(h,owner,group,hint);
+-        if(rc!=EFS_OK)return rc;
++        if(rc!=EFS_OK){
++            struct host_view a,b;host_view_get(&h->gv,owner,&a);host_view_get(&h->gv,group,&b);
++            fprintf(stderr,"k329 status-proof rc=%d ms=%llu owner=%u leader=%d behind=%llu lane=%u leader=%d behind=%llu\n",rc,
++                    (unsigned long long)(query_mono_ms()-k329_from),owner,a.role==EFS_RAFT_LEADER,
++                    (unsigned long long)(a.commit-a.applied),group,b.role==EFS_RAFT_LEADER,(unsigned long long)(b.commit-b.applied));
++            return rc;
++        }
+         *covered=(uint8_t)((1u<<owner)|(1u<<group));
+     }
+-    return host_session_establish_admit_covered(h,admission,len,group,hint,*covered);
++    int k329_rc=host_session_establish_admit_covered(h,admission,len,group,hint,*covered);
++    if(k329_rc!=EFS_OK)
++        fprintf(stderr,"k329 status-establish rc=%d ms=%llu\n",k329_rc,(unsigned long long)(query_mono_ms()-k329_from));
++    return k329_rc;
+ }
+ 
+ /* Forwarded co-commit commands need the same fresh owner proof as ESTABLISH.
+@@ -17525,7 +17535,10 @@ static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_
+     if (rc != EFS_OK || !state->mirror_pending)
+         return rc;
+     uint64_t revision = state->revision;
++    uint64_t k329_sync = query_mono_ms();
+     int sync = host_delegation_sync(h, group, file, gen, state);
++    fprintf(stderr, "k329 tell ino=%llu rc=%d ms=%llu\n", (unsigned long long)file, sync,
++            (unsigned long long)(query_mono_ms() - k329_sync));
+     if (sync != EFS_OK && sync != EFS_ERR_STALE)
+         return sync;
+     if (sync == EFS_ERR_STALE) {
+@@ -17992,12 +18005,20 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+         memcpy(admission+2,ticket->id.client_uuid,16);
+         wr32be(admission+18,ticket->id.session_epoch);wr32be(admission+22,shard);
+         uint8_t ticket_read_covered=0;
++        uint64_t k329_from=query_mono_ms();
+         rc=cmd[0]==EFS_MD_REQ_PUT_TICKET_STATUS ?
+             host_ticket_status_admit(h,admission,sizeof(admission),group,&hint,&ticket_read_covered):
+             host_session_establish_admit(h,admission,sizeof(admission),group,&hint);
++        uint64_t k329_proof=query_mono_ms()-k329_from;
++        if(cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT && rc!=EFS_OK)
++            fprintf(stderr,"k329 ticket-admit ino=%llu proof rc=%d ms=%llu\n",(unsigned long long)ticket->ino,rc,
++                    (unsigned long long)k329_proof);
+         if(rc!=EFS_OK){out->rc=rc;out->leader_hint=hint;return;}
+         if(cmd[0]!=EFS_MD_REQ_PUT_TICKET_STATUS)
+             rc=host_propose_wait_idx(h,group,cmd,clen,&hint,&idx);
++        if(cmd[0]==EFS_MD_CMD_PUT_TICKET_ADMIT)
++            fprintf(stderr,"k329 ticket-admit ino=%llu proof_ms=%llu propose rc=%d ms=%llu\n",(unsigned long long)ticket->ino,
++                    (unsigned long long)k329_proof,rc,(unsigned long long)(query_mono_ms()-k329_from-k329_proof));
+         /* A successful exact-index waiter already proves this command's
+          * committed apply. Recheck the local floor and immutable ticket
+          * below; another quorum round adds no proof to that submission.
+@@ -18115,7 +18136,9 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+         }
+         int park = cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && !file && !gen; /* asked from the start: nothing known */
+         uint64_t seen = park ? host_delegation_published() : 0; /* before the ReadIndex: see above */
++        uint64_t k329_ri = query_mono_ms();
+         rc = host_read_index(h, group, &hint);
++        k329_ri = query_mono_ms() - k329_ri;
+         /* D92: the poll is the contact an idle holder keeps. Its seq names (+1) a shard it holds rights on;
+          * a fence has left its rejection floor there, in this group. */
+         if (rc == EFS_OK && cmd[0] == EFS_MD_REQ_DELEGATION_NEXT && id.seq && id.seq <= EFS_SESSION_BITS &&
+@@ -18137,7 +18160,11 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
+             out->salt = gen;
+         } else if (rc == EFS_OK) {
+             struct efs_delegation state;
++            uint64_t k329_view = query_mono_ms();
+             rc = host_delegation_view(h, group, file, gen, &hint, &state);
++            fprintf(stderr, "k329 mview ino=%llu who=%02x%02x%02x%02x rc=%d ri_ms=%llu view_ms=%llu\n", (unsigned long long)file,
++                    id.client_uuid[0], id.client_uuid[1], id.client_uuid[2], id.client_uuid[3], rc,
++                    (unsigned long long)k329_ri, (unsigned long long)(query_mono_ms() - k329_view));
+             if (rc == EFS_OK) {
+                 int owner = state.owner.session_epoch == id.session_epoch &&
+                     !memcmp(state.owner.client_uuid, id.client_uuid, sizeof(id.client_uuid));
+diff --git a/tests/test_k236_cross_mount.py b/tests/test_k236_cross_mount.py
+index 068cbbf77..b46ff4754 100644
+--- a/tests/test_k236_cross_mount.py
++++ b/tests/test_k236_cross_mount.py
+@@ -975,7 +975,8 @@ def stat_beside_creates(cluster):
+     stop, made, failed = threading.Event(), [0] * len(dirs), [None] * len(dirs)
+ 
+     def load(i):
+-        while not stop.is_set():
++        # K329 controls: K329_NOLOAD no creates at all, K329_IDLE_A none from the creator mount (dirs 0 to 7)
++        while not stop.is_set() and not os.environ.get('K329_NOLOAD') and not (os.environ.get('K329_IDLE_A') and i < 8):
+             try:
+                 os.close(os.open(dirs[i] / f'f{made[i]}', new, 0o644))
+             except OSError as e:

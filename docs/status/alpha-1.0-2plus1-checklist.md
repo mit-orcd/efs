@@ -452,7 +452,7 @@ Historical October 22 legend (retained):
 | K326 | every rename(), link() or rmdir() takes a transaction number from one counter | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K326](k/K326.md) |
 | K327 | opens, appends and chunk flushes update small shared totals | Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K327](k/K327.md) |
 | K328 | a failed write of the forgotten barrier history is ignored, and the drop or recovery mark that depends on it goes ahead | server, recovery: barrier history (K110) forgotten in memory but possibly not on disk | FIXED | no | [K328](k/K328.md) |
-| K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | OPEN | yes | [K329](k/K329.md) |
+| K329 | stat() of a file another mount holds open returns EIO or EBUSY, or the right size after up to 17 s, beside a create load on a loaded host | client or server, stat() beside another mount's open writer and a create load (three members on one host, TCP loopback) | VERIFY | yes | [K329](k/K329.md) |
 | K330 | a rebuilt fragment lost within 2 s of its mark being retired is forgotten, leaving the stripe with 2 of 3 fragments and no mark | server, recovery: the watch pass after a rebuild counts a failed or vanished copy as superseded (redundancy lost silently; bytes stay right) | FIXED | no | [K330](k/K330.md) |
 | K331 | a member stores one mount's fragments one at a time (per-session storage guard) | Alpha 1.1 hot-path shared state (speed; no wrong result): a member's per-session storage guard serialises one mount's fragment PUTs | OPEN | no | [K331](k/K331.md) |
 | K332 | 16 writers on one mount send about 10% more fragment PUTs than the data needs | Alpha 1.1 hot-path (speed; no wrong result): extra fragment PUTs from one mount under many writers | FIXED | no | [K332](k/K332.md) |
@@ -469,7 +469,7 @@ Historical October 22 legend (retained):
 | K343 | TSan reports a race on the always-locked reserved count in a cancelled fuse worker's thread-exit destructor (false report, suppressed) | client, TSan false report in the buffer pool (TSan lane; no wrong result, every access holds the lock) | VERIFY | no | [K343](k/K343.md) |
 | K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | VERIFY | yes | [K344](k/K344.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 16 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (344 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 17 VERIFY / 8 CLOSED / 9 DECIDED / 58 OPEN (344 rows).
 <!-- K-REGISTER:END -->
 
 

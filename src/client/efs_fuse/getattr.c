@@ -296,7 +296,7 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
             if (barrier.observing_shared && end == EFS_ERR_STALE)
                 continue;
             if (rc != EFS_OK || end != EFS_OK)
-                return fuse_stat_errno(rc != EFS_OK ? rc : end);
+                return efs_metadata_interrupted() ? -EINTR : fuse_stat_errno(rc != EFS_OK ? rc : end);
             break;
         }
     }
