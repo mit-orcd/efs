@@ -108,7 +108,8 @@ try:
     # landed before node 3 ran out of room is the cluster's order, so count.
     cis=re.findall(rf'dcache-inode-gone ino={gone} ci=(\d+):',log)
     assert cis and len(cis)==len(set(cis)) and len(cis)<=8,(cis,log[-3000:])
-    assert 'report-sync-fail' not in log,log[-3000:]
+    # A report retried during the refused close answers QUOTA (rc=-11), the expected ENOSPC path; K102's loop is rc=-3/-14.
+    assert all(l.endswith('rc=-11') for l in re.findall(r'report-sync-fail[^\n]*',log)),log[-3000:]
     # The refused close logged rc=-11 before the removal. At most the pass that
     # found the inode gone may log NOT_FOUND/STALE; never a retry loop.
     retries=len(re.findall(rf'dcache-flush-fail ino={gone} stage=put rc=-(?:3|14)\b',log))
