@@ -28,9 +28,10 @@ class WorkPaths(unittest.TestCase):
                 self.make(f'{root}/w', f'{root}/o')
 
     def test_live_paths_are_refused(self):
+        # on a host where the live directory exists, the existing-directory refusal fires first
         for live in ('/data1/efs/n1/w', '/data1/efs/mnt/w', '/data1/efs/orcd-mini-mnt/w',
                      '/data1/efs/mounts/r1/w', '/data1/efs/runs'):
-            with self.assertRaisesRegex(ValueError, 'reserved infrastructure path'):
+            with self.assertRaisesRegex(ValueError, 'reserved infrastructure path|refusing existing directory'):
                 self.make(live, '/data1/efs/runs/r1/o')
 
 
