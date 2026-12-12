@@ -29,6 +29,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D119 — ior may be downloaded and built on the test hosts (user, Dec 12)
+
+The user, Dec 12, answering whether sessions may download and build `ior` on gate hosts for groups Hh and Hi (K018, K038) and D48's 3/6/9 scaling: "Yes, build ior".
+
+What holds:
+- Sessions may fetch the `ior` 4.0.0 release source from its upstream repository and build it under `$HOME/efs-tools/ior-4.0.0-ompi/`, the path `scripts/candidate_groups.tsv` already uses, on the hosts that run those groups. They build against an MPI already on the host (system package or module); building MPI from source is not covered and comes back to the coordinator.
+- One build per host, kept until `ior` changes, as for libfuse (D116).
+- Downloads beyond `ior` still need the user's word.
+
 ## D118 — K263 to K267 and K339 do not block alpha 1.0; they are alpha 1.1 (user, Dec 11)
 
 The user, Dec 11, answering the coordinator's question whether the RDMA read hot paths (K263-K267) and the single-writer target (K339) stay out of alpha 1.0: "Yes, alpha 1.1".
