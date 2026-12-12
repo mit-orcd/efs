@@ -1,7 +1,10 @@
 /* Temporary loader for the KV scale test. No daemon, no Raft, no sockets: one efs_kv_lsm store.
  *   kv_scale_load real  DIR FILES BIGDIRS          every row through the real apply functions
  *   kv_scale_load bulk  DIR FILES BIGDIRS THREADS  the same rows written as sorted L1 segments
- *   kv_scale_load burst DIR FILES BIGDIRS COUNT    COUNT more real creates into existing LOCAL dirs
+ *   kv_scale_load burst DIR FILES BIGDIRS COUNT [OUT]
+ *       COUNT more real creates into existing LOCAL dirs. With OUT, after COUNT/3 creates a second
+ *       thread exports both groups from one pinned view (as raft_host's GC thread does) while the
+ *       creates go on; SNAPRUN reports the create rate before and during the export.
  *   kv_scale_load export DIR OUT                   snapshot export of groups 0 and 2 to OUT.g0, OUT.g2
  * real and burst hold the WAL sync for HOLD creates (one fsync per HOLD) and obey apply_room, as
  * raft_host's apply does. */
@@ -62,6 +65,17 @@ static void seg_report(const char *dir)
            n[0], bytes[0], n[1], bytes[1], m ? l0[m / 2] : 0, m ? l0[m * 95 / 100] : 0);
 }
 
+static uint64_t fd_count(void)
+{
+    uint64_t n = 0;
+    DIR *d = opendir("/proc/self/fd");
+    struct dirent *e;
+    if (!d) return 0;
+    while ((e = readdir(d))) n += e->d_name[0] != '.';
+    closedir(d);
+    return n - 1; /* the scan's own */
+}
+
 struct prog {
     const char *dir;
     struct efs_kv *kv;
@@ -77,10 +91,10 @@ static void prog_line(struct prog *p, const char *tag)
     struct efs_kv_lsm_stats st = {0};
     efs_kv_lsm_stats(p->kv, &st);
     printf("%s done=%" PRIu64 " rate=%.0f wr=%" PRIu64 " wr_total=%" PRIu64 " stall_s=%.1f t=%.1f rss_kb=%" PRIu64
-           " mt=%" PRIu64 " l0_bytes=%" PRIu64 " n_l0=%u n_l1=%u flushes=%" PRIu64 " compactions=%" PRIu64,
+           " mt=%" PRIu64 " l0_bytes=%" PRIu64 " n_l0=%u n_l1=%u flushes=%" PRIu64 " compactions=%" PRIu64 " fds=%" PRIu64,
            tag, p->done, (double)(p->done - p->last_done) / (t - p->last_t), wr - p->last_wr, wr - p->wr0,
            (double)p->stall_us / 1e6, t - p->t0, proc_val("/proc/self/status", "VmRSS:"),
-           st.mt_bytes, st.l0_bytes, st.n_l0, st.n_l1, st.flushes, st.compactions);
+           st.mt_bytes, st.l0_bytes, st.n_l0, st.n_l1, st.flushes, st.compactions, fd_count());
     seg_report(p->dir);
     printf("\n");
     fflush(stdout);
@@ -199,8 +213,30 @@ static void load_real(const char *dir, struct plan *pl)
     finish(&p);
 }
 
-static void load_burst(const char *dir, struct plan *pl, uint64_t count)
+struct snaprun { struct efs_kv_lsm_view *view; const char *out; pthread_t th; double t0, s; int done; };
+
+static void *snap_export(void *arg)
 {
+    struct snaprun *x = arg;
+    for (int g = 0; g <= 2; g += 2) {
+        char path[2048];
+        struct stat st;
+        double t = now_s();
+        snprintf(path, sizeof(path), "%s.g%d", x->out, g);
+        OK(efs_kv_lsm_view_export(x->view, (uint8_t)g, path));
+        OK(stat(path, &st) ? EFS_ERR_IO : EFS_OK);
+        printf("SNAPRUN group=%d s=%.3f bytes=%" PRIu64 "\n", g, now_s() - t, (uint64_t)st.st_size);
+    }
+    x->s = now_s() - x->t0;
+    __atomic_store_n(&x->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void load_burst(const char *dir, struct plan *pl, uint64_t count, const char *snap_out)
+{
+    struct snaprun sx = {0};
+    uint64_t before = count / 3, during = 0;
+    double during_s = 0;
     struct efs_kv *kv = open_store(dir);
     struct prog p;
     uint64_t seq0 = (uint64_t)time(NULL) << 30; /* above every earlier run's opid window */
@@ -215,7 +251,22 @@ static void load_burst(const char *dir, struct plan *pl, uint64_t count)
     fprintf(f, "%" PRIu64 "\n", prev + count);
     fclose(f);
     prog_start(&p, dir, kv, count);
+    double t_start = now_s(), before_s = 0;
     for (uint64_t k = prev; k < prev + count; k++) {
+        if (snap_out && p.done == before) {
+            int rc;
+            before_s = now_s() - t_start;
+            sx.out = snap_out;
+            sx.t0 = now_s();
+            while ((rc = efs_kv_lsm_flush_nowait(kv)) == EFS_ERR_BUSY) usleep(1000);
+            OK(rc);
+            OK(efs_kv_lsm_view_pin(kv, &sx.view));
+            OK(pthread_create(&sx.th, NULL, snap_export, &sx) ? EFS_ERR_IO : EFS_OK);
+        }
+        if (sx.view && !during_s && __atomic_load_n(&sx.done, __ATOMIC_ACQUIRE)) {
+            during_s = now_s() - sx.t0;
+            during = p.done - before;
+        }
         char name[24];
         uint64_t ino;
         uint32_t i = pl->nbig + (uint32_t)(mix64(k ^ SALT) % (pl->ndirs - pl->nbig));
@@ -223,6 +274,15 @@ static void load_burst(const char *dir, struct plan *pl, uint64_t count)
         op_begin(&p);
         create_one(kv, pl->ino[i], name, seq0 + k, T0 + pl->ndirs + pl->files + 1 + k, &ino);
         op_end(&p);
+    }
+    if (sx.view) {
+        if (!during_s) { during_s = now_s() - sx.t0; during = p.done - before; }
+        int cut = !__atomic_load_n(&sx.done, __ATOMIC_ACQUIRE); /* creates ran out first */
+        OK(pthread_join(sx.th, NULL) ? EFS_ERR_IO : EFS_OK);
+        efs_kv_lsm_view_unpin(sx.view);
+        printf("SNAPRUN before_rate=%.0f during_rate=%.0f during_creates=%" PRIu64
+               " export_s=%.3f export_outlived_creates=%d\n",
+               before / before_s, during / during_s, during, sx.s, cut);
     }
     finish(&p);
 }
@@ -646,7 +706,7 @@ int main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "export")) { export_store(argv[2], argv[3]); return 0; }
     if (argc < 5) {
-        fprintf(stderr, "usage: %s real|bulk|burst DIR FILES BIGDIRS [THREADS|COUNT]\n", argv[0]);
+        fprintf(stderr, "usage: %s real|bulk|burst DIR FILES BIGDIRS [THREADS | COUNT [SNAPOUT]]\n", argv[0]);
         return 2;
     }
     static struct plan pl;
@@ -655,7 +715,7 @@ int main(int argc, char **argv)
     fflush(stdout);
     if (!strcmp(argv[1], "real")) load_real(argv[2], &pl);
     else if (!strcmp(argv[1], "bulk")) load_bulk(argv[2], &pl, argc > 5 ? atoi(argv[5]) : 16);
-    else if (!strcmp(argv[1], "burst") && argc > 5) load_burst(argv[2], &pl, strtoull(argv[5], NULL, 0));
+    else if (!strcmp(argv[1], "burst") && argc > 5) load_burst(argv[2], &pl, strtoull(argv[5], NULL, 0), argc > 6 ? argv[6] : NULL);
     else return 2;
     return 0;
 }

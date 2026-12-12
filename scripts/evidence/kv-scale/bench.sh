@@ -3,6 +3,8 @@
 # 1. full timing run (cold/warm reads, every operation and mix, reader threads)
 # 2. open time after SIGKILL of the loader's own burst (by its pid)
 # 3. perf record -g per operation
+# Before 2: create rate while both groups export (snapshot), BURST creates; BURST * 2/3 must outlast
+# the export. open_fds is the fds column of the progress lines.
 set -u
 b=$1; s=$2; files=$3; big=$4; o=$5; burst=${6:-2000000}
 mkdir -p "$o" && cd "$o" || exit 1
@@ -10,6 +12,10 @@ ulimit -n "$(ulimit -Hn)"
 cat /proc/loadavg
 "$b/kv_scale_bench" "$s" "$files" "$big" threads >bench.log 2>bench.err || echo "FAIL bench"
 grep -h "^OPEN\|^OP\|^COUNT\|^RSS\|^LOAD\|^DONE" bench.log
+"$b/kv_scale_load" burst "$s" "$files" "$big" "$burst" "$o/snap" >snap.log 2>snap.err || echo "FAIL snaprun"
+grep -h "^SNAPRUN" snap.log
+echo "open_fds_max $(grep -o 'fds=[0-9]*' snap.log | cut -d= -f2 | sort -n | tail -1)"
+rm -f "$o/snap.g0" "$o/snap.g2"
 "$b/kv_scale_load" burst "$s" "$files" "$big" "$burst" >kill.log 2>kill.err &
 p=$!
 sleep 15
