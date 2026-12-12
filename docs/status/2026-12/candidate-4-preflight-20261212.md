@@ -6,7 +6,7 @@
 
 | group | rows | verdict | host | group wall |
 | --- | --- | --- | --- | ---: |
-| `SK`, TCP soak | K015, K029, K183, K198 | SK_VERDICT | fcstor004 | SK_WALL |
+| `SK`, TCP soak | K015, K029, K183, K198 | **PASS**, 33 events, every acknowledged write exact | fcstor004 | 14,597 s |
 | `Q6T`, with `a13-node-addition` | K033, K044 | **PASS**, 19 gates | fcstor005 | 3,307 s |
 | `Hc`, seven POSIX suites over TCP | K021 | **PASS**, seven suites rc 0 in 51 s, seven clean stops | fcstor003 | 55 s |
 | `Hc` on efs2 | K021 | NOTRUN, host limit | efs2 | 0 s |
@@ -27,7 +27,13 @@ The driver reads FAIL: the harness raised `FileNotFoundError` on the file the 36
 
 ## SK
 
-SK_DETAIL
+`SK` PASS, rc 0, 14,597 s (04:28:20Z to 08:31:35Z), 7 members, 2 mounts, TCP, seed 12345, work and stores under `/tmp/efs/mounts/pf-sk/` and `/data1/08/pfsk`.
+
+- All 33 scheduled events completed: 23 clean server stops, 4 server crashes, 4 client kills, 2 member adds.
+- Driver's reason: "every acknowledged current version and append exact on both mounts; protection/recovery bounds passed; RSS NOTRUN". 512 files; no `foreign` `efsd` process on the host at the end.
+- **The candidate 3 `EBUSY` did not happen.** The node logs hold 6 voluntary group 0 leader step-downs: 05:09:26, 05:49:26, 05:59:26, 06:49:26, 08:09:26 (five scheduled clean stops) and 08:31:34 (teardown). The 05:09:26 one is the clean stop at 2,400 s of load; candidate 3 first failed at 2,470 s. No `ftruncate()` error stopped the workload.
+- Memory trend (part of K183, K198): NOTRUN, the judge needs 12 h of load and the run has 4; both mounts stayed under their cap (peak 199.3 MiB, cap 823.2 MiB). The driver still marks K183 and K198 PASS, with that note.
+- K015 and K029 read NOTRUN in the driver's table only because their other groups (`OT`, `OR`, `SR`) were skipped; their `SK` part is PASS. K298 has no `SK` column (its groups are `G` and `K298`, not run here): this soak is the field check of its fix, not its row result.
 
 ## ior
 
@@ -59,6 +65,6 @@ Put `g=` the wanted group (`Q6T`, `Hc`; `Hh` and `Hi` together by excluding both
 
 ## Evidence and limits
 
-- Raw captures were removed after this summary; the hashes below identify the `SK` record. SK_HASH
+- Raw captures were removed after this summary; the hashes below identify the `SK` record. `sk/o/result.json` sha256 `5e3d7b14258c47ddd9fd84af578f1db12344c6bdb034ec0adc67064e4920e00f`, `sk/o/timeline.jsonl` sha256 `1681861fd6f3b443ecc9798b14b160428b1f7cdaeb79005fba0bb1a2ebf4ca94`.
 - One run of each group on one host; all members on one host, loopback, SIGKILL or clean stops, not power loss.
 - `Q6T`'s rows read NOTRUN in the driver's table because other groups were skipped in the attempt; the group itself is PASS.
