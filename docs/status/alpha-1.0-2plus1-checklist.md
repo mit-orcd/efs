@@ -423,7 +423,7 @@ Historical October 22 legend (retained):
 | K297 | Reclaim removes a chunk or a packed segment while a recovery proof guards it | server, store: reclaim against recovery (reported by another agent, Codex; not yet reproduced on this workstream) | FIXED | yes | [K297](k/K297.md) |
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | FIXED | yes | [K298](k/K298.md) |
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
-| K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
+| K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | VERIFY | yes | [K300](k/K300.md) |
 | K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | FIXED | yes | [K301](k/K301.md) |
 | K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.2 observability (D110): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
 | K303 | a system call cannot be followed from the mount to the members | Alpha 1.2 observability (D110): a call ID on the wire | OPEN | no | [K303](k/K303.md) |
@@ -470,7 +470,7 @@ Historical October 22 legend (retained):
 | K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | VERIFY | yes | [K344](k/K344.md) |
 | K345 | stat() of a file another mount holds open returns the right size only after 6 to 32 s beside a create load on a slow disk | client and server, `stat()` beside another mount's open writer under a disk stall (three members on one host, TCP) | OPEN | yes | [K345](k/K345.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 17 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (345 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 58 OPEN (345 rows).
 <!-- K-REGISTER:END -->
 
 

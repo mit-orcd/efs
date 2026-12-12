@@ -251,3 +251,4 @@ K340	b	G	test_k340_first_write,test_store_durability	-	-	tcp	3	30
 K256	b	G	test_raft	-	-	tcp	3	30
 K329	b	G	test_k329_resume,test_session_admission,test_namespace_authority,test_ticket_status_pair,test_apply_wait	-	-	tcp	3	30
 K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
+K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
