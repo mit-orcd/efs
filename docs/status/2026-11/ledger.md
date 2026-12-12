@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 469: K329 VERIFY (wrong answers); K345 opened (late answers)](ledger/20261212-191-k329-verify-k345.md): **Dec 12**
 - [Wave 462: K341 VERIFY](ledger/20261212-190-k341-verify.md): **Dec 12**
 - [Wave 453: D118](ledger/20261211-189-d118.md): **Dec 11**
 - [Wave 450: K339 evidence](ledger/20261211-188-k339.md): **Dec 11**

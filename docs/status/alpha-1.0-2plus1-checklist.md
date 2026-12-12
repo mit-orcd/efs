@@ -468,8 +468,9 @@ Historical October 22 legend (retained):
 | K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |
 | K343 | TSan reports a race on the always-locked reserved count in a cancelled fuse worker's thread-exit destructor (false report, suppressed) | client, TSan false report in the buffer pool (TSan lane; no wrong result, every access holds the lock) | VERIFY | no | [K343](k/K343.md) |
 | K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | VERIFY | yes | [K344](k/K344.md) |
+| K345 | stat() of a file another mount holds open returns the right size only after 6 to 32 s beside a create load on a slow disk | client and server, `stat()` beside another mount's open writer under a disk stall (three members on one host, TCP) | OPEN | yes | [K345](k/K345.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 17 VERIFY / 8 CLOSED / 9 DECIDED / 58 OPEN (344 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 17 VERIFY / 8 CLOSED / 9 DECIDED / 59 OPEN (345 rows).
 <!-- K-REGISTER:END -->
 
 
