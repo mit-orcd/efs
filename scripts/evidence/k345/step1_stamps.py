@@ -36,10 +36,10 @@ edit(D, r'due->mirror_due = 0;\n    pthread_mutex_unlock\(&mu\);',
 # the rights change's two commits, by the member that proposes them
 S = 'src/server/raft_host.c'
 edit(S, r'int rc = host_delegation_step\(h, home \^ 2u, cmd\);',
-     lambda m: m[0] + '\n        ' + line('k345 leg op=mirror ino=%llu rc=%d', INO + 'rd64be(cmd + 30), rc'))
+     lambda m: m[0] + '\n        ' + line('k345 leg op=mirror ino=%llu rc=%d', INO + 'rd64be(cmd + 2), rc'))
 edit(S, r'return host_delegation_step\(h, home, cmd\);\n\}',
      lambda m: 'int k345 = host_delegation_step(h, home, cmd);\n    %s\n    return k345;\n}'
-               % line('k345 leg op=sync ino=%llu rc=%d', INO + 'rd64be(cmd + 30), k345'))
+               % line('k345 leg op=sync ino=%llu rc=%d', INO + 'rd64be(cmd + 2), k345'))
 # keep every run's member and mount logs, and name the stat()ed inode
 edit('tests/test_k236_cross_mount.py', r'    shutil\.rmtree\(work\)\n    return 0',
      lambda m: "    if os.environ.get('K345_KEEP'):\n        for log in (work / 'cluster').glob('*.log'):  # a link to the store root: rglob would not follow it\n"
