@@ -383,6 +383,42 @@ static void *commit_one(void *arg)
  * An operation with no end (a scope without one, no thread deadline) keeps no
  * reserve: it waits for every COMMIT, each ended by its own `deadline`.
  * Answers are progress of an operation around this one. */
+static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadline)
+{
+    const struct efs_wait_scope *outer = efs_wait_current();
+    if (outer && outer->absolute_ms && outer->absolute_ms < deadline)
+        deadline = outer->absolute_ms;
+    const int no_end = outer && !outer->absolute_ms && !efs_net_deadline_ms();
+    uint64_t now = efs_wait_now_ms(), answered = 0;
+    uint64_t reserve = deadline > now ? (deadline - now) / 4 : 0;
+    if (reserve > 5000) reserve = 5000;
+    uint64_t proof_at = deadline - reserve;
+    struct efs_wait w;
+    efs_wait_begin(&w);
+    pthread_mutex_lock(&g->mu);
+    for (;;) {
+        if (g->answered_ms != answered) {
+            answered = g->answered_ms;
+            efs_wait_event(); /* progress of an operation around this one */
+        }
+        now = efs_wait_now_ms();
+        if (g->completed >= n || (!no_end && now >= proof_at))
+            break;
+        /* Inside a scope a wait also ends for lack of progress: not this one. */
+        efs_wait_moved(&w, now);
+        if (efs_wait_cond(&w, &g->cv, &g->mu, NULL, no_end ? 0 : proof_at) != EFS_OK)
+            break;
+    }
+    pthread_mutex_unlock(&g->mu);
+    efs_wait_end(&w, NULL);
+}
+
+static char frag_letter(uint8_t st)
+{
+    return st == FRAG_DURABLE ? 'D' : st == FRAG_PENDING ? 'P' : st == FRAG_LOST ? 'L' :
+           st == FRAG_MISSING ? 'M' : st == FRAG_MARKED ? 'K' : '?';
+}
+
 /* K344: ask the restarted member to prove up to EFS_DATA_PROVE_MAX fragments (exact identity from the
  * client's record; the member verifies them and runs one barrier). EFS_OK with a verdict each, or the
  * failure: nothing is then proven. Idempotent, so a transport failure is retried once like COMMIT. */
@@ -428,42 +464,6 @@ static int prove_rpc(efs_node_id_t node, const struct stripe *const *st, const i
     }
     efs_client_rpc_set_deadline_ms(saved);
     return rc;
-}
-
-static void commit_group_wait(struct commit_group *g, unsigned n, uint64_t deadline)
-{
-    const struct efs_wait_scope *outer = efs_wait_current();
-    if (outer && outer->absolute_ms && outer->absolute_ms < deadline)
-        deadline = outer->absolute_ms;
-    const int no_end = outer && !outer->absolute_ms && !efs_net_deadline_ms();
-    uint64_t now = efs_wait_now_ms(), answered = 0;
-    uint64_t reserve = deadline > now ? (deadline - now) / 4 : 0;
-    if (reserve > 5000) reserve = 5000;
-    uint64_t proof_at = deadline - reserve;
-    struct efs_wait w;
-    efs_wait_begin(&w);
-    pthread_mutex_lock(&g->mu);
-    for (;;) {
-        if (g->answered_ms != answered) {
-            answered = g->answered_ms;
-            efs_wait_event(); /* progress of an operation around this one */
-        }
-        now = efs_wait_now_ms();
-        if (g->completed >= n || (!no_end && now >= proof_at))
-            break;
-        /* Inside a scope a wait also ends for lack of progress: not this one. */
-        efs_wait_moved(&w, now);
-        if (efs_wait_cond(&w, &g->cv, &g->mu, NULL, no_end ? 0 : proof_at) != EFS_OK)
-            break;
-    }
-    pthread_mutex_unlock(&g->mu);
-    efs_wait_end(&w, NULL);
-}
-
-static char frag_letter(uint8_t st)
-{
-    return st == FRAG_DURABLE ? 'D' : st == FRAG_PENDING ? 'P' : st == FRAG_LOST ? 'L' :
-           st == FRAG_MISSING ? 'M' : st == FRAG_MARKED ? 'K' : '?';
 }
 
 static void stripe_log(const char *what, const struct stripe *s, int durable,
