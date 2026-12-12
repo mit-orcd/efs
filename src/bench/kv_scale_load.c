@@ -688,16 +688,20 @@ static void export_store(const char *dir, const char *prefix)
         uint8_t nb[4] = {0};
         snprintf(path, sizeof(path), "%s.g%d", prefix, group);
         double t = now_s();
+        uint64_t rd = proc_val("/proc/self/io", "rchar:"), disk = proc_val("/proc/self/io", "read_bytes:");
         OK(efs_kv_lsm_view_pin(kv, &v));
         OK(efs_kv_lsm_view_export(v, (uint8_t)group, path));
         t = now_s() - t;
+        rd = proc_val("/proc/self/io", "rchar:") - rd;
+        disk = proc_val("/proc/self/io", "read_bytes:") - disk;
         efs_kv_lsm_view_unpin(v);
         if (stat(path, &st)) { perror(path); exit(1); }
         FILE *f = fopen(path, "r");
         if (!f || fread(nb, 1, 4, f) != 4) { perror(path); exit(1); }
         fclose(f);
-        printf("EXPORT group=%d s=%.3f bytes=%lld rows=%u peak_rss_kb=%" PRIu64 "\n", group, t,
-               (long long)st.st_size, (unsigned)efs_load_le32(nb), proc_val("/proc/self/status", "VmHWM:"));
+        printf("EXPORT group=%d s=%.3f bytes=%lld rows=%u peak_rss_kb=%" PRIu64
+               " rchar=%" PRIu64 " read_bytes=%" PRIu64 "\n", group, t,
+               (long long)st.st_size, (unsigned)efs_load_le32(nb), proc_val("/proc/self/status", "VmHWM:"), rd, disk);
     }
     efs_kv_lsm_close(kv);
 }
