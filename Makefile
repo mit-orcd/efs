@@ -1271,6 +1271,11 @@ libfuse:
 efs-bench: $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--gc-sections -o $@ $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(LIB) $(LDFLAGS)
 
+# Metadata KV store bench (src/bench/README.md); not part of `all`.
+KV_BENCH_SRC = src/bench/efs_kv_bench.c src/bench/kv_scale_load.c src/bench/kv_scale_bench.c
+efs-kv-bench: $(KV_BENCH_SRC) src/bench/kv_scale.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/meta/meta_apply -o $@ $(KV_BENCH_SRC) $(LIB) $(LDFLAGS) -lm
+
 $(CLIENT_OBJS): CFLAGS += $(FUSE_CFLAGS)
 # A new private libfuse (make libfuse) recompiles and relinks the client.
 $(CLIENT_OBJS) efs-fuse: $(wildcard $(EFS_FUSE_PREFIX)/lib/pkgconfig/fuse3.pc)
@@ -1474,7 +1479,7 @@ blake3-bench: $(BLAKE3_OBJS) src/bench/blake3_bench.o FORCE
 clean:
 	rm -f $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ)
 	rm -f src/sim/sim.o src/sim/sim_raft.o src/sim/sim_ctrl.o src/sim/sim_txn.o src/sim/sim_ns.o src/sim/sim_sess.o src/sim/sim_dir.o src/sim/sim_lock.o src/sim/sim_disk.o src/sim/opid.o
-	rm -f $(LIB) efsd efs-fuse efs-bench efs-mgmt blake3-bench
+	rm -f $(LIB) efsd efs-fuse efs-bench efs-kv-bench efs-mgmt blake3-bench
 	rm -f tests/live/k201_committed_read tests/test_k88_chunk_hints tests/perf/tcp_rdma/xprt_bench tests/faults/fault_sim tests/faults/symlink-replay-client tests/faults/flock-client tests/faults/mapttl-client tests/faults/mapttl_ops.o tests/faults/fullwait-client tests/faults/fullwait_write.o tests/faults/fullwait_delegation.o tests/faults/test_follower_bound tests/faults/test_reduce_scan_unlocked tests/faults/test_kv_compact_crash tests/faults/efsd tests/nodirect_fs
 	rm -rf tests/faults/server tests/faults/kv
 	rm -f $(TEST_BINS) tests/test_put_storage_fence tests/test_put_seq_floor tests/test_put_stream_sweep tests/test_put_upload_server tests/test_put_orphan_server

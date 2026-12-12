@@ -9,7 +9,7 @@ b=$1; r=$2; files=$3; big=$4
 mkdir -p "$r" && cd "$r" || exit 1
 ulimit -n "$(ulimit -Hn)"
 { uname -r; findmnt -T "$r"; nproc; free -g; ulimit -Hn; df -B1G "$r"; } >host.txt 2>&1
-"$b/kv_scale_load" real "$r/store" "$files" "$big" >real.log 2>&1 &
+"$b/efs-kv-bench" load real "$r/store" "$files" "$big" >real.log 2>&1 &
 p=$!
 ( for pc in 8 25 50 95; do sh "$b/sample.sh" "$p" real.log $((files / 100 * pc)) "$r/at$pc" || break; done ) &
 s=$!
@@ -30,7 +30,7 @@ grep -h '^PLAN\|^MKDIR\|^LOADED\|^DONE' real.log | cut -c1-250
 du -sb store; ls store | wc -l
 for f in "$r"/store/*; do dd of="$f" oflag=nocache conv=notrunc,fdatasync count=0 status=none; done
 for pass in cold warm; do
-    "$b/kv_scale_load" export "$r/store" "$r/export-$pass" >export-$pass.log 2>&1 || echo "FAIL export $pass"
+    "$b/efs-kv-bench" load export "$r/store" "$r/export-$pass" >export-$pass.log 2>&1 || echo "FAIL export $pass"
     echo "== export $pass"; grep -h '^OPEN\|^EXPORT' export-$pass.log
     rm -f "export-$pass.g0" "export-$pass.g2"
 done

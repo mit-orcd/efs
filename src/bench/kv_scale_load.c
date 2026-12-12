@@ -177,12 +177,14 @@ static void finish(struct prog *p)
     efs_kv_lsm_close(p->kv);
 }
 
+static int nosync;
+
 static struct efs_kv *open_store(const char *dir)
 {
     struct efs_kv_lsm_cfg cfg;
     memset(&cfg, 0, sizeof(cfg)); /* as raft_host.c: SYNC, every default */
     cfg.sync_mode = EFS_KV_LSM_SYNC;
-    if (getenv("KV_SCALE_NOSYNC")) { /* control arm: no WAL fsync; segments and MANIFEST still sync */
+    if (nosync) {
         cfg.sync_mode = EFS_KV_LSM_NOSYNC;
         printf("NOSYNC\n");
     }
@@ -730,20 +732,27 @@ static void export_store(const char *dir, const char *prefix)
     efs_kv_lsm_close(kv);
 }
 
-int main(int argc, char **argv)
+void kvs_bulk(const char *dir, struct plan *pl, int threads) { load_bulk(dir, pl, threads); }
+void kvs_export(const char *dir, const char *prefix) { export_store(dir, prefix); }
+
+/* efs-kv-bench load ...: argv[0] is "load". */
+int kvs_load_main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "export")) { export_store(argv[2], argv[3]); return 0; }
     if (argc < 5) {
-        fprintf(stderr, "usage: %s real|bulk|burst DIR FILES BIGDIRS [THREADS | COUNT [SNAPOUT]]\n", argv[0]);
+        fprintf(stderr, "usage: efs-kv-bench load real|bulk|burst|burst-nosync DIR FILES BIGDIRS "
+                        "[THREADS | COUNT [SNAPOUT]]\n       efs-kv-bench load export DIR OUT\n");
         return 2;
     }
     static struct plan pl;
     plan_build(&pl, strtoull(argv[3], NULL, 0), (uint32_t)strtoul(argv[4], NULL, 0));
     printf("PLAN files=%" PRIu64 " dirs=%u bigdirs=%u\n", pl.files, pl.ndirs, pl.nbig);
     fflush(stdout);
+    nosync = !strcmp(argv[1], "burst-nosync"); /* control arm: no WAL fsync; segments still sync */
     if (!strcmp(argv[1], "real")) load_real(argv[2], &pl);
     else if (!strcmp(argv[1], "bulk")) load_bulk(argv[2], &pl, argc > 5 ? atoi(argv[5]) : 16);
-    else if (!strcmp(argv[1], "burst") && argc > 5) load_burst(argv[2], &pl, strtoull(argv[5], NULL, 0), argc > 6 ? argv[6] : NULL);
+    else if (!strncmp(argv[1], "burst", 5) && argc > 5)
+        load_burst(argv[2], &pl, strtoull(argv[5], NULL, 0), argc > 6 ? argv[6] : NULL);
     else return 2;
     return 0;
 }

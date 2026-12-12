@@ -541,7 +541,8 @@ static int wanted(const char *list, const char *name)
     return 0;
 }
 
-int main(int argc, char **argv)
+/* efs-kv-bench bench ...: argv[0] is "bench". */
+int kvs_bench_main(int argc, char **argv)
 {
     const char *list = NULL;
     uint32_t count = 0;

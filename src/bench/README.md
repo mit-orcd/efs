@@ -6,6 +6,10 @@
 - `io_bench.c/.h` — independent raw-file I/O driver.
 - `blake3_bench.c/.h` — multi-threaded BLAKE3 microbench.
 - `storage_principles.c/.h` — finite EFS-shaped file I/O experiments; no production engine calls.
+- `efs_kv_bench.c` — `make efs-kv-bench`: the metadata KV store alone (no daemon, Raft or network): add, read, edit and delete
+  files or raw keys, bytes written per class, KV calls per operation; `efs-kv-bench` with no arguments prints the flags. Its
+  subcommands `load` (`kv_scale_load.c`, plan in `kv_scale.h`) and `bench` (`kv_scale_bench.c`) are the recorded KV-scale runs
+  (`scripts/evidence/kv-scale/`).
 - `latency.h` — exact integer latency counting; `perf_control.h` — perf control helpers (state not stated).
 
 ## Contract

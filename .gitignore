@@ -3,6 +3,7 @@
 /efsd
 /efs-fuse
 /efs-bench
+/efs-kv-bench
 /efs-mgmt
 *.o
 *.d

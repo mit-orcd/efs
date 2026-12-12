@@ -13,21 +13,21 @@ step() { name=$1; shift; echo "== $name: $*"; cat /proc/loadavg; "$@" >"$name.lo
 # window-merges.log keeps the compaction lines logged while sampling.
 sample() { ( while ! grep -q "^PROG done=$(($2 / 100 * 90)) " "$1.log" 2>/dev/null; do
         grep -q "^DONE" "$1.log" 2>/dev/null && exit 0; sleep 1; done
-    p=$(pgrep -n -u "$(id -u)" -f "kv_scale_load $1 ") || exit 0
+    p=$(pgrep -n -u "$(id -u)" -f "efs-kv-bench load $1 ") || exit 0
     a=$(wc -l <"$1.err")
     perf record -g -o perf.data -p "$p" -- sleep 20 >/dev/null 2>&1
     perf report -i perf.data --no-children -g none 2>/dev/null | grep -v '^#' | grep % | head -25 >perf-top.txt
     timeout 15 strace -f -T -yy -e trace=write,fsync,fdatasync -o strace.txt -p "$p" 2>/dev/null
     sed -n "$((a + 1)),\$p" "$1.err" >window-merges.log ) & }
 if [ "$how" = real ]; then
-    rm -f real.log; sample real "$files"; step real "$b/kv_scale_load" real "$r/real" "$files" "$big"; wait
-    step bulk "$b/kv_scale_load" bulk "$r/bulk" "$files" "$big" 16
-    step export-real "$b/kv_scale_load" export "$r/real" "$r/real-export"
-    step export-bulk "$b/kv_scale_load" export "$r/bulk" "$r/bulk-export"
+    rm -f real.log; sample real "$files"; step real "$b/efs-kv-bench" load real "$r/real" "$files" "$big"; wait
+    step bulk "$b/efs-kv-bench" load bulk "$r/bulk" "$files" "$big" 16
+    step export-real "$b/efs-kv-bench" load export "$r/real" "$r/real-export"
+    step export-bulk "$b/efs-kv-bench" load export "$r/bulk" "$r/bulk-export"
     for g in 0 2; do cmp real-export.g$g bulk-export.g$g && echo "SAME g$g" || echo "DIFF g$g"; done
 else
-    step bulk "$b/kv_scale_load" bulk "$r/bulk" "$files" "$big" 16
-    rm -f burst.log; sample burst "$burst"; step burst "$b/kv_scale_load" burst "$r/bulk" "$files" "$big" "$burst"; wait
+    step bulk "$b/efs-kv-bench" load bulk "$r/bulk" "$files" "$big" 16
+    rm -f burst.log; sample burst "$burst"; step burst "$b/efs-kv-bench" load burst "$r/bulk" "$files" "$big" "$burst"; wait
 fi
 du -sb "$r"/*/ 2>/dev/null
 echo "DONE rung"
