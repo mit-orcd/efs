@@ -717,7 +717,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--order")) {
             if (!strcmp(v, "random")) MC.order = 0;
             else if (!strcmp(v, "load")) MC.order = 1;
-            else if (!strncmp(v, "interleaved=", 12) && atoi(v + 12) > 1) MC.order = (uint32_t)atoi(v + 12);
+            else if (!strncmp(v, "interleaved=", 12) && atoi(v + 12) > 1 && atoi(v + 12) <= 65536) MC.order = (uint32_t)atoi(v + 12);
             else { dprintf(err_fd, "FAIL --order interleaved=M|random|load\n"); return 2; }
         } else if (!strcmp(a, "--model")) {
             if (strcmp(v, "efsd")) { dprintf(err_fd, "FAIL --model efsd\n"); return 2; }

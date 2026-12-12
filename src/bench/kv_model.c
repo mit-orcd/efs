@@ -169,7 +169,8 @@ static void *apply_main(void *arg)
             char name[24];
             uint64_t dir = pick_dir(k), ino;
             struct efs_meta_attrs at = {0, 0, T0 + C->seed + k};
-            struct efs_opid_req q = opid_of((C->seed << 1) + k + 1);
+            /* above the mkdirs' numbers, and below the next run's (its seed is 2^30 higher) */
+            struct efs_opid_req q = opid_of(C->seed + 65536 + k + 1);
             snprintf(name, sizeof(name), "n%x-%" PRIu64, (unsigned)(C->seed >> 30), k);
             OK(efs_kv_lsm_apply_begin(KV));
             rc = efs_meta_apply_create_file_log_op(KV, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
@@ -329,6 +330,7 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
         struct efs_opid_req q = opid_of(c->seed + i + 1);
         snprintf(name, sizeof(name), "c%x-%u", (unsigned)(c->seed >> 30), i);
         OK(efs_meta_apply_mkdir_log_op(kv, &at, EFS_ROOT_INO, S_IFDIR | 0755, name, 0, -1, &q, &ino));
+        if (!ino) { printf("FAIL model mkdir gave no inode (request number already used?)\n"); exit(1); }
         client_dir[i] = ino;
     }
     memset(sites, 0, sizeof(sites));
