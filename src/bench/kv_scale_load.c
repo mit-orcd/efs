@@ -203,7 +203,7 @@ static void load_burst(const char *dir, struct plan *pl, uint64_t count)
 {
     struct efs_kv *kv = open_store(dir);
     struct prog p;
-    uint64_t seq0 = pl->ndirs + pl->files + 1;
+    uint64_t seq0 = (uint64_t)time(NULL) << 30; /* above every earlier run's opid window */
     /* A second burst on the same store continues the session's sequence. */
     char side[2048];
     uint64_t prev = 0;
@@ -221,7 +221,7 @@ static void load_burst(const char *dir, struct plan *pl, uint64_t count)
         uint32_t i = pl->nbig + (uint32_t)(mix64(k ^ SALT) % (pl->ndirs - pl->nbig));
         snprintf(name, sizeof(name), "b%012" PRIu64, k);
         op_begin(&p);
-        create_one(kv, pl->ino[i], name, seq0 + k, T0 + seq0 + k, &ino);
+        create_one(kv, pl->ino[i], name, seq0 + k, T0 + pl->ndirs + pl->files + 1 + k, &ino);
         op_end(&p);
     }
     finish(&p);
