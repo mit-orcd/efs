@@ -1,7 +1,6 @@
 /* efs-kv-bench: the metadata KV store under EFS-shaped work, one process, no daemon, Raft or socket.
  * See usage[] below. An entry is a file as EFS creates it (dentry and inode rows, lane and allocator
  * rows) through the meta_apply functions; --raw uses plain put/get/del of synthetic keys instead. */
-#include "../kv/kv_lsm_internal.h"
 #include "kv_scale.h"
 #include <dirent.h>
 #include <errno.h>
