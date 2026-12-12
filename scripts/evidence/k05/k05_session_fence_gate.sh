@@ -22,7 +22,7 @@
 set -u
 REL=$(cd "$1" && pwd); D=$2; PORT=${3:-18600}
 # the mounts: under DIR, but /data1/efs/mounts/<run>/... when DIR is in a run directory (tests/store_root.py mount_path)
-case $D in /data1/efs/runs/*) M=/data1/efs/mounts/${D#/data1/efs/runs/};; *) M=$D;; esac
+case $D in /data1/efs/runs/*) M=/data1/efs/mounts/${D#/data1/efs/runs/};; /data1/[0-9][0-9]/*) M=${EFS_MOUNT_ROOT:+$EFS_MOUNT_ROOT/${D#/data1/??/}}; M=${M:-$D};; *) M=$D;; esac
 ADDR=${K05_ADDR:-127.0.0.1}
 export EFS_TRANSPORT=${EFS_TRANSPORT:-tcp}
 POSIX_JOBS=${K05_POSIX_JOBS:-2}

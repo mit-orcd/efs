@@ -13,6 +13,10 @@ DESIGNATED = re.compile(r'/data1/(efs/runs/[^/]+|\d\d)(/|$)')
 def mount_path(path):
     """Where a mount point that would be PATH goes (AGENTS.md "EFS client mount points"):
     /data1/efs/runs/<run>/X -> /data1/efs/mounts/<run>/X; anywhere else, PATH."""
+    root = os.environ.get('EFS_MOUNT_ROOT')   # D117: a fcstor host mounts under /tmp/efs/mounts/<run>
+    slot = re.match(r'/data1/\d\d/(.+)$', str(path))
+    if root and slot:
+        return Path(root.rstrip('/')) / slot.group(1)
     return Path(re.sub(r'^/data1/efs/runs/', '/data1/efs/mounts/', str(path)))
 
 

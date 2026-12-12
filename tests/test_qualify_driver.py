@@ -1142,6 +1142,18 @@ try:
             said = subprocess.run(['bash', '-c', f'D={d}; {rule}; echo $M'], capture_output=True, text=True, check=True).stdout.strip()
             assert said == str(Q.mount_path(d)), (script, d, said)
     assert Q.mount_dir('/data1/07/w') == '/data1/07/w'
+    # D117: on a fcstor host the mounts go under /tmp/efs/mounts/<run>; EFS_MOUNT_ROOT names that directory.
+    os.environ['EFS_MOUNT_ROOT'] = '/tmp/efs/mounts'
+    try:
+        assert str(Q.mount_path('/data1/07/r/w')) == '/tmp/efs/mounts/r/w', Q.mount_path('/data1/07/r/w')
+        assert str(Q.mount_path('/data1/efs/runs/r/w')) == '/data1/efs/mounts/r/w'
+        for script in ('k14/k14_atomic_cluster.sh', 'k05/k05_session_fence_gate.sh'):
+            rule = next(l for l in (root / 'scripts/evidence' / script).read_text().splitlines() if l.startswith('case $D in'))
+            said = subprocess.run(['bash', '-c', f'D=/data1/07/r/w; {rule}; echo $M'], capture_output=True, text=True, check=True,
+                                  env=os.environ).stdout.strip()
+            assert said == '/tmp/efs/mounts/r/w', (script, said)
+    finally:
+        del os.environ['EFS_MOUNT_ROOT']
     # Loopback and private-cluster stores only on the data volume (tests/store_root.py).
     # (not under TMPDIR: that may itself be a run directory, and the loopback would then start)
     rc, text = run('--loopback', '3', '--out', str(tmp / 'tmp-out'), '--work', '/var/tmp/qualify-test-refused')
