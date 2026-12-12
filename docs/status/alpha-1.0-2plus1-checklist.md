@@ -488,8 +488,10 @@ Historical October 22 legend (retained):
 | K362 | metadata rows are stored larger than they need to be: a file with data costs about 540-640 bytes of rows on each voter, one 213-byte row per 128 KiB chunk | Server metadata store format, space and write volume (alpha 1.2, by the user's word; a store-format change is accepted) | OPEN | no | [K362](k/K362.md) |
 | K363 | each chunk row stores three 256-bit fragment hashes (96 of its 180 value bytes); whether 128 bits, or data-fragment hashes only, keeps the integrity EFS promises | Server metadata store format and data integrity (alpha 1.2, by the user's word) | OPEN | no | [K363](k/K363.md) |
 | K364 | metadata store blocks are written uncompressed; general block compression would shrink every row kind except the hashes | Server metadata store format, space (alpha 1.2, by the user's word) | OPEN | no | [K364](k/K364.md) |
+| K365 | write() in 64 or 100 KiB pieces runs at a third of the 128 KiB rate: chunks completed in pieces leave the client only when the 256 MiB buffer limit forces them out | Client write path, throughput (alpha 1.1, with K339) | OPEN | no | [K365](k/K365.md) |
+| K366 | write() of 4 KiB runs at about 0.17 GiB/s: the kernel sends one FUSE WRITE per call and each costs about 21 us | Client write path, per-request cost (alpha 1.1, with K339) | OPEN | no | [K366](k/K366.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 76 OPEN (364 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 78 OPEN (366 rows).
 <!-- K-REGISTER:END -->
 
 
