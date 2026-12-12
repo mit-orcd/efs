@@ -68,3 +68,28 @@ Put `g=` the wanted group (`Q6T`, `Hc`; `Hh` and `Hi` together by excluding both
 - Raw captures were removed after this summary; the hashes below identify the `SK` record. `sk/o/result.json` sha256 `5e3d7b14258c47ddd9fd84af578f1db12344c6bdb034ec0adc67064e4920e00f`, `sk/o/timeline.jsonl` sha256 `1681861fd6f3b443ecc9798b14b160428b1f7cdaeb79005fba0bb1a2ebf4ca94`.
 - One run of each group on one host; all members on one host, loopback, SIGKILL or clean stops, not power loss.
 - `Q6T`'s rows read NOTRUN in the driver's table because other groups were skipped in the attempt; the group itself is PASS.
+
+## Ten never-run groups (pre-flight, no verdict)
+
+Dec 12, plan revision 6, item E. amd (32 cores, TCP, one host), devel `97972c434ac6a249b31711043fd20d95b49bdf24`, each group once, no retry; 14:50Z to 14:59:31Z. No FAIL, no refused path, no harness defect.
+
+| group | result | group wall |
+| --- | --- | ---: |
+| `K283` | ran to the end, rc 0: three operations (grow, chmod, utimens) PASS | 74.5 s |
+| `K268` | ran to the end, rc 0: 1 round: stop beside a hung leader under 10 s, no call succeeded | 53.1 s |
+| `K293` | ran to the end, rc 0: 2 of 2 rename-then-unlink cells PASS | 9.5 s |
+| `K255` | ran to the end, rc 0: `close()` returns once room can be made | 26.7 s |
+| `K291` | ran to the end, rc 0: startup-signal regression PASS | 5.6 s |
+| `K296` | ran to the end, rc 0: dead rights holder named, fencing it frees `stat()` | 34.4 s |
+| `K298` | ran to the end, rc 0: 20 clean leader stops, 4,190 overwrites, no `ftruncate()` error | 131.3 s |
+| `K297` | ran to the end, rc 0: inode and segment proof-lock cases ok | 5.2 s |
+| `K330` | ran to the end, rc 0: watch cells PASS | 0.2 s |
+| `K236` | ran to the end, rc 0: all four commands: three print 0 wrong runs, `--fenced-resume-late` exited 0; the mapped-writer cells did not run (below) | 209.3 s |
+
+- **Binaries:** `v0.3.2-pre-alpha-10561-g97972c434`, **`libfuse 3.18.3 io_uring=no`** (`/data1/efs/libfuse/3.18.3`, library sha256 `e7b362f15fb978260ff908f549b71aad0aa08b2fbc81a2cd5338918acb27bd4f`). `SRC` from `scripts/efs-build.sh 97972c434ac6 amd`; `FAULTS` a second `git archive` tree built by hand with `EFS_FAULTS=1`, because `efs-build.sh` makes none.
+- **Stores, all ten groups:** `/data1/efs/runs/c4ten-97972c434ac6/` on xfs, `/dev/nvme1n1` at `/data1`; **no stripe unit** (`xfs_info`: `sunit=0 swidth=0`). Mounts under `/data1/efs/mounts/c4ten-97972c434ac6/`. No `foreign` `efsd` process at any group's end.
+- **`K236` mapped writers:** `mmap(MAP_SHARED)` returned `ENODEV` in all four sharing states, so the script printed `MMAP writer cells NOTRUN`. That is the published limit P1, as recorded on [K236](../k/K236.md), not a new failure.
+- **Driver rows:** `K283`, `K268`, `K298` and `K236` read NOTRUN in `results.tsv` only because their `G` unit tests were not run here; their own group is PASS.
+- **Repeat:** the `candidate_run.py` command above with `SKIP` set to every group but these ten.
+- `results.tsv` sha256 `e78f67d35234906d2c7c730a3a7b3995afe0de47e4c9f9742199ae81317f0393`, `groups.tsv` sha256 `4d11ecd1494e8433be404b38e8595ebbe362af3e55c5c88853ecc4c9e19a950c`; raw logs removed after this summary.
+- **`ior_hard.py`:** it now checks `ior`'s exit code first. With a stub `ior` that exits 1 (3 members, 4 ranks), devel ended in `FileNotFoundError` and the fix prints `VERDICT K18 FAIL ... write rc=1: ior: refused: ...`.
