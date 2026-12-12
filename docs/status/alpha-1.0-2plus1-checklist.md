@@ -490,7 +490,7 @@ Historical October 22 legend (retained):
 | K364 | metadata store blocks are written uncompressed; general block compression would shrink every row kind except the hashes | Server metadata store format, space (alpha 1.2, by the user's word) | OPEN | no | [K364](k/K364.md) |
 | K365 | write() in 64 or 100 KiB pieces runs at a third of the 128 KiB rate: chunks completed in pieces leave the client only when the 256 MiB buffer limit forces them out | Client write path, throughput (alpha 1.1, with K339) | OPEN | no | [K365](k/K365.md) |
 | K366 | write() of 4 KiB runs at about 0.17 GiB/s: the kernel sends one FUSE WRITE per call and each costs about 21 us | Client write path, per-request cost (alpha 1.1, with K339) | OPEN | no | [K366](k/K366.md) |
-| K367 | a metadata leader whose apply pass outlasts the election timeout sends no heartbeats and is deposed while healthy: fsync() and close() return EIO or wait 24-34 s | Server Raft pump, leader liveness under apply load (the leader side of [K342](K342.md)'s follower stall) | OPEN | yes | [K367](k/K367.md) |
+| K367 | a metadata leader whose apply pass outlasts the election timeout sends no heartbeats and is deposed while healthy: fsync() and close() return EIO or wait 24-34 s | Server Raft pump, leader liveness under apply load (the leader side of the K342 follower stall) | OPEN | yes | [K367](k/K367.md) |
 
 Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 79 OPEN (367 rows).
 <!-- K-REGISTER:END -->
