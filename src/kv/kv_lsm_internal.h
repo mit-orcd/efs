@@ -512,6 +512,7 @@ void kv_mtab_clear(struct kv_mtab *m);
 uint32_t kv_mtab_pos(const struct kv_mtab *m, const uint8_t *key, uint32_t klen,
                      int *found);
 int kv_mtab_batch(struct kv_mtab *m, const struct efs_kv_item *items, uint32_t n);
+int kv_mtab_merge_full(struct kv_mtab *m, struct kv_mtab *pending);
 int kv_mtab_set(struct kv_mtab *m, uint8_t op, const uint8_t *key,
                 uint32_t klen, const uint8_t *val, uint32_t vlen);
 /* Advances past keys below lower; sets done at the end of the source. */

@@ -6,6 +6,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / 'src/kv/kv_lsm.c').read_text()
 section = source.split('/* --- memtable ', 1)[1].split('/* --- live set ', 1)[0]
 section = section[section.index('static void ent_free'):]
+replay = source[source.index('static int replay_item('):source.index('struct efs_kv *efs_kv_lsm_open(')]
 pre = r'''
 #include "kv_lsm_internal.h"
 #include <assert.h>
@@ -29,6 +30,8 @@ static void *probe_move(void *d,const void *s,size_t n) {moved+=n;return memmove
 #undef memmove
 #define memmove probe_move
 '''
+# WAL replay: same content as record-by-record inserts, without shifting the large table per record.
+stub = '#define metadata_dirty(l,key,klen,op,cleanup) ((void)0)\n'
 post = r'''
 static void equal(const struct kv_mtab *a,const struct kv_mtab *b) {
  assert(a->n==b->n && a->bytes==b->bytes);
@@ -163,10 +166,23 @@ int main(void) {
  equal(&a,&b);assert(buffered<ordinary/4);
  printf("distributed insertions: pointer/prefix bytes moved %zu -> %zu PASS\n",ordinary,buffered);
  kv_mtab_clear(&a);kv_mtab_clear(&b);
+ { static struct kv_lsm l;size_t direct=0,staged=0;
+  for(unsigned i=0;i<20000;i++) {
+   unsigned k=next()%16000;uint8_t kb[4]={0,0,(uint8_t)(k>>8),(uint8_t)k},v[3]={(uint8_t)i,(uint8_t)(i>>8),7};
+   uint8_t op=next()%8?KV_OP_PUT:KV_OP_DEL;uint32_t vl=next()%4;
+   moved=0;assert(!kv_mtab_set(&b,op,kb,4,v,vl));direct+=moved;
+   moved=0;assert(!replay_item(&l,op,kb,4,v,vl));staged+=moved;
+  }
+  moved=0;assert(!kv_mtab_merge(&l.mt,&l.pending_mt));staged+=moved;
+  equal(&l.mt,&b);
+  printf("replay: pointer/prefix bytes moved %zu direct, %zu replayed\n",direct,staged);
+  assert(staged<direct/4);
+  kv_mtab_clear(&l.mt);kv_mtab_clear(&b);
+ }
  printf("memtable batch: 2000 mixed binary-key model batches, %u allocation refusals, bounded suffix movement PASS\n",failures);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-mtab-batch-') as d:
-    c=Path(d)/'test.c'; binary=Path(d)/'test'; c.write_text(pre+section+post)
+    c=Path(d)/'test.c'; binary=Path(d)/'test'; c.write_text(pre+section+stub+replay+post)
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-O2','-I'+str(root/'include'),'-I'+str(root/'src/kv'),str(c),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

@@ -344,6 +344,15 @@ out:
     return rc;
 }
 
+/* Bound insertion work to a small sorted delta instead of shifting the large
+ * table once per record. */
+int kv_mtab_merge_full(struct kv_mtab *m, struct kv_mtab *pending)
+{
+    if (pending->n < 1024 && pending->bytes < (256u << 10))
+        return EFS_OK;
+    return kv_mtab_merge(m, pending);
+}
+
 /* --- live set -------------------------------------------------------- */
 
 static void drop_segs(struct kv_lsm *l)
@@ -1165,11 +1174,10 @@ static int lsm_batch_committed(void *ctx, const struct efs_kv_item *items, uint3
     rc = arc;
     if (rc == EFS_OK)
         rc = kv_mtab_batch(&l->pending_mt, items, n);
-    /* Bound insertion work to a small sorted delta instead of shifting the
-     * large committed table every Raft entry. WAL/apply order and visibility
-     * still share this mutex; buffered entries are newer scan/get sources. */
-    if(rc==EFS_OK && (l->pending_mt.n >= 1024 || l->pending_mt.bytes >= (256u<<10)))
-        rc=kv_mtab_merge(&l->mt,&l->pending_mt);
+    /* WAL/apply order and visibility still share this mutex; buffered entries
+     * are newer scan/get sources. */
+    if(rc==EFS_OK)
+        rc=kv_mtab_merge_full(&l->mt,&l->pending_mt);
     /* The record is durable already. Refuse further writes after any failed
      * RAM apply; cold replay remains the source of truth. */
     if (rc != EFS_OK)
@@ -1440,7 +1448,8 @@ static int replay_item(void *user, uint8_t op, const uint8_t *key,
 
     if (op != KV_OP_PUT && op != KV_OP_DEL)
         return EFS_ERR_PROTO;
-    int rc=kv_mtab_set(&l->mt, op, key, klen, val, vlen);
+    int rc=kv_mtab_set(&l->pending_mt, op, key, klen, val, vlen);
+    if(!rc)rc=kv_mtab_merge_full(&l->mt,&l->pending_mt);
     if(!rc){int enabled=l->query_tracking;l->query_tracking=0;metadata_dirty(l,key,klen,op==KV_OP_PUT?EFS_KV_PUT:EFS_KV_DEL,0);l->query_tracking=enabled;}
     return rc;
 }
@@ -1573,7 +1582,8 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     snprintf(wal_path, sizeof(wal_path), "%s/wal", l->dir);
     /* Replayed records rebuild the memtable and stay in the log: the reset
      * that discards them only runs once they are a durable segment. */
-    if (kv_wal_replay(wal_path, replay_item, l) != EFS_OK) {
+    if (kv_wal_replay(wal_path, replay_item, l) != EFS_OK ||
+        kv_mtab_merge(&l->mt, &l->pending_mt) != EFS_OK) {
         lsm_destroy(l);
         free(kv);
         return NULL;
