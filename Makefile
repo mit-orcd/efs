@@ -837,6 +837,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_pending_reads.py
 	python3 tests/test_prepare_cohort.py
 	python3 tests/test_prepare_wait_progress.py
+	python3 tests/test_k342_lane_batch.py
 	python3 tests/test_revoke_redirect.py
 	python3 tests/test_append_cohort.py
 	python3 tests/test_append_images_one_shard.py
