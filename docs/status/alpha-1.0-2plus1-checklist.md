@@ -473,7 +473,7 @@ Historical October 22 legend (retained):
 | K347 | fsync() returned EIO once because a data PUT was refused (rc -13) on a healthy cluster | Client, data upload under a seven-mount load (rare; seen once) | OPEN | no | [K347](k/K347.md) |
 | K348 | fsync() returned EBUSY once after 30 s waiting for the file's append lock, seven mounts on a saturated disk | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | yes | [K349](k/K349.md) |
-| K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | OPEN | yes | [K350](k/K350.md) |
+| K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | VERIFY | yes | [K350](k/K350.md) |
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.2, by the user's word) | OPEN | no | [K351](k/K351.md) |
 | K352 | a metadata group with more than 4,294,967,294 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit (found by reading code, not reproduced) | OPEN | no | [K352](k/K352.md) |
 | K353 | the metadata store holds one open file per segment, and a failed open is reported as NOT_FOUND, so running out of descriptors looks like a missing segment | Server metadata store (kv_seg), error mapping and descriptor use (found by reading code, not reproduced) | OPEN | no | [K353](k/K353.md) |
@@ -486,7 +486,7 @@ Historical October 22 legend (retained):
 | K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size (measured on the bare store, not in a cluster) | OPEN | no | [K360](k/K360.md) |
 | K361 | the metadata key-value store is analysed at 100 million to 4 billion objects: where loading and operating it spend time and bytes, and whether its design holds at 2^32 objects | Server metadata store (`src/kv`), scale analysis and verdict (alpha 1.2, by the user's word) | OPEN | no | [K361](k/K361.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 74 OPEN (361 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 73 OPEN (361 rows).
 <!-- K-REGISTER:END -->
 
 
