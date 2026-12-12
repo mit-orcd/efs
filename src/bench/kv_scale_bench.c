@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 static struct plan PL;
-static uint64_t seq_next;  /* opid sequence; time-based so reruns stay above earlier windows */
+static uint64_t seq_next;  /* opid sequence, see main */
 static uint64_t name_next; /* unique names across runs */
 
 static uint64_t next_seq(void) { return __atomic_add_fetch(&seq_next, 1, __ATOMIC_RELAXED); }
@@ -501,7 +501,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "threads")) threads_pass = 1;
     }
     plan_build(&PL, strtoull(argv[2], NULL, 0), (uint32_t)strtoul(argv[3], NULL, 0));
-    seq_next = name_next = now_ns();
+    seq_next = name_next = (uint64_t)time(NULL) << 30; /* the burst loader's base: each run above the last */
 
     /* Cold and warm point reads: same keys, first after dropping the segment files from page cache. */
     drop_cache(argv[1]);
