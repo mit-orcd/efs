@@ -8,7 +8,7 @@
 awk '
 /^kv-compact: start/ { r = $0; sub(/.*range=/, "", r); sub(/ .*/, "", r); fold_line = /l0only=1/; next }
 /^kv-compact: end/ { b = $0; sub(/.*bytes=/, "", b); sub(/ .*/, "", b)
-    if (fold_line) f += b; else if (r >= 0 && r < 256) s += b; else g += b; next }
+    if (fold_line) f += b; else if (r + 0 >= 0 && r + 0 < 256) s += b; else g += b; next }
 /^kv-compact: backpressure/ { print "BACKPRESSURE after done=" done; next }
 /^PROG/ { for (i = 2; i <= NF; i++) { split($i, a, "="); v[a[1]] = a[2] }
     wal = (v["done"] - done) * 536; done = v["done"]
