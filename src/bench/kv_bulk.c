@@ -53,17 +53,6 @@ static void seg_report(const char *dir)
            n[0], bytes[0], n[1], bytes[1], m ? l0[m / 2] : 0, m ? l0[m * 95 / 100] : 0);
 }
 
-static uint64_t fd_count(void)
-{
-    uint64_t n = 0;
-    DIR *d = opendir("/proc/self/fd");
-    struct dirent *e;
-    if (!d) return 0;
-    while ((e = readdir(d))) n += e->d_name[0] != '.';
-    closedir(d);
-    return n - 1; /* the scan's own */
-}
-
 /* Wait for the compactor to go idle: no merge finished for 3 s. efs_kv_lsm_quiesce is not usable: it
  * spins while n_l0 >= 4 even when no key range qualifies for a merge. */
 static void settle(struct efs_kv *kv)
