@@ -15,6 +15,8 @@ SRC = Path(__file__).resolve().parents[1] / 'src'
 # Allowed includes per (including dir, included dir); lower the number when one goes away.
 ALLOWED = {
     ('bench', 'common'): 1, ('bench', 'server'): 1,
+    # efs-kv-bench --mode bulk writes the store directly (K361; coordinator ruling, wave 506).
+    ('bench', 'kv'): 1, ('bench', 'meta'): 1,
     ('client', 'bench'): 4, ('client', 'common'): 8,
     ('meta', 'common'): 2,
     ('mgmt', 'client'): 1, ('mgmt', 'common'): 1,
