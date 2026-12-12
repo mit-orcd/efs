@@ -17633,12 +17633,12 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         return;
     }
     host_serving_forward = host_submit_serves_forward(payload, plen, &group);
+    __attribute__((cleanup(host_wait_progress_restore))) int progress_outer = host_wait_progress_only;
+    host_wait_progress_only = plen == 1 + EFS_MD_DELEG_MIRROR_LEN && payload[1] == EFS_MD_CMD_SESSION &&
+                              (payload[2] == EFS_MD_SESS_DELEG_MIRROR || payload[2] == EFS_MD_SESS_DELEG_SYNC);
+    (void)progress_outer;
     cmd = payload + 1;
     clen = plen - 1;
-    __attribute__((cleanup(host_wait_progress_restore))) int progress_outer = host_wait_progress_only;
-    host_wait_progress_only = clen == EFS_MD_DELEG_MIRROR_LEN && cmd[0] == EFS_MD_CMD_SESSION &&
-                              (cmd[1] == EFS_MD_SESS_DELEG_MIRROR || cmd[1] == EFS_MD_SESS_DELEG_SYNC);
-    (void)progress_outer;
     if(efs_md_cmd_retired(cmd,clen)) {out->rc=EFS_ERR_UNSUPPORTED;return;}
     if (host_serving_forward && host_group_retired(h, group)) {
         out->rc = EFS_ERR_NOT_PRIMARY;
