@@ -467,9 +467,9 @@ Historical October 22 legend (retained):
 | K341 | a member times out reads on a metadata group it leads, with no read round pending | server, ReadIndex on the leader, under a disk stall | OPEN | yes | [K341](k/K341.md) |
 | K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |
 | K343 | TSan reports a race on the always-locked reserved count in a cancelled fuse worker's thread-exit destructor (false report, suppressed) | client, TSan false report in the buffer pool (TSan lane; no wrong result, every access holds the lock) | VERIFY | no | [K343](k/K343.md) |
-| K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | OPEN | yes | [K344](k/K344.md) |
+| K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | VERIFY | yes | [K344](k/K344.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 14 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (344 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 15 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (344 rows).
 <!-- K-REGISTER:END -->
 
 
