@@ -30,6 +30,7 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 | `--big-dirs N` | directories of exactly 1,000,000 files |
 | `--raw` | put/get/del of 128-byte values on synthetic keys, no apply code |
 | `--nosync` | no WAL fsync (control arm) |
+| `--memtable N`, `--l0-max N`, `--l0-bytes N` | store settings for the phases that follow (0: its own: 4M memtable, 4 L0 files, 1G L0) |
 | `--settle S` | after a writing phase, wait until merges are quiet for S seconds (3) |
 | `--seed N` | pick the same random entries again (default: the time) |
 | `--profile[=S]` | `perf record` S seconds (default 30) from the middle of each phase |

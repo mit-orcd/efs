@@ -46,6 +46,7 @@ static const char usage[] =
     "  --big-dirs N   directories of exactly 1,000,000 files wanted in all (default 0)\n"
     "  --raw          put/get/put/del of 128 B values on synthetic keys, no apply code\n"
     "  --nosync       no WAL fsync (control arm)\n"
+    "  --memtable N, --l0-max N, --l0-bytes N  store settings (0: the store's own: 4M, 4 files, 1G)\n"
     "  --settle S     after a writing phase, wait until merges are quiet for S seconds (3)\n"
     "  --seed N       pick the same random entries (and request numbers) again; default: the time\n"
     "  --profile[=S]  perf record S seconds (default 30) from the middle of each phase\n";
@@ -64,6 +65,7 @@ static struct {
 static const char *path;
 static int threads = 1, nosync, raw, bulk, profile_s, settle_s = 3;
 static uint32_t big_dirs;
+static uint64_t memtable_max, l0_max, l0_bytes;
 static uint64_t seed;
 static struct model_cfg MC = {16, 30, -1, 32, 256, 5000000, 0};
 static uint32_t add_order = 1; /* --add-entries: 1 the plan's directories in turn, 0 random existing, M clients */
@@ -181,6 +183,9 @@ static void open_kv(void)
     struct efs_kv_lsm_cfg cfg;
     memset(&cfg, 0, sizeof(cfg)); /* as raft_host.c: SYNC, every default */
     cfg.sync_mode = nosync ? EFS_KV_LSM_NOSYNC : EFS_KV_LSM_SYNC;
+    cfg.memtable_max = (uint32_t)memtable_max;
+    cfg.l0_max = (uint32_t)l0_max;
+    cfg.l0_bytes = l0_bytes;
     double t = now_s();
     kv = efs_kv_lsm_open(path, &cfg);
     if (!kv) { dprintf(err_fd, "FAIL open %s\n", path); exit(1); }
@@ -748,6 +753,12 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--mode")) {
             if (strcmp(v, "real") && strcmp(v, "bulk")) { dprintf(err_fd, "FAIL --mode real|bulk\n"); return 2; }
             bulk = !strcmp(v, "bulk");
+        } else if (!strcmp(a, "--memtable")) {
+            memtable_max = !strcmp(v, "0") ? 0 : number(v);
+        } else if (!strcmp(a, "--l0-max")) {
+            l0_max = !strcmp(v, "0") ? 0 : number(v);
+        } else if (!strcmp(a, "--l0-bytes")) {
+            l0_bytes = !strcmp(v, "0") ? 0 : number(v);
         } else if (!strcmp(a, "--settle")) {
             settle_s = atoi(v);
         } else if (!strcmp(a, "--readers")) {
