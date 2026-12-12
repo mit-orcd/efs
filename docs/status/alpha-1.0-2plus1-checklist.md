@@ -487,8 +487,9 @@ Historical October 22 legend (retained):
 | K361 | the metadata key-value store is analysed at 100 million to 4 billion objects: where loading and operating it spend time and bytes, and whether its design holds at 2^32 objects | Server metadata store (`src/kv`), scale analysis and verdict (alpha 1.2, by the user's word) | OPEN | no | [K361](k/K361.md) |
 | K362 | metadata rows are stored larger than they need to be: a file with data costs about 540-640 bytes of rows on each voter, one 213-byte row per 128 KiB chunk | Server metadata store format, space and write volume (alpha 1.2, by the user's word; a store-format change is accepted) | OPEN | no | [K362](k/K362.md) |
 | K363 | each chunk row stores three 256-bit fragment hashes (96 of its 180 value bytes); whether 128 bits, or data-fragment hashes only, keeps the integrity EFS promises | Server metadata store format and data integrity (alpha 1.2, by the user's word) | OPEN | no | [K363](k/K363.md) |
+| K364 | metadata store blocks are written uncompressed; general block compression would shrink every row kind except the hashes | Server metadata store format, space (alpha 1.2, by the user's word) | OPEN | no | [K364](k/K364.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 75 OPEN (363 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 76 OPEN (364 rows).
 <!-- K-REGISTER:END -->
 
 
