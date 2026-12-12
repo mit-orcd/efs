@@ -214,7 +214,7 @@ static void op_utimens(struct wk *w)
     u.mtime = u.atime = now_ns();
     struct efs_meta_row row;
     TRY(efs_meta_apply_get_inode(w->kv, w->file, &row)); /* as the handler: captures mtime_gen */
-    u.mtime_gen = row.mtime_gen;
+    u.mtime_gen = row.mtime_gen + 1; /* raft_host.c:27051 */
     u.request = opid_of(next_seq());
     TRY(efs_meta_apply_utimens(w->kv, w->file, u.mtime, &u));
 }
