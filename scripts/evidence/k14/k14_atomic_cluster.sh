@@ -46,7 +46,7 @@
 set -u
 cmd=$1; REL=$2; D=$3; PORT=${4:-18800}; FREL=${5:-$REL}
 # the mounts: under DIR, but /data1/efs/mounts/<run>/... when DIR is in a run directory (tests/store_root.py mount_path)
-case $D in /data1/efs/runs/*) M=/data1/efs/mounts/${D#/data1/efs/runs/};; *) M=$D;; esac
+case $D in /data1/efs/runs/*) M=/data1/efs/mounts/${D#/data1/efs/runs/};; /data1/[0-9][0-9]/*) M=${EFS_MOUNT_ROOT:+$EFS_MOUNT_ROOT/${D#/data1/??/}}; M=${M:-$D};; *) M=$D;; esac
 ADDR=127.0.0.1
 export EFS_TRANSPORT=${K14_TRANSPORT:-tcp}   # rdma also needs EFS_RDMA_DEV
 export EFS_FAULT_PUB_BARRIER="$D/fault" EFS_RAFT_OBS=1
