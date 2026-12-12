@@ -8,8 +8,8 @@
  * lsm-only calls, such as the getattr cache revision, are then no-ops), then timed on the store itself.
  * Deviations from production, all single-store: no two-group transaction steps (cross-directory
  * rename and mkdir are one apply), unlink_op instead of unlink_admitted, truncate_lazy instead of
- * truncate_guarded, non-ticketed publication, no background reap/sweep/GC, transaction reads with no
- * coordinator. */
+ * truncate_guarded, non-ticketed publication, no background reap/sweep/GC, a transaction coordinator
+ * that has no records. */
 #include "kv_scale.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -70,6 +70,13 @@ static uint64_t rnd(struct wk *w) { return w->rng = mix64(w->rng); }
 #define TRY(x) do { int rc_ = (x); if (rc_ != EFS_OK && !w->errors++) \
     fprintf(stderr, "ERR %s:%d rc=%d\n", __FILE__, __LINE__, rc_); } while (0)
 
+/* No transaction exists in this store, so a coordinator that is asked has no record. */
+static int no_txn(void *ctx, const struct efs_txid *t, uint32_t shard, int *decision)
+{
+    (void)ctx; (void)t; (void)shard; (void)decision;
+    return EFS_ERR_NOT_FOUND;
+}
+
 /* A random existing file of the plan: its directory and global number. */
 static void pick(struct wk *w, uint32_t *dir, uint64_t *g)
 {
@@ -94,8 +101,8 @@ static uint64_t resolve_random(struct wk *w)
     pick(w, &dir, &g);
     dir_name(dir, dn);
     file_name(g, fn);
-    TRY(efs_meta_apply_lookup_tx(w->kv, EFS_ROOT_INO, dn, NULL, NULL, &d));
-    TRY(efs_meta_apply_lookup_tx(w->kv, d.ino, fn, NULL, NULL, &f));
+    TRY(efs_meta_apply_lookup_tx(w->kv, EFS_ROOT_INO, dn, no_txn, NULL, &d));
+    TRY(efs_meta_apply_lookup_tx(w->kv, d.ino, fn, no_txn, NULL, &f));
     return f.ino;
 }
 
@@ -103,7 +110,7 @@ static void getattr(struct wk *w, uint64_t ino)
 {
     struct efs_meta_stat st;
     uint64_t rev = 0, epoch = 0;
-    TRY(efs_meta_apply_getattr_cached(w->kv, ino, efs_kv_lsm_ino_revision, NULL, NULL, &st, &rev, &epoch));
+    TRY(efs_meta_apply_getattr_cached(w->kv, ino, efs_kv_lsm_ino_revision, no_txn, NULL, &st, &rev, &epoch));
 }
 
 static uint64_t create(struct wk *w, uint64_t dir, char *name)
@@ -205,6 +212,9 @@ static void op_utimens(struct wk *w)
     memset(&u, 0, sizeof(u));
     u.mask = EFS_META_SET_ATIME | EFS_META_SET_MTIME;
     u.mtime = u.atime = now_ns();
+    struct efs_meta_row row;
+    TRY(efs_meta_apply_get_inode(w->kv, w->file, &row)); /* as the handler: captures mtime_gen */
+    u.mtime_gen = row.mtime_gen;
     u.request = opid_of(next_seq());
     TRY(efs_meta_apply_utimens(w->kv, w->file, u.mtime, &u));
 }
@@ -248,7 +258,7 @@ static void readdir_all(struct wk *w, uint64_t dir)
     memset(&cur, 0, sizeof(cur));
     while (!cur.done) {
         uint32_t n = 0, remaining = UINT32_MAX;
-        int rc = efs_meta_apply_readdir_tx_bounded(w->kv, dir, &cur, ents, 256, &n, &remaining, NULL, NULL);
+        int rc = efs_meta_apply_readdir_tx_bounded(w->kv, dir, &cur, ents, 256, &n, &remaining, no_txn, NULL);
         if (rc != EFS_OK) { TRY(rc); return; }
         w->entries += n;
     }
