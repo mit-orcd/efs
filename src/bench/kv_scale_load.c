@@ -84,6 +84,17 @@ struct prog {
     double t0, last_t;
 };
 
+/* Where the writing thread's time goes, seconds since open: waiting for apply room, in sync_release
+ * (the WAL fsync of 256 creates), and in the create call itself (wall and this thread's CPU). */
+static double t_room, t_release, t_create, t_create_cpu;
+
+static double cpu_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
 static void prog_line(struct prog *p, const char *tag)
 {
     double t = now_s();
@@ -96,6 +107,8 @@ static void prog_line(struct prog *p, const char *tag)
            (double)p->stall_us / 1e6, t - p->t0, proc_val("/proc/self/status", "VmRSS:"),
            st.mt_bytes, st.l0_bytes, st.n_l0, st.n_l1, st.flushes, st.compactions, fd_count());
     seg_report(p->dir);
+    printf(" room_s=%.2f release_s=%.2f create_s=%.2f create_cpu_s=%.2f thread_cpu_s=%.2f", t_room, t_release,
+           t_create, t_create_cpu, cpu_s());
     printf("\n");
     fflush(stdout);
     p->last_done = p->done;
@@ -119,7 +132,10 @@ static void prog_start(struct prog *p, const char *dir, struct efs_kv *kv, uint6
 static void op_begin(struct prog *p)
 {
     if (p->done % HOLD) return;
+    double t = now_s();
     if (p->done) OK(efs_kv_lsm_sync_release(p->kv));
+    t_release += now_s() - t;
+    t = now_s();
     for (;;) {
         int rc = efs_kv_lsm_apply_room(p->kv, 1);
         if (rc == EFS_OK) break;
@@ -127,6 +143,7 @@ static void op_begin(struct prog *p)
         usleep(1000);
         p->stall_us += 1000;
     }
+    t_room += now_s() - t;
     OK(efs_kv_lsm_sync_hold(p->kv));
 }
 
@@ -165,6 +182,10 @@ static struct efs_kv *open_store(const char *dir)
     struct efs_kv_lsm_cfg cfg;
     memset(&cfg, 0, sizeof(cfg)); /* as raft_host.c: SYNC, every default */
     cfg.sync_mode = EFS_KV_LSM_SYNC;
+    if (getenv("KV_SCALE_NOSYNC")) { /* control arm: no WAL fsync; segments and MANIFEST still sync */
+        cfg.sync_mode = EFS_KV_LSM_NOSYNC;
+        printf("NOSYNC\n");
+    }
     double t = now_s();
     struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
     if (!kv) { fprintf(stderr, "FAIL open %s\n", dir); exit(1); }
@@ -178,7 +199,10 @@ static void create_one(struct efs_kv *kv, uint64_t parent, const char *name, uin
 {
     struct efs_meta_attrs at = {0, 0, now};
     struct efs_opid_req q = opid_of(seq);
+    double t = now_s(), c = cpu_s();
     OK(efs_meta_apply_create_file_log_op(kv, &at, parent, S_IFREG | 0644, name, 0, -1, &q, ino));
+    t_create += now_s() - t;
+    t_create_cpu += cpu_s() - c;
 }
 
 static void load_real(const char *dir, struct plan *pl)

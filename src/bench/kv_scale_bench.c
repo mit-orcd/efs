@@ -27,12 +27,27 @@ static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, 
 /* ---- counting proxy ---------------------------------------------------- */
 
 static const struct efs_kv_ops *real_ops;
-static struct { uint64_t get, put, del, scan, rows, rbytes, wbytes; } C;
+static struct { uint64_t get, put, del, scan, rows, rbytes, wbytes, get_again, put_read; } C;
+
+/* Keys point-read by the current operation: a second get of one, and a put of one (read then rewritten). */
+static struct { uint32_t len; uint8_t k[EFS_KV_KEY_MAX]; } seen[128];
+static uint32_t nseen;
+
+static int was_read(const uint8_t *k, uint32_t kl)
+{
+    for (uint32_t i = 0; i < nseen; i++)
+        if (seen[i].len == kl && !memcmp(seen[i].k, k, kl)) return 1;
+    return 0;
+}
 
 static int c_put(void *x, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
-{ C.put++; C.wbytes += kl + vl; return real_ops->put(x, k, kl, v, vl); }
+{ C.put++; C.put_read += was_read(k, kl); C.wbytes += kl + vl; return real_ops->put(x, k, kl, v, vl); }
 static int c_get(void *x, const uint8_t *k, uint32_t kl, uint8_t *v, uint32_t *vl)
-{ C.get++; int rc = real_ops->get(x, k, kl, v, vl); if (rc == EFS_OK) C.rbytes += *vl; return rc; }
+{
+  C.get++;
+  if (was_read(k, kl)) C.get_again++;
+  else if (nseen < 128 && kl <= EFS_KV_KEY_MAX) { seen[nseen].len = kl; memcpy(seen[nseen++].k, k, kl); }
+  int rc = real_ops->get(x, k, kl, v, vl); if (rc == EFS_OK) C.rbytes += *vl; return rc; }
 static int c_del(void *x, const uint8_t *k, uint32_t kl)
 { C.del++; C.wbytes += kl; return real_ops->del(x, k, kl); }
 struct fwd { int (*cb)(void *, const uint8_t *, uint32_t, const uint8_t *, uint32_t); void *u; };
@@ -49,7 +64,7 @@ static int c_batch(void *x, const struct efs_kv_item *it, uint32_t n)
 {
     for (uint32_t i = 0; i < n; i++) {
         if (it[i].op == EFS_KV_DEL) { C.del++; C.wbytes += it[i].klen; }
-        else { C.put++; C.wbytes += it[i].klen + it[i].vlen; }
+        else { C.put++; C.put_read += was_read(it[i].key, it[i].klen); C.wbytes += it[i].klen + it[i].vlen; }
     }
     return real_ops->batch(x, it, n);
 }
@@ -459,12 +474,14 @@ static void count_op(const struct op *op, struct wk *w, uint32_t n)
     w->kv = &proxy;
     for (uint32_t i = 0; i < n; i++) {
         if (op->prep) { w->kv = real; op->prep(w); w->kv = &proxy; }
+        nseen = 0;
         op->fn(w);
     }
     w->kv = real;
-    printf("COUNT name=%s get=%.2f put=%.2f del=%.2f scan=%.2f scanned_rows=%.1f rbytes=%.0f wbytes=%.0f errors=%" PRIu64 "\n",
+    printf("COUNT name=%s get=%.2f put=%.2f del=%.2f scan=%.2f scanned_rows=%.1f rbytes=%.0f wbytes=%.0f get_again=%.2f put_of_read=%.2f errors=%" PRIu64 "\n",
            op->name, (double)C.get / n, (double)C.put / n, (double)C.del / n, (double)C.scan / n,
-           (double)C.rows / n, (double)C.rbytes / n, (double)C.wbytes / n, w->errors);
+           (double)C.rows / n, (double)C.rbytes / n, (double)C.wbytes / n,
+           (double)C.get_again / n, (double)C.put_read / n, w->errors);
 }
 
 /* Drop the page cache of this store's own segment files (no root: nothing else can be dropped). */
