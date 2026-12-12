@@ -321,7 +321,7 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
     uint64_t want, round = 0, admitted_term = 0;
     int prof = read_prof_on();
     uint64_t p0 = prof ? now_us_() : 0;
-    int first = 1, requested = 0, gate_hint;
+    int first = 1, requested = 0, gate_hint, round_idle = 0;
     if (proof_index)
         *proof_index = 0;
     if (leader_hint)
@@ -332,7 +332,7 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
         if (leader_hint) *leader_hint = gate_hint;
         return EFS_ERR_NOT_PRIMARY;
     }
-    /* Admission and round starts never take h->mu. */
+    /* Admission never takes h->mu; a round's start only tries it (read_proof_host_start), never waits for it. */
     host_deadline_us(&end, (long)HOST_READ_TRIES * HOST_TICK_US);
     host_view_get(rp->rp_gv, group, &v);
     if (!v.has)
@@ -403,6 +403,11 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
             if(proof_only)read_proof_fault_hold("admitted");
 #endif
         }
+        /* K341: h->mu was busy (any thread, not only the pump) when the round was asked for, and the pump may be in a
+         * disk wait: a round neither begun nor pending is asked for again at each wake, below. */
+        round_idle = requested && v.read_round < round && !v.read_pending;
+        if (round_idle && !first)
+            read_proof_host_start(rp->rp_host);
         if (v.term != admitted_term) {
             if (prof) efs_telemetry_log(0,"raft-host: admitted-read-term group=%u admitted_term=%llu term=%llu admitted_round=%llu raw_round=%llu proven_round=%llu role=%d leader=%d\n",group,(unsigned long long)admitted_term,(unsigned long long)v.term,(unsigned long long)round,(unsigned long long)v.read_round,(unsigned long long)v.proven_round,v.role,v.leader);
             return EFS_ERR_NOT_PRIMARY;
@@ -450,7 +455,14 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
             int waiting_apply = prof && host_view_wait_apply(&v, want, round, admitted_term);
             uint64_t sleep_begin = prof ? efs_batch_obs_now_us() : 0;
             uint64_t s0 = now_us_();
-            host_waiter_sleep(rp->rp_gv, group, 3, want, v.stamp, &end,
+            struct timespec slice;
+            const struct timespec *until = &end;
+            if (round_idle) { /* wake after one tick to ask again; the read's own deadline is unchanged */
+                host_deadline_us(&slice, HOST_TICK_US);
+                if (slice.tv_sec < end.tv_sec || (slice.tv_sec == end.tv_sec && slice.tv_nsec < end.tv_nsec))
+                    until = &slice;
+            }
+            host_waiter_sleep(rp->rp_gv, group, 3, want, v.stamp, until,
                               round, admitted_term, proof_only, &floor);
             s0 = now_us_() - s0;
             if (prof) read_prof_add(waiting_apply ? &g_read_proof_prof.ri_sleep_apply :

@@ -22,6 +22,7 @@ static void host_publish_view(struct group_views*gv,int i,struct efs_raft*r){str
 static void host_waiters_wake(struct group_views*gv){((struct efs_raft_host*)gv)->woken++;}
 static void __attribute__((unused)) host_delegation_wake(int stop){(void)stop;}
 static void __attribute__((unused)) host_leader_wake(void){}
+static unsigned __attribute__((unused)) host_read_start_requested(struct efs_raft_host*h){(void)h;return 0;} /* K341: begun before the fsync */
 '''+hook+r'''
 struct gate {struct efs_raft_store *mem,ops;int enabled,started,release,fail;uint64_t durable;};
 static struct gate gates[2];
