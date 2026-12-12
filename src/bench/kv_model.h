@@ -22,5 +22,15 @@ struct model_files {
     const uint8_t *gone; /* one bit per entry: unlinked, readers skip it */
 };
 
+/* The applier's sequence, for the add, edit and delete phases too: efsd_start(); then per cycle
+ * sync_hold, per entry efsd_room / efsd_begin / apply / efsd_end, and efsd_cycle(); efsd_stop()
+ * waits for the last barrier and removes the cursor row, so exports do not carry it. */
+void efsd_start(struct efs_kv *kv);
+uint64_t efsd_room(struct efs_kv *kv, const int *stop); /* returns ns waited */
+void efsd_begin(struct efs_kv *kv);
+void efsd_end(struct efs_kv *kv, int ok);
+void efsd_cycle(struct efs_kv *kv);
+void efsd_stop(struct efs_kv *kv);
+
 void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, const struct model_files *f);
 #endif

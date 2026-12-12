@@ -11,8 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define HOLD 256
-#define COUNTED 200       /* operations of each phase run through the counting store */
+#define HOLD 256          /* mkdirs per fsync */
 #define BUCKETS 2048      /* latency histogram: bucket i holds [1.01^i, 1.01^(i+1)) microseconds */
 #define RAW_VALUE 128
 
@@ -31,14 +30,18 @@ static const char usage[] =
     "                             its WAL fsync worker, the export thread and --readers reader threads\n"
     "  --adopt FILES --big-dirs N take over a store built by the old loader with those figures\n"
     "model options: --readers N (16), --seconds S (30), --apply-rate max|0|CREATES_PER_S (max),\n"
-    "  --apply-batch N (32: most entries one cycle takes), --order interleaved=M|random|load\n"
-    "  (interleaved=256), --export-every N (5M creates; 0 none; 1 back to back)\n"
+    "  --export-every N (5M creates; 0 none; 1 back to back)\n"
     "options (apply to the phases after them):\n"
-    "  --threads N    default 1. 1 writes as efsd does: one applying thread, one WAL fsync per 256\n"
-    "                 operations. N > 1 is N writers through the store's own locks, each operation\n"
-    "                 durable on return; efsd has no such mode. Apply-path writers split the\n"
-    "                 directories by shard (nothing serialises two creates on one shard); the\n"
-    "                 directories themselves and the 1,000,000-file ones are filled by one thread.\n"
+    "  --threads N    default 1: one writer applying as an efsd member does (per entry apply_room,\n"
+    "                 apply_begin, apply, apply_end; a batch per WAL fsync, done by a second thread).\n"
+    "                 N > 1 is N writers through the store's own locks, each operation durable on\n"
+    "                 return; efsd has no such mode. Apply-path writers split the directories by shard;\n"
+    "                 the directories themselves and the 1,000,000-file ones are filled by one thread.\n"
+    "  --apply-batch N  entries per batch (default 32)\n"
+    "  --order load|random|interleaved=M  where --add-entries creates: new directories one after\n"
+    "                 another (default); random existing ones; M new ones in turn, as M clients would.\n"
+    "                 Files added in the last two orders are not picked by later phases. --model: the\n"
+    "                 same, default interleaved=256, and load is one directory\n"
     "  --mode real|bulk  how --add-entries fills an empty --path: the apply functions (default) or\n"
     "                 sorted segments written directly (same rows)\n"
     "  --big-dirs N   directories of exactly 1,000,000 files wanted in all (default 0)\n"
@@ -64,6 +67,7 @@ static int threads = 1, nosync, raw, bulk, profile_s, settle_s = 3;
 static uint32_t big_dirs;
 static uint64_t seed;
 static struct model_cfg MC = {16, 30, -1, 32, 256, 5000000, 0};
+static uint32_t add_order = 1; /* --add-entries: 1 the plan's directories in turn, 0 random existing, M clients */
 
 static uint64_t run_base(void) { return (seed ? seed++ : (uint64_t)time(NULL)) << 30; }
 
@@ -240,6 +244,9 @@ static struct {
     uint64_t seq_base;          /* opid sequence of operation 0 */
     uint64_t done;              /* all writers, for the progress lines */
     int parallel;               /* writers split the work by shard (writes with --threads > 1) */
+    uint64_t count_every;       /* every how many operations go through the counting store */
+    int efsd;                   /* one writer of rows: the applier's sequence */
+    uint64_t *clients;          /* --order interleaved=M: the directory each client fills */
     double t0;
 } P;
 
@@ -277,6 +284,15 @@ static void one_op(struct worker *w, uint64_t op, uint64_t g)
         if (P.kind == ADD || P.kind == EDIT) rc = efs_kv_put(w->kv, k, sizeof(k), v, sizeof(v));
         else if (P.kind == READ) rc = efs_kv_get(w->kv, k, sizeof(k), v, &vl);
         else rc = efs_kv_del(w->kv, k, sizeof(k));
+    } else if (P.kind == ADD && add_order != 1) {
+        /* into directories the plan does not number: later phases do not pick these files */
+        uint32_t d = S.ndirs > S.nbig ? S.nbig + (uint32_t)(mix64(P.seq_base + op) % (S.ndirs - S.nbig)) : 0;
+        uint64_t dir = add_order ? P.clients[op % add_order] : S.ino[d], ino;
+        char name[24];
+        struct efs_meta_attrs at = {0, 0, T0 + P.seq_base + op};
+        struct efs_opid_req q = opid_of(P.seq_base + add_order + op + 1);
+        snprintf(name, sizeof(name), "o%x-%" PRIu64, (unsigned)(P.seq_base >> 30), op);
+        rc = efs_meta_apply_create_file_log_op(w->kv, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
     } else if (P.kind == ADD) {
         add_entry(w->kv, dir_of(g), g, &w->errors);
     } else {
@@ -348,7 +364,9 @@ static void timed_op(struct worker *w, uint64_t op, uint64_t g)
         w->misses++;
     } else {
         double t = now_s();
-        if (op < COUNTED && !P.parallel && threads == 1) {
+        uint64_t errors = w->errors;
+        if (P.efsd) efsd_begin(w->kv);
+        if (op % P.count_every == 0 && threads == 1) {
             struct efs_kv proxy = {&count_ops, w->kv->ctx}, *real = w->kv;
             real_ops = real->ops;
             w->kv = &proxy;
@@ -358,6 +376,7 @@ static void timed_op(struct worker *w, uint64_t op, uint64_t g)
         } else {
             one_op(w, op, g);
         }
+        if (P.efsd) efsd_end(w->kv, w->errors == errors);
         double us = (now_s() - t) * 1e6;
         int b = us > 1 ? (int)(log(us) / log(1.01)) : 0;
         w->hist[b < BUCKETS ? b : BUCKETS - 1]++;
@@ -377,7 +396,6 @@ static uint64_t target(uint64_t op)
 static void *writer(void *arg)
 {
     struct worker *w = arg;
-    int hold = threads == 1 && P.kind != READ;
     uint64_t in_hold = 0;
     if (P.parallel && P.kind == ADD && !raw) {
         /* Its directories only, in directory order, so each shard's allocator sees the same order as
@@ -400,14 +418,16 @@ static void *writer(void *arg)
             if (op % (uint64_t)w->n != (uint64_t)w->id) continue;
             g = target(op);
         }
-        if (P.kind != READ) {
-            if (hold && in_hold == 0) { room(); OK(efs_kv_lsm_sync_hold(kv)); }
-            else if (!hold) room();
+        if (P.efsd) {
+            if (in_hold == 0) OK(efs_kv_lsm_sync_hold(kv));
+            efsd_room(kv, NULL);
+        } else if (P.kind != READ) {
+            room();
         }
         timed_op(w, op, g);
-        if (hold && ++in_hold == HOLD) { OK(efs_kv_lsm_sync_release(kv)); in_hold = 0; }
+        if (P.efsd && ++in_hold == MC.batch) { efsd_cycle(kv); in_hold = 0; }
     }
-    if (in_hold) OK(efs_kv_lsm_sync_release(kv));
+    if (in_hold) efsd_cycle(kv);
     return NULL;
 }
 
@@ -475,11 +495,15 @@ static void run_phase(enum kind kind, uint64_t n)
     P.n = n;
     P.done = 0;
     P.parallel = threads > 1 && kind != READ;
+    P.efsd = threads == 1 && kind != READ && !raw;
+    /* 2000 operations spread over the phase; all of them if it is small */
+    P.count_every = n > 2000 ? n / 2000 : 1;
     memset(&C, 0, sizeof(C));
     fflush(kvlog);
     fseek(kvlog, 0, SEEK_END);
     long log_at = ftell(kvlog);
     uint64_t wr = io_val("write_bytes:");
+    if (P.efsd) efsd_start(kv);
     P.t0 = now_s();
     progress(0);
     pid_t perf = 0;
@@ -505,6 +529,7 @@ static void run_phase(enum kind kind, uint64_t n)
     if (threads == 1) writer(&w[0]);
     else for (int i = 0; i < threads; i++) pthread_join(w[i].th, NULL);
     double secs = now_s() - P.t0;
+    if (P.efsd) efsd_stop(kv);
 
     __atomic_store_n(&phase_over, 1, __ATOMIC_RELAXED);
     if (profile_s) {
@@ -544,7 +569,7 @@ static void run_phase(enum kind kind, uint64_t n)
     merges(log_at, &fold, &small, &big);
     char walbuf[32] = "uncounted", restbuf[32];
     if (C.ops) {
-        printf("KV per op (first %" PRIu64 "): get=%.2f put=%.2f del=%.2f scan=%.2f rbytes=%.0f wbytes=%.0f\n",
+        printf("KV per op (%" PRIu64 " sampled): get=%.2f put=%.2f del=%.2f scan=%.2f rbytes=%.0f wbytes=%.0f\n",
                C.ops, (double)C.get / C.ops, (double)C.put / C.ops, (double)C.del / C.ops,
                (double)C.scan / C.ops, (double)C.rbytes / C.ops, (double)C.wbytes / C.ops);
         /* derived: key and value bytes, 9 B per item and 12 B per record */
@@ -648,12 +673,35 @@ static void add_entries(uint64_t n)
     open_kv();
     if (fresh) base_setup(kv);
     else if (!S.ndirs) { dprintf(err_fd, "FAIL %s has no %s.state\n", path, path); exit(1); }
+    if (add_order != 1 && (threads != 1 || (!add_order && S.ndirs <= S.nbig))) {
+        dprintf(err_fd, "FAIL --order needs --threads 1, and random needs entries already added\n");
+        exit(1);
+    }
     /* The first batch numbers its requests as kv_scale_load does; later ones stay above every run. */
     P.seq_base = S.batches ? run_base() : 0;
-    add_dirs(n);
-    make_dirs();
-    S.batches++;
+    if (add_order == 1) {
+        add_dirs(n);
+        make_dirs();
+        S.batches++;
+        run_phase(ADD, n);
+        return;
+    }
+    P.seq_base = run_base();
+    if (add_order) {
+        P.clients = xmalloc(add_order * 8ull);
+        for (uint32_t i = 0; i < add_order; i++) {
+            char name[32];
+            efs_ino_t ino = 0;
+            struct efs_meta_attrs at = {0, 0, T0 + P.seq_base};
+            struct efs_opid_req q = opid_of(P.seq_base + i + 1);
+            snprintf(name, sizeof(name), "c%x-%u", (unsigned)(P.seq_base >> 30), i);
+            OK(efs_meta_apply_mkdir_log_op(kv, &at, EFS_ROOT_INO, S_IFDIR | 0755, name, 0, -1, &q, &ino));
+            if (!ino) { dprintf(err_fd, "FAIL mkdir gave no inode\n"); exit(1); }
+            P.clients[i] = ino;
+        }
+    }
     run_phase(ADD, n);
+    free(P.clients);
 }
 
 /* ---- command line ------------------------------------------------------ */
@@ -719,9 +767,10 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--export-every")) {
             MC.export_every = !strcmp(v, "0") ? 0 : number(v);
         } else if (!strcmp(a, "--order")) {
-            if (!strcmp(v, "random")) MC.order = 0;
-            else if (!strcmp(v, "load")) MC.order = 1;
-            else if (!strncmp(v, "interleaved=", 12) && atoi(v + 12) > 1 && atoi(v + 12) <= 65536) MC.order = (uint32_t)atoi(v + 12);
+            if (!strcmp(v, "random")) MC.order = add_order = 0;
+            else if (!strcmp(v, "load")) MC.order = add_order = 1;
+            else if (!strncmp(v, "interleaved=", 12) && atoi(v + 12) > 1 && atoi(v + 12) <= 65536)
+                MC.order = add_order = (uint32_t)atoi(v + 12);
             else { dprintf(err_fd, "FAIL --order interleaved=M|random|load\n"); return 2; }
         } else if (!strcmp(a, "--model")) {
             if (strcmp(v, "efsd")) { dprintf(err_fd, "FAIL --model efsd\n"); return 2; }

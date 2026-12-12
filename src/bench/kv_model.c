@@ -98,6 +98,66 @@ static void *sync_main(void *arg)
     return NULL;
 }
 
+static pthread_t sync_thread;
+static uint64_t applied_index;
+static const uint8_t CURSOR[7] = {0xff, 0xff, 'r', 'a', 'f', 't', 0};
+
+void efsd_start(struct efs_kv *kv)
+{
+    KV = kv;
+    SY.quit = 0;
+    SY.prefix = SY.done = 0;
+    if (pthread_create(&sync_thread, NULL, sync_main, NULL)) { perror("pthread_create"); exit(1); }
+}
+
+uint64_t efsd_room(struct efs_kv *kv, const int *stop_flag)
+{
+    int rc = efs_kv_lsm_apply_room(kv, 0);
+    if (rc == EFS_OK) return 0;
+    uint64_t t = mono_ns();
+    while (rc == EFS_ERR_BUSY && !(stop_flag && __atomic_load_n(stop_flag, __ATOMIC_RELAXED))) {
+        usleep(1000);
+        rc = efs_kv_lsm_apply_room(kv, 0);
+    }
+    if (rc != EFS_ERR_BUSY) OK(rc);
+    return mono_ns() - t;
+}
+
+void efsd_begin(struct efs_kv *kv) { OK(efs_kv_lsm_apply_begin(kv)); }
+
+void efsd_end(struct efs_kv *kv, int ok)
+{
+    uint8_t value[16] = {0};
+    efs_store_be64(value, ++applied_index);
+    efs_store_be64(value + 8, ~applied_index);
+    struct efs_kv_item cursor = {EFS_KV_PUT, CURSOR, sizeof(CURSOR), value, sizeof(value)};
+    OK(efs_kv_lsm_apply_end(kv, ok ? &cursor : NULL));
+}
+
+/* host_kv_dispatch: the cycle's hold goes to the worker; a refusal releases it here. */
+void efsd_cycle(struct efs_kv *kv)
+{
+    uint64_t prefix = 0;
+    if (efs_kv_lsm_sync_detach(kv, &prefix) != EFS_OK) {
+        OK(efs_kv_lsm_sync_release(kv));
+        return;
+    }
+    pthread_mutex_lock(&SY.mu);
+    if (prefix > SY.prefix) SY.prefix = prefix;
+    pthread_cond_signal(&SY.cv);
+    pthread_mutex_unlock(&SY.mu);
+}
+
+void efsd_stop(struct efs_kv *kv)
+{
+    pthread_mutex_lock(&SY.mu);
+    SY.quit = 1;
+    pthread_cond_signal(&SY.cv);
+    pthread_mutex_unlock(&SY.mu);
+    pthread_join(sync_thread, NULL);
+    OK(efs_kv_del(kv, CURSOR, sizeof(CURSOR)));
+}
+
 /* host_snap_export_pass: one pinned view of one group, written out whole. */
 static void *gc_main(void *arg)
 {
@@ -147,7 +207,7 @@ static void *apply_main(void *arg)
 {
     (void)arg;
     role = R_APPLY;
-    uint64_t t0 = mono_ns(), k = 0, index = 0, last_export = 0;
+    uint64_t t0 = mono_ns(), k = 0, last_export = 0;
     while (!stopped()) {
         uint64_t due = C->batch;
         if (C->rate >= 0) { /* what a client load of this rate has committed by now */
@@ -157,38 +217,22 @@ static void *apply_main(void *arg)
         }
         if (!due) { usleep(100); continue; }
         OK(efs_kv_lsm_sync_hold(KV));
-        for (uint64_t i = 0; i < due; i++, k++) {
-            int rc = efs_kv_lsm_apply_room(KV, 0);
-            if (rc == EFS_ERR_BUSY) {
-                uint64_t t = mono_ns();
-                while ((rc = efs_kv_lsm_apply_room(KV, 0)) == EFS_ERR_BUSY && !stopped()) usleep(1000);
-                room_ns += mono_ns() - t;
-                if (stopped()) break;
-            }
-            OK(rc);
+        for (uint64_t i = 0; i < due && !stopped(); i++, k++) {
+            room_ns += efsd_room(KV, &stop);
+            if (stopped()) break;
             char name[24];
             uint64_t dir = pick_dir(k), ino;
             struct efs_meta_attrs at = {0, 0, T0 + C->seed + k};
             /* above the mkdirs' numbers, and below the next run's (its seed is 2^30 higher) */
             struct efs_opid_req q = opid_of(C->seed + 65536 + k + 1);
             snprintf(name, sizeof(name), "n%x-%" PRIu64, (unsigned)(C->seed >> 30), k);
-            OK(efs_kv_lsm_apply_begin(KV));
-            rc = efs_meta_apply_create_file_log_op(KV, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
-            if (rc != EFS_OK && !apply_errors++) fprintf(stderr, "FAIL model create rc=%d k=%" PRIu64 " dir=%" PRIu64 "\n", rc, k, dir);
-            uint8_t ck[7] = {0xff, 0xff, 'r', 'a', 'f', 't', 0}, cv[16] = {0};
-            efs_store_be64(cv, ++index);
-            struct efs_kv_item cursor = {EFS_KV_PUT, ck, sizeof(ck), cv, sizeof(cv)};
-            OK(efs_kv_lsm_apply_end(KV, rc == EFS_OK ? &cursor : NULL));
+            efsd_begin(KV);
+            int rc = efs_meta_apply_create_file_log_op(KV, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
+            if (rc != EFS_OK && !apply_errors++)
+                fprintf(stderr, "FAIL model create rc=%d k=%" PRIu64 " dir=%" PRIu64 "\n", rc, k, dir);
+            efsd_end(KV, rc == EFS_OK);
         }
-        uint64_t prefix = 0;
-        if (efs_kv_lsm_sync_detach(KV, &prefix) == EFS_OK) {
-            pthread_mutex_lock(&SY.mu);
-            if (prefix > SY.prefix) SY.prefix = prefix;
-            pthread_cond_signal(&SY.cv);
-            pthread_mutex_unlock(&SY.mu);
-        } else {
-            OK(efs_kv_lsm_sync_release(KV));
-        }
+        efsd_cycle(KV);
         cycles++;
         __atomic_store_n(&applied, k, __ATOMIC_RELAXED);
         /* host_maybe_snapshot: the pump flushes and pins, the GC thread writes. */
@@ -319,7 +363,7 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
     stop = 0;
     applied = apply_errors = cycles = room_ns = exports = export_ns = 0;
     apply_cpu = sync_cpu = read_cpu = export_cpu = 0;
-    SY.quit = GC.quit = 0;
+    GC.quit = 0;
 
     /* The clients' directories, made before the clock starts. */
     uint32_t nclients = c->order ? c->order : 1;
@@ -336,11 +380,11 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
     }
     memset(sites, 0, sizeof(sites));
 
-    pthread_t at, st, gt;
+    pthread_t at, gt;
     struct reader *r = calloc((size_t)c->readers + 1, sizeof(*r));
     if (!r) { perror("calloc"); exit(1); }
     double cpu0 = process_cpu(), t0 = now_s();
-    pthread_create(&st, NULL, sync_main, NULL);
+    efsd_start(kv);
     pthread_create(&gt, NULL, gc_main, NULL);
     if (c->rate != 0) pthread_create(&at, NULL, apply_main, NULL);
     for (int i = 0; i < c->readers; i++) {
@@ -352,8 +396,7 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
     for (int i = 0; i < c->readers; i++) pthread_join(r[i].th, NULL);
     if (c->rate != 0) pthread_join(at, NULL);
     double secs = now_s() - t0;
-    pthread_mutex_lock(&SY.mu); SY.quit = 1; pthread_cond_signal(&SY.cv); pthread_mutex_unlock(&SY.mu);
-    pthread_join(st, NULL);
+    efsd_stop(kv);
     pthread_mutex_lock(&GC.mu); GC.quit = 1; pthread_cond_signal(&GC.cv); pthread_mutex_unlock(&GC.mu);
     pthread_join(gt, NULL);
     double cpu = process_cpu() - cpu0;

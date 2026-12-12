@@ -18,7 +18,7 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 
 | Flag | Meaning |
 |---|---|
-| `--add-entries N` | create N more files through `meta_apply` (1..1000 per directory, directory after directory) |
+| `--add-entries N` | create N more files through `meta_apply`; where is set by `--order` |
 | `--read-random-entries N` | lookup and getattr of N random files |
 | `--edit-random-entries N` | lookup and chmod of N random files |
 | `--delete-random-entries N` | unlink N random files; a pick already deleted counts as a miss |
@@ -26,7 +26,7 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 | `--export PREFIX` | snapshot export of both groups to `PREFIX.g0` and `PREFIX.g2` |
 | `--model efsd` | the store as one member uses it, for `--seconds` (below) |
 | `--adopt FILES` | write `DIR.state` for a store built by `efs-kv-bench load` with FILES files (give `--big-dirs` first) |
-| `--threads N` | default 1: one writing thread, one WAL fsync per 256 operations. N > 1: N writers through the store's locks, each operation durable on return; **not how efsd writes**. Apply-path writers split directories by shard |
+| `--threads N` | default 1: one writer applying as `efsd` does (the table below: per entry room, begin, apply, end; one WAL fsync per batch, on a second thread). N > 1: N writers through the store's locks, each operation durable on return; **not how efsd writes**. Apply-path writers split directories by shard |
 | `--mode real\|bulk` | how `--add-entries` fills an empty `--path`: apply functions (default) or segments written directly, same rows |
 | `--big-dirs N` | directories of exactly 1,000,000 files |
 | `--raw` | put/get/del of 128-byte values on synthetic keys, no apply code |
@@ -37,8 +37,8 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 | `--readers N` | model: reader threads (16) |
 | `--seconds S` | model: length of a run (30) |
 | `--apply-rate max\|0\|N` | model: creates/s offered to the applier (`max`); 0 is idle |
-| `--apply-batch N` | model: most entries one applier cycle takes (32) |
-| `--order interleaved=M\|random\|load` | model: M clients each filling its own directory, interleaved (256); random existing directories; `load`, one directory |
+| `--apply-batch N` | most entries per applier cycle (32) |
+| `--order load\|random\|interleaved=M` | where creates go: `load`, new directories of 1..1000 files one after another (default for `--add-entries`; in `--model` it is one directory); `random`, existing directories; `interleaved=M`, M new directories in turn (model default 256). Files added in the last two orders are not picked by later phases |
 | `--export-every N` | model: creates between whole-group exports (5M); 0 none; 1 back to back |
 
 #### --model efsd: what it copies, and what it leaves out
