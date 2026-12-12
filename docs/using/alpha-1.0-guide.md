@@ -149,6 +149,29 @@ headroom; refusing startup`), for example a small tmpfs.
   always bypasses the kernel page cache. `O_DIRECT` alone does not make a
   write durable; the explicit barriers remain (W71 power loss deferred).
 
+## Striped XFS stores
+
+Recommendation with a known issue ([K350](../status/k/K350.md)), not a requirement.
+For a store on XFS over a striped volume (RAID or striped LVM), mount it without
+stripe alignment: `mkfs.xfs -d noalign`, or the `noalign` mount option. `noalign`
+takes effect at mount, not at remount, so unmount and mount again.
+
+What is shown:
+
+- With alignment on, a 68 KiB fragment file starts on a stripe-unit boundary and
+  leaves a gap. On a test image with a 32 KiB stripe unit (kernel 6.19), 16,000
+  such files sat 96 KiB apart and left 15,951 free gaps of 28 KiB; with `noalign`
+  the same files were packed and the group held 17 free extents.
+- On one host (RHEL 9, kernel 5.14, an aged store) creating and first writing a new
+  fragment file cost about 6 ms of kernel CPU.
+
+Not shown: that every striped store slows down (other striped hosts are fast, and
+the slowdown did not reproduce on kernel 6.19), or that `noalign` cures a store that
+has already aged.
+
+`efsd` logs a warning at startup for each root on a striped XFS mount, and
+`efs-mgmt status` marks that root's line `striped store`. It never refuses to start.
+
 ## Operator workflows
 
 The examples use three hosts `10.0.0.11`–`10.0.0.13`, port 17432 and one

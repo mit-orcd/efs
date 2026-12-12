@@ -1,6 +1,7 @@
 /* Storage roots: exclusive root locks, the root format marker and a
  * pinned-inode ancestry barrier for namespace durability. */
 #include "storage_roots.h"
+#include "storage_stripe.h"
 #include "efs/checksum.h"
 #include "efs/store.h"
 #include <dirent.h>
@@ -378,6 +379,27 @@ int server_storage_roots_init(struct efsd_server *s)
         if(parents(p))goto fail;
         memcpy(t->uuid,markers[i]+16,16);
         for(unsigned j=0;j<i;j++)if(!memcmp(((struct target*)s->storage_roots[j])->uuid,t->uuid,16))goto fail;
+    }
+    s->striped_roots=0;
+    int unread=0;
+    for(unsigned i=0;i<n;i++){
+        const struct target *t=s->storage_roots[i];
+        struct stat st;
+        unsigned sunit,swidth;
+        int striped=fstat(t->rootfd,&st)?-1:
+            efs_xfs_stripe("/proc/self/mountinfo",st.st_dev,t->root,&sunit,&swidth);
+        /* K350: advice only, never a refusal. sync: startup, before the reporter exists */
+        if(striped<0){
+            if(!unread++)
+                fprintf(stderr,"storage: %s: no mount found in /proc/self/mountinfo; "
+                        "stripe alignment not checked\n",t->root);
+            continue;
+        }
+        if(!striped)continue;
+        s->striped_roots|=1u<<i;
+        fprintf(stderr,"storage: warning: %s is a striped XFS store (sunit=%u KiB swidth=%u KiB); "
+                "remedy: mkfs.xfs -d noalign, or mount with -o noalign (at mount, not remount); "
+                "see docs/using/alpha-1.0-guide.md, Striped XFS stores\n",t->root,sunit,swidth);
     }
     strcpy(s->storage_path, s->storage_paths[0]);
     return EFS_OK;

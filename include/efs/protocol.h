@@ -970,7 +970,7 @@ struct efs_msg_status_reply {
      * and this node's rebuild totals since start. */
     uint64_t degraded_chunks[2];
     uint32_t degraded_sampled;
-    uint32_t reserved2;
+    uint32_t striped_roots; /* K350: bit i: storage root i is a striped XFS store */
     uint64_t rebuilt_fragments, rebuild_failures, rebuild_retired;
     /* D31: abandoned-upload records pending on the groups this node leads
      * (bit g/2 of put_orphan_sampled says groups[g/2] finished a scan),

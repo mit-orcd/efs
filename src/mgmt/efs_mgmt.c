@@ -333,9 +333,12 @@ static int cmd_status(int argc, char **argv)
         strncpy(paths, list->nodes[i].storage_path, sizeof(paths) - 1);
         paths[sizeof(paths) - 1] = '\0';
         char *save = NULL;
+        unsigned root = 0;
         for (char *tok = strtok_r(paths, ",", &save); tok;
-             tok = strtok_r(NULL, ",", &save))
-            printf("      %s\n", tok);
+             tok = strtok_r(NULL, ",", &save), root++)
+            printf("      %s%s\n", tok,
+                   up && root < 32 && (current.striped_roots >> root & 1)
+                       ? "  striped store, see alpha-1.0-guide.md, Striped XFS stores" : "");
     }
 
     /* 2+1 cluster EC: a chunk's three fragments sit on three distinct

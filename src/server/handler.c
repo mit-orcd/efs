@@ -912,6 +912,7 @@ void server_handle_conn(struct efs_conn *conn)
             struct efs_msg_status_reply reply;
             memset(&reply, 0, sizeof(reply));
             reply.quota = g_server->quota;
+            reply.striped_roots = g_server->striped_roots;
             struct efs_node *local = server_local_node(g_server);
             reply.used = local ? local->used : 0;
             /* No drain/leave state machine; always ACTIVE. */
