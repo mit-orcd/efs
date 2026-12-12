@@ -1,15 +1,12 @@
-/* Temporary benchmark for a store filled by kv_scale_load: the real apply and read functions over
- * kv_lsm, one POSIX-shaped operation at a time, then mixes and reader threads beside a writer.
- *   kv_scale_bench DIR FILES BIGDIRS [ops=a,b,..] [n=COUNT] [threads]
+/* efs-kv-bench --ops: the real apply and read functions over kv_lsm, one POSIX-shaped operation at a
+ * time, on a store holding one plan (kv_scale.h). Each operation is first run 200 times through a
+ * forwarding kv that counts calls and bytes (the lsm-only calls, such as the getattr cache revision,
+ * are then no-ops), then timed on the store itself. Deviations from production, all single-store: no
+ * two-group transaction steps (cross-directory rename and mkdir are one apply), unlink_op instead of
+ * unlink_admitted, truncate_lazy instead of truncate_guarded, non-ticketed publication, no background
+ * reap/sweep/GC, a transaction coordinator that has no records.
  * ops: lookup getattr create unlink mkdir rename rename_x setattr utimens truncate pub_new pub_append
- *      chunkmap readdir_small readdir_big mix_easy mix_hard mix_ior mix_read
- * `threads` adds the read operations at 1, 8 and 64 threads, idle and beside a create load.
- * Each operation is first run 200 times through a forwarding kv that counts calls and bytes (the
- * lsm-only calls, such as the getattr cache revision, are then no-ops), then timed on the store itself.
- * Deviations from production, all single-store: no two-group transaction steps (cross-directory
- * rename and mkdir are one apply), unlink_op instead of unlink_admitted, truncate_lazy instead of
- * truncate_guarded, non-ticketed publication, no background reap/sweep/GC, a transaction coordinator
- * that has no records. */
+ * chunkmap readdir_small readdir_big mix_easy mix_hard mix_ior mix_read */
 #include "kv_scale.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -374,26 +371,6 @@ static void *run_ops(void *arg)
     return NULL;
 }
 
-static volatile int load_stop;
-static uint64_t load_done;
-
-/* The writer beside the readers: creates in HOLD-sized syncs, as apply does. */
-static void *create_load(void *arg)
-{
-    struct wk *w = arg;
-    while (!load_stop) {
-        while (efs_kv_lsm_apply_room(w->kv, 1) == EFS_ERR_BUSY) usleep(1000);
-        TRY(efs_kv_lsm_sync_hold(w->kv));
-        for (int i = 0; i < 256; i++) {
-            char name[24];
-            create(w, small_dir(w), name);
-        }
-        TRY(efs_kv_lsm_sync_release(w->kv));
-        __atomic_add_fetch(&load_done, 256, __ATOMIC_RELAXED);
-    }
-    return NULL;
-}
-
 static uint64_t read_bytes(void)
 {
     char line[256];
@@ -484,25 +461,6 @@ static void count_op(const struct op *op, struct wk *w, uint32_t n)
            (double)C.get_again / n, (double)C.put_read / n, w->errors);
 }
 
-/* Drop the page cache of this store's own segment files (no root: nothing else can be dropped). */
-static void drop_cache(const char *dir)
-{
-    DIR *d = opendir(dir);
-    struct dirent *e;
-    if (!d) return;
-    while ((e = readdir(d))) {
-        char path[2048];
-        if (strncmp(e->d_name, "seg-", 4)) continue;
-        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-        int fd = open(path, O_RDONLY);
-        if (fd < 0) continue;
-        (void)fdatasync(fd);
-        (void)posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-        close(fd);
-    }
-    closedir(d);
-}
-
 static long rss_kb(void)
 {
     char line[256];
@@ -514,24 +472,6 @@ static long rss_kb(void)
     return v;
 }
 
-static struct efs_kv *open_timed(const char *dir, const char *tag)
-{
-    struct efs_kv_lsm_cfg cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.sync_mode = EFS_KV_LSM_SYNC;
-    double t = now_s();
-    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
-    if (!kv) { fprintf(stderr, "FAIL open %s\n", dir); exit(1); }
-    printf("OPEN %s s=%.3f rss_kb=%ld\n", tag, now_s() - t, rss_kb());
-    if (!strcmp(tag, "cold")) {
-        /* The open's background Bloom build reads the segments: let it end, then drop the cache again. */
-        uint64_t was;
-        do { was = read_bytes(); sleep(2); } while (read_bytes() != was);
-        drop_cache(dir);
-    }
-    return kv;
-}
-
 static int wanted(const char *list, const char *name)
 {
     size_t n = strlen(name);
@@ -541,82 +481,29 @@ static int wanted(const char *list, const char *name)
     return 0;
 }
 
-/* efs-kv-bench bench ...: argv[0] is "bench". */
-int kvs_bench_main(int argc, char **argv)
+void kvs_ops(const char *dir, uint64_t files, uint32_t nbig, const char *list)
 {
-    const char *list = NULL;
-    uint32_t count = 0;
-    int threads_pass = 0;
-    if (argc < 4) { fprintf(stderr, "usage: %s DIR FILES BIGDIRS [ops=a,b] [n=COUNT] [threads]\n", argv[0]); return 2; }
-    for (int i = 4; i < argc; i++) {
-        if (!strncmp(argv[i], "ops=", 4)) list = argv[i] + 4;
-        else if (!strncmp(argv[i], "n=", 2)) count = (uint32_t)strtoul(argv[i] + 2, NULL, 0);
-        else if (!strcmp(argv[i], "threads")) threads_pass = 1;
-    }
-    plan_build(&PL, strtoull(argv[2], NULL, 0), (uint32_t)strtoul(argv[3], NULL, 0));
-    seq_next = name_next = (uint64_t)time(NULL) << 30; /* the burst loader's base: each run above the last */
-
-    /* Cold and warm point reads: same keys, first after dropping the segment files from page cache. */
-    drop_cache(argv[1]);
-    struct efs_kv *kv = open_timed(argv[1], "cold");
-    static struct wk w[64];
-    if (!list) {
-        const char *tags[2] = {"cold", "warm"};
-        for (int pass = 0; pass < 2; pass++) {
-            for (int i = 0; i < 2; i++) { /* lookup, getattr */
-                struct wk r = {0};
-                r.kv = kv;
-                r.rng = 1234 + (uint64_t)i;
-                time_op(&OPS[i], &r, 1, 10000, tags[pass], 0);
-            }
-            if (PL.nbig) {
-                struct wk r = {0};
-                r.kv = kv;
-                r.rng = 99;
-                time_op(&OPS[4], &r, 1, 1, tags[pass], 0);
-            }
-        }
-    }
+    plan_build(&PL, files, nbig);
+    seq_next = name_next = (uint64_t)time(NULL) << 30; /* each run above the last */
+    struct efs_kv_lsm_cfg cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sync_mode = EFS_KV_LSM_SYNC;
+    double t = now_s();
+    struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+    if (!kv) { fprintf(stderr, "FAIL open %s\n", dir); exit(1); }
+    printf("OPEN s=%.3f\n", now_s() - t);
     sleep(5); /* segment Bloom filters are built in the background after open */
     printf("RSS after_open_kb=%ld\n", rss_kb());
 
-    wk_init(&w[0], kv, 1);
-    shared_dir = w[0].dir;
+    static struct wk w;
+    wk_init(&w, kv, 1);
+    shared_dir = w.dir;
     for (size_t o = 0; o < NOPS; o++) {
         const struct op *op = &OPS[o];
         if (!wanted(list, op->name) || (!PL.nbig && !strcmp(op->name, "readdir_big"))) continue;
-        uint32_t n = count ? count : op->n;
-        count_op(op, &w[0], n < 200 ? n : 200);
-        time_op(op, w, 1, n, "warm", !op->read);
-    }
-
-    if (threads_pass) {
-        static struct wk load;
-        for (int i = 1; i < 64; i++) wk_init(&w[i], kv, (uint64_t)i + 1);
-        wk_init(&load, kv, 1000);
-        for (int beside = 0; beside < 2; beside++) {
-            pthread_t lt;
-            struct efs_kv_lsm_stats a = {0}, b = {0};
-            double t = now_s();
-            efs_kv_lsm_stats(kv, &a);
-            load_stop = 0;
-            load_done = 0;
-            if (beside && pthread_create(&lt, NULL, create_load, &load)) { perror("pthread_create"); exit(1); }
-            if (beside) sleep(10);
-            for (size_t o = 0; o < 3; o++) /* lookup, getattr, chunkmap */
-                for (int th = 1; th <= 64; th *= 8)
-                    time_op(&OPS[o], w, th, 200000, beside ? "load" : "idle", 0);
-            if (beside) {
-                load_stop = 1;
-                pthread_join(lt, NULL);
-                efs_kv_lsm_stats(kv, &b);
-                printf("LOAD creates=%" PRIu64 " rate=%.0f compactions=%" PRIu64 " errors=%" PRIu64 "\n", load_done,
-                       (double)load_done / (now_s() - t), b.compactions - a.compactions, load.errors);
-            }
-        }
+        count_op(op, &w, op->n < 200 ? op->n : 200);
+        time_op(op, &w, 1, op->n, "warm", !op->read);
     }
     printf("RSS end_kb=%ld\n", rss_kb());
     efs_kv_lsm_close(kv);
-    printf("DONE bench\n");
-    return 0;
 }

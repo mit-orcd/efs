@@ -28,7 +28,6 @@ static const char usage[] =
     "  --export PREFIX            snapshot export of both groups to PREFIX.g0 and PREFIX.g2\n"
     "  --model efsd               the store as one member uses it, for --seconds: one applier (creates),\n"
     "                             its WAL fsync worker, the export thread and --readers reader threads\n"
-    "  --adopt FILES --big-dirs N take over a store built by the old loader with those figures\n"
     "model options: --readers N (16), --seconds S (30), --apply-rate max|0|CREATES_PER_S (max),\n"
     "  --export-every N (5M creates; 0 none; 1 back to back)\n"
     "options (apply to the phases after them):\n"
@@ -250,7 +249,7 @@ static struct {
     double t0;
 } P;
 
-/* Files of the first batch are numbered exactly as kv_scale_load numbers them, so the exports of an
+/* Files of the first batch are numbered as --mode bulk computes them, so the exports of an
  * apply-built and a bulk-built store compare byte for byte. */
 static void add_entry(struct efs_kv *k, uint32_t d, uint64_t g, uint64_t *errors)
 {
@@ -677,7 +676,7 @@ static void add_entries(uint64_t n)
         dprintf(err_fd, "FAIL --order needs --threads 1, and random needs entries already added\n");
         exit(1);
     }
-    /* The first batch numbers its requests as kv_scale_load does; later ones stay above every run. */
+    /* The first batch numbers its requests from zero, as --mode bulk assumes; later ones stay above every run. */
     P.seq_base = S.batches ? run_base() : 0;
     if (add_order == 1) {
         add_dirs(n);
@@ -718,15 +717,11 @@ static uint64_t number(const char *s)
     return (uint64_t)v;
 }
 
-int kvs_load_main(int argc, char **argv);
-int kvs_bench_main(int argc, char **argv);
+void kvs_ops(const char *dir, uint64_t files, uint32_t nbig, const char *list);
 void kvs_export(const char *dir, const char *prefix);
 
 int main(int argc, char **argv)
 {
-    /* The positional tools behind this one (the recorded runs use them). */
-    if (argc > 1 && !strcmp(argv[1], "load")) return kvs_load_main(argc - 1, argv + 1);
-    if (argc > 1 && !strcmp(argv[1], "bench")) return kvs_bench_main(argc - 1, argv + 1);
     int i = 1;
     if (argc < 4 || strcmp(argv[1], "--path")) { fputs(usage, stderr); return 2; }
     path = argv[2];
@@ -779,15 +774,6 @@ int main(int argc, char **argv)
             MC.seed = run_base();
             struct model_files mf = {S.entries, S.ndirs, S.nbig, S.base, S.ino, S.gone};
             model_run(kv, path, &MC, &mf);
-        } else if (!strcmp(a, "--adopt")) {
-            if (S.entries || access(path, F_OK)) { dprintf(err_fd, "FAIL --adopt needs a loaded store without a .state\n"); return 1; }
-            static struct plan pl;
-            uint64_t n = number(v);
-            plan_build(&pl, n, big_dirs);
-            S.entries = n, S.ndirs = pl.ndirs, S.nbig = pl.nbig, S.batches = 1;
-            S.base = pl.base, S.ino = pl.ino;
-            S.gone = calloc(n / 8 + 1, 1);
-            state_save();
         } else if (!strcmp(a, "--seed")) {
             seed = strtoull(v, NULL, 0);
         } else if (!strcmp(a, "--big-dirs")) {
@@ -806,13 +792,8 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "--ops")) {
             /* Those operations work on the rows of one plan: a single batch, nothing deleted by us. */
             if (S.batches != 1 || kv) { dprintf(err_fd, "FAIL --ops needs a store of one --add-entries, and no earlier phase in this run\n"); return 1; }
-            char files[24], big[16], ops[1024];
-            snprintf(files, sizeof(files), "%" PRIu64, S.entries);
-            snprintf(big, sizeof(big), "%u", S.nbig);
-            snprintf(ops, sizeof(ops), "ops=%s", v);
-            char *av[] = {"bench", (char *)path, files, big, ops, NULL};
             fflush(stdout);
-            if (kvs_bench_main(5, av)) return 1;
+            kvs_ops(path, S.entries, S.nbig, v);
         } else if (!strcmp(a, "--export")) {
             if (kv) { efs_kv_lsm_close(kv); kv = NULL; }
             kvs_export(path, v);

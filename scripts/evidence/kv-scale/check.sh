@@ -1,5 +1,5 @@
 #!/bin/sh
-# efs-kv-bench against itself and the loader: sh check.sh BINDIR WORKDIR FILES BIGDIRS
+# efs-kv-bench against itself: sh check.sh BINDIR WORKDIR FILES BIGDIRS
 # Same rows means identical exports of both groups. WORKDIR must not exist.
 set -u
 b=$1; w=$2; n=$3; big=$4
@@ -9,10 +9,7 @@ t=$b/efs-kv-bench
 fail=0
 same() { if cmp -s "$1.g0" "$2.g0" && cmp -s "$1.g2" "$2.g2"; then echo "SAME $1 $2"; else echo "DIFFER $1 $2"; fail=1; fi; }
 run() { name=$1; shift; "$t" "$@" >"$name.out" 2>&1 || { echo "FAIL $name"; tail -n 5 "$name.out"; fail=1; }; grep -h '^PHASE\|^BYTES\|^KV\|^EXPORT' "$name.out"; }
-run loader load real loader "$n" "$big"
-run loader-x load export loader l
 run one --path one --big-dirs "$big" --add-entries "$n" --export a1
-same l a1
 run many --path many --big-dirs "$big" --threads 16 --add-entries "$n" --export a16
 same a1 a16
 run bulk --path bulk --big-dirs "$big" --mode bulk --add-entries "$n" --export ab

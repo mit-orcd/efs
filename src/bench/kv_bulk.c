@@ -1,13 +1,5 @@
-/* Temporary loader for the KV scale test. No daemon, no Raft, no sockets: one efs_kv_lsm store.
- *   kv_scale_load real  DIR FILES BIGDIRS          every row through the real apply functions
- *   kv_scale_load bulk  DIR FILES BIGDIRS THREADS  the same rows written as sorted L1 segments
- *   kv_scale_load burst DIR FILES BIGDIRS COUNT [OUT]
- *       COUNT more real creates into existing LOCAL dirs. With OUT, after COUNT/3 creates a second
- *       thread exports both groups from one pinned view (as raft_host's GC thread does) while the
- *       creates go on; SNAPRUN reports the create rate before and during the export.
- *   kv_scale_load export DIR OUT                   snapshot export of groups 0 and 2 to OUT.g0, OUT.g2
- * real and burst hold the WAL sync for HOLD creates (one fsync per HOLD) and obey apply_room, as
- * raft_host's apply does. */
+/* The parts of efs-kv-bench that do not go through meta_apply: --mode bulk writes a plan's rows
+ * (kv_scale.h) as sorted L1 segments, and --export writes both groups' snapshots. */
 #include "../kv/kv_lsm_internal.h"
 #include "../meta/meta_apply/rows.h"
 #include "kv_scale.h"
@@ -15,10 +7,6 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
-
-#define HOLD 256
-
-/* ---- progress ---------------------------------------------------------- */
 
 static uint64_t proc_val(const char *file, const char *key)
 {
@@ -76,85 +64,6 @@ static uint64_t fd_count(void)
     return n - 1; /* the scan's own */
 }
 
-struct prog {
-    const char *dir;
-    struct efs_kv *kv;
-    uint64_t total, done, step, next, last_done, stall_us;
-    uint64_t wr0, last_wr;
-    double t0, last_t;
-};
-
-/* Where the writing thread's time goes, seconds since open: waiting for apply room, in sync_release
- * (the WAL fsync of 256 creates), and in the create call itself (wall and this thread's CPU). */
-static double t_room, t_release, t_create, t_create_cpu;
-
-static double cpu_s(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-}
-
-static void prog_line(struct prog *p, const char *tag)
-{
-    double t = now_s();
-    uint64_t wr = proc_val("/proc/self/io", "write_bytes:");
-    struct efs_kv_lsm_stats st = {0};
-    efs_kv_lsm_stats(p->kv, &st);
-    printf("%s done=%" PRIu64 " rate=%.0f wr=%" PRIu64 " wr_total=%" PRIu64 " stall_s=%.1f t=%.1f rss_kb=%" PRIu64
-           " mt=%" PRIu64 " l0_bytes=%" PRIu64 " n_l0=%u n_l1=%u flushes=%" PRIu64 " compactions=%" PRIu64 " fds=%" PRIu64,
-           tag, p->done, (double)(p->done - p->last_done) / (t - p->last_t), wr - p->last_wr, wr - p->wr0,
-           (double)p->stall_us / 1e6, t - p->t0, proc_val("/proc/self/status", "VmRSS:"),
-           st.mt_bytes, st.l0_bytes, st.n_l0, st.n_l1, st.flushes, st.compactions, fd_count());
-    seg_report(p->dir);
-    printf(" room_s=%.2f release_s=%.2f create_s=%.2f create_cpu_s=%.2f thread_cpu_s=%.2f", t_room, t_release,
-           t_create, t_create_cpu, cpu_s());
-    printf("\n");
-    fflush(stdout);
-    p->last_done = p->done;
-    p->last_t = t;
-    p->last_wr = wr;
-}
-
-static void prog_start(struct prog *p, const char *dir, struct efs_kv *kv, uint64_t total)
-{
-    memset(p, 0, sizeof(*p));
-    p->dir = dir;
-    p->kv = kv;
-    p->total = total;
-    p->step = total / 100 ? total / 100 : 1;
-    p->next = p->step;
-    p->t0 = p->last_t = now_s();
-    p->wr0 = p->last_wr = proc_val("/proc/self/io", "write_bytes:");
-}
-
-/* Call before each create: opens a hold of HOLD creates and waits for apply room. */
-static void op_begin(struct prog *p)
-{
-    if (p->done % HOLD) return;
-    double t = now_s();
-    if (p->done) OK(efs_kv_lsm_sync_release(p->kv));
-    t_release += now_s() - t;
-    t = now_s();
-    for (;;) {
-        int rc = efs_kv_lsm_apply_room(p->kv, 1);
-        if (rc == EFS_OK) break;
-        if (rc != EFS_ERR_BUSY) OK(rc);
-        usleep(1000);
-        p->stall_us += 1000;
-    }
-    t_room += now_s() - t;
-    OK(efs_kv_lsm_sync_hold(p->kv));
-}
-
-static void op_end(struct prog *p)
-{
-    if (++p->done >= p->next) {
-        p->next += p->step;
-        prog_line(p, "PROG");
-    }
-}
-
 /* Wait for the compactor to go idle: no merge finished for 3 s. efs_kv_lsm_quiesce is not usable: it
  * spins while n_l0 >= 4 even when no key range qualifies for a merge. */
 static void settle(struct efs_kv *kv)
@@ -167,153 +76,17 @@ static void settle(struct efs_kv *kv)
     } while (a.compactions != b.compactions || a.n_l0 != b.n_l0);
 }
 
-static void finish(struct prog *p)
-{
-    if (p->done) OK(efs_kv_lsm_sync_release(p->kv));
-    prog_line(p, "LOADED");
-    OK(efs_kv_lsm_flush(p->kv));
-    settle(p->kv);
-    prog_line(p, "DONE");
-    efs_kv_lsm_close(p->kv);
-}
-
-static int nosync;
-
 static struct efs_kv *open_store(const char *dir)
 {
     struct efs_kv_lsm_cfg cfg;
     memset(&cfg, 0, sizeof(cfg)); /* as raft_host.c: SYNC, every default */
     cfg.sync_mode = EFS_KV_LSM_SYNC;
-    if (nosync) {
-        cfg.sync_mode = EFS_KV_LSM_NOSYNC;
-        printf("NOSYNC\n");
-    }
     double t = now_s();
     struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
     if (!kv) { fprintf(stderr, "FAIL open %s\n", dir); exit(1); }
     printf("OPEN s=%.3f\n", now_s() - t);
     return kv;
 }
-
-/* ---- real creates ------------------------------------------------------ */
-
-static void create_one(struct efs_kv *kv, uint64_t parent, const char *name, uint64_t seq, uint64_t now, uint64_t *ino)
-{
-    struct efs_meta_attrs at = {0, 0, now};
-    struct efs_opid_req q = opid_of(seq);
-    double t = now_s(), c = cpu_s();
-    OK(efs_meta_apply_create_file_log_op(kv, &at, parent, S_IFREG | 0644, name, 0, -1, &q, ino));
-    t_create += now_s() - t;
-    t_create_cpu += cpu_s() - c;
-}
-
-static void load_real(const char *dir, struct plan *pl)
-{
-    struct efs_kv *kv = open_store(dir);
-    struct prog p;
-    base_setup(kv);
-    prog_start(&p, dir, kv, pl->files);
-    for (uint32_t i = 0; i < pl->ndirs; i++) {
-        char name[16];
-        efs_ino_t ino = 0;
-        struct efs_meta_attrs at = {0, 0, T0 + 1 + i};
-        struct efs_opid_req q = opid_of(i + 1);
-        dir_name(i, name);
-        OK(efs_meta_apply_mkdir_log_op(kv, &at, EFS_ROOT_INO, S_IFDIR | 0755, name, 0, -1, &q, &ino));
-        if (ino != pl->ino[i]) { fprintf(stderr, "FAIL dir %u ino %" PRIu64 " plan %" PRIu64 "\n", i, ino, pl->ino[i]); exit(1); }
-        if (i < pl->nbig) {
-            OK(efs_meta_dir_begin_split(kv, ino));
-            OK(efs_meta_dir_finish_hashed(kv, ino));
-        }
-    }
-    printf("MKDIR dirs=%u s=%.1f\n", pl->ndirs, now_s() - p.t0);
-    for (uint32_t i = 0; i < pl->ndirs; i++)
-        for (uint64_t g = pl->base[i]; g < pl->base[i + 1]; g++) {
-            char name[24];
-            uint64_t ino;
-            file_name(g, name);
-            op_begin(&p);
-            create_one(kv, pl->ino[i], name, pl->ndirs + g + 1, T0 + 1 + pl->ndirs + g, &ino);
-            op_end(&p);
-        }
-    finish(&p);
-}
-
-struct snaprun { struct efs_kv_lsm_view *view; const char *out; pthread_t th; double t0, s; int done; };
-
-static void *snap_export(void *arg)
-{
-    struct snaprun *x = arg;
-    for (int g = 0; g <= 2; g += 2) {
-        char path[2048];
-        struct stat st;
-        double t = now_s();
-        snprintf(path, sizeof(path), "%s.g%d", x->out, g);
-        OK(efs_kv_lsm_view_export(x->view, (uint8_t)g, path));
-        OK(stat(path, &st) ? EFS_ERR_IO : EFS_OK);
-        printf("SNAPRUN group=%d s=%.3f bytes=%" PRIu64 "\n", g, now_s() - t, (uint64_t)st.st_size);
-    }
-    x->s = now_s() - x->t0;
-    __atomic_store_n(&x->done, 1, __ATOMIC_RELEASE);
-    return NULL;
-}
-
-static void load_burst(const char *dir, struct plan *pl, uint64_t count, const char *snap_out)
-{
-    struct snaprun sx = {0};
-    uint64_t before = count / 3, during = 0;
-    double during_s = 0;
-    struct efs_kv *kv = open_store(dir);
-    struct prog p;
-    uint64_t seq0 = (uint64_t)time(NULL) << 30; /* above every earlier run's opid window */
-    /* A second burst on the same store continues the session's sequence. */
-    char side[2048];
-    uint64_t prev = 0;
-    snprintf(side, sizeof(side), "%s.burst", dir);
-    FILE *f = fopen(side, "r");
-    if (f) { if (fscanf(f, "%" SCNu64, &prev) != 1) prev = 0; fclose(f); }
-    f = fopen(side, "w");
-    if (!f) { perror(side); exit(1); }
-    fprintf(f, "%" PRIu64 "\n", prev + count);
-    fclose(f);
-    prog_start(&p, dir, kv, count);
-    double t_start = now_s(), before_s = 0;
-    for (uint64_t k = prev; k < prev + count; k++) {
-        if (snap_out && p.done == before) {
-            int rc;
-            before_s = now_s() - t_start;
-            sx.out = snap_out;
-            sx.t0 = now_s();
-            while ((rc = efs_kv_lsm_flush_nowait(kv)) == EFS_ERR_BUSY) usleep(1000);
-            OK(rc);
-            OK(efs_kv_lsm_view_pin(kv, &sx.view));
-            OK(pthread_create(&sx.th, NULL, snap_export, &sx) ? EFS_ERR_IO : EFS_OK);
-        }
-        if (sx.view && !during_s && __atomic_load_n(&sx.done, __ATOMIC_ACQUIRE)) {
-            during_s = now_s() - sx.t0;
-            during = p.done - before;
-        }
-        char name[24];
-        uint64_t ino;
-        uint32_t i = pl->nbig + (uint32_t)(mix64(k ^ SALT) % (pl->ndirs - pl->nbig));
-        snprintf(name, sizeof(name), "b%012" PRIu64, k);
-        op_begin(&p);
-        create_one(kv, pl->ino[i], name, seq0 + k, T0 + pl->ndirs + pl->files + 1 + k, &ino);
-        op_end(&p);
-    }
-    if (sx.view) {
-        if (!during_s) { during_s = now_s() - sx.t0; during = p.done - before; }
-        int cut = !__atomic_load_n(&sx.done, __ATOMIC_ACQUIRE); /* creates ran out first */
-        OK(pthread_join(sx.th, NULL) ? EFS_ERR_IO : EFS_OK);
-        efs_kv_lsm_view_unpin(sx.view);
-        printf("SNAPRUN before_rate=%.0f during_rate=%.0f during_creates=%" PRIu64
-               " export_s=%.3f export_outlived_creates=%d\n",
-               before / before_s, during / during_s, during, sx.s, cut);
-    }
-    finish(&p);
-}
-
-/* ---- bulk fill --------------------------------------------------------- */
 
 struct row { uint64_t off; uint32_t klen, vlen, prio; };
 struct rows { struct row *r; uint8_t *a; size_t n, cap, alen, acap; };
@@ -734,25 +507,3 @@ static void export_store(const char *dir, const char *prefix)
 
 void kvs_bulk(const char *dir, struct plan *pl, int threads) { load_bulk(dir, pl, threads); }
 void kvs_export(const char *dir, const char *prefix) { export_store(dir, prefix); }
-
-/* efs-kv-bench load ...: argv[0] is "load". */
-int kvs_load_main(int argc, char **argv)
-{
-    if (argc == 4 && !strcmp(argv[1], "export")) { export_store(argv[2], argv[3]); return 0; }
-    if (argc < 5) {
-        fprintf(stderr, "usage: efs-kv-bench load real|bulk|burst|burst-nosync DIR FILES BIGDIRS "
-                        "[THREADS | COUNT [SNAPOUT]]\n       efs-kv-bench load export DIR OUT\n");
-        return 2;
-    }
-    static struct plan pl;
-    plan_build(&pl, strtoull(argv[3], NULL, 0), (uint32_t)strtoul(argv[4], NULL, 0));
-    printf("PLAN files=%" PRIu64 " dirs=%u bigdirs=%u\n", pl.files, pl.ndirs, pl.nbig);
-    fflush(stdout);
-    nosync = !strcmp(argv[1], "burst-nosync"); /* control arm: no WAL fsync; segments still sync */
-    if (!strcmp(argv[1], "real")) load_real(argv[2], &pl);
-    else if (!strcmp(argv[1], "bulk")) load_bulk(argv[2], &pl, argc > 5 ? atoi(argv[5]) : 16);
-    else if (!strncmp(argv[1], "burst", 5) && argc > 5)
-        load_burst(argv[2], &pl, strtoull(argv[5], NULL, 0), argc > 6 ? argv[6] : NULL);
-    else return 2;
-    return 0;
-}

@@ -7,8 +7,8 @@
 - `blake3_bench.c/.h` — multi-threaded BLAKE3 microbench.
 - `storage_principles.c/.h` — finite EFS-shaped file I/O experiments; no production engine calls.
 - `efs_kv_bench.c` — `make efs-kv-bench`: the metadata KV store alone (no daemon, Raft or network); flags below. It links
-  `kv_model.c/.h` (`--model efsd`), `kv_scale_load.c` (`--mode bulk`, `--export`, subcommand `load`), and `kv_scale_bench.c`
-  (`--ops`, subcommand `bench`), with the shared plan in `kv_scale.h`. Scripts of the recorded runs: `scripts/evidence/kv-scale/`.
+  `kv_model.c/.h` (`--model efsd` and the applier's sequence), `kv_bulk.c` (`--mode bulk`, `--export`), `kv_ops.c` (`--ops`)
+  and `kv_scale.h` (the plan of directories and files). Run scripts: `scripts/evidence/kv-scale/`.
 - `latency.h` — exact integer latency counting; `perf_control.h` — perf control helpers (state not stated).
 
 ### efs-kv-bench flags
@@ -25,7 +25,6 @@ take `K`, `M` or `B`. It writes `DIR.state` (what was added and deleted) and `DI
 | `--ops LIST` | `lookup,getattr,create,unlink,mkdir,rename,readdir_small,readdir_big,pub_new,pub_append,chunkmap,setattr,truncate,...`, on a store built by one `--add-entries` |
 | `--export PREFIX` | snapshot export of both groups to `PREFIX.g0` and `PREFIX.g2` |
 | `--model efsd` | the store as one member uses it, for `--seconds` (below) |
-| `--adopt FILES` | write `DIR.state` for a store built by `efs-kv-bench load` with FILES files (give `--big-dirs` first) |
 | `--threads N` | default 1: one writer applying as `efsd` does (the table below: per entry room, begin, apply, end; one WAL fsync per batch, on a second thread). N > 1: N writers through the store's locks, each operation durable on return; **not how efsd writes**. Apply-path writers split directories by shard |
 | `--mode real\|bulk` | how `--add-entries` fills an empty `--path`: apply functions (default) or segments written directly, same rows |
 | `--big-dirs N` | directories of exactly 1,000,000 files |
