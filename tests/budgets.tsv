@@ -910,6 +910,7 @@ python3 tests/test_u4_wait_close.py	5	1	U4 bounded threaded ownership harness; c
 python3 tests/test_k148_dead_coordinator.py	9.25	3	K148: ten passing runs on fstor007 (load 1 to 5), 3.1 to 5.0 s each -> 10 s (1.25x rounded up to 5 s); three daemons, one mount, four writers	test-long	server/raft_host.report	K148: a REPORT retried after its coordinator was SIGKILLed between PREPARE and DECIDE finishes within the 3 s bound	store-scratch
 python3 tests/test_k148_peer_silent.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	K148: a peer is silent only in every led group, never on tenure under one election timeout
 python3 tests/test_soak_store_usage.py	30	1	fast suite, 30 s ceiling	test	harness	soak store usage regression
+python3 tests/test_soak_work_paths.py	30	1	fast suite, 30 s ceiling	test	harness	soak.py work and out directories: a run directory is accepted, live paths refused
 python3 tests/test_soak_retry_tracker.py	30	1	fast suite, 30 s ceiling	test	harness	soak retry tracker regression
 python3 tests/test_soak_workload_accounting.py	30	1	fast suite, 30 s ceiling	test	harness	soak workload accounting regression
 python3 tests/test_soak_lease_writer.py	30	1	fast suite, 30 s ceiling	test	harness	soak lease writer regression

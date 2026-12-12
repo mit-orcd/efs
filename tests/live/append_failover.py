@@ -75,6 +75,8 @@ Raw logs stay under ROOT (outside Git). Usage: see docs/status/2026-10/k15-w52-w
 import argparse, calendar, datetime, errno, hashlib, json, multiprocessing as mp, os, re, signal, socket
 import struct, subprocess, sys, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from store_root import mount_path  # noqa: E402
 
 REC = 4096
 MAGIC = b'K15APPND'
@@ -390,8 +392,8 @@ class Cluster:
         return r
 
     def mount(self, name, extra_env=None):
-        m = self.root / name
-        m.mkdir(exist_ok=True)
+        m = mount_path(self.root) / name
+        m.mkdir(parents=True, exist_ok=True)
         log = open(self.root / 'logs' / f'fuse-{name}.log', 'ab')
         label = [self.a.client_label] if self.a.client_label else []
         env = dict(self.env, **(extra_env or {}))
@@ -408,7 +410,7 @@ class Cluster:
         raise RuntimeError(f'mount {name} not serving')
 
     def unmount(self, name):
-        m = self.root / name
+        m = mount_path(self.root) / name
         result = subprocess.run([str(self.rel / 'scripts/client.sh'), 'stop', str(m)],
                                 capture_output=True, text=True, timeout=660)
         with (self.root/'logs'/'clean-stops.log').open('a') as log:

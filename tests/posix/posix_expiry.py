@@ -27,7 +27,7 @@ import tempfile
 
 SOURCE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SOURCE / 'tests'))
-from store_root import store_dir  # noqa: E402
+from store_root import mount_path, store_dir  # noqa: E402
 
 
 def free_base():
@@ -86,8 +86,8 @@ def command(argv):
             parser.error('--private chooses its own mount paths and stores')
         private = Path(tempfile.mkdtemp(prefix='efs-posix-expiry-', dir=os.environ.get('TMPDIR')))
         for name in ('mnt', 'peer'):
-            (private / name).mkdir()
-        args.mount, args.peer_mount = private / 'mnt', private / 'peer'
+            (mount_path(private) / name).mkdir(parents=True)
+        args.mount, args.peer_mount = mount_path(private) / 'mnt', mount_path(private) / 'peer'
         stores = store_dir(private / 'stores')
         args.root = [stores / 'r1', stores / 'r2']
         args.port = free_base()
