@@ -471,8 +471,9 @@ Historical October 22 legend (retained):
 | K345 | stat() of a file another mount holds open returns the right size only after 6 to 32 s beside a create load on a slow disk | client and server, `stat()` beside another mount's open writer under a disk stall (three members on one host, TCP) | OPEN | yes | [K345](k/K345.md) |
 | K346 | truncate() returned EIO or EBUSY once while the file was shrunk all the same | Client or server, a shrink under a seven-mount load (rare; seen once, on an unlanded patch) | OPEN | no | [K346](k/K346.md) |
 | K347 | fsync() returned EIO once because a data PUT was refused (rc -13) on a healthy cluster | Client, data upload under a seven-mount load (rare; seen once) | OPEN | no | [K347](k/K347.md) |
+| K348 | fsync() returned EBUSY once after 30 s waiting for the file's append lock, seven mounts on a saturated disk | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 60 OPEN (347 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 61 OPEN (348 rows).
 <!-- K-REGISTER:END -->
 
 

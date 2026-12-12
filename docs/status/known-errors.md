@@ -19,6 +19,7 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 | [K337](k/K337.md) | `rename()` in a loop while members restart one at a time, a quorum always up | -1 `EIO`, once | 0 | 1 run on fcstor003 (Dec 11); 0 in 20 runs and 180 restarts since | Correct |
 | [K346](k/K346.md) | `truncate()` of a 300 MiB file to 10 MiB in the seven-mount suite, with an unlanded K342 patch | -1 `EIO` or `EBUSY`, yet the file has the new size | 0, or -1 with the size unchanged | 1 of 9 runs on intel1 (Dec 12), none on devel | Correct bytes, wrong answer |
 | [K347](k/K347.md) | `fsync()` in the seven-mount suite on a healthy cluster; a fragment upload refused with rc -13 | -1 `EIO`, once | 0 | 1 of 24 runs on intel1, devel with a counter (Dec 12) | Not known |
+| [K348](k/K348.md) | `fsync()` in the seven-mount suite while another call on the same file holds its append lock | -1 `EBUSY` after 30 s, once | 0 | 1 of 12 runs on intel1, devel with stamps (Dec 12) | Not known; bytes kept in the client cache |
 
 ## Candidates, not parked
 
