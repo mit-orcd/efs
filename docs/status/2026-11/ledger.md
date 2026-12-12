@@ -4,6 +4,7 @@
 
 ## Recent evidence and remaining acceptance
 
+- [Wave 488: K352 and K353 opened (metadata store scale limits)](ledger/20261212-196-k351-k352-k353.md): **Dec 12**
 - [Wave 480: K350 opened: XFS allocator time for new fragment files](ledger/20261212-195-k350-xfs-alloc.md): **Dec 12**
 - [Wave 479: K349 opened for the intel1 seven-mount suite](ledger/20261212-194-k349-suite-row.md): **Dec 12**
 - [Wave 477: K342 stays blocking; K348 opened and parked](ledger/20261212-193-k342-count-k348.md): **Dec 12**
