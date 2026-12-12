@@ -381,6 +381,7 @@ int server_storage_roots_init(struct efsd_server *s)
         for(unsigned j=0;j<i;j++)if(!memcmp(((struct target*)s->storage_roots[j])->uuid,t->uuid,16))goto fail;
     }
     s->striped_roots=0;
+    int unread=0;
     for(unsigned i=0;i<n;i++){
         const struct target *t=s->storage_roots[i];
         struct stat st;
@@ -389,9 +390,10 @@ int server_storage_roots_init(struct efsd_server *s)
             efs_xfs_stripe("/proc/self/mountinfo",st.st_dev,t->root,&sunit,&swidth);
         /* K350: advice only, never a refusal. sync: startup, before the reporter exists */
         if(striped<0){
-            fprintf(stderr,"storage: %s: no mount found in /proc/self/mountinfo; "
-                    "stripe alignment not checked\n",t->root);
-            break;
+            if(!unread++)
+                fprintf(stderr,"storage: %s: no mount found in /proc/self/mountinfo; "
+                        "stripe alignment not checked\n",t->root);
+            continue;
         }
         if(!striped)continue;
         s->striped_roots|=1u<<i;
