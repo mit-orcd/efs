@@ -318,18 +318,18 @@ static void op_mix_read(struct wk *w)
 }
 
 static const struct op { const char *name; void (*fn)(struct wk *); uint32_t n; int read; void (*prep)(struct wk *); } OPS[] = {
-    {"lookup", op_lookup, 100000, 1},     {"getattr", op_getattr, 100000, 1},
-    {"chunkmap", op_chunkmap, 100000, 1}, {"readdir_small", op_readdir_small, 5000, 1},
-    {"readdir_big", op_readdir_big, 2, 1}, {"create", op_create, 100000, 0},
-    {"unlink", op_unlink, 50000, 0},      {"mkdir", op_mkdir, 20000, 0},
-    {"rename", op_rename, 20000, 0},      {"rename_x", op_rename_x, 20000, 0},
+    {"lookup", op_lookup, 100000, 1, NULL},     {"getattr", op_getattr, 100000, 1, NULL},
+    {"chunkmap", op_chunkmap, 100000, 1, NULL}, {"readdir_small", op_readdir_small, 5000, 1, NULL},
+    {"readdir_big", op_readdir_big, 2, 1, NULL}, {"create", op_create, 100000, 0, NULL},
+    {"unlink", op_unlink, 50000, 0, NULL},      {"mkdir", op_mkdir, 20000, 0, NULL},
+    {"rename", op_rename, 20000, 0, NULL},      {"rename_x", op_rename_x, 20000, 0, NULL},
     {"setattr", op_setattr, 50000, 0, prep_target},
     {"utimens", op_utimens, 50000, 0, prep_target},
     {"truncate", op_truncate, 20000, 0, prep_target},
-    {"pub_new", op_pub_new, 50000, 0},
-    {"pub_append", op_pub_append, 50000, 0}, {"mix_easy", op_mix_easy, 50000, 0},
-    {"mix_hard", op_mix_hard, 20000, 0},  {"mix_ior", op_mix_ior, 50000, 0},
-    {"mix_read", op_mix_read, 100000, 0},
+    {"pub_new", op_pub_new, 50000, 0, NULL},
+    {"pub_append", op_pub_append, 50000, 0, NULL}, {"mix_easy", op_mix_easy, 50000, 0, NULL},
+    {"mix_hard", op_mix_hard, 20000, 0, NULL},  {"mix_ior", op_mix_ior, 50000, 0, NULL},
+    {"mix_read", op_mix_read, 100000, 0, NULL},
 };
 #define NOPS (sizeof(OPS) / sizeof(OPS[0]))
 

@@ -533,15 +533,20 @@ static void run_phase(enum kind kind, uint64_t n)
     double fold, small, big, wal = 0;
     fflush(kvlog);
     merges(log_at, &fold, &small, &big);
+    char walbuf[32] = "uncounted", restbuf[32];
     if (C.ops) {
         printf("KV per op (first %" PRIu64 "): get=%.2f put=%.2f del=%.2f scan=%.2f rbytes=%.0f wbytes=%.0f\n",
                C.ops, (double)C.get / C.ops, (double)C.put / C.ops, (double)C.del / C.ops,
                (double)C.scan / C.ops, (double)C.rbytes / C.ops, (double)C.wbytes / C.ops);
         /* derived: key and value bytes, 9 B per item and 12 B per record */
-        wal = (double)(C.wbytes + 9 * (C.put + C.del)) / C.ops * (double)ran + 12.0 * (double)ran;
+        if (C.put + C.del)
+            wal = (double)(C.wbytes + 9 * (C.put + C.del)) / C.ops * (double)ran + 12.0 * (double)ran;
+        snprintf(walbuf, sizeof(walbuf), "%.0f", wal);
     }
-    printf("BYTES write_bytes=%" PRIu64 " wal=%.0f fold=%.0f small_l1=%.0f big_l1=%.0f flush_and_manifest=%.0f\n",
-           wr, wal, fold, small, big, (double)wr - wal - fold - small - big);
+    snprintf(restbuf, sizeof(restbuf), "%.0f", (double)wr - wal - fold - small - big);
+    /* wal is derived from the counted operations (one writer only); uncounted, it is in the last figure */
+    printf("BYTES write_bytes=%" PRIu64 " wal=%s fold=%.0f small_l1=%.0f big_l1=%.0f flush_manifest_other=%s\n",
+           wr, walbuf, fold, small, big, restbuf);
     fflush(stdout);
     if (errors) { dprintf(err_fd, "FAIL %" PRIu64 " %s errors, see %s.kvlog\n", errors, KIND[kind], path); exit(1); }
 }
