@@ -175,7 +175,7 @@ static void *apply_main(void *arg)
             rc = efs_meta_apply_create_file_log_op(KV, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
             if (rc != EFS_OK && !apply_errors++) fprintf(stderr, "FAIL model create rc=%d\n", rc);
             uint8_t ck[7] = {0xff, 0xff, 'r', 'a', 'f', 't', 0}, cv[16] = {0};
-            efs_store_le64(cv, ++index);
+            efs_store_be64(cv, ++index);
             struct efs_kv_item cursor = {EFS_KV_PUT, ck, sizeof(ck), cv, sizeof(cv)};
             OK(efs_kv_lsm_apply_end(KV, rc == EFS_OK ? &cursor : NULL));
         }
@@ -233,7 +233,7 @@ static void *read_main(void *arg)
 {
     struct reader *r = arg;
     role = R_READ;
-    struct efs_meta_dirent *ents = xmalloc(256 * sizeof(*ents));
+    struct efs_meta_dir_ent *ents = xmalloc(256 * sizeof(*ents));
     for (uint64_t i = 0; !stopped(); i++) {
         uint64_t x = mix64(((uint64_t)r->id << 40) + C->seed + i), g = x % F->entries;
         uint32_t lo = 0, hi = F->ndirs;
@@ -242,15 +242,15 @@ static void *read_main(void *arg)
             if (F->base[mid] <= g) lo = mid; else hi = mid;
         }
         if (i % 64 == 63 && lo >= F->nbig) { /* ls of one directory */
-            struct efs_meta_readdir_cursor cur;
+            struct efs_meta_dir_cursor cur;
             memset(&cur, 0, sizeof(cur));
-            uint32_t n = 0, remaining = 0;
             uint64_t t = mono_ns();
-            int rc;
-            do {
+            int rc = EFS_OK;
+            while (rc == EFS_OK && !cur.done) {
+                uint32_t n = 0, remaining = UINT32_MAX;
                 rc = efs_meta_apply_readdir_tx_bounded(KV, F->ino[lo], &cur, ents, 256, &n, &remaining,
                                                        no_txn, NULL);
-            } while (rc == EFS_OK && remaining);
+            }
             timed(r, OP_READDIR, t, rc);
             continue;
         }
