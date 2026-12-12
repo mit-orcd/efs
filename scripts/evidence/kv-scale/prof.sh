@@ -1,15 +1,23 @@
 #!/bin/sh
-# Profile a create burst on a filled store: sh prof.sh BINDIR STORE FILES BIGDIRS COUNT OUTDIR
-# After a third of COUNT: per-thread CPU ticks and process io before and after a 30 s perf record.
+# Profile creates: sh prof.sh BINDIR STORE FILES BIGDIRS COUNT OUTDIR [real]
+# Default: a burst of COUNT creates into random directories of a filled store, sampled after a third.
+# real: COUNT is ignored, the FILES-file load into a new STORE is sampled after 80% of it.
+# Then: per-thread CPU ticks and process io before and after a 30 s perf record.
 # threads.txt: tid comm cpu_seconds. perf-all.txt: inclusive % per symbol. perf-self.txt: self % per
 # thread and symbol. burst.log holds progress (with the writer's time split) and the merge lines.
 set -u
 b=$1; s=$2; files=$3; big=$4; count=$5; o=$6
 mkdir -p "$o" && cd "$o" || exit 1
 ulimit -n "$(ulimit -Hn)"
-"$b/kv_scale_load" burst "$s" "$files" "$big" "$count" >burst.log 2>&1 &
+if [ "${7:-}" = real ]; then
+    "$b/kv_scale_load" real "$s" "$files" "$big" >burst.log 2>&1 &
+    at=$((files / 100 * 80))
+else
+    "$b/kv_scale_load" burst "$s" "$files" "$big" "$count" >burst.log 2>&1 &
+    at=$((count / 100 * 33))
+fi
 p=$!
-while ! grep -q "^PROG done=$((count / 3)) " burst.log 2>/dev/null; do kill -0 $p 2>/dev/null || exit 1; sleep 1; done
+while ! grep -q "^PROG done=$at " burst.log 2>/dev/null; do kill -0 $p 2>/dev/null || exit 1; sleep 1; done
 snap() { for t in /proc/$p/task/*; do awk -v tid="${t##*/}" -v hz="$(getconf CLK_TCK)" '{sub(/^.*\) /,""); print tid, ($12+$13)/hz}' "$t/stat" 2>/dev/null; done; }
 snap >ticks.a; cat /proc/$p/io >io.a; grep -c . burst.log >lines.a; t0=$(date +%s.%N)
 perf record -g -F 997 -o perf.data -p $p -- sleep 30 >/dev/null 2>perf.err
