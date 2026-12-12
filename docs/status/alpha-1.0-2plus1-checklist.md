@@ -474,8 +474,9 @@ Historical October 22 legend (retained):
 | K348 | fsync() returned EBUSY once after 30 s waiting for the file's append lock, seven mounts on a saturated disk | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | yes | [K349](k/K349.md) |
 | K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | OPEN | yes | [K350](k/K350.md) |
+| K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.2, by the user's word) | OPEN | no | [K351](k/K351.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 63 OPEN (350 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 18 VERIFY / 8 CLOSED / 9 DECIDED / 64 OPEN (351 rows).
 <!-- K-REGISTER:END -->
 
 
