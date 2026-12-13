@@ -2,7 +2,7 @@
 
 A plan, not a result. It replaces the [Dec 12 run book](candidate-4-runbook-20261212.md). No cluster was started for it. Operator steps and the driver's rules stay on the [instructions page](../2026-11/candidate-run-instructions-20261130.md) and the [driver page](../2026-11/candidate-run-driver-20261124.md).
 
-**Candidate 4 is cut after [K363](../k/K363.md), [K367](../k/K367.md), [K342](../k/K342.md) and [K345](../k/K345.md) land, so no group runs twice.** K363 changes the store format, the wire and the client; K367 and K342 change the member's pump and unit commit. A result taken before them does not carry over (table below).
+**Candidate 4 is cut after [K363](../k/K363.md), [K369](../k/K369.md), [K367](../k/K367.md), [K342](../k/K342.md) and [K345](../k/K345.md) land, so no group runs twice.** K363 changes the store format, the wire and the client; K369 moves the metadata store's flush to its own thread and changes its on-disk format (numbered WAL files; old and new code refuse each other's stores); K367 and K342 change the member's pump and unit commit. A result taken before them does not carry over (table below).
 
 ## Hosts on Dec 13
 
@@ -51,60 +51,60 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 
 "keeps" means the group's command builds nothing the change touches, so a result taken now would still count; "rerun" means it does not.
 
-| group | transport | members | host (lane) | ceiling s | wall s | K363 | K367, K342 |
-| --- | --- | ---: | --- | ---: | ---: | --- | --- |
-| `Ha` | tcp | 3 | amd (E) | 600 | 11 | rerun | rerun |
-| `Hb` | tcp | 3 | amd (E) | 600 | 11 | rerun | rerun |
-| `Hc` | tcp | 3 | amd (E) | 600 | 62 | rerun | rerun |
-| `He` | tcp | 3 | amd (E) | 600 | 14 | rerun | rerun |
-| `K252` | tcp | 3 | amd (E) | 600 | 31 | rerun | rerun |
-| `K272` | tcp | 3 | amd (E) | 600 | 67 | rerun | rerun |
-| `K273` | tcp | 3 | amd (E) | 600 | 7 | rerun | rerun |
-| `K280` | tcp | 3 | amd (E) | 600 | 4 | rerun | rerun |
-| `K283` | tcp | 3 | amd (E) | 600 | 74 † | rerun | rerun |
-| `K268` | tcp | 6 | amd (E) | 600 | 53 † | rerun | rerun |
-| `K284` | tcp | 3 | amd (E) | 600 | 9 | rerun | rerun |
-| `K289` | tcp | 3 | amd (E) | 600 | 8 | rerun | rerun |
-| `K293` | tcp | 3 | amd (E) | 600 | 10 † | rerun | rerun |
-| `K255` | tcp | 3 | amd (E) | 600 | 27 † | rerun | rerun |
-| `K291` | tcp | 3 | amd (E) | 600 | 6 † | rerun | rerun |
-| `K296` | tcp | 3 | amd (E) | 600 | 34 † | rerun | rerun |
-| `K298` | tcp | 3 | amd (E) | 600 | 131 † | rerun | rerun |
-| `K297` | tcp | 3 | amd (E) | 600 | 5 † | rerun | keeps |
-| `K330` | tcp | 3 | amd (E) | 600 | 1 † | keeps | keeps |
-| `K236` | tcp | 3 | amd (E) | 600 | 209 † | rerun | rerun |
-| `Hd` | tcp | 3 | amd (E) | 600 | 66 | rerun | rerun |
-| `K125` | tcp | 3 | amd (E) | 600 | 84 | rerun | rerun |
-| `PN` | tcp | 3 | amd (E) | 600 | 188 | rerun | rerun |
-| `RH` | tcp | 3 | amd (E) | 600 | 89 | rerun | rerun |
-| `SC` | tcp | 3 | amd (E) | 200 | 150 | rerun | rerun |
-| `E3` | tcp | 5 | fcstor006 (D) | 475 | 456 | rerun | rerun |
-| `RN` | tcp | 3 | amd (E) | 600 | 17 | rerun | rerun |
-| `SANA` | tcp | 0 | fcstor005 (C) | 900 | 815 | rerun | rerun |
-| `SANT` | tcp | 0 | fcstor006 (D) | 1,200 | 1,018 | rerun | rerun |
-| `Hh` | tcp | 3 | none | 3,600 | not run | rerun | rerun |
-| `Hi` | tcp | 3 | fcstor005 (C) | 3,600 | 156 † | rerun | rerun |
-| `G` | tcp | 3 | amd (E) | 1,800 | 1,116 | rerun | rerun |
-| `K111` | tcp | 5 | fcstor006 (D) | 7,200 | 367 | rerun | rerun |
-| `ML` | tcp | 3 | amd (E) | 1,800 | 43 | rerun | rerun |
-| `K106` | tcp | 3 | fcstor003 (A) | 1,300 | 1,007 | rerun | rerun |
-| `LF` | tcp | 4 | amd (E) | 2,400 | 24 | rerun | rerun |
-| `Q6T` | tcp | 6 | fcstor004 (B) | 3,700 | 3,147 | rerun | rerun |
-| `Q6R` | rdma | 6 | fcstor005 (C) | 3,300 | 3,260 | rerun | rerun |
-| `Hg` | tcp | 3 | amd (E) | 4,100 | 3,651 | rerun | rerun |
-| `OT` | tcp | 3 | amd (E) | 4,800 | 2,042 | rerun | rerun |
-| `Q3R` | rdma | 3 | fcstor005 (C) | 5,700 | 4,525 | rerun | rerun |
-| `Q3T` | tcp | 3 | fcstor004 (B) | 5,700 | 4,577 | rerun | rerun |
-| `Q9T` | tcp | 9 | fcstor004 (B) | 4,800 | 2,997 | rerun | rerun |
-| `Q9R` | rdma | 9 | fcstor005 (C) | 4,800 | 3,126 | rerun | rerun |
-| `OR` | rdma | 3 | fcstor005 (C) | 5,650 | 3,845 | rerun | rerun |
-| `DC` | tcp | 0 | none | 7,500 | 7,237 | rerun | rerun |
-| `SK` | tcp | 7 | fcstor006 (D) | 16,200 | 14,600 | rerun | rerun |
-| `SR` | rdma | 7 | fcstor003 (A) | 16,200 | 14,614 | rerun | rerun |
-| `SIT` | tcp | 3 | amd (E) | 28,800 | 8,352 | rerun | rerun |
-| `SIR` | rdma | 3 | fcstor004 (B) | 28,800 | 6,966 | rerun | rerun |
+| group | transport | members | host (lane) | ceiling s | wall s | K363 | K369 | K367, K342 |
+| --- | --- | ---: | --- | ---: | ---: | --- | --- | --- |
+| `Ha` | tcp | 3 | amd (E) | 600 | 11 | rerun | rerun | rerun |
+| `Hb` | tcp | 3 | amd (E) | 600 | 11 | rerun | rerun | rerun |
+| `Hc` | tcp | 3 | amd (E) | 600 | 62 | rerun | rerun | rerun |
+| `He` | tcp | 3 | amd (E) | 600 | 14 | rerun | rerun | rerun |
+| `K252` | tcp | 3 | amd (E) | 600 | 31 | rerun | rerun | rerun |
+| `K272` | tcp | 3 | amd (E) | 600 | 67 | rerun | rerun | rerun |
+| `K273` | tcp | 3 | amd (E) | 600 | 7 | rerun | rerun | rerun |
+| `K280` | tcp | 3 | amd (E) | 600 | 4 | rerun | rerun | rerun |
+| `K283` | tcp | 3 | amd (E) | 600 | 74 † | rerun | rerun | rerun |
+| `K268` | tcp | 6 | amd (E) | 600 | 53 † | rerun | rerun | rerun |
+| `K284` | tcp | 3 | amd (E) | 600 | 9 | rerun | rerun | rerun |
+| `K289` | tcp | 3 | amd (E) | 600 | 8 | rerun | rerun | rerun |
+| `K293` | tcp | 3 | amd (E) | 600 | 10 † | rerun | rerun | rerun |
+| `K255` | tcp | 3 | amd (E) | 600 | 27 † | rerun | rerun | rerun |
+| `K291` | tcp | 3 | amd (E) | 600 | 6 † | rerun | rerun | rerun |
+| `K296` | tcp | 3 | amd (E) | 600 | 34 † | rerun | rerun | rerun |
+| `K298` | tcp | 3 | amd (E) | 600 | 131 † | rerun | rerun | rerun |
+| `K297` | tcp | 3 | amd (E) | 600 | 5 † | rerun | keeps | keeps |
+| `K330` | tcp | 3 | amd (E) | 600 | 1 † | keeps | keeps | keeps |
+| `K236` | tcp | 3 | amd (E) | 600 | 209 † | rerun | rerun | rerun |
+| `Hd` | tcp | 3 | amd (E) | 600 | 66 | rerun | rerun | rerun |
+| `K125` | tcp | 3 | amd (E) | 600 | 84 | rerun | rerun | rerun |
+| `PN` | tcp | 3 | amd (E) | 600 | 188 | rerun | rerun | rerun |
+| `RH` | tcp | 3 | amd (E) | 600 | 89 | rerun | rerun | rerun |
+| `SC` | tcp | 3 | amd (E) | 200 | 150 | rerun | rerun | rerun |
+| `E3` | tcp | 5 | fcstor006 (D) | 475 | 456 | rerun | rerun | rerun |
+| `RN` | tcp | 3 | amd (E) | 600 | 17 | rerun | rerun | rerun |
+| `SANA` | tcp | 0 | fcstor005 (C) | 900 | 815 | rerun | rerun | rerun |
+| `SANT` | tcp | 0 | fcstor006 (D) | 1,200 | 1,018 | rerun | rerun | rerun |
+| `Hh` | tcp | 3 | none | 3,600 | not run | rerun | rerun | rerun |
+| `Hi` | tcp | 3 | fcstor005 (C) | 3,600 | 156 † | rerun | rerun | rerun |
+| `G` | tcp | 3 | amd (E) | 1,800 | 1,116 | rerun | rerun | rerun |
+| `K111` | tcp | 5 | fcstor006 (D) | 7,200 | 367 | rerun | rerun | rerun |
+| `ML` | tcp | 3 | amd (E) | 1,800 | 43 | rerun | rerun | rerun |
+| `K106` | tcp | 3 | fcstor003 (A) | 1,300 | 1,007 | rerun | rerun | rerun |
+| `LF` | tcp | 4 | amd (E) | 2,400 | 24 | rerun | rerun | rerun |
+| `Q6T` | tcp | 6 | fcstor004 (B) | 3,700 | 3,147 | rerun | rerun | rerun |
+| `Q6R` | rdma | 6 | fcstor005 (C) | 3,300 | 3,260 | rerun | rerun | rerun |
+| `Hg` | tcp | 3 | amd (E) | 4,100 | 3,651 | rerun | rerun | rerun |
+| `OT` | tcp | 3 | amd (E) | 4,800 | 2,042 | rerun | rerun | rerun |
+| `Q3R` | rdma | 3 | fcstor005 (C) | 5,700 | 4,525 | rerun | rerun | rerun |
+| `Q3T` | tcp | 3 | fcstor004 (B) | 5,700 | 4,577 | rerun | rerun | rerun |
+| `Q9T` | tcp | 9 | fcstor004 (B) | 4,800 | 2,997 | rerun | rerun | rerun |
+| `Q9R` | rdma | 9 | fcstor005 (C) | 4,800 | 3,126 | rerun | rerun | rerun |
+| `OR` | rdma | 3 | fcstor005 (C) | 5,650 | 3,845 | rerun | rerun | rerun |
+| `DC` | tcp | 0 | none | 7,500 | 7,237 | rerun | rerun | rerun |
+| `SK` | tcp | 7 | fcstor006 (D) | 16,200 | 14,600 | rerun | rerun | rerun |
+| `SR` | rdma | 7 | fcstor003 (A) | 16,200 | 14,614 | rerun | rerun | rerun |
+| `SIT` | tcp | 3 | amd (E) | 28,800 | 8,352 | rerun | rerun | rerun |
+| `SIR` | rdma | 3 | fcstor004 (B) | 28,800 | 6,966 | rerun | rerun | rerun |
 
-`K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass`, the `rv_mark` range and two helpers from `recovery.c`; K363's two hunks there (lines 81 and 649 at the head read) fall outside every slice.
+`K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass`, the `rv_mark` range and two helpers from `recovery.c`; K363's two hunks there (lines 81 and 649 at the head read) fall outside every slice. Under K369 both keep: neither calls the metadata store. Its branch `claude/k369-flush-thread` (`7831b17fe`) so far holds only a WAL replay change in `src/kv`; the design keeps the work there, and names one possible `raft_host.c` call in snapshot prepare.
 
 ## Groups no free host can run
 
@@ -129,7 +129,7 @@ Login, checkout, libfuse and free space only; each host released after its check
 
 ## VERIFY rows that can be gated now
 
-"Touched by" lists the functions of the row's `src/` commits on devel that a pending change also edits, by diff hunk. Heads read: K363 `claude/k363-hash64` `b8ea356cf`; K367 `claude/k367-heartbeat` `c1763005a` (fault hooks only so far, the fix is not written); K342 has no fix head, so `k342-batching-wip` `e2b22f260` stands in for "pump and unit commit"; K345 `claude/k345-recall-priority` `dd02ea7fa`. Read the column as a lower bound. **Every "yes" below holds against these heads only: K367, K342 and K345's member side have no fix head yet, and the K329 tests build session and rights-change code and `apply_wait.h`, where K345's remaining work points. Re-check when the fix heads exist.**
+"Touched by" lists the functions of the row's `src/` commits on devel that a pending change also edits, by diff hunk. Heads read: K363 `claude/k363-hash64` `b8ea356cf`; K367 `claude/k367-heartbeat` `c1763005a` (fault hooks only so far, the fix is not written); K342 has no fix head, so `k342-batching-wip` `e2b22f260` stands in for "pump and unit commit"; K345 `claude/k345-recall-priority` `dd02ea7fa`. Read the column as a lower bound. **Every "yes" below holds against these heads only: K367, K342 and K345's member side have no fix head yet, and the K329 tests build session and rights-change code and `apply_wait.h`, where K345's remaining work points. Re-check when the fix heads exist.** K369 (`src/kv`) does not change that answer: none of the four rows' tests builds `kv_lsm.c`.
 
 | row | gate (`candidate_plan.tsv`) | touched by | result now holds? |
 | --- | --- | --- | --- |
