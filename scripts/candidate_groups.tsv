@@ -12,6 +12,7 @@
 group	transport	members	wall_min	timeout_s	ceiling_src	proof	command	copy_s	copy
 MT	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K374/K376/K377/K382 cases not landed'; exit 1
 K379C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K379 space-returns cases not landed'; exit 1
+K383C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K383 recovery-forward cases not landed'; exit 1
 Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k12/create_lost_reply.py --work {DIR}/ha
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb
 Hc	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc
