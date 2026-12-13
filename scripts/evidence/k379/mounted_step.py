@@ -3,8 +3,8 @@
 each leader hosts only one metadata group and must ask the other's leader for its lane stamps.
 
 Run from a built tree (`make tests/faults/efsd efs-fuse efs-mgmt`) with EFS_STORE_ROOT set. Writes eight 4 MiB
-files, truncates each to 0, then waits for `gc-status` on both leaders to show no truncate history pending.
-PASS: pending reaches 0 in 30 s and neither leader counted an unswept skip. Before the fix it never reaches 0."""
+files, truncates each to 0, then waits for `gc-status` on each leader to show truncate histories pending and then none.
+PASS: each leader is seen with pending > 0, both reach 0 in 30 s and neither leader counted an unswept skip. Before the fix it never reaches 0."""
 import os, re, shutil, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -41,14 +41,18 @@ def main():
                 os.fsync(out.fileno())
         for f in names:
             os.truncate(f, 0)
+        # The count is filled by the sweep pass, so it reads 0 until a pass has seen the truncates: wait for each
+        # leader to show its own group pending first (it stays up for one pass period, 1 s).
         at = time.monotonic()
+        most = [0, 0]
         while True:
             a, b = status(c, 1), status(c, 4)
-            if not a[0] and not b[1]:
+            most = [max(most[0], a[0]), max(most[1], b[1])]
+            if all(most) and not a[0] and not b[1]:
                 break
-            assert time.monotonic() - at < 30, 'truncate histories still pending:\n' + a[3] + b[3]
-            time.sleep(.2)
-        print('pending 0 after %.1f s, trunc_unswept %s and %s' % (time.monotonic() - at, a[2], b[2]))
+            assert time.monotonic() - at < 30, 'most pending %s, now:\n' % most + a[3] + b[3]
+            time.sleep(.1)
+        print('pending %s then 0 after %.1f s, trunc_unswept %s and %s' % (most, time.monotonic() - at, a[2], b[2]))
         assert not a[2] and not b[2], 'a leader skipped an inode: trunc_unswept %s %s' % (a[2], b[2])
         print('K379 mounted step: both one-group leaders retired the truncate histories PASS')
     finally:
