@@ -16,6 +16,8 @@ for old,new in (
      'static uint8_t hosted;static unsigned asked;static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;return group==hosted;}'),
     ('uint64_t *out){(void)kv;assert(gen==1&&(active>>lane&1));',
      'uint64_t *out){(void)kv;assert(gen==1&&(active>>lane&1));assert((lane&1?2:0)==hosted);'),
+    ('(void)kv;(void)ino;(void)gen;*out=examined[lane]!=0;','(void)kv;(void)ino;(void)gen;assert((lane&1?2:0)==hosted);*out=examined[lane]!=0;'),
+    ('(void)kv;(void)ino;(void)gen;*out=examined[lane];','(void)kv;(void)ino;(void)gen;assert((lane&1?2:0)==hosted);*out=examined[lane];'),
     (' if(cmd[0]==EFS_MD_CMD_TRUNC_SWEEP){\n',' if(cmd[0]==EFS_MD_CMD_TRUNC_SWEEP){asked|=1u<<group;\n')):
     assert stubs.count(old)==1,old
     stubs=stubs.replace(old,new)
