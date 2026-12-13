@@ -4,14 +4,19 @@
   test_compare.py BASE.log HEAD.log [--host NAME]        # logs
   test_compare.py --run 'ssh a ...' 'ssh b ...'          # or a command per arm
 
-Logs must hold stdout and stderr together (`make -i test > log 2>&1`); `make -i`
+A log is either a `make -i test` / `test-long` log or the summary.txt of
+scripts/make_test_summary.sh (the gate runner). The summary names only the
+commands that failed or were NOTRUN: there is no FAIL or NORESULT check on a
+passing command, and MISSING is only "HEAD's TOTAL is smaller than BASE's".
+
+Make logs must hold stdout and stderr together (`make -i test > log 2>&1`); `make -i`
 exits 0 whatever happens, so neither its status nor a FAIL grep is a verdict.
 Kinds: EXIT, ABORT, SIGNAL, TIMEOUT (make and shell lines), FAIL (a FAIL line
 that is not an expected one), NORESULT (a test printed no verdict), NOTRUN, and
 MISSING (started in BASE, not in HEAD: a cut or aborted log).
 --host selects the rows of tests/known_env_failures.tsv; they are printed as
 KNOWN, never dropped. Exit 0: HEAD adds nothing unknown; 1: it does; 2: an arm
-started no test (nothing to compare).
+shows no test or is a cut summary (nothing to compare).
 """
 import argparse, fnmatch, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -38,8 +43,29 @@ def signal_kind(text):
     return None
 
 
+def parse_summary(lines):
+    """summary.txt: `TOTAL n FAIL f NOTRUN k ...`, then one row per failure and NOTRUN."""
+    head = re.match(r'TOTAL (\d+) FAIL (\d+) NOTRUN (\d+) ', lines[0])
+    total, fails, notruns = map(int, head.groups())
+    rows = [l.split('\t', 3) for l in lines if re.match(r'\d+\t-?\d+\t', l)]
+    skips = [l.split('\t') for l in lines if l.startswith('NOTRUN\t')]
+    if total and (len(rows), len(skips)) != (fails, notruns):
+        raise ValueError(f'summary.txt says FAIL {fails} NOTRUN {notruns} but lists {len(rows)} and {len(skips)}: cut file')
+    bad = {}
+    for _, rc, name, rest in rows:
+        rc = int(rc)
+        kind = ('TIMEOUT' if rc == 124 else 'ABORT' if rc in (-6, 134)
+                else 'SIGNAL' if rc < 0 or 128 < rc < 160 else 'EXIT')
+        bad.setdefault((name.rstrip(' \\'), kind), rest.strip()[:200])
+    for f in skips:
+        bad.setdefault((f[2].rstrip(' \\'), 'NOTRUN'), f[3][:200])
+    return [f'(command {i} of TOTAL)' for i in range(1, total + 1)], bad
+
+
 def parse(text):
     """(tests started, {(test, kind): first line that shows it})."""
+    if text.startswith('TOTAL '):
+        return parse_summary(text.splitlines())
     started, bad = [], {}
     name, output, is_test, continued = '(before the first command)', [], False, False
 
@@ -58,7 +84,8 @@ def parse(text):
         if compile_ or TEST.match(line):
             close()
             is_test = not compile_
-            name = f'compile {Path(compile_[1]).name}' if compile_ else line.rstrip(' \\')[:160]
+            # 150: the width make_test_summary.sh keeps, so both formats name a test alike
+            name = f'compile {Path(compile_[1]).name}' if compile_ else line[:150].rstrip(' \\')
             output, continued = [], line.endswith('\\')
             if is_test:
                 started.append(name)
@@ -113,23 +140,32 @@ def main(argv=None):
     rows, arms = known_rows(a.known, a.host), []
     for label, arg in (('base', a.base), ('head', a.head)):
         path = capture(arg) if a.run else arg
-        started, bad = parse(Path(path).read_text(errors='replace'))
-        arms.append((set(started), bad))
+        text = Path(path).read_text(errors='replace')
+        try:
+            started, bad = parse(text)
+        except ValueError as e:
+            print(f'== {label} {path}: {e}')
+            return 2
+        if not started:
+            print(f'== {label} {path}: no test found (not a make -i test log or a summary.txt with tests)')
+            return 2
+        arms.append((set(started), bad, text.startswith('TOTAL ')))
         print(f'== {label}: {len(started)} test commands, {len(bad)} did not pass')
         for (name, kind), line in sorted(bad.items()):
             why = known(rows, name)
             print(f'  {kind:8} {name}\n           {f"KNOWN: {why}" if why else line}')
-    (base_ran, base), (head_ran, head) = arms
-    new = sorted(set(head) - set(base)) + sorted((n, 'MISSING') for n in base_ran - head_ran)
+    (base_ran, base, base_summary), (head_ran, head, head_summary) = arms
+    missing = base_ran - head_ran
+    if base_summary != head_summary:
+        missing = set()
+        print('== one arm is a summary.txt, the other a make log: MISSING not checked, kinds may differ')
+    new = sorted(set(head) - set(base)) + sorted((n, 'MISSING') for n in missing)
     gone = sorted(set(base) - set(head))
     unknown = [k for k in new if not known(rows, k[0])]
     print(f'== difference: {len(new)} only in head ({len(unknown)} unknown), {len(gone)} only in base')
     for sign, keys in (('+', new), ('-', gone)):
         for name, kind in keys:
             print(f'  {sign} {kind:8} {name}{"  (KNOWN)" if known(rows, name) else ""}')
-    if not base_ran or not head_ran:
-        print('== an arm started no test: not a comparison')
-        return 2
     return 1 if unknown else 0
 
 

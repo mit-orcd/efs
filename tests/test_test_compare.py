@@ -86,9 +86,33 @@ assert rc == 0 and 'KNOWN: no such runtime' in out and '(KNOWN)' in out, out
 rc, out = compare(ok, 'python3 tests/test_a.py\nPASS\n')  # a cut log
 assert rc == 1 and '+ MISSING  ./tests/test_abort' in out, out
 assert compare(ok, '')[0] == 2
+# make_test_summary.sh's summary.txt: the gate runner's format
+SUMMARY = ('TOTAL 9 FAIL 4 NOTRUN 1 STATUS FAIL (1s) OVERBUDGET 1 BUILD 1s\n'
+           '1\t1\tpython3 tests/test_exit.py\tAssertionError: a\ttab\ttmp/fail-1.log\n'
+           '2\t124\tpython3 tests/test_timeout.py\tTIMEOUT after 900s\ttmp/fail-2.log\n'
+           '3\t-6\t./tests/test_abort\tAssertion failed\ttmp/fail-3.log\n'
+           '4\t139\t./tests/test_segv\t\ttmp/fail-4.log\n'
+           'NOTRUN\t5\tpython3 tests/test_notrun.py\tNOTRUN: no device\thost limit\n'
+           'OVERBUDGET\t1\t2.0\t1\tpython3 tests/test_exit.py\n')
+started, bad = T.parse(SUMMARY)
+assert set(bad) == {('python3 tests/test_exit.py', 'EXIT'), ('python3 tests/test_timeout.py', 'TIMEOUT'),
+                    ('./tests/test_abort', 'ABORT'), ('./tests/test_segv', 'SIGNAL'),
+                    ('python3 tests/test_notrun.py', 'NOTRUN')}, sorted(bad)
+assert len(started) == 9
+assert compare(SUMMARY, SUMMARY)[0] == 0
+passed = 'TOTAL 9 FAIL 0 NOTRUN 0 STATUS PASS (1s)\n'
+rc, out = compare(passed, SUMMARY)
+assert rc == 1 and '+ ABORT    ./tests/test_abort' in out, out
+rc, out = compare(passed, passed.replace('TOTAL 9', 'TOTAL 8'))
+assert rc == 1 and 'MISSING' in out, out
+# no test found, or a cut summary, is an error, never an empty list
+for text in ('', 'gate started\n', 'TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (build failed)\n',
+             SUMMARY[:SUMMARY.index('3\t-6')]):
+    rc, out = compare(text, text)
+    assert rc == 2 and 'did not pass' not in out, (text, out)
 # the seeded file parses and names tests that exist
 root = Path(__file__).resolve().parents[1]
 for test, why in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2'):
     assert (root / 'tests' / f'{test}.py').exists() and why, test
 assert len(T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2')) == 5
-print('test_compare: every kind, expected FAIL lines, difference, known and missing PASS')
+print('test_compare: every kind, expected FAIL lines, difference, known, missing and summary.txt PASS')
