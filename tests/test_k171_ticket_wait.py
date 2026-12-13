@@ -294,12 +294,26 @@ static void the_thread_deadline_replaces_the_second(void){
  stream(4*ADMIT_WAIT_MS,1);assert(!DONE(w));
  stream(ADMIT_WAIT_MS,0);finish(&w);assert(w.rc==EFS_ERR_BUSY);
 }
-static void only_older_tickets_of_its_stream_renew(void){
+static void only_older_tickets_renew(void){
  refill();struct caller w={.scoped=1};refuse_next(&w);
- struct efs_put_ticket newer;assert(!admit(0,&newer));
+ struct efs_put_ticket newer,newer_other;uint32_t ci=1;while(efs_kv_lane_shard(4097,ci)==ticket_shard(&old[0]))ci++;
+ assert(!admit(0,&newer) && !admit(ci,&newer_other));
  stream(4*EFS_WAIT_B_MS/5,1);
- forget(other);forget(newer);
+ forget(newer);forget(newer_other);
  stream(EFS_WAIT_B_MS/5,0);finish(&w);assert(w.rc==EFS_ERR_BUSY && refused_rpcs==2);
+}
+/* K347: a REPORT publishing other shards' older tickets is progress: the waiter lasts past 30 s, and ends B after the last. */
+static void older_tickets_of_other_streams_renew(void){
+ refill();struct efs_put_ticket others[3];uint32_t ci=1;while(efs_kv_lane_shard(4097,ci)==ticket_shard(&old[0]))ci++;
+ for(unsigned i=0;i<3;i++)assert(!admit(ci,&others[i]));
+ struct caller w={.scoped=1};refuse_next(&w);
+ for(unsigned i=0;i<3;i++){
+  unsigned n=SLEPT();stream(4*EFS_WAIT_B_MS/5,0);UNTIL(DONE(w) || SLEPT()>n);
+  if(DONE(w)){fprintf(stderr,"K347: the ticket wait failed while a REPORT published other shards' tickets\n");exit(1);}
+  forget(others[i]);stream(0,1);
+ }
+ assert(!DONE(w));
+ stream(EFS_WAIT_B_MS,0);finish(&w);assert(w.rc==EFS_ERR_BUSY);
 }
 static void an_older_retirement_gives_another_b(void){
  refill();struct caller w={.scoped=1};refuse_next(&w);
@@ -337,7 +351,8 @@ int main(void){
  a_settle_renews_and_the_retry_is_admitted();
  one_second_without_a_bound();
  the_thread_deadline_replaces_the_second();
- only_older_tickets_of_its_stream_renew();
+ older_tickets_of_other_streams_renew();
+ only_older_tickets_renew();
  an_older_retirement_gives_another_b();
  a_retirement_before_the_listing_is_not_lost();
  another_cause_pauses_and_gives_up();
