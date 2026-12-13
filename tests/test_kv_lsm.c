@@ -865,6 +865,44 @@ static void test_l1_grows(void)
     efs_kv_lsm_close(kv);
 }
 
+static int count_cb(void *user, const uint8_t *key, uint32_t klen,
+                    const uint8_t *val, uint32_t vlen)
+{
+    (void)key; (void)klen; (void)val; (void)vlen;
+    ++*(int *)user;
+    return 0;
+}
+
+/* A scan keeps its merge sources in a fixed stack array and takes the heap past it. One L0 file per flush walks
+ * the source count over that edge (K369: the array was one short of the limit, and a prefix scan overflowed it). */
+static void test_scan_many_sources(void)
+{
+    struct efs_kv_lsm_cfg cfg;
+    struct efs_kv *kv;
+    char k[3] = {0, 'k', 0};
+    int i, bad = 0;
+
+    rmtree(g_dir);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sync_mode = EFS_KV_LSM_NOSYNC;
+    cfg.memtable_max = 4u * 1024u * 1024u;
+    cfg.l0_max = 1000;
+    kv = efs_kv_lsm_open(g_dir, &cfg);
+    CHECK(kv != NULL, "open many sources");
+    if (!kv)
+        return;
+    for (i = 0; i < 136; i++) {
+        int n = 0;
+
+        k[0] = (char)(i + 1);
+        if (put_s(kv, k, "v") != EFS_OK || efs_kv_lsm_flush(kv) != EFS_OK ||
+            efs_kv_scan(kv, count_cb, &n) != EFS_OK || n != i + 1)
+            bad++;
+    }
+    CHECK(bad == 0, "scan across 1 to 136 segments");
+    efs_kv_lsm_close(kv);
+}
+
 /* 49 L0 files: a one-run flush still fits, but the pump must not walk
  * the memtable to discover that. nowait refuses; the waiting flush
  * still places the run. */
@@ -2481,6 +2519,7 @@ int main(int argc, char **argv)
     RUN(test_compact_full_l0);
     RUN(test_l1_grows);
     RUN(test_flush_nowait);
+    RUN(test_scan_many_sources);
     RUN(test_pinned_view);
     RUN(test_peek_beside_reader);
     RUN(test_peeks_during_flush);

@@ -966,11 +966,11 @@ static int merge_scan(struct kv_lsm *l, int private_read,
                                 const uint8_t *val, uint32_t vlen),
                       void *user, struct scan_work_bound *bound)
 {
-    struct msrc stack_src[KV_LSM_MAX_SEGS * 2 + 3];
+    struct msrc stack_src[KV_LSM_MAX_SEGS * 2 + 4];
     struct msrc *src = stack_src;
     const uint8_t *seek = slen ? start : prefix;
     uint32_t seek_len = slen ? slen : plen;
-    uint32_t nsrc = 0, i, cap = KV_LSM_MAX_SEGS * 2 + 4;
+    uint32_t nsrc = 0, i, cap = sizeof(stack_src) / sizeof(*stack_src);
     uint32_t need = 1 + (l->pending_mt.n != 0) + (l->imm != NULL) + apply_staging(l);
     struct kv_candidates candidates, sizing;
     int src_heap = 0;
