@@ -30,7 +30,7 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 | B | fcstor004 | SIR Q3T Q9T Q6T | 17,687 s (4.9 h) |
 | C | fcstor005 | Q3R Q6R Q9R OR SANA Hi | 15,727 s (4.4 h) |
 | D | fcstor006 | SK SANT E3 K111 | 16,441 s (4.6 h) |
-| E | amd | SIT Hg OT G Ha Hb Hc He K252 K272 K273 K280 K283 K283C K268 K284 K289 K293 K293C K255 K291 K296 K298 K297 K330 K236 Hd K125 PN RH IN SC RN ML LF | 16,656 s (4.6 h) |
+| E | amd | SIT Hg OT G Ha Hb Hc He K252 K272 K273 K280 K283 K283C K268 K284 K289 K293 K293C K255 K291 K296 K298 K297 K330 K236 Hd K125 PN RH IN SC RN ML LF | 16,766 s (4.7 h) |
 
 - The whole run is about 4.9 h (lane B). `SIR` took 6,966 s in candidate 3 and 14,049 s in candidate 2. Run it as lane B's own attempt, and start `Q3T`, `Q9T` and `Q6T` on whichever of A, C or D ends first if `SIR` is still running then: the run stays near 5 to 5.5 h.
 - `SANA`, `SANT`, `G`, `E3`, `K125` and `SC` took their candidate 3 walls on node9900 (192 cores). On 24 or 32 cores `G` (ceiling 1,800 s, was 1,116 s) and `SANT` (1,200 s, was 1,018 s) are the closest to their ceilings, and `SC` (200 s, was 150 s). A ceiling is never raised; a group cut at it is reported as cut.
@@ -220,8 +220,8 @@ PASS: exit 0, mutants killed, no sanitizer report.
 
 **Release-note lines, not covered** (proposed by the cells session, for fable):
 
-- K283: `chmod()`, `utimens()` and growing `ftruncate()` while the recovery pass re-drives a publication, and after a restart of the member that itself re-drives it, have no live test. The `K283C` restart cell restarts another member; the re-drive it sees is the decision sweep on a member that stayed up.
-- K293: a `rename()` that ends aborted while another client `unlink()`s or `rmdir()`s either name has no test.
+- K283: `chmod()`, `utimens()` and growing `ftruncate()` while the recovery pass re-drives a publication, and after a restart of the member that itself re-drives it, have no live test. The `K283C` restart cell restarts member 1 (leader of group 0, the mount's member); the re-drive it logs is the decision sweep on member 2, which stayed up.
+- K293: a `rename()` that ends aborted while another client `unlink()`s or `rmdir()`s either name has no test. Of the `K293C` cases, only `--cross` with a symlink goes red with the K293 fix removed; `--kinds dir` still passes, so `rmdir()` coverage does not guard that fix.
 
 ## RDMA rows on the cut head (fable, Dec 13)
 
