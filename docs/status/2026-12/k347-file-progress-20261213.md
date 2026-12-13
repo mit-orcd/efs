@@ -162,3 +162,17 @@ cell-only scratch diff, SHA-256 `c9bc5dad2b91234029e979456f961a582cc5aabd0894425
 wait failed while a REPORT published other shards' tickets`), PASS on the branch, plain and TSan.
 `only_older_tickets_renew` keeps the negative: newer tickets renew nothing. From source and unit cells; not seen on a
 cluster. Gate NOTRUN.
+
+## A background replay's re-uploads (Dec 13, same branch)
+
+fable's ruling: an acknowledged re-upload is progress, since the same wait must behave the same whoever holds the slot.
+A foreground holder's PUTs already stamped its record; a background REPORT's did not, so a waiter behind a STALE replay
+failed (`EBUSY`) after 30 s although fragments were being stored. The replay's fan-out threads now carry the record the
+REPORT lent its slot, and each acknowledged PUT stamps it (`replay_fan_thread`, `put_recv_reply`). A replay with no
+acknowledgement for 30 s still fails its waiter.
+
+`tests/test_k171_report_wait.py`, `a_background_replays_acknowledgements_renew_the_waiter`: the real fan-out and PUT
+reply, only the fan's own thread acknowledged; acknowledged and refused (`BUSY`) arms. Red plain and TSan with either
+half of the change removed (no stamp in `put_recv_reply`; record not passed to the fan's thread). PASS plain and TSan,
+20 runs each on the Mac, no TSan warning. Source change SHA-256 `6332e0a4da5f997759a68c7582c90d182bbe040ae511b3ef7978a1745fbe1ca1` (changed lines only). Gate NOTRUN.
+

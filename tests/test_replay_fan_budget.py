@@ -16,6 +16,7 @@ code=r'''
 #include "client_internal.h"
 __thread const struct efs_chunk_rec *efs_replay_source;
 #include "progress.h"
+static __thread struct efs_progress *t_bg_report;
 #include <pthread.h>
 #include <assert.h>
 #include <time.h>

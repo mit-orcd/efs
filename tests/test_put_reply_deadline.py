@@ -53,6 +53,7 @@ int efs_conn_reply_watch_us(struct efs_conn *c,int budget){(void)budget;return e
 int efs_conn_put_reply_watch(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 static unsigned stamps;static void efs_wait_event(void){stamps++;} /* K171: the operation advanced */
+struct efs_progress;static __thread struct efs_progress *t_bg_report;static void efs_progress_event(struct efs_progress *r){(void)r;}
 static unsigned file_stamps;static void efs_file_stored(efs_ino_t ino){assert(ino==1);file_stamps++;} /* K347: with it, the file */
 /* K176: every accept clears the member's full state, every refusal as full records it. */
 static unsigned accepts,refusals;
