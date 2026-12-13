@@ -277,3 +277,81 @@ three fragments) and stops if they do not. Workloads: (a) 10,000 80-byte lines w
 
 Missing: a member-side count of publications (the Raft index also counts other commits). If (a) collapses, report the numbers for a metadata-only
 stamp; it is not built.
+
+## B plus write age
+
+Fable's addition, so that `st_mtime` is when the `write()` happened, as on XFS, and not when it was published. Source
+at devel 2c78fd72a (`src/` is the same at 219396a92). No code.
+
+The publication carries the age of the file's last write; the member stores its own clock minus that age.
+
+### Wire
+
+`struct efs_ino_size_rec` (`protocol.h:1975`) carries `mtime` and `mtime_nsec` from the client's wall clock
+(`write.c:3655`, `3686`, `3712`); no member reads them. Replace both with `age_ns` (nanoseconds) and raise
+`EFS_PROTOCOL_VERSION` from 25 (`protocol.h:488`), so an old client is refused and its seconds are never read as an
+age. Members forward the records (`raft_host.c:8085`). `efs-mgmt raft-publish` (`efs_mgmt.c:3566`) must send age 0.
+
+### Client: the write time
+
+New client-only table, inode to the `CLOCK_BOOTTIME` instant of the last write (monotonic, and counts suspend). No
+existing place fits: `ino_dirty.since_ms` is the oldest mark and a same-size overwrite makes no mark at `write()`
+(`write.c:8507`); `mtime_pin` drops entries past 256 (`write.c:1696`); `struct efs_inode` is shared with the member
+(`metadata.h:108`). Set at write entry, before the bytes are accepted (`ll_run.c:431`, `447`), and by `fallocate`
+(`ll_run.c:515`); freed with a clean inode at forget. The REPORT builder reads it beside the size. The age is computed
+at each send (`inode_rpc.c`, where the records are copied out), so a retry is not stale: a REPORT's receipt is keyed
+by session and publication id, not by payload (`raft_host.c:33339`), and a duplicate keeps the first decision. A
+write accepted after the builder read the table goes in the next publication. No entry means age 0, today's stamp.
+
+### Member: the stamp and the clamp
+
+On receipt, turn the age into an instant on the member's monotonic clock, and back to an age when forwarding, so time
+queued in a member is not lost. Where the record is in hand (`raft_host.c:30509`):
+`stamp = now - age`, not below 0. Add `stamp` to `struct efs_meta_pub` beside `now` (8 bytes in the command:
+`raft_host.c:126`, `3795`, `8343`, `pub_stage.c:40`, `86`). `now` stays, because the packer's candidate key uses it
+(`publish.c:739`). The staged publication path (`raft_host.c:33624`) has no record and no active client caller
+(`src/client/README.md:29`): its stamp is `now`.
+
+The clamp is already there. A lane takes `max(its mtime, stamp)` (`publish.c:520`) and `stat()` takes the maximum of
+the lanes and the row (`attr.c:149-218`), so `st_mtime` never goes back; the age is never negative, so the stamp is
+never later than the member's now. The branch that assigns without a maximum (`publish.c:515`) is for a lane value a
+`utimensat()` already cancelled. `st_ctime` takes the same stamp (`publish.c:523`); a later `chmod()` or `rename()`
+still wins by the maximum.
+
+### What it does not give
+
+- Two files keep their write order only if the writes are further apart than the difference in the two publications'
+  transit plus the clock difference of the members that lead their lanes.
+- Transit is not counted, so a stamp can be late. If it is later than the next write's stamp, that write does not move
+  `st_mtime`; XFS would.
+- With D98's full store, the one move when space returns shrinks to the two clocks' offset.
+
+### Cases
+
+In `test_k374_stat_publish.py`; one host shares one clock, so clock differences between members are not tested.
+
+| case | check | devel | B alone |
+|---|---|---|---|
+| `order_follows_writes` | write f1, 2 s, write f2, 5 s, look at f2 then f1: f2 is about 2 s later | red | red |
+| `held_write` | write, 30 s, `fstat`: the time is the write's (between two marker files written around it) | devel's A sees it, B sees +30 s: red | red |
+| ctime in both | same bounds | red | red |
+| `mtime_monotonic_many_writes`, the K374 cases | unchanged | as above | green |
+| lane clamp, beside `test_mtime_barrier.c` | an older stamp does not lower a lane; a `utimensat()` generation still does | new | new |
+| retry | the first send fails, the second 5 s later: the time is still the write's | red | red |
+
+### Cost beyond B
+
+About 120 lines and one new client table; no new member state on disk beyond the 8 command bytes. `protocol.h` (field,
+version) 10; `write.c` table 35; `inode_rpc.c` 10; `ll_run.c` 6; `handler.c` and `raft_host.c` (receipt, forward,
+stamp, command) 45; `meta_apply.h`, `publish.c`, `pub_stage.c`, `efs_mgmt.c` 10. Fresh cluster: the command and the
+wire change.
+
+### Found on the way, both in today's code, not run
+
+- **Truncate stores the client's wall clock.** `truncate()`, `ftruncate()` and `O_TRUNC` send the client's
+  `CLOCK_REALTIME` (`ops.c:2031`, sent by the `setattr` RPC below it), the member uses it (`raft_host.c:27567`) and
+  keeps the maximum in mtime and ctime (`append.c:465`). A client N seconds ahead makes later writes leave `st_mtime`
+  unchanged for N seconds, and breaks the order case. The reason in the comment (a REPORT refused for an older mtime)
+  no longer exists on the member. Proposal: send 0, which makes the member use its own clock.
+- **A future `utimensat()` time survives a later `write()`.** The row's time and the lane's are combined by maximum
+  (`attr.c`), so after `touch -d 2030` a write leaves `st_mtime` in 2030. Linux sets it to now.
