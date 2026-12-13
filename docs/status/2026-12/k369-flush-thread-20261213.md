@@ -366,6 +366,38 @@ Fixed by `8803ab1e1` and `9af5c7af3` (one named constant and a static assert); `
 - The head's later move of that constant to the header leaves the seven `src/kv` objects' code identical to
   `5a45b465e`'s, and the 27 harnesses that name `kv_lsm` pass (fcstor011), so the runs above stand.
 
+### Merged head: elections and leaderless time per run
+
+Head `aba2d489fb5c` (devel `8a30e1bd6` merged) against that devel commit, three forced runs each on amd, alternating,
+no daemon exit. Counted by [`storm_elections.py`](../../../scripts/evidence/k369/storm_elections.py) from the members'
+once-a-second counters. **The log-derived leaderless figures above are not reliable:** a full log queue drops
+`raft-obs` lines. From the counters, the earlier three runs each are 99, 90, 101 s (branch) against 91, 81, 80 s
+(devel), not the 92-101 against 56-141 recorded above.
+
+| Run | Arm | Files | Elections g0 + g2 | per 10,000 files | Leaderless s, g0 + g2 | per 10,000 files | Longest gap g0; g2 |
+|---|---|---|---|---|---|---|---|
+| 1 | branch | 14,471 | 3 + 2 | 3.5 | 92 | 63.6 | 36; 47 |
+| 1 | devel | 9,879 | 2 + 2 | 4.0 | 79 | 80.0 | 32; 31 |
+| 2 | branch | 14,691 | 4 + 3 | 4.8 | 81 | 55.1 | 32; 32 |
+| 2 | devel | 10,225 | 2 + 2 | 3.9 | 79 | 77.3 | 40; 29 |
+| 3 | branch | 14,641 | 3 + 2 | 3.4 | 95 | 64.9 | 37; 48 |
+| 3 | devel | 10,055 | 1 + 4 | 5.0 | 79 | 78.6 | 41; 30 |
+
+- **Trigger:** in every group of all six runs the term advances equal the capacity step-downs, so no election came from
+  a heartbeat timeout or a member restart. The logged longest pump-pass gap is at most 161 ms on the branch and 1.0-1.2 s on
+  devel. `src/raft` and `src/server` are the same on both arms.
+- **More elections per run on the branch (5, 7, 5 against 4, 4, 5):** short step-downs (1 s or less), mostly in the
+  20 s stall at about 59 s, where the branch reaches the L0 cap in all three runs and devel in one. Per file created it
+  is not higher except in run 2.
+- **Longer longest gap in runs 1 and 3 (47, 48 s against 32, 41 s):** pressure lifts for about 3 s near 180 s. A group
+  whose election misses that window waits until about 191 s. That happens in two of six group-gaps on each arm
+  (branch: group 2 in runs 1 and 3; devel: group 0 in runs 2 and 3). The branch's gap starts 6-7 s earlier: it fills L0
+  to the cap sooner (137-139 s against 140-142) and steps down at 143-144 s against 148-151, after committing about 40%
+  more entries. In the window a voter that was just held refuses the pre-vote, still counting the old leader as live
+  (`capacity_hold` resets its election timer; `on_prevote_req`, `src/raft/raft.c`): the [K371](../k/K371.md) behaviour.
+- So this is the branch doing more work sooner under the same stall, not the flush thread delaying heartbeats. The logs
+  are kept on amd, `/data1/efs/logs/<commit>-k369/k369-gate/`.
+
 ## Why the flush falls behind at full rate
 
 Two causes. The 300 s bench arm (binaries from before the view swap) was run twice more with a stats line every 5 s
