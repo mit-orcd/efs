@@ -39,6 +39,8 @@ def main():
         model = [l for l in out.splitlines() if l.startswith('MODEL')]
         if len(model) != 1 or ' errors=0' not in model[0] or ' applied_per_s=0 ' in model[0]:
             sys.exit('FAIL model:\n' + out[-2000:])
+        if not any(l.startswith('MHOLD') for l in out.splitlines()):
+            sys.exit('FAIL model stall line:\n' + out[-2000:])
         # idle readers: no create is applied
         out = run(['--path', store, '--readers', '4', '--seconds', '1', '--apply-rate', '0',
                    '--export-every', '0', '--model', 'efsd'])

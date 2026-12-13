@@ -196,6 +196,9 @@ static void *gc_main(void *arg)
 /* ---- the applier -------------------------------------------------------- */
 
 static uint64_t *client_dir; /* interleaved: the directory each client fills */
+/* K369: how long one call on the applier keeps the pump. apply = apply_begin..apply_end, pin = the snapshot
+ * prepare (flush_nowait and view_pin), room = apply_room's first answer; busy = entries it deferred. */
+static uint64_t apply_hist[BUCKETS], apply_calls, apply_max_ns, room_max_ns, room_busy, pin_max_ns, pins, mt_max;
 
 static uint64_t pick_dir(uint64_t k)
 {
@@ -219,7 +222,10 @@ static void *apply_main(void *arg)
         if (!due) { usleep(100); continue; }
         OK(efs_kv_lsm_sync_hold(KV));
         for (uint64_t i = 0; i < due && !stopped(); i++, k++) {
-            room_ns += efsd_room(KV, &stop);
+            uint64_t hold_t = mono_ns(), waited_ns = efsd_room(KV, &stop);
+            room_ns += waited_ns;
+            if (waited_ns) room_busy++;
+            else if (mono_ns() - hold_t > room_max_ns) room_max_ns = mono_ns() - hold_t;
             if (stopped()) break;
             char name[24];
             uint64_t dir = pick_dir(k), ino;
@@ -227,13 +233,24 @@ static void *apply_main(void *arg)
             /* above the mkdirs' numbers, and below the next run's (its seed is 2^30 higher) */
             struct efs_opid_req q = opid_of(C->seed + 65536 + k + 1);
             snprintf(name, sizeof(name), "n%x-%" PRIu64, (unsigned)(C->seed >> 30), k);
+            hold_t = mono_ns();
             efsd_begin(KV);
             int rc = efs_meta_apply_create_file_log_op(KV, &at, dir, S_IFREG | 0644, name, 0, -1, &q, &ino);
             if (rc != EFS_OK && !apply_errors++)
                 fprintf(stderr, "FAIL model create rc=%d k=%" PRIu64 " dir=%" PRIu64 "\n", rc, k, dir);
             efsd_end(KV, rc == EFS_OK);
+            uint64_t ns = mono_ns() - hold_t;
+            double us = (double)ns / 1e3;
+            int bk = us > 1 ? (int)(log(us) / log(1.01)) : 0;
+            apply_hist[bk < BUCKETS ? bk : BUCKETS - 1]++;
+            apply_calls++;
+            if (ns > apply_max_ns) apply_max_ns = ns;
         }
         efsd_cycle(KV);
+        if (!(cycles & 255)) {
+            struct efs_kv_lsm_stats st;
+            if (efs_kv_lsm_stats(KV, &st) == EFS_OK && st.mt_bytes > mt_max) mt_max = st.mt_bytes;
+        }
         cycles++;
         __atomic_store_n(&applied, k, __ATOMIC_RELAXED);
         /* host_maybe_snapshot: the pump flushes and pins, the GC thread writes. */
@@ -241,11 +258,17 @@ static void *apply_main(void *arg)
             pthread_mutex_lock(&GC.mu);
             if (!GC.v) {
                 static int group;
-                (void)efs_kv_lsm_flush_nowait(KV);
-                OK(efs_kv_lsm_view_pin(KV, &GC.v));
-                GC.group = group ^= 2;
-                last_export = k;
-                pthread_cond_signal(&GC.cv);
+                uint64_t pin_t = mono_ns();
+                /* host_maybe_snapshot: BUSY from either call retries on a later cycle. */
+                int prc = efs_kv_lsm_flush_nowait(KV);
+                if (prc == EFS_OK) prc = efs_kv_lsm_view_pin(KV, &GC.v);
+                if (mono_ns() - pin_t > pin_max_ns) pin_max_ns = mono_ns() - pin_t;
+                if (prc == EFS_OK) {
+                    pins++;
+                    GC.group = group ^= 2;
+                    last_export = k;
+                    pthread_cond_signal(&GC.cv);
+                } else if (prc != EFS_ERR_BUSY) OK(prc);
             }
             pthread_mutex_unlock(&GC.mu);
         }
@@ -370,6 +393,8 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
     KV = kv, C = c, F = f, PATH = path;
     stop = 0;
     applied = apply_errors = cycles = room_ns = exports = export_ns = 0;
+    apply_calls = apply_max_ns = room_max_ns = room_busy = pin_max_ns = pins = mt_max = 0;
+    memset(apply_hist, 0, sizeof(apply_hist));
     apply_cpu = sync_cpu = read_cpu = export_cpu = 0;
     GC.quit = 0;
 
@@ -429,6 +454,11 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
         if (n[op])
             printf("MREAD op=%s rate=%.0f p50_us=%.1f p99_us=%.1f p999_us=%.1f\n", OPN[op], (double)n[op] / secs,
                    pct(h[op], n[op], 0.5), pct(h[op], n[op], 0.99), pct(h[op], n[op], 0.999));
+    if (apply_calls)
+        printf("MHOLD applies=%" PRIu64 " apply_p999_us=%.1f apply_max_ms=%.1f room_max_ms=%.1f busy=%" PRIu64
+               " pins=%" PRIu64 " pin_max_ms=%.1f mt_max_bytes=%" PRIu64 "\n",
+               apply_calls, pct(apply_hist, apply_calls, 0.999), apply_max_ns / 1e6, room_max_ns / 1e6, room_busy,
+               pins, pin_max_ns / 1e6, mt_max);
     printf("MCPU cores applier=%.2f sync=%.2f readers=%.2f export=%.2f rest_flush_compaction=%.2f\n",
            apply_cpu / secs, sync_cpu / secs, read_cpu / secs, export_cpu / secs,
            (cpu - apply_cpu - sync_cpu - read_cpu - export_cpu) / secs);
