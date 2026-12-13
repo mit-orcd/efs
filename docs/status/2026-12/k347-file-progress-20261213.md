@@ -41,9 +41,15 @@ record; the delegation waits pass no source (`efs_wait_cond(..., NULL, ...)`).
 | another shared-mode `write()` of the file (`efs_delegation_write_begin`) | no | yes (`fuse_call_interrupted`) | its own bound, unchanged |
 | a metadata call or a delegation recall waiting for the admission (`quiesce`, `efs_metadata_begin`) | no | none added | its own bound and call deadline, unchanged |
 
-**So the limit is the other way round:** the queued `write()` can now stay, while the file moves, past the bound at
-which a call behind it gives up. On devel the write failed first and released; now that call can fail (`EIO` or its
-own error) while the write goes on. Not reproduced.
+**What changes for the call behind it.** A `read()` that arrives in the first 14 s of the write's 30 s wait has the same
+outcome as on devel: its 16 s end first (`EIO`), and only the write it waited behind can now succeed later instead of
+failing. One that arrives later could succeed on devel, because the write failed and released the span inside the read's
+16 s; if the write now goes on, that `read()` fails. The same holds for any call whose own bound outlasts what was left
+of the write's: it could get through on devel and can now fail while the write goes on. Not reproduced.
+
+**Known limit (text for the K347 row):** `read()` on a file can return its usual error at about 16 s while a `write()` to
+the same file that it waited behind succeeds later; that read wait has no kill watch, before or after the fix (a
+pre-existing gap: unkillable client waits, beside K370).
 
 A call queued behind it on the append lock follows the lock's holder, not the queued waiter.
 
@@ -53,7 +59,8 @@ sleeper. A SIGKILL that follows a handled signal is seen at the next look, up to
 ## Limits
 
 * `close()`, truncate, `fallocate` and `utimens` keep devel's bound at the append lock.
-* A call behind a queued `write()` can now give up before the write does (above).
+* Known limit, not reproduced: `read()` behind a queued `write()` can fail at about 16 s while that write succeeds later,
+  and the read wait has no kill watch, before or after the fix (above).
 * No claim on the three `stage=put` failures (s12, s17#9, s17b#11).
 * It changes s11 only if that file's PUTs were acknowledged inside the window. That is inferred, never logged. The new
   `file_ms_ago` on the give-up line settles it on a rerun.
