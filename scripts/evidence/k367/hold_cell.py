@@ -9,7 +9,8 @@ change or an errno.
 
 With "replace" (the red line: a hold far past the sender probe's progress bound) a run passes only if both groups are
 elected on another member during the hold; new_leader_s is from the held member's "apply held" log line to the later of
-the two groups' "became leader" lines (`status` waits on the held member, so it cannot time this). follower AE gaps are
+the two groups' role changes to LEADER (EFS_RAFT_OBS, set in this mode; `status` waits on the held member and the
+"became leader" line is rate-limited, so neither can time this). follower AE gaps are
 not meaningful there: the old leader's stale frames after release end a "silence" too.
 
 Usage: hold_cell.py HOLD_MS RUNS [replace]. Needs `make efs-fuse efs-mgmt tests/faults/efsd`, EFS_STORE_ROOT and TMPDIR inside a
@@ -69,7 +70,7 @@ def replaced_after(logs, hold_ms):
         return None
     took = []
     for g in (0, 2):
-        won = [t - held[0] for n in (2, 3) for t in stamps(logs[n], f'raft: group={g} became leader')
+        won = [t - held[0] for n in (2, 3) for t in stamps(logs[n], rf'raft-obs: g{g} term \d+->\d+ role \S+->LEADER')
                if 0 <= t - held[0] < hold_ms / 1000]
         if not won:
             return None
@@ -81,6 +82,8 @@ def one(hold_ms, run, replace):
     work = Path(tempfile.mkdtemp(prefix='efs-k367-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env.update(EFS_TRANSPORT='tcp', EFS_FAULT_AE_GAP='1')
+    if replace:
+        env['EFS_RAFT_OBS'] = '1'
     arms = {n: work / f'hold{n}' for n in (1, 2, 3)}
     c = k.Cluster(work, 'c', (1, 2, 3), env)
     passed = False
