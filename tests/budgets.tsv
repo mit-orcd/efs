@@ -696,6 +696,7 @@ python3 tests/test_kv_mtab_batch.py	30	1	fast suite, 30 s ceiling	test	kv	Commit
 ./tests/test_store_overwrite	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Actual shard I/O, with syscall failure injection at the final length fence
 ./tests/test_directory_sync_group	30	1	fast suite, 30 s ceiling	test	server/directory_sync_group	Actual queue, deterministic blocked barriers: never acknowledge arrivals during an earlier barrier, never
 python3 tests/test_meta_flush_batch.py && python3 tests/test_kv_flush_finish.py	30	1	fast suite, 30 s ceiling	test	client/write,kv	Execute production background queue/worker with controlled dispatch timing
+python3 tests/test_kv_flush_thread.py	30	1	fast suite, 30 s ceiling	test	kv	Flush thread: reads and writes during a held flush, view export after publication, budget deferral, death at each publication step (K369)
 ./tests/test_put_ticket	30	1	fast suite, 30 s ceiling	test	meta/put_ticket	Mount ticket ledger admission and settlement
 ./tests/test_put_orphan	30	1	fast suite, 30 s ceiling	test	server/put_orphan,meta/put_orphan	D31 (K13) collection of abandoned ticketed uploads, in process: the real ticket ledger, session state machine
 ./tests/test_store_gc	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures
