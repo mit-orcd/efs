@@ -1173,7 +1173,7 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
  * committed one is BUSY until resolved, an unknown decision is BUSY. */
 #define EFS_PUB_STAGE_VERSION 3u /* includes the captured delegation grant */
 #define EFS_PUB_PIN_VERSION 5u /* includes session, grant and the staged reach (K208) */
-#define EFS_PUB_STAGE_LEN 246u
+#define EFS_PUB_STAGE_LEN (138u + EFS_NUM_FRAGMENTS * (4u + EFS_SUM_SIZE))
 /* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
  * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
 #define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)

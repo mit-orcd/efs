@@ -22,6 +22,7 @@ int main(void)
     SIZE(EFS_SEGMENT_PUT_HEADER, 32);
     SIZE(EFS_SEGMENT_GET_REPLY, 16);
     SIZE(EFS_GC_FRAG_ITEM_BYTES, 32);
+    SIZE(EFS_PUB_STAGE_LEN, 174);
 
     /* The fragment record stores 8 bytes of the payload's BLAKE3 at 56 and
      * zeros behind them. */
