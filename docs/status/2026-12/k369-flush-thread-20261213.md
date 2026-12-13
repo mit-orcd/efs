@@ -4,8 +4,8 @@
   create rate, bytes per create and reopen **PASS**; point-read p99 at 4 MiB is 1.2-1.7 µs (2-3%) above devel at a
   fixed create rate, outside the run-to-run spread, **accepted by fable** as the cost of one more source on the read
   path (speed follow-up in alpha 1.3). [Mounted create storm](#mounted-create-storm): no errno at natural rate;
-  `EBUSY` and `EIO` reach a program when the cap holds for about a minute (forced), on both builds, **for fable** before
-  landing. A forced run found a branch-only stack overflow in the prefix scan, **fixed**
+  `EBUSY` and `EIO` reach a program when the cap holds for about a minute (forced), on both builds, not distinguishable
+  at n=3. A forced run found a branch-only stack overflow in the prefix scan, **fixed**
   ([what it did](#a-daemon-crash-a-forced-run-found-branch-only-fixed)).
 - Source: branch `claude/k369-flush-thread`. Devel baseline `a186797fea` plus the branch's bench files. After:
   `698b7d76d` (before a rebase; its `src/kv` and `src/bench` equal the branch's but for one README line) for the
@@ -313,10 +313,10 @@ Leaderless is total/longest seconds, group 0; group 2.
 | 2 | 13,828 | 25 / 15 | 45.2/34.1; 46.5/45.8 | 9,357 | 38 / 3 | 101.2/69.6; 39.5/32.3 |
 | 3 | 14,046 | 24 / 16 | 51.3/49.3; 49.8/39.9 | 9,359 | 6 / 16 | 39.5/30.9; 39.6/30.7 |
 
-The branch creates about 1.5 times as many files in the same time. It returns more errnos in runs 1 and 3 and one
-fewer in run 2 (46, 40, 40 against 39, 41, 22); per 1,000 files that is 3.2, 2.9, 2.8 against 4.2, 4.4, 2.4. The
-leaderless seconds overlap: both groups together 98, 92, 101 against 56, 141, 79. One `write()` took 12 s in branch run 2
-(0.81 s in branch run 1; devel's longest 0.18 s). Whether this is "no worse" is **for fable**. Raw logs:
+The branch creates about 1.5 times as many files in the same time. Errnos per run are 46, 40, 40 against 39, 41, 22:
+per 1,000 files 2.8-3.3 against 2.4-4.4. Leaderless seconds, both groups together, 92-101 against 56-141. One
+`write()` took 12 s in branch run 2 (0.81 s in branch run 1; devel's longest 0.18 s). Verdict (fable):
+**not distinguishable at n=3**, so no worse than devel, not better; the errnos remain K371 and K372. Raw logs:
 `amd:/data1/efs/logs/<commit>/k369-storm4/forced-{1,2,3}/`.
 
 One more forced run with `efsd`, `efs-fuse` and `efs-mgmt` built with AddressSanitizer and UBSan (branch only,
@@ -348,6 +348,15 @@ Fixed by `8803ab1e1` and `9af5c7af3` (one named constant and a static assert); `
   flush's output array (ranges counted first, more than 512 refused); its job array (drained when full); the snapshot
   pin's row arrays (sized from both memtables); the MANIFEST copy (both levels); the export's heap (sized after the view
   swap); the private-read scan limit (its store has no frozen memtable); the WAL's file list (grown as read).
+- **At the limit and past it:** the array's size (`KV_SCAN_STACK_SRCS`, `src/kv/kv_lsm_internal.h`, 132) is not a
+  limit on sources. `merge_scan` counts them first and, above it, takes a heap array of that count
+  (`if (need > cap)`, `src/kv/kv_lsm.c`), as devel does above 131; nothing is refused or cut short.
+  `test_scan_many_sources` asserts it scanned at 132 and at 133 sources and passes under AddressSanitizer and UBSan
+  (fcstor011, `make CC='gcc -fsanitize=address,undefined' tests/test_kv_lsm`).
+- **What a program gets if that allocation fails** (from the source; no run injects it): `readdir()` returns `EIO`.
+  In `rmdir()` the emptiness check runs when the entry applies, and an allocation failure there is not a verdict: the
+  member retries the same entry and the call waits. The other scan limit, 256 segments returning `EBUSY`
+  (`KV_LSM_SNAPSHOT_SCAN_SEGS`), is on the query-snapshot scans, not on these two calls, and is the same on devel.
 
 ## Why the flush falls behind at full rate
 
