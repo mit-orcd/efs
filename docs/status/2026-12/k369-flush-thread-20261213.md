@@ -24,7 +24,22 @@ sh scripts/evidence/kv-scale/applier.sh BIN RUN                    # applier thr
 DEFAULT_ONLY=1 sh scripts/evidence/kv-scale/rate.sh BIN RUN        # 5,000/s, 10M at rest, kill and reopen
 MEMS=4M ORDERS=random RATE=5000 sh scripts/evidence/kv-scale/hold.sh BIN RUN 100000000 4 1   # 3 times per build
 MEMS=4M ORDERS=random SECS=300 sh scripts/evidence/kv-scale/hold.sh BIN RUN 100000000 4 1
+sh scripts/evidence/kv-scale/reopen.sh BIN RUN                     # 64 MiB, reopen against WAL size
+sh scripts/evidence/kv-scale/refuse.sh RUN DEVELBIN BIN            # each build refuses the other's store
 ```
+
+ThreadSanitizer, in a fresh copy (the harnesses link `libefs.a`, so it is built with the sanitizer too; the flush
+and wait cells ran on `951129486`, `wal_faults` on `6c43b19fb`, the others on `698b7d76d`):
+
+```bash
+export TSAN_OPTIONS='detect_deadlocks=0 halt_on_error=0 exitcode=66 die_after_fork=0'
+make -j CC='gcc -fsanitize=thread' libefs.a tests/test_kv_lsm   # and the other C units named below
+CC='gcc -fsanitize=thread' python3 tests/test_kv_flush_thread.py
+```
+
+The bound, kill-under-a-merge and export cases ran on `951129486`. Raw outputs, not kept in Git: fcstor011
+`/data1/08/efs/kv/runs/` (`chain6.out` devel baseline, `chain7.out` after, `chain8.out` extra arms, `chain9.out`
+reopen); they may be deleted once this merges.
 
 Each script removes its store when it ends.
 
@@ -34,7 +49,9 @@ Each script removes its store when it ends.
 `pwrite64` on `wal.<n>`: one per apply, plus one 20-byte header per WAL switch (random 62,444 = 62,432 + 12; load
 94,302 = 94,294 + 8; interleaved=16 91,315 = 91,308 + 7; interleaved=256 75,402 = 75,395 + 7). The header goes into
 the next file, which the flush thread created, reserved (`fallocate`) and directory-synced. An append never calls
-`fallocate`; past the reserved size the `pwrite` extends the file. Devel's same trace (no pins) also shows segment
+`fallocate`. The reservation is 1.25 times the memtable setting (5 MiB at 4 MiB, 80 MiB at 64 MiB), and the unflushed
+total reaches 55-104 MB, so while a flush waits many appends go past it: that `pwrite` extends the file and can still
+block in the kernel. The bound on it is only the measured longest apply. Devel's same trace (no pins) also shows segment
 and MANIFEST writes, `fsync`, `rename`, `ftruncate` and `fallocate`.
 
 ## Longest apply and pin (bar: 100 ms)
@@ -117,15 +134,27 @@ Median of 3 reopens; WAL record bytes left by the kill (`walbytes.py`, reserved 
 | load | 6.37 MB, 0.236 s | 5.36 MB, 0.168 s |
 | random | 2.44 MB, 0.228 s | 1.78 MB, 0.172 s |
 
-Shorter in time. Per MB of WAL: load 37 → 31 ms, random 94 → 97 ms; with 2-6 MB of log the fixed cost of opening
-dominates, so this does not measure the slope.
+Shorter in time. With 2-6 MB of log the fixed cost of opening dominates, so the per-MB bar is measured at 64 MiB
+(`reopen.sh`, three kills per order at different times, median of 3 reopens):
+
+| Order | devel: MB of WAL → s (ms/MB) | after: MB of WAL → s (ms/MB) |
+|---|---|---|
+| load | 58.4 → 5.2 (89), 82.8 → 10.4 (125), 83.1 → 11.5 (138) | 10.8 → 0.23 (21), 30.6 → 0.27 (9), 44.7 → 0.31 (7) |
+| random | 16.8 → 2.2 (132), 38.3 → 9.5 (248), 63.6 → 24.3 (382) | 8.6 → 0.26 (30), 24.5 → 0.36 (15), 59.5 → 0.70 (12) |
+
+**PASS.** Devel's replay time grows faster than the log; the branch carries the replay fix (`6abda4a66`), which is why
+its time per MB is 10 to 30 times lower at similar sizes.
 
 ## Memory
 
 - Bound under a held flush (`test_kv_flush_thread.py`, budget 4 MiB, 64 KiB rows): `apply_room` answers BUSY to new
   proposals at 3,156,108 bytes unflushed (3/4) and to applies at 4,205,644, one row past the budget; 100 further
   tries answer BUSY and the count does not move. The bound holds for a caller that asks `apply_room` first, as `efsd`
-  does; the engine does not refuse a put.
+  does; the engine does not refuse a put, and a published memtable pinned by a view is outside it. The flush was held
+  by the test's seam on segment finish, not by a daemon fault hook.
+- `efsd` asks twice: before applying (refused at the budget) and before admitting a proposal (`apply_room(kv, 1)` in
+  `raft_host.c`, refused at 3/4: 96 MiB, 100.7 MB, at 4 MiB). The bench asks only the first. At 4 MiB the largest
+  total was 55 MB after 60 s and 75 MB after 300 s at full rate, not shown to level off; neither threshold was reached.
 - Unflushed rows (live memtable plus the frozen one) are no longer held near the memtable setting: while a flush or
   the merge it waits for runs, they grow, up to the refusal bound `mem_budget` (128 MiB at 4 MiB, 256 MiB at 64 MiB
   on a host of this size; new entries refused at 3/4 of it). Seen at most 103.5 MB; no refusal. A merge that lasts
