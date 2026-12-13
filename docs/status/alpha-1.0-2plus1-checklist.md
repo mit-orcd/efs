@@ -502,8 +502,9 @@ Historical October 22 legend (retained):
 | K376 | truncate() stores the client's wall clock as st_mtime, so a client whose clock runs ahead makes later writes leave st_mtime unchanged | Client setattr and member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | yes | [K376](k/K376.md) |
 | K377 | a write() after utimensat() set a future st_mtime leaves st_mtime in the future | Member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | yes | [K377](k/K377.md) |
 | K378 | rebuild PUTs fail after degraded acknowledgements, leaving chunks with no spare for 4 to 33 s (K256 fix run 6, 12 chunks) | Server rebuild after a degraded acknowledgement; seen in the K256 leader-cost fix run 6 on intel1 (Dec 11) | OPEN | yes | [K378](k/K378.md) |
+| K379 | after ftruncate() the dropped data is never deleted while the inode group's leader does not host both metadata groups (space never returns; ENOSPC) | Server GC: truncate sweep scheduling (`host_gc_trunc_pass`, `src/server/raft_host.c`); found by codex-2 on fcstor007-010, confirmed from source | OPEN | yes | [K379](k/K379.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 86 OPEN (378 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 87 OPEN (379 rows).
 <!-- K-REGISTER:END -->
 
 
