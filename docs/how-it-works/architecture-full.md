@@ -1989,6 +1989,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D127 — d3 and d4 run a fixed amount of work, not a fixed time; elapsed time is the tracked figure (user, Dec 13)
+
+The user, Dec 13, relayed by fable, on the d3/d4 ceiling question: "there shouldn't be a time component for testing quality of written files. rather than 10 minutes, choose abs amount of files so you can always track time elapsed on host". Neither option (a) (keep the ceilings, a crossing is a red) nor (c) (a ceiling derived from files verified) is taken; the (c) page on `claude/c4-verify-ceiling` is superseded and the branch is deleted. No ceiling changes anywhere.
+
+What follows (fable, tests only): d4 takes an absolute file count and d3 an absolute operation count, with today's mix and writers, one figure per test and member count in the plan file with its source (from the rehearsal: Q3R d4 280,798 files made, d3 45,161 operations; Q6R and Q9 from their rehearsal runs). What the fixed time used to guarantee becomes a counted pass condition: at least the default run's packing passes, catalog refreshes, KV flushes and compactions (figures stated from the rehearsal), with every foreground deadline and the RSS, KV, backlog and index-age bounds as today; fewer cycles than required is a red named "coverage short", answered by a larger count that fable decides, never a silent pass. Each run reports load seconds, files or operations per second, files verified, verify seconds and per-file verify time; candidates are compared on those. Group plan figures are re-measured once in the new form before the cut, one run per cell on the rehearsal hosts; with fixed work a crossing means the build got slower. A cut prerequisite. The user's rule is general; other groups of the same shape change before this cut only if near their ceiling.
+
 ### D125 — L37 accepted: a read() behind a stuck write can return EIO after about 16 s (user, Dec 13)
 
 The user, Dec 13, relayed by fable: "yes: Do you accept this known limit for alpha 1.0, which is now in the merged code: a read() behind a stuck write on the same file can return an I/O error after about 16 seconds, cannot be interrupted, and the write may then succeed?" Release-notes line L37 and POSIX entry P34 change from proposed to accepted ([K347](../status/k/K347.md)).
