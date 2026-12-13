@@ -344,9 +344,10 @@ try:
     log_b = b.logp.read_text()
     assert log_b.count('marked degraded for rebuild on return') == fenced_marks, \
         ('after recovery node 3 COMMITs again: all three fragments durable', log_b[-2000:])
-    # The earlier ambiguous write stays unproven: mount A's fragments that
-    # node 3's crashed run acknowledged are lost (another incarnation), so
-    # its fsync of W1 never counts them durable.
+    # The earlier ambiguous write: node 3's crashed run acknowledged some of
+    # mount A's fragments, so its barrier history cannot vouch for them. K344:
+    # fsync of W1 may count them durable only after node 3 verified and synced
+    # each one (DATA_PROVE).
     old_a = a.logp.read_text().count('\n')
     if 'W1' in files:
         try:
@@ -358,9 +359,13 @@ try:
         rows = re.findall(r'fsync ino=\d+ chunk=\d+ gen=\S+ nodes=(\d+),(\d+),(\d+) '
                           r'fragments=([A-Z])([A-Z])([A-Z])', tail)
         n3 = [r[3 + r[:3].index(str(c.node_id(3)))] for r in rows if str(c.node_id(3)) in r[:3]]
-        assert n3 and 'D' not in n3, ('crashed-run fragments of node 3 counted durable', tail[-2000:])
-        notes.append(f'W1 fsync after recovery: {len(n3)} stripes, node 3 fragment states '
-                     f'{"".join(sorted(set(n3)))} (never D)')
+        # a stripe gets its own line only while it lacks a copy
+        verified_n3 = re.search(r'DATA_PROVE node %d: [1-9]\d* fragments, rc 0: [1-9]\d* proven' % c.node_id(3), tail)
+        assert not re.search(r'[1-9]\d* fragments proven by their barrier history', tail) \
+            and (verified_n3 or (n3 and 'D' not in n3)), \
+            ('crashed-run fragments of node 3 counted durable without verification', tail[-2000:])
+        notes.append('W1 fsync after recovery: ' + (verified_n3.group(0) if verified_n3
+                     else f'{len(n3)} stripes without node 3 {"".join(sorted(set(n3)))}') + ' (never by history)')
     # Every mark this recovery wrote or found is retired by W154 (tickets the
     # client left ADMITTED may still settle later; nothing waits on them).
     st = wait_status(c, 3, lambda s: s['rebuilt'] >= 2 - back and s['rebuild_waiting'] == 0,
@@ -372,7 +377,7 @@ try:
                   'rebuilt', 'superseded', 'unrecoverable', 'waiting')) +
                  f' rebuilt_before_fence={back}')
     step('4. fence held until verified (data-commit EIO, fresh fsync only 2 of 3 durable), '
-          'then cleared (data-commit OK, fresh fsync 3 of 3); crashed-run fragments stay lost; '
+          'then cleared (data-commit OK, fresh fsync 3 of 3); crashed-run fragments durable only once verified; '
           f'torn and missing fragments rebuilt ({notes[-1]}) PASS')
 
     # 5. No acknowledged byte lost while two peers hold it.
