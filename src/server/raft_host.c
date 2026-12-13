@@ -75,11 +75,12 @@
  * becomes a 30s/message drip. Restore the pool timeout before release so
  * bounce RPCs keep the long budget. */
 #define HOST_SEND_IO_MS    250
+/* K41 and K367: a voter silent, or a pump without progress, for this many ticks is unresponsive. */
+#define HOST_UNRESPONSIVE_TICKS (4u * HOST_ELECT_BASE)
 /* K367: a sender repeats a leader's liveness probe while the pump is inside a pass, at the heartbeat interval, until
- * the pump made no progress for this long. Same span as the core's own step-down of a leader that cannot take work
- * (raft.c, 4 x election_ticks): past it a stuck or dead-disk leader must be replaced. */
+ * the pump made no progress for HOST_UNRESPONSIVE_TICKS (the span of the core's own step-down of a leader that cannot
+ * take work): past it a stuck or dead-disk leader must be replaced. */
 #define HOST_BEAT_US       ((uint64_t)HOST_HB_TICKS * HOST_TICK_US)
-#define HOST_BEAT_STALL_US (4ull * HOST_ELECT_BASE * HOST_TICK_US)
 #define HOST_GC_BATCH_IO_MS 10000 /* W124 reclaim batch acceptance reply */
 #define HOST_INBOX_MAX     256
 /* Bound lock-held receive work: completed read proofs must be published
@@ -1358,7 +1359,7 @@ static void host_beat_progress(struct efs_raft_host *h)
 {
     uint64_t now = efs_batch_obs_now_us();
     uint64_t before = __atomic_exchange_n(&h->pump_progress_us, now, __ATOMIC_ACQ_REL);
-    /* The longest step seen is what HOST_BEAT_STALL_US has to exceed. */
+    /* The longest step seen is what the beat bound has to exceed. */
     if (before && now - before >= 100000 && now - before > h->pump_gap_max_us && raft_obs_on()) {
         h->pump_gap_max_us = now - before;
         efs_telemetry_log(0, "raft-host: pump progress gap max ms=%llu\n",
@@ -1372,7 +1373,7 @@ static int host_beat_take(struct efs_raft_host *h, struct host_outbox *tx, uint8
 {
     uint64_t progress = __atomic_load_n(&h->pump_progress_us, __ATOMIC_ACQUIRE);
     int n = 0;
-    if (!progress || (now > progress && now - progress >= HOST_BEAT_STALL_US))
+    if (!progress || (now > progress && now - progress >= (uint64_t)HOST_UNRESPONSIVE_TICKS * HOST_TICK_US))
         return 0;
     for (int gi = 0; gi < HOST_NGROUPS && n < max; gi++) {
         if (!tx->beat_on[gi] || now < tx->ae_us[gi] + HOST_BEAT_US)
@@ -16181,19 +16182,17 @@ void server_raft_host_stop(void)
  * read-only requests can then be consumed; progress stays on ordered recv.
  * The core requires a known current-term leader and matching durable prefix;
  * no commit, apply, storage promise or membership change occurs here. */
-/* K367, under h->inbox_mu. A header-only commit probe or its reply with no read context replaces a queued one of the
- * same type, group, flags, sender, term and boot (the first 28 bytes), in place: a member whose pump is inside a long
- * pass receives one per 50 ms per group and peer, and a full inbox drops whatever comes next. */
+/* K367, under h->inbox_mu: 1 if this header-only commit probe or probe reply with no read context is already queued
+ * (same type, group, flags, sender, term and boot: the first 28 bytes), so it can be discarded. A member whose pump is
+ * inside a long pass receives one per 50 ms per group and peer, and a full inbox drops whatever comes next. */
 static int host_inbox_coalesce(struct efs_raft_host *h, const uint8_t *p, uint32_t n)
 {
     if (n != EFS_WIRE_RAFT_HDR_LEN || (p[0] != EFS_RAFT_MSG_AE_REQ && p[0] != EFS_RAFT_MSG_AE_REP) || p[2] != 1 ||
         efs_raft_frame_rd64(p + 28))
         return 0;
     for (int i = 0; i < h->inbox_n; i++)
-        if (h->inbox[i].len == n && !memcmp(h->inbox[i].buf, p, 28) && !efs_raft_frame_rd64(h->inbox[i].buf + 28)) {
-            memcpy(h->inbox[i].buf, p, n);
+        if (h->inbox[i].len == n && !memcmp(h->inbox[i].buf, p, 28) && !efs_raft_frame_rd64(h->inbox[i].buf + 28))
             return 1;
-        }
     return 0;
 }
 
@@ -19808,7 +19807,6 @@ int server_raft_host_pack_leader(uint8_t group, uint64_t *term, uint64_t *commit
  * AppendEntries (heartbeats go every HOST_HB_TICKS) for HOST_UNRESPONSIVE_TICKS,
  * as node-id bits (bit id - 1); 0 when this node does not lead the group.
  * One liveness signal of the packer's placement among several. */
-#define HOST_UNRESPONSIVE_TICKS (4u * HOST_ELECT_BASE)
 uint32_t server_raft_host_unresponsive_voters(uint8_t group)
 {
     struct efs_raft_host *h = g_host;
