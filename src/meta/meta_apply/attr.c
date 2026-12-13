@@ -423,6 +423,10 @@ static int utimens_lane_upd(struct lane_rec *ln, void *arg)
     return 1;
 }
 
+/* K373: the largest batch is the inode row, one row per bit of active_lanes and the K208 history row. */
+enum { EPOCH_FENCE_ITEMS = 1 + EFS_META_LANES + 1 };
+_Static_assert(EFS_META_LANES <= 8 * sizeof(((struct efs_meta_row *)0)->active_lanes), "a lane per bit");
+
 int efs_meta_apply_epoch_fence(struct efs_kv *kv, efs_ino_t ino)
 {
     struct efs_meta_row row;
@@ -430,7 +434,7 @@ int efs_meta_apply_epoch_fence(struct efs_kv *kv, efs_ino_t ino)
     uint8_t v_ino[INO_VAL];
     uint8_t k_ln[EFS_META_LANES][EFS_KV_KEY_MAX];
     uint8_t v_ln[EFS_META_LANES][LANE_VAL];
-    struct efs_kv_item it[EFS_META_LANES + 1];
+    struct efs_kv_item it[EPOCH_FENCE_ITEMS];
     uint32_t ki = 0, n = 0;
     int rc;
 

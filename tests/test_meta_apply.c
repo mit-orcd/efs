@@ -3569,6 +3569,28 @@ static void test_lookup_path(void)
     efs_kv_mem_free(kv);
 }
 
+/* K373: the largest epoch-fence batch, the inode row, every lane and the K208
+ * history row. Only a sanitizer build sees an overrun. */
+static void test_k373_fence_all_lanes(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_row r;
+    efs_ino_t ino = 0;
+
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a",
+                                     &ino) == EFS_OK, "create");
+    CHECK(efs_meta_apply_activate_lanes(kv, ino, ~0ULL) == EFS_OK, "activate");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.active_lanes == ~0ULL, "row");
+    for (int lane = 0; lane < EFS_META_LANES; lane++)
+        CHECK(efs_meta_apply_bootstrap_lane(kv, ino, r.generation, (uint8_t)lane,
+                                            r.content_epoch) == EFS_OK, "bootstrap lane");
+    CHECK(efs_meta_apply_epoch_fence(kv, ino) == EFS_OK, "fence");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.content_epoch == 1, "epoch 1");
+    efs_kv_destroy(kv);
+}
+
 static void test_stat_fence_and_gen(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -10328,6 +10350,7 @@ int main(int argc, char **argv)
     run_init(argc, argv);
     RUN(test_k165_ino_fold_exact);
     RUN(test_k269_stat_cache);
+    RUN(test_k373_fence_all_lanes);
     RUN(test_trunc_sweep);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);
