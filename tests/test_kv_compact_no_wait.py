@@ -35,7 +35,7 @@ static void *releaser(void *arg) {
     (void)arg;
     usleep(HELD_MS * 1000);
     pthread_mutex_lock(&gate);
-    released = 1;
+    __atomic_store_n(&released, 1, __ATOMIC_RELEASE); /* also read without the gate */
     pthread_cond_broadcast(&gate_cv);
     pthread_mutex_unlock(&gate);
     return NULL;
