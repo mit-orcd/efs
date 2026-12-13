@@ -27,6 +27,7 @@ table = fuse[a:fuse.index('/* Close:', a)]
 code = r'''
 #include "client_internal.h"
 #include "progress.h"
+static __thread struct efs_progress *t_bg_report;
 #include "rw_span.h"
 #include "efs/protocol.h"
 #include "efs/put_upload.h"

@@ -33,6 +33,9 @@ assert function('dirty_snap_remark_locked').count('pub_fail_locked(')==2
 closes=[w[m.end():].split('\n')[1:4] for m in re.finditer(r'put_win_close\([^)]*\);',w)]
 asks=[c for c in closes if any('report_idle_ask(' in l or 'put_win_busy(' in l for l in c)]
 assert len(closes)==9 and len(asks)==8,(len(closes),len(asks))
+# K384: the statements a REPORT runs between its slot and its records, as they are.
+taken=run[run.index('    dirty_snap_save_locked(&ds, only_ino);'):run.index('    pthread_mutex_unlock(&g_client.dirty_mu);\n\n    /* Build chunk')]
+assert 'if (!efs_wait_current())\n        t_bg_report = &bg;' in w
 slots=w[w.index('#define PUB_SLOTS'):w.index('/* ---- end of the publication slots ---- */')]
 budget=w[w.index('#define REPORT_PRESSURE_RECORD_BYTES'):w.index('\nint efs_client_ino_is_dirty(')]
 code=r'''
@@ -72,9 +75,15 @@ static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) {
     assert(i < 128 && delay_ms == 10); queued[i] = ino;
 }
 #define REPORT_LANDED_CHUNKS 8192u
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+r'''
+__thread void (*efs_client_recall_progress)(efs_ino_t); /* efs_fuse/delegation.c; report_applied calls it */
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+'''
+static void report_takes(int pub, struct dirty_snap *out) {
+    efs_ino_t only_ino = 0; struct dirty_snap ds = {0};
+'''+taken+'''    *out = ds;
+}
+'''+r'''
 #define B EFS_WAIT_B_MS
-enum { WRITER, REPORT, ADMIT };
+enum { WRITER, REPORT, ADMIT, BACKGROUND };
 struct caller {
     pthread_t th; int kind, scoped; efs_ino_t ino; uint64_t records, deadline;
     int rc, done, go, event, events;
@@ -86,23 +95,32 @@ struct caller {
 static void *call(void *arg) {
     struct caller *c = arg;
     struct efs_wait_scope scope;
+    struct efs_progress bg = {0};
     deadline = c->deadline;
     if (c->scoped) efs_wait_scope_enter(&scope, 0);
+    if (c->kind == BACKGROUND) t_bg_report = &bg; /* as report_dirty_ino_complete does without a wait scope */
     if (c->kind == WRITER) {
         c->rc = write_accept_begin(c->ino);
     } else if (c->kind == REPORT) {
         pthread_mutex_lock(&g_client.dirty_mu);
         c->rc = pub_get_locked(c->ino, 1, 0);
         pthread_mutex_unlock(&g_client.dirty_mu);
+    } else if (c->kind == BACKGROUND) {
+        pthread_mutex_lock(&g_client.dirty_mu);
+        c->rc = pub_try_report_locked(c->ino);
+        pthread_mutex_unlock(&g_client.dirty_mu);
     } else
         c->rc = efs_client_report_admit(c->records);
     STORE(c->done, 1);
     while (!LOAD(c->go)) {
-        if (LOAD(c->event) > c->events) { efs_wait_event(); STORE(c->events, c->events + 1); }
+        if (LOAD(c->event) > c->events) {
+            if (c->kind == BACKGROUND) report_applied(NULL, c->ino); else efs_wait_event();
+            STORE(c->events, c->events + 1);
+        }
         sched_yield();
     }
     if (c->kind == WRITER && c->rc >= 0) write_accept_end(c->rc);
-    if (c->kind == REPORT && c->rc >= 0) pub_release(c->rc);
+    if ((c->kind == REPORT || c->kind == BACKGROUND) && c->rc >= 0) pub_release(c->rc);
     if (c->kind == ADMIT) efs_client_report_unreserve();
     if (c->scoped) efs_wait_scope_leave(&scope);
     return NULL;
@@ -261,7 +279,7 @@ static void a_snapshot_leaves_a_held_inode(void) {
     idirty_free(idirty_find(1));
     pub_slots[whole] = (struct pub_slot){0}; pub_slots[one] = (struct pub_slot){0};
     pthread_mutex_unlock(&g_client.dirty_mu);
-    free(ds.ino_keys);
+    dirty_snap_free(&ds);
     quiet();
 }
 /* The one ahead waits for a free slot, so the inode has no holder yet: those
@@ -425,9 +443,9 @@ static void the_last_upload_asks(void) {
     /* a whole-set REPORT asks for each of its files */
     struct dirty_snap set = {0};
     mark(1);
-    assert(!dirty_set_ensure(&set.ino_keys, &set.ino_mask, 2));
-    dirty_set_put(set.ino_keys, set.ino_mask, 5000, &set.ino_count);
-    dirty_set_put(set.ino_keys, set.ino_mask, 5001, &set.ino_count);
+    assert(!dirty_set_ensure(&set.held_keys, &set.held_mask, 2));
+    dirty_set_put(set.held_keys, set.held_mask, 5000, &set.held_count);
+    dirty_set_put(set.held_keys, set.held_mask, 5001, &set.held_count);
     slot = report_begins(2); report_landed_note(5001); n = LOAD(kicks);
     report_release(slot, 0, &set); assert(LOAD(kicks) == n + 1);
     dirty_snap_free(&set);
@@ -531,6 +549,44 @@ static void a_failed_report_is_asked_for_after_one_that_works(void) {
     quiet();
 }
 
+/* K384: a file with a chunk mark and no inode mark, taken by a whole-set REPORT: its own fsync() waits for that. */
+static void fsync_waits_for_a_whole_set_holding_its_chunk(void) {
+    struct ino_dirty *r = calloc(1, sizeof(*r)); assert(r);
+    r->ino = 42; r->chunk_count = r->chunk_cap = 1;
+    r->chunk_inos = calloc(1, sizeof(*r->chunk_inos)); r->chunk_idxs = calloc(1, sizeof(*r->chunk_idxs));
+    r->chunk_inos[0] = 42; r->next = g_idirty[42]; g_idirty[42] = r; g_idirty_n++;
+    struct dirty_snap ds = {0};
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int whole = pub_enter_locked(0, 1, NULL, 0); assert(whole >= 0);
+    report_takes(whole, &ds);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    assert(ds.chunk_count == 1 && !idirty_find(42));
+    struct caller f = { .kind = REPORT, .ino = 42, .scoped = 1 };
+    unsigned n = SLEPT(); run(&f); UNTIL(DONE(f) || SLEPT() > n);
+    if (DONE(f)) { fprintf(stderr, "K384: fsync() of a chunk-only file got its slot while the whole-set REPORT held its chunk\n"); exit(1); }
+    pub_release(whole); end(&f); assert(f.rc >= 0);
+    dirty_snap_free(&ds); quiet();
+}
+/* K347: behind a background REPORT that keeps applying records a waiter lasts; behind one that applies none, B. */
+static void a_background_holders_records_renew_the_waiter(void) {
+    for (int applies = 1; applies >= 0; applies--) {
+        struct caller h = { .kind = BACKGROUND, .ino = 42 };
+        struct caller f = { .kind = REPORT, .ino = 42, .scoped = 1 };
+        hold(&h); block(&f);
+        if (applies) {
+            for (unsigned i = 0; i < 30000 / (4 * B / 5) + 2; i++) {
+                unsigned n = SLEPT(); inode(4 * B / 5, 0); UNTIL(DONE(f) || SLEPT() > n);
+                if (DONE(f)) { fprintf(stderr, "K347: refused behind a background REPORT that applies records\n"); exit(1); }
+                progress(&h);
+            }
+            end(&h); end(&f); assert(f.rc >= 0);
+        } else {
+            inode(B, 0); end(&f); assert(f.rc == PUB_REFUSED);
+            end(&h);
+        }
+        quiet();
+    }
+}
 int main(void) {
     assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
     report_limit_records = 8; report_limit_bytes = 16384;
@@ -547,6 +603,10 @@ int main(void) {
     a_holder_learns_it_was_waited_for();
     a_snapshot_leaves_a_held_inode();
     a_queue_behind_a_slot_wait_follows_the_slots();
+    fsync_waits_for_a_whole_set_holding_its_chunk();
+    a_background_holders_records_renew_the_waiter();
+    puts("K347 a waiter behind a background REPORT follows its applied records PASS");
+    puts("K384 a chunk-only file's fsync() waits for the whole-set REPORT that holds its chunk PASS");
     puts("K171 publication slots: held inode and full pool in order of arrival; B after the holders' progress; no join past a queued REPORT PASS");
     admissions_in_order_on_each_release();
     no_scope_keeps_the_admission_budget();

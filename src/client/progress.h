@@ -203,6 +203,8 @@ int efs_client_rpc_bounded(void);
 
 /* The current operation advanced. No-op without a scope. */
 void efs_wait_event(void);
+/* rec advanced: for a record that is not the thread's scope (a background REPORT's). */
+void efs_progress_event(struct efs_progress *rec);
 
 /* The current operation enters a step that ends by itself within bound_ms. s
  * is the caller's, and every begin is followed by exactly one of the two ends.

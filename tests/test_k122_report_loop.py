@@ -67,6 +67,7 @@ code = r'''
 static __thread void (*efs_client_recall_progress)(efs_ino_t);
 #include "efs/metadata.h"
 #include "progress.h"
+static __thread struct efs_progress *t_bg_report;
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
