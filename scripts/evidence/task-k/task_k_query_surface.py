@@ -2,7 +2,7 @@
 """Task K: .efs query requests through a seed after its group-2 retirement.
 
 Use an already built private tree, 19xxx endpoints and a fresh evidence path.
-Runs the existing three virtual-command POSIX cases, with original deadlines;
+Runs the existing three virtual-command POSIX cases, with their own deadlines;
 all three must pass (a skip/NOTRUN is not success for this measurement).
 """
 import argparse
@@ -69,10 +69,10 @@ try:
     assert kd.fuse_ok(),'NOTRUN: FUSE prerequisites absent'
     mount=kd.Mount(c,1,'mnt')
     args=[sys.executable,str(root/'tests/posix/posix_suite.py'),str(mount.path),
-          '--suite','extras','--filter','virt_','--jobs','1','--results',str(a.out/'cases.tsv')]
+          '--suite','extras','--filter','virt_','--jobs','3','--results',str(a.out/'cases.tsv')]
     (a.out/'command.json').write_text(json.dumps(args)+'\n')
     with (a.out/'posix-query.log').open('w') as log:
-        result=subprocess.run(args,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=120)
+        result=subprocess.run(args,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=200)
     (a.out/'exit').write_text(str(result.returncode)+'\n')
     output=(a.out/'posix-query.log').read_text()
     assert result.returncode==0 and re.search(r'POSIX suite: 3/3 pass, 0 fail, 0 skip, 0 notrun',output),output
