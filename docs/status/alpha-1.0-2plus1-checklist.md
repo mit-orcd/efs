@@ -493,7 +493,7 @@ Historical October 22 legend (retained):
 | K367 | a metadata leader whose apply pass outlasts the election timeout sends no heartbeats and is deposed while healthy: fsync() and close() return EIO or wait 24-34 s | Server Raft pump, leader liveness under apply load (the leader side of the K342 follower stall) | OPEN | yes | [K367](k/K367.md) |
 | K368 | one create in the metadata apply path does 17 key reads and 7 key writes, submitting 457 bytes to the store for 202 bytes of lasting rows | Server metadata apply path (`meta_apply`), store traffic per operation (with the KV work, K361) | OPEN | no | [K368](k/K368.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 80 OPEN (368 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 20 VERIFY / 8 CLOSED / 9 DECIDED / 79 OPEN (368 rows).
 <!-- K-REGISTER:END -->
 
 
