@@ -126,10 +126,7 @@ for step in "$@"; do
       for i in 0 1 2; do wait_log $i 'raft-host: up raft_id=[0-9]+ n=3 formed'; done
       mount_fs cold; proof cold
       on "$CL" "python3 $K/k018_check.py verify $MNT/cold $RD/manifest $RD/folds.json"
-      on "$CL" "python3 $K/k018_check.py selfcheck $MNT/cold $RD/manifest $RD"
-      now=$(used cold); base=$(cat /tmp/k018-$RUN.used0)
-      live=$(on "$CL" "python3 -c 'import sys;sys.path.insert(0,\"$K\");import k018_check as k;print(sum((int(v[1])+131071)//131072*131072 for v in k.manifest(\"$RD/manifest\").values() if v))'")
-      python3 -c "d=$now-$base;r=d/$live;print(f'used: {d} bytes over the empty cluster, live chunks {$live}, ratio {r:.3f}');raise SystemExit(0 if 0.95<=r<=1.10 else 1)" ;;
+      on "$CL" "python3 $K/k018_check.py selfcheck $MNT/cold $RD/manifest $RD" ;;
     scan)
       gc_idle >/dev/null
       inos=$(on "$CL" "python3 $K/k018_check.py inos $MNT/cold $RD/manifest" | tr '\n' ' ')
@@ -142,7 +139,11 @@ for step in "$@"; do
 $list
 FRAGS"
       done
-      on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $frags" ;;
+      on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $frags"
+      # statfs back to live data: 128 KiB per object metadata names (a base image or a live span), within 2%
+      now=$(used cold); base=$(cat /tmp/k018-$RUN.used0)
+      objs=$(on "$CL" "grep -c '^obj ' $RD/rows.txt")
+      python3 -c "d=$now-$base;r=d/($objs*131072);print(f'used: {d} bytes over the empty cluster, $objs named objects, ratio {r:.3f}');raise SystemExit(0 if 0.98<=r<=1.02 else 1)" ;;
     stop)
       unmount_fs cold || true
       for i in 0 1 2; do stop_member $i; done
