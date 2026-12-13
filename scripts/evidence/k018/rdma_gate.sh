@@ -73,9 +73,11 @@ mount_fs() { # <name>
   on "$CL" "mkdir -p $MNT/$1 $RD; $ENV nohup $BIN/efs-fuse ${EP[*]} $MNT/$1 >$RD/fuse-$1.log 2>&1 </dev/null & echo \$! >$RD/fuse-$1.pid
     for n in \$(seq 90); do mountpoint -q $MNT/$1 && timeout 5 stat -f $MNT/$1 >/dev/null && exit 0; sleep 1; done; tail $RD/fuse-$1.log; exit 1"
 }
-unmount_fs() {
-  on "$CL" "$BIN/efs-fuse --stop $MNT/$1; p=\$(cat $RD/fuse-$1.pid)
-    for n in \$(seq 90); do kill -0 \$p 2>/dev/null || exit 0; sleep 1; done; echo \$p still running; exit 1"
+unmount_fs() { # as scripts/client.sh stop: drain, detach, then the daemon (its own pid, not nohup's) must end
+  on "$CL" "p=\$(grep -oE 'daemon pid=[0-9]+' $RD/fuse-$1.log | tail -1 | cut -d= -f2)
+    $BIN/efs-fuse --stop $MNT/$1; fusermount3 -u $MNT/$1
+    for n in \$(seq 90); do kill -0 \$p 2>/dev/null || break; sleep 1; done
+    if kill -0 \$p 2>/dev/null || mountpoint -q $MNT/$1; then echo client \$p still running or mounted; exit 1; fi"
 }
 used() { on "$CL" "python3 -c 'import os;s=os.statvfs(\"$MNT/$1\");print((s.f_blocks-s.f_bfree)*s.f_frsize)'"; }
 
