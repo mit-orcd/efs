@@ -21,7 +21,7 @@ CASE = 'concurrent_creates_same_dir'
 # Only other cases gained phase markers; case/worker/watchdog/cleanup reviewed
 # in docs/evidence/concurrent-create-provenance-20261122.md. Keep fail-closed.
 # 2026-11-29: re-pinned for link_of_symlink's failure message (K158).
-SUITE_SHA256 = 'c6fe93f1f2986b673dbeb6c17f43ddde251ca82f57082540827121c77555248e'
+SUITE_SHA256 = '87c6023ddac3f3fb911a119b8be7054490f14db470e3ec6857d4e54caae994da'
 OPS = ('open', 'buffered-write', 'context-exit', 'listdir')
 GUARD = 'if __name__ == "__main__":\n'
 BOOTSTRAP = '''if len(sys.argv) > 2 and sys.argv[1:3] == ["--worker", "concurrent_creates_same_dir"]:
