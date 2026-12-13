@@ -2,12 +2,14 @@
 
 A plan, not a result. Nothing was built or started for it. Read at devel `e9240f91c`. Verdicts: K015 NOTRUN, K021 NOTRUN, K029 NOTRUN for the parts listed here; the rows stay VERIFY and block alpha 1.0.
 
-## Rulings needed before any run
+## Rulings (Dec 13, agreed by fable; relayed by the tech lead)
 
-1. **Tested commit.** The [candidate 4 run book](candidate-4-runbook-20261213.md) says K015 and K029 results taken before the K363, K367 and K342 changes do not hold, and K021's is a live gate over the same code. Proposed: run these rows on the head candidate 4 is cut from, after the last of the five landings and before the candidate starts. That is after the cut point, not before it as the planning brief asked: a run on an earlier head would have to be repeated.
-2. **K029: is candidate 4's `SR` soak enough?** [D63](../decisions.md) says the four-hour RDMA soak (`scripts/soak.py --transport rdma`, one host) is the evidence K015, K029 and K043 wait for. `SR` passed on the [candidate 3 RDMA run](candidate-3-rdma-20261210.md) and candidate 4 runs it again on fcstor003. The row's Owed line still says "sustained load (S1)", and S1 is the four-host soak, which has only run over TCP. Proposed: `SR` answers it (no extra run). The alternative is the distinct-host RDMA S1 below (about 4.5 h and a harness change).
-3. **K021: does seven mounts on four hosts count?** The Oct 15 W119 shape had four daemons on fcstor003-006 and seven client hosts fcstor007-013. Today only fcstor003-006 may mount (D117). Proposed: members on fcstor011-013, seven mounts on fcstor003-006 (2, 2, 2, 1). It takes all seven hosts.
-4. **K015: the historical W52 A/B.** The Oct 22 page planned the baseline `2f92f2f46` against the then-current tree, about 80 client commits apart. Proposed instead: `2f92f2f46` against its child `32b472c5b`, one server commit, so only that change differs (both have the client timer fix `f52cd2dd`). TCP, as in October. Both trees predate the libfuse pin (D116), so the result would be a marked comparison, not alpha evidence. Whether the old trees build on fcstor today, and whether today's harness drives them, is not checked. Proposed: run it last and drop it (NOTRUN with the reason) if either does not work without source changes.
+These replace the proposals where they differ. The sections below that describe an `S1` run or the W52 A/B are kept as the record of what was considered; neither runs.
+
+1. **Tested commit:** the full runs go on the head candidate 4 is cut from. The harness changes are written now and each new mode is smoked once on devel first, so cut day does not start with a harness fault.
+2. **K029** closes on the candidate's `SR` soak (D63). No distinct-host S1 run.
+3. **K021:** the layout as proposed (members fcstor011-013, seven mounts on fcstor003-006).
+4. **K015 W52 A/B: NOTRUN**, dropped: both trees predate the libfuse pin (D116). The lost-reply mode and the cold-remount read stay owed.
 
 ## The cases and what runs them today
 
