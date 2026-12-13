@@ -62,7 +62,7 @@ cluster expiry policy is off until an operator turns it on (L20).
 | L13 | `fallocate` limited, *proposed* | Any mode but 0 or `KEEP_SIZE` inside the file | `EOPNOTSUPP`; mode 0 extends with a hole and reserves no space | POSIX P4 |
 | L14 | Extended attributes in `user.` only, *proposed* | ACLs, SELinux labels, `trusted.*` | `EOPNOTSUPP` | POSIX P5 |
 | L15 | Special files, *proposed* | `mknod` of a FIFO, socket or device | `EPERM` | POSIX P6 |
-| L16 | Unpublished writes die with the client | The client process dies before its writes are closed, synced or drained | Those writes are lost; an orderly `client.sh stop` drains or refuses | D28 |
+| L16 | Unpublished writes die with the client, however long ago `write()` returned | The client process or host dies before the writes are closed, synced or drained; a partial chunk of a new file is sent only at `fsync()`, `close()` or when another mount looks | Those writes are lost (60 s after `write()` measured; Linux local filesystems write back within about 30 s). Another mount that looks sees the bytes, so this is not a visibility limit; an orderly `client.sh stop` drains or refuses | D28, [POSIX P10](../using/alpha-1.0-posix.md#known-deviations) |
 | L17 | Bounded namespace operations | An operation with more than 144 metadata participants | Refused at once, atomically | D32 |
 | L18 | `df` and `du` are logical | Any | `df` uses cached member capacity and usage, retaining an unreachable member's last figures; it can lag cleanup and is not an availability guarantee. `du` counts server-side chunks | D17, POSIX P8–P9 |
 | L19 | Concurrent `O_APPEND` record loss closed without resolution | Concurrent buffered appends under load | Never reproduced, no known symptom; reopens if seen | D41 (K9/W87) |
