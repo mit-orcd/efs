@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""efs-mgmt reads only the current GC status reply (version 5, exact length),
+"""efs-mgmt reads only the current GC status reply (version 6, exact length),
 including its expiry block: expiry ships in every build (D43)."""
 import socket
 import struct
@@ -65,16 +65,16 @@ def main():
     for version,size in ((1,231),(2,328),(3,456),(4,568),(5,568),(5,583),(4,None),(5,None),(6,584),(7,None)):
         result=probe(binary,'gc-status',version,size)
         assert result.returncode!=0 and 'unavailable' in result.stderr,(version,size,result)
-    print('GC status: current v5 reply with expiry and reclaim fields; older layouts and malformed replies refused PASS')
+    print('GC status: current v6 reply with expiry and reclaim fields; older layouts and malformed replies refused PASS')
 
 
 def expiry_status(binary):
-    result=probe(binary,'expiry-status',5)
+    result=probe(binary,'expiry-status',6)
     assert result.returncode==0 and '17 files' in result.stdout and 'at least 64' in result.stdout,result
     assert '2 seconds ago' in result.stdout and 'size_unknown=2' in result.stdout,result
-    result=probe(binary,'expiry-status',5,healthy=0)
+    result=probe(binary,'expiry-status',6,healthy=0)
     assert result.returncode==0 and 'waiting: clock health sample' in result.stdout and 'operator reset required' not in result.stdout,result
-    result=probe(binary,'expiry-status',5,healthy=0,uncertain=1)
+    result=probe(binary,'expiry-status',6,healthy=0,uncertain=1)
     assert result.returncode==0 and 'paused: clock uncertain' in result.stdout and 'operator reset required' in result.stdout,result
 
 

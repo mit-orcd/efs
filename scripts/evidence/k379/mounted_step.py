@@ -3,7 +3,7 @@
 each leader hosts only one metadata group and must ask the other's leader for its lane stamps.
 
 Run from a built tree (`make tests/faults/efsd efs-fuse efs-mgmt`) with EFS_STORE_ROOT set. Writes eight 4 MiB
-files, truncates each to 0, then waits for `gc-status` on each leader to show truncate histories pending and then none.
+files (four in each metadata group), truncates each to 0, then waits for `gc-status` on each leader to show truncate histories pending and then none.
 PASS: each leader is seen with pending > 0, both reach 0 in 30 s and neither leader counted an unswept skip. Before the fix it never reaches 0."""
 import os, re, shutil, sys, tempfile, time
 from pathlib import Path
@@ -33,12 +33,24 @@ def main():
         k.place_leaders(c, 1, groups=(0,), timeout=30)
         k.place_leaders(c, 4, groups=(2,), timeout=30)
         m = k.Mount(c, 2, 'writer')
-        names = [m.path / f'f{i}' for i in range(8)]
+        # A file's group is its inode's low bit (odd: group 0, even: group 2) and root's files are group 0, so half go
+        # under a directory with an even inode.
+        even = None
+        for i in range(16):
+            d = m.path / f'd{i}'
+            d.mkdir()
+            if d.stat().st_ino % 2 == 0:
+                even = d
+                break
+        assert even is not None, 'no directory with an even inode in 16 tries'
+        names = [m.path / f'f{i}' for i in range(4)] + [even / f'f{i}' for i in range(4)]
         for f in names:
             with open(f, 'wb') as out:
                 out.write(k.payload(f.name, 4 << 20))
                 out.flush()
                 os.fsync(out.fileno())
+        inos = [f.stat().st_ino for f in names]
+        assert {n % 2 for n in inos} == {0, 1}, 'files cover one group only: %s' % inos
         for f in names:
             os.truncate(f, 0)
         # The count is filled by the sweep pass, so it reads 0 until a pass has seen the truncates: wait for each
