@@ -14,7 +14,7 @@ code=r'''
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-#define HOST_PUBLISH_LEN 202u
+#define HOST_PUBLISH_LEN 130u
 #define HOST_REPORT_PREFIX_LEN 21u
 #define HOST_PUB_F_LANE_LOCAL 1
 #define HOST_PUB_F_FRESH_OBJECT 2

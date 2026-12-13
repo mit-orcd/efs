@@ -31,7 +31,7 @@ int main(int argc,char **argv)
         assert(!efs_client_rpc_writer_view(ino,gen,ci,&view));recs[i].publish_epoch=view.authority_epoch;
         recs[i].publish_flags=EFS_CHUNK_REC_F_CAPTURED_FILEID|EFS_CHUNK_REC_F_CAPTURED_EPOCH|EFS_CHUNK_REC_F_FRESH_OBJECT;
         memset(body,i+1,EFS_MIN_CHUNK_SIZE);assert(!efs_encode_chunk(body,EFS_MIN_CHUNK_SIZE,EFS_MIN_CHUNK_SIZE,frags));
-        const uint8_t *parts[3];for(unsigned j=0;j<3;j++){parts[j]=frags[j];recs[i].nodes[j]=j+1;efs_hash(frags[j],EFS_MIN_CHUNK_SIZE/2,recs[i].checksums[j]);}
+        const uint8_t *parts[3];for(unsigned j=0;j<3;j++){parts[j]=frags[j];recs[i].nodes[j]=j+1;efs_sum(frags[j],EFS_MIN_CHUNK_SIZE/2,recs[i].checksums[j]);}
         assert(!efs_client_put_fragments_parallel(ino,ci,recs[i].nodes,parts,EFS_MIN_CHUNK_SIZE/2,recs[i].checksums,&recs[i].chunk_generation));
         inodes[i].ino=ino;inodes[i].size=((uint64_t)ci+1)*EFS_MIN_CHUNK_SIZE;
     }

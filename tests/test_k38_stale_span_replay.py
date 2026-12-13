@@ -74,7 +74,7 @@ static struct dcache_ent slot;
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER, io=PTHREAD_MUTEX_INITIALIZER;
 static struct efs_chunk_entry row;
 static efs_node_id_t nodes[3]={1,2,3};
-static uint8_t cks[3][EFS_HASH_SIZE];
+static uint8_t cks[3][EFS_SUM_SIZE];
 static unsigned settled, fetches, overlays, nput, wb_errors, commits;
 static int fetch_rc, overlay_rc;
 static uint64_t put_bg, put_seq, next_object=0x1000, seqctr=10;
@@ -174,7 +174,7 @@ static uint64_t report_mono_ms(void){return 0;}
 static uint64_t dcache_object_seq_of(efs_ino_t ino,uint32_t ci);
 static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
                       const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                      const uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                      const uint8_t cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                       uint32_t delta_off, uint32_t delta_len,
                       uint32_t delta_base_n, uint64_t delta_base_seq,
                       const struct efs_chunk_entry *obs, uint64_t span_base_gen,

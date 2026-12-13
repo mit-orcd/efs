@@ -13,6 +13,14 @@ void efs_hash(const void *data, size_t len, uint8_t out[EFS_HASH_SIZE])
     blake3_hasher_finalize(&hasher, out, EFS_HASH_SIZE);
 }
 
+void efs_sum(const void *data, size_t len, uint8_t out[EFS_SUM_SIZE])
+{
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    blake3_hasher_update(&hasher, data, len);
+    blake3_hasher_finalize(&hasher, out, EFS_SUM_SIZE);
+}
+
 static uint32_t crc_tab[8][256];
 static pthread_once_t crc_once = PTHREAD_ONCE_INIT;
 
@@ -59,14 +67,14 @@ uint32_t efs_crc32(const void *data, size_t len)
 }
 
 /* pthread_once target for the cached 64 KiB zero-fragment digest. */
-static uint8_t g_zero_frag_digest[EFS_HASH_SIZE];
+static uint8_t g_zero_frag_digest[EFS_SUM_SIZE];
 static void efs_zero_frag_digest_init(void)
 {
     static const uint8_t zeros[EFS_FRAGMENT_SIZE];
-    efs_hash(zeros, EFS_FRAGMENT_SIZE, g_zero_frag_digest);
+    efs_sum(zeros, EFS_FRAGMENT_SIZE, g_zero_frag_digest);
 }
 
-void efs_hash_zero_fragment_len(size_t frag_len, uint8_t out[EFS_HASH_SIZE])
+void efs_hash_zero_fragment_len(size_t frag_len, uint8_t out[EFS_SUM_SIZE])
 {
     /* Cache default meta/data fragment size (64 KiB). pthread_once makes the
      * lazy init thread-safe (the previous racy `ready` flag could let two
@@ -74,23 +82,23 @@ void efs_hash_zero_fragment_len(size_t frag_len, uint8_t out[EFS_HASH_SIZE])
     static pthread_once_t once_default = PTHREAD_ONCE_INIT;
     if (frag_len == EFS_FRAGMENT_SIZE) {
         pthread_once(&once_default, efs_zero_frag_digest_init);
-        memcpy(out, g_zero_frag_digest, EFS_HASH_SIZE);
+        memcpy(out, g_zero_frag_digest, EFS_SUM_SIZE);
         return;
     }
     if (frag_len == 0 || frag_len > EFS_MAX_FRAGMENT_SIZE) {
-        memset(out, 0, EFS_HASH_SIZE);
+        memset(out, 0, EFS_SUM_SIZE);
         return;
     }
     uint8_t *zeros = calloc(1, frag_len);
     if (!zeros) {
-        memset(out, 0, EFS_HASH_SIZE);
+        memset(out, 0, EFS_SUM_SIZE);
         return;
     }
-    efs_hash(zeros, frag_len, out);
+    efs_sum(zeros, frag_len, out);
     free(zeros);
 }
 
-void efs_hash_zero_fragment(uint8_t out[EFS_HASH_SIZE])
+void efs_hash_zero_fragment(uint8_t out[EFS_SUM_SIZE])
 {
     efs_hash_zero_fragment_len(EFS_FRAGMENT_SIZE, out);
 }

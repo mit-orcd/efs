@@ -27,8 +27,8 @@ uint64_t efs_iostats_now_us(void)
 }
 void efs_iostats_add(int cls, uint64_t bytes, uint64_t us, int err)
 { (void)cls; (void)bytes; (void)us; (void)err; }
-void efs_hash_zero_fragment_len(size_t len, uint8_t out[EFS_HASH_SIZE])
-{ (void)len; memset(out, 0, EFS_HASH_SIZE); }
+void efs_hash_zero_fragment_len(size_t len, uint8_t out[EFS_SUM_SIZE])
+{ (void)len; memset(out, 0, EFS_SUM_SIZE); }
 int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
     efs_ino_t ino, uint32_t ci, uint32_t fi)
 {
@@ -37,7 +37,7 @@ int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
 }
 int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export *ex,
     efs_ino_t ino, uint32_t ci, uint32_t fi, const uint8_t *data,
-    uint32_t len, const uint8_t checksum[EFS_HASH_SIZE])
+    uint32_t len, const uint8_t checksum[EFS_SUM_SIZE])
 {
     (void)s; (void)ex; (void)ino; (void)fi; (void)data; (void)len; (void)checksum;
     if (ci >= 64) return EFS_ERR_IO;
@@ -58,7 +58,7 @@ struct producer { struct efsd_server *s; struct efs_export *ex; unsigned first, 
 static void *produce(void *arg)
 {
     struct producer *p = arg;
-    uint8_t data[64] = {1}, sum[EFS_HASH_SIZE] = {1};
+    uint8_t data[64] = {1}, sum[EFS_SUM_SIZE] = {1};
     for (unsigned pass = 0; pass < p->passes; pass++) {
         efs_tls_path_hint = pass ? -1 : EFS_PATH_HINT_SKIP;
         for (unsigned ci = p->first; ci < p->first + p->span; ci++)
@@ -78,7 +78,7 @@ int main(void)
     }
     writer_test_cpus=4;
     struct efsd_server s = {0}; struct efs_export ex = {0};
-    uint8_t data[64] = {1}, sum[EFS_HASH_SIZE] = {1};
+    uint8_t data[64] = {1}, sum[EFS_SUM_SIZE] = {1};
     s.storage_path_count = 2; s.id = 250;
     for (int nw = 0; nw <= 2; nw += 2) {
         memset(roots, -1, sizeof(roots)); memset(calls, 0, sizeof(calls));

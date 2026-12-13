@@ -53,8 +53,8 @@ static void make(const char *path, const uint8_t *pl, uint32_t len,
                  const struct efs_frag_ident *good, const struct efs_frag_ident *other, int kind)
 {
     struct efs_frag_ident id = *good;
-    uint8_t digest[EFS_HASH_SIZE], rec[EFS_FRAG_RECORD_BYTES];
-    efs_hash(pl, len, digest);
+    uint8_t digest[EFS_SUM_SIZE], rec[EFS_FRAG_RECORD_BYTES];
+    efs_sum(pl, len, digest);
     if (kind == K_KIND) id = *other; /* a valid record of the other object kind */
     if (kind == K_GEN) id.generation++;
     if (kind == K_HOLDER) id.fragment_index = (good->fragment_index + 1) % EFS_NUM_FRAGMENTS;
@@ -122,8 +122,8 @@ int main(void)
     assert(geometry >= EFS_SEGMENT_ALIGNMENT && geometry % EFS_SEGMENT_ALIGNMENT == 0);
     uint8_t *pl = malloc(len), *out = malloc(len);
     for (uint32_t i = 0; i < len; i++) pl[i] = (uint8_t)(i * 31 + 7);
-    uint8_t digest[EFS_HASH_SIZE], wrong[EFS_HASH_SIZE];
-    efs_hash(pl, len, digest);
+    uint8_t digest[EFS_SUM_SIZE], wrong[EFS_SUM_SIZE];
+    efs_sum(pl, len, digest);
     memcpy(wrong, digest, sizeof(wrong));
     wrong[0] ^= 1;
     struct efs_frag_ident cid, sidn;
@@ -139,7 +139,7 @@ int main(void)
         struct server_recovery_files c;
         int rc, v;
         uint32_t got;
-        uint8_t sum[EFS_HASH_SIZE];
+        uint8_t sum[EFS_SUM_SIZE];
         int sum_ok;
         const uint8_t *exp = k == K_DIGEST ? wrong : digest;
         (void)path;

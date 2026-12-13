@@ -7,7 +7,7 @@
 
 void efs_meta_pack_gc(uint8_t *p, const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                       uint8_t ack_bits,
-                      const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE])
+                      const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE])
 {
     int i;
 
@@ -16,13 +16,13 @@ void efs_meta_pack_gc(uint8_t *p, const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
     p[4 * EFS_NUM_FRAGMENTS] = ack_bits;
     memset(p + 4 * EFS_NUM_FRAGMENTS + 1, 0, 3);
     memcpy(p + 4 * EFS_NUM_FRAGMENTS + 4, sums,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
 }
 
 int efs_meta_unpack_gc(const uint8_t *p, uint32_t n,
                        efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                        uint8_t *ack_bits,
-                       uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE])
+                       uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE])
 {
     int i;
 
@@ -32,7 +32,7 @@ int efs_meta_unpack_gc(const uint8_t *p, uint32_t n,
         nodes[i] = efs_load_be32(p + (uint32_t)i * 4u);
     *ack_bits = p[4 * EFS_NUM_FRAGMENTS];
     memcpy(sums, p + 4 * EFS_NUM_FRAGMENTS + 4,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
     return EFS_OK;
 }
 
@@ -359,7 +359,7 @@ void efs_meta_pack_degraded(uint8_t *p, const struct efs_meta_degraded *d)
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
         efs_store_be32(p + 12 + (uint32_t)i * 4u, d->nodes[i]);
     memcpy(p + 12 + 4 * EFS_NUM_FRAGMENTS, d->checksums,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
 }
 
 int efs_meta_unpack_degraded(const uint8_t *key, uint32_t klen,
@@ -382,7 +382,7 @@ int efs_meta_unpack_degraded(const uint8_t *key, uint32_t klen,
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
         out->nodes[i] = efs_load_be32(val + 12 + (uint32_t)i * 4u);
     memcpy(out->checksums, val + 12 + 4 * EFS_NUM_FRAGMENTS,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
     shard = ((uint32_t)key[0] << 8) | key[1];
     if (!out->ino || !out->inode_gen || !out->object_gen ||
         out->lane >= EFS_META_LANES ||
@@ -483,7 +483,7 @@ int efs_meta_apply_degraded_clear(struct efs_kv *kv, const struct efs_meta_degra
         if (!live) {
             uint8_t ack_bits;
             efs_node_id_t gnodes[EFS_NUM_FRAGMENTS];
-            uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+            uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
 
             /* A rewrite (or unlink, truncate, pack) won the race: the GC
              * record of the dead object may already have visited the
@@ -510,7 +510,7 @@ int efs_meta_apply_degraded_clear(struct efs_kv *kv, const struct efs_meta_degra
                 return rc;
             }
             efs_meta_pack_gc(gval, gnodes, ack_bits,
-                             (const uint8_t (*)[EFS_HASH_SIZE])sums);
+                             (const uint8_t (*)[EFS_SUM_SIZE])sums);
             it[n++] = (struct efs_kv_item){EFS_KV_PUT, gkey, gl, gval, EFS_META_GC_VAL};
             if (outcome)
                 *outcome = EFS_META_DEGRADED_ORPHANED;
@@ -644,7 +644,7 @@ int efs_meta_apply_recovery_mark(struct efs_kv *kv, const struct efs_meta_degrad
 /* One object of a chunk row placed on `node`: the mark it would carry. */
 static int chunk_ref_emit(const uint8_t *key, uint64_t object_gen,
                           const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                          const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                          const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                           efs_node_id_t node, efs_meta_chunk_ref_fn cb, void *user)
 {
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
@@ -688,7 +688,7 @@ static int chunk_refs_cb(void *user, const uint8_t *key, uint32_t klen,
     }
     if (ch.coding_profile_id != EFS_META_PROFILE_PACK && ch.generation &&
         (stop = chunk_ref_emit(key, ch.generation, ch.nodes,
-                               (const uint8_t (*)[EFS_HASH_SIZE])ch.checksums,
+                               (const uint8_t (*)[EFS_SUM_SIZE])ch.checksums,
                                c->node, c->cb, c->user)))
         return stop;
     nd = trailer_n(val, vlen);
@@ -701,7 +701,7 @@ static int chunk_refs_cb(void *user, const uint8_t *key, uint32_t klen,
         if (!d.len || !d.generation)
             continue;
         stop = chunk_ref_emit(key, d.generation, d.nodes,
-                              (const uint8_t (*)[EFS_HASH_SIZE])d.checksums,
+                              (const uint8_t (*)[EFS_SUM_SIZE])d.checksums,
                               c->node, c->cb, c->user);
         if (stop)
             return stop;

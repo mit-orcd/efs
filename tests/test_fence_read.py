@@ -25,10 +25,10 @@ int efs_export_get_chunk(struct efs_export *ex, efs_ino_t ino,
                          uint32_t ci, struct efs_chunk_entry *out) {
     (void)ex;(void)ino;(void)ci; if(out)*out=map; return EFS_OK;
 }
-void efs_hash_zero_fragment_len(size_t n,uint8_t out[EFS_HASH_SIZE]) {
-    (void)n; memset(out,0xff,EFS_HASH_SIZE);
+void efs_hash_zero_fragment_len(size_t n,uint8_t out[EFS_SUM_SIZE]) {
+    (void)n; memset(out,0xff,EFS_SUM_SIZE);
 }
-void efs_hash_zero_fragment(uint8_t out[EFS_HASH_SIZE]) { memset(out,0xff,EFS_HASH_SIZE); }
+void efs_hash_zero_fragment(uint8_t out[EFS_SUM_SIZE]) { memset(out,0xff,EFS_SUM_SIZE); }
 int efs_bytes_are_zero(const void *p,size_t n) {
     const uint8_t *b=p; for(size_t i=0;i<n;i++) if(b[i]) return 0; return 1;
 }

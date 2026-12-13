@@ -68,6 +68,9 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
  * writer-queue wait (fairness-weighted by bytes assigned) — not local EC. */
 #define EFS_MAX_STORAGE_PATHS 24
 #define EFS_HASH_SIZE        32
+/* One fragment's checksum: the first 8 bytes of its BLAKE3 (K363). Only ever
+ * compared with another version of the same fragment name. */
+#define EFS_SUM_SIZE         8
 #define EFS_LISTEN_BACKLOG   512
 #define EFS_DEFAULT_PORT     7432
 #define EFS_HEARTBEAT_MS     2000

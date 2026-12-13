@@ -158,7 +158,7 @@ static void sg_ident(uint32_t group, uint64_t id, uint64_t gen, uint32_t fi, uin
 /* Verify the record names exactly this segment fragment; *sum is its payload
  * digest. Refusals are logged (bounded) and never served or reused. */
 static int sg_read_tail(int fd, uint32_t group, uint64_t id, uint64_t gen, uint32_t fi,
-                        uint32_t len, uint8_t sum[EFS_HASH_SIZE])
+                        uint32_t len, uint8_t sum[EFS_SUM_SIZE])
 {
     uint8_t t[EFS_FRAG_RECORD_BYTES];
     ssize_t n = server_frag_pread(fd, t, sizeof(t), len);
@@ -182,7 +182,7 @@ static int sg_read_tail(int fd, uint32_t group, uint64_t id, uint64_t gen, uint3
  * refused; the caller judges it in full first (server_segment_check). */
 static int sg_write(struct efsd_server *s, const char *path, uint32_t group, uint64_t id,
                     uint64_t gen, uint32_t fi, const uint8_t *data, uint32_t len,
-                    const uint8_t sum[EFS_HASH_SIZE], int *created)
+                    const uint8_t sum[EFS_SUM_SIZE], int *created)
 {
     char dir[EFS_MAX_PATH + 64];
     *created = 0;
@@ -251,9 +251,9 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
         return EFS_ERR_INVAL;
     int frc = server_test_dest_fault("segput");
     if (frc) return frc;
-    uint8_t got[EFS_HASH_SIZE];
-    efs_hash(data, len, got);
-    if (memcmp(got, sum, EFS_HASH_SIZE)) return EFS_ERR_CHECKSUM;
+    uint8_t got[EFS_SUM_SIZE];
+    efs_sum(data, len, got);
+    if (memcmp(got, sum, EFS_SUM_SIZE)) return EFS_ERR_CHECKSUM;
 #if EFS_FAULTS
     /* K37 tests: EFS_FAULT_SEGMENT_PUT_REFUSE=<dir> makes this node refuse
      * the packer's segment PUTs while <dir>/refuse-<node id> exists. */
@@ -319,7 +319,7 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
         efs_pack_ledger_usage(&o->ledger, &u);
         if (o->ledger.phase != EFS_PACK_ACTIVE || !(rebuild ? u.live : u.pending)) rc = EFS_ERR_STALE;
         else if (o->ledger.geometry != geometry || o->nodes[fi] != s->id ||
-                 memcmp(o->checksums[fi], sum, EFS_HASH_SIZE)) rc = EFS_ERR_INVAL;
+                 memcmp(o->checksums[fi], sum, EFS_SUM_SIZE)) rc = EFS_ERR_INVAL;
         else if (rebuild && degraded != (1u << fi)) rc = EFS_ERR_STALE;
     }
     free(o);
@@ -412,7 +412,7 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
  * the segment's checksum for it. ERROR is an I/O failure that proves
  * nothing either way. */
 uint32_t server_segment_check(struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
-                              uint32_t fi, uint32_t geometry, const uint8_t sum[EFS_HASH_SIZE])
+                              uint32_t fi, uint32_t geometry, const uint8_t sum[EFS_SUM_SIZE])
 {
     char path[EFS_MAX_PATH + 128];
     uint32_t len = geometry / 2;
@@ -421,22 +421,22 @@ uint32_t server_segment_check(struct efsd_server *s, uint32_t group, uint64_t id
     if (fd < 0) return errno == ENOENT ? EFS_SEGMENT_AUDIT_MISSING : EFS_SEGMENT_AUDIT_ERROR;
     struct stat st;
     uint32_t v = EFS_SEGMENT_AUDIT_OK;
-    uint8_t have[EFS_HASH_SIZE], got[EFS_HASH_SIZE];
+    uint8_t have[EFS_SUM_SIZE], got[EFS_SUM_SIZE];
     uint8_t *buf = malloc(len ? len : 1);
     if (!buf || fstat(fd, &st)) v = EFS_SEGMENT_AUDIT_ERROR;
     else if ((uint64_t)st.st_size != (uint64_t)len + SG_TAIL) v = EFS_SEGMENT_AUDIT_BAD;
     if (v == EFS_SEGMENT_AUDIT_OK) {
         int rc = sg_read_tail(fd, group, id, gen, fi, len, have);
         if (rc == EFS_ERR_IO) v = EFS_SEGMENT_AUDIT_ERROR;
-        else if (rc != EFS_OK || memcmp(have, sum, EFS_HASH_SIZE)) v = EFS_SEGMENT_AUDIT_BAD;
+        else if (rc != EFS_OK || memcmp(have, sum, EFS_SUM_SIZE)) v = EFS_SEGMENT_AUDIT_BAD;
     }
     if (v == EFS_SEGMENT_AUDIT_OK) {
         ssize_t n = server_frag_pread(fd, buf, len, 0);
         if (n < 0) v = EFS_SEGMENT_AUDIT_ERROR;
         else if ((size_t)n != len) v = EFS_SEGMENT_AUDIT_BAD;
         else {
-            efs_hash(buf, len, got);
-            if (memcmp(got, sum, EFS_HASH_SIZE)) v = EFS_SEGMENT_AUDIT_BAD;
+            efs_sum(buf, len, got);
+            if (memcmp(got, sum, EFS_SUM_SIZE)) v = EFS_SEGMENT_AUDIT_BAD;
         }
     }
     free(buf);
@@ -495,7 +495,7 @@ void server_segment_audit(struct efsd_server *s, const uint8_t *req, uint32_t by
 }
 
 int server_segment_read(struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
-                        uint32_t fi, uint32_t len, uint8_t *out, uint8_t sum[EFS_HASH_SIZE])
+                        uint32_t fi, uint32_t len, uint8_t *out, uint8_t sum[EFS_SUM_SIZE])
 {
     char path[EFS_MAX_PATH + 128];
     server_segment_path(s, group, id, gen, fi, path, sizeof(path));
@@ -506,9 +506,9 @@ int server_segment_read(struct efsd_server *s, uint32_t group, uint64_t id, uint
         rc = EFS_ERR_IO;
     close(fd);
     if (rc == EFS_OK) {
-        uint8_t got[EFS_HASH_SIZE];
-        efs_hash(out, len, got);
-        if (memcmp(got, sum, EFS_HASH_SIZE)) rc = EFS_ERR_CHECKSUM;
+        uint8_t got[EFS_SUM_SIZE];
+        efs_sum(out, len, got);
+        if (memcmp(got, sum, EFS_SUM_SIZE)) rc = EFS_ERR_CHECKSUM;
     }
     return rc;
 }

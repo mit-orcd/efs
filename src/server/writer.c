@@ -191,10 +191,10 @@ static int run_job(struct writer_job *job)
     uint64_t saved_mark = efs_tls_retire_mark;
     if (job->op == WRITER_OP_FRAGMENT_WITH_SUM && job->checksum &&
         job->data_len > 0) {
-        uint8_t zero_ck[EFS_HASH_SIZE];
+        uint8_t zero_ck[EFS_SUM_SIZE];
         efs_hash_zero_fragment_len(job->data_len, zero_ck);
         efs_tls_write_known_zero =
-            (memcmp(job->checksum, zero_ck, EFS_HASH_SIZE) == 0);
+            (memcmp(job->checksum, zero_ck, EFS_SUM_SIZE) == 0);
     } else {
         efs_tls_write_known_zero = 0;
     }
@@ -568,7 +568,7 @@ int server_write_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
                                    efs_ino_t ino, uint32_t chunk_index,
                                    uint32_t fragment_index,
                                    const uint8_t *data, uint32_t data_len,
-                                   const uint8_t checksum[EFS_HASH_SIZE])
+                                   const uint8_t checksum[EFS_SUM_SIZE])
 {
     struct writer_job job;
     memset(&job, 0, sizeof(job));

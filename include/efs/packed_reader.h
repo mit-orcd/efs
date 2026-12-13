@@ -25,9 +25,9 @@ int efs_packed_fragment_verify(const uint8_t *frag, uint32_t len,
  * retain exclusive ownership until it returns. Scratch and output are disjoint. */
 size_t efs_packed_read_scratch_size(const struct efs_pack_ref *);
 int efs_packed_read_base_scratch(const struct efs_pack_ref *, const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-    const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE], efs_packed_fetch_fn, void *,
+    const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE], efs_packed_fetch_fn, void *,
     uint8_t *, uint32_t logical_size, void *scratch, size_t capacity);
 /* Convenience wrapper for standalone tools; mounted reads use charged scratch. */
 int efs_packed_read_base(const struct efs_pack_ref *, const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-    const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE], efs_packed_fetch_fn, void *, uint8_t *, uint32_t logical_size);
+    const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE], efs_packed_fetch_fn, void *, uint8_t *, uint32_t logical_size);
 #endif

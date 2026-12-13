@@ -34,7 +34,7 @@ int efs_publication_digest(const struct efs_meta_pub *r, uint8_t out[EFS_HASH_SI
         nonzero |= r->publication_id.client_uuid[i];
     if (!nonzero || !r->publication_id.seq || !r->publication_id.session_epoch)
         return EFS_ERR_INVAL;
-    uint8_t buf[160 + EFS_NUM_FRAGMENTS * (4 + EFS_HASH_SIZE)], *p = buf;
+    uint8_t buf[160 + EFS_NUM_FRAGMENTS * (4 + EFS_SUM_SIZE)], *p = buf;
     put(&p, r->ticketed ? 3 : r->fresh_object ? 2 : 1, 4); /* 4 is reserved */
     memcpy(p, r->publication_id.client_uuid, EFS_OPID_UUID_LEN);
     p += EFS_OPID_UUID_LEN;
@@ -64,8 +64,8 @@ int efs_publication_digest(const struct efs_meta_pub *r, uint8_t out[EFS_HASH_SI
     put(&p, r->delta_base_seq, 8);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         put(&p, r->ch.nodes[i], 4);
-        memcpy(p, r->ch.checksums[i], EFS_HASH_SIZE);
-        p += EFS_HASH_SIZE;
+        memcpy(p, r->ch.checksums[i], EFS_SUM_SIZE);
+        p += EFS_SUM_SIZE;
     }
     efs_hash(buf, (size_t)(p - buf), out);
     return EFS_OK;

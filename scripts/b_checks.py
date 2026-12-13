@@ -126,11 +126,11 @@ def parse_getchunks(text):
 
 
 def parse_record(blob):
-    """Identity of one fragment record (frag_record.h, format 2), or None."""
+    """Identity of one fragment record (frag_record.h, format 3), or None."""
     if len(blob) < REC or blob[:8] != MAGIC:
         return None
     ver, kind, nbytes, space, fi, obj, gen, ci, plen, prof = struct.unpack('>HHIIIQQIII', blob[8:52])
-    if ver != 2 or nbytes != REC:
+    if ver != 3 or nbytes != REC:
         return None
     return {'kind': kind, 'space': space, 'fi': fi, 'object': obj, 'gen': gen, 'ci': ci,
             'plen': plen, 'profile': prof}

@@ -62,7 +62,7 @@ void efs_client_put_done(efs_ino_t ino,uint32_t ci,uint64_t object) {(void)ino;(
     fn(readers,'dcache_object_of'),
     fn(current,'report_fill_owned')]) + r'''
 static efs_node_id_t nodes[3]={1,2,3};
-static uint8_t checksums[3][EFS_HASH_SIZE];
+static uint8_t checksums[3][EFS_SUM_SIZE];
 static void capture(uint64_t object,uint64_t sequence,uint32_t length,uint64_t base) {
  struct efs_put_ticket t={.object=object,.id={.seq=sequence+100},.inode_gen=5,.fragment_len=64,.member_mask=7};
  putid_note(42,0,object,sequence,nodes,checksums,0,length,0,0,NULL,base,&t);

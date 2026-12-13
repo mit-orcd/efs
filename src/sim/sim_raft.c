@@ -152,7 +152,7 @@ static int pack_publish(uint8_t *out, uint32_t *len, const uint8_t *uuid,
                         uint32_t epoch, const struct efs_meta_pub *p)
 {
     uint32_t n = 1 + 8 + 4 + 8 + 8 +
-                 (uint32_t)EFS_NUM_FRAGMENTS * (4 + EFS_HASH_SIZE) +
+                 (uint32_t)EFS_NUM_FRAGMENTS * (4 + EFS_SUM_SIZE) +
                  EFS_OPID_UUID_LEN + 4 + 8 + 8 + 8 + 4;
     int i;
     uint8_t *q;
@@ -168,8 +168,8 @@ static int pack_publish(uint8_t *out, uint32_t *len, const uint8_t *uuid,
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         efs_store_be32(q, p->ch.nodes[i]);
         q += 4;
-        memcpy(q, p->ch.checksums[i], EFS_HASH_SIZE);
-        q += EFS_HASH_SIZE;
+        memcpy(q, p->ch.checksums[i], EFS_SUM_SIZE);
+        q += EFS_SUM_SIZE;
     }
     memcpy(q, uuid, EFS_OPID_UUID_LEN);
     efs_store_be32(q + EFS_OPID_UUID_LEN, epoch);
@@ -287,7 +287,7 @@ static int apply_publish_cmd(struct sim_server *s, const uint8_t *cmd,
     uint8_t lane;
     int i, rc;
 
-    need = 29 + (uint32_t)EFS_NUM_FRAGMENTS * (4 + EFS_HASH_SIZE) +
+    need = 29 + (uint32_t)EFS_NUM_FRAGMENTS * (4 + EFS_SUM_SIZE) +
            EFS_OPID_UUID_LEN + 4 + 8 + 8 + 8 + 4;
     if (clen < need)
         return EFS_ERR_PROTO;
@@ -300,8 +300,8 @@ static int apply_publish_cmd(struct sim_server *s, const uint8_t *cmd,
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = efs_load_be32(q);
         q += 4;
-        memcpy(p.ch.checksums[i], q, EFS_HASH_SIZE);
-        q += EFS_HASH_SIZE;
+        memcpy(p.ch.checksums[i], q, EFS_SUM_SIZE);
+        q += EFS_SUM_SIZE;
     }
     memcpy(uuid, q, EFS_OPID_UUID_LEN);
     epoch = efs_load_be32(q + EFS_OPID_UUID_LEN);
