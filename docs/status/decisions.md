@@ -40,6 +40,8 @@ What holds:
 
 ## D118 — K263 to K267 and K339 do not block alpha 1.0; they are alpha 1.1 (user, Dec 11)
 
+Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K339 and K263-K267 stay alpha 1.1, except K265 and K266 (untouched) which move to alpha 1.3; the stale "Alpha 1.0 Stage 3" label is corrected.
+
 The user, Dec 11, answering the coordinator's question whether the RDMA read hot paths (K263-K267) and the single-writer target (K339) stay out of alpha 1.0: "Yes, alpha 1.1".
 
 What holds:
@@ -95,6 +97,8 @@ The user, Dec 11, in fable's chat, agreed a table ("the table looks good"). What
 The user's own words cover: fcstor hosts are servers only, stores directly in `/data1/NN`; other hosts' stores under `/data1/efs/runs`; source on fcstor in `~/efs/src`, elsewhere `/data1/efs/src`; `/tmp` only on fcstor; per-commit directories for binaries and logs; missing directories are created; cleaning is done by the next session at check-out, not at release ("a new session after release and new checkout will clean"). Fable's, shown in the table and not objected to: `<commit>` is 12 characters, plus a suffix for a patched build; libfuse beside the binaries; fstor007 is the client host for both fcstor clusters, one at a time for measurements. Home on fcstor is NFS shared across nodes, so one build in `~/efs/src` serves all; binaries are copied per node. On the VMs (efs1-3, xefs1-3) the efs account has full sudo and may run root POSIX tests, which must leave nothing the efs account cannot remove. This answers the open mount-path question for fcstor011-013: no mounts there.
 
 ## D113 — More drives must never make an operation slower: software uses every store in parallel (user, Dec 11)
+
+Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K340 and K331 move with the alpha 1.2 storage work.
 
 The user, Dec 11, in fable's chat, on the K339 finding that 14 stores per member wrote slower than 4: "it makes no sense to me, that more stores make read or write or meta data ops slower, that's a total any pattern.. more drives provide more raw perfirmance, the software needs to fully utilize that in parallel manners, more drives obviously also provide more capacity". What holds: a read, write or metadata rate that falls as stores per member rise is a defect, not an observation. A design that uses one store at a time for one mount where more are present is a defect against this rule. [K340](k/K340.md) (a per-fragment cost that grows with the store count) and [K331](k/K331.md) (one mount's fragment stores one at a time per member) are defects under it. Standing check proposed by fable, not yet built: the same write, read and create test at two store counts per member, the rate with more stores equal or higher. Whether either row blocks alpha 1.0 is the user's to say; not asked yet.
 
@@ -179,6 +183,8 @@ The user, Dec 9, asked "Should K284 block alpha 1.0?" after the coordinator open
 
 ## D95 — K260, K261 and K274 move to alpha 1.1 (user, Dec 9)
 
+Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K260 moves to alpha 1.3 (findings only); K274 keeps its label.
+
 The user, Dec 9, after the coordinator explained the three unmerged attempts: "move these "K" to alpha 1.1". This replaces [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7) for alpha 1.0: [K260](k/K260.md) (sequential `write()` stalls on the file's publication slot) and [K261](k/K261.md) (PUT ticket admission time) no longer block alpha 1.0, and [K274](k/K274.md) (a chunk rewritten in pieces reads its old data) moves with them. All three stay OPEN as alpha 1.1 blockers, under the alpha 1.1 exit checklist; their `Blocks alpha: no` follows D87/K254 (that field counts alpha 1.0 blockers). Nothing in alpha 1.0 depends on them: each is a write-speed item with no wrong byte, errno or lost data known. The tried changes are kept as bundles ([ledger 20261209-101](2026-11/ledger/20261209-101-branch-bundles.md)).
 
 ## D94 — K257: after one upload of a flush fails, the uploads already queued beside it finish (coordinator, Dec 8)
@@ -226,6 +232,8 @@ should the test require?" The user's answer: "Linux: append, limits row". The te
 `pwrite()` does not move the descriptor's offset in either case, and the limits page carries the deviation as P26.
 
 ## D89 — three write-publication improvements block alpha 1.1 (user, Dec 7)
+
+Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K258 and K259 move to alpha 1.3 (no fix built or measured).
 
 The user's preceding request was: "what do you see in the **write flushing/publication  path using the graphify skill that could be improved?**"
 After the review identified rolling uploads, per-inode dirty discovery and
@@ -419,6 +427,8 @@ The user's words: "for new sessions we no longer use fcstorNNN, our test nodes a
 
 ## D50 — K32 moves to Stage 3 (user, Nov 10)
 
+Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): the ior easy write gate stays alpha 1.0 as a pass/fail check; only the Stage 3 optimisation rounds built on the P1 baseline move to alpha 1.3.
+
 The user's words: "k32 appears to be a performance task for stage 3.0"; asked "Move K32 to Stage 3 and have Task FI write up what it has and stop?", the user answered "Move to Stage 3". K32 is the `ior easy` write throughput regression (about 1.3 GiB/s before the fourth wave, 0.36 to 0.6 GiB/s since; reads unchanged, no correctness failure). It leaves the Stage 1 blocker list and becomes an input to Stage 3 ([section P](alpha-1.0-2plus1-checklist.md#p-stage-3-performance)), where the theories P3-G and P3-J already name candidate causes. Consequences, the coordinator's reading: the K32 row is DECIDED and blocks alpha: no; gate O2 (the `ior easy` write A/B on orcd-mini) leaves batch O and is rerun as part of the Stage 3 baseline P1; Task FI commits its measurements as Stage 3 input and stops, and no K32 fix is built in Stage 1. Not decided here: T4, the ior scaling run of [D48](#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10), stays in Stage 1 batch N until the user says otherwise. The stage rule that performance changes never relax a correctness or durability check is unchanged.
 
 ## D49 — K110: build the cross-incarnation durability proof (user, Nov 10)
@@ -426,6 +436,8 @@ The user's words: "k32 appears to be a performance task for stage 3.0"; asked "M
 Asked "For K110, build the durable-proof fix or accept it as a documented alpha limit?", the user answered "Build the fix". K110 (batch D H1, diagnosed by Task FH; its page `2026-11/k110-fsync-after-sigkill-20261110.md` arrives with its branch): when the members holding a stripe each restart uncleanly between a write and its `fsync`, the client can never prove the stripe durable and every later `fsync` of the file fails until unmount, although every byte reads back exact. The fix is that page's option 2: each member keeps a bounded durable history of (incarnation, last barrier seq it made durable) per root, the PUT and COMMIT replies carry what the client needs, and the client counts a fragment acknowledged by an earlier incarnation as durable only when that history proves its barrier completed. This amends the sentence of D42 F23 and of the K36 page that such a fragment is never counted durable; the amended wording is applied when the fix merges. Everything else in D42 stands: no `fsync` returns 0 without two proven fragments per stripe, and power-loss scope is unchanged. Not chosen: documenting the case as an alpha limitation.
 
 ## D48 — alpha 1.0 cluster sizes 3, 6 and 9; ior throughput must rise with the member count (user, Nov 10)
+
+Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): stays alpha 1.0: an acceptance bar, not an optimisation.
 
 The user's words: "for alpha 1.0 we can reduce to 3, 6 and 9 node cluster. i want to see that increasing the node count actually helps beyond just volume, i want to see io goes up also in all categories of ior". Coordinator's reading, to be corrected by the user if wrong:
 
