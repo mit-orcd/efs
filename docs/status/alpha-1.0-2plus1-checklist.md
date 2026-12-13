@@ -506,10 +506,10 @@ Historical October 22 legend (retained):
 | K380 | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) | Server reclaim journal recovery (`recover_walk`, `src/server/reclaim.c` 1123-1133; raft_host.c:19664); 4+ member clusters; residual of K229 | OPEN | no | [K380](k/K380.md) |
 | K381 | a member without the coordinator group discards the refused stage abort hint; writes meeting a stranded publication stage wait until the recovery pass (fsync() EIO possible) | Server publication stage abort hint (`host_stage_hint_one`, `host_txn_coord`, `src/server/raft_host.c` 8782, 8668); 4+ member clusters; found by the K379 forwarder audit | OPEN | no | [K381](k/K381.md) |
 | K382 | recovery ages a publication stage by the publishing mount's clock; a mount 20-30 s ahead can make another mount's fsync() return EIO | Server publication stage recovery: the age test reads the time from the publication id (the mount's wall clock); found on the K381 page | OPEN | yes | [K382](k/K382.md) |
-| K383 | a member whose store recovery never finishes (endless retry or FAILED) refuses COMMIT with no bound; stripes written meanwhile stay one fragment short while fsync() returns 0 | Server store recovery (`recovery.c` 416 retry, `rv_fail`; `store.c` 2019 `recovery_uncertain`); found on the K382 page, section 3 | OPEN | yes | [K383](k/K383.md) |
+| K383 | a member whose store recovery never finishes (endless retry or FAILED) refuses COMMIT with no bound; stripes written meanwhile stay one fragment short while fsync() returns 0 | Server store recovery (`recovery.c` 416 retry, `rv_fail`; `store.c` 2019 `recovery_uncertain`); found on the K382 page, section 3 | VERIFY | yes | [K383](k/K383.md) |
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | OPEN | yes | [K384](k/K384.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 92 OPEN (384 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 22 VERIFY / 9 CLOSED / 9 DECIDED / 91 OPEN (384 rows).
 <!-- K-REGISTER:END -->
 
 
