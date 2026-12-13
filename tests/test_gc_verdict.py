@@ -17,6 +17,7 @@ source = lengths + '\n#define APPLY_LOG(...) ((void)0)\n'+r'''
 #include "efs/meta_apply.h"
 #include "efs/protocol.h"
 #include "efs/meta_cmd.h"
+#include "efs/pack_mapping.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
