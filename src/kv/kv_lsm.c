@@ -959,9 +959,6 @@ struct scan_work_bound {
     uint8_t last[EFS_KV_KEY_MAX];
 };
 
-/* Merge sources a scan holds on its stack before it takes the heap: two levels of segments, then staging,
- * pending, the live memtable and the frozen one. */
-#define KV_SCAN_STACK_SRCS (KV_LSM_MAX_SEGS * 2 + 4)
 
 static int merge_scan(struct kv_lsm *l, int private_read,
                       const uint8_t *prefix, uint32_t plen,

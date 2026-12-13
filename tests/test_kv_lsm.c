@@ -880,7 +880,8 @@ static void test_scan_many_sources(void)
     struct efs_kv_lsm_cfg cfg;
     struct efs_kv *kv;
     char k[3] = {0, 'k', 0};
-    int i, bad = 0;
+    int i, bad = 0, at = 0, past = 0;
+    struct efs_kv_scan_stats st;
 
     rmtree(g_dir);
     memset(&cfg, 0, sizeof(cfg));
@@ -895,11 +896,18 @@ static void test_scan_many_sources(void)
         int n = 0;
 
         k[0] = (char)(i + 1);
-        if (put_s(kv, k, "v") != EFS_OK || efs_kv_lsm_flush(kv) != EFS_OK ||
-            efs_kv_scan(kv, count_cb, &n) != EFS_OK || n != i + 1)
+        if (put_s(kv, k, "v") != EFS_OK || efs_kv_lsm_flush(kv) != EFS_OK)
             bad++;
+        efs_kv_lsm_scan_stats(NULL, 1);
+        if (efs_kv_scan(kv, count_cb, &n) != EFS_OK || n != i + 1)
+            bad++;
+        efs_kv_lsm_scan_stats(&st, 1);
+        /* sources: every segment plus the live memtable */
+        at += st.segs + 1 == KV_SCAN_STACK_SRCS;
+        past += st.segs + 1 == KV_SCAN_STACK_SRCS + 1;
     }
     CHECK(bad == 0, "scan across 1 to 136 segments");
+    CHECK(at && past, "scanned at the stack array's size and one past it");
     efs_kv_lsm_close(kv);
 }
 

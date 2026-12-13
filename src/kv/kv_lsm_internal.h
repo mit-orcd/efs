@@ -40,6 +40,9 @@
 #define KV_LSM_MEM_DEFAULT  (4u * 1024u * 1024u)
 #define KV_LSM_L0_DEFAULT   4u
 #define KV_LSM_MAX_SEGS     64u
+/* Merge sources a scan holds on its stack before it takes the heap (not a limit): two levels of segments, then staging,
+ * pending, the live memtable and the frozen one. */
+#define KV_SCAN_STACK_SRCS (KV_LSM_MAX_SEGS * 2 + 4)
 /* Query-source scan scratch, distinct from borrowed authoritative indexes.
  * At most 256 private block buffers of 128 KiB plus fixed iterator/merge
  * objects; broad or oversized input refuses without poisoning the store. */
