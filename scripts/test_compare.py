@@ -9,10 +9,17 @@ scripts/make_test_summary.sh (the gate runner). The summary names only the
 commands that failed or were NOTRUN: there is no FAIL or NORESULT check on a
 passing command, and only the TOTALs say whether both ran the same tests.
 
+In a make log make's own line decides: a command followed by the next one with
+no `Error N (ignored)` (abort, signal) line exited 0 and passed, whatever it
+printed, unless it printed NOTRUN. The words are read only for a command make
+reported as failed (to show why) and for the log's last command, whose status
+may never have been written (cut log).
+
 Make logs must hold stdout and stderr together (`make -i test > log 2>&1`); `make -i`
 exits 0 whatever happens, so neither its status nor a FAIL grep is a verdict.
 Kinds: EXIT, ABORT, SIGNAL, TIMEOUT (make and shell lines), FAIL (a FAIL line
-that is not an expected one), NORESULT (a test printed no verdict) and NOTRUN.
+that is not an expected one), NORESULT (the last command printed no verdict) and
+NOTRUN.
 A test in one make log only is listed as ADDED or REMOVED.
 --host selects the rows of tests/known_env_failures.tsv; they are printed as
 KNOWN, never dropped. Exit 0: HEAD adds no unknown failure and the ADDED and
@@ -72,11 +79,16 @@ def parse(text):
     started, bad = [], {}
     name, output, is_test, continued = '(before the first command)', [], False, False
 
+    failed, words = False, []  # make's verdict on this command; what its output says
+
     def add(kind, line):
         bad.setdefault((name, kind), line.strip()[:200])
 
-    def close():
-        if is_test and not any(n == name for n, _ in bad) and not any(VERDICT.search(x) for x in output):
+    def close(last=False):
+        if failed or last:
+            for kind, line in words:
+                add(kind, line)
+        if last and is_test and not any(n == name for n, _ in bad) and not any(VERDICT.search(x) for x in output):
             add('NORESULT', output[-1] if output else '(no output)')
 
     for line in text.splitlines():
@@ -89,25 +101,26 @@ def parse(text):
             is_test = not compile_
             # 150: the width make_test_summary.sh keeps, so both formats name a test alike
             name = f'compile {Path(compile_[1]).name}' if compile_ else line[:150].rstrip(' \\')
-            output, continued = [], line.endswith('\\')
+            output, words, failed, continued = [], [], False, line.endswith('\\')
             if is_test:
                 started.append(name)
             continue
         if MAKE_BAD.match(line):
             what = MAKE.match(line)[1]
             add('TIMEOUT' if what == 'Error 124' else signal_kind(what) or 'EXIT', line)
+            failed = True
             continue
         output.append(line)
         shell = SHELL.match(line)
         if shell:
-            add(signal_kind(shell[1]), line)
+            words.append((signal_kind(shell[1]), line))
         if TIMEOUT.search(line) and not EXPECTED.search(line):
-            add('TIMEOUT', line)
+            words.append(('TIMEOUT', line))
         if FAIL.search(line) and not EXPECTED.search(line):
-            add('FAIL', line)
+            words.append(('FAIL', line))
         if line.startswith('NOTRUN'):
             add('NOTRUN', line)
-    close()
+    close(last=True)
     return started, bad
 
 

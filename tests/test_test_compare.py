@@ -28,23 +28,27 @@ make: [Makefile:1201: test] Aborted (core dumped) (ignored)
 python3 tests/test_segv.py
 started ok
 Segmentation fault (core dumped)
+make: [Makefile:9: test] Segmentation fault (core dumped) (ignored)
 ./tests/test_killed
 ok so far
 bash: line 1:  4242 Killed                  ./tests/test_killed
+make: [Makefile:9: test] Error 137 (ignored)
 python3 tests/test_timeout.py
 PASS
 make: [Makefile:9: test] Error 124 (ignored)
 python3 tests/test_expired.py
 subprocess.TimeoutExpired: Command 'x' timed out after 5 seconds
+make: [Makefile:9: test] Error 1 (ignored)
 K2_MODE=1 ./tests/test_fail
 K2: FAIL, wrong bytes
-python3 tests/test_silent.py
-starting
+make: [Makefile:9: test] Error 1 (ignored)
 set -e; t=$(mktemp "x.XXXXXX"); \\
 \tcc -o "$t" x.c && "$t"
 x: PASS
 python3 tests/test_notrun.py
 NOTRUN: no device
+python3 tests/test_silent.py
+starting
 """
 
 WANT = {
@@ -56,6 +60,9 @@ WANT = {
     ('./tests/test_killed', 'SIGNAL'),
     ('python3 tests/test_timeout.py', 'TIMEOUT'),
     ('python3 tests/test_expired.py', 'TIMEOUT'),
+    ('python3 tests/test_expired.py', 'EXIT'),
+    ('./tests/test_killed', 'EXIT'),
+    ('K2_MODE=1 ./tests/test_fail', 'EXIT'),
     ('K2_MODE=1 ./tests/test_fail', 'FAIL'),
     ('python3 tests/test_silent.py', 'NORESULT'),
     ('python3 tests/test_notrun.py', 'NOTRUN'),
@@ -64,6 +71,24 @@ WANT = {
 started, bad = T.parse(LOG)
 assert set(bad) == WANT, (sorted(set(bad) - WANT), sorted(WANT - set(bad)))
 assert len(started) == 12, started
+
+
+# real lines from a passing test-long (K363 base, intel2): exit 0 decides, not the words
+PASSED = """\
+python3 tests/test_leak_gate.py
+leak gate: run without a memcheck report -> FAIL PASS
+python3 tests/test_sanitizer_gate.py
+sanitizer gate (tsan): clean, env prefix and .py driver PASS; failing test and empty selection FAIL PASS
+python3 tests/test_k121_dup_entry.py
+RESULT B: a duplicate of each guarded entry changed nothing
+python3 tests/test_k189_name_matrix.py root nested --families-ab
+K189M cells 36 {'PASS': 36, 'FAIL': 0, 'NOHOLD': 0, 'HANG': 0, 'ERROR': 0} unexpected 0
+python3 tests/test_end.py
+end: PASS
+"""
+assert T.parse(PASSED)[1] == {}, T.parse(PASSED)[1]
+# the last command has no next one to prove it exited 0: the words count
+assert set(T.parse('python3 tests/test_a.py\nK: FAIL, x\n')[1]) == {('python3 tests/test_a.py', 'FAIL')}
 
 
 def compare(base, head, *extra):
