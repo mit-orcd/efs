@@ -501,8 +501,9 @@ Historical October 22 legend (retained):
 | K375 | unlink() retried with the file's current identity after a stale refusal returns EIO once in test_k126_victim (K363 head, intel2) | Server namespace, unlink retry; seen once under test-long load | OPEN | no | [K375](k/K375.md) |
 | K376 | truncate() stores the client's wall clock as st_mtime, so a client whose clock runs ahead makes later writes leave st_mtime unchanged | Client setattr and member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | yes | [K376](k/K376.md) |
 | K377 | a write() after utimensat() set a future st_mtime leaves st_mtime in the future | Member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | yes | [K377](k/K377.md) |
+| K378 | a rebuild PUT fails after a degraded acknowledgement, leaving a chunk with no spare for 4 to 33 s (K256 fix runs, 12 of 12) | Server rebuild after a degraded acknowledgement; seen in the K256 leader-cost fix runs on node9900/9901 (Dec 11) | OPEN | yes | [K378](k/K378.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 85 OPEN (377 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 86 OPEN (378 rows).
 <!-- K-REGISTER:END -->
 
 
