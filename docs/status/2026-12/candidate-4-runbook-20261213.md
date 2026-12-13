@@ -206,12 +206,14 @@ PASS: exit 0, mutants killed, no sanitizer report.
 
 These run on the head candidate 4 is cut from, after the last landing and before the candidate's groups start. All are on hardware RDMA (`mlx5_2`), and each host is released when its last step ends.
 
+Serial: only six hosts with hardware RDMA are usable (fcstor003-006, 012, 013), and K018 and K015 share members. The four steps take about 2 h 35 min, so cut day is about 7 h 30 min plus builds (the [dry run](c4-plan-dryrun-20261213.md)). Commands, seeds, pass marks and result pages are in "Runs outside the lanes" above.
+
 | order | row | members | client(s) | planned wall |
 | --- | --- | --- | --- | --- |
-| 1, in parallel | K018 concurrent run (full size: 8 writers, about 2.5 GiB live, 5 times rewritten, packed small files) | fcstor012, fcstor013, fcstor005 | fcstor006 | 45 min (about 35 expected, extrapolated from TCP) |
-| 1, in parallel | K015 lost-reply and cold remount, RDMA and TCP | the K015 harness's own, on fcstor003-004 | fcstor003-004 | about 1 h |
-| 1, in parallel | K033 H10 over RDMA | with the K015 hosts, after K015 | fcstor003-004 | short |
-| 2, after K018 | K021, W119 seven mounts | fcstor011-013; if fcstor011 is still blocked by its stale mounts, a host from 003-006 freed by K015 | the remaining three of 003-006 (mounts 3, 2, 2; the result says so) | 40 min |
+| 1 | K018 concurrent run (full size: 8 writers, about 2.5 GiB live, 5 times rewritten, packed small files) | fcstor012, fcstor013, fcstor005 | fcstor006 | 45 min (about 35 expected, extrapolated from TCP) |
+| 2 | K015 lost-reply and cold remount, RDMA and TCP, 3 runs each | fcstor012, fcstor013, fcstor005 | lossy mount fcstor003, peer mount fcstor004 | about 1 h |
+| 3 | K033 H10 distinct hosts over RDMA (needs the `--transport`/`--rdma-dev` harness change first) | per K033 | fcstor hosts | short |
+| 4 | K021, W119 seven mounts | fcstor012, fcstor013, fcstor005 (three, no fourth) | fcstor003, 004, 006 (mounts 3, 2, 2) | 40 min |
 
 Not fcstor014 (down). K029 closes on the candidate's `SR` soak (D63); K015's W52 A/B is NOTRUN (D116).
 
