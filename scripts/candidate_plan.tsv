@@ -220,14 +220,14 @@ K272	a	G,K272	test_append_prepared,test_append_stage_order	-	-	tcp	3	30
 K273	a	G,K273	test_append_prepared	-	-	tcp	3	30
 K274	b	G	test_writer_fence_merge	-	-	tcp	3	30
 K280	a	G,K280	-	-	-	tcp	3	30
-K283	a	G,K283	test_fin_abort_handoff	-	-	tcp	3	30
+K283	a	G,K283,K283C	test_fin_abort_handoff	-	-	tcp	3	30
 K284	a	G,K284	-	-	-	tcp	3	30
 K285	a	G,K284	-	-	-	tcp	3	30
 K286	a	G,K284	-	-	-	tcp	3	30
 K287	a	G,K284	-	-	-	tcp	3	30
 K288	a	G,K284	-	-	-	tcp	3	30
 K289	a	G,K289	-	-	-	tcp	3	30
-K293	a	G,K293	-	-	-	tcp	3	30
+K293	a	G,K293,K293C	-	-	-	tcp	3	30
 K255	a	G,K255	-	-	-	tcp	3	30
 K282	b	G	test_trunc_gc_fairness	-	-	tcp	3	30
 K290	b	G	test_txn_prepare_batch_rename,test_prepare_cohort	-	-	tcp	3	30
@@ -256,3 +256,6 @@ K350	b	G	test_store_durability	-	-	tcp	3	30
 K363	b	G	test_frag_record,test_get_integrity,test_membership,test_sum_sizes	-	-	tcp	3	30
 K367	b	G	test_k367_beat.py,test_raft	-	-	tcp	3	30
 K373	a	SANA	-	-	-	tcp	0	15
+K374	a	MT	-	-	-	tcp	3	1
+K376	a	MT	-	-	-	tcp	3	1
+K377	a	MT	-	-	-	tcp	3	1

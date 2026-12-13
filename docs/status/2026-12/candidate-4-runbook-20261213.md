@@ -124,7 +124,7 @@ Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
 ## Cut prerequisites (fable, Dec 13)
 
-Candidate 4 is not cut until each row below has landed and has a plan line whose group runs its cases. The dry run's "26 rows with a plan line" was counted before these rows existed.
+Candidate 4 is not cut until each row below has landed and has a plan line whose group runs its cases. Until then, placeholder groups that fail on purpose stand in the plan (`MT` for K374/K376/K377, `K283C`, `K293C`: `exit 1`), so a cut cannot pass them; each is replaced by the real cases when they land. The dry run's "26 rows with a plan line" was counted before these rows existed.
 
 | row | what must land first | plan line |
 | --- | --- | --- |

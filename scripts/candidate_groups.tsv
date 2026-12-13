@@ -10,6 +10,9 @@
 # Order is run order. members 0 = not applicable; wall_min 0 = unmeasured.
 # Run order is the order of this file: shortest wall_min first, longest last, so a group that breaks early is seen early. Hh and Hi (unmeasured, 3,600 s ceiling) sit after the groups under 25 min so a hang costs the least.
 group	transport	members	wall_min	timeout_s	ceiling_src	proof	command	copy_s	copy
+MT	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K374/K376/K377 cases not landed'; exit 1
+K283C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K283 leader-change and restart-before-RETIRE cells not landed'; exit 1
+K293C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K293 mounted rmdir and cross-directory rename cases not landed'; exit 1
 Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k12/create_lost_reply.py --work {DIR}/ha
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb
 Hc	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc
