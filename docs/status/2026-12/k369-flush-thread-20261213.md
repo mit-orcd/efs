@@ -1,0 +1,148 @@
+# K369: the memtable flush on its own thread, before and after
+
+- Purpose: acceptance figures for [K369](../k/K369.md). Verdict: apply-thread syscalls, longest apply and pin,
+  create rate, bytes per create and reopen **PASS**; read p99 at 4 MiB **not met for point reads** (+2-3% median at a
+  fixed create rate, more at full rate) and left to the tech lead. No daemon or mounted cluster ran.
+- Source: branch `claude/k369-flush-thread`. Devel baseline `a186797fea` plus the branch's bench files. After:
+  `698b7d76d` (before a rebase; its `src/kv` and `src/bench` equal the branch's but for one README line) for the
+  full-rate, bytes, 5,000/s and reopen arms; `6c43b19fb` for the trace, paced-read and 300 s arms.
+- Host: fcstor011 (EPYC 7402P, 24 CPUs, 250 GB, el9 5.14.0-687.39.1, gcc 11.5.0, XFS on one NVMe, `/data1/08`).
+- Fixture: `efs-kv-bench`, one process, no network; a 100M-row bulk-built store unless stated, memtable 4 MiB
+  (default) or 64 MiB, L0 trigger 4, buffered writes, fsync on.
+- Orders: random, load (ascending), interleaved=16, interleaved=256.
+
+## Reproduce
+
+In a `git archive` copy of each commit, with `TMPDIR` on the data disk; `RUN` must be on it too.
+
+```bash
+sh scripts/evidence/kv-scale/build.sh BIN
+sh scripts/evidence/kv-scale/hold.sh BIN RUN                       # full rate, pins every 200,000, 3 repeats
+MEMS=4M sh scripts/evidence/kv-scale/stall.sh BIN RUN              # 10M creates, bytes per create; run 3 times
+sh scripts/evidence/kv-scale/applier.sh BIN RUN                    # applier thread's file syscalls, with pins
+DEFAULT_ONLY=1 sh scripts/evidence/kv-scale/rate.sh BIN RUN        # 5,000/s, 10M at rest, kill and reopen
+MEMS=4M ORDERS=random RATE=5000 sh scripts/evidence/kv-scale/hold.sh BIN RUN 100000000 4 1   # 3 times per build
+MEMS=4M ORDERS=random SECS=300 sh scripts/evidence/kv-scale/hold.sh BIN RUN 100000000 4 1
+```
+
+Each script removes its store when it ends.
+
+## The apply thread's file calls
+
+`applier.sh`, after: in all four orders, 6-8 snapshot pins each, the only file call of the applying thread is
+`pwrite64` on `wal.<n>`: one per apply, plus one 20-byte header per WAL switch (random 62,444 = 62,432 + 12; load
+94,302 = 94,294 + 8; interleaved=16 91,315 = 91,308 + 7; interleaved=256 75,402 = 75,395 + 7). The header goes into
+the next file, which the flush thread created, reserved (`fallocate`) and directory-synced. An append never calls
+`fallocate`; past the reserved size the `pwrite` extends the file. Devel's same trace (no pins) also shows segment
+and MANIFEST writes, `fsync`, `rename`, `ftruncate` and `fallocate`.
+
+## Longest apply and pin (bar: 100 ms)
+
+Worst of 3 repeats of 60 s at full create rate, 16 readers, one export running. Refused applies (`busy`): 0 in every
+run, both builds. About one pin per 60 s run (an export takes ~56 s).
+
+| Memtable, order | apply ms devel → after | pin ms | creates/s | largest unflushed MB |
+|---|---|---|---|---|
+| 4M random | 4667 → 7.7 | 52 → 0.4 | 7190 → 10640 | 3.9 → 54.6 |
+| 4M load | 1493 → 7.6 | 61 → 0.3 | 12531 → 14825 | 4.0 → 45.8 |
+| 4M i16 | 1478 → 8.3 | 106 → 0.3 | 14793 → 17083 | 36.7 → 55.0 |
+| 4M i256 | 1399 → 7.8 | 119 → 1.4 | 12526 → 14943 | 32.7 → 54.1 |
+| 64M random | 1236 → 4.7 | 259 → 1.4 | 9462 → 10823 | 63.8 → 72.3 |
+| 64M load | 1214 → 46.1 | 152 → 1.2 | 14032 → 14802 | 63.5 → 79.2 |
+| 64M i16 | 921 → 11.9 | 285 → 0.4 | 15789 → 16759 | 63.9 → 103.5 |
+| 64M i256 | 1650 → 22.7 | 191 → 0.6 | 13761 → 14195 | 63.8 → 79.5 |
+
+300 s, 4M random, full rate, after: 10,445 creates/s, apply 6.9 ms, pin 0.9 ms (5 pins), `busy` 0, unflushed up to
+75.0 MB.
+
+Locks (scratch timer build, one run each, devel → after at 4 / 64 MiB, random): longest apply-thread wait for the
+store lock 59.6 / 7.4 → 4.0 / 3.2 ms; longest hold by anyone 530 / 348 → under 5 ms. The committed head has no
+timers. Devel's MANIFEST write under the lock alone: mean 1.0-1.4 ms, max 61.7 ms (64M, about 800 files).
+
+## Create rate and device bytes per create (4 MiB)
+
+`stall.sh`, median of 3 runs of 10M creates, single thread.
+
+| Order | creates/s devel → after | device bytes/create | create p99 µs | point-read p99 µs |
+|---|---|---|---|---|
+| random | 15572 → 22175 | 17248 → 11769 | 200 → 194 | 34.7 → 35.8 |
+| load | 54680 → 60194 | 6560 → 6010 | 33.7 → 41.9 | 33.4 → 33.7 |
+| i16 | 31865 → 36602 | 10678 → 9462 | 63.1 → 100.7 | 33.4 → 33.7 |
+| i256 | 42124 → 47404 | 8272 → 7546 | 46.8 → 77.0 | 33.4 → 33.7 |
+
+At rest (10M in load order, merges finished): 6658 → 6020 bytes. Create p99 rose while the rate rose; the row's bar
+names rate, not create p99.
+
+## Read p99 beside creates (4 MiB)
+
+Fixed 5,000 creates/s, random, 16 readers, one export running, median of 3 (min-max), µs:
+
+| Op | devel | after |
+|---|---|---|
+| lookup (hit) | 69.0 (69.0-69.0) | 70.4 (70.4-75.4) |
+| getattr (hit) | 57.7 (57.7-58.2) | 59.4 (58.8-63.7) |
+| miss | 59.4 (59.4-59.4) | 60.6 (60.0-66.3) |
+| readdir (scan) | 6382 (6256-6446) | 4735 (4735-4977) |
+
+Point reads are 2-3% slower at the median and the ranges barely or do not overlap; scans are 26% faster. In the same
+runs devel's longest apply was 133-144 ms and pin 26-38 ms; after, 6-12 ms and 0.3 ms.
+
+Without exports, one run each at 5,000/s: lookup 50.2 → 48.7 (load), 89.4 → 73.2 (random); miss 40.3 → 39.1,
+55.4 → 53.3; readdir 4330 → 4287, 5127 → 4596.
+
+At full rate with exports (`hold.sh`, medians of 3, devel → after), where after also applies more creates:
+
+| Memtable, order | lookup | getattr | readdir | miss |
+|---|---|---|---|---|
+| 4M random | **77.7 → 137.1** | **66.3 → 113.5** | **6256 → 7192** | **67.0 → 99.7** |
+| 4M load | **74.0 → 78.5** | **61.8 → 65.6** | 6775 → 6012 | **65.6 → 69.7** |
+| 4M i16 | **71.8 → 77.0** | **59.4 → 62.4** | 6775 → 6133 | **64.3 → 68.3** |
+| 4M i256 | **78.5 → 83.3** | **67.0 → 71.1** | 6843 → 6382 | **68.3 → 70.4** |
+| 64M random | **71.8 → 74.7** | **59.4 → 61.8** | 6195 → 6133 | **65.6 → 67.6** |
+| 64M load | 75.4 → 75.4 | **60.6 → 61.2** | 6195 → 6072 | **67.0 → 67.6** |
+| 64M i16 | **65.0 → 77.7** | **56.5 → 61.2** | **6133 → 6195** | **53.3 → 69.7** |
+| 64M i256 | **69.7 → 74.7** | **58.8 → 62.4** | 6511 → 6382 | **57.1 → 67.0** |
+
+Bold: worse. 4M random at full rate is the large one; after also carries up to 55 MB unflushed there against 3.9 MB.
+The fixed-rate arm above is the like-for-like comparison.
+
+## Reopen after `kill -9`
+
+Median of 3 reopens; WAL record bytes left by the kill (`walbytes.py`, reserved space not counted).
+
+| Order | devel | after |
+|---|---|---|
+| load | 6.37 MB, 0.236 s | 5.36 MB, 0.168 s |
+| random | 2.44 MB, 0.228 s | 1.78 MB, 0.172 s |
+
+Shorter in time. Per MB of WAL: load 37 → 31 ms, random 94 → 97 ms; with 2-6 MB of log the fixed cost of opening
+dominates, so this does not measure the slope.
+
+## Memory
+
+- Unflushed rows (live memtable plus the frozen one) are no longer held near the memtable setting: while a flush or
+  the merge it waits for runs, they grow, up to the refusal bound `mem_budget` (128 MiB at 4 MiB, 256 MiB at 64 MiB
+  on a host of this size; new entries refused at 3/4 of it). Seen at most 103.5 MB; no refusal. A merge that lasts
+  long enough at full rate would reach the bound and applies would answer BUSY.
+- A snapshot view keeps the memtable frozen when it was pinned until it is unpinned, also after the flush; that copy
+  is then outside the bound. So each live view costs up to one frozen memtable (by the engine's byte count, at most
+  `mem_budget`; 103.5 MB was the largest total seen at 64 MiB): two groups exporting at once, two of them, plus the
+  files of segments merged away meanwhile. From the code; process memory was not measured.
+
+## Tests
+
+- Red before: `tests/test_kv_compact_no_wait.py` on devel, a `require_reader` call waits 2,002 ms for the merge;
+  after, every apply-path call takes 0-1 ms. The stall table above is the red-before for the flush.
+- KV unit and fault set (29 checks) PASS on fcstor012.
+- ThreadSanitizer, no warning: `test_kv_lsm`, `lsm_concurrent`, `fold_reopen`, `compact_manifest_view`,
+  `manifest_order`, `snap_import`, `insertion_buffer`, `reader_gate`, `flush_thread`, `flush_finish`, `wal_faults`,
+  `compact_no_wait` (the last two rerun after they were extended; one race in the test itself fixed in `dffaf61c1`).
+  `detect_deadlocks=0`.
+- `make -i test` at `348457abb` against devel on fcstor012, binds confined to ports 21000-21999: identical failing
+  lists, two on each (`formation failure hidden` and the harness-regression list).
+
+## Limits and what is left
+
+- No `efsd` or mounted cluster ran (server-only host). The cluster check, every leader pump pass under 400 ms, is the
+  K342 session's rerun on the merged head.
+- The baseline is devel of Dec 12; later devel commits do not touch `src/kv`, and K363 is still to be merged in.
