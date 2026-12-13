@@ -78,7 +78,8 @@ and its [four-member RDMA description](../../scripts/evidence/task-ey/fcstor-4x1
 That example uses `private_cluster`, which gives the driver ownership of
 startup and teardown, including removal of its private roots. That root, and
 `--work` of a `--loopback` run, must be under `/data1/efs/runs/<run>` or
-`/data1/NN`; the driver refuses other paths. Omit that block
+`/data1/NN`; the driver refuses other paths. Mounts go under the same root, or under
+`private_cluster.mount_root` (`/tmp/efs/mounts/<run>` on a fcstor client host, D117). Omit that block
 when describing an existing cluster that must stay running. Use the actual
 deployment’s endpoints, paths and build identity.
 
