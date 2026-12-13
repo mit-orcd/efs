@@ -1,5 +1,10 @@
 #ifndef EFS_KV_LSM_INTERNAL_H
 #define EFS_KV_LSM_INTERNAL_H
+/* Lock order: writers -> mu -> view_rw -> peek_mu; cand_mu and the WAL's own mutex are leaves (the WAL mutex is
+ * taken under mu at a freeze, never the other way round). manifest_busy is not a mutex but a flag under mu,
+ * waited for on cv: its owner may drop mu while it writes the MANIFEST, so no order against mu exists to
+ * break. Publishers of a MANIFEST (flush thread, compaction, reader requirement) hold it from the snapshot of
+ * the level lists to the rename, so MANIFESTs reach disk in the order their lists were taken. */
 #include "kv_order.h"
 
 #include "efs/checksum.h"
@@ -220,11 +225,6 @@ static inline void kv_imm_unref(struct kv_imm *im)
     }
 }
 
-/* Lock order: writers -> mu -> view_rw -> peek_mu; cand_mu and the WAL's own mutex are leaves (the WAL mutex is
- * taken under mu at a freeze, never the other way round). manifest_busy is not a mutex but a flag under mu,
- * waited for on cv: its owner may drop mu while it writes the MANIFEST, so no order against mu exists to
- * break. Publishers of a MANIFEST (flush thread, compaction, reader requirement) hold it from the snapshot of
- * the level lists to the rename, so MANIFESTs reach disk in the order their lists were taken. */
 struct kv_lsm {
     void (*decode_error)(void *, const uint8_t *, uint32_t);
     void *decode_error_ctx;
