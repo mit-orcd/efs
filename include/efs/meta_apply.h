@@ -152,11 +152,13 @@ struct efs_meta_append_image {
     int op;
     uint8_t expected[EFS_OPID_VAL_MAX], value[EFS_OPID_VAL_MAX];
 };
+/* A captured plan's images: inode, cursor, receipt, reservation, then one per lane. */
+enum { EFS_META_APPEND_FIXED_IMAGES = 4 };
 struct efs_meta_append_plan {
     struct efs_txn_parts parts;
     uint32_t count;
     uint64_t offset;
-    struct efs_meta_append_image images[EFS_META_LANES + 4];
+    struct efs_meta_append_image images[EFS_META_LANES + EFS_META_APPEND_FIXED_IMAGES];
 };
 struct efs_meta_append_ops {
     int (*prepare)(void *, const struct efs_txid *, const struct efs_txn_parts *,
