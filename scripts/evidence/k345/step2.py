@@ -26,6 +26,7 @@ def q(v):
 
 rows, server, answers, pauses, client, expired, sleeps = [], {}, {}, [], {}, [0, 0], []
 late_busy, tickets, stale, props = [0, 0], [], [0, 0], {}
+split = []   # per stat(): run, total, returned, queue wait, rights change, commits proposed, the other stat()
 for run in sorted(out.glob(arm + '-*.out'), key=lambda p: int(p.stem.split('-')[1])):
     text = run.read_text(errors='replace')
     kept = re.search(r'^run directory (\S+)', text, re.M)
@@ -66,6 +67,8 @@ for run in sorted(out.glob(arm + '-*.out'), key=lambda p: int(p.stem.split('-')[
         if r['rc'] == -13 and 'applied' in r:
             late_busy[1] += 1
             late_busy[0] += r['applied'] - r['proposed'] >= 0.39
+        if 'proposed' in r and 'applied' in r:
+            server.setdefault((name, 'received to answer'), []).append(r['applied'] - r['recv'])
         if 'proposed' in r:
             server.setdefault((name, 'received to proposed'), []).append(r['proposed'] - r['recv'])
             if 'applied' in r:
@@ -109,6 +112,24 @@ for run in sorted(out.glob(arm + '-*.out'), key=lambda p: int(p.stem.split('-')[
         if by_state:
             print('%s: stage end read from state, not an OK answer: %s' % (run.stem, ', '.join(by_state)))
         rows.append((run.stem, secs, [x - y for x, y in zip(at, [start] + at[:-1])]))
+    # The split: A's queue, the rights change (mirror pairs, BEGIN, SURRENDER, CANCEL), the rest of that LOOKUP (session
+    # admit, A's store and publication), and the two requests around it (the parent's LOOKUP and the GETATTR).
+    got = re.search(r'STAT open returned=(\S+)', text)[1]
+    d = rows[-1][2]
+    moved = '' if re.search(r'^LEADERS after g0=m1 g2=m2', text, re.M) else ' (a leader moved)'
+    parent_in = first(b, r'k345 lookup-in name=held ')
+    parent_out = first(b, r'k345 lookup-out name=held ', parent_in or 0)
+    attr_in = first(b, r'k345 getattr-in ', end or 0)
+    attr_out = first(b, r'k345 getattr-out ', attr_in or 0)
+    around = (parent_out - parent_in if parent_out else 0) + (attr_out - attr_in if attr_out else 0)
+    inside = [line for t, line in b if start and end and start <= t <= end]
+    admits = sum(bool(re.match(r'k345 sess-reply cmd=[1-9]\d* rc=0 ', x)) for x in inside)
+    data = sum(bool(re.match(r'k345 ticket-end ino=%s rc=0 |report-irec ino=%s size=12288 .*sync=1 rc=0' % (ino, ino), x))
+               for t, x in a if start and end and start <= t <= end)
+    mine = [r for r in reqs if start and end and start <= r['recv'] <= end]
+    split.append((run.stem + moved, secs, got, d and max(d[3], 0), d and sum(d[i] for i in (1, 2, 5, 6, 7)),
+                  d and d[0] + d[4] + min(d[3], 0), around, len(mine), sum(r['applied'] - r['recv'] for r in mine if 'applied' in r),
+                  admits, data))
     # how often each command for the file was proposed, and STALE answers that follow a BUSY of the same command
     seq, busy = {}, set()
     for r in sorted(reqs, key=lambda r: r['recv']):
@@ -151,6 +172,12 @@ for name, secs, d in rows:
     print(f'| {name} | {secs:.1f} | ' + (' | '.join('%.2f' % x for x in d) if d else 'stamps missing') + ' |')
 whole = [r[2] for r in rows if r[2]]
 print('| **p50** | | ' + ' | '.join('%.2f' % sorted(v)[len(v) // 2] for v in zip(*whole)) + ' |')
+f = lambda x: '-' if x is None else '%.2f' % x
+print('\n| run | stat() s | returned | (a) A\'s queue s | (b) rights change s | other work in that LOOKUP s | parent LOOKUP + GETATTR s | rights commits proposed | their member time, summed s | session admit + ticket/publication commits |')
+print('|---' * 10 + '|')
+for name, secs, got, wait, rights, other, around, n, member, admits, data in split:
+    print('| %s | %.2f | %s | %s | %s | %s | %.2f | %d | %.2f | %d + %d |' % (name, secs, got, f(wait), f(rights), f(other), around, n, member, admits, data))
+print()
 print('member requests for the file, by answer:', ', '.join('%s rc=%d: %d' % (n, rc, c) for (n, rc), c in sorted(answers.items())))
 for key in sorted(server):
     print('  %-9s %-22s %s' % (*key, q(server[key])))

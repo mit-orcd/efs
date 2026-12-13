@@ -1,12 +1,13 @@
 #!/bin/bash
-# K345 step one: interleaved arms beside one load (load.py, 40 fdatasync() writers), split leaders, TCP.
+# K345 step one: interleaved arms beside one load (load.py), split leaders, TCP. K345_WRITERS (40) fdatasync()
+# writers and K345_CPUS (0) busy processes set the load.
 # Usage: step1_arms.sh RUNS OUT ARM=TREE...; trees built `make EFS_FAULTS=1 efsd efs-mgmt efs-fuse tests/faults/efsd`
 # after step1_stamps.py. Needs EFS_STORE_ROOT and TMPDIR. Each round runs the arms in turn, the order alternating.
 set -u
 runs=$1 out=$2; shift 2
 arms=("$@")
 mkdir -p "$out" "$EFS_STORE_ROOT/load"
-python3 "${arms[0]#*=}/scripts/evidence/k329/load.py" "$EFS_STORE_ROOT/load" 0 40 &
+python3 "${arms[0]#*=}/scripts/evidence/k329/load.py" "$EFS_STORE_ROOT/load" "${K345_CPUS:-0}" "${K345_WRITERS:-40}" &
 load=$!
 trap 'kill $load; wait $load' EXIT
 sleep 30   # the load average and pressure figures are of the load, not of its start
