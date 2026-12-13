@@ -329,6 +329,7 @@ Found: 147 diagnostic keys in 363 (key, function) rows, 36 error codes; 452 `fpr
 | `raft-host` | `src/server/raft_host.c` | `server_raft_host_submit` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `set_inode_rc` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `snap_import_poll` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `trunc_stamps` | `server/raft_host` |
 | `raft-host` | `src/server/read_proof.c` | `host_read_index_admitted` | `server/read_proof` |
 | `raft-log` | `src/raft/raft_log.c` | `rotate_run` | `raft/raft_log` |
 | `raft-session` | `src/mgmt/efs_mgmt.c` | `cmd_raft_session` | `mgmt/efs_mgmt` |
