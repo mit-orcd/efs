@@ -67,7 +67,8 @@ static int put_full_refused(efs_node_id_t n,const struct efs_put_full *a){(void)
 __thread void (*efs_client_recall_progress)(efs_ino_t);
 ''' + fn(w, 'static int put_recv_reply(') + fn(w, 'static void report_applied(') + r'''
 #define INO 6974u
-static int killable=1, waiter_rc=-1, done, post_over=-1;
+static int killable=1, plain, waiter_rc=-1, done, post_over=-1;
+static struct efs_qlock stripe; /* a lock of no one file, as the writeback's */
 static uint64_t done_at;
 static struct efs_progress *waiter_rec;
 
@@ -77,12 +78,12 @@ static void *waiter(void *arg){
     t_req=killable?(void *)1:NULL;
     fuse_interrupt_watch();
     __atomic_store_n(&waiter_rec,efs_wait_record(),__ATOMIC_RELEASE);
-    waiter_rc=append_lock_flush(INO);
+    waiter_rc=plain?efs_qlock_lock(&stripe,INO,"writeback"):append_lock_flush(INO);
     __atomic_store_n(&done_at,efs_wait_now_ms(),__ATOMIC_RELEASE);
     if(!waiter_rc){ /* what it waits for next starts from the file's progress, not from the lock wait's begin */
         struct efs_wait next; efs_wait_begin(&next);
         post_over=efs_wait_over(&next);
-        append_unlock(INO);
+        if(plain) efs_qlock_unlock(&stripe); else append_unlock(INO);
     }
     (void)fuse_interrupt_end(0);
     efs_wait_scope_leave(&s);
@@ -122,16 +123,21 @@ int main(int argc,char **argv){
     if(!strcmp(c,"no-watch")) killable=0; /* close(): no watch, today's bound */
     if(!strcmp(c,"refused")) reply_status=EFS_PUT_CHUNK_BUSY;
     struct efs_wait_scope h; efs_wait_scope_enter(&h,0); /* the holder */
-    assert(!append_lock(INO,"pressure"));
-    struct efs_qlock *q=append_mu(INO);
+    struct efs_qlock *q=&stripe;
+    plain=!strcmp(c,"plain-lock");
+    if(plain) assert(!efs_qlock_init(&stripe) && !efs_qlock_lock(&stripe,INO,"writeback"));
+    else { assert(!append_lock(INO,"pressure")); q=append_mu(INO); }
+    efs_ino_t mate=INO+1; /* another file of the same stamp slot (progress.c's FILE_STORED_N) */
+    while(efs_ino_lock_slot(mate,1024)!=efs_ino_lock_slot(INO,1024)) mate++;
     pthread_t t; assert(!pthread_create(&t,NULL,waiter,NULL));
     UNTIL(SLEPT()>=1);
     /* 5 s steps to 100 s; then the holder releases. */
     for(unsigned at=5;at<=100 && !__atomic_load_n(&done,__ATOMIC_ACQUIRE);at+=5){
-        if(!strcmp(c,"other-flusher")||!strcmp(c,"no-watch")||!strcmp(c,"refused")||!strcmp(c,"killed")) store(INO,0);
+        if(!strcmp(c,"other-flusher")||!strcmp(c,"plain-lock")||!strcmp(c,"no-watch")||!strcmp(c,"refused")||!strcmp(c,"killed")) store(INO,0);
         if(!strcmp(c,"report-applied")) store(INO,1);
         if(!strcmp(c,"stops-at-20") && at<=25) store(INO,0); /* at 0, 5, .. 20 s */
         if(!strcmp(c,"other-file")) store(INO+1,0);
+        if(!strcmp(c,"slot-mate")) store(mate,0);
         if(!strcmp(c,"holder-acks")) { static struct efs_conn x; (void)put_recv_reply(1,&x,INO,0,0,NULL,NULL,NULL); }
         if(!strcmp(c,"killed") && at==45){ /* at 40 s, past devel's 30: the kill itself wakes it */
             fuse_call_interrupted((void *)1,__atomic_load_n(&waiter_rec,__ATOMIC_ACQUIRE));
@@ -139,7 +145,7 @@ int main(int argc,char **argv){
         }
         step(q,5000);
     }
-    append_unlock(INO);
+    if(plain) efs_qlock_unlock(&stripe); else append_unlock(INO);
     assert(!pthread_join(t,NULL));
     efs_wait_scope_leave(&h);
     printf("%d %llu %d\n",waiter_rc,(unsigned long long)(done_at-1000),post_over);
@@ -155,6 +161,8 @@ CASES = {
     'no-progress': (False, 30, -1),
     'stops-at-20': (False, 50, 30000),      # the last acknowledgement at 20 s
     'other-file': (False, 30, -1),
+    'slot-mate': (False, 30, -1),           # nor one that shares its stamp slot
+    'plain-lock': (False, 30, None),        # a lock of no one file is not extended
     'refused': (False, 30, -1),             # BUSY replies are not progress
     'no-watch': (False, 30, 5000),          # not killable: not extended, though the file was stored 5 s ago
     'killed': (False, 40, None),            # extended, then SIGKILL at 40 s
@@ -179,7 +187,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k347-') as d:
             bad.append('%s: rc=%d after %d ms, next wait over=%d; wanted %s after %d s'
                        % (case, rc, ms, post_over, 'the lock' if got else 'EBUSY', secs))
             continue
-        if 'append-held ino=6974 holder_op=pressure held_ms=' not in r.stderr:
+        if case != 'plain-lock' and 'append-held ino=6974 holder_op=pressure held_ms=' not in r.stderr:
             bad.append('%s: the release did not name the holder: %s' % (case, r.stderr))
         if file_ago is not None and ' file_ms_ago=%d\n' % file_ago not in r.stderr:
             bad.append('%s: wanted file_ms_ago=%d: %s' % (case, file_ago, r.stderr))

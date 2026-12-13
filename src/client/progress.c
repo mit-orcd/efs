@@ -1110,10 +1110,13 @@ void efs_qlock_unlock(struct efs_qlock *l)
             "a lock released by a thread that does not hold it");
     uint64_t event = l->holder ? load(&l->holder->event_ms) : 0;
     uint64_t now = efs_wait_now_ms();
-    if (l->per_file && now - l->held_since_ms >= QLOCK_REPORT_MS)
+    if (l->per_file && now - l->held_since_ms >= QLOCK_REPORT_MS) {
+        int was = cancel_off(); /* a cancel inside the write would leave the lock held */
         fprintf(stderr, "append-held ino=%llu holder_op=%s held_ms=%llu\n",
                 (unsigned long long)l->holder_ino, l->holder_op ? l->holder_op : "none",
                 (unsigned long long)(now - l->held_since_ms));
+        pthread_setcancelstate(was, NULL);
+    }
     for (struct efs_qlock_waiter *q = l->head; q; q = q->next) {
         q->moved_ms = now;
         if (event > q->event_ms)
