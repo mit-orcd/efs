@@ -1130,6 +1130,7 @@ struct efs_recovery_stats {
     uint64_t segments_waiting;      /* segment marks not yet cleared */
     uint64_t rebuilt;              /* marked fragments rebuilt here by W154 */
     uint64_t rebuild_waiting;       /* marks not yet retired */
+    uint64_t forward_failures;      /* K383: forwarded checks and marks with no reply, retried */
     uint32_t groups_proven, groups;
     uint64_t incarnation;
     char reason[160];               /* FAILED: why; RUNNING: what it waits for */

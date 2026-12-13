@@ -11312,8 +11312,13 @@ static int host_bg_propose(struct efs_raft_host *h, uint8_t group,
     memset(&rep, 0, sizeof(rep));
     /* The forward path's rep.rc IS the leader's apply verdict. */
     rc = host_remote_cmd(h, group, cmd, clen, &rep, lid);
-    if (rc != EFS_OK)
-        return rc;
+    if (rc != EFS_OK) {
+        /* K383: recovery's marks retry a forward that got no reply (rep stays zeroed); other callers keep IO. */
+        int recovery = cmd[0] == EFS_MD_CMD_RECOVERY_MARK ||
+            (cmd[0] == EFS_MD_CMD_PACK_DEGRADED && clen == EFS_MD_PACK_DEGRADED_LEN &&
+             cmd[20] == EFS_PACK_DEGRADED_R_RECOVERY);
+        return recovery && rc == EFS_ERR_IO && !rep.rc ? EFS_ERR_NET : rc;
+    }
     /* K33 (M6): a retired replica is removed from the configuration and may
      * never apply this entry; like a node without a replica, the leader's
      * verdict is the answer. Waiting on it stalled every GC reap pass of the
@@ -18156,7 +18161,8 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
            group!=degraded_mark_group(&d)){out->rc=EFS_ERR_INVAL;return;}
         if(!host_hosts(h,group)) {
             rc=host_remote_cmd(h,group,cmd,clen,out,-1);
-            if(rc!=EFS_OK)out->rc=rc;
+            /* K383: no reply at all leaves out->rc zeroed: retried (NET), unlike a peer's or a local read's IO */
+            if(rc!=EFS_OK)out->rc=rc==EFS_ERR_IO && !out->rc?EFS_ERR_NET:rc;
             return;
         }
         out->rc=host_degraded_check(h,cmd,clen,group,&hint);out->leader_hint=hint;return;

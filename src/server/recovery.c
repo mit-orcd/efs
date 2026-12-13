@@ -73,6 +73,7 @@
 #define RV_EXPORT 1u
 #define RV_RETRY_MS 500u
 #define RV_WATCH_MS 2000u
+#define RV_FORWARD_LOG_MS 10000u
 
 /* One fragment of a packed segment this store should hold. */
 struct rv_seg {
@@ -90,6 +91,7 @@ static struct {
     struct efs_recovery_stats st;   /* under mu, except the file counters */
     struct server_recovery_files files;
     uint64_t t0_ms;
+    uint64_t forward_logged_ms;     /* under mu */
     struct efs_meta_degraded *marks; /* marked by this run: rebuild watch */
     uint32_t nmarks, capmarks;
     struct efs_put_ticket *waiting;  /* ADMITTED tickets whose fragment is not here */
@@ -203,6 +205,23 @@ static int rv_transient(int rc)
 {
     return rc == EFS_ERR_BUSY || rc == EFS_ERR_NET || rc == EFS_ERR_NOT_PRIMARY ||
            rc == EFS_ERR_UNFORMED || rc == EFS_ERR_AGAIN || rc == EFS_ERR_NO_QUORUM;
+}
+
+/* K383: a check or mark forwarded to another member got no reply. raft_host says NET; the caller's
+ * transient retry goes on, so it is counted here and logged at a bounded rate. */
+static void rv_forward_failed(int rc)
+{
+    if (rc != EFS_ERR_NET)
+        return;
+    pthread_mutex_lock(&rv.mu);
+    uint64_t n = ++rv.st.forward_failures, now = rv_now_ms();
+    int log = !rv.forward_logged_ms || now - rv.forward_logged_ms >= RV_FORWARD_LOG_MS;
+    if (log)
+        rv.forward_logged_ms = now;
+    pthread_mutex_unlock(&rv.mu);
+    if (log)
+        efs_telemetry_log(0, "recovery: a forwarded degraded check or mark got no reply (%llu so far); "
+                "retrying\n", (unsigned long long)n);
 }
 
 static int rv_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -499,6 +518,7 @@ static int rv_mark(const struct efs_meta_degraded *d, int void_history)
                     (unsigned long long)d->object_gen, __builtin_ctz(d->missing_mask));
             return 0;
         }
+        rv_forward_failed(rc);
         if (!rv_transient(rc))
             return rv_fail("degraded mark ino=%llu ci=%u: %s", (unsigned long long)d->ino,
                            d->chunk_index, efs_strerror(rc));
@@ -623,6 +643,7 @@ static int rv_seg_mark(const struct rv_seg *g)
             if (rc == EFS_ERR_STALE)
                 rc = EFS_ERR_AGAIN; /* no longer ACTIVE: the next read says so */
         }
+        rv_forward_failed(rc);
         if (!rv_transient(rc))
             return rv_fail("segment mark g%u id=%016llx gen=%llx fragment %u: %s", g->group,
                            (unsigned long long)g->id, (unsigned long long)g->gen, g->fi,
@@ -776,6 +797,7 @@ static void rv_watch_pass(void)
         struct efs_meta_degraded d = rv.marks[i];
         server_degraded_mark_encode(mark, &d);
         int rc = rv_stopping() ? EFS_ERR_BUSY : server_raft_host_degraded_check(mark);
+        rv_forward_failed(rc);
         if (rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE) {
             rv.marks[keep++] = d;
             continue;
@@ -831,8 +853,8 @@ static void rv_seg_watch_pass(void)
         efs_telemetry_log(0, "recovery: segment g%u id=%016llx gen=%llx fragment %u mark cleared "
                 "without a verified copy here; marking again\n", g.group,
                 (unsigned long long)g.id, (unsigned long long)g.gen, g.fi);
-        server_segment_mark_commit((uint8_t)g.group, g.id, g.gen, g.fi,
-                                   EFS_PACK_DEGRADED_R_RECOVERY);
+        rv_forward_failed(server_segment_mark_commit((uint8_t)g.group, g.id, g.gen, g.fi,
+                                                    EFS_PACK_DEGRADED_R_RECOVERY));
         rv.segs[keep++] = g;
     }
     pthread_mutex_lock(&rv.mu);

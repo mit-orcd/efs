@@ -106,6 +106,7 @@ fi
 
 default_list_tsan() {
 cat <<'LEOF'
+k383_recovery_forward|tests/test_k383_recovery_forward.py
 kv_mem_batch_work|tests/test_kv_mem_batch_work.py
 deferred_close_route|tests/test_deferred_close_route.py
 # KV: the W126 reader/writer/peek stress, the LSM (flush, compaction, peeks,
@@ -280,6 +281,7 @@ LEOF
 
 default_list_asan() {
 cat <<'LEOF'
+k383_recovery_forward|tests/test_k383_recovery_forward.py
 txn_retire|tests/test_txn_retire
 kv_mem_batch_work|tests/test_kv_mem_batch_work.py
 deferred_close_route|tests/test_deferred_close_route.py

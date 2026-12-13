@@ -173,6 +173,29 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
     free(r);
 }
 
+/* K383: a member whose store recovery is running or FAILED refuses COMMIT; say so under its line. */
+static void print_member_recovery(const char *host, uint16_t port)
+{
+    int fd = efs_connect_declared(host, port);
+    if (fd < 0)
+        return;
+    efs_set_recv_timeout(fd, EFS_STATUS_PROBE_MS);
+    efs_set_send_timeout(fd, EFS_STATUS_PROBE_MS);
+    uint8_t type = 0;
+    void *reply = NULL;
+    uint32_t len = 0;
+    if (send_recv(fd, EFS_MSG_SYNC_STATS, NULL, 0, &type, &reply, &len) == 0 &&
+        type == EFS_MSG_SYNC_STATS_REPLY && len == sizeof(struct efs_msg_sync_stats_reply)) {
+        const struct efs_recovery_stats *v = &((const struct efs_msg_sync_stats_reply *)reply)->recovery;
+        if (v->state == EFS_RECOVERY_RUNNING || v->state == EFS_RECOVERY_FAILED)
+            printf("      recovery %s: store fenced (COMMIT refused), forward_failures=%llu %.*s\n",
+                   v->state == EFS_RECOVERY_FAILED ? "FAILED" : "running",
+                   (unsigned long long)v->forward_failures, (int)sizeof(v->reason), v->reason);
+    }
+    free(reply);
+    close(fd);
+}
+
 static int cmd_status(int argc, char **argv)
 {
     if (argc < 1) {
@@ -329,6 +352,8 @@ static int cmd_status(int argc, char **argv)
         } else {
             all_have_capacity = 0;
         }
+        if (up)
+            print_member_recovery(list->nodes[i].addr, list->nodes[i].port);
         char paths[EFS_MAX_PATH];
         strncpy(paths, list->nodes[i].storage_path, sizeof(paths) - 1);
         paths[sizeof(paths) - 1] = '\0';
@@ -3806,7 +3831,7 @@ static int cmd_sync_status(int argc, char **argv)
         if (v->state != EFS_RECOVERY_NONE) {
             printf("  recovery %s%s%s %llu ms: files checked=%llu dropped=%llu (%llu bytes) "
                    "foreign=%llu; refs checked=%llu missing=%llu marked=%llu already_marked=%llu "
-                   "superseded=%llu unrecoverable=%llu rebuilt=%llu rebuild_waiting=%llu; "
+                   "superseded=%llu unrecoverable=%llu rebuilt=%llu rebuild_waiting=%llu forward_failures=%llu; "
                    "tickets checked=%llu waiting=%llu; segments checked=%llu missing=%llu "
                    "marked=%llu already_marked=%llu superseded=%llu unrecoverable=%llu "
                    "rebuilt=%llu waiting=%llu; groups proven=%u/%u incarnation=%llu\n",
@@ -3818,7 +3843,7 @@ static int cmd_sync_status(int argc, char **argv)
                    (unsigned long long)v->refs_missing, (unsigned long long)v->marked,
                    (unsigned long long)v->already_marked, (unsigned long long)v->superseded,
                    (unsigned long long)v->unrecoverable, (unsigned long long)v->rebuilt,
-                   (unsigned long long)v->rebuild_waiting,
+                   (unsigned long long)v->rebuild_waiting, (unsigned long long)v->forward_failures,
                    (unsigned long long)v->tickets_checked, (unsigned long long)v->tickets_waiting,
                    (unsigned long long)v->segments_checked, (unsigned long long)v->segments_missing,
                    (unsigned long long)v->segments_marked,
