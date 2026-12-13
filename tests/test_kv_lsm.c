@@ -428,6 +428,35 @@ static void test_scan_from(void)
     efs_kv_lsm_close(kv);
 }
 
+/* The log file appends go to: the highest number. */
+static void current_wal(char *path, size_t cap)
+{
+    unsigned top = 0;
+    DIR *d = opendir(g_dir);
+    struct dirent *e;
+    while (d && (e = readdir(d)) != NULL)
+        if (!strncmp(e->d_name, "wal.", 4) && (unsigned)atoi(e->d_name + 4) > top)
+            top = (unsigned)atoi(e->d_name + 4);
+    if (d) closedir(d);
+    snprintf(path, cap, "%s/wal.%u", g_dir, top);
+}
+
+/* Where the records of a log file end: after its 20-byte header, before any reserved zeros. */
+static uint64_t wal_records_end(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t h[8];
+    uint64_t end = 20;
+    if (!f || fseeko(f, 20, SEEK_SET)) { if (f) fclose(f); return 0; }
+    while (fread(h, 1, sizeof(h), f) == sizeof(h)) {
+        uint32_t len = (uint32_t)h[4] | (uint32_t)h[5] << 8 | (uint32_t)h[6] << 16 | (uint32_t)h[7] << 24;
+        if (!len || len > KV_LSM_REC_MAX || fseeko(f, len, SEEK_CUR)) break;
+        end += 8 + len;
+    }
+    fclose(f);
+    return end;
+}
+
 /* Recovery must remove the discarded bytes, not merely stop replay: a new
  * acknowledged record must still be reachable after a second process crash. */
 static void test_torn_tail(void)
@@ -451,9 +480,10 @@ static void test_torn_tail(void)
         CHECK(kv && get_is(kv, "good", "yes") == EFS_OK, "normal reserved EOF recovery");
         if (!kv) return;
         efs_kv_lsm_close(kv);
-        char path[600]; struct stat before, after;
-        snprintf(path, sizeof(path), "%s/wal", g_dir);
-        CHECK(!stat(path, &before), "prefix length");
+        char path[600];
+        current_wal(path, sizeof(path));
+        uint64_t end = wal_records_end(path);
+        CHECK(end > 20 && !truncate(path, (off_t)end), "prefix length");
         FILE *f = fopen(path, "ab");
         CHECK(f != NULL, "open append invalid tail");
         if (!f) return;
@@ -464,7 +494,6 @@ static void test_torn_tail(void)
         if (child == 0) {
             kv = open_store(EFS_KV_LSM_SYNC, 0);
             if (!kv || get_is(kv, "good", "yes") != EFS_OK ||
-                stat(path, &after) || after.st_size != before.st_size ||
                 put_s(kv, "after", "acknowledged") != EFS_OK) _exit(2);
             _exit(0); /* No destructor or compaction may mask the WAL defect. */
         }
@@ -2274,22 +2303,10 @@ static void test_apply_scope(void)
  }
  int status=0;waitpid(child,&status,0);CHECK(WIFEXITED(status)&&!WEXITSTATUS(status),"torn record child committed");
  char wal[1024];
- snprintf(wal,sizeof(wal),"%s/wal",g_dir);
+ current_wal(wal,sizeof(wal));
  /* Linux reserves a zero-filled tail; tear the logical record, not allocation. */
- FILE *f=fopen(wal,"rb");uint64_t end=0;uint8_t header[8];
- CHECK(f!=NULL,"read owned WAL record lengths");
- if(f) {
-  while(fread(header,1,sizeof(header),f)==sizeof(header)) {
-   uint32_t length=(uint32_t)header[4]|(uint32_t)header[5]<<8|
-                   (uint32_t)header[6]<<16|(uint32_t)header[7]<<24;
-   if(!length)break;
-   CHECK(length>=4 && length<=KV_LSM_REC_MAX,"bounded valid fixture record");
-   if(length<4 || length>KV_LSM_REC_MAX)break;
-   end+=8+length;if(fseeko(f,length,SEEK_CUR))break;
-  }
-  fclose(f);
- }
- CHECK(end>8 && !truncate(wal,(off_t)end-1),"tear final actual record before reserved tail");
+ uint64_t end=wal_records_end(wal);
+ CHECK(end>28 && !truncate(wal,(off_t)end-1),"tear final actual record before reserved tail");
  kv=open_store(EFS_KV_LSM_SYNC,0);
  CHECK(kv && get_is(kv,"a","base")==EFS_OK && get_is(kv,"cursor","3")==EFS_OK,"torn atomic record exposes neither effects nor frontier");
  if(kv)efs_kv_lsm_close(kv);

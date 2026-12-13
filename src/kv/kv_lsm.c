@@ -81,16 +81,6 @@ static int mkdir_p(const char *path)
     return efs_mkdir_p(path, buf, sizeof(buf));
 }
 
-int kv_sync_dir(const char *dir)
-{
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd < 0)return EFS_ERR_IO;
-    int rc;
-    do { rc=fsync(fd); } while(rc<0 && errno==EINTR);
-    int closed=close(fd);
-    return rc || closed ? EFS_ERR_IO : EFS_OK;
-}
-
 /* --- memtable -------------------------------------------------------- */
 
 /* The key lives in the entry's own allocation: the memtable binary
@@ -447,10 +437,7 @@ int kv_manifest_write(struct kv_lsm *l)
     f = fopen(tmp, "wb");
     if (!f)
         return EFS_ERR_IO;
-    int header=l->required_reader ?
-        fprintf(f,"KVLSM2 %llu %u\n",(unsigned long long)l->next_seq,l->required_reader) :
-        fprintf(f,"KVLSM1 %llu\n",(unsigned long long)l->next_seq);
-    if (header < 0)
+    if (fprintf(f, "KVLSM2 %llu %u\n", (unsigned long long)l->next_seq, l->required_reader) < 0)
         goto fail;
     for (i = 0; i < l->n_l0; i++)
         if (fprintf(f, "0 %llu\n", (unsigned long long)l->l0[i].seq) < 0)
@@ -474,6 +461,26 @@ fail:
     fclose(f);
     unlink(tmp);
     return EFS_ERR_IO;
+}
+
+/* A fresh store gets its MANIFEST before its log. */
+static int durable_format(struct kv_lsm *l)
+{
+    if (l->durable_reader)
+        return EFS_OK;
+    /* A store from before the numbered log may have only its "wal": refuse it untouched. */
+    char old[KV_LSM_PATH_MAX + 32];
+    snprintf(old, sizeof(old), "%s/wal", l->dir);
+    if (access(old, F_OK) == 0) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "kv-lsm: %s is an unnumbered log from an older build; refusing\n", old);
+        return EFS_ERR_PROTO;
+    }
+    l->required_reader = EFS_KV_READER_WAL_NUMBERED;
+    int rc = kv_manifest_write(l);
+    if (!rc)
+        l->durable_reader = l->required_reader;
+    return rc;
 }
 
 /* Any .sst the MANIFEST does not list is a crashed flush or compaction
@@ -595,15 +602,14 @@ static int manifest_load(struct kv_lsm *l)
         fclose(f);
         return EFS_ERR_PROTO;
     }
-    if(sscanf(line,"KVLSM1 %llu %c",&ns,&extra)!=1) {
+    {
         /* Refuse unknown or archived capabilities before opening any rows. */
         char canonical[128];
         if(sscanf(line,"KVLSM2 %llu %u %c",&ns,&requirements,&extra)!=2 ||
-           (!requirements || (requirements & ~EFS_KV_READER_SUPPORTED))) {
-            if(sscanf(line,"KVLSM2 %llu %u",&ns,&requirements)==2)
-                /* sync: startup, before the reporter exists */
-                fprintf(stderr,"kv-lsm: %s/MANIFEST has an unsupported or malformed "
-                        "reader requirement (%u); refusing\n",l->dir,requirements);
+           !(requirements & EFS_KV_READER_WAL_NUMBERED) || (requirements & ~EFS_KV_READER_SUPPORTED)) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr,"kv-lsm: %s/MANIFEST has an unsupported or malformed "
+                    "reader requirement (%.40s); refusing\n",l->dir,line);
             fclose(f);return EFS_ERR_PROTO;
         }
         snprintf(canonical,sizeof(canonical),"KVLSM2 %llu %u\n",ns,requirements);
@@ -1459,7 +1465,6 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     struct efs_kv *kv;
     struct kv_lsm *l;
     pthread_mutexattr_t mattr;
-    char wal_path[KV_LSM_PATH_MAX + 32];
     size_t dlen;
 
     if (!dir)
@@ -1579,16 +1584,14 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     }
     if(query_checkpoint_load(l)!=EFS_OK)memset(l->query_lineage,0,sizeof(l->query_lineage));
     gc_orphans(l);
-    snprintf(wal_path, sizeof(wal_path), "%s/wal", l->dir);
-    /* Replayed records rebuild the memtable and stay in the log: the reset
-     * that discards them only runs once they are a durable segment. */
-    if (kv_wal_replay(wal_path, replay_item, l) != EFS_OK ||
+    /* Replayed records rebuild the memtable and stay in the log until a flush
+     * makes them a durable segment. A file reserves a memtable and a quarter. */
+    uint64_t mmax = l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT;
+    /* The requirement is durable before the first record, so a build without the numbered log refuses the store
+     * instead of seeing it empty. */
+    if (durable_format(l) != EFS_OK ||
+        kv_wal_open(l->dir, l->cfg.sync_mode, mmax + mmax / 4, replay_item, l, &l->wal) != EFS_OK ||
         kv_mtab_merge(&l->mt, &l->pending_mt) != EFS_OK) {
-        lsm_destroy(l);
-        free(kv);
-        return NULL;
-    }
-    if (kv_wal_open(wal_path, l->cfg.sync_mode, &l->wal) != EFS_OK) {
         lsm_destroy(l);
         free(kv);
         return NULL;

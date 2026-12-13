@@ -172,6 +172,16 @@ int kv_flush_locked(struct kv_lsm *l)
         }
     }
     memset(neu, 0, sizeof(neu));
+    /* From here the memtable holds everything the older log files hold, unless a record is logged and not yet
+     * applied: then the switch refuses and the whole log stays. */
+    rc = kv_wal_prepare_next(l->wal);
+    if (rc != EFS_OK)
+        return rc;
+    rc = kv_wal_switch(l->wal, l->apply_next - 1);
+    if (rc != EFS_OK && rc != EFS_ERR_BUSY)
+        return rc;
+    const int switched = rc == EFS_OK;
+    rc = EFS_OK;
     /* W126: writing and fsyncing one L0 file per range took the leader's
      * exclusive view for the whole flush, so every LOOKUP queued behind
      * it. The memtable is frozen from here to the publish (writers wait
@@ -246,12 +256,17 @@ int kv_flush_locked(struct kv_lsm *l)
      * new L0 files, with identical values; the memtable wins. */
     yielded = lsm_view_yield(l);
     t_pub = mono_ms();
-    rc = kv_manifest_write(l);
+    /* Segments about to be durable may hold records the log has not synced. Without this a power loss could
+     * replay a shorter log over newer segments. */
+    rc = kv_wal_sync_now(l->wal);
+    if (rc == EFS_OK)
+        rc = kv_manifest_write(l);
     lsm_view_reclaim(l, yielded);
     if (rc == EFS_OK) {
         kv_mtab_clear(&l->mt);
         yielded = lsm_view_yield(l);
-        rc = kv_wal_reset(l->wal, l->apply_next - 1);
+        if (switched)
+            rc = kv_wal_drop_old(l->wal);
         lsm_view_reclaim(l, yielded);
     }
     t_pub = mono_ms() - t_pub;

@@ -77,7 +77,12 @@ void kv_buf_free(struct kv_buf *b);
 
 struct kv_wal;
 
-int kv_wal_open(const char *path, int sync_mode, struct kv_wal **out);
+/* Replays <dir>/wal.<n> through cb, removes what does not continue the log and opens it for appends.
+ * prealloc is what a new file reserves. */
+int kv_wal_open(const char *dir, int sync_mode, uint64_t prealloc,
+                int (*cb)(void *user, uint8_t op, const uint8_t *key,
+                          uint32_t klen, const uint8_t *val, uint32_t vlen),
+                void *user, struct kv_wal **out);
 void kv_wal_close(struct kv_wal *w);
 /* Appends one record and returns only once it is durable (SYNC mode).
  * Concurrent callers share one fsync. *out_seq is the record's position in
@@ -91,14 +96,11 @@ int kv_wal_detach(struct kv_wal *w,uint64_t *prefix);
 int kv_wal_sync_prefix(struct kv_wal *w,uint64_t prefix);
 int kv_wal_sync_now(struct kv_wal *w);
 int kv_wal_sync_covered(struct kv_wal *w,uint64_t prefix,int *covered);
-/* Empties the log; call only after the memtable is a durable segment. */
-/* Reset only when every appended record is already in durable segments.
- * Otherwise retain the entire WAL so the unapplied tail survives a crash. */
-int kv_wal_reset(struct kv_wal *w, uint64_t applied);
-int kv_wal_replay(const char *path,
-                  int (*cb)(void *user, uint8_t op, const uint8_t *key,
-                            uint32_t klen, const uint8_t *val, uint32_t vlen),
-                  void *user);
+/* A flush: prepare_next, switch (every record logged is applied, so the older files hold only what the flush
+ * writes), and after its MANIFEST is durable drop_old. */
+int kv_wal_prepare_next(struct kv_wal *w);
+int kv_wal_switch(struct kv_wal *w, uint64_t applied);
+int kv_wal_drop_old(struct kv_wal *w);
 
 /* --- engine (shared by kv_lsm.c and kv_compact.c) -------------------- */
 

@@ -5,7 +5,7 @@
 - `kv_mem.c` — in-memory ordered KV for the simulator and unit tests.
 - `kv_lsm.c` — on-disk LSM store: memtable plus segment list, one internal lock serializing put/get/del/scan/batch.
 - `kv_lsm_internal.h` — private structs shared by the `kv_*.c` files.
-- `kv_wal.c` — write-ahead log for the memtable.
+- `kv_wal.c` — write-ahead log for the memtable: numbered files `wal.<n>`, switched and removed by a flush.
 - `kv_seg.c` — immutable sorted segment files and sparse block index.
 - `kv_compact.c` — memtable→segment flush and segment merging.
 - `kv_snap.c` — snapshot export/import of the applied state.
