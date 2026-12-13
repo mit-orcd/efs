@@ -348,15 +348,21 @@ Fixed by `8803ab1e1` and `9af5c7af3` (one named constant and a static assert); `
   flush's output array (ranges counted first, more than 512 refused); its job array (drained when full); the snapshot
   pin's row arrays (sized from both memtables); the MANIFEST copy (both levels); the export's heap (sized after the view
   swap); the private-read scan limit (its store has no frozen memtable); the WAL's file list (grown as read).
-- **At the limit and past it:** the array's size (`KV_SCAN_STACK_SRCS`, `src/kv/kv_lsm_internal.h`, 132) is not a
-  limit on sources. `merge_scan` counts them first and, above it, takes a heap array of that count
-  (`if (need > cap)`, `src/kv/kv_lsm.c`), as devel does above 131; nothing is refused or cut short.
+- **At the limit and past it:** the scan neither refuses nor merges in passes. The array's size
+  (`KV_SCAN_STACK_SRCS`, `src/kv/kv_lsm_internal.h`, 132) is not a limit on sources: `merge_scan` counts them first
+  and, above it, takes a heap array of that count (`if (need > cap)`, `src/kv/kv_lsm.c`), as devel does above 131.
+  The fill loop's `nsrc >= cap` guard (`EFS_ERR_NOMEM`) needs more sources than were counted, which cannot happen:
+  `lsm_scan` holds `view_rw` shared across both passes (`lsm_rlock`, `kv_lsm_internal.h`), and the flush publishes
+  its files and drops the frozen memtable only under `lsm_lock`, the exclusive side (`flush_one`, `kv_compact.c`).
   `test_scan_many_sources` asserts it scanned at 132 and at 133 sources and passes under AddressSanitizer and UBSan
   (fcstor011, `make CC='gcc -fsanitize=address,undefined' tests/test_kv_lsm`).
-- **What a program gets if that allocation fails** (from the source; no run injects it): `readdir()` returns `EIO`.
-  In `rmdir()` the emptiness check runs when the entry applies, and an allocation failure there is not a verdict: the
-  member retries the same entry and the call waits. The other scan limit, 256 segments returning `EBUSY`
-  (`KV_LSM_SNAPSHOT_SCAN_SEGS`), is on the query-snapshot scans, not on these two calls, and is the same on devel.
+- **What a program gets if that heap allocation fails** (from the source; no run injects it): `readdir()` returns
+  `EIO`. `rmdir()`, and `rename()` onto a directory, check emptiness on the leader before proposing, and a failure there
+  also returns `EIO` with nothing changed. `rmdir()` checks again when its entry applies; an allocation failure there
+  is not a verdict, so the member retries the entry and the call waits. The other scan limit, 256 segments returning
+  `EBUSY` (`KV_LSM_SNAPSHOT_SCAN_SEGS`), is on the query-snapshot scans, not on these calls, and is the same on devel.
+- The head's later move of that constant to the header leaves the seven `src/kv` objects' code identical to
+  `5a45b465e`'s, and the 27 harnesses that name `kv_lsm` pass (fcstor011), so the runs above stand.
 
 ## Why the flush falls behind at full rate
 
